@@ -2,9 +2,9 @@ use rusqlite::{Connection, params};
 use sage_core::error::AppResult;
 use sage_db::query::Query;
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 use super::SettingsStore;
-use crate::named::Named;
 
 const MAX_CHATS: i64 = 256;
 
@@ -43,10 +43,11 @@ impl SettingsStore {
             [],
             |row| {
                 let open: String = row.get(1)?;
-                let shown: Option<Named<RightPaneTab>> = row.get(2)?;
+                let shown: Option<String> = row.get(2)?;
+                let shown = shown.map(|tab| serde_json::from_str(&tab).unwrap_or(Value::from(tab)));
                 let tabs = RightPaneTabs {
                     open: serde_json::from_str(&open).unwrap_or_default(),
-                    shown: shown.map(|Named(tab)| tab),
+                    shown: shown.and_then(|tab| serde_json::from_value(tab).ok()),
                 };
                 Ok((row.get(0)?, tabs))
             },
@@ -58,10 +59,11 @@ impl SettingsStore {
             for (chat_id, tabs) in chats {
                 transaction.run("DELETE FROM right_pane_tabs WHERE chat_id=?1", [chat_id])?;
                 if !tabs.open.is_empty() {
-                    let open = serde_json::json!(tabs.open).to_string();
+                    let open = json!(tabs.open).to_string();
+                    let shown = tabs.shown.map(|tab| json!(tab).to_string());
                     transaction.run(
                         "INSERT INTO right_pane_tabs(chat_id, open_json, shown) VALUES(?1, ?2, ?3)",
-                        params![chat_id, open, tabs.shown.map(Named)],
+                        params![chat_id, open, shown],
                     )?;
                 }
             }

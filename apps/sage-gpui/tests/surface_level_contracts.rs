@@ -1072,10 +1072,10 @@ fn the_tabs_beside_each_chat_come_back_after_a_restart(cx: &mut TestAppContext) 
         s.open_right_pane_lens(Files, cx);
     });
     let with_page = bench.read(|s| s.right_pane_tabs.clone());
-    assert!(matches!(
-        with_page[..],
-        [Changes, RightPaneLens::Browser(_), Files]
-    ));
+    let [Changes, page @ RightPaneLens::Browser(_), Files] = with_page[..] else {
+        panic!("{with_page:?}");
+    };
+    (bench.state).update(bench.vcx, |s, cx| s.open_right_pane_lens(page, cx));
     bench.vcx.executor().advance_clock(Duration::from_secs(2));
     bench.settle();
 
@@ -1091,7 +1091,7 @@ fn the_tabs_beside_each_chat_come_back_after_a_restart(cx: &mut TestAppContext) 
     show(&mut bench, "t-1");
     assert_eq!(tabs(&mut bench), (vec![Artifacts, Files], Artifacts));
     show(&mut bench, "t-2");
-    assert_eq!(tabs(&mut bench), (with_page, Files));
+    assert_eq!(tabs(&mut bench), (with_page, page));
 }
 
 #[gpui::test]
@@ -1514,6 +1514,38 @@ fn a_terminal_opened_from_new_tab_has_the_keyboard(cx: &mut TestAppContext) {
     assert_eq!(bench.read(|s| s.right_pane_lens), RightPaneLens::Terminal);
     let places = bench.vcx.update(|window, _| window.context_stack());
     assert!(places.iter().any(|place| place.contains("Terminal")));
+}
+
+#[gpui::test]
+fn recent_pages_are_reached_by_arrow_keys_and_open_on_a_slow_click(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    for page in 0..6 {
+        let url = format!("http://127.0.0.1:9/{page}");
+        assert!((bench.rt.browsing_history()).record_visit(&url, &url, Some("A page")));
+    }
+    bench.vcx.update(|window, _| window.activate_window());
+    bench.vcx.simulate_resize(size(px(1440.0), px(420.0)));
+    bench.state.update(bench.vcx, |state, cx| {
+        state.open_right_pane_lens(RightPaneLens::NewTab, cx);
+    });
+    bench.settle();
+    bench.click("rp-nt-search-box");
+    let last = "rp-nt-web-hit-5";
+    let bottom = |bench: &mut Bench<'_>| bench.vcx.debug_bounds(last).unwrap().bottom();
+    assert!(bottom(&mut bench) > px(420.0));
+    for _ in 0..6 {
+        bench.press("down");
+    }
+    assert!(bottom(&mut bench) <= px(420.0));
+
+    let place = bench.vcx.debug_bounds(last).unwrap().center();
+    let (left, none) = (MouseButton::Left, Modifiers::default());
+    bench.vcx.simulate_mouse_down(place, left, none);
+    bench.settle();
+    bench.vcx.simulate_mouse_up(place, left, none);
+    bench.settle();
+    let shown = bench.read(|s| s.right_pane_lens);
+    assert!(matches!(shown, RightPaneLens::Browser(_)), "{shown:?}");
 }
 
 #[gpui::test]

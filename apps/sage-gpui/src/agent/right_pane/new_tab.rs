@@ -180,7 +180,10 @@ pub(super) fn render_new_tab(
         .child(section("Open", 10.0, tiles, p))
         .children(has_servers.then(|| section("Running local servers", 6.0, servers, p)))
         .children(has_pinned.then(|| section("Pinned Apps", 6.0, pinned, p)))
-        .children(recent.map(|recent| section("Recent Pages", 6.0, recent, p)));
+        .children(recent.map(|recent| {
+            let recent = recent.on_any_mouse_down(|_, _, cx| cx.stop_propagation());
+            section("Recent Pages", 6.0, recent, p)
+        }));
     let scroll = &pane.new_tab_search.scroll;
     div()
         .key_context(BROWSER_TAB_KEY_CONTEXT)

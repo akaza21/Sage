@@ -1,5 +1,8 @@
 //! Real Pinned Apps and floating Home suggestions overlay (web history + workspace files) (`GG1`).
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::{
     Context, Div, InteractiveElement, ParentElement, ScrollHandle, SharedString,
     StatefulInteractiveElement, Styled, Task, Window, prelude::*, px,
@@ -29,6 +32,7 @@ pub(super) struct NewTabSearchState {
     pub scroll: ScrollHandle,
     pub focused: bool,
     pub selected: Option<usize>,
+    pub brings_into_view: Rc<Cell<bool>>,
     pub web_suggestions: Vec<OmniboxSuggestion>,
     pub seq: u64,
     pub task: Option<Task<()>>,
@@ -170,6 +174,7 @@ impl AgentRightPane {
             None => 0,
         };
         self.new_tab_search.selected = Some(next);
+        self.new_tab_search.brings_into_view.set(true);
         cx.notify();
     }
 }
@@ -217,7 +222,15 @@ pub(super) fn render_new_tab_suggestions(
                 )
             })
     });
+    let brings_into_view = pane.new_tab_search.brings_into_view.clone();
     let rows = v_flex()
+        .on_children_prepainted(move |rows, window, _| {
+            if brings_into_view.take()
+                && let Some(row) = selected.and_then(|at| rows.get(at))
+            {
+                window.request_autoscroll(*row);
+            }
+        })
         .debug_selector(|| "rp-nt-suggestions".into())
         .w_full()
         .gap(px(2.0))
