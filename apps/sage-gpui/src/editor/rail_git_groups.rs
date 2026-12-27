@@ -165,11 +165,9 @@ impl GitRailState {
                                 .track_scroll(&self.list.scroll)
                                 .overflow_y_scroll(),
                         )
-                        .child(
-                            Scrollbar::vertical(&self.list.scroll).styles(|styles| {
-                                styles.track(|track| track.width(px(SCROLLBAR_WIDTH)))
-                            }),
-                        ),
+                        .child(Scrollbar::vertical(&self.list.scroll).styles(|styles| {
+                            styles.track(|track| track.width(px(SCROLLBAR_WIDTH)))
+                        })),
                 )
             })
             .child(self.graph.clone())

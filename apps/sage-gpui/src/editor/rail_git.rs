@@ -9,10 +9,7 @@ use std::collections::{HashMap, HashSet};
 use gpui::{App, Context, Entity, FocusHandle, Subscription, Task, Window, prelude::*};
 use gpui_component::ActiveTheme as _;
 use gpui_component::input::{InputEvent, InputState, TextareaState};
-use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::repository::RootRepositoryStatus;
-use sage_git::commit::CONFLICTS_LEFT;
-use sage_git::public_error;
 use sage_git::stash::StashList;
 use sage_repo_state::RefreshReason;
 use sage_workbench_store::EditorValue;
@@ -20,10 +17,7 @@ use sage_workbench_store::EditorValue;
 use crate::runtime::BackendRuntime;
 use crate::state::WorkbenchState;
 
-use super::git_rules::{
-    Transport, can_complete_merge, has_conflicts, has_staged_changes, is_unstaged,
-    message_placeholder, push_remote, unfinished_sequence,
-};
+use super::git_rules::message_placeholder;
 use super::rail::{EditorRail, project_and_runtime};
 use super::rail_git_agent_marks::AgentMarks;
 use super::rail_git_commit::{MESSAGE_FONT_PX, MESSAGE_SIDES_PX};
@@ -36,10 +30,6 @@ use super::rail_git_tree::{ScmViewMode, is_root_truncated};
 use super::rail_git_worktrees::WorktreesState;
 use crate::popover::BoundsCell;
 use crate::ui::{line_width, toast};
-
-pub(super) const STILL_WORKING: &str = "Git is still working. Try again when it is done.";
-
-const NOT_SENT: &str = "The commit was not pushed, because you opened another project.";
 
 pub(super) struct CommitBox {
     pub(super) message: Entity<TextareaState>,
@@ -322,92 +312,6 @@ impl EditorRail {
         toast(&self.state, words, false, cx);
     }
 
-    pub(super) fn commit_root(
-        &mut self,
-        root_id: String,
-        message: String,
-        then: Option<Transport>,
-        stage_all_first: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if message.is_empty() || self.git.committing {
-            return;
-        }
-        if self.git.busy {
-            return toast(&self.state, STILL_WORKING, true, cx);
-        }
-        let state = self.state.read(cx);
-        let Some(root) = repository(state, &root_id) else {
-            return;
-        };
-        if has_conflicts(root) {
-            return toast(&self.state, CONFLICTS_LEFT, true, cx);
-        }
-        if let Some(sequence) = unfinished_sequence(root) {
-            let words = format!(
-                "The {} is not finished. Continue or abort it first.",
-                sequence.label()
-            );
-            return toast(&self.state, words, true, cx);
-        }
-        let stageable = root.changes.iter().filter(|change| is_unstaged(change));
-        let stageable: Vec<_> = stageable.map(|change| change.resource.clone()).collect();
-        let nothing_picked = !has_staged_changes(root) && !can_complete_merge(root);
-        let is_smart = state.is_editor_option_on("git.enableSmartCommit");
-        let stage_all_first =
-            stage_all_first || (nothing_picked && is_smart && !stageable.is_empty());
-        if nothing_picked && !stage_all_first {
-            if !stageable.is_empty() {
-                self.git.ask(root_id, Question::StageAll(then), cx);
-            } else {
-                toast(&self.state, "There are no changes to commit.", true, cx);
-            }
-            return;
-        }
-        let is_cut = is_root_truncated(root);
-        let next = then.zip(push_remote(root));
-        let project = state.active_project.as_ref().map(|it| it.id.clone());
-        let (done_root, committed_message) = (root_id.clone(), message.clone());
-        let started = self.run_git(
-            "Commit failed",
-            move |runtime, project_id| {
-                let left_out = if !stage_all_first || stageable.is_empty() {
-                    Ok(0)
-                } else if is_cut {
-                    runtime.git_stage_all_to_commit(project_id, &root_id)
-                } else {
-                    let action = GitFileMutationAction::Stage;
-                    runtime.git_change_files(project_id, &root_id, &stageable, action)
-                };
-                let left_out = left_out.map_err(|err| err.public_message())?;
-                runtime
-                    .git_commit(project_id, &root_id, &message)
-                    .map(|_| left_out)
-                    .map_err(|err| public_error::commit(&err))
-            },
-            move |rail, left_out, cx| {
-                rail.say_left_out(left_out, cx);
-                rail.clear_used_message(&done_root, &committed_message, cx);
-                let open = rail.state.read(cx).active_project.as_ref();
-                let is_open = open.map(|it| &it.id) == project.as_ref();
-                match next {
-                    Some((transport, remote)) if is_open => {
-                        rail.remote_transport(done_root, remote, transport, cx);
-                    }
-                    Some(_) => toast(&rail.state, NOT_SENT, true, cx),
-                    None => {}
-                }
-                let what = if stage_all_first { "all" } else { "staged" };
-                rail.say(format!("Committed {what} changes"), cx);
-            },
-            cx,
-        );
-        if started {
-            self.git.close_questions();
-            self.git.committing = true;
-        }
-    }
-
     pub(super) fn say_left_out(&mut self, left_out: usize, cx: &mut Context<Self>) {
         if left_out > 0 {
             let files = if left_out == 1 { "file" } else { "files" };
@@ -417,12 +321,6 @@ impl EditorRail {
                 ),
                 cx,
             );
-        }
-    }
-
-    pub(super) fn clear_used_message(&mut self, root_id: &str, used: &str, cx: &mut Context<Self>) {
-        if self.state.read(cx).commit_message(root_id).trim() == used {
-            self.set_commit_message(root_id, String::new(), cx);
         }
     }
 

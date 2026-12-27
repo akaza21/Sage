@@ -47,12 +47,12 @@ pub async fn switch_to_new_branch(
     }
     let start = from.map(|from| format!("refs/heads/{from}"));
     let mut args = vec!["switch", "-q", "--no-track", "-c", requested];
-    if let Some(from) = from {
-        if !has_local_branch(workspace, from).await? {
-            return Err(AppError::InvalidRequest(format!(
-                "There is no branch “{from}” any more."
-            )));
-        }
+    if let Some(from) = from
+        && !has_local_branch(workspace, from).await?
+    {
+        return Err(AppError::InvalidRequest(format!(
+            "There is no branch “{from}” any more."
+        )));
     }
     args.extend(start.as_deref());
     let switched = switch(workspace, &args, from.unwrap_or(requested)).await;
