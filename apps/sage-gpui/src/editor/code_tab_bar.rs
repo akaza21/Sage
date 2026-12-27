@@ -183,7 +183,7 @@ pub(super) fn render_revert_confirm_banner(
         document_button("code-revert-confirm", "Discard & Revert", revert, cx).danger(),
         document_button("code-revert-cancel", "Cancel", cancel, cx),
     ];
-    banner(words, NoticeTone::Failure, buttons, palette)
+    banner(words, NoticeTone::Warning, buttons, palette)
 }
 
 pub(super) fn infer_language(relative_path: &str) -> &'static str {

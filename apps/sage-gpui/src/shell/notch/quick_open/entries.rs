@@ -29,7 +29,7 @@ use crate::ui::Status;
 pub(super) const MAX_ROWS: usize = 200;
 const MATCHES_PER_FILE: usize = 4;
 
-pub(super) type Rails = HashMap<String, ChatRailStatusViewModel>;
+pub(super) type Rails = HashMap<String, Option<ChatRailStatusViewModel>>;
 
 #[derive(Clone, Default)]
 pub(super) struct Entry {
@@ -140,10 +140,13 @@ impl Entry {
         let done = state.settled_chat_ids();
         let now = now_millis();
         let entry = |hit: &ChatSearchHitRow| Self {
-            icon: Some(EntryIcon::Status(rails.get(&hit.chat_id).map(|rail| {
-                let rail = rail.with_open_request(open_request_attention(requests, &hit.chat_id));
-                Status::of_chat(Some(rail), done.contains(&hit.chat_id))
-            }))),
+            icon: Some(EntryIcon::Status(
+                rails.get(&hit.chat_id).copied().flatten().map(|rail| {
+                    let rail =
+                        rail.with_open_request(open_request_attention(requests, &hit.chat_id));
+                    Status::of_chat(Some(rail), done.contains(&hit.chat_id))
+                }),
+            )),
             label: hit.title.clone(),
             matches: find_case_insensitive_match_ranges(&hit.title, query),
             detail: hit.project_name.clone(),

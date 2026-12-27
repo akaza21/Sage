@@ -26,7 +26,7 @@ use super::rail_git_row_actions::NOT_ON_A_REMOTE;
 pub(super) const COMMIT_MENU: &str = "scm-commit-menu";
 const COMMIT_MENU_WIDTH: f32 = 220.0;
 pub(super) const MESSAGE_FONT_PX: f32 = 13.0;
-pub(super) const MESSAGE_SIDES_PX: f32 = 40.0;
+pub(super) const MESSAGE_SIDES_PX: f32 = 38.0;
 
 pub(super) fn render_commit(
     git: &GitRailState,

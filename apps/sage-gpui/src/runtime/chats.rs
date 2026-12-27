@@ -28,7 +28,7 @@ impl BackendRuntime {
     pub(crate) fn load_rail_statuses(
         &self,
         chats: impl IntoIterator<Item = (String, Vec<SageChatId>)>,
-    ) -> HashMap<String, ChatRailStatusViewModel> {
+    ) -> HashMap<String, Option<ChatRailStatusViewModel>> {
         self.inner.engine.load_rail_statuses(chats)
     }
 

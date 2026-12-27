@@ -68,7 +68,7 @@ impl WorkbenchState {
             };
             let _ = state.update(cx, |state, cx| {
                 for (project_id, chat) in finished {
-                    let end = ends.get(&chat.id).map(|rail| rail.status);
+                    let end = ends.get(&chat.id).and_then(|rail| Some((*rail)?.status));
                     state.notify_finished_turn(host_id, project_id, chat, end, cx);
                 }
                 cx.notify();

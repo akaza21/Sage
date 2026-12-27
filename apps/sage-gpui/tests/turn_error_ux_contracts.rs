@@ -58,7 +58,7 @@ fn a_turn_that_ended_early_says_why() {
             Kind::Other,
             "Used 4290 tokens in this turn",
             Failure,
-            "Turn couldn't finish",
+            "Could not finish the turn",
         ),
         (
             Kind::HarnessExited,

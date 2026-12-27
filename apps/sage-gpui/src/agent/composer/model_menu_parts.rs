@@ -189,7 +189,7 @@ pub(super) fn chosen_row(
     check_selector: String,
     palette: &SagePalette,
 ) -> Stateful<Div> {
-    let check = tinted_icon(IconName::Check, 13.0, palette.text_muted);
+    let check = tinted_icon(IconName::Check, 13.0, palette.accent);
     row.bg(palette.row_selected)
         .font_medium()
         .child(div().named(check_selector).child(check))

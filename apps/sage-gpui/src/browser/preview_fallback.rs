@@ -57,7 +57,7 @@ impl BrowserNavError {
             url: url.to_owned(),
             host: host_from_url(url),
             heading: "Browser engine not found".to_owned(),
-            detail: "Sage couldn't find Chromium, Chrome, or Edge on this machine.".to_owned(),
+            detail: "Sage could not find Chromium, Chrome, or Edge on this machine.".to_owned(),
             suggestions: vec![
                 "Install Microsoft Edge, Google Chrome, or Chromium",
                 "Use Open externally to view this page in your default browser",
@@ -96,7 +96,7 @@ impl BrowserNavError {
                 vec![CONNECTION, "Reloading the page in a moment"],
             ),
             _ if not_private => (
-                format!("Sage couldn't verify the security certificate for {label}."),
+                format!("Sage could not verify the security certificate for {label}."),
                 vec![
                     "Checking that the site address is correct",
                     "Checking your system date and time",

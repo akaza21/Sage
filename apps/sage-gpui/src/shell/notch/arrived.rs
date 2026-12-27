@@ -35,6 +35,7 @@ impl Notch {
             h_flex()
                 .debug_selector(|| "notch-project".into())
                 .min_w_0()
+                .overflow_hidden()
                 .gap(px(4.0))
                 .child(name)
                 .child(div().flex_shrink_0().mr(px(4.0)).child("·"))
