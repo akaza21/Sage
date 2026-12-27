@@ -388,15 +388,14 @@ impl WorkbenchState {
                         state.pending_send_turns.remove(&req.pending_key);
                         let draft_key = req.arrival.draft_key();
                         if let Some(snap) = state.pending_sends.remove(&req.pending_key) {
-                            if snap.chips.iter().any(|chip| chip.is_carried()) {
+                            if state.active_host_id() == host_id
+                                && snap.chips.iter().any(|chip| chip.is_carried())
+                            {
                                 state.continue_again(&req.selection, req.target_project_id);
                             }
                             state.pending_sends.insert(draft_key.to_owned(), snap);
                         }
-                        state
-                            .chat_selections
-                            .entry(draft_key.to_owned())
-                            .or_insert(req.selection);
+                        state.return_agent_choice(host_id, draft_key, req.selection);
                         let error = format!("Could not create chat. {}", err.public_message());
                         let box_is_shown = state.shows_composer()
                             && !state.message_box_is_covered()

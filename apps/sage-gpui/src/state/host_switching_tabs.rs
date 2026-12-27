@@ -177,6 +177,7 @@ impl WorkbenchState {
             active_chat_id: self.active_chat_id.take(),
             split_chats: self.split_chats.take(),
             harnesses: std::mem::take(&mut self.harnesses),
+            new_thread: self.take_new_thread(),
             selected_harness_id: self.selected_harness_id.take(),
             selected_model_id: self.selected_model_id.take(),
             selected_effort: self.selected_effort.take(),
@@ -206,6 +207,7 @@ impl WorkbenchState {
         self.active_chat_id = snap.active_chat_id;
         self.split_chats = snap.split_chats;
         self.harnesses = snap.harnesses;
+        self.restore_new_thread(snap.new_thread);
         self.selected_harness_id = snap.selected_harness_id;
         self.selected_model_id = snap.selected_model_id;
         self.selected_effort = snap.selected_effort;
@@ -222,5 +224,6 @@ impl WorkbenchState {
         self.editor_folders = snap.editor_folders;
         self.browser_tabs = snap.browser_tabs;
         self.chat_right_pane_tabs = snap.chat_right_pane_tabs;
+        self.refresh_new_thread_defaults();
     }
 }

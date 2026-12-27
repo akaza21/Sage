@@ -19,6 +19,7 @@ use sage_acp_protocol::contract::{
     RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageServerRequestId, SageTurnId,
 };
 use sage_acp_protocol::permissions::PermissionDecision;
+use sage_acp_store::PENDING_CAPABILITIES_JSON;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::harness::{HarnessDefinition, HarnessTransport};
 use sage_domain::project::{AgentRailChat, BootstrapSnapshot, ProjectListItem, ProjectSummary};
@@ -37,11 +38,13 @@ use sage_host_protocol::rpc::{
     BrowserTabSyncEvent, HostBrowserFailure, HostBrowserResultData, HostRequest, HostResponse,
     RemoteBrowserTabState, ResyncSnapshot,
 };
+use sage_host_runtime::LocalHostEngine;
 use sage_remote_transport::TransportError;
 use sage_remote_transport::session_wire::{
     BoxFuture, LengthPrefixedReader, LengthPrefixedWriter, TransportConnector, WireTransportStream,
 };
 use sage_remote_transport::ssh_transport::{read_ssh_wire_frame, write_ssh_wire_frame};
+use sage_ui_model::RailSessionStatus;
 use sage_workbench_store::{
     CleanupScope, IdleShutdownPolicy, RemoteHostOsKind, RemoteHostRecord, RemoteHostRoute,
     RemoteHostSshTarget, SavedThreadView,
@@ -51,8 +54,8 @@ use uuid::Uuid;
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{
-    Comparison, PendingSendTurn, PermissionTarget, RightPaneLens, SettingsSection, SurfacePage,
-    WorkbenchState, validate_desktop_external_url,
+    Comparison, NEW_THREAD_KEY, PendingSendTurn, PermissionTarget, RightPaneLens, SettingsSection,
+    SurfacePage, WorkbenchState, validate_desktop_external_url,
 };
 
 fn temp_dir(tag: &str) -> PathBuf {
@@ -365,11 +368,42 @@ fn surface_host_switchers_grouping_and_saved_view_contracts(cx: &mut TestAppCont
     assert!(vcx.debug_bounds(remote_lane).is_some());
 }
 
+fn agent(id: &str, binding_id: &str) -> HarnessDefinition {
+    HarnessDefinition {
+        id: id.into(),
+        name: id.into(),
+        description: "Test agent".into(),
+        install_state: "available".into(),
+        source: "builtin".into(),
+        transport: HarnessTransport::Acp,
+        binding_id: Some(binding_id.into()),
+        account_model_discovery: false,
+        access_modes: Vec::new(),
+        version: None,
+        version_checking: false,
+        bound_version: None,
+        characterisation: None,
+        unavailable_reason: None,
+        sign_in: None,
+        brand: None,
+        update: None,
+        latest_version: None,
+        requires_project_root: false,
+        resolved_path: None,
+        binary_source: None,
+        install_command: None,
+        update_command: None,
+        minimum_version: None,
+        config_dir_env_var: None,
+    }
+}
+
 struct MockRemoteConnector {
     host_id: HostInstanceId,
     recorded: Arc<Mutex<Vec<HostRequest>>>,
     snap: ResyncSnapshot,
     active_tabs: Arc<Mutex<Vec<RemoteBrowserTabState>>>,
+    engine: Option<Arc<LocalHostEngine>>,
 }
 
 impl TransportConnector for MockRemoteConnector {
@@ -378,6 +412,7 @@ impl TransportConnector for MockRemoteConnector {
         let recorded = Arc::clone(&self.recorded);
         let snap = self.snap.clone();
         let active_tabs = Arc::clone(&self.active_tabs);
+        let engine = self.engine.clone();
         Box::pin(async move {
             let (client_io, server_io) = tokio::io::duplex(256 * 1024);
             let (mut sr, mut sw) = tokio::io::split(server_io);
@@ -422,6 +457,15 @@ impl TransportConnector for MockRemoteConnector {
                                 HostRequest::ResyncSnapshot { .. } => {
                                     let mut out = snap.clone();
                                     out.active_browser_tabs = active_tabs.lock().unwrap().clone();
+                                    if let Some(engine) = &engine {
+                                        let now = engine
+                                            .dispatch("this-computer", HostRequest::Bootstrap)
+                                            .await;
+                                        let Ok(HostResponse::Bootstrap(now)) = now else {
+                                            panic!("the remote lists its chats");
+                                        };
+                                        out.bootstrap = *now;
+                                    }
                                     Ok(HostResponse::ResyncSnapshot(Box::new(out)))
                                 }
                                 HostRequest::SendPrompt {
@@ -439,7 +483,10 @@ impl TransportConnector for MockRemoteConnector {
                                 HostRequest::ListOpenRequests => {
                                     Ok(HostResponse::OpenRequests(vec![]))
                                 }
-                                _ => Ok(HostResponse::Ack),
+                                other => match &engine {
+                                    Some(engine) => engine.dispatch("this-computer", other).await,
+                                    None => Ok(HostResponse::Ack),
+                                },
                             };
                             let _ = write_ssh_wire_frame(
                                 &mut sw,
@@ -517,33 +564,7 @@ fn connected_remote_prompt_permission_and_browser_mcp_contracts(cx: &mut TestApp
         },
         open_requests: Vec::new(),
         visible_pages: Vec::new(),
-        harnesses: vec![HarnessDefinition {
-            id: "codex".into(),
-            name: "Codex".into(),
-            description: "Codex test harness".into(),
-            install_state: "available".into(),
-            source: "builtin".into(),
-            transport: HarnessTransport::Acp,
-            binding_id: Some("codex-acp".into()),
-            account_model_discovery: false,
-            access_modes: Vec::new(),
-            version: None,
-            version_checking: false,
-            bound_version: None,
-            characterisation: None,
-            unavailable_reason: None,
-            sign_in: None,
-            brand: None,
-            update: None,
-            latest_version: None,
-            requires_project_root: false,
-            resolved_path: None,
-            binary_source: None,
-            install_command: None,
-            update_command: None,
-            minimum_version: None,
-            config_dir_env_var: None,
-        }],
+        harnesses: vec![agent("codex", "codex-acp")],
         repo_state: None,
         active_browser_tabs: Vec::new(),
         event_log_id: Uuid::new_v4(),
@@ -554,6 +575,7 @@ fn connected_remote_prompt_permission_and_browser_mcp_contracts(cx: &mut TestApp
         recorded: Arc::clone(&recorded),
         snap,
         active_tabs,
+        engine: None,
     });
     rt.tokio_handle()
         .block_on(rt.connect_test_remote_session(rec, conn))
@@ -774,4 +796,156 @@ fn connected_remote_prompt_permission_and_browser_mcp_contracts(cx: &mut TestApp
             ..
         }
     )));
+}
+
+fn seed_turn(rt: &BackendRuntime, project: &str, chat: &str, binding: &str, state: &str) {
+    let conn = rt.engine().database().write_connection().unwrap();
+    conn.execute_batch(&format!(
+        "PRAGMA foreign_keys=OFF;
+         INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,
+           external_session_id,capabilities_json,state,residency,legacy,revision,
+           projection_revision,created_at,updated_at)
+         VALUES('s-{chat}','{project}','{chat}',1,'{binding}',printf('%064d',0),'ext',
+           '{PENDING_CAPABILITIES_JSON}','ready','cold',0,1,0,1,1);
+         INSERT INTO chat_session_heads(project_id,chat_id,session_id,installed_revision,
+           installed_at) VALUES('{project}','{chat}','s-{chat}',0,1);
+         INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,
+           client_intent_id,state,delivery_state,revision,created_at,updated_at,terminal_at)
+         VALUES('t-{chat}','{project}','{chat}','s-{chat}',1,1,'t-{chat}','{state}',
+           'correlated',1,5,5,IIF('{state}'='running',NULL,5));
+         PRAGMA foreign_keys=ON;"
+    ))
+    .unwrap();
+}
+
+#[gpui::test]
+fn replies_and_new_threads_keep_the_agents_of_each_computer(cx: &mut TestAppContext) {
+    cx.background_executor.allow_parking();
+    let scripted = || agent("scripted", "scripted-acp");
+    let second = || agent("second", "second-acp");
+    let here = || vec![scripted(), agent("third", "third-acp")];
+    let cases = [
+        (vec![second()], true),
+        (vec![scripted(), second()], true),
+        (vec![scripted()], false),
+    ];
+    for (remote_agents, sends) in cases {
+        for (opened_before, stays_open) in [(false, false), (true, false), (true, true)] {
+            let [dir, far_dir] = ["here", "there"].map(temp_dir);
+            let [repo, far_repo] = [dir.join("repo"), far_dir.join("repo")];
+            fs::create_dir_all(&repo).unwrap();
+            fs::create_dir_all(&far_repo).unwrap();
+            let rt = BackendRuntime::open_in(dir.clone()).unwrap();
+            let _guard = RuntimeGuard(rt.clone(), dir);
+            let far = BackendRuntime::open_in(far_dir.clone()).unwrap();
+            let _far_guard = RuntimeGuard(far.clone(), far_dir);
+            rt.create_project(&repo).unwrap();
+            let far_project = far.create_project(&far_repo).unwrap().project.unwrap().id;
+            let chat = far.create_chat(&far_project).unwrap();
+            seed_turn(&far, &far_project, &chat, "second-acp", "completed");
+
+            let iid = HostInstanceId::new();
+            let rec = sample_record(iid, "Linux box");
+            rt.upsert_remote_host(rec.clone()).unwrap();
+            let recorded = Arc::new(Mutex::new(Vec::new()));
+            let snap = ResyncSnapshot {
+                bootstrap: far.bootstrap().unwrap(),
+                open_requests: Vec::new(),
+                visible_pages: Vec::new(),
+                harnesses: remote_agents.clone(),
+                repo_state: None,
+                active_browser_tabs: Vec::new(),
+                event_log_id: Uuid::new_v4(),
+                event_seq: 1,
+            };
+            let conn = Arc::new(MockRemoteConnector {
+                host_id: iid,
+                recorded: Arc::clone(&recorded),
+                snap: snap.clone(),
+                active_tabs: Arc::default(),
+                engine: Some(far.engine().clone()),
+            });
+            rt.tokio_handle()
+                .block_on(rt.connect_test_remote_session(rec, conn))
+                .unwrap();
+            let settle = |cx: &mut TestAppContext| {
+                for _ in 0..40 {
+                    cx.run_until_parked();
+                    cx.executor().advance_clock(Duration::from_millis(100));
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            };
+
+            let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+            state.update(cx, |s, cx| {
+                s.refresh_host_registry();
+                s.harnesses = here();
+                s.selected_harness_id = Some("scripted".into());
+                s.choose_new_thread_project(None, cx);
+                s.select_harness_for_chat(NEW_THREAD_KEY, "third".into(), cx);
+                s.apply_remote_resync_snapshot(iid, snap, cx);
+            });
+            settle(cx);
+            state.read_with(cx, |s, _| {
+                let row = s.thread_of_chat(&chat).expect("listed from the start");
+                assert!(row.rail.is_some(), "its state is known before a new turn");
+            });
+            if opened_before {
+                state.update(cx, |s, cx| s.switch_host(HostId::Remote(iid), cx));
+                settle(cx);
+                state.update(cx, |s, cx| {
+                    assert_eq!(s.new_thread_target_gone(), None);
+                    let agent = s.selection_for_chat(NEW_THREAD_KEY).harness_id;
+                    assert!(
+                        remote_agents
+                            .iter()
+                            .any(|it| Some(&it.id) == agent.as_ref())
+                    );
+                    s.choose_new_thread_project(Some(&far_project), cx);
+                    s.select_chat(chat.clone(), cx);
+                });
+                settle(cx);
+            }
+            if opened_before && !stays_open {
+                let started_there = far.create_chat(&far_project).unwrap();
+                seed_turn(&far, &far_project, &started_there, "second-acp", "running");
+                state.update(cx, |s, cx| s.switch_host(HostId::Local, cx));
+                settle(cx);
+                state.read_with(cx, |s, _| {
+                    let row = s.thread_of_chat(&started_there).expect("listed at once");
+                    let status = row.rail.map(|rail| rail.status);
+                    assert_eq!(status, Some(RailSessionStatus::Working));
+                    assert!(s.new_thread_project().is_none(), "no project was chosen");
+                    let agent = s.selection_for_chat(NEW_THREAD_KEY).harness_id;
+                    assert_eq!(agent.as_deref(), Some("third"));
+                });
+            }
+            state.update(cx, |s, cx| {
+                if !stays_open {
+                    s.harnesses = here();
+                }
+                s.selected_harness_id = Some("scripted".into());
+                s.reply_to_thread(&far_project, &chat, "Go on".into(), cx);
+            });
+            settle(cx);
+            let sent: Vec<_> = (recorded.lock().unwrap().iter())
+                .filter_map(|request| match request {
+                    HostRequest::SendPrompt {
+                        chat_id,
+                        binding_id,
+                        ..
+                    } => Some((chat_id.clone(), binding_id.clone())),
+                    _ => None,
+                })
+                .collect();
+            let kept = state.read_with(cx, |s, _| s.restored_drafts.get(&chat).cloned());
+            if sends {
+                assert_eq!(sent, [(chat.clone(), "second-acp".into())]);
+                assert_eq!(kept, None);
+            } else {
+                assert!(sent.is_empty(), "never another agent: {sent:?}");
+                assert_eq!(kept.as_deref(), Some("Go on"));
+            }
+        }
+    }
 }

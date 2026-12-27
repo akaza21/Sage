@@ -5,6 +5,7 @@ use gpui::Context;
 use sage_acp_protocol::session_config::{ConfigKind, SessionConfig};
 use sage_acp_store::AcpChatPage;
 use sage_domain::harness::{HarnessDefinition, ModelOption};
+use sage_host_protocol::id::HostId;
 
 use super::{
     ChatComposerSelection, DRAFT_CHAT_KEY, MAX_CHAT_SELECTIONS, NEW_THREAD_KEY, WorkbenchState,
@@ -84,14 +85,50 @@ impl WorkbenchState {
 
     pub fn harness_for_chat(&self, chat_key: &str) -> Option<&HarnessDefinition> {
         let sel = self.selection_for_chat(chat_key);
-        sel.harness_id
-            .as_deref()
-            .and_then(|id| self.harnesses.iter().find(|h| h.id == id))
-            .or_else(|| self.selected_harness())
+        self.harness_of_chat(chat_key, sel.harness_id.as_deref())
+    }
+
+    pub(super) fn harness_of_chat(
+        &self,
+        chat_key: &str,
+        harness_id: Option<&str>,
+    ) -> Option<&HarnessDefinition> {
+        let host_id = self.host_id_for_chat(chat_key);
+        let chosen =
+            harness_id.and_then(|id| self.harnesses_on(host_id).iter().find(|h| h.id == id));
+        chosen.or_else(|| {
+            self.selected_harness()
+                .filter(|_| host_id == self.active_host_id())
+        })
+    }
+
+    pub(super) fn lost_agent_of_loaded_chat(&mut self, chat_id: &str) -> bool {
+        self.seed_chat_selection_from_page(chat_id);
+        let loaded = self.chat_pages.get(chat_id);
+        let has_run = loaded.is_some_and(|it| it.page.current_or_last_session().is_some());
+        let chosen = self.selection_for_chat(chat_id).harness_id;
+        let host_id = self.host_id_for_chat(chat_id);
+        let mut agents = self.harnesses_on(host_id).iter();
+        has_run && !agents.any(|agent| Some(&agent.id) == chosen.as_ref())
+    }
+
+    pub(super) fn agent_missing_message(&self, host_id: HostId) -> String {
+        let host = self.host_display_name(&host_id);
+        format!(
+            "The agent of this chat is not available on {host}. Open the chat to choose another one."
+        )
     }
 
     pub(super) fn seed_chat_selection_from_page(&mut self, chat_id: &str) {
         if self.chat_selections.contains_key(chat_id) {
+            let page = self.chat_pages.get(chat_id).map(|loaded| &loaded.page);
+            let own = page.and_then(|page| self.selection_from_page(page, false));
+            if let Some(selection) = self.chat_selections.get_mut(chat_id) {
+                selection.harness_id = selection
+                    .harness_id
+                    .take()
+                    .or(own.and_then(|it| it.harness_id));
+            }
             self.adopt_reported_model(chat_id);
             return;
         }
@@ -137,10 +174,9 @@ impl WorkbenchState {
         read_persisted: bool,
     ) -> Option<ChatComposerSelection> {
         let session = page.current_or_last_session()?;
-        let harness_id = super::composer::resolve_harness_id_for_binding(
-            &self.harnesses,
-            session.binding_id.as_str(),
-        );
+        let host_id = self.host_id_for_chat(page.chat_id.as_str());
+        let harness_id =
+            resolve_harness_id_for_binding(self.harnesses_on(host_id), session.binding_id.as_str());
         let config = page
             .session_config
             .as_ref()
@@ -153,7 +189,7 @@ impl WorkbenchState {
         let access_mode = read_persisted
             .then(|| {
                 let meta = self.runtime.saved_chat_selection_meta(
-                    self.active_host_id(),
+                    host_id,
                     page.project_id.as_str(),
                     page.chat_id.as_str(),
                 );

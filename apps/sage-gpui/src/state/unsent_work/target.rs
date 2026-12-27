@@ -1,3 +1,4 @@
+use sage_host_protocol::id::HostId;
 use serde_json::{Value, json};
 
 use super::body::text;
@@ -43,18 +44,29 @@ impl WorkbenchState {
         }
     }
 
-    pub(super) fn restore_new_thread_target(&mut self, body: &str) {
+    pub(super) fn restore_new_thread_target(&mut self, host_id: HostId, body: &str) {
         let Ok(saved) = serde_json::from_str::<Value>(body) else {
             return;
         };
+        let is_active = host_id == self.active_host_id();
+        let mut target = if is_active {
+            self.take_new_thread()
+        } else {
+            std::mem::take(&mut self.hosts.workspaces.entry_mut(host_id).new_thread)
+        };
         if let Some(project) = saved["project"].as_object() {
-            self.new_thread.chosen_project = Some(project.get("id").and_then(text));
+            target.chosen_project = Some(project.get("id").and_then(text));
         }
         if let Some(agent) = read_agent(&saved["agent"]) {
-            self.chat_selections
-                .insert(NEW_THREAD_KEY.to_owned(), agent);
+            target.selections.retain(|(key, _)| *key != NEW_THREAD_KEY);
+            target.selections.push((NEW_THREAD_KEY, agent));
         }
-        self.new_thread.own_selection = read_agent(&saved["own_agent"]);
+        target.own_selection = read_agent(&saved["own_agent"]);
+        if is_active {
+            self.restore_new_thread(target);
+        } else {
+            self.hosts.workspaces.entry_mut(host_id).new_thread = target;
+        }
     }
 }
 

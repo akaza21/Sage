@@ -13,6 +13,7 @@ use crate::ui::Status;
 
 mod list;
 mod names;
+mod remote;
 mod rename_move;
 mod row;
 mod side_thread;

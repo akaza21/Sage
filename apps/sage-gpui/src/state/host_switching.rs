@@ -34,6 +34,9 @@ impl WorkbenchState {
         }
         self.flush_editor_tabs();
         self.cancel_editor_tabs_save_task();
+        if let HostId::Remote(iid) = outgoing_id {
+            self.keep_listed_remote_threads(iid);
+        }
         let mut outgoing_snap = self.take_active_host_workspace();
         if outgoing_id == HostId::Local && self.runtime.has_project_switch_in_flight() {
             outgoing_snap.rail_dirty = true;
@@ -48,6 +51,12 @@ impl WorkbenchState {
             incoming.chat_pages.remove(cid);
         }
         self.restore_active_host_workspace(incoming);
+        self.async_refresh.threads.all_changed();
+        if let HostId::Remote(iid) = outgoing_id
+            && self.runtime.is_remote_host_connected(iid)
+        {
+            self.spawn_remote_resync(iid, cx);
+        }
 
         self.subagent_stack.clear();
         self.return_thread = None;
@@ -303,6 +312,7 @@ impl WorkbenchState {
             }
             self.reconcile_remote_browser_tabs(iid, &snap.active_browser_tabs, cx);
             self.ensure_thread_list(cx);
+            self.load_unread_remote_threads(iid, cx);
         }
     }
 

@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use sage_host_protocol::id::HostInstanceId;
+use sage_host_protocol::id::{HostId, HostInstanceId};
 
 use super::{
     ATTACHMENT, CHIP, COMMIT_MESSAGE, HOST, QUEUED, TARGET, TEXT, TEXT_TYPED_DURING_SEND, UNKNOWN,
@@ -51,7 +51,7 @@ impl WorkbenchState {
             &local_rows,
             &[DRAFT_CHAT_KEY, NEW_THREAD_KEY],
         );
-        self.apply_restored_rows(&local_rows, &kept, &sent);
+        self.apply_restored_rows(self.active_host_id(), &local_rows, &kept, &sent);
         let keys = local_rows.into_iter().map(|row| (row.chat_id, row.part));
         self.async_refresh
             .unsent
@@ -130,7 +130,7 @@ impl WorkbenchState {
                 }
             }
         }
-        self.apply_restored_rows(&host_rows, &kept, &sent);
+        self.apply_restored_rows(HostId::Remote(iid), &host_rows, &kept, &sent);
         // Only track restored rows in `saved`; leave unknown/unseen remote chats untouched
         // so the next save cycle does not delete drafts whose chat was not in the bootstrap list.
         let keys = host_rows
@@ -145,6 +145,7 @@ impl WorkbenchState {
 
     fn apply_restored_rows(
         &mut self,
+        host_id: HostId,
         rows: &[sage_workbench_store::UnsentWorkRow],
         kept: &HashSet<String>,
         sent: &HashSet<(String, String)>,
@@ -179,12 +180,13 @@ impl WorkbenchState {
         for (chat, part, body) in restored {
             let id = part.strip_prefix(QUEUED).unwrap_or_default();
             let images = images.remove(&(chat, id)).unwrap_or_default();
-            self.restore_unsent_part(chat, part, body, images);
+            self.restore_unsent_part(host_id, chat, part, body, images);
         }
     }
 
     fn restore_unsent_part(
         &mut self,
+        host_id: HostId,
         chat: &str,
         part: &str,
         body: &str,
@@ -197,7 +199,7 @@ impl WorkbenchState {
         }
         .to_owned();
         if part == TARGET && chat == NEW_THREAD_KEY {
-            self.restore_new_thread_target(body);
+            self.restore_new_thread_target(host_id, body);
         } else if part == TARGET {
             self.restore_unsent_agent(chat, body);
         } else if part == TEXT || part == TEXT_TYPED_DURING_SEND {

@@ -213,7 +213,9 @@ mod tests {
             let service = AcpService::new(fixture.database.clone()).unwrap();
             let binding = sage_acp_protocol::intent::BindingId::new("id", CLAUDE_SDK_BINDING_ID);
             let binding = binding.unwrap();
-            let program = fixture.root.join("claude");
+            let program = fixture
+                .root
+                .join(format!("claude{}", std::env::consts::EXE_SUFFIX));
             let mut owner = fixture.owner();
             for version in versions {
                 std::fs::write(&program, version).unwrap();
