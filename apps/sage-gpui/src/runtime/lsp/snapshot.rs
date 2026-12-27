@@ -1,7 +1,6 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -16,6 +15,7 @@ use sage_lsp::{
 use sage_workbench_store::{EditorSettings, EditorValue, SettingsStore};
 
 const MAX_EXTERNAL_DEFS: usize = 64;
+const PROBE_PAUSE: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, Default)]
 pub struct LspDownloadState {
@@ -35,20 +35,29 @@ pub struct LspCatalogEntry {
     pub running: bool,
     pub starting: bool,
     pub start_error: Option<String>,
+    pub is_program_unusable: bool,
+    pub is_removing: bool,
     pub rss_bytes: Option<u64>,
     pub download: Option<LspDownloadState>,
 }
 
 impl LspCatalogEntry {
     pub fn offers_install(&self) -> bool {
-        let is_missing = self.installed_path.is_none() || self.start_error.is_some();
+        let is_missing = self.installed_path.is_none() || self.is_program_unusable;
         is_missing
             && !self.running
+            && !self.is_removing
             && matches!(
                 self.spec.install,
                 InstallMethod::GithubReleaseArchive { .. }
             )
     }
+}
+
+#[derive(Debug, Clone)]
+pub struct StartError {
+    pub reason: String,
+    pub is_program_unusable: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -57,8 +66,9 @@ pub struct LspUiSnapshot {
     pub overrides: HashMap<ServerId, (Option<String>, bool)>,
     pub installed: HashMap<ServerId, (Option<PathBuf>, bool)>,
     pub starting: HashSet<ServerKey>,
-    pub start_errors: HashMap<ServerKey, String>,
-    pub rust_analyzer_error: Option<String>,
+    pub removing: HashSet<ServerId>,
+    pub start_errors: HashMap<ServerKey, StartError>,
+    pub rust_analyzer_errors: HashMap<ServerKey, String>,
     pub project_opt_ins: HashSet<ServerKey>,
     pub downloads: HashMap<ServerId, LspDownloadState>,
 }
@@ -68,7 +78,7 @@ impl LspUiSnapshot {
         self.installed.insert(id, found);
         self.start_errors.retain(|key, _| key.server_id != id);
         if id == ServerId::RustAnalyzer {
-            self.rust_analyzer_error = None;
+            self.rust_analyzer_errors.clear();
         }
     }
 
@@ -107,6 +117,11 @@ pub(super) fn resolve_installed_pair(
     (installed_path, managed)
 }
 
+pub(super) fn rust_analyzer_key(project: Option<&Path>) -> ServerKey {
+    let root = project.map_or_else(std::env::temp_dir, Path::to_path_buf);
+    ServerKey::new(&root, ServerId::RustAnalyzer)
+}
+
 pub(super) fn collect_installed_map(
     paths: &LspPaths,
     overrides: &HashMap<ServerId, (Option<String>, bool)>,
@@ -121,24 +136,24 @@ pub(super) fn collect_installed_map(
 }
 
 #[derive(Default)]
-pub(super) struct ProbeGate {
-    in_flight: AtomicBool,
-    last_done: Mutex<Option<Instant>>,
-}
+pub(super) struct ProbeGate(Mutex<HashMap<Option<ServerKey>, Option<Instant>>>);
 
 impl ProbeGate {
-    pub(super) fn try_begin(&self, force: bool) -> bool {
-        if !force && lock(&self.last_done).is_some_and(|t| t.elapsed() < Duration::from_secs(2)) {
-            return false;
+    pub(super) fn try_begin(&self, checked: &Option<ServerKey>, force: bool) -> bool {
+        let mut done = lock(&self.0);
+        done.retain(|_, at| at.is_none_or(|at| at.elapsed() < PROBE_PAUSE));
+        match done.get(checked) {
+            Some(Some(_)) if !force => false,
+            Some(None) => false,
+            _ => {
+                done.insert(checked.clone(), None);
+                true
+            }
         }
-        self.in_flight
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_ok()
     }
 
-    pub(super) fn finish(&self) {
-        *lock(&self.last_done) = Some(Instant::now());
-        self.in_flight.store(false, Ordering::Release);
+    pub(super) fn finish(&self, checked: Option<ServerKey>) {
+        lock(&self.0).insert(checked, Some(Instant::now()));
     }
 }
 
@@ -336,6 +351,10 @@ pub(super) fn build_catalog_entry(
     let (custom_path, enabled) = snap.overrides.get(&id).cloned().unwrap_or((None, true));
     let (installed_path, managed_installed) =
         snap.installed.get(&id).cloned().unwrap_or((None, false));
+    let failed = key.as_ref().and_then(|k| snap.start_errors.get(k));
+    let unusable = (id == ServerId::RustAnalyzer)
+        .then(|| snap.rust_analyzer_errors.get(&rust_analyzer_key(ws)))
+        .flatten();
     LspCatalogEntry {
         spec: spec_for(id),
         installed_path,
@@ -347,14 +366,14 @@ pub(super) fn build_catalog_entry(
             .is_some_and(|k| snap.project_opt_ins.contains(k)),
         running: info.is_some(),
         starting: key.as_ref().is_some_and(|k| snap.starting.contains(k)),
-        start_error: key
-            .and_then(|k| snap.start_errors.get(&k))
-            .or(snap
-                .rust_analyzer_error
-                .as_ref()
-                .filter(|_| id == ServerId::RustAnalyzer))
+        start_error: failed
+            .map(|failed| &failed.reason)
+            .or(unusable)
             .filter(|_| info.is_none())
             .cloned(),
+        is_program_unusable: unusable.is_some()
+            || failed.is_some_and(|failed| failed.is_program_unusable),
+        is_removing: snap.removing.contains(&id),
         rss_bytes: info.and_then(|i| i.rss_bytes),
         download: snap.downloads.get(&id).cloned(),
     }

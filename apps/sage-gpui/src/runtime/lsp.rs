@@ -33,9 +33,11 @@ use self::helpers::{
 use self::snapshot::{
     DiagCountsCache, ProbeGate, ReadOnlyDefRegistry, build_catalog_entry, build_server_override,
     load_manager_overrides, parse_mode_from_editor_settings, pick_preferred_lsp,
-    resolve_installed_pair, update_snapshot,
+    resolve_installed_pair, rust_analyzer_key, update_snapshot,
 };
-pub use self::snapshot::{LspCatalogEntry, LspDownloadState, LspUiSnapshot, parse_lsp_mode};
+pub use self::snapshot::{
+    LspCatalogEntry, LspDownloadState, LspUiSnapshot, StartError, parse_lsp_mode,
+};
 use super::{BackendEvent, RuntimeEvent};
 
 const LSP_RUNTIME_EVENTS_CAP: usize = 256;
@@ -205,13 +207,23 @@ impl LspRuntime {
         );
     }
 
-    pub fn refresh_installed_async(&self, force: bool) {
+    pub fn refresh_installed_async(&self, project: Option<&Path>) {
+        self.refresh_installed(Some(rust_analyzer_key(project)), true);
+    }
+
+    pub fn refresh_installed_for(&self, ws: &Path, id: ServerId) {
+        let checked = (id == ServerId::RustAnalyzer).then(|| rust_analyzer_key(Some(ws)));
+        self.refresh_installed(checked, false);
+    }
+
+    fn refresh_installed(&self, checked: Option<ServerKey>, force: bool) {
         spawn_refresh_installed(
             &self.paths,
             &self.snapshot,
             &self.probe_gate,
             &self.events_tx,
             &self.tokio,
+            checked,
             force,
         );
     }
@@ -262,9 +274,7 @@ impl LspRuntime {
         self.manager.set_shown_workspaces(roots);
     }
     pub fn set_editor_active(&self, active: bool) {
-        let mgr = Arc::clone(&self.manager);
-        self.tokio
-            .spawn(async move { mgr.set_editor_active(active).await });
+        self.manager.set_editor_active(active);
     }
     pub async fn reap_idle_servers(&self) -> usize {
         self.manager.reap_idle_servers().await
@@ -292,7 +302,7 @@ impl LspRuntime {
         let key = ServerKey::new(&ws, id);
         {
             let mut guard = lock(&self.snapshot);
-            if guard.starting.contains(&key) && !stop_first {
+            if guard.removing.contains(&id) || (guard.starting.contains(&key) && !stop_first) {
                 return;
             }
             let mut next = (**guard).clone();

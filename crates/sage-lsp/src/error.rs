@@ -60,3 +60,12 @@ pub enum LspError {
     #[error("SHA-256 mismatch: expected {expected}, got {actual}")]
     DigestMismatch { expected: String, actual: String },
 }
+
+impl LspError {
+    pub(crate) const fn is_program_unusable(&self) -> bool {
+        matches!(
+            self,
+            Self::BinaryNotFound { .. } | Self::StoppedEarly { .. } | Self::Containment { .. }
+        )
+    }
+}
