@@ -6,8 +6,8 @@ use gpui::{
 };
 use gpui_component::{IconName, h_flex};
 use sage_acp_protocol::intent::user_input::{UserInputAnswers, UserInputRequest, UserInputUrl};
-use sage_acp_protocol::lifecycle::ServerRequestState;
-use sage_acp_store::{ItemContent, ItemProjection};
+use sage_acp_protocol::lifecycle::{ServerRequestState, ToolState, TurnState};
+use sage_acp_store::{ItemContent, ItemProjection, TurnProjection};
 
 use super::approval::latest_pending_permission_item;
 use crate::state::{LoadedChat, PermissionTarget, WorkbenchState};
@@ -36,6 +36,28 @@ impl RequestOutcome {
             ServerRequestState::Cancelled => Self::Cancelled,
         }
     }
+}
+
+pub(super) fn ended_after_denial(turn: &TurnProjection) -> bool {
+    let is_quiet = |item: &&ItemProjection| {
+        matches!(item.content, ItemContent::ThoughtSummary { .. })
+            || item.tool_state == Some(ToolState::Declined)
+                && !matches!(item.content, ItemContent::PermissionRequest { .. })
+    };
+    let items = turn.items.as_slice().iter();
+    let last = items
+        .filter(|item| !is_quiet(item))
+        .max_by_key(|item| item.ordinal);
+    turn.state == TurnState::Completed
+        && matches!(
+            last.map(|item| &item.content),
+            Some(ItemContent::PermissionRequest {
+                state: ServerRequestState::ResolvedDeclined,
+                is_plan_approval: false,
+                user_input: None,
+                ..
+            })
+        )
 }
 
 pub(super) fn pending_permission_count(loaded: &LoadedChat) -> usize {

@@ -703,6 +703,66 @@ fn a_command_that_cannot_be_shown_is_denied_unless_the_user_chooses(cx: &mut Tes
 }
 
 #[gpui::test]
+fn a_chat_says_when_the_agent_stopped_without_a_word_after_deny(cx: &mut TestAppContext) {
+    let (_folder, rt, mut page) = empty_chat();
+    let request = |answer| {
+        let mut request = asks("request", ToolCategory::Execute, "Run a command");
+        if let ItemContent::PermissionRequest { state, .. } = &mut request {
+            *state = answer;
+        }
+        (None, request)
+    };
+    let says = |role, text: &str| {
+        let text = words(text);
+        (
+            None,
+            ItemContent::Text {
+                role,
+                text,
+                phase: None,
+            },
+        )
+    };
+    let thought = || {
+        let thought = ItemContent::ThoughtSummary {
+            summary: words("The user said no"),
+            duration_ms: None,
+            estimated_tokens: None,
+        };
+        (None, thought)
+    };
+    let denied = || request(ServerRequestState::ResolvedDeclined);
+    let answer = || says(TextRole::Assistant, "I could not run it.");
+    let cases = [
+        (true, TurnState::Completed, vec![denied()]),
+        (
+            true,
+            TurnState::Completed,
+            vec![answer(), denied(), thought()],
+        ),
+        (false, TurnState::Completed, vec![denied(), answer()]),
+        (
+            false,
+            TurnState::Completed,
+            vec![denied(), request(ServerRequestState::ResolvedAllowed)],
+        ),
+        (false, TurnState::Cancelled, vec![denied()]),
+        (false, TurnState::Running, vec![denied()]),
+    ];
+    let turns = cases.map(|(shown, state, items)| (shown, turn(&page, 1, state, items)));
+    page.turns = BoundedVec::new("turns", vec![turns[0].1.clone()]).unwrap();
+    let (state, vcx) = show_chat(cx, rt, page);
+    for (nth, (shown, turn)) in turns.into_iter().enumerate() {
+        update_turns(&state, vcx, vec![turn]);
+        assert_eq!(
+            vcx.debug_bounds("ended-after-denial").is_some(),
+            shown,
+            "case {nth}"
+        );
+    }
+}
+
+#[gpui::test]
 fn only_a_plan_is_reviewed_as_a_plan_and_only_the_users_words_are_shown_as_theirs(
     cx: &mut TestAppContext,
 ) {

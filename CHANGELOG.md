@@ -117,7 +117,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - When an agent ends before it can take your message, the error quotes what the agent wrote about it, shortened and without secrets. Before, it only said that the agent could not start.
 - A turn that Claude Code ends with an error shows the reason. Before, it could repeat the answer that already stood above.
-- `Deny` tells Antigravity and OpenCode that only this action was refused, so they can go on or explain. Before, their turn ended without a word. The action stays refused.
+- `Deny` tells Antigravity and OpenCode that only this action was refused, not that the whole turn was stopped. When an agent still ends without a word after it, the chat says so. The action stays refused.
 - A project with two folders says that Claude Code, Codex and Pi work with one folder only, and names agents that take several. Before, it said that the folder was unavailable.
 - The line "Claude Code's automatic review denied ..." goes away with your next message.
 - An answer that ends while its chat is open is marked as read. Before, the blue dot could stay beside the open chat.
