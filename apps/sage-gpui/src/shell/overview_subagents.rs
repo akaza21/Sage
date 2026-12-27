@@ -120,11 +120,7 @@ fn render_subagent(
         .rounded(px(7.0))
         .aria_label(format!("{}, {status}", sub.role_label))
         .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
-        .child(status_mark(
-            SharedString::from(format!("ov-sub-mark-{}", sub.item_id)),
-            Status::of_subagent(sub.ui_state),
-            &palette,
-        ))
+        .child(status_mark(Status::of_subagent(sub.ui_state), &palette))
         .child(row_label(sub.role_label.clone(), palette))
         .when(host_id.is_remote() && !is_stalled, |r| {
             let dot = if host_connected {

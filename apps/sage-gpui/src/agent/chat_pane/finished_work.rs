@@ -118,11 +118,7 @@ fn render_review(
         .items_start()
         .p(px(14.0))
         .gap(px(10.0))
-        .child(status_label(
-            SharedString::from(format!("review-status-{slot_tag}")),
-            Status::Review,
-            palette,
-        ))
+        .child(status_label(Status::Review, palette))
         .child(
             words(
                 15.0,

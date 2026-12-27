@@ -83,7 +83,7 @@ Keyboard: `Tab` in the message box goes on to its buttons (attach, model, access
 | This computer, another computer | `Laptop`, `Cpu` |
 
 - **Color:** amber waits for you, blue is working, red failed, green is done, grey is stopped or offline. Counts of code problems keep `CircleX`, as in RS Code.
-- **Motion:** the turning `LoaderCircle` of `status_mark` is work that runs, such as a thread, an answer or a check. The ring of `render_spinner` is Sage waiting for something.
+- **Motion:** the turning `LoaderCircle` of `status_mark` is work that runs, such as a thread, an answer or a check. It turns inside the painted scene (`with_timed_transformation`), so the page around it is not drawn again. The ring of `render_spinner` is Sage waiting for something.
 - **Text:** sentences for empty, loading and failed states are `12px`. Sage says "Could not …" when something failed, "Retry" on the button, and "…" as one character.
 - **Shade:** every dialog uses `SagePalette::dialog_shade`.
 - **Shipping an icon:** `gpui_kit_assets` embeds only its default icons. Any other one must be in the list in `theme_icons.rs`, or it draws nothing.

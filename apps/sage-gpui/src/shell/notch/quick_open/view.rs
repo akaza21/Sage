@@ -88,10 +88,7 @@ impl QuickOpen {
             EntryIcon::Status(status) => div()
                 .flex_shrink_0()
                 .size(px(14.0))
-                .children(status.map(|status| {
-                    let chat = entry.thread().map_or("", |(_, chat)| chat);
-                    status_mark(SharedString::from(chat.to_owned()), status, palette)
-                }))
+                .children(status.map(|status| status_mark(status, palette)))
                 .into_any_element(),
             EntryIcon::Glyph(icon) => glyph(*icon),
             EntryIcon::Layout(part) => glyph(part.icon(part.is_on(self.state.read(cx)))),

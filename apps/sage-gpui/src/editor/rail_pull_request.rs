@@ -194,7 +194,7 @@ fn describe_checks(
     } else {
         Status::Done
     };
-    let mark = status_mark("pull-request-checks", status, &palette);
+    let mark = status_mark(status, &palette);
     (mark, text.into())
 }
 

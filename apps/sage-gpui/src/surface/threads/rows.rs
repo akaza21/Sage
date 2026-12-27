@@ -63,12 +63,11 @@ impl ThreadsPage {
             .status
             .filter(|status| !look.details.status && look.details.shows(*status))
             .map(|status| {
-                let selector = SharedString::from(format!("thread-mark-{id}"));
-                let mark = status_mark(selector.clone(), status, &palette);
+                let selector = format!("thread-mark-{id}");
                 div()
-                    .debug_selector(move || selector.to_string())
+                    .debug_selector(move || selector)
                     .flex_shrink_0()
-                    .child(mark)
+                    .child(status_mark(status, &palette))
             });
         row_shell(id, thread.spoken_title.clone(), THREAD_ROW_PX, look, cx)
             .border_b_1()
@@ -140,10 +139,7 @@ impl ThreadsPage {
                     .text_size(ui_px(12.0))
                     .text_color(palette.text_muted)
                     .map(|cell| match thread.status {
-                        Some(status) => {
-                            let id = SharedString::from(format!("thread-status-{id}"));
-                            cell.child(status_label(id, status, &palette))
-                        }
+                        Some(status) => cell.child(status_label(status, &palette)),
                         None => cell.child(thread.words_without_status),
                     })
             }))

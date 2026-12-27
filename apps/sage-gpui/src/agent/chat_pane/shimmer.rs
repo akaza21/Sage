@@ -117,7 +117,6 @@ pub(super) fn render_shimmer_text(
 
 /// Renders the live `"Working for Xs"` row at the bottom of an active turn.
 pub(super) fn render_working_turn_indicator(
-    slot_tag: &str,
     working_text: &str,
     shimmer_phase: f32,
     palette: &SagePalette,
@@ -127,11 +126,7 @@ pub(super) fn render_working_turn_indicator(
         .items_center()
         .text_size(ui_px(13.0))
         .text_color(palette.text_muted)
-        .child(crate::ui::status_mark(
-            gpui::SharedString::from(format!("working-turn-mark-{slot_tag}")),
-            crate::ui::Status::Running,
-            palette,
-        ))
+        .child(crate::ui::status_mark(crate::ui::Status::Running, palette))
         .child(render_shimmer_text(
             working_text,
             true,

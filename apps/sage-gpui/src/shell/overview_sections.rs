@@ -112,7 +112,7 @@ pub(super) fn render_bg_tasks_section(
             .flex_shrink_0()
             .max_w(relative(0.4))
             .gap(px(5.0))
-            .child(status_mark(("ov-bg-mark", idx), task.status, &palette))
+            .child(status_mark(task.status, &palette))
             .child(
                 words(11.0, palette.text_secondary, task.status_words.clone())
                     .min_w_0()
