@@ -7,6 +7,8 @@ use super::definitions::{
     offset_to_utf16_position, utf16_position_to_offset, utf16_range_to_char_range,
 };
 
+const MAX_MERGED_BYTES: usize = 64 * 1024;
+
 pub(crate) fn is_word_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
@@ -46,6 +48,7 @@ pub(crate) fn fitting_completions(
                 String::new()
             };
             let order = fit(&typed, item.filter_text.as_deref().unwrap_or(&item.label))?;
+            take_edits_above(rope, word, &mut item);
             take_char_ranges(rope, word, &mut item);
             item.documentation = item.documentation.and_then(shown_documentation);
             Some((order, item))
@@ -80,6 +83,36 @@ fn shown_documentation(mut documentation: Documentation) -> Option<Documentation
     (!text.is_empty()).then_some(documentation)
 }
 
+fn take_edits_above(rope: &Rope, word: Range, item: &mut CompletionItem) {
+    let (range, new_text) = match &item.text_edit {
+        Some(CompletionTextEdit::Edit(edit)) => (edit.range, &edit.new_text),
+        Some(CompletionTextEdit::InsertAndReplace(edit)) => (edit.replace, &edit.new_text),
+        None => (word, item.insert_text.as_ref().unwrap_or(&item.label)),
+    };
+    let main = TextEdit::new(range, new_text.clone());
+    let mut edits = item.additional_text_edits.clone().unwrap_or_default();
+    if edits.is_empty() {
+        return;
+    }
+    edits.sort_by_key(|edit| (edit.range.start, edit.range.end));
+    edits.push(main);
+    let offset = |position| utf16_position_to_offset(rope, &position);
+    let first = offset(edits[0].range.start);
+    let (mut done, mut merged) = (first, String::new());
+    for edit in &edits {
+        let (start, end) = (offset(edit.range.start), offset(edit.range.end));
+        if start < done || end < start || end - first > MAX_MERGED_BYTES {
+            return;
+        }
+        merged.push_str(&rope.slice(done..start).to_string());
+        merged.push_str(&edit.new_text);
+        done = end;
+    }
+    let whole = Range::new(edits[0].range.start, range.end);
+    item.text_edit = Some(CompletionTextEdit::Edit(TextEdit::new(whole, merged)));
+    item.additional_text_edits = None;
+}
+
 fn take_char_ranges(rope: &Rope, word: Range, item: &mut CompletionItem) {
     match &mut item.text_edit {
         Some(CompletionTextEdit::Edit(edit)) => {
@@ -94,8 +127,5 @@ fn take_char_ranges(rope: &Rope, word: Range, item: &mut CompletionItem) {
             let range = utf16_range_to_char_range(rope, word);
             item.text_edit = Some(CompletionTextEdit::Edit(TextEdit { range, new_text }));
         }
-    }
-    for edit in item.additional_text_edits.iter_mut().flatten() {
-        edit.range = utf16_range_to_char_range(rope, edit.range);
     }
 }
