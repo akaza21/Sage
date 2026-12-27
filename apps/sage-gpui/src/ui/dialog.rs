@@ -105,6 +105,12 @@ fn render_button(button: DialogButton, p: SagePalette) -> impl IntoElement {
 
 impl RenderOnce for Dialog {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        self.card(None)
+    }
+}
+
+impl Dialog {
+    pub fn card(self, body: Option<AnyElement>) -> impl IntoElement {
         let palette = self.palette;
         let default_action = self
             .buttons
@@ -152,8 +158,12 @@ impl RenderOnce for Dialog {
                             )
                             .child(
                                 words(13.0, palette.text_secondary, self.detail)
+                                    .id("dialog-detail")
+                                    .max_h(px(260.0))
+                                    .overflow_y_scroll()
                                     .line_height(px(19.0)),
-                            ),
+                            )
+                            .children(body),
                     ),
             )
             .child(

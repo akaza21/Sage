@@ -1,11 +1,14 @@
+use super::answers::Expected;
 use super::credentials::{
-    attached_short_value, is_sensitive_prose_flag, sensitive_assignment, sensitive_key,
+    attached_short_value, is_sensitive_prose_flag, sensitive_assignment, sensitive_flag,
+    sensitive_key,
 };
 use super::paths::PathMode;
 use super::prose::is_non_secret_prose_literal;
 use super::secrets::{Bounded, REDACTED};
 use super::spans::{MAX_VALUE_BYTES, MAX_VALUE_NEWLINES, newline_count, skip_whitespace};
 use sage_acp_protocol::contract::ContractError;
+use sage_core::text::clip_utf8;
 use std::borrow::Cow;
 
 pub(crate) const SECRET_LIMIT: &str = "[secret limit]";
@@ -52,12 +55,12 @@ pub(crate) fn redact_values<'a>(
                 .next_back()
                 .is_none_or(super::breaks_a_token) =>
             {
-                quoted_flag(input, index)
+                quoted_flag(input, index, mode)
             }
             _ => None,
         };
         index += 1;
-        let Some((start, value)) = found else {
+        let Some((start, value, expected)) = found else {
             continue;
         };
         if start < copied || value >= bytes.len() || bytes[value..].starts_with(b"$(") {
@@ -67,10 +70,14 @@ pub(crate) fn redact_values<'a>(
         if super::credentials::auth_scheme(&input[value..end]) {
             end = value_end(input, skip_whitespace(input, end), mode).0;
         }
+        if mode == PathMode::Answer
+            && !expected.hides(clip_utf8(&input[value..end], MAX_VALUE_BYTES))
+        {
+            continue;
+        }
         index = end.max(index);
         let is_open = !closed && quote_at(bytes, value).is_none() && has_quote(input, value);
-        let is_literal =
-            || mode == PathMode::Prose && is_non_secret_prose_literal(&input[value..end]);
+        let is_literal = || mode.is_prose() && is_non_secret_prose_literal(&input[value..end]);
         if !exhausted && (is_open || is_literal()) {
             continue;
         }
@@ -105,7 +112,11 @@ pub(crate) fn redact_values<'a>(
     })
 }
 
-fn assignment_start(input: &str, separator: usize, mode: PathMode) -> Option<(usize, usize)> {
+fn assignment_start(
+    input: &str,
+    separator: usize,
+    mode: PathMode,
+) -> Option<(usize, usize, Expected)> {
     let bytes = input.as_bytes();
     let before = &input[..separator];
     let key_end = before
@@ -130,7 +141,7 @@ fn assignment_start(input: &str, separator: usize, mode: PathMode) -> Option<(us
             && input[key_start..=separator].eq_ignore_ascii_case("pass:")
             && super::credentials::is_test_count(literal)
     };
-    if (mode == PathMode::Prose && is_session_id())
+    if (mode.is_prose() && is_session_id())
         || is_test_count()
         || !((structured && sensitive_key(key))
             || sensitive_assignment(key, char::from(bytes[separator]), literal))
@@ -160,29 +171,39 @@ fn assignment_start(input: &str, separator: usize, mode: PathMode) -> Option<(us
     } else {
         before[..key_start].trim_end_matches(is_wrapper).len()
     };
-    Some((start, value))
+    Some((start, value, Expected::after(key)))
 }
 
 pub(crate) fn attached_flag_end(input: &str, mode: PathMode) -> Option<usize> {
-    let (start, value) = quoted_flag(input, 0)?;
+    let (start, value, _) = quoted_flag(input, 0, mode)?;
     (start == 0).then(|| value_end(input, value, mode).0)
 }
 
-fn quoted_flag(input: &str, start: usize) -> Option<(usize, usize)> {
+fn quoted_flag(input: &str, start: usize, mode: PathMode) -> Option<(usize, usize, Expected)> {
     let flag = input[start..]
         .split(|character: char| {
             character.is_ascii_whitespace() || matches!(character, '=' | '\'' | '"')
         })
         .next()?;
     let end = start + flag.len();
-    let value = input.len() - input[end..].trim_ascii_start().len();
+    let after = &input[end..];
+    let after = after
+        .strip_prefix('=')
+        .filter(|_| mode == PathMode::Answer && sensitive_flag(flag))
+        .unwrap_or_else(|| after.trim_ascii_start());
+    let value = input.len() - after.len();
     let attached =
         end == value && (matches!(flag, "-p" | "-P" | "-u" | "-U") || attached_short_value(flag));
     if !attached && !is_sensitive_prose_flag(flag) {
         return None;
     }
     quote_at(input.as_bytes(), value)?;
-    Some((if attached { start } else { value }, value))
+    let expected = match flag.as_bytes().get(1) {
+        Some(b'u' | b'U') if attached => Expected::Login,
+        _ if attached => Expected::Any,
+        _ => Expected::after(flag),
+    };
+    Some((if attached { start } else { value }, value, expected))
 }
 
 fn value_end(input: &str, start: usize, mode: PathMode) -> (usize, bool, bool) {

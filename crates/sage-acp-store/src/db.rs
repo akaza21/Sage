@@ -105,3 +105,10 @@ pub fn load_pending_thread_rewind(
 ) -> Result<Option<ThreadRewind>, StoreError> {
     crate::pending_thread_rewind(&database.connection(), session)
 }
+
+pub fn load_unapplied_thread_rewind(
+    database: &Database,
+    session: &str,
+) -> Result<Option<ThreadRewind>, StoreError> {
+    crate::unapplied_thread_rewind(&database.connection(), session)
+}

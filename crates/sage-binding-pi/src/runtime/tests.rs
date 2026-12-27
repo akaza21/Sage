@@ -267,7 +267,7 @@ fn split_chunk_secrets_and_paths_are_redacted_after_snapshot_join() {
     let mut rendered = String::new();
     for delta in [
         "Bearer ",
-        "token-secret ",
+        "token-secret42 ",
         "C:",
         r"\Users\private ",
         "sk-",
@@ -277,7 +277,7 @@ fn split_chunk_secrets_and_paths_are_redacted_after_snapshot_join() {
         rendered = format!("{:?}", batch.events());
     }
     assert!(rendered.contains("Bearer"));
-    assert!(!rendered.contains("token-secret"));
+    assert!(!rendered.contains("token-secret42"));
     assert!(rendered.contains(r"C:\\Users\\private "));
     assert!(!rendered.contains("sk-"));
 }

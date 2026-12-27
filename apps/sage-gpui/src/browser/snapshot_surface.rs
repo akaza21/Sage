@@ -7,9 +7,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, ImageSource, Img, InteractiveElement,
-    IntoElement, ParentElement, Pixels, RenderImage, Stateful, Styled, Window, canvas, div, img,
-    px,
+    AnyElement, App, AppContext as _, Bounds, Context, Entity, ImageSource, Img,
+    InteractiveElement, IntoElement, ParentElement, Pixels, RenderImage, Stateful, Styled, Window,
+    canvas, div, img, px,
 };
 use gpui_component::v_flex;
 use sage_core::sync::lock;
@@ -24,7 +24,7 @@ use super::snapshot_cache::{
     snapshot_clear_generation, snapshots_dir,
 };
 use super::snapshot_disk::write_pinned_to_disk_checked;
-use super::{BrowserPane, DeviceViewport, EngineSurface, LiveFrame, notify_bounds_change};
+use super::{BrowserPane, DeviceViewport, EngineSurface, LiveFrame, MeasuredLayoutCell};
 
 pub(super) fn render_blank_page(id: &'static str, p: SagePalette) -> AnyElement {
     div()
@@ -355,5 +355,39 @@ impl BrowserPane {
             frame.viewport_height,
             frame.dark_mode,
         ))
+    }
+}
+
+fn notify_bounds_change(
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+    measured_layout: &MeasuredLayoutCell,
+    entity: &Entity<BrowserPane>,
+    pending_wake: bool,
+    cx: &mut gpui::App,
+) {
+    let w = f32::from(bounds.size.width).round().max(0.0) as u32;
+    let h = f32::from(bounds.size.height).round().max(0.0) as u32;
+    let scale_x100 = (window.scale_factor() * 100.0).round().max(100.0) as u32;
+    let ent = entity.clone();
+    let key = (w, h, scale_x100);
+    if w < 160 || h < 160 {
+        if pending_wake {
+            window.defer(cx, move |_, cx| {
+                ent.update(cx, |p, _| p.pending_wake_capture = false)
+            });
+        }
+        return;
+    }
+    if measured_layout.get() != Some(key) {
+        measured_layout.set(Some(key));
+        let scale = f64::from(scale_x100) / 100.0;
+        window.defer(cx, move |_, cx| {
+            ent.update(cx, |p, cx| p.on_measured_bounds_changed(scale, cx))
+        });
+    } else if pending_wake {
+        window.defer(cx, move |_, cx| {
+            ent.update(cx, |p, cx| p.flush_pending_wake_capture(cx))
+        });
     }
 }

@@ -2,12 +2,12 @@ use sage_core::limits::{COMMAND_OUTPUT_REDACTION_BYTES, LIMITS};
 
 use super::IngressError;
 use sage_acp_core::{
-    Mode, hide_piped_secrets, redact_token, reply_text, rewrite_workspace_command_paths,
-    sanitize_command_summary_with_roots, sanitized_content_output,
+    Mode, hide_piped_secrets, redact_token, rewrite_workspace_command_paths,
+    sanitize_command_summary_with_roots, sanitized_content_output, strict_text,
 };
 
 pub(crate) fn sanitize(value: &str) -> String {
-    reply_text(value)
+    strict_text(value)
 }
 
 pub(crate) fn sanitize_tool_text(value: &str) -> String {
@@ -44,7 +44,7 @@ pub(crate) fn sanitized_command_line_with_roots(
         Err(_) => {
             let hidden = hide_piped_secrets(value);
             let rewritten = rewrite_workspace_command_paths(&hidden, workspace_roots);
-            sanitized_command_output(&reply_text(&rewritten.replace(char::is_control, " ")))?
+            sanitized_command_output(&strict_text(&rewritten.replace(char::is_control, " ")))?
         }
     };
     let mut line = String::new();

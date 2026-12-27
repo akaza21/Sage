@@ -155,11 +155,6 @@ pub(crate) fn validate_layout(
     transaction: &rusqlite::Transaction<'_>,
     request: &ProjectLayoutRequest,
 ) -> AppResult<()> {
-    if request.tabs.len() > MAX_RESTORED_TABS {
-        return Err(AppError::ResourceLimit(format!(
-            "project layout may contain at most {MAX_RESTORED_TABS} tabs"
-        )));
-    }
     validate_tab_projection(&request.tabs)?;
     for tab in &request.tabs {
         if tab.position < 0 {

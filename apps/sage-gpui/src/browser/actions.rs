@@ -273,6 +273,7 @@ impl BrowserPane {
             self.replace_surface(EngineSurface::BlankPage, cx);
         }
         if let Some(worker) = &self.worker {
+            worker.leave_page();
             worker.submit_command(seq, WorkerCommand::Navigate(url));
             if was_standby && self.visible {
                 worker.submit_command(seq, WorkerCommand::SetScreencast(true));
@@ -287,7 +288,8 @@ impl BrowserPane {
 
     pub(super) fn submit_nav_cmd(&mut self, cmd: WorkerCommand, cx: &mut Context<Self>) {
         self.exit_comment_mode(cx);
-        if self.worker.is_some() {
+        if let Some(worker) = &self.worker {
+            worker.leave_page();
             let _ = self.bump_nav_seq();
             self.send_worker(cmd);
         }

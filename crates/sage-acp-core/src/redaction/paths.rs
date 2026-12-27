@@ -1,9 +1,18 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PathMode {
     Prose,
+    /// What an agent writes to the user: prose that hides a value after a key
+    /// or a flag only when the value looks like a secret.
+    Answer,
     CommandOutput,
     Permission,
     Diagnostic,
+}
+
+impl PathMode {
+    pub(crate) fn is_prose(self) -> bool {
+        matches!(self, Self::Prose | Self::Answer)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -172,7 +181,7 @@ fn detect_absolute_path(value: &str, mode: PathMode) -> Option<PathKind> {
     let bytes = value.as_bytes();
     if bytes.windows(7).enumerate().any(|(index, prefix)| {
         prefix.eq_ignore_ascii_case(b"file://")
-            && (mode != PathMode::Prose
+            && (!mode.is_prose()
                 || bytes[index + 7..].starts_with(b"/")
                 || bytes[index + 7..].starts_with(b"\\\\"))
     }) {
@@ -225,7 +234,7 @@ fn detect_absolute_path(value: &str, mode: PathMode) -> Option<PathKind> {
                     && last_non_slash.is_some_and(|last| last >= index)
                     && (previous != Some(b'<') || !is_closing_tag(bytes, index))
             }
-            PathMode::Prose => {
+            PathMode::Prose | PathMode::Answer => {
                 plain_slash_path(rest)
                     && !is_session_action_command(rest, previous)
                     && (previous != Some(b'<') || last_slash.is_some_and(|last| last > index))

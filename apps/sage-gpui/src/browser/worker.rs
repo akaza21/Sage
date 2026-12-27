@@ -43,6 +43,7 @@ pub(super) struct SessionWorker {
     proxy_socks5_port: Option<u16>,
     shared: Arc<(Mutex<Slot>, Condvar)>,
     bus_slot: LiveBusSlot,
+    out: WorkerOutbox,
 }
 
 impl Drop for SessionWorker {
@@ -56,8 +57,7 @@ impl SessionWorker {
         let shared = Arc::new((Mutex::new(Slot::default()), Condvar::new()));
         let bus_slot: LiveBusSlot = Arc::new(Mutex::new(None));
         let out = WorkerOutbox::new();
-        let ts = shared.clone();
-        let bs = bus_slot.clone();
+        let (ts, bs) = (shared.clone(), bus_slot.clone());
         let id = launch.id;
         let proxy_socks5_port = launch.proxy_socks5_port;
         let ctx = WorkerCtx {
@@ -80,6 +80,7 @@ impl SessionWorker {
                 proxy_socks5_port,
                 shared,
                 bus_slot,
+                out: out.clone(),
             },
             out,
         ))
@@ -132,6 +133,8 @@ impl SessionWorker {
     }
 
     pub(super) fn shutdown(&self) {
+        self.out.mark_closed();
+        self.leave_page();
         let mut s = lock(&self.shared.0);
         (s.shutdown, s.pending_scroll) = (true, ScrollPending::default());
         s.pending_cmds.clear();
@@ -157,10 +160,6 @@ impl SessionWorker {
 }
 
 struct DoneGuard(Arc<(Mutex<Slot>, Condvar)>, LiveBusSlot, WorkerOutbox);
-
-fn clamp_title_wait(session: &ChromiumSession, base: Duration) -> Duration {
-    session.title_poll_wait().map_or(base, |tw| base.min(tw))
-}
 
 fn extend_capped<T>(dst: &mut Vec<T>, cap: usize, src: Vec<T>) {
     dst.extend(src.into_iter().take(cap.saturating_sub(dst.len())));
@@ -222,8 +221,13 @@ fn run_worker(
     let (mode, session_res) = match launch.mode {
         StartMode::AdoptPopup(handle) => {
             let initial_url = handle.initial_url().unwrap_or_default();
-            let res = ChromiumSession::attach_adopted(handle, launch.viewport, launch.dark_mode)
-                .map_err(LaunchError::Failed);
+            let res = ChromiumSession::attach_adopted(
+                handle,
+                launch.viewport,
+                launch.dark_mode,
+                ctx.out.clone(),
+            )
+            .map_err(LaunchError::Failed);
             (StartMode::Navigate(initial_url), res.map(|s| (s, true)))
         }
         other => {
@@ -233,6 +237,7 @@ fn run_worker(
                 launch.sandbox,
                 launch.persistent_profile_dir.as_deref(),
                 launch.proxy_socks5_port,
+                ctx.out.clone(),
             );
             (other, res.map(|s| (s, false)))
         }
@@ -292,7 +297,7 @@ fn run_worker(
                     let audio_wait = Duration::from_secs(1)
                         .saturating_sub(last_audio_poll.elapsed())
                         .max(Duration::from_millis(50));
-                    let wait = clamp_title_wait(&session, audio_wait);
+                    let wait = session.clamp_title_wait(audio_wait);
                     s = shared
                         .1
                         .wait_timeout(s, wait)
@@ -331,7 +336,7 @@ fn run_worker(
             let poll_wait = if ctx.started_nav.is_some() {
                 STARTED_NAV_POLL
             } else {
-                clamp_title_wait(&session, Duration::from_millis(SCREENCAST_POLL_MS))
+                session.clamp_title_wait(Duration::from_millis(SCREENCAST_POLL_MS))
             };
             match session.poll_screencast_frame(poll_wait) {
                 Ok(Some(snap)) => ctx.frame(0, Ok(snap), false),

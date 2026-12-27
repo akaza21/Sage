@@ -1209,3 +1209,90 @@ fn a_page_that_hangs_for_a_while_scrolls_again_afterwards(cx: &mut TestAppContex
         scrolled(vcx) > before + 40 && picture(vcx) != picture_before
     });
 }
+
+#[gpui::test]
+fn a_page_that_asks_a_question_goes_on_with_the_answer(cx: &mut TestAppContext) {
+    let _chromium = claim_shared_chromium(cx);
+    let port = serve(|path, _| {
+        if path == "/next" {
+            return html("<title>next</title>");
+        }
+        html(
+            "<title>ready</title><body style='height:2000px'><script>let n=0;const ask=[()=>confirm('Delete it?'),()=>confirm('Really?'),()=>prompt('Name?','Ada'),()=>{onbeforeunload=e=>e.preventDefault();return 'guarded'},()=>{onbeforeunload=null;for(;;)alert('Again')}];onclick=()=>{document.title=++n+':'+ask[n-1]()}</script>",
+        )
+    });
+    let folder = TestTempDir::new("sage-asking-page");
+    let state =
+        cx.new(|_| WorkbenchState::new(BackendRuntime::open_in(folder.to_owned()).unwrap()));
+    let (pane, mut vcx) = open_pane(cx, &state, 1);
+    let vcx = &mut vcx;
+    let page = format!("http://127.0.0.1:{port}/");
+    load(vcx, &pane, &page);
+    wait_for_title(vcx, &pane, "ready");
+    wait_for(vcx, "the page is drawn", |vcx| {
+        shown(vcx, "browser-live-frame")
+    });
+    let asked = |vcx: &mut VisualTestContext| {
+        wait_for(vcx, "the question", |vcx| shown(vcx, "browser-page-dialog"));
+    };
+    click(vcx, "browser-live-frame");
+    asked(vcx);
+    std::thread::sleep(Duration::from_millis(3500));
+    draw(vcx);
+    click(vcx, "browser-page-dialog-ok");
+    wait_for_title(vcx, &pane, "1:true");
+    assert!(!shown(vcx, "browser-page-dialog"));
+    state.read_with(vcx, |state, _| assert!(state.toasts.is_empty()));
+
+    click(vcx, "browser-live-frame");
+    asked(vcx);
+    vcx.simulate_keystrokes("enter");
+    wait_for_title(vcx, &pane, "2:true");
+    click(vcx, "browser-live-frame");
+    asked(vcx);
+    vcx.simulate_input("Eve");
+    vcx.simulate_keystrokes("enter");
+    wait_for_title(vcx, &pane, "3:Eve");
+    click(vcx, "browser-live-frame");
+    wait_for_title(vcx, &pane, "4:guarded");
+
+    let next = format!("{page}next");
+    load(vcx, &pane, &next);
+    asked(vcx);
+    click(vcx, "browser-page-dialog-cancel");
+    wait_for(vcx, "the address of the kept page", |vcx| {
+        pane.read_with(vcx, |pane, _| pane.current_url() == Some(page.as_str()))
+    });
+    assert_eq!(title(vcx, &pane), "4:guarded");
+    click(vcx, "browser-live-frame");
+    asked(vcx);
+    load(vcx, &pane, &next);
+    wait_for_title(vcx, &pane, "next");
+    draw(vcx);
+    assert!(!shown(vcx, "browser-page-dialog"));
+}
+
+#[gpui::test]
+fn a_page_that_asks_after_its_tab_was_closed_ends(cx: &mut TestAppContext) {
+    let _chromium = claim_shared_chromium(cx);
+    let port = serve(|_, _| {
+        html(
+            "<title>ready</title><body style='height:2000px'><script>onclick=()=>{const end=performance.now()+1500;while(performance.now()<end){}alert('Late')}</script>",
+        )
+    });
+    let folder = TestTempDir::new("sage-late-question");
+    let state =
+        cx.new(|_| WorkbenchState::new(BackendRuntime::open_in(folder.to_owned()).unwrap()));
+    let (pane, mut vcx) = open_pane(cx, &state, 1);
+    load(&mut vcx, &pane, &format!("http://127.0.0.1:{port}/"));
+    wait_for_title(&mut vcx, &pane, "ready");
+    wait_for(&mut vcx, "the page is drawn", |vcx| {
+        shown(vcx, "browser-live-frame")
+    });
+    click(&mut vcx, "browser-live-frame");
+    std::thread::sleep(Duration::from_millis(400));
+    drop(pane);
+    vcx.update(|window, _| window.remove_window());
+    vcx.run_until_parked();
+    browser_pane::wait_until_chromium_is_gone();
+}

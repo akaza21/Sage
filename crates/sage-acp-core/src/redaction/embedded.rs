@@ -61,8 +61,9 @@ pub(super) fn redact<'a>(
             });
         }
         let sanitized = match mode {
-            Mode::Prose => {
-                let redacted = super::prose::redact_prose(field, &decoded, maximum, path_display)?;
+            Mode::Prose | Mode::Answer => {
+                let redacted =
+                    super::prose::redact_prose(field, &decoded, maximum, path_display, mode)?;
                 if require_complete && redacted.truncated {
                     return Err(ContractError::ForbiddenContent { field });
                 }

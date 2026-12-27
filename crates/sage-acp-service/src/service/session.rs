@@ -38,10 +38,7 @@ impl AcpService {
             .revalidate()
             .map_err(|_| CodexSessionError::Intent)?;
         command.binding_digest = identity.binding_digest_hex.to_owned();
-        command.harness_version = (!identity.harness_version.is_empty())
-            .then(|| SafeText::new("harnessVersion", identity.harness_version))
-            .transpose()
-            .map_err(|_| CodexSessionError::Intent)?;
+        command.harness_version = recorded_version(identity.harness_version)?;
         let model = command.model_id.as_ref();
         if !admitted
             .has_model_discovery()
@@ -276,6 +273,19 @@ fn load_durable_session(
     .ok_or(CodexSessionError::Intent)
 }
 
+fn recorded_version(installed: &str) -> Result<Option<SafeText<128>>, CodexSessionError> {
+    (!installed.is_empty())
+        .then(|| SafeText::new("harnessVersion", installed))
+        .transpose()
+        .map_err(|_| CodexSessionError::Intent)
+}
+
+fn is_same_agent(stored_binding: &str, binding: &str) -> bool {
+    stored_binding == binding
+        || (binding == sage_binding_claude::sdk::CLAUDE_SDK_BINDING_ID
+            && stored_binding == sage_binding_claude::LEGACY_CLAUDE_BINDING_ID)
+}
+
 fn release_refusal(release: ChatRuntimeRelease, running: &'static str) -> CodexSessionError {
     match release {
         ChatRuntimeRelease::TurnRunning => CodexSessionError::PromptRefused(running),
@@ -289,7 +299,7 @@ fn pending_cut(
     database: &sage_db::database::Database,
     owner: &RuntimeOwner,
 ) -> Result<Option<String>, CodexSessionError> {
-    let rewind = sage_acp_store::load_pending_thread_rewind(database, owner.session_id.as_str())
+    let rewind = sage_acp_store::load_unapplied_thread_rewind(database, owner.session_id.as_str())
         .map_err(|_| CodexSessionError::Intent)?;
     rewind
         .filter(|rewind| rewind.thread == sage_acp_store::UndoneThread::Cut)
@@ -318,7 +328,7 @@ fn activation_mode(
                 external_session_id: thread(external)?,
                 native_root,
                 model,
-                rewind_at: None,
+                rewind_at,
             },
             ("ready", "cold", Some(external), _) => ActivationMode::Resume {
                 external_session_id: thread(external)?,
@@ -337,13 +347,7 @@ fn validate_session_identity(
     binding_digest: &str,
     harness_version: &str,
 ) -> Result<(), CodexSessionError> {
-    if binding_id == sage_binding_claude::sdk::CLAUDE_SDK_BINDING_ID
-        && (session.binding_id == binding_id
-            || session.binding_id == sage_binding_claude::LEGACY_CLAUDE_BINDING_ID)
-    {
-        return Ok(());
-    }
-    if session.binding_id != binding_id {
+    if !is_same_agent(&session.binding_id, binding_id) {
         return Err(CodexSessionError::Intent);
     }
     let used = session.harness_version.as_deref().unwrap_or_default();

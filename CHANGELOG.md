@@ -116,12 +116,19 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A note on a pull request goes to a thread of the open project. Before, it could start work in another project that has the same repository. If only another project has a thread for the pull request, the box names that project before you send.
 - The welcome setup stays open when you click beside it or double-click `Continue`, and `Tab` stays inside it. Before, a stray click ended the setup for good, and the keyboard worked the page behind it.
 - The keys of Threads, Projects, Recents and the Archive work after a click on an empty part of the page. Before, `/` and the arrow keys did nothing until you opened the page again. An answer you click at the top of the window leaves the keyboard on the page, too.
-- A pull that cannot reach the remote says so. Before, it blamed the history.
+- A pull that cannot fetch from the remote says so. Before, it blamed the history.
 - A thread whose agent is chosen but that has not run yet can move to another project.
 - Latest update on the Threads page shows the newest answer. Before, unsent text in a side thread hid it.
 - A thread whose message could not be sent stays in the Inbox after a restart, with its words and the error.
 - The heading of a note on a change can be read in a narrow window. It stands above the text and wraps, and the box is wider.
 - Screen readers find Cancel in the question before changes are discarded in Source Control.
+- A Claude chat goes on after Claude Code has updated itself, and still knows what was said. Before, its next message failed, and the one after that waited until Sage was started again. A turn you undid just before an update stays undone.
+- A project takes new threads until it holds 512, archived ones included. Before, it refused every new one at 64 threads that weren't archived.
+- An answer shows while it is being written. Before, only its first line showed until it was finished.
+- Answers keep their code and commands. Before, the word after `-u` or `--user`, and what followed a name such as `key`, `token` or `session`, was replaced by `[redacted]`, whatever it was. Now a value there is hidden only when it looks like a real secret or a login. A plain word used as a password after such a name can be shown. Permission requests, stored commands and logs hide as much as before.
+- A web page that shows a message, asks a question, or asks for text no longer freezes the Browser tab. The question shows over the page, and the page goes on with the answer. A page with unsaved changes asks before it is left.
+- After a permission request is answered or ends, typing goes to the message box again. Before, the letters were lost until you clicked into it.
+- On Windows, an agent's program can be replaced while a chat uses it, so an update of Claude Code no longer has to wait until the chat sleeps. Sage still checks the program at every start.
 - Thread search no longer says "Nothing matches" for a thread that exists. It waits while an earlier search still reads, says when it is still searching, and reads a very large history to the end.
 - Thread search finds a phrase that stands in tens of thousands of messages at once. Before, it could search for half a minute and then say that not every thread could be searched.
 - While an agent works, the button at the message box says `Send` when the agent reads the message at once, as Claude Code, Codex, and Pi do, `Queue` when it waits for the end of the answer, and `Run` for one of Sage's own commands. Its tooltip also says when the message answers a question or declines an open request. The notice after a comment on a change or an artifact says the same. Before, both always said that the message was queued.

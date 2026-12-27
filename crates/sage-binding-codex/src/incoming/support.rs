@@ -1,4 +1,4 @@
-use sage_acp_core::MessageFields;
+use sage_acp_core::{MessageFields, reply_text};
 use serde_json::{Map, Value};
 
 use sage_acp_protocol::{
@@ -220,7 +220,7 @@ pub(super) fn safe_text(
     if value.len() > max {
         return Err(IngressError::Content);
     }
-    SafeText::new(field, sanitize(value)).map_err(content)
+    SafeText::new(field, reply_text(value)).map_err(content)
 }
 
 pub(super) fn error_payload(

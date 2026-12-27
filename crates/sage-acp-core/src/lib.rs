@@ -227,7 +227,7 @@ pub use redaction::text::home::{HomePrefix, load_folders_beside_home};
 pub use redaction::text::paths::{PathKind, absolute_path};
 pub use redaction::text::{
     Mode, ReplyStream, clip_display, neutralized, redact, redact_complete_arguments,
-    redact_prose_hiding_paths, redact_reply, reply_text,
+    redact_prose_hiding_paths, redact_reply, reply_text, strict_text,
 };
 pub use redaction::{SafeDiagnostic, SafeStderrDiagnostic, StderrRing, sanitize_diagnostic_text};
 pub use release_version::{ReleaseVersion, characterise_against, characterise_floor};

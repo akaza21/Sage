@@ -272,3 +272,28 @@ pub fn pending_thread_rewind(
         runtime_epoch,
     }))
 }
+
+/// The rewind the next launch of `session` applies: its own, or the one an
+/// earlier session left, while no Turn has run since on the thread they share.
+pub fn unapplied_thread_rewind(
+    connection: &Connection,
+    session: &str,
+) -> Result<Option<ThreadRewind>, StoreError> {
+    let mut session = session.to_owned();
+    loop {
+        if let Some(rewind) = pending_thread_rewind(connection, &session)? {
+            return Ok(Some(rewind));
+        }
+        let earlier: Option<String> = connection.maybe(
+            "SELECT s.resumes_session_id FROM agent_sessions s
+             WHERE s.id=?1 AND s.resumes_session_id IS NOT NULL
+               AND NOT EXISTS(SELECT 1 FROM turns t
+                              WHERE t.session_id=s.id AND t.delivery_state='correlated')",
+            [&session],
+        )?;
+        match earlier {
+            Some(earlier) => session = earlier,
+            None => return Ok(None),
+        }
+    }
+}
