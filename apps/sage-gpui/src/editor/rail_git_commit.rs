@@ -19,12 +19,14 @@ use super::git_rules::{
     exclusive_sequence, has_conflicts, has_staged_changes, primary_transport_action, push_remote,
 };
 use super::rail::EditorRail;
-use super::rail_git::{GitRailState, MESSAGE_FONT_PX};
+use super::rail_git::GitRailState;
 use super::rail_git_questions::{Question, render_question};
 use super::rail_git_row_actions::NOT_ON_A_REMOTE;
 
 pub(super) const COMMIT_MENU: &str = "scm-commit-menu";
 const COMMIT_MENU_WIDTH: f32 = 220.0;
+pub(super) const MESSAGE_FONT_PX: f32 = 13.0;
+pub(super) const MESSAGE_SIDES_PX: f32 = 40.0;
 
 pub(super) fn render_commit(
     git: &GitRailState,

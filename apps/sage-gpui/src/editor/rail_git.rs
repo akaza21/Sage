@@ -26,6 +26,7 @@ use super::git_rules::{
 };
 use super::rail::{EditorRail, project_and_runtime};
 use super::rail_git_agent_marks::AgentMarks;
+use super::rail_git_commit::{MESSAGE_FONT_PX, MESSAGE_SIDES_PX};
 use super::rail_git_graph::CommitGraph;
 use super::rail_git_groups::say_when_work_takes_long;
 use super::rail_git_keys::ChangeList;
@@ -35,9 +36,6 @@ use super::rail_git_tree::{ScmViewMode, is_root_truncated};
 use super::rail_git_worktrees::WorktreesState;
 use crate::popover::BoundsCell;
 use crate::ui::{line_width, toast};
-
-pub(super) const MESSAGE_FONT_PX: f32 = 13.0;
-const MESSAGE_SIDES_PX: f32 = 40.0;
 
 pub(super) struct CommitBox {
     pub(super) message: Entity<TextareaState>,
