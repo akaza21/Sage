@@ -26,6 +26,7 @@ mod tailscale_http;
 pub mod tailscale_transport;
 
 use sage_host_protocol::codec::CodecError;
+use sage_host_protocol::frame::HelperInTheWay;
 use sage_host_protocol::route::{BootstrapStage, HostConnectError, RouteError};
 use sage_host_protocol::rpc::HostRpcError;
 
@@ -62,10 +63,8 @@ pub enum TransportError {
         stage: BootstrapStage,
         detail: String,
     },
-    #[error(
-        "agents are still working there with an older version of Sage. Wait until they are done, then connect again"
-    )]
-    HelperBusy,
+    #[error("{0}")]
+    HelperInTheWay(#[from] HelperInTheWay),
     #[error("{kind}")]
     Tailscale { kind: TailscaleCliError },
     #[error("invalid URL: {reason}")]
@@ -94,6 +93,12 @@ impl From<TransportError> for HostConnectError {
                 HostConnectError::Transport("refused insecure ws:// or http:// scheme".into())
             }
             TransportError::HttpStatus { status: 401, .. } => HostConnectError::AuthExpired,
+            TransportError::Rpc(HostRpcError::VersionMismatch { .. }) => {
+                HostConnectError::Transport(
+                    "it runs a different version of Sage. Update Sage on both, then try again"
+                        .into(),
+                )
+            }
             other => HostConnectError::Transport(other.to_string()),
         }
     }

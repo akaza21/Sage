@@ -7,6 +7,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
+use sage_host_protocol::frame::HelperInTheWay;
 use sage_host_protocol::route::{BootstrapStage, HostConnectError, SshTarget};
 use sage_process::process_tree::ProcessTree;
 #[cfg(unix)]
@@ -19,8 +20,8 @@ use uuid::Uuid;
 
 use crate::TransportError;
 use crate::askpass::AskpassBroker;
-use crate::bootstrap::{HELPER_BUSY_EXIT, RemoteBootstrapExecutor, RemoteExecFuture};
-use crate::sign_in::{SignInPrompts, within};
+use crate::bootstrap::{RemoteBootstrapExecutor, RemoteExecFuture};
+use crate::sign_in::{SignInPrompts, free_while_asking, unless_cancelled, within};
 #[cfg(unix)]
 use crate::ssh_argv::build_control_exit_args;
 use crate::ssh_argv::{
@@ -29,7 +30,9 @@ use crate::ssh_argv::{
     validate_ssh_target,
 };
 use crate::ssh_control_dir::default_control_dir;
-use crate::ssh_wire::{StderrCapture, read_async_capped, wait_for_connect_ready};
+use crate::ssh_wire::{
+    StderrCapture, concise_ssh_stderr, read_async_capped, wait_for_connect_ready,
+};
 
 pub use crate::ssh_control_dir::{
     MAX_CONTROL_SOCKET_PATH_BYTES, ensure_secure_control_dir, make_control_socket_path,
@@ -84,7 +87,7 @@ impl SshControlMaster {
         notice_tx: Option<tokio::sync::mpsc::Sender<String>>,
     ) -> Result<Self, TransportError> {
         validate_ssh_target(&target)?;
-        let _dial_permit = SSH_DIAL_SEMAPHORE
+        let permit = SSH_DIAL_SEMAPHORE
             .acquire()
             .await
             .map_err(|_| TransportError::Closed)?;
@@ -99,17 +102,18 @@ impl SshControlMaster {
         if let Some(sign_in) = &sign_in {
             sign_in.prompts.start_over();
         }
-        let dialed = Self::dial(&target, options, sign_in.as_ref(), notice_tx).await;
-        let (control_path, running, askpass) = match (dialed, &sign_in) {
-            (Err(_), Some(sign_in)) if sign_in.prompts.is_cancelled() => {
-                return Err(TransportError::Connect(HostConnectError::SignInCancelled));
-            }
-            (Err(err @ TransportError::Connect(HostConnectError::AuthFailed)), Some(sign_in)) => {
-                sign_in.prompts.forget_answers();
-                return Err(err);
-            }
-            (dialed, _) => dialed?,
-        };
+        let prompts = sign_in.as_ref().map(|sign_in| &sign_in.prompts);
+        let dial = Self::dial(&target, options, sign_in.as_ref(), notice_tx);
+        let dialed = free_while_asking(prompts, permit, dial).await;
+        let (control_path, running, askpass) = dialed
+            .map_err(|err| unless_cancelled(prompts, err))
+            .inspect_err(|err| {
+                if let TransportError::Connect(HostConnectError::AuthFailed) = err
+                    && let Some(prompts) = prompts
+                {
+                    prompts.forget_answers();
+                }
+            })?;
         let (master, tree) = running.unzip();
 
         Ok(Self {
@@ -312,16 +316,19 @@ impl SshControlMaster {
         let out_bytes = out_task.await.map_err(|_| TransportError::Closed)??;
         let err_bytes = err_task.await.map_err(|_| TransportError::Closed)??;
         let err_str = String::from_utf8_lossy(&err_bytes).into_owned();
-        if let Some(auth_err) = classify_ssh_stderr(status.code(), &err_str) {
-            return Err(TransportError::Connect(auth_err));
+        if status.code() == Some(255) {
+            let err = classify_ssh_stderr(status.code(), &err_str).unwrap_or_else(|| {
+                HostConnectError::Transport(concise_ssh_stderr(&err_str, status))
+            });
+            return Err(unless_cancelled(prompts, TransportError::Connect(err)));
         }
         if status.code() == Some(42) {
             return Err(TransportError::Connect(
                 HostConnectError::BinaryVerifyFailed,
             ));
         }
-        if status.code() == Some(HELPER_BUSY_EXIT) {
-            return Err(TransportError::HelperBusy);
+        if let Some(in_the_way) = status.code().and_then(HelperInTheWay::from_exit_code) {
+            return Err(in_the_way.into());
         }
         if !status.success() {
             return Err(TransportError::Bootstrap {

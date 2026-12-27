@@ -283,6 +283,7 @@ impl TransportConnector for TabCollisionConnector {
                     target: SshTarget::new(None, "build.internal", None, None, None).unwrap(),
                 },
                 guard: None,
+                sign_in: None,
             })
         })
     }
@@ -581,6 +582,7 @@ impl TransportConnector for RepoCountConnector {
                     target: SshTarget::new(None, "ip-10-0-0-5", None, None, None).unwrap(),
                 },
                 guard: None,
+                sign_in: None,
             })
         })
     }

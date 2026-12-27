@@ -183,6 +183,7 @@ impl TransportConnector for RealEngineConnector {
                         .unwrap(),
                 },
                 guard: None,
+                sign_in: None,
             })
         })
     }
@@ -1484,6 +1485,7 @@ impl TransportConnector for DelayedEngineConnector {
                         .unwrap(),
                 },
                 guard: None,
+                sign_in: None,
             })
         })
     }

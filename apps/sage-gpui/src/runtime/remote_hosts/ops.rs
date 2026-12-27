@@ -7,7 +7,6 @@ use sage_core::error::{AppError, AppResult};
 use sage_domain::resource::ResourceRef;
 use sage_host_protocol::event::{HostEvent, HostEventEnvelope, ListeningPort};
 use sage_host_protocol::id::{HostId, HostInstanceId, RemotePath};
-use sage_host_protocol::route::HostConnectionState;
 use sage_host_protocol::rpc::{
     ClassifiedWorkspacePath, HostRequest, HostResponse, TerminalOpRequest, TerminalOpResponse,
     WorkspaceOpRequest, WorkspaceOpResponse,
@@ -41,7 +40,6 @@ impl BackendRuntime {
         let mut connection = session.watch_connection();
         let tx = self.inner.runtime_events.clone();
         let mut shown = discriminant(&*connection.borrow_and_update());
-        let inner = Arc::downgrade(&self.inner);
         let bridge = async move {
             loop {
                 let event = tokio::select! {
@@ -51,16 +49,11 @@ impl BackendRuntime {
                         Err(RecvError::Closed) => break,
                     },
                     Ok(()) = connection.changed() => {
-                        let state = connection.borrow_and_update().clone();
-                        if shown == discriminant(&state) {
+                        let state = discriminant(&*connection.borrow_and_update());
+                        if shown == state {
                             continue;
                         }
-                        shown = discriminant(&state);
-                        if matches!(state, HostConnectionState::Connected { .. })
-                            && let Some(inner) = inner.upgrade()
-                        {
-                            BackendRuntime { inner }.limit_access_again(iid).await;
-                        }
+                        shown = state;
                         let _ = tx.send(RuntimeEvent::ConnectionChanged);
                         continue;
                     }
@@ -70,12 +63,6 @@ impl BackendRuntime {
             }
         };
         self.tokio_handle().spawn(bridge).abort_handle()
-    }
-
-    async fn limit_access_again(&self, iid: HostInstanceId) {
-        let max_access_mode = self.remote_host_max_access_mode(HostId::Remote(iid));
-        let limit = HostRequest::SetMaxAccessMode { max_access_mode };
-        let _ = self.call_host(HostId::Remote(iid), limit).await;
     }
 
     pub(crate) async fn call_host(

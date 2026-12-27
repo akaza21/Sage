@@ -252,6 +252,7 @@ impl TransportConnector for DuplexConnector {
                     target: SshTarget::new(None, "mux-host.lan", None, None, None).unwrap(),
                 },
                 guard: None,
+                sign_in: None,
             })
         })
     }
@@ -301,8 +302,8 @@ fn session_mux_enforces_64_in_flight_cap_askpass_token_and_config_discovery_caps
         }
 
         // AskpassBroker answers every prompt of its own `ssh`, and nobody without the token.
-        let broker = AskpassBroker::bind(Arc::new(|_prompt| {
-            Box::pin(async { Some(Zeroizing::new("secret-pass".into())) })
+        let broker = AskpassBroker::bind(Arc::new(|prompt: String| {
+            Box::pin(async move { Some(Zeroizing::new(format!("<{}>", prompt.escape_debug()))) })
         }))
         .await
         .unwrap();
@@ -311,14 +312,15 @@ fn session_mux_enforces_64_in_flight_cap_askpass_token_and_config_discovery_caps
         assert!(envs.iter().any(|(k, _)| k == ASKPASS_TOKEN_ENV));
 
         for (token, answer) in [
-            (broker.token(), "secret-pass"),
+            (broker.token(), r"<Duo login\n 1. Push\n\nPasscode:>"),
             ("not-the-token", ""),
-            (broker.token(), "secret-pass"),
+            (broker.token(), r"<Duo login\n 1. Push\n\nPasscode:>"),
         ] {
             let mut stream = TcpStream::connect(broker.addr()).await.unwrap();
             let _ = stream
-                .write_all(format!("{token}\nPassphrase?\n").as_bytes())
+                .write_all(format!("{token}\nDuo login\n 1. Push\n\nPasscode: ").as_bytes())
                 .await;
+            let _ = stream.shutdown().await;
             let mut resp = String::new();
             let _ = stream.read_to_string(&mut resp).await;
             assert_eq!(resp.trim(), answer);
@@ -415,6 +417,7 @@ impl TransportConnector for WakeBackoffConnector {
                     target: SshTarget::new(None, "wake-host.lan", None, None, None).unwrap(),
                 },
                 guard: None,
+                sign_in: None,
             })
         })
     }
@@ -491,6 +494,7 @@ struct MultiModeConnector {
     drop_first: Option<Arc<Notify>>,
     hold_probe: Arc<std::sync::atomic::AtomicBool>,
     closed_tunnels: Arc<std::sync::Mutex<Vec<u64>>>,
+    first_request: Arc<std::sync::Mutex<Option<HostRequest>>>,
 }
 
 impl TransportConnector for MultiModeConnector {
@@ -507,6 +511,7 @@ impl TransportConnector for MultiModeConnector {
         let drop_first = self.drop_first.clone();
         let hold_probe = Arc::clone(&self.hold_probe);
         let closed_tunnels = Arc::clone(&self.closed_tunnels);
+        let first_request = Arc::clone(&self.first_request);
         Box::pin(async move {
             let (client_io, server_io) = tokio::io::duplex(512 * 1024);
             let (mut sr, mut sw) = tokio::io::split(server_io);
@@ -525,12 +530,16 @@ impl TransportConnector for MultiModeConnector {
                     drop_notify.notified().await;
                     return;
                 }
+                let mut first_request = Some(first_request);
                 let mut seq = 1_u64;
                 while let Ok(Some(frame)) = read_ssh_wire_frame(&mut sr, &mut asm).await {
                     match frame {
                         WireFrame::RpcRequest {
                             req_id, payload, ..
                         } => {
+                            if let Some(first) = first_request.take() {
+                                *first.lock().unwrap() = Some(payload.clone());
+                            }
                             let resp = match payload {
                                 HostRequest::OpenTunnel { .. } => {
                                     Ok(HostResponse::TunnelOpened { tunnel_id: 7 })
@@ -583,6 +592,7 @@ impl TransportConnector for MultiModeConnector {
                     target: SshTarget::new(None, "tun.lan", None, None, None).unwrap(),
                 },
                 guard: None,
+                sign_in: None,
             })
         })
     }
@@ -600,7 +610,8 @@ fn session_pins_host_id_after_first_ack_reclaims_cancelled_rpc_slots_and_bridges
                 attempts: std::sync::atomic::AtomicUsize::new(0),
                 drop_first: Some(Arc::clone(&drop_first)),
                 hold_probe: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-                closed_tunnels: Arc::new(std::sync::Mutex::new(Vec::new())),
+                closed_tunnels: Arc::default(),
+                first_request: Arc::default(),
             }),
             SessionConfig {
                 client_id: "c-pin".into(),
@@ -629,6 +640,51 @@ fn session_pins_host_id_after_first_ack_reclaims_cancelled_rpc_slots_and_bridges
         }
         sess.shutdown();
 
+        // The limit on what agents may do there is set again before anything else is asked.
+        let first_request = Arc::new(std::sync::Mutex::new(None));
+        let drop_first = Arc::new(Notify::new());
+        let limited = RemoteHostSession::connect_once(
+            Arc::new(MultiModeConnector {
+                ids: vec![host_a],
+                attempts: std::sync::atomic::AtomicUsize::new(0),
+                drop_first: Some(Arc::clone(&drop_first)),
+                hold_probe: Arc::default(),
+                closed_tunnels: Arc::default(),
+                first_request: Arc::clone(&first_request),
+            }),
+            SessionConfig {
+                client_id: "c-limit".into(),
+                client_version: "0.1.0".into(),
+                expected_host_id: Some(host_a),
+                auth_proof: None,
+                ping_cohort: None,
+            },
+        )
+        .await
+        .unwrap();
+        let limit: HostRequest = serde_json::from_value(serde_json::json!({
+            "method": "setMaxAccessMode",
+            "params": { "max_access_mode": "ask" },
+        }))
+        .unwrap();
+        tokio::join!(limited.call("c-limit", limit.clone()), async {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            drop_first.notify_one();
+        })
+        .0
+        .unwrap_err();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while limited
+            .call("c-limit", HostRequest::ProbeQuota { harness_id: None })
+            .await
+            .is_err()
+        {
+            assert!(Instant::now() < deadline, "never connected again");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(*first_request.lock().unwrap(), Some(limit));
+        limited.shutdown();
+
         let hold_probe = Arc::new(std::sync::atomic::AtomicBool::new(true));
         let closed_tunnels = Arc::new(std::sync::Mutex::new(Vec::new()));
         let tun_sess = RemoteHostSession::connect_once(
@@ -638,6 +694,7 @@ fn session_pins_host_id_after_first_ack_reclaims_cancelled_rpc_slots_and_bridges
                 drop_first: None,
                 hold_probe: Arc::clone(&hold_probe),
                 closed_tunnels: Arc::clone(&closed_tunnels),
+                first_request: Arc::default(),
             }),
             SessionConfig {
                 client_id: "c-tun".into(),
@@ -766,6 +823,7 @@ fn slow_mid_frame_pause_survives_heartbeat_tick_and_tailscale_null_fields_parse(
                         target: SshTarget::new(None, "slow.lan", None, None, None).unwrap(),
                     },
                     guard: None,
+                    sign_in: None,
                 })
             })
         }

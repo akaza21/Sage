@@ -4,6 +4,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use sage_core::sync::lock;
 use sage_host_protocol::event::SequencedHostEvent;
 use sage_host_protocol::frame::{HostCapabilities, MAX_IN_FLIGHT_RPCS, RpcLane, WireFrame};
 use sage_host_protocol::id::{HostId, HostInstanceId};
@@ -268,6 +269,9 @@ impl HostBackend for RemoteHostSession {
         req: HostRequest,
     ) -> HostBackendFuture<'a, Result<HostResponse, HostRpcError>> {
         Box::pin(async move {
+            if let HostRequest::SetMaxAccessMode { max_access_mode } = &req {
+                *lock(&self.inner.access_limit) = max_access_mode.is_some().then(|| req.clone());
+            }
             let senders = self
                 .inner
                 .senders

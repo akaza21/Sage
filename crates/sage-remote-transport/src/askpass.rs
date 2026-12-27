@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::future::Future;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{SocketAddr, TcpStream as StdTcpStream};
+use std::net::{Shutdown, SocketAddr, TcpStream as StdTcpStream};
 use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -24,8 +24,9 @@ pub const ASKPASS_TOKEN_ENV: &str = "SAGE_ASKPASS_TOKEN";
 const ASKPASS_HINT_ENV: &str = "SSH_ASKPASS_PROMPT";
 const MAX_PROMPTS_PER_PROCESS: usize = 12;
 const MAX_ASKPASS_LINE_BYTES: usize = 4096;
+const MAX_ASKPASS_PROMPT_BYTES: u64 = 16 * 1024;
 const ASKPASS_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-const ASKPASS_PROMPT_TIMEOUT: Duration = Duration::from_secs(120);
+const ASKPASS_ANSWER_TIMEOUT: Duration = Duration::from_secs(130);
 
 pub type AskpassPromptHandler = Arc<
     dyn Fn(String) -> Pin<Box<dyn Future<Output = Option<Zeroizing<String>>> + Send>> + Send + Sync,
@@ -122,21 +123,19 @@ async fn handle_askpass_conn(
     if prompts.fetch_add(1, Ordering::AcqRel) >= MAX_PROMPTS_PER_PROCESS {
         return Err(());
     }
-    let prompt_line = tokio::time::timeout(
+    let mut prompt = Vec::new();
+    tokio::time::timeout(
         Duration::from_secs(2),
-        read_line_bounded(&mut stream, MAX_ASKPASS_LINE_BYTES),
+        (&mut stream)
+            .take(MAX_ASKPASS_PROMPT_BYTES)
+            .read_to_end(&mut prompt),
     )
     .await
     .map_err(|_| ())?
     .map_err(|_| ())?;
-    let prompt = prompt_line.trim_end_matches(['\r', '\n']).to_owned();
+    let prompt = String::from_utf8_lossy(&prompt).trim_end().to_owned();
 
-    let answer = tokio::time::timeout(ASKPASS_PROMPT_TIMEOUT, handler(prompt))
-        .await
-        .ok()
-        .flatten();
-
-    if let Some(secret) = answer {
+    if let Some(secret) = handler(prompt).await {
         let line = Zeroizing::new(format!("{}\n", secret.as_str()));
         let _ = stream.write_all(line.as_bytes()).await;
         let _ = stream.flush().await;
@@ -203,33 +202,16 @@ fn run_askpass_helper() -> Result<(), ()> {
 
     let mut stream =
         StdTcpStream::connect_timeout(&addr, ASKPASS_CONNECT_TIMEOUT).map_err(|_| ())?;
-    let _ = stream.set_read_timeout(Some(ASKPASS_PROMPT_TIMEOUT));
+    let _ = stream.set_read_timeout(Some(ASKPASS_ANSWER_TIMEOUT));
     let _ = stream.set_write_timeout(Some(ASKPASS_CONNECT_TIMEOUT));
 
-    let payload = Zeroizing::new(format!("{}\n{}\n", token.as_str(), prompt));
+    let payload = Zeroizing::new(format!("{}\n{prompt}", token.as_str()));
     stream.write_all(payload.as_bytes()).map_err(|_| ())?;
-    stream.flush().map_err(|_| ())?;
+    stream.shutdown(Shutdown::Write).map_err(|_| ())?;
 
-    let mut reader = BufReader::new(stream);
+    let mut reader = BufReader::new(stream.take(MAX_ASKPASS_LINE_BYTES as u64));
     let mut answer = Zeroizing::new(String::new());
-    let mut total = 0usize;
-    loop {
-        let mut chunk = [0_u8; 256];
-        let n = reader
-            .get_mut()
-            .take((MAX_ASKPASS_LINE_BYTES - total) as u64)
-            .read(&mut chunk)
-            .map_err(|_| ())?;
-        if n == 0 {
-            break;
-        }
-        total += n;
-        let s = std::str::from_utf8(&chunk[..n]).map_err(|_| ())?;
-        answer.push_str(s);
-        if answer.ends_with('\n') || total >= MAX_ASKPASS_LINE_BYTES {
-            break;
-        }
-    }
+    reader.read_line(&mut answer).map_err(|_| ())?;
     let clean = answer.trim_end_matches(['\r', '\n']);
     if clean.is_empty() {
         return Err(());
@@ -238,6 +220,5 @@ fn run_askpass_helper() -> Result<(), ()> {
     stdout.write_all(clean.as_bytes()).map_err(|_| ())?;
     stdout.write_all(b"\n").map_err(|_| ())?;
     stdout.flush().map_err(|_| ())?;
-    let _ = reader.read_line(&mut String::new());
     Ok(())
 }

@@ -536,6 +536,7 @@ impl TransportConnector for MockRemoteConnector {
                     target: SshTarget::new(None, "build.internal", None, None, None).unwrap(),
                 },
                 guard: None,
+                sign_in: None,
             })
         })
     }

@@ -4,19 +4,18 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_store::ListedThread;
 use sage_core::error::AppError;
+pub(crate) use sage_core::sync::lock;
 use sage_host_protocol::event::{HostEvent, HostEventEnvelope};
 use sage_host_protocol::id::{HostId, HostInstanceId, RemoteArch, RemoteOsKind, RemotePath};
 use sage_host_protocol::route::{BootstrapStage, HostConnectError, HostConnectionState, RouteKind};
 use sage_host_protocol::rpc::{HostRpcError, HostStatusResponse};
 use sage_remote_transport::TransportError;
-use sage_remote_transport::bootstrap::{
-    MAX_HOST_BINARY_BYTES, arch_slug, ensure_remote_binary_with_provider, os_slug, sha256_hex,
-};
+use sage_remote_transport::bootstrap::ensure_remote_binary;
 use sage_remote_transport::host_manager::HostManager;
 use sage_remote_transport::route_manager::RouteSelector;
 use sage_remote_transport::session_mux::RemoteHostSession;
@@ -36,6 +35,7 @@ use tokio::sync::broadcast;
 use tokio::task::AbortHandle;
 use uuid::Uuid;
 
+use super::local_helper::find_local_helper;
 use super::sign_in::SignInDesk;
 use crate::runtime::RuntimeEvent;
 
@@ -117,76 +117,10 @@ impl RemoteHostClientState {
     }
 }
 
-pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 static TRANSPORT_NOTICES: Mutex<Option<broadcast::Sender<RuntimeEvent>>> = Mutex::new(None);
 
 pub(crate) fn register_transport_notice_sink(tx: broadcast::Sender<RuntimeEvent>) {
     *lock(&TRANSPORT_NOTICES) = Some(tx);
-}
-
-fn find_local_host_binary(
-    profile_dir: &std::path::Path,
-    current_exe: Option<&std::path::Path>,
-    os: RemoteOsKind,
-    arch: RemoteArch,
-) -> Result<Option<(Vec<u8>, String)>, String> {
-    let tag = format!("{}-{}", os_slug(os), arch_slug(arch));
-    let mut candidates = Vec::new();
-    if let Ok(explicit) = std::env::var(format!(
-        "SAGE_HOST_BIN_{}_{}",
-        os_slug(os).to_ascii_uppercase(),
-        arch_slug(arch).to_ascii_uppercase()
-    )) {
-        candidates.push(PathBuf::from(explicit));
-    }
-    candidates.push(
-        profile_dir
-            .join("remote-bins")
-            .join(format!("sage-host-{tag}")),
-    );
-    if let Some(dir) = current_exe.and_then(|p| p.parent()) {
-        candidates.push(dir.join(format!("sage-host-{tag}")));
-        let same_target =
-            os == sage_host_runtime::current_os_kind() && arch == sage_host_runtime::current_arch();
-        if same_target {
-            let local_name = if cfg!(windows) {
-                "sage-host.exe"
-            } else {
-                "sage-host"
-            };
-            candidates.push(dir.join(local_name));
-        }
-    }
-    let mut oversized_note: Option<String> = None;
-    for path in candidates {
-        let Ok(meta) = std::fs::metadata(&path) else {
-            continue;
-        };
-        if !meta.is_file() || meta.len() == 0 {
-            continue;
-        }
-        if meta.len() as usize > MAX_HOST_BINARY_BYTES {
-            let size_mb = (meta.len() as f64) / (1024.0 * 1024.0);
-            let limit_mb = MAX_HOST_BINARY_BYTES / (1024 * 1024);
-            oversized_note = Some(format!(
-                "Found sage-host binary at {}, but it is {:.1} MB (exceeds the {limit_mb} MB upload limit). Build a release binary or install it on the remote computer manually.",
-                path.display(),
-                size_mb
-            ));
-            continue;
-        }
-        if let Ok(bytes) = std::fs::read(&path) {
-            let hex = sha256_hex(&bytes);
-            return Ok(Some((bytes, hex)));
-        }
-    }
-    if let Some(err) = oversized_note {
-        return Err(err);
-    }
-    Ok(None)
 }
 
 fn emit_transport_notice(host_id: HostId, notice: String) {
@@ -257,6 +191,7 @@ async fn dial_route(
                 writer,
                 route,
                 guard: None,
+                sign_in: None,
             })
         }
         RouteKind::TailscaleSsh { target } | RouteKind::DirectSsh { target } => {
@@ -274,11 +209,12 @@ async fn dial_route(
                 connect_timeout_secs: c.timeout,
                 use_askpass: false,
             };
+            let prompts = c.sign_in.prompts_for(target, &c.computer);
             let master = Arc::new(
                 SshControlMaster::connect(
                     target.clone(),
                     opts,
-                    Some(c.sign_in.prompts_for(target, &c.computer)),
+                    Some(Arc::clone(&prompts)),
                     current_exe.as_deref(),
                     Some(notice_tx),
                 )
@@ -286,11 +222,11 @@ async fn dial_route(
             );
             let profile_dir = c.profile.clone();
             let exe_ref = current_exe.clone();
-            let bin = ensure_remote_binary_with_provider(
+            let bin = ensure_remote_binary(
                 master.as_ref(),
                 env!("CARGO_PKG_VERSION"),
                 None,
-                move |os, arch| find_local_host_binary(&profile_dir, exe_ref.as_deref(), os, arch),
+                move |os, arch| find_local_helper(&profile_dir, exe_ref.as_deref(), os, arch),
                 &mut |stage| (c.on_stage)(stage),
             )
             .await?;
@@ -303,6 +239,7 @@ async fn dial_route(
                 writer: Box::new(LengthPrefixedWriter(stdin)),
                 route,
                 guard: Some(Box::new((master, guard))),
+                sign_in: Some(prompts),
             })
         }
     }

@@ -18,7 +18,7 @@ use sage_host_protocol::{
     },
     id::{HostId, HostInstanceId, RemoteOsKind, RemotePath},
     route::{RouteKind, SshTarget},
-    rpc::HostRequest,
+    rpc::{HostRequest, HostResponse, SessionOpResponse, WireRewoundPicture, WorkspaceOpRequest},
 };
 use uuid::Uuid;
 
@@ -65,6 +65,30 @@ fn length_prefix_and_upload_limit_contract() {
             > MAX_RPC_FRAME_BYTES
     );
     assert_eq!(upload.max_frame_bytes(), MAX_UPLOAD_FRAME_BYTES);
+
+    let four_mib = 4 * 1024 * 1024;
+    for frame in [
+        WireFrame::RpcRequest {
+            req_id: 1,
+            lane: RpcLane::Data,
+            payload: HostRequest::WorkspaceOp(WorkspaceOpRequest::UndoReplace {
+                project_id: "p".into(),
+                file: serde_json::json!({ "before": "\"text\"\n".repeat(four_mib / 7) }),
+            }),
+        },
+        WireFrame::RpcResponse {
+            req_id: 1,
+            result: Ok(HostResponse::SessionOp(SessionOpResponse::SentTurn {
+                access_mode: None,
+                pictures: vec![WireRewoundPicture {
+                    media_type: "image/png".into(),
+                    bytes: vec![7; four_mib],
+                }],
+            })),
+        },
+    ] {
+        encode_length_prefixed(&frame).expect("4 MiB of text or picture fits");
+    }
 }
 
 #[test]
