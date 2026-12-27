@@ -188,10 +188,10 @@ impl LspDocStream {
             return;
         }
         let key = ServerKey::new(&t.workspace_root, t.server_id);
-        let live = self.sync.rt.lsp().live_servers_sync();
-        let server_live = live.iter().any(|info| info.key == key);
+        let lsp = self.sync.rt.lsp();
+        let server_live = lsp.live_servers_sync().iter().any(|info| info.key == key);
         if !server_live {
-            self.sync.rt.lsp().refresh_installed_async(false);
+            lsp.refresh_installed_for(&t.workspace_root, t.server_id);
         }
         let (open, reload_sync) = {
             let mut st = lock(&self.sync.inner);

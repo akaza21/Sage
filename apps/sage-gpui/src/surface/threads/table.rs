@@ -14,7 +14,7 @@ use super::filter::{HostFilter, ProjectFilter, ThreadFilter, project_label};
 use super::order::arrange;
 use super::{Status, WorkbenchState};
 use crate::agent::thread_mark;
-use crate::shell::{display_chat_title, first_line};
+use crate::shell::first_line;
 use crate::state::ThreadRow;
 use crate::theme::SagePalette;
 use crate::ui::unread_dot;
@@ -36,11 +36,14 @@ pub(super) struct ThreadTable {
 pub(in crate::surface) struct TableThread {
     pub(in crate::surface) row: Arc<ThreadRow>,
     pub(in crate::surface) title: SharedString,
+    pub(in crate::surface) spoken_title: SharedString,
     pub(in crate::surface) project: SharedString,
     pub(in crate::surface) host_name: SharedString,
     pub(in crate::surface) mark: Option<HarnessMark>,
     pub(in crate::surface) status: Option<Status>,
     pub(in crate::surface) status_after_move: Option<Status>,
+    pub(in crate::surface) words_without_status: &'static str,
+    pub(in crate::surface) out_of_reach: bool,
     pub(in crate::surface) done: bool,
     pub(in crate::surface) question: Option<SharedString>,
 }
@@ -50,12 +53,15 @@ impl TableThread {
         let thread = &row.thread;
         let status = state.listed_thread_status(row);
         Self {
-            title: display_chat_title(&thread.title).into(),
+            title: state.listed_title(thread).into(),
+            spoken_title: state.spoken_title(thread).into(),
             project: project_label(thread).to_owned().into(),
             host_name: state.host_display_name(&row.host_id).into(),
             mark: thread_mark(state, thread),
             status,
             status_after_move: state.status_after_done_toggle(row),
+            words_without_status: state.words_without_status(row),
+            out_of_reach: state.is_out_of_reach(row),
             done: state.done_chat_ids.contains(&thread.thread_id),
             question: (status == Some(Status::NeedsInput))
                 .then(|| state.open_requests_question_in(row.host_id, &row.chat_ids))
@@ -93,7 +99,7 @@ impl TableThread {
             result()
                 .or_else(|| unsent_side_text().map(Into::into))
                 .or_else(|| {
-                    let never_sent = self.row.rail.is_none() && !self.done && self.row.loaded;
+                    let never_sent = self.row.rail.is_none() && !self.done && self.row.ever_loaded;
                     never_sent.then(|| match first_line(&draft()) {
                         text if text.is_empty() => "Not sent".into(),
                         text => format!("Not sent: {text}").into(),
@@ -233,7 +239,7 @@ impl ThreadTable {
         let mut filtered: Vec<(&Arc<ThreadRow>, Option<Status>)> = Vec::new();
         for row in rows {
             let thread = &row.thread;
-            let title = display_chat_title(&thread.title);
+            let title = state.listed_title(thread);
             let name = project_label(thread);
             let found = query.is_empty()
                 || title.to_lowercase().contains(query)

@@ -78,7 +78,7 @@ impl ChatPane {
     }
 
     pub(super) fn clear_transient_state(&mut self, cx: &mut Context<Self>) {
-        self.say_what_is_missing(None, cx);
+        self.answering.missing_answer = None;
         self.thought_overrides.clear();
         self.expanded_prompts.clear();
         self.shell_overrides.clear();

@@ -20,6 +20,7 @@ use sage_workbench_store::{ChatReadMark, UnsentWorkRow, chat_tab_exists, main_ch
 pub use self::wire::listed_threads_from_bootstrap;
 use self::wire::{decode_subthreads, decode_thread_members, parse_sending_mark};
 use super::BackendRuntime;
+use super::read_error;
 
 pub enum ThreadSummarySource {
     Local(Vec<ThreadChat>),
@@ -139,7 +140,7 @@ impl BackendRuntime {
         }
         let page = self
             .load_chat_page_with_cursor_for_host(host_id, project_id, thread_id, None)
-            .map_err(|e| e.to_string())?;
+            .map_err(read_error)?;
         let delegated_subagents =
             self.list_delegated_subthreads_for_host(host_id, project_id, thread_id);
         Ok(Some(ThreadSummaryInputs {
@@ -158,9 +159,7 @@ impl BackendRuntime {
                 list_threads(self.inner.engine.database(), ids).map_err(|e| e.to_string())
             }
             HostId::Remote(_) => {
-                let snap = self
-                    .bootstrap_for_host(host_id)
-                    .map_err(|e| e.to_string())?;
+                let snap = self.bootstrap_for_host(host_id).map_err(read_error)?;
                 Ok(listed_threads_from_bootstrap(&snap, ids))
             }
         }
@@ -228,7 +227,7 @@ impl BackendRuntime {
         }
         let page = self
             .load_chat_page_with_cursor_for_host(host_id, project_id, chat_id, None)
-            .map_err(|e| e.to_string())?;
+            .map_err(read_error)?;
         Ok(page
             .turns
             .as_slice()
@@ -267,7 +266,7 @@ impl BackendRuntime {
         }
         let page = self
             .load_chat_page_with_cursor_for_host(host_id, project_id, chat_id, None)
-            .map_err(|e| e.to_string())?;
+            .map_err(read_error)?;
         let mut user_prompts = page
             .turns
             .as_slice()

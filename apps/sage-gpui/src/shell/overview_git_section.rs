@@ -4,7 +4,7 @@
 
 use gpui::{
     Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    StatefulInteractiveElement as _, Styled as _, div, px,
+    StatefulInteractiveElement as _, Styled as _, div, px, relative,
 };
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{h_flex, v_flex};
@@ -84,7 +84,7 @@ pub(super) fn render_git_section(
         .aria_label("Source Control")
         .tooltip(|window, cx| Tooltip::new("Source Control").build(window, cx))
         .child(tinted_icon(AssetIcon::GitBranch, 13.5, palette.text_muted));
-    let count = match model.branch_count {
+    let count = match model.repos.len() {
         0 => None,
         1 => Some("1 branch".to_owned()),
         count => Some(format!("{count} branches")),
@@ -110,9 +110,18 @@ pub(super) fn render_git_section(
             section.child(row.children(stats(repo)))
         }
         repos => section.children(repos.iter().map(|repo| {
+            let branch = words(11.0, palette.text_muted, repo.branch.clone());
+            let named = repo.folder.clone().map(|folder| {
+                let selector = format!("ov-git-folder-{folder}");
+                (words(11.0, palette.text_primary, folder).flex_shrink_0())
+                    .debug_selector(move || selector)
+                    .max_w(relative(0.5))
+                    .truncate()
+            });
             h_flex()
                 .gap(px(8.0))
-                .child(row_label(repo.branch.clone(), palette).text_size(px(11.0)))
+                .children(named)
+                .child(branch.flex_1().min_w_0().truncate())
                 .children(stats(repo))
         })),
     };

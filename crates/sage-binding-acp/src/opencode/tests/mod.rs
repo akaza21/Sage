@@ -150,6 +150,10 @@ fn outcome(egress: &AdapterEgress) -> Value {
     wire(egress)["result"]["outcome"].clone()
 }
 
+fn rejected() -> Value {
+    json!({"outcome":"selected","optionId":"reject"})
+}
+
 fn assert_asks(batch: &AdapterBatch) {
     assert!(batch.egress().is_empty(), "must not auto-allow");
     assert!(has_card(batch), "must show a card");
@@ -270,7 +274,7 @@ fn read_only_opencode_declines_the_real_binary_write_permission_request() {
     );
     assert_eq!(permission.egress().len(), 1);
     assert_eq!(wire(&permission.egress()[0])["id"], 0);
-    assert_eq!(outcome(&permission.egress()[0])["outcome"], "cancelled");
+    assert_eq!(outcome(&permission.egress()[0]), rejected());
     runtime
         .commit_mandatory_egress(permission.egress()[0].token())
         .expect("decline committed before write");
@@ -407,10 +411,20 @@ fn client_write_lands_once_and_only_at_the_approved_target() {
 }
 
 #[test]
-fn ask_mode_denial_sends_cancelled_and_leaves_the_target_absent() {
+fn stopping_a_turn_answers_its_open_question_as_cancelled() {
+    let (_root, mut runtime) = ask_edit("ask-stop");
+    let stopped = runtime
+        .cancel_permission(&scoped_permission_id("ask-stop"))
+        .expect("stopped question")
+        .expect("answer");
+    assert_eq!(outcome(&stopped), json!({"outcome":"cancelled"}));
+}
+
+#[test]
+fn ask_mode_denial_rejects_only_this_action_and_leaves_the_target_absent() {
     let (root, mut runtime) = ask_edit("ask-deny");
     let denied = decide(&mut runtime, "ask-deny", PermissionDecision::DENY);
-    assert_eq!(outcome(&denied)["outcome"], "cancelled");
+    assert_eq!(outcome(&denied), rejected());
     let token = denied.into_token();
     runtime
         .commit_mandatory_egress(&token)

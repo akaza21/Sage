@@ -37,7 +37,7 @@ fn main() {
         match a.as_str() {
             "--stdio" if Path::new(".stand_in").exists() => stand_in(),
             "--version" => stand_in(),
-            "--fixture-lsp" | "--stdio" => return run_fixture_lsp_server(),
+            "--fixture-lsp" | "--stdio" | "server" => return run_fixture_lsp_server(),
             "--message-format=json" => return drop(std::fs::write(".clippy_ran", "1")),
             "--output-format=json" => {
                 let out = br#"[{"code":"F841","message":"unused","filename":"src/astral.py","location":{"row":1,"column":10},"end_location":{"row":1,"column":20}}]
@@ -71,6 +71,7 @@ fn main() {
         contract_completion_knows_the_text_just_typed,
         contract_stand_in_is_not_installed_and_offers_install,
         contract_redraws_leave_the_server_alone_until_the_project_returns,
+        contract_unsaved_tab_is_sent_again_when_the_editor_returns,
     );
     let msg =
         format!("\ntest result: ok. {n} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out");
@@ -239,15 +240,15 @@ async fn contract_on_demand_default_and_lifecycle() {
         ));
         assert!(mgr.live_servers().await.is_empty());
     }
-    mgr.set_editor_active(true).await;
+    mgr.set_editor_active(true);
     ens(Mode::OnDemand, true).await.unwrap();
     assert_eq!(mgr.live_servers().await.len(), 1);
-    mgr.set_editor_active(false).await;
+    mgr.set_editor_active(false);
     tokio::time::sleep(Duration::from_millis(120)).await;
     let reaped = mgr.reap_idle_servers().await;
     assert!(reaped == 1 && mgr.live_servers().await.is_empty());
 
-    mgr.set_editor_active(true).await;
+    mgr.set_editor_active(true);
     ens(Mode::OnDemand, true).await.unwrap();
     mgr.shutdown_all().await;
     let dl = Instant::now() + Duration::from_secs(2);
@@ -371,6 +372,13 @@ impl Ui {
             s.open_file_tab(res, cx);
         });
         self.wait("editor body", |v| v.debug_bounds(BODY).is_some());
+    }
+    fn set_mode(&mut self, mode: WinMode) {
+        self.4.update(&mut self.5, |s, cx| {
+            s.window_mode = mode;
+            cx.notify();
+        });
+        self.settle();
     }
     fn click(&mut self, sel: &'static str) {
         let c = self.5.debug_bounds(sel).expect(sel).center();
@@ -826,16 +834,42 @@ fn contract_redraws_leave_the_server_alone_until_the_project_returns() {
     u.wait_live("the project returned", Srv::Vtsls, Some(2));
 }
 
+fn contract_unsaved_tab_is_sent_again_when_the_editor_returns() {
+    let p = Ui::prep(
+        "sage-gpui-lsp-unsaved",
+        &[("src/a.ts", "const a = 1;\n")],
+        &[(Srv::Vtsls, true, true)],
+    );
+    Ui::set_cfg(&p.2, &[("editor.lsp.mode", "auto")]);
+    let mut u = Ui::mount(p);
+    u.open("src/a.ts");
+    u.wait_live("open", Srv::Vtsls, Some(1));
+    u.click(BODY);
+    u.5.simulate_input("x");
+    let lsp = u.2.lsp().clone();
+    u.set_mode(WinMode::Agent);
+    lsp.stop_server_async(u.1.clone(), Srv::Vtsls);
+    u.wait("stopped", |_| lsp.live_servers_sync().is_empty());
+    u.settle();
+    u.set_mode(WinMode::Editor);
+    u.wait_live("sent again", Srv::Vtsls, Some(1));
+}
+
 fn contract_stand_in_is_not_installed_and_offers_install() {
-    let ovs = [(Srv::Vtsls, true, true), (Srv::RustAnalyzer, true, true)];
-    let (_dir, ws, rt, _) = Ui::prep("sage-gpui-lsp-stand-in", &[(".stand_in", "1")], &ovs);
+    let ovs = [Srv::Vtsls, Srv::RustAnalyzer, Srv::Ruff].map(|id| (id, true, true));
+    let (dir, ws, rt, _) = Ui::prep("sage-gpui-lsp-stand-in", &[(".stand_in", "1")], &ovs);
     let lsp = rt.lsp();
     let status = |id| lsp.server_status_for(Some(&ws), id);
     let is_missing = |id| {
         let reason = status(id).start_error.unwrap_or_default();
         reason.contains("component is missing")
     };
-    lsp.refresh_installed_async(true);
+    lsp.start_server_async(ws.clone(), Srv::Ruff, Mode::OnDemand, true, false);
+    wait_until("a refused start is told", || {
+        status(Srv::Ruff).start_error.is_some()
+    });
+    assert!(!status(Srv::Ruff).offers_install());
+    lsp.refresh_installed_async(Some(&ws));
     wait_until("rust-analyzer is checked", || is_missing(Srv::RustAnalyzer));
     assert!(status(Srv::RustAnalyzer).offers_install());
     assert!(!is_missing(Srv::Vtsls));
@@ -845,6 +879,15 @@ fn contract_stand_in_is_not_installed_and_offers_install() {
     lsp.start_server_async(ws.clone(), Srv::Vtsls, Mode::OnDemand, true, false);
     wait_until("it starts again", || status(Srv::Vtsls).running);
     assert_eq!(status(Srv::Vtsls).start_error, None);
+
+    let managed = dir.join("profile/lsp/vtsls");
+    write_file(&managed.join("vtsls"), "");
+    assert!(lsp.begin_removal(Srv::Vtsls) && !lsp.begin_removal(Srv::Vtsls));
+    lsp.start_server_async(ws.clone(), Srv::Vtsls, Mode::OnDemand, true, true);
+    assert!(!status(Srv::Vtsls).starting && lsp.start_curated_install(Srv::Vtsls).is_err());
+    lsp.finish_removal(Srv::Vtsls).unwrap();
+    assert!(!managed.exists() && !status(Srv::Vtsls).is_removing);
+    wait_until("it stopped", || !has_live(&rt, Srv::Vtsls, None));
     lsp.shutdown_all_blocking();
 }
 
@@ -880,6 +923,11 @@ fn run_fixture_lsp_server() {
         let doc = docs.get(&doc_key(uri));
         let line0 = doc.and_then(|d| d.lines().next()).unwrap_or("");
         match pstr(&msg, "/method", "") {
+            "initialize" if Path::new(".stand_in").exists() => {
+                let no =
+                    json!({"jsonrpc":"2.0","id":id,"error":{"code":-32603,"message":"not now"}});
+                send_frame(&mut w, no.to_string().as_bytes());
+            }
             "initialize" => {
                 if slow {
                     std::thread::sleep(Duration::from_millis(200));

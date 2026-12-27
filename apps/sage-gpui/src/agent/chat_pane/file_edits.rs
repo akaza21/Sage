@@ -24,7 +24,7 @@ use crate::ui::{change_counts, fold_icon, words};
 const FILES_SHOWN_AT_FIRST: usize = 3;
 
 pub(super) fn render_file_edits_card(ctx: &TurnRenderCtx<'_>) -> Option<AnyElement> {
-    let (changes, truncated) = collect_turn_file_changes(ctx.turn.items.as_slice());
+    let (changes, more_files) = collect_turn_file_changes(ctx.turn.items.as_slice());
     if changes.is_empty() {
         return None;
     }
@@ -89,8 +89,8 @@ pub(super) fn render_file_edits_card(ctx: &TurnRenderCtx<'_>) -> Option<AnyEleme
         state: pane_ref.state.clone(),
         palette: *palette,
     });
-    let cut = (open && truncated).then(|| {
-        let text = "Additional edits truncated (32 file limit).";
+    let cut = (open && more_files).then(|| {
+        let text = "More files were changed. Only the first 32 are listed.";
         words(11.0, palette.text_muted, text)
             .px(px(12.0))
             .py(px(6.0))

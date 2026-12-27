@@ -265,7 +265,7 @@ impl BrowserPane {
         {
             self.nav.start(seq);
         }
-        self.nav.loading = true;
+        (self.nav.loading, self.opening_seq) = (true, Some(seq));
         let was_standby = std::mem::take(&mut self.standby);
         // EE1: keep the last live page visible during subsequent navigations; show only the
         // plain page background on a brand-new tab's first load (never "Loading…" or raw URL).

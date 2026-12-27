@@ -2216,6 +2216,22 @@ fn a_background_command_that_reports_after_later_answers_keeps_the_agent() {
 }
 
 #[test]
+fn an_agent_for_one_folder_says_so_in_a_project_with_two() {
+    let codex = FakeCodex::install();
+    let rt = codex.open_runtime();
+    let project = rt.create_project(&codex.base.join("repo")).unwrap();
+    let project = project.project.unwrap().id;
+    let chat = rt.create_chat(&project).unwrap();
+    let second = codex.base.join("second");
+    std::fs::create_dir(&second).unwrap();
+    rt.engine().add_project_root(&project, &second).unwrap();
+    let mut events = rt.subscribe_runtime_events();
+    send(&rt, &project, &chat, "hello");
+    let error = send_error(&mut events);
+    assert!(error.contains("one folder only"), "{error}");
+}
+
+#[test]
 fn a_message_after_the_agent_stopped_in_the_middle_of_a_turn_continues_the_same_conversation() {
     let codex = FakeCodex::install();
     let rt = codex.open_runtime();
@@ -3436,12 +3452,8 @@ fn an_answer_typed_on_the_card_reaches_the_agent_by_enter_and_by_button(cx: &mut
             let (state, vcx) = show_chat(cx, rt.clone(), page);
             vcx.executor().advance_clock(Duration::from_secs(1));
             settle(vcx);
-            let asks_for_answer = |vcx: &mut VisualTestContext| {
-                state.read_with(vcx, |s, _| {
-                    let mut messages = s.message_list.messages.iter().chain(&s.toasts);
-                    messages.any(|m| m.message.starts_with("Please answer"))
-                })
-            };
+            let asks_for_answer =
+                |vcx: &mut VisualTestContext| vcx.debug_bounds("q-missing-primary").is_some();
             let open = |vcx: &mut VisualTestContext, chat| {
                 state.update(vcx, |s, cx| {
                     s.active_chat_id = chat;
@@ -3453,13 +3465,14 @@ fn an_answer_typed_on_the_card_reaches_the_agent_by_enter_and_by_button(cx: &mut
                 click(vcx, "q-submit-primary");
                 assert!(asks_for_answer(vcx), "an empty answer is not sent");
                 open(vcx, None);
-                assert!(!asks_for_answer(vcx), "the message stays with its chat");
+                assert!(!asks_for_answer(vcx), "the hint stays with its chat");
                 open(vcx, Some(chat.clone()));
                 vcx.executor().advance_clock(Duration::from_secs(1));
             }
             click(vcx, "q-reply");
             vcx.simulate_input("postgres");
             settle(vcx);
+            assert!(!asks_for_answer(vcx), "the hint leaves with the answer");
             if by_button {
                 click(vcx, "q-submit-primary");
             } else {
@@ -3471,8 +3484,6 @@ fn an_answer_typed_on_the_card_reaches_the_agent_by_enter_and_by_button(cx: &mut
             std::thread::sleep(Duration::from_millis(200));
             settle(vcx);
             assert_eq!(codex.rpc_log().matches("postgres").count(), 1, "{mode}");
-            let left = !asks_for_answer(vcx);
-            assert!(left, "the message leaves with the question");
         }
     }
 }

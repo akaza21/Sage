@@ -228,19 +228,17 @@ fn terminal_reason_detail(sdk: &Value) -> Option<String> {
 }
 
 fn failure_text(sdk: &Value) -> Option<String> {
-    sdk.text("result")
+    let errors = sdk["errors"].as_array().into_iter().flatten();
+    let errors = errors
+        .filter_map(Value::as_str)
         .map(str::trim)
-        .filter(|text| !text.is_empty())
-        .map(str::to_owned)
-        .or_else(|| {
-            let errors = sdk.get("errors")?.as_array()?;
-            let joined = errors
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join("\n");
-            (!joined.is_empty()).then_some(joined)
-        })
+        .filter(|error| !error.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let shown = if errors.is_empty() {
+        sdk.text("result")?.trim()
+    } else {
+        &errors
+    };
+    (!shown.is_empty()).then(|| shown.to_owned())
 }

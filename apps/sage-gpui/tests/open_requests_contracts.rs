@@ -1876,6 +1876,25 @@ fn search_jumps_to_a_thread_and_back_keeps_unsent_text(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn search_finds_text_that_was_never_sent_and_threads_go_by_it(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    let chat = bench.chats[1].clone();
+    bench.state.update(bench.vcx, |s, cx| {
+        s.set_composer_draft(&chat, "Count the walruses".into(), cx);
+    });
+    bench.play(SETTLED);
+    for query in ["w a l r u s", "c o u n t"] {
+        bench.search(query);
+        assert!(bench.shows("quick-open-0"), "{query}");
+        assert!(!bench.shows("quick-open-1"), "{query}");
+        bench.press("escape escape");
+        bench.play(SETTLED);
+    }
+    bench.search("w a l r u s enter");
+    assert_eq!(bench.active_chat().as_ref(), Some(&chat));
+}
+
+#[gpui::test]
 fn search_forgets_the_text_of_an_undone_turn(cx: &mut TestAppContext) {
     let mut bench = open_named(cx, SurfacePage::Threads);
     let chat = bench.chats[0].clone();
@@ -2593,6 +2612,33 @@ fn a_finished_thread_stays_unread_until_it_is_opened(cx: &mut TestAppContext) {
     bench.click("threads-menu-unread");
     bench.play(SETTLED);
     assert!(bench.shows(dot));
+}
+
+#[gpui::test]
+fn an_answer_that_ends_in_the_open_chat_is_read(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    let chat = bench.chats[0].clone();
+    let [_, turn] = seed_turn(&bench.rt, &bench.project, &chat, "running", 10);
+    bench.state.update(bench.vcx, |s, cx| {
+        assert!(s.select_chat_in_project(&bench.project, chat.clone(), cx));
+        s.set_window_mode(WorkbenchWindowMode::Agent, cx);
+    });
+    bench.play(SETTLED);
+    let ended = "UPDATE turns SET state='completed', terminal_at=?2 WHERE id=?1";
+    let now = sage_core::time::now_millis();
+    let database = bench.rt.engine().database();
+    let connection = database.write_connection().unwrap();
+    connection.execute(ended, (&turn, now)).unwrap();
+    drop(connection);
+    bench.state.update(bench.vcx, |s, cx| {
+        s.reload_chat_page(&bench.project, &chat, cx);
+    });
+    bench.play(SETTLED);
+    bench.press(label("cmd-1", "ctrl-1"));
+    bench.requests_changed();
+    bench.play(SETTLED);
+    assert!(bench.shows(format!("thread-row-{chat}").leak()));
+    assert!(!bench.shows(format!("thread-unread-{chat}").leak()));
 }
 
 #[gpui::test]

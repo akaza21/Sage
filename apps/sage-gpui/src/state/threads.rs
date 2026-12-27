@@ -193,6 +193,20 @@ impl WorkbenchState {
         self.status_of_thread_on_host(host_id, thread_id, &summary.chat_ids, summary.rail)
     }
 
+    pub(crate) fn words_without_status(&self, row: &ThreadRow) -> &'static str {
+        if row.ever_loaded {
+            "Not started"
+        } else if self.is_out_of_reach(row) {
+            "Not loaded"
+        } else {
+            "Loading…"
+        }
+    }
+
+    pub(crate) fn is_out_of_reach(&self, row: &ThreadRow) -> bool {
+        !row.ever_loaded && !self.is_host_connected(&row.host_id)
+    }
+
     pub fn status_after_done_toggle(&self, row: &ThreadRow) -> Option<Status> {
         let done = !self.done_chat_ids.contains(&row.thread.thread_id);
         self.status_with_done(row.host_id, done, &row.chat_ids, row.rail)

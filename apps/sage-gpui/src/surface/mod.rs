@@ -48,7 +48,6 @@ use self::threads::ThreadsPage;
 use self::threads::filter::ProjectFilter;
 pub(crate) use self::usage_popover::USAGE_CARD_W;
 use crate::settings::SettingsView;
-use crate::shell::display_chat_title;
 use crate::state::{SurfacePage, WorkbenchState};
 use crate::theme::DarkThemePreset;
 use crate::ui::Status;
@@ -137,7 +136,7 @@ impl SurfaceRenderSig {
                 .map(|row| PinnedThread {
                     project_id: row.thread.project_id.clone(),
                     id: row.thread.thread_id.clone(),
-                    title: display_chat_title(&row.thread.title).into(),
+                    title: s.listed_title(&row.thread).into(),
                     status: s.listed_thread_status(row),
                 })
                 .collect(),

@@ -12,6 +12,10 @@ use sage_workspace::{RootIdentity, Workspace, root_identity_path};
 pub enum ProjectRootAcquisitionError {
     #[error(transparent)]
     Intent(#[from] AppError),
+    #[error(
+        "This agent works with one folder only, and this project has several. Choose an agent that takes several, such as Antigravity or OpenCode."
+    )]
+    SeveralFolders,
     #[error("project folder is missing, moved or changed: {0}")]
     Folder(AppError),
 }
@@ -19,6 +23,9 @@ pub enum ProjectRootAcquisitionError {
 impl From<ProjectRootAcquisitionError> for AppError {
     fn from(error: ProjectRootAcquisitionError) -> Self {
         match error {
+            ProjectRootAcquisitionError::SeveralFolders => {
+                AppError::InvalidRequest(error.to_string())
+            }
             ProjectRootAcquisitionError::Intent(error)
             | ProjectRootAcquisitionError::Folder(error) => error,
         }

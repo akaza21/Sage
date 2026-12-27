@@ -154,7 +154,7 @@ pub use store::session_head::{
     runs_next_send, session_chat_and_binding,
 };
 pub use store::session_notice::{
-    SessionNoticeCommand, clear_own_notices, record_session_notice, store_session_notice,
+    SessionNoticeCommand, clear_passing_notices, record_session_notice, store_session_notice,
 };
 pub use store::session_restart::restart_undone_session;
 pub use store::session_resume::{

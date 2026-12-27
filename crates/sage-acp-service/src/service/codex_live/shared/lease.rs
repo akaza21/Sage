@@ -218,6 +218,10 @@ impl RunnerProcessControl for SharedCodexControl {
         self.host.os_control().exit_before_termination()
     }
 
+    fn last_words(&self, deadline: Instant) -> Option<String> {
+        self.host.os_control().last_words(deadline)
+    }
+
     #[cfg(any(debug_assertions, feature = "diagnostics"))]
     fn real_tree_control(&self) -> Option<sage_acp_core::TreeControl> {
         Some(self.host.os_control().clone())

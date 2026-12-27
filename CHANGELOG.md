@@ -116,7 +116,23 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - A command that prints a zero character, as some Windows programs do, no longer cuts off the agent. The output is shown without it.
+- When an agent ends before it can take your message, the error quotes what the agent wrote about it, shortened and without secrets. Before, it only said that the agent could not start.
+- A turn that Claude Code ends with an error shows the reason. Before, it could repeat the answer that already stood above.
+- `Deny` tells Antigravity and OpenCode that only this action was refused, not that the whole turn was stopped. The action stays refused.
+- A project with two folders says that Claude Code, Codex and Pi work with one folder only, and names agents that take several. Before, it said that the folder was unavailable.
+- The line "Claude Code's automatic review denied ..." goes away with your next message.
+- An answer that ends while its chat is open is marked as read. Before, the blue dot could stay beside the open chat.
+- Commands in the `/` menu always show their description. Before, a long hint could push it out.
+- Long pasted text shows its end, where the cursor is. Before, the message box stayed at the first lines.
+- A text that is too long to send says so and suggests to save it as a file in the project and name it with `@`. Before, it asked to remove an annotation.
+- Overview names the folder of each branch in a project with several folders, and counts two folders on `main` as two branches.
+- "Only the first 32 are listed" stands under the changed files only when there are more. Before, one large file was enough for such a note.
+- Sign in, Open Settings, Retry, Details, and Copy on a failed turn can be reached with `Tab` and are named for screen readers.
+- Overview says "1 file" for one file, and the theme pictures in Settings keep round corners.
+- The search for threads also finds text in the message box of a chat that was not sent. In Threads, a new thread without a name goes by the first line of that text.
+- When an answer to a question is missing, the card says which one. Before, a message covered the `Submit answer` button for up to 10 seconds.
 - `Choose File` on a web page opens the file window, and the page gets the files you choose. Before, nothing happened.
+- The address bar keeps the address you open while the page before it still changes. Before, it could jump back to the old one.
 - Lists and calendars of web pages and HTML artifacts can be seen and clicked. Before, they opened unseen.
 - A terminal that can't start says why, for example that the shell does not exist. Without a `SHELL` setting, Sage takes a shell that the computer has.
 - The tabs beside a chat, such as Changes and Files, come back after a restart.
@@ -134,7 +150,12 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A language server stops 3 minutes after its project was last shown. In Auto it starts again when you return, in On demand when you start it. Before, it kept its memory until the Editor was closed.
 - A save in the Editor holds everything typed before it. On Windows, `Ctrl+S` right after a word could leave its last letters out of the file.
 - `Edit Anyway` no longer draws a frame around the whole file.
+- A large file in the Editor uses less of the processor while nobody types.
+- The caret stops blinking, and stays visible, after five seconds without typing or moving it. So a large file no longer keeps the processor busy at rest while a screen reader or a similar tool is on.
 - The suggestion list shows no empty box beside it when a suggestion has no description, and its selected row is clear in dark and light.
+- Removing a language server in Settings > Editor > Languages no longer freezes the window while the server stops.
+- After a language server failed to start, the Editor offers to start it again. It offers to install it only when the program is missing or unusable. A project whose Rust toolchain has no rust-analyzer is told so when a Rust file opens, not only at the start.
+- Opening a Rust file no longer makes rustup download a missing toolchain, unless you let the project run its own code.
 - Keys pressed while Problems is in front no longer reach the terminal behind it. Output keeps following Git after the panel was closed, and a project first opened behind Output gets its shell when the terminal is shown.
 - A note on a pull request goes to a thread of the open project. Before, it could start work in another project that has the same repository. If only another project has a thread for the pull request, the box names that project before you send.
 - The welcome setup stays open when you click beside it or double-click `Continue`, and `Tab` stays inside it. Before, a stray click ended the setup for good, and the keyboard worked the page behind it.
@@ -342,6 +363,9 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A subagent that is open while its agent restarts keeps its messages. When there is no copy of them, the tab says so in plain words.
 - Settings, Chats highlights the agent whose models the title model list shows.
 - Branches, commits, and fetches made in a terminal show up in Sage right away, also in a worktree. Before, Linux and macOS, and worktrees on Windows, waited for a file change or for Sage to get the focus.
+- While a remote computer is chosen, the threads of this computer keep their status and still show when one waits for you or finishes.
+- When the connection to a remote computer is cut, the thread list says so at once, no status is left empty, and messages about it are in plain words.
+- Source Control no longer offers Ours, Theirs and Mark as Resolved in a remote project, where Sage cannot do it yet. The buttons are dim and say why.
 
 ## [0.1.0] - Initial Architecture Milestone
 

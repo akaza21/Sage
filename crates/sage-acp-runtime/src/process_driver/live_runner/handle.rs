@@ -162,6 +162,10 @@ impl LiveRunnerHandle {
         }
     }
 
+    pub fn last_words(&self, deadline: Instant) -> Option<String> {
+        self.control.last_words(deadline)
+    }
+
     pub(crate) fn abort(&self, reason: TreeExit) {
         let _ = self.control.request_termination(reason);
         self.mailbox.close();

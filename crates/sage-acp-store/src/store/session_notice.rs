@@ -6,7 +6,9 @@
 
 use sage_acp_protocol::{
     contract::{ProjectionRevision, RequiredText, SageChatId},
-    intent::session_event::{SessionNotice, SessionNoticeLevel, SessionScopedEvent},
+    intent::session_event::{
+        SessionNotice, SessionNoticeLevel, SessionScopedEvent, UNTIL_NEXT_MESSAGE,
+    },
     scheduler::RuntimeOwner,
 };
 
@@ -57,18 +59,22 @@ pub fn store_session_notice(
     record_session_notice(&mut connection, command)
 }
 
-pub fn clear_own_notices(database: &Database, chat: &SageChatId) -> Result<(), StoreError> {
+pub fn clear_passing_notices(database: &Database, chat: &SageChatId) -> Result<(), StoreError> {
+    const PASSING: &str = "(json_extract(value,'$.source') IS NULL
+        OR substr(json_extract(value,'$.identity'),1,length(?2)) IS ?2)";
     database
         .write_connection()
         .map_err(|_| StoreError::Conflict("sessionNotice"))?
         .execute(
-            "UPDATE acp_session_surfaces
-             SET revision=revision+1, surface_json=json_set(surface_json,'$.notices',
-               json((SELECT json_group_array(json(value)) FROM json_each(surface_json,'$.notices')
-                WHERE json_extract(value,'$.source') IS NOT NULL)))
-             WHERE chat_id=?1 AND EXISTS(SELECT 1 FROM json_each(surface_json,'$.notices')
-               WHERE json_extract(value,'$.source') IS NULL)",
-            [chat.as_str()],
+            &format!(
+                "UPDATE acp_session_surfaces
+                 SET revision=revision+1, surface_json=json_set(surface_json,'$.notices',
+                   json((SELECT json_group_array(json(value)) FROM json_each(surface_json,'$.notices')
+                    WHERE NOT {PASSING})))
+                 WHERE chat_id=?1 AND EXISTS(SELECT 1 FROM json_each(surface_json,'$.notices')
+                   WHERE {PASSING})"
+            ),
+            [chat.as_str(), UNTIL_NEXT_MESSAGE],
         )?;
     Ok(())
 }

@@ -63,7 +63,7 @@ pub(super) fn compute_composer_view_model(
     s: &WorkbenchState,
     chat_key: &str,
     loaded: Option<&LoadedChat>,
-    composed: &str,
+    (typed, composed): (&str, &str),
     has_images: bool,
 ) -> ComposerViewModel {
     let active_turn = s.is_chat_busy(chat_key);
@@ -91,6 +91,7 @@ pub(super) fn compute_composer_view_model(
         session_state: session.map(|session| session.state),
         session_can_prompt: true,
         effective_prompt_bytes: composed.len(),
+        typed_bytes: typed.len(),
         has_prompt_content: !composed.trim().is_empty() || has_images,
         ..Default::default()
     });
@@ -117,10 +118,10 @@ pub(super) fn can_dispatch_composer(
     s: &WorkbenchState,
     chat_key: &str,
     loaded: Option<&LoadedChat>,
-    composed: &str,
+    (typed, composed): (&str, &str),
     has_images: bool,
 ) -> (ComposerViewModel, bool) {
-    let vm = compute_composer_view_model(s, chat_key, loaded, composed, has_images);
+    let vm = compute_composer_view_model(s, chat_key, loaded, (typed, composed), has_images);
     let allowed = vm.can_send || vm.can_queue;
     (vm, allowed)
 }
@@ -226,7 +227,8 @@ pub(super) fn execute_send_or_queue(
             composed = "Inspect the attached image.".to_owned();
         }
         let loaded = chat_id.as_deref().and_then(|id| s.chat_pages.get(id));
-        let (vm, allowed) = can_dispatch_composer(s, &chat_key, loaded, &composed, has_images);
+        let (vm, allowed) =
+            can_dispatch_composer(s, &chat_key, loaded, (raw, &composed), has_images);
         if !allowed {
             if let Some(reason) = vm.disabled_reason {
                 s.push_toast(reason, true);

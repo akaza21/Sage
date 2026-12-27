@@ -54,6 +54,11 @@ impl WorkbenchState {
                     redraw |= !matches!(envelope.event, HostEvent::OpenRequestsChanged);
                     self.apply_host_event_envelope(envelope, cx);
                 }
+                RuntimeEvent::ConnectionChanged => {
+                    self.refresh_host_registry();
+                    self.ensure_thread_list(cx);
+                    redraw = true;
+                }
                 RuntimeEvent::Local(backend_ev) => {
                     if self.is_writing_in_hidden_chat(&backend_ev) {
                         continue;
@@ -131,13 +136,12 @@ impl WorkbenchState {
                 chat_id,
             } => {
                 let ws = self.hosts.workspaces.entry_mut(host_id);
-                ws.thread_list.chat_changed(&chat_id);
                 ws.dirty_chat_pages.insert(chat_id.clone());
                 ws.rail_dirty = true;
                 if let HostId::Remote(iid) = host_id {
                     self.refresh_background_remote_thread(iid, project_id, chat_id, cx);
                 } else {
-                    self.async_refresh.threads.all_changed();
+                    self.async_refresh.threads.chat_changed(&chat_id);
                     self.ensure_thread_list(cx);
                     self.schedule_background_host_rail_refresh(HostId::Local, cx);
                 }
@@ -294,8 +298,10 @@ impl WorkbenchState {
                 } else {
                     s.hosts.workspaces.entry_mut(host_id).rail_dirty = true;
                 }
-                s.async_refresh.threads.all_changed();
-                s.ensure_thread_list(cx);
+                if host_id.is_remote() {
+                    s.async_refresh.threads.all_changed();
+                    s.ensure_thread_list(cx);
+                }
                 if changed {
                     s.schedule_background_host_rail_refresh(host_id, cx);
                 }
