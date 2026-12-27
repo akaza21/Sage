@@ -134,6 +134,7 @@ impl WorkbenchState {
     }
 
     pub fn retry_bootstrap_for_active_host(&mut self, cx: &mut Context<Self>) {
+        self.async_refresh.threads.host_changed(HostId::Local);
         match self.active_host_id() {
             HostId::Local => self.reload_bootstrap(),
             HostId::Remote(iid) if self.runtime.is_remote_host_connected(iid) => {

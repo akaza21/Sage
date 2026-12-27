@@ -122,7 +122,17 @@ async fn load_threads_of(
     let listed = cx
         .background_executor()
         .spawn(async move { rt.list_threads_for_host(host_id, ids.as_deref()) });
-    let mut listed = listed.await?;
+    let mut listed = match listed.await {
+        Ok(listed) => listed,
+        Err(error) => {
+            if host_id.is_remote() {
+                state
+                    .update(cx, |state, cx| state.retry_reading(host_id, only, cx))
+                    .map_err(closed)?;
+            }
+            return Err(error);
+        }
+    };
     let threads = state
         .update(cx, |state, cx| {
             listed.retain(|thread| state.lists_thread(thread));
@@ -137,7 +147,7 @@ async fn load_threads_of(
         })
         .map_err(closed)?;
     let mut failed = None;
-    let mut all_answered = true;
+    let mut unanswered = Vec::new();
     for page in threads.chunks(PAGE_THREADS) {
         let (rt, asked) = (runtime.clone(), page.to_vec());
         let loaded = cx
@@ -147,10 +157,7 @@ async fn load_threads_of(
         let (members, reopened, unread) = match loaded {
             Ok(page) => page,
             Err(_) if host_id.is_remote() => {
-                all_answered = false;
-                state
-                    .update(cx, |state, cx| state.retry_reading(page, cx))
-                    .map_err(closed)?;
+                unanswered.extend(page.iter().map(|(_, thread_id)| thread_id.clone()));
                 continue;
             }
             Err(error) => {
@@ -172,10 +179,14 @@ async fn load_threads_of(
             })
             .map_err(closed)?;
     }
-    if host_id.is_remote() && all_answered {
+    if host_id.is_remote() {
         state
-            .update(cx, |state, _| {
-                state.async_refresh.threads.list.failed_reads = 0;
+            .update(cx, |state, cx| {
+                if unanswered.is_empty() {
+                    state.async_refresh.threads.list.failed_reads = 0;
+                } else {
+                    state.retry_reading(host_id, Some(unanswered), cx);
+                }
             })
             .map_err(closed)?;
     }

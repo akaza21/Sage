@@ -1095,6 +1095,30 @@ fn threads_of_this_computer_keep_their_state_beside_a_remote_one(cx: &mut TestAp
     let known = [Status::Review, Status::NeedsInput, Status::Review].map(Some);
     wait_for(cx, &state, "a turn here ends", |s| shown(s) == known);
     assert_eq!(state.read_with(cx, |s, _| shown(s)), known);
+
+    computers.online.send_replace(true);
+    let title = |s: &WorkbenchState| Some(s.thread_of_chat(&chats[0])?.thread.title.clone());
+    state.update(cx, |s, cx| {
+        s.rename_thread(&computers.project, &chats[0], "Renamed here", cx);
+    });
+    for _ in 0..40 {
+        let_time_pass(cx);
+    }
+    state.update(cx, |s, cx| {
+        s.ensure_thread_list(cx);
+    });
+    wait_for(cx, &state, "the new name shows", |s| {
+        title(s).as_deref() == Some("Chat: Renamed here")
+    });
+    state.update(cx, |s, cx| {
+        rt.archive_chat_for_host(HostId::Local, &computers.project, &chats[2])
+            .unwrap();
+        s.retry_bootstrap_for_active_host(cx);
+        s.ensure_thread_list(cx);
+    });
+    wait_for(cx, &state, "the archived thread goes", |s| {
+        s.thread_of_chat(&chats[2]).is_none()
+    });
 }
 
 #[gpui::test]
@@ -1270,8 +1294,16 @@ fn a_new_result_of_a_remote_thread_stays_new_until_it_is_opened(cx: &mut TestApp
         s.select_chat(chat.clone(), cx);
         s.ensure_thread_list(cx);
     });
-    wait_for(cx, &state, "the result was seen", |s| {
+    assert_eq!(state.read_with(cx, |s, _| is_new(s)), Some(false));
+    state.update(cx, |s, cx| s.switch_host(HostId::Local, cx));
+    wait_for(cx, &state, "the result stays seen", |s| {
         is_new(s) == Some(false)
+    });
+    state.update(cx, |s, cx| s.mark_chat_unread(chat, cx));
+    assert_eq!(state.read_with(cx, |s, _| is_new(s)), Some(true));
+    state.update(cx, |s, cx| {
+        s.switch_host(HostId::Remote(iid), cx);
+        s.select_chat(chat.clone(), cx);
     });
     assert_eq!(cut_or_connect(cx, false), Some(false));
 }

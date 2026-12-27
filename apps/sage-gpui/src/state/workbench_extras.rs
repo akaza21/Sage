@@ -257,7 +257,7 @@ impl WorkbenchState {
             read_through: sage_core::time::now_millis(),
         };
         self.runtime.mark_chat_read(&mark);
-        self.mark_kept_thread(chat_id, false);
+        self.mark_remote_chat(chat_id, false);
         self.drop_turn_notice(chat_id);
         self.async_refresh.threads.list.chat_changed(chat_id);
         self.rail_revision = self.rail_revision.wrapping_add(1);
@@ -266,7 +266,7 @@ impl WorkbenchState {
     pub fn mark_chat_unread(&mut self, chat_id: &str, cx: &mut Context<Self>) {
         match self.runtime.settings().mark_chat_unread(chat_id) {
             Ok(_) => {
-                self.mark_kept_thread(chat_id, true);
+                self.mark_remote_chat(chat_id, true);
                 self.async_refresh.threads.list.chat_changed(chat_id);
             }
             Err(err) => self.push_toast(format!("Mark unread failed: {err}"), true),

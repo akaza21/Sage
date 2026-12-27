@@ -15,6 +15,7 @@ impl WorkbenchState {
     }
 
     pub(super) fn reload_bootstrap_selecting(&mut self, preferred_chat_id: Option<String>) {
+        self.async_refresh.threads.host_changed(HostId::Local);
         let host_id = self.active_host_id();
         if host_id.is_remote() {
             return;

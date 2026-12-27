@@ -28,12 +28,18 @@ pub struct ThreadList {
     loaded: bool,
     error: Option<String>,
     stale: Stale,
-    unanswered: HashSet<String>,
+    unanswered: Unanswered,
     failed_reads: u32,
     retry: Option<Task<()>>,
     drafts: HashSet<String>,
     started_at: Option<Instant>,
     load: Option<Task<()>>,
+}
+
+#[derive(Default)]
+struct Unanswered {
+    hosts: HashSet<HostId>,
+    threads: HashSet<String>,
 }
 
 struct Stale {
@@ -135,6 +141,16 @@ impl ThreadList {
             threads: HashSet::new(),
         };
         std::mem::replace(&mut self.stale, nothing)
+    }
+
+    pub(super) fn mark_chat(&mut self, chat_id: &str, unread: bool) {
+        let mut rows = self.rows.clone();
+        for row in &mut rows {
+            if row.host_id.is_remote() && row.chat_ids.iter().any(|id| id == chat_id) {
+                Arc::make_mut(row).mark_chat(chat_id, unread);
+            }
+        }
+        self.replace(rows);
     }
 
     fn apply_kept(&mut self, read_now: &[HostId], kept: Vec<Arc<ThreadRow>>) -> bool {
@@ -274,17 +290,28 @@ impl WorkbenchState {
         }));
     }
 
-    fn retry_reading(&mut self, page: &[(String, String)], cx: &mut Context<Self>) {
+    fn retry_reading(
+        &mut self,
+        host_id: HostId,
+        threads: Option<Vec<String>>,
+        cx: &mut Context<Self>,
+    ) {
         let list = &mut self.async_refresh.threads.list;
-        list.unanswered
-            .extend(page.iter().map(|(_, thread_id)| thread_id.clone()));
+        match threads {
+            Some(threads) => list.unanswered.threads.extend(threads),
+            None => {
+                list.unanswered.hosts.insert(host_id);
+            }
+        }
         let wait = retry_wait(list.failed_reads);
         list.failed_reads += 1;
         list.retry = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
             let _ = this.update(cx, |state, cx| {
                 let list = &mut state.async_refresh.threads.list;
-                list.stale.threads.extend(list.unanswered.drain());
+                let unanswered = std::mem::take(&mut list.unanswered);
+                list.stale.hosts.extend(unanswered.hosts);
+                list.stale.threads.extend(unanswered.threads);
                 state.ensure_thread_list(cx);
             });
         }));

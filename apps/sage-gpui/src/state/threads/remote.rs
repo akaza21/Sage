@@ -92,7 +92,8 @@ impl WorkbenchState {
         self.hosts.thread_reads.insert(iid, read);
     }
 
-    pub(in crate::state) fn mark_kept_thread(&mut self, chat_id: &str, unread: bool) {
+    pub(in crate::state) fn mark_remote_chat(&mut self, chat_id: &str, unread: bool) {
+        self.async_refresh.threads.list.mark_chat(chat_id, unread);
         let mut kept = self.hosts.cached_threads.values_mut().flatten();
         let holds = |row: &&mut Arc<ThreadRow>| row.chat_ids.iter().any(|id| id == chat_id);
         if let Some(row) = kept.find(holds) {
