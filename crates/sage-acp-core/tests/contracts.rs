@@ -657,6 +657,12 @@ fn an_answer_shows_code_and_sentences_about_keys_and_users_as_written() {
         "Bearer tokens are sent in a header.",
         "Authorization: the header that carries the login.",
         "password = getPassword(user)",
+        "password = form.password!;",
+        "password: String,",
+        "type Key = HTMLDivElement; key: HTMLDivElement",
+        r#"{"key": "ctrl+shift+p"}"#,
+        r#"{"key": "me@example.com"}"#,
+        "token: internationalization",
     ] {
         assert_eq!(reply_text(text), text);
         let fenced = format!("```\n{text}\n```");
@@ -698,8 +704,17 @@ fn an_answer_hides_values_that_look_like_secrets() {
         "password: 4821",
         "Authorization: Basic dXNlcjpwYXNz",
         "aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        "password: Tr$Xq!mPz&v",
+        "password = \"Summer!Rain$Fall\"",
+        "SECRET_KEY='django-insecure-$k#w)z!q@pl_mnbvcx'",
+        "API_KEY=abcdefghijklmnopqrstuvwx",
+        "api_key: qwkzjxvbnmplhgfd",
+        "AUTH_TOKEN=deadbeefcafebabedeadbeefcafebabe",
+        "token: 918273645546372819",
+        "bearer: 'AbCdEfGhIjKlMn'",
     ] {
         let shown = reply_text(text);
-        assert!(shown.ends_with("[redacted]"), "{shown}");
+        let hidden = shown.trim_end_matches(['"', '\'']);
+        assert!(hidden.ends_with("[redacted]"), "{shown}");
     }
 }

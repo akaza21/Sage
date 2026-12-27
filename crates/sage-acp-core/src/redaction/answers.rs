@@ -81,6 +81,10 @@ fn looks_secret(value: &str, is_password: bool) -> bool {
     {
         return false;
     }
+    let symbols = symbols_inside(bare);
+    if (is_password && symbols > 0) || (is_quoted && symbols > 1) {
+        return true;
+    }
     let is_path = ["~/", "./", "../", "/"]
         .iter()
         .any(|start| bare.starts_with(start));
@@ -103,7 +107,7 @@ fn looks_secret(value: &str, is_password: bool) -> bool {
                     split += piece.len();
                     return piece.len() >= least || (least == LEAST && split >= LEAST_SPLIT);
                 }
-                !has_digit && is_scrambled(piece)
+                is_unbroken_secret(piece) || (!has_digit && is_scrambled(piece))
             })
     })
 }
@@ -112,6 +116,36 @@ fn is_type_name(piece: &str) -> bool {
     ["ed25519", "float32", "float64", "secp256k1"]
         .iter()
         .any(|name| piece.eq_ignore_ascii_case(name))
+}
+
+/// Symbols that code and names do not put directly between two letters or digits.
+fn symbols_inside(value: &str) -> usize {
+    value
+        .as_bytes()
+        .windows(3)
+        .filter(|around| {
+            b"!#$%*@^".contains(&around[1])
+                && around[0].is_ascii_alphanumeric()
+                && around[2].is_ascii_alphanumeric()
+        })
+        .count()
+}
+
+fn vowels(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .filter(|byte| b"aeiouy".contains(&byte.to_ascii_lowercase()))
+        .count()
+}
+
+/// A long run of hex, of digits, or of letters in one case that no words are made of.
+fn is_unbroken_secret(piece: &str) -> bool {
+    let bytes = piece.as_bytes();
+    let is_one_case =
+        bytes.iter().all(u8::is_ascii_lowercase) || bytes.iter().all(u8::is_ascii_uppercase);
+    bytes.len() >= 16
+        && (bytes.iter().all(u8::is_ascii_hexdigit)
+            || (is_one_case && vowels(bytes) * 4 < bytes.len()))
 }
 
 /// Mixed-case letters no name is made of, such as `dXNlcjpwYXNz`.
@@ -127,13 +161,14 @@ fn is_scrambled(piece: &str) -> bool {
         .iter()
         .filter(|byte| byte.is_ascii_uppercase())
         .count();
-    let vowels = bytes
-        .iter()
-        .filter(|byte| b"aeiouy".contains(&byte.to_ascii_lowercase()))
+    let humps = bytes
+        .windows(2)
+        .filter(|pair| pair[0].is_ascii_lowercase() && pair[1].is_ascii_uppercase())
         .count();
     bytes.len() >= 10
         && is_mixed
         && (capital_runs > 1
-            || vowels * 5 < bytes.len()
+            || humps * 3 > bytes.len()
+            || vowels(bytes) * 5 < bytes.len()
             || (bytes.len() >= 16 && capitals * 3 >= bytes.len()))
 }
