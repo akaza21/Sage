@@ -1,10 +1,11 @@
 use std::collections::HashSet;
 
-use gpui::Context;
-use sage_core::error::AppResult;
+use gpui::{AppContext as _, Context};
+use sage_core::error::AppError;
 use sage_domain::resource::ResourceRef;
+use sage_workbench_store::{EditorPlace, SavedEditorTabs};
 
-use crate::state::{EditorTab, WorkbenchState};
+use crate::state::{EditorTab, EditorTabKind, WorkbenchState};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UnsavedFiles {
@@ -65,20 +66,86 @@ impl WorkbenchState {
         self.summarize_unsaved(tabs.filter(|tab| !self.outlasts_quit(tab)))
     }
 
-    pub(crate) fn unsaved_file_in(&self, project_id: &str) -> AppResult<Option<ResourceRef>> {
-        let in_a_tab = self
-            .every_editor_tab()
+    pub(crate) fn unsaved_file_in_a_tab(&self, project_id: &str) -> Option<ResourceRef> {
+        self.every_editor_tab()
             .filter(|tab| tab.is_unsaved())
             .filter_map(|tab| tab.kind.project_resource())
             .find(|(id, _)| *id == project_id)
-            .map(|(_, resource)| resource.clone());
-        if in_a_tab.is_some() {
-            return Ok(in_a_tab);
+            .map(|(_, resource)| resource.clone())
+    }
+
+    pub(in crate::state) fn load_unsaved_remote_files(&mut self, cx: &mut Context<Self>) {
+        let host_id = self.active_host_id();
+        let folders = &mut self.editor_folders;
+        if host_id.is_local() || std::mem::replace(&mut folders.asked_for_unsaved, true) {
+            return;
         }
-        let mut stored = self
-            .runtime
-            .unsaved_editor_files(self.active_host_id(), project_id)?;
-        Ok(stored.pop())
+        let projects: Vec<String> = self.projects.iter().map(|p| p.id.clone()).collect();
+        let rt = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            let read = cx.background_spawn(async move {
+                let files = rt.unsaved_editor_files(host_id, projects)?;
+                let files = files.into_iter().filter(|(_, files)| !files.is_empty());
+                let with_tabs = files.map(|(id, files)| {
+                    let saved = rt.settings().editor_open_tabs(&id).ok().flatten();
+                    (id, saved.unwrap_or_default(), files)
+                });
+                Ok::<_, AppError>(with_tabs.collect::<Vec<_>>())
+            });
+            let read = read.await;
+            let _ = this.update(cx, |state, cx| {
+                if state.active_host_id() != host_id {
+                    let left = state.hosts.workspaces.entry_mut(host_id);
+                    left.editor_folders.asked_for_unsaved = false;
+                    return;
+                }
+                match read {
+                    Ok(kept) => {
+                        for (project_id, saved, files) in kept {
+                            state.mark_unsaved(&project_id, saved, files);
+                        }
+                        state.editor_folders.cap_parked();
+                        cx.notify();
+                    }
+                    Err(error) => {
+                        state.editor_folders.asked_for_unsaved = false;
+                        tracing::warn!(%error, "unsaved text on another computer was not listed");
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn mark_unsaved(&mut self, project_id: &str, saved: SavedEditorTabs, files: Vec<ResourceRef>) {
+        if self.needs_unsaved_park(project_id) {
+            let root_ids = files.iter().map(|file| file.root_id.clone()).collect();
+            let tabs = self.build_folder_tabs(project_id, saved, files, &root_ids);
+            let parked = &mut self.editor_folders.parked;
+            parked.insert(0, (Some(project_id.to_owned()), tabs));
+            return;
+        }
+        for file in files {
+            let kept = self.restored_file(project_id, file, EditorPlace::default(), true);
+            let mut is_open = false;
+            for tab in self.every_editor_tab_mut().filter(|tab| tab.id == kept.id) {
+                is_open = true;
+                if let EditorTabKind::File { dirty, .. } = &mut tab.kind {
+                    *dirty = true;
+                }
+            }
+            if is_open {
+                continue;
+            }
+            if self.editor_folders.shown.as_deref() == Some(project_id) {
+                self.editor_tabs.push(kept);
+                continue;
+            }
+            let mut parked = self.editor_folders.parked.iter_mut();
+            if let Some((_, tabs)) = parked.find(|(id, _)| id.as_deref() == Some(project_id)) {
+                tabs.active_side.tabs.push(kept);
+            }
+        }
     }
 
     pub(crate) fn quit_without_saving(&self) {

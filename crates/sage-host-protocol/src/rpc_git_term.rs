@@ -7,6 +7,7 @@ use sage_domain::{
 use serde::{Deserialize, Serialize};
 
 use crate::id::RemotePath;
+use crate::rpc_project::PullRequestAction;
 use crate::rpc_repository::RepositoryOp;
 
 fn default_origin() -> String {
@@ -148,6 +149,9 @@ pub enum GitOpRequest {
         resource: ResourceRef,
         action: GitFileMutationAction,
         confirmed: bool,
+    },
+    PullRequests {
+        actions: Vec<PullRequestAction>,
     },
     Repository {
         project_id: String,

@@ -43,6 +43,10 @@ fn hunks_of(edit: &SavedEdit, file: &str) -> Vec<DiffHunk> {
     hunks
 }
 
+pub fn has_changes(git: &AppResult<FileDiff>) -> bool {
+    matches!(git, Ok(diff) if diff.binary || !diff.hunks.is_empty())
+}
+
 impl LocalHostEngine {
     pub fn file_edits(
         &self,
@@ -61,10 +65,27 @@ impl LocalHostEngine {
     pub fn chat_diff(
         &self,
         project_id: &str,
-        (chat_id, turn_id): &ChatTurn,
+        turn: &ChatTurn,
         resource: &ResourceRef,
         git: AppResult<FileDiff>,
     ) -> (AppResult<FileDiff>, bool) {
+        match self.saved_chat_diff(project_id, turn, resource, has_changes(&git)) {
+            Ok(Some(diff)) => (Ok(diff), true),
+            Ok(None) => (git, false),
+            Err(error) => {
+                tracing::warn!(%error, "Failed to read the edits saved with a chat");
+                (git, false)
+            }
+        }
+    }
+
+    pub(crate) fn saved_chat_diff(
+        &self,
+        project_id: &str,
+        (chat_id, turn_id): &ChatTurn,
+        resource: &ResourceRef,
+        has_git_diff: bool,
+    ) -> AppResult<Option<FileDiff>> {
         let read = || -> AppResult<Vec<SavedEdit>> {
             let (root_id, path) = (&resource.root_id, &resource.relative_path);
             let edits = chat_file_edits(
@@ -76,8 +97,7 @@ impl LocalHostEngine {
                 turn_id.as_deref(),
             )
             .map_err(|err| AppError::InvalidRequest(format!("file edits: {err}")))?;
-            let has_git = matches!(&git, Ok(diff) if diff.binary || !diff.hunks.is_empty());
-            if let Some(first) = edits.first().filter(|_| has_git) {
+            if let Some(first) = edits.first().filter(|_| has_git_diff) {
                 let workspace = self.workspace_for_root(project_id, root_id)?;
                 let since = first.edited_at / 1000;
                 let on_any_branch = ["HEAD", "--branches", "--", path];
@@ -88,12 +108,9 @@ impl LocalHostEngine {
             }
             Ok(edits)
         };
-        let edits = read().unwrap_or_else(|error| {
-            tracing::warn!(%error, "Failed to read the edits saved with a chat");
-            Vec::new()
-        });
+        let edits = read()?;
         if edits.is_empty() {
-            return (git, false);
+            return Ok(None);
         }
         let file = self.read_text_file(project_id, resource);
         let file = file.map_or_else(|_| String::new(), |file| file.content.replace("\r\n", "\n"));
@@ -104,7 +121,7 @@ impl LocalHostEngine {
             binary: false,
             truncated: false,
         };
-        (Ok(diff), true)
+        Ok(Some(diff))
     }
 
     pub fn uncommitted_agent_edits(

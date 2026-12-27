@@ -13,6 +13,8 @@ mod host_router_acp;
 mod host_router_artifacts;
 mod host_router_chats;
 mod host_router_git;
+mod host_router_project;
+mod host_router_pull_requests;
 mod host_router_repo;
 mod host_router_session;
 mod host_router_threads;
@@ -174,6 +176,7 @@ struct RuntimeInner {
     backend: Arc<InProcessHostBackend>,
     pub(super) host_manager: Arc<HostManager>,
     pub(super) remote_hosts: remote_hosts::RemoteHostClientState,
+    remote_pull_requests: host_router_pull_requests::RemotePullRequests,
     attachment_names: attachment_names::ProfileAttachmentNames,
     passwords: sage_browser::PasswordsState,
     browsing_history: sage_browser::BrowsingHistory,
@@ -257,6 +260,7 @@ impl BackendRuntime {
                 backend,
                 host_manager,
                 remote_hosts,
+                remote_pull_requests: Default::default(),
                 attachment_names,
                 passwords,
                 browsing_history,

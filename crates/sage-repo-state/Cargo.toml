@@ -21,6 +21,7 @@ sage-process.workspace = true
 sage-workbench-store.workspace = true
 sage-workspace.workspace = true
 sage-workspace-notify.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 time.workspace = true
 tokio.workspace = true

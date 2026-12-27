@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use gpui::{AppContext as _, Context};
 use sage_acp_protocol::contract::SageChatId;
 use sage_domain::project::{AgentRailChat, BootstrapSnapshot};
-use sage_ui_model::RailSessionStatus;
+use sage_ui_model::{RailSessionStatus, project_chat_rail_status};
 
 use super::{MessageAction, ToastMessage};
 use crate::shell::display_chat_title;
@@ -58,13 +58,30 @@ impl WorkbenchState {
                 Some((project_id.clone(), vec![SageChatId::parse(&chat.id).ok()?]))
             })
             .collect();
+        let mut threads: HashMap<String, Vec<String>> = HashMap::new();
+        for (project_id, chat) in &finished {
+            let row = self.thread_of_chat(&chat.id);
+            let thread_id = row.map_or(&chat.id, |row| &row.thread.thread_id);
+            let of_project = threads.entry(project_id.clone()).or_default();
+            of_project.push(thread_id.clone());
+        }
         let runtime = self.runtime.clone();
         cx.spawn(async move |state, cx| {
             let ends = if host_id.is_local() {
-                cx.background_spawn(async move { runtime.load_rail_statuses(chats) })
-                    .await
+                let rails = cx.background_spawn(async move { runtime.load_rail_statuses(chats) });
+                rails.await
             } else {
-                HashMap::new()
+                let mut ends = HashMap::new();
+                for (project_id, threads) in threads {
+                    let members =
+                        runtime.load_thread_members_on_host(host_id, &project_id, threads);
+                    ends.extend(members.await.unwrap_or_default().iter().map(|member| {
+                        let turn = member.status.latest_turn.as_ref();
+                        let chat_id = member.status.chat_id.as_str().to_owned();
+                        (chat_id, project_chat_rail_status(turn))
+                    }));
+                }
+                ends
             };
             let _ = state.update(cx, |state, cx| {
                 for (project_id, chat) in finished {

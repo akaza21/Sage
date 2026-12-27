@@ -65,7 +65,7 @@ impl QuickOpen {
                         this.list_found(cx);
                     });
                 }
-                let Ok(chats) = this.update(cx, |this, _| this.threads_without_status()) else {
+                let Ok(chats) = this.update(cx, |this, cx| this.threads_without_status(cx)) else {
                     return;
                 };
                 if !chats.is_empty() {
@@ -87,8 +87,14 @@ impl QuickOpen {
         self.list_found(cx);
     }
 
-    pub(super) fn threads_without_status(&self) -> BTreeMap<String, Vec<SageChatId>> {
+    pub(super) fn threads_without_status(
+        &self,
+        cx: &gpui::App,
+    ) -> BTreeMap<String, Vec<SageChatId>> {
         let mut chats: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        if self.state.read(cx).active_host_id().is_remote() {
+            return chats;
+        }
         for (project, chat) in self.entries.iter().filter_map(Entry::thread) {
             if !self.rails.contains_key(chat)
                 && let Ok(chat) = SageChatId::parse(chat)

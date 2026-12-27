@@ -119,6 +119,7 @@ impl LocalHostEngine {
                         .collect(),
                 })
             }
+            Op::Project { project } => self.handle_project_op(project),
             Op::StartHarnessSignIn { harness_id } => {
                 match self.start_harness_sign_in(&harness_id) {
                     Ok(HarnessSignInAction::Authenticated) => {

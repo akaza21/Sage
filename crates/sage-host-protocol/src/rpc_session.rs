@@ -4,7 +4,7 @@ use sage_acp_protocol::intent::SafeResourceLocation;
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use serde::{Deserialize, Serialize};
 
-use crate::rpc::WireRewoundPicture;
+use crate::rpc::{ProjectOp, WireRewoundPicture};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -54,6 +54,9 @@ pub enum SessionOpRequest {
     StartHarnessSignIn {
         harness_id: String,
     },
+    Project {
+        project: ProjectOp,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,5 +94,8 @@ pub enum SessionOpResponse {
     RunInTerminal {
         command: String,
         hint: String,
+    },
+    Value {
+        json: serde_json::Value,
     },
 }

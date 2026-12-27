@@ -18,7 +18,9 @@ impl WorkbenchState {
     pub fn new_chat_defaults_for(&self, harness_id: &str) -> NewChatDefaults {
         let existing = self.runtime.settings().new_chat_defaults().ok();
         let models = match self.cached_models_for_harness(harness_id) {
-            [] => self.runtime.known_models_for_harness(harness_id),
+            [] => self
+                .runtime
+                .known_models_for_harness(self.active_host_id(), harness_id),
             cached => cached.to_vec(),
         };
         let is_active = self.selected_harness_id.as_deref() == Some(harness_id);
@@ -58,7 +60,9 @@ impl WorkbenchState {
             && self.cached_models_for_harness(&hid).is_empty()
             && !sage_acp_core::known_harness_spec(&hid)
                 .is_some_and(|spec| spec.usage_probe_on_demand_only)
-            && self.models_auto_attempted.insert(hid.clone())
+            && self
+                .models_auto_attempted
+                .insert((self.active_host_id(), hid.clone()))
         {
             self.request_harness_models_async(hid, cx);
         }
@@ -79,10 +83,18 @@ impl WorkbenchState {
     }
 
     pub(super) fn belongs_to_a_thread(&self, project_id: &str, chat_id: &str) -> bool {
-        let main_chat = self
-            .runtime
-            .main_chat_of(self.active_host_id(), project_id, chat_id);
-        !matches!(main_chat, Ok(None))
+        let host_id = self.active_host_id();
+        if host_id.is_local() {
+            let main_chat =
+                sage_workbench_store::main_chat_of(self.runtime.database(), project_id, chat_id);
+            return !matches!(main_chat, Ok(None));
+        }
+        let rows = self.thread_list().rows().iter();
+        let mut others = rows.filter(|row| {
+            let thread = &row.thread;
+            row.host_id == host_id && thread.project_id == project_id && thread.thread_id != chat_id
+        });
+        others.any(|row| !row.ever_loaded || row.chat_ids.iter().any(|id| id == chat_id))
     }
 
     fn find_reusable_empty_private_draft(&self) -> Option<(String, String)> {

@@ -13,6 +13,7 @@ use sage_domain::{
 use serde::{Deserialize, Serialize};
 
 pub use crate::rpc_ops::*;
+pub use crate::rpc_project::*;
 pub use crate::rpc_repository::*;
 pub use crate::rpc_session::*;
 use crate::{event::ListeningPort, id::RemotePath};

@@ -10,12 +10,11 @@ use sage_acp_protocol::session_config::SessionConfig;
 use sage_acp_service::SubthreadView;
 use sage_acp_store::{
     AcpChatPage, ChatSession, ListedThread, StoreError, ThreadChat, ThreadMember, list_threads,
-    load_first_and_latest_prompts, load_thread_members, turn_started_since,
+    load_thread_members, turn_started_since,
 };
-use sage_core::error::AppResult;
 use sage_host_protocol::id::HostId;
 use sage_host_protocol::rpc::HostRequest;
-use sage_workbench_store::{ChatReadMark, UnsentWorkRow, chat_tab_exists, main_chat_of};
+use sage_workbench_store::{ChatReadMark, UnsentWorkRow, chat_tab_exists};
 
 pub use self::wire::listed_threads_from_bootstrap;
 use self::wire::{decode_subthreads, decode_thread_members, parse_sending_mark};
@@ -217,27 +216,8 @@ impl BackendRuntime {
         project_id: &str,
         chat_id: &str,
     ) -> Result<Option<String>, String> {
-        if host_id.is_local() {
-            let project = SageProjectId::parse(project_id).map_err(|e| e.to_string())?;
-            let chat = SageChatId::parse(chat_id).map_err(|e| e.to_string())?;
-            let (first, _) =
-                load_first_and_latest_prompts(self.inner.engine.database(), &project, &chat)
-                    .map_err(|e| e.to_string())?;
-            return Ok(first);
-        }
-        let page = self
-            .load_chat_page_with_cursor_for_host(host_id, project_id, chat_id, None)
-            .map_err(read_error)?;
-        Ok(page
-            .turns
-            .as_slice()
-            .iter()
-            .rev()
-            .flat_map(|t| t.items.as_slice())
-            .find_map(|item| match &item.content {
-                sage_acp_store::ItemContent::UserPrompt { text } => Some(text.as_str().to_owned()),
-                _ => None,
-            }))
+        let prompts = self.first_and_latest_prompts(host_id, project_id, chat_id);
+        Ok(prompts.map_err(read_error)?.0)
     }
 
     pub fn build_carried_summary_inputs(
@@ -246,18 +226,18 @@ impl BackendRuntime {
         project_id: &str,
         chat_id: &str,
     ) -> Result<CarriedSummaryInputs, String> {
+        let (first_prompt, latest_prompts) = self
+            .first_and_latest_prompts(host_id, project_id, chat_id)
+            .map_err(read_error)?;
         if host_id.is_local() {
             let project = SageProjectId::parse(project_id).map_err(|e| e.to_string())?;
             let chat = SageChatId::parse(chat_id).map_err(|e| e.to_string())?;
-            let db = self.inner.engine.database();
             let chats = self
                 .inner
                 .engine
                 .acp()
                 .load_thread(&project, &chat)
                 .map_err(|e| e.to_string())?;
-            let (first_prompt, latest_prompts) =
-                load_first_and_latest_prompts(db, &project, &chat).map_err(|e| e.to_string())?;
             return Ok(CarriedSummaryInputs {
                 first_prompt,
                 latest_prompts,
@@ -267,20 +247,9 @@ impl BackendRuntime {
         let page = self
             .load_chat_page_with_cursor_for_host(host_id, project_id, chat_id, None)
             .map_err(read_error)?;
-        let mut user_prompts = page
-            .turns
-            .as_slice()
-            .iter()
-            .flat_map(|t| t.items.as_slice())
-            .filter_map(|item| match &item.content {
-                sage_acp_store::ItemContent::UserPrompt { text } => Some(text.as_str().to_owned()),
-                _ => None,
-            });
-        let latest_prompt = user_prompts.next();
-        let first_prompt = user_prompts.next_back().or_else(|| latest_prompt.clone());
         Ok(CarriedSummaryInputs {
             first_prompt,
-            latest_prompts: latest_prompt.into_iter().collect(),
+            latest_prompts,
             source: ThreadSummarySource::Remote(Box::new(page)),
         })
     }
@@ -311,18 +280,6 @@ impl BackendRuntime {
         ChatSelectionMeta {
             session,
             restored_config,
-        }
-    }
-
-    pub fn main_chat_of(
-        &self,
-        host_id: HostId,
-        project_id: &str,
-        chat_id: &str,
-    ) -> AppResult<Option<String>> {
-        match host_id {
-            HostId::Local => main_chat_of(self.inner.engine.database(), project_id, chat_id),
-            HostId::Remote(_) => Ok(None),
         }
     }
 

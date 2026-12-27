@@ -47,6 +47,11 @@ impl WorkbenchState {
             .unwrap_or(&[])
     }
 
+    pub(crate) fn is_fetching_models(&self, harness_id: &str) -> bool {
+        let key = (self.active_host_id(), harness_id.to_owned());
+        self.models_fetch_tasks.contains_key(&key)
+    }
+
     /// Inserts or promotes `harness_id`'s models in the bounded LRU cache (`limit 16`).
     pub fn cache_harness_models(&mut self, harness_id: String, models: Vec<ModelOption>) {
         if let Some(pos) = self
@@ -113,14 +118,15 @@ impl WorkbenchState {
     /// Refreshes `models_for_harness` off the UI thread; coalesces concurrent calls for the same
     /// harness (`T5`) and always caches non-empty results even if the user switched tabs.
     pub fn request_harness_models_async(&mut self, harness_id: String, cx: &mut Context<Self>) {
-        if self.models_fetch_tasks.contains_key(&harness_id)
+        let host_id = self.active_host_id();
+        let key = (host_id, harness_id.clone());
+        if self.models_fetch_tasks.contains_key(&key)
             || self.models_fetch_tasks.len() >= MAX_CACHED_HARNESS_MODELS
         {
             return;
         }
         let rt = self.runtime.clone();
-        let host_id = self.active_host_id();
-        let req_id = harness_id.clone();
+        let req_id = harness_id;
         let task = cx.spawn(async move |this, cx| {
             let hid = req_id.clone();
             let models = if host_id.is_local() {
@@ -142,8 +148,11 @@ impl WorkbenchState {
                 rt.models_for_harness_async_on_host(host_id, &hid).await
             };
             let _ = this.update(cx, |s, cx| {
-                s.models_fetch_tasks.remove(&req_id);
+                s.models_fetch_tasks.remove(&(host_id, req_id.clone()));
                 if s.active_host_id() != host_id {
+                    if !models.is_empty() {
+                        s.keep_background_models(host_id, req_id, models);
+                    }
                     return;
                 }
                 s.draft_commands_rev = s.draft_commands_rev.wrapping_add(1);
@@ -153,7 +162,22 @@ impl WorkbenchState {
                 cx.notify();
             });
         });
-        self.models_fetch_tasks.insert(harness_id, task);
+        self.models_fetch_tasks.insert(key, task);
+    }
+
+    pub(super) fn keep_background_models(
+        &mut self,
+        host_id: HostId,
+        harness_id: String,
+        models: Vec<ModelOption>,
+    ) {
+        let cache = &mut self
+            .hosts
+            .workspaces
+            .entry_mut(host_id)
+            .harness_models_cache;
+        cache.retain(|(id, _)| id != &harness_id);
+        cache.push((harness_id, models));
     }
 
     /// Schedules an off-UI-thread refresh for the selected harness if its cache entry is empty
@@ -164,11 +188,16 @@ impl WorkbenchState {
             .filter(|h| self.cached_models_for_harness(&h.id).is_empty())
             .map(|h| h.id.clone())
         {
-            let known = self.runtime.known_models_for_harness(&hid);
+            let known = self
+                .runtime
+                .known_models_for_harness(self.active_host_id(), &hid);
             if !known.is_empty() {
                 self.apply_probed_models_for_harness(hid, known);
                 cx.notify();
-            } else if self.models_auto_attempted.insert(hid.clone()) {
+            } else if self
+                .models_auto_attempted
+                .insert((self.active_host_id(), hid.clone()))
+            {
                 self.request_harness_models_async(hid, cx);
             }
         }
@@ -219,12 +248,16 @@ impl WorkbenchState {
         if let Some(hid) = self.selected_harness_id.clone()
             && self.cached_models_for_harness(&hid).is_empty()
         {
-            let known = self.runtime.known_models_for_harness(&hid);
+            let known = self
+                .runtime
+                .known_models_for_harness(self.active_host_id(), &hid);
             if !known.is_empty() {
                 self.apply_probed_models_for_harness(hid, known);
             } else if !sage_acp_core::known_harness_spec(&hid)
                 .is_some_and(|spec| spec.usage_probe_on_demand_only)
-                && self.models_auto_attempted.insert(hid.clone())
+                && self
+                    .models_auto_attempted
+                    .insert((self.active_host_id(), hid.clone()))
             {
                 self.request_harness_models_async(hid, cx);
             }

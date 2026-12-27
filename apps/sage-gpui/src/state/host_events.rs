@@ -122,6 +122,12 @@ impl WorkbenchState {
                 }
                 return;
             }
+            if host_id.is_remote()
+                && matches!(event, HostEvent::RepoStateChanged { project_id: None })
+            {
+                self.runtime.reread_pull_requests(host_id);
+                return;
+            }
             if let Some(mapped) = map_host_event_to_backend(event) {
                 self.apply_backend_event(mapped, cx);
             }
@@ -153,11 +159,7 @@ impl WorkbenchState {
                 }
             }
             HostEvent::HarnessModelsReady { harness_id, models } => {
-                let entry = self.hosts.workspaces.entry_mut(host_id);
-                entry
-                    .harness_models_cache
-                    .retain(|(id, _)| id != &harness_id);
-                entry.harness_models_cache.push((harness_id, models));
+                self.keep_background_models(host_id, harness_id, models);
             }
             HostEvent::Toast { message, is_error } => {
                 let name = self.host_display_name(&host_id);
@@ -201,12 +203,13 @@ impl WorkbenchState {
                         self.runtime.harness_definitions();
                 }
             },
-            HostEvent::RepoStateChanged { project_id } => match host_id {
+            HostEvent::RepoStateChanged { project_id: None } => {}
+            HostEvent::RepoStateChanged {
+                project_id: Some(pid),
+            } => match host_id {
                 HostId::Remote(iid) => self.spawn_remote_resync(iid, cx),
                 HostId::Local => {
-                    if let Some(pid) = project_id
-                        && let Some(snap) = self.runtime.repo_state_snapshot(HostId::Local, &pid)
-                    {
+                    if let Some(snap) = self.runtime.repo_state_snapshot(HostId::Local, &pid) {
                         let entry = self.hosts.workspaces.entry_mut(HostId::Local);
                         if entry.active_project.as_ref().is_some_and(|p| p.id == pid) {
                             entry.repositories = snap.status.clone();

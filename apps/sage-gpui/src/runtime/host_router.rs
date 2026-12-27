@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use sage_core::error::{AppError, AppResult};
-use sage_domain::project::{BootstrapSnapshot, ProjectListItem, ProjectSummary};
+use sage_domain::project::{BootstrapSnapshot, ProjectSummary};
 use sage_domain::resource::ResourceRef;
 use sage_host_protocol::id::{HostId, RemotePath};
 use sage_host_protocol::rpc::{
@@ -12,13 +12,10 @@ use sage_host_protocol::rpc::{
     WorkspaceOpResponse,
 };
 use sage_repo_state::RefreshReason;
-use sage_workbench_store::{
-    CleanupScope, EditorBufferStore as _, clean_up, stale_chat_count, stale_projects,
-};
+use sage_workbench_store::{CleanupScope, clean_up, stale_chat_count, stale_projects};
 
 use super::BackendRuntime;
 use crate::agent::right_pane::artifact_model::{SaveOutcome, write_artifact_file};
-use crate::shell::chat_search_text::ChatSearchHitRow;
 
 fn expect_bootstrap(resp: HostResponse, label: &str) -> AppResult<BootstrapSnapshot> {
     match resp {
@@ -229,15 +226,6 @@ impl BackendRuntime {
             .unwrap_or(0)
     }
 
-    pub fn close_terminal_project(&self, host_id: HostId, project_id: &str) {
-        if host_id.is_local()
-            && let Ok(pid) =
-                sage_acp_protocol::contract::SageProjectId::parse(project_id.to_owned())
-        {
-            let _ = self.inner.engine.terminals().close_project(&pid);
-        }
-    }
-
     pub fn project_root_display_dir(&self, host_id: HostId, project_id: &str) -> Option<PathBuf> {
         if host_id.is_remote() {
             return None;
@@ -321,42 +309,5 @@ impl BackendRuntime {
         )
         .map_err(|e| e.to_string())?;
         Ok(true)
-    }
-
-    pub fn unsaved_editor_files(
-        &self,
-        host_id: HostId,
-        project_id: &str,
-    ) -> AppResult<Vec<ResourceRef>> {
-        match host_id {
-            HostId::Local => self
-                .inner
-                .engine
-                .database()
-                .unsaved_editor_files(project_id),
-            HostId::Remote(_) => Ok(Vec::new()),
-        }
-    }
-
-    pub fn ensure_chat_pinned_for_host(
-        &self,
-        host_id: HostId,
-        project_id: &str,
-        chat_id: &str,
-    ) -> AppResult<bool> {
-        match host_id {
-            HostId::Local => self.inner.engine.ensure_chat_pinned(project_id, chat_id),
-            HostId::Remote(_) => Ok(false),
-        }
-    }
-
-    pub fn search_chats_full_text_for_host(
-        &self,
-        _host_id: HostId,
-        containers: &[ProjectListItem],
-        raw_query: &str,
-        limit: usize,
-    ) -> Vec<ChatSearchHitRow> {
-        super::host_router_artifacts::search_chats_in_containers(containers, raw_query, limit)
     }
 }

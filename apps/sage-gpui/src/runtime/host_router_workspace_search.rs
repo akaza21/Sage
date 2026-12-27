@@ -369,7 +369,7 @@ impl BackendRuntime {
 
     pub fn file_in_project(&self, project_id: &str, path: &Path) -> AppResult<ResourceRef> {
         if self.host_for_project(project_id).is_remote() {
-            return Err(remote_unsupported("Resolving local paths"));
+            return Err(remote_unsupported("Choosing a file on this computer"));
         }
         self.inner.engine.file_in_project(project_id, path)
     }

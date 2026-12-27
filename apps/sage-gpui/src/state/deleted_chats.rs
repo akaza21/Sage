@@ -1,5 +1,6 @@
 use gpui::Context;
 use sage_core::error::AppResult;
+use sage_domain::resource::ResourceRef;
 use sage_workbench_store::CleanupOutcome;
 
 use super::{WorkbenchState, composer_chips::drop_chip_thumbnails};
@@ -40,6 +41,20 @@ impl WorkbenchState {
         self.undo_archive
             .take_if(|undo| deleted.contains(&undo.chat_id));
         self.reload_bootstrap();
+        cx.notify();
+    }
+
+    pub(crate) fn refuse_to_remove(
+        &mut self,
+        name: &str,
+        unsaved: &ResourceRef,
+        cx: &mut Context<Self>,
+    ) {
+        let file = unsaved.shown_path();
+        self.push_toast(
+            format!("{name} has unsaved changes in {file}. Save or close that file first."),
+            true,
+        );
         cx.notify();
     }
 

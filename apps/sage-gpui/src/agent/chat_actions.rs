@@ -55,7 +55,7 @@ pub(crate) fn toggle_pin_chat(state: &Entity<WorkbenchState>, pid: &str, cid: &s
         if host_id.is_remote() {
             return s.toggle_remote_pin(host_id, pid, cid, cx);
         }
-        match s.runtime.toggle_pin_chat(pid, cid) {
+        match s.runtime.toggle_pin_for_host(host_id, pid, cid) {
             Ok(()) => {
                 s.flip_listed_pin(cid);
                 s.reload_bootstrap();
@@ -182,33 +182,28 @@ pub(crate) fn remove_project_with_cleanup(
     cx: &mut App,
 ) {
     state.update(cx, |s, cx| {
-        match s.unsaved_file_in(pid) {
-            Ok(None) => {}
-            Ok(Some(file)) => {
-                s.push_toast(
-                    format!(
-                        "{name} has unsaved changes in {}. Save or close that file first.",
-                        file.shown_path()
-                    ),
-                    true,
-                );
-                cx.notify();
-                return;
-            }
-            Err(err) => {
-                s.push_toast(format!("Remove failed: {err}"), true);
-                cx.notify();
-                return;
-            }
+        if let Some(file) = s.unsaved_file_in_a_tab(pid) {
+            return s.refuse_to_remove(name, &file, cx);
         }
-        let runtime = s.runtime.clone();
+        let (runtime, host_id) = (s.runtime.clone(), s.runtime.host_for_project(pid));
         let (project_id, name) = (pid.to_owned(), name.to_owned());
         cx.spawn(async move |state, cx| {
             let removing = project_id.clone();
-            let removed = cx
-                .background_executor()
-                .spawn(async move { runtime.remove_project(&removing) });
-            let removed = removed.await;
+            let removed = cx.background_executor().spawn(async move {
+                let kept = runtime.unsaved_editor_files(host_id, vec![removing.clone()])?;
+                if let Some(file) = kept.into_values().flatten().last() {
+                    return Ok(Err(file));
+                }
+                runtime.remove_project(&removing).map(Ok)
+            });
+            let removed = match removed.await {
+                Ok(Err(file)) => {
+                    let _ = state.update(cx, |s, cx| s.refuse_to_remove(&name, &file, cx));
+                    return;
+                }
+                Ok(Ok(removed)) => Ok(removed),
+                Err(error) => Err(error),
+            };
             let _ = state.update(cx, |s, cx| {
                 s.forget_removed_project(&project_id, &name, removed, cx);
             });

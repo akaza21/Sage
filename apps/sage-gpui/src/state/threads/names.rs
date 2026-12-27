@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use sage_acp_store::{ListedThread, OpenRequest};
-use sage_ui_model::RailSessionStatus;
+use sage_ui_model::{ChatRailStatusViewModel, RailSessionStatus};
 
 use super::{ChatWork, SideChat, ThreadRow};
 use crate::shell::{display_chat_title, named_by_text};
@@ -73,14 +73,21 @@ impl WorkbenchState {
         (side.work.rail.is_none()).then(|| format!("Not sent: {line}"))
     }
 
+    fn listed_work<'a>(row: &'a ThreadRow, chat_id: &str) -> Option<&'a ChatWork> {
+        if row.thread.thread_id == chat_id {
+            return Some(&row.main_chat);
+        }
+        let mut side_chats = row.side_chats.iter();
+        Some(&side_chats.find(|chat| chat.chat_id == chat_id)?.work)
+    }
+
+    pub(crate) fn listed_rail(&self, chat_id: &str) -> Option<ChatRailStatusViewModel> {
+        Self::listed_work(self.thread_of_chat(chat_id)?, chat_id)?.rail
+    }
+
     pub fn chat_status(&self, chat_id: &str) -> Option<Status> {
         let row = self.thread_of_chat(chat_id)?;
-        let work = if row.thread.thread_id == chat_id {
-            &row.main_chat
-        } else {
-            let mut side_chats = row.side_chats.iter();
-            &side_chats.find(|chat| chat.chat_id == chat_id)?.work
-        };
+        let work = Self::listed_work(row, chat_id)?;
         self.status_of_thread_on_host(
             row.host_id,
             &row.thread.thread_id,

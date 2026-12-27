@@ -1,5 +1,5 @@
 use gpui::{AppContext as _, AsyncApp, Context, WeakEntity};
-use sage_core::error::AppResult;
+use sage_core::error::{AppError, AppResult};
 use sage_domain::editor::BufferRebaseRequest;
 use sage_domain::resource::ResourceRef;
 
@@ -28,7 +28,7 @@ impl CodeDocument {
                     Ok(None) => {}
                     Err(err) => toast(
                         &document.state,
-                        format!("Save As failed: {}", err.public_message()),
+                        format!("Could not save as a new file: {}", err.public_message()),
                         true,
                         cx,
                     ),
@@ -46,6 +46,13 @@ impl CodeDocument {
         }) else {
             return Ok(None);
         };
+        if runtime.host_for_project(&project_id).is_remote() {
+            return Err(AppError::InvalidRequest(
+                "a file on another computer can't get a new name here yet. Create the file in \
+                 Explorer, then paste the text into it."
+                    .into(),
+            ));
+        }
         let window = cx.update(|cx| cx.active_window());
         let owner = window.and_then(|window| {
             let owner = window.update(cx, |_, window, _| extract_win32_hwnd(window));
@@ -121,11 +128,11 @@ impl CodeDocument {
                         }
                     }
                     Ok(_) => {
-                        let words = "Save As failed: the file changed at the same time. Try again.";
+                        let words = "Could not save as a new file: the file changed at the same time. Try again.";
                         document.tell_failure(words.to_owned(), cx);
                     }
                     Err(err) => {
-                        let words = format!("Save As failed: {}", err.public_message());
+                        let words = format!("Could not save as a new file: {}", err.public_message());
                         document.tell_failure(words, cx);
                     }
                 }
