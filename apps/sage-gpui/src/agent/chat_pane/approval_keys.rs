@@ -32,22 +32,31 @@ impl ChatPane {
             self.say_what_is_missing(None, cx);
             let has_new = pending_approval_id.is_some();
             self.approval_shown_at = cx.background_executor().now();
+            let own_field_is_empty = self.own_field_is_empty(window, cx);
+            let may_take_keyboard = self.slot != ChatSlot::Editor || self.has_keyboard(window, cx);
+            let left_without_card = !has_new
+                && if still_unanswered {
+                    self.approval_focus.is_focused(window)
+                } else {
+                    self.card_has_keyboard(window, cx)
+                };
+            if left_without_card {
+                window.focus(&self.composer_focus(cx), cx);
+            }
             if still_unanswered {
                 self.last_approval_request_id =
                     pending_approval_id.or(self.last_approval_request_id.take());
-                return;
+            } else {
+                self.last_approval_request_id = pending_approval_id;
+                self.approval_focus = cx.focus_handle();
+                self.answering.selected = None;
+                self.answering.summary = Default::default();
+                self.answering.scroll = Default::default();
+                self.question_choices.clear();
+                self.approval_input
+                    .update(cx, |inp, cx| inp.set_value("", window, cx));
+                self.sync_question_inputs(chat_id, window, cx);
             }
-            let own_field_is_empty = self.own_field_is_empty(window, cx);
-            let may_take_keyboard = self.slot != ChatSlot::Editor || self.has_keyboard(window, cx);
-            self.last_approval_request_id = pending_approval_id;
-            self.approval_focus = cx.focus_handle();
-            self.answering.selected = None;
-            self.answering.summary = Default::default();
-            self.answering.scroll = Default::default();
-            self.question_choices.clear();
-            self.approval_input
-                .update(cx, |inp, cx| inp.set_value("", window, cx));
-            self.sync_question_inputs(chat_id, window, cx);
             if has_new
                 && may_take_keyboard
                 && self.state.read(cx).overlay.is_none()
@@ -78,10 +87,13 @@ impl ChatPane {
     }
 
     pub(crate) fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
-        let composer = self.composer_focus(cx);
+        self.composer_focus(cx).contains_focused(window, cx) || self.card_has_keyboard(window, cx)
+    }
+
+    fn card_has_keyboard(&self, window: &Window, cx: &App) -> bool {
         self.answer_fields()
             .map(|input| input.focus_handle(cx))
-            .chain([composer, self.approval_focus.clone()])
+            .chain([self.approval_focus.clone()])
             .any(|focus| focus.contains_focused(window, cx))
     }
 

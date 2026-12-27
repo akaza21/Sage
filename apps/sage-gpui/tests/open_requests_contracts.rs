@@ -2877,6 +2877,34 @@ fn one_press_in_a_chat_answers_and_a_lasting_number_waits_for_enter(cx: &mut Tes
 }
 
 #[gpui::test]
+fn the_message_box_has_the_keyboard_again_when_a_request_is_gone(cx: &mut TestAppContext) {
+    let (_folder, state, chat, vcx) = open_chat_with_a_request(cx, PERMISSION);
+    let mut written = String::new();
+    for (reply, closed) in [
+        ("", ServerRequestState::ResolvedAllowed),
+        ("use pnpm", ServerRequestState::ResolvedDeclined),
+        ("", ServerRequestState::Cancelled),
+    ] {
+        vcx.simulate_input(reply);
+        settle(vcx);
+        change_turns(&state, &chat, vcx, |turns| close_request(turns, closed));
+        vcx.simulate_input("next");
+        settle(vcx);
+        written.push_str("next");
+        let draft = state.read_with(vcx, |s, _| s.composer_drafts.get(&chat).cloned());
+        assert_eq!(draft.as_ref(), Some(&written), "after {closed:?}");
+        change_turns(&state, &chat, vcx, |turns| {
+            ask_in_a_new_turn(turns, "npm test")
+        });
+        let card = vcx.debug_bounds("perm-opt-allow-selected").expect("card");
+        vcx.simulate_click(
+            gpui::point(card.left() + px(4.0), card.top() - px(8.0)),
+            Modifiers::none(),
+        );
+    }
+}
+
+#[gpui::test]
 fn a_request_has_the_keyboard_again_after_a_visit_to_the_editor(cx: &mut TestAppContext) {
     cx.update(sage_gpui::shell::register_keybindings);
     let (_folder, state, chat, vcx) = open_chat_with_a_request(cx, PERMISSION);
