@@ -195,15 +195,14 @@ pub(super) fn text<'a>(
     }
 }
 
-pub(super) fn shown_text(
-    object: &Map<String, Value>,
+pub(super) fn shown_text<'a>(
+    object: &'a Map<String, Value>,
     key: &str,
     max: usize,
-) -> Result<String, IngressError> {
+) -> Result<&'a str, IngressError> {
     object
         .text(key)
         .filter(|value| !value.is_empty() && value.len() <= max)
-        .map(|value| value.replace('\0', ""))
         .ok_or(IngressError::Malformed)
 }
 

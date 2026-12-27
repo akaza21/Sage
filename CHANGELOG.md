@@ -115,7 +115,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- A command that prints a zero character, as some Windows programs do, no longer cuts off the agent. The character is left out of the output.
+- A command that prints a zero character, as some Windows programs do, no longer cuts off the agent. The output is shown without it.
 - Scrolling and typing are faster in a chat with a very long answer. Sage draws only the parts of it that are near the screen.
 - The notices "Archived …" and "Marked as done" go away after 10 seconds. The time stops while the pointer or the keyboard is on one.
 - Files outside the project show their names in the summary of changed files, each on its own row with its own count. Before, they stood together as one file without a name.

@@ -63,25 +63,22 @@ pub struct ReplyStream {
 impl ReplyStream {
     pub fn new(text: &str) -> Self {
         let mut stream = Self::default();
-        stream.take(text);
+        stream.raw.push_str(text);
+        stream.track(0);
         stream
     }
 
-    /// Bytes as sent so far, without zero characters.
+    /// Bytes as sent so far.
     pub fn len(&self) -> usize {
         self.raw.len()
     }
 
     pub fn push(&mut self, delta: &str) -> Result<(), std::collections::TryReserveError> {
         self.raw.try_reserve(delta.len())?;
-        self.take(delta);
-        Ok(())
-    }
-
-    fn take(&mut self, text: &str) {
         let from = self.raw.len();
-        self.raw.extend(text.split('\0'));
+        self.raw.push_str(delta);
         self.track(from);
+        Ok(())
     }
 
     /// The reply while it streams: redacted, without the word still arriving.
@@ -152,6 +149,9 @@ impl ReplyStream {
     }
 
     fn try_keep(&mut self, end: usize, tail: &str) {
+        if self.raw.contains(['\0', '\u{1}']) {
+            return;
+        }
         let Some(boundary) = self.boundary(end) else {
             return;
         };

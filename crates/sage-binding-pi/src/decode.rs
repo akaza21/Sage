@@ -127,7 +127,7 @@ pub(super) fn bounded_text(
     if text.len() > limit {
         return Err(AdapterError::Limit("text bytes"));
     }
-    Ok(Some(text.replace('\0', "")))
+    Ok(Some(text.to_owned()))
 }
 
 pub(super) fn external_id(value: Option<&Value>) -> Result<Option<String>, AdapterError> {

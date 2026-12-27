@@ -346,14 +346,14 @@ fn an_earlier_answer_is_forked_when_pi_kept_fewer_messages_than_sage() {
 }
 
 #[test]
-fn zero_characters_are_left_out_of_an_answer_but_refused_in_a_tool_name() {
+fn zero_characters_pass_in_an_answer_but_not_in_a_tool_name() {
     let mut translator = admitted_translator(21);
     accept_prompt(&mut translator, "turn-zero");
     translator.ingest(br#"{"type":"agent_start"}"#).unwrap();
     assert_eq!(
         translator.ingest(br#"{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"do\u0000ne"}}"#),
         Ok(vec![AdapterOutput::TextDelta {
-            text: "done".into()
+            text: "do\0ne".into()
         }])
     );
     assert!(

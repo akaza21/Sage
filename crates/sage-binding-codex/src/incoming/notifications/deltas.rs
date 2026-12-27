@@ -84,7 +84,7 @@ pub(super) fn delta_event(
     }
     let value = match literal {
         Some(literal) => literal.to_owned(),
-        None => shown_text(params, "delta", 262_144)?,
+        None => shown_text(params, "delta", 262_144)?.replace('\0', "\u{1}"),
     };
     let payload = match kind {
         DeltaKind::Text => NormalizedPayload::Text {

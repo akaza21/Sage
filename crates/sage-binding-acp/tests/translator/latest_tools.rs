@@ -301,26 +301,26 @@ fn an_antigravity_edit_that_did_not_succeed_is_stored_as_failed() {
 }
 
 #[test]
-fn zero_characters_are_left_out_of_shown_text_and_hide_no_secret() {
+fn zero_characters_never_end_a_turn_or_reach_shown_text() {
     let mut turn = antigravity_turn();
     let command = json!({"sessionUpdate": "tool_call", "toolCallId": "run", "title": "R\0un",
         "kind": "execute", "status": "completed", "rawInput": {"CommandLine": "ls"},
         "content": [{"type": "content", "content": {"type": "text",
-            "text": "a\0b T\0O\0K\0E\0N\0=\0a\0b\0c\0d"}}]});
+            "text": "a\0b T\0O\0K\0E\0N\0=\0a\0b\0c\0d\0"}}]});
     let output = tool(send(&mut turn, &NoResources, command)).output;
-    assert_eq!(output.as_deref(), Some("ab [redacted]"));
+    assert_eq!(output.as_deref(), Some("a b [redacted]"));
 
     let plan = json!({"sessionUpdate": "plan", "entries": [
         {"content": "ste\0p", "status": "pending", "priority": "low"}]});
     let NormalizedPayload::PlanEntries { entries } = &send(&mut turn, &NoResources, plan)[0] else {
         panic!("a plan");
     };
-    assert_eq!(entries.as_slice()[0].label.as_str(), "step");
+    assert_eq!(entries.as_slice()[0].label.as_str(), "ste p");
 
     let chunk = json!({"sessionUpdate": "agent_message_chunk", "_meta": {"complete": true},
         "content": {"type": "text", "text": "do\0ne"}});
     let NormalizedPayload::Text { text, .. } = &send(&mut turn, &NoResources, chunk)[0] else {
         panic!("an answer");
     };
-    assert_eq!(text.as_str(), "done");
+    assert_eq!(text.as_str(), "do ne");
 }

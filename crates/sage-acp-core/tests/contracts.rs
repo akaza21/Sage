@@ -587,6 +587,7 @@ fn a_file_change_is_shown_before_it_happens_without_its_secrets() {
             "{text}"
         );
     }
+    assert!(shown("a\n", "a\0b\n").ends_with("contains zero characters, which are not shown"));
     let mut login = String::new();
     push_pending_change(&mut login, "/home/me/.pgpass", "", "db:5432:x:me:hunter2\n");
     assert!(login.contains("[redacted]") && !login.contains("hunter2"));

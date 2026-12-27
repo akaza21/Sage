@@ -280,7 +280,7 @@ pub(super) fn notification<M: ResourceMapper + ?Sized>(
             let turn = expect_thread_and_turn(adapter, params)?;
             let will_retry = params.flag("willRetry").ok_or(IngressError::Malformed)?;
             let error = params.object("error").ok_or(IngressError::Malformed)?;
-            let message = &shown_text(
+            let message = shown_text(
                 error,
                 "message",
                 sage_core::limits::LIMITS.wire.error_bytes as usize,

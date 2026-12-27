@@ -298,44 +298,45 @@ fn a_generated_image_shows_once_it_exists_and_a_failure_is_named() {
 }
 
 #[test]
-fn zero_characters_are_left_out_of_shown_text_and_never_end_a_session() {
+fn zero_characters_never_end_a_session_or_reach_shown_text() {
     let mut adapter = live_adapter();
     let command = |status: &str, output: &str| {
         json!({"item":{"type":"commandExecution","id":"cmd","command":"ls","status":status,
             "aggregatedOutput":output}})
     };
-    let output = "a\0b T\0O\0K\0E\0N\0=\0a\0b\0c\0d\n";
+    let output =
+        "a\0b T\0O\0K\0E\0N\0=\0a\0b\0c\0d\0 file\0ghp_abcdefghijklmnopqrstuvwxyz0123456789\0x\n";
     for (method, params, shown) in [
         ("item/started", command("inProgress", ""), ""),
         (
             "item/commandExecution/outputDelta",
             json!({"itemId":"cmd","delta":output}),
-            "ab [redacted]",
+            "a b [redacted] file [redacted] x",
         ),
         (
             "item/completed",
             command("completed", output),
-            "ab [redacted]",
+            "a b [redacted] file [redacted] x",
         ),
         (
             "item/agentMessage/delta",
             json!({"itemId":"msg","delta":"do\0ne"}),
-            "done",
+            r"do\u{1}ne",
         ),
         (
             "item/completed",
             json!({"item":{"type":"agentMessage","id":"msg","text":"do\0ne"}}),
-            "done",
+            "do ne",
         ),
         (
             "error",
             json!({"error":{"message":"bro\0ken"},"willRetry":true}),
-            "broken",
+            "bro ken",
         ),
         (
             "turn/completed",
             json!({"turn":{"id":"turn-par04","status":"failed","error":{"message":"bro\0ken"}}}),
-            "broken",
+            "bro ken",
         ),
     ] {
         let events = format!("{:?}", events(&mut adapter, &turn_frame(method, &params)));
@@ -348,5 +349,6 @@ fn zero_characters_are_left_out_of_shown_text_and_never_end_a_session() {
         ItemLifecycle::Completed,
         &NoResources,
     );
-    assert!(format!("{row:?}").contains("ab [redacted]"));
+    let row = format!("{row:?}");
+    assert!(row.contains(" file [redacted] x"), "{row}");
 }

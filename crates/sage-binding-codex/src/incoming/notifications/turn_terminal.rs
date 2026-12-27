@@ -31,7 +31,7 @@ pub(super) fn turn_completed(
             .filter(|value| !value.is_null())
             .map(|value| {
                 let error = value.as_object().ok_or(IngressError::Malformed)?;
-                let message = &shown_text(
+                let message = shown_text(
                     error,
                     "message",
                     sage_core::limits::LIMITS.wire.error_bytes as usize,
