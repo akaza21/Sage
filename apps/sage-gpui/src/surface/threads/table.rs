@@ -41,6 +41,8 @@ pub(in crate::surface) struct TableThread {
     pub(in crate::surface) mark: Option<HarnessMark>,
     pub(in crate::surface) status: Option<Status>,
     pub(in crate::surface) status_after_move: Option<Status>,
+    pub(in crate::surface) words_without_status: &'static str,
+    pub(in crate::surface) out_of_reach: bool,
     pub(in crate::surface) done: bool,
     pub(in crate::surface) question: Option<SharedString>,
 }
@@ -56,6 +58,8 @@ impl TableThread {
             mark: thread_mark(state, thread),
             status,
             status_after_move: state.status_after_done_toggle(row),
+            words_without_status: state.words_without_status(row),
+            out_of_reach: state.is_out_of_reach(row),
             done: state.done_chat_ids.contains(&thread.thread_id),
             question: (status == Some(Status::NeedsInput))
                 .then(|| state.open_requests_question_in(row.host_id, &row.chat_ids))
@@ -93,7 +97,7 @@ impl TableThread {
             result()
                 .or_else(|| unsent_side_text().map(Into::into))
                 .or_else(|| {
-                    let never_sent = self.row.rail.is_none() && !self.done && self.row.loaded;
+                    let never_sent = self.row.rail.is_none() && !self.done && self.row.ever_loaded;
                     never_sent.then(|| match first_line(&draft()) {
                         text if text.is_empty() => "Not sent".into(),
                         text => format!("Not sent: {text}").into(),

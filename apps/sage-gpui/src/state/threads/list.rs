@@ -5,18 +5,16 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{AsyncApp, Context, Task, WeakEntity};
+use gpui::{Context, Task};
 use sage_acp_store::{ListedThread, ThreadMember};
 use sage_host_protocol::id::HostId;
 
-use self::page::{cached_rows_for_remote, is_untouched_draft, load_page};
+use self::page::load_threads;
 use super::{ChatWork, SideChat, ThreadRow};
-use crate::runtime::BackendRuntime;
 use crate::state::WorkbenchState;
 use crate::ui::Status;
 
 pub(super) const REFRESH_INTERVAL: Duration = Duration::from_secs(1);
-const PAGE_THREADS: usize = 128;
 
 #[derive(Default)]
 pub struct ThreadList {
@@ -111,40 +109,35 @@ impl ThreadList {
         }
     }
 
+    fn apply_kept(&mut self, read_now: &[HostId], kept: Vec<Arc<ThreadRow>>) -> bool {
+        let mut rows = self.rows.clone();
+        rows.retain(|row| read_now.contains(&row.host_id));
+        rows.extend(kept);
+        self.replace(rows)
+    }
+
     fn apply_listed(
         &mut self,
-        active_host: HostId,
+        host_id: HostId,
         only: Option<&[String]>,
         listed: Vec<ListedThread>,
-        other_rows: Option<Vec<Arc<ThreadRow>>>,
-        active_cached: Option<Vec<Arc<ThreadRow>>>,
     ) -> bool {
         let (known, mut rows): (Vec<_>, Vec<_>) = self.rows.iter().cloned().partition(|row| {
-            row.host_id == active_host && only.is_none_or(|ids| ids.contains(&row.thread.thread_id))
+            row.host_id == host_id && only.is_none_or(|ids| ids.contains(&row.thread.thread_id))
         });
-        if let Some(extra) = other_rows {
-            rows.retain(|row| row.host_id == active_host);
-            rows.extend(extra);
-        }
-        if let Some(cached) = active_cached {
-            rows.retain(|row| row.host_id != active_host);
-            rows.extend(cached);
-        } else {
-            let known: HashMap<&str, &Arc<ThreadRow>> = known
-                .iter()
-                .map(|row| (row.thread.thread_id.as_str(), row))
-                .collect();
-            rows.extend(listed.into_iter().map(|thread| {
-                Arc::new(match known.get(thread.thread_id.as_str()) {
-                    Some(row) => {
-                        let mut updated = row.relisted(thread);
-                        updated.offline_cached = false;
-                        updated
-                    }
-                    None => ThreadRow::unloaded_for_host(active_host, thread),
-                })
-            }));
-        }
+        let known: HashMap<&str, &Arc<ThreadRow>> = known
+            .iter()
+            .map(|row| (row.thread.thread_id.as_str(), row))
+            .collect();
+        rows.extend(listed.into_iter().map(|thread| {
+            Arc::new(match known.get(thread.thread_id.as_str()) {
+                Some(row) => ThreadRow {
+                    offline_cached: false,
+                    ..row.relisted(thread)
+                },
+                None => ThreadRow::unloaded_for_host(host_id, thread),
+            })
+        }));
         let first = !std::mem::replace(&mut self.loaded, true);
         self.replace(rows) || first
     }
@@ -255,147 +248,4 @@ impl WorkbenchState {
             cx.notify();
         }
     }
-}
-
-async fn load_threads(
-    state: &WeakEntity<WorkbenchState>,
-    runtime: BackendRuntime,
-    cx: &mut AsyncApp,
-) -> Result<(), String> {
-    let closed = |_| "Sage closed".to_owned();
-    let (only, active_host, active_connected, known_hosts, cached_map) = state
-        .update(cx, |state, cx| {
-            let list = &mut state.async_refresh.threads.list;
-            list.started_at = Some(cx.background_executor().now());
-            let only = list.take_stale();
-            let active = state.active_host_id();
-            let active_conn = state.is_host_connected(&active);
-            let known: Vec<(HostId, bool)> = state
-                .all_known_hosts()
-                .into_iter()
-                .map(|h| (h, state.is_host_connected(&h)))
-                .collect();
-            let cached = state.hosts.cached_threads.clone();
-            (only, active, active_conn, known, cached)
-        })
-        .map_err(closed)?;
-    let (rt, ids) = (runtime.clone(), only.clone());
-    let mut active_offline = !active_connected && active_host.is_remote();
-    let mut listed = if active_connected {
-        let res = cx
-            .background_executor()
-            .spawn(async move { rt.list_threads_for_host(active_host, ids.as_deref()) })
-            .await;
-        match res {
-            Ok(rows) => rows,
-            Err(_) if active_host.is_remote() => {
-                active_offline = true;
-                Vec::new()
-            }
-            Err(err) => return Err(err),
-        }
-    } else {
-        Vec::new()
-    };
-    let mut active_cached: Option<Vec<Arc<ThreadRow>>> =
-        if active_offline && let HostId::Remote(iid) = active_host {
-            Some(cached_rows_for_remote(&cached_map, iid, true))
-        } else {
-            None
-        };
-    let mut extra_rows: Option<Vec<Arc<ThreadRow>>> = if only.is_none() {
-        let rt_extra = runtime.clone();
-        Some(
-            cx.background_executor()
-                .spawn(async move {
-                    let mut out = Vec::new();
-                    for (host, connected) in known_hosts {
-                        if host == active_host {
-                            continue;
-                        }
-                        match host {
-                            HostId::Local => {
-                                if let Ok(rows) = rt_extra.list_threads_for_host(host, None) {
-                                    for thread in rows {
-                                        out.push(Arc::new(ThreadRow::unloaded_for_host(
-                                            host, thread,
-                                        )));
-                                    }
-                                }
-                            }
-                            HostId::Remote(iid) => {
-                                out.extend(cached_rows_for_remote(&cached_map, iid, !connected));
-                            }
-                        }
-                    }
-                    out
-                })
-                .await,
-        )
-    } else {
-        None
-    };
-    state
-        .read_with(cx, |state, _| {
-            listed.retain(|thread| {
-                !is_untouched_draft(thread) || state.holds_unsent_content(&thread.thread_id)
-            });
-            for bucket in [active_cached.as_mut(), extra_rows.as_mut()]
-                .into_iter()
-                .flatten()
-            {
-                bucket.retain(|row| {
-                    !is_untouched_draft(&row.thread)
-                        || state.holds_unsent_content(&row.thread.thread_id)
-                });
-            }
-        })
-        .map_err(closed)?;
-    let threads: Vec<(String, String)> = listed
-        .iter()
-        .map(|thread| (thread.project_id.clone(), thread.thread_id.clone()))
-        .collect();
-    state
-        .update(cx, |state, cx| {
-            state.update_thread_list(cx, |list| {
-                list.apply_listed(
-                    active_host,
-                    only.as_deref(),
-                    listed,
-                    extra_rows,
-                    active_cached,
-                )
-            });
-        })
-        .map_err(closed)?;
-    let mut failed = None;
-    for page in threads.chunks(PAGE_THREADS) {
-        let (rt, page) = (runtime.clone(), page.to_vec());
-        let loaded = cx
-            .background_executor()
-            .spawn(async move { load_page(&rt, active_host, &page) })
-            .await;
-        let (members, reopened, unread) = match loaded {
-            Ok(page) => page,
-            Err(_) if active_host.is_remote() => break,
-            Err(error) => {
-                failed.get_or_insert(error);
-                continue;
-            }
-        };
-        state
-            .update(cx, |state, cx| {
-                for thread_id in &reopened {
-                    state.done_chat_ids.remove(thread_id);
-                }
-                if let HostId::Remote(iid) = active_host {
-                    state.update_cached_remote_thread_members(iid, &members);
-                }
-                state.update_thread_list(cx, |list| {
-                    list.apply_members(members, &unread) || !reopened.is_empty()
-                });
-            })
-            .map_err(closed)?;
-    }
-    failed.map_or(Ok(()), Err)
 }

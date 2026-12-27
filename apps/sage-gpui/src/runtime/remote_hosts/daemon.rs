@@ -5,8 +5,7 @@ use std::time::Duration;
 
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_core::time::now_millis;
-use sage_host_protocol::event::{HostEvent, HostEventEnvelope};
-use sage_host_protocol::id::{HostId, HostInstanceId};
+use sage_host_protocol::id::HostInstanceId;
 use sage_host_protocol::rpc::{HostRequest, HostResponse, HostStatusResponse};
 use sage_host_runtime::HostBackend as _;
 use sage_remote_transport::session_mux::{RemoteHostSession, SessionConfig};
@@ -17,10 +16,9 @@ use sage_remote_transport::tailscale_transport::{
 use sage_workbench_store::{
     IdleShutdownPolicy, RemoteHostArch, RemoteHostOsKind, RemoteHostRecord, RemoteHostRoute,
 };
-use tokio::sync::broadcast::error::RecvError;
 
-use super::transport::{ActiveRemoteSession, lock};
-use crate::runtime::{BackendRuntime, RuntimeEvent};
+use super::transport::{ActiveRemoteSession, NOT_CONNECTED, lock, map_rpc_err};
+use crate::runtime::BackendRuntime;
 
 impl BackendRuntime {
     pub async fn sync_remote_host_max_access_mode(
@@ -80,12 +78,12 @@ impl BackendRuntime {
         let entry = lock(&self.inner.remote_hosts.sessions)
             .get(host_id)
             .cloned()
-            .ok_or_else(|| "remote host is not connected".to_owned())?;
+            .ok_or_else(|| NOT_CONNECTED.to_owned())?;
         entry
             .session
             .call(&self.inner.remote_hosts.client_id, req)
             .await
-            .map_err(|e| e.to_string())
+            .map_err(|e| map_rpc_err(e).public_message())
     }
 
     pub async fn remote_host_status(&self, host_id: &str) -> Result<HostStatusResponse, String> {
@@ -140,35 +138,12 @@ impl BackendRuntime {
             .map_err(|e| e.to_string())?
             .map_err(|e| e.to_string())?;
         let iid = session.host_instance_id();
-        let mut rx = session.subscribe();
-        let tx = self.inner.runtime_events.clone();
-        let bridge = self
-            .tokio_handle()
-            .spawn(async move {
-                loop {
-                    match rx.recv().await {
-                        Ok(seq_ev) => {
-                            let _ = tx.send(RuntimeEvent::Host(HostEventEnvelope {
-                                host_id: HostId::Remote(iid),
-                                event: seq_ev.event,
-                            }));
-                        }
-                        Err(RecvError::Lagged(_)) => {
-                            let _ = tx.send(RuntimeEvent::Host(HostEventEnvelope {
-                                host_id: HostId::Remote(iid),
-                                event: HostEvent::Resync,
-                            }));
-                        }
-                        Err(RecvError::Closed) => break,
-                    }
-                }
-            })
-            .abort_handle();
+        let event_bridge = self.bridge_session_events(iid, &session);
         let entry = Arc::new(ActiveRemoteSession {
             instance_id: iid,
             session,
             socks_proxy: tokio::sync::Mutex::new(None),
-            event_bridge: Mutex::new(Some(bridge)),
+            event_bridge: Mutex::new(Some(event_bridge)),
         });
         lock(&self.inner.remote_hosts.sessions).insert(rec.host_id, Arc::clone(&entry));
         lock(&self.inner.remote_hosts.by_instance).insert(iid, entry);

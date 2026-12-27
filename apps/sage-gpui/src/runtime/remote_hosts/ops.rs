@@ -4,18 +4,21 @@ use std::sync::Arc;
 
 use sage_core::error::{AppError, AppResult};
 use sage_domain::resource::ResourceRef;
-use sage_host_protocol::event::ListeningPort;
+use sage_host_protocol::event::{HostEvent, HostEventEnvelope, ListeningPort};
 use sage_host_protocol::id::{HostId, HostInstanceId, RemotePath};
+use sage_host_protocol::route::HostConnectionState;
 use sage_host_protocol::rpc::{
     ClassifiedWorkspacePath, HostRequest, HostResponse, TerminalOpRequest, TerminalOpResponse,
     WorkspaceOpRequest, WorkspaceOpResponse,
 };
 use sage_host_runtime::backend::{HostBackend, TerminalStreamEvent};
+use sage_remote_transport::session_mux::RemoteHostSession;
 use sage_remote_transport::socks_proxy::LocalSocks5Proxy;
-use tokio::sync::broadcast;
+use tokio::sync::broadcast::{self, error::RecvError};
+use tokio::task::AbortHandle;
 
-use super::transport::{ActiveRemoteSession, SshTunnelDialer, lock, map_rpc_err};
-use crate::runtime::BackendRuntime;
+use super::transport::{ActiveRemoteSession, NOT_CONNECTED, SshTunnelDialer, lock, map_rpc_err};
+use crate::runtime::{BackendRuntime, RuntimeEvent};
 
 impl BackendRuntime {
     pub(crate) fn active_remote_by_instance(
@@ -25,7 +28,40 @@ impl BackendRuntime {
         lock(&self.inner.remote_hosts.by_instance)
             .get(&host_id)
             .cloned()
-            .ok_or_else(|| "remote host is not connected".to_owned())
+            .ok_or_else(|| NOT_CONNECTED.to_owned())
+    }
+
+    pub(super) fn bridge_session_events(
+        &self,
+        iid: HostInstanceId,
+        session: &RemoteHostSession,
+    ) -> AbortHandle {
+        let mut events = session.subscribe();
+        let mut connection = session.watch_connection();
+        let tx = self.inner.runtime_events.clone();
+        let is_connected =
+            |state: &HostConnectionState| matches!(state, HostConnectionState::Connected { .. });
+        let mut was_connected = is_connected(&connection.borrow_and_update());
+        let bridge = async move {
+            loop {
+                let before = was_connected;
+                let event = tokio::select! {
+                    event = events.recv() => match event {
+                        Ok(sequenced) => sequenced.event,
+                        Err(RecvError::Lagged(_)) => HostEvent::Resync,
+                        Err(RecvError::Closed) => break,
+                    },
+                    Ok(state) = connection.wait_for(|now| is_connected(now) != before) => {
+                        was_connected = is_connected(&state);
+                        let _ = tx.send(RuntimeEvent::ConnectionChanged);
+                        continue;
+                    }
+                };
+                let host_id = HostId::Remote(iid);
+                let _ = tx.send(RuntimeEvent::Host(HostEventEnvelope { host_id, event }));
+            }
+        };
+        self.tokio_handle().spawn(bridge).abort_handle()
     }
 
     pub(crate) async fn call_host(

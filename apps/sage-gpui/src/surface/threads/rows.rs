@@ -143,10 +143,7 @@ impl ThreadsPage {
                             let id = SharedString::from(format!("thread-status-{id}"));
                             cell.child(status_label(id, status, &palette))
                         }
-                        None if thread.row.loaded || thread.row.offline_cached => {
-                            cell.child(thread.row.words_without_status())
-                        }
-                        None => cell,
+                        None => cell.child(thread.words_without_status),
                     })
             }))
             .children(age.map(|age| age_cell(columns.updated, age, palette)))

@@ -10,6 +10,7 @@ use sage_repo_state::RefreshReason;
 
 use super::WorkbenchState;
 use super::earlier_edits::edits_in_oldest_turn;
+use crate::runtime::read_error;
 
 const CHAT_PAGE_REFRESH_MIN_INTERVAL: Duration = Duration::from_millis(50);
 
@@ -252,7 +253,7 @@ impl WorkbenchState {
                         s.apply_chat_page_update(&pid, &cid, page, from_projection, cx);
                     }
                     Err(err) => {
-                        s.chat_load_errors.insert(cid, err.to_string());
+                        s.chat_load_errors.insert(cid, read_error(err));
                     }
                 }
                 cx.notify();

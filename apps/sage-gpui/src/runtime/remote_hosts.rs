@@ -11,8 +11,7 @@ use std::time::Instant;
 
 use sage_core::error::AppResult;
 use sage_core::time::now_millis;
-use sage_host_protocol::event::{HostEvent, HostEventEnvelope};
-use sage_host_protocol::id::{HostId, HostInstanceId};
+use sage_host_protocol::id::HostInstanceId;
 use sage_host_protocol::route::{HostConnectError, HostConnectionState, RouteKind};
 use sage_host_protocol::rpc::{HostRequest, HostResponse};
 use sage_host_runtime::HostBackend as _;
@@ -31,8 +30,7 @@ pub use self::transport::{
     HostTestOutcome, friendly_connect_error, to_store_arch, to_store_os, to_wire_route,
 };
 pub(super) use self::transport::{RemoteHostClientState, hydrate_host_manager};
-use super::{BackendRuntime, RuntimeEvent};
-use tokio::sync::broadcast::error::RecvError;
+use super::BackendRuntime;
 
 impl BackendRuntime {
     pub fn host_manager(&self) -> &Arc<HostManager> {
@@ -256,30 +254,7 @@ impl BackendRuntime {
                     });
             }
         }
-        let mut rx = session.subscribe();
-        let tx = self.inner.runtime_events.clone();
-        let event_bridge = self
-            .tokio_handle()
-            .spawn(async move {
-                loop {
-                    match rx.recv().await {
-                        Ok(seq_ev) => {
-                            let _ = tx.send(RuntimeEvent::Host(HostEventEnvelope {
-                                host_id: HostId::Remote(iid),
-                                event: seq_ev.event,
-                            }));
-                        }
-                        Err(RecvError::Lagged(_)) => {
-                            let _ = tx.send(RuntimeEvent::Host(HostEventEnvelope {
-                                host_id: HostId::Remote(iid),
-                                event: HostEvent::Resync,
-                            }));
-                        }
-                        Err(RecvError::Closed) => break,
-                    }
-                }
-            })
-            .abort_handle();
+        let event_bridge = self.bridge_session_events(iid, &session);
         let entry = Arc::new(ActiveRemoteSession {
             instance_id: iid,
             session,
