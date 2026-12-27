@@ -12,7 +12,7 @@ use super::ui::{
 };
 pub(crate) use super::ui_metrics::{muted_text, row_title};
 use crate::popover::filter_chip;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{CanDisable, confirm_buttons, copy_and_toast};
 
 pub(super) fn page(title: &'static str, subtitle: &'static str, palette: SagePalette) -> Div {
@@ -232,7 +232,7 @@ pub(super) fn input_well(input: Input, bg: Hsla, palette: SagePalette) -> Div {
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(px(12.5))
+                .text_size(ui_px(12.5))
                 .child(input.small().appearance(false).bordered(false)),
         )
 }

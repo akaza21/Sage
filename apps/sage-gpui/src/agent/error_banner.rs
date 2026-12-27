@@ -17,7 +17,7 @@ use super::chat_pane::ChatPane;
 use super::chat_pane::error_format::{FormattedTurnError, TurnErrorSeverity};
 use super::widgets::{BannerActionStyle, banner_button, calm_card, render_recovered_auth_row};
 use crate::state::{DRAFT_CHAT_KEY, SentPrompt, SettingsSection, WorkbenchState};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{copy_and_toast, fold_icon, picks, tinted_icon, words};
 
 pub(super) struct TurnErrorBannerProps<'a> {
@@ -73,7 +73,7 @@ pub(super) fn render_turn_error_banner(
                     .flex_1()
                     .min_w_0()
                     .whitespace_normal()
-                    .line_height(px(16.0)),
+                    .line_height(ui_px(16.0)),
             )
             .children(is_quiet.then(|| copy_button(props, raw, state, palette)))
     });

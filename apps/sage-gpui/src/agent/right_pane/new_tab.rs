@@ -14,7 +14,7 @@ use crate::browser::keys::{BROWSER_TAB_KEY_CONTEXT, BrowserNewTab};
 use crate::browser::{COMMON_DEV_PORTS, cached_local_dev_servers};
 use crate::popover::popover_surface;
 use crate::state::{AgentRightPaneMode, RightPaneLens, WorkbenchState};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{KeyboardStop as _, follow_keyboard, tinted_icon, words};
 
 use super::AgentRightPane;
@@ -136,7 +136,7 @@ pub(super) fn render_new_tab(
     let has_pinned = !pane.pinned_apps_cache.is_empty();
     let url_input = Input::new(&pane.new_tab_url_input)
         .small()
-        .text_size(px(13.0));
+        .text_size(ui_px(13.0));
     let hits = render_new_tab_suggestions(pane, p, cx);
     let (recent, found) = if pane.new_tab_query(cx).is_empty() {
         (hits, None)

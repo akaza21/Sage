@@ -15,7 +15,7 @@ use super::location_menus::popover_header;
 use super::popovers::{ActivePopoverCtx, empty_hint};
 use crate::popover::popover_surface;
 use crate::state::EditorRailTab;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{
     KeyboardStop as _, MenuRow, MenuScroll, Named as _, ghost_icon_button, menu_separator, picks,
     tinted_icon, words,
@@ -241,7 +241,7 @@ pub(super) fn branch_input_box(
                     .appearance(false)
                     .bordered(false)
                     .cleanable(cleanable)
-                    .text_size(px(13.0))
+                    .text_size(ui_px(13.0))
                     .p_0(),
             ),
         )

@@ -16,7 +16,7 @@ use super::stage_callout::render_hover_callout;
 use super::stage_overlay::render_stage_overlay;
 use super::zoom_pan::{ZOOM_STEP, ZoomPanState, artifact_stage_height};
 use crate::popover::{BoundsCell, bounds_tracker};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::picks;
 
 #[derive(Clone, Copy)]
@@ -193,7 +193,7 @@ pub fn render_stage_zoom_controls(
             .justify_center()
             .rounded(px(5.0))
             .cursor_pointer()
-            .text_size(px(11.0))
+            .text_size(ui_px(11.0))
             .text_color(p.text_secondary)
             .map(|pill| {
                 if active {

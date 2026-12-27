@@ -9,7 +9,7 @@ use sage_core::text::clip_chars;
 use super::display_prefs::{default_tool_expanded, is_tool_live};
 use super::folds::{flip_from_default, folds, is_open};
 use super::turn_ctx::TurnRenderCtx;
-use crate::theme::{MONO_FONT_FAMILY, SagePalette};
+use crate::theme::{MONO_FONT_FAMILY, SagePalette, ui_px};
 use crate::ui::fold_icon;
 
 /// The trimmed text, if there is any.
@@ -151,7 +151,7 @@ pub(super) fn render_tool_io_drawer(
             .gap(px(2.0))
             .child(
                 div()
-                    .text_size(px(10.5))
+                    .text_size(ui_px(10.5))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(title_color)
                     .child(title),
@@ -159,8 +159,8 @@ pub(super) fn render_tool_io_drawer(
             .child(
                 div()
                     .font_family(MONO_FONT_FAMILY)
-                    .text_size(px(11.5))
-                    .line_height(px(17.0))
+                    .text_size(ui_px(11.5))
+                    .line_height(ui_px(17.0))
                     .whitespace_normal()
                     .text_color(text_color)
                     .child(clip_chars(text.trim(), MAX_TOOL_DETAIL_CHARS, "\n…")),

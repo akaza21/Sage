@@ -18,7 +18,7 @@ use super::turn_ctx::TurnRenderCtx;
 use crate::agent::widgets::{file_badges, open_review_in_editor_button_for_turn};
 use crate::file_icons::render_file_icon;
 use crate::state::WorkbenchState;
-use crate::theme::{MONO_FONT_FAMILY, SagePalette};
+use crate::theme::{MONO_FONT_FAMILY, SagePalette, ui_px};
 use crate::ui::{change_counts, fold_icon, words};
 
 const FILES_SHOWN_AT_FIRST: usize = 3;
@@ -48,7 +48,7 @@ pub(super) fn render_file_edits_card(ctx: &TurnRenderCtx<'_>) -> Option<AnyEleme
         .border_1()
         .border_color(palette.hairline_strong)
         .cursor_pointer()
-        .text_size(px(12.0))
+        .text_size(ui_px(12.0))
         .font_weight(FontWeight::MEDIUM)
         .text_color(palette.text_primary)
         .on_click(move |_, _, cx| {

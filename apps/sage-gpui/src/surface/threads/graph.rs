@@ -4,7 +4,7 @@ use gpui::{
 };
 
 use super::details::SubagentLine;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::Status;
 
 const MIDDLE_Y: f32 = 21.0;
@@ -83,7 +83,7 @@ pub(super) fn subagent_graph(
                 .absolute()
                 .right_0()
                 .top(px(12.0))
-                .text_size(px(11.0))
+                .text_size(ui_px(11.0))
                 .text_color(palette.text_muted)
                 .child(format!("+{hidden}"))
         }))

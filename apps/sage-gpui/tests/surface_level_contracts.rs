@@ -1506,10 +1506,10 @@ fn typing_works_right_after_a_start_on_now(cx: &mut TestAppContext) {
 fn a_terminal_opened_from_new_tab_has_the_keyboard(cx: &mut TestAppContext) {
     let mut bench = open_bench(cx);
     bench.state.update(bench.vcx, |state, cx| {
-        state.open_right_pane_lens(RightPaneLens::NewTab, cx);
+        state.open_right_pane_lens(RightPaneLens::Files, cx);
     });
     bench.settle();
-    bench.click("rp-nt-search-box");
+    bench.click("rp-tab-new");
     bench.tab_and_press_enter(1);
     assert_eq!(bench.read(|s| s.right_pane_lens), RightPaneLens::Terminal);
     let places = bench.vcx.update(|window, _| window.context_stack());

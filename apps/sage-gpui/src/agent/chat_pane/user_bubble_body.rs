@@ -12,7 +12,7 @@ use super::md_style::{CODE_BLOCK_MONO_FONT, code_block_font_fallbacks, find_back
 use super::md_view::FindHighlight;
 use crate::mermaid::highlight::unwrapped_lines;
 use crate::mermaid::is_text_drawing;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::words;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -131,19 +131,19 @@ impl BubbleText<'_> {
             .w_full()
             .min_w_0()
             .whitespace_normal()
-            .line_height(px(20.0))
+            .line_height(ui_px(20.0))
             .into_any_element()
     }
 
     fn code(&mut self, scroll_id: String, lang: Option<String>, code: String) -> AnyElement {
         let palette = self.palette;
-        let lang =
-            lang.map(|lang| words(10.5, palette.text_muted, self.text(lang)).line_height(px(14.0)));
+        let lang = lang
+            .map(|lang| words(10.5, palette.text_muted, self.text(lang)).line_height(ui_px(14.0)));
         let keeps_lines = is_text_drawing(&code);
         let mut lines = words(12.5, palette.text_primary, self.text(code))
             .when(keeps_lines, |lines| lines.whitespace_nowrap().pb(px(8.0)))
             .font_family(CODE_BLOCK_MONO_FONT)
-            .line_height(px(19.0));
+            .line_height(ui_px(19.0));
         lines.style().text.font_fallbacks = Some(code_block_font_fallbacks());
         let lines = if keeps_lines {
             unwrapped_lines(scroll_id.into(), lines.into_any_element())

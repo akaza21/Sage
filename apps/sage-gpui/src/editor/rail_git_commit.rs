@@ -11,7 +11,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::repository::RootRepositoryStatus;
 
 use crate::popover::{bounds_tracker, closing};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{ContextMenu, ContextMenuItem, Labeled as _, first_click};
 
 use super::git_rules::{
@@ -104,7 +104,7 @@ pub(super) fn render_commit(
                     Textarea::new(message)
                         .small()
                         .appearance(false)
-                        .text_size(px(13.0))
+                        .text_size(ui_px(13.0))
                         .p_0(),
                 ),
         );
@@ -179,7 +179,7 @@ fn render_main_button(
         .min_w_0()
         .gap(px(6.0))
         .rounded_l(px(4.0))
-        .text_size(px(13.0))
+        .text_size(ui_px(13.0))
         .font_weight(FontWeight::MEDIUM)
         .when(!ready, |button| button.opacity(0.4))
         .when(ready, |button| {

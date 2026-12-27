@@ -13,6 +13,7 @@ use sage_core::text::clip_utf8;
 
 use super::quote_places::{QuotePlace, is_free, places_in_parts, quote_places};
 use crate::state::{CitationSource, ComposerCitationMeta, WorkbenchState};
+use crate::theme::ui_px;
 
 const MARK_LINK: &str = "](sage-annotation:";
 const MARK_SCHEME: &str = "sage-annotation:";
@@ -380,7 +381,7 @@ pub(crate) fn mark_tooltip(
             .gap(px(3.0))
             .child(
                 div()
-                    .text_size(px(12.0))
+                    .text_size(ui_px(12.0))
                     .font_weight(FontWeight::MEDIUM)
                     .whitespace_normal()
                     .child(comment),

@@ -15,7 +15,7 @@ use super::host_card_rows::{
     render_daemon_controls_row, render_policies_row, render_routes_row, render_status_drawer,
 };
 use crate::settings::{SettingsView, ui};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 
 pub(super) fn render_configured_hosts(
     view: &SettingsView,
@@ -27,7 +27,7 @@ pub(super) fn render_configured_hosts(
         if hosts.is_empty() {
             ui::linear_card(p)
                 .child(ui::card_row().child(
-                    div().text_size(px(12.5)).text_color(p.text_muted).child(
+                    div().text_size(ui_px(12.5)).text_color(p.text_muted).child(
                         "No remote hosts configured yet. Add an SSH host or import one below.",
                     ),
                 ))
@@ -134,7 +134,7 @@ fn render_host_card(
                                 .gap(px(8.0))
                                 .child(
                                     div()
-                                        .text_size(px(13.5))
+                                        .text_size(ui_px(13.5))
                                         .font_semibold()
                                         .text_color(p.text_primary)
                                         .child(rec.display_name.clone()),
@@ -147,7 +147,7 @@ fn render_host_card(
                                             .rounded(px(5.0))
                                             .bg(p.fill_soft)
                                             .font_family(mono.clone())
-                                            .text_size(px(10.5))
+                                            .text_size(ui_px(10.5))
                                             .text_color(p.text_secondary)
                                             .child(fp),
                                     )

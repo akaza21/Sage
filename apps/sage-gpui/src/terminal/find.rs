@@ -10,7 +10,7 @@ use gpui::{
 use gpui_component::input::Input;
 use gpui_component::{IconName, Sizable as _, h_flex};
 
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 
 use super::TerminalDock;
 use super::cells::line_text;
@@ -199,7 +199,7 @@ pub(super) fn render_find_bar(
                     .xsmall()
                     .appearance(false)
                     .bordered(false)
-                    .text_size(px(12.0))
+                    .text_size(ui_px(12.0))
                     .p_0(),
             ),
         )

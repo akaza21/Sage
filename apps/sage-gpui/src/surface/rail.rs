@@ -21,7 +21,7 @@ use super::{FRAME_PAD_PX, MAX_RAIL_PINS, SurfaceView, rail_width};
 use crate::popover::PopoverDismissRegistry;
 use crate::shell::{OpenSettings, with_keys};
 use crate::state::SurfacePage;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::Labeled as _;
 use crate::ui::words;
 
@@ -110,7 +110,7 @@ fn inbox_count(count: usize, palette: &SagePalette) -> Div {
         .px(px(6.0))
         .rounded(px(5.0))
         .bg(palette.row_selected)
-        .line_height(px(18.0))
+        .line_height(ui_px(18.0))
 }
 
 fn pin_row(id: String, icon: Icon, title: &str, palette: SagePalette) -> Button {

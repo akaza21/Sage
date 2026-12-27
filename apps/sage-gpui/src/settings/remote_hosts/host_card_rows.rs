@@ -10,7 +10,7 @@ use sage_workbench_store::{IdleShutdownPolicy, RemoteHostRecord};
 
 use super::format::{ACCESS_MODE_CHOICES, route_priority_and_target};
 use crate::settings::{SettingsView, ui};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 
 pub(super) fn render_routes_row(
     idx: usize,
@@ -39,14 +39,14 @@ pub(super) fn render_routes_row(
                 .border_color(p.hairline)
                 .child(
                     div()
-                        .text_size(px(10.0))
+                        .text_size(ui_px(10.0))
                         .font_semibold()
                         .text_color(p.accent_text)
                         .child(prio),
                 )
                 .child(
                     div()
-                        .text_size(px(11.0))
+                        .text_size(ui_px(11.0))
                         .text_color(p.text_secondary)
                         .child(kind),
                 )
@@ -55,7 +55,7 @@ pub(super) fn render_routes_row(
                         .max_w(px(260.0))
                         .truncate()
                         .font_family(mono.clone())
-                        .text_size(px(11.0))
+                        .text_size(ui_px(11.0))
                         .text_color(p.text_primary)
                         .child(target),
                 )
@@ -84,7 +84,7 @@ pub(super) fn render_policies_row(
                 .gap(px(8.0))
                 .child(
                     div()
-                        .text_size(px(11.5))
+                        .text_size(ui_px(11.5))
                         .text_color(p.text_secondary)
                         .child("Max access"),
                 )
@@ -110,7 +110,7 @@ pub(super) fn render_policies_row(
                 .gap(px(8.0))
                 .child(
                     div()
-                        .text_size(px(11.5))
+                        .text_size(ui_px(11.5))
                         .text_color(p.text_secondary)
                         .child(if keep_alive {
                             "Daemon: Keep alive"
@@ -155,7 +155,7 @@ pub(super) fn render_daemon_controls_row(
         .pt(px(2.0))
         .child(
             div()
-                .text_size(px(11.5))
+                .text_size(ui_px(11.5))
                 .text_color(p.text_muted)
                 .child("Daemon controls"),
         )

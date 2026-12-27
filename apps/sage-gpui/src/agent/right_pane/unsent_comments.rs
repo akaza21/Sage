@@ -8,7 +8,7 @@ use sage_domain::repository::FileChange;
 use sage_domain::resource::ResourceRef;
 
 use crate::editor::line_comment::LineComment;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{copy_and_toast, ghost_icon_button};
 
 use super::AgentRightPane;
@@ -222,7 +222,7 @@ impl AgentRightPane {
                 .border_b_1()
                 .border_color(p.hairline)
                 .bg(p.subcard)
-                .text_size(px(12.0))
+                .text_size(ui_px(12.0))
                 .children(rows)
                 .into_any_element()
         })

@@ -16,9 +16,9 @@ use crate::agent::chat_pane::find_registry::RenderedFindRegistry;
 use crate::agent::chat_pane::selectable_md::{FindHighlight, SelectableMarkdown, SelectionScope};
 use crate::popover::bounds_tracker;
 use crate::state::WorkbenchState;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 
-const ANSWER_TEXT_SIZE: Pixels = px(14.0);
+const ANSWER_TEXT_SIZE: f32 = 14.0;
 
 fn is_drawn_line(line: &str) -> bool {
     let line = line.trim();
@@ -205,7 +205,7 @@ impl ChatMarkdown<'_> {
             let gap = match (&segment, after_prose.replace(is_prose)) {
                 (_, None) => px(0.0).into(),
                 (MarkdownSegment::Prose(text), Some(true)) => {
-                    gap_above_part(text, ANSWER_TEXT_SIZE)
+                    gap_above_part(text, ui_px(ANSWER_TEXT_SIZE))
                 }
                 _ => px(10.0).into(),
             };
@@ -237,7 +237,7 @@ impl ChatMarkdown<'_> {
         let (scope, item_id) = (self.scope, self.item_id.to_owned());
         let body = v_flex()
             .w_full()
-            .line_height(px(22.75))
+            .line_height(ui_px(22.75))
             .text_color(self.color)
             .children(parts)
             .debug_selector(|| self.id.clone())
@@ -270,6 +270,9 @@ impl ChatMarkdown<'_> {
         if let Some(marks) = marks.and_then(|marks| marks.for_block(self.item_id, ix)) {
             words = words.annotation_marks(marks.clone());
         }
-        div().w_full().text_size(ANSWER_TEXT_SIZE).child(words)
+        div()
+            .w_full()
+            .text_size(ui_px(ANSWER_TEXT_SIZE))
+            .child(words)
     }
 }

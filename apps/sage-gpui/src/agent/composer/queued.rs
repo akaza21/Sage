@@ -13,7 +13,7 @@ use super::{ComposerPopover, ComposerView};
 use crate::agent::ChatSlot;
 use crate::popover::{popover_surface, render_anchored_popover};
 use crate::state::{WorkbenchState, composer::file_mention};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{KeyboardStop as _, Named as _, picks, tinted_icon, words};
 
 const ROOM_FOR_PROJECTS_BELOW: gpui::Pixels = px(810.0);
@@ -211,7 +211,7 @@ pub(super) fn render_full_access_confirm(
         )
         .child(
             words(12.0, palette.text_secondary, warning)
-                .line_height(px(17.0))
+                .line_height(ui_px(17.0))
                 .whitespace_normal(),
         )
         .child(

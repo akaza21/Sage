@@ -7,7 +7,7 @@ use gpui::{
 };
 use gpui_component::{IconName, h_flex};
 
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::KeyboardStop as _;
 use crate::ui::tinted_icon;
 
@@ -32,13 +32,13 @@ pub fn filter_chip(
                 .px(px(8.0))
                 .gap(px(5.0))
                 .rounded(px(7.0))
-                .text_size(px(11.5))
+                .text_size(ui_px(11.5))
         })
         .when(compact, |d| {
             d.h(px(22.0))
                 .px(px(7.0))
                 .rounded(px(6.0))
-                .text_size(px(11.0))
+                .text_size(ui_px(11.0))
         })
         .items_center()
         .border_1()

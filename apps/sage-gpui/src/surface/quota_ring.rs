@@ -13,7 +13,7 @@ use crate::popover::{PopoverDismissRegistry, closing, render_anchored_popover};
 use crate::state::WorkbenchState;
 use crate::theme::{
     SagePalette, harness_brand_icon, split_ring_bot_svg_path, split_ring_top_svg_path,
-    split_ring_track_svg_path,
+    split_ring_track_svg_path, ui_px,
 };
 use crate::ui::Labeled as _;
 
@@ -86,8 +86,8 @@ fn numbers_beside_ring(usage: &ProviderUsage, palette: SagePalette) -> Div {
     let windows = short.into_iter().chain(usage.long_used);
     let has_numbers = short.or(usage.long_used).is_some();
     v_flex()
-        .text_size(px(10.5))
-        .line_height(px(14.0))
+        .text_size(ui_px(10.5))
+        .line_height(ui_px(14.0))
         .text_color(palette.text_muted)
         .when(usage.stale_age.is_some(), |lines| lines.opacity(0.62))
         .children(windows.map(|(used, window)| {

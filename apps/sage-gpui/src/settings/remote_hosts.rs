@@ -19,7 +19,7 @@ use gpui::{
 use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
 
 use crate::settings::{SettingsView, ui};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 pub(super) use state::RemoteHostsSettingsState;
 
 pub(super) fn render_remote_hosts(
@@ -74,7 +74,7 @@ pub(super) fn render_remote_hosts(
                     .py(px(8.0))
                     .rounded(px(8.0))
                     .bg(bg)
-                    .child(div().text_size(px(12.5)).text_color(fg).child(msg))
+                    .child(div().text_size(ui_px(12.5)).text_color(fg).child(msg))
                     .child(accessible_subtle_button(
                         "remote-hosts-feedback-dismiss",
                         "Dismiss",
@@ -130,7 +130,7 @@ pub(super) fn accessible_subtle_button(
         })
         .border_1()
         .border_color(palette.hairline_strong)
-        .text_size(px(11.5))
+        .text_size(ui_px(11.5))
         .font_medium()
         .text_color(palette.text_secondary)
         .cursor_pointer()

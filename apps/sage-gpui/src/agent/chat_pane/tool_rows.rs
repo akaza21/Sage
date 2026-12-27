@@ -10,6 +10,7 @@ use sage_acp_store::ToolPresentation;
 use super::tool_detail::{ToolRow, filled};
 use super::tool_extra::{extract_resources, render_extra_resources};
 use super::tool_wording::{file_tool_line, tool_state_word};
+use crate::theme::ui_px;
 
 fn effective_search_query<'a>(query: &'a str, input: Option<&'a str>) -> &'a str {
     let generic = matches!(
@@ -28,7 +29,7 @@ pub(super) fn render_tail(word: &str, row: &ToolRow<'_>) -> impl IntoElement + u
     let palette = row.palette;
     div()
         .flex_shrink_0()
-        .text_size(px(10.5))
+        .text_size(ui_px(10.5))
         .text_color(row.state_color(palette.success, palette.text_dim))
         .child(word.to_owned())
 }
@@ -96,13 +97,13 @@ fn render_resource_row(
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(px(12.0)),
+                .text_size(ui_px(12.0)),
         )
         .children(word.map(|word| render_tail(word, row)))
         .children(note.map(|note| {
             div()
                 .flex_shrink_0()
-                .text_size(px(10.5))
+                .text_size(ui_px(10.5))
                 .text_color(row.palette.text_dim)
                 .child(note)
         }));

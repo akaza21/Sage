@@ -15,7 +15,7 @@ use super::ui::{
     page_header_with_actions, utilization_bar,
 };
 use crate::loading::{SpinnerSize, render_spinner};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 
 const MAX_DISPLAY_PROCESSES: usize = 12;
 
@@ -197,7 +197,8 @@ fn render_categories(
         card_row()
             .gap(px(7.0))
             .child(usage_line(
-                row_title(format!("{label} ({})", agg.process_count), palette).text_size(px(12.5)),
+                row_title(format!("{label} ({})", agg.process_count), palette)
+                    .text_size(ui_px(12.5)),
                 format!(
                     "{} · {} CPU",
                     format_mb(agg.current_rss_bytes),
@@ -261,7 +262,7 @@ fn render_process_row(
                 .min_w_0()
                 .child(
                     row_title(proc_item.name, palette)
-                        .text_size(px(12.5))
+                        .text_size(ui_px(12.5))
                         .truncate(),
                 )
                 .child(

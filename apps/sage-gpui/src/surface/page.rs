@@ -7,7 +7,7 @@ use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 
 use crate::loading::render_load_error_box;
 use crate::state::WorkbenchState;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{tinted_icon, words};
 
 pub(super) const PAGE_MAX_PX: f32 = 780.0;
@@ -37,7 +37,7 @@ pub(super) fn page_frame(
         .child(
             words(30.0, palette.text_primary, title)
                 .flex_shrink_0()
-                .line_height(px(38.0))
+                .line_height(ui_px(38.0))
                 .font_weight(FontWeight::SEMIBOLD),
         )
         .children(action);
@@ -89,14 +89,14 @@ pub(super) fn row_text(
         .child(
             words(14.0, palette.text_primary, title)
                 .truncate()
-                .line_height(px(21.0))
+                .line_height(ui_px(21.0))
                 .font_weight(FontWeight::MEDIUM),
         )
         .child(
             h_flex()
                 .gap(px(6.0))
-                .text_size(px(12.0))
-                .line_height(px(18.0))
+                .text_size(ui_px(12.0))
+                .line_height(ui_px(18.0))
                 .text_color(palette.text_muted)
                 .child(detail),
         )

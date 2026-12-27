@@ -15,7 +15,7 @@ use super::request_answers::Offer;
 use crate::loading::render_sending_pill;
 use crate::requests::{choice_surface, confirm_badge, offered, tick};
 use crate::state::WorkbenchState;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{Named as _, Status, status_label, words};
 
 pub(super) struct RequestFrame<'a> {
@@ -73,7 +73,7 @@ impl RequestFrame<'_> {
                 h_flex()
                     .flex_shrink_0()
                     .gap(px(8.0))
-                    .text_size(px(12.0))
+                    .text_size(ui_px(12.0))
                     .text_color(palette.text_muted)
                     .child(status_label("request-status", Status::NeedsInput, palette))
                     .child(div().flex_1().min_w_0().truncate().child(note))
@@ -88,7 +88,7 @@ impl RequestFrame<'_> {
                     .flex_shrink_0()
                     .max_h(px(220.0))
                     .overflow_y_scroll()
-                    .line_height(px(22.0))
+                    .line_height(ui_px(22.0))
                     .font_semibold(),
             )
             .children(body);
@@ -117,13 +117,13 @@ pub(super) fn answer_button(
         .py(px(4.0))
         .gap(px(7.0))
         .rounded(px(8.0))
-        .text_size(px(13.0))
+        .text_size(ui_px(13.0))
         .child(
             v_flex()
                 .min_w_0()
                 .child(label.to_owned())
                 .when(!detail.is_empty(), |text| {
-                    let line = div().text_size(px(12.0)).opacity(0.7);
+                    let line = div().text_size(ui_px(12.0)).opacity(0.7);
                     text.child(line.child(detail.to_owned()))
                 }),
         )

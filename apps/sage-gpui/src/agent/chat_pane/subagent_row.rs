@@ -21,7 +21,7 @@ use sage_ui_model::{SubagentIdentity, SubagentOrigin, SubagentUiState};
 
 use super::turn_ctx::TurnRenderCtx;
 use crate::state::SubagentTranscriptRequest;
-use crate::theme::harness_mark;
+use crate::theme::{harness_mark, ui_px};
 use crate::ui::{KeyboardStop as _, Status, status_mark, subagent_status_text};
 
 pub(crate) fn subagent_tooltip(
@@ -229,7 +229,7 @@ pub(super) fn render_subagent_row(
                     div()
                         .min_w(px(64.0))
                         .truncate()
-                        .text_size(px(if props.is_followup { 12.0 } else { 12.5 }))
+                        .text_size(ui_px(if props.is_followup { 12.0 } else { 12.5 }))
                         .font_weight(if props.is_followup {
                             FontWeight::NORMAL
                         } else {
@@ -248,7 +248,7 @@ pub(super) fn render_subagent_row(
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(12.0))
+                            .text_size(ui_px(12.0))
                             .text_color(palette.text_muted)
                             .child(props.summary.to_owned()),
                     )
@@ -267,7 +267,7 @@ pub(super) fn render_subagent_row(
                     .bg(palette.fill_soft)
                     .flex()
                     .items_center()
-                    .text_size(px(10.5))
+                    .text_size(ui_px(10.5))
                     .text_color(palette.text_muted)
                     .child(model),
             )
@@ -278,7 +278,7 @@ pub(super) fn render_subagent_row(
                     .w(px(110.0))
                     .flex_shrink_0()
                     .truncate()
-                    .text_size(px(12.0))
+                    .text_size(ui_px(12.0))
                     .text_color(palette.text_muted)
                     .child(known.computer.clone()),
             )
@@ -289,7 +289,7 @@ pub(super) fn render_subagent_row(
                     .min_w(px(72.0))
                     .flex_shrink_0()
                     .text_right()
-                    .text_size(px(12.0))
+                    .text_size(ui_px(12.0))
                     .text_color(palette.text_muted)
                     .child(props.status_text()),
             )
@@ -307,7 +307,7 @@ pub(super) fn render_subagent_row(
                     .flex_shrink_0()
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover))
-                    .text_size(px(10.0))
+                    .text_size(ui_px(10.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(palette.danger)
                     .tooltip(|w, cx| Tooltip::new("Stop sub-agent").build(w, cx))

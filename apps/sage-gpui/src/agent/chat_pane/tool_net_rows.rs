@@ -9,7 +9,7 @@ use super::tool_detail::{ToolRow, filled};
 use super::tool_families::{is_mcp_tool_label, strip_mcp_prefix};
 use super::tool_rows::render_tail;
 use super::tool_wording::tool_state_word;
-use crate::theme::MONO_FONT_FAMILY;
+use crate::theme::{MONO_FONT_FAMILY, ui_px};
 
 pub(super) fn render_mcp_row(
     server: &str,
@@ -41,7 +41,7 @@ pub(super) fn render_mcp_row(
             row.moving_text(&name, row.text_color())
                 .flex_shrink_0()
                 .font_family(MONO_FONT_FAMILY)
-                .text_size(px(11.5))
+                .text_size(ui_px(11.5))
                 .font_weight(FontWeight::MEDIUM),
         )
         .child(
@@ -50,7 +50,7 @@ pub(super) fn render_mcp_row(
                 .min_w_0()
                 .truncate()
                 .font_family(MONO_FONT_FAMILY)
-                .text_size(px(11.0)),
+                .text_size(ui_px(11.0)),
         )
         .children(tail.map(|tail| render_tail(tail, row)));
     row.with_io(line, input)
@@ -68,7 +68,7 @@ pub(super) fn render_web_row(label: &str, row: &ToolRow<'_>) -> AnyElement {
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(px(11.5)),
+                .text_size(ui_px(11.5)),
         )
         .children(tool_state_word(row.item.tool_state).map(|word| render_tail(word, row)));
     row.with_io(line, input)
@@ -113,7 +113,7 @@ pub(super) fn render_other_row(
             line.child(
                 div()
                     .flex_shrink_0()
-                    .text_size(px(11.0))
+                    .text_size(ui_px(11.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(row.palette.text_dim)
                     .child(badge),
@@ -124,12 +124,12 @@ pub(super) fn render_other_row(
                 .flex_shrink_0()
                 .max_w(px(260.0))
                 .truncate()
-                .text_size(px(12.0))
+                .text_size(ui_px(12.0))
                 .when(is_mcp, |title| {
                     title
                         .font_family(MONO_FONT_FAMILY)
                         .font_weight(FontWeight::MEDIUM)
-                        .text_size(px(11.5))
+                        .text_size(ui_px(11.5))
                 }),
         )
         .child(
@@ -138,7 +138,7 @@ pub(super) fn render_other_row(
                 .min_w_0()
                 .truncate()
                 .font_family(MONO_FONT_FAMILY)
-                .text_size(px(11.0))
+                .text_size(ui_px(11.0))
                 .text_color(row.palette.text_muted)
                 .children(
                     input.map(|input| input.lines().next().unwrap_or(input).trim().to_owned()),

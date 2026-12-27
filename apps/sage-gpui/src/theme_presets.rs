@@ -171,6 +171,11 @@ pub fn active_ui_font_size() -> u8 {
     ACTIVE_UI_FONT_SIZE.load(Ordering::Relaxed).clamp(12, 18)
 }
 
+/// A length that grows with Interface Font Size: `size` is what it is at the default of 14px.
+pub fn ui_px(size: f32) -> Pixels {
+    px(size * f32::from(active_ui_font_size()) / 14.0)
+}
+
 pub fn active_ui_density() -> UiDensity {
     u8_to_density(ACTIVE_UI_DENSITY.load(Ordering::Relaxed))
 }

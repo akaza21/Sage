@@ -28,6 +28,7 @@ use super::super::tool_families::group_tool_runs;
 use super::super::tool_groups::render_tool_group;
 use super::super::turn_ctx::TurnRenderCtx;
 use super::super::turn_items::render_working_item;
+use crate::theme::ui_px;
 use crate::ui::fold_icon;
 
 pub(super) struct TurnWork<'a> {
@@ -186,7 +187,7 @@ impl<'a> TurnWork<'a> {
                 div()
                     .debug_selector(|| selector)
                     .truncate()
-                    .text_size(px(12.0))
+                    .text_size(ui_px(12.0))
                     .text_color(self.ctx.palette.text_muted)
                     .child(latest)
             })
@@ -226,7 +227,7 @@ impl<'a> TurnWork<'a> {
             )
             .child(
                 div()
-                    .text_size(px(12.5))
+                    .text_size(ui_px(12.5))
                     .text_color(text_color)
                     .child(label),
             )

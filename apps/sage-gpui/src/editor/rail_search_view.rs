@@ -4,7 +4,7 @@ use gpui_component::{Disableable as _, Icon, Selectable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName;
 
 use crate::shell::with_keys;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{ButtonTone, Dialog, dialog_over_window, ghost_icon_button, text_button};
 
 use super::code_tab_find_view::{MODES, field, find_button, mode_button};
@@ -32,7 +32,7 @@ impl SearchState {
         let before_match = if self.replace.open {
             0
         } else {
-            ((width - WIDTH_WITHOUT_TEXT_BEFORE_MATCH) / CHAR_WIDTH) as usize
+            ((width - WIDTH_WITHOUT_TEXT_BEFORE_MATCH) / f32::from(ui_px(CHAR_WIDTH))) as usize
         };
         let details_open = self.filters.details_open;
         let count = self.results.count(&ResultScope::All);
@@ -68,7 +68,7 @@ impl SearchState {
                     .flex_shrink_0()
                     .px(px(20.0))
                     .py(px(6.0))
-                    .text_size(px(13.0))
+                    .text_size(ui_px(13.0))
                     .text_color(status_color)
                     .children(status),
             )
@@ -282,7 +282,7 @@ impl SearchState {
                 .pl(px(10.0))
                 .rounded(px(6.0))
                 .bg(palette.fill_soft)
-                .text_size(px(12.0))
+                .text_size(ui_px(12.0))
                 .child(
                     h_flex()
                         .gap(px(4.0))

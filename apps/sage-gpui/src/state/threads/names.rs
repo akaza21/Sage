@@ -60,7 +60,7 @@ impl WorkbenchState {
     pub(crate) fn spoken_title(&self, row: &ThreadRow) -> String {
         let title = display_chat_title(&row.thread.title);
         let listed = self.listed_title(&row.thread);
-        if row.rail.is_some() || listed == title {
+        if row.rail.is_some() || !row.ever_loaded || listed == title {
             listed
         } else {
             format!("{title}, not sent: {listed}")

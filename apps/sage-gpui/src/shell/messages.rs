@@ -7,7 +7,7 @@ use sage_domain::chat::WorkbenchWindowMode;
 
 use crate::popover::{popover_surface, render_anchored_popover};
 use crate::state::{MessageAction, ToastMessage, WorkbenchState};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{ghost_icon_button, picks, tinted_icon, words};
 
 pub(crate) const MESSAGE_LIST_ID: &str = "message-list";
@@ -109,8 +109,8 @@ pub(super) fn message_card(
                 .flex_1()
                 .min_w_0()
                 .whitespace_normal()
-                .text_size(px(13.0))
-                .line_height(px(22.0))
+                .text_size(ui_px(13.0))
+                .line_height(ui_px(22.0))
                 .text_color(palette.text_primary)
                 .child(message.message)
                 .children(buttons),

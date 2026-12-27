@@ -22,7 +22,7 @@ use super::threads::details::{ThreadDetails, refresh_details};
 use super::threads::table::{TableThread, thread_title};
 use crate::loading::{DelayedLoadTracker, render_delayed_loading_box};
 use crate::state::{SurfacePage, ThreadRow, WorkbenchState};
-use crate::theme::{SagePalette, harness_mark};
+use crate::theme::{SagePalette, harness_mark, ui_px};
 use crate::ui::{section_heading, status_mark, words};
 
 const ROW_PX: f32 = 67.0;
@@ -280,7 +280,7 @@ impl RecentsPage {
             .px(px(8.0))
             .ml(px(-8.0))
             .gap(px(7.0))
-            .text_size(px(13.0))
+            .text_size(ui_px(13.0))
             .text_color(palette.text_muted)
             .on_click(cx.listener(|this, _, _, cx| this.activate(ARCHIVE_KEY, cx)))
             .child(icon(Icon::new(AssetIcon::Archive)))

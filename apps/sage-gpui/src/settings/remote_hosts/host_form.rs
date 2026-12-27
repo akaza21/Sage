@@ -9,7 +9,7 @@ use gpui_component::{IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 
 use super::format::ACCESS_MODE_CHOICES;
 use crate::settings::{SettingsView, ui};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 
 pub(super) fn render_host_form(
     view: &SettingsView,
@@ -33,7 +33,7 @@ pub(super) fn render_host_form(
                         .justify_between()
                         .child(
                             div()
-                                .text_size(px(13.5))
+                                .text_size(ui_px(13.5))
                                 .font_semibold()
                                 .text_color(p.text_primary)
                                 .child(title),
@@ -87,7 +87,7 @@ pub(super) fn render_host_form(
                 )
                 .child(
                     div()
-                        .text_size(px(11.5))
+                        .text_size(ui_px(11.5))
                         .text_color(p.text_muted)
                         .child("Uses SSH agent or IdentityFile key authentication and known_hosts (no interactive password prompts)."),
                 )
@@ -103,7 +103,7 @@ pub(super) fn render_host_form(
                                 .gap(px(8.0))
                                 .child(
                                     div()
-                                        .text_size(px(12.0))
+                                        .text_size(ui_px(12.0))
                                         .text_color(p.text_secondary)
                                         .child("Connect timeout"),
                                 )
@@ -132,7 +132,7 @@ pub(super) fn render_host_form(
                                 .gap(px(8.0))
                                 .child(
                                     div()
-                                        .text_size(px(12.0))
+                                        .text_size(ui_px(12.0))
                                         .text_color(p.text_secondary)
                                         .child("Auto-connect on launch"),
                                 )
@@ -157,7 +157,7 @@ pub(super) fn render_host_form(
                         .gap(px(8.0))
                         .child(
                             div()
-                                .text_size(px(12.0))
+                                .text_size(ui_px(12.0))
                                 .text_color(p.text_secondary)
                                 .child("Max access mode"),
                         )
@@ -187,7 +187,7 @@ pub(super) fn render_host_form(
                             .py(px(6.0))
                             .rounded(px(6.0))
                             .bg(p.danger_surface)
-                            .text_size(px(12.0))
+                            .text_size(ui_px(12.0))
                             .text_color(p.danger)
                             .child(err),
                     )
@@ -199,7 +199,7 @@ pub(super) fn render_host_form(
                             .py(px(6.0))
                             .rounded(px(6.0))
                             .bg(p.accent_surface)
-                            .text_size(px(12.0))
+                            .text_size(ui_px(12.0))
                             .text_color(p.accent_text)
                             .child("Testing SSH connection and daemon handshake…"),
                     )
@@ -219,7 +219,7 @@ pub(super) fn render_host_form(
                             .py(px(6.0))
                             .rounded(px(6.0))
                             .bg(bg)
-                            .text_size(px(12.0))
+                            .text_size(ui_px(12.0))
                             .text_color(fg)
                             .child(msg),
                     )
@@ -280,7 +280,7 @@ pub(super) fn labeled_input(
         .gap(px(4.0))
         .child(
             div()
-                .text_size(px(11.5))
+                .text_size(ui_px(11.5))
                 .font_medium()
                 .text_color(p.text_secondary)
                 .child(label),

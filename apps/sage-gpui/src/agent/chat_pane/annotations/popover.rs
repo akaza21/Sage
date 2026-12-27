@@ -6,7 +6,7 @@ use gpui::{
 use gpui_component::{Icon, IconName, h_flex};
 
 use crate::popover::{ClampedPopoverPos, PopoverPlacement, clamp_popover_rect};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 
 const PILL_SIZE: (f32, f32) = (252.0, 36.0);
 const EDGE_MARGIN: f32 = 8.0;
@@ -68,7 +68,7 @@ fn pill_button(
         .gap(px(5.0))
         .rounded_full()
         .cursor_pointer()
-        .text_size(px(11.5))
+        .text_size(ui_px(11.5))
         .font_weight(FontWeight::MEDIUM)
         .text_color(color)
         .on_click(move |event, window, cx| {

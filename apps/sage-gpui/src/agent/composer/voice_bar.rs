@@ -19,7 +19,7 @@ pub use self::waveform::{split_voice_display_segments, voice_active_word_color};
 use super::ComposerView;
 use super::pill_props::PillProps;
 use crate::state::VoiceLiveMetrics;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{Named as _, picks, tinted_icon, words};
 
 fn caret_opacity(metrics: &VoiceLiveMetrics) -> f32 {
@@ -70,14 +70,14 @@ pub(super) fn render_voice_transcript_area(
             .gap(px(8.0))
             .items_center()
             .child(dot.bg(active_blue.opacity(dot_opacity)))
-            .child(words(13.5, palette.text_placeholder, status).line_height(px(21.0)))
+            .child(words(13.5, palette.text_placeholder, status).line_height(ui_px(21.0)))
     } else {
         let spoken = dictated_words(spoken, caret, palette);
         words(13.5, palette.text_primary, spoken)
             .w_full()
             .min_w_0()
             .whitespace_normal()
-            .line_height(px(21.0))
+            .line_height(ui_px(21.0))
     };
 
     div()

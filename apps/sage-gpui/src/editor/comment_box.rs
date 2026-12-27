@@ -7,7 +7,7 @@ use gpui_component::{Sizable as _, StyledExt as _, h_flex, v_flex};
 
 use crate::state::LINE_COMMENT_LABEL;
 use crate::state::citation_format::line_comment_text;
-use crate::theme::{SagePalette, harness_mark};
+use crate::theme::{SagePalette, harness_mark, ui_px};
 use crate::ui::words;
 
 use super::diff_render::GUTTER_PX;
@@ -33,7 +33,7 @@ pub(super) fn comment_gutter_btn<V: DiffHost>(
         .flex_shrink_0()
         .justify_center()
         .cursor_pointer()
-        .text_size(px(10.5))
+        .text_size(ui_px(10.5))
         .text_color(if commented { p.accent } else { p.text_dim })
         .when(commented, |d| d.bg(p.accent_surface))
         .when(!commented, |d| {
@@ -188,7 +188,7 @@ pub(crate) fn render_inline_comment_box<V: DiffHost>(
             .rounded(px(7.0))
             .border_1()
             .cursor_pointer()
-            .text_size(px(12.0))
+            .text_size(ui_px(12.0))
             .font_medium()
             .flex_shrink_0()
             .role(gpui::Role::Button)
@@ -228,7 +228,7 @@ pub(crate) fn render_inline_comment_box<V: DiffHost>(
                         .debug_selector(|| "diff-comment-heading".into())
                         .flex_1()
                         .min_w_0()
-                        .line_height(px(18.0))
+                        .line_height(ui_px(18.0))
                         .when(lines_changed, |heading| {
                             let heading = heading.text_color(p.warning);
                             heading.debug_selector(|| "diff-comment-lines-changed".into())

@@ -7,7 +7,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::popover::bounds_tracker;
 use crate::shell::{ToggleTerminal, with_keys};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::panel_icon_button;
 
 use super::header_menu::HeaderMenu;
@@ -172,7 +172,7 @@ fn render_terminal_actions(
                     .rounded(px(5.0))
                     .flex_shrink_0()
                     .cursor_pointer()
-                    .text_size(px(11.0))
+                    .text_size(ui_px(11.0))
                     .map(|chip| match is_lit {
                         true => chip
                             .bg(palette.row_selected)

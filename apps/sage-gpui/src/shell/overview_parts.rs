@@ -6,7 +6,7 @@ use gpui::{
 };
 use gpui_component::{Icon, h_flex, v_flex};
 
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{KeyboardStop as _, Named as _, tinted_icon, words};
 
 pub(super) fn count_pill(text: impl Into<SharedString>, palette: SagePalette) -> Div {
@@ -97,7 +97,7 @@ pub(super) fn small_button(
         .cursor_pointer()
         .hover(move |button| button.bg(palette.row_hover))
         .button_stop(name, &palette)
-        .text_size(px(10.5))
+        .text_size(ui_px(10.5))
         .text_color(palette.text_muted)
         .child(label)
 }

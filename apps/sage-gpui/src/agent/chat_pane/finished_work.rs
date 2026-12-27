@@ -17,7 +17,7 @@ use super::items::subcard_box;
 use crate::agent::widgets::conversation_column;
 use crate::requests::choice_surface;
 use crate::state::{LoadedChat, RightPaneLens, WorkbenchState};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{KeyboardStop as _, Status, status_label, words};
 
 #[derive(Clone)]
@@ -129,7 +129,7 @@ fn render_review(
                 palette.text_primary,
                 "The change is ready for code review.",
             )
-            .line_height(px(22.0))
+            .line_height(ui_px(22.0))
             .font_semibold(),
         )
         .child(
@@ -171,7 +171,7 @@ fn render_done(
                 .rounded(px(7.0))
                 .border_1()
                 .border_color(gpui::transparent_black())
-                .text_size(px(13.0))
+                .text_size(ui_px(13.0))
                 .font_medium()
                 .text_color(link)
                 .cursor_pointer()
@@ -203,7 +203,7 @@ fn work_button(
         .px(px(12.0))
         .gap(px(7.0))
         .rounded(px(7.0))
-        .text_size(px(13.0))
+        .text_size(ui_px(13.0))
         .child(label)
 }
 

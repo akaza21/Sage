@@ -20,7 +20,7 @@ use super::target::SlotProject;
 use crate::agent::brand_color;
 use crate::popover::{popover_menu_row_shell, popover_surface};
 use crate::state::{ComposerContextChip, RightPaneLens, SettingsSection, WorkbenchState};
-use crate::theme::{SagePalette, harness_mark_tinted};
+use crate::theme::{SagePalette, harness_mark_tinted, ui_px};
 use crate::ui::{KeyboardStop as _, menu_separator, picks, switch_track, tinted_icon, words};
 
 impl ComposerView {
@@ -302,7 +302,7 @@ pub(super) fn render_access_popover(
                     .child(
                         words(11.5, palette.text_muted, cap.description.clone())
                             .whitespace_normal()
-                            .line_height(px(16.0)),
+                            .line_height(ui_px(16.0)),
                     ),
             )
             .when(is_sel, |row| {

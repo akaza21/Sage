@@ -9,7 +9,7 @@ use sage_git::diff::GitDiffScope;
 
 use crate::file_icons::render_file_icon;
 use crate::state::{GitStatusTone, git_status_badge_for_field};
-use crate::theme::{SagePalette, harness_mark};
+use crate::theme::{SagePalette, harness_mark, ui_px};
 use crate::ui::{Labeled as _, fold_icon};
 
 use super::git_rules::ExclusiveSequence;
@@ -209,7 +209,7 @@ impl ChangeRows<'_> {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(12.0))
+                    .text_size(ui_px(12.0))
                     .text_color(p.text_muted)
                     .when(!in_tree, |place| place.child(dir.to_owned())),
             )

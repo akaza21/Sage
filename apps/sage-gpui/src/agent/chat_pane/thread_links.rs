@@ -8,7 +8,7 @@ use gpui_component::{Icon, IconName, StyledExt as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::state::WorkbenchState;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{KeyboardStop as _, Labeled as _};
 
 pub(super) fn render_thread_links(
@@ -76,7 +76,7 @@ fn thread_link(
         .show_when_reached()
         .hover(move |link| link.bg(hover))
         .focus_visible(move |link| link.border_color(focus))
-        .text_size(px(13.0))
+        .text_size(ui_px(13.0))
         .font_medium()
         .text_color(palette.accent_text)
         .labeled(title.clone())

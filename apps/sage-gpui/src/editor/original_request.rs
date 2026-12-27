@@ -9,6 +9,7 @@ use super::EditorCommand;
 use crate::popover::popover_surface;
 use crate::shell::clean_search_snippet_markdown;
 use crate::state::{EditorSideAt, WorkbenchState};
+use crate::theme::ui_px;
 use crate::ui::{ghost_icon_button, text_button, words};
 
 pub(super) fn render_original_request(
@@ -27,7 +28,7 @@ pub(super) fn render_original_request(
     let heading = h_flex()
         .h(px(24.0))
         .gap(px(8.0))
-        .text_size(px(12.0))
+        .text_size(ui_px(12.0))
         .text_color(palette.text_muted)
         .child(div().flex_1().min_w_0().truncate().child(title))
         .child(
@@ -41,7 +42,7 @@ pub(super) fn render_original_request(
         h_flex()
             .mt(px(10.0))
             .gap(px(7.0))
-            .text_size(px(12.0))
+            .text_size(ui_px(12.0))
             .text_color(palette.warning)
             .child(Icon::new(AssetIcon::CircleQuestionMark).size(px(13.0)))
             .child(div().flex_1().min_w_0().truncate().child(question))
@@ -70,7 +71,7 @@ pub(super) fn render_original_request(
                 .pr(px(8.0))
                 .max_h(px(160.0))
                 .overflow_y_scroll()
-                .line_height(px(20.0)),
+                .line_height(ui_px(20.0)),
         )
         .when_some(answer, |card, answer| card.child(answer));
     Some(card.into_any_element())

@@ -14,7 +14,7 @@ use super::ChatPane;
 use super::earlier_turns::{PageLoad, WindowChange};
 use super::message_marks::load_page;
 use crate::agent::widgets::conversation_column;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 
 pub(super) const LOAD_EARLIER_ROW_PX: f32 = 28.0;
 pub(super) const TURN_GAP_PX: f32 = 20.0;
@@ -57,7 +57,7 @@ impl HistoryPill {
             .bg(palette.subcard)
             .border_1()
             .border_color(palette.hairline_strong)
-            .text_size(px(12.0))
+            .text_size(ui_px(12.0))
             .text_color(palette.text_secondary)
             .child(mark)
             .child(self.label)

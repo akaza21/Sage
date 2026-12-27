@@ -8,7 +8,7 @@ use gpui_kit_assets::IconName;
 
 use crate::editor::ReplaceAllInFile;
 use crate::shell::with_keys;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{fold_icon, ghost_icon_button, words};
 
 use super::code_tab_find::{FindWidget, MAX_FIND_MATCHES};
@@ -51,7 +51,7 @@ pub(super) fn field(
                     .small()
                     .appearance(false)
                     .bordered(false)
-                    .text_size(px(13.0))
+                    .text_size(ui_px(13.0))
                     .p_0(),
             ),
         )

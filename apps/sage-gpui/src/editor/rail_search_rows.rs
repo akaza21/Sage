@@ -9,7 +9,7 @@ use gpui_component::{Disableable as _, IconName, Sizable as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::file_icons::render_file_icon;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{Labeled as _, fold_icon, ghost_icon_button, words};
 
 use super::rail::{EditorRail, EditorRailEvent, active_tab_resource};
@@ -198,7 +198,7 @@ impl SearchState {
             .rounded(px(4.0))
             .border_1()
             .border_color(transparent_black())
-            .text_size(px(13.0))
+            .text_size(ui_px(13.0))
             .cursor_pointer()
             .when(self.selected.as_ref() == Some(scope), |row| {
                 row.bg(palette.row_selected)

@@ -7,7 +7,7 @@ use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
 
 use super::host_form::labeled_input;
 use crate::settings::{SettingsView, ui};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 
 pub(super) fn render_pairing_panel(
     view: &SettingsView,
@@ -34,7 +34,7 @@ pub(super) fn render_pairing_panel(
                                 .gap(px(2.0))
                                 .child(
                                     div()
-                                        .text_size(px(13.5))
+                                        .text_size(ui_px(13.5))
                                         .font_semibold()
                                         .text_color(p.text_primary)
                                         .child(if pf.peer_name.is_empty() {
@@ -45,7 +45,7 @@ pub(super) fn render_pairing_panel(
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(12.0))
+                                        .text_size(ui_px(12.0))
                                         .text_color(p.text_muted)
                                         .child(subtitle),
                                 ),
@@ -89,7 +89,7 @@ pub(super) fn render_pairing_panel(
                             .py(px(6.0))
                             .rounded(px(6.0))
                             .bg(p.danger_surface)
-                            .text_size(px(12.0))
+                            .text_size(ui_px(12.0))
                             .text_color(p.danger)
                             .child(err),
                     )

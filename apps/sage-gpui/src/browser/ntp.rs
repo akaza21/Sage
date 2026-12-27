@@ -18,7 +18,7 @@ use sage_host_protocol::id::HostId;
 use crate::loading::{
     DelayedLoadTracker, DelayedPhase, SpinnerSize, render_skeleton, render_spinner_unfocused,
 };
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{tinted_icon, words};
 
 use super::{
@@ -304,7 +304,7 @@ fn ntp_section(
     p: SagePalette,
 ) -> gpui::Stateful<gpui::Div> {
     let label = div()
-        .text_size(px(11.0))
+        .text_size(ui_px(11.0))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(p.text_muted)
         .child(title.into());
@@ -323,7 +323,7 @@ fn ntp_section(
                         .py(px(1.5))
                         .rounded(px(99.0))
                         .bg(p.accent_surface)
-                        .text_size(px(10.0))
+                        .text_size(ui_px(10.0))
                         .text_color(p.accent_text)
                         .child(b)
                 })))

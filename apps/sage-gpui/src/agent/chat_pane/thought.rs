@@ -12,6 +12,7 @@ use super::folds::{flip_from_default, fold_body, fold_header, folds, is_open};
 use super::format::work_time;
 use super::text_drawing::CardMarkdown;
 use super::turn_ctx::TurnRenderCtx;
+use crate::theme::ui_px;
 use crate::ui::fold_icon;
 
 pub(super) fn render_thought(
@@ -47,7 +48,7 @@ pub(super) fn render_thought(
         ctx.moving_text(line.trim(), true, palette.text_dim)
             .ml(px(25.0))
             .truncate()
-            .text_size(px(12.0))
+            .text_size(ui_px(12.0))
     });
     let text = lines.join("\n");
     let header = fold_header(&key)
@@ -59,7 +60,7 @@ pub(super) fn render_thought(
         )
         .child(
             ctx.moving_text(&label, live, palette.text_muted)
-                .text_size(px(12.5)),
+                .text_size(ui_px(12.5)),
         )
         .when(!text.is_empty(), |header| {
             let chevron = fold_icon(open).size(px(11.0)).text_color(palette.text_dim);
@@ -73,8 +74,8 @@ pub(super) fn render_thought(
         let id = format!("thought-md-{slot_tag}-{item_id}");
         let selector = format!("{id}-body");
         let content = v_flex()
-            .text_size(px(12.5))
-            .line_height(px(18.5))
+            .text_size(ui_px(12.5))
+            .line_height(ui_px(18.5))
             .text_color(palette.text_muted)
             .child(CardMarkdown::new(id, text).selectable());
         fold_body(content, palette.hairline_strong).debug_selector(|| selector)

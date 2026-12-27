@@ -16,6 +16,7 @@ use sage_host_protocol::rpc::RemoteDirEntry;
 
 use crate::loading::{SpinnerSize, render_spinner};
 use crate::state::{RemoteFolderPickerPurpose, RemoteFolderPickerRequest, WorkbenchState};
+use crate::theme::ui_px;
 use crate::ui::{Labeled as _, ghost_icon_button, words};
 
 pub(crate) struct RemoteFolderPickerView {
@@ -346,7 +347,7 @@ impl Render for RemoteFolderPickerView {
                         .py(px(6.0))
                         .rounded(px(6.0))
                         .bg(p.danger_surface)
-                        .text_size(px(12.0))
+                        .text_size(ui_px(12.0))
                         .text_color(p.danger)
                         .child(err),
                 )

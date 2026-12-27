@@ -22,7 +22,7 @@ use super::rows::{copy_button, muted_text, row_title};
 use super::ui::{
     action_button, card_row, chevron_button, status_badge, subtle_action_button, switch_control,
 };
-use crate::theme::{SagePalette, harness_icon};
+use crate::theme::{SagePalette, harness_icon, ui_px};
 use crate::ui::KeyboardStop as _;
 use crate::ui::tinted_icon;
 
@@ -199,7 +199,7 @@ pub(super) fn render_harness_row(
                                         )
                                         .child(
                                             muted_text(px(12.0), subtitle_text, palette)
-                                                .line_height(px(16.5))
+                                                .line_height(ui_px(16.5))
                                                 .when(subtitle_is_path, |el| {
                                                     el.font_family(mono.clone()).truncate()
                                                 }),
@@ -373,7 +373,7 @@ pub(super) fn harness_pill(
             this.select_default_harness(target_id.clone(), cx);
         }))
         .child(harness_icon(harness, 14.0, &palette))
-        .child(div().text_size(px(12.0)).child(harness.name.clone()))
+        .child(div().text_size(ui_px(12.0)).child(harness.name.clone()))
         .when(active, |el| {
             el.child(tinted_icon(IconName::Check, 11.5, palette.accent_text))
         })

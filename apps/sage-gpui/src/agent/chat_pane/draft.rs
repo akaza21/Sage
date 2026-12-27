@@ -18,7 +18,7 @@ use crate::shell::{OpenCommandPalette, SwitchToEditorMode, keys_of};
 use crate::state::{
     DRAFT_CHAT_KEY, ReferencedThreadReturn, SubagentTranscriptView, WorkbenchState,
 };
-use crate::theme::{SagePalette, sage_icon};
+use crate::theme::{SagePalette, sage_icon, ui_px};
 use crate::ui::words;
 use sage_domain::harness::HarnessBrand;
 
@@ -254,7 +254,7 @@ pub(super) fn render_draft_view(
                     composer.update(cx, |composer, cx| composer.set_draft(prompt, window, cx));
                 }
             })
-            .text_size(px(12.5))
+            .text_size(ui_px(12.5))
             .text_color(color)
             .child(*label)
     });
@@ -340,7 +340,7 @@ pub(super) fn render_draft_view(
                         .gap(px(6.0))
                         .flex_wrap()
                         .justify_center()
-                        .text_size(px(11.5))
+                        .text_size(ui_px(11.5))
                         .text_color(palette.text_muted)
                         .when(!is_in_editor, |hints| {
                             let keys = keys_of(&SwitchToEditorMode, cx);

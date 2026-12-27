@@ -11,7 +11,7 @@ use sage_domain::repository::FileChange;
 use crate::agent::widgets::file_badges;
 use crate::file_icons::render_file_icon;
 use crate::state::{WorkbenchState, git_status_badge};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::words;
 
 use super::{AgentRightPane, split_path};
@@ -88,7 +88,7 @@ pub(super) fn file_row(
             h_flex()
                 .flex_1()
                 .min_w_0()
-                .text_size(px(12.5))
+                .text_size(ui_px(12.5))
                 .child(
                     div()
                         .min_w_0()

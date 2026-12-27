@@ -1,8 +1,12 @@
-use gpui::{AppContext as _, Element as _, Hsla, Rgba, TestAppContext, accesskit};
+use gpui::{
+    AppContext as _, Context, Element as _, Hsla, IntoElement, ParentElement as _, Render, Rgba,
+    Styled as _, TestAppContext, Window, accesskit, div,
+};
 use gpui_component::IconName;
 use sage_domain::harness::{
     HarnessDefinition, HarnessSignIn, HarnessUnavailableReason, OfferedAuthKind, OfferedAuthMethod,
 };
+use sage_gpui::chips::filter_chip;
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::settings::{
     HarnessAuthDisplay, SettingsView, classify_harness_auth, classify_harness_readiness,
@@ -10,10 +14,10 @@ use sage_gpui::settings::{
     resolve_displayed_default_harness_id, visible_harnesses_grouped,
 };
 use sage_gpui::state::{SettingsSection, WorkbenchState};
-use sage_gpui::theme::SagePalette;
+use sage_gpui::theme::{SagePalette, sync_appearance_tokens};
 use sage_gpui::ui::{MenuRow, action_button};
 use sage_test_support::TestTempDir;
-use sage_workbench_store::{ToolTurnDisplay, TranscriptDisplayPrefs};
+use sage_workbench_store::{ToolTurnDisplay, TranscriptDisplayPrefs, UiAppearance};
 
 fn harness(id: &str, install_state: &str) -> HarnessDefinition {
     serde_json::from_value(serde_json::json!({
@@ -122,6 +126,38 @@ fn resources_are_read_only_while_their_page_is_shown(cx: &mut TestAppContext) {
     assert!(!reads(true, SettingsSection::Harnesses));
     assert!(reads(true, SettingsSection::Resources));
     assert!(!reads(false, SettingsSection::Resources));
+}
+
+struct OneChip;
+
+impl Render for OneChip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let chip = filter_chip(
+            "chip",
+            "Done",
+            false,
+            true,
+            &SagePalette::dark(),
+            |_, _, _| {},
+        );
+        div().flex().child(chip)
+    }
+}
+
+#[gpui::test]
+fn interface_font_size_changes_the_size_of_text(cx: &mut TestAppContext) {
+    cx.update(gpui_component::init);
+    let (view, vcx) = cx.add_window_view(|_, _| OneChip);
+    let widths = [12, 16, 14].map(|font_size| {
+        sync_appearance_tokens(&UiAppearance {
+            font_size,
+            ..UiAppearance::default()
+        });
+        view.update(vcx, |_, cx| cx.notify());
+        vcx.run_until_parked();
+        vcx.debug_bounds("chip").unwrap().size.width
+    });
+    assert!(widths[0] < widths[2] && widths[2] < widths[1], "{widths:?}");
 }
 
 #[gpui::test]

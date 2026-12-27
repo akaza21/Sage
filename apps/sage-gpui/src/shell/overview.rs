@@ -29,7 +29,7 @@ use crate::state::{MAX_CACHED_DELEGATION_PARENTS, WorkbenchState};
 use crate::surface::{
     USAGE_CARD_W, render_quota_ring, render_usage_card, toggle_usage_card, usage_card_id,
 };
-use crate::theme::{DarkThemePreset, SagePalette};
+use crate::theme::{DarkThemePreset, SagePalette, ui_px};
 use crate::ui::{Labeled as _, fold_icon, follow_keyboard, tinted_icon, words};
 
 pub(crate) const OVERVIEW_HEADING_H: f32 = 34.0;
@@ -250,7 +250,7 @@ impl OverviewPanel {
                     h_flex()
                         .px(px(4.0))
                         .justify_between()
-                        .text_size(px(11.0))
+                        .text_size(ui_px(11.0))
                         .text_color(palette.text_muted)
                         .child(if model.usage.is_empty() {
                             "Context used"

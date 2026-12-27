@@ -13,7 +13,7 @@ use sage_workbench_store::{EditorSettings, EditorValue, default_editor_settings}
 use super::editor_choices::{EditorOption, GROUPS, OPTIONS};
 use crate::popover::{BoundsCell, PopoverAnchor, bounds_tracker, closing};
 use crate::state::WorkbenchState;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{ContextMenu, ContextMenuItem, follow_keyboard};
 
 const MODIFIED: &str = "@modified";
@@ -265,8 +265,8 @@ impl EditorOptions {
                     .px(px(14.0))
                     .pt(px(8.0))
                     .pb(px(6.0))
-                    .text_size(px(22.0))
-                    .line_height(px(30.0))
+                    .text_size(ui_px(22.0))
+                    .line_height(ui_px(30.0))
                     .font_semibold()
                     .child(GROUPS[group]),
             )
@@ -404,5 +404,5 @@ pub(super) fn option_box(palette: SagePalette) -> gpui::Div {
         .bg(palette.input_bg)
         .border_1()
         .border_color(palette.hairline)
-        .text_size(px(12.5))
+        .text_size(ui_px(12.5))
 }

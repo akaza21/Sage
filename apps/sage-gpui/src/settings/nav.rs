@@ -10,6 +10,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 
 use super::ui::search_box;
 pub(super) use crate::state::SettingsSection;
+use crate::theme::ui_px;
 use crate::ui::KeyboardStop as _;
 use crate::ui::words;
 
@@ -180,7 +181,7 @@ pub(super) fn render_settings_nav_rail(
                         }))
                         .child(
                             div()
-                                .text_size(px(13.0))
+                                .text_size(ui_px(13.0))
                                 .font_medium()
                                 .truncate()
                                 .child(label),

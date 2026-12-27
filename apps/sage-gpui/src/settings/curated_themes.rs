@@ -11,7 +11,7 @@ use gpui_component::{IconName, h_flex, v_flex};
 use sage_workbench_store::UiTheme;
 
 use super::rows::{muted_text, row_title};
-use crate::theme::{DarkThemePreset, SagePalette};
+use crate::theme::{DarkThemePreset, SagePalette, ui_px};
 use crate::ui::KeyboardStop as _;
 use crate::ui::tinted_icon;
 
@@ -271,7 +271,7 @@ fn render_theme_tile(
                         .gap(px(1.0))
                         .child(
                             row_title(theme.label, palette)
-                                .text_size(px(12.0))
+                                .text_size(ui_px(12.0))
                                 .truncate(),
                         )
                         .child(muted_text(px(10.5), theme.caption, palette).truncate()),

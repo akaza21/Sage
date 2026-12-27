@@ -10,7 +10,7 @@ use sage_workspace::search::types::{
 use sage_workspace::search::{SearchLimitReason, WorkspaceSearchOptions, search_globs};
 
 use crate::runtime::MAX_SEARCH_MATCHES;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{Labeled as _, check_mark, words};
 
 use super::code_tab_find_view::field;
@@ -88,7 +88,7 @@ impl SearchFilters {
                     .gap(px(8.0))
                     .items_start()
                     .cursor_pointer()
-                    .text_size(px(12.0))
+                    .text_size(ui_px(12.0))
                     .text_color(palette.text_secondary)
                     .child(check_mark(on, palette).mt(px(1.0)))
                     .child(div().flex_1().min_w_0().child(USE_EXCLUDES_LABEL))

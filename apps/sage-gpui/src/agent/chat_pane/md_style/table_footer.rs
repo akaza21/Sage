@@ -9,6 +9,7 @@ use gpui_component::text::TableData;
 use gpui_component::{ActiveTheme as _, Icon, IconName, h_flex};
 
 use super::super::md_links::table_needs_horizontal_scroll;
+use crate::theme::ui_px;
 
 /// Draws a scrollbar over the bottom edge of a table that `scrolls` and does not fit, and a Copy
 /// button below a wide one. `TextView` keeps the table's scroll handle under the table's place in
@@ -50,7 +51,7 @@ fn render_table_copy(table: &TableData, cx: &App) -> impl IntoElement + use<> {
                 .rounded(px(4.0))
                 .items_center()
                 .cursor_pointer()
-                .text_size(px(10.0))
+                .text_size(ui_px(10.0))
                 .text_color(theme.muted_foreground)
                 .hover(move |s| s.bg(hover_bg).text_color(fg_hover))
                 .on_click(move |_, _, cx| {

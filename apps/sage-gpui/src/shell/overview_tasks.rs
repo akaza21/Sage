@@ -14,7 +14,7 @@ use super::overview_model::{OverviewModel, PlanProceed};
 use super::overview_parts::{count_pill, link_row, marked_title, row_label, section};
 use crate::shell::{ToggleTerminal, keys_of};
 use crate::state::{RightPaneLens, WorkbenchState};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{KeyboardStop as _, Labeled as _, change_counts, picks, tinted_icon, words};
 
 fn progress(model: &OverviewModel) -> String {
@@ -95,7 +95,7 @@ pub(super) fn render_tasks_stepper(
             .child(node)
             .child(line(idx < last));
         let label = row_label(step.label.as_str().to_owned(), palette)
-            .line_height(px(16.0))
+            .line_height(ui_px(16.0))
             .when(shown == Step::InProgress, |label| {
                 label.font_weight(FontWeight::MEDIUM)
             })
@@ -144,7 +144,7 @@ fn render_proceed_button(
         .bg(palette.accent)
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
-        .text_size(px(12.0))
+        .text_size(ui_px(12.0))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(palette.text_inverse)
         .on_click(picks(state, move |state, _, cx| {
@@ -164,7 +164,7 @@ pub(super) fn render_surfaces(
         link_row(id, name, 27.0, palette)
             .rounded(px(7.0))
             .child(tinted_icon(icon, 14.0, palette.text_muted))
-            .child(row_label(name, palette).text_size(px(12.5)))
+            .child(row_label(name, palette).text_size(ui_px(12.5)))
             .child(words(11.0, palette.text_dim, note))
     };
     let note = |text| words(11.0, palette.text_muted, text);
@@ -176,7 +176,7 @@ pub(super) fn render_surfaces(
         let counts = change_counts(added, removed, &palette)
             .debug_selector(|| "ov-surf-changes-diff".into())
             .gap(px(5.0))
-            .text_size(px(11.5));
+            .text_size(ui_px(11.5));
         Some(counts)
     } else {
         (changed > 0).then(|| note(counted(changed, "file")))

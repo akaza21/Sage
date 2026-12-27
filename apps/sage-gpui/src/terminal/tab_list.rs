@@ -9,7 +9,7 @@ use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use super::TerminalDock;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::ghost_icon_button;
 
 const LIST_WIDTH_PX: f32 = 160.0;
@@ -93,7 +93,7 @@ impl TerminalDock {
                     .xsmall()
                     .appearance(false)
                     .bordered(false)
-                    .text_size(px(12.0))
+                    .text_size(ui_px(12.0))
                     .p_0(),
             )
             .into_any_element()
@@ -128,7 +128,7 @@ impl TerminalDock {
             .max_w(px(260.0))
             .px(px(6.0))
             .gap(px(6.0))
-            .text_size(px(12.0))
+            .text_size(ui_px(12.0))
             .text_color(palette.text_secondary)
             .when_some(name.tooltip, |name, tip| {
                 name.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
@@ -202,7 +202,7 @@ impl TerminalDock {
             .rounded(px(4.0))
             .border_1()
             .border_color(transparent_black())
-            .text_size(px(13.0))
+            .text_size(ui_px(13.0))
             .text_color(palette.text_secondary)
             .cursor_pointer()
             .hover(move |row| row.bg(palette.row_hover))

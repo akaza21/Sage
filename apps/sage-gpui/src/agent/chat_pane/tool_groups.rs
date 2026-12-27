@@ -11,6 +11,7 @@ use super::folds::{flip_from_default, fold_body, fold_header, folds, is_open};
 use super::subagent_row::render_mark_stack;
 use super::tool_families::{ToolFamily, ToolRunGroup, family_icon, group_summary_label};
 use super::turn_ctx::TurnRenderCtx;
+use crate::theme::ui_px;
 use crate::ui::fold_icon;
 
 pub(super) fn render_tool_group(
@@ -54,7 +55,7 @@ pub(super) fn render_tool_group(
         .child(mark)
         .child(
             ctx.moving_text(&label, moves, label_color)
-                .text_size(px(12.5)),
+                .text_size(ui_px(12.5)),
         )
         .child(fold_icon(open).size(px(11.0)).text_color(palette.text_dim));
     let header = folds(header, key, ctx.pane, palette, move |pane, key| {

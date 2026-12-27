@@ -18,7 +18,7 @@ use super::ui::{
     SegmentSize, action_button, card_row, card_section, divider, linear_card, segment_pill,
     segmented_bar, setting_row, subtle_action_button,
 };
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 
 pub(super) fn render_lsp_cmd_row(
     cmd: String,
@@ -34,7 +34,7 @@ pub(super) fn render_lsp_cmd_row(
         .py(px(5.0))
         .rounded(px(5.0))
         .bg(pal.well())
-        .text_size(px(11.5))
+        .text_size(ui_px(11.5))
         .font_family(mono.clone())
         .text_color(pal.text_secondary)
         .truncate()

@@ -12,7 +12,7 @@ use super::{FADE_OUT, Layer, Mode, Notch};
 use crate::requests::tick;
 use crate::shell::{OpenChatSearch, OpenInbox, OpenQuickOpen, keys_of};
 use crate::state::{ANSWER_HOLD, ActiveOverlay};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{Labeled as _, Status, text_button, tinted_icon, words};
 
 const ROW_DELAY_MS: u64 = 90;
@@ -152,7 +152,7 @@ impl Notch {
                 h_flex()
                     .h(px(48.0))
                     .px(px(18.0))
-                    .text_size(px(13.0))
+                    .text_size(ui_px(13.0))
                     .text_color(palette.text_secondary)
                     .child("Nothing needs you right now."),
             ],
@@ -265,7 +265,7 @@ impl Notch {
         });
         h_flex()
             .gap(px(9.0))
-            .text_size(px(13.0))
+            .text_size(ui_px(13.0))
             .child(tick(false, palette))
             .child(
                 div()

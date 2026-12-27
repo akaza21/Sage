@@ -20,6 +20,7 @@ use super::find_registry::{RenderedFindRegistry, find_case_insensitive_ranges};
 use super::md_preprocess::preprocess_chat_markdown;
 use super::scroll_owner::{ScrollWriteKind, TranscriptScrollOwner, offset_after};
 use super::selection_scope::SelectionScope;
+use crate::theme::ui_px;
 
 #[cfg(windows)]
 pub(super) const CODE_BLOCK_MONO_FONT: &str = "Cascadia Mono";
@@ -162,7 +163,7 @@ pub(super) fn render_code_block_corner(
                 div()
                     .max_w(px(64.0))
                     .truncate()
-                    .text_size(px(10.0))
+                    .text_size(ui_px(10.0))
                     .text_color(colors.fg)
                     .child(label),
             )

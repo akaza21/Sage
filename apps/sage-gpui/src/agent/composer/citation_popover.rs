@@ -13,7 +13,7 @@ use super::citation_chips::{citations, open_cited_artifact, remove_citation_butt
 use crate::popover::popover_surface;
 use crate::state::citation_format::quote_preview;
 use crate::state::{CitationSource, ComposerContextChip, WorkbenchState};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{Labeled as _, words};
 
 fn text_button(
@@ -30,7 +30,7 @@ fn text_button(
         .rounded(px(5.0))
         .cursor_pointer()
         .hover(move |button| button.bg(hover))
-        .text_size(px(11.0))
+        .text_size(ui_px(11.0))
         .text_color(color)
         .labeled(tip)
         .child(label)
@@ -53,7 +53,7 @@ pub(super) fn render_citations_popover(
             .w_full()
             .min_w_0()
             .whitespace_normal()
-            .line_height(px(height))
+            .line_height(ui_px(height))
     };
     let cards = citations.into_iter().map(|(chip, meta)| {
         let (state_to_open, composer) = (state.clone(), composer.clone());

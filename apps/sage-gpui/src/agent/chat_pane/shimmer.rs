@@ -12,7 +12,7 @@ use gpui::{
 };
 use gpui_component::h_flex;
 
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 
 const CYCLE_MS: i64 = 1_650;
 const MAX_SHIMMER_CHARS: usize = 160;
@@ -125,7 +125,7 @@ pub(super) fn render_working_turn_indicator(
     h_flex()
         .gap(px(6.0))
         .items_center()
-        .text_size(px(13.0))
+        .text_size(ui_px(13.0))
         .text_color(palette.text_muted)
         .child(crate::loading::render_spinner(
             gpui::SharedString::from(format!("working-turn-spin-{slot_tag}")),

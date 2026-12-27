@@ -22,7 +22,7 @@ use crate::loading::render_delayed_loading_box;
 use crate::popover::bounds_tracker;
 use crate::shell::MarkAllDone;
 use crate::surface::host_popover::host_icon_for;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{action_button, words};
 
 impl ThreadsPage {
@@ -59,14 +59,14 @@ impl ThreadsPage {
                 )
                 .child(
                     div()
-                        .text_size(px(12.5))
+                        .text_size(ui_px(12.5))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(look.palette.text_primary)
                         .child(label.clone()),
                 )
                 .child(
                     div()
-                        .text_size(px(12.0))
+                        .text_size(ui_px(12.0))
                         .text_color(look.palette.text_muted)
                         .child(count.to_string()),
                 )
@@ -77,7 +77,7 @@ impl ThreadsPage {
                             .py(px(1.0))
                             .rounded(px(4.0))
                             .bg(look.palette.row_hover)
-                            .text_size(px(10.5))
+                            .text_size(ui_px(10.5))
                             .text_color(look.palette.text_muted)
                             .child("Offline · cached"),
                     )
@@ -246,7 +246,7 @@ fn render_column_names(
         .items_center()
         .border_b_1()
         .border_color(palette.hairline)
-        .text_size(px(12.0))
+        .text_size(ui_px(12.0))
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(palette.text_muted)
         .child(div().flex_1().min_w_0().child("Thread"))

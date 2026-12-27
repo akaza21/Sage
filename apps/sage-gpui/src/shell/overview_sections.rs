@@ -18,7 +18,7 @@ use sage_ui_model::{SubagentIdentity, SubagentUiState};
 use super::overview_actions::{BgTaskStopAction, execute_stop_bg_task};
 use super::overview_parts::{counted_section, row_label, small_button};
 use crate::state::{LoadedChat, WorkbenchState};
-use crate::theme::{MONO_FONT_FAMILY, SagePalette};
+use crate::theme::{MONO_FONT_FAMILY, SagePalette, ui_px};
 use crate::ui::{tinted_icon, words};
 
 #[derive(PartialEq)]
@@ -101,7 +101,7 @@ pub(super) fn render_bg_tasks_section(
             let name = format!("Stop {}", task.label);
             small_button(format!("ov-bg-stop-{idx}"), "Stop", name, palette)
                 .bg(palette.fill_soft)
-                .text_size(px(10.0))
+                .text_size(ui_px(10.0))
                 .text_color(palette.danger)
                 .on_click(move |_, _, cx| execute_stop_bg_task(&state, action.clone(), cx))
         });
@@ -118,7 +118,7 @@ pub(super) fn render_bg_tasks_section(
             .child(
                 row_label(task.label.clone(), palette)
                     .font_family(MONO_FONT_FAMILY)
-                    .text_size(px(11.5)),
+                    .text_size(ui_px(11.5)),
             )
             .child(
                 words(10.5, status_color, task.status.clone())
