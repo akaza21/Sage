@@ -26,6 +26,7 @@ pub(in crate::state) struct InitialPrefs {
     pub editor_settings: sage_workbench_store::EditorSettings,
     pub editor_setting_layers: crate::state::editor_options::EditorSettingLayers,
     pub onboarding_completed: bool,
+    pub right_pane_tabs: HashMap<String, sage_workbench_store::RightPaneTabs>,
 }
 
 impl InitialPrefs {
@@ -58,6 +59,10 @@ impl InitialPrefs {
             transcript_display,
             editor_settings,
             editor_setting_layers,
+            right_pane_tabs: (runtime.settings().right_pane_tabs())
+                .unwrap_or_default()
+                .into_iter()
+                .collect(),
             onboarding_completed,
             appearance,
         }

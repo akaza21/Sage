@@ -39,7 +39,17 @@ fn render_left(
     let is_agent = snap.window_mode == WorkbenchWindowMode::Agent;
     let is_editor = snap.window_mode == WorkbenchWindowMode::Editor;
     let collapsed = !snap.sidebar_open();
-    let is_split = snap.split_chats.is_some();
+    let shows_split = (snap
+        .resolve_agent_layout_with_overrides(room.viewport, None, None)
+        .1)
+        .show_split;
+    let is_split = snap.split_chats.is_some() && shows_split;
+    let hidden_chat = (snap.split_chats.as_ref())
+        .filter(|_| is_agent && !shows_split)
+        .map(|pair| match &snap.active_chat_id {
+            Some(active) if *active == pair.secondary_chat_id => pair.primary_chat_id.clone(),
+            _ => pair.secondary_chat_id.clone(),
+        });
     let project = snap
         .active_project
         .as_ref()
@@ -152,7 +162,23 @@ fn render_left(
                             .truncate()
                             .when(!is_split, |name| name.text_color(palette.text_primary))
                             .child(name),
-                    ),
+                    )
+                    .children(hidden_chat.map(|chat_id| {
+                        let label =
+                            format!("Show the other chat: {}", snap.shown_chat_title(&chat_id));
+                        let icon = Icon::new(AssetIcon::ArrowLeftRight);
+                        h_flex().flex_shrink_0().occlude().child(
+                            bar_button(
+                                "titlebar-other-chat",
+                                icon.size(px(15.0)),
+                                label,
+                                palette.text_secondary,
+                            )
+                            .on_click(picks(state, move |s, _, cx| {
+                                s.select_chat(chat_id.clone(), cx);
+                            })),
+                        )
+                    })),
             )
         })
 }

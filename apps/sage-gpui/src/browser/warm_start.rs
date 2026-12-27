@@ -16,7 +16,7 @@ use super::cdp_input::KeyInputSpec;
 use super::dom_scripts::AutofillOutcome;
 use super::preview_fallback::BrowserNavError;
 use super::target_handle::AdoptedPopupHandle;
-use super::viewport_hygiene::{ArtifactSandboxConfig, SandboxAnnotationMark};
+use super::viewport_hygiene::{ArtifactSandboxConfig, SandboxAnnotationMark, SelectionIntent};
 
 #[derive(Default)]
 pub(super) enum EngineSurface {
@@ -254,18 +254,6 @@ impl super::BrowserPane {
     }
 }
 
-/// Why the host asked for the page selection.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum SelectionIntent {
-    /// `Ctrl+C` / `Cmd+C`: copy the selection to the OS clipboard.
-    Copy,
-    /// Pointer release at this window position: offer the annotate popover there.
-    Annotate {
-        anchor: gpui::Point<gpui::Pixels>,
-        press: u64,
-    },
-}
-
 pub(super) enum WorkerCommand {
     Navigate(String),
     CaptureFrame,
@@ -295,6 +283,7 @@ pub(super) enum WorkerCommand {
     OpenLinkAt(f64, f64),
     Key(KeyInputSpec),
     InsertText(String),
+    AnswerPicker(Option<serde_json::Value>),
     ReadSelection(SelectionIntent),
     SyncSandboxMarks(Vec<SandboxAnnotationMark>),
     Find {
@@ -397,6 +386,8 @@ pub(super) struct WorkerBatch {
     pub page_closed_tab: bool,
     pub warm_ready: bool,
     pub page_dialog: Option<Option<super::page_dialog::PageDialog>>,
+    pub page_picker: Option<Option<super::page_picker::PagePicker>>,
+    pub file_chooser: Option<super::file_chooser::FileChooser>,
     pub closed: bool,
     dirty: bool,
 }

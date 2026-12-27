@@ -5,7 +5,12 @@ use sage_acp_protocol::{
 };
 use sage_db::database::Database;
 
-use super::{StoreError, facts::owner_params, rows::Rows, turn_admission::turn_is_live};
+use super::{
+    StoreError,
+    facts::owner_params,
+    rows::{self, Rows},
+    turn_admission::turn_is_live,
+};
 use crate::{ChildTranscriptScope, ChildTranscriptStoreError};
 
 pub(crate) mod session;
@@ -120,28 +125,38 @@ pub fn load_texts_missed_by_agent(
     )?)
 }
 
+rows::row! {
+    #[derive(Debug)]
+    pub struct CutOffText {
+        pub binding_id: String,
+        pub stopped: bool,
+        pub payload_json: String,
+    }
+}
+
 pub fn load_cut_off_turn_texts(
     database: &Database,
     session: &SageAgentSessionId,
     runtime_epoch: RuntimeEpoch,
-) -> Result<Vec<(bool, String)>, StoreError> {
+) -> Result<Vec<CutOffText>, StoreError> {
     Ok(database.connection().cached_rows(
         concat!(
             "WITH latest AS (
-           SELECT t.id,t.state,t.session_id,t.runtime_epoch
+           SELECT t.id,t.state,t.session_id,t.runtime_epoch,s.binding_id
            FROM agent_sessions current
            JOIN agent_sessions s ON s.id IN (current.id,current.resumes_session_id)
            JOIN turns t ON t.session_id=s.id AND t.delivery_state='correlated'
            WHERE current.id=?1 AND ",
             crate::store::turn_undo::visible_turn!("t.session_id", "t.id"),
             " ORDER BY s.ordinal DESC,t.ordinal DESC LIMIT 1)
-         SELECT latest.state='cancelled',i.payload_json FROM latest
+         SELECT latest.binding_id,latest.state='cancelled',i.payload_json FROM latest
          JOIN items i ON i.session_id=latest.session_id AND i.turn_id=latest.id
          WHERE (latest.state='cancelled' OR latest.state IN ('failed','deliveryUnknown')
                 AND NOT (latest.session_id=?1 AND latest.runtime_epoch=?2))
            AND i.origin='primary' AND i.kind='text'
            AND i.payload_bytes<=262144
-           AND (i.lifecycle='cancelled' OR json_extract(i.payload_json,'$.kind')<>'userPrompt')
+           AND (i.lifecycle='cancelled' OR latest.state<>'cancelled'
+                AND json_extract(i.payload_json,'$.kind')<>'userPrompt')
            AND json_extract(i.payload_json,'$.payload.role') IS NOT 'user'
          ORDER BY i.ordinal DESC LIMIT 24"
         ),

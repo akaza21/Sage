@@ -273,6 +273,7 @@ pub(crate) fn execute_remote_browser_command(
 
 impl BrowserPane {
     pub(super) fn bump_nav_seq(&mut self) -> u64 {
+        self.page_picker = None;
         self.nav_seq = self.nav_seq.wrapping_add(1);
         self.nav_seq
     }

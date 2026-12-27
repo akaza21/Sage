@@ -81,6 +81,22 @@ pub enum TerminalError {
     Busy,
     #[error("terminal backend error")]
     Backend,
+    #[error("Sage can't start the shell in the SHELL variable: {0}")]
+    Shell(ShellFault),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum ShellFault {
+    #[error("it is not a full path. Set SHELL to one, such as /bin/bash, then restart Sage.")]
+    NotAFullPath,
+    #[error("the file does not exist. Set SHELL to another shell, then restart Sage.")]
+    Missing,
+    #[error("the file is not a program. Set SHELL to another shell, then restart Sage.")]
+    NotAProgram,
+    #[error(
+        "it is not listed in /etc/shells. Add it there, or set SHELL to a listed shell and restart Sage."
+    )]
+    NotListed,
 }
 
 impl TerminalError {
@@ -94,6 +110,7 @@ impl TerminalError {
             Self::Ended => "ended",
             Self::Busy => "busy",
             Self::Backend => "backend",
+            Self::Shell(_) => "shell",
         }
     }
 }

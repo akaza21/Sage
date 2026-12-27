@@ -105,7 +105,6 @@ fn build_edit_tool(
 ) -> Result<ItemNormalization, IngressError> {
     let NormalizedPayload::FileChangeDiff {
         resource,
-        summary,
         additions,
         deletions,
         operation,
@@ -128,7 +127,7 @@ fn build_edit_tool(
     }));
     tool_with_summary_status(ToolPresentationInput {
         category,
-        label: summary.as_str(),
+        label: &operation.describe(resource),
         tool_state,
         input_summary: None,
         output_summary: None,
@@ -241,7 +240,8 @@ fn describe_one<'a, M: ResourceMapper + ?Sized>(
         }
         Err(reason) => SafeResourceLocation::unavailable(reason),
     };
-    let summary = SafeText::new("fileSummary", operation.describe(&resource)).map_err(content)?;
+    let summary = operation.summary(&resource, absolute);
+    let summary = SafeText::new("fileSummary", summary).map_err(content)?;
     Ok((
         change,
         FileChangeFacts {

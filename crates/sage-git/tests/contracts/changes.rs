@@ -281,6 +281,6 @@ fn the_last_commit_is_amended_or_undone_only_until_it_is_pushed() {
     }
     git(&["remote", "set-url", "origin", "/no/such/place"]);
     let unreachable = pull(&repository.run(pull_fast_forward(ws)).unwrap_err());
-    let expected = "Git could not reach the remote. Git says: ";
+    let expected = "Git could not fetch from the remote. Git says: ";
     assert!(unreachable.starts_with(expected), "{unreachable}");
 }

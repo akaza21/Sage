@@ -272,9 +272,14 @@ fn render_status(
     };
     row.debug_selector(|| "term-error-state".to_owned())
         .child(tinted_icon(IconName::CircleAlert, 14.0, palette.warning))
-        .child(words(12.5, palette.text_primary, error.clone()))
+        .child(
+            words(12.5, palette.text_primary, error.clone())
+                .min_w_0()
+                .whitespace_normal(),
+        )
         .child(
             Button::new("term-retry-start")
+                .flex_shrink_0()
                 .ghost()
                 .xsmall()
                 .label("Retry")

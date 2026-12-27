@@ -151,6 +151,9 @@ impl BrowserPane {
             prompt_input,
             page_dialog: None,
             dialog_focus: cx.focus_handle(),
+            page_picker: None,
+            picker: super::page_picker::PickerView::new(window, cx),
+            file_window: Default::default(),
             viewport: DeviceViewport::Desktop,
             rotated: false,
             zoom_pct: 100,
@@ -402,6 +405,7 @@ impl BrowserPane {
             }
         }
         self.sync_page_dialog(window, cx);
+        self.sync_picker_calendar(window, cx);
         if self.pending_clear_pin_inputs {
             self.pending_clear_pin_inputs = false;
             self.pin_title_input

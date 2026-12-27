@@ -30,6 +30,7 @@ impl BrowserPane {
             || self.omnibox.site_info_open
             || self.nav_history_menu.is_some()
             || self.page_context_menu.is_some()
+            || self.page_picker.is_some()
     }
 }
 

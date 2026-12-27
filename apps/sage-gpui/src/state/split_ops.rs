@@ -36,7 +36,8 @@ impl WorkbenchState {
                 return false;
             }
         }
-        self.open_chat_to_side(chat_id, cx);
+        self.open_chat_to_side(chat_id.clone(), cx);
+        self.select_chat(chat_id, cx);
         true
     }
 

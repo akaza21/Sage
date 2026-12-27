@@ -1,0 +1,75 @@
+use rusqlite::{Connection, params};
+use sage_core::error::AppResult;
+use sage_db::query::Query;
+use serde::{Deserialize, Serialize};
+
+use super::SettingsStore;
+use crate::named::Named;
+
+const MAX_CHATS: i64 = 256;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RightPaneTab {
+    #[default]
+    Changes,
+    Files,
+    Artifacts,
+    Terminal,
+}
+
+/// The tabs a chat has open beside it, without browser tabs, which have a table of their own.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RightPaneTabs {
+    pub open: Vec<RightPaneTab>,
+    pub shown: Option<RightPaneTab>,
+}
+
+pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
+    connection.script(
+        "CREATE TABLE IF NOT EXISTS right_pane_tabs (
+               chat_id TEXT PRIMARY KEY,
+               open_json TEXT NOT NULL,
+               shown TEXT
+             ) STRICT;",
+    )
+}
+
+impl SettingsStore {
+    pub fn right_pane_tabs(&self) -> AppResult<Vec<(String, RightPaneTabs)>> {
+        self.read_connection().rows(
+            "SELECT chat_id, open_json, shown FROM right_pane_tabs",
+            [],
+            |row| {
+                let open: String = row.get(1)?;
+                let shown: Option<Named<RightPaneTab>> = row.get(2)?;
+                let tabs = RightPaneTabs {
+                    open: serde_json::from_str(&open).unwrap_or_default(),
+                    shown: shown.map(|Named(tab)| tab),
+                };
+                Ok((row.get(0)?, tabs))
+            },
+        )
+    }
+
+    pub fn keep_right_pane_tabs(&self, chats: &[(String, RightPaneTabs)]) -> AppResult<()> {
+        self.change(|transaction| {
+            for (chat_id, tabs) in chats {
+                transaction.run("DELETE FROM right_pane_tabs WHERE chat_id=?1", [chat_id])?;
+                if !tabs.open.is_empty() {
+                    let open = serde_json::json!(tabs.open).to_string();
+                    transaction.run(
+                        "INSERT INTO right_pane_tabs(chat_id, open_json, shown) VALUES(?1, ?2, ?3)",
+                        params![chat_id, open, tabs.shown.map(Named)],
+                    )?;
+                }
+            }
+            transaction.run(
+                "DELETE FROM right_pane_tabs WHERE rowid NOT IN
+                   (SELECT rowid FROM right_pane_tabs ORDER BY rowid DESC LIMIT ?1)",
+                [MAX_CHATS],
+            )?;
+            Ok(())
+        })
+    }
+}

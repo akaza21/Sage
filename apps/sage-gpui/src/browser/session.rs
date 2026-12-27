@@ -234,6 +234,8 @@ impl BrowserPane {
         if let Some(dialog) = batch.page_dialog {
             self.page_dialog = dialog;
         }
+        self.show_page_picker(batch.page_picker);
+        self.open_file_chooser(batch.file_chooser, cx);
         if let Some(audible) = batch.audible
             && self.audible != (audible && !self.muted)
         {
