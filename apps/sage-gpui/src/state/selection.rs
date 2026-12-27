@@ -256,45 +256,6 @@ impl WorkbenchState {
         self.chat_selections.insert(chat_key, sel);
     }
 
-    pub(super) fn is_untouched_empty_draft(&self, chat_id: &str) -> bool {
-        !self.chat_selections.contains_key(chat_id) && self.is_empty_draft(chat_id)
-    }
-
-    pub(super) fn is_empty_draft(&self, chat_id: &str) -> bool {
-        if !self.is_unstarted_draft_chat(chat_id) {
-            return false;
-        }
-        if self.chat_pages.get(chat_id).is_some_and(|l| {
-            l.page.current_session_id.is_some() || !l.page.sessions.as_slice().is_empty()
-        }) {
-            return false;
-        }
-        self.all_chat_containers()
-            .flat_map(|p| p.rail_chats.iter())
-            .find(|c| c.id == chat_id)
-            .is_none_or(super::is_reusable_empty_rail_draft)
-    }
-
-    /// Adopts the configured Settings Default Agent (`resolve_default_agent_harness`) when
-    /// the active chat is a restored/untouched empty `"New chat"` draft with no user override.
-    pub(super) fn apply_default_agent_to_active_untouched_draft(&mut self) -> bool {
-        let untouched = match self.active_chat_id.as_deref() {
-            None => !self.chat_selections.contains_key(DRAFT_CHAT_KEY),
-            Some(cid) => self.is_untouched_empty_draft(cid),
-        };
-        if !untouched {
-            return false;
-        }
-        let Some(sel) = self.resolve_new_chat_default_selection() else {
-            return false;
-        };
-        self.selected_harness_id = sel.harness_id;
-        self.selected_model_id = sel.model_id;
-        self.selected_effort = sel.effort;
-        self.selected_access_mode = sel.access_mode;
-        true
-    }
-
     /// Mirrors the focused chat's per-chat selection back onto the top-level fields.
     pub(super) fn sync_active_selection_fields(&mut self) {
         let Some(cid) = self.active_chat_id.clone() else {

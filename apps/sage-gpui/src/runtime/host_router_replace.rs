@@ -10,7 +10,7 @@ use sage_host_protocol::rpc::{
 use sage_host_runtime::{HostBackend as _, MAX_UNDO_BYTES};
 use sage_workspace::search::replace::{ReplaceSpec, ShownMatches};
 
-use super::host_router_git::on_wire;
+use super::remote_answers::on_wire;
 use super::remote_hosts::transport::map_rpc_err;
 use super::{BackendRuntime, ReplaceReport, ReplacedFile};
 

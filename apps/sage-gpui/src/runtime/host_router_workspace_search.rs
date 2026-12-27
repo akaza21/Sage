@@ -19,8 +19,7 @@ use sage_workspace::search::{
     SearchControl, WorkspaceSearchMatch, WorkspaceSearchOptions, WorkspaceSearchOutcome,
 };
 
-use super::host_router_git::on_wire;
-use super::host_router_workspace::remote_unsupported;
+use super::remote_answers::{on_wire, remote_unsupported};
 use super::{BackendRuntime, FileQuery};
 
 fn validated_preview_match(

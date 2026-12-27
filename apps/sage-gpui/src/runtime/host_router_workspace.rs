@@ -19,14 +19,8 @@ use sage_repo_state::RefreshReason;
 use serde::de::DeserializeOwned;
 
 use super::BackendRuntime;
-use super::host_router_git::unreadable;
+use super::remote_answers::unreadable;
 use super::remote_hosts::transport::lock;
-
-pub(super) fn remote_unsupported(feature: &str) -> AppError {
-    AppError::InvalidRequest(format!(
-        "{feature} is not available for remote projects yet."
-    ))
-}
 
 fn validate_entry_name(name: &str) -> AppResult<&str> {
     if name.contains(['/', '\\']) || name.is_empty() || name == "." || name == ".." {

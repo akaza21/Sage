@@ -7,7 +7,7 @@ use serde_json::Value;
 use crate::list_dir::expand_remote_path;
 use crate::local_engine::{LocalHostEngine, map_app_error};
 
-fn invalid(error: impl std::fmt::Display) -> HostRpcError {
+pub(crate) fn invalid(error: impl std::fmt::Display) -> HostRpcError {
     HostRpcError::InvalidRequest {
         message: error.to_string(),
     }

@@ -20,7 +20,7 @@ use sage_workbench_store::{
     ProjectRegistryStore as _, SavedEditorTabs,
 };
 
-use super::host_router_workspace::remote_unsupported;
+use super::remote_answers::remote_unsupported;
 use super::{BackendRuntime, VerifiedHarnessBinary};
 
 impl BackendRuntime {

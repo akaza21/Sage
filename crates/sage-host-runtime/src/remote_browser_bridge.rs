@@ -19,8 +19,9 @@ use sage_host_protocol::event::{BrowserCommandOwner, HostEvent};
 use sage_host_protocol::rpc::RemoteBrowserTabState;
 use tokio::sync::oneshot;
 
+use crate::external_url::validate_external_url;
 use crate::local_engine::{MAX_IN_FLIGHT_BROWSER_CALLS, PendingBrowserCall, RemoteBrowserState};
-use crate::resync::{from_wire_browser_result, validate_external_url};
+use crate::resync::from_wire_browser_result;
 
 const BROWSER_CALL_TIMEOUT: Duration = Duration::from_secs(30);
 

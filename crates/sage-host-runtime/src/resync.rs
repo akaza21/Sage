@@ -3,7 +3,6 @@
 use std::sync::{Arc, PoisonError};
 
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
-use sage_acp_service::AcpHostError;
 use sage_acp_store::{AcpChatPage, ItemContent, OpenRequest};
 use sage_browser::{BrowserFailure, valid_page_context_tab_id};
 use sage_core::error::{AppError, AppResult};
@@ -11,34 +10,9 @@ use sage_host_protocol::rpc::{
     BrowserTabSyncEvent, HostBrowserFailure, HostBrowserResult, HostRpcError,
     RemoteBrowserTabState, RemoteChatPage, RemoteOpenRequest, ResyncSnapshot,
 };
-use url::Url;
 
+use crate::external_url::validate_external_url;
 use crate::local_engine::{LocalHostEngine, map_app_error};
-
-const MAX_EXTERNAL_URL_BYTES: usize = 2048;
-
-/// Validates an external URL elicitation (`http://` / `https://`, no userinfo, no control chars,
-/// no backslashes/UNC, <= 2048 bytes).
-pub fn validate_external_url(raw: &str) -> Result<String, AcpHostError> {
-    let invalid = || AcpHostError::Failed("invalid external url".into());
-    if raw.len() > MAX_EXTERNAL_URL_BYTES || raw.chars().any(char::is_control) || raw.contains('\\')
-    {
-        return Err(invalid());
-    }
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Err(invalid());
-    }
-    let parsed = Url::parse(trimmed).map_err(|_| invalid())?;
-    if !matches!(parsed.scheme(), "http" | "https")
-        || !parsed.username().is_empty()
-        || parsed.password().is_some()
-        || parsed.host_str().is_none()
-    {
-        return Err(invalid());
-    }
-    Ok(parsed.to_string())
-}
 
 impl LocalHostEngine {
     pub fn open_requests(&self) -> AppResult<Arc<[OpenRequest]>> {

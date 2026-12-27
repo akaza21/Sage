@@ -15,7 +15,7 @@ use sage_host_protocol::rpc::{GitOpRequest, RepositoryOp, WireBlockAction};
 use sage_repo_state::RefreshReason;
 
 use super::BackendRuntime;
-use super::host_router_git::on_wire;
+use super::remote_answers::on_wire;
 
 #[derive(Clone)]
 pub struct ProjectWorktree {

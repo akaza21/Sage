@@ -12,7 +12,7 @@ use sage_host_protocol::id::HostId;
 use sage_host_protocol::rpc::{GitOpRequest, RepositoryOp};
 
 use super::git::ProjectWorktree;
-use super::host_router_git::on_wire;
+use super::remote_answers::on_wire;
 use super::{BackendRuntime, WorktreeUsers};
 
 impl BackendRuntime {

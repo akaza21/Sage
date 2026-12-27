@@ -4,11 +4,11 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use sage_core::sync::lock;
 use sage_host_protocol::route::{HostConnectError, HostConnectionState, SshTarget};
 use sage_remote_transport::sign_in::{Secret, SignInPrompts};
 use tokio::sync::{broadcast, oneshot};
 
-use super::transport::lock;
 use crate::runtime::{BackendRuntime, RuntimeEvent};
 
 #[derive(Debug, Clone, PartialEq, Eq)]

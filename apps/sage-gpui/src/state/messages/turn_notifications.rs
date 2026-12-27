@@ -78,7 +78,7 @@ impl WorkbenchState {
                     ends.extend(members.await.unwrap_or_default().iter().map(|member| {
                         let turn = member.status.latest_turn.as_ref();
                         let chat_id = member.status.chat_id.as_str().to_owned();
-                        (chat_id, project_chat_rail_status(turn))
+                        (chat_id, Some(project_chat_rail_status(turn)))
                     }));
                 }
                 ends

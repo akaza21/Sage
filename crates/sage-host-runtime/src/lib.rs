@@ -36,6 +36,7 @@ mod engine_dto_types;
 mod engine_open;
 mod engine_state_types;
 mod event_sink;
+mod external_url;
 mod git_remotes;
 mod git_wire;
 mod git_wire_pull_requests;

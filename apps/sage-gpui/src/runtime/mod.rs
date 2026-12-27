@@ -26,6 +26,7 @@ mod lsp;
 mod passwords;
 mod preferences;
 mod project_switch;
+mod remote_answers;
 mod remote_hosts;
 mod unsaved_copies;
 mod voice;

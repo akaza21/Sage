@@ -4,6 +4,8 @@ use sage_domain::harness::{HarnessDefinition, HarnessUnavailableReason, ModelOpt
 use sage_domain::project::AgentRailChat;
 use sage_workbench_store::NewChatDefaults;
 
+use crate::state::{DRAFT_CHAT_KEY, WorkbenchState};
+
 /// True when `harness` is visible, enabled, installed/usable, and eligible as a Default Agent.
 pub fn is_default_harness_eligible(
     harness: &HarnessDefinition,
@@ -101,4 +103,45 @@ pub fn is_reusable_empty_rail_draft(chat: &AgentRailChat) -> bool {
     chat.finished_at.is_none()
         && chat.last_binding_id.is_none()
         && crate::shell::display_chat_title(&chat.title) == "New chat"
+}
+
+impl WorkbenchState {
+    pub(in crate::state) fn is_untouched_empty_draft(&self, chat_id: &str) -> bool {
+        !self.chat_selections.contains_key(chat_id) && self.is_empty_draft(chat_id)
+    }
+
+    pub(in crate::state) fn is_empty_draft(&self, chat_id: &str) -> bool {
+        if !self.is_unstarted_draft_chat(chat_id) {
+            return false;
+        }
+        if self.chat_pages.get(chat_id).is_some_and(|l| {
+            l.page.current_session_id.is_some() || !l.page.sessions.as_slice().is_empty()
+        }) {
+            return false;
+        }
+        self.all_chat_containers()
+            .flat_map(|p| p.rail_chats.iter())
+            .find(|c| c.id == chat_id)
+            .is_none_or(is_reusable_empty_rail_draft)
+    }
+
+    /// Adopts the configured Settings Default Agent (`resolve_default_agent_harness`) when
+    /// the active chat is a restored/untouched empty `"New chat"` draft with no user override.
+    pub(in crate::state) fn apply_default_agent_to_active_untouched_draft(&mut self) -> bool {
+        let untouched = match self.active_chat_id.as_deref() {
+            None => !self.chat_selections.contains_key(DRAFT_CHAT_KEY),
+            Some(cid) => self.is_untouched_empty_draft(cid),
+        };
+        if !untouched {
+            return false;
+        }
+        let Some(sel) = self.resolve_new_chat_default_selection() else {
+            return false;
+        };
+        self.selected_harness_id = sel.harness_id;
+        self.selected_model_id = sel.model_id;
+        self.selected_effort = sel.effort;
+        self.selected_access_mode = sel.access_mode;
+        true
+    }
 }

@@ -143,6 +143,7 @@ impl Entry {
             rails
                 .get(chat_id)
                 .copied()
+                .flatten()
                 .or_else(|| state.listed_rail(chat_id))
         };
         let entry = |hit: &ChatSearchHitRow| Self {

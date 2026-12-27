@@ -9,10 +9,24 @@ use sage_host_protocol::rpc::{
 use sage_repo_state::RefreshReason;
 
 use crate::git_wire::{CloneAbortGuard, handle_git_op};
+use crate::git_wire_repository::invalid;
 use crate::list_dir::expand_remote_path;
 use crate::local_engine::{LocalHostEngine, map_app_error};
 
 impl LocalHostEngine {
+    fn parent_of_subthread(
+        &self,
+        project_id: &str,
+        subthread_id: &str,
+    ) -> Result<String, HostRpcError> {
+        sage_workbench_store::get_delegated_subthread(self.database(), project_id, subthread_id)
+            .map_err(invalid)?
+            .map(|subthread| subthread.parent_chat_id)
+            .ok_or_else(|| HostRpcError::NotFound {
+                message: "delegated subthread not found".into(),
+            })
+    }
+
     pub async fn dispatch(
         self: &Arc<Self>,
         client_id: &str,
@@ -46,18 +60,13 @@ impl LocalHostEngine {
                 project_id,
                 thread_ids,
             } => {
-                let pid =
-                    SageProjectId::parse(project_id).map_err(|e| HostRpcError::InvalidRequest {
-                        message: e.to_string(),
-                    })?;
+                let pid = SageProjectId::parse(project_id).map_err(invalid)?;
                 let ids: Vec<&str> = thread_ids.iter().take(128).map(String::as_str).collect();
                 if ids.is_empty() {
                     return Ok(HostResponse::ThreadMembers(Vec::new()));
                 }
                 let members = sage_acp_store::load_thread_members(self.database(), &pid, &ids)
-                    .map_err(|e| HostRpcError::InvalidRequest {
-                        message: e.to_string(),
-                    })?;
+                    .map_err(invalid)?;
                 let wire = members
                     .into_iter()
                     .map(|m| WireThreadMember {
@@ -204,14 +213,8 @@ impl LocalHostEngine {
                 let items = self
                     .load_delegated_subthreads(&project_id, &parent_chat_id)
                     .map_err(map_app_error)?;
-                let mut items_json = Vec::with_capacity(items.len());
-                for item in items {
-                    items_json.push(serde_json::to_value(item).map_err(|e| {
-                        HostRpcError::InvalidRequest {
-                            message: e.to_string(),
-                        }
-                    })?);
-                }
+                let items_json = items.into_iter().map(serde_json::to_value);
+                let items_json = items_json.collect::<Result<_, _>>().map_err(invalid)?;
                 Ok(HostResponse::Subthreads { items_json })
             }
             HostRequest::ApproveSubthread {
@@ -219,18 +222,7 @@ impl LocalHostEngine {
                 subthread_id,
                 allow_for_chat,
             } => {
-                let parent_chat_id = sage_workbench_store::get_delegated_subthread(
-                    self.database(),
-                    &project_id,
-                    &subthread_id,
-                )
-                .map_err(|e| HostRpcError::InvalidRequest {
-                    message: e.to_string(),
-                })?
-                .ok_or_else(|| HostRpcError::NotFound {
-                    message: "delegated subthread not found".into(),
-                })?
-                .parent_chat_id;
+                let parent_chat_id = self.parent_of_subthread(&project_id, &subthread_id)?;
                 self.approve_delegated_spawn_async(
                     project_id,
                     parent_chat_id,
@@ -243,18 +235,7 @@ impl LocalHostEngine {
                 project_id,
                 subthread_id,
             } => {
-                let parent_chat_id = sage_workbench_store::get_delegated_subthread(
-                    self.database(),
-                    &project_id,
-                    &subthread_id,
-                )
-                .map_err(|e| HostRpcError::InvalidRequest {
-                    message: e.to_string(),
-                })?
-                .ok_or_else(|| HostRpcError::NotFound {
-                    message: "delegated subthread not found".into(),
-                })?
-                .parent_chat_id;
+                let parent_chat_id = self.parent_of_subthread(&project_id, &subthread_id)?;
                 self.decline_delegated_spawn_async(project_id, parent_chat_id, subthread_id);
                 Ok(HostResponse::Ack)
             }
@@ -262,18 +243,7 @@ impl LocalHostEngine {
                 project_id,
                 subthread_id,
             } => {
-                let parent_chat_id = sage_workbench_store::get_delegated_subthread(
-                    self.database(),
-                    &project_id,
-                    &subthread_id,
-                )
-                .map_err(|e| HostRpcError::InvalidRequest {
-                    message: e.to_string(),
-                })?
-                .ok_or_else(|| HostRpcError::NotFound {
-                    message: "delegated subthread not found".into(),
-                })?
-                .parent_chat_id;
+                let parent_chat_id = self.parent_of_subthread(&project_id, &subthread_id)?;
                 self.cancel_delegated_subthread_async(project_id, parent_chat_id, subthread_id);
                 Ok(HostResponse::Ack)
             }

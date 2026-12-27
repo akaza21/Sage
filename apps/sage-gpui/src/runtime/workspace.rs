@@ -17,7 +17,7 @@ use sage_host_runtime::{DirListOutcome, dir_list_error};
 use sage_repo_state::RefreshReason;
 
 use super::BackendRuntime;
-use super::host_router_workspace::remote_unsupported;
+use super::remote_answers::remote_unsupported;
 
 impl BackendRuntime {
     pub fn project_summary(&self, project_id: &str) -> AppResult<ProjectSummary> {

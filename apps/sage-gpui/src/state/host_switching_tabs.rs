@@ -8,7 +8,7 @@ use sage_host_protocol::id::{HostId, HostInstanceId};
 use sage_host_protocol::route::HostConnectionState;
 use sage_host_protocol::rpc::BrowserTabSyncEvent;
 
-use crate::state::hosts::HostWorkspaceSnapshot;
+use crate::state::HostWorkspaceSnapshot;
 use crate::state::repo_state_ops::empty_repo_status;
 use crate::state::{SettingsSection, WorkbenchState};
 
