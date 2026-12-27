@@ -3246,6 +3246,31 @@ fn the_only_running_thread_on_now_lists_the_agents_own_subagents(cx: &mut TestAp
 }
 
 #[gpui::test]
+fn a_message_that_could_not_be_sent_waits_on_now_after_a_restart(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    let rt = now.state.read_with(now.cx, |s, _| s.runtime.clone());
+    let chat = only_chat(&rt);
+    now.state.update(now.cx, |s, _| {
+        s.composer_drafts
+            .insert(chat.clone(), "Fix the login".into());
+        s.last_send_errors
+            .insert(chat.clone(), "Send failed: offline".into());
+        s.save_unsent_work_now();
+    });
+    now.state = now.cx.new(|_| WorkbenchState::new(rt));
+    let state = now.state.clone();
+    now.cx.update(|w, cx| {
+        w.replace_root(cx, |w, cx| WorkbenchView::new(state, w, cx));
+    });
+    for _ in 0..3 {
+        now.settle(1_000);
+    }
+    now.click("now-card-open");
+    let active = now.state.read_with(now.cx, |s, _| s.active_chat_id.clone());
+    assert_eq!(active, Some(chat));
+}
+
+#[gpui::test]
 fn a_full_project_says_so_once_and_keeps_the_text(cx: &mut TestAppContext) {
     let mut now = open_now(cx, &[]);
     install_every_agent(&mut now);

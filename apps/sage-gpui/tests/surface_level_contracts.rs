@@ -568,6 +568,14 @@ fn the_thread_menu_renames_and_moves_a_thread(cx: &mut TestAppContext) {
     let other = bench.rt.create_project(&other_repo).unwrap();
     let other = other.project.unwrap().id;
     bench.rt.switch_project(&project_id).unwrap();
+    let agent_chosen = "INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,
+        binding_digest,capabilities_json,state,residency,legacy,revision,projection_revision,
+        created_at,updated_at) VALUES('s',?1,'t-2',0,'claude-acp',?2,'{}','created','cold',0,1,1,1,1)";
+    let connection = bench.rt.engine().database().write_connection().unwrap();
+    connection
+        .execute(agent_chosen, (&project_id, "0".repeat(64)))
+        .unwrap();
+    drop(connection);
     bench.state.update(bench.vcx, |s, _| s.reload_bootstrap());
     bench.open_threads();
 

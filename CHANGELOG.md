@@ -116,6 +116,11 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A note on a pull request goes to a thread of the open project. Before, it could start work in another project that has the same repository. If only another project has a thread for the pull request, the box names that project before you send.
 - The welcome setup stays open when you click beside it or double-click `Continue`, and `Tab` stays inside it. Before, a stray click ended the setup for good, and the keyboard worked the page behind it.
 - The keys of Threads, Projects, Recents and the Archive work after a click on an empty part of the page. Before, `/` and the arrow keys did nothing until you opened the page again. An answer you click at the top of the window leaves the keyboard on the page, too.
+- A pull that cannot reach the remote says so. Before, it blamed the history.
+- A thread whose agent is chosen but that has not run yet can move to another project.
+- Latest update on the Threads page shows the newest answer. Before, unsent text in a side thread hid it.
+- A thread whose message could not be sent stays in the Inbox after a restart, with its words and the error.
+- The heading of a note on a change can be read in a narrow window. It stands above the text and wraps, and the box is wider.
 - Screen readers find Cancel in the question before changes are discarded in Source Control.
 - Thread search no longer says "Nothing matches" for a thread that exists. It waits while an earlier search still reads, says when it is still searching, and reads a very large history to the end.
 - Thread search finds a phrase that stands in tens of thousands of messages at once. Before, it could search for half a minute and then say that not every thread could be searched.

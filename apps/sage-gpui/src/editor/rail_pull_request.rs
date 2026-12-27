@@ -226,10 +226,13 @@ fn thread_that_wrote(
         project_id: thread.project_id.clone(),
         chat_id: chat_id.clone(),
         title: state.shown_chat_title(chat_id),
-        other_project: thread
-            .project_name
-            .clone()
-            .filter(|_| is_elsewhere(&thread.project_id)),
+        elsewhere: is_elsewhere(&thread.project_id).then(|| {
+            let name = thread.project_name.as_ref();
+            name.map_or_else(
+                || " outside this project".to_owned(),
+                |name| format!(" in project {name}"),
+            )
+        }),
         agent,
         mark,
     })
