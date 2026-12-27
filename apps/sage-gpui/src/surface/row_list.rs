@@ -299,7 +299,7 @@ pub(super) trait ListPage: Render + Sized {
             return;
         }
         cx.defer_in(window, |this, window, cx| {
-            if this.state().read(cx).overlay.is_none() && !this.is_typing(window, cx) {
+            if !this.state().read(cx).is_covered() && !this.is_typing(window, cx) {
                 window.focus(&this.list().focus, cx);
             }
         });

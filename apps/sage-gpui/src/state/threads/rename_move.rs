@@ -60,7 +60,7 @@ impl WorkbenchState {
         );
     }
 
-    pub(in crate::state) fn reread_threads(&mut self, host_id: HostId, cx: &mut Context<Self>) {
+    pub(crate) fn reread_threads(&mut self, host_id: HostId, cx: &mut Context<Self>) {
         match host_id {
             HostId::Local => self.reload_bootstrap(),
             HostId::Remote(iid) => {

@@ -11,7 +11,6 @@ use gpui::{
 };
 use gpui_component::scroll::Scrollbar;
 use gpui_component::{h_flex, v_flex};
-use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::harness::HarnessBrand;
 use sage_host_protocol::id::HostId;
@@ -30,7 +29,9 @@ use crate::surface::{
     USAGE_CARD_W, render_quota_ring, render_usage_card, toggle_usage_card, usage_card_id,
 };
 use crate::theme::{DarkThemePreset, SagePalette, ui_px};
-use crate::ui::{ComputerStatus, Labeled as _, fold_icon, follow_keyboard, tinted_icon, words};
+use crate::ui::{
+    ComputerStatus, Labeled as _, fold_icon, follow_keyboard, host_icon_for, tinted_icon, words,
+};
 
 pub(crate) const OVERVIEW_HEADING_H: f32 = 34.0;
 pub(crate) const OVERVIEW_MIN_H: f32 = 192.0;
@@ -151,11 +152,7 @@ impl OverviewPanel {
 
     fn render_heading(&self, palette: SagePalette, cx: &Context<Self>) -> impl IntoElement + use<> {
         let open = self.shown.model.is_some();
-        let host_icon = if self.shown.host_id.is_local() {
-            AssetIcon::Laptop
-        } else {
-            AssetIcon::Cpu
-        };
+        let host_icon = host_icon_for(&self.shown.host_id);
         let computer = h_flex()
             .min_w_0()
             .px(px(6.0))

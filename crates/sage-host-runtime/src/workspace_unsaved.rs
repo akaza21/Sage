@@ -1,5 +1,6 @@
-//! Unsaved editor buffer recovery and discard operations.
+//! Unsaved editor buffer recovery, and discarding of text and new files.
 
+use std::io::ErrorKind;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use sage_core::error::{AppError, AppResult};
@@ -19,6 +20,31 @@ const KEPT_DAYS: i64 = 90;
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
 impl LocalHostEngine {
+    pub fn is_resource_gone(&self, project_id: &str, resource: &ResourceRef) -> bool {
+        let root = self.project_root_path(project_id, &resource.root_id);
+        root.is_some_and(|root| {
+            let entry = root.join(&resource.relative_path).symlink_metadata();
+            entry.is_err_and(|err| err.kind() == ErrorKind::NotFound)
+        })
+    }
+
+    pub(crate) fn trash_if_there(
+        &self,
+        project_id: &str,
+        resource: &ResourceRef,
+        is_directory: bool,
+    ) -> AppResult<bool> {
+        match self.trash_workspace_resource(project_id, resource, is_directory) {
+            Err(AppError::Io(err))
+                if err.kind() == ErrorKind::NotFound
+                    && self.is_resource_gone(project_id, resource) =>
+            {
+                Ok(false)
+            }
+            trashed => trashed.map(|()| true),
+        }
+    }
+
     pub fn keep_unsaved_text(
         &self,
         project_id: &str,

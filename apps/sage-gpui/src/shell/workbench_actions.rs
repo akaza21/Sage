@@ -133,7 +133,7 @@ impl WorkbenchView {
             return;
         }
         let snap = self.state.read(cx);
-        let covered = snap.overlay.is_some() || snap.lightbox.is_some();
+        let covered = snap.is_covered();
         let in_settings = snap.settings_page_open();
         if !covered && self.notch.update(cx, |notch, cx| notch.dismiss(window, cx)) {
             return;
@@ -208,7 +208,7 @@ impl WorkbenchView {
     ) {
         cx.defer_in(window, |this, window, cx| {
             let s = this.state.read(cx);
-            if s.overlay.is_some() || s.lightbox.is_some() {
+            if s.is_covered() {
                 return;
             }
             if let Some(composer) = this.shown_composer(cx) {
@@ -269,8 +269,7 @@ impl WorkbenchView {
                 let to_composer = {
                     let s = state.read(cx);
                     s.window_mode == WorkbenchWindowMode::Agent
-                        && s.overlay.is_none()
-                        && s.lightbox.is_none()
+                        && !s.is_covered()
                         && !s.chat_find_open
                         && !s.right_pane_covers_chat()
                         && !subagent_active
@@ -330,6 +329,9 @@ impl WorkbenchView {
         if mode_changed {
             self.notch.update(cx, |notch, cx| notch.dismiss(window, cx));
         }
+        if self.state.read(cx).hosts.sign_in_question.is_some() {
+            return;
+        }
         if mode_changed || settings_toggled {
             let before = self.saved_focus.take();
             let restored = if settings_open {
@@ -364,8 +366,7 @@ impl WorkbenchView {
         }
         if composer_focus_seq != last.composer_focus_seq
             && mode != WorkbenchWindowMode::Surface
-            && overlay.is_none()
-            && !lightbox_open
+            && !self.state.read(cx).is_covered()
         {
             self.schedule_focus_active_composer(window, cx);
         }

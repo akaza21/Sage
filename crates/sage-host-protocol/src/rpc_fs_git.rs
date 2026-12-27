@@ -227,6 +227,7 @@ pub enum WorkspaceOpRequest {
         resource: ResourceRef,
         matches: Vec<(u32, u32, bool)>,
         fingerprint: String,
+        undo_room: usize,
     },
     UndoReplace {
         project_id: String,

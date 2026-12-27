@@ -208,7 +208,7 @@ impl NowPage {
         if self.focus.is_focused(window) {
             self.take_focus(window, cx);
         }
-        if self.is_welcome() && !was_welcome && self.state.read(cx).overlay.is_none() {
+        if self.is_welcome() && !was_welcome && !self.state.read(cx).is_covered() {
             self.focus_composer(window, cx);
         }
         cx.notify();

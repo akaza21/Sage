@@ -6,12 +6,11 @@ use gpui::{
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{Icon, Sizable as _};
-use gpui_kit_assets::IconName as AssetIcon;
 use sage_remote_transport::sign_in::Secret;
 
 use crate::runtime::SignInQuestion;
 use crate::state::WorkbenchState;
-use crate::ui::{ButtonTone, Dialog, over_window};
+use crate::ui::{ButtonTone, Dialog, REMOTE_COMPUTER_ICON, over_window};
 
 pub(super) struct SignInDialog {
     state: Entity<WorkbenchState>,
@@ -101,7 +100,7 @@ impl SignInDialog {
             id: "sign-in-dialog",
             title: format!("Sign in to {}", question.computer).into(),
             detail: question.words.clone().into(),
-            icon: Icon::new(AssetIcon::Cpu).text_color(palette.accent),
+            icon: Icon::new(REMOTE_COMPUTER_ICON).text_color(palette.accent),
             buttons: Vec::new(),
             focus: self.focus.clone(),
             palette,
@@ -112,6 +111,7 @@ impl SignInDialog {
         Some(over_window(
             card,
             &self.focus,
+            &self.answer.focus_handle(cx),
             palette,
             act(false),
             window,

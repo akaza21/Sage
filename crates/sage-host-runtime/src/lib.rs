@@ -51,6 +51,7 @@ mod remote_browser_bridge;
 mod staged_uploads;
 mod terminal_stream;
 mod workspace_extra;
+mod workspace_replace;
 mod workspace_unsaved;
 
 pub use acp_ops::{ChatTurn, SendPromptRequest, SteerTurnRequest, diff_line};
@@ -68,7 +69,8 @@ pub use list_dir::{DirListOutcome, dir_list_error};
 pub use local_engine::{HostEngineError, LocalHostEngine, Picture};
 pub use pty_manager::PtyAttachmentGuard;
 pub use remote_host_host::{HeadlessAcpHost, validate_external_url};
-pub use workspace_extra::{FileQuery, ReplaceReport, ReplacedFile, SearchHit, next_file_search};
+pub use workspace_extra::{FileQuery, SearchHit, next_file_search};
 pub use workspace_ops::{
     MAX_EXPLORER_ENTRIES, MAX_GIT_CHANGES, MAX_SEARCH_MATCHES, validate_safe_svg_bytes,
 };
+pub use workspace_replace::{MAX_UNDO_BYTES, ReplaceReport, ReplacedFile};

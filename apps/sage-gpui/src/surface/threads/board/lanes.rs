@@ -14,9 +14,9 @@ use super::super::ThreadsPage;
 use super::super::filter::ThreadFilter;
 use super::super::layout::Layout;
 use super::{LaneKey, ProjectFilter};
-use crate::surface::host_popover::host_icon_for;
 use crate::surface::row_parts::selectable_list;
 use crate::theme::{SagePalette, ui_px};
+use crate::ui::host_icon_for;
 use crate::ui::{ComputerStatus, Named as _, tinted_icon, words};
 
 const MIN_LANE_PX: f32 = 270.0;

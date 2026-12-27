@@ -15,8 +15,8 @@ use crate::popover::popover_surface;
 use crate::state::{SettingsSection, WorkbenchState};
 use crate::theme::{SagePalette, ui_px};
 use crate::ui::{
-    KeyboardStop as _, MenuRow, Named as _, SavedComputer, ghost_icon_button, menu_separator,
-    menu_width, picks, saved_computers, tinted_icon, words,
+    KeyboardStop as _, MenuRow, Named as _, REMOTE_COMPUTER_ICON, SavedComputer, ghost_icon_button,
+    host_icon_for, menu_separator, menu_width, picks, saved_computers, tinted_icon, words,
 };
 
 fn os_platform_label() -> &'static str {
@@ -80,7 +80,11 @@ pub(super) fn render_device_popover(
                     c.close_popover(win, cx);
                     c.state.update(cx, |s, cx| s.switch_host(HostId::Local, cx));
                 }))
-                .child(tinted_icon(AssetIcon::Laptop, 15.0, palette.text_primary))
+                .child(tinted_icon(
+                    host_icon_for(&HostId::Local),
+                    15.0,
+                    palette.text_primary,
+                ))
                 .child(name_and_detail(
                     local_name.clone(),
                     Some(local_sub),
@@ -128,7 +132,7 @@ pub(super) fn render_device_popover(
                                 s.select_or_connect_saved_host(saved_id.clone(), cx);
                             });
                         }))
-                        .child(tinted_icon(AssetIcon::Cpu, 14.0, palette.text_muted))
+                        .child(tinted_icon(REMOTE_COMPUTER_ICON, 14.0, palette.text_muted))
                         .child(
                             v_flex()
                                 .flex_1()

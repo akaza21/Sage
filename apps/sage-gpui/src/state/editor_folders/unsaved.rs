@@ -81,14 +81,16 @@ impl WorkbenchState {
         Ok(stored.pop())
     }
 
-    pub(crate) fn quit_without_saving(&self) {
+    pub(crate) fn quit_without_saving(&mut self) {
         let files: Vec<_> = self
             .every_editor_tab()
             .filter(|tab| tab.is_unsaved() && !tab.kind.is_untitled())
             .filter_map(|tab| tab.kind.project_resource())
             .map(|(id, resource)| (id.to_owned(), resource.clone()))
             .collect();
-        self.runtime.quit_without_saving(&files);
+        for done in self.runtime.quit_without_saving(files) {
+            self.wait_before_quit(done, None);
+        }
     }
 
     pub fn unsaved_files_in_other_folders(&self) -> UnsavedFiles {

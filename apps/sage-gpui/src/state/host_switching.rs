@@ -1,26 +1,21 @@
 //! `HostId` workspace switching, remote resync application, and auto-connect startup.
 
+mod connecting;
 #[path = "host_switching_tabs.rs"]
 mod tabs;
 
 pub use self::tabs::validate_desktop_external_url;
 
 use std::collections::HashSet;
-use std::time::Duration;
 
 use gpui::Context;
 use sage_acp_store::OpenRequest;
 use sage_host_protocol::id::{HostId, HostInstanceId};
-use sage_host_protocol::route::HostConnectionState;
 use sage_host_protocol::rpc::{RemoteBrowserTabState, ResyncSnapshot};
-use sage_workbench_store::RemoteHostRecord;
 
 use super::remote_browser_mcp::RemoteBrowserLease;
 use super::{RightPaneLens, WorkbenchState};
 use crate::runtime::read_error;
-
-const FIRST_RETRY_PAUSE: Duration = Duration::from_secs(5);
-const MAX_RETRY_DOUBLINGS: u32 = 6;
 
 impl WorkbenchState {
     pub fn switch_host(&mut self, target: HostId, cx: &mut Context<Self>) {
@@ -115,134 +110,6 @@ impl WorkbenchState {
         entry.bootstrap_error = None;
         entry.rail_dirty = true;
         self.async_refresh.threads.host_changed(host_id);
-    }
-
-    pub fn select_or_connect_saved_host(&mut self, host_id: String, cx: &mut Context<Self>) {
-        if let Ok(iid) = HostInstanceId::parse(&host_id) {
-            return self.switch_host(HostId::Remote(iid), cx);
-        }
-        let name = self
-            .hosts
-            .records
-            .iter()
-            .find(|r| r.host_id == host_id)
-            .map_or_else(|| host_id.clone(), |r| r.display_name.clone());
-        self.connect_host_key(host_id, name, true, 0, cx);
-    }
-
-    pub(crate) fn connect_and_sync_remote_host(
-        &mut self,
-        iid: HostInstanceId,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(rec) = self.hosts.record_for(iid).cloned() else {
-            return;
-        };
-        self.connect_host_key(rec.host_id, rec.display_name, false, 0, cx);
-    }
-
-    fn connect_host_key(
-        &mut self,
-        host_key: String,
-        display_name: String,
-        switch_on_connect: bool,
-        earlier_tries: u32,
-        cx: &mut Context<Self>,
-    ) {
-        self.runtime.register_transport_notice_sink();
-        self.runtime.mark_host_connecting(&host_key);
-        self.refresh_host_registry();
-        self.hosts.hosts_revision = self.hosts.hosts_revision.wrapping_add(1);
-        cx.notify();
-        let rt = self.runtime.clone();
-        cx.spawn(async move |this, cx| {
-            let res = rt.connect_remote_host(&host_key).await;
-            let _ = this.update(cx, |s, cx| {
-                s.refresh_host_registry();
-                match res {
-                    Ok(rec) => {
-                        if let Ok(iid) = HostInstanceId::parse(&rec.host_id) {
-                            if switch_on_connect {
-                                s.switch_host(HostId::Remote(iid), cx);
-                            } else {
-                                s.spawn_remote_resync(iid, cx);
-                            }
-                        }
-                    }
-                    Err(_) if s.is_connected_key(&host_key) => {}
-                    Err(err) => {
-                        let friendly = crate::runtime::friendly_connect_error(&display_name, &err);
-                        if let Ok(iid) = HostInstanceId::parse(&host_key)
-                            && s.active_host_id() == HostId::Remote(iid)
-                        {
-                            s.bootstrap_error = Some(friendly.clone());
-                            s.bootstrap_loaded = true;
-                        }
-                        if earlier_tries == 0 {
-                            s.push_toast(friendly, true);
-                        }
-                        s.connect_later(&host_key, earlier_tries, cx);
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    pub(crate) fn connect_later(
-        &mut self,
-        host_id: &str,
-        earlier_tries: u32,
-        cx: &mut Context<Self>,
-    ) {
-        let HostConnectionState::Failed { error } = self.runtime.host_connection_state(host_id)
-        else {
-            return;
-        };
-        let record = self.hosts.records.iter().find(|r| r.host_id == host_id);
-        let Some(record) = record.filter(|_| !error.needs_a_person()).cloned() else {
-            return;
-        };
-        let is_shown = HostInstanceId::parse(host_id)
-            .is_ok_and(|iid| self.active_host_id() == HostId::Remote(iid));
-        if !record.auto_connect && !is_shown {
-            return;
-        }
-        let pause = FIRST_RETRY_PAUSE * 2_u32.pow(earlier_tries.min(MAX_RETRY_DOUBLINGS));
-        let retry = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(pause).await;
-            let _ = this.update(cx, |s, cx| {
-                s.connect_again(record, earlier_tries + 1, cx);
-            });
-        });
-        self.hosts.connect_retries.insert(host_id.to_owned(), retry);
-    }
-
-    fn connect_again(&mut self, record: RemoteHostRecord, tries: u32, cx: &mut Context<Self>) {
-        self.connect_host_key(record.host_id, record.display_name, false, tries, cx);
-    }
-
-    pub(crate) fn hurry_remote_connections(&mut self, cx: &mut Context<Self>) {
-        self.runtime.hurry_reconnects();
-        let waiting = std::mem::take(&mut self.hosts.connect_retries);
-        let records = self.hosts.records.iter();
-        let due: Vec<_> = records
-            .filter(|record| waiting.contains_key(&record.host_id))
-            .cloned()
-            .collect();
-        for record in due {
-            self.connect_again(record, 1, cx);
-        }
-    }
-
-    pub(crate) fn show_sign_in_question(&mut self, cx: &mut Context<Self>) {
-        self.hosts.sign_in_question = self.runtime.sign_in_question();
-        cx.notify();
-    }
-
-    fn is_connected_key(&self, host_key: &str) -> bool {
-        HostInstanceId::parse(host_key).is_ok_and(|iid| self.runtime.is_remote_host_connected(iid))
     }
 
     pub(crate) fn spawn_remote_resync(&mut self, iid: HostInstanceId, cx: &mut Context<Self>) {

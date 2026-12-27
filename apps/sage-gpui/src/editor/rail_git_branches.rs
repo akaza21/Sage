@@ -33,7 +33,9 @@ impl EditorRail {
         match action {
             BranchAction::Switch(branch) => self.switch_branch(root_id, branch, cx),
             BranchAction::CreateWorktree => {
-                self.git.ask_to_create_worktree(root_id, "", window, cx);
+                let is_remote = self.state.read(cx).active_host_id().is_remote();
+                self.git
+                    .ask_to_create_worktree(root_id, "", is_remote, window, cx);
                 self.show_question(cx);
             }
             BranchAction::Create { name, from } => self.create_branch(root_id, name, from, cx),

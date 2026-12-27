@@ -697,13 +697,13 @@ fn remote_daemon_folder_browse_workspace_crud_search_diff_and_commit_contract() 
         .expect("checkout main");
 
     // Stage all stages clean untracked file while leaving a conflicted file alone (`5063053314`).
-    run_git(&repo_dir, &["checkout", "-b", "side", &first_oid]);
+    run_git(&repo_dir, &["checkout", "-b", "clash", &first_oid]);
     fs::write(repo_dir.join("hello.txt"), "side branch content\n").unwrap();
     run_git(&repo_dir, &["add", "hello.txt"]);
-    run_git(&repo_dir, &["commit", "-m", "side"]);
+    run_git(&repo_dir, &["commit", "-m", "clash"]);
     run_git(&repo_dir, &["checkout", "main"]);
     let merge = Command::new("git")
-        .args(["merge", "side"])
+        .args(["merge", "clash"])
         .current_dir(&repo_dir)
         .output()
         .expect("git merge conflict");

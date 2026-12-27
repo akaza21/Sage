@@ -1,5 +1,9 @@
 //! Remote project ownership registry and `WorkspaceOpRequest` routing for `BackendRuntime`.
 
+use std::collections::HashSet;
+use std::io::ErrorKind;
+
+use sage_acp_store::ListedThread;
 use sage_core::error::{AppError, AppResult};
 use sage_domain::editor::{
     BufferRebaseRequest, BufferSnapshotRequest, DocumentVersion, EditorDocument, EditorSaveResult,
@@ -66,6 +70,32 @@ impl BackendRuntime {
 
     pub fn register_remote_project(&self, iid: HostInstanceId, project_id: &str) {
         lock(&self.inner.remote_hosts.project_hosts).insert(project_id.to_owned(), iid);
+    }
+
+    pub(crate) fn kept_remote_threads(&self, iid: HostInstanceId) -> Vec<ListedThread> {
+        let kept = self.settings().remote_host_threads(&iid.to_string());
+        let kept = kept.unwrap_or_else(|error| {
+            tracing::warn!(%error, "the kept threads of a remote computer were not read");
+            Vec::new()
+        });
+        self.claim_kept_projects(iid, &kept);
+        kept
+    }
+
+    fn claim_kept_projects(&self, iid: HostInstanceId, threads: &[ListedThread]) {
+        let projects: HashSet<&str> = threads.iter().map(|t| t.project_id.as_str()).collect();
+        for project_id in projects {
+            if self.inner.engine.project_summary(project_id).is_err() {
+                let mut owners = lock(&self.inner.remote_hosts.project_hosts);
+                owners.entry(project_id.to_owned()).or_insert(iid);
+            }
+        }
+    }
+
+    pub(super) fn release_shared_projects(&self, iid: HostInstanceId) {
+        let is_here = |id: &String| self.inner.engine.project_summary(id).is_ok();
+        lock(&self.inner.remote_hosts.project_hosts)
+            .retain(|project_id, owner| *owner != iid || !is_here(project_id));
     }
 
     pub fn host_for_project(&self, project_id: &str) -> HostId {
@@ -376,7 +406,7 @@ impl BackendRuntime {
         resource: &ResourceRef,
         is_directory: bool,
     ) -> AppResult<()> {
-        let _ = self.remote_workspace_op(
+        let was_there: bool = self.remote_workspace_value(
             host_id,
             WorkspaceOpRequest::Trash {
                 project_id: project_id.to_owned(),
@@ -385,6 +415,9 @@ impl BackendRuntime {
             },
         )?;
         self.refresh_repo_state(host_id, project_id, RefreshReason::WorkspaceEdit);
+        if !was_there {
+            return Err(AppError::Io(ErrorKind::NotFound.into()));
+        }
         Ok(())
     }
 }

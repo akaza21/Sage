@@ -1,6 +1,7 @@
 //! How a remote computer's connection reads on every screen: words, color and mark.
 
 use gpui::{AnyElement, ElementId, Hsla, IntoElement as _, Styled as _, div, px};
+use gpui_kit_assets::IconName as AssetIcon;
 use sage_host_protocol::id::{HostId, HostInstanceId};
 use sage_host_protocol::route::{BootstrapStage, HostConnectError, HostConnectionState};
 use sage_workbench_store::RemoteHostOsKind;
@@ -8,6 +9,15 @@ use sage_workbench_store::RemoteHostOsKind;
 use crate::loading::{SpinnerSize, render_spinner};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
+
+pub const REMOTE_COMPUTER_ICON: AssetIcon = AssetIcon::Cpu;
+
+pub const fn host_icon_for(host_id: &HostId) -> AssetIcon {
+    match host_id {
+        HostId::Local => AssetIcon::Laptop,
+        HostId::Remote(_) => REMOTE_COMPUTER_ICON,
+    }
+}
 
 #[derive(Clone, PartialEq)]
 pub struct ComputerStatus {

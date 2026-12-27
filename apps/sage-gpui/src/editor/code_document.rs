@@ -127,9 +127,8 @@ impl CodeDocument {
             ext_path.is_some() || rt.lsp().is_read_only_resource(&project_id, &resource);
         let state_sub = cx.observe(&state, |doc, state, cx| doc.on_state_changed(state, cx));
         let quit_sub = cx.on_app_quit(|doc, cx| {
-            doc.keep_untitled_at_quit(cx);
             doc.lsp.close();
-            async {}
+            doc.finish_at_quit(cx)
         });
         let lsp = LspDocStream::new(rt, project_id.clone(), last_save_rev);
         let mut document = Self {
@@ -216,6 +215,9 @@ impl CodeDocument {
         }
         if self.load_error.is_some() && reopened {
             self.sync_from_disk_on_git_change(cx);
+        }
+        if state.read(cx).is_quitting() {
+            self.keep_before_quit(cx);
         }
         let st = state.read(cx);
         self.lsp

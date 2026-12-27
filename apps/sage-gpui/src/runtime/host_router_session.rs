@@ -78,8 +78,9 @@ impl BackendRuntime {
             binding_id: binding_id.map(str::to_owned),
             access_mode,
         };
+        self.session_op(host_id, op)?;
         self.keep_remote_access_mode(chat_id, Some(access_mode));
-        self.session_op(host_id, op).map(drop)
+        Ok(())
     }
 
     pub(crate) fn chat_page_from_wire(
@@ -92,13 +93,17 @@ impl BackendRuntime {
 
     fn keep_remote_access_mode(&self, chat_id: &str, access_mode: Option<SessionAccessMode>) {
         let mut kept = lock(&self.inner.remote_hosts.access_modes);
-        if kept.len() >= MAX_KEPT_ACCESS_MODES {
-            kept.clear();
-        }
-        match access_mode {
-            Some(mode) => kept.insert(chat_id.to_owned(), mode),
-            None => kept.remove(chat_id),
+        let Some(mode) = access_mode else {
+            kept.remove(chat_id);
+            return;
         };
+        if kept.len() >= MAX_KEPT_ACCESS_MODES
+            && !kept.contains_key(chat_id)
+            && let Some(other) = kept.keys().next().cloned()
+        {
+            kept.remove(&other);
+        }
+        kept.insert(chat_id.to_owned(), mode);
     }
 
     pub(crate) fn saved_access_mode_for_host(

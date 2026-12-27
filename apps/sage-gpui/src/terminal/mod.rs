@@ -397,7 +397,7 @@ impl Render for TerminalDock {
             Some(self.rename_input.focus_handle(cx))
         } else {
             let is_ready = focuses
-                && self.state.read(cx).overlay.is_none()
+                && !self.state.read(cx).is_covered()
                 && !self.find_open
                 && self.renaming_tab.is_none()
                 && (self.active_shell_is_starting()

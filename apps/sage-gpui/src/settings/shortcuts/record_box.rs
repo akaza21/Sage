@@ -161,6 +161,7 @@ impl ShortcutsPage {
         Some(over_window(
             card,
             &recording.focus,
+            &recording.focus,
             palette,
             cancel,
             window,

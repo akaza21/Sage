@@ -251,12 +251,17 @@ impl WorkbenchView {
         });
         crate::browser::remove_legacy_profile(&state, cx);
         let quit_persist_sub = cx.on_app_quit(|this, cx| {
-            this.state.update(cx, |s, _| {
+            let unfinished = this.state.update(cx, |s, _| {
                 s.send_held_answers_before_quit();
                 s.flush_browser_tab_persistence();
                 s.flush_editor_tabs();
+                s.keep_unfinished_texts()
             });
-            async {}
+            async move {
+                for work in unfinished {
+                    let _ = work.await;
+                }
+            }
         });
 
         Self {
@@ -309,11 +314,9 @@ impl Render for WorkbenchView {
         let palette = snap.palette();
         let mode = snap.window_mode;
         let shows_editor_file = snap.shows_editor_file();
-        let show_overlay_layer = snap.overlay.is_some()
-            || snap.lightbox.is_some()
+        let show_overlay_layer = snap.is_covered()
             || !snap.toasts.is_empty()
             || snap.message_list.is_open
-            || snap.hosts.sign_in_question.is_some()
             || snap.undo_archive.is_some()
             || !snap.marked_done().is_empty();
 

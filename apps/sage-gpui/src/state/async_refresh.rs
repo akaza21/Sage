@@ -11,6 +11,7 @@ use sage_workbench_store::NotificationPreference;
 use super::WorkbenchState;
 
 mod older_artifacts;
+mod quitting;
 
 use older_artifacts::MAX_OLDER_ARTIFACTS;
 
@@ -63,6 +64,7 @@ pub(super) struct AsyncRefreshState {
     pub browser_tab_writer: Option<super::browser_tab_writer::BrowserTabWriter>,
     pub pending_browser_unloads: Vec<u64>,
     pub pending_browser_popups: std::collections::HashMap<u64, crate::browser::AdoptedPopupHandle>,
+    pub quitting: quitting::Quitting,
     pub unsent: super::unsent_work::UnsentWork,
     pub failed_send_intents: std::collections::HashMap<String, (String, String)>,
     pub chat_of_draft: Option<String>,

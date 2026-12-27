@@ -38,6 +38,7 @@ use uuid::Uuid;
 
 use super::sign_in::SignInDesk;
 use crate::runtime::RuntimeEvent;
+use crate::runtime::unsaved_copies::RemoteCopies;
 
 #[derive(Debug, Clone)]
 pub struct HostTestOutcome {
@@ -82,7 +83,7 @@ pub(crate) struct RemoteHostClientState {
     pub(crate) access_modes: Mutex<HashMap<String, SessionAccessMode>>,
     pub(crate) threads_to_keep: Mutex<HashMap<HostInstanceId, Vec<ListedThread>>>,
     pub(crate) keeping_threads: Mutex<()>,
-    pub(crate) keeping_unsaved: Mutex<()>,
+    pub(crate) unsaved_copies: RemoteCopies,
 }
 
 impl RemoteHostClientState {
@@ -100,7 +101,7 @@ impl RemoteHostClientState {
             access_modes: Mutex::new(HashMap::new()),
             threads_to_keep: Mutex::new(HashMap::new()),
             keeping_threads: Mutex::new(()),
-            keeping_unsaved: Mutex::new(()),
+            unsaved_copies: RemoteCopies::default(),
         }
     }
 

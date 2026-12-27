@@ -207,6 +207,16 @@ impl WorkbenchState {
                     s.push_toast("Signed in successfully.", false);
                     cx.notify();
                 }
+                Ok(crate::runtime::HarnessSignInAction::RunInTerminal { command, .. })
+                    if s.active_host_id() != host_id =>
+                {
+                    let computer = s.host_display_name(&host_id);
+                    s.push_toast(
+                        format!("Switch to {computer} and run `{command}` in its terminal to sign in there."),
+                        false,
+                    );
+                    cx.notify();
+                }
                 Ok(crate::runtime::HarnessSignInAction::RunInTerminal { command, hint }) => {
                     s.run_command_in_terminal(command, hint, cx);
                 }
