@@ -162,6 +162,7 @@ impl WorkbenchState {
                             }
                         }
                     }
+                    Err(_) if s.is_connected_key(&host_key) => {}
                     Err(err) => {
                         let friendly = crate::runtime::friendly_connect_error(&display_name, &err);
                         if let Ok(iid) = HostInstanceId::parse(&host_key)
@@ -177,6 +178,10 @@ impl WorkbenchState {
             });
         })
         .detach();
+    }
+
+    fn is_connected_key(&self, host_key: &str) -> bool {
+        HostInstanceId::parse(host_key).is_ok_and(|iid| self.runtime.is_remote_host_connected(iid))
     }
 
     pub(crate) fn spawn_remote_resync(&mut self, iid: HostInstanceId, cx: &mut Context<Self>) {
@@ -287,6 +292,7 @@ impl WorkbenchState {
             self.reconcile_remote_browser_tabs(iid, &snap.active_browser_tabs, cx);
             self.async_refresh.threads.host_changed(target);
             self.ensure_thread_list(cx);
+            self.reload_failed_chats(cx);
         } else {
             if matches!(
                 self.runtime.settings().notification_preference(),

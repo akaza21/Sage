@@ -108,12 +108,10 @@ impl WorkbenchState {
         let Some(project_id) = self.active_project.as_ref().map(|p| p.id.clone()) else {
             return;
         };
-        if self.is_host_connected(&self.active_host_id()) {
-            let mut failed = self.visible_chat_ids();
-            failed.retain(|id| self.chat_load_errors.contains_key(id));
-            for chat_id in failed {
-                self.reload_chat_page(&project_id, &chat_id, cx);
-            }
+        let mut failed = self.visible_chat_ids();
+        failed.retain(|id| self.chat_load_errors.contains_key(id));
+        for chat_id in failed {
+            self.reload_chat_page(&project_id, &chat_id, cx);
         }
     }
 

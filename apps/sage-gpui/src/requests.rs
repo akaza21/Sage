@@ -41,6 +41,7 @@ pub struct RequestChoice {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct RequestCard {
+    pub host_id: HostId,
     pub title: String,
     pub project: Option<String>,
     pub mark: HarnessMark,
@@ -71,7 +72,12 @@ impl RequestCard {
     }
 
     pub fn new(state: &WorkbenchState, request: &OpenRequest) -> Option<Self> {
-        Self::new_for_host(state, state.active_host_id(), request)
+        let host_id = state.open_request_host(request.request_id.as_str());
+        Self::new_for_host(
+            state,
+            host_id.unwrap_or_else(|| state.active_host_id()),
+            request,
+        )
     }
 
     pub fn new_for_host(
@@ -118,6 +124,7 @@ impl RequestCard {
             .iter()
             .find(|project| project.id == request.item.project_id.as_str());
         let mut card = Self {
+            host_id,
             title: display_chat_title(title),
             project: project.map(|project| project.name.clone()),
             mark: HarnessMark::from_harness(

@@ -34,9 +34,10 @@ impl Seen {
         let mode = state.window_mode;
         let requests = &state.open_requests;
         Self {
-            waiting: requests
-                .waiting()
-                .map(|request| request.request_id.as_str().to_owned())
+            waiting: state
+                .all_waiting_open_requests()
+                .into_iter()
+                .map(|(_, request)| request.request_id.as_str().to_owned())
                 .collect(),
             held: requests
                 .held()
@@ -149,13 +150,16 @@ impl Notch {
     pub(super) fn refresh(&mut self, cx: &App) {
         let state = self.state.read(cx);
         self.waiting = state
-            .open_requests
-            .waiting()
-            .filter(|request| !self.seen.shows(request))
-            .filter_map(|request| Some((request.clone(), RequestCard::new(state, request)?)))
+            .all_waiting_open_requests()
+            .into_iter()
+            .filter(|(_, request)| !self.seen.shows(request))
+            .filter_map(|(host_id, request)| {
+                let card = RequestCard::new_for_host(state, host_id, request)?;
+                Some((request.clone(), card))
+            })
             .collect();
         if let Some((request, card)) = &mut self.layer.request
-            && let Some(current) = RequestCard::new(state, request)
+            && let Some(current) = RequestCard::new_for_host(state, card.host_id, request)
         {
             *card = current;
         }
@@ -169,11 +173,8 @@ impl Notch {
             .filter(|id| !self.announced.contains(*id))
             .map(str::to_owned)
             .collect();
-        let list = self.state.read(cx).open_requests.list();
-        self.announced = list
-            .iter()
-            .map(|request| request.request_id.as_str().to_owned())
-            .collect();
+        let live = self.state.read(cx).live_open_request_keys();
+        self.announced = live.into_iter().map(|(_, id)| id).collect();
         let ended = |id: &String, _: &mut KeptReply| !self.announced.contains(id);
         let unsent: Vec<_> = self.kept_replies.extract_if(ended).collect();
         for (_, reply) in unsent {

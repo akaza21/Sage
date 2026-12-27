@@ -74,7 +74,7 @@ impl WorkbenchState {
         })
     }
 
-    pub(super) fn live_open_request_keys(&self) -> HashSet<(HostId, String)> {
+    pub(crate) fn live_open_request_keys(&self) -> HashSet<(HostId, String)> {
         let active = self.active_host_id();
         let mut keys: HashSet<(HostId, String)> = self
             .open_requests

@@ -29,9 +29,12 @@ use sage_gpui::state::{
     UnsentPrompt, WorkbenchState, open_request_attention,
 };
 use sage_gpui::ui::Status;
+use sage_host_protocol::id::{HostId, HostInstanceId};
 use sage_test_support::TestTempDir;
 use sage_ui_model::{EditorReviewIntent, EditorReviewScope, RailAttention};
-use sage_workbench_store::{CleanupScope, UnsentWorkRow, clean_up};
+use sage_workbench_store::{
+    CleanupScope, IdleShutdownPolicy, RemoteHostRecord, RemoteHostRoute, UnsentWorkRow, clean_up,
+};
 use sage_workspace::path_index::focus_project;
 use uuid::Uuid;
 
@@ -1616,6 +1619,61 @@ fn the_inbox_answers_by_number_one_request_at_a_time(cx: &mut TestAppContext) {
     bench.play(SETTLED);
     assert_eq!(bench.held(), 1, "the first was sent");
     bench.play(Duration::from_secs(6));
+    assert_eq!(bench.held(), 0);
+}
+
+#[gpui::test]
+fn requests_here_are_counted_and_answered_while_a_remote_computer_is_chosen(
+    cx: &mut TestAppContext,
+) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    let iid = HostInstanceId::new();
+    let far = RemoteHostRecord {
+        host_id: iid.to_string(),
+        display_name: "Linux box".into(),
+        routes: vec![RemoteHostRoute::TailscaleServeWss {
+            url: "wss://box.tailnet.ts.net/sage/v1/ws".into(),
+        }],
+        preferred_route_kind: None,
+        os_kind: None,
+        arch: None,
+        tailnet_name: None,
+        always_on: false,
+        auto_connect: false,
+        idle_shutdown_policy: IdleShutdownPolicy::Exit30m,
+        max_access_mode: SessionAccessMode::Ask,
+        connect_timeout_secs: 30,
+        last_seen_ms: None,
+        cached_summary: None,
+    };
+    bench.rt.upsert_remote_host(far).unwrap();
+    bench.ask(0, PERMISSION);
+    bench.ask(1, PERMISSION);
+    let choose = |bench: &mut NotchBench, host| {
+        bench.state.update(bench.vcx, |s, cx| {
+            s.refresh_host_registry();
+            s.switch_host(host, cx);
+        });
+        bench.play(Duration::from_millis(100));
+    };
+    choose(&mut bench, HostId::Remote(iid));
+    bench.play(Duration::from_secs(10));
+    assert!(bench.shows("notch-count"));
+    bench.state.read_with(bench.vcx, |s, _| {
+        for (_, request) in s.all_waiting_open_requests() {
+            let card = RequestCard::new(s, request).unwrap();
+            assert_eq!(card.host_id, HostId::Local, "it names its own computer");
+        }
+    });
+
+    bench.press(label("cmd-i", "ctrl-i"));
+    bench.play(SETTLED);
+    bench.press("1");
+    bench.play(Duration::from_millis(500));
+    assert_eq!(bench.held(), 1);
+    choose(&mut bench, HostId::Local);
+    assert_eq!(bench.held(), 1, "the answer still waits to be sent");
+    bench.play(Duration::from_secs(5));
     assert_eq!(bench.held(), 0);
 }
 

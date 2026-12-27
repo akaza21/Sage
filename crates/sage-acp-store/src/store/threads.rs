@@ -99,7 +99,8 @@ pub(super) const WORK_ITEMS: &str =
      ORDER BY ordinal";
 
 row! {
-    #[derive(Debug, Clone, PartialEq, Eq)]
+    #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
     pub struct ListedThread {
         pub project_id: String,
         pub project_name: Option<String>,
