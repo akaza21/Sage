@@ -1,6 +1,10 @@
+use sage_core::text::clip_utf8;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use super::{SafeResourceLocation, SafeText};
+
+const MAX_NAME_BYTES: usize = 255;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -22,18 +26,43 @@ pub struct FileChangeFacts {
 
 impl FileChangeOperation {
     pub fn describe(self, location: &SafeResourceLocation) -> String {
-        let verb = match self {
-            Self::Created => "Created",
-            Self::Updated => "Edited",
-            Self::Deleted => "Deleted",
-        };
         let display = location
             .named()
             .map(|resource| resource.relative_path.as_str())
             .filter(|path| path.len() <= 480 && !path.chars().any(char::is_control))
             .unwrap_or("file");
-        format!("{verb} {display}")
+        format!("{} {display}", self.verb())
     }
+
+    /// The stored summary of a change at `path`. For a file outside the project it has the name
+    /// without the folders, and a second line that only tells apart files of the same name.
+    /// [`outside_file`] reads it, and a Sage that does not know this form ignores it.
+    pub fn summary(self, location: &SafeResourceLocation, path: &str) -> String {
+        let path = path.replace('\\', "/");
+        let path = path.trim_end_matches('/');
+        let name = path.rsplit('/').next().unwrap_or_default();
+        let name: String = name.chars().filter(|c| !c.is_control()).collect();
+        let name = clip_utf8(name.trim(), MAX_NAME_BYTES);
+        if location.named().is_some() || name.is_empty() {
+            return self.describe(location);
+        }
+        let place = format!("{:x}", Sha256::digest(path));
+        format!("{} {name}\n{}", self.verb(), &place[..16])
+    }
+
+    fn verb(self) -> &'static str {
+        match self {
+            Self::Created => "Created",
+            Self::Updated => "Edited",
+            Self::Deleted => "Deleted",
+        }
+    }
+}
+
+/// The name of a file outside the project and the mark of its place.
+pub fn outside_file(summary: &str) -> Option<(&str, &str)> {
+    let (change, place) = summary.split_once('\n')?;
+    Some((change.split_once(' ')?.1, place))
 }
 
 /// Added and deleted line counts between two whole-file texts, outside their

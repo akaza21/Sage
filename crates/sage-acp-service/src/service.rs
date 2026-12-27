@@ -49,6 +49,8 @@ pub(crate) mod catalog_capabilities;
 mod chat_fork;
 mod child_transcript;
 mod cut_off_turn;
+#[cfg(test)]
+mod cut_off_turn_tests;
 pub(crate) mod file_rewind;
 mod goal;
 mod harness_access;

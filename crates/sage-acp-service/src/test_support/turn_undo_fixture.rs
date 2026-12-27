@@ -64,20 +64,25 @@ impl Fixture {
     }
 
     pub fn turn(&self, id: &str, ordinal: i64) {
+        self.ended_turn(id, ordinal, "completed");
+    }
+
+    pub fn ended_turn(&self, id: &str, ordinal: i64, state: &str) {
         let epoch = self.epoch();
         self.database
             .connection()
             .execute(
                 "INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,
                    client_intent_id,state,delivery_state,revision,created_at,updated_at,terminal_at)
-                 VALUES(?1,?2,?3,'session-a',?6,?4,?1,'completed','correlated',0,?5,?5,?5)",
+                 VALUES(?1,?2,?3,'session-a',?6,?4,?1,?7,'correlated',0,?5,?5,?5)",
                 params![
                     id,
                     self.project.as_str(),
                     self.chat.as_str(),
                     ordinal,
                     10 + ordinal,
-                    epoch
+                    epoch,
+                    state
                 ],
             )
             .unwrap();
@@ -132,6 +137,15 @@ impl Fixture {
     pub fn user_prompt(&self, turn: &str, prompt: &Prompt) {
         let payload =
             serde_json::json!({"kind":"text","payload":prompt.user_payload()}).to_string();
+        self.text(turn, 0, "completed", &payload);
+    }
+
+    pub fn answer(&self, turn: &str, ordinal: i64, lifecycle: &str, text: &str) {
+        let payload = serde_json::json!({"kind":"text","payload":{"text":text}});
+        self.text(turn, ordinal, lifecycle, &payload.to_string());
+    }
+
+    fn text(&self, turn: &str, ordinal: i64, lifecycle: &str, payload: &str) {
         let epoch = self.epoch();
         self.database
             .connection()
@@ -139,7 +153,7 @@ impl Fixture {
                 "INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,
                    origin,kind,lifecycle,payload_json,payload_bytes,payload_digest,revision,
                    created_at,updated_at,terminal_at)
-                 VALUES(?1,?2,?3,'session-a',?1,?4,0,'primary','text','completed',?5,?6,?7,0,1,1,1)",
+                 VALUES(?1||'-'||?8,?2,?3,'session-a',?1,?4,?8,'primary','text',?9,?5,?6,?7,0,1,1,1)",
                 params![
                     turn,
                     self.project.as_str(),
@@ -147,7 +161,9 @@ impl Fixture {
                     epoch,
                     payload,
                     payload.len() as i64,
-                    hex_digest(payload.as_bytes())
+                    hex_digest(payload.as_bytes()),
+                    ordinal,
+                    lifecycle
                 ],
             )
             .unwrap();

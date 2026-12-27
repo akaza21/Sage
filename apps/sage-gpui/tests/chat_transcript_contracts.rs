@@ -1776,6 +1776,60 @@ fn keys_and_selected_text_survive_scrolling_far_away_in_a_long_chat(cx: &mut Tes
 }
 
 #[gpui::test]
+fn a_long_answer_draws_only_what_is_near_and_still_reads_and_copies_as_one(
+    cx: &mut TestAppContext,
+) {
+    let (_folder, rt, mut page) = empty_chat();
+    let section = |nth| {
+        let code = "```rust\nlet a = 1;\n\nlet b = 2;\n```";
+        let words = "Some words about it. ".repeat(12);
+        format!("## Section {nth}\n\n{words}\n\n- one\n- two\n\n### Code\n\n{code}\n\n{words}\n\n")
+    };
+    let sections: String = (1..=40).map(section).collect();
+    let answer = |ordinal, first_line: &str| {
+        let text = format!("{first_line}\n\n{sections}");
+        let said = vec![(None, says(TextRole::Assistant, &text))];
+        turn(&page, ordinal, TurnState::Completed, said)
+    };
+    let drawn_as_one = answer(1, "[x]");
+    let answers = vec![answer(2, "(x)"), drawn_as_one];
+    page.turns = BoundedVec::new("turns", answers).unwrap();
+    let (_state, vcx) = show_chat(cx, rt, page);
+    let scope = SelectionScope::ChatPane(ChatScopeSlot::Primary);
+    let height = |vcx: &mut VisualTestContext, answer| {
+        f32::from(vcx.debug_bounds(answer).unwrap().size.height)
+    };
+    let parts = vcx.read(|cx| RenderedFindRegistry::views_for_item(scope, "item-2-0", cx));
+    let whole = vcx.read(|cx| RenderedFindRegistry::views_for_item(scope, "item-1-0", cx));
+    assert!(parts.len() > 10 && whole.len() == 1, "{}", parts.len());
+    let (in_parts, as_one) = ("md-primary-item-2-0", "md-primary-item-1-0");
+    let heights = [in_parts, as_one].map(|answer| height(vcx, answer));
+    assert!((heights[0] - heights[1]).abs() < 2.0, "{heights:?}");
+
+    let first_top = |vcx: &VisualTestContext| vcx.read(|cx| parts[0].1.read(cx).bounds().top());
+    let answer_top = |vcx: &mut VisualTestContext| vcx.debug_bounds(in_parts).unwrap().top();
+    let (left_at, was_at) = (first_top(vcx), answer_top(vcx));
+    for _ in 0..4 {
+        wheel(vcx, 100.0);
+        settle(vcx);
+    }
+    assert!(answer_top(vcx) > was_at + px(300.0));
+    assert_eq!(first_top(vcx), left_at, "the first part is far away");
+    assert_eq!(height(vcx, in_parts), heights[0]);
+
+    let chat = vcx.debug_bounds("chat-scope-primary").unwrap().center();
+    vcx.simulate_click(chat, Modifiers::none());
+    settle(vcx);
+    vcx.simulate_keystrokes("ctrl-a");
+    settle(vcx);
+    vcx.simulate_keystrokes("ctrl-c");
+    let copied = vcx.update(|_, cx| cx.read_from_clipboard().unwrap().text().unwrap());
+    let headings = copied.matches("Section ").count();
+    assert_eq!((headings, copied.matches("let b = 2;").count()), (40, 40));
+    assert!(copied.starts_with("(x)"));
+}
+
+#[gpui::test]
 fn the_first_drag_in_the_other_chat_of_a_split_selects_its_text(cx: &mut TestAppContext) {
     let (_folder, rt, page) = empty_chat();
     let project = page.project_id.as_str().to_owned();
@@ -2329,8 +2383,10 @@ fn a_message_sent_the_moment_an_answer_stops_or_ends_goes_once_and_alone() {
         codex.wait_turn_complete(&rt, &project, &chat, completed);
     }
     let turns = codex.sent_turns();
-    let sent: Vec<_> = turns[2..].iter().map(|t| &t["input"][0]["text"]).collect();
-    assert_eq!(sent, ["second", "third"]);
+    let sent = |turn: usize| turns[turn]["input"][0]["text"].as_str().unwrap();
+    assert!(sent(2).contains("\nAssistant: half an answer\n") && sent(2).ends_with("\n\nsecond"));
+    assert!(!sent(2).contains("also this"), "{}", sent(2));
+    assert_eq!((sent(3), turns.len()), ("third", 4));
 }
 
 #[test]

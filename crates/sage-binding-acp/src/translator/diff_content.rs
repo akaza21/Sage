@@ -142,7 +142,7 @@ impl StandardAcpTranslator {
                 tool_state: None,
                 payload: NormalizedPayload::file_summary_only(
                     FileChangeFacts {
-                        summary: SafeText::new("fileSummary", operation.describe(&resource))?,
+                        summary: SafeText::new("fileSummary", operation.summary(&resource, path))?,
                         resource,
                         additions: facts.additions,
                         deletions: facts.deletions,
