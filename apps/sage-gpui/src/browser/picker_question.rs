@@ -1,0 +1,119 @@
+//! Asks a page about its open list or calendar, without ever waiting for the page.
+
+use std::sync::mpsc::TryRecvError;
+use std::time::Instant;
+
+use serde_json::{Value, json};
+
+use super::cdp_input::{KeyInputSpec, dispatch_key, finish_input};
+use super::cdp_pipe::IO_TIMEOUT;
+use super::chromium::{CdpError, ChromiumSession, FrameSnapshot};
+use super::find_in_page::ISOLATED_WORLD;
+use super::page_picker::{PagePicker, PickerAsk, PickerStep};
+use super::worker_dispatch::WorkerCtx;
+
+const PICKER_JS: &str = include_str!("page_picker.js");
+
+impl ChromiumSession {
+    fn page(&self) -> (u64, Option<String>) {
+        (
+            self.audio.top_frame_nav_gen,
+            self.audio.last_top_url.clone(),
+        )
+    }
+
+    /// Asks without waiting: a page that is being left answers only when the next one arrives.
+    fn ask_picker(&mut self, step: PickerStep, method: &str, params: Value) {
+        if let Some(before) = self.picker_ask.take() {
+            self.bus.forget_reply(before.id);
+        }
+        let (id, payload) = self
+            .bus
+            .encode_command(Some(&self.session_id), method, params);
+        let reply = self.bus.write_awaiting_reply(id, payload.as_bytes(), false);
+        self.picker_ask = reply.ok().map(|reply| PickerAsk {
+            step,
+            id,
+            reply,
+            since: Instant::now(),
+        });
+    }
+
+    fn call_picker(&mut self, step: PickerStep, world: i64, arguments: &str) {
+        let call = json!({
+            "contextId": world, "expression": format!("({PICKER_JS})({arguments})"),
+            "awaitPromise": true, "returnByValue": true,
+        });
+        self.ask_picker(step, "Runtime.evaluate", call);
+    }
+
+    pub(super) fn read_page_picker(&mut self) {
+        let known = self.audio.top_frame_id.clone();
+        if let Some(frame) = known.or_else(|| self.fetch_top_frame_id().ok()) {
+            let world = json!({ "frameId": frame, "worldName": ISOLATED_WORLD });
+            self.find_frame_id = Some(frame);
+            self.ask_picker(PickerStep::World, "Page.createIsolatedWorld", world);
+        }
+    }
+
+    pub(super) fn answer_page_picker(&mut self, chosen: Option<&Value>) {
+        if let Some(world) = self.find_world_id {
+            let ask = if chosen.is_some() { "choose" } else { "close" };
+            let arguments = format!("'{ask}', {}", json!(chosen));
+            self.call_picker(PickerStep::Answer, world, &arguments);
+        }
+    }
+
+    fn picker_reply(&mut self) -> Option<(PickerStep, Value)> {
+        let ask = self.picker_ask.take()?;
+        let reply = match ask.reply.try_recv() {
+            Err(TryRecvError::Empty) if ask.since.elapsed() < IO_TIMEOUT => {
+                self.picker_ask = Some(ask);
+                return None;
+            }
+            reply => reply.ok().and_then(Result::ok).unwrap_or_default(),
+        };
+        self.bus.forget_reply(ask.id);
+        if ask.step == PickerStep::World
+            && let Some(world) = reply["executionContextId"].as_i64()
+        {
+            self.find_world_id = Some(world);
+            self.call_picker(PickerStep::Read, world, "'read'");
+            return None;
+        }
+        Some((ask.step, reply["result"]["value"].clone()))
+    }
+
+    fn close_field(&mut self) -> Result<Option<FrameSnapshot>, CdpError> {
+        let escape = KeyInputSpec {
+            key: "escape".to_owned(),
+            text: None,
+            modifiers: 0,
+        };
+        dispatch_key(self, &escape)
+    }
+}
+
+impl WorkerCtx {
+    pub(super) fn follow_picker(&self, s: &mut ChromiumSession) -> bool {
+        let has_moved = s.picker_page.as_ref().is_some_and(|at| *at != s.page());
+        if has_moved && s.picker_ask.is_none() {
+            s.read_page_picker();
+        }
+        match s.picker_reply() {
+            Some((PickerStep::Answer, is_open)) if is_open == true => {
+                self.optional_frame(s.close_field())
+            }
+            Some((PickerStep::Answer, _)) => self.optional_frame(finish_input(s, 40)),
+            Some((_, found)) => {
+                let picker = PagePicker::parse(&found);
+                if picker.is_some() || s.picker_page.is_some() {
+                    s.picker_page = picker.is_some().then(|| s.page());
+                    self.ok(|b| b.page_picker = Some(picker));
+                }
+                true
+            }
+            None => true,
+        }
+    }
+}

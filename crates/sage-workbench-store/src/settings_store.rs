@@ -44,6 +44,7 @@ pub(crate) mod remote_hosts;
 pub(crate) mod remote_hosts_types;
 pub(crate) mod review_authorship;
 pub(crate) mod review_snapshots;
+pub(crate) mod right_pane_tabs;
 pub(crate) mod saved_thread_views;
 pub(crate) mod sidebar_enrichment;
 mod single_row;
@@ -123,6 +124,7 @@ impl SettingsStore {
             agent_chat_split::migrate(&migration)?;
             agent_rail_view::migrate(&migration)?;
             agent_panel_preferences::migrate(&migration)?;
+            right_pane_tabs::migrate(&migration)?;
             artifact_preferences::migrate(&migration)?;
             harness_update_check::migrate(&migration)?;
             harness_model_listings::migrate(&migration)?;

@@ -15,6 +15,7 @@ use super::BrowserPane;
 use super::clear_data::{clear_site_data_for_origin, origin_of_url};
 use super::context_menu::PAGE_MENU_ID;
 use super::omnibox::UrlSecurityKind;
+use super::page_picker::PICKER_ID;
 use super::toolbar::{current_security_kind, render_security_icon};
 use crate::ui::{KeyboardStop as _, MenuRow, toast, with_menu_keys, words};
 
@@ -181,6 +182,7 @@ impl BrowserPane {
                 self.nav_history_menu.take().is_some(),
             ),
             (PAGE_MENU_ID, self.page_context_menu.take().is_some()),
+            (PICKER_ID, self.close_page_picker()),
         ];
         let mut closed = false;
         for (key, was) in flags {

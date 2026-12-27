@@ -92,20 +92,30 @@ pub fn ask_for_path(
     title: SharedString,
     cx: &App,
 ) -> impl Future<Output = Result<Option<PathBuf>, String>> + use<> {
+    let answer = ask_for_paths(is_folder, false, title, cx);
+    async move { Ok(answer.await?.into_iter().next()) }
+}
+
+pub fn ask_for_paths(
+    is_folder: bool,
+    multiple: bool,
+    title: SharedString,
+    cx: &App,
+) -> impl Future<Output = Result<Vec<PathBuf>, String>> + use<> {
     let guard = acquire_native_dialog_guard();
     let answer = cx.prompt_for_paths(PathPromptOptions {
         files: !is_folder,
         directories: is_folder,
-        multiple: false,
+        multiple,
         prompt: Some(title),
     });
     async move {
         let _guard = guard;
         let Ok(answer) = answer.await else {
-            return Ok(None);
+            return Ok(Vec::new());
         };
         let paths = answer.map_err(|error| error.to_string())?;
-        Ok(paths.and_then(|paths| paths.into_iter().next()))
+        Ok(paths.unwrap_or_default())
     }
 }
 

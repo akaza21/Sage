@@ -59,10 +59,10 @@ fn with_reason(what_failed: &str, words: &str) -> String {
     }
 }
 
-pub(crate) fn unreachable_remote(error: AppError) -> AppError {
+pub(crate) fn failed_fetch(error: AppError) -> AppError {
     match error {
         AppError::Git(words) if !is_auth_failure(&words) => {
-            AppError::InvalidRequest(with_reason("Git could not reach the remote.", &words))
+            AppError::InvalidRequest(with_reason("Git could not fetch from the remote.", &words))
         }
         error => error,
     }

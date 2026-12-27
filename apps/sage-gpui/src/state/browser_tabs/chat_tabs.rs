@@ -1,7 +1,28 @@
 use gpui::Context;
+use sage_workbench_store::{RightPaneTab, RightPaneTabs};
 
 use super::super::browser_tab_writer::{PersistOp, TabOwner};
 use super::super::{BrowserTabMeta, RightPaneLens, WorkbenchState};
+use crate::runtime::SaveFirst;
+
+fn lasting_tab(lens: RightPaneLens) -> Option<RightPaneTab> {
+    match lens {
+        RightPaneLens::Changes => Some(RightPaneTab::Changes),
+        RightPaneLens::Files => Some(RightPaneTab::Files),
+        RightPaneLens::Artifacts => Some(RightPaneTab::Artifacts),
+        RightPaneLens::Terminal => Some(RightPaneTab::Terminal),
+        RightPaneLens::Browser(_) | RightPaneLens::Subagent(_) | RightPaneLens::NewTab => None,
+    }
+}
+
+fn lens_of(tab: RightPaneTab) -> RightPaneLens {
+    match tab {
+        RightPaneTab::Changes => RightPaneLens::Changes,
+        RightPaneTab::Files => RightPaneLens::Files,
+        RightPaneTab::Artifacts => RightPaneLens::Artifacts,
+        RightPaneTab::Terminal => RightPaneLens::Terminal,
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct ChatRightPaneTabs {
@@ -116,17 +137,13 @@ impl WorkbenchState {
         let shown_before = std::mem::replace(&mut self.chat_right_pane_tabs.shown, owner.clone());
         let stays =
             shown_before.0 == owner.0 && (shown_before.1 == owner.1 || shown_before.1.is_none());
-        if !stays {
+        let is_first = shown_before.1.is_none() && self.right_pane_tabs.is_empty();
+        if !stays || is_first {
             if let Some(chat_id) = shown_before.1 {
                 self.save_right_pane_tabs(chat_id);
             }
-            let saved = owner.1.as_ref().and_then(|chat_id| {
-                let mut saved = self.chat_right_pane_tabs.saved.iter();
-                let at = saved.position(|(id, _, _)| id == chat_id)?;
-                Some(self.chat_right_pane_tabs.saved.remove(at))
-            });
-            let (tabs, lens) = saved
-                .map(|(_, tabs, lens)| (tabs, lens))
+            let (tabs, lens) = (owner.1.as_ref())
+                .and_then(|chat_id| self.take_right_pane_tabs(chat_id))
                 .unwrap_or_default();
             self.right_pane_tabs = tabs;
             self.right_pane_lens = lens.unwrap_or(RightPaneLens::NewTab);
@@ -151,6 +168,50 @@ impl WorkbenchState {
                 .or_else(|| self.right_pane_tabs.last().copied())
                 .unwrap_or(RightPaneLens::NewTab);
         }
+    }
+
+    fn take_right_pane_tabs(
+        &mut self,
+        chat_id: &str,
+    ) -> Option<(Vec<RightPaneLens>, Option<RightPaneLens>)> {
+        let saved = &mut self.chat_right_pane_tabs.saved;
+        if let Some(at) = saved.iter().position(|(id, _, _)| id == chat_id) {
+            let (_, tabs, lens) = saved.remove(at);
+            return Some((tabs, lens));
+        }
+        let kept = self.kept_right_pane_tabs.get(chat_id)?;
+        let tabs = kept.open.iter().copied().map(lens_of).collect();
+        Some((tabs, kept.shown.map(lens_of)))
+    }
+
+    pub(in crate::state) fn right_pane_tabs_to_keep(&mut self) -> Option<SaveFirst> {
+        let ChatRightPaneTabs { shown, saved } = &self.chat_right_pane_tabs;
+        let open_chat = shown.1.as_ref();
+        let open_chat = open_chat.map(|id| (id, &self.right_pane_tabs, Some(self.right_pane_lens)));
+        let mut changed = Vec::new();
+        for (chat_id, tabs, lens) in (saved.iter())
+            .map(|(id, tabs, lens)| (id, tabs, *lens))
+            .chain(open_chat)
+        {
+            let tabs = RightPaneTabs {
+                open: tabs.iter().copied().filter_map(lasting_tab).collect(),
+                shown: lens.and_then(lasting_tab),
+            };
+            let kept = self.kept_right_pane_tabs.get(chat_id);
+            if kept.map_or(!tabs.open.is_empty(), |kept| *kept != tabs) {
+                changed.push((chat_id.clone(), tabs));
+            }
+        }
+        if changed.is_empty() {
+            return None;
+        }
+        self.kept_right_pane_tabs.extend(changed.iter().cloned());
+        let runtime = self.runtime.clone();
+        Some(Box::new(move || {
+            if let Err(error) = runtime.settings().keep_right_pane_tabs(&changed) {
+                tracing::warn!(%error, "the tabs beside the chats could not be saved");
+            }
+        }))
     }
 
     pub(in crate::state) fn save_right_pane_tabs(&mut self, chat_id: String) {

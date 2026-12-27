@@ -52,6 +52,7 @@ pub(super) fn bar_button(
     color: Hsla,
 ) -> Button {
     Button::new(id)
+        .debug_selector(move || id.to_owned())
         .ghost()
         .compact()
         .p_0()

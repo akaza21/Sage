@@ -1021,6 +1021,70 @@ fn agent_lists_only_the_chats_of_the_open_thread(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn open_to_the_side_shows_the_chosen_chat_also_when_only_one_fits(cx: &mut TestAppContext) {
+    let mut bench = open_bench(cx);
+    let project_id = bench.project_id.clone();
+    bench.seed_chats(&project_id, "t", 2);
+    bench.state.update(bench.vcx, |s, cx| {
+        s.select_chat("t-1".to_owned(), cx);
+    });
+    bench.vcx.simulate_resize(size(px(1000.0), px(800.0)));
+    bench.open_threads();
+    bench.click_on_thread("t-2", "surface-more");
+    bench.click("threads-menu-side");
+    let active = |bench: &mut Bench<'_>| bench.read(|s| s.active_chat_id.clone());
+    assert_eq!(active(&mut bench).as_deref(), Some("t-2"));
+    for shown in ["t-1", "t-2"] {
+        bench.click("titlebar-other-chat");
+        assert_eq!(active(&mut bench).as_deref(), Some(shown));
+    }
+    bench.vcx.simulate_resize(size(px(1440.0), px(800.0)));
+    bench.settle();
+    assert!(!bench.shows("titlebar-other-chat"));
+}
+
+#[gpui::test]
+fn the_tabs_beside_each_chat_come_back_after_a_restart(cx: &mut TestAppContext) {
+    use RightPaneLens::{Artifacts, Changes, Files};
+    let mut bench = open_bench(cx);
+    let project_id = bench.project_id.clone();
+    bench.seed_chats(&project_id, "t", 2);
+    let show = |bench: &mut Bench<'_>, chat: &str| {
+        bench.state.update(bench.vcx, |s, cx| {
+            s.open_chat_in_agent(&project_id, chat.to_owned(), cx);
+        });
+        bench.settle();
+    };
+    for (chat, tabs) in [
+        ("t-2", vec![Changes]),
+        ("t-1", vec![Artifacts, Files, Artifacts]),
+    ] {
+        show(&mut bench, chat);
+        for tab in tabs {
+            bench
+                .state
+                .update(bench.vcx, |s, cx| s.open_right_pane_lens(tab, cx));
+        }
+    }
+    bench.vcx.executor().advance_clock(Duration::from_secs(2));
+    bench.settle();
+
+    let rt = bench.rt.clone();
+    bench.state = bench.vcx.new(|_| WorkbenchState::new(rt));
+    let state = bench.state.clone();
+    bench.vcx.update(|w, cx| {
+        w.replace_root(cx, |w, cx| WorkbenchView::new(state, w, cx));
+    });
+    bench.settle();
+    let tabs =
+        |bench: &mut Bench<'_>| bench.read(|s| (s.right_pane_tabs.clone(), s.right_pane_lens));
+    show(&mut bench, "t-1");
+    assert_eq!(tabs(&mut bench), (vec![Artifacts, Files], Artifacts));
+    show(&mut bench, "t-2");
+    assert_eq!(tabs(&mut bench), (vec![Changes], Changes));
+}
+
+#[gpui::test]
 fn new_side_threads_stay_in_their_thread_after_a_restart(cx: &mut TestAppContext) {
     let mut bench = open_bench(cx);
     let project_id = bench.project_id.clone();

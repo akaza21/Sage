@@ -82,6 +82,8 @@ pub(super) struct ChromiumSession {
     pub(super) find_frame_id: Option<String>,
     pub(super) find_world_id: Option<i64>,
     pub(super) console_subscribed: bool,
+    pub(super) picker_page: Option<(u64, Option<String>)>,
+    pub(super) picker_ask: Option<super::page_picker::PickerAsk>,
     pub(super) pending_console: Vec<(String, String)>,
 }
 
@@ -106,7 +108,10 @@ impl ChromiumSession {
     ) -> Result<Self, String> {
         let bus = target.bus();
         let session_id = target.session_id().to_owned();
-        bus.watch_dialogs(&session_id, pane);
+        bus.watch_dialogs(&session_id, pane.clone());
+        if sandbox.is_none() {
+            bus.watch_file_choosers(&session_id, pane);
+        }
         let popup_host = target.shared_host_and_target();
         let (popup_rx, target_destroyed) = popup_host
             .as_ref()
@@ -132,6 +137,8 @@ impl ChromiumSession {
             dark_mode,
             screencast_active: false,
             frozen: false,
+            picker_page: None,
+            picker_ask: None,
             capture_count: Arc::default(),
             input_frame_due: None,
             last_title_poll: None,
@@ -234,6 +241,10 @@ impl ChromiumSession {
                 "Target.setAutoAttach",
                 json!({ "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true }),
             );
+            self.send_cdp_async(
+                "Page.setInterceptFileChooserDialog",
+                json!({ "enabled": true }),
+            )?;
             self.audio
                 .install_initial_probe(&self.bus, &self.session_id);
         }

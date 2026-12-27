@@ -16,6 +16,8 @@ use super::started_navigation::{NavOutcome, StartedNavigation};
 use super::warm_start::{WorkerBatch, WorkerCommand, WorkerOutbox};
 
 const MAX_QUEUED_CMDS: usize = 64;
+const STARTED_NAV_POLL: Duration = Duration::from_millis(50);
+const PICKER_POLL: Duration = Duration::from_millis(10);
 const SCREENCAST_RETRY_BACKOFF: Duration = Duration::from_secs(2);
 
 pub(super) fn enqueue_worker_command(
@@ -208,7 +210,13 @@ impl WorkerCtx {
         }
     }
 
-    fn optional_frame(&self, res: Result<Option<FrameSnapshot>, CdpError>) -> bool {
+    /// How long the worker sleeps while the page owes it an answer.
+    pub(super) fn answer_poll(&self, s: &ChromiumSession) -> Option<Duration> {
+        let is_opening = self.started_nav.is_some().then_some(STARTED_NAV_POLL);
+        s.picker_ask.as_ref().map(|_| PICKER_POLL).or(is_opening)
+    }
+
+    pub(super) fn optional_frame(&self, res: Result<Option<FrameSnapshot>, CdpError>) -> bool {
         match res {
             Err(e) => self.unit(0, Err(e)),
             res => self.input_frame(0, res),
@@ -285,7 +293,13 @@ impl WorkerCtx {
                 y,
                 click_count,
                 capture,
-            } => self.input_frame(seq, s.pointer_event(kind, x, y, click_count, capture)),
+            } => {
+                let res = s.pointer_event(kind, x, y, click_count, capture);
+                if kind == "mouseReleased" {
+                    s.read_page_picker();
+                }
+                self.input_frame(seq, res)
+            }
             C::SaveLinkAs(href) => {
                 if let Some(tab) = s.audio.top_frame_id.as_deref() {
                     super::downloads_ops::note_link_to_save_as(tab);
@@ -297,7 +311,19 @@ impl WorkerCtx {
                     b.new_tab_urls.extend(url);
                 }
             }),
-            C::Key(spec) => self.input_frame(seq, dispatch_key(s, &spec)),
+            C::Key(spec) => {
+                let may_open = matches!(&*spec.key, "enter" | "space" | "down" | "up" | "f4");
+                let res = dispatch_key(s, &spec);
+                if may_open || s.picker_page.is_some() {
+                    s.read_page_picker();
+                }
+                self.input_frame(seq, res)
+            }
+            C::AnswerPicker(chosen) => {
+                s.picker_page = None;
+                s.answer_page_picker(chosen.as_ref());
+                true
+            }
             C::InsertText(text) => self.input_frame(seq, insert_text(s, &text)),
             C::ReadSelection(intent) => self.answer(seq, s.read_sandbox_selection(), |b, text| {
                 b.sandbox_selections.push((intent, text));

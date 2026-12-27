@@ -18,8 +18,10 @@ use super::BrowserPane;
 use super::actions::is_primary_chord;
 use super::chromium::{CdpError, ChromiumSession, FrameSnapshot};
 pub use super::viewport_hygiene::SandboxAnnotationMark;
-use super::viewport_hygiene::{HOVER_MOVE_INTERVAL_MS, HoverMoveDecision, decide_hover_move};
-use super::warm_start::{SelectionIntent, WorkerCommand};
+use super::viewport_hygiene::{
+    HOVER_MOVE_INTERVAL_MS, HoverMoveDecision, SelectionIntent, decide_hover_move,
+};
+use super::warm_start::WorkerCommand;
 use crate::ui::copy_and_toast;
 
 /// Longest selection (in chars) the bridge forwards to the clipboard or an annotation quote.

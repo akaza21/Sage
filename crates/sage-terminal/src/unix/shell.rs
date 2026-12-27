@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::types::TerminalError;
+use crate::types::{ShellFault, TerminalError};
 
 const ENV_VALUE_BYTES: usize = 8_192;
 const ENV_TOTAL_BYTES: usize = 16_384;
@@ -18,22 +18,40 @@ pub(super) struct LoginShell {
     pub(super) executable: PathBuf,
 }
 
+const USUAL_SHELLS: [&str; 3] = if cfg!(target_os = "macos") {
+    ["/bin/zsh", "/bin/bash", "/bin/sh"]
+} else {
+    ["/bin/bash", "/usr/bin/bash", "/bin/sh"]
+};
+
 pub(super) fn login_shell() -> Result<LoginShell, TerminalError> {
-    let declared = PathBuf::from(std::env::var_os("SHELL").ok_or(TerminalError::Backend)?);
-    if !declared.is_absolute() {
-        return Err(TerminalError::Backend);
+    login_shell_from(std::env::var_os("SHELL"))
+}
+
+fn login_shell_from(declared: Option<OsString>) -> Result<LoginShell, TerminalError> {
+    match declared.filter(|shell| !shell.is_empty()) {
+        Some(declared) => usable_shell(declared.into()),
+        None => USUAL_SHELLS
+            .iter()
+            .find_map(|shell| usable_shell(shell.into()).ok())
+            .ok_or(TerminalError::Shell(ShellFault::Missing)),
     }
-    let executable = declared
-        .canonicalize()
-        .map_err(|_| TerminalError::Backend)?;
-    let metadata = executable.metadata().map_err(|_| TerminalError::Backend)?;
+}
+
+fn usable_shell(declared: PathBuf) -> Result<LoginShell, TerminalError> {
+    if !declared.is_absolute() {
+        return Err(TerminalError::Shell(ShellFault::NotAFullPath));
+    }
+    let missing = |_| TerminalError::Shell(ShellFault::Missing);
+    let executable = declared.canonicalize().map_err(missing)?;
+    let metadata = executable.metadata().map_err(missing)?;
     if !metadata.is_file() || metadata.permissions().mode() & 0o111 == 0 {
-        return Err(TerminalError::Backend);
+        return Err(TerminalError::Shell(ShellFault::NotAProgram));
     }
     match std::fs::read_to_string("/etc/shells") {
         Ok(listed) if listed_shell(&listed, &declared, &executable) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        _ => return Err(TerminalError::Backend),
+        _ => return Err(TerminalError::Shell(ShellFault::NotListed)),
     }
     Ok(LoginShell {
         declared,
@@ -135,6 +153,22 @@ fn environment_from(
 mod tests {
     use super::*;
     use std::os::unix::ffi::OsStringExt;
+
+    #[test]
+    fn a_missing_shell_falls_back_and_an_unusable_one_says_why() {
+        for unset in [None, Some(OsString::new())] {
+            assert!(login_shell_from(unset).unwrap().declared.is_absolute());
+        }
+        for (declared, fault) in [
+            ("bash", ShellFault::NotAFullPath),
+            ("/no/such/shell", ShellFault::Missing),
+            ("/etc/passwd", ShellFault::NotAProgram),
+            ("/bin/ls", ShellFault::NotListed),
+        ] {
+            let refused = login_shell_from(Some(declared.into())).err();
+            assert_eq!(refused, Some(TerminalError::Shell(fault)), "{declared}");
+        }
+    }
 
     #[test]
     fn unix_shell_allowlist_and_env_bounds_fail_closed() {
