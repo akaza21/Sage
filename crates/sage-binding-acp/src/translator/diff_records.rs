@@ -360,7 +360,10 @@ impl StandardAcpTranslator {
             },
         };
         let facts = FileChangeFacts {
-            summary: SafeText::new("fileSummary", operation.describe(&resource))?,
+            summary: SafeText::new(
+                "fileSummary",
+                operation.summary(&resource, &record.bound_path),
+            )?,
             resource,
             additions: record.facts.additions,
             deletions: record.facts.deletions,

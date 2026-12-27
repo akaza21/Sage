@@ -402,3 +402,17 @@ fn a_subagents_report_that_repeats_its_last_words_shows_once() {
         assert_eq!(answers.count(), shown, "{events:?}");
     }
 }
+
+#[test]
+fn an_edit_outside_the_project_names_the_file_without_its_folders() {
+    let events = replay_frames([
+        json!({"type":"assistant","message":{"id":"msg","role":"assistant","content":[
+            {"type":"tool_use","id":"edit","name":"Edit","input":{
+                "file_path":"/home/someone/notes.md","old_string":"a","new_string":"b"}}]}}),
+        json!({"type":"user","message":{"role":"user","content":[
+            {"type":"tool_result","tool_use_id":"edit","content":"done"}]}}),
+    ]);
+    let shown = format!("{events:?}");
+    assert!(shown.contains("notes.md"), "{shown}");
+    assert!(!shown.contains("someone"), "{shown}");
+}

@@ -20,7 +20,7 @@ pub use capability::offers_prompt_capability;
 pub use capability::{CapabilitySnapshotV1, GoalCapabilities};
 pub use error_kind::{AuthExpired, ErrorKind, ErrorReason};
 pub use file_change::FileChangeOperation;
-pub use file_change::{FileChangeFacts, line_delta};
+pub use file_change::{FileChangeFacts, line_delta, outside_file};
 pub use rewind::{RewindCapability, RewindEffects, RewindTargets};
 pub use tool_category::ToolCategory;
 pub use tool_detail::{MAX_WEB_SOURCES, TextPhase, ToolDetail, WebSource};

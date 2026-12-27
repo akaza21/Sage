@@ -874,13 +874,13 @@ async fn codex_patches_that_delete_create_and_move_files_keep_the_turn() {
     );
     let finished = files[1..].iter().map(|(summary, lifecycle)| {
         assert_eq!(*lifecycle, ItemLifecycle::Completed);
-        summary.as_str()
+        summary.lines().next().unwrap()
     });
     assert_eq!(
         finished.collect::<Vec<_>>(),
         [
-            "Deleted file",
-            "Deleted file",
+            "Deleted long.txt",
+            "Deleted outside.txt",
             "Deleted old.txt",
             "Created old.txt",
             "Edited new.txt",
