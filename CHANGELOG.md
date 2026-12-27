@@ -115,6 +115,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The line that names a missing answer stands beside the buttons of a question, so they no longer move. On Now, the same notice shows once.
 - Opening or closing "Worked for", a command group or a list of files keeps the row under the pointer. Before, at the end of a chat, a second click could land on something else.
 - `Alt+Left` and `Alt+Right` in the browser go back and forward on the page. Before, they left the chat.
 - `Ctrl/Cmd` with `+`, `-` and `0` zoom the page in the browser.

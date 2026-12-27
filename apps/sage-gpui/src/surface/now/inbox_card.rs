@@ -270,7 +270,12 @@ impl InboxCard {
         };
         match decision {
             Ok(decision) => self.send(decision, None, Some(index), by_number, cx),
-            Err(message) => toast(&self.state, message, true, cx),
+            Err(message) => {
+                let shown = &self.state.read(cx).toasts;
+                if !shown.iter().any(|toast| toast.message == message) {
+                    toast(&self.state, message, true, cx);
+                }
+            }
         }
     }
 

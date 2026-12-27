@@ -208,7 +208,12 @@ pub(super) fn render_question_card(
             .role(Role::Alert)
             .into_any_element()
     });
-    let actions = action_row(field.or(beside), dismiss, submit, sending, palette);
+    let leading = field.or(beside);
+    let (beside, missing) = match leading {
+        None => (missing.map(|missing| div().child(missing)), None),
+        leading => (leading, missing),
+    };
+    let actions = action_row(beside, dismiss, submit, sending, palette);
     RequestFrame {
         selector: "perm-card-question",
         question,
