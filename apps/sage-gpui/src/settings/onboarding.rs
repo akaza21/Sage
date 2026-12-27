@@ -3,10 +3,11 @@ mod launch;
 mod welcome;
 
 use gpui::{
-    AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
-    Window, div, prelude::FluentBuilder as _, px, relative,
+    AppContext as _, Context, Div, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    MouseButton, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Task, Window, div, prelude::FluentBuilder as _, px, relative,
 };
+use gpui_base::FocusTrapElement as _;
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::scroll::ScrollableElement as _;
@@ -20,7 +21,7 @@ use super::voice::VoiceRuntimeStatus;
 use crate::back_button::BackButton;
 use crate::state::WorkbenchState;
 use crate::theme::{SagePalette, sage_icon};
-use crate::ui::outlined_button;
+use crate::ui::{first_click, outlined_button};
 
 #[derive(Clone, Copy, PartialEq, PartialOrd)]
 enum Step {
@@ -37,6 +38,7 @@ const STEPS: [(Step, &str); 3] = [
 
 pub(crate) struct OnboardingView {
     state: Entity<WorkbenchState>,
+    focus: FocusHandle,
     step: Step,
     device_input: Entity<InputState>,
     ui_appearance: UiAppearance,
@@ -49,6 +51,7 @@ pub(crate) struct OnboardingView {
 impl OnboardingView {
     pub(crate) fn new(
         state: Entity<WorkbenchState>,
+        focus: FocusHandle,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -62,6 +65,7 @@ impl OnboardingView {
         let state_changed = cx.observe(&state, |_, _, cx| cx.notify());
         let mut view = Self {
             state,
+            focus,
             step: Step::Welcome,
             device_input,
             ui_appearance: UiAppearance::default(),
@@ -222,15 +226,16 @@ impl OnboardingView {
             None => ("onboard-start", "Start using Sage", IconName::Check),
         };
         let right = Button::new(id)
+            .debug_selector(move || id.to_owned())
             .primary()
             .small()
             .h(px(28.0))
             .icon(icon)
             .label(label)
-            .on_click(cx.listener(move |this, _, _, cx| match next {
+            .on_click(first_click(cx.listener(move |this, _, _, cx| match next {
                 Some(step) => this.set_step(step, cx),
                 None => this.finish(cx),
-            }));
+            })));
         h_flex()
             .px(px(20.0))
             .py(px(12.0))
@@ -288,5 +293,6 @@ impl Render for OnboardingView {
                 ),
             )
             .child(self.render_footer(palette, cx))
+            .focus_trap("onboarding-focus", &self.focus)
     }
 }

@@ -176,7 +176,7 @@ impl ChangeRows<'_> {
         let (rail, cancel) = (cx.entity(), cx.entity());
         let (root_id, row_id) = (self.root_id.to_owned(), id.to_owned());
         let buttons = confirm_buttons(
-            id,
+            &format!("{id}-question"),
             label,
             p,
             Some(&self.git.question_focus),

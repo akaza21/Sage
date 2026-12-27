@@ -121,6 +121,15 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Pasting or typing a very long line no longer locks the file. A file that opens with lines over 64 KiB is still shown read-only first, with `Edit Anyway`. Its long lines wrap, so typing stays quick.
 - A language server stops 3 minutes after its project was last shown. In Auto it starts again when you return, in On demand when you start it. Before, it kept its memory until the Editor was closed.
 - Keys pressed while Problems is in front no longer reach the terminal behind it. Output keeps following Git after the panel was closed, and a project first opened behind Output gets its shell when the terminal is shown.
+- A note on a pull request goes to a thread of the open project. Before, it could start work in another project that has the same repository. If only another project has a thread for the pull request, the box names that project before you send.
+- The welcome setup stays open when you click beside it or double-click `Continue`, and `Tab` stays inside it. Before, a stray click ended the setup for good, and the keyboard worked the page behind it.
+- The keys of Threads, Projects, Recents and the Archive work after a click on an empty part of the page. Before, `/` and the arrow keys did nothing until you opened the page again. An answer you click at the top of the window leaves the keyboard on the page, too.
+- A pull that cannot reach the remote says so. Before, it blamed the history.
+- A thread whose agent is chosen but that has not run yet can move to another project.
+- Latest update on the Threads page shows the newest answer. Before, unsent text in a side thread hid it.
+- A thread whose message could not be sent stays in the Inbox after a restart, with its words and the error.
+- The heading of a note on a change can be read in a narrow window. It stands above the text and wraps, and the box is wider.
+- Screen readers find Cancel in the question before changes are discarded in Source Control.
 - A Claude chat goes on after Claude Code has updated itself, and still knows what was said. Before, its next message failed, and the one after that waited until Sage was started again. A turn you undid just before an update stays undone.
 - A project takes new threads until it holds 512, archived ones included. Before, it refused every new one at 64 threads that weren't archived.
 - An answer shows while it is being written. Before, only its first line showed until it was finished.

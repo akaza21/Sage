@@ -2,14 +2,15 @@ use std::collections::HashMap;
 
 use gpui::{
     AnyElement, Context, Div, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, prelude::FluentBuilder as _, px,
+    MouseButton, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use super::menu_item::menu_item;
 use super::page::{page_column, page_error, page_frame, page_note, row_text, threads_error};
+use super::page_keyboard::keep_keyboard;
 use super::row_list::{ListPage, RowList};
 use super::threads::Inputs;
 use super::threads::filter::ThreadFilter;
@@ -286,6 +287,7 @@ impl Render for ProjectsPage {
         let threads_error = threads_error("surface-projects-threads", &self.state, palette, cx);
         page_frame("projects", "Projects", Some(new_project), palette)
             .on_key_down(cx.listener(Self::on_key_down))
+            .on_mouse_down(MouseButton::Left, cx.listener(keep_keyboard))
             .map(|page| {
                 if self.projects.is_empty() && loaded && error.is_none() {
                     page.child(page_column(

@@ -1,16 +1,14 @@
 //! The comment on lines of a diff: the `+` beside them, its box, and where it is sent.
 
-use gpui::{
-    AnyElement, Context, Entity, FontWeight, SharedString, Subscription, Window, div, prelude::*,
-    px,
-};
+use gpui::{AnyElement, Context, Entity, SharedString, Subscription, Window, div, prelude::*, px};
 use gpui_component::input::{Input, InputEvent};
 use gpui_component::tooltip::Tooltip;
-use gpui_component::{Sizable as _, h_flex, v_flex};
+use gpui_component::{Sizable as _, StyledExt as _, h_flex, v_flex};
 
 use crate::state::LINE_COMMENT_LABEL;
 use crate::state::citation_format::line_comment_text;
 use crate::theme::{SagePalette, harness_mark};
+use crate::ui::words;
 
 use super::diff_render::GUTTER_PX;
 use super::diff_surface::{DiffHost, DiffSurface};
@@ -95,7 +93,11 @@ pub(crate) fn submit_inline_comment<V: DiffHost>(
     let reader = host.note_reader().cloned();
     let is_taken = host.workbench().clone().update(cx, |state, cx| {
         if let Some(reader) = reader {
-            state.push_toast(format!("Note goes to “{}”.", reader.title), false);
+            let elsewhere = reader.elsewhere.as_deref().unwrap_or_default();
+            state.push_toast(
+                format!("Note goes to “{}”{elsewhere}.", reader.title),
+                false,
+            );
             let message = line_comment_text(&place, body);
             state.reply_to_thread(&reader.project_id, &reader.chat_id, message, cx);
         } else {
@@ -157,9 +159,15 @@ pub(crate) fn render_inline_comment_box<V: DiffHost>(
     let lines = format!("Line{s} {}", lines.replace('-', "–"));
     let lines_changed = comment.is_some_and(LineComment::lines_changed);
     let reader = host.note_reader();
-    let hint = match reader {
+    let heading = match reader {
         _ if lines_changed => format!("{lines} · these lines changed"),
-        Some(reader) => format!("Note for {} · {lines} · {}", reader.agent, reader.title),
+        Some(reader) => {
+            let (agent, place) = (
+                &reader.agent,
+                reader.elsewhere.as_deref().unwrap_or_default(),
+            );
+            format!("Note for {agent}{place} · {lines} · {}", reader.title)
+        }
         None if V::IS_REVIEWED => format!("{lines} · review"),
         None => format!("{lines} · agent"),
     };
@@ -169,7 +177,7 @@ pub(crate) fn render_inline_comment_box<V: DiffHost>(
     let vw = host.diff_surface().viewport_w.get();
     let vw = if vw > 0.0 { vw } else { 540.0 };
     let indent = if vw < 380.0 { 8.0 } else { 44.0 };
-    let box_w = (vw - indent - 12.0).clamp(200.0, 480.0);
+    let box_w = (vw - indent - 12.0).clamp(200.0, 720.0);
     let eid = ent.entity_id();
     let (e_escape, e_cancel, e_send) = (ent.clone(), ent.clone(), ent.clone());
     let button = |id: &'static str, label: &'static str, aria_label: &'static str| {
@@ -178,22 +186,26 @@ pub(crate) fn render_inline_comment_box<V: DiffHost>(
             .h(px(26.0))
             .px(px(10.0))
             .rounded(px(7.0))
+            .border_1()
             .cursor_pointer()
-            .text_xs()
+            .text_size(px(12.0))
+            .font_medium()
             .flex_shrink_0()
             .role(gpui::Role::Button)
             .aria_label(aria_label)
             .child(label)
     };
-    v_flex()
-        .my(px(6.0))
-        .ml(px(indent))
+    let card = v_flex()
+        .debug_selector(|| "diff-comment-box".into())
         .w(px(box_w))
+        .px(px(14.0))
+        .py(px(12.0))
+        .gap(px(8.0))
         .overflow_hidden()
-        .rounded(px(10.0))
-        .bg(p.composer)
+        .rounded(px(12.0))
+        .bg(p.surface_elevated)
         .border_1()
-        .border_color(p.accent)
+        .border_color(p.hairline_strong)
         .capture_key_down(move |event, _, cx| {
             if event.keystroke.key == "escape" {
                 e_escape.update(cx, |host, cx| {
@@ -204,51 +216,59 @@ pub(crate) fn render_inline_comment_box<V: DiffHost>(
             }
         })
         .child(
-            div().px(px(10.0)).pt(px(8.0)).pb(px(4.0)).child(
-                Input::new(&host.diff_surface().comment_input)
-                    .small()
-                    .appearance(false),
-            ),
-        )
-        .child(
             h_flex()
-                .gap(px(6.0))
-                .px(px(10.0))
-                .pb(px(8.0))
-                .pt(px(2.0))
-                .children(reader.map(|reader| harness_mark(&reader.mark, 13.0, &p)))
+                .items_start()
+                .gap(px(7.0))
+                .children(reader.map(|reader| {
+                    let mark = harness_mark(&reader.mark, 13.0, &p);
+                    h_flex().h(px(18.0)).flex_shrink_0().child(mark)
+                }))
                 .child(
-                    div()
+                    words(12.0, p.text_muted, heading)
+                        .debug_selector(|| "diff-comment-heading".into())
                         .flex_1()
                         .min_w_0()
-                        .truncate()
-                        .text_size(px(11.5))
-                        .text_color(p.text_muted)
-                        .when(lines_changed, |hint| {
-                            let hint = hint.text_color(p.warning);
-                            hint.debug_selector(|| "diff-comment-lines-changed".into())
-                        })
-                        .child(hint),
-                )
-                .child(
-                    button("diff-comment-cancel", "Cancel", "Cancel line comment")
-                        .text_color(p.text_secondary)
-                        .hover(move |s| s.bg(p.row_hover))
-                        .on_click(move |_, window, cx| {
-                            e_cancel.update(cx, |host, cx| drop_comment(host, window, cx));
-                        }),
-                )
-                .child(
-                    button("diff-comment-submit", submit, submit)
-                        .debug_selector(|| "diff-comment-submit".into())
-                        .px(px(12.0))
-                        .bg(p.accent)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.text_inverse)
-                        .on_click(move |_, w, cx| {
-                            e_send.update(cx, |v, cx| submit_inline_comment(v, w, cx));
+                        .line_height(px(18.0))
+                        .when(lines_changed, |heading| {
+                            let heading = heading.text_color(p.warning);
+                            heading.debug_selector(|| "diff-comment-lines-changed".into())
                         }),
                 ),
         )
+        .child(
+            Input::new(&host.diff_surface().comment_input)
+                .small()
+                .px_0()
+                .appearance(false),
+        )
+        .child(
+            h_flex()
+                .gap(px(8.0))
+                .child(
+                    button("diff-comment-submit", submit, submit)
+                        .debug_selector(|| "diff-comment-submit".into())
+                        .border_color(p.text_primary)
+                        .bg(p.text_primary)
+                        .text_color(p.text_inverse)
+                        .hover(|s| s.opacity(0.85))
+                        .on_click(move |_, w, cx| {
+                            e_send.update(cx, |v, cx| submit_inline_comment(v, w, cx));
+                        }),
+                )
+                .child(
+                    button("diff-comment-cancel", "Cancel", "Cancel line comment")
+                        .border_color(p.hairline_strong)
+                        .bg(p.row_selected)
+                        .text_color(p.text_primary)
+                        .hover(move |s| s.bg(p.fill_soft))
+                        .on_click(move |_, window, cx| {
+                            e_cancel.update(cx, |host, cx| drop_comment(host, window, cx));
+                        }),
+                ),
+        );
+    div()
+        .py(px(6.0))
+        .pl(px(indent))
+        .child(card)
         .into_any_element()
 }

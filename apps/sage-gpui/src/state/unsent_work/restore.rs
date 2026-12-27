@@ -3,8 +3,8 @@ use std::collections::{HashMap, HashSet};
 use sage_host_protocol::id::{HostId, HostInstanceId};
 
 use super::{
-    ATTACHMENT, CHIP, COMMIT_MESSAGE, HOST, QUEUED, TARGET, TEXT, TEXT_TYPED_DURING_SEND, UNKNOWN,
-    body,
+    ATTACHMENT, CHIP, COMMIT_MESSAGE, HOST, QUEUED, SEND_ERROR, TARGET, TEXT,
+    TEXT_TYPED_DURING_SEND, UNKNOWN, body,
 };
 use crate::state::{DRAFT_CHAT_KEY, NEW_THREAD_KEY, WorkbenchState};
 
@@ -202,6 +202,8 @@ impl WorkbenchState {
             self.restore_new_thread_target(host_id, body);
         } else if part == TARGET {
             self.restore_unsent_agent(chat, body);
+        } else if part == SEND_ERROR {
+            self.keep_send_error(chat, body.to_owned());
         } else if part == TEXT || part == TEXT_TYPED_DURING_SEND {
             let draft = self.composer_drafts.entry(chat).or_default();
             if !draft.is_empty() {

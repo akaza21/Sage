@@ -4,6 +4,7 @@ mod host_popover;
 mod menu_item;
 mod now;
 mod page;
+mod page_keyboard;
 mod page_menu;
 mod peek;
 mod projects;

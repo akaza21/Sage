@@ -279,4 +279,8 @@ fn the_last_commit_is_amended_or_undone_only_until_it_is_pushed() {
     for error in [pulled, sync().unwrap_err().to_string()] {
         assert!(error.contains("both have new commits"), "{error}");
     }
+    git(&["remote", "set-url", "origin", "/no/such/place"]);
+    let unreachable = pull(&repository.run(pull_fast_forward(ws)).unwrap_err());
+    let expected = "Git could not reach the remote. Git says: ";
+    assert!(unreachable.starts_with(expected), "{unreachable}");
 }

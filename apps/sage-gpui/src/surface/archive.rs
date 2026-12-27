@@ -1,12 +1,13 @@
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _,
-    IntoElement, KeyDownEvent, ParentElement as _, Render, SharedString, Styled as _, Subscription,
-    Window, px,
+    IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render, SharedString, Styled as _,
+    Subscription, Window, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{Icon, IconName, h_flex};
 
 use super::page::{page_column, page_frame, page_note, row_text, search_field};
+use super::page_keyboard::keep_keyboard;
 use super::row_list::{ListPage, RowList};
 use crate::agent::{
     archived_place, confirm_delete_label, delete_archived_chat_confirmed, restore_archived_chat,
@@ -231,6 +232,7 @@ impl Render for ArchivePage {
         page_frame("archive", "Archived threads", None::<Icon>, palette)
             .on_key_down(cx.listener(Self::on_escape))
             .on_key_down(cx.listener(Self::on_key_down))
+            .on_mouse_down(MouseButton::Left, cx.listener(keep_keyboard))
             .child(page_column(tools).flex_shrink_0())
             .children(none.map(|line| page_column(page_note(line, palette)).flex_shrink_0()))
             .child(self.render_list("surface-archive", "Archived threads", None, cx))

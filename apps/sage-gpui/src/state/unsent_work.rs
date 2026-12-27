@@ -31,6 +31,7 @@ const QUEUED: &str = "queued:";
 const SENDING: &str = "sending";
 const TARGET: &str = "target";
 const HOST: &str = "host";
+const SEND_ERROR: &str = "error";
 const COMMIT_MESSAGE: &str = "commit:";
 const UNKNOWN: u64 = 0;
 const TOO_LARGE: &str =
@@ -398,6 +399,12 @@ impl WorkbenchState {
                     (saved_chat.clone(), TARGET.to_owned()),
                     Part::Text(target.into()),
                 ));
+            }
+            if parts.len() > first
+                && let Some(error) = self.last_send_errors.get(chat)
+            {
+                let part = (saved_chat.clone(), SEND_ERROR.to_owned());
+                parts.push((part, Part::Text(error.into())));
             }
             if parts.len() > first
                 && let sage_host_protocol::id::HostId::Remote(iid) = self.host_id_for_chat(chat)
