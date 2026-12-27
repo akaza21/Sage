@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use gpui::Context;
 use sage_acp_protocol::intent::PageCursor;
 use sage_domain::repository::FileChange;
+use sage_host_protocol::id::HostId;
 use sage_workbench_store::NotificationPreference;
 
 use super::WorkbenchState;
@@ -77,14 +78,14 @@ pub(super) struct AsyncRefreshState {
 }
 
 impl AsyncRefreshState {
-    pub(super) fn snapshot_replaced(&mut self) {
+    pub(super) fn snapshot_replaced(&mut self, host_id: HostId) {
         self.rail_refresh_gen = self.rail_refresh_gen.wrapping_add(1);
         self.rail_refresh_in_flight = false;
         if let Some(replaced_read) = self.rail_refresh_task.take() {
             replaced_read.detach();
         }
         self.last_rail_refresh = Some(Instant::now());
-        self.threads.all_changed();
+        self.threads.host_changed(host_id);
     }
 }
 

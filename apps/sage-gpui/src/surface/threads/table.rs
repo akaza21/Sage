@@ -83,21 +83,23 @@ impl TableThread {
         let result = || details?.result.clone();
         if let Some(question) = &self.question {
             question.clone()
+        } else if let Some(known) = result() {
+            known
         } else if state
             .thread_load_error(&self.row.thread.thread_id)
             .is_some()
         {
             "Couldn't load the latest update".into()
         } else if self.status == Some(Status::Running) {
-            result().unwrap_or_else(|| "Working…".into())
+            "Working…".into()
         } else {
             let unsent_side_text = || {
                 let mut side_chats = self.row.side_chats.iter();
                 side_chats.find_map(|side| state.unsent_side_text(side))
             };
             let draft = || state.typed_text(&self.row.thread.thread_id);
-            result()
-                .or_else(|| unsent_side_text().map(Into::into))
+            unsent_side_text()
+                .map(Into::into)
                 .or_else(|| {
                     let never_sent = self.row.rail.is_none() && !self.done && self.row.ever_loaded;
                     never_sent.then(|| match first_line(&draft()) {

@@ -52,7 +52,7 @@ impl WorkbenchState {
             incoming.chat_pages.remove(cid);
         }
         self.restore_active_host_workspace(incoming);
-        self.async_refresh.threads.all_changed();
+        self.async_refresh.threads.host_changed(target);
         if let HostId::Remote(iid) = outgoing_id
             && self.runtime.is_remote_host_connected(iid)
         {
@@ -108,7 +108,7 @@ impl WorkbenchState {
         entry.bootstrap_loaded = true;
         entry.bootstrap_error = None;
         entry.rail_dirty = true;
-        self.async_refresh.threads.all_changed();
+        self.async_refresh.threads.host_changed(host_id);
     }
 
     pub fn select_or_connect_saved_host(&mut self, host_id: String, cx: &mut Context<Self>) {
@@ -285,7 +285,7 @@ impl WorkbenchState {
             }
             self.open_requests.replace_list(open_reqs.into());
             self.reconcile_remote_browser_tabs(iid, &snap.active_browser_tabs, cx);
-            self.async_refresh.threads.all_changed();
+            self.async_refresh.threads.host_changed(target);
             self.ensure_thread_list(cx);
         } else {
             if matches!(

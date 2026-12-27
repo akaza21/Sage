@@ -44,36 +44,41 @@ pub(super) async fn load_threads(
         .update(cx, |state, cx| {
             let list = &mut state.async_refresh.threads.list;
             list.started_at = Some(cx.background_executor().now());
-            let changed = list.take_stale();
+            let stale = list.take_stale();
             let chosen = state.active_host_id();
             let mut read_now = vec![HostId::Local];
             if chosen.is_remote() && state.is_host_connected(&chosen) {
                 read_now.push(chosen);
             }
-            if changed.is_none() || !read_now.contains(&chosen) {
+            if stale.all || !stale.hosts.is_empty() || !read_now.contains(&chosen) {
                 state.show_kept_threads(&read_now, cx);
             }
             let list = &state.async_refresh.threads.list;
             let on_host = |host_id: HostId| {
-                changed.as_ref().map(|ids| {
-                    let elsewhere = |id: &&String| {
-                        list.row_of_chat(id)
-                            .is_some_and(|row| row.host_id != host_id)
-                    };
-                    let ids = ids.iter().filter(|id| !elsewhere(id));
-                    ids.cloned().collect::<Vec<_>>()
-                })
+                let elsewhere = |id: &&String| {
+                    let mut rows = list.rows.iter().filter(|row| row.thread.thread_id == **id);
+                    rows.clone().next().is_some() && rows.all(|row| row.host_id != host_id)
+                };
+                let ids = stale.threads.iter().filter(|id| !elsewhere(id));
+                (!stale.covers(host_id)).then(|| ids.cloned().collect::<Vec<_>>())
             };
             let hosts = read_now.into_iter().map(|host| (host, on_host(host)));
             hosts.collect::<Vec<_>>()
         })
         .map_err(closed)?;
+    let reads: Vec<_> = to_read
+        .into_iter()
+        .filter(|(_, only)| only.as_ref().is_none_or(|ids| !ids.is_empty()))
+        .map(|(host_id, only)| {
+            let (state, runtime) = (state.clone(), runtime.clone());
+            let read = cx
+                .spawn(async move |cx| load_threads_of(host_id, only, &state, &runtime, cx).await);
+            (host_id, read)
+        })
+        .collect();
     let mut failed = None;
-    for (host_id, only) in to_read {
-        if only.as_ref().is_some_and(Vec::is_empty) {
-            continue;
-        }
-        match load_threads_of(host_id, only, state, &runtime, cx).await {
+    for (host_id, read) in reads {
+        match read.await {
             Err(_) if host_id.is_remote() => state
                 .update(cx, |state, cx| {
                     state.show_kept_threads(&[HostId::Local], cx);
@@ -117,7 +122,17 @@ async fn load_threads_of(
     let listed = cx
         .background_executor()
         .spawn(async move { rt.list_threads_for_host(host_id, ids.as_deref()) });
-    let mut listed = listed.await?;
+    let mut listed = match listed.await {
+        Ok(listed) => listed,
+        Err(error) => {
+            if host_id.is_remote() {
+                state
+                    .update(cx, |state, cx| state.retry_reading(host_id, only, cx))
+                    .map_err(closed)?;
+            }
+            return Err(error);
+        }
+    };
     let threads = state
         .update(cx, |state, cx| {
             listed.retain(|thread| state.lists_thread(thread));
@@ -132,15 +147,19 @@ async fn load_threads_of(
         })
         .map_err(closed)?;
     let mut failed = None;
+    let mut unanswered = Vec::new();
     for page in threads.chunks(PAGE_THREADS) {
-        let (rt, page) = (runtime.clone(), page.to_vec());
+        let (rt, asked) = (runtime.clone(), page.to_vec());
         let loaded = cx
             .background_executor()
-            .spawn(async move { load_page(&rt, host_id, &page) })
+            .spawn(async move { load_page(&rt, host_id, &asked) })
             .await;
         let (members, reopened, unread) = match loaded {
             Ok(page) => page,
-            Err(_) if host_id.is_remote() => break,
+            Err(_) if host_id.is_remote() => {
+                unanswered.extend(page.iter().map(|(_, thread_id)| thread_id.clone()));
+                continue;
+            }
             Err(error) => {
                 failed.get_or_insert(error);
                 continue;
@@ -152,11 +171,22 @@ async fn load_threads_of(
                     state.done_chat_ids.remove(thread_id);
                 }
                 if let HostId::Remote(iid) = host_id {
-                    state.update_cached_remote_thread_members(iid, &members);
+                    state.update_cached_remote_thread_members(iid, &members, &unread);
                 }
                 state.update_thread_list(cx, |list| {
-                    list.apply_members(members, &unread) || !reopened.is_empty()
+                    list.apply_members(host_id, members, &unread) || !reopened.is_empty()
                 });
+            })
+            .map_err(closed)?;
+    }
+    if host_id.is_remote() {
+        state
+            .update(cx, |state, cx| {
+                if unanswered.is_empty() {
+                    state.async_refresh.threads.list.failed_reads = 0;
+                } else {
+                    state.retry_reading(host_id, Some(unanswered), cx);
+                }
             })
             .map_err(closed)?;
     }
@@ -183,19 +213,27 @@ fn load_page(
     let results = members.iter().filter_map(newest_result);
     let reopened = runtime.settings().reopen_done_before(results);
     let reopened = reopened.map_err(|error| error.to_string())?;
+    let unread = unread_chats(runtime, &members)?;
+    Ok((members, reopened, unread))
+}
+
+pub(in crate::state::threads) fn unread_chats(
+    runtime: &BackendRuntime,
+    members: &[ThreadMember],
+) -> Result<HashSet<String>, String> {
     let marks = runtime.settings().chat_read_marks();
     let marks = marks.map_err(|error| error.to_string())?.marks;
     let read: HashMap<_, _> = marks
         .iter()
         .map(|mark| (mark.chat_id.as_str(), mark.read_through))
         .collect();
-    let unread = members
+    let finished = members
         .iter()
-        .filter_map(|member| Some((member.status.chat_id.as_str(), finished_at(member)?)))
+        .filter_map(|member| Some((member.status.chat_id.as_str(), finished_at(member)?)));
+    Ok(finished
         .filter(|(id, at)| read.get(id).is_none_or(|read| read < at))
         .map(|(id, _)| id.to_owned())
-        .collect();
-    Ok((members, reopened, unread))
+        .collect())
 }
 
 fn finished_at(member: &ThreadMember) -> Option<i64> {

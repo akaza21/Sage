@@ -50,6 +50,7 @@ impl WorkbenchState {
         let finish_move =
             move |state: &mut Self, moved: AppResult<()>, cx: &mut Context<Self>| match moved {
                 Ok(()) => {
+                    state.async_refresh.threads.host_changed(host_id);
                     let row = state.thread_of_chat(&thread_id);
                     let row = row.filter(|row| row.thread.thread_id == thread_id);
                     let moved = row.map_or_else(|| vec![thread_id], |row| row.chat_ids.clone());

@@ -18,7 +18,8 @@ use super::rail_git_rows::{ChangeGroup, ChangeRows};
 
 type Cx<'a> = Context<'a, EditorRail>;
 
-const NOT_ON_A_REMOTE: &str = "Not available for remote projects yet. Use Git in a terminal there.";
+pub(super) const NOT_ON_A_REMOTE: &str =
+    "Not available for remote projects yet. Use Git in a terminal there.";
 
 impl ChangeRows<'_> {
     pub(super) fn actions(

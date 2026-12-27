@@ -278,6 +278,7 @@ impl WorkbenchState {
         preferred_chat_id: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        self.async_refresh.threads.host_changed(HostId::Local);
         if self.active_host_id().is_remote() {
             return;
         }

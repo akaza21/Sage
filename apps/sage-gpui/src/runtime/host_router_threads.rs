@@ -340,14 +340,9 @@ impl BackendRuntime {
         }
     }
 
-    pub fn mark_chat_read(&self, host_id: HostId, mark: &ChatReadMark) {
-        if host_id.is_local() {
-            let _ = sage_workbench_store::mark_read(
-                self.inner.engine.database(),
-                self.settings(),
-                mark,
-            );
-        }
+    pub fn mark_chat_read(&self, mark: &ChatReadMark) {
+        let (database, settings) = (self.inner.engine.database(), self.settings());
+        let _ = sage_workbench_store::mark_read(database, settings, mark);
     }
 
     pub fn filter_existing_unsent_chats(
