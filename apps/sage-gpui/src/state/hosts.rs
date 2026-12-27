@@ -141,6 +141,7 @@ impl HostRegistryState {
     pub fn load(runtime: &BackendRuntime) -> Self {
         let records = runtime.list_remote_hosts().unwrap_or_default();
         let mut cached_summaries = HashMap::new();
+        let mut cached_threads = HashMap::new();
         let mut statuses = HashMap::new();
         let raw_states = runtime.host_connection_states();
         for rec in &records {
@@ -148,6 +149,10 @@ impl HostRegistryState {
                 if let Some(summary) = &rec.cached_summary {
                     cached_summaries.insert(iid, summary.clone());
                 }
+                let threads = runtime.kept_remote_threads(iid).into_iter();
+                let unloaded =
+                    |thread| Arc::new(ThreadRow::unloaded_for_host(HostId::Remote(iid), thread));
+                cached_threads.insert(iid, threads.map(unloaded).collect());
                 if let Some(st) = raw_states.get(&rec.host_id) {
                     statuses.insert(iid, st.clone());
                 }
@@ -161,7 +166,7 @@ impl HostRegistryState {
             statuses,
             cached_summaries,
             dev_ports: HashMap::new(),
-            cached_threads: HashMap::new(),
+            cached_threads,
             thread_reads: HashMap::new(),
             open_add_host_form: false,
             auto_connect_started: false,
@@ -176,7 +181,11 @@ impl HostRegistryState {
         self.records.iter().find(|r| r.host_id == target)
     }
 
-    pub fn cache_bootstrap_threads(&mut self, iid: HostInstanceId, snap: &BootstrapSnapshot) {
+    pub fn cache_bootstrap_threads(
+        &mut self,
+        iid: HostInstanceId,
+        snap: &BootstrapSnapshot,
+    ) -> bool {
         let prev_by_thread: HashMap<String, Arc<ThreadRow>> = self
             .cached_threads
             .get(&iid)
@@ -214,6 +223,9 @@ impl HostRegistryState {
             .map(|ws| ws.open_requests.list.len() as u32)
             .or_else(|| self.cached_summaries.get(&iid).map(|s| s.open_requests))
             .unwrap_or(0);
+        let threads = rows.iter().map(|row| &row.thread);
+        let known = self.cached_threads.get(&iid).into_iter().flatten();
+        let changed = !threads.eq(known.map(|row| &row.thread));
         self.cached_threads.insert(iid, rows);
         let thread_count = snap
             .projects
@@ -231,6 +243,7 @@ impl HostRegistryState {
                 host_name: self.record_for(iid).map(|r| r.display_name.clone()),
             },
         );
+        changed
     }
 }
 
@@ -317,7 +330,11 @@ impl WorkbenchState {
 
     pub fn cache_remote_bootstrap(&mut self, iid: HostInstanceId, snap: &BootstrapSnapshot) {
         self.runtime.register_remote_projects(iid, snap);
-        self.hosts.cache_bootstrap_threads(iid, snap);
+        if self.hosts.cache_bootstrap_threads(iid, snap) {
+            let rows = self.hosts.cached_threads[&iid].iter();
+            let threads = rows.map(|row| row.thread.clone()).collect();
+            self.runtime.keep_remote_threads(iid, threads);
+        }
         let host_id = HostId::Remote(iid);
         self.async_refresh.threads.host_changed(host_id);
     }

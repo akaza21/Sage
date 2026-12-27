@@ -1376,3 +1376,37 @@ fn a_failed_read_of_remote_threads_is_tried_again(cx: &mut TestAppContext) {
         assert_eq!(computers.failing_reads.load(Relaxed), 0);
     }
 }
+
+#[gpui::test]
+fn remote_threads_are_listed_as_cached_when_sage_starts_without_the_connection(
+    cx: &mut TestAppContext,
+) {
+    cx.background_executor.allow_parking();
+    let computers = two_computers(&[]);
+    let (rt, iid, chat) = (&computers.rt, computers.iid, &computers.chat);
+    let before = cx.new(|_| WorkbenchState::new(rt.clone()));
+    before.update(cx, |s, _| {
+        s.refresh_host_registry();
+        s.cache_remote_bootstrap(iid, &computers.snap.bootstrap);
+    });
+    computers.online.send_replace(false);
+    let settings = rt.settings();
+    let saved = std::time::Instant::now();
+    while settings
+        .remote_host_threads(&iid.to_string())
+        .unwrap()
+        .is_empty()
+    {
+        assert!(saved.elapsed() < Duration::from_secs(60), "never kept");
+        let_time_pass(cx);
+    }
+    wait_for(cx, &before, "the connection is cut", |_| {
+        !rt.is_remote_host_connected(iid)
+    });
+
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    state.update(cx, |s, cx| s.ensure_thread_list(cx));
+    wait_for(cx, &state, "the thread is listed as cached", |s| {
+        s.thread_of_chat(chat).is_some_and(|row| row.offline_cached)
+    });
+}

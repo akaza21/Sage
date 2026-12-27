@@ -49,6 +49,18 @@ impl OpenRequests {
         self.loaded = true;
     }
 
+    pub(super) fn take_requests(&mut self) -> Self {
+        Self {
+            list: std::mem::take(&mut self.list),
+            loaded: std::mem::take(&mut self.loaded),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn show_requests(&mut self, requests: Self) {
+        (self.list, self.loaded) = (requests.list, requests.loaded);
+    }
+
     pub(crate) fn question_in(&self, chat_ids: &[impl AsRef<str>]) -> Option<&str> {
         let request = self.list.iter().find(|request| {
             let (chat, thread) = (&request.item.chat_id, &request.thread_chat_id);

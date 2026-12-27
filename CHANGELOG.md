@@ -352,6 +352,9 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A finished thread of a remote computer keeps its new-result dot when the connection is cut, and loses it once you open the thread.
 - Threads of a remote computer whose state could not be read are tried again by themselves, and switching to a remote computer no longer reads all threads of this one again.
 - When a remote computer is connected again, an open chat that could not load does so by itself. While the connection is cut, the thread list keeps the last text it knows.
+- The count in the search box, its messages and its answers cover the waiting threads of all computers, whichever one is chosen.
+- An answer still reaches its thread when you choose another computer in the seconds before it is sent. Before, it was lost.
+- Threads of a remote computer are listed as cached when Sage starts without the connection, up to 500 for each computer.
 
 ## [0.1.0] - Initial Architecture Milestone
 

@@ -71,7 +71,12 @@ impl RequestCard {
     }
 
     pub fn new(state: &WorkbenchState, request: &OpenRequest) -> Option<Self> {
-        Self::new_for_host(state, state.active_host_id(), request)
+        let host_id = state.open_request_host(request.request_id.as_str());
+        Self::new_for_host(
+            state,
+            host_id.unwrap_or_else(|| state.active_host_id()),
+            request,
+        )
     }
 
     pub fn new_for_host(
