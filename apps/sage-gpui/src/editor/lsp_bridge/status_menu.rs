@@ -33,7 +33,7 @@ impl RenderOnce for LspStatusMenuOverlay {
             self.entry.spec.display_name,
         );
         rt.lsp().refresh_installed_for(&self.ws, id);
-        let installed = self.entry.installed_path.is_some();
+        let installed = !self.entry.is_missing();
         let (ws, mode, st_ent) = (self.ws, self.mode, self.state);
         let item = |key: &'static str,
                     lbl: String,
@@ -63,7 +63,15 @@ impl RenderOnce for LspStatusMenuOverlay {
                 },
             ));
         }
+        if self.entry.is_installing() {
+            primary.push(item(
+                "lsp-cancel-install",
+                "Cancel Install".to_owned(),
+                |_, rt, _, i, _, _| rt.lsp().cancel_download(i),
+            ));
+        }
         if !self.entry.running
+            && !self.entry.is_installing()
             && !self.entry.starting
             && !self.entry.is_removing
             && installed

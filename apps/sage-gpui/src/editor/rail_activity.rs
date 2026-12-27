@@ -205,6 +205,12 @@ pub(super) fn render_lsp_status_pill(
     let (label, tip, accent) = match mode {
         LspActivationMode::Off => ("LSP: Off".into(), "Language servers disabled".into(), false),
         LspActivationMode::LintOnly => ("Lint only".into(), "On-save linters only".into(), false),
+        _ if entry.is_installing() => {
+            let percent = entry.install_percent();
+            let percent = percent.map(|p| format!(" {p}%")).unwrap_or_default();
+            let label = format!("Installing {name}…{percent}");
+            (label.clone(), label, true)
+        }
         _ if entry.starting => (
             format!("Starting {name}…"),
             format!("Starting {name}…"),

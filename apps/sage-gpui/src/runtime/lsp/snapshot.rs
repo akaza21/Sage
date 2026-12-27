@@ -36,16 +36,31 @@ pub struct LspCatalogEntry {
     pub starting: bool,
     pub start_error: Option<String>,
     pub is_program_unusable: bool,
+    pub is_stand_in: bool,
     pub is_removing: bool,
     pub rss_bytes: Option<u64>,
     pub download: Option<LspDownloadState>,
 }
 
 impl LspCatalogEntry {
+    pub fn is_missing(&self) -> bool {
+        self.installed_path.is_none() || self.is_stand_in
+    }
+
+    pub fn is_installing(&self) -> bool {
+        self.download.as_ref().is_some_and(|d| d.downloading)
+    }
+
+    pub fn install_percent(&self) -> Option<u64> {
+        let progress = self.download.as_ref()?.progress.as_ref()?;
+        let total = progress.total_bytes.filter(|total| *total > 0)?;
+        Some((progress.bytes_downloaded.saturating_mul(100) / total).min(100))
+    }
+
     pub fn offers_install(&self) -> bool {
-        let is_missing = self.installed_path.is_none() || self.is_program_unusable;
-        is_missing
+        (self.is_missing() || self.is_program_unusable)
             && !self.running
+            && !self.is_installing()
             && !self.is_removing
             && matches!(
                 self.spec.install,
@@ -357,6 +372,7 @@ pub(super) fn build_catalog_entry(
         .flatten();
     LspCatalogEntry {
         spec: spec_for(id),
+        is_stand_in: unusable.is_some() && !managed_installed && custom_path.is_none(),
         installed_path,
         managed_installed,
         custom_path,

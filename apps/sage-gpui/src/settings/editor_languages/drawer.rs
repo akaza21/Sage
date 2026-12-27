@@ -3,7 +3,7 @@ use gpui_component::input::Input;
 use gpui_component::{IconName, h_flex, v_flex};
 use sage_lsp::{InstallMethod, ServerSpec};
 
-use super::EditorLanguagesView;
+use super::{EditorLanguagesView, shown_root};
 use crate::runtime::LspCatalogEntry;
 use crate::settings::editor_choices::lsp_install_cmd;
 use crate::settings::rows::input_well;
@@ -28,7 +28,13 @@ impl EditorLanguagesView {
                 |err| err,
                 |()| format!("Removed managed {}.", spec.display_name),
             );
-            cx.update(|cx| toast(&state, words, is_error, cx));
+            cx.update(|cx| {
+                let shown = state.read(cx);
+                let project = shown_root(shown);
+                let lsp = shown.runtime.lsp();
+                lsp.refresh_installed_async(project.as_deref());
+                toast(&state, words, is_error, cx);
+            });
         })
         .detach();
     }
@@ -42,7 +48,7 @@ pub(super) fn render_drawer(
     cx: &mut Context<EditorLanguagesView>,
 ) -> AnyElement {
     let (spec, id, en) = (e.spec, e.spec.id, e.enabled);
-    let downloading = e.download.as_ref().is_some_and(|d| d.downloading);
+    let downloading = e.is_installing();
     let save_btn = action_button(
         format!("lsp-save-path-{}", id.id()),
         "Save Path",
