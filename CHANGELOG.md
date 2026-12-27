@@ -342,9 +342,10 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Branches, commits, and fetches made in a terminal show up in Sage right away, also in a worktree. Before, Linux and macOS, and worktrees on Windows, waited for a file change or for Sage to get the focus.
 - While a remote computer is chosen, the threads of this computer keep their status and still show when one waits for you or finishes.
 - When the connection to a remote computer is cut, the thread list says so at once, no status is left empty, and messages about it are in plain words.
-- Source Control no longer offers Ours, Theirs and Mark as Resolved in a remote project, where Sage cannot do it yet. The buttons are dim and say why.
+- Source Control no longer offers Ours, Theirs and Mark as Resolved in a remote project, nor to continue or abort a merge or rebase there, where Sage cannot do it yet. The buttons are dim and say why.
 - A finished thread of a remote computer keeps its new-result dot when the connection is cut, and loses it once you open the thread.
 - Threads of a remote computer whose state could not be read are tried again by themselves, and switching to a remote computer no longer reads all threads of this one again.
+- When a remote computer is connected again, an open chat that could not load does so by itself. While the connection is cut, the thread list keeps the last text it knows.
 
 ## [0.1.0] - Initial Architecture Milestone
 

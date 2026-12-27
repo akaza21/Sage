@@ -202,7 +202,15 @@ impl GitRailState {
             ));
         }
         self.list.show_repository(&root.root_id);
-        section = section.child(render_commit(self, root_idx, root, p, window, cx));
+        section = section.child(render_commit(
+            self,
+            root_idx,
+            root,
+            look.is_remote,
+            p,
+            window,
+            cx,
+        ));
         let is_cut = is_root_truncated(root);
         if is_cut && !root.changes.is_empty() {
             section = section.child(render_truncated_cap_strip(p));

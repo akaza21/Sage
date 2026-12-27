@@ -1169,14 +1169,23 @@ fn a_cut_connection_shows_at_once_and_in_plain_words(cx: &mut TestAppContext) {
         assert_eq!(s.thread_load_error(chat), Some(plain));
         s.set_window_mode(WorkbenchWindowMode::Agent, cx);
         s.switch_host(HostId::Remote(iid), cx);
-        s.select_chat(chat.clone(), cx);
-        s.reload_chat_page(&computers.far_project, chat, cx);
+        s.select_chat_in_project(&computers.far_project, chat.clone(), cx);
     });
     wait_for(vcx, &state, "the chat has its answer", |s| {
         s.chat_load_errors.contains_key(chat)
     });
     let shown = state.read_with(vcx, |s, _| s.chat_load_errors[chat].clone());
     assert_eq!(shown, plain);
+
+    computers.online.send_replace(true);
+    let again = std::time::Instant::now();
+    while !state.read_with(vcx, |s, _| s.chat_pages.contains_key(chat)) {
+        assert!(again.elapsed() < Duration::from_secs(60), "never loaded");
+        while let Ok(event) = events.try_recv() {
+            state.update(vcx, |s, cx| s.handle_runtime_events(vec![event], cx));
+        }
+        let_time_pass(vcx);
+    }
 }
 
 #[gpui::test]
@@ -1247,6 +1256,8 @@ fn a_conflict_on_a_remote_computer_offers_no_side(cx: &mut TestAppContext) {
     vcx.update(|w, cx| w.draw(cx).clear(cx));
     let resolved = vcx.debug_bounds(format!("{row}-resolved").leak()).unwrap();
     vcx.simulate_click(resolved.center(), Modifiers::default());
+    let abort = vcx.debug_bounds("scm-abort").unwrap();
+    vcx.simulate_click(abort.center(), Modifiers::default());
     for _ in 0..40 {
         let_time_pass(vcx);
         vcx.update(|w, cx| w.draw(cx).clear(cx));

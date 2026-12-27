@@ -57,6 +57,7 @@ impl WorkbenchState {
                 RuntimeEvent::ConnectionChanged => {
                     self.refresh_host_registry();
                     self.ensure_thread_list(cx);
+                    self.reload_failed_chats(cx);
                     redraw = true;
                 }
                 RuntimeEvent::Local(backend_ev) => {
