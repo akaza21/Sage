@@ -43,9 +43,10 @@ pub(super) fn selectable_row(
         .h(px(height))
         .items_center()
         .cursor_pointer()
-        .hover(move |style| style.bg(palette.row_hover).rounded(px(8.0)))
-        .when(selected, |row| {
-            row.bg(palette.row_selected).rounded(px(8.0))
+        .rounded(px(8.0))
+        .when(selected, |row| row.bg(palette.row_selected))
+        .when(!selected, |row| {
+            row.hover(move |style| style.bg(palette.row_hover))
         })
         .when(focused, |row| {
             let ring = div().absolute().inset_0().rounded(px(8.0));

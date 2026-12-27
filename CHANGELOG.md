@@ -115,6 +115,12 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Archive works on the only thread of a project too. The project stays, without a thread, and Undo and Restore bring the thread back. Before, a technical message appeared.
+- Threads shows the question an agent asks. Before, some agents only got "Answer the agent's questions".
+- Archived threads are listed newest first.
+- On Now, an answer that goes on after its first line ends with "…". Up next leaves more room for the thread's name, and the agent marks stand in one line.
+- On the Threads board in a window about 1000 wide, the number beside "All" is no longer cut off. A selected row keeps its color under the pointer.
+- When a project, a folder or a thread can't be added because Sage or the project is full, the message says so in plain words and what to do.
 - A command that prints a zero character, as some Windows programs do, no longer cuts off the agent. The output is shown without it.
 - Opening a chat at the moment its agent starts no longer fails now and then with "durable data is corrupt".
 - When an agent ends before it can take your message, the error quotes what the agent wrote about it, shortened and without secrets. Before, it only said that the agent could not start.

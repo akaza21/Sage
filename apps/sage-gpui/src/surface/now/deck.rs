@@ -4,6 +4,7 @@ use gpui::{
     Animation, AnimationExt as _, AppContext as _, Context, Div, Entity, InteractiveElement as _,
     IntoElement as _, ParentElement as _, Point, Role, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    relative,
 };
 use gpui_component::{StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -367,11 +368,12 @@ impl NowPage {
                                 page.bring_to_front(&key, window, cx);
                             }))
                             .child(item.thread().status.icon(palette))
-                            .child(div().flex_1().min_w_0().truncate().child(headline))
+                            .child(div().min_w_0().truncate().child(headline))
                             .child(
                                 div()
-                                    .flex_shrink_0()
-                                    .max_w(px(200.0))
+                                    .ml_auto()
+                                    .min_w_0()
+                                    .max_w(relative(0.5))
                                     .truncate()
                                     .text_color(palette.text_muted)
                                     .child(item.thread().title.clone()),
