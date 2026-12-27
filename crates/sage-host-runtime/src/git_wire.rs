@@ -77,7 +77,7 @@ pub(crate) fn handle_git_op(
             repo_state.refresh_git_on_file_changes(refresh_on_file_changes);
             repo_state.watch_project(project_id.as_deref());
             if let Some(pid) = project_id.as_deref() {
-                repo_state.refresh_if_changed(pid);
+                repo_state.refresh(pid, RefreshReason::ProjectActivated);
             }
             Ok(GitOpResponse::Ack)
         }

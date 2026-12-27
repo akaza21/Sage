@@ -631,9 +631,11 @@ fn remote_daemon_folder_browse_workspace_crud_search_diff_and_commit_contract() 
     );
     run_git(&repo_dir, &["merge", "--abort"]);
 
-    // Status loop check (`5063053301`): answering RepoStateChanged with cached Status (`refresh=false`)
-    // must NOT trigger another RepoStateChanged storm.
+    // Status loop check (`5063053301`): settle watcher events from `merge --abort`, then verify
+    // answering RepoStateChanged with cached Status (`refresh=false`) never loops.
     let mut ev_rx = remote_engine.subscribe();
+    std::thread::sleep(Duration::from_millis(250));
+    while ev_rx.try_recv().is_ok() {}
     status_calls.store(0, Ordering::SeqCst);
     local_rt.tokio_handle().block_on(async {
         let _ = local_rt.fetch_remote_repo_status(remote, &pid, true).await;
@@ -742,6 +744,50 @@ fn remote_daemon_folder_browse_workspace_crud_search_diff_and_commit_contract() 
         status_calls.load(Ordering::SeqCst),
         0,
         "idle second remote project must send zero Status RPCs"
+    );
+
+    // Round-7 contract (`5063530673`): while B is open, create a new file in A outside Sage,
+    // then switch back to A -> the new file appears without a manual refresh.
+    fs::write(repo_dir.join("while_away.txt"), "created while B open\n")
+        .expect("write while_away.txt");
+    let mut ev_rx_a = remote_engine.subscribe();
+    local_rt.watch_repo_project(remote, true, Some(&pid));
+    let mut saw_while_away = false;
+    local_rt.tokio_handle().block_on(async {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(4);
+        loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            match tokio::time::timeout(remaining, ev_rx_a.recv()).await {
+                Ok(Ok(seq))
+                    if matches!(
+                        seq.event,
+                        HostEvent::RepoStateChanged {
+                            project_id: Some(ref p)
+                        } if p == &pid
+                    ) =>
+                {
+                    if let Ok(st) = local_rt.fetch_remote_repo_status(remote, &pid, false).await
+                        && st.roots.iter().any(|r| {
+                            r.changes
+                                .iter()
+                                .any(|c| c.resource.relative_path == "while_away.txt")
+                        })
+                    {
+                        saw_while_away = true;
+                        break;
+                    }
+                }
+                Ok(Ok(_)) => {}
+                _ => break,
+            }
+        }
+    });
+    assert!(
+        saw_while_away,
+        "file created in A while B was open must appear after switching back to A"
     );
 
     // Round-6 contract (`5063327204`): WorkspaceOp runs in spawn_blocking so a 1-worker Tokio

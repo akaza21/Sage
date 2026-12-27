@@ -7,6 +7,7 @@ use sage_host_protocol::rpc::{
     HostRequest, HostResponse, HostRpcError, HostStatusResponse, RemoteChatPage, WireThreadMember,
     WireTurnStatus,
 };
+use sage_repo_state::RefreshReason;
 
 use crate::dispatch_workspace::expand_remote_path;
 use crate::git_wire::{CloneAbortGuard, handle_git_op};
@@ -101,7 +102,8 @@ impl LocalHostEngine {
                 let snap = self.create_project(&path).map_err(map_app_error)?;
                 if let Some(ref p) = snap.project {
                     self.repo_state().watch_project(Some(&p.id));
-                    self.repo_state().refresh_if_changed(&p.id);
+                    self.repo_state()
+                        .refresh(&p.id, RefreshReason::ProjectActivated);
                 }
                 Ok(HostResponse::Bootstrap(Box::new(snap)))
             }
@@ -111,7 +113,8 @@ impl LocalHostEngine {
                     .map_err(map_app_error)?;
                 if let Some(ref p) = snap.project {
                     self.repo_state().watch_project(Some(&p.id));
-                    self.repo_state().refresh_if_changed(&p.id);
+                    self.repo_state()
+                        .refresh(&p.id, RefreshReason::ProjectActivated);
                 }
                 Ok(HostResponse::Bootstrap(Box::new(snap)))
             }
@@ -298,7 +301,9 @@ impl LocalHostEngine {
             }
             HostRequest::WorkspaceOp(op) => {
                 let engine = Arc::clone(self);
-                let resp = tokio::task::spawn_blocking(move || engine.handle_workspace_op(op))
+                let resp = self
+                    .tokio_handle()
+                    .spawn_blocking(move || engine.handle_workspace_op(op))
                     .await
                     .map_err(|e| HostRpcError::InvalidRequest {
                         message: format!("workspace task failed: {e}"),
@@ -308,7 +313,9 @@ impl LocalHostEngine {
             HostRequest::GitOp(op) => {
                 let mut abort_guard = CloneAbortGuard::for_request(Arc::clone(self), &op);
                 let engine = Arc::clone(self);
-                let resp = tokio::task::spawn_blocking(move || handle_git_op(&engine, op))
+                let resp = self
+                    .tokio_handle()
+                    .spawn_blocking(move || handle_git_op(&engine, op))
                     .await
                     .map_err(|e| HostRpcError::InvalidRequest {
                         message: format!("git task failed: {e}"),
