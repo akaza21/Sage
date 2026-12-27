@@ -174,8 +174,12 @@ impl CodeDocument {
     ) {
         self.saving = true;
         self.disk_sync_task = None;
+        let asked_for = self.resource.clone();
         self.save_task = Some(cx.spawn(async move |this, cx| {
             let _ = this.update(cx, |document, cx| {
+                if document.resource != asked_for {
+                    document.forget_stored_text(asked_for, cx);
+                }
                 document.write_text(reason, rebase_overwrite, version, cx);
             });
         }));
