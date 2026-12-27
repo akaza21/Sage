@@ -1,10 +1,7 @@
 //! What an answer hides after a key, a flag or an auth scheme: only a value
 //! that itself looks like a secret, so code and sentences stay as written.
 
-use super::{
-    credentials::{QUOTES, sensitive_flag},
-    tokens::contains_token,
-};
+use super::tokens::{QUOTES, contains_token, sensitive_flag};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Expected {

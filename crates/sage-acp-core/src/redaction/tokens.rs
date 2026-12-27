@@ -3,6 +3,8 @@
 
 use super::Mode;
 
+pub(crate) const QUOTES: [char; 3] = ['"', '\'', '`'];
+
 /// The span of a `user:password@host` path segment, as in `/srv/u:pw@db/x`.
 /// Only a segment after a separator counts: a bare `12:00@noon` is prose.
 pub(super) fn segment_userinfo(token: &str) -> Option<(usize, usize)> {
@@ -207,6 +209,20 @@ pub(crate) fn url_path_secret_span(value: &str) -> Option<(usize, usize)> {
         .or_else(|| discord("discord.com/api/webhooks/"))
         .or_else(|| discord("discordapp.com/api/webhooks/"))
         .or_else(telegram)
+}
+
+pub(crate) fn sensitive_flag(flag: &str) -> bool {
+    is_one_of(
+        flag,
+        &[
+            "-u",
+            "--user",
+            "--proxy-user",
+            "--userpwd",
+            "--username",
+            "--proxy-username",
+        ],
+    )
 }
 
 pub(crate) fn is_one_of(text: &str, names: &[&str]) -> bool {
