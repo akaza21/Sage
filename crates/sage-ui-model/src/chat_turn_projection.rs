@@ -1,7 +1,10 @@
 use std::collections::HashSet;
 
 use sage_acp_protocol::{
-    contract::SageItemId, declared_test::CommandActivity, intent::ImageSource, lifecycle::TurnState,
+    contract::SageItemId,
+    declared_test::CommandActivity,
+    intent::{ImageSource, TextPhase},
+    lifecycle::TurnState,
 };
 use sage_acp_store::{
     AcpChatPage, ItemContent, ItemOrigin, ItemProjection, TextRole, ToolPresentation,
@@ -100,6 +103,16 @@ pub(crate) fn is_editing_files(page: &AcpChatPage, turn: &TurnProjection) -> boo
 
 fn is_text_role(item: &ItemProjection, expected: TextRole) -> bool {
     matches!(item.content, ItemContent::Text { role, .. } if role == expected)
+}
+
+fn is_commentary(item: &ItemProjection) -> bool {
+    matches!(
+        item.content,
+        ItemContent::Text {
+            phase: Some(TextPhase::Commentary),
+            ..
+        }
+    )
 }
 
 pub fn is_user_prompt(item: &ItemProjection) -> bool {
@@ -222,7 +235,13 @@ pub(crate) fn project_turn(
         }
     }
 
-    let final_answer = tail_item.filter(|item| is_text_role(item, TextRole::Assistant));
+    let answer_in_progress = chrono
+        .last()
+        .copied()
+        .filter(|item| !terminal && !is_commentary(item));
+    let final_answer = tail_item
+        .or(answer_in_progress)
+        .filter(|item| is_text_role(item, TextRole::Assistant));
     let failure_item = items
         .iter()
         .rfind(|i| failed && matches!(i.content, ItemContent::Error { kind: None, .. }));

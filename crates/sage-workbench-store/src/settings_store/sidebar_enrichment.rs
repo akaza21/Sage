@@ -3,11 +3,9 @@
 use std::collections::HashSet;
 
 use rusqlite::{Connection, params};
-use sage_acp_store::MAX_RESTORED_TABS;
 use sage_core::error::AppResult;
 use sage_db::error::SqliteResultExt;
 use sage_db::query::Query;
-use sage_project::MAX_PROJECTS;
 use serde::{Deserialize, Serialize};
 
 use super::SettingsStore;
@@ -34,7 +32,7 @@ const SHOW_BRANCHES: SingleRow = SingleRow {
     columns: &["show_branches"],
 };
 
-pub(super) const MAX_MARKED_CHATS: i64 = MAX_PROJECTS * MAX_RESTORED_TABS as i64;
+pub(super) const MAX_MARKED_CHATS: i64 = sage_core::limits::LIMITS.durable.chats_global as i64;
 const DONE_CHATS: &str = "done_chats";
 const PLANNING_CHATS: &str = "planning_chats";
 

@@ -23,7 +23,8 @@ const RAIL_CHAT_TABS: &str = "FROM workbench_tabs w
              WHERE ds.project_id = w.project_id AND ds.child_chat_id = COALESCE(c.id, w.id)
            )";
 
-pub(crate) const MAX_RAIL_CHATS: usize = sage_acp_store::MAX_RESTORED_TABS
+pub(crate) const MAX_RAIL_CHATS: usize = sage_core::limits::LIMITS.durable.chats_per_project
+    as usize
     + crate::private_chat::MAX_UNSCOPED_CHATS as usize
     + (MAX_PROJECTS as usize - 1) * 2 * MAX_AGENT_RAIL_CHATS_PER_PROJECT as usize;
 
