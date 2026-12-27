@@ -44,6 +44,7 @@ use sage_remote_transport::session_wire::{
     BoxFuture, LengthPrefixedReader, LengthPrefixedWriter, TransportConnector, WireTransportStream,
 };
 use sage_remote_transport::ssh_transport::{read_ssh_wire_frame, write_ssh_wire_frame};
+use sage_ui_model::RailSessionStatus;
 use sage_workbench_store::{
     CleanupScope, IdleShutdownPolicy, RemoteHostOsKind, RemoteHostRecord, RemoteHostRoute,
     RemoteHostSshTarget, SavedThreadView,
@@ -456,6 +457,15 @@ impl TransportConnector for MockRemoteConnector {
                                 HostRequest::ResyncSnapshot { .. } => {
                                     let mut out = snap.clone();
                                     out.active_browser_tabs = active_tabs.lock().unwrap().clone();
+                                    if let Some(engine) = &engine {
+                                        let now = engine
+                                            .dispatch("this-computer", HostRequest::Bootstrap)
+                                            .await;
+                                        let Ok(HostResponse::Bootstrap(now)) = now else {
+                                            panic!("the remote lists its chats");
+                                        };
+                                        out.bootstrap = *now;
+                                    }
                                     Ok(HostResponse::ResyncSnapshot(Box::new(out)))
                                 }
                                 HostRequest::SendPrompt {
@@ -788,7 +798,7 @@ fn connected_remote_prompt_permission_and_browser_mcp_contracts(cx: &mut TestApp
     )));
 }
 
-fn finish_turn(rt: &BackendRuntime, project: &str, chat: &str, binding: &str) {
+fn seed_turn(rt: &BackendRuntime, project: &str, chat: &str, binding: &str, state: &str) {
     let conn = rt.engine().database().write_connection().unwrap();
     conn.execute_batch(&format!(
         "PRAGMA foreign_keys=OFF;
@@ -801,8 +811,8 @@ fn finish_turn(rt: &BackendRuntime, project: &str, chat: &str, binding: &str) {
            installed_at) VALUES('{project}','{chat}','s-{chat}',0,1);
          INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,
            client_intent_id,state,delivery_state,revision,created_at,updated_at,terminal_at)
-         VALUES('t-{chat}','{project}','{chat}','s-{chat}',1,1,'t-{chat}','completed',
-           'correlated',1,5,5,5);
+         VALUES('t-{chat}','{project}','{chat}','s-{chat}',1,1,'t-{chat}','{state}',
+           'correlated',1,5,5,IIF('{state}'='running',NULL,5));
          PRAGMA foreign_keys=ON;"
     ))
     .unwrap();
@@ -832,7 +842,7 @@ fn replies_and_new_threads_keep_the_agents_of_each_computer(cx: &mut TestAppCont
             rt.create_project(&repo).unwrap();
             let far_project = far.create_project(&far_repo).unwrap().project.unwrap().id;
             let chat = far.create_chat(&far_project).unwrap();
-            finish_turn(&far, &far_project, &chat, "second-acp");
+            seed_turn(&far, &far_project, &chat, "second-acp", "completed");
 
             let iid = HostInstanceId::new();
             let rec = sample_record(iid, "Linux box");
@@ -897,9 +907,14 @@ fn replies_and_new_threads_keep_the_agents_of_each_computer(cx: &mut TestAppCont
                 settle(cx);
             }
             if opened_before && !stays_open {
+                let started_there = far.create_chat(&far_project).unwrap();
+                seed_turn(&far, &far_project, &started_there, "second-acp", "running");
                 state.update(cx, |s, cx| s.switch_host(HostId::Local, cx));
                 settle(cx);
                 state.read_with(cx, |s, _| {
+                    let row = s.thread_of_chat(&started_there).expect("listed at once");
+                    let status = row.rail.map(|rail| rail.status);
+                    assert_eq!(status, Some(RailSessionStatus::Working));
                     assert!(s.new_thread_project().is_none(), "no project was chosen");
                     let agent = s.selection_for_chat(NEW_THREAD_KEY).harness_id;
                     assert_eq!(agent.as_deref(), Some("third"));

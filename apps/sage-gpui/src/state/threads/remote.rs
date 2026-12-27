@@ -37,6 +37,17 @@ impl WorkbenchState {
         .detach();
     }
 
+    pub(in crate::state) fn keep_listed_remote_threads(&mut self, iid: HostInstanceId) {
+        let rows = self.thread_list().rows().iter();
+        let listed: Vec<_> = rows
+            .filter(|row| row.host_id == HostId::Remote(iid))
+            .cloned()
+            .collect();
+        if !listed.is_empty() {
+            self.hosts.cached_threads.insert(iid, listed);
+        }
+    }
+
     pub(in crate::state) fn load_unread_remote_threads(
         &self,
         iid: HostInstanceId,
