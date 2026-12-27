@@ -54,7 +54,7 @@ impl TableThread {
         let status = state.listed_thread_status(row);
         Self {
             title: state.listed_title(thread).into(),
-            spoken_title: state.spoken_title(thread).into(),
+            spoken_title: state.spoken_title(row).into(),
             project: project_label(thread).to_owned().into(),
             host_name: state.host_display_name(&row.host_id).into(),
             mark: thread_mark(state, thread),
