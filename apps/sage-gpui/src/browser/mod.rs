@@ -211,6 +211,8 @@ pub struct BrowserPane {
     pub(super) pending_url_sync: Option<String>,
     pub(super) pending_clear_pin_inputs: bool,
     pub(super) nav_seq: u64,
+    /// The `nav_seq` of an address that is being opened: the page before it no longer names the tab.
+    pub(super) opening_seq: Option<u64>,
     pub(super) find_seq: u64,
     pub(super) find_in_flight: bool,
     pub(super) find_pending_step: i32,

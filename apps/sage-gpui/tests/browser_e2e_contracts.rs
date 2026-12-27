@@ -1333,7 +1333,7 @@ fn a_page_that_stays_because_the_address_was_a_download_can_ask_again(cx: &mut T
     asked(vcx);
 }
 
-const CHOICES_PAGE: &str = "<title>ready</title><body style='margin:0'><style>select,input{position:absolute;left:20px;width:200px;height:24px}</style><div style='width:600px;height:400px'><select style='top:20px'><option>One<option disabled>Two<optgroup label=More><option>Three<option>Four</optgroup></select><input type=date style='top:60px' value=2026-03-04 min=2026-03-02><input type=file multiple style='top:100px'></div><script>onchange=e=>{const t=e.target;document.title=t.files?[...t.files].map(f=>f.name).join():t.value}</script>";
+const CHOICES_PAGE: &str = "<title>ready</title><body style='margin:0'><style>select,input{position:absolute;left:20px;width:200px;height:24px}</style><div style='width:600px;height:400px'><select style='top:20px'><option>One<option disabled>Two<optgroup label=More><option>Three<option>Four</optgroup></select><input type=date style='top:60px' value=2026-03-04 min=2026-03-02><input type=file multiple style='top:100px'></div><script>addEventListener('cancel',()=>document.title='cancelled');onchange=e=>{const t=e.target;document.title=t.files?[...t.files].map(f=>f.name).join():t.value}</script>";
 
 #[gpui::test]
 fn lists_calendars_and_file_windows_of_a_page_open_in_sage(cx: &mut TestAppContext) {
@@ -1392,6 +1392,10 @@ fn lists_calendars_and_file_windows_of_a_page_open_in_sage(cx: &mut TestAppConte
     wait_for_title(vcx, &pane, "2026-03-05");
     picker(vcx, false);
 
+    press(vcx, 60.0, 112.0);
+    wait_for(vcx, "the file window", |vcx| vcx.did_prompt_for_paths());
+    vcx.simulate_path_prompt_response(|_| None);
+    wait_for_title(vcx, &pane, "cancelled");
     press(vcx, 60.0, 112.0);
     wait_for(vcx, "the file window", |vcx| vcx.did_prompt_for_paths());
     vcx.simulate_path_prompt_response(|options| {
