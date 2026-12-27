@@ -8,7 +8,6 @@ use sage_workbench_store::PullRequestRecord;
 
 use crate::agent::{thread_agent, thread_mark};
 use crate::requests::RequestCard;
-use crate::shell::display_chat_title;
 use crate::state::{HeldAnswer, ThreadSummary, WorkbenchState};
 use crate::surface::row_details::RowDetails;
 use crate::surface::threads::project_label;
@@ -108,7 +107,7 @@ impl Shown {
         let host_name = state.host_display_name(&row.host_id);
         Some(Self {
             host_id: row.host_id,
-            title: display_chat_title(&row.thread.title).into(),
+            title: state.listed_title(&row.thread).into(),
             project_id: row.thread.project_id.clone(),
             opens: state.chat_to_open(thread_id, request.as_ref().map(|(request, _)| request)),
             details,

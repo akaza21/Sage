@@ -1,7 +1,8 @@
 mod browser_pane;
 
 use std::collections::{HashMap, HashSet};
-use std::net::TcpListener;
+use std::io::{Read as _, Write as _};
+use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::sync::{
     Arc, Mutex, PoisonError,
@@ -43,6 +44,23 @@ const PRIMARY: &str = if cfg!(target_os = "macos") {
 } else {
     "ctrl"
 };
+
+#[test]
+fn a_page_request_that_arrives_in_parts_is_answered_whole() {
+    let page = html(&"x".repeat(200_000));
+    let whole = page.clone();
+    let port = serve(move |_, request| {
+        assert!(request.ends_with("\r\n\r\n"), "{request:?}");
+        page.clone()
+    });
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream.write_all(b"GET / HTTP/1.1\r\nHost: ").unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    stream.write_all(b"127.0.0.1\r\n\r\n").unwrap();
+    let mut answered = String::new();
+    stream.read_to_string(&mut answered).unwrap();
+    assert!(answered == whole);
+}
 
 #[test]
 fn hidden_tabs_freeze_and_a_crashed_tab_does_not_restart_in_a_loop() {

@@ -10,6 +10,7 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, h_flex};
 use sage_domain::chat::WorkbenchWindowMode;
 
+use super::chat_search_text::first_line;
 use super::close_guard;
 use crate::shell::{
     NavigateBack, NavigateForward, SwitchToAgentMode, SwitchToEditorMode, SwitchToSurface,
@@ -33,6 +34,15 @@ pub fn display_chat_title(raw: &str) -> String {
         "New chat".to_owned()
     } else {
         stripped.to_owned()
+    }
+}
+
+/// A chat that has no name yet goes by the first line of its unsent text.
+pub(crate) fn named_by_text(title: &str, unsent: &str) -> String {
+    let title = display_chat_title(title);
+    match first_line(unsent) {
+        line if title == "New chat" && !line.is_empty() => line,
+        _ => title,
     }
 }
 

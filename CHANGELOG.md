@@ -128,6 +128,8 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - "Only the first 32 are listed" stands under the changed files only when there are more. Before, one large file was enough for such a note.
 - Sign in, Open Settings, Retry, Details, and Copy on a failed turn can be reached with `Tab` and are named for screen readers.
 - Overview says "1 file" for one file, and the theme pictures in Settings keep round corners.
+- The search for threads also finds text that was typed or could not be sent. In Threads, a new thread without a name goes by the first line of that text.
+- When an answer to a question is missing, the card says which one. Before, a message covered the `Submit answer` button for up to 10 seconds.
 - `Choose File` on a web page opens the file window, and the page gets the files you choose. Before, nothing happened.
 - Lists and calendars of web pages and HTML artifacts can be seen and clicked. Before, they opened unseen.
 - A terminal that can't start says why, for example that the shell does not exist. Without a `SHELL` setting, Sage takes a shell that the computer has.

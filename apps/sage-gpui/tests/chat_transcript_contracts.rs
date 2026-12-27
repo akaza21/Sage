@@ -3345,12 +3345,8 @@ fn an_answer_typed_on_the_card_reaches_the_agent_by_enter_and_by_button(cx: &mut
             let (state, vcx) = show_chat(cx, rt.clone(), page);
             vcx.executor().advance_clock(Duration::from_secs(1));
             settle(vcx);
-            let asks_for_answer = |vcx: &mut VisualTestContext| {
-                state.read_with(vcx, |s, _| {
-                    let mut messages = s.message_list.messages.iter().chain(&s.toasts);
-                    messages.any(|m| m.message.starts_with("Please answer"))
-                })
-            };
+            let asks_for_answer =
+                |vcx: &mut VisualTestContext| vcx.debug_bounds("q-missing-primary").is_some();
             let open = |vcx: &mut VisualTestContext, chat| {
                 state.update(vcx, |s, cx| {
                     s.active_chat_id = chat;
@@ -3362,13 +3358,14 @@ fn an_answer_typed_on_the_card_reaches_the_agent_by_enter_and_by_button(cx: &mut
                 click(vcx, "q-submit-primary");
                 assert!(asks_for_answer(vcx), "an empty answer is not sent");
                 open(vcx, None);
-                assert!(!asks_for_answer(vcx), "the message stays with its chat");
+                assert!(!asks_for_answer(vcx), "the hint stays with its chat");
                 open(vcx, Some(chat.clone()));
                 vcx.executor().advance_clock(Duration::from_secs(1));
             }
             click(vcx, "q-reply");
             vcx.simulate_input("postgres");
             settle(vcx);
+            assert!(!asks_for_answer(vcx), "the hint leaves with the answer");
             if by_button {
                 click(vcx, "q-submit-primary");
             } else {
@@ -3380,8 +3377,6 @@ fn an_answer_typed_on_the_card_reaches_the_agent_by_enter_and_by_button(cx: &mut
             std::thread::sleep(Duration::from_millis(200));
             settle(vcx);
             assert_eq!(codex.rpc_log().matches("postgres").count(), 1, "{mode}");
-            let left = !asks_for_answer(vcx);
-            assert!(left, "the message leaves with the question");
         }
     }
 }

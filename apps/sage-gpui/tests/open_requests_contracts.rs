@@ -1876,6 +1876,25 @@ fn search_jumps_to_a_thread_and_back_keeps_unsent_text(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn search_finds_text_that_was_never_sent_and_threads_go_by_it(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    let chat = bench.chats[1].clone();
+    bench.state.update(bench.vcx, |s, cx| {
+        s.set_composer_draft(&chat, "Count the walruses".into(), cx);
+    });
+    bench.play(SETTLED);
+    for query in ["w a l r u s", "c o u n t"] {
+        bench.search(query);
+        assert!(bench.shows("quick-open-0"), "{query}");
+        assert!(!bench.shows("quick-open-1"), "{query}");
+        bench.press("escape escape");
+        bench.play(SETTLED);
+    }
+    bench.search("w a l r u s enter");
+    assert_eq!(bench.active_chat().as_ref(), Some(&chat));
+}
+
+#[gpui::test]
 fn search_forgets_the_text_of_an_undone_turn(cx: &mut TestAppContext) {
     let mut bench = open_named(cx, SurfacePage::Threads);
     let chat = bench.chats[0].clone();

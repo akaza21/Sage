@@ -14,7 +14,7 @@ use super::filter::{HostFilter, ProjectFilter, ThreadFilter, project_label};
 use super::order::arrange;
 use super::{Status, WorkbenchState};
 use crate::agent::thread_mark;
-use crate::shell::{display_chat_title, first_line};
+use crate::shell::first_line;
 use crate::state::ThreadRow;
 use crate::theme::SagePalette;
 use crate::ui::unread_dot;
@@ -50,7 +50,7 @@ impl TableThread {
         let thread = &row.thread;
         let status = state.listed_thread_status(row);
         Self {
-            title: display_chat_title(&thread.title).into(),
+            title: state.listed_title(thread).into(),
             project: project_label(thread).to_owned().into(),
             host_name: state.host_display_name(&row.host_id).into(),
             mark: thread_mark(state, thread),
@@ -233,7 +233,7 @@ impl ThreadTable {
         let mut filtered: Vec<(&Arc<ThreadRow>, Option<Status>)> = Vec::new();
         for row in rows {
             let thread = &row.thread;
-            let title = display_chat_title(&thread.title);
+            let title = state.listed_title(thread);
             let name = project_label(thread);
             let found = query.is_empty()
                 || title.to_lowercase().contains(query)
