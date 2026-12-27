@@ -3,8 +3,10 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
+use std::time::Duration;
 
 use gpui::{Hsla, Pixels, hsla, px, rgb};
+use gpui_base::input::CursorBlink;
 use gpui_component::Theme;
 use sage_workbench_store::{ConversationWidth, UiAppearance, UiDensity};
 
@@ -250,6 +252,8 @@ const fn u8_to_density(v: u8) -> UiDensity {
     }
 }
 
+const CARET_BLINKS_FOR: Duration = Duration::from_secs(5);
+
 /// Applies Sage's active `SagePalette` tokens onto `gpui_component::Theme` and its Base tokens.
 pub(super) fn apply_gpui_theme_tokens(global: &mut Theme, palette: &SagePalette) {
     global.font_family = UI_FONT_FAMILY.into();
@@ -259,6 +263,7 @@ pub(super) fn apply_gpui_theme_tokens(global: &mut Theme, palette: &SagePalette)
     global.mono_font_size = px((ui_font - 1.0).max(11.0));
     global.radius = px(8.0);
     global.radius_lg = px(12.0);
+    global.cursor_blink = CursorBlink::default().with_idle_timeout(CARET_BLINKS_FOR);
     let c = &mut global.colors;
     c.background = palette.card;
     c.foreground = palette.text_primary;

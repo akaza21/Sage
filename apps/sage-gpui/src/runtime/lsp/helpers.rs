@@ -17,7 +17,8 @@ use tokio::sync::broadcast::{self, error::RecvError};
 use super::super::{BackendEvent, RuntimeEvent};
 use super::MAX_PROBLEMS_ROWS;
 use super::snapshot::{
-    LspUiSnapshot, ProbeGate, collect_installed_map, record_workspace_mode, update_snapshot,
+    LspUiSnapshot, ProbeGate, StartError, collect_installed_map, record_workspace_mode,
+    update_snapshot,
 };
 
 const RSS_REFRESH_INTERVAL: Duration = Duration::from_secs(3);
@@ -91,9 +92,13 @@ pub(super) fn spawn_manager_event_loop(
                                     message.clone(),
                                 ));
                             }
-                            LspEvent::ServerNotStarted { key, reason } => {
+                            LspEvent::ServerNotStarted { key, reason, is_program_unusable } => {
+                                let error = StartError {
+                                    reason: reason.clone(),
+                                    is_program_unusable: *is_program_unusable,
+                                };
                                 update_snapshot(&snap, |s| {
-                                    s.start_errors.insert(key.clone(), reason.clone());
+                                    s.start_errors.insert(key.clone(), error);
                                 });
                             }
                             LspEvent::DiagnosticsUpdated { .. } => {}
@@ -291,9 +296,10 @@ pub(super) fn spawn_refresh_installed(
     gate: &Arc<ProbeGate>,
     tx: &broadcast::Sender<LspRuntimeEvent>,
     tokio: &tokio::runtime::Handle,
+    checked: Option<ServerKey>,
     force: bool,
 ) {
-    if !gate.try_begin(force) {
+    if !gate.try_begin(&checked, force) {
         return;
     }
     let (paths, snap, gate, tx) = (
@@ -306,19 +312,29 @@ pub(super) fn spawn_refresh_installed(
     tokio.spawn_blocking(move || {
         let overrides = lock(&snap).overrides.clone();
         let next = collect_installed_map(&paths, &overrides);
-        let stand_in = next
-            .get(&ServerId::RustAnalyzer)
-            .and_then(|(program, _)| handle.block_on(check_program(program.as_deref()?)).err())
-            .map(|err| err.to_string());
+        let program = |map: &HashMap<_, (Option<PathBuf>, bool)>| {
+            map.get(&ServerId::RustAnalyzer)
+                .and_then(|(program, _)| program.clone())
+        };
+        let unusable = checked.as_ref().and_then(|key| {
+            let program = program(&next)?;
+            let check = check_program(&program, &key.workspace_root);
+            handle.block_on(check).err().map(|err| err.to_string())
+        });
         let mut changed = false;
         update_snapshot(&snap, |s| {
-            if s.installed != next || s.rust_analyzer_error != stand_in {
-                s.installed = next;
-                s.rust_analyzer_error = stand_in;
-                changed = true;
+            let mut errors = s.rust_analyzer_errors.clone();
+            if program(&s.installed) != program(&next) {
+                errors.clear();
             }
+            if let Some(key) = &checked {
+                errors.remove(key);
+                errors.extend(unusable.map(|reason| (key.clone(), reason)));
+            }
+            changed = s.installed != next || s.rust_analyzer_errors != errors;
+            (s.installed, s.rust_analyzer_errors) = (next, errors);
         });
-        gate.finish();
+        gate.finish(checked);
         if changed {
             let _ = tx.send(LspRuntimeEvent::OverridesChanged);
         }

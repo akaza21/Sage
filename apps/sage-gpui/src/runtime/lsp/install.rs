@@ -20,18 +20,42 @@ use super::snapshot::{LspDownloadState, LspUiSnapshot, resolve_installed_pair, u
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 
 impl LspRuntime {
-    pub fn remove_managed_install(&self, id: ServerId) -> Result<(), String> {
-        stop_server_id_blocking(&self.tokio, &self.manager, id, SHUTDOWN_TIMEOUT);
-        let dir = self.paths.server_dir(id);
-        if dir.exists() {
-            std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
-        }
+    pub fn begin_removal(&self, id: ServerId) -> bool {
+        let mut is_free = false;
+        update_snapshot(&self.snapshot, |snap| {
+            let is_downloading = snap.downloads.get(&id).is_some_and(|d| d.downloading);
+            is_free = !is_downloading && snap.removing.insert(id);
+        });
+        is_free
+    }
+
+    pub fn finish_removal(&self, id: ServerId) -> Result<(), String> {
+        let stop = stop_all_for_server(&self.manager, id);
+        let _ = self
+            .tokio
+            .block_on(async { tokio::time::timeout(SHUTDOWN_TIMEOUT, stop).await });
+        let removed = self.delete_managed_files(id).map_err(|e| e.to_string());
         let custom = self.server_override(id).0;
         let installed = resolve_installed_pair(id, &self.paths, custom.as_deref());
         update_snapshot(&self.snapshot, |snap| {
+            snap.removing.remove(&id);
             snap.set_installed(id, installed);
         });
         let _ = self.events_tx.send(LspRuntimeEvent::OverridesChanged);
+        removed
+    }
+
+    fn delete_managed_files(&self, id: ServerId) -> std::io::Result<()> {
+        let (dir, temp) = (self.paths.server_dir(id), self.paths.temp_dir());
+        let leaving = temp.join(format!("{}-removed", id.id()));
+        if leaving.exists() {
+            std::fs::remove_dir_all(&leaving)?;
+        }
+        if dir.exists() {
+            std::fs::create_dir_all(&temp)?;
+            std::fs::rename(&dir, &leaving)?;
+            std::fs::remove_dir_all(&leaving)?;
+        }
         Ok(())
     }
 
@@ -82,6 +106,9 @@ impl LspRuntime {
                 .is_some_and(|s| s.downloading)
             {
                 return Err("Download already in progress.".into());
+            }
+            if self.snapshot().removing.contains(&id) {
+                return Err("It is being removed. Try again in a moment.".into());
             }
             map.insert(id, Arc::clone(&cancel));
         }
@@ -164,21 +191,6 @@ async fn stop_all_for_server(mgr: &LspManager, id: ServerId) {
             let _ = mgr.stop_server(&info.key.workspace_root, id).await;
         }
     }
-}
-
-fn stop_server_id_blocking(
-    tokio: &tokio::runtime::Handle,
-    mgr: &Arc<LspManager>,
-    id: ServerId,
-    timeout: Duration,
-) {
-    let (h, m) = (tokio.clone(), Arc::clone(mgr));
-    let _ = std::thread::spawn(move || {
-        h.block_on(async {
-            let _ = tokio::time::timeout(timeout, stop_all_for_server(&m, id)).await;
-        })
-    })
-    .join();
 }
 
 fn detect_archive_format(url: &str, fallback: ArchiveFormat) -> ArchiveFormat {

@@ -28,6 +28,7 @@ pub struct LspManager {
     pub(crate) shown_workspaces: RwLock<Option<HashSet<String>>>,
     pub(crate) explicitly_started: Arc<RwLock<HashSet<ServerKey>>>,
     pub(crate) state: Arc<AsyncMutex<ManagerState>>,
+    pub(crate) editor_left_at: RwLock<Option<Instant>>,
     spawn_gate: AsyncMutex<()>,
     seq: AtomicU64,
     pub(crate) diagnostics: Arc<DiagnosticsStore>,
@@ -49,9 +50,8 @@ impl LspManager {
             explicitly_started: Arc::new(RwLock::new(HashSet::new())),
             state: Arc::new(AsyncMutex::new(ManagerState {
                 servers: HashMap::new(),
-                editor_active: true,
-                editor_left_at: None,
             })),
+            editor_left_at: RwLock::default(),
             spawn_gate: AsyncMutex::new(()),
             seq: AtomicU64::new(1),
             diagnostics: Arc::new(DiagnosticsStore::new()),
@@ -149,14 +149,19 @@ impl LspManager {
         Ok(())
     }
 
-    pub async fn set_editor_active(&self, active: bool) {
-        let mut st = self.state.lock().await;
-        st.editor_active = active;
-        if active {
-            st.editor_left_at = None;
-        } else if st.editor_left_at.is_none() {
-            st.editor_left_at = Some(Instant::now());
-        }
+    pub fn set_editor_active(&self, active: bool) {
+        let mut left_at = self
+            .editor_left_at
+            .write()
+            .unwrap_or_else(|e| e.into_inner());
+        *left_at = (!active).then(|| left_at.unwrap_or_else(Instant::now));
+    }
+
+    pub(crate) fn left_editor_at(&self) -> Option<Instant> {
+        *self
+            .editor_left_at
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
     }
 
     pub async fn ensure_server(
@@ -234,18 +239,15 @@ impl LspManager {
         if let Some(client) = self.take_live_or_evict_dead(key, user_initiated).await {
             return Ok(client);
         }
-        {
-            let st = self.state.lock().await;
-            if self.is_server_disabled(key.server_id) || !mode.allows_on_demand() {
-                return Err(LspError::ServerDisabled {
-                    server: key.server_id.id(),
-                });
-            }
-            if !user_initiated && (!mode.allows_auto_start() || !st.editor_active) {
-                return Err(LspError::ActivationRequired {
-                    server: key.server_id.id(),
-                });
-            }
+        if self.is_server_disabled(key.server_id) || !mode.allows_on_demand() {
+            return Err(LspError::ServerDisabled {
+                server: key.server_id.id(),
+            });
+        }
+        if !user_initiated && (!mode.allows_auto_start() || self.left_editor_at().is_some()) {
+            return Err(LspError::ActivationRequired {
+                server: key.server_id.id(),
+            });
         }
         let _gate = self.spawn_gate.lock().await;
         if let Some(client) = self.take_live_or_evict_dead(key, user_initiated).await {
@@ -264,6 +266,7 @@ impl LspManager {
             let _ = self.events_tx.send(LspEvent::ServerNotStarted {
                 key: key.clone(),
                 reason: err.to_string(),
+                is_program_unusable: err.is_program_unusable(),
             });
         }
         started

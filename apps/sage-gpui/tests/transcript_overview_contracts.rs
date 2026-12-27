@@ -202,7 +202,7 @@ fn an_edit_that_waits_or_was_refused_is_not_reported_as_done() {
 
 #[test]
 fn files_outside_the_project_keep_their_own_names_and_counts() {
-    use UnavailableResourceReason::{Foreign, Missing};
+    use UnavailableResourceReason::{Foreign, Missing, Noncanonical};
     let ProjectWithChat {
         folder: _folder,
         runtime,
@@ -226,6 +226,7 @@ fn files_outside_the_project_keep_their_own_names_and_counts() {
         edited(Foreign, "/tmp/b/old.md", 2),
         edited(Foreign, "", 7),
         edited(Foreign, "", 8),
+        edited(Noncanonical, "/tmp/link/linked.md", 4),
     ];
     let turn = chat_turns::turn(&page, 1, TurnState::Completed, contents);
 
@@ -244,6 +245,7 @@ fn files_outside_the_project_keep_their_own_names_and_counts() {
             (("old.md", outside), Some(1)),
             (unnamed, Some(7)),
             (unnamed, Some(8)),
+            (("linked.md", Some("cannot be opened here")), Some(4)),
         ]
     );
 }

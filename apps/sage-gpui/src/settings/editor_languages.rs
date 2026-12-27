@@ -37,14 +37,24 @@ pub(super) struct EditorLanguagesView {
     _lsp_watcher: Task<()>,
 }
 
+fn shown_root(st: &WorkbenchState) -> Option<PathBuf> {
+    let project = st
+        .active_project
+        .as_ref()
+        .filter(|_| !st.active_host_id().is_remote())?;
+    let root = st.repositories.roots.first()?;
+    st.runtime.project_root_path(&project.id, &root.root_id)
+}
+
 impl EditorLanguagesView {
     pub(super) fn new(
         state: Entity<WorkbenchState>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let rt = state.read(cx).runtime.clone();
-        rt.lsp().refresh_installed_async(true);
+        let st = state.read(cx);
+        let rt = st.runtime.clone();
+        rt.lsp().refresh_installed_async(shown_root(st).as_deref());
         let mut rx = rt.lsp().subscribe();
         let watcher = cx.spawn(async move |this, cx| {
             loop {
@@ -236,28 +246,30 @@ impl EditorLanguagesView {
         } else {
             "Errors and macros are limited. Enable lets this project's own code run, such as build scripts and macros, until Sage closes."
         });
-        let start_stop = usable_ws.filter(|_| is_server).and_then(|ws| {
-            if !e.running && !mode.allows_on_demand() {
-                return None;
-            }
-            let stop = e.running;
-            let label = if stop { "Stop" } else { "Start" };
-            let on_act = cx.listener(move |_, _, _, cx| {
-                if stop {
-                    rt.lsp().stop_server_async(ws.clone(), id);
-                } else {
-                    rt.lsp()
-                        .start_server_async(ws.clone(), id, mode, true, false);
+        let start_stop = usable_ws
+            .filter(|_| is_server && !e.is_removing)
+            .and_then(|ws| {
+                if !e.running && !mode.allows_on_demand() {
+                    return None;
                 }
-                cx.notify();
+                let stop = e.running;
+                let label = if stop { "Stop" } else { "Start" };
+                let on_act = cx.listener(move |_, _, _, cx| {
+                    if stop {
+                        rt.lsp().stop_server_async(ws.clone(), id);
+                    } else {
+                        rt.lsp()
+                            .start_server_async(ws.clone(), id, mode, true, false);
+                    }
+                    cx.notify();
+                });
+                Some(subtle_action_button(
+                    format!("lsp-act-{}", id.id()),
+                    label,
+                    pal,
+                    on_act,
+                ))
             });
-            Some(subtle_action_button(
-                format!("lsp-act-{}", id.id()),
-                label,
-                pal,
-                on_act,
-            ))
-        });
         let quick_install = (e.offers_install()
             && !e.download.as_ref().is_some_and(|d| d.downloading))
         .then(|| {
@@ -359,17 +371,8 @@ impl Render for EditorLanguagesView {
         );
         let (ws, rt, mode) = {
             let st = self.state.read(cx);
-            let pid = (!st.active_host_id().is_remote())
-                .then(|| st.active_project.as_ref().map(|p| p.id.as_str()))
-                .flatten();
-            let ws = pid.and_then(|p| {
-                st.repositories
-                    .roots
-                    .first()
-                    .and_then(|r| st.runtime.project_root_path(p, &r.root_id))
-            });
             (
-                ws,
+                shown_root(st),
                 st.runtime.clone(),
                 LspRuntime::mode_from_editor_settings(&st.editor_settings),
             )

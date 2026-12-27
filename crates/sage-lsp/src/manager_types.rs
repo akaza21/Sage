@@ -55,8 +55,6 @@ impl Drop for ServerEntry {
 
 pub(crate) struct ManagerState {
     pub(crate) servers: HashMap<ServerKey, ServerEntry>,
-    pub(crate) editor_active: bool,
-    pub(crate) editor_left_at: Option<Instant>,
 }
 
 pub(crate) async fn finish_stopped_entry(
@@ -230,6 +228,7 @@ pub enum LspEvent {
     ServerNotStarted {
         key: ServerKey,
         reason: String,
+        is_program_unusable: bool,
     },
     ServerStopped {
         key: ServerKey,

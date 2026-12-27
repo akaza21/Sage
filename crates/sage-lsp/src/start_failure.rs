@@ -9,6 +9,7 @@ use tokio::process::ChildStderr;
 use tokio::task::JoinHandle;
 
 use crate::error::{LspError, Result};
+use crate::project_code::installed_toolchain;
 use crate::spawn::run_contained_command;
 
 const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
@@ -51,10 +52,11 @@ impl PrintedErrors {
     }
 }
 
-pub async fn check_program(program: &Path) -> Result<()> {
+pub async fn check_program(program: &Path, project: &Path) -> Result<()> {
     let (args, away) = ([OsString::from("--version")], std::env::temp_dir());
-    let limit = KEPT_BYTES;
-    let run = run_contained_command(program, &args, &away, VERSION_TIMEOUT, limit, limit, None);
+    let env = installed_toolchain(project).await;
+    let limits = (KEPT_BYTES, KEPT_BYTES);
+    let run = run_contained_command(program, &args, &away, &env, VERSION_TIMEOUT, limits, None);
     match run.await {
         Ok(output) if !output.success => Err(stopped_early(program, output.stderr.as_bytes())),
         Ok(_) | Err(LspError::Timeout { .. }) => Ok(()),
