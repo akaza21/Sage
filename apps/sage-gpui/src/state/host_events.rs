@@ -252,6 +252,7 @@ impl WorkbenchState {
             .entry(host_id)
             .or_default();
         if slot.in_flight {
+            slot.changed_during_read = true;
             return;
         }
         let elapsed = slot.last.map(|t| t.elapsed()).unwrap_or(min_interval);
@@ -281,6 +282,7 @@ impl WorkbenchState {
             .entry(host_id)
             .or_default();
         if slot.in_flight {
+            slot.changed_during_read = true;
             return;
         }
         slot.in_flight = true;
@@ -300,10 +302,12 @@ impl WorkbenchState {
                 rt.bootstrap_on_host(host_id).await.ok()
             };
             let _ = this.update(cx, |s, cx| {
+                let mut changed = false;
                 if let Some(slot) = s.async_refresh.bg_rail_refresh.get_mut(&host_id) {
                     slot.in_flight = false;
                     slot.task = None;
                     slot.last = Some(std::time::Instant::now());
+                    changed = std::mem::take(&mut slot.changed_during_read);
                 }
                 if s.active_host_id() == host_id {
                     return;
@@ -324,6 +328,9 @@ impl WorkbenchState {
                 }
                 s.async_refresh.threads.all_changed();
                 s.ensure_thread_list(cx);
+                if changed {
+                    s.schedule_background_host_rail_refresh(host_id, cx);
+                }
                 cx.notify();
             });
         }));

@@ -706,7 +706,7 @@ fn turns_of_hidden_chats_notify(cx: &mut TestAppContext) {
     let mut bench = open_bench(cx);
     let project_id = bench.project_id.clone();
     bench.seed_chats(&project_id, "t", 2);
-    let finish = |bench: &mut Bench<'_>, chat_id: &str, turns: std::ops::RangeInclusive<u32>| {
+    let end_turns = |bench: &mut Bench<'_>, chat_id: &str, turns: std::ops::RangeInclusive<u32>| {
         let conn = bench.rt.engine().database().write_connection().unwrap();
         conn.execute_batch(&format!(
             "PRAGMA foreign_keys=OFF;
@@ -750,7 +750,9 @@ fn turns_of_hidden_chats_notify(cx: &mut TestAppContext) {
             [chat_id],
         )
         .unwrap();
-        drop(conn);
+    };
+    let finish = |bench: &mut Bench<'_>, chat_id: &str, turns: std::ops::RangeInclusive<u32>| {
+        end_turns(bench, chat_id, turns);
         bench.chat_changed(&project_id, chat_id);
     };
     let notices = |bench: &mut Bench<'_>| {
@@ -838,6 +840,44 @@ fn turns_of_hidden_chats_notify(cx: &mut TestAppContext) {
         notices(&mut bench).is_empty(),
         "second ProjectionChanged must not duplicate finished-turn notice"
     );
+
+    let local = sage_host_protocol::id::HostId::Local;
+    for (host, first_turn) in [(local, 11), (remote, 16)] {
+        bench
+            .state
+            .update(bench.vcx, |s, cx| s.switch_host(host, cx));
+        bench.settle();
+        for steps in 0..5 {
+            bench.state.update(bench.vcx, |s, _| s.toasts.clear());
+            std::thread::sleep(Duration::from_millis(260));
+            let changed = || sage_host_protocol::event::HostEventEnvelope {
+                host_id: local,
+                event: sage_host_protocol::event::HostEvent::ProjectionChanged {
+                    project_id: project_id.clone(),
+                    chat_id: "t-2".into(),
+                },
+            };
+            bench.state.update(bench.vcx, |s, cx| {
+                s.handle_host_event_envelope(changed(), cx);
+            });
+            for _ in 0..steps {
+                bench.vcx.executor().tick();
+            }
+            let turn = first_turn + steps;
+            end_turns(&mut bench, "t-2", turn..=turn);
+            bench.state.update(bench.vcx, |s, cx| {
+                s.handle_host_event_envelope(changed(), cx);
+            });
+            bench.vcx.run_until_parked();
+            bench.vcx.executor().advance_clock(Duration::from_secs(1));
+            bench.settle();
+            assert_eq!(
+                notices(&mut bench),
+                ["Agent finished a turn in t 2"],
+                "turn {turn} ended while the chat list was being read, {steps} steps in"
+            );
+        }
+    }
 }
 
 #[gpui::test]

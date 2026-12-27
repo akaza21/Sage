@@ -1,5 +1,6 @@
 use std::{
     fs,
+    sync::{Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -8,6 +9,8 @@ use sage_workspace::path_index::{
     self, IndexInputs, MAX_CACHED_INDEX_PROJECTS,
     query::{Outcome, QuickOpenQuery},
 };
+
+static INDEX_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 fn inputs_for(project_id: &str, dir: &TestTempDir) -> IndexInputs {
     IndexInputs {
@@ -44,6 +47,9 @@ fn query_once(inputs: &IndexInputs, text: &str, session: u64) -> (usize, bool, b
 
 #[test]
 fn lru_cache_retains_projects_invalidates_on_dirty_and_evicts_on_idle() {
+    let _turn = INDEX_TEST_LOCK
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     let mut dirs = Vec::new();
     let mut projects = Vec::new();
     for idx in 0..=MAX_CACHED_INDEX_PROJECTS {
@@ -94,6 +100,9 @@ fn lru_cache_retains_projects_invalidates_on_dirty_and_evicts_on_idle() {
 
 #[test]
 fn large_flat_directory_query_stays_bounded() {
+    let _turn = INDEX_TEST_LOCK
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     let dir = TestTempDir::new("sage-path-index-flat");
     for idx in 0..800 {
         fs::write(dir.join(format!("item_{idx:04}.txt")), "").unwrap();
@@ -108,6 +117,9 @@ fn large_flat_directory_query_stays_bounded() {
 
 #[test]
 fn cancelled_walk_never_caches_partial_index_and_unwatched_cache_expires() {
+    let _turn = INDEX_TEST_LOCK
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     let dir = TestTempDir::new("sage-path-index-cancel");
     let total = 1_500_usize;
     for folder in 0..30 {
