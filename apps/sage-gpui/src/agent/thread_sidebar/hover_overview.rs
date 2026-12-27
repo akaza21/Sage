@@ -40,7 +40,7 @@ impl Shown {
             title: state.shown_chat_title(chat_id).into(),
             status: state.chat_status(chat_id),
             words_without_status: (state.thread_of_chat(chat_id))
-                .map_or("Not started", |row| row.words_without_status()),
+                .map_or("Not started", |row| state.words_without_status(row)),
             agent: thread_agent(state, thread),
             result: result.map(|result| first_line(&result.text).into()),
             failed: result.is_some_and(|result| result.failed),

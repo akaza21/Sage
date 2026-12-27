@@ -376,8 +376,33 @@ pub fn to_store_arch(arch: RemoteArch) -> RemoteHostArch {
     }
 }
 
+pub(crate) const NOT_CONNECTED: &str =
+    "The remote computer is not connected. Connect it, then try again.";
+
 pub(crate) fn map_rpc_err(err: HostRpcError) -> AppError {
-    AppError::InvalidRequest(err.to_string())
+    AppError::InvalidRequest(match err {
+        HostRpcError::Disconnected { .. } => NOT_CONNECTED.into(),
+        HostRpcError::Timeout { .. } => {
+            "The remote computer did not answer in time. Check if it did what you asked, then try again."
+                .into()
+        }
+        HostRpcError::HostBusy { .. } => {
+            "The remote computer is busy. Try again in a moment.".into()
+        }
+        HostRpcError::VersionMismatch { .. } => {
+            "The remote computer runs a different version of Sage. Update Sage on both, then try again."
+                .into()
+        }
+        HostRpcError::InvalidRequest { message } => message,
+        other => other.to_string(),
+    })
+}
+
+pub(crate) fn read_error(err: AppError) -> String {
+    match err {
+        AppError::InvalidRequest(message) => message,
+        other => other.to_string(),
+    }
 }
 
 pub(crate) fn hydrate_host_manager(settings: &SettingsStore, hm: &HostManager) {

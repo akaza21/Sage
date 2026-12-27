@@ -41,11 +41,11 @@ enum LaneKey {
 }
 
 impl LaneKey {
-    fn takes(&self, status: Option<Status>, row: &ThreadRow) -> bool {
+    fn takes(&self, status: Option<Status>, thread: &TableThread) -> bool {
         match self {
             Self::Status(filter) => filter.shows(status),
-            Self::NotStarted => status.is_none() && !row.is_out_of_reach(),
-            Self::NotLoaded => status.is_none() && row.is_out_of_reach(),
+            Self::NotStarted => status.is_none() && !thread.out_of_reach,
+            Self::NotLoaded => status.is_none() && thread.out_of_reach,
             Self::Project(_) | Self::Host(_) => false,
         }
     }
@@ -54,7 +54,7 @@ impl LaneKey {
         match self {
             Self::Project(project) => project.shows(&thread.row.thread),
             Self::Host(host_id) => thread.row.host_id == *host_id,
-            _ => self.takes(thread.status, &thread.row),
+            _ => self.takes(thread.status, thread),
         }
     }
 }
@@ -170,7 +170,7 @@ impl Board {
     }
 
     fn destination(&self, thread: &TableThread) -> Option<usize> {
-        let takes = |lane: &Lane| lane.key.takes(thread.status_after_move, &thread.row);
+        let takes = |lane: &Lane| lane.key.takes(thread.status_after_move, thread);
         let to = self.lanes.iter().position(takes)?;
         (!self.lanes[to].key.holds(thread)).then_some(to)
     }

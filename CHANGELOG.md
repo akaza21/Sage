@@ -346,6 +346,9 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A subagent that is open while its agent restarts keeps its messages. When there is no copy of them, the tab says so in plain words.
 - Settings, Chats highlights the agent whose models the title model list shows.
 - Branches, commits, and fetches made in a terminal show up in Sage right away, also in a worktree. Before, Linux and macOS, and worktrees on Windows, waited for a file change or for Sage to get the focus.
+- While a remote computer is chosen, the threads of this computer keep their status and still show when one waits for you or finishes.
+- When the connection to a remote computer is cut, the thread list says so at once, no status is left empty, and messages about it are in plain words.
+- Source Control no longer offers Ours, Theirs and Mark as Resolved in a remote project, where Sage cannot do it yet. The buttons are dim and say why.
 
 ## [0.1.0] - Initial Architecture Milestone
 

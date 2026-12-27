@@ -63,6 +63,7 @@ pub use self::passwords::{
     exact_autofill_origin, probe_external_vault_clis,
 };
 pub use self::preferences::default_os_sage_profile_dir;
+pub(crate) use self::remote_hosts::transport::read_error;
 pub use self::remote_hosts::{
     HostTestOutcome, friendly_connect_error, to_store_arch, to_store_os, to_wire_route,
 };
@@ -156,6 +157,7 @@ pub enum BackendEvent {
 #[derive(Debug, Clone)]
 pub enum RuntimeEvent {
     Host(HostEventEnvelope),
+    ConnectionChanged,
     Local(BackendEvent),
 }
 
