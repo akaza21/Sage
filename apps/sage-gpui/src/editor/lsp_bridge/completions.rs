@@ -1,5 +1,7 @@
 use gpui_component::Rope;
-use lsp_types::{CompletionItem, CompletionResponse, CompletionTextEdit, Range, TextEdit};
+use lsp_types::{
+    CompletionItem, CompletionResponse, CompletionTextEdit, Documentation, Range, TextEdit,
+};
 
 use super::definitions::{
     offset_to_utf16_position, utf16_position_to_offset, utf16_range_to_char_range,
@@ -45,6 +47,7 @@ pub(crate) fn fitting_completions(
             };
             let order = fit(&typed, item.filter_text.as_deref().unwrap_or(&item.label))?;
             take_char_ranges(rope, word, &mut item);
+            item.documentation = item.documentation.and_then(shown_documentation);
             Some((order, item))
         })
         .collect();
@@ -66,6 +69,15 @@ fn fit(typed: &str, name: &str) -> Option<u8> {
     }
     let is_same_start = rest.clone().next() == typed.first().copied();
     (is_same_start && typed.iter().all(|c| rest.any(|other| other == *c))).then_some(2)
+}
+
+fn shown_documentation(mut documentation: Documentation) -> Option<Documentation> {
+    let text = match &mut documentation {
+        Documentation::String(text) => text,
+        Documentation::MarkupContent(content) => &mut content.value,
+    };
+    *text = text.trim().to_owned();
+    (!text.is_empty()).then_some(documentation)
 }
 
 fn take_char_ranges(rope: &Rope, word: Range, item: &mut CompletionItem) {

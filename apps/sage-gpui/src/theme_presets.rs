@@ -335,6 +335,12 @@ pub(super) fn apply_gpui_theme_tokens(global: &mut Theme, palette: &SagePalette)
     c.link = palette.accent_text;
     c.link_hover = palette.accent_hover;
     global.tokens = (&global.colors).into();
+    global.tokens.accent = if palette.is_dark {
+        palette.row_pressed
+    } else {
+        palette.row_selected
+    }
+    .into();
     let code_style = &mut Arc::make_mut(&mut global.highlight_theme).style;
     code_style.editor_background = Some(palette.card);
     if !palette.is_dark {
