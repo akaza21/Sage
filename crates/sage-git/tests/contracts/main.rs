@@ -5,5 +5,6 @@ mod filters;
 mod graph_and_worktrees;
 mod nested_repositories;
 mod perf_contracts;
+mod sequences;
 mod stash;
 mod support;
