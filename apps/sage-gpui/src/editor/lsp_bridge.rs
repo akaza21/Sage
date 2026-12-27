@@ -5,6 +5,8 @@
 pub(crate) mod completions;
 #[path = "lsp_bridge/definitions.rs"]
 pub(crate) mod definitions;
+#[path = "lsp_bridge/providers.rs"]
+mod providers;
 #[path = "lsp_bridge/status_menu.rs"]
 pub(in crate::editor) mod status_menu;
 #[path = "lsp_bridge/stream.rs"]
@@ -23,9 +25,10 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_lsp::{CancelHandle, ServerKey};
 
 use self::definitions::{utf16_position_to_offset, utf16_range_to_char_range};
+use self::providers::{attach_lsp_providers, clear_lsp_providers};
 pub(crate) use self::stream::{LspDocStream, LspDocSync};
 use super::{DocumentSymbol, document_symbols, symbols_from_lsp};
-use crate::editor::active_code::{LspDocTarget, attach_lsp_providers, clear_lsp_providers};
+use crate::editor::active_code::LspDocTarget;
 use crate::runtime::{BackendRuntime, classify_lsp_event};
 use crate::state::WorkbenchState;
 

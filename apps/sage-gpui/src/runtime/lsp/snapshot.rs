@@ -353,6 +353,7 @@ pub(super) fn build_catalog_entry(
                 .rust_analyzer_error
                 .as_ref()
                 .filter(|_| id == ServerId::RustAnalyzer))
+            .filter(|_| info.is_none())
             .cloned(),
         rss_bytes: info.and_then(|i| i.rss_bytes),
         download: snap.downloads.get(&id).cloned(),
