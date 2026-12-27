@@ -217,7 +217,15 @@ pub(super) fn render_toolbar(
                 .child(
                     div()
                         .id("browser-url-input-wrap")
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, window, cx| {
+                                cx.stop_propagation();
+                                window.prevent_default();
+                                this.url_input
+                                    .update(cx, |input, cx| input.focus(window, cx));
+                            }),
+                        )
                         .capture_key_down(cx.listener(
                             |this, ev: &gpui::KeyDownEvent, window, cx| {
                                 this.on_toolbar_url_key_down(ev, window, cx);
