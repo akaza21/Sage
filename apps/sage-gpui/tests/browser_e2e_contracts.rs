@@ -1301,9 +1301,14 @@ fn a_page_that_asks_a_question_goes_on_with_the_answer(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
-fn a_page_that_stays_because_the_address_was_a_download_can_ask_again(cx: &mut TestAppContext) {
+fn a_page_that_stays_after_a_download_or_a_reload_can_ask_again(cx: &mut TestAppContext) {
     let _chromium = claim_shared_chromium(cx);
-    let port = serve(|path, _| match path {
+    let is_empty = Arc::new(AtomicBool::new(false));
+    let answers_empty = Arc::clone(&is_empty);
+    let port = serve(move |path, _| match path {
+        _ if answers_empty.load(Ordering::Relaxed) => {
+            "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".into()
+        }
         "/file" => response(
             "Content-Disposition: attachment; filename=\"a.txt\"",
             "hello",
@@ -1331,6 +1336,33 @@ fn a_page_that_stays_because_the_address_was_a_download_can_ask_again(cx: &mut T
         pane.read_with(vcx, |pane, _| pane.current_url() == Some(page.as_str()))
     });
     asked(vcx);
+    is_empty.store(true, Ordering::Relaxed);
+    click(vcx, "browser-reload");
+    wait_for(vcx, "the end of the question", |vcx| {
+        !shown(vcx, "browser-page-dialog")
+    });
+    std::thread::sleep(Duration::from_secs(1));
+    asked(vcx);
+}
+
+#[gpui::test]
+fn a_page_that_is_busy_while_it_loads_is_shown_when_it_is_free(cx: &mut TestAppContext) {
+    let _chromium = claim_shared_chromium(cx);
+    let port = serve(|_, _| {
+        html(
+            "<title>Free</title><script>const end=performance.now()+11500;while(performance.now()<end){}</script>",
+        )
+    });
+    let folder = TestTempDir::new("sage-busy-page");
+    let state =
+        cx.new(|_| WorkbenchState::new(BackendRuntime::open_in(folder.to_owned()).unwrap()));
+    let (pane, mut vcx) = open_pane(cx, &state, 1);
+    let vcx = &mut vcx;
+    load(vcx, &pane, &format!("http://127.0.0.1:{port}/"));
+    wait_for(vcx, "the page", |vcx| {
+        assert!(!shown(vcx, "browser-error-page"));
+        shown(vcx, "browser-live-frame") && title(vcx, &pane) == "Free"
+    });
 }
 
 const CHOICES_PAGE: &str = "<title>ready</title><body style='margin:0'><style>select,input{position:absolute;left:20px;width:200px;height:24px}</style><div style='width:600px;height:400px'><select style='top:20px'><option>One<option disabled>Two<optgroup label=More><option>Three<option>Four</optgroup></select><input type=date style='top:60px' value=2026-03-04 min=2026-03-02><input type=file multiple style='top:100px'></div><script>addEventListener('cancel',()=>document.title='cancelled');onchange=e=>{const t=e.target;document.title=t.files?[...t.files].map(f=>f.name).join():t.value}</script>";

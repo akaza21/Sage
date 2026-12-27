@@ -65,6 +65,7 @@ impl ChromiumSession {
             target += step;
         }
         if target < 0 || target as usize >= entries.len() {
+            self.bus.end_leaving(&self.session_id);
             return self.capture_frame();
         }
         let id = entries[target as usize]["id"]

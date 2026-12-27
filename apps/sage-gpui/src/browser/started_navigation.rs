@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::cdp_pipe::{CommandReply, PAGE_ANSWER_TIMEOUT};
+use super::cdp_pipe::{CommandReply, INPUT_TIMEOUT, IO_TIMEOUT, PAGE_ANSWER_TIMEOUT};
 use super::cdp_wire::PIPE_CLOSED_ERR;
 use super::chromium::{CdpError, ChromiumSession, FrameSnapshot};
 use super::fetch::validate_and_normalize_url;
@@ -21,6 +21,7 @@ pub(super) enum NavOutcome {
     Committed(FrameSnapshot),
     /// The page on screen stays: the address was a download, or the person chose to stay.
     KeptPage,
+    Busy,
 }
 
 pub(super) struct StartedNavigation {
@@ -32,6 +33,7 @@ pub(super) struct StartedNavigation {
     first_wait: Duration,
     downloads_before: u64,
     page_before: u64,
+    has_arrived: bool,
 }
 
 impl StartedNavigation {
@@ -44,7 +46,8 @@ impl StartedNavigation {
             Err(RecvTimeoutError::Disconnected) => {
                 Some(Err(CdpError::Transport(PIPE_CLOSED_ERR.into())))
             }
-            Err(RecvTimeoutError::Timeout) => (self.started.elapsed() >= NAV_TIMEOUT
+            Err(RecvTimeoutError::Timeout) => (!self.has_arrived
+                && self.started.elapsed() >= NAV_TIMEOUT
                 && !session.bus.asked_within(&session.session_id, NAV_TIMEOUT))
             .then(|| Err(navigation_timed_out())),
         }
@@ -91,15 +94,36 @@ impl StartedNavigation {
             },
             downloads_before,
             page_before: session.audio.top_frame_nav_gen,
+            has_arrived: false,
+        })
+    }
+
+    pub(super) fn wait_until_free(session: &ChromiumSession, seq: u64) -> Result<Self, CdpError> {
+        let (command_id, reply) = ask_whether_free(session)?;
+        Ok(Self {
+            seq,
+            url: session.last_url.clone(),
+            command_id,
+            reply,
+            started: Instant::now(),
+            first_wait: Duration::ZERO,
+            downloads_before: 0,
+            page_before: 0,
+            has_arrived: true,
         })
     }
 
     pub(super) fn finish(
-        &self,
+        &mut self,
         session: &mut ChromiumSession,
         answer: Result<Value, CdpError>,
     ) -> Result<NavOutcome, CdpError> {
         session.bus.forget_reply(self.command_id);
+        if self.has_arrived {
+            return session
+                .capture_frame_with_timeout(IO_TIMEOUT)
+                .map(NavOutcome::Committed);
+        }
         let answer = answer?;
         let frame_id = answer.get("frameId").and_then(Value::as_str);
         if let Some(err) = answer
@@ -138,6 +162,25 @@ impl StartedNavigation {
             session.wait_for_ready_for(frame_id, same_document);
         }
         session.drain_and_process_events();
-        session.capture_frame().map(NavOutcome::Committed)
+        match session.capture_frame_with_timeout(INPUT_TIMEOUT) {
+            Err(CdpError::Timeout(_)) => {
+                self.has_arrived = true;
+                (self.command_id, self.reply) = ask_whether_free(session)?;
+                Ok(NavOutcome::Busy)
+            }
+            picture => picture.map(NavOutcome::Committed),
+        }
     }
+}
+
+fn ask_whether_free(session: &ChromiumSession) -> Result<(u64, CommandReply), CdpError> {
+    let (id, payload) = session.bus.encode_command(
+        Some(&session.session_id),
+        "Runtime.evaluate",
+        json!({ "expression": "0" }),
+    );
+    let reply = session
+        .bus
+        .write_awaiting_reply(id, payload.as_bytes(), false)?;
+    Ok((id, reply))
 }
