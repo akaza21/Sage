@@ -67,11 +67,15 @@ fn member_chat_id(member: &ThreadMember) -> String {
 
 impl ThreadRow {
     pub(crate) const fn words_without_status(&self) -> &'static str {
-        if self.loaded {
-            "Not started"
-        } else {
+        if self.is_out_of_reach() {
             "Not loaded"
+        } else {
+            "Not started"
         }
+    }
+
+    pub(crate) const fn is_out_of_reach(&self) -> bool {
+        self.offline_cached && !self.loaded
     }
 
     pub(crate) fn side_chat_has_run(&self, chat_id: &str) -> bool {

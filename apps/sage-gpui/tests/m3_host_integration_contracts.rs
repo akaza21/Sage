@@ -818,6 +818,12 @@ fn seed_turn(rt: &BackendRuntime, project: &str, chat: &str, binding: &str, stat
     .unwrap();
 }
 
+fn let_time_pass(cx: &mut TestAppContext) {
+    cx.executor().advance_clock(Duration::from_millis(100));
+    std::thread::sleep(Duration::from_millis(2));
+    cx.run_until_parked();
+}
+
 fn wait_for(
     cx: &mut TestAppContext,
     state: &gpui::Entity<WorkbenchState>,
@@ -825,17 +831,19 @@ fn wait_for(
     ready: impl Fn(&WorkbenchState) -> bool,
 ) {
     let give_up = std::time::Instant::now() + Duration::from_secs(60);
+    cx.run_until_parked();
     loop {
-        cx.run_until_parked();
         if state.read_with(cx, |s, _| ready(s)) {
-            return;
+            break;
         }
         assert!(
             std::time::Instant::now() < give_up,
             "never happened: {what}"
         );
-        cx.executor().advance_clock(Duration::from_millis(100));
-        std::thread::sleep(Duration::from_millis(2));
+        let_time_pass(cx);
+    }
+    for _ in 0..40 {
+        let_time_pass(cx);
     }
 }
 
