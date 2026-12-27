@@ -257,6 +257,7 @@ pub enum HostEvent {
         models: Vec<ModelOption>,
     },
     CommandsChanged,
+    McpServersChanged,
     PinnedAppsChanged,
     RepoStateChanged {
         project_id: Option<String>,

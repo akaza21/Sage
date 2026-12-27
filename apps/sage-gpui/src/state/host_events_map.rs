@@ -56,6 +56,7 @@ pub(super) fn map_host_event_to_backend(event: HostEvent) -> Option<BackendEvent
             Some(BackendEvent::HarnessModelsReady { harness_id, models })
         }
         HostEvent::CommandsChanged => Some(BackendEvent::CommandsChanged),
+        HostEvent::McpServersChanged => Some(BackendEvent::McpServersChanged),
         HostEvent::PinnedAppsChanged => Some(BackendEvent::PinnedAppsChanged),
         HostEvent::RepoStateChanged { project_id } => {
             Some(BackendEvent::RepoStateChanged { project_id })
