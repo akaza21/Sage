@@ -19,7 +19,7 @@ use crate::popover::popover_surface;
 use crate::shell::display_chat_title;
 use crate::state::{WorkbenchState, prompt_open_project_folder};
 use crate::theme::SagePalette;
-use crate::ui::{CanDisable, MenuRow, copy_and_toast, menu_caption, menu_separator};
+use crate::ui::{CanDisable, MenuRow, copy_and_toast, menu_caption, menu_separator, menu_width};
 
 pub(crate) const MENU_W: f32 = 212.0;
 const PROJECTS_H: f32 = 210.0;
@@ -62,15 +62,17 @@ pub(crate) fn thread_menu<V: 'static>(
     cx: &Context<V>,
 ) -> Div {
     let view = cx.weak_entity();
-    popover_surface(palette).w(px(MENU_W)).child(ThreadMenu {
-        thread: thread.clone(),
-        state: state.clone(),
-        focus: focus.clone(),
-        last_command,
-        close: Rc::new(move |cx| {
-            let _ = view.update(cx, close);
-        }),
-    })
+    popover_surface(palette)
+        .w(px(menu_width(MENU_W)))
+        .child(ThreadMenu {
+            thread: thread.clone(),
+            state: state.clone(),
+            focus: focus.clone(),
+            last_command,
+            close: Rc::new(move |cx| {
+                let _ = view.update(cx, close);
+            }),
+        })
 }
 
 impl RenderOnce for ThreadMenu {

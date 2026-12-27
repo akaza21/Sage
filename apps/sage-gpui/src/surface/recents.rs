@@ -23,7 +23,7 @@ use super::threads::table::{TableThread, thread_title};
 use crate::loading::{DelayedLoadTracker, render_delayed_loading_box};
 use crate::state::{SurfacePage, ThreadRow, WorkbenchState};
 use crate::theme::{SagePalette, harness_mark, ui_px};
-use crate::ui::{section_heading, status_mark, words};
+use crate::ui::{menu_width, section_heading, status_mark, words};
 
 const ROW_PX: f32 = 67.0;
 const HEADING_PX: f32 = 56.0;
@@ -370,7 +370,7 @@ impl Render for RecentsPage {
             None
         };
         let menu = self.render_menu(
-            MENU_W,
+            menu_width(MENU_W),
             |id, _, cx| {
                 let thread = &self.thread(id)?.row.thread;
                 Some(thread_menu(

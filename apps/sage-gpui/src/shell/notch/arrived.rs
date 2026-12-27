@@ -15,6 +15,8 @@ use crate::theme::{MONO_FONT_FAMILY, SagePalette, harness_mark, ui_px};
 use crate::ui::{Status, quiet_button, text_button, words};
 
 const MAX_LINE_BYTES: usize = 400;
+const TITLE_GIVES_WAY: f32 = 4.0;
+const DEVICE_MAX_WIDTH: f32 = 180.0;
 
 impl Notch {
     pub(super) fn render_header(
@@ -27,10 +29,8 @@ impl Notch {
     ) -> Div {
         let is_open = layer.mode == Mode::Open;
         let device = self.state.read(cx).host_display_name(&card.host_id);
-        let place = match &card.project {
-            Some(project) => format!("{project} · {device}"),
-            None => device,
-        };
+        let project = (card.project.clone())
+            .map(|project| div().min_w_0().truncate().child(format!("{project} · ")));
         let accent = palette.accent_text;
         h_flex()
             .h(px(30.0))
@@ -41,14 +41,26 @@ impl Notch {
             .child(render_status(layer.seq, palette))
             .child(
                 words(13.0, palette.text_primary, card.title.clone())
+                    .flex_shrink(TITLE_GIVES_WAY)
+                    .debug_selector(|| "notch-title".into())
                     .min_w_0()
                     .truncate()
                     .font_medium(),
             )
             .child(
-                words(12.0, palette.text_muted, place)
-                    .min_w(px(40.0))
-                    .truncate(),
+                h_flex()
+                    .min_w_0()
+                    .text_size(ui_px(12.0))
+                    .text_color(palette.text_muted)
+                    .children(project)
+                    .child(
+                        div()
+                            .debug_selector(|| "notch-device".into())
+                            .flex_shrink_0()
+                            .max_w(ui_px(DEVICE_MAX_WIDTH))
+                            .truncate()
+                            .child(device),
+                    ),
             )
             .child(harness_mark(&card.mark, 12.0, palette))
             .child(div().flex_1())

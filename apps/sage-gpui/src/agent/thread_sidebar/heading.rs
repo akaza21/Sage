@@ -12,7 +12,7 @@ use crate::popover::{
 };
 use crate::surface::{MENU_W, PageMenu, thread_menu};
 use crate::theme::{SagePalette, harness_mark, ui_px};
-use crate::ui::{KeyboardStop as _, quiet_button, status_label, unread_dot, words};
+use crate::ui::{KeyboardStop as _, menu_width, quiet_button, status_label, unread_dot, words};
 
 fn menu_id(chat_id: &str) -> String {
     format!("thread-sidebar-menu-{chat_id}")
@@ -76,7 +76,7 @@ impl ThreadSidebar {
         let menu = PageMenu {
             id: menu_id(&self.menu_chat_id),
             anchor,
-            width: MENU_W,
+            width: menu_width(MENU_W),
             focus: &self.menu_focus,
             close,
         };

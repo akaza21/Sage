@@ -21,7 +21,8 @@ use super::rail::EditorRail;
 use super::rail_git::GitRailState;
 use super::rail_git_questions::Question;
 use crate::ui::{
-    ContextMenu, ContextMenuItem, KeyboardStop as _, copy_and_toast, with_menu_keys, words,
+    ContextMenu, ContextMenuItem, KeyboardStop as _, copy_and_toast, menu_width, with_menu_keys,
+    words,
 };
 
 pub(super) const MORE_MENU: &str = "scm-more-menu";
@@ -157,7 +158,11 @@ pub(super) fn render_more_menu(
 
     let menu = ContextMenu::new(
         MORE_MENU,
-        point(bounds.right() - px(MORE_MENU_WIDTH), bounds.bottom()).into(),
+        point(
+            bounds.right() - px(menu_width(MORE_MENU_WIDTH)),
+            bounds.bottom(),
+        )
+        .into(),
         vec![remote_work, changes, stashes, commits],
     )
     .width(MORE_MENU_WIDTH);
@@ -187,7 +192,7 @@ pub(super) fn render_recent_commits(
 ) -> AnyElement {
     let back_root = root.root_id.clone();
     let mut panel = popover_surface(&p)
-        .w(px(MORE_MENU_WIDTH))
+        .w(px(menu_width(MORE_MENU_WIDTH)))
         .p_2()
         .gap_1()
         .child(

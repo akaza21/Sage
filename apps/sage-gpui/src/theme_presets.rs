@@ -18,7 +18,8 @@ static ACTIVE_DARK_ACCENT: AtomicU32 = AtomicU32::new(0);
 static ACTIVE_LIGHT_ACCENT: AtomicU32 = AtomicU32::new(0);
 static ACTIVE_DARK_PRESET_ORIGINAL: AtomicBool = AtomicBool::new(false);
 static HIGHLIGHT_ACTIVE_LINE: AtomicBool = AtomicBool::new(true);
-static ACTIVE_UI_FONT_SIZE: AtomicU8 = AtomicU8::new(14);
+pub const DEFAULT_UI_FONT_SIZE: u8 = 14;
+static ACTIVE_UI_FONT_SIZE: AtomicU8 = AtomicU8::new(DEFAULT_UI_FONT_SIZE);
 static ACTIVE_UI_DENSITY: AtomicU8 = AtomicU8::new(1);
 static CONVERSATION_WIDTH: AtomicU32 =
     AtomicU32::new(conversation_width_px(ConversationWidth::Default));
@@ -173,7 +174,7 @@ pub fn active_ui_font_size() -> u8 {
 
 /// A length that grows with Interface Font Size: `size` is what it is at the default of 14px.
 pub fn ui_px(size: f32) -> Pixels {
-    px(size * f32::from(active_ui_font_size()) / 14.0)
+    px(size * f32::from(active_ui_font_size()) / f32::from(DEFAULT_UI_FONT_SIZE))
 }
 
 pub fn active_ui_density() -> UiDensity {

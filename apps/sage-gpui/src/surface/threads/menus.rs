@@ -16,7 +16,7 @@ use super::order::{EACH_ORDER, order_label};
 use crate::popover::{anchor_from_button_bounds, popover_surface};
 use crate::surface::host_popover::host_icon_for;
 use crate::theme::SagePalette;
-use crate::ui::{MenuRow, menu_separator};
+use crate::ui::{MenuRow, menu_separator, menu_width};
 
 const MAX_PROJECTS_H: f32 = 300.0;
 pub(super) const MARK_ALL_DONE: &str = "Mark all as done";
@@ -51,11 +51,13 @@ impl ThreadsPage {
         let menu = PageMenu {
             id: menu_id(&menu.key),
             anchor: anchor_from_button_bounds(button, button.get()?.center()),
-            width: MENU_W,
+            width: menu_width(MENU_W),
             focus: &self.list.menu_focus,
             close: Self::close_menu,
         };
-        let content = popover_surface(palette).w(px(MENU_W)).child(rows);
+        let content = popover_surface(palette)
+            .w(px(menu_width(MENU_W)))
+            .child(rows);
         Some(menu.render(content, window, cx))
     }
 
@@ -66,7 +68,7 @@ impl ThreadsPage {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         self.render_menu(
-            MENU_W,
+            menu_width(MENU_W),
             |thread_id, _, cx| {
                 let index = self.list.index_of(thread_id)?;
                 let thread = &self.table.threads[self.table.items[index].thread()];

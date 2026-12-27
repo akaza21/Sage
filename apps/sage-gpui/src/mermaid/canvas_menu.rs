@@ -13,7 +13,7 @@ use crate::popover::{
 };
 use crate::state::{PendingArtifactFocus, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::{MenuRow, copy_and_toast, menu_separator};
+use crate::ui::{MenuRow, copy_and_toast, menu_separator, menu_width};
 
 const MENU_WIDTH_PX: f32 = 224.0;
 
@@ -112,7 +112,7 @@ impl DiagramMenu {
         });
 
         let card = popover_surface(&p)
-            .w(px(MENU_WIDTH_PX))
+            .w(px(menu_width(MENU_WIDTH_PX)))
             .p(px(4.0))
             .child(row("copy", self.copy_label, IconName::Copy, copy))
             .children(download)
@@ -121,7 +121,7 @@ impl DiagramMenu {
             .children(artifact)
             .into_any_element();
         let close = self.close.clone();
-        let size = (MENU_WIDTH_PX, 4.0);
+        let size = (menu_width(MENU_WIDTH_PX), 4.0);
         render_popover_at(
             self.menu_id,
             anchor,

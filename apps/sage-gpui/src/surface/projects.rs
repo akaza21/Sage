@@ -19,7 +19,7 @@ use crate::popover::popover_surface;
 use crate::state::{SurfacePage, WorkbenchState, prompt_open_project_folder};
 use crate::theme::ui_px;
 use crate::ui::{
-    MenuRow, action_button, confirm_buttons, menu_caption, menu_separator, project_mark,
+    MenuRow, action_button, confirm_buttons, menu_caption, menu_separator, menu_width, project_mark,
 };
 
 const ROW_PX: f32 = 77.0;
@@ -105,7 +105,9 @@ impl ProjectsPage {
     ) -> Option<Div> {
         let project = self.projects.iter().find(|project| project.id == id)?;
         let palette = &self.state.read(cx).palette();
-        let menu = popover_surface(palette).w(px(MENU_WIDTH)).gap(px(2.0));
+        let menu = popover_surface(palette)
+            .w(px(menu_width(MENU_WIDTH)))
+            .gap(px(2.0));
         let name = project.name.clone();
         if confirming {
             let question = format!("Delete {name} and its chats? Files stay.");
@@ -280,7 +282,7 @@ impl Render for ProjectsPage {
             move |_, _, cx| prompt_open_project_folder(new_state.clone(), cx),
         );
         let menu = self.render_menu(
-            MENU_WIDTH,
+            menu_width(MENU_WIDTH),
             |id, confirming, cx| self.render_project_menu(id, confirming, cx),
             window,
             cx,

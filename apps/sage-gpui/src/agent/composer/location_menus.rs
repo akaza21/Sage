@@ -16,8 +16,8 @@ use crate::popover::popover_surface;
 use crate::state::{SettingsSection, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::{
-    KeyboardStop as _, MenuRow, Named as _, ghost_icon_button, menu_separator, picks, tinted_icon,
-    words,
+    KeyboardStop as _, MenuRow, Named as _, ghost_icon_button, menu_separator, menu_width, picks,
+    tinted_icon, words,
 };
 
 fn os_platform_label() -> &'static str {
@@ -119,7 +119,7 @@ pub(super) fn render_device_popover(
         .collect();
 
     let mut pop = popover_surface(palette)
-        .w(px(286.0))
+        .w(px(menu_width(286.0)))
         .max_w_full()
         .gap(px(2.0))
         .child(popover_header(

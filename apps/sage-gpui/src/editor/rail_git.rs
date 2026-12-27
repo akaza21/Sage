@@ -39,7 +39,7 @@ pub(super) struct CommitBox {
     pub(super) message: Entity<TextareaState>,
     pub(super) button_bounds: BoundsCell,
     pub(super) more_button_bounds: BoundsCell,
-    branch: Option<String>,
+    placeholder: String,
     _events: Subscription,
 }
 
@@ -180,13 +180,14 @@ impl GitRailState {
         cx: &mut Context<EditorRail>,
     ) {
         for (root_id, branch) in roots {
+            let placeholder = message_placeholder(branch.as_deref());
             let commit_box = self.commit_boxes.entry(root_id.clone()).or_insert_with(|| {
                 let typed = state.read(cx).commit_message(root_id);
                 let message = cx.new(|cx| {
                     TextareaState::new(window, cx)
                         .auto_grow(1, 7)
                         .default_value(typed)
-                        .placeholder(message_placeholder(branch.as_deref()))
+                        .placeholder(placeholder.clone())
                 });
                 let root_id = root_id.clone();
                 let on_event = move |rail: &mut EditorRail,
@@ -212,12 +213,11 @@ impl GitRailState {
                     message,
                     button_bounds: BoundsCell::default(),
                     more_button_bounds: BoundsCell::default(),
-                    branch: branch.clone(),
+                    placeholder: placeholder.clone(),
                 }
             });
-            if commit_box.branch != *branch {
-                commit_box.branch.clone_from(branch);
-                let placeholder = message_placeholder(branch.as_deref());
+            if commit_box.placeholder != placeholder {
+                commit_box.placeholder.clone_from(&placeholder);
                 commit_box.message.update(cx, |message, cx| {
                     message.set_placeholder(placeholder, window, cx)
                 });

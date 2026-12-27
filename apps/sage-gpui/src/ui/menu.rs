@@ -10,7 +10,7 @@ use super::KeyboardStop as _;
 use super::tinted_icon;
 use super::words;
 use crate::popover::{popover_menu_row_shell, popover_surface};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 
 use super::can_disable::{CanDisable, ReadAsDisabled as _};
 
@@ -220,9 +220,13 @@ pub fn picks<V: 'static>(
     move |_, window, cx| view.update(cx, |view, cx| run(view, window, cx))
 }
 
+pub fn menu_width(width: f32) -> f32 {
+    width.max(f32::from(ui_px(width)))
+}
+
 pub fn context_menu_surface(palette: &SagePalette) -> Div {
     popover_surface(palette)
-        .min_w(px(200.0))
+        .min_w(px(menu_width(200.0)))
         .p(px(4.0))
         .rounded(px(8.0))
 }

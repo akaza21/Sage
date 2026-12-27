@@ -10,7 +10,7 @@ use gpui_component::{Icon, h_flex};
 use crate::popover::{PopoverAnchor, PopoverDismissRegistry, render_popover_at};
 use crate::theme::SagePalette;
 
-use super::{MenuRow, context_menu_separator, context_menu_surface, first_click};
+use super::{MenuRow, context_menu_separator, context_menu_surface, first_click, menu_width};
 
 const ROW_HEIGHT: f32 = 24.0;
 const SEPARATOR_HEIGHT: f32 = 11.0;
@@ -304,7 +304,7 @@ impl ContextMenu {
         });
         let (fixed, fades_in) = (open.read(cx).menu.width, open.read(cx).menu.fades_in);
         let mut widths: Vec<f32> = levels.iter().map(fitting_width).collect();
-        widths[0] = fixed.unwrap_or(widths[0]);
+        widths[0] = fixed.map_or(widths[0], menu_width);
         let all: f32 = widths.iter().sum();
         let submenus = (levels.len() - 1) as f32;
         let too_wide = all + WINDOW_MARGIN - f32::from(window.viewport_size().width);
@@ -430,5 +430,5 @@ fn height_above(groups: &Groups, index: usize) -> f32 {
 fn fitting_width(groups: &Groups) -> f32 {
     let texts = groups.iter().flatten().map(|item| item.row.text_length());
     let longest = texts.max().unwrap_or(0).min(48);
-    MIN_WIDTH.max(longest as f32 * CHARACTER_WIDTH + ROOM_AROUND_TEXT)
+    menu_width(MIN_WIDTH.max(longest as f32 * CHARACTER_WIDTH + ROOM_AROUND_TEXT))
 }
