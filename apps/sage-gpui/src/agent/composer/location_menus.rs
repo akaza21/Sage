@@ -14,7 +14,7 @@ use super::ComposerView;
 use super::popovers::{name_and_detail, picker_row};
 use crate::popover::popover_surface;
 use crate::state::{SettingsSection, WorkbenchState};
-use crate::theme::{SagePalette, ui_px};
+use crate::theme::SagePalette;
 use crate::ui::{
     KeyboardStop as _, MenuRow, Named as _, ghost_icon_button, menu_separator, menu_width, picks,
     tinted_icon, words,
@@ -257,7 +257,7 @@ pub(super) fn render_mention_no_project_row(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(ui_px(12.0))
+                .text_xs()
                 .text_color(palette.text_muted)
                 .child("Choose a project to mention files."),
         )

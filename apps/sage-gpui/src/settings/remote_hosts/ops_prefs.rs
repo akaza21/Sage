@@ -23,7 +23,7 @@ impl SettingsView {
             }
             Err(err) => toast(
                 &self.state,
-                format!("Could not save preferences: {err}"),
+                format!("Failed to save preferences: {err}"),
                 true,
                 cx,
             ),
