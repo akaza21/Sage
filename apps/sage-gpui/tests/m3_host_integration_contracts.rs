@@ -1176,10 +1176,16 @@ fn a_cut_connection_shows_at_once_and_in_plain_words(cx: &mut TestAppContext) {
     });
     let shown = state.read_with(vcx, |s, _| s.chat_load_errors[chat].clone());
     assert_eq!(shown, plain);
+    wait_for(vcx, &state, "the workspace can't load", |s| {
+        s.bootstrap_error.is_some()
+    });
 
     computers.online.send_replace(true);
     let again = std::time::Instant::now();
-    while !state.read_with(vcx, |s, _| s.chat_pages.contains_key(chat)) {
+    let is_whole = |s: &WorkbenchState| {
+        s.chat_pages.contains_key(chat) && s.bootstrap_error.is_none() && !s.projects.is_empty()
+    };
+    while !state.read_with(vcx, |s, _| is_whole(s)) {
         assert!(again.elapsed() < Duration::from_secs(60), "never loaded");
         while let Ok(event) = events.try_recv() {
             state.update(vcx, |s, cx| s.handle_runtime_events(vec![event], cx));
@@ -1282,30 +1288,56 @@ fn a_new_result_of_a_remote_thread_stays_new_until_it_is_opened(cx: &mut TestApp
         s.switch_host(HostId::Remote(iid), cx);
     });
     wait_for(cx, &state, "the result is new", |s| is_new(s) == Some(true));
+    let other = computers.far.create_chat(&computers.far_project).unwrap();
+    seed_turn(
+        &computers.far,
+        &computers.far_project,
+        &other,
+        "second-acp",
+        "completed",
+    );
 
     let mut cut_or_connect = |cx: &mut TestAppContext, online: bool| {
         computers.online.send_replace(online);
+        let is_there =
+            |s: &WorkbenchState, _: &gpui::App| s.is_host_connected(&HostId::Remote(iid));
         let give_up = std::time::Instant::now() + Duration::from_secs(60);
-        while state.read_with(cx, |s, _| s.is_host_connected(&HostId::Remote(iid))) != online {
+        let mut settling = 0..40;
+        while state.read_with(cx, is_there) != online || settling.next().is_some() {
             assert!(std::time::Instant::now() < give_up, "online: {online}");
             while let Ok(event) = events.try_recv() {
                 state.update(cx, |s, cx| s.handle_runtime_events(vec![event], cx));
             }
             let_time_pass(cx);
         }
-        for _ in 0..40 {
-            let_time_pass(cx);
-        }
         state.read_with(cx, |s, _| is_new(s))
     };
     assert_eq!(cut_or_connect(cx, false), Some(true));
     assert_eq!(cut_or_connect(cx, true), Some(true));
+    let other_is_new = |s: &WorkbenchState| s.thread_of_chat(&other).map(|row| row.unread);
+    wait_for(cx, &state, "the other result is new", |s| {
+        other_is_new(s) == Some(true)
+    });
+    cut_or_connect(cx, false);
     state.update(cx, |s, cx| {
         s.set_window_mode(WorkbenchWindowMode::Agent, cx);
+        s.select_chat(other.clone(), cx);
+    });
+    wait_for(cx, &state, "the other chat can't load", |s| {
+        s.chat_load_errors.contains_key(&other)
+    });
+    assert_eq!(state.read_with(cx, |s, _| other_is_new(s)), Some(true));
+    cut_or_connect(cx, true);
+    wait_for(cx, &state, "the other result is seen", |s| {
+        other_is_new(s) == Some(false)
+    });
+    state.update(cx, |s, cx| {
         s.select_chat(chat.clone(), cx);
         s.ensure_thread_list(cx);
     });
-    assert_eq!(state.read_with(cx, |s, _| is_new(s)), Some(false));
+    wait_for(cx, &state, "the result is seen", |s| {
+        is_new(s) == Some(false)
+    });
     state.update(cx, |s, cx| s.switch_host(HostId::Local, cx));
     wait_for(cx, &state, "the result stays seen", |s| {
         is_new(s) == Some(false)
@@ -1315,6 +1347,9 @@ fn a_new_result_of_a_remote_thread_stays_new_until_it_is_opened(cx: &mut TestApp
     state.update(cx, |s, cx| {
         s.switch_host(HostId::Remote(iid), cx);
         s.select_chat(chat.clone(), cx);
+    });
+    wait_for(cx, &state, "the result is seen", |s| {
+        is_new(s) == Some(false)
     });
     assert_eq!(cut_or_connect(cx, false), Some(false));
 }

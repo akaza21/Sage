@@ -108,12 +108,10 @@ impl WorkbenchState {
         let Some(project_id) = self.active_project.as_ref().map(|p| p.id.clone()) else {
             return;
         };
-        if self.is_host_connected(&self.active_host_id()) {
-            let mut failed = self.visible_chat_ids();
-            failed.retain(|id| self.chat_load_errors.contains_key(id));
-            for chat_id in failed {
-                self.reload_chat_page(&project_id, &chat_id, cx);
-            }
+        let mut failed = self.visible_chat_ids();
+        failed.retain(|id| self.chat_load_errors.contains_key(id));
+        for chat_id in failed {
+            self.reload_chat_page(&project_id, &chat_id, cx);
         }
     }
 
@@ -165,10 +163,11 @@ impl WorkbenchState {
             self.reconcile_pending_send_for_chat(chat_id);
         }
         let now_running = self.chat_pages.get(chat_id).is_some_and(is_live);
-        if from_projection
-            && seen_ended_at.is_some_and(|seen| ended_at(self).flatten() > seen)
-            && self.chats_on_screen().iter().any(|shown| shown == chat_id)
-        {
+        let shows_news = match seen_ended_at {
+            Some(seen) => from_projection && ended_at(self).flatten() > seen,
+            None => self.active_host_id().is_remote(),
+        };
+        if shows_news && self.chats_on_screen().iter().any(|shown| shown == chat_id) {
             self.mark_chat_read(project_id, chat_id);
         }
         if was_running && !now_running {

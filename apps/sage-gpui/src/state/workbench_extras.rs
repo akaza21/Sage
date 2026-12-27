@@ -251,7 +251,11 @@ impl WorkbenchState {
     }
 
     /// Marks `chat_id` as read in SQLite so switching away from a viewed chat never leaves an unread dot.
+    /// A remote chat is marked once its page has loaded.
     pub fn mark_chat_read(&mut self, _project_id: &str, chat_id: &str) {
+        if self.host_id_for_chat(chat_id).is_remote() && !self.chat_pages.contains_key(chat_id) {
+            return;
+        }
         let mark = sage_workbench_store::ChatReadMark {
             chat_id: chat_id.to_owned(),
             read_through: sage_core::time::now_millis(),

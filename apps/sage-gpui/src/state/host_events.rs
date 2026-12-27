@@ -57,7 +57,11 @@ impl WorkbenchState {
                 RuntimeEvent::ConnectionChanged => {
                     self.refresh_host_registry();
                     self.ensure_thread_list(cx);
-                    self.reload_failed_chats(cx);
+                    if let HostId::Remote(iid) = self.active_host_id()
+                        && self.runtime.is_remote_host_connected(iid)
+                    {
+                        self.spawn_remote_resync(iid, cx);
+                    }
                     redraw = true;
                 }
                 RuntimeEvent::Local(backend_ev) => {
