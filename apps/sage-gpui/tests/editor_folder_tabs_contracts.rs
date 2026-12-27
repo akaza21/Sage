@@ -298,6 +298,31 @@ fn unsaved_text_waits_in_its_folder_and_quitting_asks_about_it(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn waiting_unsaved_text_of_the_other_side_is_found_and_names_its_folder(cx: &mut TestAppContext) {
+    let (base, rt, api, web, state, mut vcx) = two_folders(cx);
+    for name in ["one.txt", "two.txt"] {
+        open(&state, api.file(name), &mut vcx);
+    }
+    type_text("x", &mut vcx);
+    press("alt-right", &mut vcx);
+    vcx.simulate_keystrokes("f6");
+    switch(&state, &web, &mut vcx);
+    click(&mut vcx, "editor-unsaved-elsewhere");
+    let found = [side(&["one.txt"], false), side(&["two.txt"], true)];
+    assert_eq!(sides(&state, &vcx), found);
+
+    let more = base.join("more");
+    fs::create_dir(&more).unwrap();
+    rt.add_project_root(&api.project_id, &more).unwrap();
+    switch(&state, &web, &mut vcx);
+    state.update(&mut vcx, |s, _| s.flush_editor_tabs());
+    let (state, mut vcx) = open_window(&rt, cx);
+    switch(&state, &api, &mut vcx);
+    let named = [side(&["api/one.txt"], false), side(&["api/two.txt"], true)];
+    assert_eq!(sides(&state, &vcx), named);
+}
+
+#[gpui::test]
 fn stored_tabs_come_back_without_files_of_other_folders(cx: &mut TestAppContext) {
     let (_base, rt, api, web, state, mut vcx) = two_folders(cx);
     let side = |files: &[ResourceRef], active| SavedEditorSide {
