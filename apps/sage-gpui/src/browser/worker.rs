@@ -43,6 +43,7 @@ pub(super) struct SessionWorker {
     proxy_socks5_port: Option<u16>,
     shared: Arc<(Mutex<Slot>, Condvar)>,
     bus_slot: LiveBusSlot,
+    out: WorkerOutbox,
 }
 
 impl Drop for SessionWorker {
@@ -56,8 +57,7 @@ impl SessionWorker {
         let shared = Arc::new((Mutex::new(Slot::default()), Condvar::new()));
         let bus_slot: LiveBusSlot = Arc::new(Mutex::new(None));
         let out = WorkerOutbox::new();
-        let ts = shared.clone();
-        let bs = bus_slot.clone();
+        let (ts, bs) = (shared.clone(), bus_slot.clone());
         let id = launch.id;
         let proxy_socks5_port = launch.proxy_socks5_port;
         let ctx = WorkerCtx {
@@ -80,6 +80,7 @@ impl SessionWorker {
                 proxy_socks5_port,
                 shared,
                 bus_slot,
+                out: out.clone(),
             },
             out,
         ))
@@ -132,6 +133,7 @@ impl SessionWorker {
     }
 
     pub(super) fn shutdown(&self) {
+        self.out.mark_closed();
         self.leave_page();
         let mut s = lock(&self.shared.0);
         (s.shutdown, s.pending_scroll) = (true, ScrollPending::default());

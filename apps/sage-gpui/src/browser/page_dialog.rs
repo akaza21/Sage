@@ -88,13 +88,13 @@ impl PageDialogs {
         match event["method"].as_str()? {
             "Page.javascriptDialogOpening" => {
                 let dialog = PageDialog::parse(&event["params"]);
-                if asked
+                let pane = asked.pane.clone()?;
+                let is_leaving = asked
                     .leaving_since
-                    .is_some_and(|since| since.elapsed() < LEAVE_TIME)
-                {
+                    .is_some_and(|since| since.elapsed() < LEAVE_TIME);
+                if is_leaving || pane.is_closed() {
                     return Some(answer(dialog.question == Question::Leave, None));
                 }
-                let pane = asked.pane.clone()?;
                 asked.open = Some(dialog.question);
                 pane.push(|batch| batch.page_dialog = Some(Some(dialog)));
             }
@@ -177,11 +177,13 @@ impl CdpPipeBus {
         self.wait_for_reply(id, method, &rx, timeout, None)
     }
 
-    /// Whether a question held the page up during the last `time`.
+    /// Whether a question held an open page up during the last `time`.
     pub(super) fn asked_within(&self, session_id: &str, time: Duration) -> bool {
         self.session(session_id).is_some_and(|slot| {
             let asked = lock(&slot.dialogs.0);
-            asked.open.is_some() || asked.closed_at.is_some_and(|at| at.elapsed() < time)
+            let is_shown = asked.pane.as_ref().is_some_and(|pane| !pane.is_closed());
+            is_shown
+                && (asked.open.is_some() || asked.closed_at.is_some_and(|at| at.elapsed() < time))
         })
     }
 

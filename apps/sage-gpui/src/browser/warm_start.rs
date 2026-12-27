@@ -428,13 +428,16 @@ impl WorkerOutbox {
         self.1.notify_one();
     }
 
+    pub(super) fn is_closed(&self) -> bool {
+        lock(&self.0).closed
+    }
+
     pub(super) async fn recv(&self) -> Option<WorkerBatch> {
         loop {
             let b = {
                 let mut g = lock(&self.0);
-                let closed = g.closed;
                 let taken = std::mem::take(&mut *g);
-                g.closed = closed;
+                g.closed = taken.closed;
                 taken
             };
             if b.dirty {

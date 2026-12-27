@@ -1271,3 +1271,28 @@ fn a_page_that_asks_a_question_goes_on_with_the_answer(cx: &mut TestAppContext) 
     draw(vcx);
     assert!(!shown(vcx, "browser-page-dialog"));
 }
+
+#[gpui::test]
+fn a_page_that_asks_after_its_tab_was_closed_ends(cx: &mut TestAppContext) {
+    let _chromium = claim_shared_chromium(cx);
+    let port = serve(|_, _| {
+        html(
+            "<title>ready</title><body style='height:2000px'><script>onclick=()=>{const end=performance.now()+1500;while(performance.now()<end){}alert('Late')}</script>",
+        )
+    });
+    let folder = TestTempDir::new("sage-late-question");
+    let state =
+        cx.new(|_| WorkbenchState::new(BackendRuntime::open_in(folder.to_owned()).unwrap()));
+    let (pane, mut vcx) = open_pane(cx, &state, 1);
+    load(&mut vcx, &pane, &format!("http://127.0.0.1:{port}/"));
+    wait_for_title(&mut vcx, &pane, "ready");
+    wait_for(&mut vcx, "the page is drawn", |vcx| {
+        shown(vcx, "browser-live-frame")
+    });
+    click(&mut vcx, "browser-live-frame");
+    std::thread::sleep(Duration::from_millis(400));
+    drop(pane);
+    vcx.update(|window, _| window.remove_window());
+    vcx.run_until_parked();
+    browser_pane::wait_until_chromium_is_gone();
+}
