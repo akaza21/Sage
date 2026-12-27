@@ -69,11 +69,12 @@ impl NowPage {
             let stays = keeps_front && front_key.as_ref() == Some(key);
             now.is_some() && (stays || now == place(before, key))
         });
-        for item in &self.model.inbox {
+        let rank = |key: &str| self.model.inbox.iter().position(|item| item.key() == key);
+        for (index, item) in self.model.inbox.iter().enumerate() {
             if self.order.iter().any(|key| key == item.key()) {
                 continue;
             }
-            let after = |key: &String| place(&self.model, key) > Some(item.order());
+            let after = |key: &String| rank(key) > Some(index);
             let at = self.order.iter().position(after);
             let first = usize::from(
                 self.order_settled
