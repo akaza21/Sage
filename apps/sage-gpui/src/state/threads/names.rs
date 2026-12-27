@@ -57,6 +57,15 @@ impl WorkbenchState {
         named_by_text(&thread.title, &self.typed_text(&thread.thread_id))
     }
 
+    pub(crate) fn spoken_title(&self, thread: &ListedThread) -> String {
+        let (title, listed) = (display_chat_title(&thread.title), self.listed_title(thread));
+        if listed == title {
+            title
+        } else {
+            format!("{title}, not sent: {listed}")
+        }
+    }
+
     pub(crate) fn unsent_side_text(&self, side: &SideChat) -> Option<String> {
         let text = self.typed_text(&side.chat_id);
         let line = text.trim().lines().next()?;

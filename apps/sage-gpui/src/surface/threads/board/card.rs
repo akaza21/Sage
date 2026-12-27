@@ -56,7 +56,7 @@ impl ThreadsPage {
                 v_flex()
                     .named(format!("thread-card-{id}"))
                     .role(Role::ListBoxOption)
-                    .aria_label(thread.title.clone())
+                    .aria_label(thread.spoken_title.clone())
                     .aria_selected(look.selected)
                     .when(look.focused, |card| card.aria_active_descendant())
                     .p(px(10.0))

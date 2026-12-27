@@ -36,6 +36,7 @@ pub(super) struct ThreadTable {
 pub(in crate::surface) struct TableThread {
     pub(in crate::surface) row: Arc<ThreadRow>,
     pub(in crate::surface) title: SharedString,
+    pub(in crate::surface) spoken_title: SharedString,
     pub(in crate::surface) project: SharedString,
     pub(in crate::surface) host_name: SharedString,
     pub(in crate::surface) mark: Option<HarnessMark>,
@@ -51,6 +52,7 @@ impl TableThread {
         let status = state.listed_thread_status(row);
         Self {
             title: state.listed_title(thread).into(),
+            spoken_title: state.spoken_title(thread).into(),
             project: project_label(thread).to_owned().into(),
             host_name: state.host_display_name(&row.host_id).into(),
             mark: thread_mark(state, thread),
