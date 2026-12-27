@@ -8,8 +8,6 @@ use gpui::{
 use gpui_component::{IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
-use sage_domain::chat::WorkbenchWindowMode;
-
 use super::menu_item::menu_item;
 use super::page::{page_column, page_error, page_frame, page_note, row_text, threads_error};
 use super::row_list::{ListPage, RowList};
@@ -174,15 +172,7 @@ impl ProjectsPage {
 
     fn open_project(&self, id: &str, cx: &mut Context<Self>) {
         self.state.update(cx, |state, cx| {
-            match state.runtime.switch_project(id) {
-                Ok(_) => {
-                    state.active_chat_id = None;
-                    state.reload_bootstrap();
-                    state.set_window_mode(WorkbenchWindowMode::Agent, cx);
-                }
-                Err(err) => state.push_toast(format!("Switch failed: {err}"), true),
-            }
-            cx.notify();
+            state.open_project_in_agent_async(id, cx);
         });
     }
 }

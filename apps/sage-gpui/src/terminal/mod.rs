@@ -11,6 +11,7 @@ mod keys_input;
 pub mod links;
 mod menu;
 mod output;
+pub(crate) mod problems;
 mod pty;
 pub mod registry;
 mod render;
@@ -27,8 +28,8 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{
-    App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable as _, IntoElement,
-    Pixels, Point, Render, Subscription, Task, Window,
+    App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable as _,
+    IntoElement, Pixels, Point, Render, Subscription, Task, Window,
 };
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use sage_domain::chat::WorkbenchWindowMode;
@@ -42,6 +43,7 @@ use self::find::TerminalFindMatch;
 use self::header_menu::HeaderMenu;
 use self::keys_input::runs_panel_command;
 pub use self::output::OutputCommand;
+use self::problems::{ProblemsEvent, ProblemsPanel};
 pub use self::registry::{
     MAX_TERMINAL_TABS, MAX_TERMINALS_PER_PROJECT, TabPhase, TerminalCapacityError, TerminalSlot,
     TerminalTabRegistry,
@@ -83,6 +85,14 @@ pub(super) enum TerminalStatus {
     Error(String),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub(crate) enum BottomPanelTab {
+    #[default]
+    Terminal,
+    Output,
+    Problems,
+}
+
 pub struct TerminalDock {
     pub(super) state: Entity<WorkbenchState>,
     pub(super) focus_handle: FocusHandle,
@@ -118,10 +128,14 @@ pub struct TerminalDock {
     pub(super) sleepable_tabs: HashSet<usize>,
     output: Entity<TextareaState>,
     output_feed: Option<Task<()>>,
+    pub(crate) problems: Entity<ProblemsPanel>,
+    pub(super) active_panel_tab: BottomPanelTab,
     last_mode: WorkbenchWindowMode,
     was_visible: bool,
     _subscriptions: Vec<Subscription>,
 }
+
+impl EventEmitter<ProblemsEvent> for TerminalDock {}
 
 impl TerminalDock {
     pub fn new(state: Entity<WorkbenchState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -177,6 +191,10 @@ impl TerminalDock {
             cx.notify();
         });
         let state_sub = cx.observe(&state, |this, _, cx| this.follow_state(cx));
+        let problems = cx.new(|cx| ProblemsPanel::new(state.clone(), cx));
+        let problems_sub = cx.subscribe(&problems, |_, _, ev: &ProblemsEvent, cx| {
+            cx.emit(ev.clone())
+        });
 
         let shown = state.read(cx);
         let cell = CellMetrics::read(shown, window);
@@ -230,10 +248,18 @@ impl TerminalDock {
             sleepable_tabs: HashSet::new(),
             output: Self::new_output(window, cx),
             output_feed: None,
+            problems,
+            active_panel_tab: BottomPanelTab::Terminal,
             last_mode,
             was_visible,
             _subscriptions: vec![
-                key_sub, focus_sub, blur_sub, state_sub, find_sub, rename_sub,
+                key_sub,
+                focus_sub,
+                blur_sub,
+                state_sub,
+                find_sub,
+                rename_sub,
+                problems_sub,
             ],
         }
     }
@@ -280,8 +306,10 @@ impl TerminalDock {
             self.leave_editor_mode(visible);
         }
         self.last_mode = mode;
-        if visible && (!self.was_visible || project_switched) {
-            let focus_after = !project_switched && !self.output_on_top();
+        let terminal_on_top =
+            mode == WorkbenchWindowMode::Agent || self.active_panel_tab == BottomPanelTab::Terminal;
+        if visible && terminal_on_top && (!self.was_visible || project_switched) {
+            let focus_after = !project_switched;
             if can_auto_start {
                 self.auto_start_session(focus_after, cx);
             }
@@ -296,7 +324,38 @@ impl TerminalDock {
             self.find_matches.clear();
         }
         self.was_visible = visible;
+        self.sync_problems_active(cx);
         cx.notify();
+    }
+
+    pub(crate) fn show_problems(&mut self, cx: &mut Context<Self>) {
+        self.active_panel_tab = BottomPanelTab::Problems;
+        self.output_feed = None;
+        self.pending_focus = false;
+        self.state
+            .update(cx, |state, cx| state.show_editor_panel(cx));
+        self.sync_problems_active(cx);
+        cx.notify();
+    }
+
+    pub(super) fn show_terminal(&mut self, cx: &mut Context<Self>) {
+        self.active_panel_tab = BottomPanelTab::Terminal;
+        self.output_feed = None;
+        self.pending_focus = true;
+        self.sync_problems_active(cx);
+        let st = self.state.read(cx);
+        if open_project(st).is_some() || st.window_mode != WorkbenchWindowMode::Agent {
+            self.auto_start_session(true, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn sync_problems_active(&self, cx: &mut Context<Self>) {
+        let st = self.state.read(cx);
+        let active = st.window_mode == WorkbenchWindowMode::Editor
+            && st.terminal_open
+            && self.active_panel_tab == BottomPanelTab::Problems;
+        self.problems.update(cx, |p, cx| p.set_active(active, cx));
     }
 
     pub(crate) fn focus_handle(&self) -> FocusHandle {
@@ -334,6 +393,10 @@ impl Render for TerminalDock {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.pending_focus {
             self.output_feed = None;
+            if self.active_panel_tab != BottomPanelTab::Terminal {
+                self.active_panel_tab = BottomPanelTab::Terminal;
+                self.sync_problems_active(cx);
+            }
         }
         self.return_focus_from_closed_menu(window, cx);
         let finds = std::mem::take(&mut self.pending_find_focus);

@@ -3,6 +3,7 @@ use std::sync::{Arc, MutexGuard, PoisonError, atomic::AtomicBool};
 use sage_core::error::AppResult;
 use sage_domain::file_operations::{GitFileMutationAction, TrashResourceKind};
 use sage_domain::resource::ResourceRef;
+use sage_editor::{DiskBaseline, DiskFileStat, read_disk_baseline, stat_disk_file};
 use sage_workbench_store::EditorBufferStore as _;
 use sage_workspace::resource_trash::ResourceTrashMarker;
 
@@ -128,5 +129,29 @@ impl BackendRuntime {
         let marker = Arc::new(ResourceTrashMarker::default());
         let trashed = workspace.trash_resource_observed(source, kind, identity, marker);
         self.after_workspace_edit(project_id, trashed.map(|_| ()))
+    }
+
+    pub fn read_editor_disk_baseline(
+        &self,
+        project_id: &str,
+        resource: &ResourceRef,
+    ) -> AppResult<Option<DiskBaseline>> {
+        if resource.is_untitled() {
+            return Ok(None);
+        }
+        let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
+        read_disk_baseline(&workspace, resource)
+    }
+
+    pub fn stat_editor_file_on_disk(
+        &self,
+        project_id: &str,
+        resource: &ResourceRef,
+    ) -> AppResult<Option<DiskFileStat>> {
+        if resource.is_untitled() {
+            return Ok(None);
+        }
+        let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
+        stat_disk_file(&workspace, resource)
     }
 }

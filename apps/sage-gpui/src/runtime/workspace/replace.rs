@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use sage_core::error::{AppError, AppResult};
 use sage_domain::resource::ResourceRef;
 use sage_editor::{DiskReplace, replace_on_disk};
@@ -20,6 +22,7 @@ pub struct ReplacedFile {
 pub struct ReplaceReport {
     pub replaced: Vec<ReplacedFile>,
     pub skipped: Vec<(ResourceRef, String)>,
+    pub cancelled: bool,
 }
 
 impl BackendRuntime {
@@ -28,11 +31,16 @@ impl BackendRuntime {
         project_id: &str,
         spec: &ReplaceSpec,
         files: Vec<(ShownMatches, String)>,
+        cancel: &AtomicBool,
     ) -> AppResult<ReplaceReport> {
         let replacer = Replacer::new(spec)?;
         let mut report = ReplaceReport::default();
         let mut undo_bytes = 0;
         for (shown, fingerprint) in files {
+            if cancel.load(Ordering::Relaxed) {
+                report.cancelled = true;
+                break;
+            }
             let (mut before, mut kept) = (String::new(), Vec::new());
             let written = self.replace_file(project_id, &shown.resource, &fingerprint, |text| {
                 if undo_bytes + text.len() > MAX_UNDO_BYTES {

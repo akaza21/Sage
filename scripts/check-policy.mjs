@@ -54,6 +54,10 @@ const REVIEWED_SPAWN_MODULES = new Map([
   ],
   ["crates/sage-git/src/process.rs", "Git CLI execution boundary"],
   [
+    "crates/sage-lsp/src/spawn.rs",
+    "Contained LSP server and CLI linter launch via sage-process JobBoundary / ProcessGroup",
+  ],
+  [
     "crates/sage-acp-core/src/process/unix/spawn.rs",
     "Contained ACP harness launch on Unix",
   ],

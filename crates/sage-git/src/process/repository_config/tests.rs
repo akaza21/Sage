@@ -6,7 +6,7 @@ use std::{
 };
 
 use super::*;
-use crate::test_fixture::git;
+use crate::{budget, test_fixture::git};
 
 static PROBES: LazyLock<Mutex<HashMap<PathBuf, usize>>> = LazyLock::new(Mutex::default);
 

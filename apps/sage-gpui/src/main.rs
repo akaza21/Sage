@@ -129,6 +129,8 @@ fn main() {
             cx.on_app_quit(move |_| {
                 let rt = runtime_quit.clone();
                 async move {
+                    rt.repo_state().shutdown_watches();
+                    rt.lsp().shutdown_all_blocking();
                     rt.shutdown_background_workers();
                 }
             })
@@ -140,9 +142,10 @@ fn main() {
                 tick.tick().await;
                 loop {
                     tick.tick().await;
-                    runtime_idle
-                        .acp()
-                        .release_idle_runtimes(std::time::Instant::now());
+                    let now = std::time::Instant::now();
+                    runtime_idle.acp().release_idle_runtimes(now);
+                    sage_workspace::path_index::evict_if_idle(now);
+                    let _ = runtime_idle.lsp().reap_idle_servers().await;
                 }
             });
             runtime.spawn_harness_discovery();

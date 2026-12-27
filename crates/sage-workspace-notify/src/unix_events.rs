@@ -1,9 +1,9 @@
 #[cfg(any(target_os = "linux", test))]
 use std::collections::HashMap;
-#[cfg(any(not(windows), test))]
+#[cfg(test)]
 use std::path::{Path, PathBuf};
 
-#[cfg(any(not(windows), test))]
+#[cfg(test)]
 use super::reject;
 use super::{
     OVERFLOW_NOTIFY_ACTION, OVERFLOW_RELATIVE_PATH, WorkspaceNotifyError, relative_from_notify_name,
@@ -118,6 +118,31 @@ impl InotifyFolders {
     }
 
     #[cfg(target_os = "linux")]
+    pub(super) fn len(&self) -> usize {
+        self.by_watch.len()
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn remove_subtree(&mut self, prefix: &str) -> Vec<i32> {
+        let doomed: Vec<i32> = self
+            .by_watch
+            .iter()
+            .filter_map(|(&wd, rel)| {
+                let rel = rel.as_deref()?;
+                let under = rel == prefix
+                    || rel
+                        .strip_prefix(prefix)
+                        .is_some_and(|rest| rest.starts_with('/'));
+                under.then_some(wd)
+            })
+            .collect();
+        for wd in &doomed {
+            self.by_watch.remove(wd);
+        }
+        doomed
+    }
+
+    #[cfg(target_os = "linux")]
     pub(super) fn dropped_from(&self, next: &Self) -> Vec<i32> {
         self.by_watch
             .keys()
@@ -126,11 +151,9 @@ impl InotifyFolders {
             .collect()
     }
 
-    fn changes_tree(&self, watch: i32, mask: u32) -> bool {
+    fn needs_full_rewatch(&self, watch: i32, mask: u32) -> bool {
         self.subfolders
             && (mask & IN_Q_OVERFLOW != 0
-                || (mask & IN_ISDIR != 0
-                    && mask & (IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO) != 0)
                 || (mask & IN_WATCH_GONE != 0 && self.by_watch.contains_key(&watch)))
     }
 
@@ -178,6 +201,8 @@ pub(super) fn inotify_child_relative(parent: Option<&str>, name: &[u8]) -> Optio
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct InotifyBatch {
     pub(super) deliveries: Vec<(String, u32)>,
+    pub(super) created_dirs: Vec<String>,
+    pub(super) removed_dirs: Vec<String>,
     pub(super) rewatch: bool,
 }
 
@@ -196,6 +221,8 @@ pub(super) fn unix_watch_deliveries_from_inotify_bytes(
 ) -> InotifyBatch {
     let mut offset = 0_usize;
     let mut deliveries = Vec::new();
+    let mut created_dirs = Vec::new();
+    let mut removed_dirs = Vec::new();
     let mut rewatch = false;
     while offset
         .checked_add(INOTIFY_EVENT_BYTES)
@@ -220,7 +247,7 @@ pub(super) fn unix_watch_deliveries_from_inotify_bytes(
         if folders.stale(wd, mask) || folders.lifecycle_reported_by_parent(wd, mask, unnamed) {
             continue;
         }
-        if rewatch || folders.changes_tree(wd, mask) {
+        if rewatch || folders.needs_full_rewatch(wd, mask) {
             rewatch = true;
             continue;
         }
@@ -243,11 +270,31 @@ pub(super) fn unix_watch_deliveries_from_inotify_bytes(
             Some(Some(folder)) => name.map(|name| format!("{folder}/{name}")),
             _ => None,
         };
+        if folders.subfolders
+            && (mask & IN_ISDIR != 0)
+            && (mask & (IN_CREATE | IN_MOVED_TO | IN_DELETE | IN_MOVED_FROM) != 0)
+        {
+            if let Some(dir_path) = path.as_deref() {
+                if let Ok(delivery) = unix_watch_delivery(Some(dir_path), kind) {
+                    deliveries.push(delivery);
+                }
+                if mask & (IN_CREATE | IN_MOVED_TO) != 0 {
+                    created_dirs.push(dir_path.to_owned());
+                } else {
+                    removed_dirs.push(dir_path.to_owned());
+                }
+            } else {
+                rewatch = true;
+            }
+            continue;
+        }
         if let Ok(delivery) = unix_watch_delivery(path.as_deref(), kind) {
             deliveries.push(delivery);
         }
     }
     if rewatch {
+        created_dirs.clear();
+        removed_dirs.clear();
         // A tree resync also covers any earlier ambiguous-path notice in
         // this read. Publish one acknowledgement of the rebuilt tree.
         deliveries.retain(|(_, action)| *action != OVERFLOW_NOTIFY_ACTION);
@@ -255,47 +302,32 @@ pub(super) fn unix_watch_deliveries_from_inotify_bytes(
     }
     InotifyBatch {
         deliveries,
+        created_dirs,
+        removed_dirs,
         rewatch,
     }
 }
 
-#[cfg(any(not(windows), test))]
+#[cfg(any(target_os = "linux", test))]
 pub(super) const MAX_UNIX_WATCH_DIRECTORIES: usize = 4096;
-
-/// Directories pruned from Unix recursive watches so inotify descriptors are not
-/// spent on heavy build/cache trees (`.git` and `node_modules` are also skipped
-/// by `skip_workspace_directory_name`).
-#[cfg(any(not(windows), test))]
-const EXTRA_IGNORED_WATCH_DIRS: &[&str] = &[
-    "target",
-    "dist",
-    "build",
-    ".next",
-    ".turbo",
-    ".venv",
-    "__pycache__",
-];
 
 #[cfg(any(not(windows), test))]
 pub(super) type SkipFolder = fn(top_level: bool, name: &std::ffi::OsStr) -> bool;
 
 #[cfg(not(windows))]
 pub(super) fn skip_git_folder(top_level: bool, name: &std::ffi::OsStr) -> bool {
-    top_level && name != "refs"
+    top_level && name != "refs" && name != "worktrees"
 }
 
 #[cfg(any(not(windows), test))]
 pub(super) fn skip_checkout_folder(_top_level: bool, name: &std::ffi::OsStr) -> bool {
     sage_workspace::directory_skip::skip_workspace_directory_name(name)
-        || name
-            .to_str()
-            .is_some_and(|text| EXTRA_IGNORED_WATCH_DIRS.contains(&text))
 }
 
-#[cfg(any(not(windows), test))]
+#[cfg(any(target_os = "linux", test))]
 pub(super) const MAX_UNIX_WATCH_ENTRIES: u64 = sage_workspace::file_walk::MAX_WORKSPACE_FILES;
 
-#[cfg(any(not(windows), test))]
+#[cfg(test)]
 pub(super) fn bounded_watch_directories(
     root: &Path,
     skip: SkipFolder,
@@ -308,7 +340,7 @@ pub(super) fn bounded_watch_directories(
     )
 }
 
-#[cfg(any(not(windows), test))]
+#[cfg(test)]
 fn bounded_watch_directories_within(
     root: &Path,
     skip: SkipFolder,
@@ -360,83 +392,5 @@ fn bounded_watch_directories_within(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn inotify_record(wd: i32, mask: u32, name: &str) -> Vec<u8> {
-        let mut name_bytes = name.as_bytes().to_vec();
-        name_bytes.push(0);
-        while !name_bytes.len().is_multiple_of(4) {
-            name_bytes.push(0);
-        }
-        let mut bytes = vec![0_u8; INOTIFY_EVENT_BYTES];
-        bytes[0..4].copy_from_slice(&wd.to_le_bytes());
-        bytes[4..8].copy_from_slice(&mask.to_le_bytes());
-        bytes[12..16].copy_from_slice(&(name_bytes.len() as u32).to_le_bytes());
-        bytes.extend(name_bytes);
-        bytes
-    }
-
-    #[test]
-    fn inotify_delivery_joins_folders_normalizes_and_resyncs_on_overflow_or_tree_change() {
-        let overflow = (OVERFLOW_RELATIVE_PATH.to_string(), OVERFLOW_NOTIFY_ACTION);
-        assert_eq!(
-            unix_watch_delivery(None, UnixWatchKind::Changed).unwrap(),
-            overflow
-        );
-        assert_eq!(
-            unix_watch_delivery(Some("src\\a.ts"), UnixWatchKind::Created).unwrap(),
-            ("src/a.ts".into(), 1)
-        );
-        assert_eq!(
-            unix_watch_delivery(Some("../escape"), UnixWatchKind::Created)
-                .unwrap_err()
-                .code(),
-            "schema-invalid"
-        );
-
-        let mut folders = InotifyFolders::new(true);
-        folders.record(1, Some(String::new()));
-        folders.record(2, Some("src".into()));
-
-        let mut buf = inotify_record(1, IN_CREATE, "main.ts");
-        buf.extend(inotify_record(2, IN_MODIFY, "lib.ts"));
-        buf.extend(inotify_record(-1, IN_Q_OVERFLOW, ""));
-        assert_eq!(
-            unix_watch_deliveries_from_inotify_bytes(&buf, &folders),
-            InotifyBatch {
-                deliveries: vec![
-                    ("main.ts".into(), 1),
-                    ("src/lib.ts".into(), 3),
-                    overflow.clone()
-                ],
-                rewatch: true,
-            }
-        );
-
-        let dir_del = inotify_record(1, IN_ISDIR | IN_DELETE, "src");
-        assert_eq!(
-            unix_watch_deliveries_from_inotify_bytes(&dir_del, &folders),
-            InotifyBatch {
-                deliveries: vec![overflow],
-                rewatch: true
-            }
-        );
-    }
-
-    #[test]
-    fn bounded_watch_directories_enforce_caps_and_skip_ignored_dirs() {
-        let root = sage_test_support::temp_dir::TestTempDir::new("sage-unix-watch");
-        for name in ["src", ".git", "node_modules", "target"] {
-            std::fs::create_dir(root.join(name)).unwrap();
-        }
-        let (dirs, truncated) = bounded_watch_directories(&root, skip_checkout_folder).unwrap();
-        assert!(!truncated);
-        let below_root = dirs[1..].iter().filter_map(|path| path.file_name());
-        assert_eq!(below_root.collect::<Vec<_>>(), ["src"]);
-
-        let (capped, hit_cap) =
-            bounded_watch_directories_within(&root, skip_checkout_folder, 2, 1).unwrap();
-        assert!(hit_cap && capped.len() == 1);
-    }
-}
+#[path = "unix_events_tests.rs"]
+mod tests;

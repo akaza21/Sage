@@ -4,9 +4,8 @@ use sage_domain::project::WorkspaceEntry;
 use crate::state::WorkbenchState;
 
 use super::rail::EditorRail;
-use super::rail_explorer::ExplorerState;
+use super::rail_explorer::{ExplorerRow, ExplorerState};
 use super::rail_explorer_move::folder_of;
-use super::rail_explorer_view::ExplorerRow;
 
 const ROWS_PER_PAGE_KEY: usize = 10;
 
@@ -18,9 +17,9 @@ impl EditorRail {
         }
         self.explorer.files_open = true;
         if self.explorer.selected_resource.is_none() {
-            let rows = self.explorer.rows(self.state.read(cx)).into_iter();
-            let first = rows.filter_map(ExplorerRow::into_entry).next();
-            self.explorer.selected_resource = first.map(|row| row.entry.resource);
+            let rows = self.explorer.rows(self.state.read(cx));
+            let first = rows.iter().filter_map(ExplorerRow::as_entry).next();
+            self.explorer.selected_resource = first.map(|row| row.entry.resource.clone());
         }
         cx.notify();
     }
@@ -33,10 +32,11 @@ impl ExplorerState {
         cx: &Context<EditorRail>,
     ) -> Option<WorkspaceEntry> {
         let selected = self.selected_resource.as_ref()?;
-        let rows = self.rows(state.read(cx)).into_iter();
-        rows.filter_map(ExplorerRow::into_entry)
-            .map(|row| row.entry)
-            .find(|entry| entry.resource == *selected)
+        let rows = self.rows(state.read(cx));
+        rows.iter()
+            .filter_map(ExplorerRow::as_entry)
+            .find(|row| row.entry.resource == *selected)
+            .map(|row| row.entry.clone())
     }
 
     pub(super) fn press_key(
@@ -48,9 +48,12 @@ impl ExplorerState {
         if event.keystroke.modifiers.modified() {
             return false;
         }
-        let rows = self.rows(state.read(cx)).into_iter().enumerate();
-        let rows = rows.filter_map(|(item, row)| Some((item, row.into_entry()?)));
-        let rows: Vec<_> = rows.collect();
+        let cached = self.rows(state.read(cx));
+        let rows: Vec<_> = cached
+            .iter()
+            .enumerate()
+            .filter_map(|(item, row)| Some((item, row.as_entry()?)))
+            .collect();
         let selected = self.selected_resource.as_ref();
         let current = rows
             .iter()
@@ -84,7 +87,11 @@ impl ExplorerState {
                     "right" if row.expanded => index + 1,
                     "right" if !is_folder => return true,
                     _ => {
-                        self.toggle_dir(state, resource.root_id, resource.relative_path, cx);
+                        let res_root = resource.root_id;
+                        let res_rel = resource.relative_path;
+                        drop(rows);
+                        drop(cached);
+                        self.toggle_dir(state, res_root, res_rel, cx);
                         return true;
                     }
                 }

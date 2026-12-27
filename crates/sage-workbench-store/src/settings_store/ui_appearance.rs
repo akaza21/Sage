@@ -207,7 +207,7 @@ pub(super) fn migrate(transaction: &Transaction<'_>) -> AppResult<()> {
 
 impl SettingsStore {
     pub fn ui_appearance(&self) -> AppResult<UiAppearance> {
-        let stored = ROW.read(&self.lock(), |row| {
+        let stored = ROW.read(&self.read_connection(), |row| {
             <(u8, String, Named<UiTheme>, String)>::try_from(row)
         })?;
         let Some((font_size, density, Named(theme), json)) = stored else {

@@ -23,6 +23,9 @@ gpui-platform.workspace = true
 gpui-component.workspace = true
 gpui-base.workspace = true
 gpui-kit-assets.workspace = true
+# Already in Cargo.lock via gpui-base 0.11.0 (0 net new crates/transitive deps);
+# pure serde protocol types only, with 0 background threads or startup allocations.
+lsp-types.workspace = true
 mermaid-rs-renderer.workspace = true
 sage-acp-core.workspace = true
 sage-acp-protocol.workspace = true
@@ -36,6 +39,7 @@ sage-domain.workspace = true
 sage-editor.workspace = true
 sage-git.workspace = true
 sage-harness-catalog.workspace = true
+sage-lsp.workspace = true
 sage-process.workspace = true
 sage-project.workspace = true
 sage-repo-state.workspace = true
@@ -71,8 +75,13 @@ harness = false
 name = "voice_idle_contracts"
 harness = false
 
+[[test]]
+name = "editor_lsp_contracts"
+harness = false
+
 [dev-dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.14", features = ["test-support"] }
+sage-db = { workspace = true, features = ["test-support"] }
 sage-test-support.workspace = true
 
 [lints]

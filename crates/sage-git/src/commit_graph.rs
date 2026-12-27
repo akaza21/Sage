@@ -26,6 +26,7 @@ use crate::{
 };
 
 pub const MAX_GRAPH_PAGE: usize = 200;
+const MAX_GRAPH_REFRESH: usize = 10_000;
 const READ_AHEAD: usize = 200;
 const MAX_GRAPH_BYTES: usize = 4 * 1024 * 1024;
 const MAX_REFS_BYTES: usize = 4 * 1024 * 1024;
@@ -66,11 +67,7 @@ pub async fn commit_graph(
     count: usize,
 ) -> AppResult<GraphPage> {
     let count = count.clamp(1, MAX_GRAPH_PAGE);
-    let GraphCursor {
-        tips,
-        skip,
-        read_ahead: mut commits,
-    } = match from {
+    let cursor = match from {
         Some(cursor) => cursor,
         None => GraphCursor {
             tips: tips(&graph_refs(workspace).await?),
@@ -78,6 +75,36 @@ pub async fn commit_graph(
             read_ahead: Vec::new(),
         },
     };
+    commit_graph_from_cursor(workspace, cursor, count).await
+}
+
+/// Reads up to `count` (clamped to `MAX_GRAPH_REFRESH`) commits using already
+/// fetched `graph_refs` output, avoiding a duplicate `graph_refs` call and
+/// O(N^2) `--skip` replay on ref updates.
+pub async fn commit_graph_with_refs(
+    workspace: &Workspace,
+    refs: &[u8],
+    count: usize,
+) -> AppResult<GraphPage> {
+    let count = count.clamp(1, MAX_GRAPH_REFRESH);
+    let cursor = GraphCursor {
+        tips: tips(refs),
+        skip: 0,
+        read_ahead: Vec::new(),
+    };
+    commit_graph_from_cursor(workspace, cursor, count).await
+}
+
+async fn commit_graph_from_cursor(
+    workspace: &Workspace,
+    cursor: GraphCursor,
+    count: usize,
+) -> AppResult<GraphPage> {
+    let GraphCursor {
+        tips,
+        skip,
+        read_ahead: mut commits,
+    } = cursor;
     if tips.is_empty() {
         return Ok(GraphPage {
             commits: Vec::new(),
@@ -223,24 +250,26 @@ fn parse_commit(record: &[&[u8]]) -> Option<GraphCommit> {
 /// The current commit, then every branch and tag with its commit. The list of
 /// commits stays the same for as long as this does.
 pub async fn graph_refs(workspace: &Workspace) -> AppResult<Vec<u8>> {
-    let head = run_git(
-        workspace,
-        &["rev-parse", "--verify", "--quiet", "HEAD"],
-        crate::oid::MAX_GIT_OID_BYTES,
-    )
-    .await?;
-    let refs = run_git(
-        workspace,
-        &[
-            "for-each-ref",
-            "--format=%(objectname) %(refname)%(HEAD)",
-            "refs/heads",
-            "refs/remotes",
-            "refs/tags",
-        ],
-        MAX_REFS_BYTES,
-    )
-    .await?;
+    let (head_res, refs_res) = tokio::join!(
+        run_git(
+            workspace,
+            &["rev-parse", "--verify", "--quiet", "HEAD"],
+            crate::oid::MAX_GIT_OID_BYTES,
+        ),
+        run_git(
+            workspace,
+            &[
+                "for-each-ref",
+                "--format=%(objectname) %(refname)%(HEAD)",
+                "refs/heads",
+                "refs/remotes",
+                "refs/tags",
+            ],
+            MAX_REFS_BYTES,
+        ),
+    );
+    let head = head_res?;
+    let refs = refs_res?;
     ensure_success(&refs)?;
     let mut listed = head.stdout;
     listed.extend_from_slice(&refs.stdout);

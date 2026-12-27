@@ -9,6 +9,7 @@
 use std::{
     fs, io,
     path::{Path, PathBuf},
+    time::UNIX_EPOCH,
 };
 
 use sha2::{Digest, Sha256};
@@ -89,6 +90,42 @@ impl Fingerprint {
     pub(super) fn is_unverifiable(&self) -> bool {
         matches!(self, Self::Oversized | Self::Special)
     }
+
+    pub(super) fn is_contents(&self) -> bool {
+        matches!(self, Self::Contents { .. })
+    }
+
+    pub(super) fn quick_matches(&self, path: &Path, stored_mtime: Option<u128>) -> bool {
+        match self {
+            Self::Missing => matches!(
+                fs::symlink_metadata(path),
+                Err(error) if error.kind() == io::ErrorKind::NotFound
+            ),
+            Self::Directory(_) => fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir()),
+            Self::Contents { len, .. } => {
+                let Some(expected) = stored_mtime else {
+                    return false;
+                };
+                fs::symlink_metadata(path).is_ok_and(|meta| {
+                    meta.is_file() && meta.len() == *len && metadata_mtime(&meta) == Some(expected)
+                })
+            }
+            Self::Unreadable(_) | Self::Oversized | Self::Special => false,
+        }
+    }
+}
+
+pub(super) fn mtime_nanos(path: &Path) -> Option<u128> {
+    fs::symlink_metadata(path)
+        .ok()
+        .and_then(|meta| metadata_mtime(&meta))
+}
+
+fn metadata_mtime(meta: &fs::Metadata) -> Option<u128> {
+    meta.modified()
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map(|duration| duration.as_nanos())
 }
 
 #[cfg(unix)]

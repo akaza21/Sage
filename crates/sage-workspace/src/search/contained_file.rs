@@ -108,6 +108,21 @@ fn handle_has_links(_file: &File, _metadata: &Metadata) -> AppResult<bool> {
 /// The canonical root-relative path of an open handle, as the filesystem
 /// names it (long names, no alternate streams), never as it was typed.
 pub fn handle_contract_relative(workspace: &Workspace, file: &File) -> AppResult<String> {
+    handle_contract_relative_with(workspace, file, false)
+}
+
+pub(super) fn handle_contract_relative_dir(
+    workspace: &Workspace,
+    file: &File,
+) -> AppResult<String> {
+    handle_contract_relative_with(workspace, file, true)
+}
+
+fn handle_contract_relative_with(
+    workspace: &Workspace,
+    file: &File,
+    allow_root: bool,
+) -> AppResult<String> {
     let path = handle_path(file)?;
     let relative = path.strip_prefix(workspace.root()).map_err(|_| {
         AppError::InvalidRequest("search file handle is outside the Workspace root".into())
@@ -126,7 +141,7 @@ pub fn handle_contract_relative(workspace: &Workspace, file: &File) -> AppResult
         })
         .collect::<AppResult<Vec<_>>>()?;
     let relative = parts.join("/");
-    validate_contract_path(&relative, false)?;
+    validate_contract_path(&relative, allow_root)?;
     Ok(relative)
 }
 

@@ -52,7 +52,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
 
 impl SettingsStore {
     pub fn agent_panel_preferences(&self) -> AppResult<AgentPanelPreferences> {
-        let stored = ROW.read(&self.lock(), |row| {
+        let stored = ROW.read(&self.read_connection(), |row| {
             let Named(subagent_open_target) = row.get(1)?;
             Ok(AgentPanelPreferences {
                 overview_default_open: row.get(0)?,

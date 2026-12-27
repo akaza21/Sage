@@ -1,6 +1,7 @@
 //! Bounded multi-root workspace listing/search/quick-open, Explorer CRUD, and `sage-editor` persistence seam.
 
 mod file_changes;
+mod list_dir;
 mod replace;
 mod save_as;
 mod search;
@@ -16,16 +17,16 @@ use sage_domain::editor::{
     BufferRebaseRequest, BufferSnapshotAck, BufferSnapshotRequest, DocumentVersion, EditorDocument,
     EditorSaveResult, PersistedEditorBuffer, ReplaceRecord, TextFile,
 };
-use sage_domain::project::{DirectoryListing, ProjectSummary};
+use sage_domain::project::ProjectSummary;
 use sage_domain::resource::ResourceRef;
 use sage_editor::{
-    EditorPersistence, SaveFormatOptions, open_document, open_untitled, rebase_buffer,
-    save_document, snapshot_buffer, version_on_disk,
+    DiskFileStat, EditorPersistence, SaveFormatOptions, open_document_with_stat, open_untitled,
+    save_direct_with_stat, version_on_disk,
 };
 use sage_workbench_store::{
     EditorBufferStore, EditorValue, ProjectRegistryStore, ReplaceRecordStore,
 };
-use sage_workspace::path_glob::PathGlobs;
+use sage_workspace::Workspace;
 
 use super::BackendRuntime;
 
@@ -142,35 +143,6 @@ impl BackendRuntime {
         self.inner.database.add_project_root(project_id, folder)
     }
 
-    pub fn list_directory(
-        &self,
-        project_id: &str,
-        root_id: &str,
-        relative_path: &str,
-    ) -> AppResult<DirectoryListing> {
-        let workspace = self.workspace_for_root(project_id, root_id)?;
-        let is_root = relative_path.is_empty();
-        let mut listing = workspace.list_directory(&ResourceRef {
-            root_id: root_id.to_owned(),
-            relative_path: relative_path.to_owned(),
-        })?;
-        let settings = self.settings().editor_settings_in(project_id)?;
-        let hides_ignored =
-            settings.get("explorer.showIgnored") == Some(&EditorValue::Text("hidden"));
-        let excluded = PathGlobs::new(&self.search_rules(project_id)?.files_exclude);
-        listing.entries.retain(|entry| {
-            !(hides_ignored && entry.ignored)
-                && !excluded.matches(&entry.resource.relative_path)
-                && !matches!(entry.name.as_str(), ".git" | "node_modules")
-                && !(is_root && entry.name == "target")
-        });
-        if listing.entries.len() > MAX_EXPLORER_ENTRIES {
-            listing.entries.truncate(MAX_EXPLORER_ENTRIES);
-            listing.truncated = true;
-        }
-        Ok(listing)
-    }
-
     pub fn read_text_file(&self, project_id: &str, resource: &ResourceRef) -> AppResult<TextFile> {
         let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
         workspace.read_text_file(resource)
@@ -245,12 +217,21 @@ impl BackendRuntime {
         project_id: &str,
         resource: &ResourceRef,
     ) -> AppResult<EditorDocument> {
+        self.open_editor_document_with_stat(project_id, resource)
+            .map(|(doc, _)| doc)
+    }
+
+    pub fn open_editor_document_with_stat(
+        &self,
+        project_id: &str,
+        resource: &ResourceRef,
+    ) -> AppResult<(EditorDocument, Option<DiskFileStat>)> {
         let store = DbEditorStore(&self.inner.database);
         if resource.is_untitled() {
-            return open_untitled(&store, project_id, resource);
+            return open_untitled(&store, project_id, resource).map(|doc| (doc, None));
         }
         let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
-        open_document(&store, &workspace, resource)
+        open_document_with_stat(&store, &workspace, resource)
     }
 
     pub fn editor_file_on_disk(
@@ -262,40 +243,30 @@ impl BackendRuntime {
         version_on_disk(&workspace, resource)
     }
 
-    pub fn save_editor_document(
+    pub fn save_editor_document_direct_with_stat(
         &self,
         project_id: &str,
         mut request: BufferSnapshotRequest,
-    ) -> AppResult<EditorSaveResult> {
+    ) -> AppResult<(EditorSaveResult, Option<DiskFileStat>)> {
         request.content = self.save_format(project_id)?.format(&request.content);
-        self.save_editor_text_as_typed(project_id, request)
+        self.save_editor_text_as_typed_direct_with_stat(project_id, request)
     }
 
-    /// Saves the text as it is: cutting spaces while someone types would move their cursor.
-    pub fn save_editor_text_as_typed(
+    pub fn save_editor_text_as_typed_direct_with_stat(
         &self,
         project_id: &str,
         request: BufferSnapshotRequest,
-    ) -> AppResult<EditorSaveResult> {
+    ) -> AppResult<(EditorSaveResult, Option<DiskFileStat>)> {
         let _turn = self.one_save_or_move();
-        let (resource, encoding) = (&request.resource.clone(), request.encoding);
-        let base_fingerprint = request.base.fingerprint.clone();
-        let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
+        let workspace = self.workspace_for_root(project_id, &request.resource.root_id)?;
         let store = DbEditorStore(&self.inner.database);
-        if let Err(err) = snapshot_buffer(&store, &workspace, request) {
-            if !err.is_file_in_use()
-                && let Ok(fresh) = open_document(&store, &workspace, resource)
-                && fresh.base.fingerprint != base_fingerprint
-            {
-                return Ok(EditorSaveResult {
-                    outcome: "conflict".into(),
-                    document: fresh,
-                });
-            }
-            return Err(err);
+        let (saved, stat) = save_direct_with_stat(&store, &workspace, request)?;
+        if saved.outcome == "saved" {
+            let saved = self.after_workspace_edit(project_id, AppResult::Ok(saved))?;
+            Ok((saved, stat))
+        } else {
+            Ok((saved, stat))
         }
-        let saved = save_document(&store, &workspace, resource, encoding);
-        self.after_workspace_edit(project_id, saved)
     }
 
     fn save_format(&self, project_id: &str) -> AppResult<SaveFormatOptions> {
@@ -307,23 +278,24 @@ impl BackendRuntime {
         })
     }
 
-    /// Rebases an unsaved editor buffer onto the expected version and atomically overwrites disk.
+    /// Atomically overwrites disk via the unified direct-save path (`Keep mine` / `Save As`).
     pub fn rebase_and_save_editor_document(
         &self,
         project_id: &str,
-        mut request: BufferRebaseRequest,
+        request: BufferRebaseRequest,
     ) -> AppResult<EditorSaveResult> {
-        let _turn = self.one_save_or_move();
-        let (resource, encoding) = (&request.resource.clone(), request.encoding);
-        request.content = self.save_format(project_id)?.format(&request.content);
-        let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
-        let store = DbEditorStore(&self.inner.database);
-        let rebased = rebase_buffer(&store, &workspace, request)?;
-        if rebased.outcome != "rebased" {
-            return Ok(rebased);
-        }
-        let saved = save_document(&store, &workspace, resource, encoding);
-        self.after_workspace_edit(project_id, saved)
+        self.save_editor_document_direct_with_stat(
+            project_id,
+            BufferSnapshotRequest {
+                resource: request.resource,
+                base: request.expected_disk,
+                line_ending: request.line_ending,
+                encoding: request.encoding,
+                content: request.content,
+                revision: request.revision,
+            },
+        )
+        .map(|(saved, _)| saved)
     }
 }
 
@@ -380,4 +352,30 @@ pub fn validate_safe_svg_bytes(bytes: &[u8]) -> AppResult<()> {
         }
     }
     Ok(())
+}
+
+impl BackendRuntime {
+    pub fn workspace_for_root(&self, pid: &str, rid: &str) -> AppResult<Workspace> {
+        self.open_root(pid, Some(rid))
+    }
+
+    pub fn primary_workspace(&self, pid: &str) -> AppResult<Workspace> {
+        self.open_root(pid, None)
+    }
+
+    fn open_root(&self, pid: &str, rid: Option<&str>) -> AppResult<Workspace> {
+        let m = if rid.is_some() {
+            "root does not belong to project"
+        } else {
+            "project has no roots"
+        };
+        let r = self
+            .inner
+            .database
+            .root_records(pid)?
+            .into_iter()
+            .find(|r| rid.is_none_or(|id| r.id == id))
+            .ok_or_else(|| AppError::InvalidRequest(m.into()))?;
+        Workspace::open(pid, &r.id, Path::new(&r.absolute_path))
+    }
 }

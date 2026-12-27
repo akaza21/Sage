@@ -2,11 +2,54 @@
 
 use sage_core::error::AppResult;
 use sage_domain::file_operations::GitFileMutationAction;
+use sage_domain::repository::FileChange;
 use sage_domain::resource::ResourceRef;
+use sage_git::commit_graph::{
+    GraphCursor, GraphPage, MAX_GRAPH_PAGE, commit_files, commit_graph, commit_graph_with_refs,
+    graph_refs,
+};
 
 use super::BackendRuntime;
 
 impl BackendRuntime {
+    pub fn graph_refs(&self, project_id: &str, root_id: &str) -> AppResult<Vec<u8>> {
+        let workspace = self.workspace_for_root(project_id, root_id)?;
+        self.inner.tokio.block_on(graph_refs(&workspace))
+    }
+
+    pub fn commit_graph(
+        &self,
+        project_id: &str,
+        root_id: &str,
+        from: Option<GraphCursor>,
+    ) -> AppResult<GraphPage> {
+        let workspace = self.workspace_for_root(project_id, root_id)?;
+        let page = commit_graph(&workspace, from, MAX_GRAPH_PAGE);
+        self.inner.tokio.block_on(page)
+    }
+
+    pub fn commit_graph_with_refs(
+        &self,
+        project_id: &str,
+        root_id: &str,
+        refs: &[u8],
+        count: usize,
+    ) -> AppResult<GraphPage> {
+        let workspace = self.workspace_for_root(project_id, root_id)?;
+        let page = commit_graph_with_refs(&workspace, refs, count);
+        self.inner.tokio.block_on(page)
+    }
+
+    pub fn commit_files(
+        &self,
+        project_id: &str,
+        root_id: &str,
+        oid: &str,
+    ) -> AppResult<(Vec<FileChange>, bool)> {
+        let workspace = self.workspace_for_root(project_id, root_id)?;
+        let files = commit_files(&workspace, oid);
+        self.inner.tokio.block_on(files)
+    }
     pub(super) fn git_batch(
         &self,
         project_id: &str,

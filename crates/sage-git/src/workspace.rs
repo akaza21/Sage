@@ -1,4 +1,4 @@
-use sage_core::error::{AppError, AppResult, RepositoryLayout};
+use sage_core::error::{AppError, AppResult};
 
 use crate::{GitOutput, GitProcessPolicy, budget};
 use sage_workspace::Workspace;
@@ -6,16 +6,7 @@ use sage_workspace::Workspace;
 pub(crate) async fn repository_boundary(
     workspace: &Workspace,
 ) -> AppResult<crate::RepositoryBoundary> {
-    // Admission refuses a root below the top level before Git runs; that is
-    // the nested boundary, not a failure.
-    let output = match run_git(workspace, &["rev-parse", "--show-toplevel"], 32 * 1024).await {
-        Err(AppError::RepositoryOutsideRoot(RepositoryLayout::NestedRoot)) => {
-            workspace.ensure_root_identity()?;
-            return Ok(crate::RepositoryBoundary::Nested);
-        }
-        output => output?,
-    };
-    let boundary = crate::repository_boundary_from_output(workspace.root(), &output)?;
+    let boundary = crate::repository_boundary(workspace.root()).await?;
     workspace.ensure_root_identity()?;
     Ok(boundary)
 }

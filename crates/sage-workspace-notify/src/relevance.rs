@@ -6,7 +6,7 @@ use std::{
 
 use sage_workspace::{
     directory_skip::skip_workspace_directory_name,
-    ignore_rules::{FolderChain, IgnoreRules, RuleFiles},
+    ignore_rules::{FolderChain, IgnoreRules, RuleFiles, global_excludes_path},
 };
 
 /// Only compact decisions are cached, never descendant folder matchers.
@@ -46,16 +46,11 @@ impl NoticeRelevance {
     pub(super) fn new(root: &Path) -> Self {
         Self {
             root: root.to_path_buf(),
-            excludes: None,
+            excludes: global_excludes_path(),
             rules: None,
             folders: HashMap::new(),
             folder_bytes: 0,
         }
-    }
-
-    pub(super) fn with_excludes(mut self, excludes: Option<PathBuf>) -> Self {
-        self.excludes = excludes;
-        self
     }
 
     pub(super) fn classify(&mut self, relative: &str, action: u32) -> Relevance {
@@ -225,6 +220,24 @@ pub(super) fn repository_state(inside: &str) -> bool {
                     .get(..prefix.len())
                     .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
             })
+        || is_worktree_state(inside)
+}
+
+fn is_worktree_state(inside: &str) -> bool {
+    let Some(rest) = inside
+        .get(..10)
+        .filter(|head| head.eq_ignore_ascii_case("worktrees/"))
+        .map(|_| &inside[10..])
+    else {
+        return false;
+    };
+    let Some((worktree, leaf)) = rest.split_once('/') else {
+        return false;
+    };
+    !worktree.is_empty()
+        && ["gitdir", "HEAD", "locked"]
+            .iter()
+            .any(|name| leaf.eq_ignore_ascii_case(name))
 }
 
 fn is_named(relative: &str, name: &str) -> bool {

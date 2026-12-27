@@ -100,9 +100,14 @@ impl WorkbenchState {
             && !self.sidebar_collapsed
     }
 
-    /// Current-branch pull requests are queried only while Overview or the Editor can show them.
+    pub(crate) fn shows_branch_pull_requests(&self) -> bool {
+        (self.window_mode == WorkbenchWindowMode::Agent && self.overview_open)
+            || self.shows_pull_request_view()
+    }
+
+    /// Current-branch pull requests are queried only while Agent Overview or Editor PR view shows them.
     pub(crate) fn sync_branch_pull_requests(&self) {
-        let shown = self.overview_open || self.shows_pull_request_view();
+        let shown = self.shows_branch_pull_requests();
         let project = self.active_repo_project().filter(|_| shown);
         self.runtime
             .repo_state()
@@ -115,18 +120,43 @@ impl WorkbenchState {
         if self.async_refresh.repo_project.as_deref() != Some(project_id) {
             return false;
         }
+        let dirty_explorer = self
+            .runtime
+            .repo_state()
+            .has_dirty_explorer_dirs(project_id);
         let Some(snapshot) = self.runtime.repo_state().snapshot(project_id) else {
-            return false;
+            self.explorer_revision += u64::from(dirty_explorer);
+            return dirty_explorer;
         };
         if snapshot.generation <= self.async_refresh.repo_generation {
             let files_changed = !self.refreshes_git_itself();
             self.git_revision += u64::from(files_changed);
-            return files_changed;
+            self.explorer_revision += u64::from(dirty_explorer);
+            return files_changed || dirty_explorer;
         }
+        let branches_changed = self.repositories.roots.len() != snapshot.status.roots.len()
+            || self
+                .repositories
+                .roots
+                .iter()
+                .zip(snapshot.status.roots.iter())
+                .any(|(old, new)| {
+                    old.root_id != new.root_id
+                        || old.branch != new.branch
+                        || old.upstream != new.upstream
+                });
         self.async_refresh.repo_generation = snapshot.generation;
         self.repositories = snapshot.status.clone();
         self.git_revision = self.git_revision.wrapping_add(1);
-        self.sync_branch_pull_requests();
+        self.explorer_revision += u64::from(dirty_explorer);
+        let desired_project = self
+            .active_repo_project()
+            .filter(|_| self.shows_branch_pull_requests());
+        let subscription_differs =
+            self.runtime.repo_state().subscribed_branch_project() != desired_project;
+        if subscription_differs || (branches_changed && desired_project.is_some()) {
+            self.sync_branch_pull_requests();
+        }
         true
     }
 

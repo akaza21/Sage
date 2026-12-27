@@ -12,7 +12,7 @@ use sage_domain::{
     },
     resource::ResourceRef,
 };
-use sage_editor::{EditorPersistence, open_document, save_document};
+use sage_editor::{EditorPersistence, open_document, save_direct};
 use sage_test_support::temp_dir::TestTempDir;
 use sage_workbench_store::{
     EditorBufferStore, ProjectCreateStore, READER_BUSY_TIMEOUT, ReplaceRecordStore,
@@ -75,8 +75,16 @@ impl Fixture {
         path: &str,
         encoding: TextEncoding,
     ) -> AppResult<EditorSaveResult> {
-        let resource = self.resource(path);
-        save_document(&self.store, &self.workspace, &resource, encoding)
+        let doc = self.open(path)?;
+        let req = BufferSnapshotRequest {
+            resource: doc.resource,
+            base: doc.base,
+            line_ending: doc.line_ending,
+            encoding,
+            content: doc.buffer.content,
+            revision: doc.buffer.revision.max(1),
+        };
+        save_direct(&self.store, &self.workspace, req)
     }
 
     pub(super) fn snapshot_request(&self, path: &str, content: &str) -> BufferSnapshotRequest {

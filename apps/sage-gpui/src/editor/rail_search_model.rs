@@ -1,8 +1,12 @@
 //! Path formatting and jump targets for the Editor Search rail (`S-23`).
 
 use std::ops::Range;
+use std::sync::atomic::AtomicBool;
 
-use sage_workspace::search::replace::{ReplaceSpec, Replacer};
+use gpui_component::{Rope, RopeExt as _};
+use sage_core::error::AppResult;
+use sage_workspace::MAX_EDITABLE_BYTES;
+use sage_workspace::search::replace::{ReplaceSpec, ReplacedText, Replacer};
 
 use crate::runtime::MAX_SEARCH_MATCHES;
 
@@ -93,4 +97,48 @@ pub fn resolve_jump_in_document(
     }
     let line = lines.get(wanted).filter(|line| !line.is_empty());
     (wanted, 0, line.cloned())
+}
+
+pub(super) fn find_in_rope(
+    text: &Rope,
+    spec: &ReplaceSpec,
+    limit: usize,
+    cancel: &AtomicBool,
+) -> AppResult<Option<Vec<Range<usize>>>> {
+    if spec.query.is_empty() {
+        return Ok(Some(Vec::new()));
+    }
+    let replacer = Replacer::keeping_spaces(spec)?;
+    let mut ranges = Vec::new();
+    let mut line_buf = String::new();
+    let mut line_start = 0;
+    for slice in text.iter_lines() {
+        if ranges.len() >= limit {
+            break;
+        }
+        line_buf.clear();
+        for chunk in slice.chunks() {
+            line_buf.push_str(chunk);
+        }
+        if !replacer.push_line_matches(&line_buf, line_start, limit, cancel, &mut ranges) {
+            return Ok(None);
+        }
+        line_start += slice.len() + 1;
+    }
+    Ok(Some(ranges))
+}
+
+pub(super) fn replace_all_in_rope(text: &Rope, spec: &ReplaceSpec) -> AppResult<ReplacedText> {
+    let replacer = Replacer::keeping_spaces(spec)?;
+    let max_bytes = MAX_EDITABLE_BYTES as usize;
+    let mut output = replacer.start_replace(text.len(), max_bytes);
+    let mut line_buf = String::new();
+    for (index, slice) in text.iter_lines().enumerate() {
+        line_buf.clear();
+        for chunk in slice.chunks() {
+            line_buf.push_str(chunk);
+        }
+        replacer.replace_next_line(&line_buf, index, index > 0, max_bytes, &mut output)?;
+    }
+    Ok(output)
 }

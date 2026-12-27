@@ -8,6 +8,7 @@ use crate::{diff::path_before_rename, ensure_success, history::admit_subject, wo
 const MAX_FILE_COMMITS: usize = 200;
 const MAX_FILE_HISTORY_BYTES: usize = 512 * 1024;
 const MAX_COMMITTED_BYTES: usize = 4 * 1024 * 1024;
+const MAX_LOG_PATH_ARG_BYTES: usize = 16 * 1024;
 const FIELDS: usize = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,21 +25,56 @@ pub async fn files_committed_since(
     history: &[&str],
 ) -> AppResult<HashMap<String, i64>> {
     let since = format!("--since=@{seconds}");
-    let mut args = vec![
+    let max_count = format!("--max-count={MAX_FILE_COMMITS}");
+    let base_args = [
         "log",
         "--first-parent",
         "-m",
+        &max_count,
         "--name-only",
         "--relative",
         "-z",
         "--format=%x01%ct",
         &since,
     ];
-    args.extend(history);
-    let output = run_git(workspace, &args, MAX_COMMITTED_BYTES).await?;
     let mut committed = HashMap::new();
-    if !output.succeeded() && !output.stdout_truncated {
+    let split = history.iter().position(|arg| *arg == "--");
+    let path_tail = split.map(|idx| &history[idx + 1..]).unwrap_or(&[]);
+    let total_bytes: usize = path_tail.iter().map(|p| p.len() + 1).sum();
+    if total_bytes <= MAX_LOG_PATH_ARG_BYTES {
+        let mut args = base_args.to_vec();
+        args.extend(history);
+        collect_committed_since(workspace, &args, &mut committed).await?;
         return Ok(committed);
+    }
+    let prefix = &history[..split.unwrap_or(0)];
+    let mut start = 0;
+    while start < path_tail.len() {
+        let (mut bytes, mut end) = (0usize, start);
+        while end < path_tail.len()
+            && (end == start || bytes + path_tail[end].len() < MAX_LOG_PATH_ARG_BYTES)
+        {
+            bytes += path_tail[end].len() + 1;
+            end += 1;
+        }
+        let mut args = base_args.to_vec();
+        args.extend_from_slice(prefix);
+        args.push("--");
+        args.extend_from_slice(&path_tail[start..end]);
+        collect_committed_since(workspace, &args, &mut committed).await?;
+        start = end;
+    }
+    Ok(committed)
+}
+
+async fn collect_committed_since(
+    workspace: &Workspace,
+    args: &[&str],
+    committed: &mut HashMap<String, i64>,
+) -> AppResult<()> {
+    let output = run_git(workspace, args, MAX_COMMITTED_BYTES).await?;
+    if !output.succeeded() && !output.stdout_truncated {
+        return Ok(());
     }
     let mut time = 0;
     for field in String::from_utf8_lossy(&output.stdout).split('\0') {
@@ -46,10 +82,13 @@ pub async fn files_committed_since(
             time = seconds.parse().unwrap_or(0);
         } else {
             let path = field.strip_prefix('\n').unwrap_or(field);
-            committed.entry(path.to_owned()).or_insert(time);
+            committed
+                .entry(path.to_owned())
+                .and_modify(|prev| *prev = (*prev).max(time))
+                .or_insert(time);
         }
     }
-    Ok(committed)
+    Ok(())
 }
 
 pub async fn file_history(

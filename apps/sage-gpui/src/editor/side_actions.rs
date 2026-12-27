@@ -214,7 +214,8 @@ impl EditorView {
                 CodeTabView::toggle_find,
             ),
             ("Go to Line", Some(&GoToLine), true, |view, _, cx| {
-                view.open_in_notch(ActiveOverlay::GoToLine, cx);
+                view.state
+                    .update(cx, |s, cx| s.show_overlay(ActiveOverlay::GoToLine, cx));
             }),
             ("Save", Some(&SaveFile), can_save, |view, _, cx| {
                 view.in_document(cx, CodeDocument::save_now);

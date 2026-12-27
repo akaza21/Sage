@@ -22,7 +22,9 @@ use super::header_menu::render_shell_menu;
 use super::menu::{render_context_menu, render_other_projects_popover, render_paste_guard_bar};
 use super::output::render_output;
 use super::session::TerminalTab;
-use super::{HOME_TERMINAL_PROJECT_ID, TerminalDock, TerminalStatus, ViewportGeometry};
+use super::{
+    BottomPanelTab, HOME_TERMINAL_PROJECT_ID, TerminalDock, TerminalStatus, ViewportGeometry,
+};
 
 pub(super) fn render_dock(
     dock: &TerminalDock,
@@ -43,8 +45,20 @@ pub(super) fn render_dock(
     let root = root.when(!embedded, |root| {
         root.child(render_header(dock, palette, cx))
     });
-    if !embedded && dock.output_on_top() {
-        return root.child(render_output(dock, palette));
+    if !embedded {
+        match dock.active_panel_tab {
+            BottomPanelTab::Output => return root.child(render_output(dock, palette)),
+            BottomPanelTab::Problems => {
+                return root.child(
+                    div()
+                        .debug_selector(|| "panel-problems".to_owned())
+                        .flex_1()
+                        .min_h_0()
+                        .child(dock.problems.clone()),
+                );
+            }
+            BottomPanelTab::Terminal => {}
+        }
     }
     let tab_list = (!embedded).then(|| dock.render_tab_list(palette, cx));
     root.children(render_paste_guard_bar(dock, palette, cx))

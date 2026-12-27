@@ -29,6 +29,7 @@ sage-editor = { path = "crates/sage-editor" }
 sage-git = { path = "crates/sage-git" }
 sage-harness-catalog = { path = "crates/sage-harness-catalog" }
 sage-images = { path = "crates/sage-images" }
+sage-lsp = { path = "crates/sage-lsp" }
 sage-process = { path = "crates/sage-process" }
 sage-resource-monitor = { path = "crates/sage-resource-monitor" }
 sage-repo-state = { path = "crates/sage-repo-state" }
@@ -93,6 +94,7 @@ ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dy
 ureq = { version = "=3.5.2", default-features = false, features = ["rustls", "gzip"] }
 # Gitignore rules for workspace walks; only its matcher is used.
 ignore = "=0.4.34"
+lsp-types = "=0.97.0"
 png = "=0.17.16"
 jpeg-decoder = { version = "=0.3.2", default-features = false }
 # Re-encodes downscaled prompt images that PNG cannot fit (photos, gradients).

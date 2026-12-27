@@ -1,9 +1,12 @@
 use std::{
+    collections::{HashMap, HashSet},
     path::Path,
     sync::{Arc, Mutex},
 };
 
 use rusqlite::Connection;
+use sage_core::error::AppResult;
+use sage_core::sync::lock;
 use sage_db::columns::add_column;
 use sage_db::error::SqliteResultExt;
 use sage_db::query::Query;
@@ -36,6 +39,7 @@ pub(crate) mod notifications;
 mod onboarding;
 mod project_editor_settings;
 pub(crate) mod pull_requests;
+mod read_pool;
 pub(crate) mod review_authorship;
 pub(crate) mod review_snapshots;
 pub(crate) mod saved_thread_views;
@@ -56,31 +60,32 @@ pub(crate) mod window_placement;
 pub(crate) mod workbench_layout;
 
 pub(crate) use chat_read_marks::{ChatReadMark, ChatReadMarkWrite};
-use sage_core::error::AppResult;
+use read_pool::{
+    READ_POOL_ACQUIRE_TIMEOUT, READ_POOL_SIZE, SettingsPoolState, SettingsReadConnection,
+    SettingsReadPool,
+};
 use single_row::SingleRow;
 
+const SETTINGS_SCHEMA_VERSION: i64 = 1;
+
 #[derive(Debug, Clone)]
-pub struct SettingsStore(Arc<Mutex<Connection>>, Arc<Mutex<Connection>>);
+pub struct SettingsStore(
+    Arc<Mutex<Connection>>,
+    Arc<Mutex<Connection>>,
+    Arc<SettingsPoolState>,
+);
 
 impl SettingsStore {
     pub fn open(path: &Path) -> AppResult<Self> {
         let mut connection = connect(path)?;
+        let is_memory = path == Path::new(":memory:");
+        let user_version: i64 = connection.one("PRAGMA user_version", [], |row| row.get(0))?;
         let legacy_pull_requests_backed_up =
             pull_requests::backup_before_migrate(&connection, path)?;
         let two_level_layout_backed_up =
             workbench_layout::backup_before_migrate(&connection, path)?;
         {
             let migration = connection.transaction().db()?;
-            migration.script(
-                "CREATE TABLE IF NOT EXISTS editor_appearance (
-                   singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-                   font_size INTEGER NOT NULL CHECK (font_size IN (12, 13, 14, 16)),
-                   tab_size INTEGER NOT NULL CHECK (tab_size IN (2, 4, 8)),
-                   word_wrap INTEGER NOT NULL CHECK (word_wrap IN (0, 1)),
-                   line_numbers INTEGER NOT NULL DEFAULT 1 CHECK (line_numbers IN (0, 1)),
-                   show_whitespace INTEGER NOT NULL DEFAULT 0 CHECK (show_whitespace IN (0, 1))
-                 ) STRICT;",
-            )?;
             migration.script(
                 "CREATE TABLE IF NOT EXISTS session_access_mode (
                    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -90,10 +95,22 @@ impl SettingsStore {
             access::migrate(&migration)?;
             chat_access::migrate(&migration)?;
             turn_access::migrate(&migration)?;
-            for (column, default) in [("line_numbers", 1), ("show_whitespace", 0)] {
-                let definition =
-                    format!("INTEGER NOT NULL DEFAULT {default} CHECK ({column} IN (0, 1))");
-                add_column(&migration, "editor_appearance", column, &definition)?;
+            if user_version < SETTINGS_SCHEMA_VERSION
+                && backup::table_sql(&migration, "editor_appearance")?.is_some()
+            {
+                for (column, default) in [("line_numbers", 1), ("show_whitespace", 0)] {
+                    let definition =
+                        format!("INTEGER NOT NULL DEFAULT {default} CHECK ({column} IN (0, 1))");
+                    add_column(&migration, "editor_appearance", column, &definition)?;
+                }
+            }
+            if user_version < SETTINGS_SCHEMA_VERSION
+                && backup::table_sql(&migration, "editor_settings")?.is_some()
+            {
+                migration.run(
+                    "DELETE FROM editor_settings WHERE key = 'editor.multiCursorModifier'",
+                    [],
+                )?;
             }
             ui_appearance::migrate(&migration)?;
             editor_settings::migrate(&migration)?;
@@ -129,27 +146,132 @@ impl SettingsStore {
             keyboard_shortcuts::migrate(&migration)?;
             last_seen::migrate(&migration)?;
             onboarding::migrate(&migration)?;
-            // P3-6: drop retired browser developer-mode and CDP audit tables; PR-04b: drop the
-            // never-wired Overview section prefs and per-chat open state (now `agent_panel_preferences`).
-            migration.script(
-                "DROP TABLE IF EXISTS browser_developer_mode;
-                     DROP TABLE IF EXISTS browser_cdp_audit;
-                     DROP TABLE IF EXISTS overview_section_preferences;
-                     DROP TABLE IF EXISTS agent_overview_state;",
-            )?;
+            if user_version < SETTINGS_SCHEMA_VERSION {
+                // P3-6 / PR-04b: drop retired tables and dead editor.multiCursorModifier key once.
+                migration.script(
+                    "DROP TABLE IF EXISTS browser_developer_mode;
+                         DROP TABLE IF EXISTS browser_cdp_audit;
+                         DROP TABLE IF EXISTS overview_section_preferences;
+                         DROP TABLE IF EXISTS agent_overview_state;",
+                )?;
+                migration.run(
+                    "DELETE FROM project_editor_settings WHERE key = 'editor.multiCursorModifier'",
+                    [],
+                )?;
+                migration
+                    .pragma_update(None, "user_version", SETTINGS_SCHEMA_VERSION)
+                    .db()?;
+            }
             migration.commit().db()?;
         }
         let unsent = connect(path)?;
         unsent_work::migrate(&unsent)?;
+        let read_pool = if is_memory {
+            None
+        } else {
+            Some(SettingsReadPool::open(path, READ_POOL_SIZE)?)
+        };
         Ok(Self(
             Arc::new(Mutex::new(connection)),
             Arc::new(Mutex::new(unsent)),
+            Arc::new(SettingsPoolState {
+                read_pool,
+                is_file_backed: !is_memory,
+            }),
         ))
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn in_memory() -> AppResult<Self> {
         Self::open(Path::new(":memory:"))
+    }
+
+    pub(in crate::settings_store) fn read_connection(&self) -> SettingsReadConnection<'_> {
+        if let Some(pool) = self.2.read_pool.as_ref()
+            && let Ok(Some(connection)) = pool.acquire_within(READ_POOL_ACQUIRE_TIMEOUT)
+        {
+            return SettingsReadConnection::Pooled {
+                pool,
+                connection: Some(connection),
+            };
+        }
+        SettingsReadConnection::Fallback(self.lock())
+    }
+
+    pub fn pooled_reader_available_count(&self) -> usize {
+        self.2
+            .read_pool
+            .as_ref()
+            .map_or(0, SettingsReadPool::available_count)
+    }
+
+    /// Closes pooled read-only connections and checkpoints/truncates the WAL on clean exit.
+    pub fn checkpoint_and_close(&self) -> AppResult<()> {
+        if let Some(pool) = &self.2.read_pool {
+            pool.close();
+        }
+        if self.2.is_file_backed {
+            let _unsent = lock(&self.1);
+            let connection = self.lock();
+            let _: (i64, i64, i64) =
+                connection.one("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.try_into())?;
+            let _ = connection.pragma_update(None, "journal_mode", "DELETE");
+        }
+        Ok(())
+    }
+
+    /// Consolidated startup snapshot read for `WorkbenchState::new()`.
+    #[expect(
+        clippy::type_complexity,
+        reason = "SettingsStore is re-exported without exposing a new snapshot struct in lib.rs"
+    )]
+    pub fn startup_snapshot(
+        &self,
+    ) -> AppResult<(
+        (
+            ui_appearance::UiAppearance,
+            device_preferences::DevicePreferences,
+            sidebar_enrichment::SidebarEnrichment,
+            agent_rail_view::AgentRailView,
+        ),
+        (
+            browser_preferences::BrowserPreferences,
+            agent_panel_preferences::AgentPanelPreferences,
+            surface_preferences::SurfacePreferences,
+            transcript_display::TranscriptDisplayPrefs,
+        ),
+        (
+            editor_settings::EditorSettings,
+            HashMap<String, editor_settings::EditorSettings>,
+            HashSet<String>,
+            HashSet<String>,
+        ),
+        [bool; 3],
+    )> {
+        let appearance = self.ui_appearance().unwrap_or_default();
+        let device = self
+            .device_preferences()
+            .unwrap_or_else(|_| device_preferences::DevicePreferences::detected_default());
+        let sidebar = self.sidebar_enrichment().unwrap_or_default();
+        let rail_view = self.agent_rail_view().unwrap_or_default();
+        let browser_prefs = self.browser_preferences().unwrap_or_default();
+        let agent_panel = self.agent_panel_preferences().unwrap_or_default();
+        let surface = self.surface_preferences().unwrap_or_default();
+        let transcript = self.transcript_display_prefs().unwrap_or_default();
+
+        let conn = self.read_connection();
+        let editor = editor_settings::read(&conn)
+            .unwrap_or_else(|_| editor_settings::default_editor_settings());
+        let project_editor = project_editor_settings::read_all(&conn).unwrap_or_default();
+        let (done_chats, planning_chats, flags) =
+            project_editor_settings::read_startup_collections(&conn)?;
+        drop(conn);
+        Ok((
+            (appearance, device, sidebar, rail_view),
+            (browser_prefs, agent_panel, surface, transcript),
+            (editor, project_editor, done_chats, planning_chats),
+            flags,
+        ))
     }
 }
 

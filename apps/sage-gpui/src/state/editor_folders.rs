@@ -2,7 +2,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use gpui::{Context, Task};
 use sage_domain::resource::ResourceRef;
-use sage_workbench_store::{EditorBufferStore as _, EditorPlace, SavedEditorSide, SavedEditorTab};
+use sage_workbench_store::{EditorPlace, SavedEditorSide, SavedEditorTab, SavedEditorTabs};
 
 mod closed_tabs;
 mod moved_files;
@@ -10,6 +10,7 @@ mod saving;
 mod side_commands;
 mod sides;
 mod unsaved;
+mod visibility;
 
 pub use self::side_commands::SideCommand;
 use self::sides::EVEN_SHARE;
@@ -17,8 +18,6 @@ pub use self::sides::{EditorSideAt, ShownEditorSide, TabLanding};
 pub use self::unsaved::UnsavedFiles;
 use super::editor_resource_ops::editor_tab_id;
 use super::{Comparison, EditorTab, EditorTabKind, MAX_EDITOR_TABS, WorkbenchState};
-
-const FOLDERS_WITH_LIVE_VIEWS: usize = 3;
 
 #[derive(Debug, Clone, Default)]
 pub struct EditorSide {
@@ -48,6 +47,7 @@ pub(super) struct EditorFolders {
     save_task: Option<Task<()>>,
     pub branch_repository: Option<String>,
     lost_at_quit: HashSet<String>,
+    park_unsaved_gen: u64,
 }
 
 impl Default for EditorFolders {
@@ -67,6 +67,7 @@ impl Default for EditorFolders {
             branch_repository: None,
             save_task: None,
             lost_at_quit: HashSet::new(),
+            park_unsaved_gen: 0,
         }
     }
 }
@@ -128,28 +129,75 @@ impl WorkbenchState {
         let previous = std::mem::replace(&mut folders.shown, next);
         if previous.is_some() || outgoing.tabs().next().is_some() {
             folders.parked.push((previous, outgoing));
+            folders.cap_parked();
         }
     }
 
     pub(super) fn park_folders_with_unsaved_text(&mut self) {
-        let folders = &self.editor_folders;
-        let is_known = |id: &str| {
-            let mut known = folders.parked.iter().map(|(id, _)| id);
-            folders.shown.as_deref() == Some(id) || known.any(|known| known.as_deref() == Some(id))
+        let Ok(ids) = self
+            .runtime
+            .settings()
+            .projects_with_unsaved_editor_buffers(self.runtime.database())
+        else {
+            return;
         };
-        let database = self.runtime.database();
-        let waiting: Vec<_> = (self.projects.iter().map(|project| &project.id))
-            .filter(|id| !is_known(id))
-            .filter(|id| {
-                let unsaved = database.unsaved_editor_files(id);
-                unsaved.is_ok_and(|files| !files.is_empty())
-            })
+        for id in ids {
+            if self.needs_unsaved_park(&id) {
+                let tabs = self.take_folder_tabs(Some(&id));
+                self.editor_folders.parked.insert(0, (Some(id), tabs));
+            }
+        }
+        self.editor_folders.cap_parked();
+    }
+
+    fn needs_unsaved_park(&self, id: &str) -> bool {
+        let folders = &self.editor_folders;
+        let known = folders.shown.as_deref() == Some(id)
+            || folders.parked.iter().any(|(p, _)| p.as_deref() == Some(id));
+        !known && self.projects.iter().any(|p| p.id == id)
+    }
+
+    pub(super) fn park_folders_with_unsaved_text_async(&mut self, cx: &mut Context<Self>) {
+        self.editor_folders.park_unsaved_gen = self.editor_folders.park_unsaved_gen.wrapping_add(1);
+        let generation = self.editor_folders.park_unsaved_gen;
+        let candidates: Vec<String> = self
+            .projects
+            .iter()
+            .map(|p| &p.id)
+            .filter(|id| self.needs_unsaved_park(id))
             .cloned()
             .collect();
-        for id in waiting {
-            let tabs = self.take_folder_tabs(Some(&id));
-            self.editor_folders.parked.insert(0, (Some(id), tabs));
+        if candidates.is_empty() {
+            return;
         }
+        let rt = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            let entries = cx
+                .background_executor()
+                .spawn(async move { rt.load_unsaved_park_folders(&candidates) })
+                .await;
+            if entries.is_empty() {
+                return;
+            }
+            let _ = this.update(cx, |state, cx| {
+                if state.editor_folders.park_unsaved_gen != generation {
+                    return;
+                }
+                let mut added = false;
+                for (id, saved, unsaved, root_ids) in entries {
+                    if state.needs_unsaved_park(&id) {
+                        let tabs = state.build_folder_tabs(&id, saved, unsaved, &root_ids);
+                        state.editor_folders.parked.insert(0, (Some(id), tabs));
+                        added = true;
+                    }
+                }
+                if added {
+                    state.editor_folders.cap_parked();
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     fn take_folder_tabs(&mut self, project_id: Option<&str>) -> FolderTabs {
@@ -163,35 +211,36 @@ impl WorkbenchState {
         let Some(project_id) = project_id else {
             return FolderTabs::default();
         };
-        let saved = self.runtime.settings().editor_open_tabs(project_id);
-        let saved = saved.unwrap_or_else(|err| {
-            tracing::warn!(%err, "failed to read the open editor tabs");
-            None
-        });
-        let saved = saved.unwrap_or_default();
-        let unsaved = self.runtime.database().unsaved_editor_files(project_id);
-        let unsaved = unsaved.unwrap_or_else(|err| {
-            tracing::warn!(%err, "failed to read the unsaved files");
-            Vec::new()
-        });
+        let (saved, unsaved, root_ids) = self.runtime.load_folder_tabs_data(project_id);
+        self.build_folder_tabs(project_id, saved, unsaved, &root_ids)
+    }
+
+    fn build_folder_tabs(
+        &self,
+        project_id: &str,
+        saved: SavedEditorTabs,
+        unsaved: Vec<ResourceRef>,
+        root_ids: &HashSet<String>,
+    ) -> FolderTabs {
         let mut tabs = FolderTabs {
-            active_side: self.restored_side(project_id, saved.active_side, &unsaved),
+            active_side: self.restored_side(project_id, saved.active_side, &unsaved, root_ids),
             other_side: saved
                 .other_side
-                .map(|side| self.restored_side(project_id, side, &unsaved)),
+                .map(|s| self.restored_side(project_id, s, &unsaved, root_ids)),
             right_is_active: saved.right_is_active,
         };
         let lost: Vec<_> = unsaved
             .into_iter()
-            .filter(|file| self.is_root_of(project_id, file))
+            .filter(|file| self.is_root_of(project_id, file, root_ids))
             .map(|file| self.restored_file(project_id, file, EditorPlace::default(), true))
             .filter(|lost| tabs.tabs().all(|tab| tab.id != lost.id))
             .collect();
         let side = &mut tabs.active_side;
         side.tabs.extend(lost);
-        if side.active_tab_id.is_none() {
-            side.active_tab_id = side.tabs.first().map(|tab| tab.id.clone());
-        }
+        side.active_tab_id = side
+            .active_tab_id
+            .take()
+            .or_else(|| side.tabs.first().map(|t| t.id.clone()));
         tabs.drop_empty_side();
         tabs
     }
@@ -220,30 +269,32 @@ impl WorkbenchState {
         project_id: &str,
         saved: SavedEditorSide,
         unsaved: &[ResourceRef],
+        root_ids: &HashSet<String>,
     ) -> EditorSide {
-        let active = saved.active;
         let mut side = EditorSide::default();
         for (index, tab) in saved.tabs.into_iter().take(MAX_EDITOR_TABS).enumerate() {
             let tab = match tab {
-                SavedEditorTab::File { resource, place } => {
-                    if !self.is_root_of(project_id, &resource) {
-                        continue;
-                    }
-                    let dirty = unsaved.contains(&resource);
-                    self.restored_file(project_id, resource, place, dirty)
+                SavedEditorTab::File { resource, place }
+                    if self.is_root_of(project_id, &resource, root_ids) =>
+                {
+                    self.restored_file(
+                        project_id,
+                        resource.clone(),
+                        place,
+                        unsaved.contains(&resource),
+                    )
                 }
                 SavedEditorTab::Diff {
                     resource,
                     committed,
-                } => {
-                    if !self.is_root_of(project_id, &resource) {
-                        continue;
-                    }
-                    let compared = committed.map(Comparison::Committed);
-                    self.changes_tab(project_id.to_owned(), resource, compared)
-                }
+                } if self.is_root_of(project_id, &resource, root_ids) => self.changes_tab(
+                    project_id.to_owned(),
+                    resource,
+                    committed.map(Comparison::Committed),
+                ),
+                _ => continue,
             };
-            if active == Some(index) {
+            if saved.active == Some(index) {
                 side.active_tab_id = Some(tab.id.clone());
             }
             side.tabs.push(tab);
@@ -254,35 +305,26 @@ impl WorkbenchState {
         side
     }
 
-    fn is_root_of(&self, project_id: &str, resource: &ResourceRef) -> bool {
-        match self
-            .active_project
+    fn is_root_of(
+        &self,
+        project_id: &str,
+        resource: &ResourceRef,
+        root_ids: &HashSet<String>,
+    ) -> bool {
+        self.active_project
             .as_ref()
             .filter(|project| project.id == project_id)
-        {
-            Some(project) => project.roots.iter().any(|root| root.id == resource.root_id),
-            None => self
-                .runtime
-                .project_root_path(project_id, &resource.root_id)
-                .is_some(),
-        }
+            .map_or_else(
+                || root_ids.contains(&resource.root_id),
+                |project| project.roots.iter().any(|root| root.id == resource.root_id),
+            )
     }
 
     pub(crate) fn editor_tabs_with_live_views(
         &self,
-        unfinished: &HashSet<String>,
+        _unfinished: &HashSet<String>,
     ) -> HashSet<(EditorSideAt, String)> {
-        let parked = &self.editor_folders.parked;
-        let first_recent = parked.len().saturating_sub(FOLDERS_WITH_LIVE_VIEWS);
-        let asleep: HashSet<&str> = parked[..first_recent]
-            .iter()
-            .flat_map(|(_, tabs)| tabs.tabs())
-            .filter(|tab| !tab.is_unsaved() && !matches!(tab.kind, EditorTabKind::Settings))
-            .map(|tab| tab.id.as_str())
-            .filter(|tab_id| !unfinished.contains(*tab_id))
-            .collect();
         self.every_editor_tab_by_side()
-            .filter(|(_, tab)| !asleep.contains(tab.id.as_str()))
             .map(|(at, tab)| (at, tab.id.clone()))
             .collect()
     }
@@ -352,6 +394,7 @@ impl WorkbenchState {
             .parked
             .retain(|(id, _)| id.as_deref() != Some(project_id));
         folders.changed.remove(project_id);
+        self.editor_setting_layers.project_cache.remove(project_id);
         if folders.shown.as_deref() == Some(project_id) {
             folders.shown = None;
             folders.other_side = None;

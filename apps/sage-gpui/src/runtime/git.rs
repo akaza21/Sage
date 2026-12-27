@@ -15,9 +15,6 @@ use sage_domain::resource::ResourceRef;
 use sage_git::BranchDetail;
 use sage_git::blocks::{BlockAction, change_block, file_blocks};
 use sage_git::branch_diff::files_since_base;
-use sage_git::commit_graph::{
-    GraphCursor, GraphPage, MAX_GRAPH_PAGE, commit_files, commit_graph, graph_refs,
-};
 use sage_git::diff::GitDiffScope;
 use sage_git::file_history::{FileCommit, file_history};
 use sage_git::stash::{self, StashApplied, StashList};
@@ -65,33 +62,6 @@ impl BackendRuntime {
         let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
         let history = file_history(&workspace, &resource.relative_path, count);
         self.inner.tokio.block_on(history)
-    }
-
-    pub fn graph_refs(&self, project_id: &str, root_id: &str) -> AppResult<Vec<u8>> {
-        let workspace = self.workspace_for_root(project_id, root_id)?;
-        self.inner.tokio.block_on(graph_refs(&workspace))
-    }
-
-    pub fn commit_graph(
-        &self,
-        project_id: &str,
-        root_id: &str,
-        from: Option<GraphCursor>,
-    ) -> AppResult<GraphPage> {
-        let workspace = self.workspace_for_root(project_id, root_id)?;
-        let page = commit_graph(&workspace, from, MAX_GRAPH_PAGE);
-        self.inner.tokio.block_on(page)
-    }
-
-    pub fn commit_files(
-        &self,
-        project_id: &str,
-        root_id: &str,
-        oid: &str,
-    ) -> AppResult<(Vec<FileChange>, bool)> {
-        let workspace = self.workspace_for_root(project_id, root_id)?;
-        let files = commit_files(&workspace, oid);
-        self.inner.tokio.block_on(files)
     }
 
     pub fn files_since_base(

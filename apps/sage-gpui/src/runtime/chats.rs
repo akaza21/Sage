@@ -2,19 +2,21 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::MutexGuard;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, MutexGuard};
 
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 use sage_acp_store::load_chat_statuses;
 use sage_core::error::{AppError, AppResult};
 use sage_core::sync::lock;
 use sage_domain::chat::{ChatLifecycleRequest, MoveChatRequest, PinChatRequest, RenameChatRequest};
-use sage_domain::project::{BootstrapSnapshot, ProjectSwitchRequest};
-use sage_project::conservative_overlap_key;
+use sage_domain::project::BootstrapSnapshot;
+use sage_domain::resource::ResourceRef;
 use sage_ui_model::{ChatRailStatusViewModel, project_chat_status};
 use sage_workbench_store::{
     ArchivedChatDeleteStore, ArchivedThreadChat, ChatArchiveStore, ChatCreateStore,
-    ProjectCreateStore, ProjectRegistryStore, WorkbenchStore, is_archived_chat,
+    EditorBufferStore, ProjectCreateStore, ProjectRegistryStore, SavedEditorTabs, WorkbenchStore,
+    is_archived_chat,
 };
 
 use super::BackendRuntime;
@@ -77,30 +79,10 @@ impl BackendRuntime {
 
     fn project_of_folder(&self, folder: &Path) -> AppResult<Option<String>> {
         let folder = folder_key(folder);
-        let mut projects = self.database().project_list()?;
-        projects.retain(|project| project.root_count == 1);
-        projects.sort_by_key(|project| std::cmp::Reverse(project.last_opened_at));
-        for project in projects {
-            let roots = self.database().root_records(&project.id)?;
-            if roots
-                .iter()
-                .any(|root| Path::new(&conservative_overlap_key(&root.absolute_path)) == folder)
-            {
-                return Ok(Some(project.id));
-            }
-        }
-        Ok(None)
-    }
-
-    pub fn switch_project(&self, target_project_id: &str) -> AppResult<BootstrapSnapshot> {
-        let saving = self.lock_layout();
-        self.inner.database.switch_project(&ProjectSwitchRequest {
-            target_project_id: target_project_id.to_owned(),
-            current_layout: None,
-        })?;
-        drop(saving);
-        self.sync_active_project_to_acp();
-        self.bootstrap()
+        let key = folder.to_string_lossy();
+        self.inner
+            .settings
+            .project_of_folder_key(&self.inner.database, &key)
     }
 
     pub fn create_chat(&self, project_id: &str) -> AppResult<String> {
@@ -326,28 +308,23 @@ impl BackendRuntime {
         lock(&self.inner.layout_lock)
     }
 
-    /// Persists the user's last selected chat in `project_layouts.active_tab_id` off the UI
-    /// thread via an ordered single-writer coalescing slot (`CC4`/`FF2`/`P3-11`) without
-    /// rewriting `chat_tabs` or allowing rapid switches to overwrite a newer selection.
     pub fn persist_active_chat_id(&self, project_id: &str, chat_id: &str) {
         *lock(&self.inner.pending_active_chat) = Some((project_id.to_owned(), chat_id.to_owned()));
         if self
             .inner
             .active_chat_writer_busy
-            .swap(true, std::sync::atomic::Ordering::AcqRel)
+            .swap(true, Ordering::AcqRel)
         {
             return;
         }
         let rt = self.clone();
-        let slot = std::sync::Arc::clone(&self.inner.pending_active_chat);
-        let busy = std::sync::Arc::clone(&self.inner.active_chat_writer_busy);
+        let slot = Arc::clone(&self.inner.pending_active_chat);
+        let busy = Arc::clone(&self.inner.active_chat_writer_busy);
         self.inner.tokio.spawn_blocking(move || {
             loop {
-                let next = lock(&slot).take();
-                let Some((pid, cid)) = next else {
-                    busy.store(false, std::sync::atomic::Ordering::Release);
-                    let recheck = lock(&slot).is_some();
-                    if recheck && !busy.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                let Some((pid, cid)) = lock(&slot).take() else {
+                    busy.store(false, Ordering::Release);
+                    if lock(&slot).is_some() && !busy.swap(true, Ordering::AcqRel) {
                         continue;
                     }
                     break;
@@ -356,5 +333,50 @@ impl BackendRuntime {
                 let _ = rt.inner.database.set_active_tab_id(&pid, &cid);
             }
         });
+    }
+
+    pub(crate) fn load_folder_tabs_data(
+        &self,
+        project_id: &str,
+    ) -> (SavedEditorTabs, Vec<ResourceRef>, HashSet<String>) {
+        let saved = self
+            .settings()
+            .editor_open_tabs(project_id)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let unsaved = self
+            .database()
+            .unsaved_editor_files(project_id)
+            .unwrap_or_default();
+        let root_ids = self
+            .database()
+            .root_records(project_id)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|r| r.id)
+            .collect();
+        (saved, unsaved, root_ids)
+    }
+
+    pub(crate) fn load_unsaved_park_folders(
+        &self,
+        candidates: &[String],
+    ) -> Vec<(String, SavedEditorTabs, Vec<ResourceRef>, HashSet<String>)> {
+        let Ok(dirty) = self
+            .settings()
+            .projects_with_unsaved_editor_buffers(self.database())
+        else {
+            return Vec::new();
+        };
+        let dirty: HashSet<String> = dirty.into_iter().collect();
+        candidates
+            .iter()
+            .filter(|id| dirty.contains(*id))
+            .filter_map(|id| {
+                let (saved, unsaved, root_ids) = self.load_folder_tabs_data(id);
+                (!unsaved.is_empty()).then(|| (id.clone(), saved, unsaved, root_ids))
+            })
+            .collect()
     }
 }

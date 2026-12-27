@@ -14,6 +14,8 @@ use crate::shell::keybindings::*;
 use crate::state::{FileOption, SideCommand};
 use crate::terminal::{OutputCommand, TerminalCommand};
 
+const EDITOR_OUTSIDE_TERMINAL: &str = "Workbench && EditorLevel && !BrowserPage && !Terminal";
+
 commands! {
     "change-end-of-line-sequence", "Change End of Line Sequence",
         PickFileOption(FileOption::LineEnding), EVERYWHERE;
@@ -91,4 +93,15 @@ commands! {
         keys("cmd-alt-c", "shift-alt-c", FILES);
     "files-reveal", "Files: Reveal in Folder", RevealFile, NOT_IN_PALETTE,
         keys("cmd-alt-r", "shift-alt-r", FILES);
+    "view-next-editor", "View: Next Editor", NextTab, &[Editor],
+        keys("cmd-shift-]", "ctrl-pagedown", EDITOR_OUTSIDE_TERMINAL);
+    "view-previous-editor", "View: Previous Editor", PreviousTab, &[Editor],
+        keys("cmd-shift-[", "ctrl-pageup", EDITOR_OUTSIDE_TERMINAL);
+    "view-cycle-mru-next", "View: Open Next Recently Used Editor", CycleMruNext, &[Editor],
+        both("ctrl-tab", EDITOR_OUTSIDE_TERMINAL);
+    "view-cycle-mru-previous", "View: Open Previous Recently Used Editor",
+        CycleMruPrevious, &[Editor], both("ctrl-shift-tab", EDITOR_OUTSIDE_TERMINAL);
+    "editor-scroll-line-up", "Scroll Line Up", ScrollLineUp, &[Editor], both("ctrl-up", CODE);
+    "editor-scroll-line-down", "Scroll Line Down", ScrollLineDown, &[Editor],
+        both("ctrl-down", CODE);
 }

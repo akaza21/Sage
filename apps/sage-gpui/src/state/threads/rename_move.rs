@@ -64,10 +64,9 @@ impl WorkbenchState {
                             state.reload_bootstrap();
                             state.select_chat_in_project(&to, chat_id, cx);
                         }
-                        (None, Some(project)) => match state.runtime.switch_project(&project) {
-                            Ok(unmoved) => state.apply_bootstrap_snapshot(unmoved, None),
-                            Err(_) => state.reload_bootstrap(),
-                        },
+                        (None, Some(project)) => {
+                            state.switch_project_async_or_bootstrap(&project, cx);
+                        }
                         (active, _) => state.reload_bootstrap_selecting(active),
                     }
                     state.push_toast(format!("Moved to {name}"), false);

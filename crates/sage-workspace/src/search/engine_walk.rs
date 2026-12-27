@@ -1,61 +1,54 @@
-use std::{collections::VecDeque, fs::DirEntry, ops::Deref};
+use std::collections::VecDeque;
 
 use crate::{
     Workspace,
-    file_walk::{
-        MAX_WORKSPACE_QUEUED_DIRECTORIES, WalkBufferAdmit, admit_queued_directory,
-        admit_walk_dirent, walk_buffer_remaining,
-    },
-    ignore_rules::{FolderChain, IgnoreRules, RuleFiles},
-    path_glob::PathGlobs,
+    file_walk::{MAX_WORKSPACE_QUEUED_DIRECTORIES, admit_queued_directory},
+    ignore_rules::{FolderChain, IgnoreRules},
 };
 
 use super::{
-    WorkspaceSearchOptions,
-    engine::{SearchBudget, SearchEngine},
-    file_prefetch::{FolderScans, Prefetch, QueuedFolder, WalkContext},
-    file_scan::ScanQuery,
-    path_filter::{directory_is_admitted, path_is_admitted},
-    types::{MAX_RESOURCE_PATH_BYTES, WorkspaceSearchMatch, contract_join},
+    contained_dir::open_contained_dir,
+    engine::{RootSearchParams, SearchBudget, SearchEngine},
+    file_prefetch::{ClassifiedFolder, Prefetch, QueuedFolder, WalkContext, classify_directory},
+    types::{SearchLimitReason, WorkspaceSearchMatch},
 };
 
-enum FolderEntry<'a> {
-    Listed(Box<DirEntry>),
-    ReadAhead(&'a DirEntry),
-}
-
-impl Deref for FolderEntry<'_> {
-    type Target = DirEntry;
-
-    fn deref(&self) -> &DirEntry {
-        match self {
-            Self::Listed(entry) => entry,
-            Self::ReadAhead(entry) => entry,
-        }
-    }
-}
-
 impl SearchEngine {
-    pub(super) fn search_root(
+    pub(super) fn search_root_with_options(
         &self,
         workspace: &Workspace,
-        query: ScanQuery<'_>,
-        options: &WorkspaceSearchOptions,
-        excluded: &PathGlobs,
+        params: RootSearchParams<'_>,
         matches: &mut Vec<WorkspaceSearchMatch>,
         budget: &mut SearchBudget,
     ) {
         let rules = IgnoreRules::load(
             workspace.root(),
-            options.rules.use_ignore_files && !options.include_ignored,
+            params.use_ignore_files,
             self.global_excludes.as_deref(),
         );
+        self.search_root_with_rules(workspace, params, &rules, matches, budget);
+    }
+
+    fn search_root_with_rules(
+        &self,
+        workspace: &Workspace,
+        params: RootSearchParams<'_>,
+        rules: &IgnoreRules,
+        matches: &mut Vec<WorkspaceSearchMatch>,
+        budget: &mut SearchBudget,
+    ) {
+        let RootSearchParams {
+            query,
+            filter,
+            excluded,
+            ..
+        } = params;
         let context = WalkContext {
             engine: self,
             workspace,
-            rules: &rules,
+            rules,
             excluded,
-            options,
+            filter,
             query,
         };
         std::thread::scope(|scope| {
@@ -86,183 +79,172 @@ impl SearchEngine {
                 else {
                     break;
                 };
-                if self.limit_reached(budget, matches.len()) {
-                    budget.truncated = true;
+                if self.check_limit(budget, matches.len()) {
                     break;
                 }
                 let listing = prefetch.as_mut().and_then(|prefetch| prefetch.take(front));
-                // An expired read-ahead must not trigger another directory read.
-                if self.limit_reached(budget, matches.len()) {
-                    budget.truncated = true;
+                if self.check_limit(budget, matches.len()) {
+                    if let Some(listing) = listing
+                        && let Some(scans) = listing.scans
+                    {
+                        scans.stop();
+                    }
                     break;
                 }
                 front += 1;
-                let (listed_ahead, mut ahead) = match listing {
-                    Some(listing) => (
-                        Some(listing.entries),
-                        Some((listing.folder_rules, listing.scans)),
-                    ),
-                    None => (None, None),
-                };
-                let read_directory: Box<dyn Iterator<Item = Result<FolderEntry<'_>, ()>>> =
-                    match &listed_ahead {
-                        Some(entries) => {
-                            Box::new(entries.iter().map(|entry| {
-                                entry.as_ref().map(FolderEntry::ReadAhead).map_err(drop)
-                            }))
-                        }
-                        None => match self.read_directory(&directory) {
-                            Ok(entries) => Box::new(entries.map(|entry| {
-                                entry.map(Box::new).map(FolderEntry::Listed).map_err(drop)
-                            })),
-                            Err(_) => {
-                                budget.truncated = true;
-                                continue;
-                            }
-                        },
-                    };
-                let mut entries = Vec::new();
-                let mut rule_files = RuleFiles::default();
-                let mut cut_short = false;
-                for entry in read_directory {
-                    if self.limit_reached(budget, matches.len())
-                        || budget.entries_visited == self.limits.max_entries
+
+                let usable_listing = match listing {
+                    Some(listing)
+                        if budget.entries_visited + listing.entries_visited
+                            <= self.limits.max_entries =>
                     {
-                        budget.truncated = true;
-                        cut_short = true;
-                        break;
+                        Some(listing)
                     }
-                    budget.entries_visited += 1;
-                    if let Ok(entry) = &entry {
-                        rule_files.note(&entry.file_name());
-                    }
-                    match entry {
-                        Ok(entry) => match admit_walk_dirent(
-                            &entry.file_name(),
-                            entries.len(),
-                            walk_buffer_remaining(budget.entries_visited, self.limits.max_entries),
-                        ) {
-                            WalkBufferAdmit::Skip => {}
-                            WalkBufferAdmit::Keep => entries.push(entry),
-                            WalkBufferAdmit::Cap => {
-                                budget.truncated = true;
-                                cut_short = true;
-                                break;
-                            }
-                        },
-                        Err(_) => {
-                            budget.truncated = true;
+                    Some(listing) => {
+                        if let Some(scans) = listing.scans {
+                            scans.stop();
                         }
+                        None
                     }
-                }
-                if self.control.is_cancelled() {
-                    budget.truncated = true;
-                    break;
-                }
-                entries.sort_unstable_by_key(|entry| entry.file_name());
-                // A listing cut short may have missed a rule file, so look for
-                // them by name. What was read ahead assumed the whole listing.
-                if cut_short {
-                    rule_files = RuleFiles::probe(&directory);
-                    ahead = None;
-                }
-                let (folder_rules, mut scans) = match ahead {
-                    Some((folder_rules, scans)) => (folder_rules, scans),
-                    None => (
-                        rules.enter(&parent_rules, &relative, rule_files),
-                        FolderScans::none(),
-                    ),
+                    None => None,
                 };
 
-                for entry in entries {
-                    if self.limit_reached(budget, matches.len()) {
+                if let Some(listing) = usable_listing {
+                    budget.entries_visited += listing.entries_visited;
+                    if listing.had_error {
                         budget.truncated = true;
-                        break;
                     }
-                    let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-                        budget.truncated = true;
-                        continue;
-                    };
-                    if name.contains('\\') || name.contains('/') {
-                        budget.truncated = true;
-                        continue;
+                    if listing.hit_entries_cap {
+                        budget.record_limit(SearchLimitReason::Files);
                     }
-                    let child_relative = contract_join(&relative, &name);
-                    if child_relative.len() > MAX_RESOURCE_PATH_BYTES {
-                        budget.truncated = true;
-                        continue;
-                    }
-                    let file_type = match entry.file_type() {
-                        Ok(file_type) => file_type,
-                        Err(_) => {
-                            budget.truncated = true;
-                            continue;
-                        }
-                    };
-                    if file_type.is_symlink() {
-                        continue;
-                    }
-                    if excluded.matches(&child_relative)
-                        || rules.is_ignored(&folder_rules, &child_relative, file_type.is_dir())
-                    {
-                        continue;
-                    }
-                    if file_type.is_dir() {
-                        if !directory_is_admitted(
-                            &child_relative,
-                            &options.include_patterns,
-                            &options.exclude_patterns,
-                        ) {
-                            continue;
-                        }
-                        if depth == self.limits.max_depth
-                            || !admit_queued_directory(
-                                directories.len(),
-                                MAX_WORKSPACE_QUEUED_DIRECTORIES,
-                            )
-                        {
-                            budget.truncated = true;
-                        } else {
-                            directories.push_back(QueuedFolder {
-                                path: entry.path(),
-                                relative: child_relative,
-                                depth: depth + 1,
-                                parent_rules: folder_rules.clone(),
-                            });
-                        }
-                        continue;
-                    }
-                    if !file_type.is_file()
-                        || !path_is_admitted(
-                            &child_relative,
-                            &options.include_patterns,
-                            &options.exclude_patterns,
-                        )
-                    {
-                        continue;
-                    }
-                    if budget.files_seen == self.limits.max_files {
-                        budget.truncated = true;
-                        break;
-                    }
-                    let scan = match scans.take(&name) {
-                        Some(scan) => scan,
-                        None => {
-                            if self.limit_reached(budget, matches.len()) {
-                                budget.truncated = true;
+                    enqueue_subdirs(
+                        self,
+                        listing.subdirs,
+                        depth,
+                        &listing.folder_rules,
+                        &mut directories,
+                        budget,
+                    );
+                    if let Some(scans) = listing.scans {
+                        let wake = prefetch
+                            .as_ref()
+                            .expect("prefetch exists when listing came from prefetch")
+                            .wake_workers();
+                        for idx in 0..scans.len() {
+                            if self.check_limit(budget, matches.len()) {
+                                break;
+                            }
+                            if budget.files_seen == self.limits.max_files {
+                                budget.record_limit(SearchLimitReason::Files);
                                 break;
                             }
                             let bytes_left = self
                                 .limits
                                 .max_total_bytes
                                 .saturating_sub(budget.bytes_scanned);
-                            self.scan_file(workspace, &child_relative, query, bytes_left)
+                            let scan = scans.take(idx, workspace, self, query, bytes_left, wake);
+                            budget.files_seen += 1;
+                            self.apply_scan(scan, matches, budget);
                         }
-                    };
+                        scans.stop();
+                    }
+                    continue;
+                }
+
+                let remaining = self
+                    .limits
+                    .max_entries
+                    .saturating_sub(budget.entries_visited);
+                let stopped = || self.control.is_cancelled() || self.out_of_time(budget.started_at);
+                let Some(ClassifiedFolder {
+                    entries_visited,
+                    had_error,
+                    hit_entries_cap,
+                    subdirs,
+                    files,
+                    folder_rules,
+                }) = classify_directory(
+                    context,
+                    &directory,
+                    &relative,
+                    &parent_rules,
+                    remaining,
+                    stopped,
+                )
+                else {
+                    if self.check_limit(budget, matches.len()) {
+                        break;
+                    }
+                    budget.truncated = true;
+                    continue;
+                };
+                budget.entries_visited += entries_visited;
+                if had_error {
+                    budget.truncated = true;
+                }
+                if hit_entries_cap {
+                    budget.record_limit(SearchLimitReason::Files);
+                }
+                enqueue_subdirs(
+                    self,
+                    subdirs,
+                    depth,
+                    &folder_rules,
+                    &mut directories,
+                    budget,
+                );
+                if files.is_empty() {
+                    continue;
+                }
+                let dir = open_contained_dir(workspace, &relative).ok();
+                for (name, child_relative) in files {
+                    if self.check_limit(budget, matches.len()) {
+                        break;
+                    }
+                    if budget.files_seen == self.limits.max_files {
+                        budget.record_limit(SearchLimitReason::Files);
+                        break;
+                    }
+                    let bytes_left = self
+                        .limits
+                        .max_total_bytes
+                        .saturating_sub(budget.bytes_scanned);
+                    let scan = self.scan_file(
+                        workspace,
+                        dir.as_ref(),
+                        &child_relative,
+                        &name,
+                        query,
+                        bytes_left,
+                    );
                     budget.files_seen += 1;
                     self.apply_scan(scan, matches, budget);
                 }
             }
         });
+    }
+}
+
+fn enqueue_subdirs(
+    engine: &SearchEngine,
+    subdirs: Vec<(std::path::PathBuf, String)>,
+    depth: usize,
+    folder_rules: &FolderChain,
+    directories: &mut VecDeque<QueuedFolder>,
+    budget: &mut SearchBudget,
+) {
+    for (path, relative) in subdirs {
+        if depth == engine.limits.max_depth
+            || !admit_queued_directory(directories.len(), MAX_WORKSPACE_QUEUED_DIRECTORIES)
+        {
+            budget.record_limit(SearchLimitReason::Files);
+        } else {
+            directories.push_back(QueuedFolder {
+                path,
+                relative,
+                depth: depth + 1,
+                parent_rules: folder_rules.clone(),
+            });
+        }
     }
 }

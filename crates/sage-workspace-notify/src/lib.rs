@@ -7,16 +7,15 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
-    sync::{
-        Arc, Mutex, OnceLock,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex, OnceLock, atomic::AtomicBool},
+    time::Duration,
 };
 
 use serde::Serialize;
 use serde_json::Value;
 
 mod batch;
+mod cancel;
 mod git_relevance;
 #[cfg(windows)]
 pub mod overlapped;
@@ -31,7 +30,9 @@ pub mod watch;
 mod windows;
 
 pub use batch::WorkspaceNotifyBatch;
-pub use watch::relative_from_notify_name;
+use cancel::ThreadCounter;
+pub use cancel::WatchCancel;
+pub use watch::{is_watch_active, is_watch_complete, relative_from_notify_name};
 
 const MAX_IDENTIFIER_BYTES: usize = 512;
 const MAX_RESOURCE_PATH_BYTES: usize = 16 * 1024;
@@ -193,12 +194,27 @@ pub fn bind_workspace_notify(
 struct BoundWatch {
     generation: u32,
     session: WorkspaceNotifySession,
-    cancelled: Arc<AtomicBool>,
+    root_paths: Vec<PathBuf>,
+    cancel: Arc<WatchCancel>,
+    threads: Arc<ThreadCounter>,
+    incomplete: Arc<AtomicBool>,
 }
 
 struct NotifyRegistry {
     watches: BTreeMap<String, BoundWatch>,
     generations: BTreeMap<String, u32>,
+}
+
+fn evict_unused_roots(registry: &NotifyRegistry, candidates: Vec<PathBuf>) -> Vec<PathBuf> {
+    candidates
+        .into_iter()
+        .filter(|path| {
+            !registry
+                .watches
+                .values()
+                .any(|watch| watch.root_paths.iter().any(|active| active == path))
+        })
+        .collect()
 }
 
 fn registry() -> std::sync::MutexGuard<'static, NotifyRegistry> {
@@ -217,28 +233,41 @@ fn registry() -> std::sync::MutexGuard<'static, NotifyRegistry> {
 pub fn apply_watch_workspace_notify(value: &Value) -> Result<u32, WorkspaceNotifyError> {
     let session = bind_workspace_notify(value)?;
     let project_id = session.project_id.clone();
-    let mut registry = registry();
-    if registry.watches.len() >= MAX_WATCHES && !registry.watches.contains_key(&project_id) {
-        return Err(reject("notify-overflow"));
-    }
-    let generation = registry
-        .generations
-        .get(&project_id)
-        .copied()
-        .unwrap_or(0)
-        .saturating_add(1);
-    registry.generations.insert(project_id.clone(), generation);
-    if let Some(previous) = registry.watches.remove(&project_id) {
-        previous.cancelled.store(true, Ordering::Release);
-    }
-    registry.watches.insert(
-        project_id,
-        BoundWatch {
-            generation,
-            session,
-            cancelled: Arc::new(AtomicBool::new(false)),
-        },
-    );
+    let cancel = Arc::new(WatchCancel::try_new().map_err(|_| reject("notify-unavailable"))?);
+    let (generation, stale_roots) = {
+        let mut registry = registry();
+        if registry.watches.len() >= MAX_WATCHES && !registry.watches.contains_key(&project_id) {
+            return Err(reject("notify-overflow"));
+        }
+        let generation = registry
+            .generations
+            .get(&project_id)
+            .copied()
+            .unwrap_or(0)
+            .saturating_add(1);
+        registry.generations.insert(project_id.clone(), generation);
+        let stale_roots = registry
+            .watches
+            .remove(&project_id)
+            .map(|prev| {
+                prev.cancel.cancel();
+                evict_unused_roots(&registry, prev.root_paths)
+            })
+            .unwrap_or_default();
+        registry.watches.insert(
+            project_id,
+            BoundWatch {
+                generation,
+                session,
+                root_paths: Vec::new(),
+                cancel,
+                threads: Arc::new(ThreadCounter::default()),
+                incomplete: Arc::new(AtomicBool::new(false)),
+            },
+        );
+        (generation, stale_roots)
+    };
+    tracked::evict_roots(&stale_roots);
     Ok(generation)
 }
 
@@ -251,12 +280,17 @@ pub fn apply_unwatch_workspace_notify(value: &Value) -> Result<(), WorkspaceNoti
         .filter(|item| bounded_identifier(item))
         .ok_or_else(|| reject("schema-invalid"))?;
     // Free Quick Open's index for the closing Project, even if it was never watched.
+    sage_workspace::path_index::set_watched(project_id, false);
     sage_workspace::path_index::forget_project(project_id);
-    let mut registry = registry();
-    let Some(watch) = registry.watches.remove(project_id) else {
-        return Err(reject("notify-substituted"));
+    let stale_roots = {
+        let mut registry = registry();
+        let Some(watch) = registry.watches.remove(project_id) else {
+            return Err(reject("notify-substituted"));
+        };
+        watch.cancel.cancel();
+        evict_unused_roots(&registry, watch.root_paths)
     };
-    watch.cancelled.store(true, Ordering::Release);
+    tracked::evict_roots(&stale_roots);
     Ok(())
 }
 
@@ -264,19 +298,41 @@ pub fn apply_unwatch_if_generation(
     project_id: &str,
     generation: u32,
 ) -> Result<(), WorkspaceNotifyError> {
-    let mut registry = registry();
-    let Some(watch) = registry.watches.get(project_id) else {
-        return Err(reject("notify-substituted"));
+    let stale_roots = {
+        let mut registry = registry();
+        let Some(watch) = registry.watches.get(project_id) else {
+            return Err(reject("notify-substituted"));
+        };
+        if watch.generation != generation {
+            return Ok(());
+        }
+        let watch = registry
+            .watches
+            .remove(project_id)
+            .expect("generation held");
+        watch.cancel.cancel();
+        evict_unused_roots(&registry, watch.root_paths)
     };
-    if watch.generation != generation {
-        return Ok(());
-    }
-    let watch = registry
-        .watches
-        .remove(project_id)
-        .expect("generation held");
-    watch.cancelled.store(true, Ordering::Release);
+    sage_workspace::path_index::set_watched(project_id, false);
+    sage_workspace::path_index::invalidate_project(project_id);
+    tracked::evict_roots(&stale_roots);
     Ok(())
+}
+
+/// Cancels every active workspace watch and drains watcher/emitter threads cleanly on shutdown.
+pub fn cancel_all_workspace_watches() {
+    let watches: Vec<BoundWatch> = {
+        let mut reg = registry();
+        std::mem::take(&mut reg.watches).into_values().collect()
+    };
+    sage_workspace::path_index::clear_watched();
+    for watch in &watches {
+        watch.cancel.cancel();
+    }
+    tracked::clear_cache();
+    for watch in &watches {
+        watch.threads.wait_zero(Duration::from_millis(500));
+    }
 }
 
 pub fn drain_queued_workspace_notices(project_id: &str) -> Vec<WorkspaceNotifyNotice> {
@@ -315,18 +371,29 @@ pub fn watch_workspace_notify(
     ) -> Result<Vec<(String, PathBuf)>, WorkspaceNotifyError>,
     emit: Arc<dyn Fn(batch::WorkspaceNotifyBatch) + Send + Sync>,
 ) -> Result<u32, WorkspaceNotifyError> {
-    let generation = apply_watch_workspace_notify(value)?;
     let project_id = value
-        .get("stamp")
-        .and_then(|stamp| stamp.get("projectId"))
+        .pointer("/stamp/projectId")
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
+    let generation = apply_watch_workspace_notify(value).inspect_err(|_| {
+        if !project_id.is_empty() {
+            sage_workspace::path_index::set_watched(&project_id, false);
+            sage_workspace::path_index::invalidate_project(&project_id);
+        }
+    })?;
     let roots = watch::workspace_notify_bound_roots(&project_id);
+    // Drop any cached Quick Open index built before this watch started (or during an unwatched gap).
+    sage_workspace::path_index::invalidate_project(&project_id);
     if let Err(error) = roots.as_ref().map_or_else(
         || Err(reject("notify-substituted")),
         |root_ids| {
             let paths = resolve_roots(&project_id, root_ids)?;
+            watch::record_watch_roots(&project_id, generation, &paths);
+            // Mark watched and focused before spawning watcher threads so an immediate
+            // startup failure calling `apply_unwatch_if_generation` cannot be overwritten.
+            sage_workspace::path_index::set_watched(&project_id, true);
+            sage_workspace::path_index::focus_project(&project_id);
             let emit = Arc::clone(&emit);
             watch::start_workspace_notify_watchers(&project_id, generation, paths, move |batch| {
                 emit(batch)
@@ -336,8 +403,6 @@ pub fn watch_workspace_notify(
         let _ = apply_unwatch_if_generation(&project_id, generation);
         return Err(error);
     }
-    // The newly watched Project is the active one; other Quick Open indexes go.
-    sage_workspace::path_index::focus_project(&project_id);
     emit_queued_workspace_notices(emit.as_ref(), value);
     Ok(generation)
 }
@@ -371,102 +436,5 @@ impl WorkspaceNotifySession {
 }
 
 #[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::{
-        watch::{authenticate_workspace_notify_root, deliver_workspace_notify_action},
-        *,
-    };
-
-    fn watch_of(project_id: &str) -> Value {
-        json!({
-            "stamp": { "projectId": project_id, "projectGeneration": 3, "transitionEpoch": 7 },
-            "roots": [{ "rootId": "root-a" }]
-        })
-    }
-
-    fn code<T: std::fmt::Debug>(result: Result<T, WorkspaceNotifyError>) -> &'static str {
-        result.unwrap_err().code()
-    }
-
-    #[test]
-    fn bind_and_classify_validate_schema_bounds_and_actions() {
-        let stamp = &watch_of("project-a")["stamp"];
-        for bad in [
-            json!({}),
-            json!({ "stamp": stamp, "roots": [] }),
-            json!({ "stamp": stamp, "roots": [{ "rootId": "a" }, { "rootId": "a" }] }),
-            json!({ "stamp": stamp, "roots": [{ "rootId": "a\0b" }] }),
-            json!({ "stamp": { "projectId": "p" }, "roots": [{ "rootId": "r" }] }),
-        ] {
-            assert_eq!(code(bind_workspace_notify(&bad)), "schema-invalid", "{bad}");
-        }
-
-        let session = bind_workspace_notify(&watch_of("project-a")).unwrap();
-        let kind = |root: &str, path: &str, action: u32| {
-            session
-                .classify(root, path, action)
-                .map(|notice| notice.map(|notice| notice.kind))
-        };
-        for (action, expected) in [
-            (1, Some("created")),
-            (2, Some("deleted")),
-            (3, Some("changed")),
-            (4, Some("deleted")),
-            (5, Some("created")),
-            (IGNORED_BELOW_NOTIFY_ACTION, Some("ignored")),
-            (OVERFLOW_NOTIFY_ACTION, Some("resync")),
-            (99, None),
-        ] {
-            let found = kind("root-a", "src/main.ts", action).unwrap();
-            assert_eq!(found.as_deref(), expected, "action {action}");
-        }
-        assert_eq!(kind("root-b", "src/main.ts", 3).unwrap(), None);
-        assert_eq!(code(kind("root-a", "src/../x.ts", 3)), "schema-invalid");
-        assert_eq!(
-            relative_from_notify_name("src\\main.ts").unwrap(),
-            "src/main.ts"
-        );
-        assert_eq!(
-            code(relative_from_notify_name("src\\..\\x.ts")),
-            "schema-invalid"
-        );
-    }
-
-    #[test]
-    fn watch_lifecycle_generations_delivery_and_overflow_contract() {
-        let watch = |project: &str| apply_watch_workspace_notify(&watch_of(project));
-        let unwatch = || apply_unwatch_workspace_notify(&json!({ "projectId": "project-a" }));
-        let deliver = |generation| {
-            deliver_workspace_notify_action("project-a", generation, "root-a", "src/a.ts", 1)
-        };
-        assert_eq!(watch("project-a").unwrap(), 1);
-        assert_eq!(watch("project-a").unwrap(), 2);
-
-        assert!(deliver(1).unwrap().is_none(), "a replaced watch is silent");
-        assert_eq!(deliver(2).unwrap().unwrap().kind, "created");
-        apply_unwatch_if_generation("project-a", 1).unwrap();
-        assert!(deliver(2).unwrap().is_some(), "a stale unwatch is ignored");
-
-        unwatch().unwrap();
-        assert_eq!(code(deliver(2)), "notify-substituted");
-        assert_eq!(watch("project-a").unwrap(), 3, "generations never restart");
-        unwatch().unwrap();
-
-        for index in 0..MAX_WATCHES {
-            watch(&format!("project-{index}")).unwrap();
-        }
-        assert_eq!(code(watch("project-a")), "notify-overflow");
-    }
-
-    #[test]
-    fn a_root_of_another_project_or_a_missing_root_is_refused() {
-        let existing = std::env::temp_dir();
-        let missing = existing.join("sage-notify-missing-root");
-        for (owner, path) in [("project-b", existing), ("project-a", missing)] {
-            let root = authenticate_workspace_notify_root("project-a", "root-a", owner, &path);
-            assert_eq!(code(root), "notify-substituted", "{owner}");
-        }
-    }
-}
+#[path = "lib_tests.rs"]
+mod tests;

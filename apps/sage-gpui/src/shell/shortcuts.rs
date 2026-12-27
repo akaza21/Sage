@@ -192,8 +192,12 @@ pub fn command_bindings_for(platform: TargetPlatform, cx: &App) -> Vec<KeyBindin
 }
 
 pub fn load_shortcuts(store: &SettingsStore, cx: &mut App) {
+    crate::runtime::BackendRuntime::register_settings_quit_flush(flush_pending_shortcuts);
     match store.keyboard_shortcuts() {
-        Ok(chosen) => cx.set_global(ChosenKeys(chosen)),
+        Ok(chosen) => {
+            *sage_core::sync::lock(&LAST_SAVED_SHORTCUTS) = Some(chosen.clone());
+            cx.set_global(ChosenKeys(chosen));
+        }
         Err(error) => tracing::warn!("the saved shortcuts can't be read: {error}"),
     }
 }
@@ -246,10 +250,90 @@ fn all_chosen(store: &SettingsStore, cx: &App) -> AppResult<ByCommand> {
 }
 
 fn save(chosen: ByCommand, store: &SettingsStore, cx: &mut App) -> AppResult<()> {
-    store.set_keyboard_shortcuts(&chosen)?;
-    cx.set_global(ChosenKeys(chosen));
+    crate::runtime::BackendRuntime::register_settings_quit_flush(flush_pending_shortcuts);
+    let save_gen = SHORTCUT_SAVE_GEN.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
+    cx.set_global(ChosenKeys(chosen.clone()));
     bind_commands_again(cx);
+    persist_shortcuts_async(save_gen, chosen, store, cx);
     Ok(())
+}
+
+static PENDING_SHORTCUTS: std::sync::Mutex<Option<(u64, ByCommand)>> = std::sync::Mutex::new(None);
+static LAST_SAVED_SHORTCUTS: std::sync::Mutex<Option<ByCommand>> = std::sync::Mutex::new(None);
+static SHORTCUT_WRITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static SHORTCUT_SAVE_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static SHORTCUT_WRITER_BUSY: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+fn flush_pending_shortcuts(store: &SettingsStore) {
+    let _writer = sage_core::sync::lock(&SHORTCUT_WRITE_LOCK);
+    while let Some((_, next)) = sage_core::sync::lock(&PENDING_SHORTCUTS).take() {
+        match store.set_keyboard_shortcuts(&next) {
+            Ok(()) => *sage_core::sync::lock(&LAST_SAVED_SHORTCUTS) = Some(next),
+            Err(err) => tracing::warn!(%err, "failed to flush pending shortcuts on exit"),
+        }
+    }
+}
+
+fn persist_shortcuts_async(save_gen: u64, chosen: ByCommand, store: &SettingsStore, cx: &mut App) {
+    *sage_core::sync::lock(&PENDING_SHORTCUTS) = Some((save_gen, chosen));
+    if SHORTCUT_WRITER_BUSY.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        return;
+    }
+    let store = store.clone();
+    cx.spawn(async move |cx| {
+        let failed = cx
+            .background_executor()
+            .spawn(async move {
+                let mut failure = None;
+                loop {
+                    let _writer = sage_core::sync::lock(&SHORTCUT_WRITE_LOCK);
+                    let next = sage_core::sync::lock(&PENDING_SHORTCUTS).take();
+                    let Some((write_gen, next)) = next else {
+                        SHORTCUT_WRITER_BUSY.store(false, std::sync::atomic::Ordering::Release);
+                        drop(_writer);
+                        if sage_core::sync::lock(&PENDING_SHORTCUTS).is_some()
+                            && !SHORTCUT_WRITER_BUSY.swap(true, std::sync::atomic::Ordering::AcqRel)
+                        {
+                            continue;
+                        }
+                        break;
+                    };
+                    match store.set_keyboard_shortcuts(&next) {
+                        Ok(()) => {
+                            *sage_core::sync::lock(&LAST_SAVED_SHORTCUTS) = Some(next);
+                            failure = None;
+                        }
+                        Err(err) => {
+                            tracing::warn!(%err, "the shortcut was not saved");
+                            let fallback = store
+                                .keyboard_shortcuts()
+                                .ok()
+                                .or_else(|| sage_core::sync::lock(&LAST_SAVED_SHORTCUTS).clone());
+                            failure = Some((
+                                write_gen,
+                                format!("The shortcut was not saved: {err}"),
+                                fallback,
+                            ));
+                        }
+                    }
+                }
+                failure
+            })
+            .await;
+        if let Some((failed_gen, message, fallback)) = failed {
+            crate::runtime::BackendRuntime::emit_active_toast(message, true);
+            if SHORTCUT_SAVE_GEN.load(std::sync::atomic::Ordering::Acquire) == failed_gen {
+                cx.update(|cx| {
+                    if SHORTCUT_SAVE_GEN.load(std::sync::atomic::Ordering::Acquire) == failed_gen {
+                        cx.set_global(ChosenKeys(fallback.unwrap_or_default()));
+                        bind_commands_again(cx);
+                    }
+                });
+            }
+        }
+    })
+    .detach();
 }
 
 pub(super) fn bind_commands_again(cx: &mut App) {

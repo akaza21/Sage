@@ -16,7 +16,7 @@ use crate::theme::SagePalette;
 use crate::ui::{copy_and_toast, ghost_icon_button};
 
 use super::code_tab_bar::file_basename;
-use super::diff_model::DiffLineKind;
+use super::diff_model::{DiffLineKind, MAX_DIFF_RENDER_LINE_CHARS};
 use super::diff_surface::DiffHost;
 use super::diff_tab::{DiffTabView, NextChange, PreviousChange};
 use super::review_bar::{SHRINKS_FIRST, words};
@@ -265,8 +265,26 @@ fn stat_pill(label: String, bg: Hsla, fg: Hsla) -> AnyElement {
         .into_any_element()
 }
 
+pub(crate) const TRUNCATED_LINE_SUFFIX: &str = "… (line truncated)";
+
+pub(crate) fn clip_diff_display_text(
+    text: &SharedString,
+) -> (SharedString, usize, Option<Range<usize>>) {
+    if text.len() <= MAX_DIFF_RENDER_LINE_CHARS {
+        return (text.clone(), text.len(), None);
+    }
+    let Some((cut, _)) = text.char_indices().nth(MAX_DIFF_RENDER_LINE_CHARS) else {
+        return (text.clone(), text.len(), None);
+    };
+    let mut out = String::with_capacity(cut + TRUNCATED_LINE_SUFFIX.len());
+    out.push_str(&text[..cut]);
+    out.push_str(TRUNCATED_LINE_SUFFIX);
+    let suffix_range = cut..out.len();
+    (SharedString::from(out), cut, Some(suffix_range))
+}
+
 /// Renders one line of code with its word emphasis and colors, without `.truncate()`, allowing
-/// full horizontal scroll.
+/// full horizontal scroll up to `MAX_DIFF_RENDER_LINE_CHARS`.
 pub(crate) fn render_prepared_spans(
     text: &SharedString,
     spans: &[(bool, SharedString)],
@@ -282,11 +300,47 @@ pub(crate) fn render_prepared_spans(
         }),
         ..Default::default()
     };
+    let (display, limit_bytes, suffix_range) = clip_diff_display_text(text);
     let mut end = 0;
     let emphasized = spans.iter().filter_map(|(emphasized, part)| {
         let start = end;
         end += part.len();
-        emphasized.then_some((start..end, emphasis))
+        (*emphasized && start < limit_bytes).then(|| {
+            let hi = end.min(limit_bytes);
+            let hi = if text.is_char_boundary(hi) {
+                hi
+            } else {
+                limit_bytes
+            };
+            (start..hi, emphasis)
+        })
+    });
+    let clamped_colors = colors.iter().filter_map(|(range, style)| {
+        (range.start < limit_bytes)
+            .then(|| {
+                let lo = if text.is_char_boundary(range.start) {
+                    range.start
+                } else {
+                    0
+                };
+                let hi = range.end.min(limit_bytes);
+                let hi = if text.is_char_boundary(hi) {
+                    hi
+                } else {
+                    limit_bytes
+                };
+                (lo..hi, *style)
+            })
+            .filter(|(r, _)| !r.is_empty())
+    });
+    let suffix_hl = suffix_range.map(|range| {
+        (
+            range,
+            HighlightStyle {
+                color: Some(palette.text_muted),
+                ..Default::default()
+            },
+        )
     });
     div()
         .flex_1()
@@ -294,8 +348,8 @@ pub(crate) fn render_prepared_spans(
         .px_2()
         .text_color(palette.text_body)
         .child(
-            StyledText::new(text.clone())
-                .with_highlights(combine_highlights(emphasized, colors.iter().cloned())),
+            StyledText::new(display)
+                .with_highlights(combine_highlights(emphasized, clamped_colors).chain(suffix_hl)),
         )
         .into_any_element()
 }
@@ -308,10 +362,12 @@ pub(super) fn copy_line_chip<V: DiffHost>(
     id: (&'static str, usize),
     text: String,
     right: f32,
+    line_height_px: f32,
     ent: &Entity<V>,
     p: SagePalette,
 ) -> AnyElement {
     let ent = ent.clone();
+    let chip_lh = (line_height_px - 4.0).clamp(12.0, 24.0);
     div()
         .id(SharedString::from(format!("{}-cpy-{}", id.0, id.1)))
         .px_1p5()
@@ -320,7 +376,7 @@ pub(super) fn copy_line_chip<V: DiffHost>(
         .rounded(px(4.0))
         .bg(p.fill_soft)
         .text_size(px(10.0))
-        .line_height(px(16.0))
+        .line_height(px(chip_lh))
         .text_color(p.text_secondary)
         .cursor_pointer()
         .flex_shrink_0()

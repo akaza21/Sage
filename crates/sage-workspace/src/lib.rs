@@ -15,11 +15,7 @@ use std::{
 
 use sage_core::error::{AppError, AppResult};
 
-use sage_domain::{
-    editor::TextFile,
-    project::{DirectoryListing, WorkspaceEntry},
-    resource::ResourceRef,
-};
+use sage_domain::{editor::TextFile, resource::ResourceRef};
 
 #[cfg(windows)]
 pub mod atomic_write_windows;
@@ -32,6 +28,7 @@ pub mod file_walk;
 mod git_resource;
 mod identity;
 pub mod ignore_rules;
+mod listing;
 pub(crate) mod name_order;
 pub mod path_glob;
 pub mod path_index;
@@ -40,6 +37,7 @@ mod root_open;
 pub mod search;
 mod text_encoding;
 mod text_read;
+pub use listing::{ListDirectoryOptions, MAX_DIRECTORY_ENTRIES};
 pub use text_encoding::{decode_text, encode_text, without_bom};
 pub(crate) use text_read::{MAX_TEXT_FILE_BYTES, read_text_bytes_bounded};
 pub use text_read::{content_fingerprint, decode_text_bytes, open_workspace_text_file};
@@ -72,9 +70,6 @@ pub fn open_held_parent(
 
 const OUTSIDE_THE_PROJECT: &str = "This file is behind a link to a folder outside the project.";
 
-/// Per-directory safety cap for Explorer listings (high enough for huge
-/// real-world folders; `.git` is skipped and the frontend tree is virtualized).
-pub const MAX_DIRECTORY_ENTRIES: usize = 50_000;
 /// The largest File the editor opens or saves (50 MiB, Zed/VS Code parity).
 pub const MAX_EDITABLE_BYTES: u64 = 50 * 1024 * 1024;
 
@@ -132,81 +127,6 @@ impl Workspace {
         let resource = self.resource_unchecked(relative_path);
         let relative_path = self.validate_resource(&resource, false)?;
         Ok(self.resource_unchecked(&relative_path))
-    }
-
-    pub fn list_directory(&self, resource: &ResourceRef) -> AppResult<DirectoryListing> {
-        let relative_path = self.validate_resource(resource, true)?;
-        let directory = self.resolve_existing(&relative_path, true)?;
-        let mut entries = Vec::new();
-        let mut truncated = false;
-
-        for entry in fs::read_dir(&directory)? {
-            let entry = entry?;
-            if entry.file_name() == ".git" {
-                continue;
-            }
-            let entry_name = entry.file_name();
-            let Some(name) = entry_name.to_str().filter(|name| !name.contains('\\')) else {
-                continue;
-            };
-            if entries.len() == MAX_DIRECTORY_ENTRIES {
-                truncated = true;
-                break;
-            }
-
-            let file_type = entry.file_type()?;
-            let kind = if file_type.is_dir() {
-                "directory"
-            } else if file_type.is_file() {
-                "file"
-            } else if file_type.is_symlink() {
-                "symlink"
-            } else {
-                "other"
-            };
-            let path = join_contract_path(&relative_path, name);
-            validate_relative_path(&path, false)?;
-            let byte_len = if file_type.is_file() {
-                Some(entry.metadata()?.len())
-            } else {
-                None
-            };
-            entries.push(WorkspaceEntry {
-                name: name.into(),
-                resource: self.resource_unchecked(&path),
-                kind: kind.into(),
-                byte_len,
-                ignored: false,
-            });
-        }
-        // Explorer dims (or hides) ignored entries regardless of `search.useIgnoreFiles`.
-        let rules = ignore_rules::IgnoreRules::load(
-            &self.root,
-            true,
-            ignore_rules::global_excludes_path().as_deref(),
-        );
-        let (chain, folder_ignored) =
-            rules.chain_for(&relative_path, ignore_rules::RuleFiles::probe(&directory));
-        for entry in &mut entries {
-            entry.ignored = folder_ignored
-                || rules.is_ignored(
-                    &chain,
-                    &entry.resource.relative_path,
-                    entry.kind == "directory",
-                );
-        }
-
-        entries.sort_unstable_by(|left, right| {
-            entry_rank(&left.kind)
-                .cmp(&entry_rank(&right.kind))
-                .then_with(|| name_order::explorer_name_cmp(&left.name, &right.name))
-        });
-
-        Ok(DirectoryListing {
-            resource: self.resource_unchecked(&relative_path),
-            entries,
-            truncated,
-        })
     }
 
     pub fn read_text_file(&self, resource: &ResourceRef) -> AppResult<TextFile> {
@@ -340,6 +260,23 @@ pub fn validate_contract_path(relative_path: &str, allow_root: bool) -> AppResul
     validate_relative_path(relative_path, allow_root)
 }
 
+fn skip_not_found<T>(result: std::io::Result<T>) -> AppResult<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err.into()),
+    }
+}
+
+fn entry_kind(ft: fs::FileType) -> &'static str {
+    match (ft.is_dir(), ft.is_file(), ft.is_symlink()) {
+        (true, _, _) => "directory",
+        (_, true, _) => "file",
+        (_, _, true) => "symlink",
+        _ => "other",
+    }
+}
+
 pub(crate) fn entry_rank(kind: &str) -> u8 {
     match kind {
         "directory" => 0,
@@ -386,156 +323,5 @@ pub fn detect_line_ending(content: &str) -> &'static str {
 }
 
 #[cfg(test)]
-mod tests {
-    use sage_test_support::temp_dir::TestTempDir;
-
-    use super::*;
-
-    fn fixture_workspace() -> (TestTempDir, Workspace) {
-        let root = TestTempDir::new("sage-workspace");
-        fs::create_dir_all(root.join("src")).unwrap();
-        fs::write(root.join("src/main.rs"), "fn main() {}\n").unwrap();
-        let workspace = Workspace::open("project-test", "root-test", &root).unwrap();
-        (root, workspace)
-    }
-
-    #[test]
-    fn registered_root_accepts_canonical_spelling_and_refuses_aliases() {
-        let (_root, workspace) = fixture_workspace();
-        let canonical = workspace.root();
-        assert!(Workspace::open_registered_root("project", "root", canonical).is_ok());
-        // PathBuf::push normalizes dots in Windows verbatim paths. Keep the
-        // actual noncanonical input spelling for the admission check.
-        let mut dotted = canonical.as_os_str().to_owned();
-        dotted.push(std::path::MAIN_SEPARATOR_STR);
-        dotted.push(".");
-        assert!(Workspace::open_registered_root("project", "root", Path::new(&dotted)).is_err());
-        #[cfg(unix)]
-        {
-            let links = TestTempDir::new("sage-workspace-links");
-            let alias = links.join("alias");
-            std::os::unix::fs::symlink(canonical, &alias).unwrap();
-            assert!(Workspace::open("project", "root", &alias).is_ok());
-            assert!(Workspace::open_registered_root("project", "root", &alias).is_err());
-        }
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn a_name_sage_cannot_open_leaves_the_rest_of_the_folder_listed() {
-        use std::os::unix::ffi::OsStrExt as _;
-        let (root, workspace) = fixture_workspace();
-        fs::write(root.join("a\\b.txt"), "").unwrap();
-        fs::write(root.join(std::ffi::OsStr::from_bytes(b"caf\xe9.txt")), "").unwrap();
-        let listing = workspace
-            .list_directory(&workspace.resource_unchecked(""))
-            .unwrap();
-        assert_eq!(listing.entries.len(), 1);
-        assert_eq!(listing.entries[0].name, "src");
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn marks_ignored_entries_and_everything_inside_an_ignored_folder() {
-        let (root, workspace) = fixture_workspace();
-        fs::write(root.join(".gitignore"), "*.log\ntarget/\n").unwrap();
-        fs::write(root.join("debug.log"), "").unwrap();
-        fs::create_dir_all(root.join("target/debug")).unwrap();
-        fs::write(root.join("target/debug/app"), "").unwrap();
-        let ignored = |relative: &str| {
-            workspace
-                .list_directory(&workspace.resource_unchecked(relative))
-                .unwrap()
-                .entries
-                .into_iter()
-                .map(|entry| (entry.name, entry.ignored))
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(
-            ignored(""),
-            [
-                ("src".to_string(), false),
-                ("target".to_string(), true),
-                (".gitignore".to_string(), false),
-                ("debug.log".to_string(), true),
-            ]
-        );
-        assert_eq!(ignored("target/debug"), [("app".to_string(), true)]);
-    }
-
-    #[test]
-    fn reads_only_the_exact_spelling_of_a_path_inside_the_root() {
-        let (_root, workspace) = fixture_workspace();
-        let read = |path: &str| workspace.read_text_file(&workspace.resource_unchecked(path));
-        assert_eq!(read("src/main.rs").unwrap().content, "fn main() {}\n");
-        for alias in [
-            "../outside.txt",
-            "src/./main.rs",
-            "src//main.rs",
-            "src\\main.rs",
-        ] {
-            assert!(read(alias).is_err(), "read {alias}");
-        }
-        #[cfg(windows)]
-        assert!(read("SRC/MAIN.RS").is_err());
-        assert!(matches!(
-            workspace.list_directory(&workspace.resource_unchecked("back\\slash")),
-            Err(AppError::InvalidRequest(message))
-                if message.contains("canonical root-relative spelling")
-        ));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_fifo_is_refused_without_waiting_for_a_writer() {
-        use std::{ffi::CString, time::Duration};
-
-        let (root, workspace) = fixture_workspace();
-        let fifo = root.join("in-root.fifo");
-        let name = CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
-        // SAFETY: `name` is a valid, NUL-terminated path in this test root.
-        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
-        let resource = workspace.resource("in-root.fifo").unwrap();
-        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-        std::thread::spawn(move || sender.send(workspace.read_text_file(&resource)));
-        let result = receiver
-            .recv_timeout(Duration::from_secs(5))
-            .expect("opening the FIFO must not block");
-        assert!(result.is_err());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn held_handle_read_rejects_a_final_symlink_and_parent_swap() {
-        use std::os::unix::fs::symlink;
-
-        let (root, workspace) = fixture_workspace();
-        let outside = TestTempDir::new("sage-workspace-outside");
-        fs::write(outside.join("main.rs"), "outside\n").unwrap();
-        let read = |path: &str| workspace.read_text_file(&workspace.resource_unchecked(path));
-
-        symlink(outside.join("main.rs"), root.join("link.rs")).unwrap();
-        assert!(read("link.rs").is_err());
-        fs::rename(root.join("src"), root.join("src-old")).unwrap();
-        symlink(&*outside, root.join("src")).unwrap();
-        assert!(read("src/main.rs").is_err());
-    }
-
-    #[test]
-    fn lists_directories_past_five_hundred_entries_deterministically() {
-        let (root, workspace) = fixture_workspace();
-        let names = (0..600)
-            .map(|index| format!("item-{index:04}.ts"))
-            .collect::<Vec<_>>();
-        for name in names.iter().rev() {
-            fs::write(root.join("src").join(name), "").unwrap();
-        }
-        fs::remove_file(root.join("src/main.rs")).unwrap();
-        let listing = workspace
-            .list_directory(&workspace.resource_unchecked("src"))
-            .unwrap();
-        assert!(!listing.truncated);
-        let listed = listing.entries.into_iter().map(|entry| entry.name);
-        assert_eq!(listed.collect::<Vec<_>>(), names);
-    }
-}
+#[path = "lib_tests.rs"]
+mod tests;

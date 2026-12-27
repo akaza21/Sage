@@ -16,7 +16,8 @@ use sage_workspace::path_index::{
     query::{Outcome, QuickOpenQuery},
 };
 use sage_workspace::search::{
-    SearchControl, SearchRules, WorkspaceSearchOptions, search_workspaces,
+    SearchControl, SearchRules, WorkspaceSearchOptions, WorkspaceSearchOutcome, search_workspaces,
+    search_workspaces_detailed,
 };
 
 use super::{BackendRuntime, SearchHit};
@@ -54,6 +55,21 @@ impl BackendRuntime {
             ..options.clone()
         };
         search_workspaces(&workspaces, query, &options, control)
+    }
+
+    pub fn search_workspace_detailed(
+        &self,
+        project_id: &str,
+        query: &str,
+        options: &WorkspaceSearchOptions,
+        control: &SearchControl,
+    ) -> AppResult<WorkspaceSearchOutcome> {
+        let workspaces = self.project_workspaces(project_id)?;
+        let options = WorkspaceSearchOptions {
+            rules: self.search_rules(project_id)?,
+            ..options.clone()
+        };
+        search_workspaces_detailed(&workspaces, query, &options, control)
     }
 
     pub(super) fn search_rules(&self, project_id: &str) -> AppResult<SearchRules> {

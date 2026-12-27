@@ -48,6 +48,7 @@ export const CRATE_LAYERS = Object.freeze({
   "sage-resource-monitor": 1,
   "sage-acp-core": 2,
   "sage-editor": 2,
+  "sage-lsp": 2,
   "sage-terminal": 2,
   "sage-acp-store": 3,
   "sage-workbench-store": 3,

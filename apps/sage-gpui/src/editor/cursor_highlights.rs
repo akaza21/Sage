@@ -16,23 +16,33 @@ const PAIRS: [(char, char); 3] = [('(', ')'), ('[', ']'), ('{', '}')];
 
 impl CodeTabView {
     pub(super) fn mark_around_cursor_soon(&mut self, cx: &mut Context<Self>) {
+        if self.large_file.plain_text || self.editor.read(cx).text().len() > MAX_TEXT_BYTES {
+            self.cursor_marks_task = None;
+            self.cursor_marks.set(Vec::new(), cx);
+            return;
+        }
         let settings = &self.state.read(cx).editor_settings;
         let is_on = |key| settings.get(key) == Some(&EditorValue::Bool(true));
         let brackets = is_on("editor.matchBrackets");
         let words = is_on("editor.occurrencesHighlight");
         self.cursor_marks_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(CURSOR_REST).await;
-            let Ok((text, selected)) = this.read_with(cx, |view, cx| {
+            let Ok(Some((rope, selected))) = this.read_with(cx, |view, cx| {
+                if view.large_file.plain_text {
+                    return None;
+                }
                 let editor = view.editor.read(cx);
-                (editor.value(), editor.selected_range())
+                let rope = editor.text();
+                if rope.len() > MAX_TEXT_BYTES {
+                    return None;
+                }
+                Some((rope.clone(), editor.selected_range()))
             }) else {
                 return;
             };
             let found = cx
                 .background_spawn(async move {
-                    if text.len() > MAX_TEXT_BYTES {
-                        return Default::default();
-                    }
+                    let text = rope.to_string();
                     let pair = brackets.then(|| matching_brackets(&text, selected.end));
                     let uses = words.then(|| uses_of_word(&text, &selected));
                     (pair.flatten(), uses.unwrap_or_default())

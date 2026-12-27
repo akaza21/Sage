@@ -1,13 +1,10 @@
 use std::{
-    cell::Cell,
-    cmp::Ordering as NameOrder,
     collections::{HashMap, VecDeque},
     fs::DirEntry,
-    io,
     panic::{AssertUnwindSafe, catch_unwind},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc, Condvar, Mutex, Weak,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -17,21 +14,21 @@ use std::{
 
 use crate::{
     Workspace,
+    file_walk::{WalkBufferAdmit, admit_walk_dirent, walk_buffer_remaining},
     ignore_rules::{FolderChain, IgnoreRules, RuleFiles},
     path_glob::PathGlobs,
 };
 
 use super::{
-    WorkspaceSearchOptions,
+    contained_dir::open_contained_dir,
     engine::SearchEngine,
-    file_scan::{FileScan, ScanQuery},
-    path_filter::path_is_admitted,
+    file_scan::ScanQuery,
+    flat_scan::{FlatScan, SlotPanicGuard},
+    path_filter::CompiledFilter,
     types::{MAX_RESOURCE_PATH_BYTES, contract_join},
 };
 
 const FOLDERS_AHEAD_PER_WORKER: u64 = 5;
-const MAX_LISTED_ENTRIES: usize = 4_096;
-const SCANS_AHEAD_PER_FOLDER: usize = 64;
 
 pub(super) struct QueuedFolder {
     pub(super) path: PathBuf,
@@ -40,41 +37,22 @@ pub(super) struct QueuedFolder {
     pub(super) parent_rules: FolderChain,
 }
 
-pub(super) struct Listing {
-    pub(super) entries: Arc<[io::Result<DirEntry>]>,
+pub(super) struct ClassifiedFolder {
+    pub(super) entries_visited: u64,
+    pub(super) had_error: bool,
+    pub(super) hit_entries_cap: bool,
+    pub(super) subdirs: Vec<(PathBuf, String)>,
+    pub(super) files: Vec<(String, String)>,
     pub(super) folder_rules: FolderChain,
-    pub(super) scans: FolderScans,
 }
 
-pub(super) struct FolderScans {
-    arriving: Option<mpsc::Receiver<(String, FileScan)>>,
-    next: Option<(String, FileScan)>,
-}
-
-impl FolderScans {
-    pub(super) fn none() -> Self {
-        Self {
-            arriving: None,
-            next: None,
-        }
-    }
-
-    pub(super) fn take(&mut self, name: &str) -> Option<FileScan> {
-        loop {
-            let (scanned, scan) = match self.next.take() {
-                Some(next) => next,
-                None => self.arriving.as_ref()?.recv().ok()?,
-            };
-            match scanned.as_str().cmp(name) {
-                NameOrder::Less => continue,
-                NameOrder::Equal => return Some(scan),
-                NameOrder::Greater => {
-                    self.next = Some((scanned, scan));
-                    return None;
-                }
-            }
-        }
-    }
+pub(super) struct Listing {
+    pub(super) entries_visited: u64,
+    pub(super) had_error: bool,
+    pub(super) hit_entries_cap: bool,
+    pub(super) subdirs: Vec<(PathBuf, String)>,
+    pub(super) folder_rules: FolderChain,
+    pub(super) scans: Option<Arc<FlatScan>>,
 }
 
 struct Job {
@@ -92,12 +70,24 @@ pub(super) struct WalkContext<'a> {
     pub(super) workspace: &'a Workspace,
     pub(super) rules: &'a IgnoreRules,
     pub(super) excluded: &'a PathGlobs,
-    pub(super) options: &'a WorkspaceSearchOptions,
+    pub(super) filter: &'a CompiledFilter,
     pub(super) query: ScanQuery<'a>,
 }
 
+#[derive(Default)]
+struct PoolQueues {
+    folder_jobs: VecDeque<Job>,
+    active_scans: VecDeque<Weak<FlatScan>>,
+    closed: bool,
+}
+
+enum WorkItem {
+    Folder(Job),
+    File(Arc<FlatScan>, usize),
+}
+
 pub(super) struct Prefetch {
-    jobs: Option<mpsc::SyncSender<Job>>,
+    pool: Arc<(Mutex<PoolQueues>, Condvar)>,
     results: mpsc::Receiver<(u64, Option<Listing>)>,
     ready: HashMap<u64, Option<Listing>>,
     submitted: u64,
@@ -123,43 +113,59 @@ impl Prefetch {
         }
         let ahead = workers as u64 * FOLDERS_AHEAD_PER_WORKER;
         let queue_bound = usize::try_from(ahead).unwrap_or(usize::MAX);
-        let (jobs, job_queue) = mpsc::sync_channel::<Job>(queue_bound);
+        let pool = Arc::new((Mutex::new(PoolQueues::default()), Condvar::new()));
         let (sender, results) = mpsc::sync_channel(queue_bound);
-        let job_queue = Arc::new(Mutex::new(job_queue));
         let stop = Arc::new(AtomicBool::new(false));
         for _ in 0..workers {
             let sender = sender.clone();
-            let job_queue = Arc::clone(&job_queue);
+            let pool = Arc::clone(&pool);
             let stop = Arc::clone(&stop);
             scope.spawn(move || {
-                loop {
-                    let job = sage_core::sync::lock(&job_queue).recv();
-                    let Ok(job) = job else {
-                        break;
-                    };
-                    let id = job.id;
-                    let delivered = Cell::new(false);
-                    let deliver = |listing| {
-                        delivered.set(true);
-                        sender.send((id, Some(listing))).is_ok()
-                    };
-                    let _ = catch_unwind(AssertUnwindSafe(|| {
-                        read_folder(context, job, &stop, deliver);
-                    }));
-                    if !delivered.get() && sender.send((id, None)).is_err() {
-                        break;
+                while let Some(item) = next_work_item(&pool, &context, &stop) {
+                    match item {
+                        WorkItem::Folder(job) => {
+                            let id = job.id;
+                            let mut delivered = false;
+                            let _ = catch_unwind(AssertUnwindSafe(|| {
+                                if let Some(listing) = read_folder(context, job, &pool, &stop) {
+                                    delivered = true;
+                                    let _ = sender.send((id, Some(listing)));
+                                }
+                            }));
+                            if !delivered && sender.send((id, None)).is_err() {
+                                break;
+                            }
+                        }
+                        WorkItem::File(flat, idx) => {
+                            let mut guard = SlotPanicGuard(&flat, false);
+                            let (name, rel) = &flat.files[idx];
+                            let scan = context.engine.scan_file(
+                                context.workspace,
+                                flat.dir.as_ref(),
+                                rel,
+                                name,
+                                context.query,
+                                flat.bytes_left,
+                            );
+                            flat.finish(idx, scan);
+                            guard.1 = true;
+                        }
                     }
                 }
             });
         }
         Some(Self {
-            jobs: Some(jobs),
+            pool,
             results,
             ready: HashMap::new(),
             submitted: 0,
             ahead,
             stop,
         })
+    }
+
+    pub(super) fn wake_workers(&self) -> &Condvar {
+        &self.pool.1
     }
 
     pub(super) fn submit_ahead(
@@ -169,26 +175,26 @@ impl Prefetch {
         deadline: Option<Instant>,
         bytes_left: u64,
     ) {
-        let Some(jobs) = &self.jobs else {
-            return;
-        };
         self.submitted = self.submitted.max(front);
+        let mut queues = sage_core::sync::lock(&self.pool.0);
+        let mut pushed = false;
         while self.submitted < front + self.ahead {
             let Some(folder) = queue.get((self.submitted - front) as usize) else {
                 break;
             };
-            let job = Job {
+            queues.folder_jobs.push_back(Job {
                 id: self.submitted,
                 directory: folder.path.clone(),
                 relative: folder.relative.clone(),
                 parent_rules: folder.parent_rules.clone(),
                 deadline,
                 bytes_left,
-            };
-            if jobs.try_send(job).is_err() {
-                break;
-            }
+            });
             self.submitted += 1;
+            pushed = true;
+        }
+        if pushed {
+            self.pool.1.notify_all();
         }
     }
 
@@ -209,16 +215,59 @@ impl Prefetch {
 impl Drop for Prefetch {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
-        self.jobs = None;
+        let mut queues = sage_core::sync::lock(&self.pool.0);
+        queues.closed = true;
+        for weak in queues.active_scans.drain(..) {
+            if let Some(flat) = weak.upgrade() {
+                flat.stop();
+            }
+        }
+        self.pool.1.notify_all();
+    }
+}
+
+fn next_work_item(
+    pool: &(Mutex<PoolQueues>, Condvar),
+    context: &WalkContext<'_>,
+    stop: &AtomicBool,
+) -> Option<WorkItem> {
+    let mut queues = sage_core::sync::lock(&pool.0);
+    loop {
+        if queues.closed || stop.load(Ordering::Relaxed) {
+            return None;
+        }
+        let mut keep = queues.active_scans.len();
+        while keep > 0 {
+            keep -= 1;
+            let Some(weak) = queues.active_scans.pop_front() else {
+                break;
+            };
+            if let Some(flat) = weak.upgrade() {
+                if let Some(idx) = flat.claim(context.engine, stop) {
+                    queues.active_scans.push_front(weak);
+                    return Some(WorkItem::File(flat, idx));
+                }
+                if !sage_core::sync::lock(&flat.inner).stopped {
+                    queues.active_scans.push_back(weak);
+                }
+            }
+        }
+        if let Some(job) = queues.folder_jobs.pop_front() {
+            return Some(WorkItem::Folder(job));
+        }
+        queues = pool
+            .1
+            .wait(queues)
+            .unwrap_or_else(|poison| poison.into_inner());
     }
 }
 
 fn read_folder(
     context: WalkContext<'_>,
     job: Job,
+    pool: &(Mutex<PoolQueues>, Condvar),
     stop: &AtomicBool,
-    deliver: impl FnOnce(Listing) -> bool,
-) {
+) -> Option<Listing> {
     let stopped = || {
         stop.load(Ordering::Relaxed)
             || context.engine.control.is_cancelled()
@@ -226,101 +275,140 @@ fn read_folder(
                 .deadline
                 .is_some_and(|deadline| context.engine.now() >= deadline)
     };
-    if stopped() {
-        return;
-    }
-    let Ok(mut listed) = context.engine.read_directory(&job.directory) else {
-        return;
+    let classified = classify_directory(
+        context,
+        &job.directory,
+        &job.relative,
+        &job.parent_rules,
+        context.engine.limits.max_entries,
+        stopped,
+    )?;
+    let scans = if classified.files.is_empty() {
+        None
+    } else {
+        let dir = open_contained_dir(context.workspace, &job.relative).ok();
+        let flat = Arc::new(FlatScan::new(
+            dir,
+            classified.files,
+            job.bytes_left,
+            job.deadline,
+        ));
+        let mut queues = sage_core::sync::lock(&pool.0);
+        if !queues.closed {
+            queues.active_scans.push_back(Arc::downgrade(&flat));
+            pool.1.notify_all();
+        }
+        Some(flat)
     };
-    let mut entries = Vec::new();
-    let mut rule_files = RuleFiles::default();
-    loop {
-        if stopped() {
-            return;
-        }
-        let Some(entry) = listed.next() else {
-            break;
-        };
-        if entries.len() == MAX_LISTED_ENTRIES {
-            return;
-        }
-        if let Ok(entry) = &entry {
-            rule_files.note(&entry.file_name());
-        }
-        entries.push(entry);
-    }
-    if stopped() {
-        return;
-    }
-    let entries = Arc::<[_]>::from(entries);
-    let folder_rules = context
-        .rules
-        .enter(&job.parent_rules, &job.relative, rule_files);
-    let mut named = entries
-        .iter()
-        .filter_map(|entry| entry.as_ref().ok())
-        .filter_map(|entry| Some((entry.file_name().into_string().ok()?, entry)))
-        .collect::<Vec<_>>();
-    named.sort_unstable_by(|left, right| left.0.cmp(&right.0));
-    let (scanned, arriving) = mpsc::sync_channel(SCANS_AHEAD_PER_FOLDER);
-    let listing = Listing {
-        entries: Arc::clone(&entries),
-        folder_rules: folder_rules.clone(),
-        scans: FolderScans {
-            arriving: Some(arriving),
-            next: None,
-        },
-    };
-    if !deliver(listing) {
-        return;
-    }
-    let max_results = context.engine.limits.max_results;
-    let (mut found, mut bytes) = (0_usize, 0_u64);
-    for (name, entry) in named {
-        if stopped() {
-            return;
-        }
-        if found >= max_results || bytes > job.bytes_left {
-            break;
-        }
-        let Some(relative) = searchable_file(entry, &name, &job.relative, &context, &folder_rules)
-        else {
-            continue;
-        };
-        let scan =
-            context
-                .engine
-                .scan_file(context.workspace, &relative, context.query, job.bytes_left);
-        if let FileScan::Opened { byte_len, body } = &scan {
-            bytes = bytes.saturating_add(*byte_len);
-            found += body.match_count();
-        }
-        if scanned.send((name, scan)).is_err() {
-            return;
-        }
-    }
+    Some(Listing {
+        entries_visited: classified.entries_visited,
+        had_error: classified.had_error,
+        hit_entries_cap: classified.hit_entries_cap,
+        subdirs: classified.subdirs,
+        folder_rules: classified.folder_rules,
+        scans,
+    })
 }
 
-fn searchable_file(
-    entry: &DirEntry,
-    name: &str,
-    folder: &str,
-    context: &WalkContext<'_>,
-    folder_rules: &FolderChain,
-) -> Option<String> {
-    if name.contains('\\') || name.contains('/') {
+pub(super) fn classify_directory(
+    context: WalkContext<'_>,
+    directory: &Path,
+    relative: &str,
+    parent_rules: &FolderChain,
+    entries_remaining: u64,
+    stopped: impl Fn() -> bool,
+) -> Option<ClassifiedFolder> {
+    if stopped() {
         return None;
     }
-    let relative = contract_join(folder, name);
-    let file_type = entry.file_type().ok()?;
-    let admitted = relative.len() <= MAX_RESOURCE_PATH_BYTES
-        && file_type.is_file()
-        && !context.excluded.matches(&relative)
-        && path_is_admitted(
-            &relative,
-            &context.options.include_patterns,
-            &context.options.exclude_patterns,
-        )
-        && !context.rules.is_ignored(folder_rules, &relative, false);
-    admitted.then_some(relative)
+    let listed = context.engine.read_directory(directory).ok()?;
+    let mut raw: Vec<DirEntry> = Vec::new();
+    let mut rule_files = RuleFiles::default();
+    let mut entries_visited = 0_u64;
+    let mut had_error = false;
+    let mut hit_entries_cap = false;
+
+    for entry in listed {
+        if stopped() {
+            return None;
+        }
+        if entries_visited == entries_remaining {
+            hit_entries_cap = true;
+            break;
+        }
+        entries_visited += 1;
+        match entry {
+            Ok(entry) => {
+                rule_files.note(&entry.file_name());
+                match admit_walk_dirent(
+                    &entry.file_name(),
+                    raw.len(),
+                    walk_buffer_remaining(entries_visited, entries_remaining),
+                ) {
+                    WalkBufferAdmit::Skip => {}
+                    WalkBufferAdmit::Keep => raw.push(entry),
+                    WalkBufferAdmit::Cap => {
+                        hit_entries_cap = true;
+                        break;
+                    }
+                }
+            }
+            Err(_) => had_error = true,
+        }
+    }
+    if stopped() {
+        return None;
+    }
+    raw.sort_unstable_by_key(|entry| entry.file_name());
+    if hit_entries_cap {
+        rule_files = RuleFiles::probe(directory);
+    }
+    let folder_rules = context.rules.enter(parent_rules, relative, rule_files);
+    let mut subdirs = Vec::new();
+    let mut files = Vec::new();
+    for entry in raw {
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            had_error = true;
+            continue;
+        };
+        if name.contains(['\\', '/']) {
+            had_error = true;
+            continue;
+        }
+        let child_relative = contract_join(relative, &name);
+        if child_relative.len() > MAX_RESOURCE_PATH_BYTES {
+            had_error = true;
+            continue;
+        }
+        let Ok(file_type) = entry.file_type() else {
+            had_error = true;
+            continue;
+        };
+        if file_type.is_symlink() {
+            continue;
+        }
+        let is_dir = file_type.is_dir();
+        if context.excluded.matches(&child_relative)
+            || context
+                .rules
+                .is_ignored(&folder_rules, &child_relative, is_dir)
+        {
+            continue;
+        }
+        if is_dir {
+            if context.filter.directory_is_admitted(&child_relative) {
+                subdirs.push((entry.path(), child_relative));
+            }
+        } else if file_type.is_file() && context.filter.path_is_admitted(&child_relative) {
+            files.push((name, child_relative));
+        }
+    }
+    Some(ClassifiedFolder {
+        entries_visited,
+        had_error,
+        hit_entries_cap,
+        subdirs,
+        files,
+        folder_rules,
+    })
 }
