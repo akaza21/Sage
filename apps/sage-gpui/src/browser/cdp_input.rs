@@ -228,7 +228,7 @@ pub(super) fn cdp_key_mapping<'a>(key: &'a str, text: Option<&'a str>) -> (&'a s
     }
 }
 
-fn finish_input(
+pub(super) fn finish_input(
     session: &mut ChromiumSession,
     delay_ms: u64,
 ) -> Result<Option<FrameSnapshot>, CdpError> {

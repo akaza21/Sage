@@ -27,7 +27,7 @@ pub(crate) async fn pull_fast_forward_with_policy(
     .await?;
     remote_transport::ensure_remote_transport_success(workspace, Err(&branch), false, &output)
         .await
-        .map_err(public_error::unreachable_remote)?;
+        .map_err(public_error::failed_fetch)?;
     let status = crate::status(workspace).await?;
     if status.behind == 0 {
         return Ok(());

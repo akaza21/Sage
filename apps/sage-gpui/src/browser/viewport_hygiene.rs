@@ -3,6 +3,7 @@
 mod artifact_sandbox;
 mod url_hygiene;
 
+use gpui::{Pixels, Point};
 use serde_json::{Value, json};
 
 pub use artifact_sandbox::{
@@ -11,6 +12,15 @@ pub use artifact_sandbox::{
 };
 pub(super) use url_hygiene::strip_sensitive_query;
 pub use url_hygiene::{sanitize_url_for_persistence, sanitize_url_for_prompt};
+
+/// Why the host asked for the page selection.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum SelectionIntent {
+    /// `Ctrl+C` / `Cmd+C`: copy the selection to the OS clipboard.
+    Copy,
+    /// Pointer release at this window position: offer the annotate popover there.
+    Annotate { anchor: Point<Pixels>, press: u64 },
+}
 
 const MIN_VIEWPORT_PX: f64 = 240.0;
 const MAX_VIEWPORT_PX: f64 = 2560.0;

@@ -368,6 +368,7 @@ impl BrowserPane {
         capture: bool,
         cx: &mut Context<Self>,
     ) {
+        self.note_person_input();
         self.send_worker(WorkerCommand::Pointer {
             kind,
             x,
@@ -434,6 +435,7 @@ impl BrowserPane {
             return false;
         };
         tracing::debug!(key = %spec.key, mods = spec.modifiers, has_text = spec.text.is_some(), "browser preview dispatch_key");
+        self.note_person_input();
         self.send_worker(WorkerCommand::Key(spec));
         cx.notify();
         true

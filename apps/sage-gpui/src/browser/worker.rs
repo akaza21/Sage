@@ -22,7 +22,6 @@ use sage_core::sync::lock;
 type LiveBusSlot = Arc<Mutex<Option<(Arc<CdpPipeBus>, String)>>>;
 
 const SCREENCAST_POLL_MS: u64 = 500;
-const STARTED_NAV_POLL: Duration = Duration::from_millis(50);
 
 #[derive(Default)]
 struct Slot {
@@ -284,10 +283,10 @@ fn run_worker(
                 .0;
         } else if !ctx.screencast_enabled {
             while s.is_idle() {
-                if ctx.started_nav.is_some() {
+                if let Some(wait) = ctx.answer_poll(&session) {
                     s = shared
                         .1
-                        .wait_timeout(s, STARTED_NAV_POLL)
+                        .wait_timeout(s, wait)
                         .unwrap_or_else(|e| e.into_inner())
                         .0;
                     break;
@@ -333,11 +332,9 @@ fn run_worker(
             ctx.frame(0, frame, false)
         } else if ctx.screencast_enabled {
             ctx.ensure_screencast(&mut session);
-            let poll_wait = if ctx.started_nav.is_some() {
-                STARTED_NAV_POLL
-            } else {
+            let poll_wait = ctx.answer_poll(&session).unwrap_or_else(|| {
                 session.clamp_title_wait(Duration::from_millis(SCREENCAST_POLL_MS))
-            };
+            });
             match session.poll_screencast_frame(poll_wait) {
                 Ok(Some(snap)) => ctx.frame(0, Ok(snap), false),
                 Err(err) if err.is_transport() => ctx.err(0, err, false),
@@ -423,7 +420,7 @@ fn run_worker(
                 }
             }
         }
-        if !ok {
+        if !ok || !ctx.follow_picker(&mut session) {
             break;
         }
     }

@@ -164,10 +164,19 @@ impl WorkbenchState {
             let write = this.update(cx, |state, cx| {
                 state.async_refresh.unsent.save_scheduled = false;
                 state.list_unsent_drafts(cx);
-                state.queue_unsent_changes()
+                [
+                    state.queue_unsent_changes(),
+                    state.right_pane_tabs_to_keep(),
+                ]
             });
-            let Ok(Some(write)) = write else { return };
-            cx.background_spawn(async move { write() }).await;
+            let Ok(writes) = write else { return };
+            if writes.iter().all(Option::is_none) {
+                return;
+            }
+            cx.background_spawn(
+                async move { writes.into_iter().flatten().for_each(|write| write()) },
+            )
+            .await;
             let _ = this.update(cx, |state, cx| {
                 if state.note_not_kept() {
                     cx.notify();
@@ -187,17 +196,6 @@ impl WorkbenchState {
         if self.async_refresh.threads.list.drafts_changed(drafts) {
             self.ensure_thread_list(cx);
         }
-    }
-
-    pub fn save_unsent_work_now(&mut self) {
-        self.queue_unsent_changes();
-        self.write_waiting()();
-    }
-
-    fn write_waiting(&self) -> SaveFirst {
-        let writer = self.async_refresh.unsent.writer.clone();
-        let runtime = self.runtime.clone();
-        Box::new(move || writer.write_waiting(runtime.settings()))
     }
 
     pub(super) fn mark_sending(&mut self, chat_key: &str, queued: Option<QueuedPrompt>) {
