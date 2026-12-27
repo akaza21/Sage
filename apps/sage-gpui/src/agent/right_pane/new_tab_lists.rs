@@ -1,8 +1,8 @@
 //! Real Pinned Apps and floating Home suggestions overlay (web history + workspace files) (`GG1`).
 
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, ScrollHandle,
-    SharedString, StatefulInteractiveElement, Styled, Task, Window, deferred, div, prelude::*, px,
+    Context, Div, InteractiveElement, ParentElement, ScrollHandle, SharedString,
+    StatefulInteractiveElement, Styled, Task, Window, prelude::*, px,
 };
 use gpui_component::input::InputEvent;
 use gpui_component::v_flex;
@@ -16,7 +16,7 @@ use crate::browser::{
     resolve_omnibox_input,
 };
 use crate::file_icons::render_file_icon;
-use crate::popover::{popover_menu_row_shell, popover_surface};
+use crate::popover::popover_menu_row_shell;
 use crate::theme::SagePalette;
 
 use super::{AgentRightPane, split_path};
@@ -77,7 +77,7 @@ impl AgentRightPane {
             .update(cx, |input, cx| input.set_value("", window, cx));
     }
 
-    fn new_tab_query(&self, cx: &Context<Self>) -> String {
+    pub(super) fn new_tab_query(&self, cx: &Context<Self>) -> String {
         let typed = self.new_tab_url_input.read(cx).value();
         typed.trim().to_lowercase()
     }
@@ -174,11 +174,11 @@ impl AgentRightPane {
     }
 }
 
-pub(super) fn render_new_tab_suggestions_overlay(
+pub(super) fn render_new_tab_suggestions(
     pane: &AgentRightPane,
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
-) -> Option<AnyElement> {
+) -> Option<Div> {
     let query = pane.new_tab_query(cx);
     let web_hits = &pane.new_tab_search.web_suggestions;
     let mut files = pane.files_named(&query).take(MAX_FILE_HITS).peekable();
@@ -217,19 +217,13 @@ pub(super) fn render_new_tab_suggestions_overlay(
                 )
             })
     });
-    let hits = popover_surface(p)
+    let rows = v_flex()
         .debug_selector(|| "rp-nt-suggestions".into())
         .w_full()
-        .p(px(4.0))
         .gap(px(2.0))
         .children(web_rows)
         .children(file_rows);
-    let place = div().absolute().top(px(46.0)).left_0().right_0();
-    Some(
-        deferred(place.child(hits))
-            .with_priority(2)
-            .into_any_element(),
-    )
+    Some(rows)
 }
 
 pub(super) fn render_pinned_apps(

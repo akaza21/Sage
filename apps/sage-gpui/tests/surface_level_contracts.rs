@@ -1066,6 +1066,16 @@ fn the_tabs_beside_each_chat_come_back_after_a_restart(cx: &mut TestAppContext) 
                 .update(bench.vcx, |s, cx| s.open_right_pane_lens(tab, cx));
         }
     }
+    show(&mut bench, "t-2");
+    bench.state.update(bench.vcx, |s, cx| {
+        s.open_new_browser_tab(Some("http://127.0.0.1:9/".to_owned()), cx);
+        s.open_right_pane_lens(Files, cx);
+    });
+    let with_page = bench.read(|s| s.right_pane_tabs.clone());
+    assert!(matches!(
+        with_page[..],
+        [Changes, RightPaneLens::Browser(_), Files]
+    ));
     bench.vcx.executor().advance_clock(Duration::from_secs(2));
     bench.settle();
 
@@ -1081,7 +1091,7 @@ fn the_tabs_beside_each_chat_come_back_after_a_restart(cx: &mut TestAppContext) 
     show(&mut bench, "t-1");
     assert_eq!(tabs(&mut bench), (vec![Artifacts, Files], Artifacts));
     show(&mut bench, "t-2");
-    assert_eq!(tabs(&mut bench), (vec![Changes], Changes));
+    assert_eq!(tabs(&mut bench), (with_page, Files));
 }
 
 #[gpui::test]

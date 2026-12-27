@@ -3,7 +3,8 @@
 
 use gpui::{
     AnyElement, Context, Div, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, deferred, div,
+    prelude::*, px,
 };
 use gpui_component::input::Input;
 use gpui_component::scroll::Scrollbar;
@@ -11,13 +12,14 @@ use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 
 use crate::browser::keys::{BROWSER_TAB_KEY_CONTEXT, BrowserNewTab};
 use crate::browser::{COMMON_DEV_PORTS, cached_local_dev_servers};
+use crate::popover::popover_surface;
 use crate::state::{AgentRightPaneMode, RightPaneLens, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::{KeyboardStop as _, follow_keyboard, tinted_icon, words};
 
 use super::AgentRightPane;
 use super::loaders::search_pill;
-use super::new_tab_lists::{render_new_tab_suggestions_overlay, render_pinned_apps};
+use super::new_tab_lists::{render_new_tab_suggestions, render_pinned_apps};
 
 const NEW_TAB_PAD_X: f32 = 24.0;
 const NEW_TAB_MAX_W: f32 = 580.0;
@@ -135,6 +137,17 @@ pub(super) fn render_new_tab(
     let url_input = Input::new(&pane.new_tab_url_input)
         .small()
         .text_size(px(13.0));
+    let hits = render_new_tab_suggestions(pane, p, cx);
+    let (recent, found) = if pane.new_tab_query(cx).is_empty() {
+        (hits, None)
+    } else {
+        (None, hits)
+    };
+    let over_tiles = found.map(|found| {
+        let list = popover_surface(p).w_full().p(px(4.0)).child(found);
+        let place = div().absolute().top(px(46.0)).left_0().right_0();
+        deferred(place.child(list)).with_priority(2)
+    });
     let search = div()
         .relative()
         .w_full()
@@ -158,7 +171,7 @@ pub(super) fn render_new_tab(
                 .gap(px(8.0))
                 .border_color(p.hairline_strong),
         )
-        .children(render_new_tab_suggestions_overlay(pane, p, cx));
+        .children(over_tiles);
     let content = v_flex()
         .px(px(NEW_TAB_PAD_X))
         .py(px(28.0))
@@ -166,7 +179,8 @@ pub(super) fn render_new_tab(
         .child(search)
         .child(section("Open", 10.0, tiles, p))
         .children(has_servers.then(|| section("Running local servers", 6.0, servers, p)))
-        .children(has_pinned.then(|| section("Pinned Apps", 6.0, pinned, p)));
+        .children(has_pinned.then(|| section("Pinned Apps", 6.0, pinned, p)))
+        .children(recent.map(|recent| section("Recent Pages", 6.0, recent, p)));
     let scroll = &pane.new_tab_search.scroll;
     div()
         .key_context(BROWSER_TAB_KEY_CONTEXT)

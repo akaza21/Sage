@@ -16,9 +16,10 @@ pub enum RightPaneTab {
     Files,
     Artifacts,
     Terminal,
+    WebPage(u64),
 }
 
-/// The tabs a chat has open beside it, without browser tabs, which have a table of their own.
+/// The tabs a chat has open beside it. A web page is named by its id in the table of browser tabs.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RightPaneTabs {
     pub open: Vec<RightPaneTab>,

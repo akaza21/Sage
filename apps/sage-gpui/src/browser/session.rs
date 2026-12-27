@@ -252,7 +252,9 @@ impl BrowserPane {
             }
             if self.nav_seq == seq {
                 if is_navigation
-                    && (self.nav.loading || matches!(self.surface, EngineSurface::BlankPage))
+                    && (self.nav.loading
+                        || self.is_opening()
+                        || matches!(self.surface, EngineSurface::BlankPage))
                 {
                     let next = self
                         .last_live_frame
