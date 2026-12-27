@@ -126,7 +126,7 @@ pub(super) fn threads_error(
     cx: &App,
 ) -> Option<Div> {
     let error = state.read(cx).thread_list().error()?;
-    let message = format!("Couldn't load your threads: {error}");
+    let message = format!("Could not load your threads: {error}");
     let state = state.clone();
     Some(page_error(id, message, palette, move |cx| {
         state.update(cx, |state, cx| state.ensure_thread_list(cx));

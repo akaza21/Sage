@@ -208,5 +208,5 @@ fn run_annotation_db_task(rt: &BackendRuntime, task: AnnotationDbTask) -> Option
     };
     result
         .err()
-        .map(|error| format!("Failed to {action}: {error}"))
+        .map(|error| format!("Could not {action}: {error}"))
 }

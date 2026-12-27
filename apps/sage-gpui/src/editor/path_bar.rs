@@ -6,6 +6,7 @@ use sage_domain::resource::ResourceRef;
 use sage_workbench_store::EditorValue;
 
 use crate::file_icons::render_file_icon;
+use crate::loading::loading_line;
 use crate::popover::{
     BoundsCell, PopoverDismissRegistry, anchor_from_button_bounds, bounds_tracker,
     render_popover_at,
@@ -178,7 +179,12 @@ impl PathBar {
         });
         let open_path = &self.resource.relative_path;
         let rows = match &menu.entries {
-            None => vec![menu_caption("Loading…", &palette).into_any_element()],
+            None => vec![
+                loading_line("path-menu-loading", "Loading…", &palette)
+                    .px(px(8.0))
+                    .py(px(3.0))
+                    .into_any_element(),
+            ],
             Some(Err(err)) => vec![
                 menu_caption(format!("Could not read this folder: {err}"), &palette)
                     .whitespace_normal()

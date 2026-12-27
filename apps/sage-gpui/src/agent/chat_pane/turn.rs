@@ -159,7 +159,7 @@ pub(super) fn render_turn(
             |time| format!("Working for {time}"),
         );
         let phase = ctx.shimmer_phase;
-        let indicator = render_working_turn_indicator(slot_tag, &text, phase, palette);
+        let indicator = render_working_turn_indicator(&text, phase, palette);
         Some(indicator.into_any_element())
     } else if ended_after_denial(turn) {
         let text = "You denied this action, and the agent stopped.";

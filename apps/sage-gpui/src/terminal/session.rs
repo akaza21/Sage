@@ -212,7 +212,7 @@ impl TerminalDock {
                         }
                         return;
                     }
-                    Ok(Err(error)) => format!("Failed to start terminal: {error}"),
+                    Ok(Err(error)) => format!("Could not start terminal: {error}"),
                     Err(_) => "Terminal launch cancelled.".to_owned(),
                 };
                 dock.registry.close_tab(tab_id);

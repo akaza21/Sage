@@ -18,7 +18,7 @@ use super::chat_pane::error_format::{FormattedTurnError, TurnErrorSeverity};
 use super::widgets::{BannerActionStyle, banner_button, calm_card, render_recovered_auth_row};
 use crate::state::{DRAFT_CHAT_KEY, SentPrompt, SettingsSection, WorkbenchState};
 use crate::theme::{SagePalette, ui_px};
-use crate::ui::{copy_and_toast, fold_icon, picks, tinted_icon, words};
+use crate::ui::{Status, copy_and_toast, fold_icon, picks, tinted_icon, words};
 
 pub(super) struct TurnErrorBannerProps<'a> {
     pub slot_tag: &'a str,
@@ -111,12 +111,6 @@ fn render_interrupted_row(
     state: &Entity<WorkbenchState>,
     palette: &SagePalette,
 ) -> Div {
-    let title = &props.formatted.title;
-    let icon = if title == "Stopped" {
-        IconName::Square
-    } else {
-        IconName::CircleAlert
-    };
     let line = div()
         .flex_1()
         .min_w(px(12.0))
@@ -129,8 +123,12 @@ fn render_interrupted_row(
             .items_center()
             .gap(px(8.0))
             .py(px(2.0))
-            .child(tinted_icon(icon, 12.5, palette.text_muted).flex_shrink_0())
-            .child(words(12.5, palette.text_muted, title.clone()))
+            .child(Status::Interrupted.icon(palette))
+            .child(words(
+                12.5,
+                palette.text_muted,
+                props.formatted.title.clone(),
+            ))
             .children(retry_button(props, state, palette))
             .child(line)
             .children(details_toggle(props, pane, palette)),

@@ -6,7 +6,7 @@ use gpui::{
     Context, Div, InteractiveElement, ParentElement, SharedString, StatefulInteractiveElement,
     Styled, div, px,
 };
-use gpui_component::{IconName, Sizable as _, StyledExt as _, h_flex, input::Input, v_flex};
+use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
 use sage_domain::chat::WorkbenchWindowMode;
 
 use super::SettingsView;
@@ -14,7 +14,7 @@ use super::browser_history_group::{
     HistoryGroup, day_section_label, group_same_day_visits, local_ymd_hm,
 };
 use super::rows::{count_badge, muted_text, note_row, row_title, rows_card, section_with_right};
-use super::ui::{card_row, icon_action_button};
+use super::ui::{card_row, icon_action_button, search_box};
 use crate::browser::{ClearBrowsingDataRequest, clear_browsing_data, render_site_favicon};
 use crate::theme::{SagePalette, ui_px};
 use crate::ui::{KeyboardStop as _, toast, words};
@@ -37,7 +37,7 @@ pub(super) fn render_browser_history_section(
                         .flex_1()
                         .min_w_0()
                         .debug_selector(|| "browser-history-search".into())
-                        .child(Input::new(&bd.history_search_input).small()),
+                        .child(search_box(&bd.history_search_input, palette)),
                 )
                 .child(icon_action_button(
                     "browser-history-refresh",
@@ -190,7 +190,7 @@ impl SettingsView {
                         this.browser_data.history_rows = page.visits;
                     }
                     Err(err) => {
-                        let msg = format!("Failed to load history: {err}");
+                        let msg = format!("Could not load history: {err}");
                         toast(&this.state, msg, true, cx);
                     }
                 }
@@ -213,7 +213,7 @@ impl SettingsView {
             move |runtime| runtime.browsing_history().remove(visit_ids),
             |this, removed, cx| {
                 if let Err(err) = removed {
-                    let msg = format!("Failed to delete history item: {err}");
+                    let msg = format!("Could not delete history item: {err}");
                     toast(&this.state, msg, true, cx);
                     this.refresh_browser_history(cx);
                 }
@@ -284,7 +284,7 @@ impl SettingsView {
                         };
                         (msg, false)
                     }
-                    Err(err) => (format!("Failed to clear data: {err}"), true),
+                    Err(err) => (format!("Could not clear data: {err}"), true),
                 };
                 this.state.update(cx, |s, cx| {
                     s.finish_progress_toast(toast_id, msg, is_err, cx)

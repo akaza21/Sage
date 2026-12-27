@@ -52,7 +52,7 @@ pub(super) fn render_artifact_list(
                         t.artifact_explorer.open = true;
                         cx.notify();
                     }))
-                    .child(Icon::new(AssetIcon::LayoutGrid).size(px(14.0)))
+                    .child(Icon::new(AssetIcon::LayoutDashboard).size(px(14.0)))
                     .child(format!("Browse all {}", artifacts.len())),
             )
         })

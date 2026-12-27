@@ -2,6 +2,7 @@
 
 use gpui::{ClickEvent, Context, Div, ParentElement, Styled as _, px};
 use gpui_component::{IconName, h_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 use sage_core::error::AppResult;
 use sage_domain::chat::ArchivedChatSummary;
 
@@ -148,7 +149,7 @@ fn render_archived_row(
     let restore = action_button(
         format!("arch-unarchive-{chat_id}"),
         "Unarchive",
-        IconName::Undo2,
+        AssetIcon::ArchiveRestore,
         busy,
         palette,
         cx.listener(move |this, _, _, cx| {

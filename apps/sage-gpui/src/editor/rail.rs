@@ -316,8 +316,9 @@ impl Render for EditorRail {
                 .collect::<Vec<_>>(),
             self.explorer.tree.project_id().map(str::to_owned),
         );
+        let width = self.view_width(window, cx);
         self.git
-            .sync_inputs_and_clears(&self.state, &roots, window, cx);
+            .sync_inputs_and_clears(&self.state, &roots, width, window, cx);
         self.explorer.sync_crud_input(window, cx);
         let (palette, active_tab, collapsed, dirty_count, bar_width, is_right) = {
             let st = self.state.read(cx);

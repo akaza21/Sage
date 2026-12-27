@@ -18,7 +18,7 @@ mod location_menus;
 mod model_drill;
 mod model_flyouts;
 mod model_menu;
-mod model_menu_parts;
+pub(crate) mod model_menu_parts;
 pub(super) mod outdated_banner;
 mod pill;
 mod pill_props;

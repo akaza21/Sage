@@ -22,7 +22,7 @@ impl LocalHostEngine {
     pub fn load_rail_statuses(
         &self,
         chats: impl IntoIterator<Item = (String, Vec<SageChatId>)>,
-    ) -> HashMap<String, ChatRailStatusViewModel> {
+    ) -> HashMap<String, Option<ChatRailStatusViewModel>> {
         chats
             .into_iter()
             .filter_map(|(project, ids)| {
@@ -32,7 +32,11 @@ impl LocalHostEngine {
             .flatten()
             .map(|status| {
                 let view = project_chat_status(status);
-                (view.status.chat_id.as_str().to_owned(), view.rail)
+                let started = view.status.latest_turn.is_some();
+                (
+                    view.status.chat_id.as_str().to_owned(),
+                    started.then_some(view.rail),
+                )
             })
             .collect()
     }

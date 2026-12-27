@@ -197,7 +197,7 @@ impl Render for AppsPage {
         let columns = if width >= THREE_COLUMNS_FROM_PX { 3 } else { 2 };
         let retry = cx.weak_entity();
         let content = if let Some(error) = &self.error {
-            let message = format!("Couldn't load your apps: {error}");
+            let message = format!("Could not load your apps: {error}");
             page_error("surface-apps-error", message, palette, move |cx| {
                 let _ = retry.update(cx, |this, cx| {
                     this.loaded_for = None;

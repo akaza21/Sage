@@ -84,7 +84,7 @@ impl SettingsView {
         match saved {
             Ok(saved) => keep(self, saved, cx),
             Err(err) => {
-                let message = format!("Failed to save {what}: {err}");
+                let message = format!("Could not save {what}: {err}");
                 toast(&self.state, message, true, cx);
             }
         }
@@ -106,7 +106,7 @@ impl SettingsView {
                     format!("Hidden {harness_id} from quick selector.")
                 }
             }
-            Err(err) => format!("Failed to update harness visibility: {err}"),
+            Err(err) => format!("Could not update harness visibility: {err}"),
         };
         toast(&self.state, message, is_error, cx);
         cx.notify();
@@ -174,7 +174,7 @@ impl SettingsView {
             .state
             .update(cx, |s, cx| s.change_new_chat_defaults(defaults, cx));
         if let Err(err) = &saved {
-            let msg = format!("Failed to save default {part}: {err}");
+            let msg = format!("Could not save default {part}: {err}");
             toast(&self.state, msg, true, cx);
         }
         saved.is_ok()
@@ -237,7 +237,7 @@ fn save_appearance(
     edit(&mut next);
     let saved = match settings.set_ui_appearance(next) {
         Ok(saved) => saved,
-        Err(err) => return toast(state, format!("Failed to save {what}: {err}"), true, cx),
+        Err(err) => return toast(state, format!("Could not save {what}: {err}"), true, cx),
     };
     sync_appearance_tokens(&saved);
     apply_reduced_motion(saved.reduced_motion, cx);

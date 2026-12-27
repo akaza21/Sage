@@ -7,7 +7,7 @@ use gpui_component::{Icon, IconName};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::popover::{closing, popover_menu_row_shell, popover_surface, render_anchored_popover};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{MenuRow, toast, words};
 
 use super::AgentRightPane;
@@ -142,7 +142,7 @@ fn render_export_menu(
     });
     let catalog = row(
         "rp-art-export-catalog",
-        AssetIcon::LayoutGrid.into(),
+        AssetIcon::LayoutDashboard.into(),
         "Browse all artifacts",
         |t, _, cx| {
             t.artifact_editor.open_menu = None;
@@ -241,7 +241,7 @@ fn render_toc_menu(
     let empty = div()
         .px(px(8.0))
         .py(px(6.0))
-        .text_xs()
+        .text_size(ui_px(12.0))
         .text_color(p.text_muted)
         .child("No Markdown headings in this artifact.");
     menu_card("rp-art-toc-menu", 248.0, p)

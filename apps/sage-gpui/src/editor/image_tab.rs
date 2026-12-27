@@ -12,7 +12,7 @@ use gpui_component::{h_flex, v_flex};
 use sage_domain::resource::ResourceRef;
 
 use crate::state::WorkbenchState;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 
 use super::path_bar::PathBar;
 use crate::ui::{SegmentSize, segment_pill, segmented_bar};
@@ -369,12 +369,12 @@ impl Render for ImageTabView {
         let p = self.state.read(cx).palette();
         let eid = cx.entity_id();
         let body: AnyElement = if let Some(err) = &self.error {
-            error_card(p, format!("Unable to load image: {err}"))
+            error_card(p, format!("Could not load image: {err}"))
         } else if let Some(image) = &self.image {
             let preview = img(ImageSource::Render(image.clone()))
                 .id(("img-preview", eid))
                 .object_fit(ObjectFit::Contain)
-                .with_fallback(move || error_card(p, "Unable to decode image."));
+                .with_fallback(move || error_card(p, "Could not decode image."));
             if let Some(zoom) = self.zoom {
                 let (bw, bh) = self.meta.1.unwrap_or((512, 512));
                 let (w, h) = ((bw as f32 * zoom).max(1.0), (bh as f32 * zoom).max(1.0));
@@ -401,13 +401,16 @@ impl Render for ImageTabView {
 }
 
 fn muted(txt: String, p: SagePalette) -> gpui::Div {
-    div().text_xs().text_color(p.text_muted).child(txt)
+    div()
+        .text_size(ui_px(12.0))
+        .text_color(p.text_muted)
+        .child(txt)
 }
 
 fn error_card(p: SagePalette, words: impl Into<SharedString>) -> AnyElement {
     let card = div().max_w(px(460.0)).p_4().rounded_md();
     let card = card.bg(p.danger_surface).border_1().border_color(p.danger);
-    let card = card.text_xs().text_color(p.text_primary);
+    let card = card.text_size(ui_px(12.0)).text_color(p.text_primary);
     let wrap = h_flex().size_full().p_6().justify_center();
     wrap.child(card.child(words.into())).into_any_element()
 }

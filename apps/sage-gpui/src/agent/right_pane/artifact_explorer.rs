@@ -8,9 +8,9 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 
 use crate::file_icons::render_file_icon;
-use crate::loading::{SpinnerSize, render_spinner};
+use crate::loading::loading_line;
 use crate::popover::{filter_chip, popover_menu_row_shell};
-use crate::theme::{SagePalette, ui_px};
+use crate::theme::SagePalette;
 use crate::ui::{ghost_icon_button, tinted_icon, words};
 
 use super::artifact_catalog::{
@@ -256,21 +256,10 @@ fn render_grouped_list(
     let older = &state.overview_artifacts;
     let older = older.next_older_cursor.is_some().then(|| {
         footer().child(if older.loading_older {
-            h_flex()
+            loading_line("rp-art-load-older-spinner", "Loading older artifacts…", p)
                 .debug_selector(|| "rp-art-load-older".into())
                 .h(px(24.0))
                 .px(px(10.0))
-                .gap(px(6.0))
-                .rounded(px(6.0))
-                .text_size(ui_px(11.5))
-                .text_color(p.text_muted)
-                .child(render_spinner(
-                    "rp-art-load-older-spinner",
-                    SpinnerSize::Xs,
-                    p.text_muted,
-                    true,
-                ))
-                .child("Loading older artifacts…")
                 .into_any_element()
         } else {
             small_button("rp-art-load-older", "Load older artifacts")

@@ -9,6 +9,7 @@ use gpui_component::v_flex;
 use sage_domain::repository::FileChange;
 use sage_workbench_store::{CommittedChange, PullRequestRecord, PullRequestState};
 
+use crate::loading::loading_line;
 use crate::state::{Comparison, WorkbenchState, committed_tab_id};
 use crate::theme::{SagePalette, ui_px};
 use crate::ui::Labeled as _;
@@ -219,7 +220,13 @@ impl Render for PullRequestFiles {
                 .into_any_element()
         };
         let (count, body) = match &self.files {
-            None => (None, note("Loading files…".into())),
+            None => (
+                None,
+                loading_line("pull-request-files-loading", "Loading files…", &palette)
+                    .px(px(16.0))
+                    .py(px(4.0))
+                    .into_any_element(),
+            ),
             Some(None) => {
                 let base = ref_name(&compared.base);
                 let text = format!("Could not compare with {base}. Fetch it, then try again.");

@@ -5,6 +5,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{Icon, IconName, h_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 
 use super::page::{page_column, page_frame, page_note, row_text, search_field};
 use super::page_keyboard::keep_keyboard;
@@ -178,7 +179,7 @@ impl ListPage for ArchivePage {
         row.child(self.row_button(
             &chat.id,
             "restore",
-            IconName::Undo2,
+            AssetIcon::ArchiveRestore,
             "Restore chat",
             cx,
             move |this, cx| restore_archived_chat(&this.state, &project_id, &id, cx),
@@ -187,7 +188,7 @@ impl ListPage for ArchivePage {
             self.row_button(
                 &chat.id,
                 "delete",
-                IconName::Delete,
+                AssetIcon::Trash,
                 "Delete permanently",
                 cx,
                 move |this, cx| this.set_deleting(Some(delete_id.clone()), cx),

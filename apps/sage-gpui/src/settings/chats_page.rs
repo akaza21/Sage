@@ -16,7 +16,8 @@ use super::harness_card::harness_pill;
 use super::harness_readiness::default_selector_harnesses;
 use super::rows::{choice_row, muted_text, page, row_title, rows_card, switch_row};
 use super::ui::{card_row, card_section};
-use crate::loading::{SpinnerSize, render_spinner};
+use crate::agent::cap_effort;
+use crate::loading::loading_line;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 use crate::ui::MenuScroll;
@@ -185,21 +186,8 @@ fn render_new_chat_defaults_card(
                 palette,
             ))
             .child(if view.harness_models_loading && models.is_empty() {
-                h_flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(render_spinner(
-                        "chats-models-spinner",
-                        SpinnerSize::Xs,
-                        palette.text_muted,
-                        true,
-                    ))
-                    .child(muted_text(
-                        px(12.0),
-                        format!("Loading models for {selected_name}…"),
-                        palette,
-                    ))
-                    .into_any_element()
+                let text = format!("Loading models for {selected_name}…");
+                loading_line("chats-models-spinner", text, &palette).into_any_element()
             } else if models.is_empty() {
                 muted_text(
                     px(12.0),
@@ -225,7 +213,7 @@ fn render_new_chat_defaults_card(
         let levels = (levels.iter()).map(|level| {
             (
                 format!("chats-effort-{level}"),
-                level.clone(),
+                cap_effort(level),
                 Some(level.clone()),
             )
         });

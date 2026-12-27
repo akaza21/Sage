@@ -27,8 +27,11 @@ pub use controls::{
     fold_icon, inline_pill, outlined_button, section_header, segment_pill, segmented_bar,
     status_badge, switch_control, switch_track, text_button, tinted_icon, words,
 };
+pub(crate) use controls::{line_width, marked_button};
 pub use dialog::{ButtonTone, Dialog, DialogButton, dialog_over_window, modal_card, over_window};
-pub use icon_button::{Labeled, ghost_icon_button, icon_button, panel_icon_button, quiet_button};
+pub use icon_button::{
+    Labeled, ghost_icon_button, icon_button, marked_icon_button, panel_icon_button, quiet_button,
+};
 pub use key_caps::key_caps;
 pub use keyboard_stop::{KeyboardStop, Named, follow_keyboard, keyboard_ring, on_reached};
 pub(crate) use menu::with_menu_keys;
@@ -41,6 +44,7 @@ pub use motion::{GROW_HEIGHT, GROW_WIDTH, SETTLE, SHRINK_WIDTH, apply_reduced_mo
 pub use project_mark::{project_letter_and_color, project_mark};
 pub use section_heading::section_heading;
 pub use status::{
-    Status, status_label, status_mark, subagent_status_label, subagent_status_text, unread_dot,
+    NoticeTone, Status, status_label, status_mark, subagent_status_label, subagent_status_text,
+    unread_dot,
 };
 pub use toast::{copy_and_toast, toast};

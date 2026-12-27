@@ -6,6 +6,7 @@ use gpui::{
     SharedString, Stateful, Styled, Toggled, Window, div, prelude::*, px,
 };
 use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_domain::harness::HarnessDefinition;
 use sage_domain::repository::ProjectRepositoryStatus;
@@ -91,7 +92,7 @@ pub(super) fn empty_hint(text: &'static str, palette: &SagePalette) -> Div {
     div()
         .px(px(10.0))
         .py(px(8.0))
-        .text_xs()
+        .text_size(ui_px(12.0))
         .text_color(palette.text_muted)
         .child(text)
 }
@@ -119,7 +120,7 @@ pub(super) fn render_plus_popover(
     composer: &Entity<ComposerView>,
 ) -> AnyElement {
     let slot_tag = ctx.slot_tag;
-    let row = |name: &str, icon: IconName, title: &'static str, desc: &'static str| {
+    let row = |name: &str, icon: Icon, title: &'static str, desc: &'static str| {
         picker_row(format!("plus-{name}-{slot_tag}"), palette)
             .menu_stop(title, palette)
             .h_auto()
@@ -146,7 +147,7 @@ pub(super) fn render_plus_popover(
         .child(
             row(
                 "attach",
-                IconName::FolderOpen,
+                IconName::FolderOpen.into(),
                 "Attach files",
                 "Code, images, or logs",
             )
@@ -156,7 +157,7 @@ pub(super) fn render_plus_popover(
         .child(
             row(
                 "plan",
-                IconName::FileText,
+                AssetIcon::Lightbulb.into(),
                 "Plan mode",
                 "Plan first, ask before editing",
             )
@@ -171,19 +172,24 @@ pub(super) fn render_plus_popover(
         )
         .child(section_head("Tools", palette))
         .child(
-            row("chg", IconName::Eye, "Workspace changes", "Open Changes")
-                .child(leads_on())
-                .on_click(picks(composer, |c, window, cx| {
-                    c.state.update(cx, |s, cx| {
-                        s.open_right_pane_lens(RightPaneLens::Changes, cx);
-                    });
-                    c.close_popover(window, cx);
-                })),
+            row(
+                "chg",
+                AssetIcon::FileDiff.into(),
+                "Workspace changes",
+                "Open Changes",
+            )
+            .child(leads_on())
+            .on_click(picks(composer, |c, window, cx| {
+                c.state.update(cx, |s, cx| {
+                    s.open_right_pane_lens(RightPaneLens::Changes, cx);
+                });
+                c.close_popover(window, cx);
+            })),
         )
         .child(
             row(
                 "set",
-                IconName::Settings,
+                IconName::Settings.into(),
                 "Manage harnesses",
                 "Install, models & defaults",
             )

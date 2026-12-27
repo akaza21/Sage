@@ -191,7 +191,7 @@ impl SettingsView {
                 } else {
                     self.harness_verify_result = Some(Err(err.to_string()));
                 }
-                let msg = format!("Failed to save override: {err}");
+                let msg = format!("Could not save override: {err}");
                 toast(&self.state, msg, true, cx);
             }
         }

@@ -18,7 +18,7 @@ use crate::surface::row_list::ListPage as _;
 use crate::theme::{harness_mark, ui_px};
 use crate::ui::{
     KeyboardStop as _, Named as _, Status, fold_icon, inline_pill, project_mark, status_label,
-    tinted_icon, unread_dot, words,
+    status_mark, tinted_icon, unread_dot, words,
 };
 
 impl ThreadsPage {
@@ -139,10 +139,9 @@ impl ThreadsPage {
                     .child(project_mark(&thread.project, px(16.0), &palette))
                     .child(div().min_w_0().truncate().child(thread.project.clone()))
             }),
-            (Grouping::Project, Some(status)) => details.shows(status).then(|| {
-                let id = SharedString::from(format!("card-status-{id}"));
-                status_label(id, status, &palette)
-            }),
+            (Grouping::Project, Some(status)) => details
+                .shows(status)
+                .then(|| status_label(status, &palette)),
             (Grouping::Project, None) => {
                 (details.status).then(|| div().child(thread.words_without_status))
             }
@@ -228,8 +227,7 @@ impl ThreadsPage {
             .justify_between()
             .child(self.render_subagent_count(id, subagents, look, cx))
             .when(failed, |row| {
-                let id = SharedString::from(format!("card-status-{id}"));
-                row.child(status_label(id, Status::Failed, &palette))
+                row.child(status_label(Status::Failed, &palette))
             })
             .children(action.map(|(label, icon, text, background)| {
                 let open_id = id.clone();
@@ -338,7 +336,7 @@ fn render_card_subagent(
             this.open_card_subagent(&thread_id, &line_id, cx);
         }))
         .children(branch_line(5.0, (11.0, 16.0), last, palette))
-        .child(subagent.status.icon(&palette).size(px(13.0)))
+        .child(status_mark(subagent.status, &palette))
         .child(
             words(12.5, palette.text_body, subagent.name.clone())
                 .flex_1()

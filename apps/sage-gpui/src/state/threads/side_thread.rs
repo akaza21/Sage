@@ -102,7 +102,7 @@ impl WorkbenchState {
                     }
                     Err(error) => {
                         state.push_toast(
-                            format!("Couldn't start a side thread. {}", error.public_message()),
+                            format!("Could not start a side thread. {}", error.public_message()),
                             true,
                         );
                     }

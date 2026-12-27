@@ -179,7 +179,7 @@ fn render_artifact_rows(
                     div()
                         .px(px(12.0))
                         .py(px(3.0))
-                        .text_xs()
+                        .text_size(ui_px(12.0))
                         .text_color(p.warning)
                         .child(message.clone()),
                 );

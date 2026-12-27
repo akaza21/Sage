@@ -47,6 +47,9 @@ Extracted verbatim from `sage-ui-refresh/4-building-blocks/*.dc.html` (Dark) and
 | Part | Use |
 | --- | --- |
 | `Status`, `status_label` | What a thread is doing, always an icon with its word: Needs input, Review, Running, Interrupted, Waiting, Done, Failed. |
+| `NoticeTone` | The icon and color of a notice, in banners, messages and chats: Info (accent), Warning (`TriangleAlert`, amber), Failure (`CircleAlert`, red). |
+| `loading_line`, `render_spinner`, `render_list_skeleton`, `busy_button` (`src/loading`) | Waiting. A list that loads shows grey rows. One line that loads shows the ring beside words that end in "…". A button whose own action runs shows the ring in place of its icon. |
+| `render_load_error_box` | A failed load: what went wrong in red and a "Retry" button. |
 | `ContextMenu`, `ContextMenuItem` | A whole menu, at the pointer or below its button: rows in groups with icons, check marks, shortcuts, and submenus, kept inside the window. It closes on a choice, an outside click, `Tab`, or Escape. It holds the keyboard while it is open and gives it back when it closes, before the chosen command runs. Arrows, `Enter`, and `Space` move and choose, and screen readers hear the highlighted row. |
 | `Dialog` | A question with a suggested answer. Enter picks that answer, never one that stops or deletes something. Focus stays inside until it closes, Escape closes it, and focus returns. |
 | `CanDisable`, `read_as_disabled` | A button or menu row that can be greyed out. Screen readers hear that it is unavailable, which GPUI cannot say by itself. `action_button`, `icon_action_button` and `MenuRow` return it; a button made by hand ends its chain with `read_as_disabled`. |
@@ -59,6 +62,31 @@ Extracted verbatim from `sage-ui-refresh/4-building-blocks/*.dc.html` (Dark) and
 | `GROW_HEIGHT`, `GROW_WIDTH`, `SHRINK_WIDTH`, `SETTLE` | The springs for `with_spring`. `SETTLE` is for shrinking heights and anything that slides into place. |
 
 Keyboard: `Tab` in the message box goes on to its buttons (attach, model, access and the rest), except in the `@` and `/` lists, where it takes the marked row. A menu opened from there takes the keyboard, arrows move in it, and closing it goes back to the text. Threads, Projects, Recents and the Archive are one `Tab` stop each: arrows pick a row, the next `Tab` goes to its buttons, and an arrow on a button goes back to the rows. Choosing one of these pages in the side bar gives its list the keyboard, also when the page is already open. A focus handle passed to `track_focus` needs its own `tab_stop(true)`, because GPUI ignores `tab_index` on the element then.
+
+### One Look for One Meaning
+
+| Meaning | Icon |
+| --- | --- |
+| Delete or remove | `Trash` |
+| Rename or edit | `Pencil` |
+| Undo, reset, reopen | `Undo2` |
+| Refresh or retry | `RefreshCw` (`RotateCw` only turns the browser's device) |
+| Bring back from the archive | `ArchiveRestore` |
+| Opens Settings | `Settings` (`Settings2` is for view options) |
+| Terminal, one command | `SquareTerminal`, `Terminal` |
+| Files, changes, artifacts, browser | `FolderOpen`, `FileDiff`, `LayoutDashboard`, `Globe` |
+| Plan mode, a written plan | `Lightbulb`, `ListChecks` |
+| Source Control, a branch | `GitBranch` |
+| The chosen row of a menu | `Check` in `accent` |
+| A file in a list | `render_file_icon`, by its type |
+| Opens inside Sage, opens outside | `ArrowUpRight`, `ExternalLink` |
+| This computer, another computer | `Laptop`, `Cpu` |
+
+- **Color:** amber waits for you, blue is working, red failed, green is done, grey is stopped or offline. Counts of code problems keep `CircleX`, as in RS Code.
+- **Motion:** the turning `LoaderCircle` of `status_mark` is work that runs, such as a thread, an answer or a check. It turns inside the painted scene (`with_timed_transformation`), so the page around it is not drawn again. The ring of `render_spinner` is Sage waiting for something.
+- **Text:** sentences for empty, loading and failed states are `12px`. Sage says "Could not …" when something failed, "Retry" on the button, and "…" as one character.
+- **Shade:** every dialog uses `SagePalette::dialog_shade`.
+- **Shipping an icon:** `gpui_kit_assets` embeds only its default icons. Any other one must be in the list in `theme_icons.rs`, or it draws nothing.
 
 "Reduce Motion" in Settings stops springs, spinners, pulses and the chat shimmer. When it is off, Sage follows the operating system's animation setting.
 
@@ -95,7 +123,7 @@ Keyboard: `Tab` in the message box goes on to its buttons (attach, model, access
 - **Inbox:** the same threads and number as Inbox on Threads: waiting requests, then new results and failures, then the ones already read, until each is marked done. One card (`14px` radius, `surface_elevated`), up to two edges behind it, up to three lines under "Up next"; a request says what it asks. A new request takes the front unless the card there is in use: under the pointer, focused, picked, or with an unsent reply. Leaving Now ends all but the unsent reply. `1`–`9` pick an answer unless a text box has focus. Answers in the first `350ms` are ignored, the tick shows for `150ms` after a click and `300ms` after a number, and Undo stays for 4 seconds. "Skip for now" moves the card to the back. A command or plan that does not fit offers "Show all" in place of the allowing answers until it is opened. A held key answers one card. When the front card changes by itself, a half-typed reply moves to that chat's text box and the numbers wait for the next click, Tab or Escape.
 - **Since you left:** shown after 5 minutes away when something is new, until dismissed or reviewed.
 - **Composer:** `744px` with the label "New thread". `Enter` sends and stays, `Ctrl+Enter` sends and opens the thread in Agent. When the chosen project or agent is no longer in Sage, a line above it says so until another one is chosen. With no threads yet, the page is only "What should we work on?", the composer and three starters, and the project menu opens below its button when the window is at least `780px` high.
-- **Continue in Surface:** a chat's `···` menu in Agent opens Now with a `30px` row in the composer: branch icon, "Title · Summary + file", close. A click opens the summary to read and edit; an edited one says "Your summary". A long title is cut before "Summary". The old chat's agent and model are chosen; with another agent the row adds "Goes to Codex". After the send the composer has its own agent, model and access choice again. If the thread could not be created, the summary and the old agent are back for another try. The summary holds the first request, the latest one with the messages sent during its answer, the last answer and up to 20 changed files. While it loads nothing is sent. If it fails, the row says why and offers "Try again" and "Write it yourself".
+- **Continue in Surface:** a chat's `···` menu in Agent opens Now with a `30px` row in the composer: branch icon, "Title · Summary + file", close. A click opens the summary to read and edit; an edited one says "Your summary". A long title is cut before "Summary". The old chat's agent and model are chosen; with another agent the row adds "Goes to Codex". After the send the composer has its own agent, model and access choice again. If the thread could not be created, the summary and the old agent are back for another try. The summary holds the first request, the latest one with the messages sent during its answer, the last answer and up to 20 changed files. While it loads nothing is sent. If it fails, the row says why and offers "Retry" and "Write it yourself".
 
 ### B. Agent Sidebar (`256px`, up to `456px` — `agent/thread_sidebar.rs`)
 - **Open thread:** a heading with the thread title, status, computer, and agent mark. The heading is also the row of the thread's own chat: it has the selected background while that chat is open, shows its unread dot, and a click or `Enter` goes back to it, also from a subagent opened in the center. Below it is a foldable `Side threads` list with `+`, or a `New side thread` row when there are none. Under the last reply a side thread links back with `Back to` and the thread's title, and the thread's own chat links to its side threads while the sidebar is hidden. A side thread whose first message could not be sent reads `Not sent: …` here and in Threads. Only chats of the open thread appear, and subagents stay in the transcript and Overview.

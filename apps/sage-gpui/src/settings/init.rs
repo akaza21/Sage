@@ -15,7 +15,7 @@ use super::{
     remote_hosts, resources, sections, surface_page, voice,
 };
 use crate::state::WorkbenchState;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 
 pub(super) fn render_section_body(
     view: &SettingsView,
@@ -40,7 +40,7 @@ pub(super) fn render_section_body(
         Some(SettingsSection::Data) => data_page::render_data(view, palette, cx),
         None => div()
             .p_4()
-            .text_sm()
+            .text_size(ui_px(12.0))
             .text_color(palette.text_muted)
             .child("No settings match your filter."),
     };
@@ -144,7 +144,6 @@ impl SettingsView {
             harness_signature: Vec::new(),
             harness_models_loaded: false,
             harness_models_loading: false,
-            rediscovering_harnesses: false,
             configured_default_harness_id: defaults.harness_id,
             configured_default_model_id: defaults.model_id,
             configured_default_effort: defaults.effort,

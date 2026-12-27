@@ -1,15 +1,16 @@
 //! The pull request of the open branch in the side bar. Sage only reads it.
 
-use gpui::{AnyElement, Div, Entity, Hsla, SharedString, div, prelude::*, px};
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui::{AnyElement, Div, Entity, SharedString, div, prelude::*, px};
+use gpui_component::{h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_core::time::now_millis;
 use sage_workbench_store::{PullRequestChecks, PullRequestRecord, PullRequestReview};
 
+use crate::loading::loading_line;
 use crate::shell::overview_git_model::{forge_hint, pr_state_look};
 use crate::state::WorkbenchState;
 use crate::theme::{SagePalette, ui_px};
-use crate::ui::{ghost_icon_button, tinted_icon, words};
+use crate::ui::{Status, ghost_icon_button, status_mark, tinted_icon, words};
 
 use super::diff_surface::NoteReader;
 use super::rail_git_agent_marks::agent_look;
@@ -41,7 +42,7 @@ pub(super) fn render_pull_request_view(
         (None, _) => Some("Open a folder to see its pull request.".to_owned()),
         (_, Some(record)) => hint.or(error).or_else(|| record.last_error.clone()),
         (_, None) if hint.is_some() => hint,
-        (_, None) if is_finding => Some("Looking for the pull request…".to_owned()),
+        (_, None) if is_finding => None,
         (_, None) => error.or_else(|| Some(no_pull_request(state))),
     };
     let button = |id: &'static str, icon, label| {
@@ -76,6 +77,10 @@ pub(super) fn render_pull_request_view(
         .overflow_hidden()
         .child(side_bar_title("Pull Request").child(buttons))
         .children(shown.map(|record| render_details(record, project, state, palette)))
+        .when(shown.is_none() && is_finding && notice.is_none(), |view| {
+            let text = "Looking for the pull request…";
+            view.child(loading_line("pull-request-finding", text, &palette).p_3())
+        })
         .children(notice.map(|text| notice_text(text, palette.text_muted)))
         .when(shown.is_some(), |view| {
             view.child(div().flex_1().min_h_0().child(files.clone()))
@@ -105,7 +110,7 @@ fn render_details(
         (Some(base), Some(head)) => format!("{state_label} · {base} ← {head}"),
         _ => state_label.to_owned(),
     };
-    let (checks_icon, checks_color, checks) = describe_checks(record.checks, palette);
+    let (checks_icon, checks) = describe_checks(record.checks, palette);
     let review = match record.review {
         Some(PullRequestReview::Approved) => "Approved",
         Some(PullRequestReview::ChangesRequested) => "Changes requested",
@@ -132,23 +137,21 @@ fn render_details(
                 .mb(px(10.0))
                 .ml(px(22.0)),
         )
-        .child(detail(checks_icon, checks_color, "Checks", checks, palette))
+        .child(detail(checks_icon, "Checks", checks, palette))
         .child(detail(
-            AssetIcon::MessageSquare,
-            muted,
+            tinted_icon(AssetIcon::MessageSquare, 14.0, muted).flex_shrink_0(),
             "Review",
             review.into(),
             palette,
         ))
-        .children(
-            written_by(record, project_id, state)
-                .map(|author| detail(AssetIcon::Bot, muted, "Written by", author, palette)),
-        )
+        .children(written_by(record, project_id, state).map(|author| {
+            let icon = tinted_icon(AssetIcon::Bot, 14.0, muted).flex_shrink_0();
+            detail(icon, "Written by", author, palette)
+        }))
 }
 
 fn detail(
-    icon: impl Into<Icon>,
-    color: Hsla,
+    mark: impl IntoElement,
     name: &'static str,
     value: SharedString,
     palette: SagePalette,
@@ -157,7 +160,7 @@ fn detail(
         .h(px(26.0))
         .gap(px(8.0))
         .text_size(ui_px(12.0))
-        .child(icon.into().size(px(14.0)).flex_shrink_0().text_color(color))
+        .child(mark)
         .child(
             div()
                 .flex_1()
@@ -171,10 +174,10 @@ fn detail(
 fn describe_checks(
     checks: Option<PullRequestChecks>,
     palette: SagePalette,
-) -> (IconName, Hsla, SharedString) {
+) -> (AnyElement, SharedString) {
     let Some(checks) = checks else {
-        let color = palette.text_muted;
-        return (IconName::CircleCheck, color, "No checks".into());
+        let icon = tinted_icon(AssetIcon::CircleCheck, 14.0, palette.text_muted);
+        return (icon.into_any_element(), "No checks".into());
     };
     let counts = [
         (checks.failed, "failed"),
@@ -184,14 +187,15 @@ fn describe_checks(
     let counts = counts.into_iter().filter(|(count, _)| *count > 0);
     let text = counts.map(|(count, what)| format!("{count} {what}"));
     let text = text.collect::<Vec<_>>().join(", ");
-    let (icon, color) = if checks.failed > 0 {
-        (IconName::CircleX, palette.danger)
+    let status = if checks.failed > 0 {
+        Status::Failed
     } else if checks.running > 0 {
-        (IconName::LoaderCircle, palette.warning)
+        Status::Running
     } else {
-        (IconName::CircleCheck, palette.success)
+        Status::Done
     };
-    (icon, color, text.into())
+    let mark = status_mark(status, &palette);
+    (mark, text.into())
 }
 
 fn written_by(

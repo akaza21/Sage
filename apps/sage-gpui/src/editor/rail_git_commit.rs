@@ -25,6 +25,8 @@ use super::rail_git_row_actions::NOT_ON_A_REMOTE;
 
 pub(super) const COMMIT_MENU: &str = "scm-commit-menu";
 const COMMIT_MENU_WIDTH: f32 = 220.0;
+pub(super) const MESSAGE_FONT_PX: f32 = 13.0;
+pub(super) const MESSAGE_SIDES_PX: f32 = 38.0;
 
 pub(super) fn render_commit(
     git: &GitRailState,
@@ -54,7 +56,12 @@ pub(super) fn render_commit(
                 .gap_1()
                 .rounded(px(6.0))
                 .bg(p.accent_surface)
-                .child(div().text_xs().text_color(p.text_primary).child(status_txt))
+                .child(
+                    div()
+                        .text_size(ui_px(12.0))
+                        .text_color(p.text_primary)
+                        .child(status_txt),
+                )
                 .child(
                     h_flex()
                         .gap_1()
@@ -104,7 +111,7 @@ pub(super) fn render_commit(
                     Textarea::new(message)
                         .small()
                         .appearance(false)
-                        .text_size(ui_px(13.0))
+                        .text_size(ui_px(MESSAGE_FONT_PX))
                         .p_0(),
                 ),
         );

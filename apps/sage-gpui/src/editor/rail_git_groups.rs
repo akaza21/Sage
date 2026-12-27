@@ -10,6 +10,7 @@ use sage_domain::repository::{FileChange, RootRepositoryStatus};
 use sage_domain::resource::ResourceRef;
 use sage_workbench_store::EditorValue;
 
+use crate::loading::loading_line;
 use crate::theme::SagePalette;
 use crate::ui::words;
 
@@ -77,12 +78,13 @@ impl GitRailState {
 
         let mut body = v_flex().pb_2();
         if roots.is_empty() {
-            let msg = if state.is_git_auto_refreshing() {
-                "Checking Git status…"
+            body = body.child(if state.is_git_auto_refreshing() {
+                loading_line("git-checking", "Checking Git status…", &palette)
+                    .px(px(12.0))
+                    .py(px(4.0))
             } else {
-                "No Git repository detected in the active project."
-            };
-            body = body.child(note(msg, palette));
+                note("No Git repository detected in the active project.", palette)
+            });
         }
         for (root_idx, root) in roots.iter().enumerate() {
             let name = (roots.len() > 1).then(|| name(root));

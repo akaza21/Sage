@@ -7,6 +7,7 @@ use gpui_component::{
     input::{Input, Textarea},
     v_flex,
 };
+use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_core::{CustomAcpAgent, MAX_CUSTOM_ACP_AGENTS};
 
 use super::SettingsView;
@@ -14,6 +15,7 @@ use super::rows::{
     buttons, input_well, muted_text, note_row, row_title, rows_card, section_with_right, split_row,
 };
 use super::ui::{action_button, card_row, meta_kv};
+use crate::loading::busy_button;
 use crate::theme::SagePalette;
 use crate::ui::tinted_icon;
 
@@ -69,23 +71,27 @@ fn render_agent(
     let edit = action_button(
         format!("custom-acp-edit-{}", agent.id),
         "Edit",
-        IconName::Settings2,
+        AssetIcon::Pencil,
         busy,
         palette,
         cx.listener(move |this, _, window, cx| {
             this.edit_custom_acp_agent(edited.clone(), window, cx);
         }),
     );
-    let remove = action_button(
-        format!("custom-acp-del-{}", agent.id),
-        if busy { "Removing…" } else { "Remove" },
-        IconName::Delete,
-        busy,
-        palette,
-        cx.listener(move |this, _, _, cx| {
-            this.remove_custom_acp_agent(removed_id.clone(), cx);
-        }),
-    );
+    let remove = if busy {
+        busy_button(format!("custom-acp-del-{}", agent.id), "Removing…", palette)
+    } else {
+        action_button(
+            format!("custom-acp-del-{}", agent.id),
+            "Remove",
+            AssetIcon::Trash,
+            busy,
+            palette,
+            cx.listener(move |this, _, _, cx| {
+                this.remove_custom_acp_agent(removed_id.clone(), cx);
+            }),
+        )
+    };
     let icon = tinted_icon(IconName::SquareTerminal, 16.0, palette.text_muted);
     let title = h_flex()
         .gap(px(10.0))
@@ -172,14 +178,18 @@ fn render_custom_acp_form(
             h_flex()
                 .pt(px(2.0))
                 .gap(px(8.0))
-                .child(action_button(
-                    "custom-acp-save",
-                    if busy { "Saving…" } else { "Save agent" },
-                    IconName::Check,
-                    busy,
-                    palette,
-                    cx.listener(|this, _, _, cx| this.save_custom_acp_agent(cx)),
-                ))
+                .child(if busy {
+                    busy_button("custom-acp-save", "Saving…", palette)
+                } else {
+                    action_button(
+                        "custom-acp-save",
+                        "Save agent",
+                        IconName::Check,
+                        busy,
+                        palette,
+                        cx.listener(|this, _, _, cx| this.save_custom_acp_agent(cx)),
+                    )
+                })
                 .child(action_button(
                     "custom-acp-cancel",
                     "Cancel",

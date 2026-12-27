@@ -6,6 +6,7 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, Selectable as _, Sizable as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
+use crate::loading::loading_line;
 use crate::theme::{SagePalette, ui_px};
 
 use super::AgentRightPane;
@@ -77,7 +78,7 @@ pub(super) fn render_artifact_header(
         .child(render_title(pane, sel, header, p, cx))
         .child(match sel.origin {
             ArtifactOrigin::Writing { .. } => {
-                words(12.0, p.text_muted, "Writing…").into_any_element()
+                loading_line("rp-art-writing", "Writing…", p).into_any_element()
             }
             _ => render_header_controls(pane, sel, header, p, cx),
         })

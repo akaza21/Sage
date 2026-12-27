@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    Styled as _, Window, div, hsla,
+    Styled as _, Window, div,
 };
 use gpui_component::{Icon, IconName, input::Input};
 use serde_json::{Value, json};
@@ -310,7 +310,7 @@ pub(super) fn render_page_dialog(
             .flex()
             .items_center()
             .justify_center()
-            .bg(hsla(0.0, 0.0, 0.0, if p.is_dark { 0.5 } else { 0.3 }))
+            .bg(p.dialog_shade())
             .on_action(cx.listener(|pane, _: &DismissOverlay, _, cx| {
                 pane.answer_page_dialog(false, cx);
             }))

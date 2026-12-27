@@ -98,7 +98,7 @@ impl OnboardingView {
         let reset = action_button(
             "onboard-reset-device",
             "Reset",
-            IconName::Undo,
+            IconName::Undo2,
             false,
             palette,
             cx.listener(|this, _, window, cx| {

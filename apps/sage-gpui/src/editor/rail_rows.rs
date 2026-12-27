@@ -26,7 +26,7 @@ use crate::ui::{outlined_button, panel_icon_button, words};
 pub(super) fn notice_text(text: String, color: Hsla) -> AnyElement {
     div()
         .p_3()
-        .text_xs()
+        .text_size(ui_px(12.0))
         .text_color(color)
         .child(text)
         .into_any_element()
@@ -360,7 +360,7 @@ impl ExplorerState {
             })
             .when(is_selected, |this| {
                 this.child(
-                    panel_icon_button(id("rename"), IconName::Settings2, "Rename").on_click(
+                    panel_icon_button(id("rename"), AssetIcon::Pencil, "Rename").on_click(
                         cx.listener(move |this, _, _, cx| {
                             this.explorer
                                 .start_rename(renamed.clone(), name_for_ren.clone(), cx);

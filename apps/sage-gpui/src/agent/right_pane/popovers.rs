@@ -7,7 +7,7 @@ use gpui::{
 use gpui_component::{IconName, h_flex, v_flex};
 
 use crate::popover::{closing, popover_menu_row_shell, popover_surface, render_anchored_popover};
-use crate::theme::{MONO_FONT_FAMILY, SagePalette};
+use crate::theme::{MONO_FONT_FAMILY, SagePalette, ui_px};
 
 use super::AgentRightPane;
 use super::artifact_model::{ArtifactComment, CommentSide};
@@ -184,7 +184,7 @@ pub(super) fn render_comment_refs(
         let remove_id = SharedString::from(format!("rp-art-rm-{id_prefix}-{id}"));
         let remove = ghost_icon_button(remove_id, IconName::Close, "Remove comment")
             .on_click(cx.listener(move |pane, _, _, cx| pane.remove_artifact_comment(id, cx)));
-        let body = div().text_xs().text_color(p.text_primary);
+        let body = div().text_size(ui_px(12.0)).text_color(p.text_primary);
         v_flex()
             .w_full()
             .p(px(8.0))

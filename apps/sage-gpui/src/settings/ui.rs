@@ -10,11 +10,12 @@ use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_fle
 pub(super) use super::ui_metrics::{
     card_surface, format_mb, linear_card, metric_tiles, muted_text, row_title, utilization_bar,
 };
+use crate::loading::{SpinnerSize, render_spinner};
 use crate::theme::{SagePalette, density_px, ui_px};
-use crate::ui::{CanDisable, KeyboardStop as _, ReadAsDisabled as _};
+use crate::ui::{CanDisable, KeyboardStop as _, ReadAsDisabled as _, marked_icon_button};
 pub(super) use crate::ui::{
-    SegmentSize, action_button, divider, icon_button, section_header, section_heading,
-    segment_pill, segmented_bar, status_badge, switch_control,
+    SegmentSize, action_button, divider, section_header, section_heading, segment_pill,
+    segmented_bar, status_badge, switch_control,
 };
 use crate::ui::{fold_icon, outlined_button, tinted_icon};
 
@@ -193,21 +194,24 @@ pub(super) fn icon_action_button(
     id: impl Into<SharedString>,
     icon: IconName,
     label: impl Into<SharedString>,
-    disabled: bool,
+    busy: bool,
     palette: SagePalette,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> CanDisable {
-    icon_button(id.into(), Icon::new(icon).size(px(13.5)), label)
+    let id = id.into();
+    let mark = if busy {
+        let spinner = SharedString::from(format!("{id}-spinner"));
+        render_spinner(spinner, SpinnerSize::Xs, palette.text_muted, true)
+    } else {
+        Icon::new(icon).size(px(13.5)).into_any_element()
+    };
+    marked_icon_button(id, mark, label)
         .bg(palette.card)
         .border_1()
         .border_color(palette.hairline)
-        .text_color(if disabled {
-            palette.text_disabled
-        } else {
-            palette.text_muted
-        })
-        .when(disabled, |el| el.cursor_default())
-        .when(!disabled, |el| {
+        .text_color(palette.text_muted)
+        .when(busy, |el| el.cursor_default())
+        .when(!busy, |el| {
             el.hover(move |s| {
                 s.bg(palette.row_hover)
                     .border_color(palette.hairline_strong)
@@ -216,7 +220,7 @@ pub(super) fn icon_action_button(
             .keyboard_stop(&palette)
             .on_click(on_click)
         })
-        .read_as_disabled(disabled)
+        .read_as_disabled(busy)
 }
 
 /// Subtle right-aligned value/action + trailing chevron (`>` / `v`) Linear disclosure button.

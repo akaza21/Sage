@@ -12,7 +12,7 @@ use gpui_component::{Sizable as _, h_flex, v_flex};
 use super::super::highlight::{HScrollHeight, axis_locked_hscroll_box};
 use super::ArtifactFile;
 use super::csv_parse::{CsvSort, CsvTable, parse_csv, sort_and_filter_rows};
-use crate::theme::{MONO_FONT_FAMILY, SagePalette};
+use crate::theme::{MONO_FONT_FAMILY, SagePalette, ui_px};
 use crate::ui::words;
 
 const COLUMN_W: f32 = 148.0;
@@ -109,7 +109,7 @@ fn render_table(
             .w_full()
             .h(px(96.0))
             .justify_center()
-            .text_xs()
+            .text_size(ui_px(12.0))
             .text_color(p.text_muted)
             .child("No matching rows.")
             .into_any_element();

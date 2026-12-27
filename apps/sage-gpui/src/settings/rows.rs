@@ -3,6 +3,7 @@ use gpui::{
     Stateful, Styled, Window, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{IconName, Sizable as _, h_flex, input::Input, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 
 use super::SettingsView;
 use super::ui::{
@@ -11,7 +12,6 @@ use super::ui::{
     switch_control,
 };
 pub(crate) use super::ui_metrics::{muted_text, row_title};
-use crate::popover::filter_chip;
 use crate::theme::{SagePalette, ui_px};
 use crate::ui::{CanDisable, confirm_buttons, copy_and_toast};
 
@@ -176,7 +176,7 @@ where
             view.confirm_delete = Some(asking.clone());
             cx.notify();
         });
-        return action_button(id, label, IconName::Delete, busy, palette, ask).into_any_element();
+        return action_button(id, label, AssetIcon::Trash, busy, palette, ask).into_any_element();
     }
     let answer = |delete: Option<D>| {
         let view = cx.weak_entity();
@@ -192,20 +192,6 @@ where
     };
     let (keep, delete) = (answer(None), answer(Some(delete)));
     confirm_buttons(&id, confirm_label, palette, None, keep, delete).into_any_element()
-}
-
-pub(super) fn choice_chips<T: Copy + PartialEq + 'static>(
-    choices: impl IntoIterator<Item = (String, &'static str, T)>,
-    chosen: T,
-    palette: SagePalette,
-    cx: &Context<SettingsView>,
-    choose: fn(&mut SettingsView, T, &mut Context<SettingsView>),
-) -> Div {
-    let chips = choices.into_iter().map(|(id, label, value)| {
-        let pick = cx.listener(move |view, _, _, cx| choose(view, value, cx));
-        filter_chip(id, label, value == chosen, true, &palette, pick)
-    });
-    h_flex().flex_wrap().gap(px(4.0)).children(chips)
 }
 
 pub(super) fn note_row(text: impl IntoElement, palette: SagePalette) -> Div {

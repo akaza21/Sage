@@ -169,9 +169,7 @@ impl ThreadSidebar {
                     .text_size(ui_px(12.0))
                     .text_color(palette.text_muted)
                     .map(|row| match self.shown.status {
-                        Some(status) => {
-                            row.child(status_label("open-thread-status", status, palette))
-                        }
+                        Some(status) => row.child(status_label(status, palette)),
                         None => row.child(self.shown.words_without_status),
                     })
                     .child("·")

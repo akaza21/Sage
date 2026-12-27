@@ -5,7 +5,7 @@ use gpui::{
     AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
-use gpui_component::{Icon, IconName, Sizable as _, h_flex};
+use gpui_component::{IconName, h_flex};
 use sage_acp_core::TitlePreferences;
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 use sage_workbench_store::{ArtifactPreferences, NotificationPreference};
@@ -18,7 +18,7 @@ use super::rows::{
 };
 use super::ui::card_row;
 use crate::theme::SagePalette;
-use crate::ui::KeyboardStop as _;
+use crate::ui::{KeyboardStop as _, tinted_icon};
 
 pub(super) fn render_default_model_row(
     model: &ModelOption,
@@ -52,11 +52,7 @@ pub(super) fn render_default_model_row(
                 .gap_2()
                 .min_w_0()
                 .child(div().w(px(14.0)).flex_shrink_0().when(active, |el| {
-                    el.child(
-                        Icon::new(IconName::Check)
-                            .xsmall()
-                            .text_color(palette.accent_text),
-                    )
+                    el.child(tinted_icon(IconName::Check, 12.0, palette.accent))
                 }))
                 .child(
                     muted_text(px(12.5), model.name.clone(), palette)

@@ -7,7 +7,6 @@ use sage_workbench_store::NewChatDefaults;
 use super::SettingsView;
 use super::nav::SettingsSection;
 use crate::state::WorkbenchState;
-use crate::ui::toast;
 
 pub(super) type HarnessSignatureKey = (
     String,
@@ -222,10 +221,6 @@ impl SettingsView {
         }
         match self.active_section {
             SettingsSection::Harnesses | SettingsSection::Chats => {
-                let state = self.state.read(cx);
-                if self.harness_signature != harness_signature(&state.harnesses) {
-                    self.rediscovering_harnesses = false;
-                }
                 self.reload_new_chat_defaults(cx);
                 if self.active_section == SettingsSection::Harnesses {
                     let rt = self.state.read(cx).runtime.clone();
@@ -271,25 +266,6 @@ impl SettingsView {
                 runtime.forget_published_harness_releases();
             }
         });
-    }
-
-    pub(super) fn rediscover_harnesses(&mut self, cx: &mut Context<Self>) {
-        if self.rediscovering_harnesses {
-            return;
-        }
-        self.rediscovering_harnesses = true;
-        self.state
-            .read(cx)
-            .runtime
-            .spawn_refresh_harnesses_and_caches();
-        toast(
-            &self.state,
-            "Refreshing harness discovery and caches…",
-            false,
-            cx,
-        );
-        self.sync_resources_auto_poll(cx);
-        cx.notify();
     }
 
     pub(super) fn spawn_default_model_probe(

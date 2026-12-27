@@ -132,7 +132,7 @@ impl ProjectsPage {
                     div()
                         .px(px(8.0))
                         .py(px(6.0))
-                        .text_xs()
+                        .text_size(ui_px(12.0))
                         .text_color(palette.text_body)
                         .child(question),
                 )
@@ -142,7 +142,7 @@ impl ProjectsPage {
         let new_chat = MenuRow::new("pa-new", "New chat in project").icon(IconName::Plus);
         let open = MenuRow::new("pa-open", "Open project").icon(IconName::FolderOpen);
         let remove = MenuRow::new("pa-rm", "Remove project…")
-            .icon(IconName::Delete)
+            .icon(AssetIcon::Trash)
             .color(palette.danger);
         let [new_in, opened] = [(); 2].map(|()| id.to_owned());
         Some(
@@ -265,7 +265,7 @@ impl Render for ProjectsPage {
         let (palette, loaded) = (state.palette(), state.bootstrap_loaded);
         let (new_state, retry_state) = (self.state.clone(), self.state.clone());
         let error = state.bootstrap_error.as_ref().map(|error| {
-            let message = format!("Couldn't load workspace: {error}");
+            let message = format!("Could not load workspace: {error}");
             page_error("surface-projects-error", message, palette, move |cx| {
                 retry_state.update(cx, |state, cx| {
                     state.reload_bootstrap();

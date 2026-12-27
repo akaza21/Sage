@@ -9,7 +9,7 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, Sizable as _, h_flex};
 
 use crate::state::WorkbenchState;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{ghost_icon_button, picks};
 
 const SHOWN_FOR: Duration = Duration::from_secs(10);
@@ -127,7 +127,7 @@ impl UndoNotice {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_xs()
+                    .text_size(ui_px(12.0))
                     .text_color(palette.text_primary)
                     .child(message),
             )

@@ -13,6 +13,7 @@ use sage_workbench_store::PullRequestRecord;
 
 use super::overview_git_model::{OverviewGitModel, OverviewRepoLine, pr_state_look};
 use super::overview_parts::{count_pill, link_row, row_label};
+use crate::loading::loading_line;
 use crate::state::WorkbenchState;
 use crate::theme::{SagePalette, ui_px};
 use crate::ui::{Labeled as _, picks, tinted_icon, words};
@@ -101,6 +102,11 @@ pub(super) fn render_git_section(
             .gap(px(6.0))
             .child(heading)
             .children(count.map(|count| count_pill(count, palette)))
+            .children(
+                model
+                    .is_checking
+                    .then(|| loading_line("ov-git-checking", "Checking Git status…", &palette)),
+            )
             .children(model.scope_message.as_ref().map(note)),
     );
     let section = match model.repos.as_slice() {

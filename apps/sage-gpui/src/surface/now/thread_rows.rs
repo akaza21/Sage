@@ -63,11 +63,7 @@ fn status_tile(thread: &ThreadRow, size: f32, palette: &SagePalette) -> impl Int
         .justify_center()
         .rounded_full()
         .bg(tint.opacity(0.12))
-        .child(status_mark(
-            SharedString::from(format!("now-mark-{}", thread.id)),
-            thread.status,
-            palette,
-        ))
+        .child(status_mark(thread.status, palette))
 }
 
 pub(super) fn thread_list(
@@ -231,11 +227,7 @@ pub(super) fn only_thread(
                         .debug_selector(move || selector)
                         .gap(px(7.0))
                         .items_center()
-                        .child(status_mark(
-                            SharedString::from(format!("now-subagent-{id}")),
-                            *status,
-                            palette,
-                        ))
+                        .child(status_mark(*status, palette))
                         .child(title.clone())
                 })),
         )

@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use gpui::{
     AnyElement, App, Div, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div, px,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, px,
 };
 use gpui_component::{Icon, StyledExt as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -18,7 +18,7 @@ use crate::agent::widgets::conversation_column;
 use crate::requests::choice_surface;
 use crate::state::{LoadedChat, RightPaneLens, WorkbenchState};
 use crate::theme::{SagePalette, ui_px};
-use crate::ui::{KeyboardStop as _, Status, status_label, words};
+use crate::ui::{KeyboardStop as _, NoticeTone, Status, status_label, words};
 
 #[derive(Clone)]
 pub(super) struct TurnReview {
@@ -118,11 +118,7 @@ fn render_review(
         .items_start()
         .p(px(14.0))
         .gap(px(10.0))
-        .child(status_label(
-            SharedString::from(format!("review-status-{slot_tag}")),
-            Status::Review,
-            palette,
-        ))
+        .child(status_label(Status::Review, palette))
         .child(
             words(
                 15.0,
@@ -236,9 +232,9 @@ pub(super) fn render_session_notices(
     }
     let shown = notices.iter().rev().take(3).map(|notice| {
         let tone = match notice.level {
-            SessionNoticeLevel::Error => palette.danger,
-            SessionNoticeLevel::Warning => palette.warning,
-            SessionNoticeLevel::Info => palette.text_muted,
+            SessionNoticeLevel::Error => NoticeTone::Failure,
+            SessionNoticeLevel::Warning => NoticeTone::Warning,
+            SessionNoticeLevel::Info => NoticeTone::Info,
         };
         let text = words(
             11.5,
@@ -253,7 +249,7 @@ pub(super) fn render_session_notices(
             .bg(palette.subcard)
             .border_1()
             .border_color(palette.hairline)
-            .child(div().size(px(6.0)).rounded_full().bg(tone).flex_shrink_0())
+            .child(tone.icon(12.5, palette))
             .child(text.flex_1().min_w_0().whitespace_normal())
     });
     let strip = conversation_column()

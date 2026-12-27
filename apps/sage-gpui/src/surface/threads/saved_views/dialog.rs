@@ -1,8 +1,7 @@
 use gpui::{
     AnyElement, Context, Div, InteractiveElement as _, IntoElement as _, ParentElement as _,
     Pixels, Role, SharedString, Size, Stateful, StatefulInteractiveElement as _, Styled as _,
-    Window, anchored, black, deferred, div, point, prelude::FluentBuilder as _, px,
-    transparent_black,
+    Window, anchored, deferred, div, point, prelude::FluentBuilder as _, px, transparent_black,
 };
 use gpui_base::FocusTrapElement as _;
 use gpui_component::input::Input;
@@ -109,8 +108,8 @@ impl ThreadsPage {
                         body.child(
                             action_button(
                                 "saved-views-retry",
-                                "Try again",
-                                IconName::Undo2,
+                                "Retry",
+                                IconName::RefreshCw,
                                 false,
                                 palette,
                                 cx.listener(|this, _, window, cx| {
@@ -142,7 +141,7 @@ impl ThreadsPage {
                 .w(viewport.width)
                 .h(viewport.height)
                 .occlude()
-                .bg(black().opacity(if palette.is_dark { 0.6 } else { 0.3 })),
+                .bg(palette.dialog_shade()),
         );
         div()
             .absolute()
@@ -243,7 +242,6 @@ impl ThreadsPage {
                 ""
             };
             return words(13.0, palette.text_secondary, text)
-                .px(px(6.0))
                 .py(px(12.0))
                 .into_any_element();
         }

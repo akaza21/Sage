@@ -219,7 +219,7 @@ pub(super) fn render_carried_rows(
             None => format!("Putting together a summary of {}…", load.title),
             Some(error) => format!("No summary: {error} · {}", load.title),
         };
-        let retry = row_action("carried-retry", "Try again", p)
+        let retry = row_action("carried-retry", "Retry", p)
             .on_click(picks(state, |s, _, cx| s.retry_carried_summary(cx)));
         let by_hand = row_action("carried-by-hand", "Write it yourself", p).on_click(picks(
             composer,

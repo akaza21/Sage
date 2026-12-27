@@ -1,9 +1,9 @@
 //! Linear-style controls shared by Settings, the Agent right pane, the Editor, and viewers.
 
 use gpui::{
-    AnimationExt as _, App, BoxShadow, ClickEvent, Div, FocusHandle, Hsla, InteractiveElement,
-    IntoElement, ParentElement, Role, SharedString, SpringAnimation, Stateful,
-    StatefulInteractiveElement, Styled, Toggled, Window, div, prelude::FluentBuilder, px,
+    AnimationExt as _, AnyElement, App, BoxShadow, ClickEvent, Div, FocusHandle, Font, Hsla,
+    InteractiveElement, IntoElement, ParentElement, Role, SharedString, SpringAnimation, Stateful,
+    StatefulInteractiveElement, Styled, TextRun, Toggled, Window, div, prelude::FluentBuilder, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
@@ -165,12 +165,29 @@ pub fn segment_pill(
 pub fn action_button(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
-    icon: IconName,
+    icon: impl Into<Icon>,
     disabled: bool,
     palette: SagePalette,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> CanDisable {
-    let label = label.into();
+    let color = if disabled {
+        palette.text_disabled
+    } else {
+        palette.text_secondary
+    };
+    let icon = tinted_icon(icon, 13.0, color).into_any_element();
+    marked_button(id.into(), label.into(), icon, disabled, palette, on_click)
+}
+
+/// The look of [`action_button`] with any mark before its label.
+pub(crate) fn marked_button(
+    id: SharedString,
+    label: SharedString,
+    mark: AnyElement,
+    disabled: bool,
+    palette: SagePalette,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> CanDisable {
     let fg = if disabled {
         palette.text_disabled
     } else {
@@ -199,15 +216,7 @@ pub fn action_button(
                 .hover(move |s| s.bg(palette.fill_soft))
                 .on_click(on_click)
         })
-        .child(tinted_icon(
-            icon,
-            13.0,
-            if disabled {
-                palette.text_disabled
-            } else {
-                palette.text_secondary
-            },
-        ))
+        .child(mark)
         .child(label)
         .read_as_disabled(disabled)
 }
@@ -390,4 +399,22 @@ pub fn fold_icon(open: bool) -> Icon {
     } else {
         IconName::ChevronRight
     })
+}
+
+const MAX_MEASURED_BYTES: usize = 400;
+
+/// How wide one line of text is, or endless when it cannot be one short line.
+pub(crate) fn line_width(text: &str, size: f32, font: &Font, window: &Window) -> f32 {
+    if text.len() > MAX_MEASURED_BYTES || text.contains(['\n', '\r']) {
+        return f32::INFINITY;
+    }
+    let run = TextRun {
+        len: text.len(),
+        font: font.clone(),
+        ..TextRun::default()
+    };
+    let line = window
+        .text_system()
+        .shape_line(text.to_owned().into(), ui_px(size), &[run], None);
+    f32::from(line.width())
 }

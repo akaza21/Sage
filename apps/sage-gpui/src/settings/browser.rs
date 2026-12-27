@@ -3,6 +3,7 @@
 
 use gpui::{Context, Div, ParentElement, SharedString, Styled, prelude::FluentBuilder, px};
 use gpui_component::{ActiveTheme as _, IconName, StyledExt as _, h_flex, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 use sage_workbench_store::{
     BrowserPreferences, PinnedAppAccess, PinnedAppRecord, PinnedAppScope, SearchEngine,
 };
@@ -13,12 +14,11 @@ use super::browser_downloads::render_browser_downloads_section;
 use super::browser_history::render_browser_history_section;
 use super::browser_ops::{render_pinned_app_editor, two_line_skeleton_row};
 use super::rows::{
-    choice_chips, count_badge, delete_button, muted_text, note_row, rows_card, rows_section,
+    choice_row, count_badge, delete_button, muted_text, note_row, rows_card, rows_section,
     section_with_right, switch_row, title_and_detail,
 };
 use super::ui::{
-    action_button, card_row, icon_action_button, page_header_with_actions, setting_row,
-    status_badge,
+    action_button, card_row, icon_action_button, page_header_with_actions, status_badge,
 };
 use crate::theme::SagePalette;
 use crate::ui::words;
@@ -41,16 +41,10 @@ pub(super) fn render_browser(
         None => "Showing global pinned apps (no active project selected).".to_owned(),
     };
     let show_full_url = view.browser_prefs.show_full_url;
-    let engine_chips = choice_chips(
-        SearchEngine::ALL.map(|engine| {
-            let id = format!("browser-engine-{}", engine.as_str());
-            (id, engine.label(), engine)
-        }),
-        view.browser_prefs.search_engine,
-        palette,
-        cx,
-        |view, engine, cx| view.update_browser_prefs(|p| p.search_engine = engine, cx),
-    );
+    let engines = SearchEngine::ALL.map(|engine| {
+        let id = format!("browser-engine-{}", engine.as_str());
+        (id, engine.label(), engine)
+    });
 
     let prefs_rows = [
         switch_row(
@@ -63,11 +57,14 @@ pub(super) fn render_browser(
                 this.update_browser_prefs(|p| p.show_full_url = !show_full_url, cx);
             }),
         ),
-        setting_row(
+        choice_row(
             "Search Engine",
             "Engine used when typing search terms into the browser address bar.",
+            engines,
+            &view.browser_prefs.search_engine,
             palette,
-            engine_chips,
+            cx,
+            |view, engine, _, cx| view.update_browser_prefs(|p| p.search_engine = engine, cx),
         ),
     ];
 
@@ -178,7 +175,7 @@ fn render_pinned_app_row(
     let edit = action_button(
         format!("edit-pinned-app-{idx}"),
         if editing { "Done" } else { "Edit" },
-        IconName::Settings2,
+        AssetIcon::Pencil,
         loading,
         palette,
         cx.listener(move |this, _, _, cx| {

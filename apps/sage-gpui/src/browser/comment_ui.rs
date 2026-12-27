@@ -359,7 +359,7 @@ fn render_floating_toolbar(
                 "Discard annotations",
                 false,
                 count > 0,
-                Icon::new(IconName::Delete),
+                Icon::new(AssetIcon::Trash),
                 if count > 0 { fg } else { dim },
             )
             .when(count > 0, |d| {

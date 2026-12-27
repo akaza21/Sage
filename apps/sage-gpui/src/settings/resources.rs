@@ -14,7 +14,7 @@ use super::ui::{
     card_row, card_section, card_surface, format_mb, icon_action_button, linear_card, metric_tiles,
     page_header_with_actions, utilization_bar,
 };
-use crate::loading::{SpinnerSize, render_spinner};
+use crate::loading::loading_line;
 use crate::theme::{SagePalette, ui_px};
 
 const MAX_DISPLAY_PROCESSES: usize = 12;
@@ -114,15 +114,8 @@ pub(super) fn render_resources(
         palette,
     ));
     let Some(snapshot) = view.resource_snapshot.as_ref() else {
-        let measuring = h_flex()
-            .gap(px(7.0))
-            .child(render_spinner(
-                "resources-measuring-spinner",
-                SpinnerSize::Sm,
-                palette.text_muted,
-                true,
-            ))
-            .child(muted_text(px(12.5), "Measuring usage…", palette));
+        let id = "resources-measuring-spinner";
+        let measuring = loading_line(id, "Measuring usage…", &palette);
         return page.child(linear_card(palette).child(card_row().child(measuring)));
     };
 

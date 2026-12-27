@@ -28,7 +28,7 @@ impl WorkbenchState {
                 Ok(()) => state.reload_bootstrap(),
                 Err(error) => {
                     let message = error.public_message();
-                    state.push_toast(format!("Couldn't rename this thread: {message}"), true);
+                    state.push_toast(format!("Could not rename this thread: {message}"), true);
                 }
             },
             cx,
@@ -203,7 +203,7 @@ impl WorkbenchState {
                         s.select_chat_in_project(&target_pid, move_cid, cx);
                     }
                     Err(err) => {
-                        s.push_toast(format!("Couldn't attach chat to project: {err}"), true)
+                        s.push_toast(format!("Could not attach chat to project: {err}"), true)
                     }
                 }
                 cx.notify();

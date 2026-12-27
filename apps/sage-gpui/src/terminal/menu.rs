@@ -4,6 +4,7 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::popover::{closing, popover_surface, render_anchored_popover};
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
@@ -149,7 +150,7 @@ pub(super) fn render_context_menu(
                 "Clear scrollback",
                 TerminalDock::clear_active,
             )
-            .icon(IconName::Delete),
+            .icon(AssetIcon::Trash),
         ],
     ];
     let close = closing(&cx.entity(), |dock| dock.context_menu_pos.take().is_some());
@@ -207,7 +208,7 @@ pub(super) fn render_paste_guard_bar(
                 .child(
                     h_flex()
                         .gap(px(6.0))
-                        .child(tinted_icon(IconName::CircleAlert, 13.0, palette.warning))
+                        .child(tinted_icon(IconName::TriangleAlert, 13.0, palette.warning))
                         .child(words(12.0, palette.text_primary, question)),
                 )
                 .child(

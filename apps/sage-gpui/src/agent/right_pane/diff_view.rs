@@ -7,6 +7,7 @@ use sage_domain::repository::FileChange;
 
 use crate::agent::widgets::open_in_editor_button;
 use crate::editor::diff_render::{DiffListChrome, render_diff_body};
+use crate::loading::loading_line;
 use crate::theme::{SagePalette, ui_px};
 
 use super::{AgentRightPane, notice_row};
@@ -57,7 +58,7 @@ pub(super) fn render_diff_panel(
                 .child(header_path),
         )
         .when(refreshing, |d| {
-            d.child(div().text_color(p.text_muted).child("Refreshing…"))
+            d.child(loading_line("rp-diff-refreshing", "Refreshing…", p))
         })
         .when_some(first_hunk, |d, h| {
             d.child(

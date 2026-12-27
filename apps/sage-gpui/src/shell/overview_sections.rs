@@ -16,10 +16,10 @@ use sage_acp_protocol::intent::session_event::SessionActivityState as ActivitySt
 use sage_ui_model::{SubagentIdentity, SubagentUiState};
 
 use super::overview_actions::{BgTaskStopAction, execute_stop_bg_task};
-use super::overview_parts::{counted_section, row_label, small_button};
+use super::overview_parts::{beside_name, counted_section, row_label, small_button};
 use crate::state::{LoadedChat, WorkbenchState};
 use crate::theme::{MONO_FONT_FAMILY, SagePalette, ui_px};
-use crate::ui::{tinted_icon, words};
+use crate::ui::{Status, status_mark, tinted_icon, words};
 
 #[derive(PartialEq)]
 pub(super) struct OverviewSubagent {
@@ -37,8 +37,8 @@ pub(super) struct OverviewSubagent {
 #[derive(PartialEq)]
 pub(super) struct OverviewBgTask {
     pub label: String,
-    pub status: String,
-    pub running: bool,
+    pub status: Status,
+    pub status_words: String,
     pub stop_action: Option<BgTaskStopAction>,
 }
 
@@ -62,28 +62,30 @@ pub(super) fn collect_bg_tasks(
         .collect();
     activities.sort_by_key(|activity| activity.state != ActivityState::Running);
     let activities = activities.into_iter().map(|activity| {
-        let status = match activity.state {
-            ActivityState::Running => {
-                (activity.progress.as_ref()).map_or("running", |progress| progress.as_str())
-            }
-            ActivityState::Completed => "done",
-            ActivityState::Failed => "failed",
-            ActivityState::Cancelled => "stopped",
+        let progress = activity.progress.as_ref();
+        let (status, status_words) = match activity.state {
+            ActivityState::Running => (
+                Status::Running,
+                progress.map_or("Running", |progress| progress.as_str()),
+            ),
+            ActivityState::Completed => (Status::Done, "Done"),
+            ActivityState::Failed => (Status::Failed, "Failed"),
+            ActivityState::Cancelled => (Status::Interrupted, "Stopped"),
         };
         let command = activity.command_line.as_ref().map(|line| line.as_str());
         let command = command.filter(|line| !line.trim().is_empty());
         let owner = owner.clone().filter(|_| activity.stoppable);
         OverviewBgTask {
             label: on_one_line(command.unwrap_or(activity.label.as_str())),
-            status: status.to_owned(),
-            running: activity.state == ActivityState::Running,
+            status,
+            status_words: status_words.to_owned(),
             stop_action: owner.map(|owner| BgTaskStopAction::Activity(owner, activity.key.clone())),
         }
     });
     let terminals = terminals.iter().map(|terminal| OverviewBgTask {
         label: on_one_line(&terminal.command),
-        status: "running".to_owned(),
-        running: true,
+        status: Status::Running,
+        status_words: "Running".to_owned(),
         stop_action: (owner.clone())
             .map(|owner| BgTaskStopAction::Terminal(owner, terminal.handle.clone())),
     });
@@ -105,11 +107,16 @@ pub(super) fn render_bg_tasks_section(
                 .text_color(palette.danger)
                 .on_click(move |_, _, cx| execute_stop_bg_task(&state, action.clone(), cx))
         });
-        let status_color = if task.running {
-            palette.accent_text
-        } else {
-            palette.text_dim
-        };
+        let status = beside_name(h_flex(), &task.status_words)
+            .debug_selector(move || format!("ov-bg-status-{idx}"))
+            .max_w(relative(0.4))
+            .gap(px(5.0))
+            .child(status_mark(task.status, &palette))
+            .child(
+                words(11.0, palette.text_secondary, task.status_words.clone())
+                    .min_w_0()
+                    .truncate(),
+            );
         h_flex()
             .h(px(26.0))
             .px(px(8.0))
@@ -117,16 +124,11 @@ pub(super) fn render_bg_tasks_section(
             .child(tinted_icon(AssetIcon::Terminal, 12.0, palette.text_muted))
             .child(
                 row_label(task.label.clone(), palette)
+                    .flex_auto()
                     .font_family(MONO_FONT_FAMILY)
                     .text_size(ui_px(11.5)),
             )
-            .child(
-                words(10.5, status_color, task.status.clone())
-                    .debug_selector(move || format!("ov-bg-status-{idx}"))
-                    .flex_shrink_0()
-                    .max_w(relative(0.4))
-                    .truncate(),
-            )
+            .child(status)
             .children(stop)
     });
     let section = counted_section("Background Tasks", tasks.len(), rows, palette)?;

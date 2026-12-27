@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, Div, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
     MouseButton, ParentElement as _, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred, div, hsla, point,
+    StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred, div, point,
     prelude::FluentBuilder as _, px, relative,
 };
 use gpui_base::FocusTrapElement as _;
@@ -203,7 +203,6 @@ pub fn over_window(
     if !focus.contains_focused(window, cx) {
         focus.focus(window, cx);
     }
-    let shade = if palette.is_dark { 0.80 } else { 0.50 };
     let size = window.viewport_size();
     let cancel: DialogAction = Rc::new(on_cancel);
     let on_escape = cancel.clone();
@@ -215,7 +214,7 @@ pub fn over_window(
         .flex()
         .items_center()
         .justify_center()
-        .bg(hsla(0.0, 0.0, 0.0, shade))
+        .bg(palette.dialog_shade())
         .on_mouse_down(MouseButton::Left, move |press, window, cx| {
             if press.click_count < 2 {
                 cancel(window, cx);

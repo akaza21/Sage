@@ -1,14 +1,18 @@
-use gpui::{AnyElement, App, Div, Entity, MouseButton, Stateful, div, prelude::*, px, relative};
+use gpui::{
+    AnyElement, App, Div, Entity, MouseButton, SharedString, Stateful, div, prelude::*, px,
+    relative,
+};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::chat::WorkbenchWindowMode;
 
+use crate::loading::{SpinnerSize, render_spinner};
 use crate::popover::{popover_surface, render_anchored_popover};
 use crate::state::{MessageAction, ToastMessage, WorkbenchState};
 use crate::theme::{SagePalette, ui_px};
-use crate::ui::{ghost_icon_button, picks, tinted_icon, words};
+use crate::ui::{NoticeTone, ghost_icon_button, picks, words};
 
 pub(crate) const MESSAGE_LIST_ID: &str = "message-list";
 
@@ -48,12 +52,13 @@ pub(super) fn message_card(
     palette: SagePalette,
 ) -> Stateful<Div> {
     let id = message.id;
-    let (icon, tint) = if message.in_progress {
-        (IconName::LoaderCircle, palette.accent)
+    let mark = if message.in_progress {
+        let spinner = SharedString::from(format!("{part}-spinner-{id}"));
+        render_spinner(spinner, SpinnerSize::Md, palette.accent, true)
     } else if message.is_error {
-        (IconName::CircleX, palette.danger)
+        NoticeTone::Failure.icon(16.0, &palette).into_any_element()
     } else {
-        (IconName::Info, palette.accent)
+        NoticeTone::Info.icon(16.0, &palette).into_any_element()
     };
     let buttons = message.action.map(|action| {
         let (run, other) = match &action {
@@ -103,7 +108,7 @@ pub(super) fn message_card(
         .items_start()
         .gap(px(8.0))
         .p(px(10.0))
-        .child(tinted_icon(icon, 16.0, tint).mt(px(3.0)).flex_shrink_0())
+        .child(div().mt(px(3.0)).flex_shrink_0().child(mark))
         .child(
             div()
                 .flex_1()

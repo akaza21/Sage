@@ -73,7 +73,7 @@ impl WorkbenchState {
                     for (thread, at) in &marks {
                         state.show_done(thread, at.is_none());
                     }
-                    state.push_toast(format!("Couldn't change these threads: {error}"), true);
+                    state.push_toast(format!("Could not change these threads: {error}"), true);
                     cx.notify();
                 });
             }

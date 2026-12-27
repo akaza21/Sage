@@ -9,7 +9,7 @@ use sage_git::blocks::BlockAction;
 use sage_git::diff::GitDiffScope;
 
 use crate::theme::{SagePalette, ui_px};
-use crate::ui::{first_click, ghost_icon_button, toast};
+use crate::ui::{NoticeTone, first_click, ghost_icon_button, toast};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use super::code_tab_bar::banner;
@@ -281,7 +281,7 @@ impl DiffTabView {
             .ghost()
             .label("Cancel")
             .on_click(cx.listener(|this, _, window, cx| this.close_question(window, cx)));
-        let question = banner(&question, palette.danger, [confirm, cancel], palette);
+        let question = banner(&question, NoticeTone::Warning, [confirm, cancel], palette);
         Some(
             div()
                 .track_focus(&self.question_focus)

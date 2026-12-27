@@ -15,7 +15,7 @@ use super::graph::subagent_graph;
 use super::layout::Layout;
 use super::table::{THREAD_ROW_PX, TableThread, thread_title};
 use crate::theme::{SagePalette, harness_mark, ui_px};
-use crate::ui::{fold_icon, icon_button, status_label, tinted_icon};
+use crate::ui::{fold_icon, icon_button, status_label, status_mark, tinted_icon};
 
 pub(super) struct RowLook {
     pub(super) layout: Layout,
@@ -67,7 +67,7 @@ impl ThreadsPage {
                 div()
                     .debug_selector(move || selector)
                     .flex_shrink_0()
-                    .child(status.icon(&palette))
+                    .child(status_mark(status, &palette))
             });
         row_shell(id, thread.spoken_title.clone(), THREAD_ROW_PX, look, cx)
             .border_b_1()
@@ -139,10 +139,7 @@ impl ThreadsPage {
                     .text_size(ui_px(12.0))
                     .text_color(palette.text_muted)
                     .map(|cell| match thread.status {
-                        Some(status) => {
-                            let id = SharedString::from(format!("thread-status-{id}"));
-                            cell.child(status_label(id, status, &palette))
-                        }
+                        Some(status) => cell.child(status_label(status, &palette)),
                         None => cell.child(thread.words_without_status),
                     })
             }))

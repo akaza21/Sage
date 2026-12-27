@@ -213,7 +213,7 @@ fn download_row_subtitle(row: &DownloadRowSnapshot) -> String {
         DownloadRowState::AwaitingSaveLocation => "Choose where to save…".to_owned(),
         DownloadRowState::Completed if row.file_missing => "Removed".to_owned(),
         DownloadRowState::Completed => format!("Completed · {}", format_bytes(row.received_bytes)),
-        DownloadRowState::Canceled => "Canceled".to_owned(),
+        DownloadRowState::Canceled => "Cancelled".to_owned(),
         DownloadRowState::Interrupted => "Interrupted".to_owned(),
         DownloadRowState::Error => row.error.clone().unwrap_or_else(|| "Failed".to_owned()),
     }

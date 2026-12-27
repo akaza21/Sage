@@ -54,6 +54,7 @@ pub(crate) use self::chat_pane::{STARTER_PROMPTS, Summary, SummaryBox, render_qu
 pub(crate) use self::composer::ComposerView;
 pub(crate) use self::composer::context_popover::{chat_context_usage, render_context_ring};
 pub use self::composer::dispatch::resolve_composer_slash_commands;
+pub(crate) use self::composer::model_menu_parts::cap_effort;
 pub use self::composer::outdated_banner::{OutdatedHarnessPrompt, outdated_harness_prompt_for};
 pub use self::composer::{
     FooterLayoutSpec, composer_bar_harnesses, ranked_slash_entries, resolve_footer_layout,

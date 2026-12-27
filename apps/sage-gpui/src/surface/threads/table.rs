@@ -89,7 +89,7 @@ impl TableThread {
             .thread_load_error(&self.row.thread.thread_id)
             .is_some()
         {
-            "Couldn't load the latest update".into()
+            "Could not load the latest update".into()
         } else if self.status == Some(Status::Running) {
             "Working…".into()
         } else {

@@ -6,7 +6,7 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
-use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use sage_domain::repository::FileChange;
 use sage_git::diff::GitDiffScope;
 use sage_repo_state::RefreshReason;
@@ -14,7 +14,7 @@ use sage_repo_state::RefreshReason;
 use crate::editor::diff_model::PreparedDiff;
 pub(super) use crate::runtime::ChatTurn;
 use crate::state::{WorkbenchState, prompt_open_project_folder};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::tinted_icon;
 
 use super::header_model::ChangeScope;
@@ -35,7 +35,7 @@ pub(super) fn search_pill(input: Input, icon_size: f32, p: &SagePalette) -> Div 
         .child(div().flex_1().min_w_0().child(input))
 }
 
-pub(super) fn empty_state(icon: IconName, msg: &'static str, p: &SagePalette) -> Div {
+pub(super) fn empty_state(icon: impl Into<Icon>, msg: &'static str, p: &SagePalette) -> Div {
     v_flex()
         .flex_1()
         .size_full()
@@ -44,14 +44,19 @@ pub(super) fn empty_state(icon: IconName, msg: &'static str, p: &SagePalette) ->
         .gap(px(8.0))
         .p(px(20.0))
         .child(tinted_icon(icon, 20.0, p.text_muted))
-        .child(div().text_xs().text_color(p.text_muted).child(msg))
+        .child(
+            div()
+                .text_size(ui_px(12.0))
+                .text_color(p.text_muted)
+                .child(msg),
+        )
 }
 
 pub(super) fn notice_row(msg: &str, p: &SagePalette) -> AnyElement {
     div()
         .px(px(12.0))
         .py(px(14.0))
-        .text_xs()
+        .text_size(ui_px(12.0))
         .text_color(p.text_muted)
         .child(msg.to_owned())
         .into_any_element()
@@ -291,7 +296,7 @@ pub(super) fn render_no_project_files_empty(
         .py(px(24.0))
         .child(
             div()
-                .text_xs()
+                .text_size(ui_px(12.0))
                 .text_color(p.text_muted)
                 .child("Open a project folder to browse files."),
         )

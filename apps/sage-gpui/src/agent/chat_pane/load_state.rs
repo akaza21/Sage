@@ -73,7 +73,7 @@ fn maybe_render_chat_load_state(
             true,
             render_load_error_box(
                 "chat-err",
-                format!("Couldn't load chat: {err}"),
+                format!("Could not load chat: {err}"),
                 palette,
                 make_retry(),
             ),

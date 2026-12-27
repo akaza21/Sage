@@ -43,7 +43,7 @@ impl HistoryPill {
                 palette.text_muted,
                 true,
             ),
-            PillMark::Failed => icon(IconName::CircleAlert, palette.warning).into_any_element(),
+            PillMark::Failed => icon(IconName::CircleAlert, palette.danger).into_any_element(),
             PillMark::Icon(name) => icon(name, palette.text_muted).into_any_element(),
         };
         let (selector, hover) = (self.id.clone(), palette.row_hover);
@@ -204,7 +204,7 @@ impl ChatPane {
             self.fetch_page(cursor.clone(), cx, move |pane, fetched| {
                 pane.earlier_turns.older.is_running = false;
                 let Some((page, view)) = fetched else {
-                    let error = "Couldn't load earlier turns";
+                    let error = "Could not load earlier turns";
                     return pane.earlier_turns.older.fail(error, Instant::now());
                 };
                 if !page.turns.as_slice().is_empty() {
@@ -237,7 +237,7 @@ impl ChatPane {
                 turns.newer.is_running = false;
                 let Some((page, view)) = fetched else {
                     turns.unloaded_newer_cursors.push(cursor);
-                    return (turns.newer).fail("Couldn't load newer turns", Instant::now());
+                    return (turns.newer).fail("Could not load newer turns", Instant::now());
                 };
                 turns.push_reloaded_newer_page(cursor, page, view);
                 turns.change = Some(WindowChange::AddedBelow);

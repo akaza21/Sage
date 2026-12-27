@@ -12,7 +12,7 @@ use sage_acp_store::{ItemContent, ItemProjection, TurnProjection};
 use super::approval::latest_pending_permission_item;
 use crate::state::{LoadedChat, PermissionTarget, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::{tinted_icon, words};
+use crate::ui::{Status, tinted_icon, words};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum RequestOutcome {
@@ -140,10 +140,12 @@ pub(super) fn render_resolved_permission_pill(
         return div().into_any_element();
     };
     let outcome = RequestOutcome::of(*state);
-    let dot = if outcome == RequestOutcome::Allowed {
-        palette.success
-    } else {
-        palette.text_muted
+    let mark = match outcome {
+        RequestOutcome::Allowed => tinted_icon(IconName::Check, 12.5, palette.success),
+        RequestOutcome::Declined | RequestOutcome::Cancelled => {
+            tinted_icon(IconName::Close, 12.5, palette.text_muted)
+        }
+        RequestOutcome::Waiting => Status::NeedsInput.icon(palette).size(px(12.5)),
     };
     let text = if *is_plan_approval {
         match outcome {
@@ -163,7 +165,7 @@ pub(super) fn render_resolved_permission_pill(
         .px(px(8.0))
         .gap(px(7.0))
         .items_center()
-        .child(div().size(px(6.0)).rounded_full().bg(dot).flex_shrink_0())
+        .child(mark.flex_shrink_0())
         .child(
             words(12.0, palette.text_muted, text)
                 .flex_1()

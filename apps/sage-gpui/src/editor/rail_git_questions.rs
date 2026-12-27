@@ -341,7 +341,12 @@ pub(super) fn render_question(
             .bg(background)
             .border_1()
             .border_color(border)
-            .child(div().text_xs().text_color(p.text_primary).child(text))
+            .child(
+                div()
+                    .text_size(ui_px(12.0))
+                    .text_color(p.text_primary)
+                    .child(text),
+            )
             .children(inputs)
             .child(
                 h_flex()

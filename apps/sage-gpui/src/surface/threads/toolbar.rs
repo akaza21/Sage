@@ -262,7 +262,7 @@ impl ThreadsPage {
         });
         let error = self.state.read(cx).thread_list().error();
         let hint = match error {
-            Some(error) => format!("Couldn't refresh threads: {error}"),
+            Some(error) => format!("Could not refresh threads: {error}"),
             None if self.board.shown => self.board_hint(),
             None => format!(
                 "Space to peek · Enter to open · {} to switch threads",

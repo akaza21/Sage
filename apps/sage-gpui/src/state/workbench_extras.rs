@@ -94,7 +94,7 @@ impl WorkbenchState {
 
     fn report_unsaved_setting(&mut self, saved: AppResult<()>, cx: &mut Context<Self>) {
         if let Err(error) = saved {
-            self.push_toast(format!("Couldn't save this setting: {error}"), true);
+            self.push_toast(format!("Could not save this setting: {error}"), true);
         }
         cx.notify();
     }

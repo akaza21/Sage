@@ -14,7 +14,7 @@ use sage_domain::resource::ResourceRef;
 use super::ChatSlot;
 use crate::state::WorkbenchState;
 use crate::theme::{SagePalette, active_conversation_width, ui_px};
-use crate::ui::{KeyboardStop as _, Named as _, ghost_icon_button, tinted_icon, words};
+use crate::ui::{KeyboardStop as _, Named as _, NoticeTone, ghost_icon_button, tinted_icon, words};
 
 pub(super) fn conversation_column() -> Div {
     div()
@@ -192,8 +192,7 @@ const BANNER_TEXT_WIDTH: f32 = 280.0;
 /// Calm editor/workbench banner strip (`surface_elevated` + soft semantic hairline).
 pub(crate) fn render_calm_banner_strip(
     message: String,
-    border_color: Hsla,
-    icon_color: Hsla,
+    tone: NoticeTone,
     actions: AnyElement,
     palette: &SagePalette,
 ) -> AnyElement {
@@ -206,7 +205,7 @@ pub(crate) fn render_calm_banner_strip(
         .gap_2()
         .bg(palette.surface_elevated)
         .border_b_1()
-        .border_color(border_color)
+        .border_color(tone.color(palette).opacity(0.30))
         .child(
             h_flex()
                 .flex_grow(1.0)
@@ -214,12 +213,12 @@ pub(crate) fn render_calm_banner_strip(
                 .min_w_0()
                 .items_center()
                 .gap(px(7.0))
-                .child(tinted_icon(IconName::CircleAlert, 13.0, icon_color).flex_shrink_0())
+                .child(tone.icon(13.0, palette))
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .text_xs()
+                        .text_size(ui_px(12.0))
                         .text_color(palette.text_primary)
                         .child(message),
                 ),

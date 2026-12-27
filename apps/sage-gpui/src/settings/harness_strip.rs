@@ -73,7 +73,7 @@ pub(super) fn render_inline_strip(
                     .rounded(px(7.0))
                     .bg(palette.danger_surface)
                     .child(
-                        Icon::new(IconName::TriangleAlert)
+                        Icon::new(IconName::CircleAlert)
                             .xsmall()
                             .text_color(palette.danger),
                     )

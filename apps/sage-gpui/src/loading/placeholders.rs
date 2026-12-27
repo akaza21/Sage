@@ -1,13 +1,14 @@
 //! Shared delayed-loading skeleton, load-failure retry card, and sending button pill (`P2-4`, `P2-5`).
 
 use gpui::{
-    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled, div, px,
+    AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    SharedString, Styled as _, px,
 };
-use gpui_component::{h_flex, v_flex};
+use gpui_component::{IconName, h_flex, v_flex};
 
 use super::{DelayedPhase, SpinnerSize, render_list_skeleton_view, render_spinner};
 use crate::theme::{SagePalette, ui_px};
+use crate::ui::{CanDisable, action_button, marked_button, words};
 
 pub type RetryCallback = Box<dyn Fn(&mut App) + 'static>;
 
@@ -65,25 +66,8 @@ pub fn render_delayed_loading_box_with_key(
             .debug_selector(move || format!("{id}-slow"))
             .gap(px(8.0))
             .items_center()
-            .text_xs()
-            .text_color(palette.text_muted)
-            .child("Taking longer than usual…");
-        if let Some(retry) = on_retry {
-            row = row.child(
-                div()
-                    .id(SharedString::from(format!("{id}-retry")))
-                    .debug_selector(move || format!("{id}-retry"))
-                    .px(px(8.0))
-                    .py(px(2.0))
-                    .rounded(px(5.0))
-                    .border_1()
-                    .border_color(palette.hairline)
-                    .cursor_pointer()
-                    .text_color(palette.text_secondary)
-                    .on_click(move |_, _, cx| retry(cx))
-                    .child("Retry"),
-            );
-        }
+            .child(words(12.0, palette.text_muted, "Taking longer than usual…"));
+        row = row.children(on_retry.map(|retry| retry_button(id, palette, retry)));
         col = col.child(row);
     }
     col.into_any_element()
@@ -96,30 +80,44 @@ pub fn render_load_error_box(
     palette: SagePalette,
     on_retry: Option<RetryCallback>,
 ) -> AnyElement {
-    let mut col = v_flex()
+    v_flex()
         .w_full()
+        .items_start()
         .gap(px(8.0))
-        .child(div().text_xs().text_color(palette.danger).child(message));
-    if let Some(retry) = on_retry {
-        col = col.child(
-            div()
-                .id(SharedString::from(format!("{id}-retry")))
-                .w(px(68.0))
-                .h(px(26.0))
-                .rounded(px(6.0))
-                .border_1()
-                .border_color(palette.hairline_strong)
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .text_xs()
-                .text_color(palette.text_primary)
-                .on_click(move |_, _, cx| retry(cx))
-                .child("Retry"),
-        );
-    }
-    col.into_any_element()
+        .child(words(12.0, palette.danger, message))
+        .children(on_retry.map(|retry| retry_button(id, palette, retry)))
+        .into_any_element()
+}
+
+fn retry_button(id: &str, palette: SagePalette, retry: RetryCallback) -> CanDisable {
+    let id = format!("{id}-retry");
+    let icon = IconName::RefreshCw;
+    action_button(id, "Retry", icon, false, palette, move |_, _, cx| retry(cx))
+}
+
+/// One line that waits: the ring beside words that end in `…`.
+pub fn loading_line(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    palette: &SagePalette,
+) -> Div {
+    let color = palette.text_muted;
+    h_flex()
+        .gap(px(6.0))
+        .child(render_spinner(id, SpinnerSize::Xs, color, true))
+        .child(words(12.0, color, text.into()).min_w_0())
+}
+
+/// An [`action_button`] whose own action runs: the ring takes the place of its icon.
+pub fn busy_button(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    palette: SagePalette,
+) -> CanDisable {
+    let id = id.into();
+    let spinner = SharedString::from(format!("{id}-spinner"));
+    let ring = render_spinner(spinner, SpinnerSize::Xs, palette.text_muted, true);
+    marked_button(id, label.into(), ring, true, palette, |_, _, _| {})
 }
 
 /// Renders a disabled primary-accent `"Sending…"` pill with the shared `Xs` spinner (`P2-4`).
