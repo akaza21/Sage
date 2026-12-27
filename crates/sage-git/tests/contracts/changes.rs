@@ -353,8 +353,23 @@ fn the_last_commit_is_amended_or_undone_only_until_it_is_pushed() {
     sync().unwrap();
     assert_eq!(git(&["rev-parse", "origin/main"]), ahead);
     git(&["reset", "-q", "--hard", &pushed]);
+    repository.write("b.txt", "mine\n");
+    let overlaps = pull(&repository.run(pull_fast_forward(ws)).unwrap_err());
+    assert!(
+        overlaps.contains("Commit or stash your changes first"),
+        "{overlaps}"
+    );
+    assert_eq!(
+        (head(), repository.read("b.txt")),
+        (pushed.clone(), "mine\n".into())
+    );
+    fs::remove_file(repository.path("b.txt")).unwrap();
+    repository.write("a.txt", "edited\n");
+    repository.write("notes.txt", "new\n");
     sync().unwrap();
     assert_eq!(head(), ahead);
+    assert_eq!(repository.status(), " M a.txt\n?? notes.txt\n");
+    fs::remove_file(repository.path("notes.txt")).unwrap();
     git(&["reset", "-q", "--hard", &pushed]);
     write("d.txt");
     git(&["commit", "-q", "-m", "other"]);
