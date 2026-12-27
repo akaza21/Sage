@@ -39,6 +39,8 @@ use crate::ui::{line_width, toast};
 
 pub(super) const STILL_WORKING: &str = "Git is still working. Try again when it is done.";
 
+const NOT_SENT: &str = "The commit was not pushed, because you opened another project.";
+
 pub(super) struct CommitBox {
     pub(super) message: Entity<TextareaState>,
     pub(super) button_bounds: BoundsCell,
@@ -364,6 +366,7 @@ impl EditorRail {
         }
         let is_cut = is_root_truncated(root);
         let next = then.zip(push_remote(root));
+        let project = state.active_project.as_ref().map(|it| it.id.clone());
         let (done_root, committed_message) = (root_id.clone(), message.clone());
         let started = self.run_git(
             "Commit failed",
@@ -385,8 +388,14 @@ impl EditorRail {
             move |rail, left_out, cx| {
                 rail.say_left_out(left_out, cx);
                 rail.clear_used_message(&done_root, &committed_message, cx);
-                if let Some((transport, remote)) = next {
-                    rail.remote_transport(done_root, remote, transport, cx);
+                let open = rail.state.read(cx).active_project.as_ref();
+                let is_open = open.map(|it| &it.id) == project.as_ref();
+                match next {
+                    Some((transport, remote)) if is_open => {
+                        rail.remote_transport(done_root, remote, transport, cx);
+                    }
+                    Some(_) => toast(&rail.state, NOT_SENT, true, cx),
+                    None => {}
                 }
                 let what = if stage_all_first { "all" } else { "staged" };
                 rail.say(format!("Committed {what} changes"), cx);
