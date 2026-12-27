@@ -2,7 +2,7 @@
 //! replies (`BB18`, `P3-11`), volatile byte wiping for credential frames, and bounded per-session
 //! event queues (`W3`, `P2-3`).
 
-use sage_core::sync::lock;
+pub(super) use sage_core::sync::lock;
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};

@@ -36,12 +36,17 @@ pub(super) fn render_files_tree_context_menu(
     cx: &mut Context<AgentRightPane>,
 ) -> Option<AnyElement> {
     let target = pane.file_context_menu.clone()?;
-    let palette = pane.state.read(cx).palette();
+    let (palette, host_id, host_os) = {
+        let s = pane.state.read(cx);
+        (s.palette(), s.active_host_id(), s.active_host_os())
+    };
     let menu = ContextMenu::new(
         FILES_TREE_CTX_MENU_ID,
         target.position.into(),
         vec![system_file_rows(
             &pane.state,
+            host_id,
+            host_os,
             &target.project_id,
             &target.resource,
             target.is_dir,

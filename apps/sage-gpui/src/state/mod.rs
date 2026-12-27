@@ -23,6 +23,9 @@ mod editor_tabs;
 mod events;
 mod fork_rewind;
 pub use fork_rewind::SentPrompt;
+mod host_events;
+mod host_switching;
+mod hosts;
 mod layout;
 mod marked_done;
 mod messages;
@@ -35,6 +38,7 @@ mod open_requests;
 mod overview_ops;
 mod pending_send;
 mod pinned_request;
+pub(crate) mod remote_browser_mcp;
 mod repo_state_ops;
 pub mod scroll_memory;
 mod selection;
@@ -83,18 +87,15 @@ pub use composer::{
     resolve_harness_switch_access_mode,
 };
 pub use draft_ops::*;
-pub use editor_folders::{
-    EditorSide, EditorSideAt, ShownEditorSide, SideCommand, TabLanding, UnsavedFiles,
-};
-pub use layout::{
-    AGENT_RIGHT_PANE_MIN_PX, AGENT_SPLIT_CENTER_MIN_PX, AGENT_SPLIT_CHAT_MIN_PX, AgentLayoutPlan,
-    AgentRightPaneMode, resolve_agent_layout,
-};
+pub use editor_folders::*;
+pub use hosts::*;
+pub use layout::*;
 pub use messages::{MessageAction, MessageList, ToastMessage};
-pub use navigation::{prompt_clone_folder, prompt_open_project_folder};
+pub use navigation::{prompt_add_project_root, prompt_clone_folder, prompt_open_project_folder};
 pub use new_thread::*;
 pub use open_requests::*;
 pub use pending_send::*;
+pub use remote_browser_mcp::validate_desktop_external_url;
 pub use repo_state_ops::extract_github_pr_urls;
 pub use scroll_memory::{ChatScrollMemory, SavedChatScroll};
 pub use subagent_ops::SubagentTranscriptRequest;
@@ -105,6 +106,7 @@ pub use voice_ops::*;
 /// Root reactive workbench state shared across all GPUI seams.
 pub struct WorkbenchState {
     pub runtime: BackendRuntime,
+    pub hosts: HostRegistryState,
     pub window_mode: WorkbenchWindowMode,
     pub theme: UiTheme,
     pub dark_preset: DarkThemePreset,
@@ -181,6 +183,9 @@ pub struct WorkbenchState {
     pub(super) chat_right_pane_tabs: browser_tabs::ChatRightPaneTabs,
     pub browser_tabs: Vec<BrowserTabMeta>,
     pub next_browser_tab_id: u64,
+    pub(crate) browser_panes: remote_browser_mcp::BrowserPaneRegistry,
+    remote_browser_leases: HashMap<u64, remote_browser_mcp::RemoteBrowserLease>,
+    pub(super) pruned_project_tabs_hosts: HashSet<sage_host_protocol::id::HostId>,
     pub editor_pending_line: Option<(ResourceRef, Option<usize>)>,
     pub pending_focus_artifact: Option<PendingArtifactFocus>,
     pub pending_scroll_to_turn: Option<PendingChatJump>,
@@ -255,37 +260,28 @@ pub struct WorkbenchState {
 
 impl WorkbenchState {
     pub fn new(runtime: BackendRuntime) -> Self {
-        let (app_prefs, more_prefs, editor_init, flags) =
-            editor_options::startup_settings(&runtime);
-        let (appearance, device_prefs, sidebar_enrichment, rail_view) = app_prefs;
-        let (browser_prefs, agent_panel_prefs, surface_prefs, transcript_display) = more_prefs;
-        let (editor_settings, editor_setting_layers, done_chat_ids, planning) = editor_init;
-        let [sidebar_show_branches, keep_in_tray, onboarding_completed] = flags;
-        let dark_preset = DarkThemePreset::from_preset_str(&appearance.dark_theme.preset);
-        let provider_usage = runtime.provider_usage();
-        let composer_plan_modes = planning.into_iter().map(|chat| (chat, true)).collect();
-        let layout = Self::load_initial_layout(&runtime);
-        let (starred_models, harness_models_cache) = Self::load_persisted_models(&runtime);
+        let p = hosts::InitialPrefs::load(&runtime);
         let mut this = Self {
-            surface_prefs,
-            transcript_display,
-            editor_settings,
-            onboarding_completed,
-            sidebar_show_branches,
+            hosts: HostRegistryState::load(&runtime),
+            surface_prefs: p.surface_prefs,
+            transcript_display: p.transcript_display,
+            editor_settings: p.editor_settings,
+            onboarding_completed: p.onboarding_completed,
+            sidebar_show_branches: p.sidebar_show_branches,
             runtime,
-            window_mode: layout.window_mode,
-            theme: appearance.theme,
-            dark_preset,
-            provider_usage,
-            device_prefs,
-            sidebar_enrichment,
-            disabled_harnesses: appearance.disabled_harnesses,
+            window_mode: p.layout.window_mode,
+            theme: p.appearance.theme,
+            dark_preset: p.dark_preset,
+            provider_usage: p.provider_usage,
+            device_prefs: p.device_prefs,
+            sidebar_enrichment: p.sidebar_enrichment,
+            disabled_harnesses: p.appearance.disabled_harnesses,
             chat_pull_requests: HashMap::new(),
             pr_revision: 0,
             subagent_stack: Vec::new(),
             right_pane_subagents: RightPaneSubagents::default(),
-            overview_open: agent_panel_prefs.overview_default_open,
-            agent_panel_prefs,
+            overview_open: p.agent_panel_prefs.overview_default_open,
+            agent_panel_prefs: p.agent_panel_prefs,
             editor_origin: None,
             lightbox: None,
             return_thread: None,
@@ -296,7 +292,7 @@ impl WorkbenchState {
             pinned_apps_unreadable: false,
             hovered_rail_pinned_app: None,
             composer_drafts: HashMap::new(),
-            composer_plan_modes,
+            composer_plan_modes: p.composer_plan_modes,
             projects: Vec::new(),
             bootstrap_loaded: false,
             bootstrap_error: None,
@@ -314,8 +310,8 @@ impl WorkbenchState {
             chat_selections: HashMap::new(),
             pending_sends: HashMap::new(),
             pending_send_turns: HashMap::new(),
-            harness_models_cache,
-            starred_models,
+            harness_models_cache: p.harness_models_cache,
+            starred_models: p.starred_models,
             models_fetch_tasks: HashMap::new(),
             models_auto_attempted: HashSet::new(),
             repositories: repo_state_ops::empty_repo_status(),
@@ -326,25 +322,28 @@ impl WorkbenchState {
             editor_review: EditorReviewState::default(),
             editor_chat_place: editor_chat::EditorChatPlace::HIDDEN,
             sidebar_collapsed: false,
-            agent_sidebar_width: layout.agent_sidebar_width,
-            agent_right_pane_width: layout.agent_right_pane_width,
-            agent_overview_percent: layout.agent_overview_percent,
-            editor_tool_rail_width: layout.editor_tool_rail_width,
-            editor_panel_height: layout.editor_panel_height,
+            agent_sidebar_width: p.layout.agent_sidebar_width,
+            agent_right_pane_width: p.layout.agent_right_pane_width,
+            agent_overview_percent: p.layout.agent_overview_percent,
+            editor_tool_rail_width: p.layout.editor_tool_rail_width,
+            editor_panel_height: p.layout.editor_panel_height,
             surface_page: SurfacePage::Now,
-            sidebar_show_timestamps: rail_view.show_timestamps,
-            sidebar_show_badges: rail_view.show_status_badges,
-            sidebar_auto_pin: rail_view.auto_pin,
-            done_chat_ids,
+            sidebar_show_timestamps: p.rail_view.show_timestamps,
+            sidebar_show_badges: p.rail_view.show_status_badges,
+            sidebar_auto_pin: p.rail_view.auto_pin,
+            done_chat_ids: p.done_chat_ids,
             undo_archive: None,
-            right_pane_open: layout.right_pane_open,
-            right_pane_expanded: layout.right_pane_expanded,
+            right_pane_open: p.layout.right_pane_open,
+            right_pane_expanded: p.layout.right_pane_expanded,
             right_pane_follow_latest: true,
             right_pane_lens: RightPaneLens::NewTab,
             right_pane_tabs: Vec::new(),
             chat_right_pane_tabs: Default::default(),
             browser_tabs: Vec::new(),
             next_browser_tab_id: 1,
+            browser_panes: Default::default(),
+            remote_browser_leases: HashMap::new(),
+            pruned_project_tabs_hosts: HashSet::new(),
             editor_pending_line: None,
             pending_focus_artifact: None,
             pending_scroll_to_turn: None,
@@ -367,9 +366,9 @@ impl WorkbenchState {
             git_revision: 0,
             explorer_revision: 0,
             editor_save_revision: 0,
-            editor_setting_layers,
+            editor_setting_layers: p.editor_setting_layers,
             project_switch_gen: 0,
-            browser_prefs,
+            browser_prefs: p.browser_prefs,
             editor_settings_revision: 0,
             active_file_line_col: (1, 1),
             nav_history: Vec::new(),
@@ -380,7 +379,7 @@ impl WorkbenchState {
             pending_terminal_command: None,
             overlay: None,
             confirm_quit_running: 0,
-            keep_in_tray,
+            keep_in_tray: p.keep_in_tray,
             requested_settings_section: None,
             requested_browser_target: None,
             settings_section_rev: 0,

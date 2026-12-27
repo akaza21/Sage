@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::Context;
+use sage_host_protocol::id::{HostId, RemotePath};
 
 use super::{MAX_TOASTS, WorkbenchState};
 
@@ -14,6 +15,7 @@ const MAX_MESSAGES: usize = 50;
 pub enum MessageAction {
     Cancel(Arc<AtomicBool>),
     OpenFolder(PathBuf),
+    OpenRemoteFolder(HostId, RemotePath),
     OpenWorktree(PathBuf),
     StartThreadIn(PathBuf),
     OpenChat { project_id: String, chat_id: String },
@@ -168,6 +170,10 @@ impl WorkbenchState {
             MessageAction::OpenFolder(folder) | MessageAction::OpenWorktree(folder) => {
                 self.forget_message(id, cx);
                 self.open_new_folder(folder, cx);
+            }
+            MessageAction::OpenRemoteFolder(host_id, folder) => {
+                self.forget_message(id, cx);
+                self.open_remote_folder_path(*host_id, folder.clone(), cx);
             }
             MessageAction::StartThreadIn(folder) => {
                 self.forget_message(id, cx);

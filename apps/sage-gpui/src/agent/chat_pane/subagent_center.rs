@@ -11,19 +11,26 @@ use crate::state::{SubagentTranscriptView, WorkbenchState};
 use crate::theme::{SagePalette, harness_mark};
 use crate::ui::{outlined_button, picks, subagent_status_label, words};
 
-fn subagent_facts<'a>(
-    view: &'a SubagentTranscriptView,
-    state: &'a WorkbenchState,
-) -> impl Iterator<Item = &'a str> {
+fn subagent_facts(view: &SubagentTranscriptView, state: &WorkbenchState) -> Vec<String> {
+    let host_id = state.active_host_id();
+    let host_label = if state.is_host_connected(&host_id) {
+        state.host_display_name(&host_id)
+    } else {
+        format!("{} (offline)", state.host_display_name(&host_id))
+    };
     let detail = if view.stalled && view.ui_state.is_active() {
         Some("No output for 2m")
     } else {
         view.state_reason.as_deref()
     };
-    [state.local_device_name(), "Read only"]
-        .into_iter()
-        .chain(view.identity.model_display_name.as_deref())
-        .chain(detail.filter(|detail| !detail.trim().is_empty()))
+    let mut out = vec![host_label, "Read only".to_owned()];
+    if let Some(model) = view.identity.model_display_name.as_deref() {
+        out.push(model.to_owned());
+    }
+    if let Some(d) = detail.filter(|d| !d.trim().is_empty()) {
+        out.push(d.to_owned());
+    }
+    out
 }
 
 pub(super) fn subagent_tab_header(
@@ -32,7 +39,7 @@ pub(super) fn subagent_tab_header(
     palette: &SagePalette,
     cx: &App,
 ) -> AnyElement {
-    let facts: Vec<_> = subagent_facts(view, state.read(cx)).collect();
+    let facts = subagent_facts(view, state.read(cx));
     let status_id = SharedString::from(format!("subagent-tab-status-{}", view.child_thread_id));
     h_flex()
         .debug_selector(|| "subagent-tab-header".into())
@@ -61,11 +68,11 @@ pub(super) fn subagent_heading(
     let s = state.read(cx);
     let project = s.active_project.as_ref();
     let project = project.filter(|_| !s.is_active_project_private());
-    let facts: Vec<_> = project
-        .map(|project| project.name.as_str())
-        .into_iter()
-        .chain(subagent_facts(view, s))
-        .collect();
+    let mut facts = Vec::new();
+    if let Some(p) = project {
+        facts.push(p.name.clone());
+    }
+    facts.extend(subagent_facts(view, s));
     let status_id = SharedString::from(format!("subagent-status-{}", view.child_thread_id));
     v_flex()
         .debug_selector(|| "subagent-heading".into())

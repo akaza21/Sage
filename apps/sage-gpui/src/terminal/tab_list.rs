@@ -26,8 +26,9 @@ struct TabName {
 
 impl TerminalDock {
     fn shown_tab_ids(&self) -> Vec<usize> {
+        let host_id = self.active_host_id();
         let project = self.active_project_key();
-        let tabs = self.registry.tabs_of(&project);
+        let tabs = self.registry.tabs_of_host(host_id, &project);
         tabs.map(|slot| slot.tab_id).collect()
     }
 

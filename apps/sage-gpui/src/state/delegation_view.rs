@@ -88,11 +88,15 @@ impl WorkbenchState {
     }
 
     /// Synchronously refreshes delegated subthreads for `(project_id, parent_chat_id)`
-    /// (used in bootstrap and contract tests; UI events prefer the async variant below).
+    /// (local-only / contract tests; remote UI paths use `refresh_delegated_subthreads_async`).
     pub fn refresh_delegated_subthreads(&mut self, project_id: &str, parent_chat_id: &str) {
-        let rows = self
-            .runtime
-            .list_delegated_subthreads(project_id, parent_chat_id);
+        let host_id = self.active_host_id();
+        if host_id.is_remote() {
+            return;
+        }
+        let rows =
+            self.runtime
+                .list_delegated_subthreads_for_host(host_id, project_id, parent_chat_id);
         self.apply_delegated_subthreads(parent_chat_id, rows);
     }
 
@@ -112,21 +116,28 @@ impl WorkbenchState {
             return;
         };
         let rt = self.runtime.clone();
+        let host_id = self.active_host_id();
         let pid = project_id.clone();
         let cid = parent_chat_id.clone();
         cx.spawn(async move |this, cx| {
             let fetch_pid = pid.clone();
             let fetch_cid = cid.clone();
-            let rows = cx
-                .background_executor()
-                .spawn(async move { rt.list_delegated_subthreads(&fetch_pid, &fetch_cid) })
-                .await;
+            let rows = if host_id.is_local() {
+                cx.background_executor()
+                    .spawn(async move {
+                        rt.list_delegated_subthreads_for_host(host_id, &fetch_pid, &fetch_cid)
+                    })
+                    .await
+            } else {
+                rt.list_delegated_subthreads_on_host(host_id, &fetch_pid, &fetch_cid)
+                    .await
+            };
             let _ = this.update(cx, |state, cx| {
                 let (is_latest, follow_up) = state
                     .right_pane_subagents
                     .delegated
                     .finish_load(&cid, req_gen);
-                if is_latest {
+                if is_latest && state.active_host_id() == host_id {
                     state.apply_delegated_subthreads(&cid, rows);
                     state.projection_revision = state.projection_revision.wrapping_add(1);
                     cx.notify();
@@ -221,7 +232,8 @@ impl WorkbenchState {
         let Some(project_id) = self.resolve_parent_project_id(parent_chat_id) else {
             return;
         };
-        self.runtime.approve_delegated_spawn_async(
+        self.runtime.approve_subthread_for_host(
+            self.host_id_for_chat(parent_chat_id),
             project_id,
             parent_chat_id.to_owned(),
             child_chat_id.to_owned(),
@@ -240,7 +252,8 @@ impl WorkbenchState {
         let Some(project_id) = self.resolve_parent_project_id(parent_chat_id) else {
             return;
         };
-        self.runtime.decline_delegated_spawn_async(
+        self.runtime.decline_subthread_for_host(
+            self.host_id_for_chat(parent_chat_id),
             project_id,
             parent_chat_id.to_owned(),
             child_chat_id.to_owned(),
@@ -258,7 +271,8 @@ impl WorkbenchState {
         let Some(project_id) = self.resolve_parent_project_id(parent_chat_id) else {
             return;
         };
-        self.runtime.cancel_delegated_subthread_async(
+        self.runtime.cancel_subthread_for_host(
+            self.host_id_for_chat(parent_chat_id),
             project_id,
             parent_chat_id.to_owned(),
             child_chat_id.to_owned(),

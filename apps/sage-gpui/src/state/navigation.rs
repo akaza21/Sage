@@ -6,23 +6,20 @@ use std::sync::Arc;
 
 use gpui::{App, Context, Entity};
 use sage_domain::resource::ResourceRef;
-use sage_repo_state::RefreshReason;
+use sage_host_protocol::id::{HostId, RemotePath};
 
 mod clone_repository;
 mod project_switch;
+mod remote_folders;
+mod remote_ops;
 
 pub use clone_repository::prompt_clone_folder;
+pub use remote_folders::{prompt_add_project_root, prompt_open_project_folder};
+pub(in crate::state) use remote_ops::RemoteProjectOpQueue;
 
 use crate::native_dialog::ask_for_path;
 
-use super::{LoadedChat, RightPaneLens, WorkbenchState, WorkbenchWindowMode};
-
-/// Opens a native folder picker and registers the chosen directory as a Sage project.
-pub fn prompt_open_project_folder(state: Entity<WorkbenchState>, cx: &mut App) {
-    pick_folder(state, "Open project folder", cx, |state, folder, cx| {
-        state.open_new_folder_async(folder, cx);
-    });
-}
+use super::{LoadedChat, RightPaneLens, WorkbenchState};
 
 pub(super) fn pick_folder(
     state: Entity<WorkbenchState>,
@@ -166,8 +163,27 @@ impl WorkbenchState {
 
     pub fn open_new_folder_async(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
         let (from_surface, attach_private, shown) = self.open_folder_context();
+        let host_id = self.active_host_id();
+        if host_id.is_remote() {
+            let Ok(remote_folder) = RemotePath::new(folder.to_string_lossy().into_owned()) else {
+                self.push_toast("Open folder failed: invalid folder path.", true);
+                cx.notify();
+                return;
+            };
+            self.spawn_remote_open_folder(
+                host_id,
+                remote_folder,
+                folder.display().to_string(),
+                from_surface,
+                cx,
+            );
+            return;
+        }
         self.project_switch_gen = self.project_switch_gen.wrapping_add(1);
+        self.async_refresh.local_project_switch_gen =
+            self.async_refresh.local_project_switch_gen.wrapping_add(1);
         let generation = self.project_switch_gen;
+        let local_gen = self.async_refresh.local_project_switch_gen;
         let rt = self.runtime.clone();
         let ticket = Arc::new(rt.begin_project_switch());
         let ticket_bg = Arc::clone(&ticket);
@@ -183,17 +199,32 @@ impl WorkbenchState {
                 })
                 .await;
             let _ = this.update(cx, |state, cx| {
-                if state.project_switch_gen == generation
-                    && let Some(res) = result.transpose()
+                if state.active_host_id() != HostId::Local {
+                    if state.async_refresh.local_project_switch_gen == local_gen
+                        && let Ok(Some((snap, _))) = result
+                    {
+                        state.store_background_bootstrap_snapshot(HostId::Local, snap);
+                        state.ensure_thread_list(cx);
+                        cx.notify();
+                    }
+                    return;
+                }
+                if state.project_switch_gen == generation {
+                    if let Some(res) = result.transpose() {
+                        state.finish_open_new_folder(
+                            &folder,
+                            from_surface,
+                            attach_private,
+                            shown.as_deref(),
+                            res,
+                            cx,
+                        );
+                        cx.notify();
+                    }
+                } else if state.async_refresh.local_project_switch_gen == local_gen
+                    && let Ok(Some((snap, _))) = result
                 {
-                    state.finish_open_new_folder(
-                        &folder,
-                        from_surface,
-                        attach_private,
-                        shown.as_deref(),
-                        res,
-                        cx,
-                    );
+                    state.apply_bootstrap_snapshot_with_cx(snap, None, cx);
                     cx.notify();
                 }
             });
@@ -207,7 +238,25 @@ impl WorkbenchState {
         cx: &mut Context<Self>,
     ) -> Option<String> {
         let (from_surface, attach_private, shown) = self.open_folder_context();
+        let host_id = self.active_host_id();
+        if host_id.is_remote() {
+            let Ok(remote_folder) = RemotePath::new(folder.to_string_lossy().into_owned()) else {
+                self.push_toast("Open folder failed: invalid folder path.", true);
+                cx.notify();
+                return None;
+            };
+            self.spawn_remote_open_folder(
+                host_id,
+                remote_folder,
+                folder.display().to_string(),
+                from_surface,
+                cx,
+            );
+            return None;
+        }
         self.project_switch_gen = self.project_switch_gen.wrapping_add(1);
+        self.async_refresh.local_project_switch_gen =
+            self.async_refresh.local_project_switch_gen.wrapping_add(1);
         cx.notify();
         let ticket = self.runtime.begin_project_switch();
         let result = self
@@ -224,57 +273,6 @@ impl WorkbenchState {
         )
     }
 
-    fn open_folder_context(&self) -> (bool, Option<String>, Option<String>) {
-        let from_surface = self.window_mode == WorkbenchWindowMode::Surface;
-        let attach_private = (!from_surface && self.is_active_project_private())
-            .then(|| self.active_chat_id.clone())
-            .flatten()
-            .filter(|cid| {
-                self.chat_pages
-                    .get(cid)
-                    .is_none_or(|l| l.page.sessions.as_slice().is_empty())
-            });
-        (
-            from_surface,
-            attach_private,
-            self.active_project.as_ref().map(|p| p.id.clone()),
-        )
-    }
-
-    fn finish_open_new_folder(
-        &mut self,
-        folder: &Path,
-        from_surface: bool,
-        attach_private: Option<String>,
-        shown: Option<&str>,
-        result: sage_core::error::AppResult<(
-            sage_domain::project::BootstrapSnapshot,
-            Option<String>,
-        )>,
-        cx: &mut Context<Self>,
-    ) -> Option<String> {
-        let (snap, new_pid) = match result {
-            Ok(res) => res,
-            Err(err) => {
-                self.push_toast(format!("Open folder failed: {err}"), true);
-                return None;
-            }
-        };
-        if let (Some(cid), Some(_)) = (attach_private, new_pid.as_deref()) {
-            self.apply_bootstrap_snapshot_with_cx(snap, Some(cid), cx);
-        } else if new_pid.as_deref() != shown {
-            self.active_chat_id = None;
-            self.apply_bootstrap_snapshot_with_cx(snap, None, cx);
-        }
-        if from_surface {
-            self.choose_new_thread_project(new_pid.as_deref(), cx);
-        } else if let Some(pid) = &new_pid {
-            self.refresh_repo_state(pid, RefreshReason::ProjectActivated);
-        }
-        self.push_toast(format!("Opened {}", folder.display()), false);
-        new_pid
-    }
-
     pub fn set_done(&mut self, chat_id: &str, done: bool, cx: &mut Context<Self>) {
         self.show_done(chat_id, done);
         self.changed_done_by_hand(chat_id);
@@ -288,6 +286,11 @@ impl WorkbenchState {
         let Some(undo) = self.undo_archive.take() else {
             return;
         };
+        let host_id = self.host_id_for_chat(&undo.chat_id);
+        if host_id.is_remote() {
+            self.spawn_remote_restore_archived(host_id, undo, cx);
+            return;
+        }
         let restore_gen = self.next_archive_restore_gen();
         let switch_gen = self.project_switch_gen;
         let started_during_switch = self.runtime.has_project_switch_in_flight();
@@ -307,7 +310,14 @@ impl WorkbenchState {
                 match res {
                     Ok((snap, title)) => {
                         let switch_in_flight = state.runtime.has_project_switch_in_flight();
-                        if !switch_in_flight {
+                        if state.active_host_id() != HostId::Local {
+                            if !switch_in_flight {
+                                state.store_background_bootstrap_snapshot(HostId::Local, snap);
+                            } else {
+                                state.hosts.workspaces.entry_mut(HostId::Local).rail_dirty = true;
+                            }
+                            state.ensure_thread_list(cx);
+                        } else if !switch_in_flight {
                             if started_during_switch || state.project_switch_gen != switch_gen {
                                 state.reload_bootstrap_async(None, cx);
                             } else {
@@ -349,7 +359,8 @@ impl WorkbenchState {
         message: impl Into<String>,
         cx: &mut Context<Self>,
     ) {
-        self.runtime.spawn_refresh_harnesses_and_caches();
+        self.runtime
+            .discover_harnesses_for_host(self.active_host_id(), true);
         if !self.is_in_progress(self.async_refresh.harness_toast_id) {
             let id = self.push_progress_toast(message, cx);
             self.async_refresh.harness_toast_id = Some(id);
@@ -358,7 +369,7 @@ impl WorkbenchState {
 
     /// Starts manual provider usage refresh with one reusable progress toast slot (`P2-6`).
     pub fn start_quota_refresh_with_toast(&mut self, cx: &mut Context<Self>) {
-        self.runtime.spawn_quota_probe();
+        self.runtime.probe_quota_for_host(self.active_host_id());
         if !self.is_in_progress(self.async_refresh.quota_toast_id) {
             let id = self.push_progress_toast("Refreshing provider usage…", cx);
             self.async_refresh.quota_toast_id = Some(id);

@@ -337,7 +337,7 @@ fn replace<T: Clone + PartialEq>(slot: &mut Option<T>, value: Option<&T>) -> boo
     true
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionSurfaceView {
     pub activities: Vec<SessionActivityView>,
@@ -349,17 +349,17 @@ pub struct SessionSurfaceView {
     pub undo_turn: Option<crate::contract::SageTurnId>,
     /// Undo removes the turn from the conversation only; its file changes
     /// stay.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub undo_keeps_files: bool,
     /// The session previews file rewinds, so Undo restores files only after
     /// the same dry run and conflict check as Rewind.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub undo_previews_files: bool,
 }
 
 /// Its key is a digest of the harness's
 /// id, which stays in native code.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionActivityView {
     pub key: String,

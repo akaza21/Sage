@@ -1,269 +1,117 @@
-//! Project and chat SQLite lifecycle operations (create, switch, pin, rename, archive, move).
+//! Thin delegating facade for projects, chats, artifacts, harness discovery, and overrides.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::atomic::Ordering;
-use std::sync::{Arc, MutexGuard};
+use std::sync::MutexGuard;
 
-use sage_acp_protocol::contract::{SageChatId, SageProjectId};
-use sage_acp_store::load_chat_statuses;
-use sage_core::error::{AppError, AppResult};
-use sage_core::sync::lock;
-use sage_domain::chat::{ChatLifecycleRequest, MoveChatRequest, PinChatRequest, RenameChatRequest};
+use sage_acp_core::CustomAcpAgent;
+use sage_acp_protocol::contract::SageChatId;
+use sage_core::artifacts::{
+    ArtifactAnnotation, ArtifactRecord, ArtifactSummary, CreateAnnotationInput, CreateArtifactInput,
+};
+use sage_core::error::AppResult;
+use sage_domain::chat::{PinChatRequest, RenameChatRequest};
 use sage_domain::project::BootstrapSnapshot;
 use sage_domain::resource::ResourceRef;
-use sage_ui_model::{ChatRailStatusViewModel, project_chat_status};
+use sage_host_protocol::id::HostId;
+use sage_host_protocol::rpc::{ArtifactOpRequest, HostRequest};
+use sage_ui_model::ChatRailStatusViewModel;
 use sage_workbench_store::{
-    ArchivedChatDeleteStore, ArchivedThreadChat, ChatArchiveStore, ChatCreateStore,
-    EditorBufferStore, ProjectCreateStore, ProjectRegistryStore, SavedEditorTabs, WorkbenchStore,
-    is_archived_chat,
+    CustomAcpAgentDraft, EditorBufferStore as _, HarnessOverride, ProjectRegistryStore as _,
+    SavedEditorTabs,
 };
 
-use super::BackendRuntime;
-use super::worktrees::folder_key;
+use super::host_router_workspace::remote_unsupported;
+use super::{BackendRuntime, HarnessSignInAction, VerifiedHarnessBinary};
 
 impl BackendRuntime {
     pub(crate) fn load_rail_statuses(
         &self,
         chats: impl IntoIterator<Item = (String, Vec<SageChatId>)>,
     ) -> HashMap<String, ChatRailStatusViewModel> {
-        chats
-            .into_iter()
-            .filter_map(|(project, ids)| {
-                let project = SageProjectId::parse(&project).ok()?;
-                load_chat_statuses(self.database(), project, ids).ok()
-            })
-            .flatten()
-            .map(|status| {
-                let view = project_chat_status(status);
-                (view.status.chat_id.as_str().to_owned(), view.rail)
-            })
-            .collect()
+        self.inner.engine.load_rail_statuses(chats)
     }
 
-    /// Synchronizes `AcpService` (including `ProjectionNotifier.active_project`) whenever the
-    /// active project in SQLite changes, so live projection events are never suppressed or
-    /// tripped into `TupleContention` across multi-project switches.
     pub fn sync_active_project_to_acp(&self) {
-        while let Ok(Some(active)) = self.inner.database.active_project_id() {
-            let mut guard = lock(&self.inner.last_acp_project_id);
-            if guard.as_deref() == Some(active.as_str()) {
-                return;
-            }
-            let Ok(pid) = sage_acp_protocol::contract::SageProjectId::parse(&active) else {
-                return;
-            };
-            if self.inner.acp.project_switched(&pid).is_err() {
-                return;
-            }
-            self.inner.acp.acknowledge_projection_bootstrap();
-            *guard = Some(active);
-        }
+        self.inner.engine.sync_active_project_to_acp();
     }
 
     pub fn set_shown_chats(&self, chat_ids: impl IntoIterator<Item = String>) {
-        let parsed = chat_ids
-            .into_iter()
-            .filter_map(|id| sage_acp_protocol::contract::SageChatId::parse(id).ok());
-        self.inner.acp.set_shown_chats(parsed);
+        self.inner.engine.set_shown_chats(chat_ids);
     }
 
     pub fn create_project(&self, folder: &Path) -> AppResult<BootstrapSnapshot> {
-        if let Some(project_id) = self.project_of_folder(folder)? {
-            return self.switch_project(&project_id);
-        }
-        let _summary = self.inner.database.create_project_from_root(folder)?;
-        self.sync_active_project_to_acp();
-        self.bootstrap()
+        self.inner.engine.create_project(folder)
     }
 
-    fn project_of_folder(&self, folder: &Path) -> AppResult<Option<String>> {
-        let folder = folder_key(folder);
-        let key = folder.to_string_lossy();
-        self.inner
-            .settings
-            .project_of_folder_key(&self.inner.database, &key)
+    pub(super) fn lock_layout(&self) -> MutexGuard<'_, ()> {
+        self.inner.engine.lock_layout()
     }
 
     pub fn create_chat(&self, project_id: &str) -> AppResult<String> {
-        let _saving = self.lock_layout();
-        let layout = self.inner.database.project_layout(project_id)?;
-        self.inner
-            .database
-            .create_chat_with_parent(project_id, &layout, None)
+        self.create_chat_for_host(self.host_for_project(project_id), Some(project_id), None)
     }
 
     pub fn create_side_thread(&self, project_id: &str, main_chat_id: &str) -> AppResult<String> {
-        let _saving = self.lock_layout();
-        let layout = self.inner.database.project_layout(project_id)?;
-        self.inner
-            .database
-            .create_side_thread(project_id, &layout, main_chat_id)
+        self.create_chat_for_host(
+            self.host_for_project(project_id),
+            Some(project_id),
+            Some(main_chat_id),
+        )
     }
 
     pub fn create_private_chat_in_background(&self) -> AppResult<String> {
-        let _saving = self.lock_layout();
-        let chat_id = uuid::Uuid::new_v4().to_string();
-        sage_workbench_store::create_background_private_chat(&self.inner.database, &chat_id)?;
-        Ok(chat_id)
+        self.inner.engine.create_private_chat_in_background()
     }
 
-    /// Creates a standalone chat without requiring a registered user project folder.
     pub fn create_private_chat(&self) -> AppResult<String> {
-        let saving = self.lock_layout();
-        let chat_id = uuid::Uuid::new_v4().to_string();
-        sage_workbench_store::create_private_chat(&self.inner.database, &chat_id)?;
-        drop(saving);
-        self.sync_active_project_to_acp();
-        Ok(chat_id)
+        self.inner.engine.create_private_chat()
     }
 
-    /// Attaches an existing projectless (private) chat to a chosen user project (or detaches if `None`).
     pub fn set_private_chat_project(
         &self,
         chat_id: &str,
-        target_project_id: Option<&str>,
+        project_id: Option<&str>,
     ) -> AppResult<()> {
-        let saving = self.lock_layout();
-        let active_pid = self.inner.database.active_project_id()?.unwrap_or_default();
-        let current = self.inner.database.project_layout(&active_pid)?;
-        sage_workbench_store::set_private_chat_project(
-            &self.inner.database,
-            &current,
-            chat_id,
-            target_project_id,
-        )?;
-        drop(saving);
-        self.sync_active_project_to_acp();
-        Ok(())
+        self.inner
+            .engine
+            .set_private_chat_project(chat_id, project_id)
     }
 
     pub fn rename_chat(&self, project_id: &str, chat_id: &str, title: &str) -> AppResult<()> {
-        let _saving = self.lock_layout();
-        let layout = self.inner.database.project_layout(project_id)?;
-        sage_workbench_store::rename_chat(
-            &self.inner.database,
-            &RenameChatRequest {
-                project_id: project_id.to_owned(),
-                chat_id: chat_id.to_owned(),
-                title: title.to_owned(),
-                current_layout: layout,
-            },
+        self.rename_chat_for_host(
+            self.host_for_project(project_id),
+            project_id,
+            chat_id,
+            title,
         )
+    }
+
+    pub fn rename_chat_request(&self, req: &RenameChatRequest) -> AppResult<()> {
+        self.rename_chat(&req.project_id, &req.chat_id, &req.title)
     }
 
     pub fn toggle_pin_chat(&self, project_id: &str, chat_id: &str) -> AppResult<()> {
-        let _saving = self.lock_layout();
-        sage_workbench_store::toggle_chat_pin(
-            &self.inner.database,
-            &PinChatRequest {
-                project_id: project_id.to_owned(),
-                chat_id: chat_id.to_owned(),
-            },
-        )
+        if self.host_for_project(project_id).is_remote() {
+            return Err(remote_unsupported("Pinning threads"));
+        }
+        self.inner.engine.toggle_pin_chat(project_id, chat_id)
     }
 
-    /// Idempotently pins `chat_id` in `project_id`; returns `Ok(true)` if the row changed.
+    pub fn toggle_pin_chat_request(&self, req: &PinChatRequest) -> AppResult<()> {
+        self.toggle_pin_chat(&req.project_id, &req.chat_id)
+    }
+
     pub fn ensure_chat_pinned(&self, project_id: &str, chat_id: &str) -> AppResult<bool> {
-        let _saving = self.lock_layout();
-        sage_workbench_store::set_chat_pinned(
-            &self.inner.database,
-            &PinChatRequest {
-                project_id: project_id.to_owned(),
-                chat_id: chat_id.to_owned(),
-            },
-            true,
-        )
+        self.ensure_chat_pinned_for_host(self.host_for_project(project_id), project_id, chat_id)
     }
 
     pub fn archive_chat(&self, project_id: &str, chat_id: &str) -> AppResult<Vec<String>> {
-        let _saving = self.lock_layout();
-        let thread = self.inner.database.open_thread(project_id, chat_id)?;
-        if thread
-            .iter()
-            .any(|chat| self.is_send_in_flight(&chat.chat_id))
-        {
-            return Err(AppError::InvalidRequest(
-                "Wait until the message in this thread is sent before archiving it".into(),
-            ));
-        }
-        let layout = self.inner.database.project_layout(project_id)?;
-        let chats = self.inner.database.archive_chat(&ChatLifecycleRequest {
-            project_id: project_id.to_owned(),
-            chat_id: chat_id.to_owned(),
-            current_layout: layout,
-        })?;
-        let settings = &self.inner.settings;
-        if let Err(error) = settings.remember_archived_thread(chat_id, &chats) {
-            tracing::warn!(%error, "the chats of an archived thread are listed one by one");
-        }
-        let chats: Vec<_> = chats.into_iter().map(|chat| chat.chat_id).collect();
-        let held: Vec<_> = chats.iter().map(|chat| self.hold_sends(chat)).collect();
-        let rt = self.clone();
-        self.inner.tokio.spawn_blocking(move || {
-            rt.acp().release_idle_runtimes(std::time::Instant::now());
-            drop(held);
-        });
-        Ok(chats)
+        self.archive_chat_for_host(self.host_for_project(project_id), project_id, chat_id)
     }
 
     pub fn restore_chat(&self, project_id: &str, chat_id: &str) -> AppResult<()> {
-        let _saving = self.lock_layout();
-        let layout = self.inner.database.project_layout(project_id)?;
-        let request = ChatLifecycleRequest {
-            project_id: project_id.to_owned(),
-            chat_id: chat_id.to_owned(),
-            current_layout: layout,
-        };
-        let chats = self.archived_thread(project_id, chat_id)?;
-        self.inner.database.restore_thread(&request, &chats)?;
-        self.inner.settings.forget_archived_thread(chat_id)
-    }
-
-    fn archived_thread(
-        &self,
-        project_id: &str,
-        thread_id: &str,
-    ) -> AppResult<Vec<ArchivedThreadChat>> {
-        let mut chats = Vec::new();
-        let mut thread = ArchivedThreadChat {
-            chat_id: thread_id.to_owned(),
-            main_chat_id: None,
-        };
-        for chat in self.inner.settings.archived_thread(thread_id)? {
-            if chat.chat_id == thread_id {
-                thread = chat;
-            } else if is_archived_chat(&self.inner.database, project_id, &chat.chat_id)? {
-                chats.push(chat);
-            }
-        }
-        chats.reverse();
-        chats.push(thread);
-        Ok(chats)
-    }
-
-    pub(super) fn list_archived_threads(&self, snapshot: &mut BootstrapSnapshot) -> AppResult<()> {
-        let threads = self.inner.settings.threads_of_archived_chats()?;
-        for project in snapshot
-            .projects
-            .iter_mut()
-            .chain(&mut snapshot.unscoped_chats)
-        {
-            let archived = &mut project.rail_archived;
-            let ids: HashSet<_> = archived.iter().map(|chat| chat.id.clone()).collect();
-            let mut other_chats = HashMap::<_, usize>::new();
-            archived.retain(|chat| {
-                let thread = threads.get(&chat.id).filter(|id| ids.contains(*id));
-                if let Some(thread) = thread {
-                    *other_chats.entry(thread).or_default() += 1;
-                }
-                thread.is_none()
-            });
-            for chat in archived {
-                chat.other_chats = other_chats.get(&chat.id).copied().unwrap_or_default();
-            }
-        }
-        Ok(())
+        self.restore_chat_for_host(self.host_for_project(project_id), project_id, chat_id)
     }
 
     pub fn move_chat(
@@ -272,67 +120,234 @@ impl BackendRuntime {
         target_project_id: &str,
         chat_id: &str,
     ) -> AppResult<()> {
-        let saving = self.lock_layout();
-        let layout = self.inner.database.project_layout(source_project_id)?;
-        sage_workbench_store::move_chat(
-            &self.inner.database,
-            &MoveChatRequest {
-                project_id: source_project_id.to_owned(),
-                target_project_id: target_project_id.to_owned(),
-                chat_id: chat_id.to_owned(),
-                current_layout: layout,
-            },
-        )?;
-        sage_workbench_store::cleanup_empty_private_chats(&self.inner.database);
-        drop(saving);
-        self.sync_active_project_to_acp();
-        Ok(())
+        let host = self.host_for_project(source_project_id);
+        if host.is_remote() {
+            if self.host_for_project(target_project_id) != host {
+                return Err(remote_unsupported("Moving threads between computers"));
+            }
+            let _ = self.call_host_blocking(
+                host,
+                HostRequest::MoveChat {
+                    project_id: source_project_id.to_owned(),
+                    chat_id: chat_id.to_owned(),
+                    target_project_id: target_project_id.to_owned(),
+                },
+            )?;
+            return Ok(());
+        }
+        self.inner
+            .engine
+            .move_chat(source_project_id, target_project_id, chat_id)
     }
 
     pub fn delete_archived_chat(&self, project_id: &str, chat_id: &str) -> AppResult<Vec<String>> {
-        let thread = self.archived_thread(project_id, chat_id)?;
-        let chats: Vec<_> = thread.iter().map(|chat| chat.chat_id.as_str()).collect();
-        let database = &self.inner.database;
-        database.admit_archived_delete(project_id, &chats)?;
-        let delegation = self.inner.acp.delegation();
-        for chat in &chats {
-            let ready = delegation.prepare_parent_chat_purge(project_id.into(), (*chat).into());
-            let _ = self.inner.tokio.block_on(ready);
-        }
-        database.delete_archived_chats(project_id, &chats)?;
-        let _ = self.inner.settings.forget_archived_thread(chat_id);
-        Ok(thread.into_iter().map(|chat| chat.chat_id).collect())
-    }
-
-    pub(super) fn lock_layout(&self) -> MutexGuard<'_, ()> {
-        lock(&self.inner.layout_lock)
+        self.delete_archived_chat_for_host(self.host_for_project(project_id), project_id, chat_id)
     }
 
     pub fn persist_active_chat_id(&self, project_id: &str, chat_id: &str) {
-        *lock(&self.inner.pending_active_chat) = Some((project_id.to_owned(), chat_id.to_owned()));
-        if self
-            .inner
-            .active_chat_writer_busy
-            .swap(true, Ordering::AcqRel)
-        {
-            return;
+        if self.host_for_project(project_id).is_local() {
+            self.inner
+                .engine
+                .persist_active_chat_id(project_id, chat_id);
         }
-        let rt = self.clone();
-        let slot = Arc::clone(&self.inner.pending_active_chat);
-        let busy = Arc::clone(&self.inner.active_chat_writer_busy);
-        self.inner.tokio.spawn_blocking(move || {
-            loop {
-                let Some((pid, cid)) = lock(&slot).take() else {
-                    busy.store(false, Ordering::Release);
-                    if lock(&slot).is_some() && !busy.swap(true, Ordering::AcqRel) {
-                        continue;
-                    }
-                    break;
-                };
-                let _saving = rt.lock_layout();
-                let _ = rt.inner.database.set_active_tab_id(&pid, &cid);
-            }
-        });
+    }
+
+    pub fn list_chat_artifacts(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+    ) -> AppResult<Vec<ArtifactSummary>> {
+        match self.host_for_project(project_id) {
+            HostId::Local => self.inner.engine.list_chat_artifacts(project_id, chat_id),
+            host => self.remote_list_chat_artifacts(host, project_id, chat_id),
+        }
+    }
+
+    pub fn read_artifact_with_versions(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+        artifact_id: &str,
+        version: Option<i64>,
+    ) -> AppResult<ArtifactRecord> {
+        match self.host_for_project(project_id) {
+            HostId::Local => self.inner.engine.read_artifact_with_versions(
+                project_id,
+                chat_id,
+                artifact_id,
+                version,
+            ),
+            host => self.remote_read_artifact(host, project_id, chat_id, artifact_id, version),
+        }
+    }
+
+    pub fn upsert_chat_artifact(&self, input: &CreateArtifactInput) -> AppResult<ArtifactRecord> {
+        match self.host_for_project(&input.project_id) {
+            HostId::Local => self.inner.engine.upsert_chat_artifact(input),
+            host => self.remote_upsert_artifact(host, input),
+        }
+    }
+
+    pub fn add_artifact_annotation(
+        &self,
+        input: &CreateAnnotationInput,
+    ) -> AppResult<ArtifactAnnotation> {
+        match self.host_for_project(&input.project_id) {
+            HostId::Local => self.inner.engine.add_artifact_annotation(input),
+            host => self.remote_add_annotation(host, input),
+        }
+    }
+
+    pub fn update_artifact_annotation(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+        artifact_id: &str,
+        annotation_id: &str,
+        comment: &str,
+    ) -> AppResult<bool> {
+        match self.host_for_project(project_id) {
+            HostId::Local => self.inner.engine.update_artifact_annotation(
+                project_id,
+                chat_id,
+                artifact_id,
+                annotation_id,
+                comment,
+            ),
+            host => self.remote_artifact_changed(
+                host,
+                ArtifactOpRequest::UpdateAnnotation {
+                    project_id: project_id.to_owned(),
+                    chat_id: chat_id.to_owned(),
+                    artifact_id: artifact_id.to_owned(),
+                    annotation_id: annotation_id.to_owned(),
+                    comment: comment.to_owned(),
+                },
+            ),
+        }
+    }
+
+    pub fn resolve_artifact_annotation(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+        artifact_id: &str,
+        annotation_id: &str,
+        resolved: bool,
+    ) -> AppResult<bool> {
+        match self.host_for_project(project_id) {
+            HostId::Local => self.inner.engine.resolve_artifact_annotation(
+                project_id,
+                chat_id,
+                artifact_id,
+                annotation_id,
+                resolved,
+            ),
+            host => self.remote_artifact_changed(
+                host,
+                ArtifactOpRequest::ResolveAnnotation {
+                    project_id: project_id.to_owned(),
+                    chat_id: chat_id.to_owned(),
+                    artifact_id: artifact_id.to_owned(),
+                    annotation_id: annotation_id.to_owned(),
+                    resolved,
+                },
+            ),
+        }
+    }
+
+    pub fn delete_artifact_annotation(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+        artifact_id: &str,
+        annotation_id: &str,
+    ) -> AppResult<bool> {
+        match self.host_for_project(project_id) {
+            HostId::Local => self.inner.engine.delete_artifact_annotation(
+                project_id,
+                chat_id,
+                artifact_id,
+                annotation_id,
+            ),
+            host => self.remote_artifact_changed(
+                host,
+                ArtifactOpRequest::DeleteAnnotation {
+                    project_id: project_id.to_owned(),
+                    chat_id: chat_id.to_owned(),
+                    artifact_id: artifact_id.to_owned(),
+                    annotation_id: annotation_id.to_owned(),
+                },
+            ),
+        }
+    }
+
+    pub fn rediscover_harnesses_blocking(&self) {
+        self.inner.engine.rediscover_harnesses_blocking();
+    }
+
+    pub fn recheck_harness_binaries(&self) -> Vec<String> {
+        self.inner.engine.recheck_harness_binaries()
+    }
+
+    pub fn spawn_harness_discovery(&self) {
+        self.inner.engine.spawn_harness_discovery();
+    }
+
+    pub fn spawn_refresh_harnesses_and_caches(&self) {
+        self.inner.engine.spawn_refresh_harnesses_and_caches();
+    }
+
+    pub fn spawn_prewarm_available_harnesses(&self) {
+        self.inner.engine.spawn_prewarm_available_harnesses();
+    }
+
+    pub fn start_harness_sign_in(&self, harness_id: &str) -> Result<HarnessSignInAction, String> {
+        self.inner
+            .engine
+            .start_harness_sign_in(harness_id)
+            .map_err(|err| err.public_message())
+    }
+
+    pub fn verify_harness_binary_path(
+        &self,
+        raw: &str,
+        harness_id: Option<&str>,
+    ) -> Result<VerifiedHarnessBinary, String> {
+        self.inner
+            .engine
+            .verify_harness_binary_path(raw, harness_id)
+            .map_err(|err| err.public_message())
+    }
+
+    pub fn harness_overrides(&self) -> Vec<HarnessOverride> {
+        self.inner.engine.harness_overrides()
+    }
+
+    pub fn save_harness_override(
+        &self,
+        harness_id: &str,
+        binary_path: Option<&str>,
+        config_dir: Option<&str>,
+    ) -> AppResult<Vec<HarnessOverride>> {
+        self.inner
+            .engine
+            .save_harness_override(harness_id, binary_path, config_dir)
+    }
+
+    pub fn custom_acp_agents(&self) -> Vec<CustomAcpAgent> {
+        self.inner.engine.custom_acp_agents()
+    }
+
+    pub fn save_custom_acp_agent(
+        &self,
+        draft: CustomAcpAgentDraft,
+    ) -> AppResult<Vec<CustomAcpAgent>> {
+        self.inner.engine.save_custom_acp_agent(draft)
+    }
+
+    pub fn remove_custom_acp_agent(&self, id: &str) -> AppResult<Vec<CustomAcpAgent>> {
+        self.inner.engine.remove_custom_acp_agent(id)
     }
 
     pub(crate) fn load_folder_tabs_data(
@@ -345,6 +360,9 @@ impl BackendRuntime {
             .ok()
             .flatten()
             .unwrap_or_default();
+        if self.host_for_project(project_id).is_remote() {
+            return (saved, Vec::new(), HashSet::new());
+        }
         let unsaved = self
             .database()
             .unsaved_editor_files(project_id)
@@ -372,7 +390,7 @@ impl BackendRuntime {
         let dirty: HashSet<String> = dirty.into_iter().collect();
         candidates
             .iter()
-            .filter(|id| dirty.contains(*id))
+            .filter(|id| self.host_for_project(id).is_local() && dirty.contains(*id))
             .filter_map(|id| {
                 let (saved, unsaved, root_ids) = self.load_folder_tabs_data(id);
                 (!unsaved.is_empty()).then(|| (id.clone(), saved, unsaved, root_ids))

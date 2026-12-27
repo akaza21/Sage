@@ -68,6 +68,9 @@ pub(crate) struct LspDocTarget {
 }
 
 pub(crate) fn workspace_roots_for_state(st: &WorkbenchState, pid: &str) -> Vec<(String, PathBuf)> {
+    if st.active_host_id().is_remote() || st.runtime.host_for_project(pid).is_remote() {
+        return Vec::new();
+    }
     st.repositories
         .roots
         .iter()
@@ -84,6 +87,9 @@ pub(crate) fn workspace_root_for_resource(
     pid: &str,
     res: &ResourceRef,
 ) -> Option<(PathBuf, PathBuf)> {
+    if st.active_host_id().is_remote() || st.runtime.host_for_project(pid).is_remote() {
+        return None;
+    }
     if is_external_definition_resource(res) {
         let root = st
             .repositories

@@ -130,6 +130,10 @@ pub use settings_store::notifications::NotificationPreference;
 pub use settings_store::pull_requests::{
     PullRequestChecks, PullRequestRecord, PullRequestReview, PullRequestState,
 };
+pub use settings_store::remote_hosts::{
+    IdleShutdownPolicy, MAX_REMOTE_HOSTS, RemoteHostArch, RemoteHostOsKind, RemoteHostRecord,
+    RemoteHostRoute, RemoteHostSshTarget, RemoteHostSummaryCache, RemoteHostsPreferences,
+};
 pub use settings_store::review_snapshots::{
     ChangeAuthorship, ChangeSinceLastReview, CurrentReviewFileState, MAX_REVIEW_CHECKPOINTS,
     MAX_REVIEW_SNAPSHOT_FILE_BYTES, MAX_REVIEW_SNAPSHOT_FILES, MAX_REVIEW_SNAPSHOT_TOTAL_BYTES,

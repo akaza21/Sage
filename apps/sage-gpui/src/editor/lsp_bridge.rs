@@ -73,6 +73,9 @@ pub(crate) fn build_problem_rows(
     sev: crate::runtime::ProblemSeverityFilter,
     scope: crate::runtime::ProblemScopeFilter,
 ) -> Vec<ProblemRow> {
+    if st.active_host_id().is_remote() {
+        return Vec::new();
+    }
     let roots = pid
         .map(|p| crate::editor::active_code::workspace_roots_for_state(st, p))
         .unwrap_or_default();

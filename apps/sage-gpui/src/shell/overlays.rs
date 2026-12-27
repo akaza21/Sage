@@ -16,10 +16,12 @@ use crate::theme::SagePalette;
 use super::lightbox::render_image_lightbox;
 use super::messages::{message_corner, render_message_list, shown_toasts};
 use super::overlay_parts::{render_toasts, sync_toast_timers};
+use super::remote_folder_picker::RemoteFolderPickerView;
 
 pub(crate) struct OverlayHost {
     state: Entity<WorkbenchState>,
     onboarding_view: Entity<OnboardingView>,
+    remote_folder_picker_view: Entity<RemoteFolderPickerView>,
     dialog_focus: FocusHandle,
     last_overlay: Option<ActiveOverlay>,
     toast_timers: HashMap<u64, Task<()>>,
@@ -33,6 +35,8 @@ impl OverlayHost {
         cx: &mut Context<Self>,
     ) -> Self {
         let onboarding_view = cx.new(|cx| OnboardingView::new(state.clone(), window, cx));
+        let remote_folder_picker_view =
+            cx.new(|cx| RemoteFolderPickerView::new(state.clone(), window, cx));
         let state_sub = cx.observe_in(&state, window, |this, _, window, cx| {
             this.sync_overlay(window, cx);
         });
@@ -48,6 +52,7 @@ impl OverlayHost {
         Self {
             state,
             onboarding_view,
+            remote_folder_picker_view,
             dialog_focus,
             last_overlay: None,
             toast_timers: HashMap::new(),
@@ -64,6 +69,10 @@ impl OverlayHost {
                 Some(ActiveOverlay::Onboarding) => {
                     self.onboarding_view
                         .update(cx, |v, cx| v.start_over(window, cx));
+                }
+                Some(ActiveOverlay::RemoteFolderPicker) => {
+                    self.remote_folder_picker_view
+                        .update(cx, |v, cx| v.open(window, cx));
                 }
                 Some(ActiveOverlay::ConfirmQuit) => window.focus(&self.dialog_focus, cx),
                 _ => {}
@@ -82,6 +91,9 @@ impl OverlayHost {
         let backdrop_state = self.state.clone();
         let card = match overlay {
             ActiveOverlay::Onboarding => self.onboarding_view.clone().into_any_element(),
+            ActiveOverlay::RemoteFolderPicker => {
+                self.remote_folder_picker_view.clone().into_any_element()
+            }
             ActiveOverlay::ConfirmQuit => {
                 let s = self.state.read(cx);
                 super::close_guard::render_confirm_quit_modal(
@@ -97,7 +109,10 @@ impl OverlayHost {
             _ => return div().into_any_element(),
         };
 
-        let centered = overlay == ActiveOverlay::ConfirmQuit;
+        let centered = matches!(
+            overlay,
+            ActiveOverlay::ConfirmQuit | ActiveOverlay::RemoteFolderPicker
+        );
         // S-012: dim the full window (including title bar and left rail) beneath modals.
         let scrim_alpha = if palette.is_dark { 0.80 } else { 0.50 };
         div()

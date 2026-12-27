@@ -3,6 +3,7 @@
 use gpui::Context;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::resource::ResourceRef;
+use sage_host_protocol::id::{HostId, RemoteOsKind, RemotePath};
 use sage_ui_model::{
     EditorChatPopoverMode, EditorReviewFile, EditorReviewIntent, reduce_editor_review,
 };
@@ -76,7 +77,34 @@ pub(crate) fn short_oid(oid: &str) -> &str {
     oid.get(..7).unwrap_or(oid)
 }
 
+/// Joins a secondary workspace root path and relative path using `RemoteOsKind` separator rules
+/// (never local `PathBuf::join`), preserving `/` normalization for local comments on Windows.
+pub(crate) fn join_secondary_root_path(
+    root: &str,
+    relative: &str,
+    os: RemoteOsKind,
+    is_local: bool,
+) -> String {
+    let joined = RemotePath::new(root)
+        .and_then(|base| base.join_display(os, relative))
+        .map(|p| p.as_str().to_owned())
+        .unwrap_or_else(|_| relative.to_owned());
+    if is_local {
+        joined.replace('\\', "/")
+    } else {
+        joined
+    }
+}
+
 impl WorkbenchState {
+    pub fn active_host_id(&self) -> HostId {
+        self.hosts.active_host_id
+    }
+
+    pub fn active_host_os(&self) -> RemoteOsKind {
+        self.host_os_kind(&self.hosts.active_host_id)
+    }
+
     pub fn active_editor_file(&self) -> Option<(&str, &ResourceRef)> {
         let active = self.active_editor_tab_id.as_ref()?;
         let tab = self.editor_tabs.iter().find(|tab| tab.id == *active)?;
@@ -134,8 +162,12 @@ impl WorkbenchState {
             .runtime
             .project_root_path(project_id, &resource.root_id)
         {
-            let joined = root_dir.join(&resource.relative_path);
-            return joined.to_string_lossy().replace('\\', "/");
+            return join_secondary_root_path(
+                &root_dir.to_string_lossy(),
+                &resource.relative_path,
+                self.active_host_os(),
+                self.active_host_id().is_local(),
+            );
         }
         resource.relative_path.clone()
     }
@@ -211,6 +243,15 @@ impl WorkbenchState {
             Some(Comparison::File(original)) => {
                 let name = original.file_name().unwrap_or_default().to_string_lossy();
                 let kind = format!("compare-{}", original.display());
+                (
+                    editor_tab_id(&kind, &project_id, &resource).0,
+                    format!("{name} ↔ {file}"),
+                )
+            }
+            Some(Comparison::RemoteFile(scoped)) => {
+                let os = self.host_os_kind(&scoped.host_id);
+                let name = scoped.value.basename(os);
+                let kind = format!("compare-{}:{}", scoped.host_id, scoped.value.as_str());
                 (
                     editor_tab_id(&kind, &project_id, &resource).0,
                     format!("{name} ↔ {file}"),

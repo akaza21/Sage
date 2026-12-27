@@ -66,7 +66,7 @@ impl BackendRuntime {
             return Ok(None);
         }
         let saving = self.lock_layout();
-        self.inner.database.switch_project(&ProjectSwitchRequest {
+        self.database().switch_project(&ProjectSwitchRequest {
             target_project_id: target_project_id.to_owned(),
             current_layout: None,
         })?;
@@ -105,13 +105,7 @@ impl BackendRuntime {
         if ticket.coord.latest_gen.load(Ordering::Acquire) != ticket.generation {
             return Ok(None);
         }
-        let existing_pid = {
-            let folder_key = super::worktrees::folder_key(folder);
-            let key = folder_key.to_string_lossy();
-            self.inner
-                .settings
-                .project_of_folder_key(&self.inner.database, &key)?
-        };
+        let existing_pid = self.inner.engine.project_of_folder(folder)?;
         let snap = if let Some(pid) = existing_pid {
             let Some(snap) = self.switch_project_under_lock(&pid, ticket)? else {
                 return Ok(None);
@@ -119,7 +113,7 @@ impl BackendRuntime {
             snap
         } else {
             let saving = self.lock_layout();
-            let _summary = self.inner.database.create_project_from_root(folder)?;
+            let _summary = self.database().create_project_from_root(folder)?;
             self.sync_active_project_to_acp();
             drop(saving);
             if ticket.coord.latest_gen.load(Ordering::Acquire) != ticket.generation {
@@ -139,6 +133,10 @@ impl BackendRuntime {
     }
 
     pub fn switch_project(&self, target_project_id: &str) -> AppResult<BootstrapSnapshot> {
+        let host = self.host_for_project(target_project_id);
+        if host.is_remote() {
+            return self.switch_project_for_host(host, target_project_id);
+        }
         let ticket = self.begin_project_switch();
         match self.switch_project_if_current(target_project_id, &ticket)? {
             Some(snap) => Ok(snap),

@@ -7,12 +7,14 @@ use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
 use sage_acp_service::access_rank;
 use sage_acp_store::{ChatSession, StoreError};
 use sage_domain::harness::HarnessDefinition;
+use sage_host_protocol::id::HostId;
 
 use super::composer::{resolve_harness_access_mode, resolve_harness_switch_access_mode};
 use super::{
     ChatComposerSelection, DRAFT_CHAT_KEY, NEW_THREAD_KEY, QueuedPrompt, WorkbenchState,
     is_unsent_key,
 };
+use crate::runtime::clamp_access_mode_to_host_max;
 
 fn asks_when_forgotten(binding: &str) -> Option<SessionAccessMode> {
     let binding = sage_acp_service::canonical_access_binding_key(binding);
@@ -40,13 +42,32 @@ pub(super) struct AccessStepDown {
 }
 
 impl WorkbenchState {
+    pub fn effective_access_mode(&self, plan_mode: bool) -> SessionAccessMode {
+        let key = self.active_chat_id.as_deref().unwrap_or(DRAFT_CHAT_KEY);
+        self.effective_access_mode_for(key, plan_mode)
+    }
+
+    pub fn clamp_access_mode_for_host(
+        &self,
+        host_id: HostId,
+        mode: SessionAccessMode,
+    ) -> SessionAccessMode {
+        let HostId::Remote(iid) = host_id else {
+            return mode;
+        };
+        if let Some(rec) = self.hosts.record_for(iid) {
+            return clamp_access_mode_to_host_max(mode, rec.max_access_mode);
+        }
+        self.runtime.clamp_access_mode_for_host(host_id, mode)
+    }
     pub fn effective_access_mode_for(&self, chat_key: &str, plan_mode: bool) -> SessionAccessMode {
         let sel = self.selection_for_chat(chat_key);
         let admitted = self
             .harness_for_chat(chat_key)
             .map(|h| h.access_modes.as_slice())
             .unwrap_or(&[]);
-        resolve_harness_access_mode(admitted, sel.access_mode, plan_mode)
+        let resolved = resolve_harness_access_mode(admitted, sel.access_mode, plan_mode);
+        self.clamp_access_mode_for_host(self.host_id_for_chat(chat_key), resolved)
     }
 
     pub(super) fn turn_access_mode_for(
@@ -64,7 +85,8 @@ impl WorkbenchState {
         } else {
             self.effective_access_mode_for(chat_key, plan_mode)
         };
-        self.no_wider_than_repeated_turn(chat_key, current)
+        let bounded = self.no_wider_than_repeated_turn(chat_key, current);
+        self.clamp_access_mode_for_host(self.host_id_for_chat(chat_key), bounded)
     }
 
     pub fn set_plan_mode(&mut self, chat_key: &str, on: bool) {
@@ -258,6 +280,8 @@ impl WorkbenchState {
         cx: &mut Context<Self>,
     ) {
         self.access_memory.step_downs.remove(chat_key);
+        let host_id = self.host_id_for_chat(chat_key);
+        let mode = mode.map(|m| self.clamp_access_mode_for_host(host_id, m));
         let mut sel = self.selection_for_chat(chat_key);
         let harness_id = sel.harness_id.clone();
         let current = self.effective_access_mode_for(chat_key, false);

@@ -9,13 +9,18 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::harness::HarnessBrand;
 
 use super::apps::{app_name, load_app_early, open_app_in_agent};
+use super::host_popover::{
+    host_icon_for, host_status_dot, host_status_dot_color, host_status_label,
+    render_rail_host_popover,
+};
 use super::provider_usage::provider_usage;
 use super::quota_ring::{
     QUOTA_RING_BRANDS, quota_card_bottom, render_quota_ring, render_usage_card, toggle_usage_card,
 };
 use super::{FRAME_PAD_PX, MAX_RAIL_PINS, SurfaceView, rail_width};
+use crate::popover::PopoverDismissRegistry;
 use crate::shell::{OpenSettings, with_keys};
-use crate::state::{SettingsSection, SurfacePage};
+use crate::state::SurfacePage;
 use crate::theme::SagePalette;
 use crate::ui::Labeled as _;
 use crate::ui::words;
@@ -139,7 +144,11 @@ impl SurfaceView {
             snap.surface_prefs.show_labels,
             snap.surface_page,
         );
-        let device_name = snap.local_device_name().to_owned();
+        let active_host = snap.active_host_id();
+        let device_name = snap.host_display_name(&active_host);
+        let host_dot = host_status_dot_color(snap, &active_host, &palette);
+        let host_status = host_status_label(snap, &active_host);
+        let host_icon = host_icon_for(&active_host);
         let shown_rings: &[HarnessBrand] = if snap.surface_prefs.usage_rings {
             &QUOTA_RING_BRANDS
         } else {
@@ -170,7 +179,7 @@ impl SurfaceView {
                     this.give_keyboard_to_list(page, cx);
                 }))
         });
-        let device_tip = format!("{device_name} · Local machine (click to rename)");
+        let device_tip = format!("{device_name} · {host_status} (click to switch host)");
 
         v_flex()
             .w(px(rail_width(open)))
@@ -193,17 +202,27 @@ impl SurfaceView {
             .child(
                 rail_item(
                     "surface-rail-device",
-                    Icon::new(AssetIcon::Laptop),
+                    Icon::new(host_icon),
                     device_name,
                     device_tip,
-                    false,
+                    self.host_popover_open,
                     open,
                     palette,
                 )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.state.update(cx, |s, cx| {
-                        s.open_settings_section(SettingsSection::Appearance, cx);
-                    });
+                .when(open, |btn| btn.child(host_status_dot(host_dot)))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    let was_open = this.host_popover_open;
+                    let opens = PopoverDismissRegistry::should_open_on_toggle(
+                        "surface-pop-host",
+                        was_open,
+                        window,
+                        cx,
+                    );
+                    this.host_popover_open = opens;
+                    if opens {
+                        this.open_usage = None;
+                    }
+                    cx.notify();
                 })),
             )
             .child(
@@ -303,5 +322,17 @@ impl SurfaceView {
             |this| &mut this.open_usage,
             cx,
         ))
+    }
+
+    pub(super) fn render_host_popover(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let rail_px = rail_width(self.state.read(cx).surface_prefs.show_labels);
+        render_rail_host_popover(
+            &self.state,
+            self.host_popover_open,
+            rail_px,
+            FRAME_PAD_PX,
+            |this: &mut Self, open| this.host_popover_open = open,
+            cx,
+        )
     }
 }

@@ -146,16 +146,10 @@ pub(crate) fn open_definition_target(
         let Some(pid) = st.active_project.as_ref().map(|pr| pr.id.clone()) else {
             return true;
         };
-        let roots: Vec<_> = st
-            .repositories
-            .roots
-            .iter()
-            .filter_map(|r| {
-                st.runtime
-                    .project_root_path(&pid, &r.root_id)
-                    .map(|path| (r.root_id.clone(), path))
-            })
-            .collect();
+        if st.active_host_id().is_remote() || st.runtime.host_for_project(&pid).is_remote() {
+            return true;
+        }
+        let roots = crate::editor::active_code::workspace_roots_for_state(st, &pid);
         (pid, roots)
     };
     let root_refs: Vec<&Path> = roots.iter().map(|(_, p)| p.as_path()).collect();

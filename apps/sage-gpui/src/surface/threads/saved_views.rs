@@ -6,7 +6,7 @@ use sage_core::error::AppResult;
 use sage_workbench_store::{SavedThreadView, SettingsStore};
 
 use super::ThreadsPage;
-use super::filter::{ProjectFilter, ThreadFilter};
+use super::filter::{HostFilter, ProjectFilter, ThreadFilter};
 use super::menus::SAVED_VIEWS;
 use crate::surface::row_list::ListPage as _;
 use crate::surface::thread_menu::input_to_rename;
@@ -202,6 +202,7 @@ impl ThreadsPage {
             name,
             status: self.filter.as_str().to_owned(),
             project: self.project.to_saved(),
+            host_filter: self.host.to_saved(),
             query: self.search.read(cx).value().trim().to_owned(),
             layout: self.board.layout().to_owned(),
             has_pull_request: self.has_pull_request,
@@ -228,6 +229,7 @@ impl ThreadsPage {
         self.close_menu(cx);
         self.filter = ThreadFilter::parse(&view.status).unwrap_or_default();
         self.project = ProjectFilter::from_saved(view.project.as_deref());
+        self.host = HostFilter::from_saved(view.host_filter.as_deref());
         self.board.show_layout(&view.layout);
         self.has_pull_request = view.has_pull_request;
         self.search

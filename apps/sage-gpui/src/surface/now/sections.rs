@@ -121,6 +121,7 @@ impl NowPage {
                 &self.state,
                 &running[..shown],
                 now_millis(),
+                !self.state.read(cx).hosts.records.is_empty(),
                 palette,
             ))
     }
@@ -137,7 +138,13 @@ impl NowPage {
                 palette,
                 cx,
             ))
-            .child(thread_list(&self.state, shown, now_millis(), palette))
+            .child(thread_list(
+                &self.state,
+                shown,
+                now_millis(),
+                !self.state.read(cx).hosts.records.is_empty(),
+                palette,
+            ))
     }
 
     pub(super) fn render_columns(

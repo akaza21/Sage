@@ -102,23 +102,7 @@ impl BrowserMcpPipeHost {
     }
 }
 
-#[expect(
-    clippy::print_stderr,
-    reason = "the stdio helper process reports its failure on its own stderr before exiting"
-)]
-pub fn run_stdio_helper_if_requested() {
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
-    if args.len() != 1 || args[0] != sage_acp_core::HELPER_ARGUMENT {
-        return;
-    }
-    let result = run_stdio_helper();
-    if let Err(error) = &result {
-        eprintln!("sage-browser helper exited with code 1: {error:?}");
-    }
-    std::process::exit(if result.is_ok() { 0 } else { 1 });
-}
-
-fn run_stdio_helper() -> Result<(), BrowserMcpError> {
+pub(super) fn run_stdio_helper() -> Result<(), BrowserMcpError> {
     let given = |name| std::env::var(name).map_err(|_| BrowserMcpError::Unauthorized);
     let name = given(ENV_PIPE)?;
     let pid = given(ENV_PID)?

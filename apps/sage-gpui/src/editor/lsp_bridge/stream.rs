@@ -77,6 +77,9 @@ impl LspDocStream {
         self.seen_save_rev = st.editor_save_revision;
         if self.awaiting_save && !saving && !dirty {
             self.awaiting_save = false;
+            if st.active_host_id().is_remote() || self.rt.host_for_project(&self.pid).is_remote() {
+                return;
+            }
             let (ws, fp) = workspace_root_for_resource(st, &self.pid, res).unzip();
             self.on_saved(ws, fp, rope);
         }
@@ -90,6 +93,11 @@ impl LspDocStream {
         mode: LspActivationMode,
         user: bool,
     ) {
+        if self.rt.host_for_project(&self.pid).is_remote() {
+            self.close();
+            lock(&self.inner).target = None;
+            return;
+        }
         if large || rope.len() > LSP_MAX_FILE_BYTES {
             self.close();
             lock(&self.inner).target = target;
@@ -249,6 +257,11 @@ impl LspDocStream {
     }
 
     pub(crate) fn on_edited(&mut self, rope: &Rope, large: bool) {
+        if self.rt.host_for_project(&self.pid).is_remote() {
+            self.close();
+            lock(&self.inner).target = None;
+            return;
+        }
         if large || rope.len() > LSP_MAX_FILE_BYTES {
             return self.close();
         }
@@ -275,6 +288,9 @@ impl LspDocStream {
     }
 
     pub(crate) fn on_saved(&mut self, ws: Option<PathBuf>, fp: Option<PathBuf>, rope: &Rope) {
+        if self.rt.host_for_project(&self.pid).is_remote() {
+            return;
+        }
         if let Some(p) = self.pending_task.take() {
             p.abort();
         }

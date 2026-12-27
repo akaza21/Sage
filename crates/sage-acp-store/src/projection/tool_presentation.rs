@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use sage_acp_protocol::{
     contract::*,
@@ -7,7 +7,7 @@ use sage_acp_protocol::{
 };
 use sage_core::limits::COMMAND_RESOURCE_LIMIT;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SubagentPresentationOrigin {
     #[default]
@@ -21,7 +21,7 @@ impl SubagentPresentationOrigin {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",

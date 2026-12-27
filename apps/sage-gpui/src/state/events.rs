@@ -1,10 +1,8 @@
 //! Bootstrap synchronization, visible-chat reloading, and reactive `BackendEvent` handling.
 
-use std::collections::HashSet;
-
 use gpui::Context;
 use sage_domain::project::BootstrapSnapshot;
-use sage_workbench_store::chat_tab_exists;
+use sage_host_protocol::id::HostId;
 
 use super::WorkbenchState;
 use crate::runtime::BackendEvent;
@@ -17,7 +15,11 @@ impl WorkbenchState {
     }
 
     pub(super) fn reload_bootstrap_selecting(&mut self, preferred_chat_id: Option<String>) {
-        match self.runtime.bootstrap() {
+        let host_id = self.active_host_id();
+        if host_id.is_remote() {
+            return;
+        }
+        match self.runtime.bootstrap_for_host(host_id) {
             Ok(snap) => self.apply_bootstrap_snapshot(snap, preferred_chat_id),
             Err(err) => self.apply_bootstrap_error(err),
         }
@@ -61,7 +63,10 @@ impl WorkbenchState {
                 .chain(&self.unscoped_chats)
                 .any(|p| p.rail_chats.iter().any(|c| c.id == *cid))
         });
-        self.harnesses = self.runtime.harness_definitions();
+        let is_local = self.active_host_id().is_local();
+        if is_local {
+            self.harnesses = self.runtime.harness_definitions();
+        }
         let defaults = self.runtime.settings().new_chat_defaults().ok();
         let preferred = snap
             .session_id
@@ -81,7 +86,9 @@ impl WorkbenchState {
         let next_project_id = self.active_project.as_ref().map(|p| p.id.clone());
         let same_project = prev_project.is_some() && prev_project == next_project_id;
         if !same_project {
-            self.runtime.sync_active_project_to_acp();
+            if is_local {
+                self.runtime.sync_active_project_to_acp();
+            }
             self.subagent_stack.clear();
             self.return_thread = None;
             self.overview_terminals.clear();
@@ -111,10 +118,13 @@ impl WorkbenchState {
                 .chain(self.unscoped_chats.iter())
                 .find(|p| p.id == project.id)
                 .map_or(&[][..], |p| &p.rail_chats);
+            let host_id = self.active_host_id();
+            let runtime = &self.runtime;
             let is_open = |chat_id: &str| {
                 rail.iter().any(|chat| chat.id == chat_id)
-                    || chat_tab_exists(self.runtime.database(), &project.id, chat_id)
-                        .unwrap_or(false)
+                    || runtime
+                        .chat_tab_exists(host_id, &project.id, chat_id)
+                        .unwrap_or(true)
             };
             let transient_child = same_project
                 .then(|| {
@@ -188,7 +198,9 @@ impl WorkbenchState {
         let next_chat_id = self.active_chat_id.clone();
         self.sync_right_pane_tabs();
         self.queue_visible_chat_loads();
-        self.refresh_visible_delegated_subthreads();
+        if self.active_host_id().is_local() {
+            self.refresh_visible_delegated_subthreads();
+        }
         if !had_selected_harness || next_chat_id.is_none() || next_chat_id != prev_chat_id {
             self.sync_active_selection_fields();
         }
@@ -196,28 +208,12 @@ impl WorkbenchState {
         self.sync_pull_requests_from_service();
     }
 
-    pub fn handle_backend_events(&mut self, mut events: Vec<BackendEvent>, cx: &mut Context<Self>) {
-        self.flush_pending_chat_loads(cx);
-        events.retain(|event| !self.is_writing_in_hidden_chat(event));
-        if events.is_empty() {
-            return;
-        }
-        let redraw = !matches!(events[..], [BackendEvent::OpenRequestsChanged]);
-        let mut seen_proj: HashSet<(String, String)> = HashSet::new();
-        for event in events {
-            if let BackendEvent::ProjectionChanged {
-                ref project_id,
-                ref chat_id,
-            } = event
-                && !seen_proj.insert((project_id.clone(), chat_id.clone()))
-            {
-                continue;
-            }
-            self.apply_backend_event(event, cx);
-        }
-        if redraw {
-            cx.notify();
-        }
+    pub fn handle_backend_events(&mut self, events: Vec<BackendEvent>, cx: &mut Context<Self>) {
+        let runtime_events = events
+            .into_iter()
+            .map(crate::runtime::RuntimeEvent::Local)
+            .collect();
+        self.handle_runtime_events(runtime_events, cx);
     }
 
     pub fn handle_backend_event(&mut self, event: BackendEvent, cx: &mut Context<Self>) {
@@ -225,7 +221,7 @@ impl WorkbenchState {
         cx.notify();
     }
 
-    fn apply_backend_event(&mut self, event: BackendEvent, cx: &mut Context<Self>) {
+    pub(super) fn apply_backend_event(&mut self, event: BackendEvent, cx: &mut Context<Self>) {
         match event {
             BackendEvent::ProjectionChanged {
                 project_id,
@@ -266,8 +262,7 @@ impl WorkbenchState {
                 {
                     self.artifacts_revision = self.artifacts_revision.wrapping_add(1);
                     self.projection_revision = self.projection_revision.wrapping_add(1);
-                    let is_active = self.active_chat_id.as_deref() == Some(chat_id.as_str());
-                    if is_active {
+                    if self.active_chat_id.as_deref() == Some(chat_id.as_str()) {
                         self.sync_overview_db_artifacts_async(cx);
                         self.auto_open_artifacts(cx);
                     }
@@ -275,34 +270,12 @@ impl WorkbenchState {
             }
             BackendEvent::ArtifactsNotice(notice) => self.apply_artifacts_notice(notice, cx),
             BackendEvent::OpenRequestsChanged => self.refresh_open_requests(cx),
-            BackendEvent::HarnessesUpdated => {
-                self.harnesses = self.runtime.harness_definitions();
-                self.refresh_new_thread_defaults();
-                if !self.apply_default_agent_to_active_untouched_draft() {
-                    let preferred = self
-                        .runtime
-                        .settings()
-                        .new_chat_defaults()
-                        .ok()
-                        .and_then(|d| d.harness_id.map(|h| (h, d.model_id, d.effort)));
-                    self.sync_selected_harness_and_model(preferred);
-                }
-                if let Some(hid) = self.selected_harness_id.clone()
-                    && self.cached_models_for_harness(&hid).is_empty()
-                {
-                    let known = self.runtime.known_models_for_harness(&hid);
-                    if !known.is_empty() {
-                        self.apply_probed_models_for_harness(hid, known);
-                    } else if !sage_acp_core::known_harness_spec(&hid)
-                        .is_some_and(|spec| spec.usage_probe_on_demand_only)
-                        && self.models_auto_attempted.insert(hid.clone())
-                    {
-                        self.request_harness_models_async(hid, cx);
-                    }
-                }
-            }
+            BackendEvent::HarnessesUpdated => self.on_harnesses_updated(cx),
             BackendEvent::HarnessRefreshFinished { error } => {
-                self.harnesses = self.runtime.harness_definitions();
+                match self.active_host_id() {
+                    HostId::Local => self.harnesses = self.runtime.harness_definitions(),
+                    HostId::Remote(iid) => self.spawn_remote_resync(iid, cx),
+                }
                 let id = self.async_refresh.harness_toast_id.take();
                 self.finish_tracked_refresh_toast(id, "Harnesses updated.", error, cx);
             }
@@ -317,13 +290,11 @@ impl WorkbenchState {
             }
             BackendEvent::RepoStateChanged { project_id } => match project_id {
                 Some(project_id) => {
-                    self.apply_repo_snapshot(&project_id);
+                    let _ = self.apply_repo_snapshot(&project_id);
                 }
                 None => self.sync_pull_requests_from_service(),
             },
-            BackendEvent::QuotaUpdated(summary) => {
-                self.provider_usage = Some(summary);
-            }
+            BackendEvent::QuotaUpdated(summary) => self.provider_usage = Some(summary),
             BackendEvent::QuotaProbeFinished { summary, error } => {
                 if let Some(s) = summary {
                     self.provider_usage = Some(s);
@@ -368,8 +339,10 @@ impl WorkbenchState {
                 }
             }
             BackendEvent::SteerFallback { chat_id, queue_id } => {
-                if let Some(list) = self.queued_prompts.get_mut(&chat_id)
-                    && let Some(item) = list.iter_mut().find(|q| q.id == queue_id)
+                if let Some(item) = self
+                    .queued_prompts
+                    .get_mut(&chat_id)
+                    .and_then(|l| l.iter_mut().find(|q| q.id == queue_id))
                 {
                     item.steering = false;
                 }
@@ -380,21 +353,13 @@ impl WorkbenchState {
                 prompt,
                 error,
             } => {
-                self.pending_send_turns.remove(&chat_id);
+                if let Some(pending) = self.pending_send_turns.remove(&chat_id) {
+                    self.remember_failed_send_intent(&chat_id, &prompt, pending.client_intent_id);
+                }
                 self.record_failed_send_draft(chat_id, prompt, error);
             }
-            BackendEvent::Toast { message, is_error } => {
-                self.push_toast(message, is_error);
-            }
-            BackendEvent::Resync => {
-                self.runtime.acp().acknowledge_projection_bootstrap();
-                self.reload_bootstrap_async(None, cx);
-                self.refresh_open_requests(cx);
-                let visible = self.visible_chat_ids();
-                for cid in visible {
-                    self.drain_queued_prompt_if_idle(&cid, cx);
-                }
-            }
+            BackendEvent::Toast { message, is_error } => self.push_toast(message, is_error),
+            BackendEvent::Resync => self.resync_all_connected_hosts(cx),
         }
     }
 }

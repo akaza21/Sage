@@ -34,6 +34,7 @@ mod onboarding;
 mod passwords;
 mod passwords_rows;
 mod probes;
+mod remote_hosts;
 mod resources;
 mod rows;
 mod sections;
@@ -183,6 +184,7 @@ pub struct SettingsView {
     pub(super) passwords_load_task: Option<Task<()>>,
     pub(super) passwords_import_task: Option<Task<()>>,
     pub(super) passwords_op_task: Option<Task<()>>,
+    pub(super) remote_hosts: remote_hosts::RemoteHostsSettingsState,
     _subscriptions: Vec<Subscription>,
 }
 

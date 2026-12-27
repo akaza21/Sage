@@ -1,6 +1,5 @@
 use std::cell::RefCell;
 use std::rc::Rc;
-#[cfg(not(target_os = "macos"))]
 use std::time::{Duration, Instant};
 
 use gpui::{AppContext as _, TestAppContext};
@@ -10,7 +9,7 @@ use sage_gpui::agent::annotations::{
     AnnotationComposerCallbacks, AnnotationComposerView, AnnotationStore, SelectionSource,
     TextSelectionAnchor, compose_annotations_feedback,
 };
-use sage_gpui::runtime::{BackendEvent, BackendRuntime};
+use sage_gpui::runtime::{BackendEvent, BackendRuntime, RuntimeEvent};
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{VoiceTarget, WorkbenchState};
 use sage_test_support::TestTempDir;
@@ -155,12 +154,15 @@ fn a_dictation_ends_once_and_never_touches_the_next_one(cx: &mut TestAppContext)
     let profile = voice_models::ProfileWithVoiceModels::new();
     let runtime = BackendRuntime::open_in(profile.path().to_owned()).unwrap();
 
-    let mut events = runtime.subscribe();
+    let mut events = runtime.subscribe_runtime_events();
     let mut next_end = |limit: Duration| {
         let deadline = Instant::now() + limit;
         while Instant::now() < deadline {
             match events.try_recv() {
-                Ok(BackendEvent::VoiceDictationEnded { session_id, error }) => {
+                Ok(RuntimeEvent::Local(BackendEvent::VoiceDictationEnded {
+                    session_id,
+                    error,
+                })) => {
                     return Some((session_id, error));
                 }
                 Ok(_) => {}
@@ -258,4 +260,32 @@ fn a_recording_sign_stops_dictation_from_another_chat(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     let draft = state.read_with(vcx, |s, _| s.composer_drafts.get("chat").cloned());
     assert_eq!(draft.as_deref(), Some("kept words"));
+}
+
+#[test]
+fn cancelled_voice_download_arrives_through_runtime_events() {
+    if sage_voice::current_ort_runtime_spec().is_none() {
+        return;
+    }
+    let dir = TestTempDir::new("sage-voice-cancel-runtime-event");
+    let runtime = BackendRuntime::open_in(dir.to_path_buf()).unwrap();
+    let mut events = runtime.subscribe_runtime_events();
+    runtime.start_voice_download().unwrap();
+    runtime.cancel_voice_download();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        match events.try_recv() {
+            Ok(RuntimeEvent::Local(BackendEvent::VoiceDownloadFinished(res))) => {
+                assert!(
+                    res.is_err(),
+                    "cancelled download must report error: {res:?}"
+                );
+                runtime.shutdown_background_workers();
+                return;
+            }
+            Ok(_) => {}
+            Err(_) => std::thread::sleep(Duration::from_millis(10)),
+        }
+    }
+    panic!("VoiceDownloadFinished did not arrive through subscribe_runtime_events");
 }

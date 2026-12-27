@@ -7,6 +7,7 @@ use gpui::{
 };
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{IconName, h_flex, v_flex};
+use sage_host_protocol::id::HostId;
 use sage_ui_model::{SubagentOrigin, SubagentUiState};
 
 use super::super::overview_parts::{counted_section, row_label, small_button};
@@ -25,23 +26,40 @@ pub(in super::super) fn render_subagents_section(
     parent_chat_id: Option<&str>,
     subagents: &[OverviewSubagent],
     computer: &str,
+    host_id: HostId,
+    host_connected: bool,
     palette: SagePalette,
 ) -> Option<impl IntoElement + use<>> {
     let rows = subagents.iter().take(6).enumerate().map(|(idx, sub)| {
         let child = parent_chat_id
             .map(str::to_owned)
             .zip(sub.child_thread_id.clone());
-        render_subagent(state, idx, sub, child, computer, palette)
+        render_subagent(
+            state,
+            idx,
+            sub,
+            child,
+            computer,
+            host_id,
+            host_connected,
+            palette,
+        )
     });
     counted_section("Subagents", subagents.len(), rows, palette)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "subagent overview row renders host, child, and theme state"
+)]
 fn render_subagent(
     state: &Entity<WorkbenchState>,
     idx: usize,
     sub: &OverviewSubagent,
     child: Option<Child>,
     computer: &str,
+    host_id: HostId,
+    host_connected: bool,
     palette: SagePalette,
 ) -> Div {
     let from_sage = child
@@ -108,6 +126,14 @@ fn render_subagent(
             &palette,
         ))
         .child(row_label(sub.role_label.clone(), palette))
+        .when(host_id.is_remote() && !is_stalled, |r| {
+            let dot = if host_connected {
+                palette.success
+            } else {
+                palette.text_dim
+            };
+            r.child(div().size(px(5.0)).rounded(px(2.5)).flex_shrink_0().bg(dot))
+        })
         .child(
             words(11.0, place_color, place.to_owned())
                 .max_w(px(110.0))

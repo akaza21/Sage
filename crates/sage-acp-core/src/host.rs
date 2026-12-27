@@ -61,7 +61,7 @@ impl EgressTransport for crate::process::StdinEndpoint {
 }
 
 sage_core::text_enum! {
-    #[derive(serde::Serialize)]
+    #[derive(serde::Serialize, serde::Deserialize)]
     #[serde(rename_all = "camelCase")]
     pub enum ActivityRole {
         Root => "root",

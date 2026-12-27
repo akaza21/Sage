@@ -74,7 +74,6 @@ pub use service::browser_attached::{
     AttachedSessionCapability, AttachedTabFactory, BrowserSessionContext,
     with_pause as with_browser_pause, with_session_owner_guards,
 };
-#[cfg(windows)]
 pub use service::browser_mcp_session_state;
 pub use service::browser_permission::{
     BrowserPermissionDecisionResponse, BrowserPermissionOwner, ServiceBrowserPermissionDecider,

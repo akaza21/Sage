@@ -18,8 +18,8 @@ The title bar switches the whole window between three levels (`Ctrl/Cmd+1`, `2`,
 See [docs/architecture.md](docs/architecture.md) and [docs/specs/gpui-ui-design.md](docs/specs/gpui-ui-design.md) for the architecture overview and design tokens.
 
 - **Harness-first execution** — Select an out-of-process agent harness first, then choose from the models that harness exposes. Supported harnesses include **Claude Code**, **Codex**, **Antigravity** (`agy acp`), **OpenCode** (ACP), **Pi**, and user-configured **Custom ACP** agents.
-- **Durable native host** — Rust and SQLite (WAL) own project state, multi-root resource identity, session history, dirty-buffer recovery, filesystem watching, PTYs, and process containment (Windows Job Objects and Unix process groups).
-- **Pure-Rust GPU UI** — `apps/sage-gpui` renders directly on the GPU via GPUI and `gpui-component` with zero WebView2/Electron overhead (`~110 MB` idle WorkingSet, `0 MB` idle browser).
+- **Durable native host & remote daemon** — Rust and SQLite (WAL) own project state, multi-root resource identity, session history, dirty-buffer recovery, filesystem watching, PTYs, and process containment (Windows Job Objects and Unix process groups). The headless `apps/sage-host` daemon runs the same `sage-host-runtime` engine on remote machines over SSH (using your SSH agent or `IdentityFile`, with `sage-host-<version>` under `~/.sage/bin/` or uploaded from a matching local build) or Tailscale Serve (loopback WebSocket bound strictly to `127.0.0.1` with paired token auth; nothing binds on `0.0.0.0`).
+- **Pure-Rust GPU UI** — `apps/sage-gpui` renders directly on the GPU via GPUI and `gpui-component` with zero WebView2/Electron overhead (`~110 MB` idle WorkingSet, `0 MB` idle browser). Remote loopback browser previews tunnel through a local loopback-only SOCKS5 proxy while public pages load directly.
 - **System Git CLI** — Staging, commits, branches, remotes, history, conflict handling, and inline editor Git gutters run against the installed `git` binary with bounded repository walks.
 - **Deliberate non-goals** — The base application never bundles Node.js, Chromium, WebView2, Monaco, `libgit2`, a third-party IDE extension host, or built-in agent runtimes.
 
@@ -49,7 +49,10 @@ Install and sign in to at least one supported local agent CLI (for example `clau
 ```bash
 cargo run -p sage-gpui --bin sage-gpui            # Launch debug GPUI desktop app
 cargo build -p sage-gpui --bin sage-gpui --release # Build optimized release binary
+cargo build -p sage-host --bin sage-host --release # Build headless remote host daemon
 ```
+
+To install the daemon on a remote Linux/macOS machine, copy `sage-host` to `~/.sage/bin/sage-host-<version>` (matching `Cargo.toml` version) or place target builds in `<profile_dir>/remote-bins/sage-host-<os>-<arch>`. On the remote machine, `sage-host --daemon` binds only a private Unix socket under `<profile_dir>/run/` (and an optional loopback `127.0.0.1` listener when paired with `tailscale serve`).
 
 Point the app at a specific project at launch with `SAGE_OPEN_PROJECT=/path/to/repo` and isolate state during experiments with `SAGE_PROFILE_DIR=/tmp/sage-dev`.
 

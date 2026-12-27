@@ -77,7 +77,7 @@ pub(super) fn compute_composer_view_model(
         } else {
             ComposerHarnessDiscoveryPhase::Ready
         };
-    project_composer_view(&ComposerAvailabilityInput {
+    let mut vm = project_composer_view(&ComposerAvailabilityInput {
         active_turn,
         available_binding: cur_h.is_some_and(|h| h.binding_id.is_some()),
         chat_loading: !is_unsent_key(chat_key)
@@ -93,7 +93,24 @@ pub(super) fn compute_composer_view_model(
         effective_prompt_bytes: composed.len(),
         has_prompt_content: !composed.trim().is_empty() || has_images,
         ..Default::default()
-    })
+    });
+    if s.active_host_id().is_remote()
+        && s.bootstrap_loaded
+        && !s.harnesses.iter().any(|h| {
+            h.install_state == "available" || h.install_state == "detecting" || h.version_checking
+        })
+    {
+        let host_name = s.host_display_name(&s.active_host_id());
+        vm.harness_status = "No agents".to_owned();
+        vm.can_send = false;
+        vm.can_queue = false;
+        vm.can_steer = false;
+        vm.is_transient_wait = false;
+        vm.disabled_reason = Some(format!(
+            "No agent is installed on {host_name}. Install Claude Code, Codex, or another supported agent CLI on that computer, then refresh harnesses."
+        ));
+    }
+    vm
 }
 
 pub(super) fn can_dispatch_composer(

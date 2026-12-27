@@ -39,11 +39,15 @@ The title bar owns a three-level **Surface / Agent / Editor** window switch. The
 ```text
 apps/
   sage-gpui/              The app: window, Surface, Agent, Editor, Settings, and the runtime that calls the crates
+  sage-host/              Headless remote host daemon (`--daemon`, `--stdio-proxy`, `--pair`) serving the host protocol over SSH stdio or loopback Tailscale Serve WS
 crates/
   sage-core/              Shared foundation types, errors, limits, path/time helpers
   sage-process/           Out-of-process containment (Windows Job Objects / Unix process groups)
   sage-domain/            Domain models (projects, resources, harnesses, workbench state)
   sage-db/                SQLite (WAL) connection, migrations, and durable store helpers
+  sage-host-protocol/     Bounded length-prefixed wire frames, RPCs, events, and `HostId`/`RemotePath` types shared by client and daemon
+  sage-host-runtime/      Shared headless host engine (`LocalHostEngine`, ACP sessions, Git, workspace, artifacts, credit-bounded remote PTYs) used by both `sage-gpui` and `sage-host`
+  sage-remote-transport/  Client transport mux, SSH ControlMaster, Tailscale Serve WSS, binary bootstrap, and loopback-only SOCKS5 preview proxy
   sage-acp-protocol/      Normalized ACP wire contracts, capabilities, lifecycle DTOs
   sage-editor/            Documents, filesystem saves, and workspace replacement
   sage-terminal/          PTY lifecycle, ConPTY/Unix backends, and bounded output
@@ -114,7 +118,13 @@ docs/                     Architecture notes, render contracts, engineering spec
   - Worktrees are optional and never replace the project model.
   - Queues, protocol frames, terminal buffers, transcripts, and config options are all statically bounded.
 
-## 6. Security & Performance Guardrails
+## 6. Remote Hosts (`sage-host`)
+
+- **Shared Engine, Single Profile Lock:** `sage-gpui` and `apps/sage-host` both run `crates/sage-host-runtime::LocalHostEngine` and share the `<profile_dir>/sage-instance.lock` file lock so desktop and daemon never open the same SQLite database concurrently.
+- **Transports & Network Surface:** SSH connections use `ssh -o ControlMaster=auto` with your SSH agent or `IdentityFile` and launch `sage-host --stdio-proxy` over stdin/stdout (no listening TCP port on the remote machine). Tailscale connections bind strictly to `127.0.0.1` for `tailscale serve` WSS proxying with constant-time paired bearer tokens and pinned tailnet verification.
+- **Bounded Streams & Browser Previews:** Wire frames cap at 1 MiB for RPCs and 8 MiB for uploads with 48 KiB multipart framing; oversized responses fail only their `req_id` without dropping the connection. Remote PTYs use random `u64` handles, credit-based flow control, replay buffers for reconnect attach, and automatic orphan reaping. Browser previews route only loopback (`localhost`/`127.0.0.1`/`::1`) through a per-host local SOCKS5 proxy while loading public pages directly, and Browser MCP commands target only the owning `client_id`.
+
+## 7. Security & Performance Guardrails
 
 - **Policy Enforcement (`scripts/check-policy.mjs`):** CI and local gates statically enforce module size (`<= 400` non-comment lines), area line-count ratchets, reviewed process-spawn modules, and forbidden dependencies and primitives such as `git2` and unbounded channels.
 - **Runtime Budgets (`docs/performance/budgets.json`):** Tests read their time limits from this file.

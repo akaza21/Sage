@@ -43,6 +43,23 @@ pub struct ProjectRepoSnapshot {
     stash_stamp: u64,
 }
 
+impl ProjectRepoSnapshot {
+    pub fn from_status(
+        project_id: String,
+        generation: u64,
+        status: ProjectRepositoryStatus,
+    ) -> Self {
+        Self {
+            project_id,
+            generation,
+            status,
+            stamps: Vec::new(),
+            ref_stamp: 0,
+            stash_stamp: 0,
+        }
+    }
+}
+
 /// Why a refresh was asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RefreshReason {

@@ -358,7 +358,6 @@ impl McpAdmission {
 
     /// Retain a bounded notice while discarding every browser descriptor and
     /// environment entry before runtime construction.
-    #[cfg(windows)]
     pub fn without_browser_tools(notice: &'static str) -> Self {
         Self {
             browser_unavailable_notice: Some(notice),

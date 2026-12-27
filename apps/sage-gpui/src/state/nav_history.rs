@@ -11,20 +11,23 @@ const MAX_NAV_HISTORY: usize = 64;
 
 impl WorkbenchState {
     pub(super) fn current_nav_entry(&self) -> Option<NavHistoryEntry> {
+        let host_id = self.active_host_id();
         match self.window_mode {
             WorkbenchWindowMode::Surface => Some(NavHistoryEntry::Surface {
                 page: self.surface_page,
             }),
             WorkbenchWindowMode::Editor => Some(NavHistoryEntry::Editor {
+                host_id,
                 project_id: self.active_project.as_ref().map(|p| p.id.clone()),
                 tab_id: self.active_editor_tab_id.clone(),
             }),
             WorkbenchWindowMode::Agent => match (&self.active_project, &self.active_chat_id) {
                 (Some(proj), Some(cid)) => Some(NavHistoryEntry::AgentChat {
+                    host_id,
                     project_id: proj.id.clone(),
                     chat_id: cid.clone(),
                 }),
-                _ => Some(NavHistoryEntry::Agent),
+                _ => Some(NavHistoryEntry::Agent { host_id }),
             },
         }
     }
@@ -87,6 +90,10 @@ impl WorkbenchState {
         cx: &mut Context<Self>,
     ) -> bool {
         self.record_one_nav_step(|s| {
+            let target_host = s.host_id_for_chat(&chat_id);
+            if target_host != s.active_host_id() {
+                s.switch_host(target_host, cx);
+            }
             let opened = s.select_chat_in_project(project_id, chat_id, cx);
             if opened {
                 s.set_window_mode(WorkbenchWindowMode::Agent, cx);
@@ -239,9 +246,13 @@ impl WorkbenchState {
                 self.set_window_mode(WorkbenchWindowMode::Surface, cx);
             }
             NavHistoryEntry::AgentChat {
+                host_id,
                 project_id,
                 chat_id,
             } => {
+                if self.active_host_id() != host_id {
+                    self.switch_host(host_id, cx);
+                }
                 let project_id = self
                     .strict_project_id_for_chat(&chat_id)
                     .unwrap_or(project_id);
@@ -264,12 +275,22 @@ impl WorkbenchState {
                     self.set_window_mode(WorkbenchWindowMode::Agent, cx);
                 }
             }
-            NavHistoryEntry::Agent => {
+            NavHistoryEntry::Agent { host_id } => {
+                if self.active_host_id() != host_id {
+                    self.switch_host(host_id, cx);
+                }
                 if self.window_mode != WorkbenchWindowMode::Agent {
                     self.set_window_mode(WorkbenchWindowMode::Agent, cx);
                 }
             }
-            NavHistoryEntry::Editor { project_id, tab_id } => {
+            NavHistoryEntry::Editor {
+                host_id,
+                project_id,
+                tab_id,
+            } => {
+                if self.active_host_id() != host_id {
+                    self.switch_host(host_id, cx);
+                }
                 if let Some(pid) = project_id
                     && self.active_project.as_ref().is_none_or(|p| p.id != pid)
                 {

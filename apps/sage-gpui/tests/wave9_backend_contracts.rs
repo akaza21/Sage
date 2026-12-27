@@ -27,7 +27,7 @@ fn start_agent_session(
     binding: &str,
 ) -> SageAgentSessionId {
     let page = rt.load_chat_page(project, chat).unwrap();
-    let mut conn = rt.database().write_connection().unwrap();
+    let mut conn = rt.engine().database().write_connection().unwrap();
     let command = StartSessionCommand {
         project_id: page.project_id,
         chat_id: page.chat_id,
@@ -86,7 +86,7 @@ fn overlapping_project_changes_leave_agents_on_the_newest_project() {
         });
         assert_eq!(
             rt.synced_acp_project_id(),
-            ProjectRegistryStore::active_project_id(rt.database()).unwrap()
+            ProjectRegistryStore::active_project_id(rt.engine().database()).unwrap()
         );
     }
 }
@@ -120,14 +120,15 @@ impl Subthreads<'_> {
             initial_prompt: "Audit",
             client_request: None,
         };
-        let created = create_delegated_subthread(self.rt.database(), input, |_| "{}".to_owned());
+        let created =
+            create_delegated_subthread(self.rt.engine().database(), input, |_| "{}".to_owned());
         let Ok(CreateSubthreadOutcome::Created(created)) = created else {
             panic!("not created");
         };
         if state != SubthreadState::Queued {
             let transition = SubthreadTransition::new(&[SubthreadState::Queued], state)
                 .settling(state.is_settled());
-            let database = self.rt.database();
+            let database = self.rt.engine().database();
             move_subthread(database, self.project, &created.child_chat_id, transition).unwrap();
         }
         created.child_chat_id
@@ -182,6 +183,7 @@ fn a_restart_ends_only_the_delegated_work_that_cannot_go_on() {
     };
     before
         .rt
+        .engine()
         .database()
         .append_chat_queued_prompt(&project.id, &lost, follow_up)
         .unwrap();
@@ -206,7 +208,7 @@ fn a_restart_ends_only_the_delegated_work_that_cannot_go_on() {
         "bindingMissing",
     );
     let is_follow_up_kept = || {
-        let database = restarted.rt.database();
+        let database = restarted.rt.engine().database();
         let prompts = database.project_chat_queued_prompts(&project.id).unwrap();
         prompts.contains_key(&lost)
     };
@@ -271,7 +273,7 @@ fn delegated_work_never_gets_more_access_than_asked() {
 }
 
 fn attached_chats(rt: &BackendRuntime) -> i64 {
-    let conn = rt.database().write_connection().unwrap();
+    let conn = rt.engine().database().write_connection().unwrap();
     conn.query_row("SELECT COUNT(*) FROM chat_tabs", [], |row| row.get(0))
         .unwrap()
 }
@@ -283,7 +285,7 @@ fn creating_a_chat_never_archives_the_others_when_saved_state_is_damaged() {
     let open = attached_chats(rt);
     start_agent_session(rt, project, chat, "claude-code-sdk");
     let damage = |sql: &str| {
-        let conn = rt.database().write_connection().unwrap();
+        let conn = rt.engine().database().write_connection().unwrap();
         conn.execute(sql, [chat]).unwrap();
     };
 
@@ -304,7 +306,7 @@ fn a_project_with_a_damaged_tab_list_can_still_be_left() {
     let other = rt.create_project(&created.folder).unwrap().project.unwrap();
     rt.switch_project(&created.project.id).unwrap();
     let damage = "UPDATE workbench_tabs SET metadata_json='{\"resource\":1}' WHERE project_id=?1";
-    let conn = rt.database().write_connection().unwrap();
+    let conn = rt.engine().database().write_connection().unwrap();
     conn.execute(damage, [&created.project.id]).unwrap();
     drop(conn);
     let open = attached_chats(rt);
@@ -339,8 +341,9 @@ fn chats_created_elsewhere_or_at_the_same_moment_are_all_kept() {
     let created = ProjectWithChat::new();
     let (rt, project) = (&created.runtime, &created.project.id);
     let open = attached_chats(rt);
-    let layout = rt.database().project_layout(project).unwrap();
-    rt.database()
+    let layout = rt.engine().database().project_layout(project).unwrap();
+    rt.engine()
+        .database()
         .create_chat_with_parent(project, &layout, None)
         .unwrap();
     std::thread::scope(|scope| {
@@ -366,7 +369,7 @@ fn quitting_leaves_a_database_that_opens_again_at_once() {
 fn quitting_does_not_wait_for_an_open_read() {
     let profile = TestTempDir::new("sage-quit");
     let rt = BackendRuntime::open_in(profile.to_path_buf()).unwrap();
-    let reader = rt.database().read_connection();
+    let reader = rt.engine().database().read_connection();
     reader.execute_batch("BEGIN").unwrap();
     let count = "SELECT COUNT(*) FROM chat_tabs";
     let _: i64 = reader.query_row(count, [], |row| row.get(0)).unwrap();

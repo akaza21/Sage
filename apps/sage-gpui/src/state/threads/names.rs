@@ -67,7 +67,12 @@ impl WorkbenchState {
             let mut side_chats = row.side_chats.iter();
             &side_chats.find(|chat| chat.chat_id == chat_id)?.work
         };
-        self.status_of_thread(&row.thread.thread_id, &work.chat_ids, work.rail)
+        self.status_of_thread_on_host(
+            row.host_id,
+            &row.thread.thread_id,
+            &work.chat_ids,
+            work.rail,
+        )
     }
 
     pub fn thread_title(&self, chat_id: Option<&str>) -> String {

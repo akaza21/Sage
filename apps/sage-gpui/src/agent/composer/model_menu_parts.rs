@@ -54,6 +54,7 @@ pub(super) fn render_model_empty_state(
     models_loading: bool,
     slot_tag: &str,
     can_pick_for_chat: Option<&str>,
+    remote_host_name: Option<&str>,
     palette: &SagePalette,
     composer: &Entity<ComposerView>,
 ) -> AnyElement {
@@ -62,7 +63,16 @@ pub(super) fn render_model_empty_state(
     let hid_cur = selected_harness.map_or("", |h| h.id.as_str());
     let empty_state = ModelMenuEmptyState::classify(selected_harness, models_loading);
     let is_checking = empty_state == ModelMenuEmptyState::Checking;
-    let message = words(12.0, palette.text_muted, empty_state.message(harness_full));
+    let text = if empty_state == ModelMenuEmptyState::NotInstalled
+        && let Some(host_name) = remote_host_name
+    {
+        format!(
+            "{harness_full} is not installed on {host_name}. Install it on that computer, then click Refresh."
+        )
+    } else {
+        empty_state.message(harness_full)
+    };
+    let message = words(12.0, palette.text_muted, text);
     let spinner = is_checking.then(|| {
         crate::loading::render_spinner(
             SharedString::from(format!("model-check-spinner-{slot_tag}")),
@@ -103,10 +113,12 @@ pub(super) fn render_model_empty_state(
             ))
         });
         let (id, name) = (hid_cur.to_owned(), harness_full.to_owned());
-        let locate = quiet("m-locate", "Locate binary…", palette.text_secondary)
-            .on_click(picks(composer, move |c, window, cx| {
-                c.locate_harness_binary(id.clone(), name.clone(), window, cx)
-            }));
+        let locate = remote_host_name.is_none().then(|| {
+            quiet("m-locate", "Locate binary…", palette.text_secondary)
+                .on_click(picks(composer, move |c, window, cx| {
+                    c.locate_harness_binary(id.clone(), name.clone(), window, cx)
+                }))
+        });
         box_el = box_el.child(
             h_flex()
                 .px(px(8.0))
@@ -114,7 +126,7 @@ pub(super) fn render_model_empty_state(
                 .gap(px(6.0))
                 .flex_wrap()
                 .children(install)
-                .child(locate),
+                .children(locate),
         );
     } else if empty_state == ModelMenuEmptyState::NeedsSignIn {
         let id = hid_cur.to_owned();

@@ -95,3 +95,19 @@ fn bounded_watch_directories_enforce_caps_and_skip_ignored_dirs() {
         bounded_watch_directories_within(&root, skip_checkout_folder, 2, 1).unwrap();
     assert!(hit_cap && capped.len() == 1);
 }
+
+#[test]
+fn inotify_bytes_touched_watch_file_detects_exclude_edits_and_ignores_unrelated_events() {
+    let unrelated = inotify_record(9, IN_MODIFY, "refs");
+    assert!(!inotify_bytes_touched_watch_file(&unrelated, 9, b"exclude"));
+    let other_wd = inotify_record(4, IN_MODIFY, "exclude");
+    assert!(!inotify_bytes_touched_watch_file(&other_wd, 9, b"exclude"));
+    let touched = inotify_record(9, IN_MOVED_TO, "exclude");
+    assert!(inotify_bytes_touched_watch_file(&touched, 9, b"exclude"));
+    let deleted_dir = inotify_record(9, IN_DELETE_SELF, "");
+    assert!(inotify_bytes_touched_watch_file(
+        &deleted_dir,
+        9,
+        b"exclude"
+    ));
+}

@@ -70,7 +70,7 @@ fn start_with(
         model_id: None,
         now_millis: 100,
     };
-    let mut connection = runtime.database().write_connection().unwrap();
+    let mut connection = runtime.engine().database().write_connection().unwrap();
     start_session(&mut connection, command).unwrap().session_id
 }
 
@@ -145,7 +145,7 @@ fn a_chat_comes_back_with_its_choices_and_asks_when_access_was_forgotten(cx: &mu
     let [(used, session), (fork, _)] = [(); 2].map(|()| {
         let chat = rt.create_chat(pid).unwrap();
         let session = start_with(rt, pid, &chat, "claude-code-sdk");
-        let connection = rt.database().write_connection().unwrap();
+        let connection = rt.engine().database().write_connection().unwrap();
         for (id, value) in [("model", "changed"), ("effort", "high")] {
             let choice = ConfigMutation::Option {
                 config_id: ConfigId::new("configId", id).unwrap(),
@@ -178,7 +178,7 @@ fn a_chat_comes_back_with_its_choices_and_asks_when_access_was_forgotten(cx: &mu
         }
     };
     let write = |sql: String| {
-        let connection = rt.database().write_connection().unwrap();
+        let connection = rt.engine().database().write_connection().unwrap();
         connection.execute_batch(&sql).unwrap();
     };
     let digest = "a".repeat(64);

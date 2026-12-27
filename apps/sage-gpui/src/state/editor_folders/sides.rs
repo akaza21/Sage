@@ -72,13 +72,15 @@ impl FolderTabs {
         );
     }
 
-    fn tabs_by_side(&self) -> impl Iterator<Item = (EditorSideAt, &EditorTab)> {
+    pub(super) fn tabs_by_side(&self) -> impl Iterator<Item = (EditorSideAt, &EditorTab)> {
         let active = EditorSideAt::active(self.right_is_active);
         let sides = [active, active.other()].into_iter().zip(self.sides());
         sides.flat_map(|(at, side)| side.tabs.iter().map(move |tab| (at, tab)))
     }
 
-    fn tabs_by_side_mut(&mut self) -> impl Iterator<Item = (EditorSideAt, &mut EditorTab)> {
+    pub(super) fn tabs_by_side_mut(
+        &mut self,
+    ) -> impl Iterator<Item = (EditorSideAt, &mut EditorTab)> {
         let active = EditorSideAt::active(self.right_is_active);
         let sides = [active, active.other()].into_iter().zip(self.sides_mut());
         sides.flat_map(|(at, side)| side.tabs.iter_mut().map(move |tab| (at, tab)))
@@ -166,23 +168,27 @@ impl WorkbenchState {
     pub(super) fn every_editor_tab_by_side(
         &self,
     ) -> impl Iterator<Item = (EditorSideAt, &EditorTab)> {
-        let parked = self.editor_folders.parked.iter();
-        self.shown_editor_tabs()
-            .chain(parked.flat_map(|(_, tabs)| tabs.tabs_by_side()))
+        let stored = self
+            .hosts
+            .workspaces
+            .iter()
+            .flat_map(|(_, ws)| ws.editor_folders.tabs_by_side_with(&ws.editor_tabs));
+        self.editor_folders
+            .tabs_by_side_with(&self.editor_tabs)
+            .chain(stored)
     }
 
     pub(super) fn every_editor_tab_by_side_mut(
         &mut self,
     ) -> impl Iterator<Item = (EditorSideAt, &mut EditorTab)> {
-        let at = self.active_editor_side();
-        let folders = &mut self.editor_folders;
-        let other = folders.other_side.iter_mut();
-        let other = other.flat_map(|side| &mut side.tabs);
-        let parked = folders.parked.iter_mut();
-        let active = self.editor_tabs.iter_mut().map(move |tab| (at, tab));
-        active
-            .chain(other.map(move |tab| (at.other(), tab)))
-            .chain(parked.flat_map(|(_, tabs)| tabs.tabs_by_side_mut()))
+        let stored = self
+            .hosts
+            .workspaces
+            .iter_mut()
+            .flat_map(|(_, ws)| ws.editor_folders.tabs_by_side_mut_with(&mut ws.editor_tabs));
+        self.editor_folders
+            .tabs_by_side_mut_with(&mut self.editor_tabs)
+            .chain(stored)
     }
 
     pub(crate) fn every_editor_tab(&self) -> impl Iterator<Item = &EditorTab> {

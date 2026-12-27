@@ -3,7 +3,8 @@ use gpui::{
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{IconName, StyledExt as _, h_flex};
+use gpui_component::{Icon, IconName, StyledExt as _, h_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 
 use super::ThreadSidebar;
 use crate::popover::{
@@ -139,6 +140,8 @@ impl ThreadSidebar {
             let group = "row-thread-heading".into();
             self.render_more_button("thread-more".into(), &thread.thread_id, group, palette, cx)
         });
+        let show_host =
+            !self.state.read(cx).hosts.records.is_empty() || self.shown.host_id.is_remote();
         self.chat_row(chat, "thread-heading".to_owned(), palette, cx)
             .mt(px(8.0))
             .py(px(8.0))
@@ -172,6 +175,26 @@ impl ThreadSidebar {
                         None => row.child("Not started"),
                     })
                     .child("·")
+                    .when(show_host, |row| {
+                        row.child(
+                            Icon::new(if self.shown.host_id.is_local() {
+                                AssetIcon::Laptop
+                            } else {
+                                AssetIcon::Cpu
+                            })
+                            .size(px(12.0))
+                            .flex_shrink_0(),
+                        )
+                        .child(
+                            div().size(px(5.0)).rounded(px(2.5)).flex_shrink_0().bg(
+                                if self.shown.host_connected {
+                                    palette.success
+                                } else {
+                                    palette.text_dim
+                                },
+                            ),
+                        )
+                    })
                     .child(
                         div()
                             .flex_1()

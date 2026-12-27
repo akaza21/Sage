@@ -233,10 +233,11 @@ impl Peek {
             self.branch_task = None;
             return;
         }
+        let host_id = state.active_host_id();
         let runtime = state.runtime.clone();
         let project_id = project_id.to_owned();
         let branch = cx.background_spawn(async move {
-            let hint = runtime.repo_state().project_branch_hint(&project_id)?;
+            let hint = runtime.project_branch_hint(host_id, &project_id)?;
             hint.label().map(|branch| branch.to_owned().into())
         });
         self.branch_task = Some(cx.spawn(async move |this, cx| {

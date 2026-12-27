@@ -18,12 +18,16 @@ impl TerminalDock {
     pub(super) fn leave_editor_mode(&mut self, dock_visible: bool) {
         let idle = std::mem::take(&mut self.sleepable_tabs);
         for tab_id in idle.into_iter().filter(|_| !dock_visible) {
-            let Some(project_id) = self.registry.close_tab(tab_id) else {
+            let Some(scoped) = self.registry.close_tab_scoped(tab_id) else {
                 continue;
             };
             self.sessions.remove(&tab_id);
-            if self.registry.project_count(&project_id) == 0 {
-                self.auto_started_projects.remove(&project_id);
+            if self
+                .registry
+                .project_count_for_host(scoped.host_id, &scoped.value)
+                == 0
+            {
+                self.auto_started_projects.remove(&scoped);
             }
             self.status = None;
         }

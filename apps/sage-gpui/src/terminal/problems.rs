@@ -32,6 +32,12 @@ pub(crate) enum ProblemsEvent {
 }
 
 pub(crate) fn workspace_diagnostic_counts(state: &WorkbenchState) -> DiagnosticCounts {
+    if state.active_host_id().is_remote() {
+        return DiagnosticCounts {
+            revision: state.runtime.lsp().diagnostics().revision(),
+            ..Default::default()
+        };
+    }
     let Some(pid) = state.active_project.as_ref().map(|p| p.id.as_str()) else {
         return DiagnosticCounts {
             revision: state.runtime.lsp().diagnostics().revision(),

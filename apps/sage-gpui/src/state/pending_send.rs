@@ -1,101 +1,28 @@
 //! 0ms optimistic pending-send transcript turns, seamless `ProjectionChanged` reconciliation,
 //! non-blocking draft-chat creation, and cold-start send cancellation.
 
-use std::sync::Arc;
+#[path = "pending_send_types.rs"]
+mod types;
+
 use std::time::Instant;
 
-use gpui::{Context, Image};
-use sage_acp_protocol::access_mode::SessionAccessMode;
+use gpui::Context;
 use sage_acp_store::AcpChatPage;
 use sage_domain::chat::WorkbenchWindowMode;
 
+pub(super) use self::types::{DraftArrival, DraftSendRequest, image_previews_from_attachments};
+pub use self::types::{
+    MAX_PENDING_SENDS, PendingSendImagePreview, PendingSendTurn, pending_turn_reconciled,
+};
+
 use super::{
-    ChatComposerSelection, ComposerAttachment, DRAFT_CHAT_KEY, NEW_THREAD_KEY, PendingSendSnapshot,
-    WorkbenchState,
+    ComposerAttachment, DRAFT_CHAT_KEY, NEW_THREAD_KEY, PendingSendSnapshot, WorkbenchState,
 };
 use crate::runtime::Picture;
-
-pub const MAX_PENDING_SENDS: usize = 16;
-
-/// Preview metadata for an image attached to an optimistic in-flight user turn.
-#[derive(Debug, Clone)]
-pub struct PendingSendImagePreview {
-    pub label: String,
-    pub decoded: Option<Arc<Image>>,
-}
-
-/// Optimistic in-memory user turn populated synchronously at 0ms on Enter/Send so the
-/// transcript renders the user bubble + live shimmering `Thinking…` immediately before
-/// SQLite/ACP session activation completes.
-#[derive(Debug, Clone)]
-pub struct PendingSendTurn {
-    pub prompt_text: String,
-    pub display_text: String,
-    pub images: Vec<PendingSendImagePreview>,
-    pub started_at: Instant,
-    pub created_at_ms: i64,
-    pub client_intent_id: String,
-    pub sending: bool,
-    pub baseline_turn_count: usize,
-    pub baseline_latest_turn_id: Option<String>,
-}
-
-/// Returns `true` once `page` contains a newly persisted turn beyond `pending`'s baseline,
-/// ignoring earlier session-start `ProjectionChanged` updates that still have 0 new turns.
-pub fn pending_turn_reconciled(pending: &PendingSendTurn, page: &AcpChatPage) -> bool {
-    let turns = page.turns.as_slice();
-    if turns.len() > pending.baseline_turn_count {
-        return true;
-    }
-    let newest_id = turns.first().map(|t| t.id.as_str());
-    newest_id.is_some() && newest_id != pending.baseline_latest_turn_id.as_deref()
-}
 
 fn turns_before_send(page: &AcpChatPage) -> (usize, Option<String>) {
     let turns = page.turns.as_slice();
     (turns.len(), turns.first().map(|t| t.id.as_str().to_owned()))
-}
-
-pub(super) fn image_previews_from_attachments(
-    attachments: &[ComposerAttachment],
-) -> Vec<PendingSendImagePreview> {
-    attachments
-        .iter()
-        .filter(|att| att.image_bytes.is_some() || att.image_preview.is_some())
-        .map(|att| PendingSendImagePreview {
-            label: att.label.clone(),
-            decoded: att.image_preview.clone(),
-        })
-        .collect()
-}
-
-pub(super) struct DraftSendRequest {
-    pub prompt: String,
-    pub images: Vec<(sage_acp_protocol::intent::ImageMediaType, Vec<u8>)>,
-    pub binding_id: String,
-    pub selection: ChatComposerSelection,
-    pub access_mode: SessionAccessMode,
-    pub plan_mode: bool,
-    pub target_project_id: Option<String>,
-    pub auto_pin: bool,
-    pub client_intent_id: String,
-    pub pending_key: String,
-    pub arrival: DraftArrival,
-}
-
-pub(super) enum DraftArrival {
-    ActiveDraft,
-    StayInSurface,
-    OpenInAgent { from_chat: Option<String> },
-}
-
-impl DraftArrival {
-    pub(super) fn draft_key(&self) -> &'static str {
-        match self {
-            Self::ActiveDraft => DRAFT_CHAT_KEY,
-            Self::StayInSurface | Self::OpenInAgent { .. } => NEW_THREAD_KEY,
-        }
-    }
 }
 
 impl WorkbenchState {
@@ -126,11 +53,12 @@ impl WorkbenchState {
             self.rail_revision = self.rail_revision.wrapping_add(1);
         }
         let rt = self.runtime.clone();
+        let host_id = self.host_id_for_chat(chat_id);
         let pid = project_id.to_owned();
         let cid = chat_id.to_owned();
         cx.background_executor()
             .spawn(async move {
-                let _ = rt.ensure_chat_pinned(&pid, &cid);
+                let _ = rt.ensure_chat_pinned_for_host(host_id, &pid, &cid);
             })
             .detach();
     }
@@ -163,13 +91,20 @@ impl WorkbenchState {
             .chat_pages
             .get(chat_key)
             .map_or((0, None), |loaded| turns_before_send(&loaded.page));
+        let client_intent_id = self
+            .async_refresh
+            .failed_send_intents
+            .get(chat_key)
+            .filter(|(saved_prompt, _)| saved_prompt == prompt)
+            .map(|(_, id)| id.clone())
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         PendingSendTurn {
             prompt_text: prompt.to_owned(),
             display_text,
             images: image_previews_from_attachments(&snap.attachments),
             started_at: Instant::now(),
             created_at_ms: sage_core::time::now_millis(),
-            client_intent_id: uuid::Uuid::new_v4().to_string(),
+            client_intent_id,
             sending: true,
             baseline_turn_count,
             baseline_latest_turn_id,
@@ -196,7 +131,28 @@ impl WorkbenchState {
             self.pending_send_turns.remove(&evict);
         }
         self.pending_sends.insert(key.clone(), snap);
-        self.pending_send_turns.insert(key, turn);
+        self.pending_send_turns.insert(key.clone(), turn);
+        self.async_refresh.failed_send_intents.remove(&key);
+    }
+
+    pub fn failed_send_intent_for(&self, chat_id: &str) -> Option<&(String, String)> {
+        self.async_refresh.failed_send_intents.get(chat_id)
+    }
+
+    pub(super) fn remember_failed_send_intent(
+        &mut self,
+        chat_id: &str,
+        prompt: &str,
+        intent_id: String,
+    ) {
+        let map = &mut self.async_refresh.failed_send_intents;
+        if map.len() >= MAX_PENDING_SENDS
+            && !map.contains_key(chat_id)
+            && let Some(evict) = map.keys().next().cloned()
+        {
+            map.remove(&evict);
+        }
+        map.insert(chat_id.to_owned(), (prompt.to_owned(), intent_id));
     }
 
     /// Reconciles `PendingSendTurn` against the freshly loaded `chat_pages` entry for `chat_id`.
@@ -214,6 +170,7 @@ impl WorkbenchState {
             }
             if pending_turn_reconciled(pending, &loaded.page) {
                 self.pending_send_turns.remove(chat_id);
+                self.async_refresh.failed_send_intents.remove(chat_id);
                 if send_ended {
                     self.pending_sends.remove(chat_id);
                 }
@@ -225,8 +182,11 @@ impl WorkbenchState {
     }
 
     pub(super) fn discard_pending_send(&mut self, chat_id: &str) {
-        if self.runtime.is_send_in_flight(chat_id) {
-            self.runtime.cancel_pending_send(chat_id);
+        let host_id = self.host_id_for_chat(chat_id);
+        let project_id = self.strict_project_id_for_chat(chat_id);
+        if host_id.is_remote() || self.runtime.is_send_in_flight(chat_id) {
+            self.runtime
+                .cancel_pending_send_for_host(host_id, project_id, chat_id);
         }
         self.pending_sends.remove(chat_id);
         self.pending_send_turns.remove(chat_id);
@@ -237,7 +197,10 @@ impl WorkbenchState {
         let has_pending = self.pending_send_turns.contains_key(chat_key)
             || self.pending_sends.contains_key(chat_key);
         if has_pending && !self.has_live_turn(chat_key) {
-            self.runtime.cancel_pending_send(chat_key);
+            let host_id = self.host_id_for_chat(chat_key);
+            let project_id = self.strict_project_id_for_chat(chat_key);
+            self.runtime
+                .cancel_pending_send_for_host(host_id, project_id, chat_key);
             let pending = self.pending_send_turns.remove(chat_key);
             let fallback_prompt = pending
                 .as_ref()
@@ -259,6 +222,7 @@ impl WorkbenchState {
     /// preserving 0ms optimistic rendering and migrating the pending turn seamlessly once created.
     pub(super) fn spawn_draft_chat_send(&mut self, req: DraftSendRequest, cx: &mut Context<Self>) {
         let rt = self.runtime.clone();
+        let host_id = self.active_host_id();
         let target_project_id = req.target_project_id.clone();
         let stays_active = !matches!(req.arrival, DraftArrival::ActiveDraft);
         let auto_pin = req.auto_pin;
@@ -272,40 +236,38 @@ impl WorkbenchState {
             .as_ref()
             .map(|project| project.id.clone());
         cx.spawn(async move |this, cx| {
-            let created = cx
-                .background_executor()
-                .spawn(async move {
-                    let chat_id = match target_project_id.as_deref() {
-                        Some(pid) => rt.create_chat(pid)?,
-                        None if stays_active => rt.create_private_chat_in_background()?,
-                        None => rt.create_private_chat()?,
-                    };
-                    let snap = rt.bootstrap()?;
-                    let resolved_pid = snap
-                        .projects
-                        .iter()
-                        .chain(snap.unscoped_chats.iter())
-                        .find(|p| p.rail_chats.iter().any(|c| c.id == chat_id))
-                        .or(snap.project.as_ref().and_then(|ap| {
-                            snap.projects
-                                .iter()
-                                .chain(snap.unscoped_chats.iter())
-                                .find(|p| p.id == ap.id)
-                        }))
-                        .map(|p| p.id.clone())
-                        .or_else(|| snap.project.as_ref().map(|p| p.id.clone()))
-                        .ok_or_else(|| {
-                            sage_core::error::AppError::InvalidRequest(
-                                "Open a project folder before sending a prompt.".into(),
-                            )
-                        })?;
-                    if auto_pin {
-                        let _ = rt.ensure_chat_pinned(&resolved_pid, &chat_id);
-                    }
-                    let page = rt.load_chat_page(&resolved_pid, &chat_id).ok();
+            let created = if host_id.is_local() {
+                cx.background_executor()
+                    .spawn(async move {
+                        let chat_id = match target_project_id.as_deref() {
+                            Some(pid) => rt.create_chat(pid)?,
+                            None if stays_active => rt.create_private_chat_in_background()?,
+                            None => rt.create_private_chat()?,
+                        };
+                        let snap = rt.bootstrap()?;
+                        let resolved_pid = WorkbenchState::resolve_draft_project(&snap, &chat_id)?;
+                        if auto_pin {
+                            let _ = rt.ensure_chat_pinned(&resolved_pid, &chat_id);
+                        }
+                        let page = rt.load_chat_page(&resolved_pid, &chat_id).ok();
+                        Ok::<_, sage_core::error::AppError>((resolved_pid, chat_id, snap, page))
+                    })
+                    .await
+            } else {
+                async {
+                    let chat_id = rt
+                        .create_chat_on_host(host_id, target_project_id.as_deref(), None)
+                        .await?;
+                    let snap = rt.bootstrap_on_host(host_id).await?;
+                    let resolved_pid = WorkbenchState::resolve_draft_project(&snap, &chat_id)?;
+                    let page = rt
+                        .load_chat_page_with_cursor_on_host(host_id, &resolved_pid, &chat_id, None)
+                        .await
+                        .ok();
                     Ok::<_, sage_core::error::AppError>((resolved_pid, chat_id, snap, page))
-                })
-                .await;
+                }
+                .await
+            };
 
             let _ = this.update(cx, |state, cx| {
                 let still_matches = state
@@ -320,6 +282,34 @@ impl WorkbenchState {
                     Ok((project_id, chat_id, snap, page)) => {
                         let pending_turn = state.pending_send_turns.remove(&req.pending_key);
                         let pending_snap = state.pending_sends.remove(&req.pending_key);
+                        let intent_id = sage_acp_protocol::contract::ClientIntentId::parse(
+                            &req.client_intent_id,
+                        )
+                        .ok();
+                        if state.active_host_id() != host_id {
+                            state.finish_background_host_draft(
+                                host_id,
+                                project_id,
+                                chat_id,
+                                snap,
+                                page,
+                                pending_snap,
+                                pending_turn,
+                                crate::runtime::SendPromptRequest {
+                                    project_id: String::new(),
+                                    chat_id: String::new(),
+                                    binding_id: req.binding_id,
+                                    model_id: req.selection.model_id,
+                                    effort: req.selection.effort,
+                                    access_mode: req.access_mode,
+                                    prompt_text: req.prompt,
+                                    images: req.images,
+                                },
+                                intent_id,
+                            );
+                            cx.notify();
+                            return;
+                        }
                         state.projects = snap.projects;
                         state.unscoped_chats = snap.unscoped_chats;
                         let shows_draft = state.active_chat_id.is_none()
@@ -378,31 +368,34 @@ impl WorkbenchState {
                         if opens && !matches!(req.arrival, DraftArrival::ActiveDraft) {
                             state.open_chat_in_agent(&project_id, chat_id.clone(), cx);
                         }
-                        state.send_when_marked(crate::runtime::SendPromptRequest {
-                            project_id,
-                            chat_id,
-                            binding_id: req.binding_id,
-                            model_id: req.selection.model_id,
-                            effort: req.selection.effort,
-                            access_mode: req.access_mode,
-                            prompt_text: req.prompt,
-                            images: req.images,
-                        });
+                        state.send_when_marked_on_host(
+                            host_id,
+                            crate::runtime::SendPromptRequest {
+                                project_id,
+                                chat_id,
+                                binding_id: req.binding_id,
+                                model_id: req.selection.model_id,
+                                effort: req.selection.effort,
+                                access_mode: req.access_mode,
+                                prompt_text: req.prompt,
+                                images: req.images,
+                            },
+                            intent_id,
+                        );
                         cx.notify();
                     }
                     Err(err) => {
                         state.pending_send_turns.remove(&req.pending_key);
                         let draft_key = req.arrival.draft_key();
                         if let Some(snap) = state.pending_sends.remove(&req.pending_key) {
-                            if snap.chips.iter().any(|chip| chip.is_carried()) {
+                            if state.active_host_id() == host_id
+                                && snap.chips.iter().any(|chip| chip.is_carried())
+                            {
                                 state.continue_again(&req.selection, req.target_project_id);
                             }
                             state.pending_sends.insert(draft_key.to_owned(), snap);
                         }
-                        state
-                            .chat_selections
-                            .entry(draft_key.to_owned())
-                            .or_insert(req.selection);
+                        state.return_agent_choice(host_id, draft_key, req.selection);
                         let error = format!("Could not create chat. {}", err.public_message());
                         let box_is_shown = state.shows_composer()
                             && !state.message_box_is_covered()

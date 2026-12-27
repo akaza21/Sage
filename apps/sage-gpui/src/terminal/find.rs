@@ -133,8 +133,12 @@ impl TerminalDock {
     }
 
     pub(crate) fn reorder_tab(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
+        let host_id = self.active_host_id();
         let project = self.active_project_key();
-        if self.registry.reorder_tab(&project, from, to) {
+        if self
+            .registry
+            .reorder_tab_for_host(host_id, &project, from, to)
+        {
             cx.notify();
         }
     }

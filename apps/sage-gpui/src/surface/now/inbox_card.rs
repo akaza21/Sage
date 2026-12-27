@@ -1,4 +1,5 @@
 mod choice_row;
+mod helpers;
 mod view;
 
 use std::cell::Cell;
@@ -7,35 +8,18 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, ScrollHandle, SharedString, Subscription,
-    Task, Window,
+    App, AppContext as _, Context, Entity, FocusHandle, ScrollHandle, Subscription, Task, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
-use sage_acp_protocol::intent::user_input::UserInputRequest;
 use sage_acp_protocol::permissions::PermissionDecision;
-use sage_acp_store::ItemContent;
 
+use self::helpers::{Action, Choice, choice, choices, form, question};
 use super::model::InboxItem;
 use super::thread_rows::open_thread;
 use crate::agent::{SummaryBox, build_user_input_answers};
 use crate::requests::{IGNORE_ANSWERS, allows, answer_tick, lasts, typed_answer};
 use crate::state::WorkbenchState;
 use crate::ui::toast;
-
-#[derive(Clone)]
-enum Action {
-    Decide(PermissionDecision),
-    SubmitForm,
-    ShowAll,
-    Open,
-    MarkDone,
-}
-
-struct Choice {
-    label: SharedString,
-    detail: SharedString,
-    action: Action,
-}
 
 pub(super) struct InboxCard {
     state: Entity<WorkbenchState>,
@@ -66,56 +50,6 @@ fn reply_placeholder(state: &WorkbenchState, item: &InboxItem, goes_to: &str) ->
     let side = (goes_to != thread.id).then(|| state.shown_chat_title(goes_to));
     format!("Or reply to {}…", side.as_ref().unwrap_or(&thread.title))
 }
-
-fn question(item: &InboxItem) -> Option<&UserInputRequest> {
-    let InboxItem::Request { request, .. } = item else {
-        return None;
-    };
-    match &request.item.content {
-        ItemContent::PermissionRequest {
-            user_input: Some(input),
-            ..
-        } if !input.is_confirmation() => Some(input),
-        _ => None,
-    }
-}
-
-fn form(item: &InboxItem) -> Option<&UserInputRequest> {
-    question(item).filter(|_| matches!(item, InboxItem::Request { card, .. } if !card.takes_reply))
-}
-
-fn choice(label: &str, detail: &str, action: Action) -> Choice {
-    Choice {
-        label: label.to_owned().into(),
-        detail: detail.trim().to_owned().into(),
-        action,
-    }
-}
-
-fn choices(item: &InboxItem) -> Vec<Choice> {
-    if let Some(form) = form(item) {
-        let label = if form.questions.as_slice().is_empty() {
-            "Open link"
-        } else {
-            "Send answers"
-        };
-        return vec![choice(label, "", Action::SubmitForm)];
-    }
-    let InboxItem::Request { card, .. } = item else {
-        return vec![
-            choice("Review", "", Action::Open),
-            choice("Mark as done", "", Action::MarkDone),
-        ];
-    };
-    let options = card.choices.iter();
-    options
-        .map(|option| {
-            let decision = Action::Decide(option.decision.clone());
-            choice(&option.label, &option.detail, decision)
-        })
-        .collect()
-}
-
 impl InboxCard {
     pub(super) fn new(
         state: Entity<WorkbenchState>,
@@ -358,7 +292,10 @@ impl InboxCard {
         by_number: bool,
         cx: &mut Context<Self>,
     ) {
-        let InboxItem::Request { request, .. } = &self.item else {
+        let InboxItem::Request {
+            host_id, request, ..
+        } = &self.item
+        else {
             return;
         };
         if let Some(url) = form(&self.item)
@@ -368,6 +305,7 @@ impl InboxCard {
         {
             cx.open_url(url.url.as_str());
         }
+        let host_id = *host_id;
         let request = request.clone();
         self.chosen = chosen;
         let tick = answer_tick(by_number, cx);
@@ -375,9 +313,9 @@ impl InboxCard {
             cx.background_executor().timer(tick).await;
             let _ = this.update(cx, |this, cx| {
                 if !by_number || !this.state.read(cx).open_requests.numbers.typed_over() {
-                    this.handled = this
-                        .state
-                        .update(cx, |s, cx| s.hold_answer(&request, decision, follow_up, cx));
+                    this.handled = this.state.update(cx, |s, cx| {
+                        s.hold_answer_on_host(host_id, &request, decision, follow_up, cx)
+                    });
                 }
                 this.chosen = None;
                 this.sending = None;

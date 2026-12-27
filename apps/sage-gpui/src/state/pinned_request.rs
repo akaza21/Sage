@@ -1,6 +1,5 @@
 use gpui::{Context, SharedString, Task};
-use sage_acp_protocol::contract::{SageChatId, SageProjectId, SageTurnId};
-use sage_acp_store::load_first_and_latest_prompts;
+use sage_acp_protocol::contract::SageTurnId;
 
 use super::WorkbenchState;
 use super::citation_format::sanitize_single_line_bounded;
@@ -65,12 +64,13 @@ impl WorkbenchState {
             }
         }
         let runtime = self.runtime.clone();
+        let host_id = self.active_host_id();
         let chat = chat_id.to_owned();
         let load = cx.spawn(async move |this, cx| {
             let (chat, loaded) = cx
                 .background_executor()
                 .spawn(async move {
-                    let loaded = first_request(&runtime, &project_id, &chat);
+                    let loaded = first_request(&runtime, host_id, &project_id, &chat);
                     (chat, loaded)
                 })
                 .await;
@@ -111,12 +111,12 @@ impl WorkbenchState {
 
 fn first_request(
     runtime: &BackendRuntime,
+    host_id: sage_host_protocol::id::HostId,
     project_id: &str,
     chat_id: &str,
 ) -> Result<Option<String>, String> {
-    let project = SageProjectId::parse(project_id).map_err(|error| error.to_string())?;
-    let chat = SageChatId::parse(chat_id).map_err(|error| error.to_string())?;
-    let (first, _) = load_first_and_latest_prompts(runtime.database(), &project, &chat)
+    let first = runtime
+        .first_user_prompt(host_id, project_id, chat_id)
         .map_err(|error| error.to_string())?;
     Ok(first
         .map(|text| {

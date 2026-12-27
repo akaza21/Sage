@@ -145,6 +145,7 @@ impl ChatPane {
             return;
         };
         let (project, chat_id) = (chat.page.project_id.clone(), chat.page.chat_id.clone());
+        let host_id = state.active_host_id();
         let runtime = state.runtime.clone();
         let turns = self.earlier_turns.chronological_turns(chat);
         let turns: Vec<_> = turns.iter().map(|(view, turn, _)| (*view, *turn)).collect();
@@ -154,8 +155,11 @@ impl ChatPane {
         };
         self.message_marks.update(cx, |marks, cx| {
             marks.show((chat_id.as_str(), false), new, cx);
+            if !host_id.is_local() {
+                return;
+            }
             let stored = cx.background_spawn(async move {
-                load_sent_messages(runtime.database(), &project, &chat_id)
+                load_sent_messages(runtime.engine().database(), &project, &chat_id)
             });
             marks.loading = Some(cx.spawn(async move |marks, cx| match stored.await {
                 Ok(stored) => {

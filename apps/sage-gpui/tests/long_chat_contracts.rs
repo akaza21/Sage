@@ -144,7 +144,7 @@ fn the_messages_of_a_subagent_stay_readable_after_its_agent_ended() {
     let (size, digest) = (messages.len(), "a".repeat(64));
     let owner = format!("'{project}','{chat}','session'");
     let write = |sql: String| {
-        let connection = runtime.database().write_connection().unwrap();
+        let connection = runtime.engine().database().write_connection().unwrap();
         connection.execute_batch(&sql).unwrap();
     };
     write(format!(

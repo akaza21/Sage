@@ -2,7 +2,7 @@ use std::process::ChildStdout;
 
 use sage_voice::{WorkerEvent, read_frame};
 
-use super::{BackendEvent, LiveVoiceTelemetry, VoiceManager, lock_or_recover};
+use super::{BackendEvent, LiveVoiceTelemetry, RuntimeEvent, VoiceManager, lock_or_recover};
 
 impl VoiceManager {
     pub(super) fn forward_worker_events(
@@ -39,14 +39,16 @@ impl VoiceManager {
                 WorkerEvent::Final { text, .. } => (text, String::new(), String::new(), true),
             };
             self.update_telemetry(session_id, |t| t.model_loaded = true);
-            let _ = self.events.send(BackendEvent::VoiceDictationEvent {
-                session_id: session_id.to_owned(),
-                target_chat_id: wire_key.to_owned(),
-                text,
-                stable_text,
-                unstable_tail,
-                is_final,
-            });
+            let _ = self
+                .events
+                .send(RuntimeEvent::Local(BackendEvent::VoiceDictationEvent {
+                    session_id: session_id.to_owned(),
+                    target_chat_id: wire_key.to_owned(),
+                    text,
+                    stable_text,
+                    unstable_tail,
+                    is_final,
+                }));
         }
         self.update_telemetry(session_id, |t| *t = LiveVoiceTelemetry::default());
         (last_error, ended)

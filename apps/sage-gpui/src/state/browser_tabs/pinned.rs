@@ -49,7 +49,9 @@ impl WorkbenchState {
                 self.open_right_pane_lens(RightPaneLens::Browser(id), cx);
                 id
             }
-            None => self.insert_browser_tab_internal(None, Some(normalized), None, true, cx)?,
+            None => {
+                self.insert_browser_tab_internal(None, None, Some(normalized), None, true, cx)?
+            }
         };
         if let Some(tab) = self.browser_tabs.iter_mut().find(|t| t.id == id)
             && tab.pinned_app_id.as_ref() != Some(&app_id)

@@ -1,7 +1,7 @@
 use std::io::{stdin, stdout};
 use std::time::{Duration, Instant};
 
-use sage_gpui::runtime::{BackendEvent, BackendRuntime};
+use sage_gpui::runtime::{BackendEvent, BackendRuntime, RuntimeEvent};
 use sage_voice::{VOICE_WORKER_ARG, WorkerCommand, WorkerEvent, read_frame, write_frame};
 
 mod voice_models;
@@ -27,15 +27,17 @@ fn speak_the_own_process_id() {
 }
 
 fn dictate(runtime: &BackendRuntime) -> String {
-    let mut events = runtime.subscribe();
+    let mut events = runtime.subscribe_runtime_events();
     let session = runtime.start_voice_dictation("chat".into()).expect("start");
     std::thread::sleep(Duration::from_millis(500));
     runtime.stop_voice_dictation(true);
     let (mut worker, deadline) = (String::new(), Instant::now() + Duration::from_secs(10));
     while Instant::now() < deadline {
         match events.try_recv() {
-            Ok(BackendEvent::VoiceDictationEvent { text, .. }) => worker = text,
-            Ok(BackendEvent::VoiceDictationEnded { session_id, error }) => {
+            Ok(RuntimeEvent::Local(BackendEvent::VoiceDictationEvent { text, .. })) => {
+                worker = text;
+            }
+            Ok(RuntimeEvent::Local(BackendEvent::VoiceDictationEnded { session_id, error })) => {
                 assert_eq!((session_id, error), (session, None));
                 return worker;
             }

@@ -1,3 +1,5 @@
+#[cfg(any(target_os = "linux", test))]
+use std::collections::HashSet;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     io::ErrorKind,
@@ -255,6 +257,57 @@ fn key(path: &[u8]) -> Vec<u8> {
     }
 }
 
+/// Returns every ancestor directory prefix containing at least one Git-tracked
+/// file in `root`, reusing the `.git/index`-stamped cache when available.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn tracked_dir_prefixes(root: &Path) -> Option<HashSet<String>> {
+    let stamp = index_stamp(root)?;
+    let key_path = root_key(root);
+    if let Some(cached) = lookup_cached(&key_path, stamp, "") {
+        return cached.map(|tracked| collect_dir_prefixes(&tracked));
+    }
+    let whole = run_ls_files_sync(root)?;
+    let dirs = collect_dir_prefixes(&whole);
+    store_whole(key_path, stamp, whole);
+    Some(dirs)
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn run_ls_files_sync(root: &Path) -> Option<Arc<BTreeSet<Vec<u8>>>> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let fut = run_ls_files(root, "", cancel);
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) => {
+            std::thread::scope(|s| s.spawn(|| handle.block_on(fut)).join().ok()?.ok().flatten())
+        }
+        Err(_) => tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .ok()?
+            .block_on(fut)
+            .ok()
+            .flatten(),
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn collect_dir_prefixes(tracked: &BTreeSet<Vec<u8>>) -> HashSet<String> {
+    let mut dirs = HashSet::new();
+    for raw in tracked {
+        let Ok(path) = std::str::from_utf8(raw) else {
+            continue;
+        };
+        let mut cur = path;
+        while let Some((parent, _)) = cur.rsplit_once('/') {
+            if parent.is_empty() || !dirs.insert(parent.to_owned()) {
+                break;
+            }
+            cur = parent;
+        }
+    }
+    dirs
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -264,5 +317,27 @@ mod tests {
         assert_eq!(parse(b"dist/a.js\0dist/b.js\0").unwrap().len(), 2);
         assert!(parse(b"dist/a.js\0dist/b.js").is_none());
         assert!(parse(&b"a\0".repeat(MAX_WORKSPACE_FILES as usize + 1)).is_none());
+    }
+
+    #[test]
+    fn tracked_dir_prefixes_finds_ancestors_of_force_added_ignored_files() {
+        use sage_test_support::{
+            factories::{init_fixture_git_repo, run_fixture_git},
+            temp_dir::TestTempDir,
+        };
+        let dir = TestTempDir::new("sage-tracked-dir-prefixes");
+        let root = dir.canonicalize().unwrap();
+        init_fixture_git_repo(&root);
+        std::fs::create_dir_all(root.join("ignored/nested")).unwrap();
+        std::fs::write(root.join(".gitignore"), "ignored/\n").unwrap();
+        std::fs::write(root.join("ignored/nested/keep.rs"), "pub fn ok() {}\n").unwrap();
+        run_fixture_git(&root, &["add", ".gitignore"]);
+        run_fixture_git(&root, &["add", "-f", "ignored/nested/keep.rs"]);
+        run_fixture_git(&root, &["commit", "-q", "-m", "init"]);
+
+        let dirs = tracked_dir_prefixes(&root).expect("tracked dirs");
+        assert!(dirs.contains("ignored"));
+        assert!(dirs.contains("ignored/nested"));
+        assert!(!dirs.contains("target"));
     }
 }

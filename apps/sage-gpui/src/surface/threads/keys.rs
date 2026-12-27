@@ -84,10 +84,25 @@ impl ThreadsPage {
         let Some(last) = self.table.items.len().checked_sub(1) else {
             return;
         };
-        let index = index.min(last);
+        let mut index = index.min(last);
+        if matches!(self.table.items[index], Item::HostHeader { .. }) {
+            let next = ((index + 1)..=last)
+                .find(|&i| !matches!(self.table.items[i], Item::HostHeader { .. }))
+                .or_else(|| {
+                    (0..index)
+                        .rev()
+                        .find(|&i| !matches!(self.table.items[i], Item::HostHeader { .. }))
+                });
+            let Some(valid) = next else {
+                return;
+            };
+            index = valid;
+        }
         self.take_keyboard(cx);
         if self.peeked(cx).is_some() {
-            self.peek_at(self.table.items[index].thread(), window, cx);
+            if let Some(thread) = self.table.items[index].thread_opt() {
+                self.peek_at(thread, window, cx);
+            }
         } else {
             self.show_selected(index, cx);
         }

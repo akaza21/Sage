@@ -74,13 +74,14 @@ pub(super) fn thread_list(
     state: &Entity<WorkbenchState>,
     threads: &[ThreadRow],
     now_ms: i64,
+    show_host: bool,
     palette: &SagePalette,
 ) -> impl IntoElement + use<> {
     let last = threads.len().saturating_sub(1);
     v_flex()
         .mt(px(6.0))
         .children(threads.iter().enumerate().map(|(index, thread)| {
-            thread_row(state, thread, now_ms, palette).when(index < last, |row| {
+            thread_row(state, thread, now_ms, show_host, palette).when(index < last, |row| {
                 row.border_b_1().border_color(palette.hairline)
             })
         }))
@@ -90,12 +91,18 @@ fn thread_row(
     state: &Entity<WorkbenchState>,
     thread: &ThreadRow,
     now_ms: i64,
+    show_host: bool,
     palette: &SagePalette,
 ) -> gpui::Stateful<gpui::Div> {
-    let line = if thread.line.is_empty() {
-        thread.project.clone()
+    let meta = if show_host || thread.host_id.is_remote() {
+        format!("{} · {}", thread.project, thread.host_name)
     } else {
-        format!("{} · {}", thread.project, thread.line)
+        thread.project.clone()
+    };
+    let line = if thread.line.is_empty() {
+        meta
+    } else {
+        format!("{meta} · {}", thread.line)
     };
     let (hover, focus) = (palette.row_hover, palette.accent);
     let row = h_flex()
@@ -193,7 +200,11 @@ pub(super) fn only_thread(
                                 .truncate()
                                 .text_size(px(13.0))
                                 .text_color(palette.text_secondary)
-                                .child(thread.line.clone()),
+                                .child(if thread.line.is_empty() {
+                                    thread.host_name.clone()
+                                } else {
+                                    format!("{} · {}", thread.host_name, thread.line)
+                                }),
                         ),
                 )
                 .children(brand_mark(thread, 14.0, palette))

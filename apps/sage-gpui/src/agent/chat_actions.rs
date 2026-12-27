@@ -51,6 +51,11 @@ pub(crate) fn open_chat_to_side_in_project(
 
 pub(crate) fn toggle_pin_chat(state: &Entity<WorkbenchState>, pid: &str, cid: &str, cx: &mut App) {
     state.update(cx, |s, cx| {
+        if s.host_id_for_chat(cid).is_remote() {
+            s.push_toast("Pinning is not supported for remote host chats yet.", false);
+            cx.notify();
+            return;
+        }
         match s.runtime.toggle_pin_chat(pid, cid) {
             Ok(()) => {
                 s.flip_listed_pin(cid);
@@ -70,7 +75,8 @@ pub(crate) fn archive_chat_with_undo(
     cx: &mut App,
 ) {
     state.update(cx, |s, cx| {
-        match s.runtime.archive_chat(pid, cid) {
+        let host_id = s.host_id_for_chat(cid);
+        match s.runtime.archive_chat_for_host(host_id, pid, cid) {
             Err(err) => s.push_toast(format!("Archive failed: {err}"), true),
             Ok(archived) => {
                 for chat_id in &archived {
@@ -87,7 +93,7 @@ pub(crate) fn archive_chat_with_undo(
                     chat_id: cid.to_owned(),
                     title: title.to_owned(),
                 });
-                s.reload_bootstrap();
+                s.retry_bootstrap_for_active_host(cx);
             }
         }
         cx.notify();
@@ -122,12 +128,13 @@ pub(crate) fn restore_archived_chat(
     cx: &mut App,
 ) {
     state.update(cx, |s, cx| {
-        match s.runtime.restore_chat(pid, cid) {
+        let host_id = s.host_id_for_chat(cid);
+        match s.runtime.restore_chat_for_host(host_id, pid, cid) {
             Ok(()) => {
                 if s.undo_archive.as_ref().is_some_and(|u| u.chat_id == cid) {
                     s.undo_archive = None;
                 }
-                s.reload_bootstrap();
+                s.retry_bootstrap_for_active_host(cx);
                 s.push_toast("Chat restored", false);
             }
             Err(err) => s.push_toast(format!("Restore failed. {}", err.public_message()), true),

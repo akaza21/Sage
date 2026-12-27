@@ -45,7 +45,7 @@ impl WorkbenchState {
                 tab.is_active = want;
             }
         }
-        if changed {
+        if changed && self.active_host_id().is_local() {
             self.send_tab_op(PersistOp::SetActive(owner, active_tab_id), Some(cx));
         }
     }
@@ -87,8 +87,11 @@ impl WorkbenchState {
         for id in &ids {
             self.async_refresh.pending_browser_popups.remove(id);
             self.async_refresh.dirty_browser_tab_ids.remove(id);
+            self.sync_desktop_browser_tab_closed(*id);
         }
-        self.send_tab_op(PersistOp::DeleteBatch(ids), Some(cx));
+        if self.active_host_id().is_local() {
+            self.send_tab_op(PersistOp::DeleteBatch(ids), Some(cx));
+        }
     }
 
     pub fn open_new_browser_tab(
@@ -105,7 +108,17 @@ impl WorkbenchState {
         url: Option<String>,
         cx: &mut Context<Self>,
     ) -> Option<u64> {
-        self.insert_browser_tab_internal(opener_tab_id, url, None, true, cx)
+        self.insert_browser_tab_internal(opener_tab_id, None, url, None, true, cx)
+    }
+
+    pub fn open_new_browser_tab_for_chat(
+        &mut self,
+        project_id: Option<String>,
+        chat_id: Option<String>,
+        url: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Option<u64> {
+        self.insert_browser_tab_internal(None, Some((project_id, chat_id)), url, None, true, cx)
     }
 
     pub fn open_browser_tab_background_after(
@@ -114,7 +127,7 @@ impl WorkbenchState {
         url: Option<String>,
         cx: &mut Context<Self>,
     ) -> Option<u64> {
-        self.insert_browser_tab_internal(opener_tab_id, url, None, false, cx)
+        self.insert_browser_tab_internal(opener_tab_id, None, url, None, false, cx)
     }
 
     /// Adopts a live Chromium popup target as its own tab right after its opener (`EE6`).
@@ -125,24 +138,27 @@ impl WorkbenchState {
         cx: &mut Context<Self>,
     ) -> Option<u64> {
         let initial_url = handle.initial_url();
-        self.insert_browser_tab_internal(opener_tab_id, initial_url, Some(handle), true, cx)
+        self.insert_browser_tab_internal(opener_tab_id, None, initial_url, Some(handle), true, cx)
     }
 
     fn insert_browser_tab_internal(
         &mut self,
         after_tab_id: Option<u64>,
+        owner_override: Option<TabOwner>,
         url: Option<String>,
         popup: Option<crate::browser::AdoptedPopupHandle>,
         activate: bool,
         cx: &mut Context<Self>,
     ) -> Option<u64> {
         let shown = self.open_tab_owner();
-        let owner = after_tab_id
-            .and_then(|id| self.browser_tab_meta(id))
-            .map_or_else(
-                || shown.clone(),
-                |t| (t.project_id.clone(), t.chat_id.clone()),
-            );
+        let owner = owner_override.unwrap_or_else(|| {
+            after_tab_id
+                .and_then(|id| self.browser_tab_meta(id))
+                .map_or_else(
+                    || shown.clone(),
+                    |t| (t.project_id.clone(), t.chat_id.clone()),
+                )
+        });
         let count = (self.browser_tabs.iter())
             .filter(|t| t.belongs_to(&owner))
             .count();
@@ -193,9 +209,14 @@ impl WorkbenchState {
             if self.pending_browser_navs.len() >= MAX_BROWSER_TABS_PER_CHAT {
                 self.pending_browser_navs.remove(0);
             }
-            self.pending_browser_navs.push((id, u));
+            self.pending_browser_navs.push((id, u.clone()));
+            if self.active_host_id().is_remote() {
+                self.sync_desktop_browser_tab_attach(id, &u);
+            }
         }
-        if let Some(row) = self.persisted_row_for(id) {
+        if self.active_host_id().is_local()
+            && let Some(row) = self.persisted_row_for(id)
+        {
             self.send_tab_op(PersistOp::UpsertBatch(vec![row]), Some(cx));
         }
         if active {
@@ -255,12 +276,13 @@ impl WorkbenchState {
         let Some(meta) = self.browser_tabs.iter_mut().find(|t| t.id == id) else {
             return;
         };
-        let (mut changed, mut durable) = (false, false);
+        let (mut changed, mut durable, mut nav_url) = (false, false, None);
         if let Some(u) = patch
             .url
             .filter(|u| meta.url.as_deref() != Some(u.as_str()))
         {
-            meta.url = Some(u);
+            meta.url = Some(u.clone());
+            nav_url = Some(u);
             durable = true;
         }
         if let Some(next_pin) = patch.pinned_app_id
@@ -294,7 +316,10 @@ impl WorkbenchState {
             meta.lifecycle_state = st;
             changed = true;
         }
-        if durable {
+        if let Some(url) = nav_url {
+            self.sync_desktop_browser_tab_navigated(id, &url);
+        }
+        if durable && self.active_host_id().is_local() {
             self.schedule_debounced_tab_persist(id, cx);
         }
         if changed || durable {

@@ -354,3 +354,51 @@ fn linux_ignored_target_skips_inotify_budget_while_tracked_build_and_unignore_re
 
     cancel_all_workspace_watches();
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_watches_ignored_dir_with_tracked_files_and_reloads_on_git_info_exclude() {
+    let _guard = WATCH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (_dir, root) = init_git(
+        "sage-notify-linux-1259",
+        &["ignored_tracked/sub", "excluded_dir/sub"],
+        &[
+            (".gitignore", "ignored_tracked/\n"),
+            ("ignored_tracked/sub/pinned.rs", "pub fn a() {}\n"),
+            ("excluded_dir/sub/keep.rs", "pub fn b() {}\n"),
+        ],
+        &[".gitignore"],
+    );
+    run_fixture_git(&root, &["add", "-f", "ignored_tracked/sub/pinned.rs"]);
+    run_fixture_git(&root, &["commit", "-q", "-m", "track ignored file"]);
+    fs::write(root.join(".git/info/exclude"), "excluded_dir/\n").unwrap();
+
+    let (_gen_id, rx) =
+        start_watch("proj-linux-1259", "root-1", root.clone()).expect("start watch");
+
+    fs::write(
+        root.join("ignored_tracked/sub/pinned.rs"),
+        "pub fn a() { let _ = 1; }\n",
+    )
+    .unwrap();
+    let tracked_notices = collect(&rx, Duration::from_secs(3), |ns| {
+        has_n(ns, "ignored_tracked", "repository")
+    });
+    assert!(
+        has_n(&tracked_notices, "ignored_tracked", "repository"),
+        "tracked file inside ignored dir must still trigger repository notice: {tracked_notices:?}"
+    );
+
+    fs::write(root.join(".git/info/exclude"), "").unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    fs::write(root.join("excluded_dir/sub/added.rs"), "pub fn c() {}\n").unwrap();
+    let unexcluded = collect(&rx, Duration::from_secs(3), |ns| {
+        has_n(ns, "excluded_dir/sub/added.rs", "created")
+    });
+    assert!(
+        has_n(&unexcluded, "excluded_dir/sub/added.rs", "created"),
+        "clearing .git/info/exclude must reload ignore rules and watch subdirs: {unexcluded:?}"
+    );
+
+    cancel_all_workspace_watches();
+}

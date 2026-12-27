@@ -28,18 +28,19 @@ use gpui_component::input::{InputEvent, InputState};
 use sage_workbench_store::ThreadOrder;
 
 use self::board::{Board, Grouping};
-use self::details::{SubagentLine, ThreadDetails, refresh_details};
+use self::details::{ThreadDetails, refresh_details};
 pub(super) use self::filter::project_label;
-use self::filter::{ProjectFilter, ThreadFilter};
+use self::filter::{HostFilter, ProjectFilter, ThreadFilter};
 pub(super) use self::inputs::Inputs;
 use self::saved_views::SavedViews;
+use self::subagent_row::open_thread_subagent;
 use self::table::{Item, Listing, ThreadTable};
 use super::peek::Peek;
 use super::row_list::{ListPage, RowList};
 use super::thread_menu::{open_in_agent, toggle_done};
 use crate::loading::DelayedLoadTracker;
 use crate::popover::{BoundsCell, PopoverAnchor};
-use crate::state::{SubagentTranscriptRequest, SurfacePage, WorkbenchState};
+use crate::state::{SurfacePage, WorkbenchState};
 use crate::ui::Status;
 
 const ROWS_LOADED_AHEAD: usize = 12;
@@ -50,6 +51,8 @@ pub(super) struct ThreadsPage {
     search: Entity<InputState>,
     filter: ThreadFilter,
     project: ProjectFilter,
+    host: HostFilter,
+    list_group_by_host: bool,
     has_pull_request: bool,
     order: ThreadOrder,
     load_order: Option<Task<()>>,
@@ -61,6 +64,7 @@ pub(super) struct ThreadsPage {
     visible: Range<usize>,
     bounds: BoundsCell,
     project_button: BoundsCell,
+    host_button: BoundsCell,
     grouping_button: BoundsCell,
     order_button: BoundsCell,
     board: Board,
@@ -102,6 +106,8 @@ impl ThreadsPage {
             search,
             filter: ThreadFilter::default(),
             project: ProjectFilter::default(),
+            host: HostFilter::default(),
+            list_group_by_host: false,
             has_pull_request: false,
             order: ThreadOrder::default(),
             load_order: None,
@@ -113,6 +119,7 @@ impl ThreadsPage {
             visible: 0..0,
             bounds: BoundsCell::default(),
             project_button: BoundsCell::default(),
+            host_button: BoundsCell::default(),
             grouping_button: BoundsCell::default(),
             order_button: BoundsCell::default(),
             board: Board::new(),
@@ -183,6 +190,8 @@ impl ThreadsPage {
             &Listing {
                 filter: self.filter,
                 project: &self.project,
+                host: self.host,
+                group_by_host: self.list_group_by_host,
                 has_pull_request: self.has_pull_request,
                 query: &query,
                 order: self.order,
@@ -227,6 +236,20 @@ impl ThreadsPage {
         }
     }
 
+    fn set_host(&mut self, host: HostFilter, cx: &mut Context<Self>) {
+        if self.host != host {
+            self.host = host;
+            self.show_from_top(cx);
+        }
+    }
+
+    fn set_list_group_by_host(&mut self, group: bool, cx: &mut Context<Self>) {
+        if self.list_group_by_host != group {
+            self.list_group_by_host = group;
+            self.show_from_top(cx);
+        }
+    }
+
     fn show_board(&mut self, shown: bool, cx: &mut Context<Self>) {
         if self.board.shown != shown {
             self.board.shown = shown;
@@ -250,6 +273,7 @@ impl ThreadsPage {
     ) {
         self.filter = ThreadFilter::All;
         self.project = project;
+        self.host = HostFilter::All;
         self.has_pull_request = false;
         self.search
             .update(cx, |search, cx| search.set_value("", window, cx));
@@ -277,41 +301,6 @@ impl ThreadsPage {
         self.take_keyboard(cx);
     }
 
-    fn open_subagent(
-        &self,
-        project_id: &str,
-        thread_id: &str,
-        line: &SubagentLine,
-        cx: &mut Context<Self>,
-    ) {
-        let delegated = line.delegated.as_ref();
-        let parent = delegated
-            .filter(|agent| agent.depth <= 1)
-            .map_or(thread_id, |agent| agent.parent_chat_id.as_str());
-        self.state.update(cx, |state, cx| {
-            if !state.open_chat_in_agent(project_id, parent.to_owned(), cx) {
-                return;
-            }
-            let Some(agent) = delegated else {
-                return;
-            };
-            let request = SubagentTranscriptRequest {
-                parent_chat_id: agent.parent_chat_id.clone(),
-                item_id: agent.subthread_id.clone(),
-                child_thread_id: agent.subthread_id.clone(),
-                role_label: agent.title.clone(),
-                identity: state.resolve_sagerun_subagent_identity(agent),
-                ui_state: sage_ui_model::SubagentUiState::from_sagerun(
-                    agent.state.as_str(),
-                    agent.wait_reason.map(|reason| reason.as_str()),
-                ),
-                state_reason: agent.state_reason.clone(),
-                stalled: agent.stalled,
-            };
-            state.open_subagent(request, cx);
-        });
-    }
-
     fn search_focused(&self, window: &Window, cx: &Context<Self>) -> bool {
         self.search.focus_handle(cx).is_focused(window)
     }
@@ -336,13 +325,19 @@ impl ListPage for ThreadsPage {
         let Some(index) = self.list.index_of(key) else {
             return;
         };
-        let item = &self.table.items[index];
-        let thread = &self.table.threads[item.thread()].row.thread;
-        match item {
-            Item::Thread(_) => open_in_agent(&self.state, thread, cx),
-            Item::Subagent { details, line, .. } => {
+        match &self.table.items[index] {
+            Item::HostHeader { .. } => {}
+            Item::Thread(thread) => {
+                open_in_agent(&self.state, &self.table.threads[*thread].row.thread, cx);
+            }
+            Item::Subagent {
+                thread,
+                details,
+                line,
+            } => {
+                let thread = &self.table.threads[*thread].row.thread;
                 let line = &details.subagents[*line];
-                self.open_subagent(&thread.project_id, &thread.thread_id, line, cx);
+                open_thread_subagent(self, &thread.project_id, &thread.thread_id, line, cx);
             }
         }
     }

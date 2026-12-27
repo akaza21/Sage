@@ -309,6 +309,47 @@ pub(super) fn unix_watch_deliveries_from_inotify_bytes(
 }
 
 #[cfg(any(target_os = "linux", test))]
+pub(super) fn inotify_bytes_touched_watch_file(
+    buffer: &[u8],
+    watch: i32,
+    expected_name: &[u8],
+) -> bool {
+    let mut offset = 0_usize;
+    while offset
+        .checked_add(INOTIFY_EVENT_BYTES)
+        .is_some_and(|end| end <= buffer.len())
+    {
+        let (Some(wd), Some(mask), Some(name_len)) = (
+            inotify_u32(buffer, offset).map(|wd| wd as i32),
+            inotify_u32(buffer, offset + 4),
+            inotify_u32(buffer, offset + 12).and_then(|len| usize::try_from(len).ok()),
+        ) else {
+            break;
+        };
+        let name_start = offset + INOTIFY_EVENT_BYTES;
+        let Some(name_end) = name_start.checked_add(name_len) else {
+            break;
+        };
+        if name_end > buffer.len() {
+            break;
+        }
+        offset = name_end;
+        if wd != watch {
+            continue;
+        }
+        if mask & (IN_Q_OVERFLOW | IN_WATCH_GONE) != 0 {
+            return true;
+        }
+        let raw = &buffer[name_start..name_end];
+        let end = raw.iter().position(|byte| *byte == 0).unwrap_or(raw.len());
+        if &raw[..end] == expected_name {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(any(target_os = "linux", test))]
 pub(super) const MAX_UNIX_WATCH_DIRECTORIES: usize = 4096;
 
 #[cfg(any(not(windows), test))]

@@ -3,7 +3,9 @@ mod deck;
 mod inbox_card;
 mod model;
 mod number_keys;
+mod recent;
 mod sections;
+mod sig;
 mod thread_rows;
 mod welcome;
 
@@ -17,59 +19,22 @@ use gpui::{
 };
 use gpui_component::{Icon, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
-use sage_domain::chat::WorkbenchWindowMode;
-use sage_workbench_store::UiTheme;
+
+use crate::surface::host_popover::{render_now_host_pill, render_now_host_popover};
 
 use self::away::Away;
 use self::inbox_card::InboxCard;
-pub(super) use self::model::threads_in_inbox;
-use self::model::{NowModel, recent_threads};
+use self::model::NowModel;
+use self::recent::recent_threads;
+pub(super) use self::recent::threads_in_inbox;
+use self::sig::NowSig;
 use crate::agent::{ChatSlot, ComposerView};
 use crate::loading::render_load_error_box;
-use crate::state::{SurfacePage, WorkbenchState};
-use crate::theme::{DarkThemePreset, SagePalette};
+use crate::state::WorkbenchState;
+use crate::theme::SagePalette;
 use crate::ui::words;
 
 const STACK_BELOW_PX: f32 = 960.0;
-
-#[derive(PartialEq)]
-struct NowSig {
-    rail_revision: u64,
-    projection_revision: u64,
-    threads_revision: u64,
-    list_revision: u64,
-    pending: Vec<String>,
-    failed_sends: usize,
-    done: usize,
-    held: usize,
-    projects: usize,
-    selections: usize,
-    bootstrap: (bool, bool),
-    covered: bool,
-    look: (UiTheme, DarkThemePreset),
-}
-
-impl NowSig {
-    fn capture(s: &WorkbenchState) -> Option<Self> {
-        let shown =
-            s.window_mode == WorkbenchWindowMode::Surface && s.surface_page == SurfacePage::Now;
-        shown.then(|| Self {
-            rail_revision: s.rail_revision,
-            projection_revision: s.projection_revision,
-            threads_revision: s.threads_revision(),
-            list_revision: s.thread_list().revision(),
-            pending: s.pending_send_turns.keys().cloned().collect(),
-            failed_sends: s.last_send_errors.len(),
-            done: s.done_chat_ids.len(),
-            held: s.open_requests.held().len(),
-            projects: s.projects.len(),
-            selections: s.chat_selections.len(),
-            bootstrap: (s.bootstrap_loaded, s.bootstrap_error.is_some()),
-            covered: s.overlay.is_some() || s.lightbox.is_some(),
-            look: (s.theme, s.dark_preset),
-        })
-    }
-}
 
 pub(super) struct NowPage {
     state: Entity<WorkbenchState>,
@@ -91,6 +56,7 @@ pub(super) struct NowPage {
     focus: FocusHandle,
     number_down: Option<usize>,
     numbers_off: bool,
+    host_popover_open: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -144,6 +110,7 @@ impl NowPage {
             focus: cx.focus_handle(),
             number_down: None,
             numbers_off: false,
+            host_popover_open: false,
             _subscriptions: subscriptions,
         };
         page.sync(window, cx);
@@ -251,7 +218,11 @@ impl NowPage {
         self.model.ready && !self.model.has_threads && self.model.error.is_none()
     }
 
-    fn render_title(&self, palette: &SagePalette) -> impl IntoElement + use<> {
+    fn render_title(
+        &self,
+        palette: &SagePalette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let scope = |icon: AssetIcon, label: &str| {
             h_flex()
                 .min_w_0()
@@ -260,6 +231,15 @@ impl NowPage {
                 .child(Icon::new(icon).size(px(14.0)).flex_shrink_0())
                 .child(div().min_w_0().truncate().child(label.to_owned()))
         };
+        let host_pill = render_now_host_pill(
+            &self.state,
+            self.model.host_id,
+            self.model.device.clone(),
+            self.host_popover_open,
+            palette,
+            |this: &mut Self, open, _| this.host_popover_open = open,
+            cx,
+        );
         h_flex()
             .justify_between()
             .gap(px(24.0))
@@ -268,13 +248,13 @@ impl NowPage {
             .child(
                 h_flex()
                     .min_w_0()
-                    .gap(px(15.0))
+                    .gap(px(12.0))
                     .items_center()
                     .text_size(px(13.0))
                     .text_color(palette.text_secondary)
                     .child(scope(AssetIcon::Folder, &self.model.scope))
                     .child(div().w(px(1.0)).h(px(14.0)).bg(palette.hairline_strong))
-                    .child(scope(AssetIcon::Laptop, &self.model.device)),
+                    .child(host_pill),
             )
     }
 
@@ -287,7 +267,7 @@ impl NowPage {
             palette,
             Some(Box::new(move |cx: &mut App| {
                 state.update(cx, |s, cx| {
-                    s.reload_bootstrap();
+                    s.retry_bootstrap_for_active_host(cx);
                     cx.notify();
                 });
             })),
@@ -337,23 +317,29 @@ fn page_title(title: &'static str, palette: &SagePalette) -> gpui::Div {
 impl Render for NowPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let snap = self.state.read(cx);
-        let palette = snap.palette();
+        let (palette, show_labels) = (snap.palette(), snap.surface_prefs.show_labels);
         let page = v_flex()
             .debug_selector(|| "surface-page-now".to_owned())
+            .relative()
             .size_full()
             .track_focus(&self.focus)
             .capture_any_mouse_down(cx.listener(|page, _, _, cx| page.set_numbers(true, cx)))
             .on_key_down(cx.listener(Self::on_key_down))
             .on_key_up(cx.listener(Self::on_key_up));
+        let host_pop = render_now_host_popover(
+            &self.state,
+            self.host_popover_open,
+            &palette,
+            |this: &mut Self, open| this.host_popover_open = open,
+            cx,
+        );
         if self.is_welcome() {
-            return page.child(self.render_welcome(&palette, cx));
+            return page
+                .child(self.render_welcome(&palette, cx))
+                .children(host_pop);
         }
         let width = f32::from(window.viewport_size().width);
-        let rail = if snap.surface_prefs.show_labels {
-            228.0
-        } else {
-            56.0
-        };
+        let rail = if show_labels { 228.0 } else { 56.0 };
         let stacked = width - rail < STACK_BELOW_PX;
         let narrow = self.model.only_running().is_some();
         page.child(
@@ -371,7 +357,7 @@ impl Render for NowPage {
                         .px(px(28.0))
                         .pt(px(36.0))
                         .pb(px(36.0))
-                        .child(self.render_title(&palette))
+                        .child(self.render_title(&palette, cx))
                         .map(|column| match self.render_error(palette) {
                             Some(error) => column.child(div().mt(px(24.0)).child(error)),
                             None => column
@@ -381,5 +367,6 @@ impl Render for NowPage {
                 ),
         )
         .child(self.render_dock(&palette))
+        .children(host_pop)
     }
 }

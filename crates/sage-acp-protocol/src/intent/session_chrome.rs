@@ -95,19 +95,19 @@ impl SessionChrome {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChromeEditorTextView {
     pub key: String,
     pub text: RequiredText<CHROME_EDITOR_TEXT_BYTES>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionChromeView {
-    #[serde(skip_serializing_if = "is_empty")]
+    #[serde(default, skip_serializing_if = "is_empty")]
     pub statuses: BoundedVec<ChromeStatus, CHROME_STATUSES_MAX>,
-    #[serde(skip_serializing_if = "is_empty")]
+    #[serde(default, skip_serializing_if = "is_empty")]
     pub widgets: BoundedVec<ChromeWidget, CHROME_WIDGETS_MAX>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub editor_text: Option<ChromeEditorTextView>,

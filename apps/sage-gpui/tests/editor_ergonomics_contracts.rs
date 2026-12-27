@@ -368,7 +368,7 @@ fn shortcut_write_failure_rolls_back_and_pending_shortcut_flushes_on_quit(cx: &m
     };
     assert!(toggles("secondary-shift-l", &mut vcx));
     // Hold SQLite's write lock via a 2nd connection so `set_keyboard_shortcuts` fails with `SQLITE_BUSY`.
-    let mut rx = fail_rt.subscribe();
+    let mut rx = fail_rt.subscribe_runtime_events();
     let lock_conn =
         sage_db::rusqlite::Connection::open(fail_dir.join("profile/settings.db")).unwrap();
     lock_conn
@@ -383,7 +383,7 @@ fn shortcut_write_failure_rolls_back_and_pending_shortcut_flushes_on_quit(cx: &m
     while Instant::now() < deadline {
         vcx.run_until_parked();
         while let Ok(ev) = rx.try_recv() {
-            st.update(&mut vcx, |s, cx| s.handle_backend_event(ev, cx));
+            st.update(&mut vcx, |s, cx| s.handle_runtime_events(vec![ev], cx));
         }
         toast = st.read_with(&vcx, |s, _| {
             s.toasts

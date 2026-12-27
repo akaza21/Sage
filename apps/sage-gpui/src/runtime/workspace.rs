@@ -1,215 +1,118 @@
-//! Bounded multi-root workspace listing/search/quick-open, Explorer CRUD, and `sage-editor` persistence seam.
+//! Thin host-routed facade for workspace files, editor documents, search, replace, and unsaved state.
 
-mod file_changes;
-mod list_dir;
-mod replace;
-mod save_as;
-mod search;
-mod unsaved_text;
-
-pub use self::search::{FileQuery, next_file_search};
-
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use sage_core::error::{AppError, AppResult};
-use sage_db::database::Database;
 use sage_domain::editor::{
-    BufferRebaseRequest, BufferSnapshotAck, BufferSnapshotRequest, DocumentVersion, EditorDocument,
-    EditorSaveResult, PersistedEditorBuffer, ReplaceRecord, TextFile,
+    BufferRebaseRequest, BufferSnapshotRequest, DocumentVersion, EditorDocument, EditorSaveResult,
+    TextFile,
 };
-use sage_domain::project::ProjectSummary;
+use sage_domain::file_operations::GitFileMutationAction;
+use sage_domain::project::{DirectoryListing, ProjectSummary};
 use sage_domain::resource::ResourceRef;
-use sage_editor::{
-    DiskFileStat, EditorPersistence, SaveFormatOptions, open_document_with_stat, open_untitled,
-    save_direct_with_stat, version_on_disk,
-};
-use sage_workbench_store::{
-    EditorBufferStore, EditorValue, ProjectRegistryStore, ReplaceRecordStore,
-};
-use sage_workspace::Workspace;
+use sage_editor::{DiskBaseline, DiskFileStat};
+use sage_host_protocol::id::{HostId, RemotePath};
+use sage_host_protocol::rpc::WorkspaceEntryCreateKind;
+use sage_host_runtime::{DirListOutcome, dir_list_error};
 
 use super::BackendRuntime;
-
-/// Hard UI list caps from `AGENTS.md`.
-pub const MAX_EXPLORER_ENTRIES: usize = 500;
-pub const MAX_SEARCH_MATCHES: usize = sage_workspace::search::types::MAX_SEARCH_RESULTS;
-pub const MAX_GIT_CHANGES: usize = sage_git::MAX_STATUS_CHANGES;
-
-/// Single workspace search match (bounded by `MAX_SEARCH_MATCHES`).
-pub use sage_workspace::search::WorkspaceSearchMatch as SearchHit;
-
-pub use replace::{ReplaceReport, ReplacedFile};
-
-/// Zero-overhead adapter implementing `sage_editor::EditorPersistence` over `Database`.
-struct DbEditorStore<'a>(&'a Database);
-
-impl EditorPersistence for DbEditorStore<'_> {
-    fn editor_buffer(
-        &self,
-        project_id: &str,
-        resource: &ResourceRef,
-    ) -> AppResult<Option<PersistedEditorBuffer>> {
-        self.0.editor_buffer(project_id, resource)
-    }
-
-    fn dirty_editor_buffers(
-        &self,
-        project_id: &str,
-        root_id: Option<&str>,
-    ) -> AppResult<Vec<PersistedEditorBuffer>> {
-        self.0.dirty_editor_buffers(project_id, root_id)
-    }
-
-    fn persist_editor_buffer(
-        &self,
-        project_id: &str,
-        request: &BufferSnapshotRequest,
-        buffer_fingerprint: &str,
-    ) -> AppResult<BufferSnapshotAck> {
-        self.0
-            .persist_editor_buffer(project_id, request, &request.content, buffer_fingerprint)
-    }
-
-    fn rebase_editor_buffer(
-        &self,
-        project_id: &str,
-        request: &BufferSnapshotRequest,
-        buffer_fingerprint: &str,
-    ) -> AppResult<BufferSnapshotAck> {
-        self.0
-            .rebase_editor_buffer(project_id, request, &request.content, buffer_fingerprint)
-    }
-
-    fn apply_clean_editor_snapshot(
-        &self,
-        project_id: &str,
-        request: &BufferSnapshotRequest,
-    ) -> AppResult<BufferSnapshotAck> {
-        self.0.apply_clean_editor_snapshot(project_id, request)
-    }
-
-    fn set_editor_pending_temp(
-        &self,
-        project_id: &str,
-        resource: &ResourceRef,
-        temp_path: &str,
-    ) -> AppResult<()> {
-        self.0
-            .set_editor_pending_temp(project_id, resource, temp_path)
-    }
-
-    fn clear_editor_pending_temp(&self, project_id: &str, resource: &ResourceRef) -> AppResult<()> {
-        self.0.clear_editor_pending_temp(project_id, resource)
-    }
-
-    fn delete_editor_buffer(&self, project_id: &str, resource: &ResourceRef) -> AppResult<()> {
-        self.0.delete_editor_buffer(project_id, resource)
-    }
-
-    fn record_replace_in_progress(
-        &self,
-        project_id: &str,
-        buffer: &PersistedEditorBuffer,
-    ) -> AppResult<()> {
-        self.0.record_replace_in_progress(project_id, buffer)
-    }
-
-    fn delete_replace_record(&self, project_id: &str, record: &ReplaceRecord) -> AppResult<()> {
-        self.0.delete_replace_record(project_id, record)
-    }
-
-    fn neutralize_replace_record(
-        &self,
-        project_id: &str,
-        record: &ReplaceRecord,
-        original: &str,
-        original_fingerprint: &str,
-    ) -> AppResult<()> {
-        self.0
-            .neutralize_replace_record(project_id, record, original, original_fingerprint)
-    }
-
-    fn keep_replace_as_unsaved(&self, project_id: &str, record: &ReplaceRecord) -> AppResult<()> {
-        self.0.keep_replace_as_unsaved(project_id, record)
-    }
-}
+use super::host_router_workspace::remote_unsupported;
 
 impl BackendRuntime {
     pub fn project_summary(&self, project_id: &str) -> AppResult<ProjectSummary> {
-        self.inner.database.project_summary(project_id)
+        let host = self.host_for_project(project_id);
+        if host.is_remote() {
+            let snap = self.switch_project_for_host(host, project_id)?;
+            return snap
+                .project
+                .ok_or_else(|| AppError::InvalidRequest("remote project not found".into()));
+        }
+        self.inner.engine.project_summary(project_id)
     }
 
     pub fn add_project_root(&self, project_id: &str, folder: &Path) -> AppResult<ProjectSummary> {
-        self.inner.database.add_project_root(project_id, folder)
+        let host = self.host_for_project(project_id);
+        if host.is_remote() {
+            let remote = RemotePath::new(folder.to_string_lossy().into_owned())
+                .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
+            return self.add_project_root_for_host(host, project_id, remote);
+        }
+        self.inner.engine.add_project_root(project_id, folder)
     }
 
+    pub fn list_directory(
+        &self,
+        project_id: &str,
+        root_id: &str,
+        relative_path: &str,
+    ) -> AppResult<DirectoryListing> {
+        match self.host_for_project(project_id) {
+            HostId::Local => self
+                .inner
+                .engine
+                .list_directory(project_id, root_id, relative_path),
+            host => self.remote_list_directory(host, project_id, root_id, relative_path),
+        }
+    }
+
+    pub fn list_directories(
+        &self,
+        project_id: &str,
+        dirs: &[(String, String)],
+    ) -> Vec<((String, String), DirListOutcome)> {
+        match self.host_for_project(project_id) {
+            HostId::Local => self.inner.engine.list_directories(project_id, dirs),
+            host => dirs
+                .iter()
+                .map(|(root_id, rel)| {
+                    let res = self
+                        .remote_list_directory(host, project_id, root_id, rel)
+                        .map_err(dir_list_error);
+                    ((root_id.clone(), rel.clone()), res)
+                })
+                .collect(),
+        }
+    }
     pub fn read_text_file(&self, project_id: &str, resource: &ResourceRef) -> AppResult<TextFile> {
-        let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
-        workspace.read_text_file(resource)
+        match self.host_for_project(project_id) {
+            HostId::Local => self.inner.engine.read_text_file(project_id, resource),
+            host => self.remote_read_text_file(host, project_id, resource),
+        }
     }
 
-    /// Returns the filesystem path of a verified project root.
-    pub fn project_root_path(&self, project_id: &str, root_id: &str) -> Option<std::path::PathBuf> {
-        let roots = self.inner.database.root_records(project_id).ok()?;
-        roots
-            .into_iter()
-            .find(|r| r.id == root_id)
-            .map(|r| r.absolute_path)
+    pub fn project_root_path(&self, project_id: &str, root_id: &str) -> Option<PathBuf> {
+        if self.host_for_project(project_id).is_remote() {
+            return None;
+        }
+        self.inner.engine.project_root_path(project_id, root_id)
     }
 
-    pub fn missing_project_folder(&self, project_id: &str) -> Option<std::path::PathBuf> {
-        let roots = self.inner.database.root_records(project_id).ok()?;
-        let gone = |path: &std::path::Path| matches!(path.try_exists(), Ok(false));
-        let mut folders = roots.into_iter().map(|root| root.absolute_path);
-        let first = folders.next().filter(|folder| gone(folder))?;
-        folders.all(|folder| gone(&folder)).then_some(first)
+    pub fn missing_project_folder(&self, project_id: &str) -> Option<PathBuf> {
+        if self.host_for_project(project_id).is_remote() {
+            return None;
+        }
+        self.inner.engine.missing_project_folder(project_id)
     }
 
-    /// Resolves a verified local file or folder path (including the project root itself when
-    /// `allow_root` is `true`, e.g. for `Reveal in folder` — `P3-12`).
     pub fn resolve_resource_path_checked(
         &self,
         project_id: &str,
         resource: &ResourceRef,
         allow_root: bool,
-    ) -> AppResult<(std::path::PathBuf, u64)> {
-        let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
-        let relative = workspace.validate_resource(resource, allow_root)?;
-        let path = if relative.is_empty() {
-            workspace.root().to_path_buf()
-        } else {
-            workspace.resolve_existing_file(&relative)?
-        };
-        let len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-        Ok((path, len))
+    ) -> AppResult<(PathBuf, u64)> {
+        if self.host_for_project(project_id).is_remote() {
+            return Err(remote_unsupported("Opening local filesystem paths"));
+        }
+        self.inner
+            .engine
+            .resolve_resource_path_checked(project_id, resource, allow_root)
     }
 
-    /// Reads an image file from a verified workspace root with a strict 16 MiB cap.
     pub fn read_image_file(&self, project_id: &str, resource: &ResourceRef) -> AppResult<Vec<u8>> {
-        use std::io::Read as _;
-        const MAX_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
-        let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
-        let relative = workspace.validate_resource(resource, false)?;
-        let path = workspace.resolve_existing_file(&relative)?;
-        let file = std::fs::File::open(&path)
-            .map_err(|err| AppError::InvalidRequest(format!("Read image failed: {err}")))?;
-        let mut bytes = Vec::new();
-        file.take(MAX_IMAGE_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|err| AppError::InvalidRequest(format!("Read image failed: {err}")))?;
-        if bytes.len() as u64 > MAX_IMAGE_BYTES {
-            return Err(AppError::InvalidRequest(
-                "Image exceeds 16 MiB preview limit.".into(),
-            ));
+        match self.host_for_project(project_id) {
+            HostId::Local => self.inner.engine.read_image_file(project_id, resource),
+            host => self.remote_read_image_file(host, project_id, resource),
         }
-        if Path::new(&resource.relative_path)
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| e.eq_ignore_ascii_case("svg"))
-        {
-            validate_safe_svg_bytes(&bytes)?;
-        }
-        Ok(bytes)
     }
 
     pub fn open_editor_document(
@@ -226,12 +129,41 @@ impl BackendRuntime {
         project_id: &str,
         resource: &ResourceRef,
     ) -> AppResult<(EditorDocument, Option<DiskFileStat>)> {
-        let store = DbEditorStore(&self.inner.database);
-        if resource.is_untitled() {
-            return open_untitled(&store, project_id, resource).map(|doc| (doc, None));
+        match self.host_for_project(project_id) {
+            HostId::Local => self
+                .inner
+                .engine
+                .open_editor_document_with_stat(project_id, resource),
+            host => self
+                .remote_open_editor_document(host, project_id, resource)
+                .map(|doc| (doc, None)),
         }
-        let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
-        open_document_with_stat(&store, &workspace, resource)
+    }
+
+    pub fn read_editor_disk_baseline(
+        &self,
+        project_id: &str,
+        resource: &ResourceRef,
+    ) -> AppResult<Option<DiskBaseline>> {
+        if self.host_for_project(project_id).is_remote() {
+            return Ok(None);
+        }
+        self.inner
+            .engine
+            .read_editor_disk_baseline(project_id, resource)
+    }
+
+    pub fn stat_editor_file_on_disk(
+        &self,
+        project_id: &str,
+        resource: &ResourceRef,
+    ) -> AppResult<Option<DiskFileStat>> {
+        if self.host_for_project(project_id).is_remote() {
+            return Ok(None);
+        }
+        self.inner
+            .engine
+            .stat_editor_file_on_disk(project_id, resource)
     }
 
     pub fn editor_file_on_disk(
@@ -239,17 +171,44 @@ impl BackendRuntime {
         project_id: &str,
         resource: &ResourceRef,
     ) -> AppResult<DocumentVersion> {
-        let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
-        version_on_disk(&workspace, resource)
+        match self.host_for_project(project_id) {
+            HostId::Local => self.inner.engine.editor_file_on_disk(project_id, resource),
+            host => self.remote_editor_file_on_disk(host, project_id, resource),
+        }
+    }
+
+    pub fn save_editor_document(
+        &self,
+        project_id: &str,
+        request: BufferSnapshotRequest,
+    ) -> AppResult<EditorSaveResult> {
+        self.save_editor_document_direct_with_stat(project_id, request)
+            .map(|(saved, _)| saved)
+    }
+
+    pub fn save_editor_text_as_typed(
+        &self,
+        project_id: &str,
+        request: BufferSnapshotRequest,
+    ) -> AppResult<EditorSaveResult> {
+        self.save_editor_text_as_typed_direct_with_stat(project_id, request)
+            .map(|(saved, _)| saved)
     }
 
     pub fn save_editor_document_direct_with_stat(
         &self,
         project_id: &str,
-        mut request: BufferSnapshotRequest,
+        request: BufferSnapshotRequest,
     ) -> AppResult<(EditorSaveResult, Option<DiskFileStat>)> {
-        request.content = self.save_format(project_id)?.format(&request.content);
-        self.save_editor_text_as_typed_direct_with_stat(project_id, request)
+        match self.host_for_project(project_id) {
+            HostId::Local => self
+                .inner
+                .engine
+                .save_editor_document_direct_with_stat(project_id, request),
+            host => self
+                .remote_save_editor_document(host, project_id, request, false)
+                .map(|saved| (saved, None)),
+        }
     }
 
     pub fn save_editor_text_as_typed_direct_with_stat(
@@ -257,125 +216,158 @@ impl BackendRuntime {
         project_id: &str,
         request: BufferSnapshotRequest,
     ) -> AppResult<(EditorSaveResult, Option<DiskFileStat>)> {
-        let _turn = self.one_save_or_move();
-        let workspace = self.workspace_for_root(project_id, &request.resource.root_id)?;
-        let store = DbEditorStore(&self.inner.database);
-        let (saved, stat) = save_direct_with_stat(&store, &workspace, request)?;
-        if saved.outcome == "saved" {
-            let saved = self.after_workspace_edit(project_id, AppResult::Ok(saved))?;
-            Ok((saved, stat))
-        } else {
-            Ok((saved, stat))
+        match self.host_for_project(project_id) {
+            HostId::Local => self
+                .inner
+                .engine
+                .save_editor_text_as_typed_direct_with_stat(project_id, request),
+            host => self
+                .remote_save_editor_document(host, project_id, request, true)
+                .map(|saved| (saved, None)),
         }
     }
 
-    fn save_format(&self, project_id: &str) -> AppResult<SaveFormatOptions> {
-        let settings = self.settings().editor_settings_in(project_id)?;
-        let is_on = |key| settings.get(key) == Some(&EditorValue::Bool(true));
-        Ok(SaveFormatOptions {
-            trim_trailing_whitespace: is_on("files.trimTrailingWhitespace"),
-            insert_final_newline: is_on("files.insertFinalNewline"),
-        })
-    }
-
-    /// Atomically overwrites disk via the unified direct-save path (`Keep mine` / `Save As`).
     pub fn rebase_and_save_editor_document(
         &self,
         project_id: &str,
         request: BufferRebaseRequest,
     ) -> AppResult<EditorSaveResult> {
-        self.save_editor_document_direct_with_stat(
-            project_id,
-            BufferSnapshotRequest {
-                resource: request.resource,
-                base: request.expected_disk,
-                line_ending: request.line_ending,
-                encoding: request.encoding,
-                content: request.content,
-                revision: request.revision,
-            },
-        )
-        .map(|(saved, _)| saved)
-    }
-}
-
-/// Rejects SVGs that could trigger external file/SMB reads or XXE in `usvg`'s default resolver.
-pub fn validate_safe_svg_bytes(bytes: &[u8]) -> AppResult<()> {
-    let text = std::str::from_utf8(bytes)
-        .map_err(|_| AppError::InvalidRequest("SVG file is not valid UTF-8.".into()))?;
-    let lower = text.to_ascii_lowercase();
-    for forbidden in [
-        "<!entity",
-        "<!doctype",
-        "<image",
-        "<feimage",
-        "<script",
-        "<foreignobject",
-    ] {
-        if lower.contains(forbidden) {
-            return Err(AppError::InvalidRequest(format!(
-                "SVG preview blocked unsafe construct `{forbidden}`."
-            )));
+        match self.host_for_project(project_id) {
+            HostId::Local => self
+                .inner
+                .engine
+                .rebase_and_save_editor_document(project_id, request),
+            host => self.remote_rebase_editor_document(host, project_id, request),
         }
     }
-    let bytes_l = lower.as_bytes();
-    let mut pos = 0usize;
-    while let Some(idx) = lower[pos..].find("href") {
-        let start = pos + idx + 4;
-        let rest = lower[start..].trim_start();
-        if let Some(after_eq) = rest.strip_prefix('=') {
-            let val = after_eq.trim_start();
-            let quoted = val
-                .strip_prefix('"')
-                .or_else(|| val.strip_prefix('\''))
-                .unwrap_or(val)
-                .trim_start();
-            if !quoted.starts_with('#') {
-                return Err(AppError::InvalidRequest(
-                    "SVG preview blocked external `href` reference.".into(),
-                ));
+
+    pub fn create_workspace_file(
+        &self,
+        project_id: &str,
+        parent: &ResourceRef,
+        name: &str,
+    ) -> AppResult<ResourceRef> {
+        match self.host_for_project(project_id) {
+            HostId::Local => self
+                .inner
+                .engine
+                .create_workspace_file(project_id, parent, name),
+            host => self.remote_create_workspace_entry(
+                host,
+                project_id,
+                parent,
+                name,
+                WorkspaceEntryCreateKind::File,
+            ),
+        }
+    }
+
+    pub fn create_workspace_folder(
+        &self,
+        project_id: &str,
+        parent: &ResourceRef,
+        name: &str,
+    ) -> AppResult<ResourceRef> {
+        match self.host_for_project(project_id) {
+            HostId::Local => self
+                .inner
+                .engine
+                .create_workspace_folder(project_id, parent, name),
+            host => self.remote_create_workspace_entry(
+                host,
+                project_id,
+                parent,
+                name,
+                WorkspaceEntryCreateKind::Directory,
+            ),
+        }
+    }
+
+    pub fn rename_workspace_entry(
+        &self,
+        project_id: &str,
+        resource: &ResourceRef,
+        new_name: &str,
+    ) -> AppResult<ResourceRef> {
+        match self.host_for_project(project_id) {
+            HostId::Local => self
+                .inner
+                .engine
+                .rename_workspace_entry(project_id, resource, new_name),
+            host => self.remote_rename_workspace_entry(host, project_id, resource, new_name),
+        }
+    }
+
+    pub fn move_workspace_file(
+        &self,
+        project_id: &str,
+        from: &ResourceRef,
+        to_folder: &ResourceRef,
+    ) -> AppResult<ResourceRef> {
+        if self.host_for_project(project_id).is_remote() {
+            return Err(remote_unsupported("Moving files across folders"));
+        }
+        self.inner
+            .engine
+            .move_workspace_file(project_id, from, to_folder)
+    }
+
+    pub fn copy_workspace_file(
+        &self,
+        project_id: &str,
+        from: &ResourceRef,
+        to_folder: &ResourceRef,
+    ) -> AppResult<ResourceRef> {
+        if self.host_for_project(project_id).is_remote() {
+            return Err(remote_unsupported("Copying files"));
+        }
+        self.inner
+            .engine
+            .copy_workspace_file(project_id, from, to_folder)
+    }
+
+    pub fn check_folder_can_be_trashed(
+        &self,
+        project_id: &str,
+        resource: &ResourceRef,
+    ) -> AppResult<()> {
+        match self.host_for_project(project_id) {
+            HostId::Local => self
+                .inner
+                .engine
+                .check_folder_can_be_trashed(project_id, resource),
+            host => self.remote_check_folder_can_be_trashed(host, project_id, resource),
+        }
+    }
+
+    pub fn git_resolve_conflict(
+        &self,
+        project_id: &str,
+        file: &ResourceRef,
+        action: GitFileMutationAction,
+        confirmed: bool,
+    ) -> AppResult<bool> {
+        if self.host_for_project(project_id).is_remote() {
+            return Err(remote_unsupported("Resolving merge conflicts"));
+        }
+        self.inner
+            .engine
+            .git_resolve_conflict(project_id, file, action, confirmed)
+    }
+
+    pub fn trash_workspace_resource(
+        &self,
+        project_id: &str,
+        resource: &ResourceRef,
+        is_directory: bool,
+    ) -> AppResult<()> {
+        match self.host_for_project(project_id) {
+            HostId::Local => {
+                self.inner
+                    .engine
+                    .trash_workspace_resource(project_id, resource, is_directory)
             }
+            host => self.remote_trash_workspace_resource(host, project_id, resource, is_directory),
         }
-        pos = start.min(bytes_l.len());
-    }
-    let mut u = 0usize;
-    while let Some(idx) = lower[u..].find("url(") {
-        u += idx + 4;
-        let rest = lower[u..]
-            .trim_start()
-            .trim_start_matches(['"', '\''])
-            .trim_start();
-        if !rest.starts_with('#') {
-            return Err(AppError::InvalidRequest(
-                "SVG blocked external url().".into(),
-            ));
-        }
-    }
-    Ok(())
-}
-
-impl BackendRuntime {
-    pub fn workspace_for_root(&self, pid: &str, rid: &str) -> AppResult<Workspace> {
-        self.open_root(pid, Some(rid))
-    }
-
-    pub fn primary_workspace(&self, pid: &str) -> AppResult<Workspace> {
-        self.open_root(pid, None)
-    }
-
-    fn open_root(&self, pid: &str, rid: Option<&str>) -> AppResult<Workspace> {
-        let m = if rid.is_some() {
-            "root does not belong to project"
-        } else {
-            "project has no roots"
-        };
-        let r = self
-            .inner
-            .database
-            .root_records(pid)?
-            .into_iter()
-            .find(|r| rid.is_none_or(|id| r.id == id))
-            .ok_or_else(|| AppError::InvalidRequest(m.into()))?;
-        Workspace::open(pid, &r.id, Path::new(&r.absolute_path))
     }
 }

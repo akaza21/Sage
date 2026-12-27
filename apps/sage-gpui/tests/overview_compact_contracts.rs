@@ -98,7 +98,7 @@ struct Bench<'a> {
 
 impl Drop for Bench<'_> {
     fn drop(&mut self) {
-        let _ = self.rt.terminals().shutdown();
+        let _ = self.rt.engine().terminals().shutdown();
         self.rt.shutdown_background_workers();
     }
 }
@@ -319,7 +319,8 @@ fn overview_knows_the_subagents_of_the_threads_other_chats(cx: &mut TestAppConte
     rt.rename_chat(project_id, chat, "Exports").unwrap();
     let side = rt.create_side_thread(project_id, chat).unwrap();
     let helper = rt.create_chat(project_id).unwrap();
-    rt.database()
+    rt.engine()
+        .database()
         .write_connection()
         .unwrap()
         .execute(
@@ -838,7 +839,7 @@ fn a_chat_opens_while_news_about_it_keeps_coming(cx: &mut TestAppContext) {
 }
 
 fn run_sql(bench: &Bench<'_>, sql: &str) {
-    let connection = bench.rt.database().write_connection().unwrap();
+    let connection = bench.rt.engine().database().write_connection().unwrap();
     connection.execute_batch(sql).unwrap();
 }
 

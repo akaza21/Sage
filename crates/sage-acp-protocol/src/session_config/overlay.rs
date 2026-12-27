@@ -29,13 +29,13 @@ impl<'de> Deserialize<'de> for ConfigRevision {
         Ok(Self(value))
     }
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionConfigOverlay {
     pub sage_agent_session_id: SageAgentSessionId,
     pub runtime_epoch: RuntimeEpoch,
     pub config_revision: ConfigRevision,
-    #[serde(skip_serializing_if = "is_false")]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub removed: bool,
     #[serde(flatten)]
     pub config: SessionConfig,

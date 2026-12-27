@@ -350,7 +350,9 @@ impl Render for EditorLanguagesView {
         );
         let (ws, rt, mode) = {
             let st = self.state.read(cx);
-            let pid = st.active_project.as_ref().map(|p| p.id.as_str());
+            let pid = (!st.active_host_id().is_remote())
+                .then(|| st.active_project.as_ref().map(|p| p.id.as_str()))
+                .flatten();
             let ws = pid.and_then(|p| {
                 st.repositories
                     .roots

@@ -19,6 +19,7 @@ const GROUPS: [(&str, &[SettingsSection]); 3] = [
         &[
             SettingsSection::Appearance,
             SettingsSection::Surface,
+            SettingsSection::RemoteHosts,
             SettingsSection::Shortcuts,
             SettingsSection::Resources,
             SettingsSection::Data,
@@ -45,6 +46,7 @@ fn section_face(section: SettingsSection) -> (&'static str, &'static str, Icon) 
             return ("settings-nav-surface", "Surface", icon);
         }
         Appearance => ("settings-nav-appearance", "Appearance", IconName::Palette),
+        RemoteHosts => ("settings-nav-remote-hosts", "Remote Hosts", IconName::Globe),
         Editor => ("settings-nav-editor", "Editor", IconName::File),
         Shortcuts => (
             "settings-nav-shortcuts",
@@ -71,6 +73,9 @@ const fn section_keywords(section: SettingsSection) -> &'static str {
         }
         SettingsSection::Surface => {
             "surface sidebar labels names usage rings limits now recent results since you left new thread notifications notice request needs you"
+        }
+        SettingsSection::RemoteHosts => {
+            "remote hosts ssh tailscale daemon server connect import route pairing"
         }
         SettingsSection::Editor => {
             "editor font size family line height tab spaces word wrap line numbers indent guides \

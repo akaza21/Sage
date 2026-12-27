@@ -3,7 +3,6 @@ use std::collections::HashSet;
 use gpui::Context;
 use sage_core::error::AppResult;
 use sage_domain::resource::ResourceRef;
-use sage_workbench_store::EditorBufferStore as _;
 
 use crate::state::{EditorTab, WorkbenchState};
 
@@ -52,7 +51,13 @@ impl WorkbenchState {
     }
 
     fn outlasts_quit(&self, tab: &EditorTab) -> bool {
-        tab.kind.is_untitled() && !self.editor_folders.lost_at_quit.contains(&tab.id)
+        let lost = self.editor_folders.lost_at_quit.contains(&tab.id)
+            || self
+                .hosts
+                .workspaces
+                .iter()
+                .any(|(_, ws)| ws.editor_folders.lost_at_quit.contains(&tab.id));
+        tab.kind.is_untitled() && !lost
     }
 
     pub fn unsaved_files(&self) -> UnsavedFiles {
@@ -70,7 +75,9 @@ impl WorkbenchState {
         if in_a_tab.is_some() {
             return Ok(in_a_tab);
         }
-        let mut stored = self.runtime.database().unsaved_editor_files(project_id)?;
+        let mut stored = self
+            .runtime
+            .unsaved_editor_files(self.active_host_id(), project_id)?;
         Ok(stored.pop())
     }
 
@@ -107,6 +114,12 @@ impl WorkbenchState {
                 .map(|id| {
                     self.projects
                         .iter()
+                        .chain(
+                            self.hosts
+                                .workspaces
+                                .iter()
+                                .flat_map(|(_, ws)| ws.projects.iter()),
+                        )
                         .find(|p| p.id == id)
                         .map_or_else(|| "a chat without a folder".to_owned(), |p| p.name.clone())
                 })
@@ -141,5 +154,81 @@ impl WorkbenchState {
         }
         self.record_current_nav_entry();
         cx.notify();
+    }
+
+    pub(in crate::state) fn park_folders_with_unsaved_text(&mut self) {
+        if self.active_host_id().is_remote() {
+            return;
+        }
+        let Ok(ids) = self
+            .runtime
+            .settings()
+            .projects_with_unsaved_editor_buffers(self.runtime.database())
+        else {
+            return;
+        };
+        for id in ids {
+            if self.needs_unsaved_park(&id) {
+                let tabs = self.take_folder_tabs(Some(&id));
+                self.editor_folders.parked.insert(0, (Some(id), tabs));
+            }
+        }
+        self.editor_folders.cap_parked();
+    }
+
+    fn needs_unsaved_park(&self, id: &str) -> bool {
+        let folders = &self.editor_folders;
+        let known = folders.shown.as_deref() == Some(id)
+            || folders.parked.iter().any(|(p, _)| p.as_deref() == Some(id));
+        !known && self.projects.iter().any(|p| p.id == id)
+    }
+
+    pub(in crate::state) fn park_folders_with_unsaved_text_async(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_host_id().is_remote() {
+            return;
+        }
+        self.editor_folders.park_unsaved_gen = self.editor_folders.park_unsaved_gen.wrapping_add(1);
+        let generation = self.editor_folders.park_unsaved_gen;
+        let candidates: Vec<String> = self
+            .projects
+            .iter()
+            .map(|p| &p.id)
+            .filter(|id| self.needs_unsaved_park(id))
+            .cloned()
+            .collect();
+        if candidates.is_empty() {
+            return;
+        }
+        let rt = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            let entries = cx
+                .background_executor()
+                .spawn(async move { rt.load_unsaved_park_folders(&candidates) })
+                .await;
+            if entries.is_empty() {
+                return;
+            }
+            let _ = this.update(cx, |state, cx| {
+                if state.editor_folders.park_unsaved_gen != generation {
+                    return;
+                }
+                let mut added = false;
+                for (id, saved, unsaved, root_ids) in entries {
+                    if state.needs_unsaved_park(&id) {
+                        let tabs = state.build_folder_tabs(&id, saved, unsaved, &root_ids);
+                        state.editor_folders.parked.insert(0, (Some(id), tabs));
+                        added = true;
+                    }
+                }
+                if added {
+                    state.editor_folders.cap_parked();
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 }

@@ -1,100 +1,90 @@
-//! In-process backend runtime seam wrapping Sage's pure-Rust crates.
-//!
-//! Split cleanly into `mod.rs` (lifecycle, bootstrap, harnesses, resources, pinned apps),
-//! `acp.rs` (projects, chats & ACP turn dispatch), `workspace.rs` (atomic `sage-editor`
-//! & bounded walks), and `git.rs` (Git CLI facade).
+//! Pure-Rust GPUI workbench runtime facade backed by `sage_host_runtime::LocalHostEngine`
+//! and `InProcessHostBackend`, plus local-only UI/voice/password-vault state.
 
 mod acp;
-mod agent_edits;
-pub use agent_edits::ChatTurn;
-pub(crate) use agent_edits::diff_line;
-mod artifacts;
 mod attachment_names;
 mod chats;
-mod delegation;
-mod discovery;
 mod event_batch;
-mod fork_rewind;
-mod harnesses;
-pub use self::discovery::HarnessSignInAction;
-pub use self::event_batch::coalesce_backend_events;
-pub use self::harnesses::VerifiedHarnessBinary;
-pub use self::model_discovery::{
-    EffortSelection, SaveFirst, SendPromptRequest, SteerTurnRequest, select_effort_option,
-};
-pub use self::session_lifecycle::{
-    ModelSelection, SessionReusePlan, plan_session_reuse, same_binding, select_model_option,
-};
-pub use self::turn_ops::build_command_prompt;
-pub use self::worktrees::{AGENT_IS_WORKING, ProjectWorktree, WorktreeUsers};
 mod external_vault;
 mod git;
-mod live_config;
+mod git_extra;
+mod host_router;
+mod host_router_acp;
+mod host_router_artifacts;
+mod host_router_chats;
+mod host_router_git;
+mod host_router_repo;
+mod host_router_threads;
+mod host_router_turns;
+mod host_router_workspace;
+mod host_router_workspace_search;
 mod lsp;
-mod model_discovery;
-pub(crate) mod new_session;
-mod open_requests;
 mod passwords;
 mod preferences;
 mod project_switch;
-mod quota_and_activity;
-mod repo_state;
-mod sent_pictures;
-mod session_lifecycle;
-mod slash_catalog;
-mod turn_access;
-mod turn_ops;
-mod turn_steer;
+mod remote_hosts;
 mod voice;
 mod workspace;
-mod worktrees;
 
-#[cfg(windows)]
-pub(crate) use self::voice::shutdown_limit;
-pub use self::{
-    attachment_names::{AttachmentNameStore, MAX_REMEMBERED_IMAGE_NAMES},
-    lsp::*,
-    preferences::default_os_sage_profile_dir,
-    sent_pictures::Picture,
-    slash_catalog::SlashCommandEntry,
-    voice::VoiceProgressDto,
-};
-
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
-use sage_acp_core::DisplayVersionCache;
-use sage_acp_service::{AcpService, BindingRegistry, ServiceHostConfig};
-use sage_acp_store::open_migrated_database;
-use sage_core::error::{AppError, AppResult};
-use sage_core::sync::lock;
-use sage_db::database::{Database, DatabaseOptions};
-use sage_db::physical_storage::StorageLimits;
+use sage_acp_service::AcpService;
+use sage_core::error::AppResult;
+use sage_db::database::Database;
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 use sage_domain::project::BootstrapSnapshot;
 use sage_harness_catalog::HarnessCatalog;
-use sage_resource_monitor::{ResourceMonitor, ResourceSnapshot};
+use sage_host_protocol::event::{HostEvent, HostEventEnvelope};
+use sage_host_protocol::id::HostId;
+use sage_host_runtime::{HostRunMode, InProcessHostBackend, LocalHostEngine};
+use sage_remote_transport::host_manager::HostManager;
+use sage_repo_state::RepoStateService;
+use sage_resource_monitor::ResourceSnapshot;
 use sage_terminal::TerminalSessionPort;
-use sage_workbench_store::{SettingsStore, WorkbenchStore};
+use sage_workbench_store::SettingsStore;
+use sage_workspace::Workspace;
 use tokio::sync::broadcast;
+use tokio::task::AbortHandle;
 
-pub use passwords::{
+pub use self::attachment_names::{AttachmentNameStore, MAX_REMEMBERED_IMAGE_NAMES};
+pub(crate) use self::event_batch::wire_to_artifacts_notice;
+pub use self::event_batch::{coalesce_backend_events, coalesce_runtime_events};
+pub use self::git::ProjectWorktree;
+pub use self::host_router_chats::{RewindChatArgs, RewindChatOutcome};
+pub use self::host_router_threads::{
+    CarriedSummaryInputs, ChatSelectionMeta, ThreadSummaryInputs, ThreadSummarySource,
+    listed_threads_from_bootstrap,
+};
+pub use self::host_router_turns::clamp_access_mode_to_host_max;
+pub use self::lsp::*;
+pub use self::passwords::{
     CredentialSource, ExternalCliStatus, ExternalVaultProvider, OriginCredential,
     exact_autofill_origin, probe_external_vault_clis,
 };
-use preferences::QuotaProbeQueue;
+pub use self::preferences::default_os_sage_profile_dir;
+pub use self::remote_hosts::{
+    HostTestOutcome, friendly_connect_error, to_store_arch, to_store_os, to_wire_route,
+};
+pub use self::voice::VoiceProgressDto;
+#[cfg(windows)]
+pub(crate) use self::voice::shutdown_limit;
 pub use sage_core::artifacts::{
-    ArtifactAnnotation, ArtifactKind, ArtifactRecord, ArtifactSummary, ArtifactVersionSummary,
-    CreateAnnotationInput, CreateArtifactInput, UpdateArtifactInput,
+    ArtifactAnnotation, ArtifactKind, ArtifactRecord, ArtifactSummary, CreateAnnotationInput,
+    CreateArtifactInput,
 };
-pub use workspace::{
-    FileQuery, MAX_EXPLORER_ENTRIES, MAX_GIT_CHANGES, MAX_SEARCH_MATCHES, ReplaceReport,
-    ReplacedFile, SearchHit, next_file_search, validate_safe_svg_bytes,
+pub use sage_host_runtime::{
+    AGENT_IS_WORKING, ChatTurn, EffortSelection, FileQuery, HarnessSignInAction,
+    MAX_EXPLORER_ENTRIES, MAX_GIT_CHANGES, MAX_SEARCH_MATCHES, ModelSelection, Picture,
+    ReplaceReport, ReplacedFile, SaveFirst, SearchHit, SendPromptRequest, SessionReusePlan,
+    SlashCommandEntry, SteerTurnRequest, VerifiedHarnessBinary, WorktreeUsers,
+    build_command_prompt, next_file_search, plan_session_reuse, same_binding, select_effort_option,
+    select_model_option, validate_safe_svg_bytes,
 };
+pub(crate) use sage_host_runtime::{FORGETS_EARLIER_MESSAGES, diff_line};
 
-/// Live events pushed from Rust backend services to the GPUI UI layer.
+const EVENT_CHANNEL_CAPACITY: usize = 256;
+
 #[derive(Debug, Clone)]
 pub enum BackendEvent {
     ProjectionChanged {
@@ -111,6 +101,7 @@ pub enum BackendEvent {
         parent_chat_id: String,
     },
     OpenRequestsChanged,
+    Resync,
     HarnessesUpdated,
     HarnessRefreshFinished {
         error: Option<String>,
@@ -121,7 +112,6 @@ pub enum BackendEvent {
     },
     CommandsChanged,
     PinnedAppsChanged,
-    /// `sage-repo-state` changed: a project's Git snapshot, or pull requests (`None`).
     RepoStateChanged {
         project_id: Option<String>,
     },
@@ -161,247 +151,188 @@ pub enum BackendEvent {
         message: String,
         is_error: bool,
     },
-    Resync,
 }
 
-use self::event_batch::GpuiProjectionSink;
-
-fn invalid_request(err: impl std::fmt::Display) -> AppError {
-    AppError::InvalidRequest(err.to_string())
+#[derive(Debug, Clone)]
+pub enum RuntimeEvent {
+    Host(HostEventEnvelope),
+    Local(BackendEvent),
 }
 
-/// Shared, thread-safe handle to all Sage backend engines.
 #[derive(Clone)]
 pub struct BackendRuntime {
-    pub(super) inner: Arc<RuntimeInner>,
+    inner: Arc<RuntimeInner>,
 }
 
-pub(super) struct BackgroundTokioRuntime(Option<tokio::runtime::Runtime>);
+struct RuntimeInner {
+    engine: Arc<LocalHostEngine>,
+    backend: Arc<InProcessHostBackend>,
+    pub(super) host_manager: Arc<HostManager>,
+    pub(super) remote_hosts: remote_hosts::RemoteHostClientState,
+    attachment_names: attachment_names::ProfileAttachmentNames,
+    passwords: sage_browser::PasswordsState,
+    browsing_history: sage_browser::BrowsingHistory,
+    vault_provider: Mutex<ExternalVaultProvider>,
+    voice: Arc<voice::VoiceManager>,
+    pub(in crate::runtime) lsp: Arc<lsp::LspRuntime>,
+    runtime_events: broadcast::Sender<RuntimeEvent>,
+    bridge_abort: Mutex<Option<AbortHandle>>,
+}
 
-impl Drop for BackgroundTokioRuntime {
+impl Drop for RuntimeInner {
     fn drop(&mut self) {
-        if let Some(rt) = self.0.take() {
-            rt.shutdown_background();
+        self.remote_hosts.shutdown_all();
+        if let Some(abort) = self
+            .bridge_abort
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        {
+            abort.abort();
         }
     }
-}
-
-pub(super) struct RuntimeInner {
-    pub profile_dir: PathBuf,
-    pub tokio: tokio::runtime::Handle,
-    _tokio_rt: BackgroundTokioRuntime,
-    attachment_names: attachment_names::ProfileAttachmentNames,
-    sent_originals: sent_pictures::SentOriginals,
-    pub database: Database,
-    pub settings: SettingsStore,
-    pub repo_state: sage_repo_state::RepoStateService,
-    pub acp: AcpService,
-    pub harnesses: HarnessCatalog,
-    pub harness_version_cache: DisplayVersionCache,
-    pub installed_programs: Mutex<Option<HashSet<sage_acp_core::BinaryFileIdentity>>>,
-    pub harness_refresh_in_flight: AtomicBool,
-    pub startup_reconcile_done: AtomicBool,
-    pub startup_reconcile_ready: tokio::sync::watch::Receiver<bool>,
-    quota_probe_queue: Mutex<QuotaProbeQueue>,
-    pub terminals: TerminalSessionPort,
-    pub passwords: sage_browser::PasswordsState,
-    pub browsing_history: sage_browser::BrowsingHistory,
-    pub vault_provider: Mutex<ExternalVaultProvider>,
-    pub resource_monitor: Mutex<ResourceMonitor>,
-    pub last_acp_project_id: Arc<Mutex<Option<String>>>,
-    layout_lock: Mutex<()>,
-    saves_and_moves: Mutex<()>,
-    is_quitting: AtomicBool,
-    git_writers: Arc<()>,
-    clones: worktrees::RunningClones,
-    chats_holding_sends: tokio::sync::watch::Sender<Vec<String>>,
-    open_request_watch: Arc<open_requests::OpenRequestWatch>,
-    pub pending_active_chat: Arc<Mutex<Option<(String, String)>>>,
-    pub active_chat_writer_busy: Arc<AtomicBool>,
-    pub(in crate::runtime) voice: Arc<voice::VoiceManager>,
-    pub(in crate::runtime) lsp: Arc<lsp::LspRuntime>,
-    pub(crate) chat_page_load_delay_ms: AtomicU64,
-    pub events: broadcast::Sender<BackendEvent>,
 }
 
 impl BackendRuntime {
     pub fn open_in(profile_dir: PathBuf) -> AppResult<Self> {
-        std::fs::create_dir_all(&profile_dir)?;
-        let tokio = tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .thread_name("sage-backend")
-            .build()
-            .map_err(|_| AppError::InvalidRequest("tokio runtime init failed".into()))?;
-        let database = open_migrated_database(
-            &profile_dir.join("sage.db"),
-            DatabaseOptions {
-                reader_busy_timeout: sage_workbench_store::READER_BUSY_TIMEOUT,
-                storage_limits: StorageLimits::production(),
-            },
-        )?;
-        let _ = sage_workbench_store::purge_side_chats(&database);
-        sage_workbench_store::cleanup_empty_private_chats(&database);
-        let settings = SettingsStore::open(&profile_dir.join("settings.db"))?;
-        if sage_acp_core::CODEX_ASK_NATIVE_APPROVAL_PROVEN {
-            let kept =
-                settings.keep_saved_codex_chats_read_only(&database, sage_core::time::now_millis());
-            sage_acp_core::hold_back_codex_asking(kept.is_err());
-            if let Err(error) = kept {
-                tracing::warn!(?error, "saved Codex chats were not set to Read-only");
+        let engine = Arc::new(LocalHostEngine::open_in(
+            profile_dir.clone(),
+            HostRunMode::InProcess,
+        )?);
+        let backend = Arc::new(InProcessHostBackend::new(Arc::clone(&engine)));
+        let (runtime_events, _) = broadcast::channel(EVENT_CHANNEL_CAPACITY);
+        let passwords = sage_browser::PasswordsState::new(&profile_dir.join("passwords"));
+        let browsing_history = sage_browser::BrowsingHistory::open(
+            profile_dir.join(sage_browser::BROWSING_HISTORY_FILE_NAME),
+        );
+        let vault_provider = Mutex::new(passwords::load_vault_provider(&profile_dir));
+        let attachment_names = attachment_names::ProfileAttachmentNames::default();
+        let voice = Arc::new(voice::VoiceManager::new(
+            &profile_dir,
+            runtime_events.clone(),
+        ));
+        let lsp = lsp::LspRuntime::new(
+            &profile_dir,
+            engine.settings(),
+            &engine.tokio_handle(),
+            &runtime_events,
+        );
+
+        let bridge = engine.tokio_handle().spawn({
+            let rtx = runtime_events.clone();
+            let mut rx = engine.subscribe();
+            async move {
+                loop {
+                    match rx.recv().await {
+                        Ok(seq_ev) => {
+                            let _ = rtx.send(RuntimeEvent::Host(HostEventEnvelope {
+                                host_id: HostId::Local,
+                                event: seq_ev.event,
+                            }));
+                        }
+                        Err(broadcast::error::RecvError::Lagged(_)) => {
+                            let _ = rtx.send(RuntimeEvent::Host(HostEventEnvelope {
+                                host_id: HostId::Local,
+                                event: HostEvent::Resync,
+                            }));
+                        }
+                        Err(broadcast::error::RecvError::Closed) => break,
+                    }
+                }
             }
-        }
-        sage_acp_service::use_pi_bridge_profile_copy(
-            sage_acp_service::pi_bridge_checkout_root(),
-            profile_dir.join("pi-bridge"),
-        );
-        let (events, _) = broadcast::channel(256);
-        let registry = Arc::new(BindingRegistry::default());
-        if let Ok(custom) = settings.custom_acp_agents() {
-            registry.apply_custom_acp_agents(&custom);
-        }
-        let (title_settings, last_acp_project_id, open_request_watch) =
-            (settings.clone(), Arc::new(Mutex::new(None)), Arc::default());
-        let acp = AcpService::new_with_notification_sink_and_registry(
-            database.clone(),
-            Arc::new(GpuiProjectionSink {
-                tx: events.clone(),
-                active_project_id: Arc::clone(&last_acp_project_id),
-                open_request_watch: Arc::clone(&open_request_watch),
-            }),
-            registry.clone(),
-            ServiceHostConfig {
-                host: None,
-                title_settings: Some(Arc::new(move || title_settings.title_preferences().ok())),
-            },
-        )
-        .map_err(|_| invalid_request("bounded ACP restart recovery failed; history preserved"))?;
-        artifacts::wire_artifacts_mcp(&acp, &events);
-        acp.acknowledge_projection_bootstrap();
-        sage_acp_service::configure_antigravity_models_cache_path(
-            profile_dir.join("antigravity-models-cache.json"),
-        );
-        let tokio_handle = tokio.handle().clone();
-        let (reconcile_ready_tx, reconcile_ready_rx) = tokio::sync::watch::channel(false);
-        let inner = Arc::new(RuntimeInner {
-            lsp: lsp::LspRuntime::new(&profile_dir, &settings, &tokio_handle, &events),
-            repo_state: repo_state::build(&database, &settings, &tokio_handle, &events),
-            voice: Arc::new(voice::VoiceManager::new(&profile_dir, events.clone())),
-            harnesses: HarnessCatalog::with_registry(registry),
-            passwords: sage_browser::PasswordsState::new(&profile_dir.join("passwords")),
-            browsing_history: sage_browser::BrowsingHistory::open(
-                profile_dir.join(sage_browser::BROWSING_HISTORY_FILE_NAME),
-            ),
-            vault_provider: Mutex::new(passwords::load_vault_provider(&profile_dir)),
-            harness_version_cache: DisplayVersionCache::open_persisted(
-                profile_dir.join("harness-versions.json"),
-            ),
-            profile_dir,
-            tokio: tokio_handle,
-            _tokio_rt: BackgroundTokioRuntime(Some(tokio)),
-            attachment_names: Default::default(),
-            sent_originals: Default::default(),
-            database,
-            settings,
-            acp,
-            installed_programs: Default::default(),
-            harness_refresh_in_flight: AtomicBool::new(false),
-            startup_reconcile_done: AtomicBool::new(false),
-            startup_reconcile_ready: reconcile_ready_rx,
-            quota_probe_queue: Default::default(),
-            terminals: TerminalSessionPort::desktop(),
-            resource_monitor: Mutex::new(ResourceMonitor::new()),
-            last_acp_project_id,
-            layout_lock: Default::default(),
-            saves_and_moves: Default::default(),
-            is_quitting: false.into(),
-            git_writers: Arc::default(),
-            clones: Default::default(),
-            chats_holding_sends: Default::default(),
-            open_request_watch,
-            pending_active_chat: Default::default(),
-            active_chat_writer_busy: Default::default(),
-            chat_page_load_delay_ms: AtomicU64::new(0),
-            events,
         });
-        let weak = Arc::downgrade(&inner);
-        inner.acp.set_quota_changed_listener(Arc::new(move || {
-            if let Some(rt) = weak.upgrade()
-                && let Ok(summary) = rt.acp.provider_usage()
-            {
-                let _ = rt.events.send(BackendEvent::QuotaUpdated(summary));
-            }
-        }));
-        let goal_events = inner.events.clone();
-        inner.acp.set_goal_notice_sink(Arc::new(move |owner| {
-            let _ = goal_events.send(BackendEvent::ProjectionChanged {
-                project_id: owner.project_id.as_str().to_owned(),
-                chat_id: owner.chat_id.as_str().to_owned(),
-            });
-        }));
-        let cmd_events = inner.events.clone();
-        inner.acp.set_commands_notice_sink(Arc::new(move |_owner| {
-            let _ = cmd_events.send(BackendEvent::CommandsChanged);
-        }));
-        turn_access::install_harness_turn_access(&inner);
-        delegation::wire_agents_mcp(&inner, reconcile_ready_tx);
-        let runtime = Self { inner };
-        runtime.forget_old_unsaved_text();
-        runtime.sync_active_project_to_acp();
-        Ok(runtime)
+
+        let host_manager = Arc::new(HostManager::new());
+        remote_hosts::hydrate_host_manager(engine.settings(), &host_manager);
+        let remote_hosts = remote_hosts::RemoteHostClientState::new();
+
+        Ok(Self {
+            inner: Arc::new(RuntimeInner {
+                engine,
+                backend,
+                host_manager,
+                remote_hosts,
+                attachment_names,
+                passwords,
+                browsing_history,
+                vault_provider,
+                voice,
+                lsp,
+                runtime_events,
+                bridge_abort: Mutex::new(Some(bridge.abort_handle())),
+            }),
+        })
     }
 
-    pub fn subscribe(&self) -> broadcast::Receiver<BackendEvent> {
-        self.inner.events.subscribe()
+    pub fn engine(&self) -> &Arc<LocalHostEngine> {
+        &self.inner.engine
+    }
+
+    pub fn backend(&self) -> &Arc<InProcessHostBackend> {
+        &self.inner.backend
+    }
+
+    pub fn subscribe_runtime_events(&self) -> broadcast::Receiver<RuntimeEvent> {
+        self.inner.runtime_events.subscribe()
     }
     pub fn browsing_history(&self) -> sage_browser::BrowsingHistory {
         self.inner.browsing_history.clone()
     }
     pub fn emit(&self, event: BackendEvent) {
-        let _ = self.inner.events.send(event);
+        let _ = self.inner.runtime_events.send(RuntimeEvent::Local(event));
+    }
+    pub fn emit_host_event(&self, envelope: HostEventEnvelope) {
+        let _ = self.inner.runtime_events.send(RuntimeEvent::Host(envelope));
     }
     pub fn profile_dir(&self) -> &Path {
-        &self.inner.profile_dir
+        self.inner.engine.profile_dir()
     }
     /// Persistent Chromium user-data directory (`<profile_dir>/browser-profile`).
     pub fn browser_profile_dir(&self) -> PathBuf {
-        self.inner.profile_dir.join("browser-profile")
+        self.profile_dir().join("browser-profile")
     }
     pub fn database(&self) -> &Database {
-        &self.inner.database
+        self.inner.engine.database()
     }
     pub fn settings(&self) -> &SettingsStore {
-        &self.inner.settings
+        self.inner.engine.settings()
+    }
+    pub fn repo_state(&self) -> &RepoStateService {
+        self.inner.engine.repo_state()
     }
     pub fn acp(&self) -> &AcpService {
-        &self.inner.acp
+        self.inner.engine.acp()
     }
     pub fn harnesses(&self) -> &HarnessCatalog {
-        &self.inner.harnesses
+        self.inner.engine.harnesses()
     }
     pub fn terminals(&self) -> &TerminalSessionPort {
-        &self.inner.terminals
+        self.inner.engine.terminals()
     }
     pub fn passwords(&self) -> &sage_browser::PasswordsState {
         &self.inner.passwords
     }
     pub fn tokio_handle(&self) -> tokio::runtime::Handle {
-        self.inner.tokio.clone()
+        self.inner.engine.tokio_handle()
     }
 
     pub fn bootstrap(&self) -> AppResult<BootstrapSnapshot> {
-        let mut s = self
-            .inner
-            .database
-            .bootstrap_snapshot_with_catalog(&self.inner.harnesses)?;
-        self.list_archived_threads(&mut s)?;
-        Ok(s)
+        self.inner.engine.bootstrap()
     }
 
     pub fn harness_definitions(&self) -> Vec<HarnessDefinition> {
-        self.inner.harnesses.onboarding_definitions()
+        self.inner.engine.harness_definitions()
     }
 
     pub fn sample_resources(&self) -> ResourceSnapshot {
-        lock(&self.inner.resource_monitor).sample()
+        self.inner.engine.sample_resources()
+    }
+
+    pub fn workspace_for_root(&self, project_id: &str, root_id: &str) -> AppResult<Workspace> {
+        self.inner.engine.workspace_for_root(project_id, root_id)
+    }
+
+    pub fn primary_workspace(&self, project_id: &str) -> AppResult<Workspace> {
+        self.inner.engine.primary_workspace(project_id)
     }
 }

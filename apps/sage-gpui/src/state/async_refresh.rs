@@ -13,7 +13,7 @@ mod older_artifacts;
 
 use older_artifacts::MAX_OLDER_ARTIFACTS;
 
-const RAIL_REFRESH_MIN_INTERVAL: Duration = Duration::from_millis(250);
+pub(super) const RAIL_REFRESH_MIN_INTERVAL: Duration = Duration::from_millis(250);
 
 const MAX_INITIAL_OLDER_ARTIFACT_PAGES: usize = 32;
 const MAX_EXTRA_OLDER_ARTIFACT_PAGES: usize = 16;
@@ -29,12 +29,22 @@ struct OlderArtifactScan {
 }
 
 #[derive(Default)]
+pub(super) struct BgRailRefresh {
+    pub last: Option<std::time::Instant>,
+    pub in_flight: bool,
+    pub changed_during_read: bool,
+    pub task: Option<gpui::Task<()>>,
+}
+
+#[derive(Default)]
 pub(super) struct AsyncRefreshState {
     pub(super) marked_done: super::marked_done::MarkedDone,
     pub last_rail_refresh: Option<std::time::Instant>,
     pub rail_refresh_task: Option<gpui::Task<()>>,
     pub rail_refresh_gen: u64,
     pub rail_refresh_in_flight: bool,
+    pub rail_changed_during_read: bool,
+    pub bg_rail_refresh: std::collections::HashMap<sage_host_protocol::id::HostId, BgRailRefresh>,
     /// The active project and generation of the Git snapshot held in `repositories`.
     pub repo_project: Option<String>,
     pub repo_generation: u64,
@@ -52,19 +62,27 @@ pub(super) struct AsyncRefreshState {
     pub browser_tab_writer: Option<super::browser_tab_writer::BrowserTabWriter>,
     pub pending_browser_unloads: Vec<u64>,
     pub pending_browser_popups: std::collections::HashMap<u64, crate::browser::AdoptedPopupHandle>,
-    pub pruned_removed_project_tabs: bool,
     pub unsent: super::unsent_work::UnsentWork,
+    pub failed_send_intents: std::collections::HashMap<String, (String, String)>,
     pub chat_of_draft: Option<String>,
     pub notified_chat: Option<(String, String)>,
     pub harness_toast_id: Option<u64>,
     pub quota_toast_id: Option<u64>,
     pub(super) archive_restore_gen: u64,
+    pub(in crate::state) local_project_switch_gen: u64,
+    pub(in crate::state) remote_project_ops: std::collections::HashMap<
+        sage_host_protocol::id::HostId,
+        super::navigation::RemoteProjectOpQueue,
+    >,
 }
 
 impl AsyncRefreshState {
     pub(super) fn snapshot_replaced(&mut self) {
         self.rail_refresh_gen = self.rail_refresh_gen.wrapping_add(1);
         self.rail_refresh_in_flight = false;
+        if let Some(replaced_read) = self.rail_refresh_task.take() {
+            replaced_read.detach();
+        }
         self.last_rail_refresh = Some(Instant::now());
         self.threads.all_changed();
     }
@@ -73,6 +91,7 @@ impl AsyncRefreshState {
 impl WorkbenchState {
     pub(super) fn schedule_rail_refresh(&mut self, cx: &mut Context<Self>) {
         if self.async_refresh.rail_refresh_in_flight {
+            self.async_refresh.rail_changed_during_read = true;
             return;
         }
         let elapsed = self
@@ -88,7 +107,6 @@ impl WorkbenchState {
             self.async_refresh.rail_refresh_task = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(wait).await;
                 let _ = this.update(cx, |state, cx| {
-                    state.async_refresh.rail_refresh_task = None;
                     state.refresh_rail_snapshot_async(cx);
                 });
             }));
@@ -97,28 +115,43 @@ impl WorkbenchState {
 
     pub(super) fn refresh_rail_snapshot_async(&mut self, cx: &mut Context<Self>) {
         if self.async_refresh.rail_refresh_in_flight {
+            self.async_refresh.rail_changed_during_read = true;
             return;
         }
         self.async_refresh.rail_refresh_in_flight = true;
         self.async_refresh.rail_refresh_gen = self.async_refresh.rail_refresh_gen.wrapping_add(1);
         let refresh_gen = self.async_refresh.rail_refresh_gen;
+        let host_id = self.active_host_id();
         let rt = self.runtime.clone();
         self.async_refresh.rail_refresh_task = Some(cx.spawn(async move |this, cx| {
-            let snap = cx
-                .background_executor()
-                .spawn(async move {
-                    let notifies = rt.settings().notification_preference();
-                    let notifies = matches!(notifies, Ok(NotificationPreference::BackgroundTurns));
-                    Some((rt.bootstrap().ok()?, notifies))
-                })
-                .await;
+            let snap = if host_id.is_local() {
+                cx.background_executor()
+                    .spawn(async move {
+                        let notifies = rt.settings().notification_preference();
+                        let notifies =
+                            matches!(notifies, Ok(NotificationPreference::BackgroundTurns));
+                        Some((rt.bootstrap().ok()?, notifies))
+                    })
+                    .await
+            } else {
+                let notifies = matches!(
+                    rt.settings().notification_preference(),
+                    Ok(NotificationPreference::BackgroundTurns)
+                );
+                rt.bootstrap_on_host(host_id)
+                    .await
+                    .ok()
+                    .map(|snap| (snap, notifies))
+            };
             let _ = this.update(cx, |state, cx| {
-                state.async_refresh.rail_refresh_task = None;
-                state.async_refresh.rail_refresh_in_flight = false;
-                if state.async_refresh.rail_refresh_gen != refresh_gen {
-                    return;
+                let current = state.async_refresh.rail_refresh_gen == refresh_gen;
+                if current {
+                    state.async_refresh.rail_refresh_task = None;
+                    state.async_refresh.rail_refresh_in_flight = false;
                 }
-                if let Some((snap, notifies)) = snap {
+                let changed = std::mem::take(&mut state.async_refresh.rail_changed_during_read);
+                let usable = current && state.active_host_id() == host_id;
+                if let Some((snap, notifies)) = snap.filter(|_| usable) {
                     if notifies {
                         state.notify_finished_turns(&snap, cx);
                     }
@@ -127,6 +160,9 @@ impl WorkbenchState {
                     state.async_refresh.last_rail_refresh = Some(Instant::now());
                     state.rail_revision = state.rail_revision.wrapping_add(1);
                     cx.notify();
+                }
+                if changed {
+                    state.schedule_rail_refresh(cx);
                 }
             });
         }));

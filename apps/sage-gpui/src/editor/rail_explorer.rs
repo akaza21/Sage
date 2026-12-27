@@ -237,6 +237,16 @@ impl ExplorerState {
             cx.notify();
             return;
         };
+        if runtime.host_for_project(&pid).is_remote() {
+            if (self.tree.is_empty() && !self.tree.is_loading())
+                || settings_changed
+                || git_rev_changed
+            {
+                self.tree.load_roots(state, &[], explorer_tree, cx);
+            }
+            cx.notify();
+            return;
+        }
         let repo_state = runtime.repo_state();
         let mut dirty = repo_state.take_dirty_explorer_dirs(&pid);
         if let WatchDirtyDirs::Dirs(ref dirs) = dirty
@@ -270,7 +280,9 @@ impl ExplorerState {
         state: &Entity<WorkbenchState>,
         cx: &mut Context<EditorRail>,
     ) {
-        if let Some((pid, runtime)) = project_and_runtime(state, cx) {
+        if let Some((pid, runtime)) = project_and_runtime(state, cx)
+            && runtime.host_for_project(&pid).is_local()
+        {
             let _ = runtime.repo_state().take_dirty_explorer_dirs(&pid);
         }
         let st = state.read(cx);

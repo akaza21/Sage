@@ -90,6 +90,41 @@ pub(super) fn close_tab_in(
     true
 }
 
+impl EditorFolders {
+    pub(super) fn tabs_by_side_with<'a>(
+        &'a self,
+        active_tabs: &'a [EditorTab],
+    ) -> impl Iterator<Item = (EditorSideAt, &'a EditorTab)> {
+        let at = EditorSideAt::active(self.right_is_active);
+        let active = active_tabs.iter().map(move |tab| (at, tab));
+        let other = self
+            .other_side
+            .iter()
+            .flat_map(|s| &s.tabs)
+            .map(move |tab| (at.other(), tab));
+        let parked = self.parked.iter().flat_map(|(_, t)| t.tabs_by_side());
+        active.chain(other).chain(parked)
+    }
+
+    pub(super) fn tabs_by_side_mut_with<'a>(
+        &'a mut self,
+        active_tabs: &'a mut [EditorTab],
+    ) -> impl Iterator<Item = (EditorSideAt, &'a mut EditorTab)> {
+        let at = EditorSideAt::active(self.right_is_active);
+        let active = active_tabs.iter_mut().map(move |tab| (at, tab));
+        let other = self
+            .other_side
+            .iter_mut()
+            .flat_map(|s| &mut s.tabs)
+            .map(move |tab| (at.other(), tab));
+        let parked = self
+            .parked
+            .iter_mut()
+            .flat_map(|(_, t)| t.tabs_by_side_mut());
+        active.chain(other).chain(parked)
+    }
+}
+
 impl FolderTabs {
     fn sides(&self) -> impl Iterator<Item = &EditorSide> {
         std::iter::once(&self.active_side).chain(&self.other_side)
@@ -131,73 +166,6 @@ impl WorkbenchState {
             folders.parked.push((previous, outgoing));
             folders.cap_parked();
         }
-    }
-
-    pub(super) fn park_folders_with_unsaved_text(&mut self) {
-        let Ok(ids) = self
-            .runtime
-            .settings()
-            .projects_with_unsaved_editor_buffers(self.runtime.database())
-        else {
-            return;
-        };
-        for id in ids {
-            if self.needs_unsaved_park(&id) {
-                let tabs = self.take_folder_tabs(Some(&id));
-                self.editor_folders.parked.insert(0, (Some(id), tabs));
-            }
-        }
-        self.editor_folders.cap_parked();
-    }
-
-    fn needs_unsaved_park(&self, id: &str) -> bool {
-        let folders = &self.editor_folders;
-        let known = folders.shown.as_deref() == Some(id)
-            || folders.parked.iter().any(|(p, _)| p.as_deref() == Some(id));
-        !known && self.projects.iter().any(|p| p.id == id)
-    }
-
-    pub(super) fn park_folders_with_unsaved_text_async(&mut self, cx: &mut Context<Self>) {
-        self.editor_folders.park_unsaved_gen = self.editor_folders.park_unsaved_gen.wrapping_add(1);
-        let generation = self.editor_folders.park_unsaved_gen;
-        let candidates: Vec<String> = self
-            .projects
-            .iter()
-            .map(|p| &p.id)
-            .filter(|id| self.needs_unsaved_park(id))
-            .cloned()
-            .collect();
-        if candidates.is_empty() {
-            return;
-        }
-        let rt = self.runtime.clone();
-        cx.spawn(async move |this, cx| {
-            let entries = cx
-                .background_executor()
-                .spawn(async move { rt.load_unsaved_park_folders(&candidates) })
-                .await;
-            if entries.is_empty() {
-                return;
-            }
-            let _ = this.update(cx, |state, cx| {
-                if state.editor_folders.park_unsaved_gen != generation {
-                    return;
-                }
-                let mut added = false;
-                for (id, saved, unsaved, root_ids) in entries {
-                    if state.needs_unsaved_park(&id) {
-                        let tabs = state.build_folder_tabs(&id, saved, unsaved, &root_ids);
-                        state.editor_folders.parked.insert(0, (Some(id), tabs));
-                        added = true;
-                    }
-                }
-                if added {
-                    state.editor_folders.cap_parked();
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
     }
 
     fn take_folder_tabs(&mut self, project_id: Option<&str>) -> FolderTabs {

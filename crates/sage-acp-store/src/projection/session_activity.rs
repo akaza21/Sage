@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use sage_acp_protocol::{
     contract::RequiredText,
@@ -9,7 +9,7 @@ use sage_acp_protocol::{
 };
 
 /// The harness's own row identity stays native.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TurnSessionActivityProjection {
     pub kind: RequiredText<SESSION_ACTIVITY_KIND_BYTES>,

@@ -44,7 +44,7 @@ fn editor_dock_sleeps_idle_shells_and_keeps_used_and_agent_shells(cx: &mut TestA
             state.update(vcx, |s, cx| s.set_window_mode(m, cx));
         }
         wait_until(vcx, why, |_| {
-            rt.terminals().active_session_count().unwrap() == want
+            rt.engine().terminals().active_session_count().unwrap() == want
         });
     };
     step(vcx, None, 1, "editor auto-starts a shell");
@@ -130,7 +130,7 @@ fn editor_dock_sleeps_idle_shells_and_keeps_used_and_agent_shells(cx: &mut TestA
     let after = shown(vcx);
     let blank_top = after.starts_with(['\r', '\n']);
     assert!(!blank_top && !after.contains("new"), "{after:?}");
-    let _ = rt.terminals().shutdown();
+    let _ = rt.engine().terminals().shutdown();
 }
 
 #[test]

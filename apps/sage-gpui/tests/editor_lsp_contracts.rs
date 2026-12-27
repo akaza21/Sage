@@ -282,7 +282,7 @@ impl Ui {
             sage_gpui::shell::register_keybindings(cx);
         });
         let rt_c = rt.clone();
-        let mut rx = rt.subscribe();
+        let mut rx = rt.subscribe_runtime_events();
         let state = cx.new(|_| {
             let mut s = WorkbenchState::new(rt_c);
             (s.window_mode, s.overlay) = (WinMode::Editor, None);
@@ -294,7 +294,11 @@ impl Ui {
                 while let Ok(ev) = rx.recv().await {
                     let alive = cx.update(|cx| {
                         weak.upgrade().is_some_and(|e| {
-                            (e.update(cx, |s, cx| s.handle_backend_event(ev, cx)), true).1
+                            (
+                                e.update(cx, |s, cx| s.handle_runtime_events(vec![ev], cx)),
+                                true,
+                            )
+                                .1
                         })
                     });
                     if !alive {

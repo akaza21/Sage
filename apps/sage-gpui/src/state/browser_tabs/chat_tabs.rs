@@ -11,15 +11,15 @@ pub(crate) struct ChatRightPaneTabs {
 
 impl WorkbenchState {
     pub(in crate::state) fn prune_removed_project_tabs(&mut self) {
-        if self.projects.is_empty() || self.async_refresh.pruned_removed_project_tabs {
+        let host_id = self.active_host_id();
+        if self.projects.is_empty() || !self.pruned_project_tabs_hosts.insert(host_id) {
             return;
         }
-        self.async_refresh.pruned_removed_project_tabs = true;
         let valid: Vec<String> = self.all_chat_containers().map(|p| p.id.clone()).collect();
         let before = self.browser_tabs.len();
         self.browser_tabs
             .retain(|t| t.project_id.as_ref().is_none_or(|p| valid.contains(p)));
-        if self.browser_tabs.len() != before {
+        if self.browser_tabs.len() != before && host_id.is_local() {
             self.send_tab_op(PersistOp::PruneMissing(valid), None);
         }
     }
@@ -51,6 +51,9 @@ impl WorkbenchState {
     }
 
     fn persist_browser_tabs(&mut self, ids: impl Iterator<Item = u64>) {
+        if !self.active_host_id().is_local() {
+            return;
+        }
         let rows: Vec<_> = ids.filter_map(|id| self.persisted_row_for(id)).collect();
         if !rows.is_empty() {
             self.send_tab_op(PersistOp::UpsertBatch(rows), None);
@@ -150,7 +153,7 @@ impl WorkbenchState {
         }
     }
 
-    fn save_right_pane_tabs(&mut self, chat_id: String) {
+    pub(in crate::state) fn save_right_pane_tabs(&mut self, chat_id: String) {
         let tabs = std::mem::take(&mut self.right_pane_tabs);
         let lens = Some(self.right_pane_lens).filter(|l| *l != RightPaneLens::NewTab);
         self.chat_right_pane_tabs

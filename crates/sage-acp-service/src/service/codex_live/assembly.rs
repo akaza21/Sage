@@ -300,7 +300,6 @@ impl Lane<'_> {
                 &tree_control,
             );
         }
-        #[cfg(windows)]
         if let Some(guard) = prepared.browser_mcp_guard.as_mut() {
             guard.commit();
         }

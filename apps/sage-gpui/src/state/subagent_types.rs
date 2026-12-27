@@ -118,3 +118,26 @@ impl RightPaneSubagents {
         self.tabs.iter().find(|(tid, _)| *tid == id).map(|(_, v)| v)
     }
 }
+
+/// Purpose and host target for the remote folder picker modal (`RC 5062632714`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RemoteFolderPickerPurpose {
+    OpenProject,
+    AddProjectRoot { project_id: String },
+    CloneRepository { address: String, name: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteFolderPickerRequest {
+    pub host_id: sage_host_protocol::id::HostId,
+    pub purpose: RemoteFolderPickerPurpose,
+}
+
+/// Return pill target when jumping from Overview's `Referenced Threads` to another chat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReferencedThreadReturn {
+    pub project_id: String,
+    pub chat_id: String,
+    pub target_chat_id: String,
+    pub title: String,
+}

@@ -119,10 +119,7 @@ impl SettingsView {
         self.resources_loading = true;
         self.resource_task = self.in_background(
             cx,
-            |runtime| {
-                let terminals = runtime.terminals().active_session_count().unwrap_or(0);
-                (runtime.sample_resources(), terminals)
-            },
+            |runtime| (runtime.sample_resources(), runtime.active_terminal_count()),
             |this, (snapshot, terminals), _| {
                 this.resource_snapshot = Some(snapshot);
                 this.active_terminals = terminals;
