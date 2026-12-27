@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, Context, Div, Entity, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
+    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -229,10 +229,7 @@ impl RecentsPage {
         let status = thread
             .status
             .filter(|status| details.shows(*status))
-            .map(|status| {
-                let id = SharedString::from(format!("recent-status-{id}"));
-                status_mark(id, status, &palette)
-            });
+            .map(|status| status_mark(status, &palette));
         let (pin_label, pin_color) = if listed.pinned {
             ("Unpin", palette.accent_text)
         } else {

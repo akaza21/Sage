@@ -69,6 +69,7 @@ pub(super) struct AsyncRefreshState {
     pub chat_of_draft: Option<String>,
     pub notified_chat: Option<(String, String)>,
     pub harness_toast_id: Option<u64>,
+    pub is_rechecking_harnesses: bool,
     pub quota_toast_id: Option<u64>,
     pub(super) archive_restore_gen: u64,
     pub(in crate::state) local_project_switch_gen: u64,

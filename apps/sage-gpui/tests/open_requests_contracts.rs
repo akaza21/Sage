@@ -1671,7 +1671,7 @@ fn a_long_title_never_cuts_the_computer_in_the_notch(cx: &mut TestAppContext) {
             "notch-later",
         ]
         .map(|part| bench.vcx.debug_bounds(part).unwrap());
-        assert!(title.size.width > px(0.0) && title.right() <= project.left());
+        assert!(title.right() <= project.left() && project.size.width > px(30.0));
         assert!(project.right() <= device.left() && device.right() <= later.left());
     }
 }

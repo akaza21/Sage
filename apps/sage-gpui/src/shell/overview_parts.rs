@@ -80,6 +80,15 @@ pub(super) fn row_label(text: impl Into<SharedString>, palette: SagePalette) -> 
         .truncate()
 }
 
+/// A fact beside a name: it gives way before the name does, and keeps a few letters.
+pub(super) fn beside_name(fact: Div, text: &str) -> Div {
+    if text.chars().count() > 8 {
+        fact.flex_shrink(100.0).min_w(ui_px(56.0))
+    } else {
+        fact.flex_shrink_0()
+    }
+}
+
 pub(super) fn small_button(
     id: impl Into<SharedString>,
     label: &'static str,

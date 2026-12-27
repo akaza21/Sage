@@ -173,7 +173,6 @@ pub(super) fn render_subagent_row(
     let cancel_pid = props.parent_chat_id.map(str::to_owned);
     let cancel_cid = props.child_thread_id.map(str::to_owned);
     let cancel_id = SharedString::from(format!("{}-cancel", props.id));
-    let mark_id = SharedString::from(format!("{}-mark", props.id));
     let focus = palette.accent;
 
     let row_id = format!("{}-{:?}", props.id, props.ui_state);
@@ -218,7 +217,7 @@ pub(super) fn render_subagent_row(
         })
         .when(!props.is_followup, |r| {
             let status = Status::of_subagent(props.ui_state);
-            r.child(status_mark(mark_id, status, palette))
+            r.child(status_mark(status, palette))
         })
         .child(
             h_flex()

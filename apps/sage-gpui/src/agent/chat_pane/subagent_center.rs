@@ -1,6 +1,6 @@
 use gpui::{
     AnyElement, App, Entity, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use gpui_component::{Icon, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -40,7 +40,6 @@ pub(super) fn subagent_tab_header(
     cx: &App,
 ) -> AnyElement {
     let facts = subagent_facts(view, state.read(cx));
-    let status_id = SharedString::from(format!("subagent-tab-status-{}", view.child_thread_id));
     h_flex()
         .debug_selector(|| "subagent-tab-header".into())
         .flex_shrink_0()
@@ -50,7 +49,7 @@ pub(super) fn subagent_tab_header(
         .justify_between()
         .border_b_1()
         .border_color(palette.hairline)
-        .child(subagent_status_label(status_id, view.ui_state, palette))
+        .child(subagent_status_label(view.ui_state, palette))
         .child(
             words(12.0, palette.text_muted, facts.join(" · "))
                 .min_w_0()
@@ -73,11 +72,10 @@ pub(super) fn subagent_heading(
         facts.push(p.name.clone());
     }
     facts.extend(subagent_facts(view, s));
-    let status_id = SharedString::from(format!("subagent-status-{}", view.child_thread_id));
     v_flex()
         .debug_selector(|| "subagent-heading".into())
         .items_start()
-        .child(subagent_status_label(status_id, view.ui_state, palette))
+        .child(subagent_status_label(view.ui_state, palette))
         .child(
             words(22.0, palette.text_primary, view.role_label.clone())
                 .mt(px(14.0))

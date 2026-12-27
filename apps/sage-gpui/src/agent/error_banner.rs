@@ -123,7 +123,7 @@ fn render_interrupted_row(
             .items_center()
             .gap(px(8.0))
             .py(px(2.0))
-            .child(Status::Interrupted.icon(palette).size(px(12.5)))
+            .child(Status::Interrupted.icon(palette))
             .child(words(
                 12.5,
                 palette.text_muted,

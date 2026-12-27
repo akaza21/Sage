@@ -144,7 +144,6 @@ impl SettingsView {
             harness_signature: Vec::new(),
             harness_models_loaded: false,
             harness_models_loading: false,
-            rediscovering_harnesses: false,
             configured_default_harness_id: defaults.harness_id,
             configured_default_model_id: defaults.model_id,
             configured_default_effort: defaults.effort,

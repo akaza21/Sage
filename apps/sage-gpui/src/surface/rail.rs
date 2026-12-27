@@ -246,10 +246,7 @@ impl SurfaceView {
             .map(|pin| {
                 let (project_id, chat_id) = (pin.project_id.clone(), pin.id.clone());
                 let icon = match pin.status {
-                    Some(status) => {
-                        let id = SharedString::from(format!("surface-rail-pin-mark-{chat_id}"));
-                        status_mark(id, status, &palette)
-                    }
+                    Some(status) => status_mark(status, &palette),
                     None => Icon::new(AssetIcon::MessageSquare)
                         .size(px(14.0))
                         .into_any_element(),

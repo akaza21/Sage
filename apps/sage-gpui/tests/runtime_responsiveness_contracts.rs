@@ -4,7 +4,7 @@ mod project_with_chat;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use gpui::{AppContext as _, TestAppContext};
+use gpui::{AppContext as _, Context, IntoElement, Render, TestAppContext, Window};
 use project_with_chat::ProjectWithChat;
 use sage_acp_core::ProjectionChangedV1;
 use sage_acp_protocol::contract::{
@@ -18,6 +18,8 @@ use sage_acp_runtime::{
 use sage_acp_store::{ItemContent, TextRole};
 use sage_gpui::runtime::{BackendEvent, BackendRuntime, coalesce_backend_events};
 use sage_gpui::state::{WorkbenchState, extract_github_pr_urls};
+use sage_gpui::theme::SagePalette;
+use sage_gpui::ui::{Status, status_mark};
 
 #[derive(Default)]
 struct RecordingSink(Mutex<Vec<NotificationRecovery>>);
@@ -163,6 +165,14 @@ fn a_refresh_notice_ends_with_the_refresh_and_shows_its_failure(cx: &mut TestApp
         s.handle_backend_event(BackendEvent::HarnessRefreshFinished { error: None }, cx);
         assert_eq!(running(s), 0);
 
+        s.recheck_harnesses(cx);
+        assert!(s.is_rechecking_harnesses() && running(s) == 1);
+        let failed = BackendEvent::HarnessRefreshFinished {
+            error: Some("check failed".into()),
+        };
+        s.handle_backend_event(failed, cx);
+        assert!(!s.is_rechecking_harnesses() && running(s) == 0);
+
         s.start_quota_refresh_with_toast(cx);
         assert_eq!(running(s), 1);
         let failed = BackendEvent::QuotaProbeFinished {
@@ -174,4 +184,28 @@ fn a_refresh_notice_ends_with_the_refresh_and_shows_its_failure(cx: &mut TestApp
         let mut notices = s.toasts.iter();
         assert!(notices.any(|t| t.is_error && t.message == "probe failed"));
     });
+}
+
+struct RunningMark {
+    draws: usize,
+}
+
+impl Render for RunningMark {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.draws += 1;
+        status_mark(Status::Running, &SagePalette::dark())
+    }
+}
+
+#[gpui::test]
+fn a_running_mark_turns_without_drawing_its_page_again(cx: &mut TestAppContext) {
+    cx.update(gpui_component::init);
+    let (view, vcx) = cx.add_window_view(|_, _| RunningMark { draws: 0 });
+    vcx.run_until_parked();
+    let draws = view.read_with(vcx, |mark, _| mark.draws);
+    for _ in 0..10 {
+        vcx.executor().advance_clock(Duration::from_millis(100));
+        vcx.run_until_parked();
+    }
+    assert_eq!(view.read_with(vcx, |mark, _| mark.draws), draws);
 }

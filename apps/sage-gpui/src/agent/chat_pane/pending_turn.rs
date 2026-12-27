@@ -104,7 +104,6 @@ pub(super) fn render_pending_send_turn(
         .child(bubble)
         .children(author)
         .child(render_working_turn_indicator(
-            &format!("pending-{}", pane_ref.slot.tag()),
             &thinking_text,
             shimmer_phase,
             palette,
