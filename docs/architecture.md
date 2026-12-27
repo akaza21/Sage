@@ -50,6 +50,7 @@ crates/
   sage-remote-transport/  Client transport mux, SSH ControlMaster, Tailscale Serve WSS, binary bootstrap, and loopback-only SOCKS5 preview proxy
   sage-acp-protocol/      Normalized ACP wire contracts, capabilities, lifecycle DTOs
   sage-editor/            Documents, filesystem saves, and workspace replacement
+  sage-lsp/               Language servers and linters: catalog, stdio client, lifecycle, diagnostics, verified downloads
   sage-terminal/          PTY lifecycle, ConPTY/Unix backends, and bounded output
   sage-ui-model/          Pure-Rust view models built from stored chats
   sage-harness-catalog/   The agents Sage knows and how they are found
@@ -117,6 +118,16 @@ docs/                     Architecture notes, render contracts, engineering spec
   - Lists are strictly capped: Explorer (**500**), Search matches (**500**), Git changes (**300**).
   - Worktrees are optional and never replace the project model.
   - Queues, protocol frames, terminal buffers, transcripts, and config options are all statically bounded.
+
+### Language Servers & Linters (`sage-lsp`)
+
+- **Catalog:** vtsls, oxlint and Biome (TypeScript, JavaScript; Biome also JSON and CSS), rust-analyzer and `cargo clippy` (Rust), Ruff and basedpyright (Python), gopls (Go). They work on local projects only, not on remote hosts.
+- **Modes (`editor.lsp.mode`):** `off` runs nothing. `lintOnly` runs linters on save. `onDemand`, the default, starts a server when you ask for it. `auto` starts servers when a file opens.
+- **Installs:** oxlint, Biome, rust-analyzer and Ruff can be downloaded from their GitHub releases over HTTPS, from an allowlist of hosts. A download is kept only when its SHA-256 matches the published one. For the others Sage shows how to install them.
+- **Start failures:** rust-analyzer is asked for its version before it counts as installed, because rustup leaves a program behind that cannot run. When a server stops while starting, its last error lines are shown.
+- **Lifetime:** at most 3 servers run at once, and the least recently used one makes room. A server stops 3 minutes after its last file was closed or its project was last shown, and 2 minutes after the Editor was left.
+- **Project code:** rust-analyzer starts without build scripts, procedural macros, check on save, and the project's own compiler wrapper. `cargo clippy` does not run. Allowing a project lifts both limits for that project until Sage closes.
+- **Problems panel:** server and linter findings share one bounded store per file and project.
 
 ## 6. Remote Hosts (`sage-host`)
 

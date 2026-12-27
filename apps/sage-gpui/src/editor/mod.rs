@@ -103,7 +103,7 @@ mod view_tabs;
 mod welcome;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui::{
@@ -165,6 +165,7 @@ pub struct EditorView {
     review_popover: Entity<ReviewPopover>,
     code_tabs: HashMap<SideTab, (Entity<CodeTabView>, Subscription)>,
     recent_code_tabs: Vec<SideTab>,
+    seen_in_visit: (u64, HashSet<SideTab>),
     image_tabs: HashMap<SideTab, Entity<ImageTabView>>,
     diff_tabs: HashMap<SideTab, Entity<DiffTabView>>,
     unfinished_reviews: Vec<(String, Entity<DiffTabView>)>,
@@ -255,6 +256,7 @@ impl EditorView {
             review_popover,
             code_tabs: HashMap::new(),
             recent_code_tabs: Vec::new(),
+            seen_in_visit: Default::default(),
             image_tabs: HashMap::new(),
             diff_tabs: HashMap::new(),
             unfinished_reviews: Vec::new(),

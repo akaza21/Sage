@@ -221,6 +221,20 @@ async fn contract_idle_ttl_and_editor_leave_shutdown() {
     );
     wait_pid_dead(pid1);
 
+    let (ws2, f2) = (c.1.join("ws2"), c.file("ws2/a.rs", "fn a() {}\n"));
+    c.open(&ws1, &f1, Mode::Auto, false).await;
+    c.open(&ws2, &f2, Mode::Auto, false).await;
+    for shown in [&ws1, &ws2, &ws1, &ws2] {
+        c.0.set_shown_workspaces(std::slice::from_ref(shown));
+        assert_eq!(c.0.reap_idle_servers().await, 0);
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    assert_eq!(c.0.reap_idle_servers().await, 1);
+    assert_eq!(c.0.live_servers().await[0].key.workspace_root, ws2);
+    c.0.stop_server(&ws2, RA).await.unwrap();
+
+    c.0.set_shown_workspaces(std::slice::from_ref(&ws1));
     c.open(&ws1, &f1, Mode::Auto, false).await;
     let pid2 = c.pid0().await;
     c.0.set_editor_active(false).await;

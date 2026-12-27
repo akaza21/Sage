@@ -25,6 +25,7 @@ pub struct LspManager {
     pub(crate) overrides: RwLock<HashMap<ServerId, ServerOverride>>,
     disabled_servers: RwLock<HashSet<ServerId>>,
     pub(crate) project_opt_ins: RwLock<HashSet<ServerKey>>,
+    pub(crate) shown_workspaces: RwLock<Option<HashSet<String>>>,
     pub(crate) explicitly_started: Arc<RwLock<HashSet<ServerKey>>>,
     pub(crate) state: Arc<AsyncMutex<ManagerState>>,
     spawn_gate: AsyncMutex<()>,
@@ -44,6 +45,7 @@ impl LspManager {
             overrides: RwLock::new(overrides),
             disabled_servers: RwLock::new(disabled_servers),
             project_opt_ins: RwLock::new(HashSet::new()),
+            shown_workspaces: RwLock::default(),
             explicitly_started: Arc::new(RwLock::new(HashSet::new())),
             state: Arc::new(AsyncMutex::new(ManagerState {
                 servers: HashMap::new(),

@@ -258,6 +258,9 @@ impl LspRuntime {
     pub fn external_definition_path(&self, pid: &str, res: &ResourceRef) -> Option<PathBuf> {
         lock(&self.read_only_defs).external_path(pid, res)
     }
+    pub fn set_shown_workspaces(&self, roots: &[PathBuf]) {
+        self.manager.set_shown_workspaces(roots);
+    }
     pub fn set_editor_active(&self, active: bool) {
         let mgr = Arc::clone(&self.manager);
         self.tokio

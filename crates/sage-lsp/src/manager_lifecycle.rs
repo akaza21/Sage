@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -16,7 +16,7 @@ use crate::manager_types::{
     Launch, LiveServerInfo, LspEvent, ServerEntry, ServerKey, finish_crashed_entry,
     finish_stopped_entry, rss_bytes_for_pid,
 };
-use crate::uri::normalize_uri;
+use crate::uri::{normalize_uri, workspace_root_key};
 
 const DIAGNOSTICS_CHANNEL_CAPACITY: usize = 256;
 
@@ -34,9 +34,32 @@ impl LspManager {
         .await;
     }
 
+    pub fn set_shown_workspaces(&self, roots: &[PathBuf]) {
+        let shown = roots.iter().map(|root| workspace_root_key(root)).collect();
+        let mut shown_workspaces = self
+            .shown_workspaces
+            .write()
+            .unwrap_or_else(|e| e.into_inner());
+        *shown_workspaces = Some(shown);
+    }
+
+    fn is_shown(&self, key: &ServerKey) -> bool {
+        let shown = self
+            .shown_workspaces
+            .read()
+            .unwrap_or_else(|e| e.into_inner());
+        shown
+            .as_ref()
+            .is_none_or(|shown| shown.contains(&key.workspace_key))
+    }
+
     pub async fn reap_idle_servers(&self) -> usize {
         let to_stop: Vec<(ServerKey, ServerEntry)> = {
             let mut st = self.state.lock().await;
+            for (key, entry) in &mut st.servers {
+                entry.hidden_since =
+                    (!self.is_shown(key)).then(|| entry.hidden_since.unwrap_or_else(Instant::now));
+            }
             let editor_expired = !st.editor_active
                 && st
                     .editor_left_at
@@ -48,10 +71,13 @@ impl LspManager {
                 st.servers
                     .iter()
                     .filter(|(_, entry)| {
-                        entry.open_docs.is_empty()
-                            && entry
-                                .last_tab_closed_at
-                                .is_some_and(|t| t.elapsed() >= self.config.last_tab_idle_ttl)
+                        let closed_at = entry
+                            .last_tab_closed_at
+                            .filter(|_| entry.open_docs.is_empty());
+                        [closed_at, entry.hidden_since]
+                            .into_iter()
+                            .flatten()
+                            .any(|t| t.elapsed() >= self.config.last_tab_idle_ttl)
                     })
                     .map(|(k, _)| k.clone())
                     .collect()
@@ -249,6 +275,7 @@ impl LspManager {
             ServerEntry {
                 client: Arc::clone(&client),
                 project_allowed,
+                hidden_since: None,
                 last_used_seq: seq,
                 open_docs: HashMap::new(),
                 last_tab_closed_at: Some(Instant::now()),

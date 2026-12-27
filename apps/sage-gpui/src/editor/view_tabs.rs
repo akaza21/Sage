@@ -161,6 +161,7 @@ impl EditorView {
     ) -> Option<Entity<CodeTabView>> {
         let key: SideTab = (at, tab.id.clone());
         self.drop_syntax_trees_of_old_tabs(&key, cx);
+        self.tell_server_of_returned_tab(&key, cx);
         if let Some((view, _)) = self.code_tabs.get(&key) {
             return Some(view.clone());
         }

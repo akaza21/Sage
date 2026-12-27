@@ -17,7 +17,7 @@ use sage_gpui::runtime::{
     filter_diagnostics, resolve_problem_resource,
 };
 use sage_gpui::shell::WorkbenchView;
-use sage_gpui::state::WorkbenchState;
+use sage_gpui::state::{SideCommand, WorkbenchState};
 use sage_lsp::{
     DiagnosticSource, DiagnosticsStore, LspActivationMode as Mode, LspError::*, LspManager,
     LspManagerConfig, ServerId as Srv, ServerOverride, canonical_uri_key, parse_oxlint_json,
@@ -70,6 +70,7 @@ fn main() {
         contract_utf16_astral_positions_and_squiggles,
         contract_completion_knows_the_text_just_typed,
         contract_stand_in_is_not_installed_and_offers_install,
+        contract_redraws_leave_the_server_alone_until_the_project_returns,
     );
     let msg =
         format!("\ntest result: ok. {n} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out");
@@ -772,10 +773,54 @@ fn contract_completion_knows_the_text_just_typed() {
             ed.read_with(v, |e, _| e.text().to_string()) == text
         });
     }
+    ed.update_in(&mut u.5, |e, w, cx| {
+        e.set_cursor_position(Position::new(1, 4), w, cx);
+    });
+    u.5.simulate_keystrokes("ctrl-space");
+    u.wait("Ctrl+Space asks", |v| offered(v) == ["Qu_KNOWN"]);
     u.5.simulate_keystrokes("backspace");
     std::thread::sleep(Duration::from_millis(300));
     u.settle();
     assert!(offered(&mut u.5).is_empty());
+}
+
+fn contract_redraws_leave_the_server_alone_until_the_project_returns() {
+    let files = [
+        ("src/a.ts", "const a = 1;\n"),
+        ("src/b.ts", "const b = 2;\n"),
+    ];
+    let ovs = [(Srv::Vtsls, true, true)];
+    let (dir, ws, rt, ids) = Ui::prep("sage-gpui-lsp-two-sides", &files, &ovs);
+    Ui::set_cfg(&rt, &[("editor.lsp.mode", "auto")]);
+    let away = dir.join("away");
+    std::fs::create_dir_all(&away).unwrap();
+    let away = rt.create_project(&away).unwrap().project.unwrap().id;
+    let mut u = Ui::mount((dir, ws, rt, ids));
+    u.open("src/a.ts");
+    u.4.update(&mut u.5, |s, cx| {
+        s.run_side_command(SideCommand::SplitRight, cx);
+    });
+    u.open("src/b.ts");
+    u.wait_st("two sides", WorkbenchState::draws_both_editor_sides);
+    u.wait_live("both files are open", Srv::Vtsls, Some(2));
+    let lsp = u.2.lsp().clone();
+    lsp.stop_server_async(u.1.clone(), Srv::Vtsls);
+    u.wait("stopped", |_| lsp.live_servers_sync().is_empty());
+    for _ in 0..10 {
+        u.4.update(&mut u.5, |_, cx| cx.notify());
+        u.settle();
+    }
+    let status = lsp.server_status_for(Some(&u.1), Srv::Vtsls);
+    assert!(!status.running && !status.starting);
+    let home = u.3[0].clone();
+    for project in [away, home] {
+        u.4.update(&mut u.5, |s, cx| {
+            s.create_chat_in_project(&project, cx);
+            s.window_mode = WinMode::Editor;
+        });
+        u.settle();
+    }
+    u.wait_live("the project returned", Srv::Vtsls, Some(2));
 }
 
 fn contract_stand_in_is_not_installed_and_offers_install() {

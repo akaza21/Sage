@@ -38,6 +38,7 @@ pub(crate) struct Launch {
 pub(crate) struct ServerEntry {
     pub(crate) client: std::sync::Arc<LspClient>,
     pub(crate) project_allowed: bool,
+    pub(crate) hidden_since: Option<Instant>,
     pub(crate) last_used_seq: u64,
     pub(crate) open_docs: HashMap<String, OpenDoc>,
     pub(crate) last_tab_closed_at: Option<Instant>,
