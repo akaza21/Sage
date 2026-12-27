@@ -162,6 +162,7 @@ impl LspManager {
         program: &Path,
         args: &[OsString],
         init_options: Option<Value>,
+        project_allowed: bool,
         user_initiated: bool,
     ) -> Result<Arc<LspClient>> {
         let (diag_tx, mut diag_rx) =
@@ -249,6 +250,7 @@ impl LspManager {
             key.clone(),
             ServerEntry {
                 client: Arc::clone(&client),
+                project_allowed,
                 last_used_seq: seq,
                 open_docs: HashMap::new(),
                 last_tab_closed_at: Some(Instant::now()),

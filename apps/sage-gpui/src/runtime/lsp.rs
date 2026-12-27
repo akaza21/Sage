@@ -153,7 +153,7 @@ impl LspRuntime {
         update_snapshot(&self.snapshot, |snap| {
             snap.overrides
                 .insert(id, (norm_path.map(str::to_owned), en));
-            snap.installed.insert(id, installed);
+            snap.set_installed(id, installed);
             if !en {
                 snap.project_opt_ins.retain(|k| k.server_id != id);
             }
@@ -164,10 +164,14 @@ impl LspRuntime {
 
     pub fn set_project_tool_enabled(&self, ws: PathBuf, id: ServerId, enabled: bool) {
         self.manager.set_project_tool_enabled(&ws, id, enabled);
-        if !enabled && matches!(spec_for(id).kind, ToolKind::Lsp | ToolKind::Both) {
-            self.stop_server_async(ws.clone(), id);
-        }
         let key = ServerKey::new(&ws, id);
+        let entry = self.server_status_for(Some(&ws), id);
+        if spec_for(id).kind == ToolKind::Lsp && (entry.running || entry.starting) {
+            let modes = lock(&self.workspace_modes);
+            let mode = modes.get(&key.workspace_key).copied().unwrap_or_default();
+            drop(modes);
+            self.start_server_async(ws.clone(), id, mode, true, true);
+        }
         update_snapshot(&self.snapshot, |snap| {
             if enabled {
                 snap.project_opt_ins.insert(key);
@@ -220,7 +224,7 @@ impl LspRuntime {
         let installed = resolve_installed_pair(id, &self.paths, None);
         update_snapshot(&self.snapshot, |snap| {
             snap.overrides.remove(&id);
-            snap.installed.insert(id, installed);
+            snap.set_installed(id, installed);
         });
         let _ = self.events_tx.send(LspRuntimeEvent::OverridesChanged);
         Ok(())

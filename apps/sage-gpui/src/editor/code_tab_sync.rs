@@ -220,9 +220,8 @@ impl CodeDocument {
                     self.last_doc_rev = doc.buffer.revision;
                     self.confirm_revert = false;
                     if let Some(large_file) = outcome.large_file {
-                        self.large_file = large_file;
+                        self.take_size(large_file, outcome.display_override);
                     }
-                    self.display_override = outcome.display_override;
                     self.replace_text(content, cx);
                 }
             }

@@ -11,7 +11,7 @@ use crate::runtime::BackendRuntime;
 use crate::state::EditorTabKind;
 
 use super::code_document::{CodeDocument, DocumentEvent, DocumentRope, SaveReason};
-use super::code_options::{LargeFileProfile, inspect_and_chunk_display, rope_eq_str};
+use super::code_options::{LargeFileProfile, LockedText, inspect_and_chunk_display, rope_eq_str};
 use super::code_tab_bar::file_basename;
 use crate::ui::toast;
 
@@ -20,7 +20,7 @@ type LoadedPayload = (
     Option<(String, String)>,
     Option<DiskFileStat>,
     LargeFileProfile,
-    Option<SharedString>,
+    Option<LockedText>,
 );
 
 use super::code_tab_sync::save_outcome_with_stat;
@@ -74,8 +74,9 @@ impl CodeDocument {
                 match loaded {
                     Ok((document, on_disk, stat, large_file, display_override)) => {
                         view.load_error = None;
-                        view.large_file = large_file;
-                        view.display_override = display_override;
+                        view.long_lines_editable |=
+                            document.dirty && large_file.chunked_single_line;
+                        view.take_size(large_file, display_override);
                         view.last_disk_stat = stat;
                         view.take_document(document, on_disk, cx);
                     }
@@ -372,8 +373,7 @@ impl CodeDocument {
                     Ok(document) => {
                         let (large_file, display_override) =
                             inspect_and_chunk_display(&document.buffer.content);
-                        view.large_file = large_file;
-                        view.display_override = display_override;
+                        view.take_size(large_file, display_override);
                         view.last_disk_stat = None;
                         view.take_document(document, None, cx);
                         view.refresh_git_gutter(cx);

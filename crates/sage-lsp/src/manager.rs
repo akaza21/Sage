@@ -15,6 +15,7 @@ use crate::manager_types::{
     LSP_MAX_FILE_BYTES, LSP_MAX_LINE_BYTES, LspEvent, LspManagerConfig, ManagerState, ServerKey,
     ServerOverride, finish_crashed_entry,
 };
+use crate::project_code::limited_options;
 use crate::uri::workspace_root_key;
 
 const EVENT_CHANNEL_CAPACITY: usize = 256;
@@ -248,10 +249,29 @@ impl LspManager {
         if let Some(client) = self.take_live_or_evict_dead(key, user_initiated).await {
             return Ok(client);
         }
-        let (program, args, init_options) = self.resolve_launch(key.server_id)?;
+        let project_allowed = self.is_project_tool_enabled(&key.workspace_root, key.server_id);
+        let (program, args, options) = self.resolve_launch(key.server_id)?;
+        let options = limited_options(key.server_id)
+            .filter(|_| !project_allowed)
+            .or(options);
         self.evict_lru_to_capacity().await;
-        self.spawn_and_insert_entry(key, &program, &args, init_options, user_initiated)
-            .await
+        let started = self
+            .spawn_and_insert_entry(
+                key,
+                &program,
+                &args,
+                options,
+                project_allowed,
+                user_initiated,
+            )
+            .await;
+        if let Err(err) = &started {
+            let _ = self.events_tx.send(LspEvent::ServerNotStarted {
+                key: key.clone(),
+                reason: err.to_string(),
+            });
+        }
+        started
     }
 
     async fn take_live_or_evict_dead(
@@ -259,11 +279,14 @@ impl LspManager {
         key: &ServerKey,
         user_initiated: bool,
     ) -> Option<Arc<LspClient>> {
-        let dead = {
+        let project_allowed = self.is_project_tool_enabled(&key.workspace_root, key.server_id);
+        let old = {
             let mut st = self.state.lock().await;
             let seq = self.next_seq();
             let entry = st.servers.get_mut(key)?;
-            if !entry.client.is_closed() {
+            let is_as_allowed = entry.project_allowed == project_allowed
+                || limited_options(key.server_id).is_none();
+            if !entry.client.is_closed() && is_as_allowed {
                 entry.last_used_seq = seq;
                 let client = Arc::clone(&entry.client);
                 drop(st);
@@ -272,7 +295,11 @@ impl LspManager {
             }
             st.servers.remove(key)
         };
-        if let Some(entry) = dead {
+        if let Some(entry) = old {
+            if !entry.client.is_closed() {
+                self.stop_entry(key.clone(), entry).await;
+                return None;
+            }
             finish_crashed_entry(
                 key.clone(),
                 entry,

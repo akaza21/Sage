@@ -18,7 +18,9 @@ pub mod manager;
 mod manager_lifecycle;
 mod manager_requests;
 mod manager_types;
+mod project_code;
 mod spawn;
+mod start_failure;
 pub mod transport;
 pub mod uri;
 
@@ -46,6 +48,7 @@ pub use manager_types::{
     LSP_MAX_LINE_BYTES, LiveServerInfo, LspEvent, LspManagerConfig, MAX_LIVE_LSP_SERVERS,
     ServerKey, ServerOverride,
 };
+pub use start_failure::check_program;
 pub use uri::{
     canonical_uri_key, canonical_uri_str_key, is_unc_or_device_path, normalize_uri, path_to_uri,
     path_to_uri_in_roots, uri_to_path, uri_to_path_in_roots,

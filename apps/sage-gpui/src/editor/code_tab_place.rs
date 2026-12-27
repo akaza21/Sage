@@ -1,7 +1,7 @@
 use std::ops::Range;
 use std::time::Duration;
 
-use gpui::{Context, Entity, Focusable as _, Task, Window};
+use gpui::{App, Context, Entity, Focusable as _, Task, Window};
 use gpui_component::Rope;
 use gpui_component::input::{
     EditorState, Position, RangeDecoration, RangeDecorationStyle, RopeExt as _,
@@ -10,6 +10,7 @@ use sage_workbench_store::EditorPlace;
 
 use crate::state::{EditorSideAt, WorkbenchState};
 
+use super::code_document::CodeDocument;
 use super::code_tab::{CodeTabEvent, CodeTabView};
 use super::rail_search_model::{SearchJumpTarget, resolve_jump_in_document};
 use super::symbols::symbol_at;
@@ -112,10 +113,13 @@ impl CodeTabView {
 
     pub(super) fn apply_jump_to_match(
         &mut self,
-        target: SearchJumpTarget,
+        mut target: SearchJumpTarget,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(locked) = &self.document.read(cx).display_override {
+            target.line = locked.row_of_line(target.line) + 1;
+        }
         let (line_idx, col, highlight_range) =
             resolve_jump_in_rope(self.editor.read(cx).text(), &target);
         let pos = Position::new(line_idx as u32, col as u32);
@@ -143,12 +147,25 @@ impl CodeTabView {
                 .unwrap_or_default();
             self.match_decorations.set(decs, cx);
         }
-        let next = (line_idx + 1, col + 1);
+        let next = self.line_and_column(line_idx, col, cx);
         self.last_cursor = next;
         self.mark_around_cursor_soon(cx);
         self.show_symbol(cx);
         cx.emit(CodeTabEvent::CursorChanged);
         cx.notify();
+    }
+
+    fn line_and_column(&self, row: usize, column: usize, cx: &App) -> (usize, usize) {
+        match &self.document.read(cx).display_override {
+            Some(locked) => locked.line_and_column(self.editor.read(cx).text(), row, column),
+            None => (row + 1, column + 1),
+        }
+    }
+
+    pub(super) fn edit_long_lines(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let line = self.last_cursor.0;
+        self.in_document(cx, CodeDocument::edit_long_lines);
+        self.go_to_line(line, window, cx);
     }
 
     pub(super) fn show_symbol(&self, cx: &mut Context<Self>) {
@@ -182,7 +199,7 @@ impl CodeTabView {
     ) {
         self.record_place_soon(cx);
         let pos = editor.read(cx).cursor_position();
-        let next = (pos.line as usize + 1, pos.character as usize + 1);
+        let next = self.line_and_column(pos.line as usize, pos.character as usize, cx);
         if next == self.last_cursor {
             return;
         }

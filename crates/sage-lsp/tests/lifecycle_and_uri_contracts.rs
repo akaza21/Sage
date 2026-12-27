@@ -105,6 +105,10 @@ fn main() {
         run_fixture_lsp_server();
         return;
     }
+    if std::env::args().any(|a| a == "--stand-in") {
+        let _ = writeln!(std::io::stderr(), "error: the component is missing");
+        std::process::exit(1);
+    }
     tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap().block_on(async {
         let mut n = 0usize;
         macro_rules! run { ($($f:ident),+ $(,)?) => { $( $f().await; report(concat!("test ", stringify!($f), " ... ok")); n += 1; )+ }; }
@@ -113,6 +117,7 @@ fn main() {
             contract_idle_ttl_and_editor_leave_shutdown, contract_windows_drive_uri_normalization,
             contract_live_server_overrides_and_download_resolution, contract_crash_mid_request_clears_diags_and_allows_restart,
             contract_transport_frame_caps_and_uri_security, contract_stop_restart_race_and_hung_channel_reap,
+            contract_project_code_needs_permission, contract_failed_start_tells_the_reason,
         );
         report(&format!("\ntest result: ok. {n} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"));
     });
@@ -442,6 +447,45 @@ async fn contract_stop_restart_race_and_hung_channel_reap() {
     c.finish().await;
 }
 
+async fn contract_project_code_needs_permission() {
+    let c = Ctx::new("project_code", None);
+    let f = c.file("lib.rs", "fn a() {}\n");
+    for (mode, allowed) in [
+        (Mode::Auto, false),
+        (Mode::Auto, true),
+        (Mode::OnDemand, false),
+    ] {
+        c.0.set_project_tool_enabled(&c.1, RA, allowed);
+        c.ens(&c.1, mode, mode == Mode::OnDemand).await.unwrap();
+        assert_eq!(c.0.live_server_count().await, 1);
+        let told = jstr(&c.hv(&f, 76, None).await.unwrap().unwrap());
+        assert_eq!(
+            told.contains("options:null settings:null"),
+            allowed,
+            "{told}"
+        );
+        let off = told.matches("buildScripts:enable:false").count();
+        assert_eq!(off, if allowed { 0 } else { 2 }, "{told}");
+    }
+    c.finish().await;
+}
+
+async fn contract_failed_start_tells_the_reason() {
+    let c = Ctx::new("stand_in", None);
+    let mut stand_in = ov();
+    stand_in.args = vec!["--stand-in".into()];
+    c.0.set_server_override(RA, Some(stand_in), true);
+    let mut rx = c.0.subscribe();
+    let err = c.ens(&c.1, Mode::OnDemand, true).await.unwrap_err();
+    assert!(err.to_string().contains("component is missing"), "{err}");
+    let told = rx.try_recv();
+    assert!(
+        matches!(&told, Ok(LspEvent::ServerNotStarted { reason, .. }) if *reason == err.to_string()),
+        "{told:?}"
+    );
+    c.finish().await;
+}
+
 fn is_pid_alive(pid: u32) -> bool {
     let (t, mut sys) = (Pid::from_u32(pid), System::new());
     sys.refresh_processes_specifics(
@@ -480,6 +524,7 @@ fn rmd(w: &mut impl Write, id: &Value, v: String) {
 fn run_fixture_lsp_server() {
     let (stdin, stdout) = (std::io::stdin(), std::io::stdout());
     let (mut rdr, mut w) = (BufReader::new(stdin.lock()), stdout.lock());
+    let mut options = String::new();
     let (mut shutdown_seen, mut cancelled_ids, mut snippet_support) = (false, HashSet::new(), true);
     let (slow, hung) = (
         Path::new("slow_shutdown.rs").exists(),
@@ -499,6 +544,7 @@ fn run_fixture_lsp_server() {
             "initialize" => {
                 let c =
                     &msg["params"]["capabilities"]["textDocument"]["completion"]["completionItem"];
+                options = plain(&msg["params"]["initializationOptions"]);
                 snippet_support = c["snippetSupport"].as_bool().unwrap_or(true);
                 let caps = r#"{"capabilities":{"textDocumentSync":2,"hoverProvider":true,"definitionProvider":true,"completionProvider":{},"codeActionProvider":true,"documentSymbolProvider":true}}"#;
                 rjson(&mut w, &id, caps);
@@ -539,6 +585,17 @@ fn run_fixture_lsp_server() {
                     send_frame(&mut w, e.as_bytes());
                 }
                 98 => std::process::exit(1),
+                76 => {
+                    send_frame(&mut w, br#"{"jsonrpc":"2.0","id":9002,"method":"workspace/configuration","params":{"items":[{"section":"rust-analyzer"}]}}"#);
+                    let buf = read_sync_frame(&mut rdr).unwrap();
+                    let r: Value = serde_json::from_slice(&buf).unwrap();
+                    let settings = plain(&r["result"][0]);
+                    rmd(
+                        &mut w,
+                        &id,
+                        format!("options:{options} settings:{settings}"),
+                    );
+                }
                 77 => {
                     send_frame(&mut w, br#"{"jsonrpc":"2.0","id":9001,"method":"workspace/workspaceFolders","params":null}"#);
                     let buf = read_sync_frame(&mut rdr).unwrap();
@@ -571,6 +628,10 @@ fn run_fixture_lsp_server() {
             _ => {}
         }
     }
+}
+
+fn plain(v: &Value) -> String {
+    v.to_string().replace(['{', '}', '"'], "")
 }
 
 fn read_sync_frame(reader: &mut impl BufRead) -> Option<Vec<u8>> {

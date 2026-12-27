@@ -1,6 +1,8 @@
 //! GPUI <-> `sage-lsp` document sync stream, diagnostics squiggles,
 //! overview ruler ticks, external definitions, and event watcher.
 
+#[path = "lsp_bridge/completions.rs"]
+pub(crate) mod completions;
 #[path = "lsp_bridge/definitions.rs"]
 pub(crate) mod definitions;
 #[path = "lsp_bridge/status_menu.rs"]
@@ -21,7 +23,7 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_lsp::{CancelHandle, ServerKey};
 
 use self::definitions::{utf16_position_to_offset, utf16_range_to_char_range};
-pub(crate) use self::stream::LspDocStream;
+pub(crate) use self::stream::{LspDocStream, LspDocSync};
 use super::{DocumentSymbol, document_symbols, symbols_from_lsp};
 use crate::editor::active_code::{LspDocTarget, attach_lsp_providers, clear_lsp_providers};
 use crate::runtime::{BackendRuntime, classify_lsp_event};
@@ -185,7 +187,7 @@ pub(crate) fn spawn_lsp_watcher<T: 'static>(
 pub(crate) fn sync_editor_lsp_and_diagnostics(
     editor: &Entity<EditorState>,
     lsp_state: &mut LspTabState,
-    target: Option<LspDocTarget>,
+    target: Option<(LspDocTarget, LspDocSync)>,
     doc_gen: &Arc<AtomicU64>,
     plain: bool,
     state: &Entity<WorkbenchState>,
@@ -203,15 +205,23 @@ pub(crate) fn sync_editor_lsp_and_diagnostics(
     let changed = (lsp_state.applied.0, lsp_state.applied.2) != (gen_val, plain);
     lsp_state.applied = next;
     let weak = state.downgrade();
-    let diags = target.as_ref().map(|t| {
+    let diags = target.as_ref().map(|(t, _)| {
         rt.lsp()
             .diagnostics()
             .file_diagnostics(&t.workspace_root, &t.uri)
     });
     let marks = editor.update(cx, |ed, _| {
         if changed {
-            if let (false, Some(target)) = (plain, target) {
-                attach_lsp_providers(ed.lsp_mut(), rt, target, Arc::clone(doc_gen), gen_val, weak);
+            if let (false, Some((target, sync))) = (plain, target) {
+                attach_lsp_providers(
+                    ed.lsp_mut(),
+                    rt,
+                    sync,
+                    target,
+                    Arc::clone(doc_gen),
+                    gen_val,
+                    weak,
+                );
             } else {
                 clear_lsp_providers(ed.lsp_mut());
             }

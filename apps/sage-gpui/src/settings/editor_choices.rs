@@ -400,6 +400,8 @@ pub(super) fn lsp_badge_meta(
             palette.row_selected,
             palette.text_secondary,
         )
+    } else if entry.start_error.is_some() {
+        ("Won't start".into(), palette.row_selected, palette.danger)
     } else if entry.installed_path.is_some() {
         (
             "Installed".into(),

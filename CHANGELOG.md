@@ -113,6 +113,11 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Code suggestions in the Editor know the text you just typed, fit the word before the cursor, and replace only that word.
+- rust-analyzer no longer runs a project's build scripts, macros or own compiler unless you allow it for that project. `Let It Run Project Code` in the status bar's menu, or `Enable` in Settings > Editor > Languages, allows it until Sage closes.
+- A rust-analyzer that is found but cannot start is no longer shown as installed. The Editor says why and offers to install it. The reason is shown for every language server that stops while starting.
+- Pasting or typing a very long line no longer locks the file. A file that opens with lines over 64 KiB is still shown read-only first, with `Edit Anyway`. Its long lines wrap, so typing stays quick.
+- Keys pressed while Problems is in front no longer reach the terminal behind it. Output keeps following Git after the panel was closed, and a project first opened behind Output gets its shell when the terminal is shown.
 - Thread search no longer says "Nothing matches" for a thread that exists. It waits while an earlier search still reads, says when it is still searching, and reads a very large history to the end.
 - Thread search finds a phrase that stands in tens of thousands of messages at once. Before, it could search for half a minute and then say that not every thread could be searched.
 - While an agent works, the button at the message box says `Send` when the agent reads the message at once, as Claude Code, Codex, and Pi do, `Queue` when it waits for the end of the answer, and `Run` for one of Sage's own commands. Its tooltip also says when the message answers a question or declines an open request. The notice after a comment on a change or an artifact says the same. Before, both always said that the message was queued.

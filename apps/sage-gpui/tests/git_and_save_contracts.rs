@@ -17,7 +17,7 @@ use sage_test_support::TestTempDir;
 use sage_workbench_store::EditorBufferStore as _;
 
 mod editor_steps;
-use editor_steps::{settle, wait_until};
+use editor_steps::{click, settle, wait_until};
 mod project_with_chat;
 use project_with_chat::ProjectWithChat;
 
@@ -255,6 +255,13 @@ fn chunked_single_line_file_blocks_replace_and_never_corrupts_disk(cx: &mut Test
     });
     assert!(!is_dirty, "chunked read-only file must never become dirty");
     assert_eq!(read_to_string(&min_path).unwrap(), original);
+
+    vcx.simulate_keystrokes("escape");
+    click(vcx, "code-edit-anyway");
+    vcx.simulate_input("typed ");
+    settle(vcx);
+    let text = editor_view.read_with(vcx, |e, cx| e.active_code_text(cx).unwrap());
+    assert_eq!(text, format!("typed {original}"));
 }
 
 #[gpui::test]
@@ -304,8 +311,10 @@ fn long_line_paste_keeps_save_recovery_and_undo_working(cx: &mut TestAppContext)
     vcx.write_to_clipboard(ClipboardItem::new_string(pasted.clone()));
     vcx.dispatch_action(Paste);
     settle(vcx);
+    vcx.simulate_input(" two");
+    settle(vcx);
 
-    // Recovery copy must be persisted even though display is chunked.
+    // Recovery copy must be persisted for a long line too.
     vcx.executor()
         .advance_clock(std::time::Duration::from_secs(2));
     settle(vcx);
@@ -315,7 +324,7 @@ fn long_line_paste_keeps_save_recovery_and_undo_working(cx: &mut TestAppContext)
     );
 
     vcx.dispatch_action(SaveFile);
-    let expected = format!("abc{pasted}");
+    let expected = format!("abc{pasted} two");
     wait_until(vcx, "one.txt saved with pasted long line", |vcx| {
         read_to_string(&one_path).ok().as_deref() == Some(expected.as_str())
             && state.read_with(vcx, |s, _| {
@@ -325,8 +334,10 @@ fn long_line_paste_keeps_save_recovery_and_undo_working(cx: &mut TestAppContext)
             })
     });
 
-    vcx.dispatch_action(Undo);
-    settle(vcx);
+    for _ in 0..2 {
+        vcx.dispatch_action(Undo);
+        settle(vcx);
+    }
     let editor_view = shell.read_with(vcx, |s, _| s.editor_view().clone());
     assert_eq!(
         editor_view.read_with(vcx, |e, cx| e.active_code_text(cx).unwrap()),

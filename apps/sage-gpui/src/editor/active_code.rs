@@ -4,16 +4,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use gpui::{
-    App, AppContext as _, Entity, FocusHandle, Focusable as _, Result, Task, WeakEntity, Window,
-};
+use gpui::{App, Entity, FocusHandle, Focusable as _, Result, Task, WeakEntity, Window};
 use gpui_base::input::{
     CodeActionProvider, CompletionProvider, DefinitionProvider, EditorState, HoverProvider, Lsp,
 };
 use gpui_component::Rope;
 use lsp_types::{
-    CodeAction, CodeActionOrCommand, CompletionContext, CompletionResponse, Hover, LocationLink,
-    Range, ShowDocumentParams,
+    CodeAction, CodeActionOrCommand, CompletionContext, CompletionResponse, CompletionTriggerKind,
+    Hover, LocationLink, Range, ShowDocumentParams,
 };
 use sage_domain::resource::ResourceRef;
 use sage_lsp::{
@@ -23,10 +21,12 @@ use sage_lsp::{
 
 use super::EditorView;
 use super::symbols::DocumentSymbol;
+use super::symbols::lsp_bridge::LspDocSync;
+use super::symbols::lsp_bridge::completions::{fitting_completions, is_word_char};
 use super::symbols::lsp_bridge::definitions::{
-    convert_completion_utf16, edits_for_uri, format_hover_markdown,
-    is_external_definition_resource, normalize_definition_links, offset_to_utf16_position,
-    open_definition_target, prepare_code_action_edits, utf16_range_to_char_range,
+    edits_for_uri, format_hover_markdown, is_external_definition_resource,
+    normalize_definition_links, offset_to_utf16_position, open_definition_target,
+    prepare_code_action_edits, utf16_range_to_char_range,
 };
 use crate::runtime::BackendRuntime;
 use crate::state::WorkbenchState;
@@ -133,6 +133,7 @@ pub(crate) fn resolve_doc_target(
 pub(crate) fn attach_lsp_providers(
     lsp: &mut Lsp,
     rt: BackendRuntime,
+    sync: LspDocSync,
     target: LspDocTarget,
     doc_gen: Arc<AtomicU64>,
     expected: u64,
@@ -141,6 +142,7 @@ pub(crate) fn attach_lsp_providers(
     let key = canonical_uri_key(&target.uri);
     let p = Rc::new(SageLspProvider(LspTabContext {
         rt,
+        sync,
         target,
         doc_gen,
         expected,
@@ -165,6 +167,7 @@ pub(crate) fn clear_lsp_providers(lsp: &mut Lsp) {
 #[derive(Clone)]
 struct LspTabContext {
     rt: BackendRuntime,
+    sync: LspDocSync,
     target: LspDocTarget,
     doc_gen: Arc<AtomicU64>,
     expected: u64,
@@ -190,21 +193,25 @@ macro_rules! lsp_call {
         if !ctx.ok() || $len > LSP_MAX_FILE_BYTES {
             return Task::ready(Ok($empty));
         }
-        let (ctx, cancel) = (ctx.clone(), CancelHandle::new());
-        let ($m, t, $c) = (
-            Arc::clone(ctx.rt.lsp().manager()),
-            ctx.target.clone(),
-            cancel.clone(),
-        );
-        let _guard = CancelOnDrop(cancel.clone());
-        let join = ctx.rt.tokio_handle().spawn(async move {
-            let ($ws, $id, $fp) = LspTabContext::target_ref(&t);
-            $req.await
-        });
-        $cx.background_spawn(async move {
-            let _guard = _guard;
+        let ctx = ctx.clone();
+        $cx.spawn(async move |_| {
+            let cancel = CancelHandle::new();
+            let ($m, sync, t, $c) = (
+                Arc::clone(ctx.rt.lsp().manager()),
+                ctx.sync.clone(),
+                ctx.target.clone(),
+                cancel.clone(),
+            );
+            let _guard = CancelOnDrop(cancel);
+            let join = ctx.rt.tokio_handle().spawn(async move {
+                if !sync.flush().await {
+                    return Err(LspError::Cancelled);
+                }
+                let ($ws, $id, $fp) = LspTabContext::target_ref(&t);
+                $req.await.map($map)
+            });
             match join.await {
-                Ok(Ok(v)) if ctx.ok() => Ok($map(v)),
+                Ok(Ok(v)) if ctx.ok() => Ok(v),
                 Ok(Ok(_)) | Ok(Err(LspError::ServerNotRunning { .. } | LspError::Cancelled)) => {
                     Ok($empty)
                 }
@@ -213,6 +220,21 @@ macro_rules! lsp_call {
             }
         })
     }};
+}
+
+fn completion_context(asked: CompletionContext) -> CompletionContext {
+    let mark = asked.trigger_character.filter(|typed| {
+        let mut chars = typed.chars();
+        chars.next().is_some_and(|c| !is_word_char(c)) && chars.next().is_none()
+    });
+    CompletionContext {
+        trigger_kind: if mark.is_some() {
+            CompletionTriggerKind::TRIGGER_CHARACTER
+        } else {
+            CompletionTriggerKind::INVOKED
+        },
+        trigger_character: mark,
+    }
 }
 
 struct SageLspProvider(LspTabContext);
@@ -290,21 +312,20 @@ impl CompletionProvider for SageLspProvider {
     ) -> Task<Result<CompletionResponse>> {
         let p = offset_to_utf16_position(text, off);
         let rope_copy = text.clone();
+        let trig = completion_context(trig);
         lsp_call!(
             self,
             text.len(),
             CompletionResponse::Array(Vec::new()),
             cx,
             |m, ws, id, fp, c| m.completion(ws, id, fp, p, Some(trig), Some(&c)),
-            |r: Option<CompletionResponse>| r
-                .map(|resp| convert_completion_utf16(&rope_copy, resp))
-                .unwrap_or_else(|| CompletionResponse::Array(Vec::new()))
+            |r: Option<CompletionResponse>| fitting_completions(&rope_copy, off, r)
         )
     }
     fn is_completion_trigger(&self, _: usize, s: &str, _: &mut App) -> bool {
-        s.chars().all(|c| {
-            c.is_alphanumeric() || matches!(c, '_' | '.' | ':' | '<' | '"' | '/' | '@' | '#')
-        })
+        !s.is_empty()
+            && s.chars()
+                .all(|c| is_word_char(c) || matches!(c, '.' | ':' | '<' | '"' | '/' | '@' | '#'))
     }
 }
 impl CodeActionProvider for SageLspProvider {

@@ -27,6 +27,8 @@ pub enum LspError {
     Timeout { secs: u64 },
     #[error("LSP RPC error ({code}): {message}")]
     Rpc { code: i64, message: String },
+    #[error("{server} stopped while starting: {reason}")]
+    StoppedEarly { server: String, reason: String },
     #[error("process containment failed: {detail}")]
     Containment { detail: String },
     #[error("document exceeds LSP size limit ({bytes} > {limit} bytes)")]

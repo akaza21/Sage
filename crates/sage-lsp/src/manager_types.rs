@@ -30,6 +30,7 @@ pub(crate) struct OpenDoc {
 
 pub(crate) struct ServerEntry {
     pub(crate) client: std::sync::Arc<LspClient>,
+    pub(crate) project_allowed: bool,
     pub(crate) last_used_seq: u64,
     pub(crate) open_docs: HashMap<String, OpenDoc>,
     pub(crate) last_tab_closed_at: Option<Instant>,
@@ -217,6 +218,10 @@ pub enum LspEvent {
     },
     ServerStarted {
         key: ServerKey,
+    },
+    ServerNotStarted {
+        key: ServerKey,
+        reason: String,
     },
     ServerStopped {
         key: ServerKey,

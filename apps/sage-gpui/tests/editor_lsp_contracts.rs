@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AppContext as _, Entity, Modifiers, MouseButton, TestAppContext, VisualContext as _,
-    VisualTestContext, px, size,
+    AppContext as _, Entity, KeyDownEvent, Keystroke, Modifiers, MouseButton, TestAppContext,
+    VisualContext as _, VisualTestContext, px, size,
 };
 use gpui_base::input::{GoToDefinition, RopeExt as _, ShowCompletions};
 use lsp_types::{Diagnostic, DiagnosticSeverity, Position, Range};
@@ -35,6 +35,8 @@ fn report(s: &str) {
 fn main() {
     for a in std::env::args().skip(1) {
         match a.as_str() {
+            "--stdio" if Path::new(".stand_in").exists() => stand_in(),
+            "--version" => stand_in(),
             "--fixture-lsp" | "--stdio" => return run_fixture_lsp_server(),
             "--message-format=json" => return drop(std::fs::write(".clippy_ran", "1")),
             "--output-format=json" => {
@@ -66,12 +68,18 @@ fn main() {
         contract_linter_mode_opt_in_and_stale_open_doc_ttl,
         contract_on_demand_single_server_start_keeps_other_tabs_unspawned,
         contract_utf16_astral_positions_and_squiggles,
+        contract_completion_knows_the_text_just_typed,
+        contract_stand_in_is_not_installed_and_offers_install,
     );
     let msg =
         format!("\ntest result: ok. {n} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out");
     report(&msg);
 }
 
+fn stand_in() {
+    let _ = writeln!(std::io::stderr(), "error: the component is missing");
+    std::process::exit(1);
+}
 fn exe_str() -> String {
     std::env::current_exe().unwrap().to_string_lossy().into()
 }
@@ -723,6 +731,74 @@ fn contract_utf16_astral_positions_and_squiggles() {
     );
 }
 
+fn contract_completion_knows_the_text_just_typed() {
+    let files = [(".incremental", "1"), ("src/typed.ts", "main();\n\n")];
+    let p = Ui::prep("sage-gpui-lsp-typed", &files, &[(Srv::Vtsls, true, true)]);
+    Ui::set_cfg(&p.2, &[("editor.lsp.mode", "auto")]);
+    let mut u = Ui::mount(p);
+    u.open("src/typed.ts");
+    u.wait_live("opened in LSP", Srv::Vtsls, Some(1));
+    let win = u.5.window_handle().downcast::<WorkbenchView>().unwrap();
+    let ev = win.read_with(&u.5, |v, _| v.editor_view().clone()).unwrap();
+    let ed = ev
+        .read_with(&u.5, |e, cx| e.active_editor_state(cx))
+        .unwrap();
+    let offered = |v: &mut Vcx| -> Vec<String> {
+        ed.read_with(v, |e, _| {
+            let menu = e.completion_menu_state();
+            let items = menu.items.iter().filter(|_| menu.open);
+            items.map(|i| i.label.clone()).collect()
+        })
+    };
+    for (line, typed, text) in [
+        (0, "echo", "echo_KNOWNmain();\n\n"),
+        (1, "d.Qu", "echo_KNOWNmain();\nd.Qu_KNOWN\n"),
+    ] {
+        ed.update_in(&mut u.5, |e, w, cx| {
+            e.set_cursor_position(Position::new(line, 0), w, cx);
+        });
+        u.5.simulate_input(typed);
+        let want = [format!("{}_KNOWN", typed.trim_start_matches("d."))];
+        u.wait(typed, |v| offered(v) == want);
+        let mut enter = Keystroke::parse("enter").unwrap();
+        enter.key_char = None;
+        u.5.simulate_event(KeyDownEvent {
+            keystroke: enter,
+            is_held: false,
+            prefer_character_input: false,
+        });
+        u.wait("the word is replaced", |v| {
+            ed.read_with(v, |e, _| e.text().to_string()) == text
+        });
+    }
+    u.5.simulate_keystrokes("backspace");
+    std::thread::sleep(Duration::from_millis(300));
+    u.settle();
+    assert!(offered(&mut u.5).is_empty());
+}
+
+fn contract_stand_in_is_not_installed_and_offers_install() {
+    let ovs = [(Srv::Vtsls, true, true), (Srv::RustAnalyzer, true, true)];
+    let (_dir, ws, rt, _) = Ui::prep("sage-gpui-lsp-stand-in", &[(".stand_in", "1")], &ovs);
+    let lsp = rt.lsp();
+    let status = |id| lsp.server_status_for(Some(&ws), id);
+    let is_missing = |id| {
+        let reason = status(id).start_error.unwrap_or_default();
+        reason.contains("component is missing")
+    };
+    lsp.refresh_installed_async(true);
+    wait_until("rust-analyzer is checked", || is_missing(Srv::RustAnalyzer));
+    assert!(status(Srv::RustAnalyzer).offers_install());
+    assert!(!is_missing(Srv::Vtsls));
+    lsp.start_server_async(ws.clone(), Srv::Vtsls, Mode::OnDemand, true, false);
+    wait_until("the failed start is told", || is_missing(Srv::Vtsls));
+    std::fs::remove_file(ws.join(".stand_in")).unwrap();
+    lsp.start_server_async(ws.clone(), Srv::Vtsls, Mode::OnDemand, true, false);
+    wait_until("it starts again", || status(Srv::Vtsls).running);
+    assert_eq!(status(Srv::Vtsls).start_error, None);
+    lsp.shutdown_all_blocking();
+}
+
 fn send_frame(w: &mut impl Write, s: &[u8]) {
     let _ = write!(w, "Content-Length: {}\r\n\r\n", s.len());
     let _ = (w.write_all(s), w.flush());
@@ -787,6 +863,19 @@ fn run_fixture_lsp_server() {
                 if let Some(doc) = docs.get(&doc_key(uri)) {
                     let _ = std::fs::write(".last_saved", doc);
                 }
+            }
+            "textDocument/completion" if doc.is_some_and(|d| d.contains("main();")) => {
+                let pos = &msg["params"]["position"];
+                let line = pos["line"].as_u64().unwrap_or(0) as usize;
+                let caret = pos["character"].as_u64().unwrap_or(0) as usize;
+                let text = doc.and_then(|d| d.lines().nth(line)).unwrap_or("");
+                let before = text.get(..caret).unwrap_or("past_the_end");
+                let word = before
+                    .rsplit(|c: char| !c.is_alphanumeric())
+                    .next()
+                    .unwrap_or("");
+                let c = json!([{"label": "unrelated"}, {"label": format!("{word}_KNOWN")}]);
+                rjson(&mut w, &id, &c.to_string());
             }
             "textDocument/completion" => {
                 let s = u16_col(line0, "DIAG_HERE");
