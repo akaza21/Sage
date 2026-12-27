@@ -1,6 +1,6 @@
 use sage_acp_core::ReleaseVersion;
-use sage_acp_protocol::{contract::SafeText, scheduler::RuntimeOwner};
-use sage_acp_store::{ActivateSessionCommand, DurableSessionRow};
+use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_acp_store::{ActivateSessionCommand, DurableSessionRow, ReplaceParkedSessionCommand};
 use sage_binding_acp::OPENCODE_BINDING_ID;
 use sage_binding_claude::sdk::CLAUDE_SDK_BINDING_ID;
 
@@ -14,6 +14,17 @@ impl AcpService {
     ) -> Result<ActivateSessionCommand, CodexSessionError> {
         let identity = admitted.identity();
         let session = load_durable_session(&self.database, &command.owner)?;
+        let replacement = || {
+            Ok::<_, CodexSessionError>(ReplaceParkedSessionCommand {
+                project_id: command.owner.project_id.clone(),
+                chat_id: command.owner.chat_id.clone(),
+                expected_projection_revision: command.expected_projection_revision,
+                session_id: command.owner.session_id.clone(),
+                binding_digest: identity.binding_digest_hex.to_owned(),
+                harness_version: super::recorded_version(identity.harness_version)?,
+                now_millis: command.now_millis,
+            })
+        };
         let continued = if session.state == "closed" {
             let head = sage_acp_store::load_unstarted_continuation(
                 &self.database,
@@ -25,6 +36,9 @@ impl AcpService {
                 Some(linked) => linked,
                 None => return Ok(command),
             }
+        } else if restarts_after_undo(&self.database, &session, &command.owner.session_id)? {
+            sage_acp_store::restart_undone_session(&self.database, replacement()?)
+                .map_err(store_error)?
         } else if continues_on_installed_copy(
             &session,
             admitted.binding_id(),
@@ -32,32 +46,8 @@ impl AcpService {
             identity.binding_digest_hex,
         ) && resumes_sessions(admitted)?
         {
-            sage_acp_store::link_resumed_session(
-                &self.database,
-                sage_acp_store::ResumeEarlierSessionCommand {
-                    project_id: command.owner.project_id.clone(),
-                    chat_id: command.owner.chat_id.clone(),
-                    expected_projection_revision: command.expected_projection_revision,
-                    earlier_session_id: command.owner.session_id.clone(),
-                    binding_digest: identity.binding_digest_hex.to_owned(),
-                    harness_version: SafeText::new("harnessVersion", identity.harness_version)
-                        .map_err(|_| CodexSessionError::Intent)?,
-                    now_millis: command.now_millis,
-                },
-            )
-            .map_err(store_error)?
-        } else if restarts_after_undo(&self.database, &session, &command.owner.session_id)? {
-            sage_acp_store::restart_undone_session(
-                &self.database,
-                sage_acp_store::RestartSessionCommand {
-                    project_id: command.owner.project_id.clone(),
-                    chat_id: command.owner.chat_id.clone(),
-                    expected_projection_revision: command.expected_projection_revision,
-                    session_id: command.owner.session_id.clone(),
-                    now_millis: command.now_millis,
-                },
-            )
-            .map_err(store_error)?
+            sage_acp_store::link_resumed_session(&self.database, replacement()?)
+                .map_err(store_error)?
         } else {
             return Ok(command);
         };
@@ -102,26 +92,35 @@ fn resumes_sessions(
 }
 
 /// A later release resumes a chat by the agent's own id. So does another copy of the same
-/// OpenCode release. For other agents a new digest can also mean another config folder,
-/// where the chat does not exist.
+/// OpenCode release, and any copy of Claude Code, which replaces its own program when it
+/// updates. For other agents a new digest can also mean another config folder, where the chat
+/// does not exist.
 fn continues_on_installed_copy(
     session: &DurableSessionRow,
     binding_id: &str,
     harness_version: &str,
     binding_digest: &str,
 ) -> bool {
-    session.binding_id == binding_id
-        && binding_id != CLAUDE_SDK_BINDING_ID
-        && session.harness_version.as_deref().is_some_and(|stored| {
+    let keeps_a_thread = match session.state.as_str() {
+        "ready" => session.external_session_id.is_some(),
+        "created" => session.resumed_thread.is_some(),
+        _ => false,
+    };
+    let other_copy = session.binding_digest != binding_digest;
+    let installed_continues = match binding_id {
+        CLAUDE_SDK_BINDING_ID => other_copy,
+        _ => session.harness_version.as_deref().is_some_and(|stored| {
             precedes(stored, harness_version)
                 || (binding_id == OPENCODE_BINDING_ID
                     && stored == harness_version
                     && !stored.is_empty()
-                    && session.binding_digest != binding_digest)
-        })
-        && session.state == "ready"
+                    && other_copy)
+        }),
+    };
+    keeps_a_thread
         && session.residency == "cold"
-        && session.external_session_id.is_some()
+        && installed_continues
+        && super::is_same_agent(&session.binding_id, binding_id)
 }
 
 pub(super) fn restarts_after_undo(
@@ -151,25 +150,103 @@ mod tests {
 
     #[test]
     fn a_chat_continues_on_another_copy_of_its_release_or_a_later_one() {
-        let continues = |binding: &str, stored: &str, installed: &str, digest: &str| {
-            let session = DurableSessionRow {
-                binding_id: binding.into(),
-                binding_digest: "saved".into(),
-                harness_version: Some(stored.into()),
-                model_id: None,
-                external_session_id: Some("thread".into()),
-                resumed_thread: None,
-                state: "ready".into(),
-                residency: "cold".into(),
-            };
-            continues_on_installed_copy(&session, binding, installed, digest)
+        let mut session = DurableSessionRow {
+            binding_id: String::new(),
+            binding_digest: "saved".into(),
+            harness_version: None,
+            model_id: None,
+            external_session_id: Some("thread".into()),
+            resumed_thread: None,
+            state: "ready".into(),
+            residency: "cold".into(),
         };
         let open_code = OPENCODE_BINDING_ID;
-        assert!(continues("codex", "0.180.0", "0.181.0", "saved"));
-        assert!(!continues("codex", "0.180.0", "0.180.0", "other"));
-        assert!(continues(open_code, "0.180.0", "0.180.0", "other"));
-        assert!(!continues(open_code, "0.180.0", "0.180.0", "saved"));
-        assert!(!continues(open_code, "0.180.0", "0.179.0", "other"));
-        assert!(!continues(open_code, "", "", "other"));
+        let claude = CLAUDE_SDK_BINDING_ID;
+        for (binding, stored, installed, digest, continues) in [
+            ("codex", "0.180.0", "0.181.0", "saved", true),
+            ("codex", "0.180.0", "0.180.0", "other", false),
+            (open_code, "0.180.0", "0.180.0", "other", true),
+            (open_code, "0.180.0", "0.180.0", "saved", false),
+            (open_code, "0.180.0", "0.179.0", "other", false),
+            (open_code, "", "", "other", false),
+            (claude, "2.1.358", "2.1.359", "other", true),
+            (claude, "2.1.359", "2.1.359", "other", true),
+            (claude, "2.1.359", "2.1.358", "other", true),
+            (claude, "2.1.359", "2.1.359", "saved", false),
+        ] {
+            session.binding_id = binding.into();
+            session.harness_version = Some(stored.into());
+            let found = continues_on_installed_copy(&session, binding, installed, digest);
+            assert_eq!(found, continues, "{binding} {stored} {installed} {digest}");
+        }
+    }
+
+    #[test]
+    fn a_claude_chat_goes_on_after_each_update_without_the_turn_you_undid() {
+        use crate::test_support::turn_undo_fixture::{CAPABILITIES, Fixture};
+        use sage_acp_protocol::contract::{ClientIntentId, SageTurnId};
+        use sage_acp_store::{TurnUndoneCommand, record_turn_undone};
+
+        for (turns, cut_at, resumed, versions) in [
+            (
+                vec!["turn-1", "turn-2"],
+                Some("reply-1"),
+                Some("thread-a"),
+                vec!["2.1.358", "2.1.359"],
+            ),
+            (vec!["turn-1"], None, None, vec!["2.1.358"]),
+        ] {
+            let fixture = Fixture::new(CLAUDE_SDK_BINDING_ID, CAPABILITIES);
+            for (ordinal, turn) in (0..).zip(&turns) {
+                fixture.turn(turn, ordinal);
+            }
+            let undone = TurnUndoneCommand {
+                owner: fixture.owner(),
+                turn_id: SageTurnId::parse(*turns.last().unwrap()).unwrap(),
+                rewind_turns: Vec::new(),
+                harness_reverted: false,
+                cut_at: cut_at.map(str::to_owned),
+                now_millis: 50,
+            };
+            record_turn_undone(&fixture.database, &undone).unwrap();
+
+            let service = AcpService::new(fixture.database.clone()).unwrap();
+            let binding = sage_acp_protocol::intent::BindingId::new("id", CLAUDE_SDK_BINDING_ID);
+            let binding = binding.unwrap();
+            let program = fixture
+                .root
+                .join(format!("claude{}", std::env::consts::EXE_SUFFIX));
+            let mut owner = fixture.owner();
+            for version in versions {
+                std::fs::write(&program, version).unwrap();
+                let registration = service.binding_registry().claude_sdk_admission();
+                registration.apply_discovery(Some(&sage_acp_core::InstalledHarness {
+                    id: "claude-code",
+                    executable: program.clone(),
+                    version: Some(version.into()),
+                }));
+                let admitted = service.resolve_session_binding(&binding).unwrap();
+                owner.runtime_epoch =
+                    next_runtime_epoch(&service.database, &owner.session_id).unwrap();
+                let command = ActivateSessionCommand {
+                    owner,
+                    expected_projection_revision: fixture.revision(),
+                    client_intent_id: ClientIntentId::new(),
+                    artifact_digest: admitted.identity().artifact_digest.to_owned(),
+                    now_millis: 60,
+                };
+                owner = service
+                    .continue_head_session(&admitted, command)
+                    .unwrap()
+                    .owner;
+
+                let head = load_durable_session(&service.database, &owner).unwrap();
+                assert_eq!(head.binding_digest, admitted.identity().binding_digest_hex);
+                assert_eq!(head.harness_version.as_deref(), Some(version));
+                assert_eq!(head.resumed_thread.as_deref(), resumed);
+                let cut = super::super::pending_cut(&service.database, &owner).unwrap();
+                assert_eq!(cut.as_deref(), cut_at);
+            }
+        }
     }
 }
