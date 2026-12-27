@@ -41,6 +41,7 @@ pub struct RequestChoice {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct RequestCard {
+    pub host_id: HostId,
     pub title: String,
     pub project: Option<String>,
     pub mark: HarnessMark,
@@ -123,6 +124,7 @@ impl RequestCard {
             .iter()
             .find(|project| project.id == request.item.project_id.as_str());
         let mut card = Self {
+            host_id,
             title: display_chat_title(title),
             project: project.map(|project| project.name.clone()),
             mark: HarnessMark::from_harness(

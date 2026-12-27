@@ -159,7 +159,7 @@ impl Notch {
             })
             .collect();
         if let Some((request, card)) = &mut self.layer.request
-            && let Some(current) = RequestCard::new(state, request)
+            && let Some(current) = RequestCard::new_for_host(state, card.host_id, request)
         {
             *card = current;
         }
