@@ -120,11 +120,19 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A terminal that can't start says why, for example that the shell does not exist. Without a `SHELL` setting, Sage takes a shell that the computer has.
 - The tabs beside a chat, such as Changes and Files, come back after a restart.
 - Open to the side shows the chosen chat also in a window with room for only one. A button in the title bar shows the other one.
+- Scrolling and typing are faster in a chat with a very long answer. Sage draws only the parts of it that are near the screen.
+- The notices "Archived …" and "Marked as done" go away after 10 seconds. The time stops while the pointer or the keyboard is on one.
+- Files outside the project show their names in the summary of changed files, each on its own row with its own count. Before, they stood together as one file without a name.
+- Codex and Pi know what they had written when you stopped an answer. Before, they said they had written nothing.
+- On Linux, Sage opens its window, under Wayland and X11. Before, it ran in the background without a window or a message. Without a display it now says so and ends.
 - Code suggestions in the Editor know the text you just typed, fit the word before the cursor, and replace only that word.
 - rust-analyzer no longer runs a project's build scripts, macros or own compiler unless you allow it for that project. `Let It Run Project Code` in the status bar's menu, or `Enable` in Settings > Editor > Languages, allows it until Sage closes. Until then it uses your own Rust toolchain and the dependencies already downloaded, and a project without a `Cargo.toml` asks first.
 - A rust-analyzer that is found but cannot start is no longer shown as installed. The Editor says why and offers to install it. The reason is shown for every language server that stops while starting.
 - Pasting or typing a very long line no longer locks the file. A file that opens with lines over 64 KiB is still shown read-only first, with `Edit Anyway`. Its long lines wrap, so typing stays quick.
 - A language server stops 3 minutes after its project was last shown. In Auto it starts again when you return, in On demand when you start it. Before, it kept its memory until the Editor was closed.
+- A save in the Editor holds everything typed before it. On Windows, `Ctrl+S` right after a word could leave its last letters out of the file.
+- `Edit Anyway` no longer draws a frame around the whole file.
+- The suggestion list shows no empty box beside it when a suggestion has no description, and its selected row is clear in dark and light.
 - Keys pressed while Problems is in front no longer reach the terminal behind it. Output keeps following Git after the panel was closed, and a project first opened behind Output gets its shell when the terminal is shown.
 - A note on a pull request goes to a thread of the open project. Before, it could start work in another project that has the same repository. If only another project has a thread for the pull request, the box names that project before you send.
 - The welcome setup stays open when you click beside it or double-click `Continue`, and `Tab` stays inside it. Before, a stray click ended the setup for good, and the keyboard worked the page behind it.

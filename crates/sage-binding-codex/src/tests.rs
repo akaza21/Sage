@@ -535,7 +535,7 @@ fn requests_past_the_open_card_limit_are_declined() {
 }
 
 #[test]
-fn a_foreign_file_and_an_unknown_notification_keep_their_contents_private() {
+fn a_foreign_file_and_an_unknown_notification_keep_their_place_and_contents_private() {
     let mut adapter = live();
     let unknown = json!({"method":"`C:\\Users\\private\\method`","params":{}});
     let (disposition, captured) = capture_diagnostics(|| ingest(&mut adapter, &unknown));
@@ -555,11 +555,19 @@ fn a_foreign_file_and_an_unknown_notification_keep_their_contents_private() {
     else {
         panic!("a tool row and its diff, got {events:?}")
     };
+    let stored = serde_json::to_value(diff).unwrap();
+    let resource = json!({"kind":"unavailable","reason":"foreign","label":"Path is outside the active project roots"});
+    assert_eq!(
+        stored["payload"]["resource"], resource,
+        "an older Sage reads it"
+    );
+    let summary = stored["payload"]["summary"].as_str().unwrap();
+    assert!(summary.starts_with("Edited x.rs\n"), "{summary}");
     for payload in [tool, diff] {
         let shown = serde_json::to_string(payload).unwrap();
         assert!(shown.contains("\"foreign\""), "{shown}");
         assert!(
-            !shown.contains("secret") && !shown.contains("x.rs"),
+            !shown.contains("secret") && !shown.contains("C:"),
             "{shown}"
         );
     }

@@ -115,7 +115,8 @@ struct FileEditRow {
 impl RenderOnce for FileEditRow {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (change, palette, place) = (self.change, self.palette, self.place);
-        let path = changed_file_name(&change.resource).to_owned();
+        let (path, note) = changed_file_name(&change);
+        let (path, note) = (path.to_owned(), note.map(|note| format!("· {note}")));
         let file = file_to_open(&change.resource);
         let state = self.state.read(cx);
         let root = file.as_ref().filter(|_| state.has_multiple_roots());
@@ -136,11 +137,12 @@ impl RenderOnce for FileEditRow {
             .children(file_badges(root, change.by_command, &palette))
             .child(
                 words(12.0, palette.text_secondary, path)
-                    .flex_1()
                     .min_w_0()
                     .truncate()
                     .font_family(MONO_FONT_FAMILY),
             )
+            .children(note.map(|note| words(11.5, palette.text_muted, note).flex_none()))
+            .child(div().flex_1())
             .children(
                 change
                     .additions

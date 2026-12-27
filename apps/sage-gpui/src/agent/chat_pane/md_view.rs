@@ -12,6 +12,7 @@ use super::annotations::marks::{
     AnnotationMarks, LinkedSpans, PaintedMarks, link_annotation_marks, mark_index_from_url,
     mark_tooltip, paint_marks, transcript_block_key,
 };
+use super::far_part::FarPart;
 use super::find_registry::RenderedFindRegistry;
 use super::md_links::{MarkdownLinkTarget, handle_markdown_link_click, resolve_cached_link};
 use super::md_style::{
@@ -64,6 +65,7 @@ pub struct SelectableMarkdown {
     scope: SelectionScope,
     preserve_soft_breaks: bool,
     keeps_lines: bool,
+    rests_far_away: bool,
     state: Option<Entity<WorkbenchState>>,
     item: Option<(SharedString, usize)>,
     find: Option<ShownFind>,
@@ -84,6 +86,7 @@ impl SelectableMarkdown {
             scope,
             preserve_soft_breaks: !matches!(scope, SelectionScope::ArtifactPane),
             keeps_lines: false,
+            rests_far_away: false,
             state: None,
             item: None,
             find: None,
@@ -96,6 +99,12 @@ impl SelectableMarkdown {
     /// Shows a single fenced text drawing unwrapped, with a scrollbar below it.
     pub fn keep_lines(mut self, keep: bool) -> Self {
         self.keeps_lines = keep;
+        self
+    }
+
+    /// Leaves the text out of the drawing while it is far outside the screen.
+    pub(crate) fn rest_far_away(mut self) -> Self {
+        self.rests_far_away = true;
         self
     }
 
@@ -142,6 +151,7 @@ impl SelectableMarkdown {
 impl RenderOnce for SelectableMarkdown {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let has_find_query = self.find.is_some();
+        let has_find_match = (self.find.as_ref()).is_some_and(|find| find.occurrence.is_some());
         let (text, linked_spans): (SharedString, LinkedSpans) = match &self.marks {
             Some(m) if !m.marks.is_empty() => {
                 let (linked, spans) = link_annotation_marks(&self.text, &m.marks);
@@ -175,6 +185,7 @@ impl RenderOnce for SelectableMarkdown {
             );
         }
         let marks = self.marks.as_ref();
+        let is_marked = marks.is_some_and(|marks| !marks.marks.is_empty());
         let painted = paint_marks(&self.id, &tv_state, marks, &linked_spans, window, cx);
         ActiveSelectionScope::register_view(self.scope, tv_state.downgrade(), item_key, cx);
         let selectable = ActiveSelectionScope::is_scope_selectable(self.scope, cx);
@@ -191,8 +202,23 @@ impl RenderOnce for SelectableMarkdown {
             self.state,
             self.marks.map(|marks| (marks, painted)),
         );
+        let view = tv_state.read(cx);
+        let is_always_drawn = is_marked
+            || has_find_match
+            || view.focus_handle().is_focused(window)
+            || view.selected_source_range().is_some()
+            || ActiveSelectionScope::is_dragging(self.scope, cx)
+            || window.is_a11y_active();
+        let shown = view.rendered_text();
         let content = match drawing {
             Some(drawing) => render_text_drawing(&self.id.to_string(), &drawing, text_view, cx),
+            None if self.rests_far_away => FarPart {
+                id: "far-part".into(),
+                shown,
+                is_always_drawn,
+                content: text_view,
+            }
+            .into_any_element(),
             None => text_view,
         };
         scope_container(self.id, self.scope, self.on_selection_change)

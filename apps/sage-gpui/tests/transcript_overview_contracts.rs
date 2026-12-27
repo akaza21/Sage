@@ -4,7 +4,10 @@ mod project_with_chat;
 use project_with_chat::ProjectWithChat;
 use sage_acp_core::{CommandSource, GoalCommand};
 use sage_acp_protocol::contract::{BoundedVec, RequiredText, SafeText, SageRootId};
-use sage_acp_protocol::intent::{PermissionOptionKind, SafeResourceLocation, SafeResourceRef};
+use sage_acp_protocol::intent::{
+    FileChangeOperation, PermissionOptionKind, SafeResourceLocation, SafeResourceRef,
+    UnavailableResourceReason,
+};
 use sage_acp_protocol::lifecycle::{ToolState, TurnState};
 use sage_acp_protocol::permissions::PermissionDecision;
 use sage_acp_store::{
@@ -14,6 +17,7 @@ use sage_domain::repository::FileChange;
 use sage_domain::resource::ResourceRef;
 use sage_gpui::agent::build_approval_options;
 use sage_gpui::agent::transcript_display_prefs::latest_working_item_preview;
+use sage_gpui::agent::transcript_format::{changed_file_name, collect_turn_file_changes};
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::state::chat_edited_files;
 
@@ -74,12 +78,21 @@ fn edit_call(path: &str, additions: u64, deletions: u64) -> ItemContent {
 }
 
 fn file_diff(path: &str, additions: u32, deletions: u32) -> ItemContent {
+    diff_of(file(path), "changed", additions, deletions)
+}
+
+fn diff_of(
+    resource: SafeResourceLocation,
+    summary: &str,
+    additions: u32,
+    deletions: u32,
+) -> ItemContent {
     let change = FileChangeProjection {
-        resource: file(path),
+        resource,
         operation: FileOperation::Updated,
         by_command: false,
         original_resource: None,
-        summary: SafeText::new("summary", "changed").unwrap(),
+        summary: SafeText::new("summary", summary).unwrap(),
         additions: Some(additions),
         deletions: Some(deletions),
         pair_state: FilePairState::Unavailable,
@@ -185,4 +198,52 @@ fn an_edit_that_waits_or_was_refused_is_not_reported_as_done() {
         let shown = latest_working_item_preview(&[edit], Default::default());
         assert_eq!(shown.as_deref(), Some(line));
     }
+}
+
+#[test]
+fn files_outside_the_project_keep_their_own_names_and_counts() {
+    use UnavailableResourceReason::{Foreign, Missing};
+    let ProjectWithChat {
+        folder: _folder,
+        runtime,
+        project,
+        chat,
+    } = ProjectWithChat::new();
+    let page = runtime.load_chat_page(&project.id, &chat).unwrap();
+    let edited = |reason, path: &str, additions| {
+        let resource = SafeResourceLocation::unavailable(reason);
+        let summary = match path {
+            "" => "Edited file".to_owned(),
+            path => FileChangeOperation::Updated.summary(&resource, path),
+        };
+        let change = diff_of(resource, &summary, additions, 0);
+        (Some(ToolState::Completed), change)
+    };
+    let contents = vec![
+        edited(Missing, "/tmp/a/new.md", 3),
+        edited(Foreign, "/tmp/b/old.md", 5),
+        edited(Foreign, "/tmp/c/old.md", 1),
+        edited(Foreign, "/tmp/b/old.md", 2),
+        edited(Foreign, "", 7),
+        edited(Foreign, "", 8),
+    ];
+    let turn = chat_turns::turn(&page, 1, TurnState::Completed, contents);
+
+    let (changes, _) = collect_turn_file_changes(turn.items.as_slice());
+    let rows: Vec<_> = changes
+        .iter()
+        .map(|change| (changed_file_name(change), change.additions))
+        .collect();
+    let outside = Some("outside the project");
+    let unnamed = ("File outside the project", None);
+    assert_eq!(
+        rows,
+        [
+            (("new.md", outside), Some(3)),
+            (("old.md", outside), Some(7)),
+            (("old.md", outside), Some(1)),
+            (unnamed, Some(7)),
+            (unnamed, Some(8)),
+        ]
+    );
 }

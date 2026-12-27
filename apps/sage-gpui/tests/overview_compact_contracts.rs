@@ -757,6 +757,42 @@ fn closing_a_notice_does_not_close_the_dialog_under_it(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn the_archived_notice_goes_away_after_its_full_time(cx: &mut TestAppContext) {
+    const SHOWN_FOR: Duration = Duration::from_secs(10);
+    const MOMENT: Duration = Duration::from_millis(200);
+    let bench = open_workbench(cx, 720.0);
+    let vcx = &mut *bench.vcx;
+    let archive = |vcx: &mut VisualTestContext, chat: &str| {
+        bench.state.update(vcx, |s, cx| {
+            s.undo_archive = Some(ArchivedUndo {
+                project_id: bench.project_id.clone(),
+                chat_id: chat.into(),
+                title: chat.into(),
+            });
+            cx.notify();
+        });
+        settle(vcx);
+    };
+    let wait = |vcx: &mut VisualTestContext, time| {
+        vcx.executor().advance_clock(time);
+        settle(vcx);
+        bench.state.read_with(vcx, |s, _| s.undo_archive.is_some())
+    };
+    archive(vcx, "first");
+    assert!(wait(vcx, SHOWN_FOR - MOMENT));
+    archive(vcx, "second");
+    assert!(wait(vcx, SHOWN_FOR - MOMENT), "its own full time");
+
+    let notice = vcx.debug_bounds("toast-undo-archive").unwrap().center();
+    vcx.simulate_mouse_move(notice, None, Modifiers::none());
+    assert!(wait(vcx, SHOWN_FOR * 3), "the pointer is on it");
+    vcx.simulate_mouse_move(gpui::point(px(5.0), px(5.0)), None, Modifiers::none());
+    assert!(wait(vcx, SHOWN_FOR - MOMENT));
+    assert!(!wait(vcx, MOMENT));
+    assert!(vcx.debug_bounds("toast-undo-archive").is_none());
+}
+
+#[gpui::test]
 fn slow_and_failed_chats_say_so_and_a_refresh_keeps_the_text(cx: &mut TestAppContext) {
     let bench = open_workbench(cx, 1280.0);
     let vcx = &mut *bench.vcx;
