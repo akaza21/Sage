@@ -97,9 +97,7 @@ pub(super) fn render_header(
                 }))
                 .into_any_element()
             }
-            Some(status) => status_label(format!("hdr-status-{slot_tag}"), status, palette)
-                .mr(px(4.0))
-                .into_any_element(),
+            Some(status) => status_label(status, palette).mr(px(4.0)).into_any_element(),
             None => Icon::new(if is_side_chat {
                 AssetIcon::CornerDownRight
             } else {

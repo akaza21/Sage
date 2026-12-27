@@ -610,6 +610,7 @@ fn an_unfinished_plan_offers_to_go_on_only_after_its_turn(cx: &mut TestAppContex
     let status = bench.vcx.debug_bounds("ov-bg-status-0").unwrap();
     let panel = bench.vcx.debug_bounds("overview-panel").unwrap();
     assert!(status.right() <= panel.right(), "{status:?} {panel:?}");
+    assert!(status.size.width < panel.size.width * 0.3, "{status:?}");
 }
 
 fn model(id: &str, is_default: bool) -> ModelOption {

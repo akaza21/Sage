@@ -203,6 +203,9 @@ impl WorkbenchState {
                         self.runtime.harness_definitions();
                 }
             },
+            HostEvent::HarnessRefreshFinished { error } if host_id.is_local() => {
+                self.finish_harness_refresh(error, cx);
+            }
             HostEvent::RepoStateChanged { project_id: None } => {}
             HostEvent::RepoStateChanged {
                 project_id: Some(pid),

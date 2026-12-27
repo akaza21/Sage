@@ -108,7 +108,7 @@ pub(super) fn render_goal_section(
 ) -> impl IntoElement + use<> {
     let action = |id, label, name: &'static str, action: WireGoalChange| {
         small_button(id, label, name, palette).on_click(picks(state, move |state, _, cx| {
-            state.mutate_active_goal(action.clone(), cx);
+            state.mutate_active_goal(action, cx);
         }))
     };
     let pause = (goal.can_pause).then(|| {

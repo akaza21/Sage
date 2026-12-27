@@ -102,11 +102,7 @@ pub(super) fn render_subagent(
             div()
                 .w(px(columns.status))
                 .flex_shrink_0()
-                .child(status_label(
-                    SharedString::from(format!("thread-status-{}", line.id)),
-                    line.status,
-                    &palette,
-                ))
+                .child(status_label(line.status, &palette))
         }))
         .children(age.map(|age| age_cell(columns.updated, age, palette)))
         .child(

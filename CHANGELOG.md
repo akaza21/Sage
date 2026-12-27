@@ -12,6 +12,10 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Language tools in the Editor for TypeScript, JavaScript, Rust, Python, Go, JSON and CSS: suggestions, hover, definitions, outline, checks on save, and a Problems panel. Settings > Editor > Languages chooses between Off, Lint only, On demand, and Auto, and installs tools after checking the download.
 - `Ctrl+Space` (`Option+Escape` on macOS), `Trigger Suggest` in the Edit menu, and the command list open code suggestions.
 - Remote hosts via the headless `sage-host` daemon (`apps/sage-host`, `sage-host-protocol`, `sage-host-runtime`, `sage-remote-transport`): connect over SSH (ControlMaster + stdio proxy) or Tailscale Serve (loopback WSS with pairing), manage hosts in Settings > Remote Hosts, switch hosts from Surface, group/filter threads by host when remote hosts are saved, stream credit-bounded remote terminals with reconnect attach, and preview remote localhost servers through a loopback-only SOCKS5 proxy.
+- Ways to connect to a remote computer that need a person work: Sage asks for the password, the passphrase of a key, or a verification code in its own window, and never writes them to disk.
+- Projects on a remote computer can do what only local ones could: commit graph, file history, single changes, stashes, worktrees, merge conflicts, continue and abort, undo commit, pull requests, replace in files, and copying and moving files.
+- Threads on a remote computer can be renamed and pinned, change their access and their goal, and stop their background work.
+- "Next Step" and the notch name the computer of a waiting thread.
 - Every row and button of Overview, and of its usage card, can be reached with `Tab`, pressed with `Enter`, and is named for screen readers. Overview scrolls to what the keyboard reaches.
 - MCP servers of Claude Code and Codex in Settings > Harnesses > Configure: each server of the running chat with its state, its tools, and why it failed. Sign in to one or connect it again from there.
 - Change, clear, or reset any shortcut in Settings > Keyboard Shortcuts. It warns when another command already uses the keys, counts at once, and stays after a restart, also when a new command of Sage would use the same keys. Keys that text fields or the system need can't be taken. Voice dictation is a command too and can get a shortcut.
@@ -371,13 +375,19 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Branches, commits, and fetches made in a terminal show up in Sage right away, also in a worktree. Before, Linux and macOS, and worktrees on Windows, waited for a file change or for Sage to get the focus.
 - While a remote computer is chosen, the threads of this computer keep their status and still show when one waits for you or finishes.
 - When the connection to a remote computer is cut, the thread list says so at once, no status is left empty, and messages about it are in plain words.
-- Source Control no longer offers Ours, Theirs and Mark as Resolved in a remote project, nor to continue or abort a merge or rebase there, where Sage cannot do it yet. The buttons are dim and say why.
 - A finished thread of a remote computer keeps its new-result dot when the connection is cut, and loses it once you open the thread.
 - Threads of a remote computer whose state could not be read are tried again by themselves, and switching to a remote computer no longer reads all threads of this one again.
 - When a remote computer is connected again, its projects and an open chat that could not load do so by themselves. The new-result dot of a remote thread goes only once its chat has loaded. While the connection is cut, the thread list keeps the last text it knows.
 - The count in the search box, its messages and its answers cover the waiting threads of all computers, whichever one is chosen.
 - An answer still reaches its thread when you choose another computer in the seconds before it is sent. Before, it was lost.
 - Threads of a remote computer are listed as cached when Sage starts without the connection, up to 500 for each computer.
+- A remote computer that could not be reached is tried again by itself, and at once when you come back to Sage. Before, one failure was the end.
+- Sage replaces its helper on a remote computer when it is from another build. While an agent works there, it waits.
+- A changed host key, a missing key file and a computer without a helper are explained in one sentence.
+- Every screen shows a remote computer with the same icon, color and words for connecting, connected, waiting, and failed.
+- Agent sign-in, usage, models, background work, goals and side chats of a remote thread are those of its own computer. Before, some of them asked this one.
+- The access limit of a remote computer is in force before the first message after every connection.
+- Quitting asks about unsaved files of remote projects too.
 
 ## [0.1.0] - Initial Architecture Milestone
 

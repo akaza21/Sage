@@ -75,7 +75,7 @@ impl RequestFrame<'_> {
                     .gap(px(8.0))
                     .text_size(ui_px(12.0))
                     .text_color(palette.text_muted)
-                    .child(status_label("request-status", Status::NeedsInput, palette))
+                    .child(status_label(Status::NeedsInput, palette))
                     .child(div().flex_1().min_w_0().truncate().child(note))
                     .when(pending_count > 1, |row| {
                         row.child(format!("1 of {pending_count}"))
