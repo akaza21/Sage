@@ -1,9 +1,9 @@
 //! Linear-style controls shared by Settings, the Agent right pane, the Editor, and viewers.
 
 use gpui::{
-    AnimationExt as _, AnyElement, App, BoxShadow, ClickEvent, Div, FocusHandle, Hsla,
+    AnimationExt as _, AnyElement, App, BoxShadow, ClickEvent, Div, FocusHandle, Font, Hsla,
     InteractiveElement, IntoElement, ParentElement, Role, SharedString, SpringAnimation, Stateful,
-    StatefulInteractiveElement, Styled, Toggled, Window, div, prelude::FluentBuilder, px,
+    StatefulInteractiveElement, Styled, TextRun, Toggled, Window, div, prelude::FluentBuilder, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
@@ -399,4 +399,22 @@ pub fn fold_icon(open: bool) -> Icon {
     } else {
         IconName::ChevronRight
     })
+}
+
+const MAX_MEASURED_BYTES: usize = 400;
+
+/// How wide one line of text is, or endless when it cannot be one short line.
+pub(crate) fn line_width(text: &str, size: f32, font: &Font, window: &Window) -> f32 {
+    if text.len() > MAX_MEASURED_BYTES || text.contains(['\n', '\r']) {
+        return f32::INFINITY;
+    }
+    let run = TextRun {
+        len: text.len(),
+        font: font.clone(),
+        ..TextRun::default()
+    };
+    let line = window
+        .text_system()
+        .shape_line(text.to_owned().into(), ui_px(size), &[run], None);
+    f32::from(line.width())
 }

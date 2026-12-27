@@ -7,6 +7,7 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui::{App, Context, Entity, FocusHandle, Subscription, Task, Window, prelude::*};
+use gpui_component::ActiveTheme as _;
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::repository::RootRepositoryStatus;
@@ -33,7 +34,10 @@ use super::rail_git_repositories::RepositoryPart;
 use super::rail_git_tree::{ScmViewMode, is_root_truncated};
 use super::rail_git_worktrees::WorktreesState;
 use crate::popover::BoundsCell;
-use crate::ui::toast;
+use crate::ui::{line_width, toast};
+
+pub(super) const MESSAGE_FONT_PX: f32 = 13.0;
+const MESSAGE_SIDES_PX: f32 = 40.0;
 
 pub(super) struct CommitBox {
     pub(super) message: Entity<TextareaState>,
@@ -176,11 +180,15 @@ impl GitRailState {
         &mut self,
         state: &Entity<WorkbenchState>,
         roots: &[(String, Option<String>)],
+        view_width: f32,
         window: &mut Window,
         cx: &mut Context<EditorRail>,
     ) {
+        let font = gpui::font(cx.theme().font_family.clone());
+        let room = view_width - MESSAGE_SIDES_PX;
         for (root_id, branch) in roots {
-            let placeholder = message_placeholder(branch.as_deref());
+            let fits = |hint: &str| line_width(hint, MESSAGE_FONT_PX, &font, window) <= room;
+            let placeholder = message_placeholder(branch.as_deref(), fits);
             let commit_box = self.commit_boxes.entry(root_id.clone()).or_insert_with(|| {
                 let typed = state.read(cx).commit_message(root_id);
                 let message = cx.new(|cx| {

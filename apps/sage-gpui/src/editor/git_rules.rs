@@ -8,7 +8,6 @@ use sage_domain::repository::{FileChange, RootRepositoryStatus};
 use sage_domain::resource::ResourceRef;
 
 use crate::state::{git_status_is_staged, git_status_is_unstaged};
-use crate::theme::{DEFAULT_UI_FONT_SIZE, active_ui_font_size};
 
 #[derive(Clone)]
 pub(super) struct Resolution {
@@ -211,13 +210,17 @@ pub fn current_local_branch(branch: Option<&str>) -> Option<&str> {
     (!b.is_empty() && !b.ends_with(" (detached)")).then_some(b)
 }
 
-pub(super) fn message_placeholder(branch: Option<&str>) -> String {
+pub(super) fn message_placeholder(branch: Option<&str>, fits: impl Fn(&str) -> bool) -> String {
     let keys = crate::platform::label("Cmd+Enter", "Ctrl+Enter");
-    let has_room = active_ui_font_size() <= DEFAULT_UI_FONT_SIZE;
-    match current_local_branch(branch).filter(|_| has_room) {
-        Some(branch) => format!("Message ({keys} to commit on “{branch}”)"),
-        None => format!("Message ({keys} to commit)"),
-    }
+    let on_branch = current_local_branch(branch)
+        .map(|branch| format!("Message ({keys} to commit on “{branch}”)"));
+    let hints = on_branch
+        .into_iter()
+        .chain([format!("Message ({keys} to commit)")]);
+    hints
+        .into_iter()
+        .find(|hint| fits(hint))
+        .unwrap_or_else(|| "Message".to_owned())
 }
 
 pub fn visible_remotes(remotes: &[String]) -> Vec<String> {

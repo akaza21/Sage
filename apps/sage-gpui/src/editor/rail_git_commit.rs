@@ -19,7 +19,7 @@ use super::git_rules::{
     exclusive_sequence, has_conflicts, has_staged_changes, primary_transport_action, push_remote,
 };
 use super::rail::EditorRail;
-use super::rail_git::GitRailState;
+use super::rail_git::{GitRailState, MESSAGE_FONT_PX};
 use super::rail_git_questions::{Question, render_question};
 use super::rail_git_row_actions::NOT_ON_A_REMOTE;
 
@@ -54,7 +54,12 @@ pub(super) fn render_commit(
                 .gap_1()
                 .rounded(px(6.0))
                 .bg(p.accent_surface)
-                .child(div().text_xs().text_color(p.text_primary).child(status_txt))
+                .child(
+                    div()
+                        .text_size(ui_px(12.0))
+                        .text_color(p.text_primary)
+                        .child(status_txt),
+                )
                 .child(
                     h_flex()
                         .gap_1()
@@ -104,7 +109,7 @@ pub(super) fn render_commit(
                     Textarea::new(message)
                         .small()
                         .appearance(false)
-                        .text_size(ui_px(13.0))
+                        .text_size(ui_px(MESSAGE_FONT_PX))
                         .p_0(),
                 ),
         );

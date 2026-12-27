@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt as _, Context, Div, Font, FontWeight, InteractiveElement as _,
-    ParentElement as _, Role, Stateful, StatefulInteractiveElement as _, Styled as _, TextRun,
-    Window, div, font, prelude::FluentBuilder as _, px, relative,
+    ParentElement as _, Role, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
+    font, prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -12,10 +12,11 @@ use super::shape::is_narrow;
 use super::{Layer, Mode, Notch};
 use crate::requests::{RequestCard, RequestChoice, allows, choice_surface, notes_beside, tick};
 use crate::theme::{MONO_FONT_FAMILY, SagePalette, harness_mark, ui_px};
-use crate::ui::{Status, quiet_button, text_button, words};
+use crate::ui::{Status, line_width, quiet_button, text_button, words};
 
-const MAX_LINE_BYTES: usize = 400;
-const TITLE_GIVES_WAY: f32 = 4.0;
+const TITLE_GIVES_WAY: f32 = 100.0;
+const TITLE_KEEPS_CHARS: usize = 12;
+const TITLE_KEEPS_PX: f32 = 80.0;
 const DEVICE_MAX_WIDTH: f32 = 180.0;
 
 impl Notch {
@@ -29,8 +30,15 @@ impl Notch {
     ) -> Div {
         let is_open = layer.mode == Mode::Open;
         let device = self.state.read(cx).host_display_name(&card.host_id);
-        let project = (card.project.clone())
-            .map(|project| div().min_w_0().truncate().child(format!("{project} · ")));
+        let project = (card.project.clone()).map(|project| {
+            let name = div().min_w_0().truncate().child(project);
+            h_flex()
+                .debug_selector(|| "notch-project".into())
+                .min_w_0()
+                .gap(px(4.0))
+                .child(name)
+                .child(div().flex_shrink_0().mr(px(4.0)).child("·"))
+        });
         let accent = palette.accent_text;
         h_flex()
             .h(px(30.0))
@@ -44,6 +52,9 @@ impl Notch {
                     .flex_shrink(TITLE_GIVES_WAY)
                     .debug_selector(|| "notch-title".into())
                     .min_w_0()
+                    .when(card.title.chars().count() > TITLE_KEEPS_CHARS, |title| {
+                        title.min_w(ui_px(TITLE_KEEPS_PX))
+                    })
                     .truncate()
                     .font_medium(),
             )
@@ -257,19 +268,4 @@ fn is_cut(card: &RequestCard, text: &str, width: f32, window: &Window) -> bool {
     };
     line_width(&card.question, 14.0, &medium, window) > question_room
         || line_width(text, 12.0, &context_font, window) > room
-}
-
-fn line_width(text: &str, size: f32, font: &Font, window: &Window) -> f32 {
-    if text.len() > MAX_LINE_BYTES || text.contains(['\n', '\r']) {
-        return f32::INFINITY;
-    }
-    let run = TextRun {
-        len: text.len(),
-        font: font.clone(),
-        ..TextRun::default()
-    };
-    let line = window
-        .text_system()
-        .shape_line(text.to_owned().into(), ui_px(size), &[run], None);
-    f32::from(line.width())
 }

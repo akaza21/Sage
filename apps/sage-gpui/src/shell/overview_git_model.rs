@@ -105,7 +105,7 @@ fn build_overview_git_model(
         },
         // A cold project has no roots until its first status run lands.
         None if roots.is_empty() && refreshing => "Checking Git status…".into(),
-        None if roots.is_empty() => "No folder attached to this chat's project".into(),
+        None if roots.is_empty() => "This project has no folder".into(),
         None => "No Git repository in this project".into(),
     });
     let mut prs: Vec<PullRequestRecord> = Vec::new();
