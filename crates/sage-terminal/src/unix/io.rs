@@ -13,7 +13,10 @@ use std::{
     },
 };
 
-use crate::{output::TerminalOutputBuffer, types::OUTPUT_CHUNK_BYTES};
+use crate::{
+    output::TerminalOutputBuffer,
+    types::{CTRL_C, OUTPUT_CHUNK_BYTES},
+};
 
 const POLL_MS: libc::c_int = 100;
 
@@ -67,25 +70,45 @@ pub(super) fn drain(master: OwnedFd, output: &TerminalOutputBuffer, stop: &Atomi
 /// Writes queued input in order until close drops the queue's sender. A
 /// program that is not reading only fills the queue; Sage's locks are never
 /// held while the PTY is full.
-pub(super) fn feed(master: OwnedFd, input: &Receiver<Vec<u8>>, stop: &AtomicBool) {
+pub(super) fn feed(
+    master: OwnedFd,
+    input: &Receiver<Vec<u8>>,
+    stop: &AtomicBool,
+    interrupted: &AtomicBool,
+) {
     let mut file = File::from(master);
-    while let Ok(bytes) = input.recv() {
-        let mut rest = bytes.as_slice();
-        while !rest.is_empty() {
+    while let Ok(mut bytes) = input.recv() {
+        let mut written = 0;
+        while written < bytes.len() {
             if stop.load(Ordering::Acquire) {
                 return;
             }
-            match file.write(rest) {
+            match file.write(&bytes[written..]) {
                 Ok(0) => return,
-                Ok(count) => rest = &rest[count..],
+                Ok(count) => written += count,
                 Err(error) if error.kind() == ErrorKind::WouldBlock => {
-                    if ready(&file, libc::POLLOUT).is_err() {
-                        return;
+                    match ready(&file, libc::POLLOUT) {
+                        Ok(true) => {}
+                        Ok(false) if interrupted.swap(false, Ordering::AcqRel) => {
+                            if bytes != CTRL_C {
+                                let mut waiting = input.try_iter();
+                                bytes = waiting.find(|next| next == CTRL_C).unwrap_or_default();
+                                written = 0;
+                            }
+                            if super::pty::discard_unread(&file).is_err() {
+                                return;
+                            }
+                        }
+                        Ok(false) => {}
+                        Err(_) => return,
                     }
                 }
                 Err(error) if error.kind() == ErrorKind::Interrupted => {}
                 Err(_) => return,
             }
+        }
+        if bytes == CTRL_C {
+            interrupted.store(false, Ordering::Release);
         }
     }
 }
