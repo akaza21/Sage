@@ -1,8 +1,3 @@
-//! Lists and calendars of web pages.
-//!
-//! Chromium opens them as windows of their own, which are not in the picture Sage gets of a page.
-//! Sage reads the open field, draws the choices itself and gives the page the chosen one.
-
 use std::ops::Range;
 
 use gpui::{
@@ -28,10 +23,10 @@ const ROW_HEIGHT: f32 = 24.0;
 const LIST_HEIGHT: f32 = 312.0;
 const LIST_WIDTHS: (f32, f32) = (140.0, 420.0);
 const CALENDAR_WIDTH: f32 = 248.0;
+const DAYS_OF_A_YEAR: usize = 366;
 
 struct Row {
     label: String,
-    /// The option in the page, or nothing for the heading of a group.
     option: Option<usize>,
     is_off: bool,
     is_selected: bool,
@@ -124,15 +119,16 @@ impl PagePicker {
         })
     }
 }
-
-/// The value a field of this kind gets when `day` is chosen. A time that was typed stays.
-fn field_value(kind: &str, day: &Date, before: &str) -> Option<String> {
-    let format = match kind {
+fn day_format(kind: &str) -> &'static str {
+    match kind {
         "month" => "%Y-%m",
         "week" => "%G-W%V",
         _ => "%Y-%m-%d",
-    };
-    let day = day.format(format)?;
+    }
+}
+
+fn field_value(kind: &str, day: &Date, before: &str) -> Option<String> {
+    let day = day.format(day_format(kind))?;
     Some(if kind == "datetime-local" {
         let time = before.split_once('T').map_or("00:00", |(_, time)| time);
         format!("{day}T{time}")
@@ -141,20 +137,38 @@ fn field_value(kind: &str, day: &Date, before: &str) -> Option<String> {
     })
 }
 
-fn day_of(value: &str) -> Date {
-    let day = value.get(..10).unwrap_or(value);
-    let first_of_month = format!("{day}-01");
-    Date::Single(day.parse().or_else(|_| first_of_month.parse()).ok())
+fn days_of(kind: &str, value: &str) -> Date {
+    let value = value.get(..10).unwrap_or(value);
+    let new_year = value.get(..4).map(|year| format!("{year}-01-01"));
+    let Date::Single(Some(new_year)) = Date::Single(new_year.and_then(|day| day.parse().ok()))
+    else {
+        return Date::Single(None);
+    };
+    let is_in = |day: &_| {
+        Date::Single(Some(*day))
+            .format(day_format(kind))
+            .is_some_and(|day| day == value)
+    };
+    let mut days = std::iter::successors(Some(new_year), |day| day.tomorrow().ok())
+        .take(DAYS_OF_A_YEAR)
+        .skip_while(|day| !is_in(day))
+        .take_while(is_in);
+    let first = days.next();
+    Date::Range(first, days.last().or(first))
 }
 
 impl ChromiumSession {
+    pub(super) fn page(&self) -> (u64, Option<String>) {
+        (
+            self.audio.top_frame_nav_gen,
+            self.audio.last_top_url.clone(),
+        )
+    }
+
     pub(super) fn read_page_picker(&mut self) -> Result<Option<PagePicker>, CdpError> {
         let found = self.eval_in_isolated_world(&format!("({PICKER_JS})('read')"), true)?;
         Ok(PagePicker::parse(&found))
     }
-
-    /// Gives the open field its value, when one was chosen, and closes the window that
-    /// Chromium holds open for it.
     pub(super) fn answer_page_picker(
         &mut self,
         chosen: Option<&Value>,
@@ -193,19 +207,22 @@ impl BrowserPane {
         }
         was_open
     }
-
-    /// Shows the day of a date field that was just opened, or changed with the keyboard.
     pub(super) fn sync_picker_calendar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(picker) = self.page_picker.as_mut().filter(|picker| picker.is_new) else {
             return;
         };
         picker.is_new = false;
-        if let Choices::Day { value, limits, .. } = &picker.choices {
-            let [first, last] = [&limits[0], &limits[1]].map(|limit| day_of(limit).start());
+        if let Choices::Day {
+            value,
+            limits,
+            kind,
+        } = &picker.choices
+        {
+            let [first, last] = [&limits[0], &limits[1]].map(|limit| days_of(kind, limit));
+            let limits = Matcher::interval(first.start(), last.end());
             self.picker.calendar.update(cx, |calendar, cx| {
-                *calendar =
-                    CalendarState::new(window, cx).disabled_matcher(Matcher::interval(first, last));
-                calendar.set_date(day_of(value), window, cx);
+                *calendar = CalendarState::new(window, cx).disabled_matcher(limits);
+                calendar.set_date(Date::Single(days_of(kind, value).start()), window, cx);
             });
         }
     }
@@ -237,9 +254,6 @@ impl BrowserPane {
             self.answer_page_picker(json!(option), cx);
         }
     }
-
-    /// Handles a key while a list is open. The keys of a calendar go to the page, which moves
-    /// the day itself.
     pub(super) fn picker_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
         if event.keystroke.key == "escape" && self.close_page_picker() {
             cx.notify();

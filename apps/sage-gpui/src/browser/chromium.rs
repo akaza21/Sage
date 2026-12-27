@@ -82,7 +82,7 @@ pub(super) struct ChromiumSession {
     pub(super) find_frame_id: Option<String>,
     pub(super) find_world_id: Option<i64>,
     pub(super) console_subscribed: bool,
-    pub(super) shows_picker: bool,
+    pub(super) picker_page: Option<(u64, Option<String>)>,
     pub(super) pending_console: Vec<(String, String)>,
 }
 
@@ -136,7 +136,7 @@ impl ChromiumSession {
             dark_mode,
             screencast_active: false,
             frozen: false,
-            shows_picker: false,
+            picker_page: None,
             capture_count: Arc::default(),
             input_frame_due: None,
             last_title_poll: None,

@@ -33,7 +33,7 @@ async (ask, chosen) => {
   for (let tries = 0; isDate && !isOpen(field) && tries < 4; tries++) {
     await new Promise((resume) => setTimeout(resume, 25));
   }
-  if (!isOpen(field)) return null;
+  if (!isOpen(field) || getComputedStyle(field).appearance === 'base-select') return null;
   const box = field.getBoundingClientRect();
   const rect = [x + box.x, y + box.y, box.width, box.height];
   if (isDate) {

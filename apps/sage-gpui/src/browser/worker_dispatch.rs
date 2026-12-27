@@ -208,14 +208,19 @@ impl WorkerCtx {
         }
     }
 
+    pub(super) fn follow_picker(&self, s: &mut ChromiumSession) -> bool {
+        let has_moved = s.picker_page.as_ref().is_some_and(|at| *at != s.page());
+        !has_moved || self.read_picker(s, 0)
+    }
+
     fn read_picker(&self, s: &mut ChromiumSession, seq: u64) -> bool {
         if s.bus.asked_within(&s.session_id, Duration::from_secs(1)) {
             return true;
         }
         match s.read_page_picker() {
-            Ok(None) if !s.shows_picker => true,
+            Ok(None) if s.picker_page.is_none() => true,
             Ok(picker) => {
-                s.shows_picker = picker.is_some();
+                s.picker_page = picker.is_some().then(|| s.page());
                 self.ok(|b| b.page_picker = Some(picker))
             }
             Err(err) => self.unit(seq, Err(err)),
@@ -317,10 +322,10 @@ impl WorkerCtx {
             C::Key(spec) => {
                 let may_open = matches!(&*spec.key, "enter" | "space" | "down" | "up" | "f4");
                 self.input_frame(seq, dispatch_key(s, &spec))
-                    && (!(may_open || s.shows_picker) || self.read_picker(s, seq))
+                    && (!(may_open || s.picker_page.is_some()) || self.read_picker(s, seq))
             }
             C::AnswerPicker(chosen) => {
-                s.shows_picker = false;
+                s.picker_page = None;
                 self.input_frame(seq, s.answer_page_picker(chosen.as_ref()))
             }
             C::InsertText(text) => self.input_frame(seq, insert_text(s, &text)),

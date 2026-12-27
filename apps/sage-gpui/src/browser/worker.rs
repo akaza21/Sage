@@ -423,7 +423,7 @@ fn run_worker(
                 }
             }
         }
-        if !ok {
+        if !ok || !ctx.follow_picker(&mut session) {
             break;
         }
     }

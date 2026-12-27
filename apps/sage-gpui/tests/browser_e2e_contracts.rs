@@ -1287,7 +1287,12 @@ const CHOICES_PAGE: &str = "<title>ready</title><body style='margin:0'><style>se
 #[gpui::test]
 fn lists_calendars_and_file_windows_of_a_page_open_in_sage(cx: &mut TestAppContext) {
     let _chromium = claim_shared_chromium(cx);
-    let port = serve(|_, _| html(CHOICES_PAGE));
+    let port = serve(|path, _| match path {
+        "/leaves" => html(
+            "<title>leaves</title><select style='position:absolute;left:20px;top:20px;width:200px;height:24px' onmousedown=\"setTimeout(()=>location.href='/',1500)\"><option>One<option>Two</select>",
+        ),
+        _ => html(CHOICES_PAGE),
+    });
     let folder = TestTempDir::new("sage-page-choices");
     let files = ["a.txt", "b.txt"].map(|name| folder.join(name));
     for file in &files {
@@ -1343,6 +1348,13 @@ fn lists_calendars_and_file_windows_of_a_page_open_in_sage(cx: &mut TestAppConte
         Some(files.to_vec())
     });
     wait_for_title(vcx, &pane, "a.txt,b.txt");
+
+    load(vcx, &pane, &format!("http://127.0.0.1:{port}/leaves"));
+    wait_for_title(vcx, &pane, "leaves");
+    press(vcx, 60.0, 32.0);
+    picker(vcx, true);
+    wait_for_title(vcx, &pane, "ready");
+    picker(vcx, false);
 }
 
 #[gpui::test]

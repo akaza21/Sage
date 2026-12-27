@@ -1,5 +1,3 @@
-//! `Choose File` on a web page: Sage opens the system's window and hands over the chosen files.
-
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -12,8 +10,6 @@ use super::cdp_pipe::CdpPipeBus;
 use super::warm_start::WorkerOutbox;
 use crate::native_dialog::ask_for_paths;
 use crate::ui::toast;
-
-/// How long after a click or a key a page may open the window, as in Chromium.
 const AFTER_INPUT: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
@@ -59,8 +55,6 @@ impl BrowserPane {
     pub(super) fn note_person_input(&mut self) {
         self.file_window.input_at = Some(Instant::now());
     }
-
-    /// Only a page the person just used may ask, so an agent's click never opens a window.
     pub(super) fn open_file_chooser(
         &mut self,
         chooser: Option<FileChooser>,
