@@ -136,6 +136,27 @@ fn text_for_the_chat_beside_a_file_stays_in_its_draft(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_panel_comes_out_from_behind_a_chat_in_a_narrow_window(cx: &mut TestAppContext) {
+    let at = ProjectWithChat::new();
+    let (state, vcx) = open_window(&at, cx);
+    follow_link(&state, vcx);
+    vcx.simulate_resize(size(px(720.0), px(720.0)));
+    let toggle = |vcx: &mut VisualTestContext| {
+        state.update(vcx, |s, cx| s.toggle_terminal(cx));
+        draw(vcx);
+        vcx.debug_bounds("editor-panel").is_some()
+    };
+    assert!(toggle(vcx));
+    state.update(vcx, |s, cx| {
+        s.set_editor_chat_mode(EditorChatPopoverMode::Docked, cx);
+    });
+    draw(vcx);
+    assert!(vcx.debug_bounds("editor-panel").is_none());
+    assert!(toggle(vcx), "shown again");
+    assert!(!toggle(vcx), "closed");
+}
+
+#[gpui::test]
 fn a_request_to_start_another_agent_shows_in_folded_work(cx: &mut TestAppContext) {
     let at = ProjectWithChat::new();
     let (state, vcx) = open_window(&at, cx);
