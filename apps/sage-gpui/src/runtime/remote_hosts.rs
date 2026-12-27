@@ -9,6 +9,7 @@ use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use sage_acp_store::ListedThread;
 use sage_core::error::AppResult;
 use sage_core::time::now_millis;
 use sage_host_protocol::id::HostInstanceId;
@@ -39,6 +40,26 @@ impl BackendRuntime {
 
     pub fn list_remote_hosts(&self) -> AppResult<Vec<RemoteHostRecord>> {
         self.settings().list_remote_hosts()
+    }
+
+    pub(crate) fn kept_remote_threads(&self, iid: HostInstanceId) -> Vec<ListedThread> {
+        let kept = self.settings().remote_host_threads(&iid.to_string());
+        kept.unwrap_or_else(|error| {
+            tracing::warn!(%error, "the kept threads of a remote computer were not read");
+            Vec::new()
+        })
+    }
+
+    pub(crate) fn keep_remote_threads(&self, iid: HostInstanceId, threads: Vec<ListedThread>) {
+        let rt = self.clone();
+        self.tokio_handle().spawn_blocking(move || {
+            let kept = rt
+                .settings()
+                .save_remote_host_threads(&iid.to_string(), threads);
+            if let Err(error) = kept {
+                tracing::warn!(%error, "the threads of a remote computer were not kept");
+            }
+        });
     }
 
     pub fn remote_hosts_preferences(&self) -> AppResult<RemoteHostsPreferences> {

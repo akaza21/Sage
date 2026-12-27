@@ -373,7 +373,10 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Source Control no longer offers Ours, Theirs and Mark as Resolved in a remote project, nor to continue or abort a merge or rebase there, where Sage cannot do it yet. The buttons are dim and say why.
 - A finished thread of a remote computer keeps its new-result dot when the connection is cut, and loses it once you open the thread.
 - Threads of a remote computer whose state could not be read are tried again by themselves, and switching to a remote computer no longer reads all threads of this one again.
-- When a remote computer is connected again, an open chat that could not load does so by itself. While the connection is cut, the thread list keeps the last text it knows.
+- When a remote computer is connected again, its projects and an open chat that could not load do so by themselves. The new-result dot of a remote thread goes only once its chat has loaded. While the connection is cut, the thread list keeps the last text it knows.
+- The count in the search box, its messages and its answers cover the waiting threads of all computers, whichever one is chosen.
+- An answer still reaches its thread when you choose another computer in the seconds before it is sent. Before, it was lost.
+- Threads of a remote computer are listed as cached when Sage starts without the connection, up to 500 for each computer.
 
 ## [0.1.0] - Initial Architecture Milestone
 

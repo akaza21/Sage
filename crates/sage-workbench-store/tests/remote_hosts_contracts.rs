@@ -5,6 +5,7 @@
 //! 2. `promote_host_instance_id` atomically promotes pending hosts and deduplicates routes across SSH + Tailscale for matching `HostInstanceId`s.
 
 use sage_acp_protocol::access_mode::SessionAccessMode;
+use sage_acp_store::ListedThread;
 use sage_workbench_store::{
     IdleShutdownPolicy, MAX_REMOTE_HOSTS, RemoteHostArch, RemoteHostOsKind, RemoteHostRecord,
     RemoteHostRoute, RemoteHostSshTarget, RemoteHostSummaryCache, RemoteHostsPreferences,
@@ -94,6 +95,22 @@ fn remote_hosts_crud_bounds_and_promotion_dedupe_contract() {
         )
         .unwrap();
 
+    let threads: Vec<_> = (0..501_i64)
+        .map(|at| ListedThread {
+            project_id: "p".into(),
+            project_name: None,
+            thread_id: at.to_string(),
+            title: "A thread".into(),
+            updated_at: at,
+            pinned: false,
+            binding_id: None,
+            created_at: at,
+        })
+        .collect();
+    store
+        .save_remote_host_threads(&instance_id, threads)
+        .unwrap();
+
     for i in 1..MAX_REMOTE_HOSTS {
         store
             .upsert_remote_host(ssh_host(&format!("h-{i}"), &format!("Host {i}"), "h.local"))
@@ -118,8 +135,21 @@ fn remote_hosts_crud_bounds_and_promotion_dedupe_contract() {
     let loaded = reopened.get_remote_host(&instance_id).unwrap().unwrap();
     assert_eq!(loaded.os_kind, Some(RemoteHostOsKind::Linux));
     assert_eq!(loaded.cached_summary.unwrap().project_count, 3);
+    let kept = reopened.remote_host_threads(&instance_id).unwrap();
+    assert_eq!(kept.len(), 500);
+    assert_eq!(
+        kept.last().unwrap().thread_id,
+        "1",
+        "the oldest is left out"
+    );
     assert_eq!(reopened.remote_hosts_preferences().unwrap(), prefs);
     reopened.delete_remote_host(&instance_id).unwrap();
+    assert!(
+        reopened
+            .remote_host_threads(&instance_id)
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(
         reopened.list_remote_hosts().unwrap().len(),
         MAX_REMOTE_HOSTS - 1
