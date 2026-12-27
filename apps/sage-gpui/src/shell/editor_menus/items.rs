@@ -1,6 +1,6 @@
 use gpui::{Action, App, Entity, FocusHandle, SharedString, Window};
 use gpui_base::input::{AddCursorAbove, AddCursorBelow};
-use gpui_component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
+use gpui_component::input::{Copy, Cut, Paste, Redo, SelectAll, ShowCompletions, Undo};
 use sage_workbench_store::{EditorValue, UiTheme};
 
 use crate::editor::diff_tab::{NextChange, PreviousChange};
@@ -167,6 +167,7 @@ impl Contents<'_> {
                 self.action("Find in Files", SearchInFiles),
                 self.run("Replace in Files", EditorCommand::ReplaceInFiles),
             ],
+            vec![self.action("Trigger Suggest", ShowCompletions)],
         ]
     }
 

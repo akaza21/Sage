@@ -1,3 +1,4 @@
+use gpui_component::input::ShowCompletions;
 use sage_domain::chat::WorkbenchWindowMode::Editor;
 
 use super::{
@@ -57,6 +58,7 @@ commands! {
     "terminal-move-up-in-the-list", "Terminal: Move Up in the List",
         TerminalCommand::MoveUp, &[Editor];
     "terminal-rename", "Terminal: Rename", TerminalCommand::Rename, &[Editor];
+    "trigger-suggest", "Trigger Suggest", ShowCompletions, &[Editor], keys("alt-escape", "ctrl-space", CODE);
     "view-close-editor", "View: Close Editor", CloseEditorTab, &[Editor],
         other("ctrl-f4", OUTSIDE_TERMINAL), keys("cmd-w", "ctrl-w", "Workbench && !Terminal");
     "view-toggle-output", "View: Toggle Output", OutputCommand::Toggle, &[Editor],

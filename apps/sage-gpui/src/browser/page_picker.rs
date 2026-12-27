@@ -1,4 +1,5 @@
 use std::ops::Range;
+use std::time::Instant;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, IntoElement as _, KeyDownEvent,
@@ -9,8 +10,7 @@ use gpui_component::calendar::{Calendar, CalendarEvent, CalendarState, Date, Mat
 use gpui_component::scroll::ScrollableElement as _;
 use serde_json::{Value, json};
 
-use super::cdp_input::{KeyInputSpec, dispatch_key};
-use super::chromium::{CdpError, ChromiumSession, FrameSnapshot};
+use super::cdp_pipe::CommandReply;
 use super::worker::WorkerCommand;
 use super::{BrowserPane, EngineSurface};
 use crate::popover::{PopoverAnchor, popover_surface, render_popover_at};
@@ -18,7 +18,6 @@ use crate::theme::SagePalette;
 use crate::ui::{MenuRow, first_click, menu_caption};
 
 pub(super) const PICKER_ID: &str = "browser-page-picker";
-const PICKER_JS: &str = include_str!("page_picker.js");
 const ROW_HEIGHT: f32 = 24.0;
 const LIST_HEIGHT: f32 = 312.0;
 const LIST_WIDTHS: (f32, f32) = (140.0, 420.0);
@@ -42,6 +41,21 @@ enum Choices {
         limits: [String; 2],
         kind: String,
     },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PickerStep {
+    World,
+    Read,
+    Answer,
+}
+
+/// A question to the page about its open list or calendar that has no answer yet.
+pub(super) struct PickerAsk {
+    pub(super) step: PickerStep,
+    pub(super) id: u64,
+    pub(super) reply: CommandReply,
+    pub(super) since: Instant,
 }
 
 pub(super) struct PagePicker {
@@ -72,7 +86,7 @@ impl PickerView {
 }
 
 impl PagePicker {
-    fn parse(found: &Value) -> Option<Self> {
+    pub(super) fn parse(found: &Value) -> Option<Self> {
         let text = |value: &Value| {
             sage_acp_core::neutralized(value.as_str().unwrap_or_default(), true).into_owned()
         };
@@ -155,36 +169,6 @@ fn days_of(kind: &str, value: &str) -> Date {
         .take_while(is_in);
     let first = days.next();
     Date::Range(first, days.last().or(first))
-}
-
-impl ChromiumSession {
-    pub(super) fn page(&self) -> (u64, Option<String>) {
-        (
-            self.audio.top_frame_nav_gen,
-            self.audio.last_top_url.clone(),
-        )
-    }
-
-    pub(super) fn read_page_picker(&mut self) -> Result<Option<PagePicker>, CdpError> {
-        let found = self.eval_in_isolated_world(&format!("({PICKER_JS})('read')"), true)?;
-        Ok(PagePicker::parse(&found))
-    }
-    pub(super) fn answer_page_picker(
-        &mut self,
-        chosen: Option<&Value>,
-    ) -> Result<Option<FrameSnapshot>, CdpError> {
-        let ask = if chosen.is_some() { "choose" } else { "close" };
-        let call = format!("({PICKER_JS})('{ask}', {})", json!(chosen));
-        if self.eval_in_isolated_world(&call, true)? != true {
-            return super::cdp_input::finish_input(self, 40);
-        }
-        let escape = KeyInputSpec {
-            key: "escape".to_owned(),
-            text: None,
-            modifiers: 0,
-        };
-        dispatch_key(self, &escape)
-    }
 }
 
 impl BrowserPane {

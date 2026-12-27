@@ -29,7 +29,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{
-    AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable as _,
+    App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable as _,
     IntoElement, Pixels, Point, Render, Subscription, Task, Window,
 };
 use gpui_component::input::{InputEvent, InputState, TextareaState};
@@ -134,6 +134,7 @@ pub struct TerminalDock {
     pub(super) active_panel_tab: BottomPanelTab,
     last_mode: WorkbenchWindowMode,
     was_visible: bool,
+    terminal_was_shown: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -259,6 +260,7 @@ impl TerminalDock {
             active_panel_tab: BottomPanelTab::Terminal,
             last_mode,
             was_visible,
+            terminal_was_shown: was_visible,
             _subscriptions: vec![
                 key_sub,
                 focus_sub,
@@ -322,10 +324,10 @@ impl TerminalDock {
             self.leave_editor_mode(visible);
         }
         self.last_mode = mode;
-        let terminal_on_top =
-            mode == WorkbenchWindowMode::Agent || self.active_panel_tab == BottomPanelTab::Terminal;
-        if visible && terminal_on_top && (!self.was_visible || project_switched) {
-            let focus_after = !project_switched;
+        let terminal_shown = visible && self.terminal_on_top(cx);
+        let terminal_was_shown = std::mem::replace(&mut self.terminal_was_shown, terminal_shown);
+        if terminal_shown && (!terminal_was_shown || project_switched) {
+            let focus_after = !project_switched && !self.was_visible;
             if can_auto_start {
                 self.auto_start_session(focus_after, cx);
             }
@@ -342,6 +344,11 @@ impl TerminalDock {
         self.was_visible = visible;
         self.sync_problems_active(cx);
         cx.notify();
+    }
+
+    fn terminal_on_top(&self, cx: &App) -> bool {
+        self.active_panel_tab == BottomPanelTab::Terminal
+            || self.state.read(cx).window_mode == WorkbenchWindowMode::Agent
     }
 
     fn active_host_id(&self) -> HostId {
@@ -375,6 +382,10 @@ impl Render for TerminalDock {
                 self.active_panel_tab = BottomPanelTab::Terminal;
                 self.sync_problems_active(cx);
             }
+        }
+        let output_shown = self.was_visible && !self.terminal_on_top(cx) && self.output_on_top();
+        if output_shown && self.output_feed.is_none() {
+            self.follow_git_commands(window, cx);
         }
         self.return_focus_from_closed_menu(window, cx);
         let finds = std::mem::take(&mut self.pending_find_focus);

@@ -15,9 +15,8 @@ use super::LiveFrame;
 use super::cdp_input::KeyInputSpec;
 use super::dom_scripts::AutofillOutcome;
 use super::preview_fallback::BrowserNavError;
-use super::sandbox_selection::SelectionIntent;
 use super::target_handle::AdoptedPopupHandle;
-use super::viewport_hygiene::{ArtifactSandboxConfig, SandboxAnnotationMark};
+use super::viewport_hygiene::{ArtifactSandboxConfig, SandboxAnnotationMark, SelectionIntent};
 
 #[derive(Default)]
 pub(super) enum EngineSurface {

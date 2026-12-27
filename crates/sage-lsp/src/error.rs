@@ -27,6 +27,8 @@ pub enum LspError {
     Timeout { secs: u64 },
     #[error("LSP RPC error ({code}): {message}")]
     Rpc { code: i64, message: String },
+    #[error("{server} stopped while starting: {reason}")]
+    StoppedEarly { server: String, reason: String },
     #[error("process containment failed: {detail}")]
     Containment { detail: String },
     #[error("document exceeds LSP size limit ({bytes} > {limit} bytes)")]
@@ -37,6 +39,10 @@ pub enum LspError {
     ServerDisabled { server: &'static str },
     #[error("server {server} requires explicit user activation in OnDemand mode")]
     ActivationRequired { server: &'static str },
+    #[error(
+        "{server} finds no Cargo.toml here, so it would run this project's own code. Let it run project code first, then start it."
+    )]
+    PermissionNeeded { server: &'static str },
     #[error("binary for {server} not found")]
     BinaryNotFound { server: &'static str },
     #[error("server {server} is not running for workspace")]

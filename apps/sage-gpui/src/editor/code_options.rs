@@ -4,12 +4,9 @@ use std::cell::{Cell, RefCell};
 use std::hash::Hasher;
 use std::ops::Range;
 use std::rc::Rc;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
-use gpui::{
-    AnyElement, App, Context, Empty, Entity, Hsla, IntoElement as _, Pixels, SharedString, Window,
-    px,
-};
+use gpui::{App, Context, Entity, Hsla, Pixels, SharedString, Window, px};
 use gpui_component::ActiveTheme as _;
 use gpui_component::Rope;
 use gpui_component::input::{EditorState, RopeExt as _, TabSize};
@@ -20,9 +17,6 @@ pub(super) use sage_editor::{
     chunk_long_lines_for_display,
 };
 use sage_workbench_store::{EditorSettings, EditorValue};
-
-use crate::agent::render_calm_banner_strip;
-use crate::theme::SagePalette;
 
 const CHOSEN_FONTS: [(&str, &str); 4] = [
     ("cascadiaCode", "Cascadia Code"),
@@ -39,8 +33,8 @@ pub(super) struct CodeOptions {
     pub(super) tab_size: usize,
     pub(super) insert_spaces: bool,
     pub(super) change_bars: bool,
-    word_wrap: bool,
-    line_numbers: bool,
+    pub(super) word_wrap: bool,
+    pub(super) line_numbers: bool,
     pub(super) relative_numbers: bool,
     indent_guides: bool,
     whitespace: bool,
@@ -181,40 +175,46 @@ fn inspect_rope_large_file(rope: &Rope, hint_max_line: usize) -> LargeFileProfil
     LargeFileProfile::from_metrics(total_bytes, max_line)
 }
 
-pub(super) fn inspect_and_chunk_display(content: &str) -> (LargeFileProfile, Option<SharedString>) {
-    let profile = LargeFileProfile::inspect_str(content);
-    let display = profile.chunked_single_line.then(|| {
-        SharedString::from(chunk_long_lines_for_display(
-            content,
-            CHUNKED_DISPLAY_LINE_BYTES,
-        ))
-    });
-    (profile, display)
+#[derive(Clone)]
+pub(super) struct LockedText {
+    pub(super) text: SharedString,
+    line_starts: Arc<[usize]>,
 }
 
-pub(super) fn render_large_file_banner(
-    profile: LargeFileProfile,
-    palette: SagePalette,
-) -> Option<AnyElement> {
-    if !profile.plain_text {
-        return None;
+impl LockedText {
+    pub(super) fn line_starting_at(&self, row: usize) -> Option<usize> {
+        self.line_starts
+            .binary_search(&row)
+            .ok()
+            .map(|line| line + 1)
     }
-    let message = if profile.chunked_single_line {
-        format!(
-            "Large file: plain text — long lines exceed {} KiB and are wrapped into 4,096-byte display chunks (read-only) for smooth scrolling.",
-            MAX_SAFE_SINGLE_LINE_BYTES / 1024
-        )
-    } else {
-        "Large file: plain text — syntax highlighting and folding are disabled for responsiveness."
-            .to_owned()
-    };
-    Some(render_calm_banner_strip(
-        message,
-        palette.accent.opacity(0.30),
-        palette.accent.opacity(0.90),
-        Empty.into_any_element(),
-        &palette,
-    ))
+
+    pub(super) fn row_of_line(&self, line: usize) -> usize {
+        let last = self.line_starts.len().saturating_sub(1);
+        let line = line.saturating_sub(1).min(last);
+        self.line_starts.get(line).copied().unwrap_or_default()
+    }
+
+    pub(super) fn line_and_column(&self, rows: &Rope, row: usize, column: usize) -> (usize, usize) {
+        let line = self.line_starts.partition_point(|start| *start <= row);
+        let first = self.row_of_line(line);
+        let before: usize = (first..row)
+            .map(|row| rows.slice_line(row).chars().count())
+            .sum();
+        (line, before + column + 1)
+    }
+}
+
+pub(super) fn inspect_and_chunk_display(content: &str) -> (LargeFileProfile, Option<LockedText>) {
+    let profile = LargeFileProfile::inspect_str(content);
+    let display = profile.chunked_single_line.then(|| {
+        let chunked = chunk_long_lines_for_display(content, CHUNKED_DISPLAY_LINE_BYTES);
+        LockedText {
+            text: chunked.text.into(),
+            line_starts: chunked.line_starts.into(),
+        }
+    });
+    (profile, display)
 }
 
 #[derive(Default)]
@@ -304,7 +304,7 @@ pub(super) struct DiskSyncOutcome {
     pub(super) stat: Option<DiskFileStat>,
     pub(super) document: Option<EditorDocument>,
     pub(super) large_file: Option<LargeFileProfile>,
-    pub(super) display_override: Option<SharedString>,
+    pub(super) display_override: Option<LockedText>,
     pub(super) is_deleted: bool,
     pub(super) diff: Option<FileDiff>,
 }

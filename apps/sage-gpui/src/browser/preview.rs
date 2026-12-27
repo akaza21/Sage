@@ -11,8 +11,8 @@ use gpui_component::{scroll::ScrollableElement as _, v_flex};
 use crate::theme::SagePalette;
 
 use super::preview_fallback::render_browser_error_page;
-use super::sandbox_selection::SelectionIntent;
 use super::snapshot_surface::{frame_picture, render_blank_page, render_snapshot_surface};
+use super::viewport_hygiene::SelectionIntent;
 use super::{BrowserPane, EngineSurface, LiveFrame};
 
 pub(super) fn render_preview_surface(

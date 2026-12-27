@@ -124,7 +124,10 @@ impl TerminalDock {
         keystroke: &Keystroke,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !is_terminal_visible_in_ui(self.state.read(cx)) || runs_panel_command(keystroke, cx) {
+        if !is_terminal_visible_in_ui(self.state.read(cx))
+            || !self.terminal_on_top(cx)
+            || runs_panel_command(keystroke, cx)
+        {
             return false;
         }
         if keystroke.key.eq_ignore_ascii_case("escape")

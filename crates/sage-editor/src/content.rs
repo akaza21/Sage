@@ -107,15 +107,25 @@ fn floor_char_boundary(text: &str, mut index: usize) -> usize {
     index
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChunkedText {
+    pub text: String,
+    pub line_starts: Vec<usize>,
+}
+
 /// Splits physical lines exceeding `MAX_SAFE_SINGLE_LINE_BYTES` into UTF-8-aligned display
 /// chunks of at most `max_chunk_bytes` so UI text shaping never receives multi-megabyte lines.
-pub fn chunk_long_lines_for_display(text: &str, max_chunk_bytes: usize) -> String {
+pub fn chunk_long_lines_for_display(text: &str, max_chunk_bytes: usize) -> ChunkedText {
     let chunk_cap = max_chunk_bytes.max(1);
     let mut out = String::with_capacity(text.len() + text.len() / chunk_cap);
+    let mut line_starts = Vec::new();
+    let mut row = 0usize;
     for (idx, line) in text.split('\n').enumerate() {
         if idx > 0 {
             out.push('\n');
+            row += 1;
         }
+        line_starts.push(row);
         if line.len() <= MAX_SAFE_SINGLE_LINE_BYTES {
             out.push_str(line);
             continue;
@@ -124,6 +134,7 @@ pub fn chunk_long_lines_for_display(text: &str, max_chunk_bytes: usize) -> Strin
         while offset < line.len() {
             if offset > 0 {
                 out.push('\n');
+                row += 1;
             }
             let remaining = line.len() - offset;
             if remaining <= chunk_cap {
@@ -139,7 +150,10 @@ pub fn chunk_long_lines_for_display(text: &str, max_chunk_bytes: usize) -> Strin
             offset = end;
         }
     }
-    out
+    ChunkedText {
+        text: out,
+        line_starts,
+    }
 }
 
 pub(crate) fn reject_unsupported_content(content: &str) -> AppResult<()> {

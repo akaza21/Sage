@@ -10,10 +10,9 @@ use gpui::{App, Entity, EntityId, Task};
 use gpui_base::input::RopeExt as _;
 use gpui_component::Rope;
 use lsp_types::{
-    CompletionItem, CompletionResponse, CompletionTextEdit, DocumentChangeOperation,
-    DocumentChanges, GotoDefinitionResponse, Hover, HoverContents, Location, LocationLink,
-    MarkedString, MarkupContent, MarkupKind, OneOf, Position, Range, ShowDocumentParams, TextEdit,
-    WorkspaceEdit,
+    DocumentChangeOperation, DocumentChanges, GotoDefinitionResponse, Hover, HoverContents,
+    Location, LocationLink, MarkedString, MarkupContent, MarkupKind, OneOf, Position, Range,
+    ShowDocumentParams, TextEdit, WorkspaceEdit,
 };
 use sage_domain::editor::TextEncoding;
 use sage_domain::resource::ResourceRef;
@@ -274,44 +273,6 @@ pub(crate) fn utf16_range_to_char_range(rope: &Rope, range: Range) -> Range {
         utf16_position_to_char_position(rope, &range.start),
         utf16_position_to_char_position(rope, &range.end),
     )
-}
-
-fn convert_completion_item_utf16(rope: &Rope, item: &mut CompletionItem) {
-    if let Some(edit) = &mut item.text_edit {
-        match edit {
-            CompletionTextEdit::Edit(te) => {
-                te.range = utf16_range_to_char_range(rope, te.range);
-            }
-            CompletionTextEdit::InsertAndReplace(ire) => {
-                ire.insert = utf16_range_to_char_range(rope, ire.insert);
-                ire.replace = utf16_range_to_char_range(rope, ire.replace);
-            }
-        }
-    }
-    if let Some(extra) = &mut item.additional_text_edits {
-        for te in extra {
-            te.range = utf16_range_to_char_range(rope, te.range);
-        }
-    }
-}
-
-pub(crate) fn convert_completion_utf16(
-    rope: &Rope,
-    mut resp: CompletionResponse,
-) -> CompletionResponse {
-    match &mut resp {
-        CompletionResponse::Array(items) => {
-            for item in items {
-                convert_completion_item_utf16(rope, item);
-            }
-        }
-        CompletionResponse::List(list) => {
-            for item in &mut list.items {
-                convert_completion_item_utf16(rope, item);
-            }
-        }
-    }
-    resp
 }
 
 pub(crate) fn prepare_code_action_edits(

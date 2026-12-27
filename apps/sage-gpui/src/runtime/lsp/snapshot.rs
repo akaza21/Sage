@@ -9,9 +9,9 @@ use sage_core::sync::lock;
 use sage_domain::resource::ResourceRef;
 use sage_lsp::uri::workspace_root_key;
 use sage_lsp::{
-    DiagnosticCounts, DiagnosticsStore, LiveServerInfo, LspActivationMode, LspDownloadProgress,
-    LspPaths, ServerId, ServerKey, ServerOverride, ServerSpec, ToolKind, catalog, resolve_binary,
-    servers_for_path, spec_for,
+    DiagnosticCounts, DiagnosticsStore, InstallMethod, LiveServerInfo, LspActivationMode,
+    LspDownloadProgress, LspPaths, ServerId, ServerKey, ServerOverride, ServerSpec, ToolKind,
+    catalog, resolve_binary, servers_for_path, spec_for,
 };
 use sage_workbench_store::{EditorSettings, EditorValue, SettingsStore};
 
@@ -34,8 +34,21 @@ pub struct LspCatalogEntry {
     pub project_opted_in: bool,
     pub running: bool,
     pub starting: bool,
+    pub start_error: Option<String>,
     pub rss_bytes: Option<u64>,
     pub download: Option<LspDownloadState>,
+}
+
+impl LspCatalogEntry {
+    pub fn offers_install(&self) -> bool {
+        let is_missing = self.installed_path.is_none() || self.start_error.is_some();
+        is_missing
+            && !self.running
+            && matches!(
+                self.spec.install,
+                InstallMethod::GithubReleaseArchive { .. }
+            )
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -44,11 +57,21 @@ pub struct LspUiSnapshot {
     pub overrides: HashMap<ServerId, (Option<String>, bool)>,
     pub installed: HashMap<ServerId, (Option<PathBuf>, bool)>,
     pub starting: HashSet<ServerKey>,
+    pub start_errors: HashMap<ServerKey, String>,
+    pub rust_analyzer_error: Option<String>,
     pub project_opt_ins: HashSet<ServerKey>,
     pub downloads: HashMap<ServerId, LspDownloadState>,
 }
 
 impl LspUiSnapshot {
+    pub(super) fn set_installed(&mut self, id: ServerId, found: (Option<PathBuf>, bool)) {
+        self.installed.insert(id, found);
+        self.start_errors.retain(|key, _| key.server_id != id);
+        if id == ServerId::RustAnalyzer {
+            self.rust_analyzer_error = None;
+        }
+    }
+
     pub(super) fn from_startup(settings: &SettingsStore, paths: &LspPaths) -> Self {
         let mut overrides = HashMap::new();
         if let Ok(saved) = settings.lsp_server_overrides() {
@@ -324,6 +347,14 @@ pub(super) fn build_catalog_entry(
             .is_some_and(|k| snap.project_opt_ins.contains(k)),
         running: info.is_some(),
         starting: key.as_ref().is_some_and(|k| snap.starting.contains(k)),
+        start_error: key
+            .and_then(|k| snap.start_errors.get(&k))
+            .or(snap
+                .rust_analyzer_error
+                .as_ref()
+                .filter(|_| id == ServerId::RustAnalyzer))
+            .filter(|_| info.is_none())
+            .cloned(),
         rss_bytes: info.and_then(|i| i.rss_bytes),
         download: snap.downloads.get(&id).cloned(),
     }

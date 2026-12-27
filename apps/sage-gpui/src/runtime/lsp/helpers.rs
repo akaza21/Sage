@@ -9,7 +9,7 @@ use sage_core::sync::lock;
 use sage_lsp::uri::workspace_root_key;
 use sage_lsp::{
     DiagnosticSource, LspActivationMode, LspDownloadProgress, LspEvent, LspManager, LspPaths,
-    ServerId, ServerKey, StoredDiagnostic, canonical_uri_key, path_to_uri_in_roots,
+    ServerId, ServerKey, StoredDiagnostic, canonical_uri_key, check_program, path_to_uri_in_roots,
     uri_to_path_in_roots,
 };
 use tokio::sync::broadcast::{self, error::RecvError};
@@ -77,6 +77,7 @@ pub(super) fn spawn_manager_event_loop(
                                 let live = mgr.live_servers().await;
                                 update_snapshot(&snap, |s| {
                                     s.starting.remove(key);
+                                    s.start_errors.remove(key);
                                     s.live_servers = live;
                                 });
                             }
@@ -89,6 +90,11 @@ pub(super) fn spawn_manager_event_loop(
                                     key.clone(),
                                     message.clone(),
                                 ));
+                            }
+                            LspEvent::ServerNotStarted { key, reason } => {
+                                update_snapshot(&snap, |s| {
+                                    s.start_errors.insert(key.clone(), reason.clone());
+                                });
                             }
                             LspEvent::DiagnosticsUpdated { .. } => {}
                         }
@@ -296,13 +302,19 @@ pub(super) fn spawn_refresh_installed(
         Arc::clone(gate),
         tx.clone(),
     );
+    let handle = tokio.clone();
     tokio.spawn_blocking(move || {
         let overrides = lock(&snap).overrides.clone();
         let next = collect_installed_map(&paths, &overrides);
+        let stand_in = next
+            .get(&ServerId::RustAnalyzer)
+            .and_then(|(program, _)| handle.block_on(check_program(program.as_deref()?)).err())
+            .map(|err| err.to_string());
         let mut changed = false;
         update_snapshot(&snap, |s| {
-            if s.installed != next {
+            if s.installed != next || s.rust_analyzer_error != stand_in {
                 s.installed = next;
+                s.rust_analyzer_error = stand_in;
                 changed = true;
             }
         });

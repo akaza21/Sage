@@ -220,6 +220,9 @@ fn parse_find_result(val: &Value) -> FindResult {
     }
 }
 
+/// One world per frame: Chromium gives the same one back for the same name.
+pub(super) const ISOLATED_WORLD: &str = "sage-isolated";
+
 impl ChromiumSession {
     pub(super) fn ensure_isolated_world(&mut self) -> Result<i64, CdpError> {
         let frame_id = match self.audio.top_frame_id.clone() {
@@ -233,7 +236,7 @@ impl ChromiumSession {
         }
         let world = self.send_cdp(
             "Page.createIsolatedWorld",
-            json!({ "frameId": frame_id, "worldName": "sage-isolated" }),
+            json!({ "frameId": frame_id, "worldName": ISOLATED_WORLD }),
         )?;
         let ctx_id = world["executionContextId"]
             .as_i64()
