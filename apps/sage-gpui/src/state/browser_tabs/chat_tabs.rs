@@ -11,7 +11,8 @@ fn lasting_tab(lens: RightPaneLens) -> Option<RightPaneTab> {
         RightPaneLens::Files => Some(RightPaneTab::Files),
         RightPaneLens::Artifacts => Some(RightPaneTab::Artifacts),
         RightPaneLens::Terminal => Some(RightPaneTab::Terminal),
-        RightPaneLens::Browser(_) | RightPaneLens::Subagent(_) | RightPaneLens::NewTab => None,
+        RightPaneLens::Browser(id) => Some(RightPaneTab::WebPage(id)),
+        RightPaneLens::Subagent(_) | RightPaneLens::NewTab => None,
     }
 }
 
@@ -21,6 +22,7 @@ fn lens_of(tab: RightPaneTab) -> RightPaneLens {
         RightPaneTab::Files => RightPaneLens::Files,
         RightPaneTab::Artifacts => RightPaneLens::Artifacts,
         RightPaneTab::Terminal => RightPaneLens::Terminal,
+        RightPaneTab::WebPage(id) => RightPaneLens::Browser(id),
     }
 }
 

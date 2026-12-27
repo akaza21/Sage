@@ -125,4 +125,6 @@ fn tell_cancelled(bus: &CdpPipeBus, page: &str, field: i64) {
         "functionDeclaration": "function(){this.dispatchEvent(new Event('cancel',{bubbles:true}))}",
     });
     let _ = bus.send_command(Some(page), "Runtime.callFunctionOn", call);
+    let object = json!({ "objectId": node["object"]["objectId"] });
+    let _ = bus.send_command(Some(page), "Runtime.releaseObject", object);
 }

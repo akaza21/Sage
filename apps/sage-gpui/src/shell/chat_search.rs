@@ -179,10 +179,17 @@ fn unsent_matches(state: &WorkbenchState, needle: &str) -> Vec<ChatSearchHitRow>
         found.then(|| ChatSearchHitRow {
             updated_at: chat.updated_at.unwrap_or(0),
             snippet: extract_snippet(&text, needle).map(|text| format!("Not sent: {text}")),
-            ..hit_row(project, &chat.id, &named_by_text(&chat.title, &text))
+            ..hit_row(project, &chat.id, &chat.title)
         })
     };
     chats.filter_map(row).collect()
+}
+
+fn names_by_text(state: &WorkbenchState) -> HashMap<String, String> {
+    let chats = state.all_chat_containers().flat_map(|it| &it.rail_chats);
+    let nameless = chats.filter(|chat| display_chat_title(&chat.title) == "New chat");
+    let name = |chat: &AgentRailChat| named_by_text(&chat.title, &state.typed_text(&chat.id));
+    nameless.map(|chat| (chat.id.clone(), name(chat))).collect()
 }
 
 #[derive(Default)]
@@ -192,12 +199,14 @@ pub(super) struct ChatSearchState {
     pub(super) is_pending: bool,
     pub(super) searched: SearchedTexts,
     unsent: Vec<ChatSearchHitRow>,
+    names: HashMap<String, String>,
 }
 
 impl ChatSearchState {
     pub(super) fn begin(&mut self, state: &WorkbenchState, query: String) {
         let needle = query.trim().to_lowercase();
         self.unsent = unsent_matches(state, &needle);
+        self.names = names_by_text(state);
         let projects = state.all_chat_containers();
         let titles = projects.flat_map(|project| title_matches(project, &needle));
         self.results = self.with_unsent(titles);
@@ -220,6 +229,12 @@ impl ChatSearchState {
         &self,
         found: impl IntoIterator<Item = ChatSearchHitRow>,
     ) -> Vec<ChatSearchHitRow> {
-        best_first(one_per_chat(self.unsent.iter().cloned().chain(found)))
+        let mut rows = best_first(one_per_chat(self.unsent.iter().cloned().chain(found)));
+        for row in &mut rows {
+            if let Some(name) = self.names.get(&row.chat_id) {
+                row.title.clone_from(name);
+            }
+        }
+        rows
     }
 }

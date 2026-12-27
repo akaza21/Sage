@@ -57,10 +57,11 @@ impl WorkbenchState {
         named_by_text(&thread.title, &self.typed_text(&thread.thread_id))
     }
 
-    pub(crate) fn spoken_title(&self, thread: &ListedThread) -> String {
-        let (title, listed) = (display_chat_title(&thread.title), self.listed_title(thread));
-        if listed == title {
-            title
+    pub(crate) fn spoken_title(&self, row: &ThreadRow) -> String {
+        let title = display_chat_title(&row.thread.title);
+        let listed = self.listed_title(&row.thread);
+        if row.rail.is_some() || listed == title {
+            listed
         } else {
             format!("{title}, not sent: {listed}")
         }

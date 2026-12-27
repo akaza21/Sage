@@ -18,6 +18,7 @@ use sage_ui_model::{HarnessMark, TurnViewModel};
 
 use self::work::TurnWork;
 use super::super::{TurnErrorBannerProps, render_turn_error_banner};
+use super::approval_ui::ended_after_denial;
 use super::artifact_card::render_turn_artifact_cards;
 use super::display_prefs::should_collapse_turn_work;
 use super::error_format::{format_turn_error_for_turn_state, shows_terminal_banner};
@@ -30,6 +31,7 @@ use super::subagent_group::render_turn_subagents;
 use super::turn_ctx::TurnRenderCtx;
 use crate::state::SentPrompt;
 use crate::theme::{SagePalette, harness_mark};
+use crate::ui::words;
 
 pub(super) fn render_reply_author(
     agent: &HarnessDefinition,
@@ -159,6 +161,13 @@ pub(super) fn render_turn(
         let phase = ctx.shimmer_phase;
         let indicator = render_working_turn_indicator(slot_tag, &text, phase, palette);
         Some(indicator.into_any_element())
+    } else if ended_after_denial(turn) {
+        let text = "You denied this action, and the agent stopped.";
+        let line = words(12.5, palette.text_muted, text);
+        Some(
+            line.debug_selector(|| "ended-after-denial".into())
+                .into_any_element(),
+        )
     } else {
         None
     };
