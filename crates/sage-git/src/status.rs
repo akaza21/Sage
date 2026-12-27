@@ -309,8 +309,6 @@ pub async fn project_status(
     }
 }
 
-/// One change budget for the whole project. Conflicts of every root come first, because a person
-/// has to resolve them. What is left is shared so that no root with changes looks clean.
 fn share_change_budget(roots: &mut [RootRepositoryStatus]) {
     let count = |root: &RootRepositoryStatus, wanted: fn(Need) -> bool| {
         let needs = root.changes.iter().map(change_need);
@@ -343,7 +341,6 @@ fn share_change_budget(roots: &mut [RootRepositoryStatus]) {
     }
 }
 
-/// The smallest wishes are met in full, and the larger ones share the rest evenly.
 fn fair_shares(wanted: &[usize], mut budget: usize) -> Vec<usize> {
     let mut order: Vec<_> = (0..wanted.len()).collect();
     order.sort_by_key(|place| wanted[*place]);

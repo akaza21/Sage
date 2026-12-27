@@ -27,7 +27,6 @@ pub(super) use self::platform::HeldParent;
 const EDITABLE_READ_PROBE_BYTES: u64 = MAX_EDITABLE_BYTES + 1;
 const LONGEST_READ: Duration = Duration::from_secs(1);
 const BETWEEN_TRIES: Duration = Duration::from_millis(20);
-/// Leaves room for the rest of a temporary file's name, as names end at 255 bytes.
 const LONGEST_NAME_IN_TEMP: usize = 200;
 const BYTES_PER_MEBIBYTE: u64 = 1024 * 1024;
 

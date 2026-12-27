@@ -26,8 +26,6 @@ use sage_domain::{
 };
 use sage_workspace::{Workspace, detect_line_ending, directory_skip::protected_workspace_name};
 
-/// Windows-1252 Files whose replaced text is plain ASCII, by project, root, path
-/// and fingerprint: undoing the replace needs their encoding again.
 static WESTERN_NOW_ASCII: LazyLock<Mutex<HashSet<NotedKey>>> = LazyLock::new(Mutex::default);
 type NotedKey = (String, String, String, String);
 const MAX_NOTED: usize = 8192;

@@ -212,7 +212,6 @@ async fn prepare_index(
     })
 }
 
-/// Reads only what the commit adds to `known_tree`, so a large repository takes no longer.
 async fn refuse_missing_objects(
     workspace: &Workspace,
     tree_oid: &str,

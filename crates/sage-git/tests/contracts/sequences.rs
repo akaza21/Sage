@@ -1,5 +1,3 @@
-//! Continue goes on with a rebase or cherry-pick, or says what is in its way before it starts.
-
 use std::process::Command;
 
 use sage_core::error::AppResult;
@@ -9,7 +7,6 @@ use crate::support::{Repository, refusal};
 
 type Continue = fn(&Repository) -> AppResult<()>;
 
-/// `main` and `side` both changed `a.txt`, `side` in two commits.
 fn diverged() -> Repository {
     let repository = Repository::with(&[("a.txt", b"base\n"), ("b.txt", b"base\n")]);
     repository.git(&["branch", "side"]);

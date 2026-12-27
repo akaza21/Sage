@@ -1,5 +1,3 @@
-//! Files that the person told Git to ignore everywhere are no changes in Sage either.
-
 use std::process::Command;
 
 use sage_git::status;

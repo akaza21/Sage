@@ -116,7 +116,6 @@ pub(crate) fn mutation_paths(
         return Err(AppError::InvalidRequest(HAS_CONFLICT.into()));
     }
     let mut paths = vec![change.resource.relative_path.clone()];
-    // The old name of a staged rename has already left the index, and `git add` refuses it.
     let is_renamed_in_folder = matches!(change.worktree_status.as_str(), "renamed" | "copied");
     if let Some(original) = &change.original_resource
         && (action == GitFileMutationAction::Unstage || is_renamed_in_folder)

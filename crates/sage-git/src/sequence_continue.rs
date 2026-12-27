@@ -108,8 +108,6 @@ async fn has_conflicts(workspace: &Workspace) -> AppResult<bool> {
     Ok(!unmerged.stdout.is_empty() || unmerged.stdout_truncated)
 }
 
-/// Git keeps the choice to sign for the whole rebase, cherry-pick or revert, and it wins over
-/// `commit.gpgSign=false`. Sage's Git has no access to the keys, so it would stop halfway.
 async fn is_signed(workspace: &Workspace, sequence: Sequence) -> AppResult<bool> {
     let [merge, apply, options] = admin_paths(
         workspace,

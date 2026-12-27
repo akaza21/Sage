@@ -1,5 +1,3 @@
-//! Reads an image's pixel size from its header bytes.
-
 use gpui::ImageFormat;
 
 pub(crate) fn image_dimensions(format: ImageFormat, b: &[u8]) -> Option<(u32, u32)> {

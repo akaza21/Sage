@@ -177,8 +177,6 @@ pub(crate) fn parse_status(
     })
 }
 
-/// Which changes a cut list keeps first: a conflict must be resolved, and what is staged goes into
-/// the next commit.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Need {
     Conflict,
