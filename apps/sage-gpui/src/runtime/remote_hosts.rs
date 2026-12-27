@@ -159,6 +159,16 @@ impl BackendRuntime {
         out
     }
 
+    pub fn clear_failed_host_state(&self, host_id: &str) {
+        let mut transient = lock(&self.inner.remote_hosts.transient);
+        if matches!(
+            transient.get(host_id),
+            Some(HostConnectionState::Failed { .. })
+        ) {
+            transient.remove(host_id);
+        }
+    }
+
     pub fn host_connection_state(&self, host_id: &str) -> HostConnectionState {
         if let Some(entry) = lock(&self.inner.remote_hosts.sessions)
             .get(host_id)

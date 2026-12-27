@@ -16,7 +16,7 @@ use sage_host_protocol::rpc::RemoteDirEntry;
 
 use crate::loading::{SpinnerSize, render_spinner};
 use crate::state::{RemoteFolderPickerPurpose, RemoteFolderPickerRequest, WorkbenchState};
-use crate::ui::{ghost_icon_button, words};
+use crate::ui::{Labeled as _, ghost_icon_button, words};
 
 pub(crate) struct RemoteFolderPickerView {
     state: Entity<WorkbenchState>,
@@ -204,6 +204,7 @@ impl Render for RemoteFolderPickerView {
             list = list.child(
                 h_flex()
                     .id("remote-folder-up-row")
+                    .labeled("Parent folder")
                     .w_full()
                     .h(px(30.0))
                     .px(px(10.0))
@@ -236,6 +237,7 @@ impl Render for RemoteFolderPickerView {
                 list = list.child(
                     h_flex()
                         .id(SharedString::from(format!("remote-folder-row-{idx}")))
+                        .labeled(format!("Open folder {name}"))
                         .w_full()
                         .h(px(30.0))
                         .px(px(10.0))

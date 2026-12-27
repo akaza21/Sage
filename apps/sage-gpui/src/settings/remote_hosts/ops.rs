@@ -220,8 +220,12 @@ impl SettingsView {
         let rt = self.state.read(cx).runtime.clone();
         cx.spawn(async move |this, cx| {
             let res = rt.test_remote_host(rec).await;
+            if res.is_ok() {
+                rt.clear_failed_host_state(&host_id);
+            }
             let _ = this.update(cx, |view, cx| {
                 view.remote_hosts.busy_host_ids.remove(&host_id);
+                let ok = res.is_ok();
                 view.remote_hosts.feedback = Some(match res {
                     Ok(out) => (
                         false,
@@ -233,6 +237,9 @@ impl SettingsView {
                     ),
                 });
                 view.reload_remote_hosts_snapshot(cx);
+                if ok {
+                    view.sync_remote_hosts_to_state(cx);
+                }
                 cx.notify();
             });
         })

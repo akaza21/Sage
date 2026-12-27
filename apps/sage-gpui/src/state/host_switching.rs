@@ -12,9 +12,7 @@ use sage_acp_store::OpenRequest;
 use sage_host_protocol::id::{HostId, HostInstanceId};
 use sage_host_protocol::rpc::{RemoteBrowserTabState, ResyncSnapshot};
 
-use super::hosts::HostWorkspaceSnapshot;
 use super::remote_browser_mcp::RemoteBrowserLease;
-use super::repo_state_ops::empty_repo_status;
 use super::{RightPaneLens, WorkbenchState};
 
 impl WorkbenchState {
@@ -76,63 +74,8 @@ impl WorkbenchState {
                 }
             }
         }
+        self.ensure_thread_list(cx);
         cx.notify();
-    }
-
-    fn take_active_host_workspace(&mut self) -> HostWorkspaceSnapshot {
-        HostWorkspaceSnapshot {
-            projects: std::mem::take(&mut self.projects),
-            bootstrap_loaded: std::mem::replace(&mut self.bootstrap_loaded, false),
-            bootstrap_error: self.bootstrap_error.take(),
-            unscoped_chats: std::mem::take(&mut self.unscoped_chats),
-            active_project: self.active_project.take(),
-            active_chat_id: self.active_chat_id.take(),
-            split_chats: self.split_chats.take(),
-            harnesses: std::mem::take(&mut self.harnesses),
-            selected_harness_id: self.selected_harness_id.take(),
-            selected_model_id: self.selected_model_id.take(),
-            selected_effort: self.selected_effort.take(),
-            selected_access_mode: self.selected_access_mode.take(),
-            harness_models_cache: std::mem::take(&mut self.harness_models_cache),
-            chat_pages: std::mem::take(&mut self.chat_pages),
-            chat_load_errors: std::mem::take(&mut self.chat_load_errors),
-            repositories: std::mem::replace(&mut self.repositories, empty_repo_status()),
-            open_requests: std::mem::take(&mut self.open_requests),
-            thread_list: std::mem::take(&mut self.async_refresh.threads.list),
-            editor_tabs: std::mem::take(&mut self.editor_tabs),
-            active_editor_tab_id: self.active_editor_tab_id.take(),
-            editor_folders: std::mem::take(&mut self.editor_folders),
-            browser_tabs: std::mem::take(&mut self.browser_tabs),
-            chat_right_pane_tabs: std::mem::take(&mut self.chat_right_pane_tabs),
-            dirty_chat_pages: HashSet::new(),
-            rail_dirty: false,
-        }
-    }
-
-    fn restore_active_host_workspace(&mut self, snap: HostWorkspaceSnapshot) {
-        self.projects = snap.projects;
-        self.bootstrap_loaded = snap.bootstrap_loaded;
-        self.bootstrap_error = snap.bootstrap_error;
-        self.unscoped_chats = snap.unscoped_chats;
-        self.active_project = snap.active_project;
-        self.active_chat_id = snap.active_chat_id;
-        self.split_chats = snap.split_chats;
-        self.harnesses = snap.harnesses;
-        self.selected_harness_id = snap.selected_harness_id;
-        self.selected_model_id = snap.selected_model_id;
-        self.selected_effort = snap.selected_effort;
-        self.selected_access_mode = snap.selected_access_mode;
-        self.harness_models_cache = snap.harness_models_cache;
-        self.chat_pages = snap.chat_pages;
-        self.chat_load_errors = snap.chat_load_errors;
-        self.repositories = snap.repositories;
-        self.open_requests = snap.open_requests;
-        self.async_refresh.threads.list = snap.thread_list;
-        self.editor_tabs = snap.editor_tabs;
-        self.active_editor_tab_id = snap.active_editor_tab_id;
-        self.editor_folders = snap.editor_folders;
-        self.browser_tabs = snap.browser_tabs;
-        self.chat_right_pane_tabs = snap.chat_right_pane_tabs;
     }
 
     pub fn select_or_connect_saved_host(&mut self, host_id: String, cx: &mut Context<Self>) {
@@ -300,6 +243,12 @@ impl WorkbenchState {
             self.async_refresh.threads.all_changed();
             self.ensure_thread_list(cx);
         } else {
+            if matches!(
+                self.runtime.settings().notification_preference(),
+                Ok(sage_workbench_store::NotificationPreference::BackgroundTurns)
+            ) {
+                self.notify_finished_turns_for_host(target, &snap.bootstrap, cx);
+            }
             let entry = self.hosts.workspaces.entry_mut(target);
             entry.projects = snap.bootstrap.projects;
             entry.unscoped_chats = snap.bootstrap.unscoped_chats;

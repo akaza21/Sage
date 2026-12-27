@@ -168,6 +168,12 @@ impl ThreadList {
         self.replace(rows)
     }
 
+    pub fn cancel_in_flight_load(&mut self) {
+        if self.load.take().is_some() {
+            self.stale = Stale::All;
+        }
+    }
+
     fn replace(&mut self, mut rows: Vec<Arc<ThreadRow>>) -> bool {
         rows.sort_by(|a, b| {
             (b.settled_at, &b.thread.thread_id).cmp(&(a.settled_at, &a.thread.thread_id))

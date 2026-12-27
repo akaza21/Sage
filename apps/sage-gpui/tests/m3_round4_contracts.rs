@@ -631,10 +631,31 @@ fn remote_daemon_folder_browse_workspace_crud_search_diff_and_commit_contract() 
     );
     run_git(&repo_dir, &["merge", "--abort"]);
 
-    // Status loop check (`5063053301`): settle watcher events from `merge --abort`, then verify
-    // answering RepoStateChanged with cached Status (`refresh=false`) never loops.
+    // Status loop check (`5063053301`, `5064115382`): wait until no RepoStateChanged arrives for
+    // a 400ms quiet window (capped at 5s) so watcher events from `merge --abort` settle before
+    // counting, then verify answering RepoStateChanged with cached Status (`refresh=false`) stays <= 3.
     let mut ev_rx = remote_engine.subscribe();
-    std::thread::sleep(Duration::from_millis(250));
+    local_rt.tokio_handle().block_on(async {
+        let cap = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let remaining = cap.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            let quiet = remaining.min(Duration::from_millis(400));
+            match tokio::time::timeout(quiet, ev_rx.recv()).await {
+                Ok(Ok(seq))
+                    if matches!(
+                        seq.event,
+                        HostEvent::RepoStateChanged {
+                            project_id: Some(ref p)
+                        } if p == &pid
+                    ) => {}
+                Ok(Ok(_)) => {}
+                Err(_) | Ok(Err(_)) => break,
+            }
+        }
+    });
     while ev_rx.try_recv().is_ok() {}
     status_calls.store(0, Ordering::SeqCst);
     local_rt.tokio_handle().block_on(async {
@@ -904,4 +925,135 @@ fn round4_ux_states_open_requests_loaded_remote_picker_connecting_and_local_rail
     state.read_with(cx, |s, _| {
         assert_eq!(s.overlay, Some(ActiveOverlay::RemoteFolderPicker));
     });
+}
+
+#[gpui::test]
+fn round8_switch_during_thread_refresh_and_background_remote_turn_notification_contracts(
+    cx: &mut TestAppContext,
+) {
+    cx.background_executor.allow_parking();
+    let dir = temp_dir("r8");
+    let proj_dir = temp_dir("r8-proj");
+    let rt = BackendRuntime::open_in(dir.clone()).expect("open runtime");
+    let _guard = RuntimeGuard(rt.clone(), dir);
+
+    let boot = rt.create_project(&proj_dir).expect("create local project");
+    let pid = boot.project.expect("local project").id;
+    rt.settings()
+        .set_notification_preference(sage_workbench_store::NotificationPreference::BackgroundTurns)
+        .expect("enable background turn notifications");
+
+    let iid = HostInstanceId::new();
+    let remote = HostId::Remote(iid);
+    let rec = sample_record(iid, "Remote Dev");
+    rt.upsert_remote_host(rec).expect("upsert");
+
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    state.update(cx, |s, cx| {
+        s.refresh_host_registry();
+        s.reload_bootstrap();
+        // 1. Start a local thread-list refresh, then switch to remote IMMEDIATELY before it completes (`5064115373`).
+        s.ensure_thread_list(cx);
+        s.switch_host(remote, cx);
+    });
+    // Add a new local chat (renamed so it is not filtered as an untouched empty draft) while viewing remote.
+    let new_chat_id = rt.create_chat(&pid).expect("create local chat while away");
+    rt.rename_chat(&pid, &new_chat_id, "Added While Away")
+        .expect("rename local chat");
+    state.update(cx, |s, cx| {
+        s.switch_host(HostId::Local, cx);
+        s.reload_bootstrap();
+        s.ensure_thread_list(cx);
+    });
+    cx.background_executor.advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
+    state.read_with(cx, |s, _| {
+        assert!(
+            s.thread_list()
+                .rows()
+                .iter()
+                .any(|r| r.chat_ids.iter().any(|id| id == &new_chat_id)),
+            "switching back after mid-refresh host switch must not freeze thread list; expected {new_chat_id}"
+        );
+    });
+
+    // 2. Background remote resync bringing a newer finished_at triggers ONE notice, not two (`5064115385`).
+    let make_remote_boot = |finished_at: Option<i64>| sage_domain::project::BootstrapSnapshot {
+        projects: vec![sage_domain::project::ProjectListItem {
+            id: "rem-p1".into(),
+            name: "rem-proj".into(),
+            parent_path: None,
+            root_count: 1,
+            last_opened_at: 2_000,
+            rail_chats: vec![sage_domain::project::AgentRailChat {
+                id: "rem-c1".into(),
+                title: "Remote Turn".into(),
+                pinned: false,
+                position: 0,
+                status: None,
+                updated_at: Some(1_000),
+                finished_at,
+                last_binding_id: None,
+                active_subagent_count: 0,
+            }],
+            rail_archived: Vec::new(),
+        }],
+        ..Default::default()
+    };
+    let make_resync = |finished_at: Option<i64>| ResyncSnapshot {
+        bootstrap: make_remote_boot(finished_at),
+        open_requests: Vec::new(),
+        visible_pages: Vec::new(),
+        harnesses: Vec::new(),
+        repo_state: None,
+        active_browser_tabs: Vec::new(),
+        event_log_id: Uuid::new_v4(),
+        event_seq: 1,
+    };
+    // Seed initial remote snapshot (turn not finished yet) while staying on Local.
+    state.update(cx, |s, cx| {
+        s.apply_remote_resync_snapshot(iid, make_resync(None), cx);
+    });
+    cx.run_until_parked();
+    let before_toasts = state.read_with(cx, |s, _| {
+        s.toasts
+            .iter()
+            .filter(|t| t.message.contains("Remote Turn"))
+            .count()
+    });
+    assert_eq!(before_toasts, 0);
+
+    // Resync with finished_at = 2_000 -> must emit 1 notice.
+    state.update(cx, |s, cx| {
+        s.apply_remote_resync_snapshot(iid, make_resync(Some(2_000)), cx);
+    });
+    cx.run_until_parked();
+    let after_first = state.read_with(cx, |s, _| {
+        s.toasts
+            .iter()
+            .filter(|t| t.message.contains("Remote Turn"))
+            .count()
+    });
+    assert_eq!(
+        after_first, 1,
+        "remote resync finishing a turn while local is shown must emit exactly 1 notice"
+    );
+
+    // Repeat resync with the same finished_at = 2_000 -> must NOT emit a second notice.
+    state.update(cx, |s, cx| {
+        s.apply_remote_resync_snapshot(iid, make_resync(Some(2_000)), cx);
+    });
+    cx.run_until_parked();
+    let after_repeat = state.read_with(cx, |s, _| {
+        s.toasts
+            .iter()
+            .filter(|t| t.message.contains("Remote Turn"))
+            .count()
+    });
+    assert_eq!(
+        after_repeat, 1,
+        "repeat resync must not duplicate turn notice"
+    );
+
+    let _ = fs::remove_dir_all(&proj_dir);
 }

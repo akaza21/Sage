@@ -161,6 +161,9 @@ impl CommitGraph {
     fn end_row(&self, look: &Look, cx: &mut Cx) -> AnyElement {
         let p = look.palette;
         if let Some(problem) = &self.problem {
+            if problem.contains("not available for remote projects") {
+                return note_row(problem.clone(), p).px(px(8.0)).into_any_element();
+            }
             return side_bar_row("graph-try-again".into(), false, p)
                 .labeled(format!("{problem}. Try again."))
                 .px(px(8.0))
