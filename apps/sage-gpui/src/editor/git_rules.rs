@@ -14,6 +14,7 @@ pub(super) struct Resolution {
     pub(super) file: ResourceRef,
     pub(super) action: GitFileMutationAction,
     pub(super) version: &'static str,
+    pub(super) trash_name: &'static str,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

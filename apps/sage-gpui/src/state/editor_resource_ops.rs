@@ -105,6 +105,10 @@ impl WorkbenchState {
         self.host_os_kind(&self.hosts.active_host_id)
     }
 
+    pub fn trash_name(&self) -> &'static str {
+        sage_workspace::resource_trash::trash_name(self.active_host_os() == RemoteOsKind::Windows)
+    }
+
     pub fn active_editor_file(&self) -> Option<(&str, &ResourceRef)> {
         let active = self.active_editor_tab_id.as_ref()?;
         let tab = self.editor_tabs.iter().find(|tab| tab.id == *active)?;

@@ -44,7 +44,6 @@ use sage_remote_transport::session_wire::{
     BoxFuture, LengthPrefixedReader, LengthPrefixedWriter, TransportConnector, WireTransportStream,
 };
 use sage_remote_transport::ssh_transport::{read_ssh_wire_frame, write_ssh_wire_frame};
-use sage_ui_model::RailSessionStatus;
 use sage_workbench_store::{
     CleanupScope, IdleShutdownPolicy, RemoteHostOsKind, RemoteHostRecord, RemoteHostRoute,
     RemoteHostSshTarget, SavedThreadView,
@@ -361,6 +360,7 @@ fn surface_host_switchers_grouping_and_saved_view_contracts(cx: &mut TestAppCont
     assert!(vcx.debug_bounds("threads-host-local").is_some());
 
     click(vcx, "threads-as-board");
+    assert!(vcx.debug_bounds("lane-Not loaded").is_some());
     click(vcx, "threads-grouping");
     click(vcx, "threads-grouping-By host");
     assert!(vcx.debug_bounds("lane-host-local").is_some());
@@ -818,6 +818,35 @@ fn seed_turn(rt: &BackendRuntime, project: &str, chat: &str, binding: &str, stat
     .unwrap();
 }
 
+fn let_time_pass(cx: &mut TestAppContext) {
+    cx.executor().advance_clock(Duration::from_millis(100));
+    std::thread::sleep(Duration::from_millis(2));
+    cx.run_until_parked();
+}
+
+fn wait_for(
+    cx: &mut TestAppContext,
+    state: &gpui::Entity<WorkbenchState>,
+    what: &str,
+    ready: impl Fn(&WorkbenchState) -> bool,
+) {
+    let give_up = std::time::Instant::now() + Duration::from_secs(60);
+    cx.run_until_parked();
+    loop {
+        if state.read_with(cx, |s, _| ready(s)) {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < give_up,
+            "never happened: {what}"
+        );
+        let_time_pass(cx);
+    }
+    for _ in 0..40 {
+        let_time_pass(cx);
+    }
+}
+
 #[gpui::test]
 fn replies_and_new_threads_keep_the_agents_of_each_computer(cx: &mut TestAppContext) {
     cx.background_executor.allow_parking();
@@ -868,14 +897,6 @@ fn replies_and_new_threads_keep_the_agents_of_each_computer(cx: &mut TestAppCont
             rt.tokio_handle()
                 .block_on(rt.connect_test_remote_session(rec, conn))
                 .unwrap();
-            let settle = |cx: &mut TestAppContext| {
-                for _ in 0..40 {
-                    cx.run_until_parked();
-                    cx.executor().advance_clock(Duration::from_millis(100));
-                    std::thread::sleep(Duration::from_millis(2));
-                }
-            };
-
             let state = cx.new(|_| WorkbenchState::new(rt.clone()));
             state.update(cx, |s, cx| {
                 s.refresh_host_registry();
@@ -885,36 +906,37 @@ fn replies_and_new_threads_keep_the_agents_of_each_computer(cx: &mut TestAppCont
                 s.select_harness_for_chat(NEW_THREAD_KEY, "third".into(), cx);
                 s.apply_remote_resync_snapshot(iid, snap, cx);
             });
-            settle(cx);
-            state.read_with(cx, |s, _| {
-                let row = s.thread_of_chat(&chat).expect("listed from the start");
-                assert!(row.rail.is_some(), "its state is known before a new turn");
+            wait_for(cx, &state, "its state is known before a new turn", |s| {
+                s.thread_of_chat(&chat)
+                    .is_some_and(|row| row.rail.is_some())
             });
             if opened_before {
                 state.update(cx, |s, cx| s.switch_host(HostId::Remote(iid), cx));
-                settle(cx);
+                wait_for(cx, &state, "an agent of the remote is chosen", |s| {
+                    let agent = s.selection_for_chat(NEW_THREAD_KEY).harness_id;
+                    (remote_agents.iter()).any(|it| Some(&it.id) == agent.as_ref())
+                });
                 state.update(cx, |s, cx| {
                     assert_eq!(s.new_thread_target_gone(), None);
-                    let agent = s.selection_for_chat(NEW_THREAD_KEY).harness_id;
-                    assert!(
-                        remote_agents
-                            .iter()
-                            .any(|it| Some(&it.id) == agent.as_ref())
-                    );
+                    assert_eq!(s.trash_name(), "Trash", "the remote runs Linux");
                     s.choose_new_thread_project(Some(&far_project), cx);
                     s.select_chat(chat.clone(), cx);
                 });
-                settle(cx);
+                wait_for(cx, &state, "the chat opens", |s| {
+                    s.chat_pages.contains_key(&chat)
+                });
             }
             if opened_before && !stays_open {
                 let started_there = far.create_chat(&far_project).unwrap();
                 seed_turn(&far, &far_project, &started_there, "second-acp", "running");
                 state.update(cx, |s, cx| s.switch_host(HostId::Local, cx));
-                settle(cx);
+                wait_for(cx, &state, "the new thread is listed as running", |s| {
+                    let row = s.thread_of_chat(&started_there);
+                    row.is_some_and(|row| {
+                        s.listed_thread_status(row) == Some(sage_gpui::ui::Status::Running)
+                    })
+                });
                 state.read_with(cx, |s, _| {
-                    let row = s.thread_of_chat(&started_there).expect("listed at once");
-                    let status = row.rail.map(|rail| rail.status);
-                    assert_eq!(status, Some(RailSessionStatus::Working));
                     assert!(s.new_thread_project().is_none(), "no project was chosen");
                     let agent = s.selection_for_chat(NEW_THREAD_KEY).harness_id;
                     assert_eq!(agent.as_deref(), Some("third"));
@@ -927,17 +949,22 @@ fn replies_and_new_threads_keep_the_agents_of_each_computer(cx: &mut TestAppCont
                 s.selected_harness_id = Some("scripted".into());
                 s.reply_to_thread(&far_project, &chat, "Go on".into(), cx);
             });
-            settle(cx);
-            let sent: Vec<_> = (recorded.lock().unwrap().iter())
-                .filter_map(|request| match request {
-                    HostRequest::SendPrompt {
-                        chat_id,
-                        binding_id,
-                        ..
-                    } => Some((chat_id.clone(), binding_id.clone())),
-                    _ => None,
-                })
-                .collect();
+            let sent = || -> Vec<_> {
+                (recorded.lock().unwrap().iter())
+                    .filter_map(|request| match request {
+                        HostRequest::SendPrompt {
+                            chat_id,
+                            binding_id,
+                            ..
+                        } => Some((chat_id.clone(), binding_id.clone())),
+                        _ => None,
+                    })
+                    .collect()
+            };
+            wait_for(cx, &state, "the reply is sent or kept", |s| {
+                !sent().is_empty() || s.restored_drafts.contains_key(&chat)
+            });
+            let sent = sent();
             let kept = state.read_with(cx, |s, _| s.restored_drafts.get(&chat).cloned());
             if sends {
                 assert_eq!(sent, [(chat.clone(), "second-acp".into())]);

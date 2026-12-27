@@ -6,7 +6,6 @@ use gpui_component::{Disableable as _, IconName, Sizable as _, v_flex};
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::repository::FileChange;
 use sage_domain::resource::ResourceRef;
-use sage_workspace::resource_trash::TRASH_NAME;
 
 use crate::popover::bounds_tracker;
 use crate::shell::DismissOverlay;
@@ -61,6 +60,7 @@ impl ChangeRows<'_> {
                         file: file.clone(),
                         action,
                         version,
+                        trash_name: self.trash_name,
                     };
                     self.on_row_click(button, id, cx, move |rail, cx| {
                         rail.resolve_conflict(resolution.clone(), false, cx);
@@ -105,7 +105,7 @@ impl ChangeRows<'_> {
                     let (name, question) = (format!("{id}-disc"), id.to_owned());
                     let selector = name.clone();
                     let label = match (is_file, files.iter().all(|file| is_untracked(file))) {
-                        (true, true) => format!("Move to {TRASH_NAME}"),
+                        (true, true) => format!("Move to {}", self.trash_name),
                         (true, false) => "Discard Changes".into(),
                         (false, _) => "Discard Folder Changes".into(),
                     };
@@ -159,17 +159,18 @@ impl ChangeRows<'_> {
             1 => format!("1 {kind}file"),
             _ => format!("{files} {kind}files"),
         };
+        let trash = self.trash_name;
         let question = match (changed.len(), new.len()) {
-            (0, new) => format!("Move {} to the {TRASH_NAME}?", count(new, "new ")),
+            (0, new) => format!("Move {} to the {trash}?", count(new, "new ")),
             (changed, 0) => format!("Discard the changes in {}?", count(changed, "")),
             (changed, new) => format!(
-                "Discard the changes in {} and move {} to the {TRASH_NAME}?",
+                "Discard the changes in {} and move {} to the {trash}?",
                 count(changed, ""),
                 count(new, "new ")
             ),
         };
         let label = if changed.is_empty() {
-            format!("Move to {TRASH_NAME}")
+            format!("Move to {trash}")
         } else {
             "Discard".into()
         };
