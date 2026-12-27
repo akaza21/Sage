@@ -127,8 +127,10 @@ pub(super) fn extract_grid_snapshot(
             let mut flags = cell.flags & shown_flags;
             flags.set(CellFlags::DIM, flags.contains(CellFlags::DIM) && !is_cursor);
             let ch = cell_text(cell);
-            let is_blank =
-                ch == ' ' && !flags.intersects(CellFlags::UNDERLINE | CellFlags::STRIKEOUT);
+            let marks = cell.zerowidth().into_iter().flatten().copied();
+            let is_blank = ch == ' '
+                && cell.zerowidth().is_none_or(<[char]>::is_empty)
+                && !flags.intersects(CellFlags::UNDERLINE | CellFlags::STRIKEOUT);
             match &mut text {
                 Some(last)
                     if !is_blank
@@ -137,12 +139,13 @@ pub(super) fn extract_grid_snapshot(
                         && (last.color, last.flags) == (color, flags) =>
                 {
                     last.text.push(ch);
+                    last.text.extend(marks);
                     last.span.width += 1;
                 }
                 text => {
                     let next = (!is_blank).then(|| GridTextRun {
                         span,
-                        text: ch.to_string(),
+                        text: std::iter::once(ch).chain(marks).collect(),
                         color,
                         flags,
                     });

@@ -170,6 +170,9 @@ impl TerminalDock {
             Ok(tab_id) => tab_id,
             Err(limit) => {
                 self.refuse(limit, true);
+                self.state.update(cx, |state, _| {
+                    state.toasts.retain(|told| told.message != limit.message());
+                });
                 return toast(&self.state, limit.message(), false, cx);
             }
         };

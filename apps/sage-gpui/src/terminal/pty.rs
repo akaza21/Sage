@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
 use sage_core::sync::lock;
@@ -27,6 +28,7 @@ use super::remote_pty::{
 
 const OUTPUT_CHANNEL_CAP: usize = 64;
 const COMMAND_CHANNEL_CAP: usize = 64;
+const INPUT_PAUSE: Duration = Duration::from_millis(20);
 const HOME_TERMINAL_ROOT_ID: &str = "sage-home-root";
 
 enum PtyCommand {
@@ -91,7 +93,6 @@ impl ShellAccess {
         let mut rest = text.as_ref();
         while !rest.is_empty() {
             let (chunk, tail) = rest.split_at(clip_utf8(rest, INPUT_BYTES).len());
-            rest = tail;
             match self
                 .runtime
                 .engine()
@@ -99,8 +100,9 @@ impl ShellAccess {
                 .write_input(self, &self.scope, handle, chunk)
                 .await
             {
-                Ok(()) => {}
-                Err(TerminalError::Ended) => return,
+                Ok(()) => rest = tail,
+                Err(TerminalError::Busy) => tokio::time::sleep(INPUT_PAUSE).await,
+                Err(TerminalError::Ended | TerminalError::UnknownSession) => return,
                 Err(error) => {
                     toast_write_error(&self.runtime, error);
                     return;

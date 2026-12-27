@@ -105,6 +105,7 @@ pub struct TerminalDock {
     pub(super) status: Option<TerminalStatus>,
     viewport_size: GridSize,
     viewport_geom: Rc<Cell<ViewportGeometry>>,
+    scroll_rest: f32,
     pub(super) selecting: bool,
     pub(super) drag_select_pos: Option<Point<Pixels>>,
     pub(super) autoscroll_task: Option<Task<()>>,
@@ -114,6 +115,7 @@ pub struct TerminalDock {
     pub(super) find_input: Entity<InputState>,
     pub(super) find_matches: Vec<TerminalFindMatch>,
     pub(super) find_active_idx: usize,
+    pub(super) found_in: Option<usize>,
     pub(super) find_refresh_pending: bool,
     pub(super) pending_find_focus: bool,
     pub(super) renaming_tab: Option<usize>,
@@ -231,6 +233,7 @@ impl TerminalDock {
                 bounds: Bounds::default(),
                 cell,
             })),
+            scroll_rest: 0.0,
             selecting: false,
             drag_select_pos: None,
             autoscroll_task: None,
@@ -240,6 +243,7 @@ impl TerminalDock {
             find_input,
             find_matches: Vec::new(),
             find_active_idx: 0,
+            found_in: None,
             find_refresh_pending: false,
             pending_find_focus: false,
             renaming_tab: None,
@@ -386,6 +390,9 @@ impl Render for TerminalDock {
         let output_shown = self.was_visible && !self.terminal_on_top(cx) && self.output_on_top();
         if output_shown && self.output_feed.is_none() {
             self.follow_git_commands(window, cx);
+        }
+        if self.find_open && self.found_in != self.active_tab_id() {
+            self.refresh_find_matches(true, cx);
         }
         self.return_focus_from_closed_menu(window, cx);
         let finds = std::mem::take(&mut self.pending_find_focus);
