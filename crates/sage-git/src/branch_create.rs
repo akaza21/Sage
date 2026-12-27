@@ -45,6 +45,7 @@ pub async fn switch_to_new_branch(
             "There is already a branch “{requested}”"
         )));
     }
+    let start = from.map(|from| format!("refs/heads/{from}"));
     let mut args = vec!["switch", "-q", "--no-track", "-c", requested];
     if let Some(from) = from {
         if !has_local_branch(workspace, from).await? {
@@ -52,8 +53,8 @@ pub async fn switch_to_new_branch(
                 "There is no branch “{from}” any more."
             )));
         }
-        args.push(from);
     }
+    args.extend(start.as_deref());
     let switched = switch(workspace, &args, from.unwrap_or(requested)).await;
     if matches!(
         switched,

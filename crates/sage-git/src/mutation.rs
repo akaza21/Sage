@@ -119,7 +119,7 @@ pub(crate) fn mutation_paths(
     // The old name of a staged rename has already left the index, and `git add` refuses it.
     let is_renamed_in_folder = matches!(change.worktree_status.as_str(), "renamed" | "copied");
     if let Some(original) = &change.original_resource
-        && (action != GitFileMutationAction::Stage || is_renamed_in_folder)
+        && (action == GitFileMutationAction::Unstage || is_renamed_in_folder)
     {
         validate_resource_identity(workspace, original)?;
         paths.push(original.relative_path.clone());
@@ -158,10 +158,7 @@ pub(crate) fn mutation_paths(
             if !matches!(
                 change.worktree_status.as_str(),
                 "modified" | "typeChanged" | "deleted"
-            ) || change.index_status == "renamed"
-                || change.index_status == "copied"
-                || change.original_resource.is_some()
-            {
+            ) {
                 return Err(AppError::InvalidRequest(
                     "resource worktree change cannot be safely discarded".into(),
                 ));

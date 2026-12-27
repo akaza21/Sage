@@ -13,6 +13,7 @@ use sage_git::remote_transport::{push_listed_remote, sync_listed_remote};
 use sage_git::{
     MAX_STATUS_CHANGES,
     batch::{mutate_all, mutate_paths, stage_all_to_commit},
+    branch_create::switch_to_new_branch,
     commit::commit_staged,
     mutation::mutate_file,
 };
@@ -211,15 +212,20 @@ fn stage_unstage_discard_and_commit_round_trip() {
 }
 
 #[test]
-fn a_renamed_file_that_is_edited_again_can_be_staged() {
+fn a_renamed_file_that_is_edited_again_can_be_staged_and_discarded() {
     let repository = Repository::with(&[("old.txt", b"one\ntwo\nthree\nfour\nfive\n")]);
     let ws = &repository.workspace;
     repository.git(&["mv", "old.txt", "new.txt"]);
+    repository.write("new.txt", "gone\n");
+    let edited = resource("new.txt");
+    repository.run(mutate_file(ws, &edited, Discard)).unwrap();
+    assert_eq!(repository.status(), "R  old.txt -> new.txt\n");
+    assert_eq!(repository.read("new.txt"), "one\ntwo\nthree\nfour\nfive\n");
     for (number, stage) in ["file", "all"].into_iter().enumerate() {
         repository.write("new.txt", format!("one\ntwo\nthree\nfour\n{number}\n"));
         assert_eq!(repository.status(), "RM old.txt -> new.txt\n");
         match stage {
-            "file" => repository.run(mutate_file(ws, &resource("new.txt"), Stage)),
+            "file" => repository.run(mutate_file(ws, &edited, Stage)),
             _ => repository.run(mutate_all(ws, Stage)).map(|_| ()),
         }
         .unwrap();
@@ -239,7 +245,32 @@ fn names_that_only_git_allows_do_not_hide_the_repository() {
     let status = repository.run(sage_git::status(&repository.workspace));
     let status = status.unwrap();
     assert_eq!(status.branches, ["main", "v1"]);
+    repository.git(&["commit", "-q", "--allow-empty", "-m", "newer"]);
+    repository.git(&["branch", "-f", "v1"]);
+    let made = switch_to_new_branch(&repository.workspace, "from-v1", Some("v1"));
+    repository.run(made).unwrap();
+    assert_eq!(repository.git(&["log", "-1", "--format=%s"]), "newer\n");
     assert_eq!(status.remotes, ["origin"]);
+}
+
+#[test]
+fn a_repository_with_long_commit_ids_works_like_any_other() {
+    let repository = Repository::unborn();
+    let ws = &repository.workspace;
+    fs::remove_dir_all(repository.path(".git")).unwrap();
+    repository.git(&["init", "-q", "-b", "main", "--object-format=sha256"]);
+    for config in [["user.name", "Test"], ["user.email", "test@example.com"]] {
+        repository.git(&["config", config[0], config[1]]);
+    }
+    for subject in ["first", "second"] {
+        repository.write("a.txt", subject);
+        repository.run(mutate_all(ws, Stage)).unwrap();
+        repository.run(commit_staged(ws, subject)).unwrap();
+    }
+    let status = repository.run(sage_git::status(ws)).unwrap();
+    let recent = status.recent_commits.iter();
+    let subjects: Vec<_> = recent.map(|commit| commit.subject.as_str()).collect();
+    assert_eq!(subjects, ["second", "first"]);
 }
 
 #[cfg(unix)]

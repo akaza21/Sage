@@ -99,8 +99,6 @@ pub fn is_unstaged(c: &FileChange) -> bool {
 
 pub fn is_safe_discard(c: &FileChange) -> bool {
     !is_conflicted(c)
-        && c.original_resource.is_none()
-        && !matches!(c.index_status.as_str(), "renamed" | "copied")
         && matches!(
             c.worktree_status.as_str(),
             "modified" | "typeChanged" | "deleted"
