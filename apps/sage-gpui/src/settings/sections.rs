@@ -247,7 +247,7 @@ pub(super) fn render_appearance(
         appearance_switch(
             "ui-show-context-usage",
             "Context & Quota Indicator",
-            "Display the context window usage ring next to the composer send button.",
+            "Display the context window usage ring beside the model button of the message box.",
             app.show_context_usage,
             |app| app.show_context_usage = !app.show_context_usage,
         ),

@@ -359,7 +359,8 @@ impl WorkbenchView {
                 self.restore_focus_before_terminal(window, cx);
             }
         } else if find_closed && overlay.is_none() {
-            window.focus(&self.focus_handle, cx);
+            let place = self.usual_place(cx);
+            window.focus(&place.unwrap_or_else(|| self.focus_handle.clone()), cx);
         }
         if composer_focus_seq != last.composer_focus_seq
             && mode != WorkbenchWindowMode::Surface

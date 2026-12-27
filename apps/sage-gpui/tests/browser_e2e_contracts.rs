@@ -1066,6 +1066,19 @@ fn a_page_its_workers_and_its_popups_show_one_identity(cx: &mut TestAppContext) 
     let frame = vcx.debug_bounds("browser-live-frame").unwrap();
     click_at(vcx, frame.origin + point(px(80.), px(40.)));
     wait_for(vcx, "popup", |_| has("/popup"));
+    let tabs = |vcx: &mut VisualTestContext| {
+        state.read_with(vcx, |s, _| {
+            s.browser_tabs.iter().map(|tab| tab.id).collect::<Vec<_>>()
+        })
+    };
+    wait_for(vcx, "the popup's tab", |vcx| !tabs(vcx).is_empty());
+    let popup = RightPaneLens::Browser(tabs(vcx)[0]);
+    state.update(vcx, |s, cx| s.close_right_pane_tab(popup, cx));
+    let closed = Instant::now();
+    wait_for(vcx, "a late word from the closed tab", |_| {
+        closed.elapsed() > Duration::from_secs(1)
+    });
+    assert_eq!(tabs(vcx), Vec::<u64>::new(), "a closed tab stays closed");
     let desktop = {
         let seen = seen.lock().unwrap();
         for name in [

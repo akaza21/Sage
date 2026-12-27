@@ -1415,6 +1415,35 @@ fn a_thread_that_is_not_loaded_reports_all_its_chats(cx: &mut TestAppContext) {
     assert_eq!(result(cx).as_deref(), Some("Third"));
 }
 
+#[gpui::test]
+fn a_thread_that_ended_without_an_answer_says_how_and_not_its_older_answer(
+    cx: &mut TestAppContext,
+) {
+    let (_folder, rt, project) = open_project();
+    let ends = [
+        ("failed", Status::Failed, "Could not finish the turn"),
+        ("cancelled", Status::Interrupted, "Stopped"),
+    ];
+    let chats = ends.map(|(state, ..)| {
+        let chat = rt.create_chat(&project).unwrap();
+        let ids = seed_turn(&rt, &project, &chat, state, 20);
+        seed_item(&rt, &chat, &ids, "completed", RESULT, 10);
+        chat
+    });
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    state.update(cx, |s, cx| {
+        s.ensure_threads(chats.iter().map(|chat| (&*project, &**chat)), cx);
+    });
+    cx.run_until_parked();
+    state.update(cx, |s, _| {
+        for (chat, (_, status, line)) in chats.iter().zip(ends) {
+            let result = s.thread_summary(chat).unwrap().result.as_ref().unwrap();
+            assert_eq!(s.thread_status(chat), Some(status));
+            assert_eq!(result.text, line);
+        }
+    });
+}
+
 struct NotchBench<'a> {
     rt: BackendRuntime,
     project: String,

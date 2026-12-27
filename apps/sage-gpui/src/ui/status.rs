@@ -30,8 +30,8 @@ impl Status {
             Some(RailSessionStatus::Working) => Self::Running,
             _ if done => Self::Done,
             Some(RailSessionStatus::Failed) => Self::Failed,
-            Some(RailSessionStatus::Interrupted) => Self::Interrupted,
-            Some(RailSessionStatus::Idle | RailSessionStatus::Complete) | None => Self::Review,
+            Some(RailSessionStatus::Interrupted | RailSessionStatus::Idle) => Self::Interrupted,
+            Some(RailSessionStatus::Complete) | None => Self::Review,
         }
     }
 

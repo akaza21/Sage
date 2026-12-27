@@ -2043,7 +2043,8 @@ fn a_quick_drag_quotes_all_the_words_and_knows_which_ones_they_are(cx: &mut Test
     let said = vec![(None, says(TextRole::Assistant, answer))];
     let answered = turn(&page, 1, TurnState::Completed, said);
     page.turns = BoundedVec::new("turns", vec![answered]).unwrap();
-    let (_state, vcx) = show_chat(cx, rt, page);
+    let chat = page.chat_id.as_str().to_owned();
+    let (state, vcx) = show_chat(cx, rt, page);
     let text = vcx.debug_bounds("md-primary-item-1-0").unwrap();
     let mut quoted = Vec::new();
     for y in (4..f32::from(text.size.height) as i32).step_by(6) {
@@ -2074,6 +2075,38 @@ fn a_quick_drag_quotes_all_the_words_and_knows_which_ones_they_are(cx: &mut Test
     quoted.dedup();
     let places = [0, 2, 3, 1].map(|nth| ("Made both files.".to_owned(), Some(nth)));
     assert_eq!(quoted, places);
+
+    let typed = |vcx: &mut VisualTestContext, text: &str| {
+        settle(vcx);
+        vcx.simulate_input(text);
+        settle(vcx);
+        state.read_with(vcx, |s, _| s.composer_drafts.get(&chat).cloned())
+    };
+    vcx.simulate_keystrokes("escape");
+    settle(vcx);
+    assert!(vcx.debug_bounds("chat-primary-sel-comment").is_none());
+    assert_eq!(typed(vcx, "why").as_deref(), Some("why"));
+    vcx.simulate_mouse_down(
+        text.origin + point(px(1.0), px(4.0)),
+        gpui::MouseButton::Left,
+        Modifiers::none(),
+    );
+    vcx.simulate_mouse_move(
+        text.origin + point(px(400.0), px(4.0)),
+        Some(gpui::MouseButton::Left),
+        Modifiers::none(),
+    );
+    settle(vcx);
+    vcx.simulate_mouse_up(
+        text.origin + point(px(400.0), px(4.0)),
+        gpui::MouseButton::Left,
+        Modifiers::none(),
+    );
+    settle(vcx);
+    click(vcx, "chat-primary-sel-comment");
+    vcx.simulate_input("a note");
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(typed(vcx, " so").as_deref(), Some("why so"));
 }
 
 #[gpui::test]

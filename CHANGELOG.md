@@ -115,6 +115,14 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Closing a browser tab that a link opened closes it. Before, a tab with "This site can't be reached" could take its place.
+- `Ctrl+W` closes a browser tab that a link just opened, without a click in the page first.
+- A thread that you stopped is called Interrupted in Threads, Now and the sidebar, and no longer waits in the Inbox for a review.
+- A thread whose last turn ended without an answer says how it ended. Before, Threads and Now showed the answer of an older turn.
+- After saving or closing a comment, `Ask Sage`, `Escape` on a selection, and closing Find in chat, the next letters go into the message box. Before, they were lost.
+- A question with choices and a text field no longer keeps a choice marked when your own text is what gets sent.
+- Now hides the numbers of the answers while you write in its message box, where a number is only text.
+- Archived chats in Settings > Data go by their plain names, as everywhere else.
 - Lines of a list no longer jump to heading size while an answer is written.
 - Very long answers with links, TOML, JSON or HTML in them scroll and type as fast as other long answers.
 - A comment on a very large selection no longer slows down scrolling and typing while its card is open.

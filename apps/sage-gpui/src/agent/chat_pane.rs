@@ -329,9 +329,13 @@ impl Render for ChatPane {
             .id(SharedString::from(format!("chat-pane-{slot_tag}")))
             .debug_selector(move || format!("chat-pane-{slot_tag}"))
             .size_full()
-            .on_action(cx.listener(|t, _: &crate::shell::DismissOverlay, _, cx| {
-                t.dismiss_rewind_menu_overlay(cx);
-            }))
+            .on_action(
+                cx.listener(|t, _: &crate::shell::DismissOverlay, window, cx| {
+                    if !t.dismiss_selection(window, cx) {
+                        t.dismiss_rewind_menu_overlay(cx);
+                    }
+                }),
+            )
             .on_click(move |_, w, cx| {
                 handle_pane_focus_click(&st, cid.as_deref(), slot_tag, &comp, w, cx);
             })

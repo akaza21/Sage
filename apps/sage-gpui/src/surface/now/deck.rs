@@ -146,7 +146,7 @@ impl NowPage {
             return;
         }
         if let Some(front) = &front {
-            let shows_numbers = !self.numbers_off;
+            let shows_numbers = self.shows_numbers();
             front.update(cx, |card, cx| card.came_to_front(shows_numbers, cx));
         }
         if before

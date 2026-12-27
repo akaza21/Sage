@@ -13,7 +13,7 @@ use sage_acp_protocol::permissions::PermissionDecision;
 
 use super::ChatPane;
 pub use super::approval::build_user_input_answers;
-use super::approval::resolve_permission_clearing;
+use super::approval::{resolve_permission_clearing, text_replaces_choice};
 use super::approval_ui::{pending_question, pending_question_for_chat, render_question_url_row};
 use super::request_answers::{Offer, one_step_question};
 use super::request_frame::{
@@ -91,9 +91,13 @@ impl ChatPane {
                 }
                 input
             });
-            let sub = cx.subscribe_in(&inp, window, |this, _, ev: &InputEvent, win, cx| match ev {
+            let (id, replaces) = (q.id.as_str().to_owned(), text_replaces_choice(q));
+            let sub = cx.subscribe_in(&inp, window, move |this, typed, ev, win, cx| match ev {
                 InputEvent::Change => {
                     this.answering.missing_answer = None;
+                    if replaces && !typed.read(cx).value().trim().is_empty() {
+                        this.question_choices.remove(&id);
+                    }
                     cx.notify();
                 }
                 InputEvent::PressEnter { .. } => {
@@ -239,6 +243,7 @@ fn render_one_of_several(
         let is_picked = picked.is_some_and(|picked| picked.iter().any(|p| p == label));
         let (pane, id) = (pane.clone(), question.id.as_str().to_owned());
         let (picks, many) = (label.to_owned(), question.multi_select);
+        let replaced = text_replaces_choice(question);
         answer_button(
             format!("q-opt-{slot_tag}-{index}-{option_index}"),
             label,
@@ -252,10 +257,13 @@ fn render_one_of_several(
                 .border_color(palette.accent)
                 .child(tick(false, palette))
         })
-        .on_click(move |_, _, cx| {
+        .on_click(move |_, window, cx| {
             cx.stop_propagation();
             pane.update(cx, |pane, cx| {
                 pane.answering.missing_answer = None;
+                if replaced && let Some(typed) = pane.question_inputs.get(&id) {
+                    typed.update(cx, |typed, cx| typed.set_value("", window, cx));
+                }
                 let picked = pane.question_choices.entry(id.clone()).or_default();
                 if let Some(at) = picked.iter().position(|p| p == &picks).filter(|_| many) {
                     picked.remove(at);

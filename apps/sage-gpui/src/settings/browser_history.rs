@@ -61,7 +61,13 @@ pub(super) fn render_browser_history_section(
             ));
         }
     } else if bd.history_rows.is_empty() {
-        rows.push(note_row("No matching browsing history.", palette));
+        let query = bd.history_search_input.read(cx).value();
+        let note = if query.trim().is_empty() {
+            "No browsing history yet."
+        } else {
+            "No matching browsing history."
+        };
+        rows.push(note_row(note, palette));
     } else {
         let now_ms = sage_core::time::now_millis();
         let today = local_ymd_hm(now_ms).0;

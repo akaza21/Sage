@@ -151,7 +151,6 @@ impl SharedBrowserHost {
             self.bus.unregister_session(sid);
         }
         self.unregister_popup_listener(target_id);
-        lock(&self.known_targets).remove(target_id);
         close_target_async(&self.bus, target_id);
     }
 
