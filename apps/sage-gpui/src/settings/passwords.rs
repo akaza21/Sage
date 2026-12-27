@@ -71,6 +71,25 @@ impl SettingsView {
         });
     }
 
+    fn delete_imported_csv(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.passwords_op_busy, true) {
+            return;
+        }
+        let delete = |runtime: BackendRuntime| runtime.passwords().delete_imported_file();
+        self.passwords_op_task = self.in_background(cx, delete, |this, deleted, cx| {
+            this.passwords_op_busy = false;
+            this.passwords_can_delete_csv = match &deleted {
+                Ok(()) => false,
+                Err(VaultError::Io(io)) => io.kind() != ErrorKind::NotFound,
+                Err(_) => true,
+            };
+            match deleted {
+                Ok(()) => toast(&this.state, "Deleted imported CSV file.", false, cx),
+                Err(err) => toast(&this.state, csv_kept_message(err), true, cx),
+            }
+        });
+    }
+
     pub(super) fn copy_credential_password(
         &mut self,
         id: String,
@@ -217,18 +236,7 @@ fn render_vault_card(
                         AssetIcon::Trash,
                         view.passwords_importing || view.passwords_op_busy,
                         palette,
-                        cx.listener(|this, _, _, cx| {
-                            this.run_vault_op(
-                                |rt| {
-                                    rt.passwords()
-                                        .delete_imported_file()
-                                        .map_err(csv_kept_message)
-                                },
-                                "Deleted imported CSV file.",
-                                |this, _| this.passwords_can_delete_csv = false,
-                                cx,
-                            );
-                        }),
+                        cx.listener(|this, _, _, cx| this.delete_imported_csv(cx)),
                     ))
                 })
                 .when(total > 0, |el| {

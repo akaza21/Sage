@@ -44,6 +44,7 @@ pub(crate) struct OnboardingView {
     ui_appearance: UiAppearance,
     theme_grid_cols: u16,
     voice_probe: Option<VoiceRuntimeStatus>,
+    last_voice_status_rev: u64,
     voice_task: Option<Task<()>>,
     _subscriptions: [Subscription; 2],
 }
@@ -62,7 +63,16 @@ impl OnboardingView {
                 cx.notify();
             }
         });
-        let state_changed = cx.observe(&state, |_, _, cx| cx.notify());
+        let state_changed = cx.observe(&state, |view, state, cx| {
+            let voice_rev = state.read(cx).voice_state.status_rev;
+            if std::mem::replace(&mut view.last_voice_status_rev, voice_rev) != voice_rev
+                && view.voice_probe.is_some()
+            {
+                view.probe_voice(cx);
+            }
+            cx.notify();
+        });
+        let last_voice_status_rev = state.read(cx).voice_state.status_rev;
         let mut view = Self {
             state,
             focus,
@@ -71,6 +81,7 @@ impl OnboardingView {
             ui_appearance: UiAppearance::default(),
             theme_grid_cols: 3,
             voice_probe: None,
+            last_voice_status_rev,
             voice_task: None,
             _subscriptions: [typed, state_changed],
         };
