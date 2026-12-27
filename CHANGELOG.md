@@ -115,6 +115,10 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A message that you write after clearing a waiting one, and taking its picture out last, goes to the end of the queue. Before, it took the place of the cleared one.
+- While an agent works, the button for `/access` and `/permissions` says that the turn must finish first. Before, it promised to run at once.
+- `Show all` stands once on a request card that does not fit, not twice.
+- An agent that is updated within a few seconds after Sage read its version shows the new version. Before, Sage could keep the old one.
 - A command that prints a zero character, as some Windows programs do, no longer cuts off the agent. The output is shown without it.
 - Opening a chat at the moment its agent starts no longer fails now and then with "durable data is corrupt".
 - When an agent ends before it can take your message, the error quotes what the agent wrote about it, shortened and without secrets. Before, it only said that the agent could not start.

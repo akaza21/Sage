@@ -470,6 +470,19 @@ fn editing_a_waiting_message_moves_it_to_the_message_box_unless_it_is_being_sent
         let texts = s.queued_prompts_for(chat).iter().map(|q| q.text.as_str());
         let expected = ["Better", "On its way", "Stays", "A comment on an artifact"];
         assert_eq!(texts.collect::<Vec<_>>(), expected);
+        s.clear_composer_extras(chat, cx);
+        s.composer_drafts.remove(chat);
+        let images = picture();
+        assert!(s.queue_prompt_with_plan_and_images(chat, "Drop me".into(), false, images, cx));
+        let dropped = s.queued_prompts_for(chat).last().unwrap().id;
+        s.edit_queued_prompt(chat, dropped, cx);
+        s.restored_drafts.clear();
+        assert!(s.queue_prompt(chat, "Waits".into(), cx));
+        s.set_composer_draft(chat, String::new(), cx);
+        let picture = s.attachments_for(chat)[0].id.clone();
+        s.remove_attachment(chat, &picture, cx);
+        assert!(s.queue_prompt_with_plan_and_images(chat, "Newest".into(), false, vec![], cx));
+        assert_eq!(s.queued_prompts_for(chat).last().unwrap().text, "Newest");
     });
 }
 
