@@ -116,6 +116,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - A command that prints a zero character, as some Windows programs do, no longer cuts off the agent. The output is shown without it.
+- Opening a chat at the moment its agent starts no longer fails now and then with "durable data is corrupt".
 - When an agent ends before it can take your message, the error quotes what the agent wrote about it, shortened and without secrets. Before, it only said that the agent could not start.
 - A turn that Claude Code ends with an error shows the reason. Before, it could repeat the answer that already stood above.
 - `Deny` tells Antigravity and OpenCode that only this action was refused, not that the whole turn was stopped. When an agent still ends without a word after it, the chat says so. The action stays refused.

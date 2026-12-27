@@ -1,6 +1,9 @@
 use std::{path::Path, time::Duration};
 
-use rusqlite::Connection;
+use rusqlite::{
+    Connection,
+    hooks::{AuthAction, AuthContext, Authorization},
+};
 use sage_acp_core::test_support::capabilities_json_with;
 use sage_acp_protocol::{
     contract::{
@@ -12,8 +15,8 @@ use sage_acp_protocol::{
     scheduler::RuntimeOwner,
 };
 use sage_acp_store::{
-    AdapterStoreOwner, ItemContent, ItemIngressCommand, RequestStateCommand, TitleClaim,
-    TurnUndoneCommand, apply_harness_title_in, apply_item_ingress, apply_request_state,
+    AdapterStoreOwner, ItemContent, ItemIngressCommand, RequestStateCommand, StoreError,
+    TitleClaim, TurnUndoneCommand, apply_harness_title_in, apply_item_ingress, apply_request_state,
     claim_title_attempt, fork_lineage_for_child, fork_source, hex_digest, insert_chat_records,
     insert_project_row, install_fork, load_chat_page, load_fork_history, load_sent_messages,
     load_thread, open_migrated_database, persist_turn_status_in, rebind_fork_external_session,
@@ -24,6 +27,7 @@ use sage_db::{
     database::{Database, DatabaseOptions},
     physical_storage::StorageLimits,
 };
+use sage_test_support::temp_dir::TestTempDir;
 use serde_json::{Value, json};
 
 fn project() -> SageProjectId {
@@ -899,4 +903,55 @@ fn a_forked_chat_keeps_its_history_and_rebinds_in_place_after_each_restart() {
     assert_eq!(bound, "fork-40");
     let rebind = "UPDATE agent_sessions SET external_session_id='other' WHERE id='session'";
     assert!(connection.execute(rebind, []).is_err());
+}
+
+#[test]
+fn a_page_read_while_a_session_starts_shows_the_chat_before_it_and_only_real_damage_is_corrupt() {
+    let folder = TestTempDir::new("chat-page-read");
+    let path = folder.path().join("sage.db");
+    let file = path.to_str().unwrap();
+    let source = running_chat();
+    source
+        .connection()
+        .execute("VACUUM INTO ?1", [file])
+        .unwrap();
+    let writer = Connection::open(&path).unwrap();
+    writer.pragma_update(None, "journal_mode", "WAL").unwrap();
+    let mut starts_session = Some(writer);
+    let mut reader = Connection::open(&path).unwrap();
+    reader
+        .authorizer(Some(move |access: AuthContext<'_>| {
+            if let AuthAction::Read { table_name: "chat_session_heads", .. } = access.action
+                && let Some(writer) = starts_session.take()
+            {
+                writer
+                    .execute_batch(
+                        "BEGIN; DELETE FROM chat_session_heads;
+                         UPDATE agent_sessions SET state='failed',residency='cold',terminal_at=2;
+                         INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,external_session_id,capabilities_json,state,residency,created_at,updated_at)
+                         SELECT 'next',project_id,chat_id,1,binding_id,binding_digest,'next-native',capabilities_json,'ready','cold',2,2
+                         FROM agent_sessions WHERE id='session';
+                         INSERT INTO chat_session_heads(project_id,chat_id,session_id,installed_revision,installed_at)
+                         VALUES('project','chat','next',2,2); COMMIT;",
+                    )
+                    .unwrap();
+            }
+            Authorization::Allow
+        }))
+        .unwrap();
+    let current = || {
+        load_chat_page(&reader, project(), chat(), None)
+            .map(|page| page.current_session_id.unwrap().as_str().to_owned())
+    };
+    assert_eq!(current().unwrap(), "session");
+    assert_eq!(current().unwrap(), "next");
+
+    let writer = Connection::open(&path).unwrap();
+    writer
+        .execute_batch("PRAGMA foreign_keys=OFF; DROP TRIGGER deny_agent_session_delete; DELETE FROM agent_sessions WHERE id='next';")
+        .unwrap();
+    assert!(matches!(
+        current(),
+        Err(StoreError::Corrupt("chat page ownership"))
+    ));
 }
