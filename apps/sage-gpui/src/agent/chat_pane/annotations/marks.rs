@@ -16,6 +16,7 @@ use crate::state::{CitationSource, ComposerCitationMeta, WorkbenchState};
 
 const MARK_LINK: &str = "](sage-annotation:";
 const MARK_SCHEME: &str = "sage-annotation:";
+const MAX_MARKED_PARTS: usize = 1_024;
 pub const PENDING_MARK: &str = "__pending__";
 
 pub fn transcript_block_key(item_id: &str, seg_idx: usize) -> String {
@@ -26,6 +27,29 @@ pub fn transcript_block_key(item_id: &str, seg_idx: usize) -> String {
     }
 }
 
+/// The blocks from `first` to `last`, if both are parts of one item.
+pub(in crate::agent::chat_pane) fn block_span(first: &str, last: &str) -> Option<String> {
+    if first == last {
+        return Some(first.to_owned());
+    }
+    (part_of_item(first).0 == part_of_item(last).0).then(|| format!("{first}..{last}"))
+}
+
+fn part_of_item(block: &str) -> (&str, usize) {
+    let part = block.rsplit_once("#s");
+    part.and_then(|(item, part)| Some((item, part.parse().ok()?)))
+        .unwrap_or((block, 0))
+}
+
+fn blocks_in(span: &str) -> Vec<String> {
+    let Some((first, last)) = span.split_once("..") else {
+        return vec![span.to_owned()];
+    };
+    let ((item, first), (_, last)) = (part_of_item(first), part_of_item(last));
+    let parts = (first..=last).take(MAX_MARKED_PARTS);
+    parts.map(|part| transcript_block_key(item, part)).collect()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AnnotationMark {
     pub id: String,
@@ -33,6 +57,8 @@ pub struct AnnotationMark {
     pub comment: String,
     pub footer: String,
     pub occurrence: usize,
+    /// The quote goes on in the parts of the text before or after this one.
+    pub spans_parts: bool,
 }
 
 impl AnnotationMark {
@@ -43,6 +69,7 @@ impl AnnotationMark {
             comment: "Adding comment…".to_owned(),
             footer: "Selected text".to_owned(),
             occurrence,
+            spans_parts: false,
         }
     }
 }
@@ -71,7 +98,19 @@ impl ScopedAnnotationMarks {
         pending: Option<&ComposerCitationMeta>,
         on_click: AnnotationMarkClick,
     ) -> Option<Self> {
-        let mut grouped: HashMap<&String, Vec<AnnotationMark>> = HashMap::new();
+        let mut grouped: HashMap<String, Vec<AnnotationMark>> = HashMap::new();
+        let mut add = |span: &str, mark: AnnotationMark| {
+            let blocks = blocks_in(span);
+            let spans_parts = blocks.len() > 1;
+            for block in blocks {
+                let mark = mark.clone();
+                let marks = grouped.entry(block).or_default();
+                marks.push(AnnotationMark {
+                    spans_parts,
+                    ..mark
+                });
+            }
+        };
         for chip in state.context_chips_for(chat_key) {
             if let Some(cited) = &chip.citation
                 && cited.source == CitationSource::Transcript
@@ -79,24 +118,26 @@ impl ScopedAnnotationMarks {
             {
                 let comment = cited.comment.as_deref().map(str::trim);
                 let comment = comment.filter(|c| !c.is_empty());
-                grouped.entry(block).or_default().push(AnnotationMark {
+                let mark = AnnotationMark {
                     id: chip.id.clone(),
                     quote: cited.quote.clone(),
                     comment: comment.unwrap_or("Quoted in composer").to_owned(),
                     footer: "Citation · Click to edit".to_owned(),
                     occurrence: cited.occurrence,
-                });
+                    spans_parts: false,
+                };
+                add(block, mark);
             }
         }
         if let Some(pending) = pending
             && let Some(block) = &pending.message_id
         {
             let mark = AnnotationMark::pending(pending.quote.clone(), pending.occurrence);
-            grouped.entry(block).or_default().push(mark);
+            add(block, mark);
         }
-        let marked = |(block, marks): (&String, _)| {
+        let marked = |(block, marks): (String, _)| {
             let (marks, on_click) = (Arc::new(marks), Arc::clone(&on_click));
-            (block.clone(), AnnotationMarks { marks, on_click })
+            (block, AnnotationMarks { marks, on_click })
         };
         (!grouped.is_empty()).then(|| Self {
             by_block: grouped.into_iter().map(marked).collect(),
@@ -221,6 +262,10 @@ pub fn mark_ranges(
                 let quote = Some(mark.quote.trim()).filter(|quote| !quote.is_empty())?;
                 let (start, _) = text.match_indices(quote).nth(mark.occurrence)?;
                 Some(start..start + quote.len())
+            })
+            .or_else(|| {
+                let share = || share_of_quote(text, mark.quote.trim());
+                mark.spans_parts.then(share)?
             });
         if let Some(range) = range
             && is_free(&range, ranges.iter().cloned())
@@ -230,6 +275,28 @@ pub fn mark_ranges(
     }
     ranges.sort_by_key(|range| range.start);
     ranges
+}
+
+/// What `text`, one part of a longer text, has of a quote that spans several parts.
+fn share_of_quote(text: &str, quote: &str) -> Option<Range<usize>> {
+    let start = text.len() - text.trim_start().len();
+    let end = text.trim_end().len();
+    let shown = text.get(start..end).filter(|shown| !shown.is_empty())?;
+    let cuts = || shown.char_indices().map(|(at, _)| at);
+    let from = cuts().find(|at| quote.starts_with(&shown[*at..]));
+    let to = std::iter::once(shown.len()).chain(cuts().rev());
+    let to = to
+        .filter(|to| *to > 0)
+        .find(|to| quote.ends_with(&shown[..*to]));
+    let shares = [
+        quote.contains(shown).then_some(start..end),
+        from.map(|from| start + from..end),
+        to.map(|to| start..start + to),
+    ];
+    shares
+        .into_iter()
+        .flatten()
+        .max_by_key(ExactSizeIterator::len)
 }
 
 pub fn mark_index_from_url(url: &str) -> Option<usize> {

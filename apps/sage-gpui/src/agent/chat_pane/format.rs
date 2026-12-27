@@ -126,25 +126,25 @@ pub(super) fn file_to_open(location: &SafeResourceLocation) -> Option<ResourceRe
     }
 }
 
-/// What a row calls the file, and a note when it is not in the project.
+/// What a row calls the file, and a note when Sage does not open it.
 pub fn changed_file_name(change: &FileChangeProjection) -> (&str, Option<&str>) {
     if let Some(file) = change.resource.named() {
         return (file.relative_path.as_str(), None);
     }
     use UnavailableResourceReason::{Foreign, Missing};
-    let note = match &change.resource {
-        SafeResourceLocation::Unavailable { reason, label, .. }
-            if !matches!(reason, Foreign | Missing) =>
-        {
-            label.as_str()
+    let is_outside = matches!(
+        &change.resource,
+        SafeResourceLocation::Unavailable {
+            reason: Foreign | Missing,
+            ..
         }
-        _ => "outside the project",
+    );
+    let (note, unnamed) = if is_outside {
+        ("outside the project", "File outside the project")
+    } else {
+        ("cannot be opened here", "File that cannot be opened here")
     };
-    match outside_file(change.summary.as_str()) {
-        Some((name, _)) => (name, Some(note)),
-        None if note == "outside the project" => ("File outside the project", None),
-        None => (note, None),
-    }
+    outside_file(change.summary.as_str()).map_or((unnamed, None), |(name, _)| (name, Some(note)))
 }
 
 fn merge_counts(a: Option<u32>, b: Option<u32>) -> Option<u32> {
