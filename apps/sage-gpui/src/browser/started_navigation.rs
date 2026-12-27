@@ -120,9 +120,8 @@ impl StartedNavigation {
     ) -> Result<NavOutcome, CdpError> {
         session.bus.forget_reply(self.command_id);
         if self.has_arrived {
-            return session
-                .capture_frame_with_timeout(IO_TIMEOUT)
-                .map(NavOutcome::Committed);
+            let picture = session.capture_frame_with_timeout(IO_TIMEOUT);
+            return self.shown_or_busy(session, picture);
         }
         let answer = answer?;
         let frame_id = answer.get("frameId").and_then(Value::as_str);
@@ -162,7 +161,16 @@ impl StartedNavigation {
             session.wait_for_ready_for(frame_id, same_document);
         }
         session.drain_and_process_events();
-        match session.capture_frame_with_timeout(INPUT_TIMEOUT) {
+        let picture = session.capture_frame_with_timeout(INPUT_TIMEOUT);
+        self.shown_or_busy(session, picture)
+    }
+
+    fn shown_or_busy(
+        &mut self,
+        session: &ChromiumSession,
+        picture: Result<FrameSnapshot, CdpError>,
+    ) -> Result<NavOutcome, CdpError> {
+        match picture {
             Err(CdpError::Timeout(_)) => {
                 self.has_arrived = true;
                 (self.command_id, self.reply) = ask_whether_free(session)?;

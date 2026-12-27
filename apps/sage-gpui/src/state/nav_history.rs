@@ -56,7 +56,9 @@ impl WorkbenchState {
         );
         self.nav_history
             .truncate(self.nav_cursor + usize::from(!opens_first_chat));
-        self.nav_history.push(entry);
+        if self.nav_history.last() != Some(&entry) {
+            self.nav_history.push(entry);
+        }
         if self.nav_history.len() > MAX_NAV_HISTORY {
             self.nav_history.remove(0);
         }

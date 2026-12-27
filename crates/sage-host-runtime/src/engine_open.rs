@@ -144,7 +144,13 @@ impl LocalHostEngine {
             profile_dir.join("antigravity-models-cache.json"),
         );
 
-        let repo_state = build_repo_state(&database, &settings, &tokio_handle, Arc::clone(&emit));
+        let repo_state = build_repo_state(
+            &database,
+            &settings,
+            &tokio_handle,
+            headless_host.is_some(),
+            Arc::clone(&emit),
+        );
         let (reconcile_ready_tx, reconcile_ready_rx) = tokio::sync::watch::channel(false);
 
         let inner = Arc::new(EngineInner {

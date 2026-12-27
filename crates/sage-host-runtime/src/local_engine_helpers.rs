@@ -82,6 +82,7 @@ pub(crate) fn build_repo_state(
     database: &Database,
     settings: &SettingsStore,
     tokio: &tokio::runtime::Handle,
+    is_headless: bool,
     emit: Arc<dyn Fn(HostEvent) + Send + Sync>,
 ) -> RepoStateService {
     let database = database.clone();
@@ -101,6 +102,7 @@ pub(crate) fn build_repo_state(
         gh: Default::default(),
         events: Arc::new(move |event| {
             let project_id = match event {
+                RepoStateEvent::GitUnavailable { .. } if is_headless => return,
                 RepoStateEvent::GitChanged { project_id, .. }
                 | RepoStateEvent::GitUnavailable { project_id }
                 | RepoStateEvent::FilesChanged { project_id } => Some(project_id),
