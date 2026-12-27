@@ -3,13 +3,14 @@
 
 use std::path::Path;
 
-use gpui::{AnyElement, Context, Hsla, Window, div, prelude::*, px, relative};
+use gpui::{AnyElement, Context, Window, div, prelude::*, px, relative};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Editor;
 use gpui_component::{Disableable as _, Sizable as _, h_flex};
 
 use crate::agent::{render_calm_banner_strip, render_calm_error_card};
 use crate::theme::SagePalette;
+use crate::ui::NoticeTone;
 
 use super::code_document::{CodeDocument, SaveReason};
 use super::code_options::{CodeOptions, MAX_SAFE_SINGLE_LINE_BYTES};
@@ -105,18 +106,12 @@ fn document_button(
 
 pub(super) fn banner(
     words: &str,
-    color: Hsla,
+    tone: NoticeTone,
     buttons: impl IntoIterator<Item = Button>,
     palette: SagePalette,
 ) -> AnyElement {
     let buttons = h_flex().gap_1().flex_shrink_0().children(buttons);
-    render_calm_banner_strip(
-        words.to_owned(),
-        color.opacity(0.30),
-        color.opacity(0.90),
-        buttons.into_any_element(),
-        &palette,
-    )
+    render_calm_banner_strip(words.to_owned(), tone, buttons.into_any_element(), &palette)
 }
 
 pub(super) fn render_conflict_banner(
@@ -142,7 +137,7 @@ pub(super) fn render_conflict_banner(
         document_button("code-reload-disk", "Reload from disk", reload, cx),
     ];
     let buttons = buttons.map(|button| button.disabled(saving));
-    banner(words, palette.warning, buttons, palette)
+    banner(words, NoticeTone::Warning, buttons, palette)
 }
 
 pub(super) fn render_deleted_banner(palette: SagePalette, cx: &Context<CodeTabView>) -> AnyElement {
@@ -151,7 +146,7 @@ pub(super) fn render_deleted_banner(palette: SagePalette, cx: &Context<CodeTabVi
         document.save(SaveReason::Asked, cx);
     };
     let button = document_button("code-write-again", "Write File Again", write, cx);
-    banner(words, palette.warning, [button], palette)
+    banner(words, NoticeTone::Warning, [button], palette)
 }
 
 pub(super) fn render_revert_confirm_banner(
@@ -167,7 +162,7 @@ pub(super) fn render_revert_confirm_banner(
         document_button("code-revert-confirm", "Discard & Revert", revert, cx).danger(),
         document_button("code-revert-cancel", "Cancel", cancel, cx),
     ];
-    banner(words, palette.danger, buttons, palette)
+    banner(words, NoticeTone::Failure, buttons, palette)
 }
 
 pub(super) fn infer_language(relative_path: &str) -> &'static str {
@@ -276,7 +271,7 @@ fn render_large_file_banner(
     }
     if !view.large_file.chunked_single_line {
         let words = "Large file: plain text — syntax highlighting and folding are disabled for responsiveness.";
-        return Some(banner(words, palette.accent, [], palette));
+        return Some(banner(words, NoticeTone::Info, [], palette));
     }
     let words = format!(
         "This file has lines over {} KiB. They are shown in pieces, and the file can only be read. Editing it may be slow.",
@@ -290,14 +285,13 @@ fn render_large_file_banner(
             .label("Edit Anyway")
             .on_click(cx.listener(|this, _, window, cx| this.edit_long_lines(window, cx)))
     });
-    Some(banner(&words, palette.accent, edit, palette))
+    Some(banner(&words, NoticeTone::Info, edit, palette))
 }
 
 pub(super) fn render_read_only_banner(palette: SagePalette) -> AnyElement {
     render_calm_banner_strip(
         "Read-only external definition — edits are disabled.".to_owned(),
-        palette.accent.opacity(0.30),
-        palette.accent.opacity(0.90),
+        NoticeTone::Info,
         gpui::Empty.into_any_element(),
         &palette,
     )

@@ -3,6 +3,7 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Disableable as _, Icon, Selectable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName;
 
+use crate::loading::{SpinnerSize, render_spinner};
 use crate::shell::with_keys;
 use crate::theme::{SagePalette, ui_px};
 use crate::ui::{ButtonTone, Dialog, dialog_over_window, ghost_icon_button, text_button};
@@ -70,7 +71,20 @@ impl SearchState {
                     .py(px(6.0))
                     .text_size(ui_px(13.0))
                     .text_color(status_color)
-                    .children(status),
+                    .child(
+                        h_flex()
+                            .gap(px(6.0))
+                            .when(self.loading, |line| {
+                                let color = palette.text_secondary;
+                                line.child(render_spinner(
+                                    "search-loading",
+                                    SpinnerSize::Xs,
+                                    color,
+                                    true,
+                                ))
+                            })
+                            .children(status.map(|status| div().min_w_0().child(status))),
+                    ),
             )
             .children(self.render_last_replace(project_id, palette, cx))
             .child(

@@ -43,7 +43,7 @@ impl HistoryPill {
                 palette.text_muted,
                 true,
             ),
-            PillMark::Failed => icon(IconName::CircleAlert, palette.warning).into_any_element(),
+            PillMark::Failed => icon(IconName::CircleAlert, palette.danger).into_any_element(),
             PillMark::Icon(name) => icon(name, palette.text_muted).into_any_element(),
         };
         let (selector, hover) = (self.id.clone(), palette.row_hover);

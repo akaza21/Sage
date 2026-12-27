@@ -360,7 +360,7 @@ impl ExplorerState {
             })
             .when(is_selected, |this| {
                 this.child(
-                    panel_icon_button(id("rename"), IconName::Settings2, "Rename").on_click(
+                    panel_icon_button(id("rename"), AssetIcon::Pencil, "Rename").on_click(
                         cx.listener(move |this, _, _, cx| {
                             this.explorer
                                 .start_rename(renamed.clone(), name_for_ren.clone(), cx);

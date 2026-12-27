@@ -46,8 +46,15 @@ fn section_face(section: SettingsSection) -> (&'static str, &'static str, Icon) 
             let icon = Icon::new(AssetIcon::House);
             return ("settings-nav-surface", "Surface", icon);
         }
+        RemoteHosts => {
+            let icon = Icon::new(AssetIcon::Cpu);
+            return ("settings-nav-remote-hosts", "Remote Hosts", icon);
+        }
+        Resources => {
+            let icon = Icon::new(AssetIcon::Gauge);
+            return ("settings-nav-resources", "Resources", icon);
+        }
         Appearance => ("settings-nav-appearance", "Appearance", IconName::Palette),
-        RemoteHosts => ("settings-nav-remote-hosts", "Remote Hosts", IconName::Globe),
         Editor => ("settings-nav-editor", "Editor", IconName::File),
         Shortcuts => (
             "settings-nav-shortcuts",
@@ -59,7 +66,6 @@ fn section_face(section: SettingsSection) -> (&'static str, &'static str, Icon) 
         Voice => ("settings-nav-voice", "Voice", IconName::Mic),
         Browser => ("settings-nav-browser", "Browser", IconName::Globe),
         Passwords => ("settings-nav-passwords", "Passwords", IconName::EyeOff),
-        Resources => ("settings-nav-resources", "Resources", IconName::Cpu),
         Data => ("settings-nav-data", "Data", IconName::FolderOpen),
     };
     (id, label, Icon::new(icon))

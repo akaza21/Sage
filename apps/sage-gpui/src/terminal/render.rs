@@ -9,7 +9,7 @@ use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 use sage_domain::chat::WorkbenchWindowMode;
 
 use crate::editor::FindInFile;
-use crate::loading::{SpinnerSize, render_spinner};
+use crate::loading::loading_line;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 use crate::ui::{tinted_icon, words};
 
@@ -262,16 +262,16 @@ fn render_status(
         .py(px(VIEWPORT_PAD_Y))
         .gap(px(8.0));
     let Some(TerminalStatus::Error(error)) = status else {
-        let color = palette.text_muted;
-        let spinner = render_spinner("term-starting-spinner", SpinnerSize::Sm, color, true);
         return row
             .debug_selector(|| "term-starting-state".to_owned())
-            .gap(px(7.0))
-            .child(spinner)
-            .child(words(12.5, color, "Starting terminal…"));
+            .child(loading_line(
+                "term-starting-spinner",
+                "Starting terminal…",
+                &palette,
+            ));
     };
     row.debug_selector(|| "term-error-state".to_owned())
-        .child(tinted_icon(IconName::CircleAlert, 14.0, palette.warning))
+        .child(tinted_icon(IconName::CircleAlert, 14.0, palette.danger))
         .child(
             words(12.5, palette.text_primary, error.clone())
                 .min_w_0()

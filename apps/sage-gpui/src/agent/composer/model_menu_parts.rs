@@ -72,24 +72,13 @@ pub(super) fn render_model_empty_state(
     } else {
         empty_state.message(harness_full)
     };
-    let message = words(12.0, palette.text_muted, text);
-    let spinner = is_checking.then(|| {
-        crate::loading::render_spinner(
-            SharedString::from(format!("model-check-spinner-{slot_tag}")),
-            crate::loading::SpinnerSize::Xs,
-            palette.text_muted,
-            true,
-        )
-    });
-    let mut box_el = v_flex().child(
-        h_flex()
-            .px(px(8.0))
-            .py(px(6.0))
-            .gap(px(6.0))
-            .items_center()
-            .children(spinner)
-            .child(message.whitespace_normal().min_w_0()),
-    );
+    let line = if is_checking {
+        let id = SharedString::from(format!("model-check-spinner-{slot_tag}"));
+        crate::loading::loading_line(id, text, palette)
+    } else {
+        words(12.0, palette.text_muted, text)
+    };
+    let mut box_el = v_flex().child(line.px(px(8.0)).py(px(6.0)).whitespace_normal());
     let quiet = |id: &str, label: &'static str, color| {
         words(11.0, color, label)
             .named(format!("{id}-{slot_tag}"))

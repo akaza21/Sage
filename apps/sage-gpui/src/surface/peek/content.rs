@@ -13,7 +13,7 @@ use super::answers::Reading;
 use super::shown::{SentAnswer, Shown};
 use crate::agent::chat_pane::text_drawing::CardMarkdown;
 use crate::file_icons::render_file_icon;
-use crate::loading::render_load_error_box;
+use crate::loading::{loading_line, render_load_error_box};
 use crate::requests::{ChoiceMark, choice_row, tick};
 use crate::theme::{SagePalette, harness_mark, ui_px};
 use crate::ui::{outlined_button, status_label, text_button, words};
@@ -78,7 +78,12 @@ impl Peek {
     ) -> Option<AnyElement> {
         let Some(summary) = &shown.summary else {
             let Some(error) = &shown.error else {
-                return Some(muted("Loading…", palette).into_any_element());
+                return Some(
+                    loading_line("peek-loading", "Loading…", palette)
+                        .flex_shrink_0()
+                        .mt(px(20.0))
+                        .into_any_element(),
+                );
             };
             let (peek, message) = (
                 cx.weak_entity(),

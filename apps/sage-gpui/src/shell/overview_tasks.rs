@@ -203,11 +203,16 @@ pub(super) fn render_surfaces(
     } else {
         ("Browse".to_owned(), RightPaneLens::Files)
     };
-    let files = row("ov-surf-files", IconName::File.into(), "Files", files_note);
+    let files = row(
+        "ov-surf-files",
+        IconName::FolderOpen.into(),
+        "Files",
+        files_note,
+    );
     let keys = keys_of(&ToggleTerminal, cx);
     let terminal = row(
         "ov-surf-terminal",
-        AssetIcon::Terminal.into(),
+        IconName::SquareTerminal.into(),
         "Terminal",
         keys,
     );

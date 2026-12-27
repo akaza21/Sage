@@ -5,6 +5,7 @@ use std::path::Path;
 
 use gpui::{Context, Div, ParentElement, Styled, px};
 use gpui_component::{ActiveTheme as _, IconName, h_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 use sage_core::error::AppResult;
 use sage_workbench_store::{CleanupScope, stale_scope};
 
@@ -15,6 +16,7 @@ use super::rows::{
     split_row,
 };
 use super::ui::{action_button, card_row, linear_card, meta_kv, segmented_bar, setting_row};
+use crate::loading::busy_button;
 use crate::theme::SagePalette;
 use crate::ui::toast;
 
@@ -107,14 +109,18 @@ fn render_stale_cleanup_card(
             cx.notify();
         },
     );
-    let preview = action_button(
-        "stale-preview-btn",
-        if busy { "Checking…" } else { "Preview" },
-        IconName::Delete,
-        busy,
-        palette,
-        cx.listener(|this, _, _, cx| this.preview_stale_chats(cx)),
-    );
+    let preview = if busy {
+        busy_button("stale-preview-btn", "Checking…", palette)
+    } else {
+        action_button(
+            "stale-preview-btn",
+            "Preview",
+            IconName::Search,
+            busy,
+            palette,
+            cx.listener(|this, _, _, cx| this.preview_stale_chats(cx)),
+        )
+    };
     let ask_row = setting_row(
         "Delete Old Chats",
         "Preview and permanently remove inactive chats older than the chosen age. Pinned and running chats are always kept.",
@@ -139,18 +145,12 @@ fn render_stale_cleanup_card(
             }
         };
         let delete = (count > 0).then(|| {
-            action_button(
-                "stale-confirm-delete",
-                if busy {
-                    "Deleting…"
-                } else {
-                    "Delete permanently"
-                },
-                IconName::Delete,
+            if busy { busy_button("stale-confirm-delete", "Deleting…", palette) } else { action_button("stale-confirm-delete", "Delete permanently",
+                AssetIcon::Trash,
                 busy,
                 palette,
                 cx.listener(|this, _, _, cx| this.execute_stale_cleanup(cx)),
-            )
+            ) }
         });
         let dismiss = action_button(
             "stale-dismiss-preview",

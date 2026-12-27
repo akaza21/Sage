@@ -31,7 +31,7 @@ pub(super) fn render_usage_popover(
             QuotaProbeTrigger::OnDemand { harness_id }
         });
     let (probed, close_card) = (state.clone(), close.clone());
-    let refresh = Icon::new(AssetIcon::RotateCw).size(px(11.5));
+    let refresh = Icon::new(AssetIcon::RefreshCw).size(px(11.5));
     let header = h_flex()
         .h(px(22.0))
         .gap(px(7.0))

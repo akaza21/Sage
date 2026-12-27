@@ -11,6 +11,7 @@ use crate::editor::diff_render::{
     DiffListChrome, render_diff_list, render_diff_notice, render_diff_row,
 };
 use crate::editor::diff_surface::DiffSurface;
+use crate::loading::loading_line;
 use crate::theme::SagePalette;
 use crate::ui::{fold_icon, tinted_icon};
 
@@ -153,7 +154,11 @@ impl AgentRightPane {
             .focus_visible(move |row| row.bg(hover))
             .on_click(cx.listener(move |pane, _, _, cx| pane.click_change(index, cx)))
             .when(is_refreshing, |row| {
-                row.child(div().text_color(p.text_muted).child("Refreshing…"))
+                row.child(loading_line(
+                    ("rp-change-refreshing", index),
+                    "Refreshing…",
+                    p,
+                ))
             })
     }
 }

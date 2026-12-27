@@ -6,6 +6,7 @@ mod permission;
 
 use gpui::{App, Context, Div, Entity, ParentElement, Styled, px};
 use gpui_component::{ActiveTheme as _, IconName, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 use sage_workbench_store::VoicePreferences;
 
 pub(super) use self::permission::VoiceRuntimeStatus;
@@ -117,7 +118,7 @@ pub(super) fn render_voice(
         Some(action_button(
             "voice-delete-models",
             "Delete models",
-            IconName::Delete,
+            AssetIcon::Trash,
             false,
             palette,
             cx.listener(|this, _, _, cx| this.delete_voice_models(cx)),

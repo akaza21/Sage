@@ -24,7 +24,7 @@ use super::viewport_pool::{
 use super::zoom_pan::artifact_stage_height;
 use super::zoom_stage::{ZoomStageOptions, ZoomStageState, render_zoom_stage};
 use crate::agent::chat_pane::keep_text_in_place;
-use crate::loading::{SpinnerSize, render_spinner};
+use crate::loading::loading_line;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
@@ -205,22 +205,16 @@ impl DiagramCard<'_> {
         };
         let waiting_h = px((last_height - gutter).clamp(1.0, MAX_INLINE_DISPLAY_EDGE));
         match &self.entry {
-            DiagramEntryState::Pending => h_flex()
-                .debug_selector(|| format!("{id}-diag-pending"))
-                .w_full()
-                .h(waiting_h)
-                .justify_center()
-                .gap(px(6.0))
-                .text_xs()
-                .text_color(p.text_muted)
-                .child(render_spinner(
-                    SharedString::from(format!("{id}-diag-spin")),
-                    SpinnerSize::Xs,
-                    p.text_muted,
-                    true,
-                ))
-                .child("Rendering diagram…")
-                .into_any_element(),
+            DiagramEntryState::Pending => loading_line(
+                SharedString::from(format!("{id}-diag-spin")),
+                "Rendering diagram…",
+                &p,
+            )
+            .debug_selector(|| format!("{id}-diag-pending"))
+            .w_full()
+            .h(waiting_h)
+            .justify_center()
+            .into_any_element(),
             DiagramEntryState::Ready(Ok(drawn)) if self.opts.frameless => {
                 self.render_inline(drawn, width)
             }

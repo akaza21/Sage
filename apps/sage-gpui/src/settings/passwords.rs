@@ -8,6 +8,7 @@ use gpui::{
     Context, Div, ParentElement, SharedString, Styled, Window, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{ActiveTheme as _, IconName, h_flex, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 use sage_browser::{CredentialSummary, PasswordsOverview, VaultError};
 
 use super::SettingsView;
@@ -16,7 +17,7 @@ use super::rows::{count_badge, error_text, note_row, rows_card, section_with_rig
 use super::ui::{
     action_button, card_row, icon_action_button, page_header_with_actions, search_box,
 };
-use crate::loading::render_list_skeleton;
+use crate::loading::{busy_button, render_list_skeleton};
 use crate::native_dialog::ask_for_path;
 #[cfg(windows)]
 use crate::native_dialog::extract_win32_hwnd;
@@ -197,23 +198,23 @@ fn render_vault_card(
                         .min_w(px(200.0))
                         .child(search_box(&view.password_search_input, palette)),
                 )
-                .child(action_button(
-                    "passwords-import-csv",
-                    if view.passwords_importing {
-                        "Importing…"
-                    } else {
-                        "Import CSV"
-                    },
-                    IconName::FolderOpen,
-                    !local_supported || view.passwords_importing || view.passwords_op_busy,
-                    palette,
-                    cx.listener(|this, _, _, cx| this.import_passwords_csv(cx)),
-                ))
+                .child(if view.passwords_importing {
+                    busy_button("passwords-import-csv", "Importing…", palette)
+                } else {
+                    action_button(
+                        "passwords-import-csv",
+                        "Import CSV",
+                        IconName::FolderOpen,
+                        !local_supported || view.passwords_importing || view.passwords_op_busy,
+                        palette,
+                        cx.listener(|this, _, _, cx| this.import_passwords_csv(cx)),
+                    )
+                })
                 .when(view.passwords_can_delete_csv, |el| {
                     el.child(action_button(
                         "passwords-delete-csv",
                         "Delete CSV file",
-                        IconName::Delete,
+                        AssetIcon::Trash,
                         view.passwords_importing || view.passwords_op_busy,
                         palette,
                         cx.listener(|this, _, _, cx| {

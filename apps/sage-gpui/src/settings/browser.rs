@@ -3,6 +3,7 @@
 
 use gpui::{Context, Div, ParentElement, SharedString, Styled, prelude::FluentBuilder, px};
 use gpui_component::{ActiveTheme as _, IconName, StyledExt as _, h_flex, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 use sage_workbench_store::{
     BrowserPreferences, PinnedAppAccess, PinnedAppRecord, PinnedAppScope, SearchEngine,
 };
@@ -178,7 +179,7 @@ fn render_pinned_app_row(
     let edit = action_button(
         format!("edit-pinned-app-{idx}"),
         if editing { "Done" } else { "Edit" },
-        IconName::Settings2,
+        AssetIcon::Pencil,
         loading,
         palette,
         cx.listener(move |this, _, _, cx| {

@@ -1,8 +1,8 @@
 //! Linear-style controls shared by Settings, the Agent right pane, the Editor, and viewers.
 
 use gpui::{
-    AnimationExt as _, App, BoxShadow, ClickEvent, Div, FocusHandle, Hsla, InteractiveElement,
-    IntoElement, ParentElement, Role, SharedString, SpringAnimation, Stateful,
+    AnimationExt as _, AnyElement, App, BoxShadow, ClickEvent, Div, FocusHandle, Hsla,
+    InteractiveElement, IntoElement, ParentElement, Role, SharedString, SpringAnimation, Stateful,
     StatefulInteractiveElement, Styled, Toggled, Window, div, prelude::FluentBuilder, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -165,12 +165,29 @@ pub fn segment_pill(
 pub fn action_button(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
-    icon: IconName,
+    icon: impl Into<Icon>,
     disabled: bool,
     palette: SagePalette,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> CanDisable {
-    let label = label.into();
+    let color = if disabled {
+        palette.text_disabled
+    } else {
+        palette.text_secondary
+    };
+    let icon = tinted_icon(icon, 13.0, color).into_any_element();
+    marked_button(id.into(), label.into(), icon, disabled, palette, on_click)
+}
+
+/// The look of [`action_button`] with any mark before its label.
+pub(crate) fn marked_button(
+    id: SharedString,
+    label: SharedString,
+    mark: AnyElement,
+    disabled: bool,
+    palette: SagePalette,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> CanDisable {
     let fg = if disabled {
         palette.text_disabled
     } else {
@@ -199,15 +216,7 @@ pub fn action_button(
                 .hover(move |s| s.bg(palette.fill_soft))
                 .on_click(on_click)
         })
-        .child(tinted_icon(
-            icon,
-            13.0,
-            if disabled {
-                palette.text_disabled
-            } else {
-                palette.text_secondary
-            },
-        ))
+        .child(mark)
         .child(label)
         .read_as_disabled(disabled)
 }

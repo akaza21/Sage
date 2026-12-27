@@ -15,7 +15,7 @@ use sage_domain::resource::ResourceRef;
 use crate::editor::dir_tree::TreeRow;
 use crate::file_actions::{FileContextMenuTarget, system_file_rows};
 use crate::file_icons::render_file_icon;
-use crate::loading::render_list_skeleton;
+use crate::loading::{loading_line, render_list_skeleton};
 use crate::popover::closing;
 use crate::runtime::MAX_EXPLORER_ENTRIES;
 use crate::theme::{SagePalette, ui_px};
@@ -201,7 +201,10 @@ impl RightPaneFileTree {
                 .into_any_element();
         }
         if self.index_loading && self.flat_index.is_empty() {
-            return notice_row("Filtering files…", p);
+            return loading_line("rp-tree-filtering", "Filtering files…", p)
+                .px(px(12.0))
+                .py(px(14.0))
+                .into_any_element();
         }
         let (matches, _) = self.rows(pane.state.read(cx), query);
         if matches.is_empty() {

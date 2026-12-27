@@ -8,6 +8,7 @@ use gpui::{
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 
 use super::popover::place_over_text;
 use super::{SelectionSource, TextSelectionAnchor};
@@ -237,7 +238,7 @@ impl AnnotationComposerView {
                         cx.stop_propagation();
                         this.delete_or_discard(window, cx);
                     }))
-                    .child(tinted_icon(IconName::Delete, 14.0, p.text_muted)),
+                    .child(tinted_icon(AssetIcon::Trash, 14.0, p.text_muted)),
             )
             .child(
                 h_flex()

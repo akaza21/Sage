@@ -109,8 +109,8 @@ impl ThreadsPage {
                         body.child(
                             action_button(
                                 "saved-views-retry",
-                                "Try again",
-                                IconName::Undo2,
+                                "Retry",
+                                IconName::RefreshCw,
                                 false,
                                 palette,
                                 cx.listener(|this, _, window, cx| {

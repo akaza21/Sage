@@ -285,7 +285,7 @@ pub(super) fn render_appearance(
     let reset = action_button(
         "dev-name-reset",
         "Reset",
-        IconName::Undo,
+        IconName::Undo2,
         false,
         palette,
         cx.listener(|t, _, w, cx| t.reset_local_device_name(w, cx)),

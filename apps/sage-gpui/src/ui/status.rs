@@ -75,6 +75,32 @@ impl Status {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoticeTone {
+    Info,
+    Warning,
+    Failure,
+}
+
+impl NoticeTone {
+    pub const fn color(self, palette: &SagePalette) -> Hsla {
+        match self {
+            Self::Info => palette.accent,
+            Self::Warning => palette.warning,
+            Self::Failure => palette.danger,
+        }
+    }
+
+    pub fn icon(self, size: f32, palette: &SagePalette) -> Icon {
+        let icon = match self {
+            Self::Info => AssetIcon::Info,
+            Self::Warning => AssetIcon::TriangleAlert,
+            Self::Failure => AssetIcon::CircleAlert,
+        };
+        tinted_icon(icon, size, self.color(palette)).flex_shrink_0()
+    }
+}
+
 pub fn status_mark(id: impl Into<ElementId>, status: Status, palette: &SagePalette) -> AnyElement {
     let icon = status.icon(palette);
     if status != Status::Running {

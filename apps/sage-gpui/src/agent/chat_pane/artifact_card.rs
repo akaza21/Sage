@@ -190,7 +190,7 @@ fn render_card_lead(item_id: &str, model: &ArtifactCardModel, ctx: &TurnRenderCt
     }
     let (tile, color) = match model.status {
         ArtifactCardStatus::Failed => (palette.danger.opacity(0.12), palette.danger),
-        ArtifactCardStatus::Stopped => (palette.warning.opacity(0.12), palette.warning),
+        ArtifactCardStatus::Stopped => (palette.fill_soft, palette.text_muted),
         _ => (palette.accent_surface, palette.accent_text),
     };
     let icon = artifact_kind_icon(model.kind, model.language.as_deref().unwrap_or(""));
@@ -207,9 +207,8 @@ fn render_card(item_id: &str, model: &ArtifactCardModel, ctx: &TurnRenderCtx<'_>
     let (slot_tag, palette) = (ctx.pane_ref.slot.tag(), ctx.palette);
     let (is_live, color) = match model.status {
         ArtifactCardStatus::Creating | ArtifactCardStatus::Updating => (true, palette.text_muted),
-        ArtifactCardStatus::Completed => (false, palette.text_muted),
+        ArtifactCardStatus::Completed | ArtifactCardStatus::Stopped => (false, palette.text_muted),
         ArtifactCardStatus::Failed => (false, palette.danger),
-        ArtifactCardStatus::Stopped => (false, palette.warning),
     };
     let artifact_id = model.artifact_id.as_deref();
     let selector = format!(

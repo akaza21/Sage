@@ -280,7 +280,7 @@ pub(super) fn render_autofill_popover(
                     .child(
                         Icon::new(IconName::CircleAlert)
                             .xsmall()
-                            .text_color(p.warning),
+                            .text_color(p.danger),
                     )
                     .child(words(11.5, p.text_secondary, err).flex_1()),
             )

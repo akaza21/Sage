@@ -79,7 +79,7 @@ pub(super) fn render_harness_row(
             Some(("Checking…", palette.row_selected, palette.text_muted))
         }
         HarnessCardState::NeedsSignIn => {
-            Some(("Sign-in needed", palette.row_selected, palette.warning))
+            Some(("Needs sign-in", palette.row_selected, palette.warning))
         }
         HarnessCardState::NeedsSetup => {
             Some(("Needs setup", palette.danger_surface, palette.danger))

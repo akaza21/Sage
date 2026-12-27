@@ -142,7 +142,7 @@ impl ProjectsPage {
         let new_chat = MenuRow::new("pa-new", "New chat in project").icon(IconName::Plus);
         let open = MenuRow::new("pa-open", "Open project").icon(IconName::FolderOpen);
         let remove = MenuRow::new("pa-rm", "Remove project…")
-            .icon(IconName::Delete)
+            .icon(AssetIcon::Trash)
             .color(palette.danger);
         let [new_in, opened] = [(); 2].map(|()| id.to_owned());
         Some(

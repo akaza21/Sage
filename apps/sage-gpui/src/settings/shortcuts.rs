@@ -192,7 +192,7 @@ impl ShortcutsPage {
         });
         let has_keys = !row.keys.is_empty();
         let reset = row.command.filter(|_| row.is_chosen).map(|command| {
-            button("reset", Icon::new(IconName::Undo), "Reset to default").on_click(cx.listener(
+            button("reset", Icon::new(IconName::Undo2), "Reset to default").on_click(cx.listener(
                 move |this, click: &ClickEvent, window, cx| {
                     if this.reset(command, cx) && click.is_keyboard() {
                         window.focus_prev(cx);

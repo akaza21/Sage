@@ -104,7 +104,7 @@ fn render_error_card(id: &str, error: &WidgetSpecError, p: SagePalette) -> State
         .child(
             h_flex()
                 .gap(px(6.0))
-                .child(tinted_icon(IconName::TriangleAlert, 14.0, p.danger))
+                .child(tinted_icon(IconName::CircleAlert, 14.0, p.danger))
                 .child(title.font_weight(FontWeight::SEMIBOLD)),
         )
         .child(words(12.0, p.text_primary, error.to_string()))

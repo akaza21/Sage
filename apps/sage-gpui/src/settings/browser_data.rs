@@ -9,6 +9,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{IconName, StyledExt as _, h_flex, input::InputState, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 use sage_workbench_store::Visit;
 
 use super::SettingsView;
@@ -87,7 +88,7 @@ pub(super) fn render_browser_privacy_section(
             } else {
                 "Clear browsing data…"
             },
-            IconName::Delete,
+            AssetIcon::Trash,
             bd.clear_busy,
             palette,
             cx.listener(|this, _, _, cx| {

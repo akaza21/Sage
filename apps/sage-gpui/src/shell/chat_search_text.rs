@@ -3,12 +3,10 @@
 
 use std::ops::Range;
 
-use gpui::{Div, FontWeight, HighlightStyle, ParentElement as _, Styled as _, StyledText, px};
-use gpui_component::h_flex;
+use gpui::{Div, FontWeight, HighlightStyle, Styled as _, StyledText, px};
 use sage_core::text::clip_utf8;
 
 use crate::theme::SagePalette;
-use crate::ui::words;
 
 pub(crate) const MAX_LINE_BYTES: usize = 240;
 
@@ -190,15 +188,8 @@ pub(super) fn highlighted_text(
 }
 
 pub(super) fn render_chat_search_loading(palette: &SagePalette) -> Div {
-    h_flex()
+    let id = "chat-search-spinner";
+    crate::loading::loading_line(id, "Searching transcripts…", palette)
         .h(px(28.0))
         .px(px(10.0))
-        .gap(px(6.0))
-        .child(crate::loading::render_spinner(
-            "chat-search-spinner",
-            crate::loading::SpinnerSize::Xs,
-            palette.text_muted,
-            true,
-        ))
-        .child(words(12.0, palette.text_muted, "Searching transcripts…"))
 }

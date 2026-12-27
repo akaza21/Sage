@@ -11,6 +11,7 @@ use sage_acp_protocol::{contract::RequiredText, session_control::SessionControl}
 use super::harness_drawer::drawer_title;
 use super::rows::muted_text;
 use super::ui::{action_button, divider};
+use crate::loading::busy_button;
 use crate::state::WorkbenchState;
 use crate::theme::{SagePalette, ui_px};
 use crate::ui::words;
@@ -172,14 +173,18 @@ impl Render for McpServers {
         let palette = self.state.read(cx).palette();
         let asking = self.asking.is_some();
         let rows = self.listed.servers.clone();
-        let refresh = action_button(
-            "mcp-refresh",
-            if asking { "Checking…" } else { "Refresh" },
-            IconName::RefreshCw,
-            asking,
-            palette,
-            cx.listener(|this, _, _, cx| this.ask(SessionControl::ReadMcpServers, cx)),
-        );
+        let refresh = if asking {
+            busy_button("mcp-refresh", "Checking…", palette)
+        } else {
+            action_button(
+                "mcp-refresh",
+                "Refresh",
+                IconName::RefreshCw,
+                asking,
+                palette,
+                cx.listener(|this, _, _, cx| this.ask(SessionControl::ReadMcpServers, cx)),
+            )
+        };
         v_flex()
             .gap(px(8.0))
             .child(divider(palette))

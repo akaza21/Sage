@@ -14,6 +14,7 @@ use sage_workbench_store::CommittedChange;
 
 use crate::agent::format_relative_age;
 use crate::file_icons::render_file_icon;
+use crate::loading::loading_line;
 use crate::state::{Comparison, committed_tab_id, git_status_badge_for_field};
 use crate::theme::{SagePalette, ui_px};
 use crate::ui::Labeled as _;
@@ -123,7 +124,12 @@ impl CommitGraph {
             return div().into_any_element();
         };
         let note = match &shown.files {
-            None => "Loading files…".into(),
+            None => {
+                return loading_line("graph-files-loading", "Loading files…", &p)
+                    .h(px(ROW_HEIGHT))
+                    .pl(px(44.0))
+                    .into_any_element();
+            }
             Some(Err(problem)) => format!("{problem}. Close and open the commit to try again."),
             Some(Ok((files, _))) => match files.get(below) {
                 Some(file) => return self.file_row(&shown.oid, file, look, cx),
@@ -165,19 +171,21 @@ impl CommitGraph {
                 return note_row(problem.clone(), p).px(px(8.0)).into_any_element();
             }
             return side_bar_row("graph-try-again".into(), false, p)
-                .labeled(format!("{problem}. Try again."))
+                .labeled(format!("{problem}. Retry"))
                 .px(px(8.0))
                 .text_color(p.danger)
                 .on_click(cx.listener(|this, _, _, cx| this.look_for_news(true, cx)))
                 .child(div().min_w_0().truncate().child(problem.clone()))
-                .child(div().flex_shrink_0().pl(px(6.0)).child("Try again"))
+                .child(div().flex_shrink_0().pl(px(6.0)).child("Retry"))
                 .into_any_element();
         }
-        let note = if self.is_full() {
-            format!("Only the newest {} commits are listed.", self.commits.len())
-        } else {
-            "Loading more commits…".into()
-        };
+        if !self.is_full() {
+            return loading_line("graph-more-loading", "Loading more commits…", &p)
+                .h(px(ROW_HEIGHT))
+                .px(px(8.0))
+                .into_any_element();
+        }
+        let note = format!("Only the newest {} commits are listed.", self.commits.len());
         note_row(note, p).px(px(8.0)).into_any_element()
     }
 }

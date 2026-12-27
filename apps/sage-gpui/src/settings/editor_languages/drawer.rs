@@ -1,6 +1,7 @@
 use gpui::{AnyElement, Context, ParentElement, Styled, prelude::*, px};
 use gpui_component::input::Input;
 use gpui_component::{IconName, h_flex, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 use sage_lsp::{InstallMethod, ServerSpec};
 
 use super::{EditorLanguagesView, shown_root};
@@ -81,7 +82,7 @@ pub(super) fn render_drawer(
         action_button(
             format!("lsp-rm-{}", id.id()),
             "Remove",
-            IconName::Delete,
+            AssetIcon::Trash,
             e.is_removing || downloading,
             pal,
             cx.listener(move |t, _, _, cx| t.remove_install(spec, cx)),

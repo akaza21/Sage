@@ -17,6 +17,7 @@ use self::slash_format::{format_slash_display_title, slash_semantic_icon, slash_
 use super::ComposerView;
 use super::location_menus::render_mention_no_project_row;
 use super::popovers::{ActivePopoverCtx, empty_hint, picker_row, section_head};
+use crate::file_icons::render_file_icon;
 use crate::popover::popover_surface;
 use crate::runtime::SlashCommandEntry;
 use crate::theme::SagePalette;
@@ -249,6 +250,7 @@ pub(super) fn render_mention_popover(
     let selected = ctx.view.inline_selected_idx.min(matches.len() - 1);
     let rows = matches.into_iter().enumerate().map(|(idx, path)| {
         let (dir, name) = path.rsplit_once(['/', ':']).unwrap_or(("", path));
+        let icon = render_file_icon(path, 13.0, palette);
         let path = path.to_owned();
         picker_row(format!("mention-{slot_tag}-{idx}"), palette)
             .h(px(32.0))
@@ -256,7 +258,7 @@ pub(super) fn render_mention_popover(
             .on_click(picks(composer, move |c, window, cx| {
                 c.insert_mention_at_cursor(&path, window, cx);
             }))
-            .child(tinted_icon(IconName::File, 13.0, palette.text_muted))
+            .child(icon)
             .child(words(12.5, palette.text_primary, name.to_owned()))
             .child(
                 words(11.5, palette.text_muted, dir.to_owned())

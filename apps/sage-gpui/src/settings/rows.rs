@@ -3,6 +3,7 @@ use gpui::{
     Stateful, Styled, Window, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{IconName, Sizable as _, h_flex, input::Input, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 
 use super::SettingsView;
 use super::ui::{
@@ -176,7 +177,7 @@ where
             view.confirm_delete = Some(asking.clone());
             cx.notify();
         });
-        return action_button(id, label, IconName::Delete, busy, palette, ask).into_any_element();
+        return action_button(id, label, AssetIcon::Trash, busy, palette, ask).into_any_element();
     }
     let answer = |delete: Option<D>| {
         let view = cx.weak_entity();

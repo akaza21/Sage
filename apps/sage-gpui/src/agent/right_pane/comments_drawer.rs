@@ -7,6 +7,7 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 use sage_core::artifacts::ArtifactAnnotation;
 
 use crate::state::citation_format::quote_preview;
@@ -216,7 +217,7 @@ impl AgentRightPane {
             .child(
                 ghost_icon_button(
                     format!("rp-art-ann-del-{id}"),
-                    IconName::Delete,
+                    AssetIcon::Trash,
                     "Delete comment",
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {

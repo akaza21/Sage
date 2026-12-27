@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt as _, AppContext as _, Context, Div, Entity, InteractiveElement as _,
-    ParentElement as _, Point, Role, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    IntoElement as _, ParentElement as _, Point, Role, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -11,6 +11,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 use super::NowPage;
 use super::inbox_card::InboxCard;
 use super::model::{InboxItem, InboxOrder, NowModel};
+use crate::loading::{SpinnerSize, render_spinner};
 use crate::state::SurfacePage;
 use crate::theme::{SagePalette, ui_px};
 use crate::ui::{tinted_icon, words};
@@ -253,8 +254,11 @@ impl NowPage {
             .border_color(palette.hairline)
             .text_size(ui_px(13.5))
             .text_color(palette.text_muted)
-            .when(self.model.ready, |card| {
-                card.child(tinted_icon(AssetIcon::CircleCheck, 15.0, palette.success))
+            .child(if self.model.ready {
+                tinted_icon(AssetIcon::CircleCheck, 15.0, palette.success).into_any_element()
+            } else {
+                let color = palette.text_muted;
+                render_spinner("now-inbox-loading", SpinnerSize::Sm, color, true)
             })
             .child(line)
     }

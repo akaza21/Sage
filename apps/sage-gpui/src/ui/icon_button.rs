@@ -2,7 +2,7 @@
 //! `Role::Button` name, so screen-reader names can never drift from tooltips (`W57-P2-8`).
 
 use gpui::{
-    Div, ElementId, InteractiveElement, ParentElement, Role, SharedString, Stateful,
+    Div, ElementId, InteractiveElement, IntoElement, ParentElement, Role, SharedString, Stateful,
     StatefulInteractiveElement, Styled, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -39,6 +39,15 @@ pub fn icon_button(
     icon: impl Into<Icon>,
     label: impl Into<SharedString>,
 ) -> Stateful<Div> {
+    marked_icon_button(id, icon.into(), label)
+}
+
+/// The look of [`icon_button`] with any mark in it, such as a turning ring.
+pub fn marked_icon_button(
+    id: impl Into<ElementId>,
+    mark: impl IntoElement,
+    label: impl Into<SharedString>,
+) -> Stateful<Div> {
     let id = id.into();
     let selector = id.clone();
     div()
@@ -51,7 +60,7 @@ pub fn icon_button(
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .child(icon.into())
+        .child(mark)
         .labeled(label)
 }
 

@@ -17,6 +17,7 @@ use super::SettingsView;
 use super::harness_readiness::format_unavailable_reason;
 use super::rows::{buttons, copy_button, error_text, input_well, muted_text};
 use super::ui::{action_button, divider, meta_kv};
+use crate::loading::busy_button;
 use crate::theme::SagePalette;
 use crate::ui::CanDisable;
 
@@ -38,7 +39,11 @@ pub(super) fn render_harness_drawer(
     let verify_banner = view.harness_verify_result.as_ref().map(|res| {
         let (icon, tint, bg) = match res {
             Ok(_) => (IconName::CircleCheck, palette.success, palette.diff_add_bg),
-            Err(_) => (IconName::CircleX, palette.danger, palette.danger_surface),
+            Err(_) => (
+                IconName::CircleAlert,
+                palette.danger,
+                palette.danger_surface,
+            ),
         };
         let text = match res {
             Ok(verified) => {
@@ -86,14 +91,18 @@ pub(super) fn render_harness_drawer(
                     cx,
                 ))
                 .child(
-                    buttons([action_button(
-                        format!("hc-verify-bin-{hid}"),
-                        if verifying { "Verifying…" } else { "Verify" },
-                        IconName::Check,
-                        verifying || current_bin.is_empty(),
-                        palette,
-                        cx.listener(|this, _, _, cx| this.verify_harness_binary(cx)),
-                    )])
+                    buttons([if verifying {
+                        busy_button(format!("hc-verify-bin-{hid}"), "Verifying…", palette)
+                    } else {
+                        action_button(
+                            format!("hc-verify-bin-{hid}"),
+                            "Verify",
+                            IconName::Check,
+                            verifying || current_bin.is_empty(),
+                            palette,
+                            cx.listener(|this, _, _, cx| this.verify_harness_binary(cx)),
+                        )
+                    }])
                     .children(save_and_reset(
                         ("bin", &hid),
                         current_bin != saved_bin,

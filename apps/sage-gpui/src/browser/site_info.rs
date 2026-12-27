@@ -109,7 +109,7 @@ pub(super) fn render_site_info_popover(
                 "browser-site-open-settings",
                 "Browser data & history settings…",
             )
-            .icon(IconName::Settings2)
+            .icon(IconName::Settings)
             .build_focusable(0, &p)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.omnibox.site_info_open = false;
