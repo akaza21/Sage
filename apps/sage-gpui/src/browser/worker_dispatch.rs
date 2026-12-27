@@ -208,6 +208,20 @@ impl WorkerCtx {
         }
     }
 
+    fn read_picker(&self, s: &mut ChromiumSession, seq: u64) -> bool {
+        if s.bus.asked_within(&s.session_id, Duration::from_secs(1)) {
+            return true;
+        }
+        match s.read_page_picker() {
+            Ok(None) if !s.shows_picker => true,
+            Ok(picker) => {
+                s.shows_picker = picker.is_some();
+                self.ok(|b| b.page_picker = Some(picker))
+            }
+            Err(err) => self.unit(seq, Err(err)),
+        }
+    }
+
     fn optional_frame(&self, res: Result<Option<FrameSnapshot>, CdpError>) -> bool {
         match res {
             Err(e) => self.unit(0, Err(e)),
@@ -285,7 +299,10 @@ impl WorkerCtx {
                 y,
                 click_count,
                 capture,
-            } => self.input_frame(seq, s.pointer_event(kind, x, y, click_count, capture)),
+            } => {
+                self.input_frame(seq, s.pointer_event(kind, x, y, click_count, capture))
+                    && (kind != "mouseReleased" || self.read_picker(s, seq))
+            }
             C::SaveLinkAs(href) => {
                 if let Some(tab) = s.audio.top_frame_id.as_deref() {
                     super::downloads_ops::note_link_to_save_as(tab);
@@ -297,7 +314,15 @@ impl WorkerCtx {
                     b.new_tab_urls.extend(url);
                 }
             }),
-            C::Key(spec) => self.input_frame(seq, dispatch_key(s, &spec)),
+            C::Key(spec) => {
+                let may_open = matches!(&*spec.key, "enter" | "space" | "down" | "up" | "f4");
+                self.input_frame(seq, dispatch_key(s, &spec))
+                    && (!(may_open || s.shows_picker) || self.read_picker(s, seq))
+            }
+            C::AnswerPicker(chosen) => {
+                s.shows_picker = false;
+                self.input_frame(seq, s.answer_page_picker(chosen.as_ref()))
+            }
             C::InsertText(text) => self.input_frame(seq, insert_text(s, &text)),
             C::ReadSelection(intent) => self.answer(seq, s.read_sandbox_selection(), |b, text| {
                 b.sandbox_selections.push((intent, text));

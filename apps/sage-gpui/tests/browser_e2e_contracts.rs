@@ -649,7 +649,7 @@ fn a_sandboxed_page_reaches_no_other_server_and_still_gets_typing(cx: &mut TestA
     let target = format!("http://{}/", outside.local_addr().unwrap());
     let port = serve(move |_, _| {
         html(&format!(
-            "<title>Sandbox</title><input autofocus oninput=\"document.title='typed:'+this.value\" style='position:fixed;inset:0;width:100vw;height:100vh'><script>\
+            "<title>Sandbox</title><input autofocus oninput=\"document.title='typed:'+this.value\" style='position:fixed;inset:40px 0 0;width:100vw;height:90vh'><select onchange='document.title=this.value' style='position:fixed;left:0;top:0;width:200px;height:30px'><option>One<option>Two</select><script>\
             try{{fetch('{target}')}}catch(_){{}}\
             try{{location.href='{target}'}}catch(_){{}}\
             try{{window.open('{target}','_blank','noopener')}}catch(_){{}}</script>"
@@ -681,6 +681,16 @@ fn a_sandboxed_page_reaches_no_other_server_and_still_gets_typing(cx: &mut TestA
     click(vcx, "browser-live-frame");
     vcx.simulate_keystrokes("o k");
     wait_for_title(vcx, &pane, "typed:ok");
+    let page = vcx.debug_bounds("browser-live-frame").unwrap();
+    click_at(vcx, page.origin + point(px(60.0), px(15.0)));
+    wait_for(vcx, "the list", |vcx| shown(vcx, "browser-page-picker"));
+    vcx.simulate_keystrokes("down escape");
+    assert!(!shown(vcx, "browser-page-picker"));
+    std::thread::sleep(Duration::from_millis(300));
+    click_at(vcx, page.origin + point(px(60.0), px(15.0)));
+    wait_for(vcx, "the list", |vcx| shown(vcx, "browser-page-picker"));
+    click(vcx, "browser-picker-1");
+    wait_for_title(vcx, &pane, "Two");
     assert!(outside.accept().is_err(), "the page reached another server");
 }
 
@@ -1270,6 +1280,69 @@ fn a_page_that_asks_a_question_goes_on_with_the_answer(cx: &mut TestAppContext) 
     wait_for_title(vcx, &pane, "next");
     draw(vcx);
     assert!(!shown(vcx, "browser-page-dialog"));
+}
+
+const CHOICES_PAGE: &str = "<title>ready</title><body style='margin:0'><style>select,input{position:absolute;left:20px;width:200px;height:24px}</style><div style='width:600px;height:400px'><select style='top:20px'><option>One<option disabled>Two<optgroup label=More><option>Three<option>Four</optgroup></select><input type=date style='top:60px' value=2026-03-04 min=2026-03-02><input type=file multiple style='top:100px'></div><script>onchange=e=>{const t=e.target;document.title=t.files?[...t.files].map(f=>f.name).join():t.value}</script>";
+
+#[gpui::test]
+fn lists_calendars_and_file_windows_of_a_page_open_in_sage(cx: &mut TestAppContext) {
+    let _chromium = claim_shared_chromium(cx);
+    let port = serve(|_, _| html(CHOICES_PAGE));
+    let folder = TestTempDir::new("sage-page-choices");
+    let files = ["a.txt", "b.txt"].map(|name| folder.join(name));
+    for file in &files {
+        std::fs::write(file, "hello").unwrap();
+    }
+    let state =
+        cx.new(|_| WorkbenchState::new(BackendRuntime::open_in(folder.to_owned()).unwrap()));
+    let (pane, mut vcx) = open_pane(cx, &state, 1);
+    let vcx = &mut vcx;
+    load(vcx, &pane, &format!("http://127.0.0.1:{port}/"));
+    wait_for_title(vcx, &pane, "ready");
+    wait_for(vcx, "the page is drawn", |vcx| {
+        shown(vcx, "browser-live-frame")
+    });
+    let press = |vcx: &mut VisualTestContext, x: f32, y: f32| {
+        let at = vcx.debug_bounds("browser-live-frame").unwrap().origin + point(px(x), px(y));
+        vcx.simulate_mouse_move(at, None, Modifiers::none());
+        std::thread::sleep(Duration::from_millis(100));
+        click_at(vcx, at);
+    };
+    let picker = |vcx: &mut VisualTestContext, open: bool| {
+        wait_for(vcx, "the choices", |vcx| {
+            shown(vcx, "browser-page-picker") == open
+        });
+    };
+
+    press(vcx, 60.0, 32.0);
+    picker(vcx, true);
+    click(vcx, "browser-picker-1");
+    assert!(shown(vcx, "browser-page-picker"), "Two can't be chosen");
+    click(vcx, "browser-picker-2");
+    wait_for_title(vcx, &pane, "Three");
+    press(vcx, 60.0, 32.0);
+    picker(vcx, true);
+    vcx.simulate_keystrokes("up f enter");
+    wait_for_title(vcx, &pane, "Four");
+    press(vcx, 60.0, 32.0);
+    picker(vcx, true);
+    vcx.simulate_keystrokes("home escape");
+    picker(vcx, false);
+
+    press(vcx, 206.0, 72.0);
+    picker(vcx, true);
+    assert_eq!(title(vcx, &pane), "Four");
+    vcx.simulate_keystrokes("right enter");
+    wait_for_title(vcx, &pane, "2026-03-05");
+    picker(vcx, false);
+
+    press(vcx, 60.0, 112.0);
+    wait_for(vcx, "the file window", |vcx| vcx.did_prompt_for_paths());
+    vcx.simulate_path_prompt_response(|options| {
+        assert!(options.multiple && options.files && !options.directories);
+        Some(files.to_vec())
+    });
+    wait_for_title(vcx, &pane, "a.txt,b.txt");
 }
 
 #[gpui::test]

@@ -23,6 +23,7 @@ mod downloads_ops;
 mod downloads_ui;
 mod favicons;
 mod fetch;
+mod file_chooser;
 mod find_in_page;
 mod ime_input;
 mod init;
@@ -34,6 +35,7 @@ mod ntp;
 mod omnibox;
 mod omnibox_rules;
 mod page_dialog;
+mod page_picker;
 mod pin_actions;
 mod popup_target;
 mod preview;
@@ -165,6 +167,9 @@ pub struct BrowserPane {
     pub(super) prompt_input: Entity<InputState>,
     page_dialog: Option<page_dialog::PageDialog>,
     pub(super) dialog_focus: FocusHandle,
+    page_picker: Option<page_picker::PagePicker>,
+    picker: page_picker::PickerView,
+    file_window: file_chooser::FileWindow,
     viewport: DeviceViewport,
     pub(super) rotated: bool,
     pub(super) zoom_pct: u32,
@@ -376,7 +381,8 @@ impl Render for BrowserPane {
                     .when(!sandbox && self.find_open, |el| {
                         el.child(find_in_page::render_find_bar(self, palette, cx))
                     })
-                    .children(page_dialog::render_page_dialog(self, palette, cx)),
+                    .children(page_dialog::render_page_dialog(self, palette, cx))
+                    .children(page_picker::render_page_picker(self, palette, window, cx)),
             )
             .when(!sandbox && self.console.open, |el| {
                 el.child(console_drawer::render_console_drawer(self, palette, cx))

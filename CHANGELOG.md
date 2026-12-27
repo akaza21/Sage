@@ -113,6 +113,11 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `Choose File` on a web page opens the file window, and the page gets the files you choose. Before, nothing happened.
+- Lists and calendars of web pages and HTML artifacts can be seen and clicked. Before, they opened unseen.
+- A terminal that can't start says why, for example that the shell does not exist. Without a `SHELL` setting, Sage takes a shell that the computer has.
+- The tabs beside a chat, such as Changes and Files, come back after a restart.
+- Open to the side shows the chosen chat also in a window with room for only one. A button in the title bar shows the other one.
 - A note on a pull request goes to a thread of the open project. Before, it could start work in another project that has the same repository. If only another project has a thread for the pull request, the box names that project before you send.
 - The welcome setup stays open when you click beside it or double-click `Continue`, and `Tab` stays inside it. Before, a stray click ended the setup for good, and the keyboard worked the page behind it.
 - The keys of Threads, Projects, Recents and the Archive work after a click on an empty part of the page. Before, `/` and the arrow keys did nothing until you opened the page again. An answer you click at the top of the window leaves the keyboard on the page, too.

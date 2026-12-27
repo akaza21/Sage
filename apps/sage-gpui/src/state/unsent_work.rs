@@ -198,20 +198,6 @@ impl WorkbenchState {
         }
     }
 
-    pub fn save_unsent_work_now(&mut self) {
-        self.queue_unsent_changes();
-        self.write_waiting()();
-        if let Some(write) = self.right_pane_tabs_to_keep() {
-            write();
-        }
-    }
-
-    fn write_waiting(&self) -> SaveFirst {
-        let writer = self.async_refresh.unsent.writer.clone();
-        let runtime = self.runtime.clone();
-        Box::new(move || writer.write_waiting(runtime.settings()))
-    }
-
     pub(super) fn mark_sending(&mut self, chat_key: &str, queued: Option<QueuedPrompt>) {
         let since = now_millis();
         let sending = Sending { since, queued };

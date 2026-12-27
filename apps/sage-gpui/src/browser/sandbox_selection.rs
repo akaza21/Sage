@@ -19,13 +19,22 @@ use super::actions::is_primary_chord;
 use super::chromium::{CdpError, ChromiumSession, FrameSnapshot};
 pub use super::viewport_hygiene::SandboxAnnotationMark;
 use super::viewport_hygiene::{HOVER_MOVE_INTERVAL_MS, HoverMoveDecision, decide_hover_move};
-use super::warm_start::{SelectionIntent, WorkerCommand};
+use super::warm_start::WorkerCommand;
 use crate::ui::copy_and_toast;
 
 /// Longest selection (in chars) the bridge forwards to the clipboard or an annotation quote.
 pub const MAX_SANDBOX_SELECTION_CHARS: usize = 4000;
 /// Maximum persisted annotation marks synced into one sandboxed HTML document.
 pub const MAX_SANDBOX_MARKS: usize = 64;
+
+/// Why the host asked for the page selection.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum SelectionIntent {
+    /// `Ctrl+C` / `Cmd+C`: copy the selection to the OS clipboard.
+    Copy,
+    /// Pointer release at this window position: offer the annotate popover there.
+    Annotate { anchor: Point<Pixels>, press: u64 },
+}
 
 const WALK_TEXT_JS: &str = include_str!("sandbox_walk.js");
 const READ_SELECTION_JS: &str = include_str!("sandbox_read_selection.js");

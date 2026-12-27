@@ -11,8 +11,8 @@ use gpui_component::{scroll::ScrollableElement as _, v_flex};
 use crate::theme::SagePalette;
 
 use super::preview_fallback::render_browser_error_page;
+use super::sandbox_selection::SelectionIntent;
 use super::snapshot_surface::{frame_picture, render_blank_page, render_snapshot_surface};
-use super::warm_start::SelectionIntent;
 use super::{BrowserPane, EngineSurface, LiveFrame};
 
 pub(super) fn render_preview_surface(
@@ -245,6 +245,10 @@ fn render_live_frame(
                     }),
                 )
                 .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+                    if this.picker_key(ev, cx) {
+                        cx.stop_propagation();
+                        return;
+                    }
                     // S-009: let Escape bubble to BrowserPane::handle_pane_escape when annotation
                     // mode, a browser popover, or Find is open instead of sending Esc to Chromium.
                     if ev.keystroke.key.eq_ignore_ascii_case("escape")
@@ -268,6 +272,7 @@ fn render_live_frame(
                 }))
                 .on_scroll(cx.listener(move |this, ev: &ScrollEvent, _, cx| {
                     this.annotation.hover_css_rect = None;
+                    this.close_page_picker();
                     let (dx, dy) = match ev.delta {
                         ScrollDelta::Lines(pt) => {
                             (f64::from(-pt.x * 60.0), f64::from(-pt.y * 60.0))
