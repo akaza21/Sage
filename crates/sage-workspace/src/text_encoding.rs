@@ -155,5 +155,7 @@ fn reject_binary(bytes: &[u8]) -> AppResult<()> {
 }
 
 fn unreadable() -> AppError {
-    AppError::InvalidRequest("This file is not UTF-8 or other text that Sage can read.".into())
+    AppError::InvalidRequest(
+        "This file is not valid UTF-8 or other text that Sage can read.".into(),
+    )
 }

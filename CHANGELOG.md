@@ -115,6 +115,34 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Code actions in the Editor apply their change. Before, Sage crashed. The list shows only actions that Sage can run.
+- Accepting a Go completion adds its import. `Ctrl/Cmd`+click opens the definition while the hover card is open. Before, it only moved the cursor.
+- Error underlines stay in place while you type. Before, they disappeared or jumped.
+- Problems update when files change outside Sage. Before, they stayed old until you opened the file.
+- `Cancel` stops the download of a language server at once and stays when you install it again right away. Before, it could take 20 seconds or disappear.
+- The filtered file list and the `@` list show new files at once. Before, they kept the list they had read first.
+- Search and Replace in files also work in UTF-16 and Western (Windows 1252) files and keep their encoding. Undo of a replace is offered only for files that can still be put back.
+- A file with unsaved text can be renamed and keeps the text. Before, Sage asked you to save first.
+- Files with very long names can be saved. Before, saving failed.
+- Rename and Delete on a folder in the Explorer no longer open or close it, and `Shift+F10` and the menu key open the Explorer's menu and the menu of a commit in the Graph.
+- Open Recent leaves out the folder that is already open.
+- Sage refuses the same Windows device names in files and in Git. Before, names like `COM0` were treated differently from place to place.
+- An open file that can no longer be read as text says so and offers Save As. An image tab follows its file. Before, both showed the old content without a word.
+- Copy from a very long line gives the text as it is in the file. Before, line breaks were added.
+- Replace All in a file keeps the cursor in its place. Before, it jumped to the start.
+- In a narrow window, `Ctrl/Cmd+J` brings the panel out from behind a docked chat. Before, it closed the panel unseen.
+- Waiting tabs show their folder in projects with several folders, the button for unsaved text finds files on both sides, and a dragged changes tab shows its own name.
+- Continue says at once when a rebase, cherry-pick or revert was started with commit signing. Before, it failed part way.
+- Source Control follows your own Git ignore file. Before, files you ignore everywhere were listed as new.
+- Commit works in very large repositories and partial clones, and repositories with SHA-256 commit IDs open. Before, both failed.
+- A renamed file that you edited again can be staged, and its later edits can be discarded. Before, both were refused.
+- Long change lists are shared between folders, with conflicts and staged files first. Before, one folder could fill the list.
+- `Ctrl/Cmd+Enter` in Source Control says why a commit did not start. Before, it did nothing.
+- Buttons beside the scrollbar in Source Control take their clicks, and `Tab` shows every action of a changed file.
+- Branches with the same name as a tag can be switched to. Before, that failed.
+- Long pastes reach the terminal whole. Before, a paste over 64 KB was cut off and could leave the terminal stuck.
+- The terminal keeps all lines of long output, up to its 10,000 lines. Before, thousands of lines could be missing in the middle. A command that prints without end no longer freezes Sage.
+- The terminal shows accents that are stored apart from their letter, follows slow scrolling on a touchpad, and passes on `Ctrl+/` and `Ctrl+_`. Find marks stay with their own terminal.
 - A command that prints a zero character, as some Windows programs do, no longer cuts off the agent. The output is shown without it.
 - Opening a chat at the moment its agent starts no longer fails now and then with "durable data is corrupt".
 - When an agent ends before it can take your message, the error quotes what the agent wrote about it, shortened and without secrets. Before, it only said that the agent could not start.
