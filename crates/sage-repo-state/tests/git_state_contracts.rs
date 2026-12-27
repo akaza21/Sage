@@ -209,6 +209,7 @@ fn a_file_added_outside_is_noticed_in_a_folder_without_git() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let root = TestTempDir::new("repo-state-no-git");
     let (service, events) = service(&runtime, &root);
+    let mut on_disk = service.subscribe_files();
     service.watch_project(Some("no-git"));
     let noticed = (0..200).any(|round| {
         std::fs::write(root.join(format!("{round}.txt")), "").unwrap();
@@ -216,6 +217,10 @@ fn a_file_added_outside_is_noticed_in_a_folder_without_git() {
         !events.lock().unwrap().is_empty()
     });
     assert!(noticed);
+    let told = on_disk.try_recv().unwrap();
+    let (path, change) = &told.files[0];
+    assert!(path.starts_with(&told.root) && path.extension().is_some_and(|e| e == "txt"));
+    assert_eq!(*change, sage_repo_state::FileChange::Created);
 }
 
 #[test]

@@ -20,6 +20,7 @@ use sage_lsp::{
     DiagnosticCounts, DiagnosticsStore, LiveServerInfo, LspActivationMode, LspManager,
     LspManagerConfig, LspPaths, ServerId, ServerKey, ServerSpec, ToolKind, spec_for,
 };
+use sage_repo_state::FilesOnDisk;
 use sage_workbench_store::{EditorSettings, SettingsStore};
 use tokio::sync::broadcast;
 
@@ -28,7 +29,8 @@ pub use self::helpers::{
     filter_diagnostics, resolve_problem_resource,
 };
 use self::helpers::{
-    run_linters_for_file, spawn_manager_event_loop, spawn_refresh_installed, sync_mode_impl,
+    run_linters_for_file, spawn_files_on_disk_loop, spawn_manager_event_loop,
+    spawn_refresh_installed, sync_mode_impl,
 };
 use self::snapshot::{
     DiagCountsCache, ProbeGate, ReadOnlyDefRegistry, build_catalog_entry, build_server_override,
@@ -66,6 +68,7 @@ impl LspRuntime {
         settings: &SettingsStore,
         tokio: &tokio::runtime::Handle,
         runtime_events: &broadcast::Sender<RuntimeEvent>,
+        files_on_disk: broadcast::Receiver<FilesOnDisk>,
     ) -> Arc<Self> {
         let paths = LspPaths::new(profile_dir);
         let (overrides, disabled_servers) = load_manager_overrides(settings);
@@ -88,6 +91,7 @@ impl LspRuntime {
             &shutting_down,
             tokio,
         );
+        spawn_files_on_disk_loop(&manager, files_on_disk, tokio);
         Arc::new(Self {
             manager,
             paths,

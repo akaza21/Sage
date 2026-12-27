@@ -218,6 +218,7 @@ impl BackendRuntime {
             engine.settings(),
             &engine.tokio_handle(),
             &runtime_events,
+            engine.repo_state().subscribe_files(),
         );
 
         let bridge = engine.tokio_handle().spawn({

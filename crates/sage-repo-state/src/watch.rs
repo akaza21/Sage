@@ -18,7 +18,9 @@ use sage_workspace_notify::{
     watch_workspace_notify,
 };
 use serde_json::json;
+use tokio::sync::broadcast;
 
+use crate::files_on_disk::{FilesOnDisk, OnDisk};
 use crate::{Inner, RefreshReason, RepoStateEvent, RepoStateService};
 
 /// The `sage-workspace-notify` root cap.
@@ -45,6 +47,7 @@ struct Slot {
 #[derive(Default)]
 pub(crate) struct WatchState {
     slot: Mutex<Slot>,
+    on_disk: OnDisk,
     leaves_git_alone: AtomicBool,
     dirty_explorer: Mutex<HashMap<String, WatchDirtyDirs>>,
 }
@@ -234,6 +237,10 @@ impl RepoStateService {
         }
     }
 
+    pub fn subscribe_files(&self) -> broadcast::Receiver<FilesOnDisk> {
+        self.inner().watch.on_disk.subscribe()
+    }
+
     /// The project currently asked to be watched, if any.
     pub fn watched_project(&self) -> Option<String> {
         self.inner().watch.lock().desired.clone()
@@ -292,7 +299,7 @@ fn start(weak: Weak<Inner>, project_id: String) {
             Ok(paths)
         }
     };
-    let target = project_id.clone();
+    let (target, told_roots) = (project_id.clone(), roots.clone());
     let sink = Weak::clone(&weak);
     let emit = Arc::new(move |batch: WorkspaceNotifyBatch| {
         let Some(inner) = sink.upgrade() else {
@@ -305,6 +312,7 @@ fn start(weak: Weak<Inner>, project_id: String) {
         {
             sage_workspace::path_index::invalidate_project(&target);
         }
+        inner.watch.on_disk.tell(&told_roots, &batch);
         if inner.watch.lock().desired.as_deref() != Some(target.as_str()) {
             return;
         }

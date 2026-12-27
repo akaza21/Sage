@@ -15,6 +15,7 @@ pub mod error;
 pub mod lint;
 mod lint_parsers;
 pub mod manager;
+mod manager_files;
 mod manager_lifecycle;
 mod manager_requests;
 mod manager_types;
