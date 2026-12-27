@@ -39,7 +39,12 @@ impl super::EditorView {
             || self.closing_tabs.as_ref().is_some_and(|c| c.asked == key.1)
             || self.code_tabs.get(key).is_some_and(|(v, _)| {
                 let d = v.read(cx).document.read(cx);
-                d.dirty || d.saving || d.confirm_revert || d.conflict.is_some() || d.is_deleted
+                d.dirty
+                    || d.saving
+                    || d.confirm_revert
+                    || d.conflict.is_some()
+                    || d.is_deleted
+                    || d.unreadable.is_some()
             })
             || self.diff_tabs.get(key).is_some_and(|v| {
                 let d = v.read(cx);

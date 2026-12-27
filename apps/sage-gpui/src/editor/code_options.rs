@@ -319,5 +319,6 @@ pub(super) struct DiskSyncOutcome {
     pub(super) large_file: Option<LargeFileProfile>,
     pub(super) display_override: Option<LockedText>,
     pub(super) is_deleted: bool,
+    pub(super) unreadable: Option<String>,
     pub(super) diff: Option<FileDiff>,
 }

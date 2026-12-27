@@ -149,6 +149,21 @@ pub(super) fn render_deleted_banner(palette: SagePalette, cx: &Context<CodeTabVi
     banner(words, NoticeTone::Warning, [button], palette)
 }
 
+fn render_unreadable_banner(
+    reason: &str,
+    palette: SagePalette,
+    cx: &Context<CodeTabView>,
+) -> AnyElement {
+    let end = if reason.ends_with('.') { "" } else { "." };
+    let words =
+        format!("This file changed outside Sage. {reason}{end} The text you see is the old one.");
+    let save_as = |document: &mut CodeDocument, cx: &mut Context<CodeDocument>| {
+        document.save_as(SaveReason::Asked, cx);
+    };
+    let button = document_button("code-save-as", "Save As…", save_as, cx);
+    banner(&words, NoticeTone::Warning, [button], palette)
+}
+
 pub(super) fn render_revert_confirm_banner(
     palette: SagePalette,
     cx: &Context<CodeTabView>,
@@ -251,6 +266,9 @@ pub(super) fn render_banners(
             )
         }),
         (doc.is_deleted && doc.conflict.is_none()).then(|| render_deleted_banner(palette, cx)),
+        doc.unreadable
+            .as_deref()
+            .map(|reason| render_unreadable_banner(reason, palette, cx)),
         doc.confirm_revert
             .then(|| render_revert_confirm_banner(palette, cx)),
         render_large_file_banner(view, palette, cx),

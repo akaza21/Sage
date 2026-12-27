@@ -1201,6 +1201,12 @@ fn an_untitled_file_outlasts_quitting_and_is_saved_where_you_choose(cx: &mut Tes
     let (state, mut vcx) = open_window(&rt, cx);
     switch(&state, &api, &mut vcx);
     assert_eq!(shown(&state, &vcx), tabs(&both, "Untitled-2"));
+    state.update(&mut vcx, |s, cx| {
+        s.git_revision = s.git_revision.wrapping_add(1);
+        cx.notify();
+    });
+    settle(&mut vcx);
+    assert!(vcx.debug_bounds("code-save-as").is_none());
     assert_eq!(copied_text(&mut vcx), "ab");
     press("s", &mut vcx);
     choose(base.join("outside.txt"), &mut vcx);

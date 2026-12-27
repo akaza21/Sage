@@ -1857,6 +1857,40 @@ fn a_file_changed_on_disk_keeps_the_cursor_of_both_sides(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn a_file_that_turns_binary_says_so_until_it_is_text_again(cx: &mut TestAppContext) {
+    let (_base, repo, _, _, root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "unreadable", &[("notes.txt", "one\n")]);
+    let file = resource(&root_id, "notes.txt");
+    state.update(&mut vcx, |s, cx| s.open_file_tab(file, cx));
+    focus_code_editor(&mut vcx);
+    let write = |vcx: &mut VisualTestContext, bytes: &[u8]| {
+        fs::write(repo.join("notes.txt"), bytes).unwrap();
+        state.update(vcx, |s, cx| {
+            s.git_revision = s.git_revision.wrapping_add(1);
+            cx.notify();
+        });
+        let_disk_work_end(vcx);
+    };
+    let says_so = |vcx: &mut VisualTestContext| vcx.debug_bounds("code-save-as").is_some();
+    write(&mut vcx, b"a\0b");
+    assert!(says_so(&mut vcx), "with the text of the file");
+    write(&mut vcx, b"one\n");
+    assert!(!says_so(&mut vcx));
+
+    vcx.simulate_keystrokes("secondary-home x");
+    write(&mut vcx, b"a\0bc");
+    assert!(says_so(&mut vcx), "with unsaved text");
+    vcx.simulate_keystrokes("secondary-z");
+    let_disk_work_end(&mut vcx);
+    assert!(!tab_is_dirty(&state, &mut vcx, "notes.txt"));
+    assert!(says_so(&mut vcx), "after undo");
+    assert_eq!(read_active_editor_text(&mut vcx), "one\n");
+    write(&mut vcx, b"two\n");
+    assert!(!says_so(&mut vcx));
+    assert_eq!(read_active_editor_text(&mut vcx), "two\n");
+}
+
+#[gpui::test]
 fn saving_cleans_up_only_when_asked_and_auto_save_never_overwrites(cx: &mut TestAppContext) {
     let (_base, repo, _, pid, root_id, state, mut vcx) =
         setup_repo_workbench(cx, "autosave", &[("notes.txt", "one  \ntwo  \nthree")]);
