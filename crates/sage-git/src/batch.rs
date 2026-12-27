@@ -12,9 +12,11 @@ use sage_workspace::Workspace;
 use crate::{
     GitProcessPolicy, budget,
     mutation::{is_submodule, mutation_paths, validate_resource_identity},
+    parse::ParsedStatus,
 };
 
 pub const MAX_BATCH_PATHS: usize = 300;
+const WHOLE_FOLDER: &str = ".";
 
 fn is_out_of_reach(workspace: &Workspace, resource: &ResourceRef) -> bool {
     if resource.relative_path.contains('\\') {
@@ -57,24 +59,32 @@ pub async fn mutate_paths(
     }
     let is_listed = |file: &ResourceRef| projected.changes.iter().any(|c| c.resource == *file);
     let changes = if projected.changes_overflowed && !resources.iter().all(is_listed) {
-        crate::status::all_changes(workspace).await?
+        crate::status::all_changes(workspace).await?.changes
     } else {
         projected.changes
     };
-    mutate_listed(workspace, resources.iter().collect(), &changes, action).await
+    mutate_listed(
+        workspace,
+        resources.iter().collect(),
+        &changes,
+        action,
+        false,
+    )
+    .await
 }
 
 /// Stages or unstages every change, however many there are. Conflicts stay as they are.
 pub async fn mutate_all(workspace: &Workspace, action: GitFileMutationAction) -> AppResult<usize> {
-    let changes = crate::status::all_changes(workspace).await?;
-    mutate_all_listed(workspace, &changes, action).await
+    let status = crate::status::all_changes(workspace).await?;
+    mutate_all_listed(workspace, &status, action).await
 }
 
 /// Refuses when something is staged that the capped list may not have shown: the commit would take
 /// more than the person was told.
 pub async fn stage_all_to_commit(workspace: &Workspace) -> AppResult<usize> {
-    let changes = crate::status::all_changes(workspace).await?;
-    if changes
+    let status = crate::status::all_changes(workspace).await?;
+    if status
+        .changes
         .iter()
         .any(|change| change.index_status != "unchanged")
     {
@@ -84,14 +94,15 @@ pub async fn stage_all_to_commit(workspace: &Workspace) -> AppResult<usize> {
                 .into(),
         ));
     }
-    mutate_all_listed(workspace, &changes, GitFileMutationAction::Stage).await
+    mutate_all_listed(workspace, &status, GitFileMutationAction::Stage).await
 }
 
 async fn mutate_all_listed(
     workspace: &Workspace,
-    changes: &[FileChange],
+    status: &ParsedStatus,
     action: GitFileMutationAction,
 ) -> AppResult<usize> {
+    let changes = &status.changes;
     let status_of: fn(&FileChange) -> &str = match action {
         GitFileMutationAction::Stage => |change| &change.worktree_status,
         GitFileMutationAction::Unstage => |change| &change.index_status,
@@ -104,7 +115,8 @@ async fn mutate_all_listed(
     let is_wanted = |change: &&FileChange| !matches!(status_of(change), "unchanged" | "conflicted");
     let wanted = changes.iter().filter(is_wanted);
     let resources = wanted.map(|change| &change.resource).collect();
-    mutate_listed(workspace, resources, changes, action).await
+    let is_everything = status.names_all && !changes.iter().any(crate::parse::is_conflicted);
+    mutate_listed(workspace, resources, changes, action, is_everything).await
 }
 
 async fn mutate_listed(
@@ -112,6 +124,7 @@ async fn mutate_listed(
     resources: Vec<&ResourceRef>,
     changes: &[FileChange],
     action: GitFileMutationAction,
+    is_everything: bool,
 ) -> AppResult<usize> {
     let submodules: HashSet<_> = changes
         .iter()
@@ -123,6 +136,7 @@ async fn mutate_listed(
     let (mut left_out, mut resources): (HashSet<_>, HashSet<_>) = resources
         .into_iter()
         .partition(|file| submodules.contains(file) || is_out_of_reach(workspace, file));
+    let is_everything = is_everything && left_out.is_empty();
     if resources.is_empty() {
         std::mem::swap(&mut left_out, &mut resources);
     }
@@ -155,6 +169,9 @@ async fn mutate_listed(
         _ => unreachable!("batch action was validated"),
     };
     arguments.extend(["--pathspec-from-file=-", "--pathspec-file-nul"]);
+    if is_everything {
+        paths = BTreeSet::from([WHOLE_FOLDER.to_owned()]);
+    }
     // The contained runner supplies --literal-pathspecs. Keep the bounded paths
     // off the command line, which has a 32,767-character limit on Windows.
     let input = paths.into_iter().fold(Vec::new(), |mut input, path| {

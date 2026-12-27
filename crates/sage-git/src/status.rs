@@ -48,7 +48,7 @@ fn name_as_on_disk(workspace: &Workspace, changes: &mut [FileChange]) {
 }
 
 /// Every change, also those that [`status`] leaves out of its capped list.
-pub(crate) async fn all_changes(workspace: &Workspace) -> AppResult<Vec<FileChange>> {
+pub(crate) async fn all_changes(workspace: &Workspace) -> AppResult<ParsedStatus> {
     let root = workspace.root();
     if !matches!(repository_boundary(root).await?, RepositoryBoundary::Exact) {
         return Err(AppError::InvalidRequest(
@@ -65,7 +65,7 @@ pub(crate) async fn all_changes(workspace: &Workspace) -> AppResult<Vec<FileChan
         ));
     }
     name_as_on_disk(workspace, &mut parsed.changes);
-    Ok(parsed.changes)
+    Ok(parsed)
 }
 
 async fn status_inner(
@@ -122,6 +122,7 @@ async fn status_inner(
         mut changes,
         truncated: parser_truncated,
         overflowed: changes_overflowed,
+        names_all: _,
     } = parse_status(
         workspace.root_id(),
         &status_output.stdout,

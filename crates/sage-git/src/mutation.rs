@@ -65,7 +65,7 @@ pub async fn mutate_file_with_process_policy(
             .await;
     }
     let everything = if changes.peek().is_none() && projected.changes_overflowed {
-        crate::status::all_changes(workspace).await?
+        crate::status::all_changes(workspace).await?.changes
     } else {
         Vec::new()
     };

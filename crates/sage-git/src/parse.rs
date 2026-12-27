@@ -20,6 +20,7 @@ pub(crate) struct ParsedStatus {
     pub(crate) truncated: bool,
     /// More than `max_changes` exist: another change followed the full list.
     pub(crate) overflowed: bool,
+    pub(crate) names_all: bool,
 }
 
 pub(crate) fn parse_status(
@@ -38,6 +39,7 @@ pub(crate) fn parse_status(
     let mut changes = Vec::new();
     let mut truncated = output_truncated;
     let mut overflowed = false;
+    let mut names_all = true;
     let mut index = 0;
 
     while index < fields.len() {
@@ -55,6 +57,7 @@ pub(crate) fn parse_status(
             }
             index += 1;
             let Ok(original) = std::str::from_utf8(original) else {
+                names_all = false;
                 continue;
             };
             Some(original)
@@ -64,7 +67,10 @@ pub(crate) fn parse_status(
         let record = match std::str::from_utf8(raw_record) {
             Ok(record) => record,
             // ResourceRef paths are strings: never invent a lossy file identity.
-            Err(_) if !raw_record.starts_with(b"# ") => continue,
+            Err(_) if !raw_record.starts_with(b"# ") => {
+                names_all = false;
+                continue;
+            }
             Err(_) => return Err(AppError::Git("Git returned a non-UTF-8 header".into())),
         };
         if record.is_empty() {
@@ -111,6 +117,7 @@ pub(crate) fn parse_status(
             .strip_prefix("? ")
             .is_some_and(|path| path.ends_with('/'))
         {
+            names_all = false;
             continue;
         }
         if changes.len() == max_changes {
@@ -174,6 +181,7 @@ pub(crate) fn parse_status(
         changes,
         truncated,
         overflowed,
+        names_all,
     })
 }
 
