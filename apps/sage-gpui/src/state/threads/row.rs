@@ -92,6 +92,7 @@ impl ThreadRow {
             None => listed.updated_at,
         };
         Self {
+            loaded: self.loaded && listed.updated_at <= self.thread.updated_at,
             thread: ListedThread {
                 updated_at: listed.updated_at.max(self.thread.updated_at),
                 ..listed

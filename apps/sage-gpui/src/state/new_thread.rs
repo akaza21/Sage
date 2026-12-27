@@ -14,7 +14,8 @@ use super::draft_ops::{
 use super::pending_send::{DraftArrival, DraftSendRequest, MAX_PENDING_SENDS};
 use super::repo_state_ops::empty_repo_status;
 use super::{
-    ChatComposerSelection, NEW_THREAD_KEY, PendingSendSnapshot, SurfacePage, WorkbenchState,
+    ChatComposerSelection, DRAFT_CHAT_KEY, NEW_THREAD_KEY, PendingSendSnapshot, SurfacePage,
+    WorkbenchState,
 };
 
 pub use carried_summary::CarriedLoad;
@@ -30,6 +31,14 @@ pub(super) struct NewThreadDraft {
     pub(super) wants_focus: bool,
 }
 
+#[derive(Default)]
+pub(super) struct HostNewThread {
+    pub(super) chosen_project: Option<Option<String>>,
+    pub(super) own_project: Option<Option<Option<String>>>,
+    pub(super) own_selection: Option<ChatComposerSelection>,
+    pub(super) selections: Vec<(&'static str, ChatComposerSelection)>,
+}
+
 pub struct UnsentPrompt {
     pub prompt: String,
     pub plan_mode: bool,
@@ -38,6 +47,30 @@ pub struct UnsentPrompt {
 }
 
 impl WorkbenchState {
+    pub(super) fn take_new_thread(&mut self) -> HostNewThread {
+        let selections = [DRAFT_CHAT_KEY, NEW_THREAD_KEY]
+            .into_iter()
+            .filter_map(|key| {
+                self.access_memory.step_downs.remove(key);
+                Some((key, self.chat_selections.remove(key)?))
+            });
+        HostNewThread {
+            selections: selections.collect(),
+            chosen_project: self.new_thread.chosen_project.take(),
+            own_project: self.new_thread.own_project.take(),
+            own_selection: self.new_thread.own_selection.take(),
+        }
+    }
+
+    pub(super) fn restore_new_thread(&mut self, saved: HostNewThread) {
+        self.new_thread.chosen_project = saved.chosen_project;
+        self.new_thread.own_project = saved.own_project;
+        self.new_thread.own_selection = saved.own_selection;
+        for (key, selection) in saved.selections {
+            self.chat_selections.insert(key.to_owned(), selection);
+        }
+    }
+
     pub fn create_new_chat(&mut self, cx: &mut Context<Self>) {
         let open_folder = (self.active_project.as_ref())
             .map(|project| project.id.clone())
@@ -265,7 +298,8 @@ impl WorkbenchState {
         } = unsent;
         let draft_key = arrival.draft_key();
         let selection = self.selection_for_chat(draft_key);
-        let binding_id = self.resolve_dispatch_binding(selection.harness_id.as_deref(), cx)?;
+        let binding_id =
+            self.resolve_dispatch_binding(draft_key, selection.harness_id.as_deref(), cx)?;
         let access_mode = self.turn_access_mode_for(draft_key, plan_mode);
         let turn = self.build_pending_send_turn(draft_key, &prompt, &snapshot);
         let client_intent_id = turn.client_intent_id.clone();

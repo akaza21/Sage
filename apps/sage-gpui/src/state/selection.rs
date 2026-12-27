@@ -84,10 +84,21 @@ impl WorkbenchState {
 
     pub fn harness_for_chat(&self, chat_key: &str) -> Option<&HarnessDefinition> {
         let sel = self.selection_for_chat(chat_key);
-        sel.harness_id
-            .as_deref()
-            .and_then(|id| self.harnesses.iter().find(|h| h.id == id))
-            .or_else(|| self.selected_harness())
+        self.harness_of_chat(chat_key, sel.harness_id.as_deref())
+    }
+
+    pub(super) fn harness_of_chat(
+        &self,
+        chat_key: &str,
+        harness_id: Option<&str>,
+    ) -> Option<&HarnessDefinition> {
+        let host_id = self.host_id_for_chat(chat_key);
+        let chosen =
+            harness_id.and_then(|id| self.harnesses_on(host_id).iter().find(|h| h.id == id));
+        chosen.or_else(|| {
+            self.selected_harness()
+                .filter(|_| host_id == self.active_host_id())
+        })
     }
 
     pub(super) fn seed_chat_selection_from_page(&mut self, chat_id: &str) {
@@ -137,10 +148,9 @@ impl WorkbenchState {
         read_persisted: bool,
     ) -> Option<ChatComposerSelection> {
         let session = page.current_or_last_session()?;
-        let harness_id = super::composer::resolve_harness_id_for_binding(
-            &self.harnesses,
-            session.binding_id.as_str(),
-        );
+        let host_id = self.host_id_for_chat(page.chat_id.as_str());
+        let harness_id =
+            resolve_harness_id_for_binding(self.harnesses_on(host_id), session.binding_id.as_str());
         let config = page
             .session_config
             .as_ref()
@@ -153,7 +163,7 @@ impl WorkbenchState {
         let access_mode = read_persisted
             .then(|| {
                 let meta = self.runtime.saved_chat_selection_meta(
-                    self.active_host_id(),
+                    host_id,
                     page.project_id.as_str(),
                     page.chat_id.as_str(),
                 );

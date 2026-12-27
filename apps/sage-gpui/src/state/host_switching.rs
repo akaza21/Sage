@@ -303,6 +303,7 @@ impl WorkbenchState {
             }
             self.reconcile_remote_browser_tabs(iid, &snap.active_browser_tabs, cx);
             self.ensure_thread_list(cx);
+            self.load_unread_remote_threads(iid, cx);
         }
     }
 

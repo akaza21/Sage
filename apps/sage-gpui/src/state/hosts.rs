@@ -22,6 +22,7 @@ use sage_workbench_store::{RemoteHostOsKind, RemoteHostRecord, RemoteHostSummary
 
 use super::browser_tabs::ChatRightPaneTabs;
 use super::editor_folders::EditorFolders;
+use super::new_thread::HostNewThread;
 use super::repo_state_ops::empty_repo_status;
 use super::{
     BrowserTabMeta, EditorTab, LoadedChat, OpenRequests, ThreadList, ThreadRow, WorkbenchState,
@@ -37,6 +38,7 @@ pub struct HostWorkspaceSnapshot {
     pub active_chat_id: Option<String>,
     pub split_chats: Option<AgentChatSplit>,
     pub harnesses: Vec<HarnessDefinition>,
+    pub(in crate::state) new_thread: HostNewThread,
     pub selected_harness_id: Option<String>,
     pub selected_model_id: Option<String>,
     pub selected_effort: Option<String>,
@@ -67,6 +69,7 @@ impl Default for HostWorkspaceSnapshot {
             active_chat_id: None,
             split_chats: None,
             harnesses: Vec::new(),
+            new_thread: HostNewThread::default(),
             selected_harness_id: None,
             selected_model_id: None,
             selected_effort: None,
@@ -410,6 +413,22 @@ impl WorkbenchState {
             Some(HostConnectionState::Connected { rtt_ms, .. }) => *rtt_ms,
             _ => None,
         }
+    }
+
+    pub(crate) fn projects_on(&self, host_id: HostId) -> &[ProjectListItem] {
+        if host_id == self.active_host_id() {
+            return &self.projects;
+        }
+        let workspace = self.hosts.workspaces.get(&host_id);
+        workspace.map_or(&[], |workspace| &workspace.projects)
+    }
+
+    pub(crate) fn harnesses_on(&self, host_id: HostId) -> &[HarnessDefinition] {
+        if host_id == self.active_host_id() {
+            return &self.harnesses;
+        }
+        let workspace = self.hosts.workspaces.get(&host_id);
+        workspace.map_or(&[], |workspace| &workspace.harnesses)
     }
 
     pub fn host_id_for_thread(&self, thread_id: &str) -> HostId {

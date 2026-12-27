@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use sage_acp_service::SubthreadView;
 use sage_domain::project::AgentRailChat;
+use sage_host_protocol::id::HostId;
 use sage_ui_model::SubagentUiState;
 
 use super::super::threads::filter::ThreadFilter;
@@ -86,8 +87,8 @@ pub(super) fn recent_threads(s: &WorkbenchState) -> Vec<(&str, Cow<'_, AgentRail
     threads.map(|(_, project, chat)| (project, chat)).collect()
 }
 
-pub(super) fn project_name(s: &WorkbenchState, project_id: &str) -> String {
-    s.projects
+pub(super) fn project_name(s: &WorkbenchState, host_id: HostId, project_id: &str) -> String {
+    s.projects_on(host_id)
         .iter()
         .find(|project| project.id == project_id)
         .map_or_else(no_project, |project| project.name.clone())
