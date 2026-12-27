@@ -28,6 +28,13 @@ pub(crate) struct OpenDoc {
     pub(crate) version: i32,
 }
 
+pub(crate) struct Launch {
+    pub(crate) program: PathBuf,
+    pub(crate) args: Vec<OsString>,
+    pub(crate) env: Vec<(OsString, OsString)>,
+    pub(crate) options: Option<Value>,
+}
+
 pub(crate) struct ServerEntry {
     pub(crate) client: std::sync::Arc<LspClient>,
     pub(crate) project_allowed: bool,

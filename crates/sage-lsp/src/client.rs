@@ -100,6 +100,7 @@ impl LspClient {
         program: &Path,
         args: &[OsString],
         workspace_root: &Path,
+        env: &[(OsString, OsString)],
         init_options: Option<Value>,
         diagnostics_tx: Option<mpsc::Sender<PublishedDiagnostics>>,
     ) -> Result<Self> {
@@ -114,7 +115,7 @@ impl LspClient {
             name: folder_name,
         }];
 
-        let mut process = spawn_stdio_server(program, args, workspace_root, &[])?;
+        let mut process = spawn_stdio_server(program, args, workspace_root, env)?;
         let pid = process.pid();
         let Some((stdin, stdout, stderr)) = process.take_stdio() else {
             return Err(LspError::Containment {

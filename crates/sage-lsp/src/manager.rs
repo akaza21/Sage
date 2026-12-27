@@ -15,7 +15,7 @@ use crate::manager_types::{
     LSP_MAX_FILE_BYTES, LSP_MAX_LINE_BYTES, LspEvent, LspManagerConfig, ManagerState, ServerKey,
     ServerOverride, finish_crashed_entry,
 };
-use crate::project_code::limited_options;
+use crate::project_code::{limit_launch, runs_project_code};
 use crate::uri::workspace_root_key;
 
 const EVENT_CHANNEL_CAPACITY: usize = 256;
@@ -250,20 +250,13 @@ impl LspManager {
             return Ok(client);
         }
         let project_allowed = self.is_project_tool_enabled(&key.workspace_root, key.server_id);
-        let (program, args, options) = self.resolve_launch(key.server_id)?;
-        let options = limited_options(key.server_id)
-            .filter(|_| !project_allowed)
-            .or(options);
+        let mut launch = self.resolve_launch(key.server_id)?;
+        if runs_project_code(key.server_id) && !project_allowed {
+            limit_launch(&mut launch, key).await?;
+        }
         self.evict_lru_to_capacity().await;
         let started = self
-            .spawn_and_insert_entry(
-                key,
-                &program,
-                &args,
-                options,
-                project_allowed,
-                user_initiated,
-            )
+            .spawn_and_insert_entry(key, launch, project_allowed, user_initiated)
             .await;
         if let Err(err) = &started {
             let _ = self.events_tx.send(LspEvent::ServerNotStarted {
@@ -284,8 +277,8 @@ impl LspManager {
             let mut st = self.state.lock().await;
             let seq = self.next_seq();
             let entry = st.servers.get_mut(key)?;
-            let is_as_allowed = entry.project_allowed == project_allowed
-                || limited_options(key.server_id).is_none();
+            let is_as_allowed =
+                entry.project_allowed == project_allowed || !runs_project_code(key.server_id);
             if !entry.client.is_closed() && is_as_allowed {
                 entry.last_used_seq = seq;
                 let client = Arc::clone(&entry.client);

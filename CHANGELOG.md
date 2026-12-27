@@ -114,7 +114,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - Code suggestions in the Editor know the text you just typed, fit the word before the cursor, and replace only that word.
-- rust-analyzer no longer runs a project's build scripts, macros or own compiler unless you allow it for that project. `Let It Run Project Code` in the status bar's menu, or `Enable` in Settings > Editor > Languages, allows it until Sage closes.
+- rust-analyzer no longer runs a project's build scripts, macros or own compiler unless you allow it for that project. `Let It Run Project Code` in the status bar's menu, or `Enable` in Settings > Editor > Languages, allows it until Sage closes. Until then it uses your own Rust toolchain and the dependencies already downloaded, and a project without a `Cargo.toml` asks first.
 - A rust-analyzer that is found but cannot start is no longer shown as installed. The Editor says why and offers to install it. The reason is shown for every language server that stops while starting.
 - Pasting or typing a very long line no longer locks the file. A file that opens with lines over 64 KiB is still shown read-only first, with `Edit Anyway`. Its long lines wrap, so typing stays quick.
 - Keys pressed while Problems is in front no longer reach the terminal behind it. Output keeps following Git after the panel was closed, and a project first opened behind Output gets its shell when the terminal is shown.

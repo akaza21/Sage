@@ -48,6 +48,7 @@ impl Ctx {
         let ns = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
         let d = std::env::temp_dir().join(format!("sl_{tag}_{}_{ns}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("Cargo.toml"), "").unwrap();
         Self(LspManager::new(cfg), d)
     }
     fn file(&self, rel: &str, s: &str) -> PathBuf {
@@ -108,6 +109,11 @@ fn main() {
     if std::env::args().any(|a| a == "--stand-in") {
         let _ = writeln!(std::io::stderr(), "error: the component is missing");
         std::process::exit(1);
+    }
+    if std::env::var_os("RUSTUP_TOOLCHAIN").is_some() {
+        let mut again = std::process::Command::new(std::env::current_exe().unwrap());
+        let status = again.env_remove("RUSTUP_TOOLCHAIN").status().unwrap();
+        std::process::exit(status.code().unwrap_or(1));
     }
     tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap().block_on(async {
         let mut n = 0usize;
@@ -450,6 +456,12 @@ async fn contract_stop_restart_race_and_hung_channel_reap() {
 async fn contract_project_code_needs_permission() {
     let c = Ctx::new("project_code", None);
     let f = c.file("lib.rs", "fn a() {}\n");
+    let own_tools = jstr(&c.1.join("tools"));
+    c.file(
+        "rust-toolchain.toml",
+        &format!("[toolchain]\npath = {own_tools}\n"),
+    );
+    let manifest = c.file("Cargo.toml", "");
     for (mode, allowed) in [
         (Mode::Auto, false),
         (Mode::Auto, true),
@@ -464,9 +476,25 @@ async fn contract_project_code_needs_permission() {
             allowed,
             "{told}"
         );
-        let off = told.matches("buildScripts:enable:false").count();
-        assert_eq!(off, if allowed { 0 } else { 2 }, "{told}");
+        let linked = plain(&serde_json::json!({ "linkedProjects": [&manifest] }));
+        for limit in [
+            "buildScripts:enable:false",
+            "CARGO_NET_OFFLINE:true",
+            &linked,
+        ] {
+            let told_twice = if allowed { 0 } else { 2 };
+            assert_eq!(told.matches(limit).count(), told_twice, "{limit}: {told}");
+        }
+        let toolchain = told.split("toolchain:").nth(1).unwrap();
+        assert_eq!(toolchain.starts_with("none"), allowed, "{told}");
+        assert!(!toolchain.contains("tools"), "{told}");
     }
+    std::fs::remove_file(&manifest).unwrap();
+    c.0.stop_server(&c.1, RA).await.unwrap();
+    let refused = c.ens(&c.1, Mode::OnDemand, true).await;
+    assert!(matches!(refused, Err(PermissionNeeded { .. })));
+    c.0.set_project_tool_enabled(&c.1, RA, true);
+    c.ens(&c.1, Mode::OnDemand, true).await.unwrap();
     c.finish().await;
 }
 
@@ -590,10 +618,12 @@ fn run_fixture_lsp_server() {
                     let buf = read_sync_frame(&mut rdr).unwrap();
                     let r: Value = serde_json::from_slice(&buf).unwrap();
                     let settings = plain(&r["result"][0]);
+                    let toolchain =
+                        std::env::var("RUSTUP_TOOLCHAIN").unwrap_or_else(|_| "none".into());
                     rmd(
                         &mut w,
                         &id,
-                        format!("options:{options} settings:{settings}"),
+                        format!("options:{options} settings:{settings} toolchain:{toolchain}"),
                     );
                 }
                 77 => {

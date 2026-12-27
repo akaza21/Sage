@@ -208,6 +208,7 @@ fn contract_tree_sitter_symbols_and_size_cap() {
 
 async fn contract_on_demand_default_and_lifecycle() {
     let dir = TestTempDir::new("sage-lsp-lifecycle");
+    std::fs::write(dir.path().join("Cargo.toml"), "").unwrap();
     let (d1, d2) = (Duration::from_secs(60), Duration::from_millis(80));
     let program = std::env::current_exe().unwrap();
     let ov = ServerOverride {
