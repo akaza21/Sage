@@ -115,9 +115,12 @@ impl CdpPipeBus {
         }
     }
 
+    pub(super) fn session(&self, session_id: &str) -> Option<Arc<SessionSlot>> {
+        lock(&self.sessions).get(session_id).cloned()
+    }
+
     pub(super) fn wake_session(&self, session_id: &str) {
-        let slot = lock(&self.sessions).get(session_id).cloned();
-        if let Some(slot) = slot {
+        if let Some(slot) = self.session(session_id) {
             slot.wake();
         }
     }
@@ -136,8 +139,7 @@ impl CdpPipeBus {
     ) -> Result<Option<Value>, String> {
         // P1-1: clone the Arc and release `self.sessions` BEFORE blocking on the slot condvar;
         // holding `self.sessions` across `try_recv` starves the reader thread and freezes frames.
-        let slot = lock(&self.sessions).get(session_id).cloned();
-        match slot {
+        match self.session(session_id) {
             Some(slot) => slot.try_recv(timeout),
             None if self.is_closed() => Err(PIPE_CLOSED_ERR.to_owned()),
             None => Ok(None),
@@ -145,8 +147,7 @@ impl CdpPipeBus {
     }
 
     pub(super) fn drain_session_events(&self, session_id: &str) -> Vec<Value> {
-        let slot = lock(&self.sessions).get(session_id).cloned();
-        slot.map_or_else(Vec::new, |slot| {
+        self.session(session_id).map_or_else(Vec::new, |slot| {
             lock(&slot.queue).events.drain(..).collect()
         })
     }
@@ -176,7 +177,8 @@ impl CdpPipeBus {
         timeout: Duration,
     ) -> Result<Value, CdpError> {
         let (id, payload) = self.encode_command(session_id, method, params);
-        self.send_and_wait_inner(id, method, payload.as_bytes(), timeout, false)
+        let rx = self.write_awaiting_reply(id, payload.as_bytes(), false)?;
+        self.wait_for_reply(id, method, &rx, timeout, session_id)
     }
 
     pub(super) fn forget_reply(&self, id: u64) {
@@ -203,21 +205,26 @@ impl CdpPipeBus {
         method: &str,
         payload: &mut String,
     ) -> Result<Value, CdpError> {
-        let res = self.send_and_wait_inner(id, method, payload.as_bytes(), IO_TIMEOUT, true);
+        let written = self.write_awaiting_reply(id, payload.as_bytes(), true);
         wipe_string(payload);
-        res
+        self.wait_for_reply(id, method, &written?, IO_TIMEOUT, None)
     }
 
-    fn send_and_wait_inner(
+    pub(super) fn wait_for_reply(
         &self,
         id: u64,
         method: &str,
-        payload: &[u8],
+        rx: &CommandReply,
         timeout: Duration,
-        unbuffered: bool,
+        asking_page: Option<&str>,
     ) -> Result<Value, CdpError> {
-        let rx = self.write_awaiting_reply(id, payload, unbuffered)?;
-        match rx.recv_timeout(timeout) {
+        let mut reply = rx.recv_timeout(timeout);
+        while matches!(reply, Err(mpsc::RecvTimeoutError::Timeout))
+            && asking_page.is_some_and(|page| self.asked_within(page, timeout))
+        {
+            reply = rx.recv_timeout(timeout);
+        }
+        match reply {
             Ok(Ok(val)) => Ok(val),
             Ok(Err(CdpError::Command(t))) => Err(CdpError::Command(format!("CDP {method}: {t}"))),
             Ok(Err(err)) => Err(err),
@@ -354,7 +361,10 @@ impl CdpPipeBus {
             let slot = lock(&self.sessions).get(sid).cloned();
             if let Some(slot) = slot {
                 let interceptor = lock(&slot.queue).interceptor.clone();
-                if let Some((method, params)) = interceptor.and_then(|f| f(&msg)) {
+                let answer = slot.dialogs.note(&msg);
+                if let Some((method, params)) =
+                    answer.or_else(|| interceptor.and_then(|answer| answer(&msg)))
+                {
                     let _ = self.send_command_async(Some(sid), method, params);
                 } else {
                     slot.push(msg);

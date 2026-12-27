@@ -19,7 +19,8 @@ pub(super) fn navigation_timed_out() -> CdpError {
 
 pub(super) enum NavOutcome {
     Committed(FrameSnapshot),
-    DownloadStarted,
+    /// The page on screen stays: the address was a download, or the person chose to stay.
+    KeptPage,
 }
 
 pub(super) struct StartedNavigation {
@@ -36,16 +37,16 @@ pub(super) struct StartedNavigation {
 impl StartedNavigation {
     /// `None` while the new page has not arrived. The first call waits longer: a fast page is then
     /// handled in one go, and a tab without a page has nothing to draw meanwhile.
-    pub(super) fn poll(&mut self) -> Option<Result<Value, CdpError>> {
+    pub(super) fn poll(&mut self, session: &ChromiumSession) -> Option<Result<Value, CdpError>> {
         let wait = std::mem::take(&mut self.first_wait);
         match self.reply.recv_timeout(wait) {
             Ok(answer) => Some(answer),
             Err(RecvTimeoutError::Disconnected) => {
                 Some(Err(CdpError::Transport(PIPE_CLOSED_ERR.into())))
             }
-            Err(RecvTimeoutError::Timeout) => {
-                (self.started.elapsed() >= NAV_TIMEOUT).then(|| Err(navigation_timed_out()))
-            }
+            Err(RecvTimeoutError::Timeout) => (self.started.elapsed() >= NAV_TIMEOUT
+                && !session.bus.asked_within(&session.session_id, NAV_TIMEOUT))
+            .then(|| Err(navigation_timed_out())),
         }
     }
 
@@ -107,6 +108,9 @@ impl StartedNavigation {
             .filter(|e| !e.is_empty())
         {
             if err == "net::ERR_ABORTED" {
+                if session.bus.take_stayed(&session.session_id) {
+                    return Ok(NavOutcome::KeptPage);
+                }
                 let fid = frame_id
                     .or(session.audio.top_frame_id.as_deref())
                     .map(str::to_owned);
@@ -117,7 +121,7 @@ impl StartedNavigation {
                         fid.as_deref(),
                         &self.url,
                     ) {
-                        return Ok(NavOutcome::DownloadStarted);
+                        return Ok(NavOutcome::KeptPage);
                     }
                     thread::sleep(Duration::from_millis(20));
                 }

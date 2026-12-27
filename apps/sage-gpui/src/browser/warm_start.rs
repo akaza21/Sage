@@ -396,6 +396,7 @@ pub(super) struct WorkerBatch {
     pub error: Option<(u64, String, bool, bool)>,
     pub page_closed_tab: bool,
     pub warm_ready: bool,
+    pub page_dialog: Option<Option<super::page_dialog::PageDialog>>,
     pub closed: bool,
     dirty: bool,
 }

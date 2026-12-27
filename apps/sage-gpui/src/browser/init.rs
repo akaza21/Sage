@@ -71,6 +71,7 @@ impl BrowserPane {
         let find_input = mk_input("Find in page…", window, cx);
         let pin_title_input = mk_input("App title", window, cx);
         let pin_url_input = mk_input("https://example.com", window, cx);
+        let prompt_input = mk_input("", window, cx);
 
         let url_sub = cx.subscribe_in(
             &url_input,
@@ -102,6 +103,11 @@ impl BrowserPane {
                 }
             },
         );
+        let prompt_sub = cx.subscribe(&prompt_input, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                this.answer_page_dialog(true, cx);
+            }
+        });
         let state_sub = cx.observe(&state, |this, _, cx| {
             this.sync_pinned_apps(cx);
             this.sync_color_scheme(cx);
@@ -142,6 +148,9 @@ impl BrowserPane {
             find_input,
             pin_title_input,
             pin_url_input,
+            prompt_input,
+            page_dialog: None,
+            dialog_focus: cx.focus_handle(),
             viewport: DeviceViewport::Desktop,
             rotated: false,
             zoom_pct: 100,
@@ -237,6 +246,7 @@ impl BrowserPane {
                 ntp_sub,
                 find_sub,
                 pin_url_sub,
+                prompt_sub,
                 state_sub,
                 release_sub,
                 quit_sub,
@@ -391,6 +401,7 @@ impl BrowserPane {
                 window.focus(&self.preview_focus, cx);
             }
         }
+        self.sync_page_dialog(window, cx);
         if self.pending_clear_pin_inputs {
             self.pending_clear_pin_inputs = false;
             self.pin_title_input
