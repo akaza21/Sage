@@ -102,9 +102,9 @@ impl LocalHostEngine {
         }
 
         for (name, desc) in [
-            ("new", "Start a new projectless chat"),
+            ("new", "Start a new chat without a project"),
             ("plan", "Toggle plan mode"),
-            ("changes", "Open workspace Changes diff lens"),
+            ("changes", "Open Changes"),
             ("overview", "Show Overview under the chats in the sidebar"),
             ("files", "Quick-open a workspace file"),
             ("usage", "Refresh provider usage and quota"),
