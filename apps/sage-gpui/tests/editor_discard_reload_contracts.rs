@@ -736,6 +736,7 @@ fn replace_uses_current_matches_and_moves_on(cx: &mut TestAppContext) {
         read_active_editor_text(vcx) == "a cat, a cat\n"
     });
     click(&mut vcx, "code-replace-all");
+    assert!(vcx.debug_bounds("code-tab-cursor-2-1").is_some());
     assert_eq!(read_active_editor_text(&mut vcx), "a , a \n");
     vcx.simulate_keystrokes("secondary-z");
     assert_eq!(read_active_editor_text(&mut vcx), "a cat, a cat\n");
