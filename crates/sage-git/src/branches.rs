@@ -41,10 +41,9 @@ pub(crate) fn parse_local_branches(
             truncated = true;
             break;
         }
-        if !valid_branch_name(name) {
-            return Err(AppError::Git("Git returned an invalid branch name".into()));
+        if valid_branch_name(name) {
+            names.push(name.to_owned());
         }
-        names.push(name.to_owned());
     }
     Ok(LocalBranchList { names, truncated })
 }
@@ -84,7 +83,7 @@ pub async fn list_local_branches(workspace: &Workspace) -> AppResult<LocalBranch
         workspace,
         &[
             "for-each-ref",
-            "--format=%(refname:short)%00",
+            "--format=%(refname:lstrip=2)%00",
             "--sort=refname",
             "refs/heads/",
         ],
@@ -111,7 +110,7 @@ pub async fn list_branches_by_last_commit(workspace: &Workspace) -> AppResult<Ve
         workspace,
         &[
             "for-each-ref",
-            "--format=%(refname:short)%00%(objectname:short)%00%(committerdate:unix)%00%(upstream)%00%(HEAD)%00%(worktreepath)",
+            "--format=%(refname:lstrip=2)%00%(objectname:short)%00%(committerdate:unix)%00%(upstream)%00%(HEAD)%00%(worktreepath)",
             "--sort=-committerdate",
             &count,
             "refs/heads/",

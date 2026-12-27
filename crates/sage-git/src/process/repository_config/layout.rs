@@ -17,6 +17,7 @@
 use std::path::{Component, Path, PathBuf};
 
 use sage_core::error::{AppResult, RepositoryLayout};
+use sage_workspace::ignore_rules::global_excludes_path;
 
 use super::{
     Fingerprint, GIT_DIR_NAME, Location, POINTER_FILES, fingerprint::watch_reading, paths, watch,
@@ -61,10 +62,13 @@ impl AdmittedRepository {
     }
 
     pub(in crate::process) fn config_overrides(&self) -> impl Iterator<Item = String> {
+        let excludes = global_excludes_path();
+        let excludes = excludes.map(|path| format!("core.excludesFile={}", path.display()));
         self.parallel
             .into_iter()
             .flat_map(ParallelLimits::overrides)
             .chain(self.line_endings.iter().cloned())
+            .chain(excludes)
     }
 }
 

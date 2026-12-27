@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, Task, Window, div, prelude::*, px};
-use gpui_component::scroll::ScrollableElement as _;
+use gpui_component::scroll::Scrollbar;
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{h_flex, v_flex};
 use sage_domain::repository::{FileChange, RootRepositoryStatus};
@@ -32,6 +32,8 @@ use super::rail_git_tree::{
     ScmViewMode, filter_change_refs, format_group_count, is_root_truncated, resolve_scm_view_mode,
 };
 use super::rail_rows::{pane_header, side_bar_title};
+
+const SCROLLBAR_WIDTH: f32 = 8.0;
 
 const LONG_WORK: Duration = Duration::from_secs(5);
 const FAILED_RETRY_BACKOFF: Duration = Duration::from_secs(10);
@@ -163,7 +165,9 @@ impl GitRailState {
                                 .track_scroll(&self.list.scroll)
                                 .overflow_y_scroll(),
                         )
-                        .vertical_scrollbar(&self.list.scroll),
+                        .child(Scrollbar::vertical(&self.list.scroll).styles(|styles| {
+                            styles.track(|track| track.width(px(SCROLLBAR_WIDTH)))
+                        })),
                 )
             })
             .child(self.graph.clone())
@@ -215,7 +219,7 @@ impl GitRailState {
         ));
         let is_cut = is_root_truncated(root);
         if is_cut && !root.changes.is_empty() {
-            section = section.child(render_truncated_cap_strip(p));
+            section = section.child(render_truncated_cap_strip(root.changes.len(), p));
         }
 
         let parts = partition_root_changes(&root.changes);
@@ -245,6 +249,7 @@ impl GitRailState {
                 view_mode: look.view_mode,
                 filter_active,
                 active_res: look.active_res,
+                row_with_keyboard: self.list.row_with_keyboard(window, cx),
                 trash_name: look.trash_name,
                 is_remote: look.is_remote,
                 palette: p,

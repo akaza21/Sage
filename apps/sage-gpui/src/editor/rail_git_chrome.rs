@@ -7,7 +7,6 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::repository::RootRepositoryStatus;
 
 use crate::popover::bounds_tracker;
-use crate::runtime::MAX_GIT_CHANGES;
 use crate::theme::SagePalette;
 
 use super::git_rules::can_start_commit;
@@ -124,7 +123,7 @@ pub(super) fn render_more_button(
         })
 }
 
-pub(super) fn render_truncated_cap_strip(p: SagePalette) -> AnyElement {
+pub(super) fn render_truncated_cap_strip(shown: usize, p: SagePalette) -> AnyElement {
     h_flex()
         .mx_2()
         .mb_1p5()
@@ -138,13 +137,9 @@ pub(super) fn render_truncated_cap_strip(p: SagePalette) -> AnyElement {
         .border_color(p.hairline)
         .child(tinted_icon(IconName::Info, 12.0, p.warning).flex_shrink_0())
         .child(
-            words(
-                11.0,
-                p.text_muted,
-                truncated_cap_banner_text(MAX_GIT_CHANGES),
-            )
-            .flex_1()
-            .min_w_0(),
+            words(11.0, p.text_muted, truncated_cap_banner_text(shown))
+                .flex_1()
+                .min_w_0(),
         )
         .into_any_element()
 }

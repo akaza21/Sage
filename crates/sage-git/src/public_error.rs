@@ -53,7 +53,11 @@ fn with_reason(what_failed: &str, words: &str) -> String {
         line.strip_prefix("error: ")
             .or_else(|| line.strip_prefix("fatal: "))
     });
-    match refusal.or(error) {
+    let first = || {
+        let mut lines = words.lines().map(str::trim);
+        lines.find(|line| !line.is_empty() && !line.starts_with("hint: "))
+    };
+    match refusal.or(error).or_else(first) {
         Some(reason) => format!("{what_failed} Git says: {reason}"),
         None => what_failed.into(),
     }

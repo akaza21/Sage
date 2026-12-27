@@ -1,7 +1,10 @@
 use sage_core::error::{AppError, AppResult};
 use sage_workspace::Workspace;
 
-use crate::in_progress::in_progress;
+use crate::{
+    GitOutput,
+    in_progress::{admin_paths, in_progress},
+};
 
 const MAX_GIT_MUTATION_OUTPUT_BYTES: usize = 64 * 1024;
 const NOOP_GIT_EDITOR: &str = ":";
@@ -51,11 +54,17 @@ pub(crate) async fn precheck_sequence_continue(
     if !sequence.in_progress(workspace).await? {
         return refuse(format!("requires an in-progress {command}"));
     }
-    let unmerged =
-        crate::workspace::run_git(workspace, &["ls-files", "--unmerged", "-z"], 1).await?;
-    crate::ensure_success(&unmerged)?;
-    if !unmerged.stdout.is_empty() || unmerged.stdout_truncated {
+    if has_conflicts(workspace).await? {
         return refuse("requires resolved conflicts".into());
+    }
+    if sequence == Sequence::Rebase {
+        let unstaged = crate::workspace::run_git(workspace, &["diff", "--quiet"], 1).await?;
+        if unstaged.exit_code() == Some(1) {
+            return refuse(
+                "requires that all changes are staged. Stage or discard the others first".into(),
+            );
+        }
+        crate::ensure_success(&unstaged)?;
     }
     Ok(())
 }
@@ -66,6 +75,68 @@ pub(crate) async fn continue_sequence(
     process_policy: crate::GitProcessPolicy,
 ) -> AppResult<()> {
     precheck_sequence_continue(workspace, sequence).await?;
+    if is_signed(workspace, sequence).await? {
+        return Err(AppError::InvalidRequest(format!(
+            "This {command} was started with commit signing, which Sage does not do. Finish it in a terminal.",
+            command = sequence.command()
+        )));
+    }
+    let output = run_sequence(workspace, sequence, "--continue", process_policy.clone()).await?;
+    if output.succeeded() {
+        return Ok(());
+    }
+    if String::from_utf8_lossy(&output.stderr).contains("is now empty") {
+        let skipped = run_sequence(workspace, sequence, "--skip", process_policy).await?;
+        return next_step(workspace, &skipped).await;
+    }
+    next_step(workspace, &output).await
+}
+
+async fn next_step(workspace: &Workspace, output: &GitOutput) -> AppResult<()> {
+    if !output.succeeded() && has_conflicts(workspace).await? {
+        return Err(AppError::InvalidRequest(
+            "The next commit has conflicts too. Resolve them, then continue.".into(),
+        ));
+    }
+    crate::ensure_success(output)
+}
+
+async fn has_conflicts(workspace: &Workspace) -> AppResult<bool> {
+    let unmerged =
+        crate::workspace::run_git(workspace, &["ls-files", "--unmerged", "-z"], 1).await?;
+    crate::ensure_success(&unmerged)?;
+    Ok(!unmerged.stdout.is_empty() || unmerged.stdout_truncated)
+}
+
+/// Git keeps the choice to sign for the whole rebase, cherry-pick or revert, and it wins over
+/// `commit.gpgSign=false`. Sage's Git has no access to the keys, so it would stop halfway.
+async fn is_signed(workspace: &Workspace, sequence: Sequence) -> AppResult<bool> {
+    let [merge, apply, options] = admin_paths(
+        workspace,
+        [
+            "rebase-merge/gpg_sign_opt",
+            "rebase-apply/gpg_sign_opt",
+            "sequencer/opts",
+        ],
+    )
+    .await?;
+    let read = |path| std::fs::read_to_string(path).unwrap_or_default();
+    Ok(match sequence {
+        Sequence::Rebase => [merge, apply]
+            .into_iter()
+            .any(|path| !read(path).trim().is_empty()),
+        Sequence::CherryPick | Sequence::Revert => read(options)
+            .lines()
+            .any(|line| line.trim_start().starts_with("gpg-sign")),
+    })
+}
+
+async fn run_sequence(
+    workspace: &Workspace,
+    sequence: Sequence,
+    step: &str,
+    process_policy: crate::GitProcessPolicy,
+) -> AppResult<GitOutput> {
     let editor = format!("core.editor={NOOP_GIT_EDITOR}");
     let sequence_editor = format!("sequence.editor={NOOP_GIT_EDITOR}");
     let identity = crate::identity::overrides(workspace.root()).await?;
@@ -77,14 +148,13 @@ pub(crate) async fn continue_sequence(
     .into_iter()
     .chain(identity.iter().map(String::as_str))
     .flat_map(|setting| ["-c", setting])
-    .chain([sequence.command(), "--continue"])
+    .chain([sequence.command(), step])
     .collect::<Vec<_>>();
-    let output = crate::cli::run_git_with_policy(
+    crate::cli::run_git_with_policy(
         workspace.root(),
         &arguments,
         MAX_GIT_MUTATION_OUTPUT_BYTES,
         process_policy,
     )
-    .await?;
-    crate::ensure_success(&output)
+    .await
 }
