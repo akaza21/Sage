@@ -11,7 +11,7 @@ use super::find_registry::{RenderedFindRegistry, count_text_view_find_matches};
 use super::md_preprocess::preprocess_chat_markdown;
 use super::selection_scope::SelectionScope;
 use super::user_bubble_body::count_user_bubble_find_matches;
-use crate::mermaid::{MarkdownSegment, diagram_segments};
+use crate::mermaid::{MarkdownSegment, answer_segments};
 
 const MAX_FIND_PARSE_CACHE: usize = 512;
 
@@ -89,18 +89,12 @@ impl UnmountedFindParseCache {
         scope: SelectionScope,
         cx: &mut App,
     ) -> Vec<FindMatch> {
-        let segments: Vec<_> = match diagram_segments(&item.text) {
-            Some(segments) => (segments.into_iter().enumerate())
-                .filter_map(|(ix, segment)| match segment {
-                    MarkdownSegment::Prose(text) | MarkdownSegment::Drawing(text) => {
-                        (!text.trim().is_empty()).then_some((ix, text))
-                    }
-                    MarkdownSegment::Mermaid(_) | MarkdownSegment::Svg(_) => None,
-                })
-                .collect(),
-            None => vec![(0, item.text)],
-        };
-        let segments: Vec<_> = (segments.into_iter())
+        let segments = answer_segments(&item.text).into_iter().enumerate();
+        let segments: Vec<_> = segments
+            .filter_map(|(ix, segment)| match segment {
+                MarkdownSegment::Prose(text) | MarkdownSegment::Drawing(text) => Some((ix, text)),
+                MarkdownSegment::Mermaid(_) | MarkdownSegment::Svg(_) => None,
+            })
             .map(|(ix, text)| {
                 let text = preprocess_chat_markdown(&text);
                 (ix, cx.new(|cx| TextViewState::markdown(&text, cx)))

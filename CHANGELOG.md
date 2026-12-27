@@ -115,6 +115,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Scrolling and typing are faster in a chat with a very long answer. Sage draws only the parts of it that are near the screen.
 - The notices "Archived …" and "Marked as done" go away after 10 seconds. The time stops while the pointer or the keyboard is on one.
 - Files outside the project show their names in the summary of changed files, each on its own row with its own count. Before, they stood together as one file without a name.
 - Codex and Pi know what they had written when you stopped an answer. Before, they said they had written nothing.
