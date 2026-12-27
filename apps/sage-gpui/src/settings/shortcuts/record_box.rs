@@ -7,7 +7,7 @@ use gpui_component::h_flex;
 
 use super::ShortcutsPage;
 use crate::shell::{Command, choose_keys, keys_text, pressed_keys};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{key_caps, modal_card, over_window};
 
 const HOW_TO_SAVE: &str = "Press desired key combination and then press ENTER.";
@@ -117,7 +117,7 @@ impl ShortcutsPage {
             .rounded(px(8.0))
             .p(px(16.0))
             .gap(px(10.0))
-            .text_size(px(13.0))
+            .text_size(ui_px(13.0))
             .text_color(palette.text_primary)
             .id("record-shortcut")
             .debug_selector(|| "record-shortcut".into())

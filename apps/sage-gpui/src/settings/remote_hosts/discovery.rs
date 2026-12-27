@@ -8,7 +8,7 @@ use gpui_component::{ActiveTheme as _, IconName, StyledExt as _, h_flex, v_flex}
 
 use super::format::{peer_already_added, ssh_host_already_added};
 use crate::settings::{SettingsView, ui};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 
 pub(super) fn render_ssh_discovery(
     view: &SettingsView,
@@ -24,7 +24,7 @@ pub(super) fn render_ssh_discovery(
             c.child(
                 ui::card_row().child(
                     div()
-                        .text_size(px(12.5))
+                        .text_size(ui_px(12.5))
                         .text_color(p.text_muted)
                         .child("SSH config discovery is disabled."),
                 ),
@@ -32,7 +32,9 @@ pub(super) fn render_ssh_discovery(
         })
         .when(enabled && view.remote_hosts.ssh_error.is_some(), |c| {
             let err = view.remote_hosts.ssh_error.clone().unwrap_or_default();
-            c.child(ui::card_row().child(div().text_size(px(12.5)).text_color(p.danger).child(err)))
+            c.child(
+                ui::card_row().child(div().text_size(ui_px(12.5)).text_color(p.danger).child(err)),
+            )
         })
         .when(
             enabled && view.remote_hosts.ssh_error.is_none() && items.is_empty(),
@@ -40,7 +42,7 @@ pub(super) fn render_ssh_discovery(
                 c.child(
                     ui::card_row().child(
                         div()
-                            .text_size(px(12.5))
+                            .text_size(ui_px(12.5))
                             .text_color(p.text_muted)
                             .child("No hosts found in ~/.ssh/config."),
                     ),
@@ -81,7 +83,7 @@ pub(super) fn render_ssh_discovery(
                                     .gap(px(2.0))
                                     .child(
                                         div()
-                                            .text_size(px(13.0))
+                                            .text_size(ui_px(13.0))
                                             .font_medium()
                                             .text_color(p.text_primary)
                                             .child(ssh.alias.clone()),
@@ -89,7 +91,7 @@ pub(super) fn render_ssh_discovery(
                                     .child(
                                         div()
                                             .font_family(mono.clone())
-                                            .text_size(px(11.5))
+                                            .text_size(ui_px(11.5))
                                             .text_color(p.text_muted)
                                             .child(target_str),
                                     ),
@@ -171,7 +173,7 @@ pub(super) fn render_tailscale_discovery(
             c.child(
                 ui::card_row().child(
                     div()
-                        .text_size(px(12.5))
+                        .text_size(ui_px(12.5))
                         .text_color(p.text_muted)
                         .child("Tailscale peer discovery is disabled."),
                 ),
@@ -188,7 +190,7 @@ pub(super) fn render_tailscale_discovery(
                 c.child(
                     ui::card_row().child(
                         div()
-                            .text_size(px(12.5))
+                            .text_size(ui_px(12.5))
                             .text_color(p.text_muted)
                             .child(err),
                     ),
@@ -203,7 +205,7 @@ pub(super) fn render_tailscale_discovery(
                     c = c.child(
                         ui::card_row().child(
                             div()
-                                .text_size(px(12.5))
+                                .text_size(ui_px(12.5))
                                 .text_color(p.text_muted)
                                 .child("No Tailscale peers found."),
                         ),
@@ -239,7 +241,7 @@ pub(super) fn render_tailscale_discovery(
                                                 .gap(px(6.0))
                                                 .child(
                                                     div()
-                                                        .text_size(px(13.0))
+                                                        .text_size(ui_px(13.0))
                                                         .font_medium()
                                                         .text_color(p.text_primary)
                                                         .child(peer.host_name.clone()),
@@ -268,7 +270,7 @@ pub(super) fn render_tailscale_discovery(
                                         .child(
                                             div()
                                                 .font_family(mono.clone())
-                                                .text_size(px(11.5))
+                                                .text_size(ui_px(11.5))
                                                 .text_color(p.text_muted)
                                                 .child(if dns.is_empty() {
                                                     peer.tailscale_ips.join(", ")

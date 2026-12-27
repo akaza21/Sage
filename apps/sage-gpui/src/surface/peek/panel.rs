@@ -12,7 +12,7 @@ use super::content::{render_files, render_open_button, render_place};
 use super::pull_requests::render_pull_requests;
 use super::shown::Shown;
 use super::{FADE_OUT, Peek, PeekEvent};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{ReadAsDisabled as _, SETTLE, icon_button, quiet_button, tinted_icon, words};
 
 const WIDTH: f32 = 470.0;
@@ -40,7 +40,7 @@ impl Peek {
                     .pr(px(112.0))
                     .border_b_1()
                     .border_color(palette.hairline)
-                    .text_size(px(14.0))
+                    .text_size(ui_px(14.0))
                     .font_medium()
                     .text_color(palette.text_primary)
                     .child(div().min_w_0().truncate().child(shown.title.clone())),

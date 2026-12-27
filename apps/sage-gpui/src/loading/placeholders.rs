@@ -7,7 +7,7 @@ use gpui::{
 use gpui_component::{h_flex, v_flex};
 
 use super::{DelayedPhase, SpinnerSize, render_list_skeleton_view, render_spinner};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 
 pub type RetryCallback = Box<dyn Fn(&mut App) + 'static>;
 
@@ -139,7 +139,7 @@ pub fn render_sending_pill(
         .rounded(px(6.0))
         .bg(palette.accent.opacity(0.65))
         .items_center()
-        .text_size(px(12.0))
+        .text_size(ui_px(12.0))
         .text_color(palette.text_inverse)
         .child(render_spinner(
             id,

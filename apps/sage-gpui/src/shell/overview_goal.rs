@@ -12,7 +12,7 @@ use sage_acp_store::{ItemContent, TextRole};
 
 use super::overview_parts::{count_pill, marked_title, section, small_button};
 use crate::state::{LoadedChat, WorkbenchState};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{picks, words};
 
 const MAX_OBJECTIVE_CHARS: usize = 180;
@@ -150,7 +150,7 @@ pub(super) fn render_goal_section(
     let objective = words(12.0, palette.text_primary, goal.objective.clone())
         .w_full()
         .whitespace_normal()
-        .line_height(px(17.5));
+        .line_height(ui_px(17.5));
     section(palette)
         .px(px(10.0))
         .py(px(8.0))

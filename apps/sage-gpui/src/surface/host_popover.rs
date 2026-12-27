@@ -21,7 +21,7 @@ use crate::popover::{
     PopoverDismissRegistry, popover_menu_row_shell, popover_surface, render_anchored_popover,
 };
 use crate::state::{SettingsSection, WorkbenchState};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 
 pub(in crate::surface) fn render_now_host_pill<V: 'static>(
     state: &Entity<WorkbenchState>,
@@ -280,7 +280,7 @@ pub(in crate::surface) fn render_host_switcher_card(
         div()
             .px(px(8.0))
             .py(px(4.0))
-            .text_size(px(11.0))
+            .text_size(ui_px(11.0))
             .font_weight(FontWeight::MEDIUM)
             .text_color(palette.text_muted)
             .child("Active host"),
@@ -309,7 +309,7 @@ pub(in crate::surface) fn render_host_switcher_card(
                 .px(px(8.0))
                 .pt(px(6.0))
                 .pb(px(2.0))
-                .text_size(px(10.5))
+                .text_size(ui_px(10.5))
                 .text_color(palette.text_dim)
                 .child("Remote hosts"),
         );
@@ -351,7 +351,7 @@ pub(in crate::surface) fn render_host_switcher_card(
             .child(
                 div()
                     .flex_1()
-                    .text_size(px(12.0))
+                    .text_size(ui_px(12.0))
                     .text_color(p.text_body)
                     .child(label),
             )

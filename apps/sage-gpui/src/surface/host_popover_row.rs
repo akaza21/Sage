@@ -6,7 +6,7 @@ use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::popover::popover_menu_row_shell;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 
 pub(super) fn host_row(
     id: String,
@@ -40,7 +40,7 @@ pub(super) fn host_row(
                             div()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(12.0))
+                                .text_size(ui_px(12.0))
                                 .font_weight(if selected {
                                     FontWeight::MEDIUM
                                 } else {
@@ -52,7 +52,7 @@ pub(super) fn host_row(
                 )
                 .child(
                     div()
-                        .text_size(px(10.5))
+                        .text_size(ui_px(10.5))
                         .text_color(palette.text_dim)
                         .truncate()
                         .child(sub),

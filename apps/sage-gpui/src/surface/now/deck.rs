@@ -12,7 +12,7 @@ use super::NowPage;
 use super::inbox_card::InboxCard;
 use super::model::{InboxItem, InboxOrder, NowModel};
 use crate::state::SurfacePage;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{tinted_icon, words};
 
 const CARD_LEAVES: Duration = Duration::from_millis(150);
@@ -251,7 +251,7 @@ impl NowPage {
             .bg(palette.surface_elevated)
             .border_1()
             .border_color(palette.hairline)
-            .text_size(px(13.5))
+            .text_size(ui_px(13.5))
             .text_color(palette.text_muted)
             .when(self.model.ready, |card| {
                 card.child(tinted_icon(AssetIcon::CircleCheck, 15.0, palette.success))
@@ -316,7 +316,7 @@ impl NowPage {
                     .px(px(4.0))
                     .justify_between()
                     .items_center()
-                    .text_size(px(12.5))
+                    .text_size(ui_px(12.5))
                     .text_color(palette.text_muted)
                     .child(
                         div()
@@ -355,7 +355,7 @@ impl NowPage {
                             .items_center()
                             .rounded(px(6.0))
                             .cursor_pointer()
-                            .text_size(px(13.0))
+                            .text_size(ui_px(13.0))
                             .text_color(palette.text_secondary)
                             .hover(move |s| s.bg(row_hover))
                             .focus_visible(move |s| s.bg(row_hover))

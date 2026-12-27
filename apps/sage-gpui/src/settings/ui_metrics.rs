@@ -5,7 +5,7 @@ use gpui::{
 };
 use gpui_component::{StyledExt as _, h_flex, v_flex};
 
-use crate::theme::{SagePalette, density_px};
+use crate::theme::{SagePalette, density_px, ui_px};
 use crate::ui::words;
 
 /// Subtle elevated charcoal surface for Linear multi-row cards on dark canvases,
@@ -44,8 +44,8 @@ pub(super) fn metric_tiles(
             .child(muted_text(px(11.5), label, palette).font_medium())
             .child(
                 row_title(value, palette)
-                    .text_size(px(18.0))
-                    .line_height(px(22.0))
+                    .text_size(ui_px(18.0))
+                    .line_height(ui_px(22.0))
                     .font_semibold()
                     .font_family(mono.clone()),
             )

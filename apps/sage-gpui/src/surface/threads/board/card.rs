@@ -15,7 +15,7 @@ use super::super::table::TableThread;
 use super::Grouping;
 use super::lanes::{DraggedCard, render_card_host_meta};
 use crate::surface::row_list::ListPage as _;
-use crate::theme::harness_mark;
+use crate::theme::{harness_mark, ui_px};
 use crate::ui::{
     KeyboardStop as _, Named as _, Status, fold_icon, inline_pill, project_mark, status_label,
     tinted_icon, unread_dot, words,
@@ -92,7 +92,7 @@ impl ThreadsPage {
                             .mt(px(8.0))
                             .line_clamp(2)
                             .text_ellipsis()
-                            .line_height(px(21.0))
+                            .line_height(ui_px(21.0))
                             .font_weight(FontWeight::MEDIUM),
                     )
                     .when(!update.is_empty(), |card| {
@@ -101,7 +101,7 @@ impl ThreadsPage {
                                 .mt(px(5.0))
                                 .line_clamp(2)
                                 .text_ellipsis()
-                                .line_height(px(19.0)),
+                                .line_height(ui_px(19.0)),
                         )
                     })
                     .children(self.render_card_actions(thread, subagents.len(), &look, cx))
@@ -153,7 +153,7 @@ impl ThreadsPage {
             .h(px(24.0))
             .gap(px(6.0))
             .items_center()
-            .text_size(px(12.0))
+            .text_size(ui_px(12.0))
             .text_color(palette.text_muted)
             .children(first)
             .when(dot, |place| place.child("·"))
@@ -188,7 +188,7 @@ impl ThreadsPage {
             .children(
                 details
                     .age(thread.row.thread.updated_at, look.now_ms)
-                    .map(|age| div().flex_shrink_0().text_size(px(11.5)).child(age)),
+                    .map(|age| div().flex_shrink_0().text_size(ui_px(11.5)).child(age)),
             )
             .child(self.more_button(id, cx).size(px(24.0)))
             .into_any_element()
@@ -275,7 +275,7 @@ impl ThreadsPage {
             .ml(px(-6.0))
             .px(px(5.0))
             .gap(px(7.0))
-            .text_size(px(12.5))
+            .text_size(ui_px(12.5))
             .text_color(palette.text_body)
             .hover(move |style| style.bg(palette.fill_soft))
             .on_click(cx.listener(move |this, _, _, cx| {

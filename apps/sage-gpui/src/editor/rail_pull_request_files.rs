@@ -10,7 +10,7 @@ use sage_domain::repository::FileChange;
 use sage_workbench_store::{CommittedChange, PullRequestRecord, PullRequestState};
 
 use crate::state::{Comparison, WorkbenchState, committed_tab_id};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::Labeled as _;
 use crate::ui::words;
 
@@ -213,7 +213,7 @@ impl Render for PullRequestFiles {
             return div().into_any_element();
         };
         let note = |text: SharedString| {
-            let line = div().px(px(16.0)).py(px(4.0)).text_size(px(12.0));
+            let line = div().px(px(16.0)).py(px(4.0)).text_size(ui_px(12.0));
             line.text_color(palette.text_muted)
                 .child(text)
                 .into_any_element()

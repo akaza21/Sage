@@ -26,7 +26,7 @@ pub use self::presets::{
     ACCENT_SWATCHES, AccentSwatch, active_conversation_width, active_dark_preset,
     active_diagram_theme_fingerprint, active_ui_density, active_ui_font_size, apply_accent_rgb,
     density_px, format_rgb_hex, parse_hex_rgb, shows_context_usage, sync_active_line_highlight,
-    sync_appearance_tokens,
+    sync_appearance_tokens, ui_px,
 };
 pub use crate::theme_icons::{
     antigravity_logo_image, context_ring_fill_svg_path, context_ring_track_svg_path,

@@ -12,11 +12,11 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_git::command_log;
 
 use super::{BottomPanelTab, TerminalDock};
-use crate::theme::{MONO_FONT_FAMILY, SagePalette};
+use crate::theme::{MONO_FONT_FAMILY, SagePalette, ui_px};
 use crate::ui::{SegmentSize, panel_icon_button, segment_pill, words};
 
 const REFRESH_PAUSE: Duration = Duration::from_millis(500);
-const LINE_HEIGHT_PX: f32 = 17.0;
+const LINE_HEIGHT: f32 = 17.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Action)]
 #[action(namespace = sage_output, no_json)]
@@ -115,7 +115,8 @@ fn fill(
     }
     let place = output.scroll_y_f64();
     let height = f64::from(f32::from(output.input_bounds().size.height));
-    let at_end = output.content_height_f64() + place - height < f64::from(LINE_HEIGHT_PX);
+    let at_end =
+        output.content_height_f64() + place - height < f64::from(f32::from(ui_px(LINE_HEIGHT)));
     output.set_value(text, window, cx);
     output.set_scroll_y_f64(if at_end { f64::from(f32::MIN) } else { place }, cx);
 }
@@ -126,7 +127,7 @@ pub(super) fn render_panel_tabs(
     palette: SagePalette,
     cx: &mut Context<TerminalDock>,
 ) -> Div {
-    let tab = |tab: Stateful<Div>| tab.h(px(24.0)).px(px(10.0)).text_size(px(13.0));
+    let tab = |tab: Stateful<Div>| tab.h(px(24.0)).px(px(10.0)).text_size(ui_px(13.0));
     let badge_text = if problem_count > 99 {
         "99+".to_owned()
     } else {
@@ -167,8 +168,8 @@ pub(super) fn render_panel_tabs(
                         .rounded_full()
                         .bg(palette.accent)
                         .text_color(palette.text_inverse)
-                        .text_size(px(10.0))
-                        .line_height(px(16.0))
+                        .text_size(ui_px(10.0))
+                        .line_height(ui_px(16.0))
                         .text_center()
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(badge_text),
@@ -217,8 +218,8 @@ pub(super) fn render_output(dock: &TerminalDock, palette: SagePalette) -> AnyEle
                 .h(relative(1.0))
                 .aria_label("Git commands")
                 .font_family(MONO_FONT_FAMILY)
-                .text_size(px(12.0))
-                .line_height(px(LINE_HEIGHT_PX))
+                .text_size(ui_px(12.0))
+                .line_height(ui_px(LINE_HEIGHT))
                 .text_color(palette.text_primary),
         )
         .into_any_element()

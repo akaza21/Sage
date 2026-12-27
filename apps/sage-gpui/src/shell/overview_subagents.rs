@@ -14,7 +14,7 @@ use super::super::overview_parts::{counted_section, row_label, small_button};
 use super::OverviewSubagent;
 use crate::agent::chat_pane::subagent_tooltip;
 use crate::state::{SubagentTranscriptRequest, WorkbenchState};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{
     KeyboardStop as _, Status, picks, status_mark, subagent_status_text, tinted_icon, words,
 };
@@ -81,7 +81,7 @@ fn render_subagent(
             )
             .px(px(5.0))
             .h(px(18.0))
-            .text_size(px(9.5))
+            .text_size(ui_px(9.5))
             .bg(palette.fill_soft)
             .text_color(color)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

@@ -9,7 +9,7 @@ use super::MessageMarks;
 use crate::agent::chat_pane::format::format_relative_clock;
 use crate::popover::{bounds_tracker, popover_surface};
 use crate::shell::chat_search_text::clean_search_snippet_markdown;
-use crate::theme::{SagePalette, active_conversation_width};
+use crate::theme::{SagePalette, active_conversation_width, ui_px};
 use crate::ui::GROW_WIDTH;
 
 const LARGEST_SHARE_OF_VIEW: f32 = 0.6;
@@ -229,7 +229,7 @@ impl MessageMarks {
         let (message, slot_tag) = (&self.messages[ix], self.slot.tag());
         let sent = format_relative_clock(message.sent_at);
         let about = format!("Message {} of {}", ix + 1, self.messages.len());
-        let text = div().text_size(px(13.0)).line_height(px(19.0));
+        let text = div().text_size(ui_px(13.0)).line_height(ui_px(19.0));
         let text = text.text_color(palette.text_primary).line_clamp(4);
         let text = text.child(clean_search_snippet_markdown(&message.text));
         let about = div()
@@ -237,7 +237,7 @@ impl MessageMarks {
             .when(!sent.is_empty(), |about| about.child(format!(" · {sent}")));
         let about = about
             .flex()
-            .text_size(px(11.5))
+            .text_size(ui_px(11.5))
             .text_color(palette.text_muted);
         popover_surface(palette)
             .debug_selector(move || format!("message-card-{slot_tag}"))

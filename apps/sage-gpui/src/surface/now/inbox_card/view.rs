@@ -15,7 +15,7 @@ use crate::agent::{Summary, render_question_url_row};
 use crate::requests::{ChoiceMark, confirm_badge};
 use crate::surface::now::model::InboxItem;
 use crate::surface::now::thread_rows::open_in_agent;
-use crate::theme::{SagePalette, harness_mark};
+use crate::theme::{SagePalette, harness_mark, ui_px};
 use crate::ui::Labeled as _;
 use crate::ui::{tinted_icon, words};
 
@@ -37,7 +37,7 @@ impl InboxCard {
         h_flex()
             .gap(px(9.0))
             .items_center()
-            .text_size(px(12.5))
+            .text_size(ui_px(12.5))
             .child(thread.status.icon(palette).size(px(15.0)))
             .child(
                 div()
@@ -53,7 +53,7 @@ impl InboxCard {
                     .max_w(px(200.0))
                     .gap(px(6.0))
                     .items_center()
-                    .text_size(px(12.0))
+                    .text_size(ui_px(12.0))
                     .text_color(palette.text_muted)
                     .child(
                         div()
@@ -96,8 +96,8 @@ impl InboxCard {
         Some(
             v_flex()
                 .gap(px(10.0))
-                .text_size(px(13.0))
-                .line_height(px(19.0))
+                .text_size(ui_px(13.0))
+                .line_height(ui_px(19.0))
                 .text_color(palette.text_secondary)
                 .children(
                     reason
@@ -304,7 +304,7 @@ impl Render for InboxCard {
                 words(20.0, palette.text_primary, self.headline())
                     .mt(px(10.0))
                     .whitespace_normal()
-                    .line_height(px(28.0))
+                    .line_height(ui_px(28.0))
                     .font_medium(),
             )
             .children(

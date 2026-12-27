@@ -16,7 +16,7 @@ use super::super::layout::Layout;
 use super::{LaneKey, ProjectFilter};
 use crate::surface::host_popover::host_icon_for;
 use crate::surface::row_parts::selectable_list;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{Named as _, tinted_icon, words};
 
 const MIN_LANE_PX: f32 = 270.0;
@@ -50,7 +50,7 @@ pub(super) fn render_card_host_meta(
                     .px(px(5.0))
                     .rounded(px(4.0))
                     .bg(palette.row_hover)
-                    .text_size(px(10.0))
+                    .text_size(ui_px(10.0))
                     .text_color(palette.text_muted)
                     .child("Cached"),
             )
@@ -80,8 +80,8 @@ impl Render for DraggedCard {
             .bg(palette.popover)
             .shadow_lg()
             .opacity(0.92)
-            .text_size(px(15.0))
-            .line_height(px(21.0))
+            .text_size(ui_px(15.0))
+            .line_height(ui_px(21.0))
             .font_weight(FontWeight::MEDIUM)
             .text_color(palette.text_primary)
             .child(div().truncate().child(self.title.clone()))
@@ -249,7 +249,7 @@ impl ThreadsPage {
                     .flex_shrink_0()
                     .gap(px(9.0))
                     .items_center()
-                    .text_size(px(14.0))
+                    .text_size(ui_px(14.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(palette.text_primary)
                     .child(lane.key.icon(&palette))
@@ -265,7 +265,7 @@ impl ThreadsPage {
                                 .py(px(1.0))
                                 .rounded(px(4.0))
                                 .bg(palette.row_hover)
-                                .text_size(px(10.5))
+                                .text_size(ui_px(10.5))
                                 .font_weight(FontWeight::NORMAL)
                                 .text_color(palette.text_muted)
                                 .child("Offline · cached"),

@@ -11,7 +11,7 @@ use super::EditorView;
 use super::menu_commands::EditorCommand;
 use crate::shell::CloneRepository;
 use crate::state::{WorkbenchState, prompt_open_project_folder};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{check_mark, words};
 
 pub(super) fn render_welcome(
@@ -48,7 +48,7 @@ pub(super) fn render_welcome(
                     div()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(13.0))
+                        .text_size(ui_px(13.0))
                         .text_color(palette.text_muted)
                         .children(path),
                 )
@@ -116,8 +116,8 @@ pub(super) fn render_welcome(
         .rounded(px(4.0))
         .cursor_pointer()
         .focus_visible(move |choice| choice.bg(palette.row_selected))
-        .text_size(px(13.0))
-        .line_height(px(18.0))
+        .text_size(ui_px(13.0))
+        .line_height(ui_px(18.0))
         .text_color(palette.text_body)
         .child(check_mark(at_start, palette))
         .child("Show welcome page on startup")
@@ -143,8 +143,8 @@ pub(super) fn render_welcome(
                 .text_color(palette.text_primary)
                 .child(
                     div()
-                        .text_size(px(35.0))
-                        .line_height(px(42.0))
+                        .text_size(ui_px(35.0))
+                        .line_height(ui_px(42.0))
                         .font_medium()
                         .child("Sage"),
                 )
@@ -156,7 +156,7 @@ pub(super) fn render_welcome(
                     )
                     .mt(px(10.0))
                     .mb(px(44.0))
-                    .line_height(px(26.0)),
+                    .line_height(ui_px(26.0)),
                 )
                 .child(columns)
                 .child(startup_box),
@@ -168,7 +168,7 @@ fn column(title: &'static str, palette: SagePalette) -> Div {
     v_flex().flex_1().min_w(px(240.0)).items_start().child(
         words(19.5, palette.text_primary, title)
             .mb(px(10.0))
-            .line_height(px(28.0))
+            .line_height(ui_px(28.0))
             .font_medium(),
     )
 }
@@ -200,7 +200,7 @@ fn link(
         .gap(px(8.0))
         .rounded(px(4.0))
         .cursor_pointer()
-        .text_size(px(13.0))
+        .text_size(ui_px(13.0))
         .text_color(palette.accent_text)
         .hover(|link| link.underline())
         .focus_visible(move |link| link.bg(palette.row_selected))

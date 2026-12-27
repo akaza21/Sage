@@ -20,7 +20,7 @@ use super::ui::{action_button, card_surface};
 use super::voice::VoiceRuntimeStatus;
 use crate::back_button::BackButton;
 use crate::state::WorkbenchState;
-use crate::theme::{SagePalette, sage_icon};
+use crate::theme::{SagePalette, sage_icon, ui_px};
 use crate::ui::{first_click, outlined_button};
 
 #[derive(Clone, Copy, PartialEq, PartialOrd)]
@@ -165,12 +165,12 @@ impl OnboardingView {
                     .rounded_full()
                     .bg(dot)
                     .justify_center()
-                    .text_size(px(10.0))
+                    .text_size(ui_px(10.0))
                     .font_semibold()
                     .text_color(on_dot)
                     .child(mark),
             )
-            .child(div().text_size(px(12.0)).child(label))
+            .child(div().text_size(ui_px(12.0)).child(label))
     }
 
     fn render_header(&self, palette: SagePalette, cx: &mut Context<Self>) -> Div {
@@ -250,7 +250,9 @@ impl OnboardingView {
 }
 
 fn headline(size: f32, text: &'static str, palette: SagePalette) -> Div {
-    row_title(text, palette).text_size(px(size)).font_semibold()
+    row_title(text, palette)
+        .text_size(ui_px(size))
+        .font_semibold()
 }
 
 fn icon_title(icon: impl Into<Icon>, text: &'static str, palette: SagePalette) -> Div {

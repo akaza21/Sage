@@ -11,7 +11,7 @@ use gpui_component::{Icon, StyledExt as _, h_flex, v_flex};
 
 use super::words;
 use crate::shell::DismissOverlay;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 
 pub fn modal_card(width: f32, palette: &SagePalette) -> Div {
     v_flex()
@@ -92,7 +92,7 @@ fn render_button(button: DialogButton, p: SagePalette) -> impl IntoElement {
         .border_1()
         .border_color(border)
         .bg(bg)
-        .text_size(px(12.0))
+        .text_size(ui_px(12.0))
         .font_medium()
         .text_color(fg)
         .cursor_pointer()
@@ -153,7 +153,7 @@ impl Dialog {
                             .gap(px(8.0))
                             .child(
                                 words(14.0, palette.text_primary, self.title)
-                                    .line_height(px(20.0))
+                                    .line_height(ui_px(20.0))
                                     .font_medium(),
                             )
                             .child(
@@ -161,7 +161,7 @@ impl Dialog {
                                     .id("dialog-detail")
                                     .max_h(px(260.0))
                                     .overflow_y_scroll()
-                                    .line_height(px(19.0)),
+                                    .line_height(ui_px(19.0)),
                             )
                             .children(body),
                     ),

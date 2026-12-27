@@ -16,7 +16,7 @@ use crate::agent::chat_pane::selectable_md::{
     SelectionCaptureCallback, SelectionScope, pane_scope_container,
 };
 use crate::mermaid::viewers::{ArtifactViewerKind, HtmlThumbKey, render_html_preview};
-use crate::theme::{MONO_FONT_FAMILY, SagePalette};
+use crate::theme::{MONO_FONT_FAMILY, SagePalette, ui_px};
 use crate::ui::words;
 
 use super::artifact_body::{
@@ -296,8 +296,8 @@ fn render_reading(
         .debug_selector(|| "rp-artifact-preview".into())
         .size_full()
         .p(px(14.0))
-        .text_size(px(13.5))
-        .line_height(px(22.0))
+        .text_size(ui_px(13.5))
+        .line_height(ui_px(22.0))
         .text_color(p.text_primary)
         .overflow_y_scroll()
         .track_scroll(&pane.reading.scroll)

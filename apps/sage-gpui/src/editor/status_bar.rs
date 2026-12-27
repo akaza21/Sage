@@ -12,7 +12,7 @@ use crate::shell::{
     SwitchToAgentMode, ToggleTerminal, keys_of,
 };
 use crate::state::{ActiveOverlay, EditorRailTab, FileOption, WorkbenchState};
-use crate::theme::{SagePalette, harness_mark, sage_icon};
+use crate::theme::{SagePalette, harness_mark, sage_icon, ui_px};
 use crate::ui::{Labeled as _, first_click, key_caps, words};
 
 use super::EditorView;
@@ -139,7 +139,7 @@ pub(super) fn render_status_bar(
         .flex_shrink_0()
         .justify_between()
         .gap_3()
-        .text_size(px(12.0))
+        .text_size(ui_px(12.0))
         .text_color(palette.text_secondary)
         .child(h_flex().min_w_0().when(has_folder, |place| {
             place
@@ -385,7 +385,7 @@ fn command_row(
         .cursor_pointer()
         .hover(move |row| row.bg(palette.row_hover))
         .on_click(move |_, window, cx| window.dispatch_action(run.boxed_clone(), cx))
-        .text_size(px(13.0))
+        .text_size(ui_px(13.0))
         .text_color(palette.text_secondary)
         .child(label)
         .child(key_caps(&keys_of(action, cx), palette))

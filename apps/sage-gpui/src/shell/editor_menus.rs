@@ -14,7 +14,7 @@ use crate::popover::{
 };
 use crate::state::WorkbenchState;
 use crate::terminal::TerminalDock;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{ContextMenu, ContextMenuItem, Labeled as _};
 
 pub(super) const ALL_TITLES_VIEWPORT: f32 = 1240.0;
@@ -130,7 +130,7 @@ impl EditorMenus {
             .border_1()
             .border_color(transparent_black())
             .focus_visible(move |style| style.border_color(palette.accent))
-            .text_size(px(13.0))
+            .text_size(ui_px(13.0))
             .text_color(palette.text_secondary)
             .cursor_pointer()
             .hover(|style| {

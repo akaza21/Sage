@@ -15,7 +15,7 @@ use super::turn::render_reply_author;
 use super::user_bubble::UserBubble;
 use crate::agent::{ChatSlot, resolve_slot_chat_id};
 use crate::state::{DRAFT_CHAT_KEY, PendingSendTurn, WorkbenchState};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 
 pub(super) async fn next_shimmer_frame(cx: &AsyncApp) {
     let ms = cx.update(|cx| if cx.reduce_motion() { 1_000 } else { 60 });
@@ -107,7 +107,7 @@ pub(super) fn render_pending_send_turn(
             h_flex()
                 .gap(px(6.0))
                 .items_center()
-                .text_size(px(13.0))
+                .text_size(ui_px(13.0))
                 .text_color(palette.text_muted)
                 .child(crate::loading::render_spinner(
                     gpui::SharedString::from(format!("pending-turn-spin-{}", pane_ref.slot.tag())),

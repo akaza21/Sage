@@ -13,6 +13,7 @@ use super::git_rules::is_safe_discard;
 use super::rail::EditorRail;
 use super::rail_git_rows::{ChangeGroup, ChangeRows, reveal};
 use super::rail_rows::{count_pill, row_icon, side_bar_row};
+use crate::theme::ui_px;
 
 pub(super) fn render_group(
     rows: &ChangeRows<'_>,
@@ -43,7 +44,7 @@ pub(super) fn render_group(
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(px(13.0))
+                .text_size(ui_px(13.0))
                 .font_weight(FontWeight::MEDIUM)
                 .when(rows.group == ChangeGroup::Conflicts, |title| {
                     title.text_color(p.danger)

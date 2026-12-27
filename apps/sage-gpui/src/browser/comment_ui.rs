@@ -9,7 +9,7 @@ use gpui::{
 use gpui_component::{Icon, IconName, StyledExt as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 
 use super::BrowserPane;
 use super::comment_cdp::CommentDrag;
@@ -178,7 +178,7 @@ pub(super) fn render_annotation_overlays(
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_size(px(10.5))
+                            .text_size(ui_px(10.5))
                             .font_semibold()
                             .text_color(gpui::white())
                             .child(ord.to_string()),
@@ -376,7 +376,7 @@ fn render_floating_toolbar(
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(12.0))
+                .text_size(ui_px(12.0))
                 .font_medium()
                 .bg(if count > 0 {
                     rgb(SEND_BLUE)

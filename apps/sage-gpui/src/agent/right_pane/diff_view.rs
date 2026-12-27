@@ -7,7 +7,7 @@ use sage_domain::repository::FileChange;
 
 use crate::agent::widgets::open_in_editor_button;
 use crate::editor::diff_render::{DiffListChrome, render_diff_body};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 
 use super::{AgentRightPane, notice_row};
 
@@ -47,7 +47,7 @@ pub(super) fn render_diff_panel(
         .border_b_1()
         .border_color(p.hairline)
         .font_family(mono.clone())
-        .text_size(px(11.5))
+        .text_size(ui_px(11.5))
         .child(
             div()
                 .flex_1()

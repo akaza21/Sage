@@ -6,7 +6,7 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, Selectable as _, Sizable as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 
 use super::AgentRightPane;
 use super::artifact_model::{
@@ -125,7 +125,7 @@ fn render_title(
             })
             .border_1()
             .border_color(p.hairline)
-            .text_size(px(10.5))
+            .text_size(ui_px(10.5))
             .font_weight(FontWeight::MEDIUM)
             .text_color(p.text_secondary)
             .cursor_pointer()
@@ -326,7 +326,7 @@ fn render_header_controls(
         .when(header.comments > 0, |d| {
             d.child(
                 div()
-                    .text_size(px(11.0))
+                    .text_size(ui_px(11.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(header.comments.to_string()),
             )

@@ -15,7 +15,7 @@ use crate::agent::chat_pane::text_drawing::CardMarkdown;
 use crate::file_icons::render_file_icon;
 use crate::loading::render_load_error_box;
 use crate::requests::{ChoiceMark, choice_row, tick};
-use crate::theme::{SagePalette, harness_mark};
+use crate::theme::{SagePalette, harness_mark, ui_px};
 use crate::ui::{outlined_button, status_label, text_button, words};
 
 const MAX_FILES: usize = 6;
@@ -113,7 +113,7 @@ impl Peek {
                         CardMarkdown::new(id, result.text.clone()),
                     )
                     .mt(px(7.0))
-                    .line_height(px(21.0)),
+                    .line_height(ui_px(21.0)),
                 )
                 .into_any_element(),
         )
@@ -124,7 +124,7 @@ pub(super) fn muted(text: &'static str, palette: &SagePalette) -> Div {
     v_flex()
         .flex_shrink_0()
         .mt(px(20.0))
-        .text_size(px(12.0))
+        .text_size(ui_px(12.0))
         .text_color(palette.text_muted)
         .child(div().font_medium().child(text))
 }
@@ -140,7 +140,7 @@ pub(super) fn render_place(shown: &Shown, palette: &SagePalette) -> Div {
     h_flex()
         .flex_shrink_0()
         .gap(px(6.0))
-        .text_size(px(12.0))
+        .text_size(ui_px(12.0))
         .text_color(palette.text_muted)
         .children(status)
         .when(!shown.place.is_empty(), |row| {
@@ -190,7 +190,7 @@ fn render_sent(sent: &SentAnswer, palette: &SagePalette, cx: &Context<Peek>) -> 
         .rounded(px(8.0))
         .border_1()
         .border_color(palette.hairline)
-        .text_size(px(13.0))
+        .text_size(ui_px(13.0))
         .text_color(palette.text_secondary)
         .child(tick(false, palette))
         .child(

@@ -11,7 +11,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 use super::shape::is_narrow;
 use super::{Layer, Mode, Notch};
 use crate::requests::{RequestCard, RequestChoice, allows, choice_surface, notes_beside, tick};
-use crate::theme::{MONO_FONT_FAMILY, SagePalette, harness_mark};
+use crate::theme::{MONO_FONT_FAMILY, SagePalette, harness_mark, ui_px};
 use crate::ui::{Status, quiet_button, text_button, words};
 
 const MAX_LINE_BYTES: usize = 400;
@@ -68,7 +68,7 @@ impl Notch {
                         .rounded(px(6.0))
                         .cursor_pointer()
                         .hover(|link| link.bg(accent.opacity(0.12)))
-                        .text_size(px(12.0))
+                        .text_size(ui_px(12.0))
                         .font_medium()
                         .text_color(accent)
                         .role(Role::Button)
@@ -132,8 +132,8 @@ impl Notch {
         let question = div()
             .min_w_0()
             .when(!narrow, |question| question.flex_1())
-            .text_size(px(14.0))
-            .line_height(px(20.0))
+            .text_size(ui_px(14.0))
+            .line_height(ui_px(20.0))
             .font_medium()
             .text_color(palette.text_primary)
             .line_clamp(if narrow { 2 } else { 1 })
@@ -142,8 +142,8 @@ impl Notch {
         let context = (!context.is_empty()).then(|| {
             div()
                 .truncate()
-                .text_size(px(12.0))
-                .line_height(px(19.0))
+                .text_size(ui_px(12.0))
+                .line_height(ui_px(19.0))
                 .text_color(palette.text_secondary)
                 .when(card.context_is_code, |text| {
                     text.font_family(MONO_FONT_FAMILY)
@@ -185,7 +185,7 @@ impl Notch {
         .px(px(10.0))
         .gap(px(6.0))
         .rounded(px(7.0))
-        .text_size(px(12.5))
+        .text_size(ui_px(12.5))
         .when(picked, |button| {
             button.opacity(0.7).child(tick(primary, palette))
         })
@@ -258,6 +258,6 @@ fn line_width(text: &str, size: f32, font: &Font, window: &Window) -> f32 {
     };
     let line = window
         .text_system()
-        .shape_line(text.to_owned().into(), px(size), &[run], None);
+        .shape_line(text.to_owned().into(), ui_px(size), &[run], None);
     f32::from(line.width())
 }

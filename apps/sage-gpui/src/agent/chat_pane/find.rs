@@ -15,7 +15,7 @@ use super::md_view::FindHighlight;
 use super::scroll_owner::TranscriptScrollOwner;
 use super::selection_scope::SelectionScope;
 use crate::agent::resolve_slot_chat_id;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::ghost_icon_button;
 
 type FindKey = (Option<String>, u64, u64, u64, String);
@@ -364,7 +364,7 @@ impl ChatPane {
                             .appearance(false)
                             .bordered(false)
                             .cleanable(true)
-                            .text_size(px(13.0))
+                            .text_size(ui_px(13.0))
                             .p_0(),
                     ),
             )
@@ -373,7 +373,7 @@ impl ChatPane {
                     .px(px(4.0))
                     .min_w_0()
                     .truncate()
-                    .text_size(px(12.0))
+                    .text_size(ui_px(12.0))
                     .text_color(palette.text_muted)
                     .child(format!("{number}{}{loaded}", of_total.unwrap_or_default())),
             )

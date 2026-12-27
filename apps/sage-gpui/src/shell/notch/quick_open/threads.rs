@@ -15,7 +15,7 @@ use crate::shell::chat_search::search_chats_for_host;
 use crate::shell::chat_search_text::{highlighted_text, render_chat_search_loading};
 use crate::shell::notch::shape::is_narrow;
 use crate::state::ActiveOverlay;
-use crate::theme::{SagePalette, harness_mark};
+use crate::theme::{SagePalette, harness_mark, ui_px};
 use crate::ui::words;
 
 const MAX_THREADS: usize = 5;
@@ -150,7 +150,7 @@ impl QuickOpen {
                     .child(
                         h_flex()
                             .gap(px(5.0))
-                            .text_size(px(13.5))
+                            .text_size(ui_px(13.5))
                             .child(
                                 div()
                                     .min_w_0()
@@ -187,7 +187,7 @@ impl QuickOpen {
                     .flex_shrink_0()
                     .justify_end()
                     .w(px(if is_narrow(self.width) { 32.0 } else { 62.0 }))
-                    .text_size(px(12.0))
+                    .text_size(ui_px(12.0))
                     .text_color(palette.text_muted)
                     .child(entry.age.clone()),
             )
@@ -199,7 +199,7 @@ impl QuickOpen {
             h_flex()
                 .h(px(28.0))
                 .px(px(10.0))
-                .text_size(px(12.0))
+                .text_size(ui_px(12.0))
                 .font_medium()
                 .text_color(palette.text_muted)
                 .child(div().truncate().child(text))
@@ -224,7 +224,7 @@ impl QuickOpen {
                     .rounded(px(5.0))
                     .border_1()
                     .border_color(palette.hairline_strong)
-                    .text_size(px(11.0))
+                    .text_size(ui_px(11.0))
                     .text_color(palette.text_secondary)
                     .child("Esc"),
             );

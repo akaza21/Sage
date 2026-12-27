@@ -9,7 +9,7 @@ use super::NowPage;
 use super::model::SHORT_LIST;
 use super::thread_rows::{only_thread, thread_list};
 use crate::state::SurfacePage;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{Labeled as _, section_heading, tinted_icon};
 
 impl NowPage {
@@ -35,7 +35,7 @@ impl NowPage {
                     .px(px(6.0))
                     .rounded(px(6.0))
                     .bg(palette.row_selected)
-                    .text_size(px(11.5))
+                    .text_size(ui_px(11.5))
                     .font_medium()
                     .text_color(palette.text_secondary)
                     .child(count.to_string())
@@ -103,7 +103,7 @@ impl NowPage {
                             .gap(px(6.0))
                             .items_center()
                             .cursor_pointer()
-                            .text_size(px(12.0))
+                            .text_size(ui_px(12.0))
                             .font_medium()
                             .text_color(palette.text_muted)
                             .hover(move |s| s.text_color(hover))

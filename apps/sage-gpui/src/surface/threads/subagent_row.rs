@@ -13,6 +13,7 @@ use super::rows::{RowLook, age_cell, branch_line, row_shell, update_cell};
 use super::table::SUBAGENT_ROW_PX;
 use crate::state::SubagentTranscriptRequest;
 use crate::surface::host_popover::host_icon_for;
+use crate::theme::ui_px;
 use crate::ui::{status_label, tinted_icon, words};
 
 pub(super) fn open_thread_subagent(
@@ -81,7 +82,7 @@ pub(super) fn render_subagent(
                 .min_w_0()
                 .gap(px(6.0))
                 .items_center()
-                .text_size(px(12.0))
+                .text_size(ui_px(12.0))
                 .text_color(palette.text_muted)
                 .when(look.details.computer, |cell| {
                     cell.child(
@@ -94,7 +95,7 @@ pub(super) fn render_subagent(
         }))
         .children(columns.update.map(|width| {
             update_cell(width, line.update.clone())
-                .text_size(px(12.0))
+                .text_size(ui_px(12.0))
                 .text_color(palette.text_muted)
         }))
         .children(look.details.status.then(|| {

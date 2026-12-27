@@ -10,7 +10,7 @@ use sage_acp_protocol::intent::ToolCategory;
 use super::approval::{extract_plan_markdown_body, hides_part, is_plan_approval_card};
 use super::text_drawing::CardMarkdown;
 use crate::requests::{change_lines, is_cut, is_file_change};
-use crate::theme::{MONO_FONT_FAMILY, SagePalette};
+use crate::theme::{MONO_FONT_FAMILY, SagePalette, ui_px};
 
 #[derive(Default)]
 pub(crate) struct SummaryBox {
@@ -88,8 +88,8 @@ impl SummaryBox {
                     text_box
                         .px(px(12.0))
                         .py(px(10.0))
-                        .text_size(px(12.5))
-                        .line_height(px(19.0))
+                        .text_size(ui_px(12.5))
+                        .line_height(ui_px(19.0))
                         .child(CardMarkdown::new(
                             format!("perm-plan-md-{slot_tag}-{item_id}"),
                             extract_plan_markdown_body(text),
@@ -99,8 +99,8 @@ impl SummaryBox {
                         .px(px(10.0))
                         .py(px(8.0))
                         .font_family(MONO_FONT_FAMILY)
-                        .text_size(px(12.0))
-                        .line_height(px(18.0))
+                        .text_size(ui_px(12.0))
+                        .line_height(ui_px(18.0))
                         .map(|text_box| {
                             if is_file_change(summary.category) {
                                 text_box.child(change_lines(text, palette))
@@ -143,7 +143,7 @@ impl SummaryBox {
                 column.child(
                     div()
                         .debug_selector(|| "perm-hidden-deny-warning".into())
-                        .text_size(px(11.5))
+                        .text_size(ui_px(11.5))
                         .text_color(palette.warning)
                         .child(
                             "Deny is selected by default because Sage could not safely display all of this.",
@@ -163,7 +163,7 @@ impl SummaryBox {
         h_flex()
             .debug_selector(|| "perm-summary-cut".into())
             .gap(px(8.0))
-            .text_size(px(12.0))
+            .text_size(ui_px(12.0))
             .text_color(palette.warning)
             .child(if self.shown_all {
                 "Scroll to read the rest."

@@ -10,7 +10,7 @@ use gpui_component::{IconName, Sizable as _};
 use super::AgentRightPane;
 use super::tab_pill::{tab_close_button, tab_pill_shell};
 use crate::state::RightPaneLens;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{tinted_icon, words};
 
 #[derive(Clone, Copy)]
@@ -32,7 +32,7 @@ pub(super) fn render_terminal_tab_pill(
             .xsmall()
             .appearance(false)
             .bordered(false)
-            .text_size(px(12.0))
+            .text_size(ui_px(12.0))
             .p_0();
         div()
             .w(px(110.0))

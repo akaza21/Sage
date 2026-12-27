@@ -35,7 +35,7 @@ pub(super) fn render_header_host_chip(
         .max_w(px(160.0))
         .gap(px(5.0))
         .items_center()
-        .text_size(px(12.0))
+        .text_size(ui_px(12.0))
         .text_color(palette.text_muted)
         .child(Icon::new(host_icon).size(px(12.0)).flex_shrink_0())
         .child(div().size(px(5.0)).rounded(px(2.5)).flex_shrink_0().bg(dot))
@@ -47,7 +47,7 @@ use crate::popover::{
     PopoverDismissRegistry, popover_menu_row_shell, popover_surface, render_anchored_popover,
 };
 use crate::state::{SubagentTranscriptView, WorkbenchState};
-use crate::theme::{SagePalette, harness_mark};
+use crate::theme::{SagePalette, harness_mark, ui_px};
 use crate::ui::{Labeled as _, Named as _, tinted_icon, words};
 
 pub const MAX_INLINE_SUBAGENT_CRUMBS: usize = 3;
@@ -78,7 +78,11 @@ fn crumb(id: String, tip: impl Into<SharedString>, palette: &SagePalette) -> Sta
 }
 
 fn crumb_text(size: f32, text: impl IntoElement) -> Div {
-    div().min_w_0().truncate().text_size(px(size)).child(text)
+    div()
+        .min_w_0()
+        .truncate()
+        .text_size(ui_px(size))
+        .child(text)
 }
 
 pub(super) type OverflowToggleHandler = std::rc::Rc<dyn Fn(bool, &mut App)>;

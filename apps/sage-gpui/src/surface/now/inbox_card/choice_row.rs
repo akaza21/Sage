@@ -6,7 +6,7 @@ use gpui::{
 use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
 
 use crate::requests::choice_colors;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::tinted_icon;
 
 pub(super) fn choice_row(
@@ -49,14 +49,14 @@ pub(super) fn choice_row(
             v_flex()
                 .flex_1()
                 .min_w_0()
-                .text_size(px(13.0))
+                .text_size(ui_px(13.0))
                 .text_color(text)
                 .child(div().whitespace_normal().font_medium().child(label))
                 .when(!detail.is_empty(), |column| {
                     column.child(
                         div()
                             .whitespace_normal()
-                            .text_size(px(12.0))
+                            .text_size(ui_px(12.0))
                             .opacity(0.65)
                             .child(detail),
                     )
@@ -78,7 +78,7 @@ pub(super) fn key_badge(number: usize, primary: bool, palette: &SagePalette) -> 
         .rounded(px(4.0))
         .border_1()
         .border_color(color.opacity(0.35))
-        .text_size(px(11.0))
+        .text_size(ui_px(11.0))
         .text_color(color)
         .child(number.to_string())
         .into_any_element()
@@ -100,5 +100,5 @@ pub(super) fn reply_pill(palette: &SagePalette) -> Div {
         .bg(palette.input_bg)
         .border_1()
         .border_color(palette.hairline_strong)
-        .text_size(px(13.0))
+        .text_size(ui_px(13.0))
 }

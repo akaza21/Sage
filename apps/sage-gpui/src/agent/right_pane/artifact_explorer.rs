@@ -10,7 +10,7 @@ use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 use crate::file_icons::render_file_icon;
 use crate::loading::{SpinnerSize, render_spinner};
 use crate::popover::{filter_chip, popover_menu_row_shell};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{ghost_icon_button, tinted_icon, words};
 
 use super::artifact_catalog::{
@@ -262,7 +262,7 @@ fn render_grouped_list(
                 .px(px(10.0))
                 .gap(px(6.0))
                 .rounded(px(6.0))
-                .text_size(px(11.5))
+                .text_size(ui_px(11.5))
                 .text_color(p.text_muted)
                 .child(render_spinner(
                     "rp-art-load-older-spinner",

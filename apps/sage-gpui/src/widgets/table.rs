@@ -5,6 +5,7 @@ use super::nodes::Painter;
 use super::state::TableSort;
 use crate::mermaid::highlight::{HScrollHeight, ScrollbarMode, axis_locked_hscroll_box};
 use crate::mermaid::viewers::compare_cells;
+use crate::theme::ui_px;
 use crate::ui::words;
 
 impl Painter<'_> {
@@ -45,7 +46,7 @@ impl Painter<'_> {
             .min_w(column_width)
             .px(px(8.0))
             .py(px(6.0))
-            .text_size(px(11.5))
+            .text_size(ui_px(11.5))
             .text_color(p.text_secondary)
             .font_weight(FontWeight::SEMIBOLD)
             .hover(move |header| header.bg(p.row_hover).text_color(p.text_primary))

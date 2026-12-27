@@ -10,6 +10,7 @@ use sage_acp_store::ListedThread;
 use super::{ChatRow, ThreadSidebar, thread_agent};
 use crate::shell::chat_search_text::first_line;
 use crate::state::WorkbenchState;
+use crate::theme::ui_px;
 use crate::ui::{Labeled as _, Status, status_label};
 
 struct HoverOverview {
@@ -98,10 +99,10 @@ impl Render for HoverOverview {
             .w(px(280.0))
             .py(px(5.0))
             .gap(px(5.0))
-            .text_size(px(12.0))
+            .text_size(ui_px(12.0))
             .child(
                 div()
-                    .text_size(px(13.0))
+                    .text_size(ui_px(13.0))
                     .font_weight(FontWeight::MEDIUM)
                     .line_clamp(2)
                     .child(shown.title.clone()),

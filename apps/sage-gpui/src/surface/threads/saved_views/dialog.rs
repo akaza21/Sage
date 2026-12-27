@@ -20,7 +20,7 @@ use crate::popover::{popover_surface, render_anchored_popover};
 use crate::shell::DismissOverlay;
 use crate::surface::page_menu::menu_id;
 use crate::surface::row_list::ListPage as _;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{
     KeyboardStop as _, Named as _, action_button, confirm_buttons, icon_button, tinted_icon, words,
 };
@@ -78,7 +78,7 @@ impl ThreadsPage {
                     .pr(px(14.0))
                     .items_center()
                     .justify_between()
-                    .text_size(px(14.0))
+                    .text_size(ui_px(14.0))
                     .font_semibold()
                     .text_color(palette.text_primary)
                     .child("Saved views")
@@ -286,7 +286,7 @@ impl ThreadsPage {
                         .child(
                             words(13.5, palette.text_primary, view.name.clone())
                                 .truncate()
-                                .line_height(px(20.0))
+                                .line_height(ui_px(20.0))
                                 .font_medium(),
                         )
                         .child(words(12.0, palette.text_muted, filters).truncate()),

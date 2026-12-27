@@ -12,7 +12,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 use crate::editor::diff_model::{DiffSide, PreparedDiff, PreparedDiffRow};
 use crate::editor::diff_render::{unified_line_cells, unified_row_bg};
 use crate::editor::diff_syntax::DiffSyntax;
-use crate::theme::{MONO_FONT_FAMILY, SagePalette};
+use crate::theme::{MONO_FONT_FAMILY, SagePalette, ui_px};
 
 use super::AgentRightPane;
 use super::artifact_comments::render_comment_box;
@@ -85,7 +85,7 @@ pub(super) fn render_diff_mode(
         .py(px(5.0))
         .border_b_1()
         .border_color(p.hairline)
-        .text_size(px(11.0))
+        .text_size(ui_px(11.0))
         .child(div().text_color(p.text_muted).child(hint))
         .when(is_dirty, |d| {
             d.child(
@@ -202,7 +202,7 @@ fn render_artifact_rows(
                 .whitespace_nowrap()
                 .font_family(MONO_FONT_FAMILY)
                 .text_xs()
-                .line_height(px(20.0))
+                .line_height(ui_px(20.0))
                 .cursor_pointer()
                 .when_some(bg, |d, c| d.bg(c))
                 .when(active_box && bg.is_none(), |d| d.bg(p.accent_surface))

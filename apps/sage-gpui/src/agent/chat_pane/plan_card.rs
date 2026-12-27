@@ -11,7 +11,7 @@ use sage_acp_store::{ItemContent, ItemProjection, ToolPresentation};
 use super::approval::is_plan_approval_card;
 use super::approval_ui::RequestOutcome;
 use super::text_drawing::CardMarkdown;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{tinted_icon, words};
 
 pub(super) fn proposed_plan(item: &ItemProjection) -> Option<&str> {
@@ -132,7 +132,7 @@ pub(super) fn render_switch_mode_row(
                     .min_w_0()
                     .px(px(12.0))
                     .py(px(10.0))
-                    .line_height(px(19.0)),
+                    .line_height(ui_px(19.0)),
             )
             .children(action.map(|action| {
                 h_flex()

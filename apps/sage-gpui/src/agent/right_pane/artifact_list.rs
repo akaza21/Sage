@@ -8,7 +8,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::file_icons::render_file_icon;
 use crate::popover::popover_menu_row_shell;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::words;
 
 use super::AgentRightPane;
@@ -88,7 +88,7 @@ fn row(
         .role(Role::Button)
         .aria_label(name)
         .aria_selected(selected)
-        .text_size(px(13.0))
+        .text_size(ui_px(13.0))
         .font_medium()
         .text_color(p.text_secondary)
         .when(selected, |row| {

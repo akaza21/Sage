@@ -16,7 +16,7 @@ use sage_git::stash::Stash;
 
 use crate::runtime::ProjectWorktree;
 use crate::shell::DismissOverlay;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 
 use crate::ui::first_click;
 
@@ -281,7 +281,7 @@ pub(super) fn render_question(
     };
     let inputs = inputs
         .into_iter()
-        .map(|input| Input::new(input).small().text_size(px(13.0)));
+        .map(|input| Input::new(input).small().text_size(ui_px(13.0)));
     let (background, border) = if loses_work {
         (p.danger_surface, p.danger)
     } else {

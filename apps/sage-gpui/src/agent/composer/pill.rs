@@ -26,7 +26,7 @@ use super::{ComposerPopover, ComposerView};
 use crate::agent::{ChatSlot, brand_color};
 use crate::loading::{SpinnerSize, render_spinner};
 use crate::state::{ClipboardPastePayload, classify_clipboard_paste};
-use crate::theme::{SagePalette, harness_mark_tinted, shows_context_usage};
+use crate::theme::{SagePalette, harness_mark_tinted, shows_context_usage, ui_px};
 use crate::ui::{KeyboardStop as _, Labeled as _, Named as _, picks, tinted_icon, words};
 
 pub(super) fn access_mode_icon(mode: SessionAccessMode) -> AssetIcon {
@@ -228,7 +228,7 @@ fn render_tools(
             .items_center()
             .rounded_full()
             .bg(palette.row_selected)
-            .text_size(px(11.0))
+            .text_size(ui_px(11.0))
             .text_color(palette.text_muted)
             .when(checking, |pill| {
                 let id = SharedString::from(format!("comp-hstatus-spin-{slot_tag}"));

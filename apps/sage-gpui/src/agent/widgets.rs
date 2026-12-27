@@ -13,7 +13,7 @@ use sage_domain::resource::ResourceRef;
 
 use super::ChatSlot;
 use crate::state::WorkbenchState;
-use crate::theme::{SagePalette, active_conversation_width};
+use crate::theme::{SagePalette, active_conversation_width, ui_px};
 use crate::ui::{KeyboardStop as _, Named as _, ghost_icon_button, tinted_icon, words};
 
 pub(super) fn conversation_column() -> Div {
@@ -38,7 +38,7 @@ pub(super) fn file_badges(
             .flex_shrink_0()
             .rounded(px(4.0))
             .bg(palette.fill_soft)
-            .text_size(px(10.0))
+            .text_size(ui_px(10.0))
             .text_color(palette.text_muted)
             .child(label)
     })
@@ -157,7 +157,8 @@ pub(super) fn calm_card(
             .whitespace_normal()
     };
     let title = line(12.5, palette.text_primary, title).font_medium();
-    let detail = detail.map(|text| line(12.0, palette.text_secondary, text).line_height(px(17.0)));
+    let detail =
+        detail.map(|text| line(12.0, palette.text_secondary, text).line_height(ui_px(17.0)));
     v_flex()
         .w_full()
         .min_w_0()
@@ -268,7 +269,7 @@ pub(super) fn banner_button(
         .cursor_pointer()
         .button_stop(label, palette)
         .hover(move |button| button.bg(hover_fill).text_color(hover_color))
-        .text_size(px(11.5))
+        .text_size(ui_px(11.5))
         .text_color(color)
         .when(!matches!(style, BannerActionStyle::GhostMuted), |button| {
             button.font_medium()

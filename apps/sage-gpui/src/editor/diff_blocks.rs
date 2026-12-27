@@ -8,7 +8,7 @@ use sage_domain::editor::{DiffLine, FileDiff};
 use sage_git::blocks::BlockAction;
 use sage_git::diff::GitDiffScope;
 
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{first_click, ghost_icon_button, toast};
 use gpui_kit_assets::IconName as AssetIcon;
 
@@ -56,7 +56,7 @@ pub(super) fn render_fold_row<V: DiffHost>(
         .border_1()
         .border_color(palette.surface_elevated)
         .bg(palette.surface_elevated)
-        .text_size(px(12.0))
+        .text_size(ui_px(12.0))
         .text_color(palette.text_muted)
         .cursor_pointer()
         .hover(move |row| row.text_color(palette.text_primary))

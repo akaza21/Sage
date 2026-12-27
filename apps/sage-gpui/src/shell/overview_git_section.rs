@@ -14,7 +14,7 @@ use sage_workbench_store::PullRequestRecord;
 use super::overview_git_model::{OverviewGitModel, OverviewRepoLine, pr_state_look};
 use super::overview_parts::{count_pill, link_row, row_label};
 use crate::state::WorkbenchState;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{Labeled as _, picks, tinted_icon, words};
 
 /// Ahead/behind and dirty count of one repository, e.g. `↑2 ↓0 · 300+ changed`.
@@ -63,7 +63,7 @@ fn render_pull_request(
         .child(
             row_label(shown, palette)
                 .debug_selector(move || format!("ov-pr-title-{idx}"))
-                .text_size(px(11.5)),
+                .text_size(ui_px(11.5)),
         )
 }
 

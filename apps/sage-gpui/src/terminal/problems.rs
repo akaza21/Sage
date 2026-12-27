@@ -19,7 +19,7 @@ use crate::editor::rail_search_model::SearchJumpTarget;
 use crate::editor::symbols::lsp_bridge::{ProblemRow, build_problem_rows, spawn_lsp_watcher};
 use crate::runtime::{LspRuntime, MAX_GIT_CHANGES, ProblemScopeFilter, ProblemSeverityFilter};
 use crate::state::WorkbenchState;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{Labeled as _, panel_icon_button, words};
 
 #[derive(Debug, Clone)]
@@ -279,7 +279,7 @@ impl ProblemsPanel {
             .flex()
             .items_center()
             .rounded(px(4.0))
-            .text_size(px(11.0))
+            .text_size(ui_px(11.0))
             .cursor_pointer()
             .when(active, |el| {
                 el.bg(pal.accent_surface).text_color(pal.accent_text)

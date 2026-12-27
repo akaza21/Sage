@@ -15,7 +15,7 @@ use sage_workbench_store::CommittedChange;
 use crate::agent::format_relative_age;
 use crate::file_icons::render_file_icon;
 use crate::state::{Comparison, committed_tab_id, git_status_badge_for_field};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::Labeled as _;
 use crate::ui::words;
 
@@ -230,7 +230,7 @@ fn pills(commit: &GraphCommit, look: &Look) -> Vec<AnyElement> {
             .rounded(px(9.0))
             .bg(bg)
             .text_color(color)
-            .text_size(px(11.0))
+            .text_size(ui_px(11.0))
             .font_weight(FontWeight::MEDIUM)
             .child(Icon::new(icon).size(px(11.0)).flex_shrink_0())
             .children(name.map(|name| div().min_w_0().truncate().child(name)))

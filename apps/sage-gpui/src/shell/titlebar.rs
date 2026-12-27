@@ -14,7 +14,7 @@ use crate::platform::{TargetPlatform, titlebar_chrome};
 use crate::popover::BoundsCell;
 use crate::shell::{NewChat, OpenChatSearch, ToggleRightPane, ToggleTerminal, with_keys};
 use crate::state::{ActiveOverlay, SurfacePage, WorkbenchState};
-use crate::theme::{SagePalette, sage_icon};
+use crate::theme::{SagePalette, sage_icon, ui_px};
 use crate::ui::{Labeled as _, picks, tinted_icon};
 
 use super::editor_menus::{ALL_TITLES_VIEWPORT, EditorMenus};
@@ -128,7 +128,7 @@ fn render_left(
                 h_flex()
                     .ml(px(8.0))
                     .gap(px(7.0))
-                    .text_size(px(13.0))
+                    .text_size(ui_px(13.0))
                     .font_weight(FontWeight::MEDIUM)
                     .child(sage_icon(14.0))
                     .child("Sage"),
@@ -141,7 +141,7 @@ fn render_left(
                     .ml(px(8.0))
                     .min_w_0()
                     .gap(px(7.0))
-                    .text_size(px(13.0))
+                    .text_size(ui_px(13.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(palette.text_secondary)
                     .when(is_split || project.is_some(), |row| {
@@ -283,7 +283,7 @@ fn render_right(
                     .px(px(10.0))
                     .mr(px(4.0))
                     .rounded(px(7.0))
-                    .text_size(px(13.0))
+                    .text_size(ui_px(13.0))
                     .font_weight(FontWeight::MEDIUM)
                     .labeled(with_keys("New thread", &NewChat, cx))
                     .child(tinted_icon(

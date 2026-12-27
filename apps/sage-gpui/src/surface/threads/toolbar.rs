@@ -17,7 +17,7 @@ use super::order::order_label;
 use crate::popover::{BoundsCell, bounds_tracker};
 use crate::shell::{MarkAllDone, OpenChatSearch, keys_of};
 use crate::surface::host_popover::host_icon_for;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{
     KeyboardStop as _, Labeled as _, Named as _, ReadAsDisabled as _, action_button, icon_button,
     segmented_bar, tinted_icon, words,
@@ -38,7 +38,7 @@ impl ThreadsPage {
             .items_center()
             .child(
                 words(30.0, palette.text_primary, "Threads")
-                    .line_height(px(38.0))
+                    .line_height(ui_px(38.0))
                     .font_weight(FontWeight::SEMIBOLD),
             )
             .child(
@@ -86,7 +86,7 @@ impl ThreadsPage {
                     .h_full()
                     .px(px(10.0))
                     .rounded(px(6.0))
-                    .text_size(px(13.0))
+                    .text_size(ui_px(13.0))
                     .when(active, |choice| {
                         choice
                             .bg(palette.row_selected)
@@ -274,7 +274,7 @@ impl ThreadsPage {
             .flex_shrink_0()
             .gap(px(8.0))
             .items_center()
-            .text_size(px(12.0))
+            .text_size(ui_px(12.0))
             .text_color(palette.text_muted)
             .child(
                 div()
@@ -362,7 +362,7 @@ fn bar_button(id: impl Into<SharedString>, palette: SagePalette) -> Stateful<Div
         .rounded(px(7.0))
         .keyboard_outline(&palette)
         .cursor_pointer()
-        .text_size(px(12.5))
+        .text_size(ui_px(12.5))
         .text_color(palette.text_secondary)
 }
 fn render_menu_button(

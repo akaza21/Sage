@@ -9,7 +9,7 @@ use super::editor_choices::GROUPS;
 use super::editor_options::{EditorOptions, Layer, OpenMenu, TabParts, option_box};
 use crate::popover::{BoundsCell, anchor_from_button_bounds, bounds_tracker};
 use crate::state::SettingsSection;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{ghost_icon_button, text_button, words};
 
 impl EditorOptions {
@@ -47,7 +47,7 @@ impl EditorOptions {
                 .px(px(10.0))
                 .border_b_2()
                 .border_color(gpui::transparent_black())
-                .text_size(px(13.0))
+                .text_size(ui_px(13.0))
                 .text_color(palette.text_secondary)
                 .cursor_pointer()
                 .hover(move |tab| tab.text_color(palette.text_primary))
@@ -162,7 +162,7 @@ impl EditorOptions {
                 .px(px(8.0))
                 .justify_between()
                 .rounded(px(4.0))
-                .text_size(px(13.0))
+                .text_size(ui_px(13.0))
                 .cursor_pointer()
                 .hover(move |row| row.bg(palette.row_hover))
                 .focus_visible(move |row| row.bg(palette.row_selected))
@@ -171,7 +171,7 @@ impl EditorOptions {
                 .child(GROUPS[group])
                 .child(
                     div()
-                        .text_size(px(11.0))
+                        .text_size(ui_px(11.0))
                         .text_color(palette.text_muted)
                         .children((count > 0).then(|| SharedString::from(count.to_string()))),
                 )

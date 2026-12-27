@@ -15,7 +15,7 @@ use super::SettingsView;
 use super::rows::{choice_chips, muted_text, row_title};
 use super::ui::{action_button, card_row, card_section, divider, linear_card, setting_row};
 use crate::browser::ClearTimeRange;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{KeyboardStop as _, ReadAsDisabled as _, tinted_icon, words};
 
 pub(super) struct BrowserDataState {
@@ -217,7 +217,7 @@ pub(super) fn render_browser_privacy_section(
                             .bg(btn_bg)
                             .border_1()
                             .border_color(btn_border)
-                            .text_size(px(12.0))
+                            .text_size(ui_px(12.0))
                             .font_medium()
                             .text_color(btn_fg)
                             .role(Role::Button)
@@ -295,7 +295,7 @@ fn data_type_checkbox(
                 .flex_1()
                 .min_w_0()
                 .gap(px(1.0))
-                .child(row_title(title, palette).text_size(px(12.5)))
+                .child(row_title(title, palette).text_size(ui_px(12.5)))
                 .child(muted_text(px(11.0), subtitle, palette)),
         )
         .read_as_disabled(!enabled)

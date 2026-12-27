@@ -16,7 +16,7 @@ use crate::agent::composer::{
     split_voice_display_segments, voice_active_word_color,
 };
 use crate::state::{AnnotationVoiceSnapshot, WorkbenchState, append_voice_transcript};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{Labeled as _, tinted_icon, words};
 
 const MAX_WIDTH: f32 = 336.0;
@@ -220,7 +220,7 @@ impl AnnotationComposerView {
                 .debug_selector(move || id.into())
                 .h(px(28.0))
                 .rounded_full()
-                .text_size(px(12.0))
+                .text_size(ui_px(12.0))
                 .labeled(label)
                 .child(label)
         };
@@ -324,7 +324,7 @@ impl AnnotationComposerView {
                     words(12.0, p.text_primary, dictated_words(spoken, caret, p))
                         .w_full()
                         .px(px(2.0))
-                        .line_height(px(17.0)),
+                        .line_height(ui_px(17.0)),
                 )
             })
             .child(

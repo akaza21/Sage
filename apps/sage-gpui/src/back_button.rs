@@ -15,7 +15,7 @@ use gpui::{
 };
 use gpui_component::{Icon, IconName, h_flex};
 
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::Labeled as _;
 
 pub const BACK_BUTTON_HEIGHT_PX: f32 = 28.0;
@@ -187,8 +187,8 @@ impl RenderOnce for BackButton {
                     .debug_selector(move || label_sel.to_string())
                     .max_w(px(self.max_width_px))
                     .truncate()
-                    .text_size(px(BACK_BUTTON_TEXT_PX))
-                    .line_height(px(BACK_BUTTON_LINE_H_PX))
+                    .text_size(ui_px(BACK_BUTTON_TEXT_PX))
+                    .line_height(ui_px(BACK_BUTTON_LINE_H_PX))
                     .font_weight(FontWeight::MEDIUM)
                     .child(self.label),
             )

@@ -1,7 +1,7 @@
 use gpui::{Div, ParentElement as _, Styled as _, px};
 use gpui_component::h_flex;
 
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 
 pub fn key_caps(keys: &str, palette: SagePalette) -> Div {
     let plus = keys.ends_with('+').then_some("+");
@@ -17,7 +17,7 @@ pub fn key_caps(keys: &str, palette: SagePalette) -> Div {
                 .border_1()
                 .border_color(palette.hairline_strong)
                 .bg(palette.surface_elevated)
-                .text_size(px(11.0))
+                .text_size(ui_px(11.0))
                 .text_color(palette.text_secondary)
                 .child(key.to_owned())
         }))

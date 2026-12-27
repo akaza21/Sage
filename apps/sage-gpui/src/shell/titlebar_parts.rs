@@ -17,7 +17,7 @@ use crate::shell::{
     ToggleSidebar, with_keys,
 };
 use crate::state::WorkbenchState;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{Labeled as _, picks};
 
 /// Normalizes an internal chat title for clean user-facing display across the
@@ -169,7 +169,7 @@ pub(super) fn render_recording_sign(
         .gap(px(6.0))
         .rounded(px(8.0))
         .bg(palette.danger_surface)
-        .text_size(px(12.0))
+        .text_size(ui_px(12.0))
         .text_color(palette.text_primary)
         .child(div().size(px(7.0)).rounded_full().bg(palette.danger))
         .child("Recording")
@@ -215,7 +215,7 @@ pub(super) fn render_mode_toggle(
             .h(px(24.0))
             .px(px(10.0))
             .rounded_full()
-            .text_size(px(12.0))
+            .text_size(ui_px(12.0))
             .font_weight(FontWeight::MEDIUM)
             .cursor_pointer()
             .text_color(palette.text_muted)

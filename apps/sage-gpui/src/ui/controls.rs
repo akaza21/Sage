@@ -11,7 +11,7 @@ use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_fle
 use super::can_disable::{CanDisable, ReadAsDisabled as _};
 use super::keyboard_stop::{KeyboardStop as _, Named as _};
 use super::motion::SETTLE;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 
 /// Understated Linear-style toggle switch (`32x18`).
 pub fn switch_control(
@@ -142,7 +142,7 @@ pub fn segment_pill(
         .gap(px(5.0))
         .items_center()
         .rounded(px(5.0))
-        .text_size(px(text))
+        .text_size(ui_px(text))
         .whitespace_nowrap()
         .cursor_pointer()
         .when(active, |el| {
@@ -190,7 +190,7 @@ pub fn action_button(
         .bg(palette.row_selected)
         .border_1()
         .border_color(palette.hairline_strong)
-        .text_size(px(12.0))
+        .text_size(ui_px(12.0))
         .font_medium()
         .text_color(fg)
         .when(!disabled, |el| {
@@ -233,7 +233,7 @@ pub fn inline_pill() -> Div {
         .rounded(px(6.0))
         .items_center()
         .justify_center()
-        .text_size(px(12.0))
+        .text_size(ui_px(12.0))
 }
 
 /// Added and removed lines, such as `+12 −3`.
@@ -241,14 +241,14 @@ pub fn change_counts<N: std::fmt::Display>(added: N, removed: N, palette: &SageP
     let count = |text: String, color| div().text_color(color).child(text);
     h_flex()
         .gap(px(6.0))
-        .text_size(px(12.0))
+        .text_size(ui_px(12.0))
         .child(count(format!("+{added}"), palette.success))
         .child(count(format!("−{removed}"), palette.danger))
 }
 
 pub fn words(size: f32, color: impl Into<Hsla>, text: impl IntoElement) -> Div {
     div()
-        .text_size(px(size))
+        .text_size(ui_px(size))
         .text_color(color.into())
         .child(text)
 }
@@ -266,10 +266,10 @@ pub fn section_header(title: &'static str, subtitle: &'static str, palette: Sage
         .pb(px(4.0))
         .child(
             words(22.0, palette.text_primary, title)
-                .line_height(px(28.0))
+                .line_height(ui_px(28.0))
                 .font_semibold(),
         )
-        .child(words(13.0, palette.text_muted, subtitle).line_height(px(19.0)))
+        .child(words(13.0, palette.text_muted, subtitle).line_height(ui_px(19.0)))
 }
 
 /// Leaves out the second click of a double click, which may land on a button that moved there.
@@ -305,7 +305,7 @@ pub fn confirm_buttons(
                 .h(px(20.0))
                 .px(px(4.0))
                 .rounded(px(4.0))
-                .text_size(px(12.0))
+                .text_size(ui_px(12.0))
                 .font_normal()
                 .bg(palette.fill_soft)
                 .when_some(focus, |cancel, focus| cancel.track_focus(focus))
@@ -373,7 +373,7 @@ pub fn outlined_button(
         .cursor_pointer()
         .hover(move |button| button.bg(hover))
         .button_stop(label.clone(), palette)
-        .text_size(px(13.0))
+        .text_size(ui_px(13.0))
         .font_medium()
         .text_color(palette.text_primary)
         .child(label)

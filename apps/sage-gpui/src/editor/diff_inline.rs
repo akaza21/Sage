@@ -12,7 +12,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_git::diff::GitDiffScope;
 
 use crate::shell::{keys_of, with_keys};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{copy_and_toast, ghost_icon_button};
 
 use super::code_tab_bar::file_basename;
@@ -203,7 +203,7 @@ pub(super) fn render_diff_path_line(
     let is_review = view.is_review();
     let name_chars = file_basename(&view.resource.relative_path).chars().count();
     let mut path = div()
-        .min_w(px(name_chars as f32 * NAME_CHAR_WIDTH + NAME_EDGES))
+        .min_w(ui_px(name_chars as f32 * NAME_CHAR_WIDTH) + px(NAME_EDGES))
         .overflow_hidden()
         .child(view.path_bar.clone());
     path.style().flex_shrink = Some(FOLDERS_SHRINK);
@@ -375,7 +375,7 @@ pub(super) fn copy_line_chip<V: DiffHost>(
         .my(px(2.0))
         .rounded(px(4.0))
         .bg(p.fill_soft)
-        .text_size(px(10.0))
+        .text_size(ui_px(10.0))
         .line_height(px(chip_lh))
         .text_color(p.text_secondary)
         .cursor_pointer()

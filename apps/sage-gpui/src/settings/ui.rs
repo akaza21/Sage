@@ -10,7 +10,7 @@ use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_fle
 pub(super) use super::ui_metrics::{
     card_surface, format_mb, linear_card, metric_tiles, muted_text, row_title, utilization_bar,
 };
-use crate::theme::{SagePalette, density_px};
+use crate::theme::{SagePalette, density_px, ui_px};
 use crate::ui::{CanDisable, KeyboardStop as _, ReadAsDisabled as _};
 pub(super) use crate::ui::{
     SegmentSize, action_button, divider, icon_button, section_header, section_heading,
@@ -64,7 +64,7 @@ pub(super) fn subsection_header(
         .gap(px(2.0))
         .child(section_heading(title, &palette))
         .when_some(subtitle, |col, sub| {
-            col.child(muted_text(px(12.0), sub, palette).line_height(px(17.0)))
+            col.child(muted_text(px(12.0), sub, palette).line_height(ui_px(17.0)))
         })
 }
 
@@ -130,8 +130,8 @@ pub(super) fn setting_row(
         .flex_basis(px(200.0))
         .min_w_0()
         .gap(px(2.0))
-        .child(row_title(label, palette).line_height(px(18.0)))
-        .child(muted_text(px(12.0), description, palette).line_height(px(17.0)));
+        .child(row_title(label, palette).line_height(ui_px(18.0)))
+        .child(muted_text(px(12.0), description, palette).line_height(ui_px(17.0)));
     card_row()
         .flex_row()
         .flex_wrap()
@@ -161,7 +161,7 @@ pub(super) fn search_box(input: &Entity<InputState>, palette: SagePalette) -> Di
         .border_color(palette.hairline)
         .child(tinted_icon(IconName::Search, 13.5, palette.text_muted))
         .child(
-            div().flex_1().min_w_0().text_size(px(12.5)).child(
+            div().flex_1().min_w_0().text_size(ui_px(12.5)).child(
                 Input::new(input)
                     .small()
                     .appearance(false)
@@ -183,7 +183,7 @@ pub(super) fn subtle_action_button(
         .px(px(9.0))
         .rounded(px(6.0))
         .bg(palette.well())
-        .text_size(px(11.5))
+        .text_size(ui_px(11.5))
         .text_color(palette.text_secondary)
         .on_click(on_click)
 }
@@ -236,7 +236,7 @@ pub(super) fn chevron_button(
         .flex_shrink_0()
         .whitespace_nowrap()
         .rounded(px(6.0))
-        .text_size(px(12.0))
+        .text_size(ui_px(12.0))
         .font_medium()
         .text_color(if expanded {
             palette.text_primary

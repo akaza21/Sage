@@ -12,7 +12,7 @@ use super::harness_drawer::drawer_title;
 use super::rows::muted_text;
 use super::ui::{action_button, divider};
 use crate::state::WorkbenchState;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::words;
 
 pub(super) struct McpServers {
@@ -99,7 +99,7 @@ impl McpServers {
                 v_flex()
                     .flex_1()
                     .min_w_0()
-                    .text_size(px(12.0))
+                    .text_size(ui_px(12.0))
                     .child(
                         div()
                             .truncate()

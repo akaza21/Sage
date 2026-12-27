@@ -15,7 +15,7 @@ use crate::file_icons::render_file_icon;
 use crate::loading::{SpinnerSize, render_spinner};
 use crate::shell::chat_search_text::highlighted_text;
 use crate::state::ActiveOverlay;
-use crate::theme::{SagePalette, harness_mark};
+use crate::theme::{SagePalette, harness_mark, ui_px};
 use crate::ui::{first_click, key_caps, tinted_icon, words};
 
 impl QuickOpen {
@@ -41,7 +41,7 @@ impl QuickOpen {
                     .small()
                     .appearance(false)
                     .p_0()
-                    .when(!threads, |input| input.text_size(px(13.0))),
+                    .when(!threads, |input| input.text_size(ui_px(13.0))),
             )
     }
 
@@ -116,7 +116,7 @@ impl QuickOpen {
             .pr(px(8.0))
             .gap(px(7.0))
             .rounded(px(4.0))
-            .text_size(px(13.0))
+            .text_size(ui_px(13.0))
             .text_color(palette.text_primary)
             .aria_label(format!("{} {}", entry.label, entry.detail))
             .when_some(is_on, |row, is_on| row.aria_toggled(is_on.into()))
@@ -156,7 +156,7 @@ impl QuickOpen {
             .px(px(8.0))
             .py(px(4.0))
             .gap(px(7.0))
-            .text_size(px(12.0))
+            .text_size(ui_px(12.0))
             .text_color(palette.text_muted)
             .children(spinner)
             .child(note);
@@ -216,7 +216,7 @@ impl Render for QuickOpen {
                 h_flex()
                     .h(px(24.0))
                     .justify_center()
-                    .text_size(px(13.0))
+                    .text_size(ui_px(13.0))
                     .text_color(palette.text_secondary)
                     .child(title)
             }))

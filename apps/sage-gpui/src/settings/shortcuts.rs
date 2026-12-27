@@ -18,7 +18,7 @@ use self::record_box::RecordBox;
 use super::ui::{search_box, section_header};
 use crate::shell::{ChosenKeys, Command, all_commands, all_keys_of, choose_keys, reset_keys};
 use crate::state::WorkbenchState;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{KeyboardStop as _, key_caps, quiet_button, toast};
 use gpui_kit_assets::IconName as AssetIcon;
 
@@ -266,7 +266,7 @@ impl Render for ShortcutsPage {
             )
             .child(
                 v_flex()
-                    .text_size(px(13.0))
+                    .text_size(ui_px(13.0))
                     .text_color(palette.text_primary)
                     .child(head)
                     .children(rows)

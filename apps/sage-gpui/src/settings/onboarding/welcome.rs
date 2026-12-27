@@ -6,7 +6,7 @@ use crate::settings::appearance_actions::save_curated_theme;
 use crate::settings::curated_themes::{active_curated_theme_id, render_curated_theme_grid};
 use crate::settings::rows::muted_text;
 use crate::settings::ui::{card_row, card_section, linear_card};
-use crate::theme::{SagePalette, sage_icon};
+use crate::theme::{SagePalette, sage_icon, ui_px};
 
 const CAPABILITIES: [(&str, &str, IconName); 4] = [
     (
@@ -73,7 +73,7 @@ fn render_hero(palette: SagePalette) -> Div {
                 "Your local-first AI coding workbench",
                 palette,
             ))
-            .child(muted_text(px(12.5), detail, palette).line_height(px(18.0))),
+            .child(muted_text(px(12.5), detail, palette).line_height(ui_px(18.0))),
     )
 }
 
@@ -85,7 +85,7 @@ fn render_capabilities(palette: SagePalette) -> Div {
             .p(px(14.0))
             .gap(px(6.0))
             .child(icon_title(icon, title, palette))
-            .child(muted_text(px(12.0), detail, palette).line_height(px(17.0)))
+            .child(muted_text(px(12.0), detail, palette).line_height(ui_px(17.0)))
     });
     h_flex()
         .w_full()

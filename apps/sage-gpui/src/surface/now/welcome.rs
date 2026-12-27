@@ -6,7 +6,7 @@ use gpui_component::{h_flex, v_flex};
 
 use super::{NowPage, page_title};
 use crate::agent::STARTER_PROMPTS;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 
 impl NowPage {
     pub(super) fn render_welcome(
@@ -23,7 +23,7 @@ impl NowPage {
             .pb(px(87.0))
             .child(
                 page_title("What should we work on?", palette)
-                    .line_height(px(46.0))
+                    .line_height(ui_px(46.0))
                     .mb(px(12.0)),
             )
             .child(
@@ -51,7 +51,7 @@ impl NowPage {
                             .bg(palette.composer)
                             .border_1()
                             .border_color(palette.hairline_strong)
-                            .text_size(px(12.5))
+                            .text_size(ui_px(12.5))
                             .text_color(palette.text_secondary)
                             .cursor_pointer()
                             .hover(move |s| s.bg(hover))

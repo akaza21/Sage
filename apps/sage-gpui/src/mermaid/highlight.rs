@@ -14,7 +14,7 @@ pub use gpui_component::scroll::ScrollbarMode;
 use gpui_component::scroll::{ScrollableMask, Scrollbar};
 use gpui_component::{ActiveTheme as _, Rope, h_flex};
 
-use crate::theme::{MONO_FONT_FAMILY, SagePalette};
+use crate::theme::{MONO_FONT_FAMILY, SagePalette, ui_px};
 
 const MAX_HIGHLIGHT_BYTES: usize = 256 * 1024;
 const MAX_RENDER_LINES: usize = 20_000;
@@ -259,8 +259,8 @@ pub(super) fn render_highlighted_code_list(
                     .h(px(20.0))
                     .pr(px(14.0))
                     .font_family(MONO_FONT_FAMILY)
-                    .text_size(px(12.0))
-                    .line_height(px(20.0))
+                    .text_size(ui_px(12.0))
+                    .line_height(ui_px(20.0))
                     .child(number(index))
                     .child(
                         div()

@@ -15,7 +15,7 @@ use super::format::opt_str;
 use super::tool_detail::{ToolRow, filled, render_tool_io_drawer};
 use super::tool_families::{is_mcp_tool_label, strip_leading_shell_prompt, strip_mcp_prefix};
 use super::tool_wording::tool_state_word;
-use crate::theme::MONO_FONT_FAMILY;
+use crate::theme::{MONO_FONT_FAMILY, ui_px};
 
 const LONG_COMMAND_CHARS: usize = 56;
 
@@ -120,9 +120,9 @@ pub(super) fn render_shell_row(presentation: &ToolPresentation, row: &ToolRow<'_
         .moving_text(&shown, text_color)
         .min_w_0()
         .font_family(MONO_FONT_FAMILY)
-        .text_size(px(12.0));
+        .text_size(ui_px(12.0));
     let text = if is_open {
-        text.flex_1().whitespace_normal().line_height(px(17.5))
+        text.flex_1().whitespace_normal().line_height(ui_px(17.5))
     } else if argument.is_some() {
         text.flex_shrink_0().truncate()
     } else {
@@ -157,14 +157,14 @@ pub(super) fn render_shell_row(presentation: &ToolPresentation, row: &ToolRow<'_
                 .min_w_0()
                 .truncate()
                 .font_family(MONO_FONT_FAMILY)
-                .text_size(px(11.0))
+                .text_size(ui_px(11.0))
                 .text_color(palette.text_muted)
                 .child(argument.to_owned())
         }))
         .children(status.map(|status| {
             div()
                 .flex_shrink_0()
-                .text_size(px(11.0))
+                .text_size(ui_px(11.0))
                 .text_color(status_color)
                 .child(status)
         }))
@@ -178,7 +178,7 @@ pub(super) fn render_shell_row(presentation: &ToolPresentation, row: &ToolRow<'_
             .pr(px(6.0))
             .truncate()
             .font_family(MONO_FONT_FAMILY)
-            .text_size(px(11.5))
+            .text_size(ui_px(11.5))
             .text_color(palette.danger.opacity(0.85))
             .child(line.to_owned())
     });

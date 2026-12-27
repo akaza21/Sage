@@ -11,7 +11,7 @@ use crate::popover::{
     BoundsCell, PopoverAnchor, PopoverDismissRegistry, anchor_from_button_bounds,
 };
 use crate::surface::{MENU_W, PageMenu, thread_menu};
-use crate::theme::{SagePalette, harness_mark};
+use crate::theme::{SagePalette, harness_mark, ui_px};
 use crate::ui::{KeyboardStop as _, quiet_button, status_label, unread_dot, words};
 
 fn menu_id(chat_id: &str) -> String {
@@ -155,7 +155,7 @@ impl ThreadSidebar {
                         words(14.0, palette.text_primary, chat.title.clone())
                             .min_w_0()
                             .truncate()
-                            .line_height(px(21.0))
+                            .line_height(ui_px(21.0))
                             .font_semibold(),
                     )
                     .children(unread_dot(chat_id, chat.unread, palette))
@@ -166,7 +166,7 @@ impl ThreadSidebar {
                 h_flex()
                     .gap(px(7.0))
                     .items_center()
-                    .text_size(px(12.0))
+                    .text_size(ui_px(12.0))
                     .text_color(palette.text_muted)
                     .map(|row| match self.shown.status {
                         Some(status) => {

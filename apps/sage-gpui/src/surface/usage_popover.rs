@@ -10,7 +10,7 @@ use sage_ui_model::HarnessMark;
 use super::provider_usage::{ProviderUsage, UsageLimit};
 use crate::agent::brand_color;
 use crate::state::{SettingsSection, WorkbenchState};
-use crate::theme::{MONO_FONT_FAMILY, SagePalette, harness_mark_tinted};
+use crate::theme::{MONO_FONT_FAMILY, SagePalette, harness_mark_tinted, ui_px};
 use crate::ui::{KeyboardStop as _, words};
 
 pub(crate) const USAGE_CARD_W: f32 = 388.0;
@@ -195,7 +195,7 @@ fn render_limit(limit: &UsageLimit, label_width: gpui::Pixels, palette: SagePale
             .whitespace_nowrap()
             .text_right()
             .font_family(MONO_FONT_FAMILY)
-            .text_size(px(size))
+            .text_size(ui_px(size))
             .text_color(color)
             .child(text)
     };

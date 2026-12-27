@@ -16,6 +16,7 @@ use super::folds::{flip_from_default, folds, is_open};
 use super::format::work_time;
 use super::subagent_row::{SubagentRowProps, is_follow_up, render_subagent_row};
 use super::turn_ctx::TurnRenderCtx;
+use crate::theme::ui_px;
 use crate::ui::{KeyboardStop as _, fold_icon};
 
 pub(super) fn is_grouped_subagent_item(item: &ItemProjection) -> bool {
@@ -132,7 +133,7 @@ pub(super) fn render_turn_subagents(turn_id: &str, ctx: &TurnRenderCtx<'_>) -> O
         .role(Role::Button)
         .aria_label(format!("{count} {progress}"))
         .aria_expanded(open)
-        .text_size(px(12.5))
+        .text_size(ui_px(12.5))
         .child(
             fold_icon(open)
                 .size(px(12.0))

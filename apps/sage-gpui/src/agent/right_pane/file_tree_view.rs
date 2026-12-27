@@ -18,7 +18,7 @@ use crate::file_icons::render_file_icon;
 use crate::loading::render_list_skeleton;
 use crate::popover::closing;
 use crate::runtime::MAX_EXPLORER_ENTRIES;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 
 use super::file_tree::{RightPaneFileTree, browsable_project};
 use super::loaders::search_pill;
@@ -98,7 +98,9 @@ impl RightPaneFileTree {
         cx: &Context<AgentRightPane>,
     ) -> AnyElement {
         let query = self.query(cx);
-        let input = Input::new(&self.filter_input).xsmall().text_size(px(12.0));
+        let input = Input::new(&self.filter_input)
+            .xsmall()
+            .text_size(ui_px(12.0));
         let refresh = ghost_icon_button(
             "rp-tree-refresh",
             IconName::RefreshCw,

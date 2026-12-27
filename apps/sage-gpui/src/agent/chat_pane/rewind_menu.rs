@@ -12,6 +12,7 @@ use super::ChatPane;
 use super::message_buttons::icon_button;
 use super::turn_ctx::TurnRenderCtx;
 use crate::popover::{PopoverDismissRegistry, closing};
+use crate::theme::ui_px;
 use crate::ui::{ghost_icon_button, words};
 
 const MENU: &str = "rewind-menu";
@@ -125,7 +126,7 @@ impl TurnRenderCtx<'_> {
                 .py(px(2.0))
                 .rounded(px(5.0))
                 .cursor_pointer()
-                .text_size(px(11.0))
+                .text_size(ui_px(11.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(color)
                 .hover(move |choice| choice.bg(hover))

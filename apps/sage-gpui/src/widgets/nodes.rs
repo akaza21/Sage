@@ -7,7 +7,7 @@ use sage_core::widget_spec::{StackDirection, WidgetNode, WidgetTab, WidgetTone};
 
 use super::state::WidgetLocalState;
 use crate::state::WorkbenchState;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::words;
 
 #[derive(Clone, Copy)]
@@ -164,7 +164,7 @@ impl Painter<'_> {
                 .h(px(26.0))
                 .px(px(10.0))
                 .rounded(px(5.0))
-                .text_size(px(12.0))
+                .text_size(ui_px(12.0))
                 .child(tab.label.clone());
             if place == open {
                 button

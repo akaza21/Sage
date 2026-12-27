@@ -11,7 +11,7 @@ use sage_domain::resource::ResourceRef;
 use crate::file_icons::render_file_icon;
 use crate::shell::{CloneRepository, ShowWelcome};
 use crate::state::{WorkbenchState, prompt_open_project_folder};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::fold_icon;
 
 use super::dir_tree::TreeRow;
@@ -45,7 +45,7 @@ pub(super) fn side_bar_title(title: impl Into<SharedString>) -> Div {
             div()
                 .min_w_0()
                 .truncate()
-                .text_size(px(13.0))
+                .text_size(ui_px(13.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(title.into()),
         )
@@ -86,7 +86,7 @@ pub(super) fn pane_header(
             div()
                 .min_w_0()
                 .truncate()
-                .text_size(px(12.0))
+                .text_size(ui_px(12.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(title),
         )
@@ -108,7 +108,7 @@ pub(super) fn side_bar_row(id: String, is_selected: bool, p: SagePalette) -> Sta
         .tab_index(0)
         .focus_visible(move |row| row.border_color(p.accent))
         .cursor_pointer()
-        .text_size(px(13.0))
+        .text_size(ui_px(13.0))
         .map(|row| {
             if is_selected {
                 row.bg(p.row_selected)
@@ -131,8 +131,8 @@ pub(super) fn count_pill(count: impl Into<SharedString>, p: SagePalette) -> Div 
         .rounded(px(9.0))
         .bg(p.row_selected)
         .text_center()
-        .text_size(px(10.0))
-        .line_height(px(18.0))
+        .text_size(ui_px(10.0))
+        .line_height(ui_px(18.0))
         .child(count.into())
 }
 
@@ -160,7 +160,7 @@ pub(super) fn render_no_folder_empty_state(
         .py(px(4.0))
         .px(px(14.0))
         .gap(px(8.0))
-        .text_size(px(13.0))
+        .text_size(ui_px(13.0))
         .child("You have not yet opened a folder.")
         .child(
             h_flex()
@@ -278,7 +278,7 @@ impl ExplorerState {
             .pr_1()
             .gap(px(5.0))
             .rounded(px(4.0))
-            .text_size(px(13.0))
+            .text_size(ui_px(13.0))
             .cursor_pointer()
             .when(is_active || is_selected, |this| {
                 this.bg(palette.row_selected)
@@ -352,7 +352,7 @@ impl ExplorerState {
                 this.child(if badge == CHANGE_INSIDE {
                     mark.size(px(6.0)).rounded_full().bg(color)
                 } else {
-                    mark.text_size(px(12.0))
+                    mark.text_size(ui_px(12.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(color)
                         .child(badge)

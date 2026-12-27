@@ -8,6 +8,7 @@ use sage_acp_protocol::lifecycle::TurnState;
 use super::plan_card::{SwitchModeRowProps, proposed_plan, render_switch_mode_row};
 use super::request_frame::answer_button;
 use super::turn_ctx::TurnRenderCtx;
+use crate::theme::ui_px;
 
 pub(super) fn render_proposed_plan(
     item: &sage_acp_store::ItemProjection,
@@ -34,7 +35,7 @@ pub(super) fn render_proposed_plan(
                 .debug_selector(|| "plan-read-only-note".into())
                 .flex_1()
                 .min_w_0()
-                .text_size(px(12.0))
+                .text_size(ui_px(12.0))
                 .text_color(palette.text_muted)
                 .child("This chat is Read-only. Change the access to let the agent write files without asking.")
         });

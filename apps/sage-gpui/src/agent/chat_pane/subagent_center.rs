@@ -8,7 +8,7 @@ use sage_ui_model::SubagentOrigin;
 
 use super::subagent_row::open_as_chat_button;
 use crate::state::{SubagentTranscriptView, WorkbenchState};
-use crate::theme::{SagePalette, harness_mark};
+use crate::theme::{SagePalette, harness_mark, ui_px};
 use crate::ui::{outlined_button, picks, subagent_status_label, words};
 
 fn subagent_facts(view: &SubagentTranscriptView, state: &WorkbenchState) -> Vec<String> {
@@ -89,7 +89,7 @@ pub(super) fn subagent_heading(
                 .mt(px(8.0))
                 .w_full()
                 .gap(px(6.0))
-                .text_size(px(12.0))
+                .text_size(ui_px(12.0))
                 .text_color(palette.text_muted)
                 .child(harness_mark(&view.identity.mark, 13.0, palette))
                 .child(div().min_w_0().truncate().child(facts.join(" · "))),
@@ -126,7 +126,7 @@ pub(super) fn read_only_footer(view: &SubagentTranscriptView, palette: &SagePale
         .justify_center()
         .border_t_1()
         .border_color(palette.hairline)
-        .text_size(px(12.0))
+        .text_size(ui_px(12.0))
         .text_color(palette.text_muted)
         .child(if is_asking {
             "This subagent needs an answer · Use Open as chat to reply"

@@ -8,7 +8,7 @@ use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, input::Input};
 use gpui_kit_assets::IconName as AssetIcon;
 
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::tinted_icon;
 
 pub(super) use super::context_menu::nav_icon_btn;
@@ -197,7 +197,7 @@ pub(super) fn render_toolbar(
                             .when(security == UrlSecurityKind::InsecureHttp, |d| {
                                 d.child(
                                     div()
-                                        .text_size(px(10.5))
+                                        .text_size(ui_px(10.5))
                                         .text_color(p.warning)
                                         .child("Not secure"),
                                 )
@@ -253,7 +253,7 @@ pub(super) fn render_toolbar(
                                     .child(
                                         div()
                                             .truncate()
-                                            .text_size(px(12.5))
+                                            .text_size(ui_px(12.5))
                                             .text_color(p.text_primary)
                                             .child(host),
                                     ),
@@ -359,7 +359,7 @@ pub(super) fn render_device_bar(
                 .gap(px(6.0))
                 .child(
                     div()
-                        .text_size(px(11.0))
+                        .text_size(ui_px(11.0))
                         .text_color(p.text_muted)
                         .child(format!("{w} × {h}")),
                 )
@@ -380,7 +380,7 @@ pub(super) fn render_device_bar(
                         .child(tinted_icon(IconName::RotateCw, 12.0, p.text_body))
                         .child(
                             div()
-                                .text_size(px(11.5))
+                                .text_size(ui_px(11.5))
                                 .text_color(p.text_body)
                                 .child("Rotate"),
                         ),

@@ -17,6 +17,7 @@ use super::threads::filter::ThreadFilter;
 use crate::agent::{create_chat_in_project, remove_project_with_cleanup};
 use crate::popover::popover_surface;
 use crate::state::{SurfacePage, WorkbenchState, prompt_open_project_folder};
+use crate::theme::ui_px;
 use crate::ui::{
     MenuRow, action_button, confirm_buttons, menu_caption, menu_separator, project_mark,
 };
@@ -222,7 +223,7 @@ impl ListPage for ProjectsPage {
         let count = |count: usize, label: &str| {
             div()
                 .flex_shrink_0()
-                .text_size(px(12.5))
+                .text_size(ui_px(12.5))
                 .when(count > 0, |cell| cell.child(format!("{count} {label}")))
         };
         let project_id = id.clone();

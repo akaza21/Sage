@@ -29,7 +29,7 @@ use super::subagent_row::open_as_chat_button;
 use super::turn::render_turn;
 use super::turn_ctx::TurnRenderCtx;
 use crate::state::{SAGERUN_PAGE_TURNS, SubagentTranscriptView};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{Named as _, words};
 
 const SUBAGENT_TOP_LOAD_PX: f32 = 160.0;
@@ -331,7 +331,7 @@ impl SubagentTurns<'_> {
                     .justify_center()
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover))
-                    .text_size(px(12.0))
+                    .text_size(ui_px(12.0))
                     .text_color(palette.text_secondary)
                     .on_click(move |_, _, cx| load_earlier(cx))
                     .child(format!("Load earlier turns ({start} earlier)"))

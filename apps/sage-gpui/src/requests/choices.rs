@@ -7,7 +7,7 @@ use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
 use sage_acp_protocol::intent::ToolCategory;
 
 use super::RequestCard;
-use crate::theme::{MONO_FONT_FAMILY, SagePalette};
+use crate::theme::{MONO_FONT_FAMILY, SagePalette, ui_px};
 use crate::ui::tinted_icon;
 
 pub(crate) fn is_file_change(category: ToolCategory) -> bool {
@@ -41,8 +41,8 @@ pub(crate) fn request_text(card: &RequestCard, question_px: f32, palette: &SageP
         .gap(px(4.0))
         .child(
             div()
-                .text_size(px(question_px))
-                .line_height(px(question_px + 7.0))
+                .text_size(ui_px(question_px))
+                .line_height(ui_px(question_px + 7.0))
                 .font_medium()
                 .text_color(palette.text_primary)
                 .child(card.question.clone()),
@@ -50,11 +50,11 @@ pub(crate) fn request_text(card: &RequestCard, question_px: f32, palette: &SageP
         .when(!card.context.is_empty(), |text| {
             text.child(
                 div()
-                    .text_size(px(12.5))
-                    .line_height(px(19.0))
+                    .text_size(ui_px(12.5))
+                    .line_height(ui_px(19.0))
                     .text_color(palette.text_secondary)
                     .when(card.context_is_code || card.context_is_change, |context| {
-                        context.font_family(MONO_FONT_FAMILY).text_size(px(12.0))
+                        context.font_family(MONO_FONT_FAMILY).text_size(ui_px(12.0))
                     })
                     .map(|context| {
                         if card.context_is_change {
@@ -90,7 +90,7 @@ pub(crate) fn confirm_badge() -> Div {
     div()
         .debug_selector(|| "confirm-with-enter".into())
         .flex_shrink_0()
-        .text_size(px(11.0))
+        .text_size(ui_px(11.0))
         .child("Enter to confirm")
 }
 
@@ -118,11 +118,11 @@ pub(crate) fn choice_row(
         .pr(px(10.0))
         .gap(px(8.0))
         .rounded(px(8.0))
-        .text_size(px(13.0))
+        .text_size(ui_px(13.0))
         .child(v_flex().flex_1().min_w_0().child(label.to_owned()).when(
             !detail.is_empty(),
             |text| {
-                let line = div().text_size(px(12.0)).opacity(0.7);
+                let line = div().text_size(ui_px(12.0)).opacity(0.7);
                 text.child(line.child(detail.to_owned()))
             },
         ))
@@ -138,7 +138,7 @@ pub(crate) fn choice_row(
                     .rounded(px(5.0))
                     .border_1()
                     .border_color(key_border)
-                    .text_size(px(11.0))
+                    .text_size(ui_px(11.0))
                     .child((index + 1).to_string()),
             ),
             _ => button,

@@ -14,7 +14,7 @@ use super::ThreadsPage;
 use super::graph::subagent_graph;
 use super::layout::Layout;
 use super::table::{THREAD_ROW_PX, TableThread, thread_title};
-use crate::theme::{SagePalette, harness_mark};
+use crate::theme::{SagePalette, harness_mark, ui_px};
 use crate::ui::{fold_icon, icon_button, status_label, tinted_icon};
 
 pub(super) struct RowLook {
@@ -87,15 +87,15 @@ impl ThreadsPage {
                             .child(
                                 thread_title(thread, look.details, &palette)
                                     .children(status)
-                                    .text_size(px(14.0))
-                                    .line_height(px(21.0)),
+                                    .text_size(ui_px(14.0))
+                                    .line_height(ui_px(21.0)),
                             )
                             .child(
                                 h_flex()
                                     .gap(px(6.0))
                                     .items_center()
-                                    .text_size(px(12.0))
-                                    .line_height(px(18.0))
+                                    .text_size(ui_px(12.0))
+                                    .line_height(ui_px(18.0))
                                     .text_color(palette.text_muted)
                                     .child(div().min_w_0().truncate().child(place))
                                     .when(thread.row.offline_cached, |line| {
@@ -104,7 +104,7 @@ impl ThreadsPage {
                                                 .px(px(5.0))
                                                 .rounded(px(4.0))
                                                 .bg(palette.row_hover)
-                                                .text_size(px(10.0))
+                                                .text_size(ui_px(10.0))
                                                 .text_color(palette.text_muted)
                                                 .child("Cached"),
                                         )
@@ -122,21 +122,21 @@ impl ThreadsPage {
                     })
                     .when(details.is_some() && subagents.is_empty(), |cell| {
                         cell.debug_selector(|| format!("thread-solo-{id}"))
-                            .text_size(px(12.0))
+                            .text_size(ui_px(12.0))
                             .text_color(palette.text_muted)
                             .child("Solo")
                     })
             }))
             .children(columns.update.map(|width| {
                 update_cell(width, thread.latest_update(self.state.read(cx), details))
-                    .text_size(px(13.0))
+                    .text_size(ui_px(13.0))
                     .text_color(palette.text_secondary)
             }))
             .children(look.details.status.then(|| {
                 div()
                     .w(px(columns.status))
                     .flex_shrink_0()
-                    .text_size(px(12.0))
+                    .text_size(ui_px(12.0))
                     .text_color(palette.text_muted)
                     .map(|cell| match thread.status {
                         Some(status) => {
@@ -272,7 +272,7 @@ pub(super) fn age_cell(width: f32, age: String, palette: SagePalette) -> Div {
         .w(px(width))
         .flex_shrink_0()
         .justify_end()
-        .text_size(px(12.0))
+        .text_size(ui_px(12.0))
         .text_color(palette.text_muted)
         .child(age)
 }

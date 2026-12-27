@@ -10,7 +10,7 @@ use sage_ui_model::HarnessMark;
 use super::model::ThreadRow;
 use crate::agent::format_relative_age;
 use crate::state::WorkbenchState;
-use crate::theme::{SagePalette, harness_mark};
+use crate::theme::{SagePalette, harness_mark, ui_px};
 use crate::ui::{Status, status_mark};
 
 pub(super) fn open_thread(state: &Entity<WorkbenchState>, thread: &ThreadRow, cx: &mut App) {
@@ -120,8 +120,8 @@ fn thread_row(
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(14.0))
-                        .line_height(px(20.0))
+                        .text_size(ui_px(14.0))
+                        .line_height(ui_px(20.0))
                         .font_medium()
                         .text_color(palette.text_primary)
                         .child(thread.title.clone()),
@@ -129,8 +129,8 @@ fn thread_row(
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(13.0))
-                        .line_height(px(19.0))
+                        .text_size(ui_px(13.0))
+                        .line_height(ui_px(19.0))
                         .text_color(palette.text_secondary)
                         .child(line),
                 ),
@@ -139,7 +139,7 @@ fn thread_row(
         .child(
             div()
                 .flex_shrink_0()
-                .text_size(px(12.0))
+                .text_size(ui_px(12.0))
                 .text_color(palette.text_muted)
                 .child(format_relative_age(thread.at, now_ms)),
         );
@@ -189,8 +189,8 @@ pub(super) fn only_thread(
                         .child(
                             div()
                                 .truncate()
-                                .text_size(px(16.0))
-                                .line_height(px(24.0))
+                                .text_size(ui_px(16.0))
+                                .line_height(ui_px(24.0))
                                 .font_semibold()
                                 .text_color(palette.text_primary)
                                 .child(thread.title.clone()),
@@ -198,7 +198,7 @@ pub(super) fn only_thread(
                         .child(
                             div()
                                 .truncate()
-                                .text_size(px(13.0))
+                                .text_size(ui_px(13.0))
                                 .text_color(palette.text_secondary)
                                 .child(if thread.line.is_empty() {
                                     thread.host_name.clone()
@@ -209,7 +209,7 @@ pub(super) fn only_thread(
                 )
                 .children(brand_mark(thread, 14.0, palette))
                 .when(thread.project_id.is_some(), |card| {
-                    card.child(div().text_size(px(13.0)).child(open_in_agent(
+                    card.child(div().text_size(ui_px(13.0)).child(open_in_agent(
                         "now-only-open",
                         state,
                         thread,
@@ -223,7 +223,7 @@ pub(super) fn only_thread(
                 .gap_x(px(22.0))
                 .gap_y(px(8.0))
                 .flex_wrap()
-                .text_size(px(12.5))
+                .text_size(ui_px(12.5))
                 .text_color(palette.text_secondary)
                 .children(thread.subagents.iter().map(|(id, title, status)| {
                     let selector = format!("now-subagent-{id}");

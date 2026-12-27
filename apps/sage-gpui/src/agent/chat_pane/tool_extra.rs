@@ -11,7 +11,7 @@ use sage_acp_protocol::intent::SafeResourceLocation;
 use sage_domain::resource::ResourceRef;
 
 use super::tool_detail::{ToolRow, filled};
-use crate::theme::{MONO_FONT_FAMILY, SagePalette};
+use crate::theme::{MONO_FONT_FAMILY, SagePalette, ui_px};
 
 const MAX_EXTRA_RESOURCE_CHIPS: usize = 8;
 const MAX_OUTPUT_SUMMARY_CHARS: usize = 600;
@@ -69,7 +69,7 @@ pub(super) fn render_extra_resources(
                 .border_1()
                 .border_color(palette.hairline)
                 .font_family(MONO_FONT_FAMILY)
-                .text_size(px(10.5))
+                .text_size(ui_px(10.5))
                 .text_color(palette.text_secondary)
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
@@ -86,7 +86,7 @@ pub(super) fn render_extra_resources(
             div()
                 .px(px(5.0))
                 .py(px(1.5))
-                .text_size(px(10.5))
+                .text_size(ui_px(10.5))
                 .text_color(palette.text_dim)
                 .child(format!("+{rem} more")),
         );
@@ -121,8 +121,8 @@ pub(super) fn render_tool_output_summary(
             palette.hairline
         })
         .font_family(MONO_FONT_FAMILY)
-        .text_size(px(11.0))
-        .line_height(px(16.0))
+        .text_size(ui_px(11.0))
+        .line_height(ui_px(16.0))
         .whitespace_normal()
         .text_color(if failed {
             palette.danger
@@ -153,7 +153,7 @@ pub(super) fn render_think_row(label: &str, row: &ToolRow<'_>) -> AnyElement {
         .flex_1()
         .min_w_0()
         .truncate()
-        .text_size(px(12.0));
+        .text_size(ui_px(12.0));
     let summary = filled(row.output.or(row.input));
     v_flex()
         .gap(px(3.0))
@@ -177,7 +177,7 @@ pub(super) fn render_compaction_notice(palette: &SagePalette) -> AnyElement {
                 .bg(palette.subcard)
                 .border_1()
                 .border_color(palette.hairline)
-                .text_size(px(11.0))
+                .text_size(ui_px(11.0))
                 .text_color(palette.text_muted)
                 .child("Context compacted"),
         )
@@ -219,7 +219,7 @@ pub(super) fn render_unsupported_pill(
                 .flex_1()
                 .min_w_0()
                 .whitespace_normal()
-                .text_size(px(11.5))
+                .text_size(ui_px(11.5))
                 .text_color(palette.text_muted)
                 .child(clipped),
         )

@@ -12,7 +12,7 @@ use sage_core::time::now_millis;
 use super::NowPage;
 use super::model::{InboxItem, is_during};
 use crate::state::{SurfacePage, WorkbenchState};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::icon_button;
 
 const AWAY_FOR: Duration = Duration::from_secs(300);
@@ -143,7 +143,7 @@ impl NowPage {
                 .items_center()
                 .border_b_1()
                 .border_color(palette.hairline)
-                .text_size(px(13.0))
+                .text_size(ui_px(13.0))
                 .text_color(palette.text_secondary)
                 .child(Icon::new(AssetIcon::Clock3).size(px(14.0)).flex_shrink_0())
                 .child(div().flex_1().min_w_0().truncate().child(summary))

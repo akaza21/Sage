@@ -10,7 +10,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_ui_model::{ChatRailStatusViewModel, RailSessionStatus, SubagentUiState};
 
 use super::tinted_icon;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
@@ -137,7 +137,7 @@ fn labelled_status(
         .gap(px(6.0))
         .items_center()
         .whitespace_nowrap()
-        .text_size(px(12.0))
+        .text_size(ui_px(12.0))
         .font_medium()
         .text_color(if asks { color } else { palette.text_secondary })
         .child(status_mark(id, status, palette))

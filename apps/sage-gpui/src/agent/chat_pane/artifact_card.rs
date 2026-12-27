@@ -27,6 +27,7 @@ use crate::agent::artifact_surface::{artifact_kind_icon, hash_artifact_text};
 use crate::mermaid::viewers::html_thumb_cache::HtmlThumbKey;
 use crate::runtime::BackendRuntime;
 use crate::state::PendingArtifactFocus;
+use crate::theme::ui_px;
 use crate::ui::{Labeled as _, words};
 
 type SavedArtifacts = HashMap<String, ArtifactCardMeta>;
@@ -242,7 +243,7 @@ fn render_card(item_id: &str, model: &ArtifactCardModel, ctx: &TurnRenderCtx<'_>
                 .min_w_0()
                 .gap(px(1.0))
                 .child(title)
-                .child(subtitle.text_size(px(11.5)).truncate()),
+                .child(subtitle.text_size(ui_px(11.5)).truncate()),
         )
         .when_some(artifact_id.filter(|_| model.clickable), |card, id| {
             let state = ctx.pane_ref.state.clone();

@@ -16,7 +16,7 @@ use super::browser_history_group::{
 use super::rows::{count_badge, muted_text, note_row, row_title, rows_card, section_with_right};
 use super::ui::{card_row, icon_action_button};
 use crate::browser::{ClearBrowsingDataRequest, clear_browsing_data, render_site_favicon};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{KeyboardStop as _, toast, words};
 
 const HISTORY_PAGE_LIMIT: u32 = 50;
@@ -109,7 +109,7 @@ fn render_visit_row(
     });
     let title = row_title(group.title.clone(), palette)
         .min_w_0()
-        .text_size(px(12.5))
+        .text_size(ui_px(12.5))
         .truncate();
     let small =
         |text: &str| muted_text(px(11.0), text.to_owned(), palette).font_family(mono.clone());

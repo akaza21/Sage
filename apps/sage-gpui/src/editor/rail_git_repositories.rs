@@ -12,7 +12,7 @@ use sage_domain::repository::RootRepositoryStatus;
 use sage_git::stash::Stash;
 
 use crate::state::WorkbenchState;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::fold_icon;
 use crate::ui::{Labeled as _, first_click, panel_icon_button};
 
@@ -121,7 +121,10 @@ impl GitRailState {
                 .get(index)
                 .map(|stash| self.stash_row(stash, root, p, cx)),
             PartRow::NoStashes => {
-                let note = div().id("scm-no-stashes").pl(px(40.0)).text_size(px(13.0));
+                let note = div()
+                    .id("scm-no-stashes")
+                    .pl(px(40.0))
+                    .text_size(ui_px(13.0));
                 Some(note.text_color(p.text_muted).child("No stashes"))
             }
             PartRow::Worktree(index) => self
@@ -303,7 +306,7 @@ impl GitRailState {
             .border_color(p.accent_surface)
             .bg(p.accent_surface)
             .text_color(p.accent_text)
-            .text_size(px(11.0))
+            .text_size(ui_px(11.0))
             .font_weight(FontWeight::MEDIUM)
             .tab_index(0)
             .focus_visible(move |pill| pill.border_color(p.accent))
@@ -322,7 +325,7 @@ impl GitRailState {
             .mx(px(4.0))
             .px(px(8.0))
             .gap(px(5.0))
-            .text_size(px(13.0))
+            .text_size(ui_px(13.0))
             .child(row_icon(AssetIcon::FolderGit2, p))
             .child(div().flex_1().min_w_0().truncate().child(name))
             .child(pill)

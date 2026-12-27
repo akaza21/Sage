@@ -8,7 +8,7 @@ use gpui_component::{Icon, IconName, Sizable as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::state::WorkbenchState;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::ghost_icon_button;
 
 pub(super) fn render_pin_button(
@@ -52,7 +52,7 @@ pub(super) fn render_pinned_request(
         .bg(palette.surface_elevated)
         .border_b_1()
         .border_color(palette.hairline)
-        .text_size(px(12.0))
+        .text_size(ui_px(12.0))
         .text_color(palette.text_secondary)
         .child(Icon::new(AssetIcon::Pin).size(px(12.0)).flex_shrink_0())
         .child(

@@ -31,7 +31,7 @@ use self::sig::NowSig;
 use crate::agent::{ChatSlot, ComposerView};
 use crate::loading::render_load_error_box;
 use crate::state::WorkbenchState;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::words;
 
 const STACK_BELOW_PX: f32 = 960.0;
@@ -250,7 +250,7 @@ impl NowPage {
                     .min_w_0()
                     .gap(px(12.0))
                     .items_center()
-                    .text_size(px(13.0))
+                    .text_size(ui_px(13.0))
                     .text_color(palette.text_secondary)
                     .child(scope(AssetIcon::Folder, &self.model.scope))
                     .child(div().w(px(1.0)).h(px(14.0)).bg(palette.hairline_strong))
@@ -310,7 +310,7 @@ impl NowPage {
 fn page_title(title: &'static str, palette: &SagePalette) -> gpui::Div {
     words(30.0, palette.text_primary, title)
         .flex_shrink_0()
-        .line_height(px(38.0))
+        .line_height(ui_px(38.0))
         .font_semibold()
 }
 

@@ -12,7 +12,7 @@ use crate::popover::{
 };
 use crate::shell::with_keys;
 use crate::state::{ActiveOverlay, WorkbenchState};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{Labeled as _, MenuRow, context_menu_surface, menu_caption, tinted_icon};
 
 use super::GoToSymbol;
@@ -295,7 +295,7 @@ impl Render for PathBar {
             .px(px(12.0))
             .gap(px(2.0))
             .bg(palette.card)
-            .text_size(px(12.0))
+            .text_size(ui_px(12.0))
             .text_color(palette.text_muted)
             .child(
                 h_flex()

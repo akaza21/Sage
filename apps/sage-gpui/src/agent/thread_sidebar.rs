@@ -20,7 +20,7 @@ use crate::loading::{
 };
 use crate::popover::PopoverAnchor;
 use crate::state::{SideChat, WorkbenchState, resolve_harness_id_for_binding};
-use crate::theme::{DarkThemePreset, SagePalette};
+use crate::theme::{DarkThemePreset, SagePalette, ui_px};
 use crate::ui::{KeyboardStop as _, Named as _, Status, fold_icon, quiet_button, unread_dot};
 
 mod heading;
@@ -268,7 +268,7 @@ impl ThreadSidebar {
             .px(px(8.0))
             .gap(px(7.0))
             .rounded(px(6.0))
-            .text_size(px(11.5))
+            .text_size(ui_px(11.5))
             .font_weight(FontWeight::MEDIUM)
             .text_color(palette.text_muted)
             .role(Role::Button)
@@ -304,7 +304,7 @@ fn side_row(row: Stateful<Div>, icon: impl Into<Icon>, color: Hsla) -> Stateful<
         .px(px(10.0))
         .gap(px(10.0))
         .rounded(px(8.0))
-        .text_size(px(13.0))
+        .text_size(ui_px(13.0))
         .font_weight(FontWeight::MEDIUM)
         .text_color(color)
         .child(icon.into().size(px(15.0)).flex_shrink_0())

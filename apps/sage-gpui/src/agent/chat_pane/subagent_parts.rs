@@ -10,7 +10,7 @@ use gpui_component::{h_flex, v_flex};
 use sage_ui_model::{HarnessMark, SubagentOrigin};
 
 use crate::state::{SubagentTranscriptView, WorkbenchState};
-use crate::theme::{SagePalette, harness_mark};
+use crate::theme::{SagePalette, harness_mark, ui_px};
 use crate::ui::outlined_button;
 
 /// Renders an overlapped stack of up to 3 distinct `HarnessMark`s plus `+k` for R2 group headers.
@@ -49,7 +49,7 @@ pub(in super::super) fn render_mark_stack(
                 .bg(palette.fill_soft)
                 .flex()
                 .items_center()
-                .text_size(px(10.0))
+                .text_size(ui_px(10.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(palette.text_muted)
                 .child(format!("+{overflow}")),
@@ -77,7 +77,7 @@ fn spawn_action_btn(
         .flex_shrink_0()
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
-        .text_size(px(10.5))
+        .text_size(ui_px(10.5))
         .font_weight(FontWeight::MEDIUM)
         .text_color(fg)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -140,7 +140,7 @@ pub(super) fn wrap_spawn_approval_card(
                     div()
                         .flex_1()
                         .min_w(px(140.0))
-                        .text_size(px(11.0))
+                        .text_size(ui_px(11.0))
                         .text_color(palette.text_muted)
                         .child(prompt),
                 )

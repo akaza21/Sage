@@ -14,7 +14,7 @@ use super::rail_width;
 use super::row_parts::row_action;
 use crate::browser::{BrowserPane, format_display_url};
 use crate::state::{HoveredRailPinnedApp, RightPaneLens, WorkbenchState};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{Labeled as _, Named as _, action_button, section_heading, words};
 
 const THREE_COLUMNS_FROM_PX: f32 = 620.0;
@@ -132,7 +132,7 @@ impl AppsPage {
                         words(13.5, palette.text_primary, app_name(app))
                             .min_w_0()
                             .truncate()
-                            .line_height(px(20.0))
+                            .line_height(ui_px(20.0))
                             .font_weight(FontWeight::MEDIUM),
                     )
                     .child(
@@ -148,7 +148,7 @@ impl AppsPage {
                     format_display_url(&app.url, false),
                 )
                 .truncate()
-                .line_height(px(18.0)),
+                .line_height(ui_px(18.0)),
             )
     }
 }

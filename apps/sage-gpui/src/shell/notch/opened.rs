@@ -9,7 +9,7 @@ use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 
 use super::{Layer, MAX_UP_NEXT, Notch};
 use crate::requests::{ChoiceMark, RequestCard, choice_row};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{Status, quiet_button, words};
 
 impl Notch {
@@ -138,7 +138,7 @@ impl Notch {
                 list.child(
                     h_flex()
                         .h(px(28.0))
-                        .text_size(px(12.0))
+                        .text_size(ui_px(12.0))
                         .text_color(palette.text_muted)
                         .child("Up next"),
                 )
@@ -158,7 +158,7 @@ impl Notch {
                     .focus_visible(move |row| row.bg(hover))
                     .role(Role::Button)
                     .aria_label(format!("{}: {text}", card.title))
-                    .text_size(px(13.0))
+                    .text_size(ui_px(13.0))
                     .text_color(palette.text_secondary)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if seq == this.layer.seq {

@@ -30,7 +30,7 @@ use super::shimmer::render_working_turn_indicator;
 use super::subagent_group::render_turn_subagents;
 use super::turn_ctx::TurnRenderCtx;
 use crate::state::SentPrompt;
-use crate::theme::{SagePalette, harness_mark};
+use crate::theme::{SagePalette, harness_mark, ui_px};
 use crate::ui::words;
 
 pub(super) fn render_reply_author(
@@ -48,7 +48,7 @@ pub(super) fn render_reply_author(
             div()
                 .min_w_0()
                 .truncate()
-                .text_size(px(12.5))
+                .text_size(ui_px(12.5))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(palette.text_secondary)
                 .child(agent.name.clone()),

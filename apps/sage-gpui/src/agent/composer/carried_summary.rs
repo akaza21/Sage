@@ -13,7 +13,7 @@ use super::queued::set_textarea_value_at_cursor;
 use super::{ComposerPopover, ComposerView};
 use crate::popover::{PopoverDismissRegistry, popover_surface};
 use crate::state::{CarriedLoad, ComposerContextChip, WorkbenchState};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{
     KeyboardStop as _, Labeled as _, Named as _, ghost_icon_button, picks, tinted_icon, words,
 };
@@ -73,7 +73,7 @@ impl Render for CarriedEditor {
                     "Taken from the old thread: its first and latest request, last answer and \
                      changed files. Edit it freely. The old thread stays as it is.",
                 )
-                .line_height(px(17.0)),
+                .line_height(ui_px(17.0)),
             )
             .child(
                 div()
@@ -132,7 +132,7 @@ fn carried_row(id: String, label: &str, detail: &str, p: &SagePalette) -> Statef
         .items_center()
         .rounded(px(9.0))
         .bg(p.row_selected)
-        .text_size(px(12.0))
+        .text_size(ui_px(12.0))
         .text_color(p.text_body)
         .child(tinted_icon(AssetIcon::GitBranch, 13.0, p.text_muted))
         .child(
