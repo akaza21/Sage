@@ -135,7 +135,7 @@ fn a_reply_shown_whole_for_a_tool_call_is_not_taken_back_by_the_next_delta() {
 
 #[test]
 fn a_whole_reply_longer_than_an_item_is_clipped_not_dropped() {
-    let mut stream = ReplyStream::new(&"token=abc ".repeat(ITEM_BYTES / 10));
+    let mut stream = ReplyStream::new(&"token=abc4567 ".repeat(ITEM_BYTES / 10));
     let streaming = stream.streaming();
     let whole = stream.finished();
     for shown in [&streaming, &whole] {

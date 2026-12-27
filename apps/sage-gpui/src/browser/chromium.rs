@@ -18,6 +18,7 @@ use super::viewport_hygiene::{
     ArtifactSandboxConfig, PhysicalViewport, emulated_color_scheme_params, sandbox_fetch_command,
     sandbox_init_commands,
 };
+use super::warm_start::WorkerOutbox;
 use crate::mermaid::viewers::ARTIFACT_TOKEN_HEADER;
 
 pub(super) const MAX_SCREENSHOT_BYTES: usize = 16 * 1024 * 1024;
@@ -101,9 +102,11 @@ impl ChromiumSession {
         sandbox: Option<ArtifactSandboxConfig>,
         ephemeral_profile_fallback: bool,
         is_adopted_popup: bool,
+        pane: WorkerOutbox,
     ) -> Result<Self, String> {
         let bus = target.bus();
         let session_id = target.session_id().to_owned();
+        bus.watch_dialogs(&session_id, pane);
         let popup_host = target.shared_host_and_target();
         let (popup_rx, target_destroyed) = popup_host
             .as_ref()
@@ -161,6 +164,7 @@ impl ChromiumSession {
         sandbox: Option<ArtifactSandboxConfig>,
         persistent_profile_dir: Option<&Path>,
         proxy_socks5_port: Option<u16>,
+        pane: WorkerOutbox,
     ) -> Result<Self, LaunchError> {
         let binary = detect_chromium_binary().ok_or(LaunchError::NoBrowserEngine)?;
         let allowed = sandbox.as_ref().map(|cfg| cfg.allowed_url.as_str());
@@ -174,7 +178,7 @@ impl ChromiumSession {
             proxy_socks5_port,
         )
         .map_err(LaunchError::Failed)?;
-        Self::from_target(target, vp, dark_mode, sandbox, ephemeral, false)
+        Self::from_target(target, vp, dark_mode, sandbox, ephemeral, false, pane)
             .map_err(LaunchError::Failed)
     }
 
@@ -182,8 +186,9 @@ impl ChromiumSession {
         handle: AdoptedPopupHandle,
         vp: super::warm_start::ViewportSpec,
         dark_mode: bool,
+        pane: WorkerOutbox,
     ) -> Result<Self, String> {
-        Self::from_target(handle.attach()?, vp, dark_mode, None, false, true)
+        Self::from_target(handle.attach()?, vp, dark_mode, None, false, true, pane)
     }
 
     pub(super) fn drain_adopted_popups(&mut self) -> Vec<AdoptedPopupHandle> {

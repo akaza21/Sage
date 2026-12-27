@@ -17,7 +17,7 @@ use super::collaboration_parse::{output_model_id, parse_collaboration_input};
 use super::decode::{lifecycle_for_tool, parse_tool_state, transition_tool};
 use super::events::{extract_collaboration_output, is_async_launch_ack};
 use super::{AdapterEvent, MAX_TRACKED_TOOLS, StandardAcpTranslator, TranslationError};
-use sage_acp_core::{normalized_label_text, normalized_text};
+use sage_acp_core::{normalized_label_text, reply_text};
 use sage_acp_protocol::contract::RequiredText;
 
 #[derive(Debug, Default)]
@@ -269,7 +269,7 @@ impl StandardAcpTranslator {
         }
         if let Some(raw_output) = output
             && !is_async_launch_ack(&raw_output)
-            && let Ok(text) = normalized_text::<262_144>("text", &raw_output)
+            && let Ok(text) = SafeText::<262_144>::new("text", reply_text(&raw_output))
         {
             events.push(AdapterEvent::ChildLiveItem {
                 child_thread_id: id.clone(),

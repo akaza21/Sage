@@ -79,13 +79,13 @@ impl ChromiumSession {
             });
     }
 
-    pub(super) fn title_poll_wait(&self) -> Option<Duration> {
-        self.audio.title_dirty.then(|| {
-            let elapsed = self.last_title_poll.map_or(Duration::MAX, |t| t.elapsed());
-            Duration::from_millis(100)
-                .saturating_sub(elapsed)
-                .max(Duration::from_millis(5))
-        })
+    pub(super) fn clamp_title_wait(&self, base: Duration) -> Duration {
+        if !self.audio.title_dirty {
+            return base;
+        }
+        let elapsed = self.last_title_poll.map_or(Duration::MAX, |t| t.elapsed());
+        let wait = Duration::from_millis(100).saturating_sub(elapsed);
+        base.min(wait.max(Duration::from_millis(5)))
     }
 
     fn nav_meta_tuple(&self) -> (String, String, bool, bool, bool) {

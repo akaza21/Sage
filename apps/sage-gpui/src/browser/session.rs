@@ -231,6 +231,9 @@ impl BrowserPane {
                 cx,
             );
         }
+        if let Some(dialog) = batch.page_dialog {
+            self.page_dialog = dialog;
+        }
         if let Some(audible) = batch.audible
             && self.audible != (audible && !self.muted)
         {
@@ -365,6 +368,7 @@ impl BrowserPane {
 
     fn reset_worker_runtime_state(&mut self, cx: &mut Context<Self>) {
         self.worker_task = None;
+        self.page_dialog = None;
         (self.standby, self.can_go_back, self.can_go_forward) = (false, false, false);
         (self.audible, self.pending_preview_focus, self.nav.loading) = (false, false, false);
         self.set_last_live_frame(None, cx);

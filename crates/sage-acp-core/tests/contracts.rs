@@ -625,3 +625,96 @@ fn agents_receive_the_whole_environment_except_sage_and_parent_session_variables
     );
     assert!(sage_acp_core::BoundedEnvironment::new(environment).is_ok());
 }
+
+#[test]
+fn an_answer_shows_code_and_sentences_about_keys_and_users_as_written() {
+    for text in [
+        "Use `-u` sets the upstream. The -u flag is short.",
+        "python -u app.py",
+        "sort -u names.txt",
+        "git status -uno",
+        "systemctl --user restart sync",
+        "docker run -u 1000:1000 image",
+        "docker run -u $(id -u):$(id -g) image",
+        "docker run --user=\"1000:1000\" image",
+        "sudo -u postgres psql",
+        "sudo --user=postgres psql",
+        "Pass --user to pip install.",
+        "The --username option takes your login name.",
+        "Run `curl -s x.dev`, then `sort -u names.txt`.",
+        "let key = map.get(name);",
+        "const key = makeKey(row);",
+        "const session = await openSession(id);",
+        "def f(key: str, token: Token): ...",
+        r#"{"key": "name", "value": 1}"#,
+        r#"{"key":"name","id":"a1b2c3d4e5"}"#,
+        "const auth = {\n  user: loadUser(id),\n  retries: 3,\n};",
+        "const MAX_PASSWORD_LENGTH = 128;",
+        "The --key option takes a path.",
+        "ssh-add --key ~/.ssh/id_ed25519",
+        "--token-limit 4000",
+        "Token: a small piece of text.",
+        "Bearer tokens are sent in a header.",
+        "Authorization: the header that carries the login.",
+        "password = getPassword(user)",
+        "password = form.password!;",
+        "password: String,",
+        "type Key = HTMLDivElement; key: HTMLDivElement",
+        r#"{"key": "ctrl+shift+p"}"#,
+        r#"{"key": "me@example.com"}"#,
+        "token: internationalization",
+    ] {
+        assert_eq!(reply_text(text), text);
+        let fenced = format!("```\n{text}\n```");
+        assert_eq!(reply_text(&fenced), fenced);
+    }
+}
+
+#[test]
+fn an_answer_hides_values_that_look_like_secrets() {
+    for text in [
+        "tool -u me:hunter2 run",
+        "tool -ume:hunter2 run",
+        "tool -u \"me:hunter2 x\" run",
+        "tool --user me:hunter2 run",
+        "tool --user=me:hunter2 run",
+        "tool --user='me:hunter2 x' run",
+        "`tool --username me:hunter2`",
+        "curl -u hunter2 https://x.dev",
+        "curl -uhunter2 https://x.dev",
+        "curl --user=hunter2 https://x.dev",
+        "curl -u \"hunter2 x\" https://x.dev",
+        "http --user hunter2 https://x.dev",
+        "let token = \"hunter2\";",
+        "session=42a6de0a-hunter2-4fea",
+        r#"{"auth": {"password": "my hunter2"}}"#,
+        "--password hunter2",
+        "--session 'hunter2'",
+        "Authorization: ApiKey hunter2",
+        "Authorization: Digest username=\"me\", response=\"hunter2\"",
+        "Token: hunter2",
+        "Bearer hunter2",
+        "mysql -p 'hunter2 x' db",
+    ] {
+        let shown = reply_text(text);
+        assert!(!shown.contains("hunter2"), "{text}: {shown}");
+        assert!(shown.contains("[redacted]"), "{text}: {shown}");
+    }
+    for text in [
+        "password: 4821",
+        "Authorization: Basic dXNlcjpwYXNz",
+        "aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        "password: Tr$Xq!mPz&v",
+        "password = \"Summer!Rain$Fall\"",
+        "SECRET_KEY='django-insecure-$k#w)z!q@pl_mnbvcx'",
+        "API_KEY=abcdefghijklmnopqrstuvwx",
+        "api_key: qwkzjxvbnmplhgfd",
+        "AUTH_TOKEN=deadbeefcafebabedeadbeefcafebabe",
+        "token: 918273645546372819",
+        "bearer: 'AbCdEfGhIjKlMn'",
+    ] {
+        let shown = reply_text(text);
+        let hidden = shown.trim_end_matches(['"', '\'']);
+        assert!(hidden.ends_with("[redacted]"), "{shown}");
+    }
+}

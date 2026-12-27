@@ -4,8 +4,8 @@ use serde_json::{Map, Value};
 
 use crate::incoming::{sanitize_hiding_paths, support::sanitized_command_line_with_roots};
 use sage_acp_core::{
-    MessageFields, reply_text, sanitize_command_summary_with_roots,
-    sanitize_permission_command_with_roots,
+    MessageFields, sanitize_command_summary_with_roots, sanitize_permission_command_with_roots,
+    strict_text,
 };
 
 const MAX_ACTIONS: usize = 8;
@@ -233,7 +233,7 @@ fn phrase(action: &Map<String, Value>, verb: String) -> String {
 }
 
 fn display_query(value: &str) -> Option<String> {
-    one_line(value, reply_text)
+    one_line(value, strict_text)
 }
 
 fn display(value: &str) -> Option<String> {

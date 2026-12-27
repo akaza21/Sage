@@ -104,7 +104,7 @@ impl PipeCdpTransport {
         }
         let val = self
             .bus
-            .send_command_timeout(sid, method, params, timeout)
+            .send_command_within(sid, method, params, timeout)
             .map_err(|_| BrowserFailure::Unavailable)?;
         let out = serde_json::to_string(&val).map_err(|_| BrowserFailure::Unavailable)?;
         (out.len() <= max_bytes)
@@ -133,7 +133,7 @@ impl PipeCdpTransport {
             return Err(BrowserFailure::Unavailable);
         }
         self.bus
-            .send_command_timeout(Some(&self.session_id), method, params, STAMP_TIMEOUT)
+            .send_command_within(Some(&self.session_id), method, params, STAMP_TIMEOUT)
             .map_err(|_| BrowserFailure::Unavailable)
     }
 
@@ -283,9 +283,13 @@ impl BrowserPane {
         self.pending_wake_capture = false;
     }
 
+    pub(super) fn live_page(&self) -> Option<(Arc<CdpPipeBus>, String)> {
+        self.worker.as_ref()?.live_bus_and_session()
+    }
+
     pub(crate) fn live_cdp_handle(&self) -> Option<RemoteCdpHandle> {
         (!self.mode.is_artifact_sandbox())
-            .then(|| self.worker.as_ref()?.live_bus_and_session())
+            .then(|| self.live_page())
             .flatten()
             .map(|(bus, sid)| RemoteCdpHandle::new(bus, sid))
     }

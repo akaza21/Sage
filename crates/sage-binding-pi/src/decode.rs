@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 use super::protocol::AdapterError;
-use sage_acp_core::reply_text;
+use sage_acp_core::strict_text;
 use sage_acp_core::{CommandWirePath, MessageFields};
 
 pub(super) const FRAME_BYTES: usize = 1_048_576;
@@ -150,7 +150,7 @@ pub(super) fn validate_opaque_text(text: &str, limit: usize) -> Result<(), Adapt
 }
 
 pub(super) fn redact_structured_text(text: &str) -> String {
-    reply_text(text)
+    strict_text(text)
 }
 
 fn is_sensitive_token(token: &str) -> bool {

@@ -69,7 +69,7 @@ fn launch(spec: &LaunchSpec) -> Result<RunningTree, super::LaunchFailure> {
     PlatformSupervisor::launch(spec, pool.try_acquire(spec.limits.descendants).unwrap())
 }
 
-fn spec(
+pub(super) fn spec(
     runtime_epoch: u64,
     executable: PathBuf,
     args: Vec<OsString>,

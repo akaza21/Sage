@@ -1,12 +1,12 @@
 use std::borrow::Cow;
 
 use super::Mode;
+use super::answers::{Expected, is_login};
 pub(crate) use super::tokens::{
-    attached_short_value, contains_token, is_one_of, quoted_assignment_syntax, sensitive_header,
-    sensitive_header_name,
+    QUOTES, attached_short_value, contains_token, is_one_of, quoted_assignment_syntax,
+    sensitive_flag, sensitive_header, sensitive_header_name,
 };
 
-pub(crate) const QUOTES: [char; 3] = ['"', '\'', '`'];
 const WRAPPERS: [char; 11] = ['"', '\'', '`', '(', ')', '[', ']', '{', '}', ',', ';'];
 
 const SECRET_PARTS: &[&str] = &[
@@ -27,7 +27,7 @@ const SECRET_PARTS: &[&str] = &[
 /// `C:\keys\token` is only a separator.
 pub fn redact_token(token: &str, redact_next: bool, mode: Mode) -> (&str, bool) {
     let redacted = redact_next
-        || is_sensitive_prose_token(token)
+        || is_sensitive_prose_token(token, mode)
         || (sensitive_header(token, Mode::CommandOutput)
             && !token.eq_ignore_ascii_case("authorization:")
             && !token.eq_ignore_ascii_case("proxy-authorization:"));
@@ -203,20 +203,6 @@ pub(crate) fn is_non_secret_prose_session_id(key: &str, value: &str) -> bool {
         && !contains_token(inner)
 }
 
-pub(crate) fn sensitive_flag(flag: &str) -> bool {
-    is_one_of(
-        flag,
-        &[
-            "-u",
-            "--user",
-            "--proxy-user",
-            "--userpwd",
-            "--username",
-            "--proxy-username",
-        ],
-    )
-}
-
 pub(crate) fn is_sensitive_prose_flag(input: &str) -> bool {
     let flag = input.trim_matches(['"', '\'', '\x60', ',', ';']);
     flag.starts_with('-')
@@ -227,16 +213,30 @@ pub(crate) fn is_sensitive_prose_flag(input: &str) -> bool {
         && (sensitive_flag(flag) || sensitive_key(flag))
 }
 
-pub(crate) fn is_sensitive_prose_token(input: &str) -> bool {
+pub(crate) fn is_sensitive_prose_token(input: &str, mode: Mode) -> bool {
+    let is_answer = mode == Mode::Answer;
     let token = input.trim_matches(WRAPPERS);
     let assigned = token.split(['?', '&']).any(|part| {
         assigned_parts(part).any(|(key, separator, value)| {
-            !value.is_empty() && sensitive_assignment(key, separator, value)
+            !value.is_empty()
+                && if is_answer {
+                    let value = &value[..super::scalars::value_end(value, 0)];
+                    (sensitive_assignment(key, separator, value)
+                        || (separator == '=' && sensitive_flag(key)))
+                        && Expected::after(key).hides(value)
+                } else {
+                    sensitive_assignment(key, separator, value)
+                }
         })
     });
     assigned
-        || inline_auth(token)
-        || attached_short_value(token)
+        || (inline_auth(token)
+            && (!is_answer
+                || token
+                    .split_once(':')
+                    .is_some_and(|(_, value)| Expected::Secret.hides(value))))
+        || (attached_short_value(token)
+            && (!is_answer || !matches!(token.as_bytes()[1], b'u' | b'U') || is_login(&token[2..])))
         || has_userinfo(token)
         || contains_token(token)
 }

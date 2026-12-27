@@ -162,13 +162,13 @@ impl WorkerCtx {
         let Some(mut nav) = self.started_nav.take() else {
             return true;
         };
-        let Some(answer) = nav.poll() else {
+        let Some(answer) = nav.poll(s) else {
             self.started_nav = Some(nav);
             return true;
         };
         match nav.finish(s, answer) {
             Ok(NavOutcome::Committed(snap)) => self.frame(nav.seq, Ok(snap), true),
-            Ok(NavOutcome::DownloadStarted) => self.ok(|b| b.download_nav = Some(nav.seq)),
+            Ok(NavOutcome::KeptPage) => self.ok(|b| b.download_nav = Some(nav.seq)),
             Err(err) => self.navigation_failed(nav.seq, &nav.url, err),
         }
     }

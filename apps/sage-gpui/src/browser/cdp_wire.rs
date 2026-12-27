@@ -27,6 +27,7 @@ pub(super) struct SessionQueue {
 #[derive(Default)]
 pub(super) struct SessionSlot {
     pub(super) queue: Mutex<SessionQueue>,
+    pub(super) dialogs: super::page_dialog::PageDialogs,
     pub(super) cv: Condvar,
 }
 

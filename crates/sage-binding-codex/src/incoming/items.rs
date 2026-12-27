@@ -1,4 +1,4 @@
-use sage_acp_core::MessageFields;
+use sage_acp_core::{MessageFields, reply_text};
 use serde_json::{Map, Value};
 
 use sage_acp_protocol::{
@@ -198,7 +198,7 @@ fn reasoning(item: &Map<String, Value>) -> Result<Option<ItemNormalization>, Ing
     }
     Ok(Some((
         NormalizedPayload::ThoughtSummary {
-            summary: SafeText::new("summary", sanitize(&joined)).map_err(content)?,
+            summary: SafeText::new("summary", reply_text(&joined)).map_err(content)?,
             duration_ms,
             estimated_tokens: None,
         },
