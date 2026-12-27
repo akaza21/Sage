@@ -204,7 +204,10 @@ fn without_person(line: &str) -> String {
             .next_back()
             .filter(|c| matches!(c, '"' | '\'' | '`'));
         let end = match quote {
-            Some(quote) => rest.find(quote),
+            Some(quote) => rest.match_indices(quote).map(|(at, _)| at).find(|at| {
+                let after = rest[at + quote.len_utf8()..].chars().next();
+                !after.is_some_and(char::is_alphanumeric)
+            }),
             None => rest.find(['"', '\'', '`', ':', ',', ';', ')']),
         };
         shown.push_str("[path]");

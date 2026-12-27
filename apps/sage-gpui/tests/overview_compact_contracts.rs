@@ -10,6 +10,7 @@ use gpui::{
 };
 use project_with_chat::ProjectWithChat;
 use sage_acp_protocol::contract::{BoundedVec, RequiredText, SafeText};
+use sage_acp_protocol::intent::SafeResourceLocation;
 use sage_acp_protocol::intent::session_event::{
     SessionActivityState as Activity, SessionActivityView, SessionSurfaceView,
 };
@@ -18,6 +19,8 @@ use sage_acp_store::{ItemContent, PlanEntry, PlanEntryState, TextRole};
 use sage_core::artifacts::{ArtifactKind, CreateArtifactInput};
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::harness::{HarnessDefinition, HarnessTransport, ModelOption};
+use sage_domain::repository::RootRepositoryStatus;
+use sage_gpui::agent::transcript_format::collect_turn_file_changes;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{
@@ -926,4 +929,60 @@ fn this_chat_counts_the_edits_of_turns_that_are_not_loaded(cx: &mut TestAppConte
         ),
     );
     assert_eq!(counted(&mut bench, &fork), (25, 324), "a fork of turn 25");
+}
+
+#[gpui::test]
+fn only_a_turn_with_more_than_32_files_says_that_some_are_missing(cx: &mut TestAppContext) {
+    let bench = open_workbench(cx, 1280.0);
+    add_session(&bench);
+    add_turn(&bench, 1, "long.rs", 1);
+    let page = bench.rt.load_chat_page(&bench.project_id, &bench.chat);
+    let mut items = page.unwrap().turns.as_slice()[0].items.as_slice().to_vec();
+    let ItemContent::FileChangeDiff { truncated, .. } = &mut items[0].content else {
+        panic!("an edit was added");
+    };
+    *truncated = true;
+    let (files, has_more) = collect_turn_file_changes(&items);
+    assert_eq!((files.len(), has_more), (1, false));
+
+    let first = items[0].clone();
+    items.extend((0..32).map(|file| {
+        let mut item = first.clone();
+        let ItemContent::FileChangeDiff { changes, .. } = &mut item.content else {
+            panic!("an edit was added");
+        };
+        let mut change = changes.as_slice()[0].clone();
+        let SafeResourceLocation::Resource { resource } = &mut change.resource else {
+            panic!("the file is in the project");
+        };
+        resource.relative_path = SafeText::new("path", format!("{file}.rs")).unwrap();
+        *changes = BoundedVec::new("changes", vec![change]).unwrap();
+        item
+    }));
+    let (files, has_more) = collect_turn_file_changes(&items);
+    assert_eq!((files.len(), has_more), (32, true));
+}
+
+#[gpui::test]
+fn overview_names_the_folder_of_each_branch(cx: &mut TestAppContext) {
+    let bench = open_workbench(cx, 1280.0);
+    bench.state.update(bench.vcx, |s, cx| {
+        s.show_overview(cx);
+        let project = s.active_project.as_mut().unwrap();
+        let mut second = project.roots[0].clone();
+        second.id = "second".into();
+        second.name = "docs".into();
+        project.roots.push(second);
+        s.repositories.roots = [&project.roots[0].id, "second"]
+            .map(|root| {
+                let mut status = RootRepositoryStatus::not_repository(root, 0);
+                status.state = "repository".into();
+                status.branch = Some("main".into());
+                status
+            })
+            .into();
+        cx.notify();
+    });
+    bench.vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(bench.vcx.debug_bounds("ov-git-folder-docs").is_some());
 }

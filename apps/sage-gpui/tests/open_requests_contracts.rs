@@ -2596,6 +2596,33 @@ fn a_finished_thread_stays_unread_until_it_is_opened(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn an_answer_that_ends_in_the_open_chat_is_read(cx: &mut TestAppContext) {
+    let mut bench = open_notch(cx, SurfacePage::Threads);
+    let chat = bench.chats[0].clone();
+    let [_, turn] = seed_turn(&bench.rt, &bench.project, &chat, "running", 10);
+    bench.state.update(bench.vcx, |s, cx| {
+        assert!(s.select_chat_in_project(&bench.project, chat.clone(), cx));
+        s.set_window_mode(WorkbenchWindowMode::Agent, cx);
+    });
+    bench.play(SETTLED);
+    let ended = "UPDATE turns SET state='completed', terminal_at=?2 WHERE id=?1";
+    let now = sage_core::time::now_millis();
+    let database = bench.rt.engine().database();
+    let connection = database.write_connection().unwrap();
+    connection.execute(ended, (&turn, now)).unwrap();
+    drop(connection);
+    bench.state.update(bench.vcx, |s, cx| {
+        s.reload_chat_page(&bench.project, &chat, cx);
+    });
+    bench.play(SETTLED);
+    bench.press(label("cmd-1", "ctrl-1"));
+    bench.requests_changed();
+    bench.play(SETTLED);
+    assert!(bench.shows(format!("thread-row-{chat}").leak()));
+    assert!(!bench.shows(format!("thread-unread-{chat}").leak()));
+}
+
+#[gpui::test]
 fn single_keys_only_type_while_a_box_has_the_cursor(cx: &mut TestAppContext) {
     let mut bench = open_notch(cx, SurfacePage::Threads);
     bench.ask(0, PERMISSION);

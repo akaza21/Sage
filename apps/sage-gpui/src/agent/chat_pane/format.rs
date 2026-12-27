@@ -149,18 +149,17 @@ fn merge_counts(a: Option<u32>, b: Option<u32>) -> Option<u32> {
 }
 
 /// Collects and deduplicates all `FileChangeDiff` entries across a turn (including
-/// `HarnessActivity` items), capping at 32 unique files and reporting truncation.
+/// `HarnessActivity` items), capping at 32 unique files and reporting whether there were more.
 pub fn collect_turn_file_changes(items: &[ItemProjection]) -> (Vec<FileChangeProjection>, bool) {
     let mut merged: Vec<FileChangeProjection> = Vec::new();
-    let mut any_truncated = false;
+    let mut more_files = false;
     for item in items {
-        let ItemContent::FileChangeDiff { changes, truncated } = &item.content else {
+        let ItemContent::FileChangeDiff { changes, .. } = &item.content else {
             continue;
         };
         if !crate::state::is_edit_made(item) {
             continue;
         }
-        any_truncated |= *truncated;
         for ch in changes.as_slice() {
             let key = change_key(&ch.resource);
             if let Some(existing) = merged.iter_mut().find(|e| change_key(&e.resource) == key) {
@@ -175,11 +174,11 @@ pub fn collect_turn_file_changes(items: &[ItemProjection]) -> (Vec<FileChangePro
             } else if merged.len() < MAX_TURN_FILE_CHANGES {
                 merged.push(ch.clone());
             } else {
-                any_truncated = true;
+                more_files = true;
             }
         }
     }
-    (merged, any_truncated)
+    (merged, more_files)
 }
 
 /// Turn/plan state inputs controlling whether Overview `Tasks` renders a plan `Proceed` button.

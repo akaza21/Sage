@@ -133,7 +133,7 @@ impl WorkbenchState {
         };
         let ended_at = |s: &Self| {
             let latest = s.chat_pages.get(chat_id)?.page.turns.as_slice().first();
-            Some(latest.and_then(|turn| turn.terminal_at))
+            latest?.terminal_at
         };
         let seen_ended_at = ended_at(self);
         let was_running = self.chat_pages.get(chat_id).is_some_and(is_live);
@@ -151,8 +151,7 @@ impl WorkbenchState {
             self.reconcile_pending_send_for_chat(chat_id);
         }
         let now_running = self.chat_pages.get(chat_id).is_some_and(is_live);
-        if from_projection
-            && seen_ended_at.is_some_and(|seen| ended_at(self).flatten() > seen)
+        if ended_at(self) > seen_ended_at
             && self.chats_on_screen().iter().any(|shown| shown == chat_id)
         {
             self.mark_chat_read(project_id, chat_id);

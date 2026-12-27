@@ -195,6 +195,7 @@ fn the_last_words_of_an_agent_name_no_secret_and_no_person() {
             "cannot open /Users/Alice Smith/private/x.json".to_owned(),
         ),
         (8192, "cannot open \"/home/Alice Smith\"".to_owned()),
+        (8192, "open '/Users/Pat O'Smith/x.json'".to_owned()),
     ] {
         let shown = words(byte_limit, &told).unwrap_or_default();
         let lower = shown.to_lowercase();
