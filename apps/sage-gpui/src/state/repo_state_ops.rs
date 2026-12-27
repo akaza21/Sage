@@ -60,6 +60,15 @@ impl WorkbenchState {
             .is_some_and(|pid| self.runtime.is_repo_refreshing(host_id, &pid))
     }
 
+    pub(crate) fn lacks_git_status(&self) -> bool {
+        let host_id = self.active_host_id();
+        self.active_repo_project().is_some_and(|project| {
+            self.runtime
+                .repo_state_snapshot(host_id, &project)
+                .is_none()
+        })
+    }
+
     /// Asks the shared service for a fresh snapshot of `project_id`.
     pub(crate) fn refresh_repo_state(&self, project_id: &str, reason: RefreshReason) {
         if !self.is_project_private(project_id) {
