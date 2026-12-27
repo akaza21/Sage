@@ -78,6 +78,11 @@ impl DiffSurface {
     }
 
     pub(crate) fn set_prepared(&mut self, prepared: Option<PreparedDiff>) {
+        let selected =
+            |prepared: &Option<PreparedDiff>| prepared.as_ref()?.row_raw_text(self.selected_row?);
+        if selected(&self.prepared) != selected(&prepared) {
+            self.selected_row = None;
+        }
         self.prepared = prepared;
         let changes = self.prepared.as_ref().map_or(0, |p| p.changes.len());
         self.current_change = match (self.current_change, changes) {
