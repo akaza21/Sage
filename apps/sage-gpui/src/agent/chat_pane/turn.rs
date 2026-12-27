@@ -133,7 +133,7 @@ pub(super) fn render_turn(
             .children(ctx.fork_button("fork-a"))
             .children(message_time(ended_at, palette));
         let answer = v_flex().w_full().gap(px(6.0)).child(answer);
-        Some(answer.child(buttons))
+        Some(answer.children(vm.terminal.then_some(buttons)))
     });
 
     let subagents = (!ctx.read_only).then(|| render_turn_subagents(turn.id.as_str(), ctx));
@@ -150,7 +150,7 @@ pub(super) fn render_turn(
             failure,
             first_prompt.map(|(_, _, item, text)| (item.id.as_str(), *text)),
         ))
-    } else if vm.running && vm.final_answer_id.is_none() && !work.shows_progress {
+    } else if vm.running && !work.shows_progress {
         let (from, to) = resolved_turn_work_bounds(turn, sage_core::time::now_millis());
         let text = format_work_duration(from, to).map_or_else(
             || "Working…".to_owned(),

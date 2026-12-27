@@ -2807,6 +2807,7 @@ fn a_message_sent_during_an_answer_stays_visible_between_the_folded_work(cx: &mu
             answer,
             Some("user-prompt-primary-item-1-3"),
             Some(last),
+            (items == 7).then_some("md-primary-item-1-6"),
         ]
         .into_iter()
         .flatten()

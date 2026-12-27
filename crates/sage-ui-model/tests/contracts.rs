@@ -291,6 +291,22 @@ fn chat_turn_composer_and_editor_review_contracts() {
         line_start: None,
         line_end: None,
     };
+    let said = |text| asst("said", 1, L::Started, text);
+    let mut commentary = said("Reading the files");
+    if let IC::Text { phase, .. } = &mut commentary.content {
+        *phase = Some(sage_acp_protocol::intent::TextPhase::Commentary);
+    }
+    let read = tool("read", 2, L::Started, TS::InProgress, rp());
+    for (items, answer) in [
+        (vec![said("Section 1")], Some("said")),
+        (vec![said("Section 1"), read], None),
+        (vec![commentary], None),
+    ] {
+        let live = project_chat_page(&page(T::Running, items));
+        let shown = live.turns[0].final_answer_id.as_ref();
+        assert_eq!(shown.map(|id| id.as_str()), answer);
+    }
+
     let mut reads: Vec<_> = (0..(MAX_TOOL_ROLLUP_ITEMS + 2))
         .map(|i| {
             tool(

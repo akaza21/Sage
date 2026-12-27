@@ -3,7 +3,7 @@ use uuid::Uuid;
 
 use super::{require_one, validate_chat_identifier};
 use crate::{
-    chat_rows::{require_stored_tab_room, require_tab_room, show_chat_tab},
+    chat_rows::show_chat_tab,
     project_registry::{is_active_project, project_exists},
     side_chat_storage::link_side_thread_in,
     workbench::persistence::persist_layout_in,
@@ -128,16 +128,12 @@ fn create_chat_in(
     }
     let source_is_active = is_active_project(transaction, project_id)?;
     if source_is_active {
-        require_tab_room(current_layout.tabs.len())?;
         if current_layout.project_id != project_id {
             return refuse("Chat layout does not belong to the requested Project");
         }
         persist_layout_in(transaction, current_layout)?;
-    } else {
-        if !project_exists(transaction, project_id)? {
-            return refuse("Chat does not belong to that Project");
-        }
-        require_stored_tab_room(transaction, project_id)?;
+    } else if !project_exists(transaction, project_id)? {
+        return refuse("Chat does not belong to that Project");
     }
     let switch_to_created = chat_id.is_some() && !source_is_active;
     if switch_to_created {
@@ -210,7 +206,8 @@ pub(crate) fn count_new_chat(connection: &Connection, project_id: &str) -> AppRe
     )?;
     if project == 0 {
         return Err(AppError::ResourceLimit(format!(
-            "Project has reached its {}-Chat limit",
+            "This project is full. It can hold {} threads, archived ones included. \
+             Delete a thread you no longer need, then try again.",
             durable.chats_per_project
         )));
     }

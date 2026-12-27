@@ -135,7 +135,6 @@ pub(crate) fn insert_layout_chat(
     inactive: &str,
 ) -> AppResult<String> {
     let project = current_layout.project_id.as_str();
-    crate::chat_rows::require_tab_room(current_layout.tabs.len())?;
     if !crate::project_registry::is_active_project(transaction, project)? {
         return refuse(inactive);
     }
