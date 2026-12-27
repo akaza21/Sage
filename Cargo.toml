@@ -49,7 +49,7 @@ sage-workspace-notify = { path = "crates/sage-workspace-notify" }
 # All crates are Apache-2.0 / MIT on crates.io (zero git forks, zero Zig).
 gpui = { package = "gpui-pre", version = "=0.3.14" }
 # `wayland` and `x11` open the window on Linux and do nothing on other systems.
-# They add 41 crates to the Linux build only, see docs/architecture.md.
+# They add 100 crates to the Linux build only, see docs/architecture.md.
 gpui-platform = { package = "gpui-pre-platform", version = "=0.3.14", features = [
   "wayland",
   "x11",
