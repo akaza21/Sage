@@ -1,4 +1,5 @@
 use std::fs;
+use std::time::Duration;
 
 use gpui::{
     AppContext as _, KeyUpEvent, Keystroke, Modifiers, MouseButton, TestAppContext,
@@ -130,6 +131,43 @@ fn editor_dock_sleeps_idle_shells_and_keeps_used_and_agent_shells(cx: &mut TestA
     let after = shown(vcx);
     let blank_top = after.starts_with(['\r', '\n']);
     assert!(!blank_top && !after.contains("new"), "{after:?}");
+
+    vcx.simulate_input("echo safe");
+    click(vcx, "panel-tab-problems");
+    vcx.simulate_keystrokes("ctrl-c x");
+    click(vcx, "panel-tab-terminal");
+    vcx.simulate_keystrokes("enter");
+    wait_until(vcx, "the waiting command is still there", |vcx| {
+        shown(vcx).contains("\nsafe")
+    });
+
+    let c = base.join("c");
+    fs::create_dir_all(&c).unwrap();
+    let c = rt.create_project(&c).unwrap().project.unwrap();
+    click(vcx, "panel-tab-output");
+    for mode in [Agent, Editor] {
+        state.update(vcx, |s, cx| s.set_window_mode(mode, cx));
+        settle(vcx);
+    }
+    let _ = rt.graph_refs(&c.id, &c.roots[0].id);
+    vcx.executor().advance_clock(Duration::from_secs(1));
+    settle(vcx);
+    click(vcx, "panel-output");
+    let after = shown(vcx);
+    assert!(after.contains("c> git"), "Output went quiet: {after:?}");
+
+    let shells = rt.engine().terminals().active_session_count().unwrap();
+    state.update(vcx, |s, cx| {
+        s.active_project = Some(c);
+        cx.notify();
+    });
+    settle(vcx);
+    state.update(vcx, |s, cx| {
+        s.right_pane_open = true;
+        s.open_right_pane_lens(RightPaneLens::Terminal, cx);
+    });
+    let why = "the Agent pane starts a shell in a project first seen behind Output";
+    step(vcx, Some(Agent), shells + 1, why);
     let _ = rt.engine().terminals().shutdown();
 }
 

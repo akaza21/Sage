@@ -282,13 +282,14 @@ impl TerminalDock {
         }
     }
 
-    pub(crate) fn show_problems(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn show_problems(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.active_panel_tab = super::BottomPanelTab::Problems;
         self.output_feed = None;
         self.pending_focus = false;
         self.state
             .update(cx, |state, cx| state.show_editor_panel(cx));
         self.sync_problems_active(cx);
+        self.focus_panel_soon(window, cx);
         cx.notify();
     }
 
@@ -319,12 +320,15 @@ impl TerminalDock {
     }
 
     pub(crate) fn has_focus(&self, window: &gpui::Window, cx: &gpui::App) -> bool {
-        use gpui::Focusable as _;
-        self.focus_handle.is_focused(window) || self.output.focus_handle(cx).is_focused(window)
+        window
+            .focused(cx)
+            .is_some_and(|focused| self.is_focus_handle(&focused, cx))
     }
 
     pub(crate) fn is_focus_handle(&self, handle: &gpui::FocusHandle, cx: &gpui::App) -> bool {
         use gpui::Focusable as _;
-        self.focus_handle == *handle || self.output.focus_handle(cx) == *handle
+        self.focus_handle == *handle
+            || self.output.focus_handle(cx) == *handle
+            || self.problems.focus_handle(cx) == *handle
     }
 }
