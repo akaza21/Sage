@@ -126,20 +126,24 @@ pub(super) fn file_to_open(location: &SafeResourceLocation) -> Option<ResourceRe
     }
 }
 
+pub(super) fn is_outside_project(location: &SafeResourceLocation) -> bool {
+    use UnavailableResourceReason::{Foreign, Missing};
+    matches!(
+        location,
+        SafeResourceLocation::Unavailable {
+            reason: Foreign | Missing,
+            display_resource: None,
+            ..
+        }
+    )
+}
+
 /// What a row calls the file, and a note when Sage does not open it.
 pub fn changed_file_name(change: &FileChangeProjection) -> (&str, Option<&str>) {
     if let Some(file) = change.resource.named() {
         return (file.relative_path.as_str(), None);
     }
-    use UnavailableResourceReason::{Foreign, Missing};
-    let is_outside = matches!(
-        &change.resource,
-        SafeResourceLocation::Unavailable {
-            reason: Foreign | Missing,
-            ..
-        }
-    );
-    let (note, unnamed) = if is_outside {
+    let (note, unnamed) = if is_outside_project(&change.resource) {
         ("outside the project", "File outside the project")
     } else {
         ("cannot be opened here", "File that cannot be opened here")
