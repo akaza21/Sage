@@ -222,10 +222,12 @@ impl LocalHostEngine {
         inner.acp.set_commands_notice_sink(Arc::new(move |_| {
             cmd_emit(HostEvent::CommandsChanged);
         }));
-        let mcp_emit = Arc::clone(&inner.emit);
-        inner.acp.set_mcp_notice_sink(Arc::new(move |_| {
-            mcp_emit(HostEvent::McpServersChanged);
-        }));
+        if headless_host.is_none() {
+            let mcp_emit = Arc::clone(&inner.emit);
+            inner.acp.set_mcp_notice_sink(Arc::new(move |_| {
+                mcp_emit(HostEvent::McpServersChanged);
+            }));
+        }
         install_harness_turn_access(&inner);
         wire_agents_mcp(&inner, reconcile_ready_tx);
 

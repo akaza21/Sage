@@ -51,6 +51,7 @@ pub use self::chat_pane::{
 };
 pub(crate) use self::chat_pane::{ChatPane, message_marks::GoToMessage};
 pub(crate) use self::chat_pane::{STARTER_PROMPTS, Summary, SummaryBox, render_question_url_row};
+pub(crate) use self::chat_pane::{choice_replaces_text, text_replaces_choice, texts_to_send};
 pub(crate) use self::composer::ComposerView;
 pub(crate) use self::composer::context_popover::{chat_context_usage, render_context_ring};
 pub use self::composer::dispatch::resolve_composer_slash_commands;

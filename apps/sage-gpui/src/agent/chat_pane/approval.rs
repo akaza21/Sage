@@ -193,8 +193,30 @@ fn question_title(question: &UserInputQuestion) -> &str {
         .unwrap_or(question.id.as_str())
 }
 
-pub(super) const fn text_replaces_choice(question: &UserInputQuestion) -> bool {
+pub(crate) const fn text_replaces_choice(question: &UserInputQuestion) -> bool {
     !question.multi_select && question.other_answer_id.is_none()
+}
+
+/// Whether the text typed for `question` waits unsent, because a choice was picked after it.
+pub(crate) fn choice_replaces_text(
+    question: &UserInputQuestion,
+    choices: &HashMap<String, Vec<String>>,
+) -> bool {
+    let picked = choices.get(question.id.as_str());
+    text_replaces_choice(question) && picked.is_some_and(|picked| !picked.is_empty())
+}
+
+pub(crate) fn texts_to_send(
+    request: &UserInputRequest,
+    choices: &HashMap<String, Vec<String>>,
+    mut texts: HashMap<String, String>,
+) -> HashMap<String, String> {
+    for question in request.questions.as_slice() {
+        if choice_replaces_text(question, choices) {
+            texts.remove(question.id.as_str());
+        }
+    }
+    texts
 }
 
 /// Builds validated `UserInputAnswers` from per-question option picks and per-question text inputs.

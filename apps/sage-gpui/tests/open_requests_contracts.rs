@@ -562,16 +562,32 @@ fn undo_brings_back_a_form_as_it_was_filled_in(cx: &mut TestAppContext) {
     let mut now = open_now(
         cx,
         &[
-            r#"{"kind":"permissionRequest","payload":{"category":"other","summary":"Two things","alwaysAllowScopes":[],"userInput":{"questions":[{"id":"q1","header":"One","question":"Which one?","options":[{"label":"A","description":""},{"label":"B","description":""}]},{"id":"q2","header":"Two","question":"And here?","options":[{"label":"C","description":""}]}]}}}"#,
+            r#"{"kind":"permissionRequest","payload":{"category":"other","summary":"Two things","alwaysAllowScopes":[],"userInput":{"questions":[{"id":"q1","header":"One","question":"Which one?","allowsOther":true,"options":[{"label":"A","description":""},{"label":"B","description":""}]},{"id":"q2","header":"Two","question":"And here?","options":[{"label":"C","description":""}]}]}}}"#,
         ],
     );
     now.settle(350);
+    now.click("now-text-q1");
+    now.cx.simulate_input("Mine");
+    now.settle(0);
     now.click("now-option-q1-B");
     now.click("now-option-q2-C");
     now.click("now-choice-1");
     now.settle(150);
     let sent = now.held();
     assert_eq!(sent.len(), 1);
+    let of_the_first = |sent: &[(String, PermissionDecision)]| match &sent[0].1 {
+        PermissionDecision::Answer(answers) => {
+            let first = &answers.as_slice()[0];
+            let picked = first.selected_option.as_ref();
+            let text = first.text.as_ref();
+            (
+                picked.map(|label| label.as_str().to_owned()),
+                text.map(|text| text.as_str().to_owned()),
+            )
+        }
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(of_the_first(&sent), (Some("B".into()), None));
 
     now.click("now-undo");
     now.settle(350);
@@ -579,6 +595,18 @@ fn undo_brings_back_a_form_as_it_was_filled_in(cx: &mut TestAppContext) {
     now.click("now-choice-1");
     now.settle(150);
     assert_eq!(now.held(), sent);
+
+    now.click("now-undo");
+    now.settle(350);
+    now.click("now-text-q1");
+    now.cx.simulate_keystrokes("end");
+    now.cx.simulate_input("!");
+    now.settle(0);
+    now.click("now-choice-1");
+    now.settle(150);
+    let sent = now.held();
+    let own_words = Some("Mine!".to_owned());
+    assert_eq!(of_the_first(&sent), (None, own_words), "the text was kept");
 }
 
 fn install_every_agent(now: &mut NowBench) {

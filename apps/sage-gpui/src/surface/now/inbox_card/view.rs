@@ -11,7 +11,7 @@ use sage_acp_store::ItemContent;
 
 use super::choice_row::{choice_row, key_badge, reply_pill, tick};
 use super::{InboxCard, form, question, reply_placeholder};
-use crate::agent::{Summary, render_question_url_row};
+use crate::agent::{Summary, choice_replaces_text, render_question_url_row};
 use crate::requests::{ChoiceMark, confirm_badge};
 use crate::surface::now::model::InboxItem;
 use crate::surface::now::thread_rows::open_in_agent;
@@ -166,13 +166,16 @@ impl InboxCard {
                     }))
                     .children(self.inputs.get(&id).map(|input| {
                         let field = Input::new(input).appearance(false).bordered(false).small();
-                        reply_pill(palette).child(div().flex_1().min_w_0().child(
-                            if question.secret {
+                        let unsent = choice_replaces_text(question, &self.picked);
+                        let selector = format!("now-text-{id}");
+                        reply_pill(palette)
+                            .debug_selector(|| selector)
+                            .when(unsent, |pill| pill.opacity(0.5))
+                            .child(div().flex_1().min_w_0().child(if question.secret {
                                 field.mask_toggle()
                             } else {
                                 field
-                            },
-                        ))
+                            }))
                     }))
             }))
     }

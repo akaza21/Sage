@@ -91,6 +91,7 @@ use gpui_component::input::{InputEvent, InputState};
 use gpui_component::v_flex;
 
 pub use self::approval::{ApprovalOptionSpec, build_approval_options};
+pub(crate) use self::approval::{choice_replaces_text, text_replaces_choice, texts_to_send};
 pub use self::approval_ui::format_resolved_approval_summary;
 pub(crate) use self::approval_ui::render_question_url_row;
 pub(crate) use self::draft::STARTER_PROMPTS;

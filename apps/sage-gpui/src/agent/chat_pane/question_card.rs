@@ -13,7 +13,9 @@ use sage_acp_protocol::permissions::PermissionDecision;
 
 use super::ChatPane;
 pub use super::approval::build_user_input_answers;
-use super::approval::{resolve_permission_clearing, text_replaces_choice};
+use super::approval::{
+    choice_replaces_text, resolve_permission_clearing, text_replaces_choice, texts_to_send,
+};
 use super::approval_ui::{pending_question, pending_question_for_chat, render_question_url_row};
 use super::request_answers::{Offer, one_step_question};
 use super::request_frame::{
@@ -32,7 +34,7 @@ impl ChatPane {
         let Some((req, target)) = self.drawn_request(cx).and_then(pending_question) else {
             return false;
         };
-        let texts = self.question_texts(cx);
+        let texts = self.question_texts(&req, cx);
         match build_user_input_answers(&req, &self.question_choices, &texts) {
             Ok(answers) => {
                 if let Some(url) = &req.url
@@ -58,11 +60,14 @@ impl ChatPane {
         true
     }
 
-    pub(super) fn question_texts(&self, cx: &App) -> HashMap<String, String> {
-        self.question_inputs
-            .iter()
-            .map(|(id, input)| (id.clone(), input.read(cx).value().to_string()))
-            .collect()
+    pub(super) fn question_texts(
+        &self,
+        request: &UserInputRequest,
+        cx: &App,
+    ) -> HashMap<String, String> {
+        let typed = self.question_inputs.iter();
+        let typed = typed.map(|(id, input)| (id.clone(), input.read(cx).value().to_string()));
+        texts_to_send(request, &self.question_choices, typed.collect())
     }
 
     pub(super) fn sync_question_inputs(
@@ -248,7 +253,6 @@ fn render_one_of_several(
         let is_picked = picked.is_some_and(|picked| picked.iter().any(|p| p == label));
         let (pane, id) = (pane.clone(), question.id.as_str().to_owned());
         let (picks, many) = (label.to_owned(), question.multi_select);
-        let replaced = text_replaces_choice(question);
         answer_button(
             format!("q-opt-{slot_tag}-{index}-{option_index}"),
             label,
@@ -262,13 +266,10 @@ fn render_one_of_several(
                 .border_color(palette.accent)
                 .child(tick(false, palette))
         })
-        .on_click(move |_, window, cx| {
+        .on_click(move |_, _, cx| {
             cx.stop_propagation();
             pane.update(cx, |pane, cx| {
                 pane.answering.missing_answer = None;
-                if replaced && let Some(typed) = pane.question_inputs.get(&id) {
-                    typed.update(cx, |typed, cx| typed.set_value("", window, cx));
-                }
                 let picked = pane.question_choices.entry(id.clone()).or_default();
                 if let Some(at) = picked.iter().position(|p| p == &picks).filter(|_| many) {
                     picked.remove(at);
@@ -296,5 +297,10 @@ fn render_one_of_several(
         .when(question.options.is_some(), |column| {
             column.child(answer_row().children(options))
         })
-        .children(input.map(|input| h_flex().child(text_field(input, question.secret, palette))))
+        .children(input.map(|input| {
+            let unsent = choice_replaces_text(question, &pane_ref.question_choices);
+            h_flex()
+                .when(unsent, |field| field.opacity(0.5))
+                .child(text_field(input, question.secret, palette))
+        }))
 }
