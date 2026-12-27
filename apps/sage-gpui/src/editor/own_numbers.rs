@@ -1,9 +1,12 @@
-//! Line numbers that count up and down from the cursor, drawn over the hidden ones of the text field.
+//! Line numbers drawn over the hidden ones of the text field: counted from the cursor, or the
+//! numbers in the file when its long lines are shown in pieces.
 
 use gpui::{Entity, IntoElement, Styled as _, TextAlign, canvas, point, px, transparent_black};
 use gpui_base::input::EditorLineNumberRenderer as _;
 use gpui_component::RopeExt as _;
 use gpui_component::input::{EditorState, GutterStyle};
+
+use super::code_options::LockedText;
 
 const GAP_PX: f32 = 6.0;
 const FOLD_ARROW_PX: f32 = 18.0;
@@ -15,7 +18,11 @@ pub(super) fn hidden_numbers() -> GutterStyle {
         .with_active_line_number_color(transparent_black())
 }
 
-pub(super) fn relative_numbers(editor: &Entity<EditorState>, folding: bool) -> impl IntoElement {
+pub(super) fn own_numbers(
+    editor: &Entity<EditorState>,
+    folding: bool,
+    locked: Option<LockedText>,
+) -> impl IntoElement {
     let editor = editor.clone();
     let before_text = px(GAP_PX + if folding { FOLD_ARROW_PX } else { 0.0 });
     let draw = move |_, (), window: &mut gpui::Window, cx: &mut gpui::App| {
@@ -33,10 +40,13 @@ pub(super) fn relative_numbers(editor: &Entity<EditorState>, folding: bool) -> i
         let baseline = numbers.resolve_line_number_baseline_offset(&style, window);
         for (line, text_start) in lines {
             let is_cursor_line = line == cursor_line;
-            let number = if is_cursor_line {
-                line + 1
-            } else {
-                line.abs_diff(cursor_line)
+            let number = match &locked {
+                Some(locked) => locked.line_starting_at(line),
+                None if is_cursor_line => Some(line + 1),
+                None => Some(line.abs_diff(cursor_line)),
+            };
+            let Some(number) = number else {
+                continue;
             };
             let number = numbers.shape_line_number(number, is_cursor_line, &style, window, cx);
             let at = point(text_start.x - edge - number.width, text_start.y + baseline);

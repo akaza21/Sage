@@ -213,50 +213,52 @@ impl EditorLanguagesView {
             .map(|p| p.display().to_string())
             .unwrap_or_else(|| format!("{} not found on PATH", spec.binary_name));
         let rt = self.state.read(cx).runtime.clone();
-        let start_stop = ws
-            .filter(|_| e.installed_path.is_some() && en)
-            .and_then(|ws| {
-                if matches!(spec.kind, ToolKind::Lsp | ToolKind::Both) {
-                    if !e.running && !mode.allows_on_demand() {
-                        return None;
-                    }
-                    let (lbl, stop) = if e.running {
-                        ("Stop", true)
-                    } else {
-                        ("Start", false)
-                    };
-                    let on_act = cx.listener(move |_, _, _, cx| {
-                        if stop {
-                            rt.lsp().stop_server_async(ws.clone(), id);
-                        } else {
-                            rt.lsp()
-                                .start_server_async(ws.clone(), id, mode, true, false);
-                        }
-                        cx.notify();
-                    });
-                    Some(
-                        subtle_action_button(format!("lsp-act-{}", id.id()), lbl, pal, on_act)
-                            .into_any_element(),
-                    )
-                } else if mode != LspActivationMode::Off
-                    && (spec.requires_project_opt_in || mode == LspActivationMode::OnDemand)
-                {
-                    let opted_in = e.project_opted_in;
-                    let lbl = if opted_in { "Disable" } else { "Enable" };
-                    let on_act = cx.listener(move |_, _, _, cx| {
-                        rt.lsp().set_project_tool_enabled(ws.clone(), id, !opted_in);
-                        cx.notify();
-                    });
-                    Some(
-                        subtle_action_button(format!("lsp-opt-{}", id.id()), lbl, pal, on_act)
-                            .into_any_element(),
-                    )
-                } else {
-                    None
-                }
+        let usable_ws = ws.filter(|_| e.installed_path.is_some() && en);
+        let is_server = matches!(spec.kind, ToolKind::Lsp | ToolKind::Both);
+        let asks_first = if is_server {
+            spec.requires_project_opt_in && mode.allows_on_demand()
+        } else {
+            mode != LspActivationMode::Off
+                && (spec.requires_project_opt_in || mode == LspActivationMode::OnDemand)
+        };
+        let opted_in = e.project_opted_in;
+        let opt_in = usable_ws.clone().filter(|_| asks_first).map(|ws| {
+            let rt = rt.clone();
+            let label = if opted_in { "Disable" } else { "Enable" };
+            let on_act = cx.listener(move |_, _, _, cx| {
+                rt.lsp().set_project_tool_enabled(ws.clone(), id, !opted_in);
+                cx.notify();
             });
-        let quick_install = (e.installed_path.is_none()
-            && matches!(spec.install, InstallMethod::GithubReleaseArchive { .. })
+            subtle_action_button(format!("lsp-opt-{}", id.id()), label, pal, on_act)
+        });
+        let project_code = (is_server && opt_in.is_some()).then_some(if opted_in {
+            "This project's build scripts and macros may run until Sage closes."
+        } else {
+            "Errors and macros are limited. Enable lets this project's own code run, such as build scripts and macros, until Sage closes."
+        });
+        let start_stop = usable_ws.filter(|_| is_server).and_then(|ws| {
+            if !e.running && !mode.allows_on_demand() {
+                return None;
+            }
+            let stop = e.running;
+            let label = if stop { "Stop" } else { "Start" };
+            let on_act = cx.listener(move |_, _, _, cx| {
+                if stop {
+                    rt.lsp().stop_server_async(ws.clone(), id);
+                } else {
+                    rt.lsp()
+                        .start_server_async(ws.clone(), id, mode, true, false);
+                }
+                cx.notify();
+            });
+            Some(subtle_action_button(
+                format!("lsp-act-{}", id.id()),
+                label,
+                pal,
+                on_act,
+            ))
+        });
+        let quick_install = (e.offers_install()
             && !e.download.as_ref().is_some_and(|d| d.downloading))
         .then(|| {
             subtle_action_button(
@@ -310,10 +312,17 @@ impl EditorLanguagesView {
                 muted_text(px(11.5), sub_lbl, pal)
                     .font_family(mono.clone())
                     .truncate(),
-            );
+            )
+            .children(
+                e.start_error
+                    .as_ref()
+                    .map(|reason| muted_text(px(11.5), reason.clone(), pal).text_color(pal.danger)),
+            )
+            .children(project_code.map(|words| muted_text(px(11.5), words, pal)));
         let ctrls = h_flex()
             .gap(px(8.0))
             .flex_shrink_0()
+            .children(opt_in)
             .children(start_stop)
             .children(quick_install)
             .child(cfg_btn)
@@ -385,7 +394,7 @@ impl Render for EditorLanguagesView {
         card_section(
             "Language Tools",
             Some(
-                "Language servers stay at 0 B until started. Build-running linters require per-project opt-in for the current session.",
+                "Language servers stay at 0 B until started. Tools that run a project's own code need your permission for each project, and only until Sage closes.",
             ),
             card,
             pal,

@@ -15,9 +15,10 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tokio::sync::{Mutex as AsyncMutex, Notify, mpsc, oneshot};
 
-use crate::client_protocol::{client_capabilities, server_request_reply};
+use crate::client_protocol::{WorkspaceAnswers, client_capabilities, server_request_reply};
 use crate::error::{LspError, Result};
 use crate::spawn::{ContainedProcess, spawn_stdio_server};
+use crate::start_failure::PrintedErrors;
 use crate::transport::{
     IncomingMessage, RpcId, StdioTransport, encode_notification, encode_request, encode_response,
 };
@@ -99,6 +100,7 @@ impl LspClient {
         program: &Path,
         args: &[OsString],
         workspace_root: &Path,
+        env: &[(OsString, OsString)],
         init_options: Option<Value>,
         diagnostics_tx: Option<mpsc::Sender<PublishedDiagnostics>>,
     ) -> Result<Self> {
@@ -113,7 +115,7 @@ impl LspClient {
             name: folder_name,
         }];
 
-        let mut process = spawn_stdio_server(program, args, workspace_root, &[])?;
+        let mut process = spawn_stdio_server(program, args, workspace_root, env)?;
         let pid = process.pid();
         let Some((stdin, stdout, stderr)) = process.take_stdio() else {
             return Err(LspError::Containment {
@@ -121,19 +123,8 @@ impl LspClient {
             });
         };
 
-        let stderr_task = stderr.map(|mut err_pipe| {
-            tokio::spawn(async move {
-                use tokio::io::AsyncReadExt as _;
-                let mut buf = [0u8; 4096];
-                while let Ok(n) = err_pipe.read(&mut buf).await {
-                    if n == 0 {
-                        break;
-                    }
-                    let line = String::from_utf8_lossy(&buf[..n]);
-                    tracing::debug!(target: "sage_lsp::stderr", "{line}");
-                }
-            })
-        });
+        let printed = PrintedErrors::default();
+        let stderr_task = stderr.map(|pipe| printed.follow(pipe));
 
         let transport = StdioTransport::start(stdin, stdout);
         let outbound_tx = transport.outbound_tx.clone();
@@ -145,7 +136,10 @@ impl LspClient {
             Arc::clone(&pending),
             outbound_tx.clone(),
             diagnostics_tx,
-            workspace_folders.clone(),
+            WorkspaceAnswers {
+                folders: workspace_folders.clone(),
+                settings: init_options.clone().unwrap_or(Value::Null),
+            },
             Arc::clone(&closed),
             Arc::clone(&closed_notify),
         );
@@ -163,9 +157,16 @@ impl LspClient {
             stderr_task,
         };
 
-        let init_result = client
+        let init_result = match client
             .send_initialize(workspace_folders, init_options)
-            .await?;
+            .await
+        {
+            Err(LspError::TransportClosed) => {
+                let reading = client.stderr_task.as_mut();
+                return Err(printed.into_failure(program, reading).await);
+            }
+            answer => answer?,
+        };
         client.capabilities = init_result.capabilities;
         client
             .notify("initialized", Some(&InitializedParams {}))
@@ -178,7 +179,7 @@ impl LspClient {
         pending: PendingMap,
         outbound_tx: mpsc::Sender<Vec<u8>>,
         diagnostics_tx: Option<mpsc::Sender<PublishedDiagnostics>>,
-        workspace_folders: Vec<WorkspaceFolder>,
+        workspace: WorkspaceAnswers,
         closed: Arc<AtomicBool>,
         closed_notify: Arc<Notify>,
     ) -> tokio::task::JoinHandle<()> {
@@ -216,8 +217,7 @@ impl LspClient {
                         }
                     }
                     IncomingMessage::ServerRequest { id, method, params } => {
-                        let reply =
-                            server_request_reply(&method, params.as_ref(), &workspace_folders);
+                        let reply = server_request_reply(&method, params.as_ref(), &workspace);
                         if let Ok(frame) = encode_response(&id, Some(&reply), None) {
                             let _ = outbound_tx.send(frame).await;
                         }

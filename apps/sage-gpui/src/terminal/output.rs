@@ -56,7 +56,8 @@ impl TerminalDock {
     pub(super) fn panel_focus_handle(&self, cx: &App) -> FocusHandle {
         match self.active_panel_tab {
             BottomPanelTab::Output => self.output.focus_handle(cx),
-            BottomPanelTab::Problems | BottomPanelTab::Terminal => self.focus_handle.clone(),
+            BottomPanelTab::Problems => self.problems.focus_handle(cx),
+            BottomPanelTab::Terminal => self.focus_handle.clone(),
         }
     }
 
@@ -71,6 +72,17 @@ impl TerminalDock {
         self.sync_problems_active(cx);
         self.state
             .update(cx, |state, cx| state.show_editor_panel(cx));
+        self.focus_panel_soon(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn focus_panel_soon(&self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.defer_in(window, |dock, window, cx| {
+            window.focus(&dock.panel_focus_handle(cx), cx);
+        });
+    }
+
+    pub(super) fn follow_git_commands(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut commands = command_log::subscribe();
         self.output_feed = Some(cx.spawn_in(window, async move |dock, cx| {
             loop {
@@ -89,10 +101,6 @@ impl TerminalDock {
                 cx.background_executor().timer(REFRESH_PAUSE).await;
             }
         }));
-        cx.defer_in(window, |dock, window, cx| {
-            window.focus(&dock.panel_focus_handle(cx), cx);
-        });
-        cx.notify();
     }
 }
 
@@ -147,7 +155,7 @@ pub(super) fn render_panel_tabs(
                 active_tab == BottomPanelTab::Problems,
                 SegmentSize::Regular,
                 palette,
-                cx.listener(|dock, _, _, cx| dock.show_problems(cx)),
+                cx.listener(|dock, _, window, cx| dock.show_problems(window, cx)),
             ))
             .debug_selector(|| "panel-tab-problems".to_owned())
             .when(problem_count > 0, |el| {

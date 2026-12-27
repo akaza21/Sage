@@ -4,8 +4,8 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, Role, Task, UniformListScrollHandle, Window, div,
-    prelude::*, px, uniform_list,
+    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Role, Task,
+    UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 use gpui_component::scroll::Scrollbar;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
@@ -93,6 +93,7 @@ type ProblemsSig = (
 
 pub(crate) struct ProblemsPanel {
     state: Entity<WorkbenchState>,
+    focus_handle: FocusHandle,
     is_active: bool,
     dirty: bool,
     severity: ProblemSeverityFilter,
@@ -104,6 +105,12 @@ pub(crate) struct ProblemsPanel {
 }
 
 impl EventEmitter<ProblemsEvent> for ProblemsPanel {}
+
+impl Focusable for ProblemsPanel {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
 
 impl ProblemsPanel {
     fn is_visible(&self, st: &WorkbenchState) -> bool {
@@ -122,6 +129,7 @@ impl ProblemsPanel {
         });
         Self {
             state,
+            focus_handle: cx.focus_handle(),
             is_active: false,
             dirty: false,
             severity: ProblemSeverityFilter::All,
@@ -353,6 +361,7 @@ impl Render for ProblemsPanel {
             move |p| p.scope = next_scope,
         );
         v_flex()
+            .track_focus(&self.focus_handle)
             .debug_selector(|| "panel-problems".to_owned())
             .size_full()
             .min_h_0()

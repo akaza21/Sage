@@ -12,10 +12,10 @@ use crate::agent::{render_calm_banner_strip, render_calm_error_card};
 use crate::theme::SagePalette;
 
 use super::code_document::{CodeDocument, SaveReason};
-use super::code_options::CodeOptions;
+use super::code_options::{CodeOptions, MAX_SAFE_SINGLE_LINE_BYTES};
 use super::code_tab::CodeTabView;
 use super::marks_lane::{LANE_WIDTH_PX, marks_lane};
-use super::relative_numbers::{hidden_numbers, relative_numbers};
+use super::own_numbers::{hidden_numbers, own_numbers};
 
 pub(super) fn render_code_body(
     view: &CodeTabView,
@@ -51,6 +51,9 @@ pub(super) fn render_code_body(
     } else {
         let options = &view.options;
         let name = file_basename(&document.resource.relative_path).to_owned();
+        let locked = document.display_override.clone();
+        let has_own_numbers =
+            options.line_numbers && (options.relative_numbers || locked.is_some());
         let readonly = document.read_only || view.large_file.chunked_single_line;
         div()
             .debug_selector(|| "code-tab-editor-body".into())
@@ -72,14 +75,14 @@ pub(super) fn render_code_body(
                     .font_family(options.font_family.clone())
                     .text_size(px(options.font_size))
                     .line_height(options.line_height)
-                    .when(options.relative_numbers, |editor| {
+                    .when(has_own_numbers, |editor| {
                         editor.gutter_style(hidden_numbers())
                     })
                     .h(relative(1.0))
                     .w_full(),
             )
-            .when(options.relative_numbers, |body| {
-                body.child(relative_numbers(&view.editor, options.folding))
+            .when(has_own_numbers, |body| {
+                body.child(own_numbers(&view.editor, options.folding, locked))
             })
             .child(marks_lane(palette, cx))
             .into_any_element()
@@ -255,12 +258,39 @@ pub(super) fn render_banners(
         (doc.is_deleted && doc.conflict.is_none()).then(|| render_deleted_banner(palette, cx)),
         doc.confirm_revert
             .then(|| render_revert_confirm_banner(palette, cx)),
-        super::code_options::render_large_file_banner(view.large_file, palette),
+        render_large_file_banner(view, palette, cx),
         doc.read_only.then(|| render_read_only_banner(palette)),
     ]
     .into_iter()
     .flatten()
     .collect()
+}
+
+fn render_large_file_banner(
+    view: &CodeTabView,
+    palette: SagePalette,
+    cx: &Context<CodeTabView>,
+) -> Option<AnyElement> {
+    if !view.large_file.plain_text {
+        return None;
+    }
+    if !view.large_file.chunked_single_line {
+        let words = "Large file: plain text — syntax highlighting and folding are disabled for responsiveness.";
+        return Some(banner(words, palette.accent, [], palette));
+    }
+    let words = format!(
+        "This file has lines over {} KiB. They are shown in pieces, and the file can only be read. Editing it may be slow.",
+        MAX_SAFE_SINGLE_LINE_BYTES / 1024
+    );
+    let edit = (!view.document.read(cx).read_only).then(|| {
+        Button::new(("code-edit-anyway", cx.entity_id()))
+            .debug_selector(|| "code-edit-anyway".into())
+            .xsmall()
+            .ghost()
+            .label("Edit Anyway")
+            .on_click(cx.listener(|this, _, window, cx| this.edit_long_lines(window, cx)))
+    });
+    Some(banner(&words, palette.accent, edit, palette))
 }
 
 pub(super) fn render_read_only_banner(palette: SagePalette) -> AnyElement {
@@ -310,6 +340,7 @@ pub(super) fn sync_editor_settings_and_line(
     let revisions = (
         view.state.read(cx).editor_settings_revision,
         document.chosen.revision,
+        document.long_lines_editable,
     );
     if view.applied_revisions == revisions {
         return;
@@ -322,11 +353,13 @@ pub(super) fn sync_editor_settings_and_line(
         document.language()
     };
     let indent = document.chosen.indent;
+    let wraps_long_lines = document.long_lines_editable;
     view.language = language;
     view.options = CodeOptions::read(&view.state.read(cx).editor_settings, cx);
     if large_plain {
         view.options.folding = false;
     }
+    view.options.word_wrap |= wraps_long_lines;
     if let Some((size, spaces)) = indent {
         (view.options.tab_size, view.options.insert_spaces) = (size, spaces);
     }

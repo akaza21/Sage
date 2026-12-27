@@ -43,6 +43,7 @@ mod live_views;
 mod marks_lane;
 mod menu_commands;
 mod original_request;
+mod own_numbers;
 mod path_bar;
 mod rail;
 mod rail_activity;
@@ -87,7 +88,6 @@ pub mod rail_search_results;
 mod rail_search_rows;
 mod rail_search_view;
 mod rail_timeline;
-mod relative_numbers;
 pub mod review_bar;
 mod review_parts;
 mod review_popover;
@@ -103,7 +103,7 @@ mod view_tabs;
 mod welcome;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui::{
@@ -165,6 +165,7 @@ pub struct EditorView {
     review_popover: Entity<ReviewPopover>,
     code_tabs: HashMap<SideTab, (Entity<CodeTabView>, Subscription)>,
     recent_code_tabs: Vec<SideTab>,
+    seen_in_visit: (u64, HashSet<SideTab>),
     image_tabs: HashMap<SideTab, Entity<ImageTabView>>,
     diff_tabs: HashMap<SideTab, Entity<DiffTabView>>,
     unfinished_reviews: Vec<(String, Entity<DiffTabView>)>,
@@ -255,6 +256,7 @@ impl EditorView {
             review_popover,
             code_tabs: HashMap::new(),
             recent_code_tabs: Vec::new(),
+            seen_in_visit: Default::default(),
             image_tabs: HashMap::new(),
             diff_tabs: HashMap::new(),
             unfinished_reviews: Vec::new(),
