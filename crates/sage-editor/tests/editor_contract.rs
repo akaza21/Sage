@@ -276,6 +276,42 @@ fn replace_refuses_stale_and_invalid_edits_and_retries_atomically() {
 }
 
 #[test]
+fn a_replace_and_its_undo_keep_the_encoding() {
+    let fixture = Fixture::new();
+    let path = fixture.root.join("text");
+    let resource = fixture.resource("text");
+    let utf16 = |text: &str| -> Vec<u8> {
+        let units = text.encode_utf16().flat_map(u16::to_le_bytes);
+        [0xff, 0xfe].into_iter().chain(units).collect()
+    };
+    for (before, after) in [
+        (b"caf\xe9\r\n".to_vec(), b"tea\r\n".to_vec()),
+        (utf16("caf\u{e9}\r\n"), utf16("tea\r\n")),
+    ] {
+        fs::write(&path, &before).unwrap();
+        for (from, to, expected) in [("caf\u{e9}", "tea", &after), ("tea", "caf\u{e9}", &before)] {
+            let source = read_for_replace(&fixture.store, &fixture.workspace, &resource).unwrap();
+            let edit = |text: &str| Ok((text.replace(from, to), 1));
+            let (store, workspace) = (&fixture.store, &fixture.workspace);
+            replace_on_disk(store, workspace, &resource, &source.fingerprint, edit).unwrap();
+            assert_eq!(&fs::read(&path).unwrap(), expected);
+        }
+    }
+}
+
+#[test]
+fn a_file_with_the_longest_name_is_saved() {
+    let fixture = Fixture::new();
+    let name = "\u{e9}".repeat(127);
+    fs::write(fixture.root.join(&name), "old").unwrap();
+    let request = fixture.snapshot_request(&name, "new");
+    snapshot_buffer(&fixture.store, &fixture.workspace, request).unwrap();
+    fixture.save(&name).unwrap();
+    assert_eq!(fs::read_to_string(fixture.root.join(&name)).unwrap(), "new");
+    fixture.assert_no_temps();
+}
+
+#[test]
 fn mixed_line_endings_stay_as_they_are_through_edits_restarts_and_replaces() {
     let fixture = Fixture::new();
     let path = fixture.root.join("text");
