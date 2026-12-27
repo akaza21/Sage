@@ -8,7 +8,7 @@ use sage_core::error::AppResult;
 use sage_domain::resource::ResourceRef;
 use sage_workspace::search::replace::{ReplaceSpec, Replacer};
 
-use crate::runtime::{ReplaceReport, ReplacedFile};
+use crate::runtime::{CHANGED_SINCE_READ, ReplaceReport, ReplacedFile};
 
 use super::code_tab_find::plain_error;
 use super::rail::EditorRail;
@@ -19,7 +19,6 @@ use super::rail_search_results::ResultScope;
 type Cx<'a> = Context<'a, EditorRail>;
 
 const DOUBLE_CLICK_GUARD: Duration = Duration::from_millis(500);
-const CHANGED_REASON: &str = "it changed in the meantime";
 const UNSAVED_REASON: &str = "it has unsaved changes in the editor";
 
 pub(super) struct ReplaceState {
@@ -371,7 +370,7 @@ impl EditorRail {
                     skipped: skipped.collect(),
                     undo: kept
                         .into_iter()
-                        .filter(|(_, why)| why != CHANGED_REASON)
+                        .filter(|(_, why)| why != CHANGED_SINCE_READ)
                         .map(|(file, _)| file)
                         .collect(),
                 });

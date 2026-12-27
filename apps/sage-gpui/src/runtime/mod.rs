@@ -75,10 +75,10 @@ pub use sage_core::artifacts::{
     CreateArtifactInput,
 };
 pub use sage_host_runtime::{
-    AGENT_IS_WORKING, ChatTurn, EffortSelection, FileQuery, HarnessSignInAction,
-    MAX_EXPLORER_ENTRIES, MAX_GIT_CHANGES, MAX_SEARCH_MATCHES, ModelSelection, Picture,
-    ReplaceReport, ReplacedFile, SaveFirst, SearchHit, SendPromptRequest, SessionReusePlan,
-    SlashCommandEntry, SteerTurnRequest, VerifiedHarnessBinary, WorktreeUsers,
+    AGENT_IS_WORKING, CHANGED_SINCE_READ, ChatTurn, EffortSelection, FileQuery,
+    HarnessSignInAction, MAX_EXPLORER_ENTRIES, MAX_GIT_CHANGES, MAX_SEARCH_MATCHES, ModelSelection,
+    Picture, ReplaceReport, ReplacedFile, SaveFirst, SearchHit, SendPromptRequest,
+    SessionReusePlan, SlashCommandEntry, SteerTurnRequest, VerifiedHarnessBinary, WorktreeUsers,
     build_command_prompt, next_file_search, plan_session_reuse, same_binding, select_effort_option,
     select_model_option, validate_safe_svg_bytes,
 };
