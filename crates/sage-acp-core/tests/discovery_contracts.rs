@@ -336,6 +336,25 @@ fn a_program_that_is_updated_or_removed_is_noticed_behind_its_launcher() {
     let _ = fs::remove_dir_all(&root);
 }
 
+#[cfg(unix)]
+#[test]
+fn an_update_that_leaves_the_launcher_the_same_shows_its_version_at_once() {
+    let _environment = serial_process_guard();
+    let root = temp_dir("same-launcher");
+    let (launcher, version) = (root.join("codex"), root.join("version"));
+    for installed in ["0.180.0", "0.181.0"] {
+        fs::write(&version, format!("codex-cli {installed}\n")).unwrap();
+        write_script(
+            &launcher,
+            &format!("#!/bin/sh\ncat '{}'\n", version.display()),
+        );
+        let found = sage_acp_core::revalidate_harness_version("codex", &launcher);
+        assert_eq!(found.as_deref(), Some(installed));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let _ = fs::remove_dir_all(&root);
+}
+
 #[test]
 fn launchers_of_every_package_manager_lead_to_what_they_start() {
     let root = temp_dir("shim-target");
