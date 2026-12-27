@@ -1,8 +1,9 @@
 use lsp_types::{
-    ClientCapabilities, CodeActionClientCapabilities, CompletionClientCapabilities,
-    CompletionItemCapability, DocumentSymbolClientCapabilities, GotoCapability,
-    HoverClientCapabilities, MarkupKind, PublishDiagnosticsClientCapabilities,
-    TextDocumentClientCapabilities, WorkspaceClientCapabilities, WorkspaceFolder,
+    ClientCapabilities, CodeActionClientCapabilities, CodeActionKindLiteralSupport,
+    CodeActionLiteralSupport, CompletionClientCapabilities, CompletionItemCapability,
+    DocumentSymbolClientCapabilities, GotoCapability, HoverClientCapabilities, MarkupKind,
+    PublishDiagnosticsClientCapabilities, TextDocumentClientCapabilities,
+    WorkspaceClientCapabilities, WorkspaceFolder,
 };
 use serde_json::Value;
 
@@ -61,6 +62,13 @@ pub(crate) fn client_capabilities() -> ClientCapabilities {
                 ..Default::default()
             }),
             code_action: Some(CodeActionClientCapabilities {
+                code_action_literal_support: Some(CodeActionLiteralSupport {
+                    code_action_kind: CodeActionKindLiteralSupport {
+                        value_set: ["", "quickfix", "refactor", "source"]
+                            .map(Into::into)
+                            .into(),
+                    },
+                }),
                 ..Default::default()
             }),
             document_symbol: Some(DocumentSymbolClientCapabilities {

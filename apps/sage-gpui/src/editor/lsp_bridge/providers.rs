@@ -245,6 +245,7 @@ impl CodeActionProvider for SageLspProvider {
             .map(|d| d.diagnostic)
             .filter(|d| d.range.end >= lr.start && d.range.start <= lr.end)
             .collect();
+        let uri = self.0.target.uri.clone();
         lsp_call!(
             self,
             text.len(),
@@ -257,6 +258,10 @@ impl CodeActionProvider for SageLspProvider {
                 .filter_map(|i| match i {
                     CodeActionOrCommand::CodeAction(a) => Some(a),
                     _ => None,
+                })
+                .filter(|a| {
+                    let edits = a.edit.as_ref().map(|edit| edits_for_uri(edit, &uri));
+                    a.disabled.is_none() && edits.is_some_and(|edits| !edits.is_empty())
                 })
                 .collect()
         )
@@ -274,11 +279,13 @@ impl CodeActionProvider for SageLspProvider {
         {
             let edits = edits_for_uri(&edit, &self.0.target.uri);
             if !edits.is_empty() {
-                ed.update(cx, |ed, cx| {
-                    let text = ed.text().clone();
-                    if let Some(ordered) = prepare_code_action_edits(&text, edits) {
-                        ed.apply_lsp_edits(&ordered, w, cx);
-                    }
+                w.defer(cx, move |w, cx| {
+                    ed.update(cx, |ed, cx| {
+                        let text = ed.text().clone();
+                        if let Some(ordered) = prepare_code_action_edits(&text, edits) {
+                            ed.apply_lsp_edits(&ordered, w, cx);
+                        }
+                    });
                 });
             }
         }
