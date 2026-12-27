@@ -45,10 +45,10 @@ const QUESTION: &str = r#"{"kind":"permissionRequest","payload":{"category":"oth
 
 const RESULT: &str = r#"{"kind":"text","payload":{"text":"All tests pass"}}"#;
 
-/// The folder holds the `profile` of Sage and the `repo` of the project.
+/// The folder holds the `profile` of Sage and the `service` folder of the project.
 fn open_project() -> (TestTempDir, BackendRuntime, String) {
     let folder = TestTempDir::new("sage-open-requests");
-    let repo = folder.join("repo");
+    let repo = folder.join("service");
     std::fs::create_dir(&repo).unwrap();
     let rt = BackendRuntime::open_in(folder.join("profile")).expect("open runtime");
     let project = rt.create_project(&repo).unwrap().project.unwrap().id;
@@ -1640,7 +1640,8 @@ fn a_long_title_never_cuts_the_computer_in_the_notch(cx: &mut TestAppContext) {
             "notch-later",
         ]
         .map(|part| bench.vcx.debug_bounds(part).unwrap());
-        assert!(title.right() <= project.left() && project.size.width > px(30.0));
+        assert!(title.right() <= project.left());
+        assert!(project.size.width > px(30.0) && project.size.width < px(70.0));
         assert!(project.right() <= device.left() && device.right() <= later.left());
     }
 }
@@ -3290,7 +3291,7 @@ fn what_a_chat_changed_is_still_shown_after_the_commit(cx: &mut TestAppContext) 
         seed_edit_texts(&rt, &item, &file, texts);
     }
 
-    let repo = now.folder.join("repo");
+    let repo = now.folder.join("service");
     let write = |lines: usize| {
         std::fs::create_dir_all(repo.join("src")).unwrap();
         let text = "two\nthree\n".to_owned() + &"later\n".repeat(lines);
