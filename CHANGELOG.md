@@ -135,7 +135,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - When an answer to a question is missing, the card says which one. Before, a message covered the `Submit answer` button for up to 10 seconds.
 - `Choose File` on a web page opens the file window, and the page gets the files you choose. Before, nothing happened.
 - The address bar keeps the address you open while the page before it still changes. Before, it could jump back to the old one.
-- Web page tabs keep their place among the tabs beside a chat after a restart. The recent pages of a new tab stand below its buttons and no longer cover them.
+- Web page tabs keep their place among the tabs beside a chat after a restart. The recent pages of a new tab stand below its buttons and no longer cover them. `+` puts the cursor in the search box.
 - Lists and calendars of web pages and HTML artifacts can be seen and clicked. Before, they opened unseen.
 - A terminal that can't start says why, for example that the shell does not exist. Without a `SHELL` setting, Sage takes a shell that the computer has.
 - The tabs beside a chat, such as Changes and Files, come back after a restart.

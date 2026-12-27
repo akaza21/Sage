@@ -73,11 +73,18 @@ pub(super) fn render_tab_strip(
     let expanded = s.right_pane_expanded;
     let new_btn = strip_icon_btn("rp-tab-new", IconName::Plus, "New tab")
         .when(active == RightPaneLens::NewTab, |d| d.bg(p.row_selected))
-        .on_click(picks(&pane.state, |state, _, cx| {
-            let last = state.right_pane_tabs.last().copied();
-            let is_new = state.right_pane_lens == RightPaneLens::NewTab;
-            state.right_pane_lens = last.filter(|_| is_new).unwrap_or(RightPaneLens::NewTab);
-            cx.notify();
+        .on_click(cx.listener(|pane, _, window, cx| {
+            let lens = pane.state.update(cx, |state, cx| {
+                let last = state.right_pane_tabs.last().copied();
+                let is_new = state.right_pane_lens == RightPaneLens::NewTab;
+                state.right_pane_lens = last.filter(|_| is_new).unwrap_or(RightPaneLens::NewTab);
+                cx.notify();
+                state.right_pane_lens
+            });
+            if lens == RightPaneLens::NewTab {
+                let search = &pane.new_tab_url_input;
+                search.update(cx, |input, cx| input.focus(window, cx));
+            }
         }));
 
     // S-029: tabs shrink down to `min_w(56px)` and scroll horizontally on wheel/overflow while
