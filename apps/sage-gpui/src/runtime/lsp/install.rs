@@ -141,11 +141,12 @@ impl LspRuntime {
                 .downloads
                 .get(&id)
                 .and_then(|d| d.error.clone());
-            if let Some(message) = failed.filter(|_| !cancel.load(Ordering::Acquire)) {
+            if let Some(reason) = failed.filter(|_| !cancel.load(Ordering::Acquire)) {
+                let name = spec_for(id).display_name;
                 let _ = rt
                     .runtime_events
                     .send(RuntimeEvent::Local(BackendEvent::Toast {
-                        message,
+                        message: format!("{name} was not installed: {reason}"),
                         is_error: true,
                     }));
             }
