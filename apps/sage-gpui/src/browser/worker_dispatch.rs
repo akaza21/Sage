@@ -283,7 +283,11 @@ impl WorkerCtx {
                 })
             }
             C::Reload => self.frame(seq, s.reload(), true),
-            C::StopLoading => self.unit(seq, s.stop_loading()),
+            C::StopLoading => {
+                let res = s.stop_loading();
+                s.bus.end_leaving(&s.session_id);
+                self.unit(seq, res)
+            }
             C::SetViewport(vp) => match s.set_viewport(vp) {
                 Err(CdpError::Timeout(_)) => true,
                 res => self.frame(seq, res, false),
