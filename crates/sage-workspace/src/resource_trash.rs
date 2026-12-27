@@ -14,11 +14,11 @@ use super::Workspace;
 
 pub use platform::ResourceTrashIdentity;
 
-pub const TRASH_NAME: &str = if cfg!(windows) {
-    "Recycle Bin"
-} else {
-    "Trash"
-};
+const TRASH_NAME: &str = trash_name(cfg!(windows));
+
+pub const fn trash_name(on_windows: bool) -> &'static str {
+    if on_windows { "Recycle Bin" } else { "Trash" }
+}
 
 pub fn supported() -> bool {
     platform::SUPPORTED

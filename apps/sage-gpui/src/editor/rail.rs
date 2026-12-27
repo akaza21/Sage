@@ -352,7 +352,12 @@ impl Render for EditorRail {
                 palette,
                 cx,
             ))
-            .children(self.explorer.render_trash_question(palette, window, cx))
+            .children(self.explorer.render_trash_question(
+                self.state.read(cx).trash_name(),
+                palette,
+                window,
+                cx,
+            ))
             .children(view.map(|view| {
                 v_flex()
                     .flex_1()
