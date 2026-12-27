@@ -1416,6 +1416,25 @@ fn replace_in_files_leaves_out_what_was_dismissed_unsaved_or_changed_and_can_be_
     });
     assert_eq!(on_disk("read-only.txt"), "foo\n");
 
+    vcx.simulate_keystrokes(SEARCH);
+    settle(&mut vcx);
+    vcx.simulate_keystrokes(REPLACE_ALL);
+    settle(&mut vcx);
+    click(&mut vcx, "search-replace-confirm");
+    wait_until(&mut vcx, "both matches are replaced", |_| {
+        on_disk("a.txt") == "one bar\r\nbar two\r\n"
+    });
+    wait_until(&mut vcx, "Undo is offered", |vcx| {
+        vcx.debug_bounds("search-undo-replace").is_some()
+    });
+    fs::write(repo.join("a.txt"), files[0].1).unwrap();
+    click(&mut vcx, "search-undo-replace");
+    wait_until(&mut vcx, "a changed file is not offered again", |vcx| {
+        vcx.debug_bounds("search-skipped-a.txt").is_some()
+            && vcx.debug_bounds("search-undo-replace").is_none()
+    });
+    vcx.executor().advance_clock(Duration::from_millis(200));
+
     wait_until(&mut vcx, "the results are back", |vcx| {
         vcx.debug_bounds(first).is_some()
     });
