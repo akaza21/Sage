@@ -86,6 +86,28 @@ pub fn format_relative_clock(ts_ms: i64) -> String {
 
 /// What a long prompt shows until it is opened, and whether something was left out.
 pub(super) fn clamp_prompt_preview(text: &str) -> (String, bool) {
+    let whole = clamp_lines(text);
+    if whole.1 {
+        (clamp_lines(&first_lines_of_quotes(text)).0, true)
+    } else {
+        whole
+    }
+}
+
+fn first_lines_of_quotes(text: &str) -> String {
+    let is_quote = |line: &str| line.starts_with("> ");
+    let mut lines: Vec<String> = Vec::new();
+    for line in text.lines() {
+        match lines.last_mut().filter(|last| is_quote(last) && is_quote(line)) {
+            Some(first) if first.ends_with('…') => {}
+            Some(first) => first.push('…'),
+            None => lines.push(line.to_owned()),
+        }
+    }
+    lines.join("\n")
+}
+
+fn clamp_lines(text: &str) -> (String, bool) {
     let mut left = MAX_COLLAPSED_PROMPT_CHARS;
     let mut lines = Vec::new();
     for (nth, line) in text.lines().enumerate() {
