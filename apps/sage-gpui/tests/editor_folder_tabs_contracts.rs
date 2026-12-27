@@ -1026,6 +1026,29 @@ fn a_file_renamed_to_the_name_of_a_deleted_one_leaves_its_unsaved_text(cx: &mut 
 }
 
 #[gpui::test]
+fn the_menu_key_opens_the_menu_of_the_selected_file(cx: &mut TestAppContext) {
+    let (_base, _rt, api, _web, _state, mut vcx) = two_folders(cx);
+    click(&mut vcx, "explorer-entry-one.txt");
+    for key in ["shift-f10", "menu"] {
+        vcx.simulate_keystrokes("end");
+        vcx.simulate_keystrokes(key);
+        settle(&mut vcx);
+        assert!(vcx.debug_bounds("file-ctx-rename").is_some(), "{key}");
+        vcx.simulate_keystrokes("escape");
+        settle(&mut vcx);
+    }
+    vcx.simulate_keystrokes("end shift-f10");
+    settle(&mut vcx);
+    click(&mut vcx, "file-ctx-rename");
+    press("a", &mut vcx);
+    vcx.simulate_input("last.txt");
+    vcx.simulate_keystrokes("enter");
+    wait_until(&mut vcx, "the new name of the last file", |_| {
+        api.path.join("last.txt").exists() && !api.path.join("two.txt").exists()
+    });
+}
+
+#[gpui::test]
 fn a_renamed_file_takes_unsaved_text_along_also_of_a_tab_not_shown_yet(cx: &mut TestAppContext) {
     let (_base, rt, api, _web, state, mut vcx) = two_folders(cx);
     let database = rt.engine().database();
