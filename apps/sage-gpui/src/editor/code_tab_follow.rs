@@ -31,7 +31,8 @@ impl CodeTabView {
         let (doc_rope, display_text) = self.document.update(cx, |document, _| {
             let shared = document
                 .display_override
-                .clone()
+                .as_ref()
+                .map(|locked| locked.text.clone())
                 .or_else(|| document.loaded_shared.take())
                 .unwrap_or_else(|| SharedString::from(document.text.to_string()));
             (document.text.0.clone(), shared)
@@ -76,13 +77,9 @@ impl CodeTabView {
             return;
         }
         self.synced_doc_revision = revision;
-        let (target, large_file, display_override) = {
+        let (target, large_file) = {
             let document = self.document.read(cx);
-            (
-                document.text.0.clone(),
-                document.large_file,
-                document.display_override.clone(),
-            )
+            (document.text.0.clone(), document.large_file)
         };
         let became_plain = large_file.plain_text && !self.large_file.plain_text;
         self.large_file = large_file;
@@ -95,13 +92,6 @@ impl CodeTabView {
             if became_plain {
                 editor.set_folding(false, window, cx);
                 editor.set_highlighter("text", cx);
-            }
-            editor.set_readonly(large_file.chunked_single_line, cx);
-            if large_file.chunked_single_line {
-                if let Some(chunked) = display_override {
-                    editor.set_value(chunked, window, cx);
-                }
-                return;
             }
             if editor.text().len() == target.len() && *editor.text() == target {
                 return;

@@ -331,11 +331,13 @@ fn large_file_mode_and_five_mib_single_line_chunking_contracts() {
     assert!(minified.plain_text && minified.chunked_single_line);
     assert!(minified.max_line_bytes > MAX_SAFE_SINGLE_LINE_BYTES);
 
-    let chunked = chunk_long_lines_for_display(&five_mb, CHUNKED_DISPLAY_LINE_BYTES);
+    let text = format!("a\n{five_mb}\nb");
+    let chunked = chunk_long_lines_for_display(&text, CHUNKED_DISPLAY_LINE_BYTES);
+    let rows: Vec<_> = chunked.text.lines().collect();
     assert!(
-        chunked
-            .lines()
-            .all(|line| line.len() <= CHUNKED_DISPLAY_LINE_BYTES)
+        rows.iter()
+            .all(|row| row.len() <= CHUNKED_DISPLAY_LINE_BYTES)
     );
-    assert_eq!(chunked.replace('\n', ""), five_mb);
+    assert_eq!(rows.concat(), text.replace('\n', ""));
+    assert_eq!(chunked.line_starts, [0, 1, rows.len() - 1]);
 }

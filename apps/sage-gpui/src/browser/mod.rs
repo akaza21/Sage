@@ -36,6 +36,7 @@ mod omnibox;
 mod omnibox_rules;
 mod page_dialog;
 mod page_picker;
+mod picker_question;
 mod pin_actions;
 mod popup_target;
 mod preview;

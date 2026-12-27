@@ -10,6 +10,7 @@ use crate::state::EditorTab;
 
 use super::DiffPlace;
 use super::code_document::{CodeDocument, SaveReason};
+use super::sides::SideTab;
 
 impl super::EditorView {
     pub fn live_view_counts(&self, cx: &App) -> (usize, usize) {
@@ -33,7 +34,7 @@ impl super::EditorView {
             .sum()
     }
 
-    pub(super) fn is_live_view_dirty(&self, key: &super::sides::SideTab, cx: &App) -> bool {
+    pub(super) fn is_live_view_dirty(&self, key: &SideTab, cx: &App) -> bool {
         self.state.read(cx).is_editor_tab_unsaved(key.0, &key.1)
             || self.closing_tabs.as_ref().is_some_and(|c| c.asked == key.1)
             || self.code_tabs.get(key).is_some_and(|(v, _)| {
@@ -71,7 +72,7 @@ impl super::EditorView {
         cx.notify();
     }
 
-    pub(super) fn evict_live_view(&mut self, key: &super::sides::SideTab, cx: &mut Context<Self>) {
+    pub(super) fn evict_live_view(&mut self, key: &SideTab, cx: &mut Context<Self>) {
         if let Some((view, _)) = self.code_tabs.remove(key) {
             let doc_ent = view.read(cx).document.clone();
             let place = {
@@ -114,9 +115,30 @@ impl super::EditorView {
         }
     }
 
+    pub(super) fn tell_server_of_returned_tab(&mut self, shown: &SideTab, cx: &mut Context<Self>) {
+        let (visit, seen) = &mut self.seen_in_visit;
+        let current = self.rail.read(cx).project_visits;
+        if std::mem::replace(visit, current) != current {
+            seen.clear();
+        }
+        if seen.contains(shown) {
+            return;
+        }
+        seen.retain(|tab| self.code_tabs.contains_key(tab));
+        seen.insert(shown.clone());
+        if let Some((view, _)) = self.code_tabs.get(shown) {
+            let document = view.read(cx).document.clone();
+            document.update(cx, |document, cx| {
+                if !document.loading {
+                    document.sync_lsp_loaded(false, cx);
+                }
+            });
+        }
+    }
+
     pub(super) fn drop_syntax_trees_of_old_tabs(
         &mut self,
-        shown: &super::sides::SideTab,
+        shown: &SideTab,
         cx: &mut Context<Self>,
     ) {
         let (mut text_len, recent) = (0usize, &mut self.recent_code_tabs);

@@ -6,10 +6,15 @@ use lsp_types::{
 };
 use serde_json::Value;
 
+pub(crate) struct WorkspaceAnswers {
+    pub(crate) folders: Vec<WorkspaceFolder>,
+    pub(crate) settings: Value,
+}
+
 pub(crate) fn server_request_reply(
     method: &str,
     params: Option<&Value>,
-    workspace_folders: &[WorkspaceFolder],
+    workspace: &WorkspaceAnswers,
 ) -> Value {
     match method {
         "workspace/configuration" => {
@@ -17,10 +22,10 @@ pub(crate) fn server_request_reply(
                 .and_then(|p| p.get("items"))
                 .and_then(Value::as_array)
                 .map_or(0, Vec::len);
-            Value::Array(vec![Value::Null; count])
+            Value::Array(vec![workspace.settings.clone(); count])
         }
         "workspace/workspaceFolders" => {
-            serde_json::to_value(workspace_folders).unwrap_or_else(|_| Value::Array(Vec::new()))
+            serde_json::to_value(&workspace.folders).unwrap_or_else(|_| Value::Array(Vec::new()))
         }
         _ => Value::Null,
     }

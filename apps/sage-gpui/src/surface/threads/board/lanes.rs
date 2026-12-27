@@ -93,6 +93,7 @@ impl LaneKey {
         match self {
             Self::Status(filter) => format!("lane-{}", filter.as_str()),
             Self::NotStarted => "lane-Not started".to_owned(),
+            Self::NotLoaded => "lane-Not loaded".to_owned(),
             Self::Project(ProjectFilter::Project(id)) => format!("lane-project-{id}"),
             Self::Project(_) => "lane-no-project".to_owned(),
             Self::Host(host_id) => format!("lane-host-{host_id}"),
@@ -105,7 +106,7 @@ impl LaneKey {
             Self::Status(ThreadFilter::Interrupted) => (AssetIcon::CirclePause, palette.text_muted),
             Self::Status(ThreadFilter::Done) => (AssetIcon::CircleCheck, palette.success),
             Self::Status(_) => (IconName::Inbox.into(), palette.warning),
-            Self::NotStarted => (AssetIcon::Clock3, palette.text_muted),
+            Self::NotStarted | Self::NotLoaded => (AssetIcon::Clock3, palette.text_muted),
             Self::Project(_) => (AssetIcon::Folder, palette.text_secondary),
             Self::Host(host_id) => (host_icon_for(host_id), palette.text_secondary),
         };

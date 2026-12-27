@@ -16,6 +16,8 @@ use super::started_navigation::{NavOutcome, StartedNavigation};
 use super::warm_start::{WorkerBatch, WorkerCommand, WorkerOutbox};
 
 const MAX_QUEUED_CMDS: usize = 64;
+const STARTED_NAV_POLL: Duration = Duration::from_millis(50);
+const PICKER_POLL: Duration = Duration::from_millis(10);
 const SCREENCAST_RETRY_BACKOFF: Duration = Duration::from_secs(2);
 
 pub(super) fn enqueue_worker_command(
@@ -208,26 +210,13 @@ impl WorkerCtx {
         }
     }
 
-    pub(super) fn follow_picker(&self, s: &mut ChromiumSession) -> bool {
-        let has_moved = s.picker_page.as_ref().is_some_and(|at| *at != s.page());
-        !has_moved || self.read_picker(s, 0)
+    /// How long the worker sleeps while the page owes it an answer.
+    pub(super) fn answer_poll(&self, s: &ChromiumSession) -> Option<Duration> {
+        let is_opening = self.started_nav.is_some().then_some(STARTED_NAV_POLL);
+        s.picker_ask.as_ref().map(|_| PICKER_POLL).or(is_opening)
     }
 
-    fn read_picker(&self, s: &mut ChromiumSession, seq: u64) -> bool {
-        if s.bus.asked_within(&s.session_id, Duration::from_secs(1)) {
-            return true;
-        }
-        match s.read_page_picker() {
-            Ok(None) if s.picker_page.is_none() => true,
-            Ok(picker) => {
-                s.picker_page = picker.is_some().then(|| s.page());
-                self.ok(|b| b.page_picker = Some(picker))
-            }
-            Err(err) => self.unit(seq, Err(err)),
-        }
-    }
-
-    fn optional_frame(&self, res: Result<Option<FrameSnapshot>, CdpError>) -> bool {
+    pub(super) fn optional_frame(&self, res: Result<Option<FrameSnapshot>, CdpError>) -> bool {
         match res {
             Err(e) => self.unit(0, Err(e)),
             res => self.input_frame(0, res),
@@ -305,8 +294,11 @@ impl WorkerCtx {
                 click_count,
                 capture,
             } => {
-                self.input_frame(seq, s.pointer_event(kind, x, y, click_count, capture))
-                    && (kind != "mouseReleased" || self.read_picker(s, seq))
+                let res = s.pointer_event(kind, x, y, click_count, capture);
+                if kind == "mouseReleased" {
+                    s.read_page_picker();
+                }
+                self.input_frame(seq, res)
             }
             C::SaveLinkAs(href) => {
                 if let Some(tab) = s.audio.top_frame_id.as_deref() {
@@ -321,12 +313,16 @@ impl WorkerCtx {
             }),
             C::Key(spec) => {
                 let may_open = matches!(&*spec.key, "enter" | "space" | "down" | "up" | "f4");
-                self.input_frame(seq, dispatch_key(s, &spec))
-                    && (!(may_open || s.picker_page.is_some()) || self.read_picker(s, seq))
+                let res = dispatch_key(s, &spec);
+                if may_open || s.picker_page.is_some() {
+                    s.read_page_picker();
+                }
+                self.input_frame(seq, res)
             }
             C::AnswerPicker(chosen) => {
                 s.picker_page = None;
-                self.input_frame(seq, s.answer_page_picker(chosen.as_ref()))
+                s.answer_page_picker(chosen.as_ref());
+                true
             }
             C::InsertText(text) => self.input_frame(seq, insert_text(s, &text)),
             C::ReadSelection(intent) => self.answer(seq, s.read_sandbox_selection(), |b, text| {

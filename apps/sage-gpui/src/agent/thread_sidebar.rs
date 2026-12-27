@@ -44,6 +44,7 @@ pub(super) struct ThreadSidebar {
 struct Shown {
     look: (UiTheme, DarkThemePreset),
     status: Option<Status>,
+    words_without_status: &'static str,
     computer: SharedString,
     host_id: HostId,
     host_connected: bool,
@@ -115,6 +116,7 @@ impl Shown {
         Self {
             look: (state.theme, state.dark_preset),
             status: row.and_then(|row| state.listed_thread_status(row)),
+            words_without_status: row.map_or("Not started", |row| row.words_without_status()),
             computer: state.host_display_name(&host_id).into(),
             host_id,
             host_connected,

@@ -40,6 +40,7 @@ struct RootLook<'a> {
     view_mode: ScmViewMode,
     filter: &'a str,
     active_res: Option<&'a ResourceRef>,
+    trash_name: &'static str,
     palette: SagePalette,
 }
 
@@ -89,6 +90,7 @@ impl GitRailState {
                 view_mode,
                 filter: &filter,
                 active_res: active_res.as_ref(),
+                trash_name: rail.state.read(cx).trash_name(),
                 palette,
             };
             body = body.child(self.render_root(root_idx, root, &look, window, cx));
@@ -231,6 +233,7 @@ impl GitRailState {
                 view_mode: look.view_mode,
                 filter_active,
                 active_res: look.active_res,
+                trash_name: look.trash_name,
                 palette: p,
             };
             section = section.child(render_group(&rows, title, &shown, count, cx));

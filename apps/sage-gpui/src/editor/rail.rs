@@ -48,6 +48,8 @@ pub(super) struct EditorRail {
     pub(super) timeline: Entity<Timeline>,
     live_width: Option<f32>,
     last_mode: WorkbenchWindowMode,
+    shown_roots: Vec<String>,
+    pub(super) project_visits: u64,
     shows_branch_pr: bool,
     pull_request_files: Entity<PullRequestFiles>,
     last_git_rev: u64,
@@ -132,6 +134,8 @@ impl EditorRail {
             timeline,
             live_width: None,
             last_mode: mode,
+            shown_roots: Vec::new(),
+            project_visits: 0,
             shows_branch_pr: branch_pr,
             pull_request_files,
             last_git_rev: git_rev,
@@ -215,7 +219,24 @@ impl EditorRail {
         }
     }
 
+    fn tell_shown_roots(&mut self, st: &WorkbenchState) {
+        let project = st.active_project.as_ref();
+        let shown = project.into_iter().flat_map(|project| &project.roots);
+        let roots: Vec<_> = shown.map(|root| root.id.clone()).collect();
+        if self.shown_roots != roots {
+            let paths: Vec<_> = roots
+                .iter()
+                .filter_map(|root| st.runtime.project_root_path(&project?.id, root))
+                .collect();
+            self.shown_roots = roots;
+            self.project_visits += 1;
+            st.runtime.lsp().set_shown_workspaces(&paths);
+        }
+    }
+
     fn sync_project(&mut self, cx: &mut Context<Self>) {
+        let state = self.state.clone();
+        self.tell_shown_roots(state.read(cx));
         let (pid, flags, revs, active, view_mode) = {
             let st = self.state.read(cx);
             let rail_tab = st.editor_rail_tab;
@@ -352,7 +373,12 @@ impl Render for EditorRail {
                 palette,
                 cx,
             ))
-            .children(self.explorer.render_trash_question(palette, window, cx))
+            .children(self.explorer.render_trash_question(
+                self.state.read(cx).trash_name(),
+                palette,
+                window,
+                cx,
+            ))
             .children(view.map(|view| {
                 v_flex()
                     .flex_1()

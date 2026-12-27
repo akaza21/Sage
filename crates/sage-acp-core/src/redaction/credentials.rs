@@ -3,11 +3,10 @@ use std::borrow::Cow;
 use super::Mode;
 use super::answers::{Expected, is_login};
 pub(crate) use super::tokens::{
-    attached_short_value, contains_token, is_one_of, quoted_assignment_syntax, sensitive_header,
-    sensitive_header_name,
+    QUOTES, attached_short_value, contains_token, is_one_of, quoted_assignment_syntax,
+    sensitive_flag, sensitive_header, sensitive_header_name,
 };
 
-pub(crate) const QUOTES: [char; 3] = ['"', '\'', '`'];
 const WRAPPERS: [char; 11] = ['"', '\'', '`', '(', ')', '[', ']', '{', '}', ',', ';'];
 
 const SECRET_PARTS: &[&str] = &[
@@ -202,20 +201,6 @@ pub(crate) fn is_non_secret_prose_session_id(key: &str, value: &str) -> bool {
             .any(|prefix| inner.starts_with(prefix))
         && inner.as_bytes().iter().all(super::tokens::is_base64url)
         && !contains_token(inner)
-}
-
-pub(crate) fn sensitive_flag(flag: &str) -> bool {
-    is_one_of(
-        flag,
-        &[
-            "-u",
-            "--user",
-            "--proxy-user",
-            "--userpwd",
-            "--username",
-            "--proxy-username",
-        ],
-    )
 }
 
 pub(crate) fn is_sensitive_prose_flag(input: &str) -> bool {

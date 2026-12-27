@@ -5,7 +5,6 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use lsp_types::TextDocumentSyncKind;
-use serde_json::Value;
 use tokio::sync::mpsc;
 
 use crate::catalog::{ServerId, resolve_binary, spec_for};
@@ -14,10 +13,10 @@ use crate::diagnostics::DiagnosticSource;
 use crate::error::{LspError, Result};
 use crate::manager::LspManager;
 use crate::manager_types::{
-    LiveServerInfo, LspEvent, ServerEntry, ServerKey, finish_crashed_entry, finish_stopped_entry,
-    rss_bytes_for_pid,
+    Launch, LiveServerInfo, LspEvent, ServerEntry, ServerKey, finish_crashed_entry,
+    finish_stopped_entry, rss_bytes_for_pid,
 };
-use crate::uri::normalize_uri;
+use crate::uri::{normalize_uri, workspace_root_key};
 
 const DIAGNOSTICS_CHANNEL_CAPACITY: usize = 256;
 
@@ -35,9 +34,32 @@ impl LspManager {
         .await;
     }
 
+    pub fn set_shown_workspaces(&self, roots: &[PathBuf]) {
+        let shown = roots.iter().map(|root| workspace_root_key(root)).collect();
+        let mut shown_workspaces = self
+            .shown_workspaces
+            .write()
+            .unwrap_or_else(|e| e.into_inner());
+        *shown_workspaces = Some(shown);
+    }
+
+    fn is_shown(&self, key: &ServerKey) -> bool {
+        let shown = self
+            .shown_workspaces
+            .read()
+            .unwrap_or_else(|e| e.into_inner());
+        shown
+            .as_ref()
+            .is_none_or(|shown| shown.contains(&key.workspace_key))
+    }
+
     pub async fn reap_idle_servers(&self) -> usize {
         let to_stop: Vec<(ServerKey, ServerEntry)> = {
             let mut st = self.state.lock().await;
+            for (key, entry) in &mut st.servers {
+                entry.hidden_since =
+                    (!self.is_shown(key)).then(|| entry.hidden_since.unwrap_or_else(Instant::now));
+            }
             let editor_expired = !st.editor_active
                 && st
                     .editor_left_at
@@ -49,10 +71,13 @@ impl LspManager {
                 st.servers
                     .iter()
                     .filter(|(_, entry)| {
-                        entry.open_docs.is_empty()
-                            && entry
-                                .last_tab_closed_at
-                                .is_some_and(|t| t.elapsed() >= self.config.last_tab_idle_ttl)
+                        let closed_at = entry
+                            .last_tab_closed_at
+                            .filter(|_| entry.open_docs.is_empty());
+                        [closed_at, entry.hidden_since]
+                            .into_iter()
+                            .flatten()
+                            .any(|t| t.elapsed() >= self.config.last_tab_idle_ttl)
                     })
                     .map(|(k, _)| k.clone())
                     .collect()
@@ -159,19 +184,19 @@ impl LspManager {
     pub(crate) async fn spawn_and_insert_entry(
         &self,
         key: &ServerKey,
-        program: &Path,
-        args: &[OsString],
-        init_options: Option<Value>,
+        launch: Launch,
+        project_allowed: bool,
         user_initiated: bool,
     ) -> Result<Arc<LspClient>> {
         let (diag_tx, mut diag_rx) =
             mpsc::channel::<PublishedDiagnostics>(DIAGNOSTICS_CHANNEL_CAPACITY);
         let client = Arc::new(
             LspClient::start_and_initialize(
-                program,
-                args,
+                &launch.program,
+                &launch.args,
                 &key.workspace_root,
-                init_options,
+                &launch.env,
+                launch.options,
                 Some(diag_tx),
             )
             .await?,
@@ -249,6 +274,8 @@ impl LspManager {
             key.clone(),
             ServerEntry {
                 client: Arc::clone(&client),
+                project_allowed,
+                hidden_since: None,
                 last_used_seq: seq,
                 open_docs: HashMap::new(),
                 last_tab_closed_at: Some(Instant::now()),
@@ -263,10 +290,7 @@ impl LspManager {
         Ok(client)
     }
 
-    pub(crate) fn resolve_launch(
-        &self,
-        server_id: ServerId,
-    ) -> Result<(PathBuf, Vec<OsString>, Option<Value>)> {
+    pub(crate) fn resolve_launch(&self, server_id: ServerId) -> Result<Launch> {
         if self.is_server_disabled(server_id) {
             return Err(LspError::ServerDisabled {
                 server: server_id.id(),
@@ -279,7 +303,12 @@ impl LspManager {
             .get(&server_id)
             .cloned()
         {
-            return Ok((ov.program, ov.args, ov.init_options));
+            return Ok(Launch {
+                program: ov.program,
+                args: ov.args,
+                env: Vec::new(),
+                options: ov.init_options,
+            });
         }
         let Some(program) = resolve_binary(server_id, self.config.paths.as_ref(), None) else {
             return Err(LspError::BinaryNotFound {
@@ -291,6 +320,11 @@ impl LspManager {
             .iter()
             .map(OsString::from)
             .collect();
-        Ok((program, args, None))
+        Ok(Launch {
+            program,
+            args,
+            env: Vec::new(),
+            options: None,
+        })
     }
 }

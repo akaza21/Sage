@@ -28,8 +28,17 @@ pub(crate) struct OpenDoc {
     pub(crate) version: i32,
 }
 
+pub(crate) struct Launch {
+    pub(crate) program: PathBuf,
+    pub(crate) args: Vec<OsString>,
+    pub(crate) env: Vec<(OsString, OsString)>,
+    pub(crate) options: Option<Value>,
+}
+
 pub(crate) struct ServerEntry {
     pub(crate) client: std::sync::Arc<LspClient>,
+    pub(crate) project_allowed: bool,
+    pub(crate) hidden_since: Option<Instant>,
     pub(crate) last_used_seq: u64,
     pub(crate) open_docs: HashMap<String, OpenDoc>,
     pub(crate) last_tab_closed_at: Option<Instant>,
@@ -217,6 +226,10 @@ pub enum LspEvent {
     },
     ServerStarted {
         key: ServerKey,
+    },
+    ServerNotStarted {
+        key: ServerKey,
+        reason: String,
     },
     ServerStopped {
         key: ServerKey,
