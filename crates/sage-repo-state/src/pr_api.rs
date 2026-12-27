@@ -189,7 +189,7 @@ impl RepoStateService {
 
     /// Fetches linked pull requests whose TTL or backoff has passed.
     pub fn refresh_due_pull_requests(&self) {
-        pr_refresh::refresh_due(self.inner(), usize::MAX, false);
+        pr_refresh::refresh_due(self.inner(), MAX_BATCHES_PER_TICK, false);
     }
 
     /// Re-asks for the current branch's pull requests at once (after a push), plus due links.
@@ -201,6 +201,7 @@ impl RepoStateService {
 
     /// Re-fetches every linked pull request and the branch query (Refresh button).
     pub fn refresh_all_pull_requests(&self) {
+        self.inner().forge.expire_unready(now_millis());
         pr_refresh::refresh_due(self.inner(), usize::MAX, true);
     }
 
@@ -247,6 +248,11 @@ impl RepoStateService {
         self.inner().forge.status(host)
     }
 
+    /// The project currently subscribed for branch pull requests, if any.
+    pub fn subscribed_branch_project(&self) -> Option<String> {
+        self.inner().prs.lock().branch_desired_project.clone()
+    }
+
     /// Shows `project_id`'s current-branch pull requests while subscribed
     /// (`None` unsubscribes). The query rides the next batched window.
     pub fn subscribe_branch_pull_requests(&self, project_id: Option<&str>) {
@@ -254,6 +260,7 @@ impl RepoStateService {
         let (generation, was_subscribed) = {
             let mut state = inner.prs.lock();
             state.branch_sub_gen = state.branch_sub_gen.wrapping_add(1);
+            state.branch_desired_project = project_id.map(str::to_owned);
             let was_subscribed = state.branch.is_some();
             if project_id.is_none() {
                 state.branch = None;
@@ -272,6 +279,7 @@ impl RepoStateService {
         let snapshot = self.snapshot(&project_id);
         self.inner().runtime.spawn_blocking(move || {
             let target = snapshot.and_then(|snap| branch_target(&inner, &snap));
+            let has_target = target.is_some();
             let changed = {
                 let mut state = inner.prs.lock();
                 if state.branch_sub_gen != generation {
@@ -288,8 +296,10 @@ impl RepoStateService {
             };
             if changed {
                 inner.emit(RepoStateEvent::PullRequestsChanged);
+                if has_target {
+                    pr_refresh::refresh_due(&inner, MAX_BATCHES_PER_TICK, false);
+                }
             }
-            pr_refresh::refresh_due(&inner, usize::MAX, false);
         });
     }
 }

@@ -1,3 +1,8 @@
+#![allow(
+    dead_code,
+    reason = "shared helpers are selectively used across integration test binaries"
+)]
+
 use std::time::{Duration, Instant};
 
 use gpui::{Modifiers, VisualTestContext};

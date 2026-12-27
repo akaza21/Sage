@@ -2,14 +2,15 @@
 //! and Done/Undo archive transitions.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use gpui::{App, Context, Entity};
-use sage_domain::project::ProjectSummary;
 use sage_domain::resource::ResourceRef;
 use sage_host_protocol::id::RemotePath;
 use sage_repo_state::RefreshReason;
 
 mod clone_repository;
+mod project_switch;
 mod remote_folders;
 
 pub use clone_repository::prompt_clone_folder;
@@ -159,27 +160,72 @@ impl WorkbenchState {
         cx.notify();
     }
 
+    pub fn open_new_folder_async(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        let (from_surface, attach_private, shown) = self.open_folder_context();
+        let host_id = self.active_host_id();
+        if host_id.is_remote() {
+            let Ok(remote_folder) = RemotePath::new(folder.to_string_lossy().into_owned()) else {
+                self.push_toast("Open folder failed: invalid folder path.", true);
+                cx.notify();
+                return;
+            };
+            self.spawn_remote_open_folder(
+                host_id,
+                remote_folder,
+                folder.display().to_string(),
+                from_surface,
+                cx,
+            );
+            return;
+        }
+        self.project_switch_gen = self.project_switch_gen.wrapping_add(1);
+        let generation = self.project_switch_gen;
+        let rt = self.runtime.clone();
+        let ticket = Arc::new(rt.begin_project_switch());
+        let ticket_bg = Arc::clone(&ticket);
+        let attach = attach_private.clone();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let _keep_in_flight = ticket;
+            let folder_bg = folder.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    rt.open_folder_if_current(&folder_bg, attach.as_deref(), &ticket_bg)
+                })
+                .await;
+            let _ = this.update(cx, |state, cx| {
+                if state.project_switch_gen == generation
+                    && let Some(res) = result.transpose()
+                {
+                    state.finish_open_new_folder(
+                        &folder,
+                        from_surface,
+                        attach_private,
+                        shown.as_deref(),
+                        res,
+                        cx,
+                    );
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     pub(crate) fn open_new_folder(
         &mut self,
         folder: &Path,
         cx: &mut Context<Self>,
     ) -> Option<String> {
-        let from_surface = self.window_mode == WorkbenchWindowMode::Surface;
-        let attach_private = (!from_surface && self.is_active_project_private())
-            .then(|| self.active_chat_id.clone())
-            .flatten()
-            .filter(|cid| {
-                self.chat_pages
-                    .get(cid)
-                    .is_none_or(|l| l.page.sessions.as_slice().is_empty())
-            });
-        cx.notify();
+        let (from_surface, attach_private, shown) = self.open_folder_context();
         let host_id = self.active_host_id();
-        let Ok(remote_folder) = RemotePath::new(folder.to_string_lossy().into_owned()) else {
-            self.push_toast("Open folder failed: invalid folder path.", true);
-            return None;
-        };
         if host_id.is_remote() {
+            let Ok(remote_folder) = RemotePath::new(folder.to_string_lossy().into_owned()) else {
+                self.push_toast("Open folder failed: invalid folder path.", true);
+                cx.notify();
+                return None;
+            };
             self.spawn_remote_open_folder(
                 host_id,
                 remote_folder,
@@ -189,21 +235,64 @@ impl WorkbenchState {
             );
             return None;
         }
-        let shown = self.active_project.as_ref().map(|p| p.id.clone());
-        let snap = match self.runtime.create_project_for_host(host_id, remote_folder) {
-            Ok(snap) => snap,
+        self.project_switch_gen = self.project_switch_gen.wrapping_add(1);
+        cx.notify();
+        let ticket = self.runtime.begin_project_switch();
+        let result = self
+            .runtime
+            .open_folder_if_current(folder, attach_private.as_deref(), &ticket)
+            .transpose()?;
+        self.finish_open_new_folder(
+            folder,
+            from_surface,
+            attach_private,
+            shown.as_deref(),
+            result,
+            cx,
+        )
+    }
+
+    fn open_folder_context(&self) -> (bool, Option<String>, Option<String>) {
+        let from_surface = self.window_mode == WorkbenchWindowMode::Surface;
+        let attach_private = (!from_surface && self.is_active_project_private())
+            .then(|| self.active_chat_id.clone())
+            .flatten()
+            .filter(|cid| {
+                self.chat_pages
+                    .get(cid)
+                    .is_none_or(|l| l.page.sessions.as_slice().is_empty())
+            });
+        (
+            from_surface,
+            attach_private,
+            self.active_project.as_ref().map(|p| p.id.clone()),
+        )
+    }
+
+    fn finish_open_new_folder(
+        &mut self,
+        folder: &Path,
+        from_surface: bool,
+        attach_private: Option<String>,
+        shown: Option<&str>,
+        result: sage_core::error::AppResult<(
+            sage_domain::project::BootstrapSnapshot,
+            Option<String>,
+        )>,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
+        let (snap, new_pid) = match result {
+            Ok(res) => res,
             Err(err) => {
                 self.push_toast(format!("Open folder failed: {err}"), true);
                 return None;
             }
         };
-        let new_pid = snap.project.map(|p| p.id);
-        if let (Some(cid), Some(pid)) = (attach_private, new_pid.as_deref()) {
-            let _ = self.runtime.set_private_chat_project(&cid, Some(pid));
-            self.reload_bootstrap_selecting(Some(cid));
-        } else if new_pid != shown {
+        if let (Some(cid), Some(_)) = (attach_private, new_pid.as_deref()) {
+            self.apply_bootstrap_snapshot_with_cx(snap, Some(cid), cx);
+        } else if new_pid.as_deref() != shown {
             self.active_chat_id = None;
-            self.reload_bootstrap();
+            self.apply_bootstrap_snapshot_with_cx(snap, None, cx);
         }
         if from_surface {
             self.choose_new_thread_project(new_pid.as_deref(), cx);
@@ -212,104 +301,6 @@ impl WorkbenchState {
         }
         self.push_toast(format!("Opened {}", folder.display()), false);
         new_pid
-    }
-
-    pub fn open_project_folder(&mut self, project_id: &str, cx: &mut Context<Self>) {
-        if self.ensure_project_active(project_id, cx) {
-            self.record_current_nav_entry();
-            cx.notify();
-        }
-    }
-
-    pub(super) fn ensure_project_active(
-        &mut self,
-        project_id: &str,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        self.ensure_project_active_selecting(project_id, None, cx)
-    }
-
-    pub(super) fn ensure_project_active_selecting(
-        &mut self,
-        project_id: &str,
-        preferred_chat_id: Option<String>,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self
-            .active_project
-            .as_ref()
-            .is_some_and(|p| p.id == project_id)
-        {
-            return true;
-        }
-        let host_id = self.active_host_id();
-        if host_id.is_remote() {
-            let summary = self
-                .all_chat_containers()
-                .find(|p| p.id == project_id)
-                .map(|p| ProjectSummary {
-                    is_internal: false,
-                    id: p.id.clone(),
-                    name: p.name.clone(),
-                    roots: Vec::new(),
-                })
-                .unwrap_or_else(|| ProjectSummary {
-                    is_internal: false,
-                    id: project_id.to_owned(),
-                    name: project_id.to_owned(),
-                    roots: Vec::new(),
-                });
-            self.active_project = Some(summary);
-            if let Some(pref) = preferred_chat_id.clone() {
-                self.active_chat_id = Some(pref);
-            }
-            self.queue_visible_chat_loads();
-            self.flush_pending_chat_loads(cx);
-            self.spawn_remote_switch_project(host_id, project_id.to_owned(), preferred_chat_id, cx);
-            return true;
-        }
-        match self.runtime.switch_project_for_host(host_id, project_id) {
-            Ok(snap) => {
-                self.apply_bootstrap_snapshot(snap, preferred_chat_id);
-                self.flush_pending_chat_loads(cx);
-                if !self.is_active_project_private() {
-                    self.refresh_repo_state(project_id, RefreshReason::ProjectActivated);
-                }
-                true
-            }
-            Err(err) => {
-                self.push_toast(format!("Switch project failed: {err}"), true);
-                cx.notify();
-                false
-            }
-        }
-    }
-
-    /// Switches to `project_id` first if needed while recording cross-project navigation history.
-    pub fn select_chat_in_project(
-        &mut self,
-        project_id: &str,
-        chat_id: String,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        self.ensure_nav_history_seeded();
-        let switched = self
-            .active_project
-            .as_ref()
-            .is_none_or(|p| p.id != project_id);
-        if !self.ensure_project_active_selecting(project_id, Some(chat_id.clone()), cx) {
-            return false;
-        }
-        if switched {
-            self.record_current_nav_entry();
-            self.mark_chat_read(project_id, &chat_id);
-            self.drain_queued_prompt_if_idle(&chat_id, cx);
-            self.request_composer_focus();
-            cx.notify();
-        } else {
-            self.select_chat(chat_id, cx);
-        }
-        true
     }
 
     pub fn set_done(&mut self, chat_id: &str, done: bool, cx: &mut Context<Self>) {
@@ -322,26 +313,50 @@ impl WorkbenchState {
     }
 
     pub fn restore_last_archived(&mut self, cx: &mut Context<Self>) {
-        if let Some(undo) = self.undo_archive.take() {
-            let host_id = self.host_id_for_chat(&undo.chat_id);
-            if host_id.is_remote() {
-                self.spawn_remote_restore_archived(host_id, undo, cx);
-                return;
-            }
-            match self
-                .runtime
-                .restore_chat_for_host(host_id, &undo.project_id, &undo.chat_id)
-            {
-                Ok(()) => {
-                    self.reload_bootstrap();
-                    self.push_toast(format!("Restored {}", undo.title), false);
-                }
-                Err(err) => {
-                    self.push_toast(format!("Restore failed. {}", err.public_message()), true)
-                }
-            }
-            cx.notify();
+        let Some(undo) = self.undo_archive.take() else {
+            return;
+        };
+        let host_id = self.host_id_for_chat(&undo.chat_id);
+        if host_id.is_remote() {
+            self.spawn_remote_restore_archived(host_id, undo, cx);
+            return;
         }
+        let restore_gen = self.next_archive_restore_gen();
+        let switch_gen = self.project_switch_gen;
+        let started_during_switch = self.runtime.has_project_switch_in_flight();
+        let rt = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    rt.restore_chat(&undo.project_id, &undo.chat_id)?;
+                    rt.bootstrap().map(|snap| (snap, undo.title))
+                })
+                .await;
+            let _ = this.update(cx, |state, cx| {
+                if state.current_archive_restore_gen() != restore_gen {
+                    return;
+                }
+                match res {
+                    Ok((snap, title)) => {
+                        let switch_in_flight = state.runtime.has_project_switch_in_flight();
+                        if !switch_in_flight {
+                            if started_during_switch || state.project_switch_gen != switch_gen {
+                                state.reload_bootstrap_async(None, cx);
+                            } else {
+                                state.apply_bootstrap_snapshot_with_cx(snap, None, cx);
+                            }
+                        }
+                        state.push_toast(format!("Restored {title}"), false);
+                    }
+                    Err(err) => {
+                        state.push_toast(format!("Restore failed. {}", err.public_message()), true)
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Opens a file's diff in the Agent right-pane Changes tab without leaving Agent mode (`S-141`).
@@ -384,33 +399,13 @@ impl WorkbenchState {
         }
     }
 
-    pub fn set_transcript_display(
-        &mut self,
-        prefs: sage_workbench_store::TranscriptDisplayPrefs,
-        cx: &mut Context<Self>,
-    ) {
-        match self.runtime.settings().set_transcript_display_prefs(prefs) {
-            Ok(saved) => self.transcript_display = saved,
-            Err(err) => self.push_toast(
-                format!("Failed to save transcript display setting: {err}"),
-                true,
-            ),
-        }
-        cx.notify();
+    fn next_archive_restore_gen(&mut self) -> u64 {
+        self.async_refresh.archive_restore_gen =
+            self.async_refresh.archive_restore_gen.wrapping_add(1);
+        self.async_refresh.archive_restore_gen
     }
 
-    pub fn set_harness_enabled(
-        &mut self,
-        harness_id: &str,
-        enabled: bool,
-        cx: &mut Context<Self>,
-    ) -> sage_core::error::AppResult<Vec<String>> {
-        let disabled = self
-            .runtime
-            .settings()
-            .set_harness_enabled(harness_id, enabled)?;
-        self.disabled_harnesses = disabled.clone();
-        cx.notify();
-        Ok(disabled)
+    fn current_archive_restore_gen(&self) -> u64 {
+        self.async_refresh.archive_restore_gen
     }
 }

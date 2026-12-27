@@ -1,9 +1,6 @@
 use std::{
-    path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    path::{Component, Path, PathBuf, Prefix},
+    sync::{Arc, mpsc},
 };
 
 use windows_sys::Win32::Storage::FileSystem::{
@@ -12,55 +9,141 @@ use windows_sys::Win32::Storage::FileSystem::{
 
 use super::{
     OVERFLOW_NOTIFY_ACTION, OVERFLOW_RELATIVE_PATH, WorkspaceNotifyError,
+    cancel::{ThreadCounter, WatchCancel},
     overlapped::{
         open_notify_directory, overflow_watch_completion, parse_notify_records,
-        watch_directory_changes,
+        watch_directory_changes_ref,
     },
     reject,
     watch::WatchedFolder,
 };
 
-const NOTIFY_BUFFER_BYTES: usize = 64 * 1024;
+const NOTIFY_BUFFER_BYTES: usize = 512 * 1024;
+const REMOTE_NOTIFY_BUFFER_BYTES: usize = 64 * 1024;
+const ERROR_INVALID_PARAMETER: i32 = 87;
 
-#[repr(C, align(8))]
-struct NotifyBuffer([u8; NOTIFY_BUFFER_BYTES]);
+fn is_unc_path(path: &Path) -> bool {
+    matches!(
+        path.components().next(),
+        Some(Component::Prefix(prefix))
+            if matches!(prefix.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..))
+    )
+}
 
 pub(super) fn spawn_folder_watch(
     _folder: WatchedFolder,
     path: PathBuf,
-    cancelled: Arc<AtomicBool>,
+    cancel: Arc<WatchCancel>,
+    threads: Arc<ThreadCounter>,
+    _incomplete: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     deliver: impl FnMut(String, u32) + Send + 'static,
     failed: impl FnOnce() + Send + 'static,
 ) -> Result<(), WorkspaceNotifyError> {
     let directory_handle =
         open_notify_directory(&path).map_err(|_| reject("notify-substituted"))?;
+    let initial_bytes = if is_unc_path(&path) {
+        REMOTE_NOTIFY_BUFFER_BYTES
+    } else {
+        NOTIFY_BUFFER_BYTES
+    };
+    let (armed_tx, armed_rx) = mpsc::sync_channel::<()>(1);
+    let guard = threads.enter();
+    let thread_cancel = Arc::clone(&cancel);
     std::thread::Builder::new()
         .name("sage-workspace-notify".into())
         .spawn(move || {
-            let result = watch_opened_directory(&cancelled, directory_handle, deliver);
-            if result.is_err() && !cancelled.load(Ordering::Acquire) {
+            let _guard = guard;
+            let result = watch_opened_directory_with_fallback(
+                &thread_cancel,
+                &directory_handle,
+                initial_bytes,
+                armed_tx,
+                deliver,
+            );
+            if result.is_err() && !thread_cancel.is_cancelled() {
                 failed();
             }
         })
-        .map(|_| ())
-        .map_err(|_| reject("notify-substituted"))
+        .map_err(|_| reject("notify-substituted"))?;
+    if armed_rx.recv().is_err() && !cancel.is_cancelled() {
+        return Err(reject("notify-substituted"));
+    }
+    Ok(())
 }
 
+fn watch_opened_directory_with_fallback(
+    cancel: &WatchCancel,
+    directory_handle: &std::fs::File,
+    initial_bytes: usize,
+    armed_tx: mpsc::SyncSender<()>,
+    mut deliver: impl FnMut(String, u32),
+) -> std::io::Result<()> {
+    let mut armed = Some(armed_tx);
+    match watch_with_buffer(
+        cancel,
+        directory_handle,
+        initial_bytes,
+        &mut armed,
+        &mut deliver,
+    ) {
+        Err(err)
+            if initial_bytes > REMOTE_NOTIFY_BUFFER_BYTES
+                && err.raw_os_error() == Some(ERROR_INVALID_PARAMETER)
+                && !cancel.is_cancelled() =>
+        {
+            watch_with_buffer(
+                cancel,
+                directory_handle,
+                REMOTE_NOTIFY_BUFFER_BYTES,
+                &mut armed,
+                &mut deliver,
+            )
+        }
+        other => other,
+    }
+}
+
+#[cfg(test)]
 fn watch_opened_directory(
-    cancelled: &AtomicBool,
+    cancel: &WatchCancel,
     directory_handle: std::fs::File,
     mut deliver: impl FnMut(String, u32),
 ) -> std::io::Result<()> {
-    let mut buffer = Box::new(NotifyBuffer([0; NOTIFY_BUFFER_BYTES]));
+    let mut armed = None;
+    watch_with_buffer(
+        cancel,
+        &directory_handle,
+        NOTIFY_BUFFER_BYTES,
+        &mut armed,
+        &mut deliver,
+    )
+}
+
+fn watch_with_buffer(
+    cancel: &WatchCancel,
+    directory_handle: &std::fs::File,
+    buffer_bytes: usize,
+    armed: &mut Option<mpsc::SyncSender<()>>,
+    deliver: &mut impl FnMut(String, u32),
+) -> std::io::Result<()> {
+    let mut aligned = vec![0_u64; buffer_bytes / std::mem::size_of::<u64>()];
+    // SAFETY: `aligned` is a heap-allocated `u64` slice of `buffer_bytes` bytes
+    // with 8-byte alignment, which exceeds `ReadDirectoryChangesW`'s 4-byte requirement.
+    let buffer =
+        unsafe { std::slice::from_raw_parts_mut(aligned.as_mut_ptr().cast::<u8>(), buffer_bytes) };
     let notify_filter =
         FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE;
-    watch_directory_changes(
+    watch_directory_changes_ref(
         directory_handle,
-        &mut buffer.0,
+        buffer,
         true,
         notify_filter,
-        cancelled,
-        || {},
+        cancel,
+        || {
+            if let Some(tx) = armed.take() {
+                let _ = tx.send(());
+            }
+        },
         |completion, buf| {
             if completion.cancelled {
                 return Ok(false);
@@ -133,14 +216,14 @@ mod tests {
     #[test]
     fn workspace_root_watch_reports_create_then_cancels() {
         let directory = TestTempDir::new("sage-workspace-notify");
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let (notices, received) = mpsc::channel();
+        let cancel = Arc::new(WatchCancel::new());
+        let (notices, received) = mpsc::sync_channel(64);
         let worker = std::thread::spawn({
             let directory = directory.to_path_buf();
-            let cancelled = Arc::clone(&cancelled);
+            let cancel = Arc::clone(&cancel);
             move || {
                 let handle = open_notify_directory(&directory)?;
-                watch_opened_directory(&cancelled, handle, |relative, action| {
+                watch_opened_directory(&cancel, handle, |relative, action| {
                     let _ = notices.send((relative, action));
                 })
             }
@@ -154,7 +237,7 @@ mod tests {
         });
         assert!(saw_notice, "a created file is reported");
 
-        cancelled.store(true, Ordering::Release);
+        cancel.cancel();
         worker.join().unwrap().expect("a cancelled watch succeeds");
     }
 }

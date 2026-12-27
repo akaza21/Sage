@@ -77,10 +77,7 @@ impl WorkbenchState {
                                 state.select_chat_in_project(&to, chat_id, cx);
                             }
                             (None, Some(project)) => {
-                                match state.runtime.switch_project_for_host(host_id, &project) {
-                                    Ok(unmoved) => state.apply_bootstrap_snapshot(unmoved, None),
-                                    Err(_) => state.reload_bootstrap(),
-                                }
+                                state.switch_project_async_or_bootstrap(&project, cx);
                             }
                             (active, _) => state.reload_bootstrap_selecting(active),
                         }

@@ -1,11 +1,11 @@
 pub mod arena;
 mod build;
+mod cache;
 pub mod query;
 mod score;
 mod walker;
 
 use std::{
-    path::PathBuf,
     sync::{
         Arc, Mutex, MutexGuard, TryLockError,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -18,90 +18,14 @@ use walker::on_walker;
 
 use crate::{file_walk::MAX_WORKSPACE_FILES, ignore_rules::IgnoreRules, path_glob::PathGlobs};
 
-use arena::PathArena;
 use build::Walk;
+use cache::{DEFAULT_IDLE_EVICT_AFTER, IndexedRoot, ProjectIndex, Slot};
+pub use cache::{IndexInputs, MAX_CACHED_INDEX_BYTES, MAX_CACHED_INDEX_PROJECTS};
 
 const MAX_INDEXED_FILES: usize = MAX_WORKSPACE_FILES as usize;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct IndexInputs {
-    pub project_id: String,
-    pub roots: Vec<(String, PathBuf)>,
-    pub use_ignore_files: bool,
-    pub files_exclude: Vec<String>,
-    pub global_excludes: Option<PathBuf>,
-}
-
-struct IndexedRoot {
-    root_id: String,
-    arena: PathArena,
-    truncated: bool,
-}
-
-struct ProjectIndex {
-    inputs: IndexInputs,
-    roots: Vec<IndexedRoot>,
-    session: u64,
-}
-
-impl ProjectIndex {
-    fn files(&self) -> usize {
-        self.roots.iter().map(|root| root.arena.len()).sum()
-    }
-
-    fn heap_bytes(&self) -> usize {
-        self.roots.iter().map(|root| root.arena.heap_bytes()).sum()
-    }
-
-    fn truncated(&self) -> bool {
-        self.roots.iter().any(|root| root.truncated)
-    }
-}
-
-struct Slot {
-    index: Option<Arc<ProjectIndex>>,
-    refreshing: bool,
-    epoch: u64,
-    forgotten: Vec<(String, u64)>,
-    focus: Option<(String, u64)>,
-    walks: Vec<(String, Arc<AtomicBool>)>,
-}
-
-impl Slot {
-    fn forgotten_since(&self, project_id: &str, ticket: Ticket) -> bool {
-        self.forgotten
-            .iter()
-            .any(|(id, epoch)| id == project_id && *epoch > ticket.0)
-            || self
-                .focus
-                .as_ref()
-                .is_some_and(|(id, epoch)| id != project_id && *epoch > ticket.0)
-    }
-
-    fn stop_walks(&self, which: impl Fn(&str) -> bool) {
-        for (id, stop) in &self.walks {
-            if which(id) {
-                stop.store(true, Ordering::Release);
-            }
-        }
-    }
-
-    fn begin(&mut self, project_id: &str, refresh: bool) -> Walking {
-        let stop = Arc::new(AtomicBool::new(false));
-        self.walks.push((project_id.to_owned(), Arc::clone(&stop)));
-        Walking { stop, refresh }
-    }
-}
-
 struct Walking {
     stop: Arc<AtomicBool>,
-    refresh: bool,
-}
-
-impl Walking {
-    fn stopped(&self) -> bool {
-        self.stop.load(Ordering::Acquire)
-    }
 }
 
 impl Drop for Walking {
@@ -109,26 +33,17 @@ impl Drop for Walking {
         let mut slot = lock(&INDEX);
         slot.walks
             .retain(|(_, stop)| !Arc::ptr_eq(stop, &self.stop));
-        if self.refresh {
-            slot.refreshing = false;
-        }
     }
 }
 
-static INDEX: Mutex<Slot> = Mutex::new(Slot {
-    index: None,
-    refreshing: false,
-    epoch: 0,
-    forgotten: Vec::new(),
-    focus: None,
-    walks: Vec::new(),
-});
+static INDEX: Mutex<Slot> = Mutex::new(Slot::new());
 static BUILDING: Mutex<()> = Mutex::new(());
 static LATEST_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 const WALKER_WAIT: Duration = Duration::from_secs(2);
 const WAIT_CHECK: Duration = Duration::from_millis(5);
 const TRIM_FROM: usize = 1 << 20;
+const MAX_CANCELLED_WALK_RETRIES: usize = 8;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     sage_core::sync::lock(mutex)
@@ -141,42 +56,70 @@ pub fn ticket() -> Ticket {
     Ticket(lock(&INDEX).epoch)
 }
 
+fn begin_walk(slot: &mut Slot, project_id: &str) -> Walking {
+    let stop = Arc::new(AtomicBool::new(false));
+    slot.walks.push((project_id.to_owned(), Arc::clone(&stop)));
+    Walking { stop }
+}
+
 pub fn forget_project(project_id: &str) {
-    const MAX_FORGOTTEN_PROJECTS: usize = 32;
     let mut slot = lock(&INDEX);
-    slot.epoch += 1;
-    let epoch = slot.epoch;
-    match slot.forgotten.iter_mut().find(|(id, _)| id == project_id) {
-        Some(entry) => entry.1 = epoch,
-        None => {
-            if slot.forgotten.len() >= MAX_FORGOTTEN_PROJECTS {
-                slot.forgotten.remove(0);
-            }
-            slot.forgotten.push((project_id.to_owned(), epoch));
-        }
-    }
+    slot.note_forgotten(project_id);
     slot.stop_walks(|id| id == project_id);
-    let dropped = slot
-        .index
-        .take_if(|index| index.inputs.project_id == project_id);
+    let dropped = slot.take_project(project_id);
     drop(slot);
     if let Some(index) = dropped {
         free_on_walker(index);
     }
 }
 
+/// Drops a project's cached index when watcher events create, delete, or overflow paths,
+/// so the next Quick Open rebuilds from disk while clean projects serve in <1ms.
+pub fn invalidate_project(project_id: &str) {
+    let mut slot = lock(&INDEX);
+    slot.stop_walks(|id| id == project_id);
+    let dropped = slot.take_project(project_id);
+    drop(slot);
+    if let Some(index) = dropped {
+        free_on_walker(index);
+    }
+}
+
+/// Updates whether `project_id` has an active, healthy workspace watcher.
+/// Unwatched projects expire after `UNWATCHED_TTL` even while Quick Open stays active.
+pub fn set_watched(project_id: &str, watched: bool) {
+    lock(&INDEX).set_watched(project_id, watched);
+}
+
+/// Clears all watched-project markers on watcher shutdown.
+pub fn clear_watched() {
+    lock(&INDEX).watched.clear();
+}
+
+/// Marks `project_id` as the active focus while retaining up to `MAX_CACHED_INDEX_PROJECTS`
+/// recently used indexes in the LRU cache.
 pub fn focus_project(project_id: &str) {
     let mut slot = lock(&INDEX);
     slot.epoch += 1;
     slot.focus = Some((project_id.to_owned(), slot.epoch));
     slot.stop_walks(|id| id != project_id);
-    let dropped = slot
-        .index
-        .take_if(|index| index.inputs.project_id != project_id);
-    drop(slot);
-    if let Some(index) = dropped {
+    let _ = slot.touch_project(project_id, Instant::now());
+}
+
+pub fn evict_if_idle(now: Instant) -> usize {
+    evict_if_idle_after(now, DEFAULT_IDLE_EVICT_AFTER)
+}
+
+pub fn evict_if_idle_after(now: Instant, max_idle: Duration) -> usize {
+    let evicted = {
+        let mut slot = lock(&INDEX);
+        slot.evict_idle(now, max_idle)
+    };
+    let count = evicted.len();
+    for index in evicted {
         free_on_walker(index);
     }
+    count
 }
 
 fn claim_generation(generation: Option<u64>) -> bool {
@@ -195,27 +138,26 @@ pub struct Readied {
 
 fn ready(
     inputs: &IndexInputs,
-    session: u64,
     generation: Option<u64>,
     ticket: Ticket,
 ) -> Option<(Arc<ProjectIndex>, Readied)> {
     let started = Instant::now();
-    let readied = |index, built, refreshing| {
+    let readied = |index, built| {
         let took = started.elapsed();
         Some((
             index,
             Readied {
                 built,
-                refreshing,
+                refreshing: false,
                 took,
             },
         ))
     };
-    if let Some((index, refreshing)) = current(inputs, session) {
-        return readied(index, false, refreshing);
+    if let Some(index) = current(inputs) {
+        return readied(index, false);
     }
     let wanted =
-        || !superseded(generation) && !lock(&INDEX).forgotten_since(&inputs.project_id, ticket);
+        || !superseded(generation) && !lock(&INDEX).forgotten_since(&inputs.project_id, ticket.0);
     let _building = loop {
         match BUILDING.try_lock() {
             Ok(building) => break building,
@@ -224,75 +166,95 @@ fn ready(
             Err(TryLockError::WouldBlock) => return None,
         }
     };
-    if let Some((index, refreshing)) = current(inputs, session) {
-        return readied(index, false, refreshing);
+    if let Some(index) = current(inputs) {
+        return readied(index, false);
     }
-    let (walking, old) = {
-        let mut slot = lock(&INDEX);
-        if slot.forgotten_since(&inputs.project_id, ticket) {
+    let mut retries = 0;
+    loop {
+        let (walking, old) = {
+            let mut slot = lock(&INDEX);
+            if superseded(generation) || slot.forgotten_since(&inputs.project_id, ticket.0) {
+                return None;
+            }
+            slot.stop_walks(|_| true);
+            let old = slot.take_project(&inputs.project_id);
+            (begin_walk(&mut slot, &inputs.project_id), old)
+        };
+        if let Some(old) = old {
+            free_on_walker(old);
+        }
+        let built = walk(inputs, &walking.stop);
+        let mut retry = false;
+        let outcome = {
+            let mut slot = lock(&INDEX);
+            let cancelled = walking.stop.load(Ordering::Acquire);
+            slot.walks
+                .retain(|(_, stop)| !Arc::ptr_eq(stop, &walking.stop));
+            if cancelled {
+                if let Some(partial) = built {
+                    free_on_walker(Arc::new(partial));
+                }
+                retry =
+                    !superseded(generation) && !slot.forgotten_since(&inputs.project_id, ticket.0);
+                None
+            } else if slot.forgotten_since(&inputs.project_id, ticket.0) {
+                if let Some(unused) = built {
+                    free_on_walker(Arc::new(unused));
+                }
+                None
+            } else if let Some(built) = built {
+                let index = Arc::new(built);
+                let evicted = slot.insert_project(Arc::clone(&index), Instant::now());
+                Some((index, evicted))
+            } else {
+                None
+            }
+        };
+        drop(walking);
+        if let Some((index, evicted)) = outcome {
+            for old in evicted {
+                free_on_walker(old);
+            }
+            return readied(index, true);
+        }
+        retries += 1;
+        if !retry || retries >= MAX_CANCELLED_WALK_RETRIES {
             return None;
         }
-        slot.stop_walks(|_| true);
-        (slot.begin(&inputs.project_id, false), slot.index.take())
-    };
-    if let Some(old) = old {
-        free_on_walker(old);
     }
-    let built = walk(inputs, session, &walking.stop);
-    drop(walking);
-    let index = Arc::new(built?);
-    let mut slot = lock(&INDEX);
-    if slot.forgotten_since(&inputs.project_id, ticket) {
-        return None;
-    }
-    slot.index = Some(Arc::clone(&index));
-    drop(slot);
-    readied(index, true, false)
 }
 
-fn current(inputs: &IndexInputs, session: u64) -> Option<(Arc<ProjectIndex>, bool)> {
-    let mut slot = lock(&INDEX);
-    let index = slot.index.clone().filter(|index| &index.inputs == inputs)?;
-    if index.session == session || slot.refreshing {
-        return Some((index, slot.refreshing));
-    }
-    slot.refreshing = true;
-    let walking = slot.begin(&inputs.project_id, true);
-    drop(slot);
-    let queued = refresh_in_background(Arc::clone(&index), session, walking);
-    Some((index, queued))
-}
-
-fn refresh_in_background(current: Arc<ProjectIndex>, session: u64, walking: Walking) -> bool {
-    on_walker(Box::new(move || {
-        let inputs = current.inputs.clone();
-        let fresh = build_index(&inputs, session, Some(&current), &walking.stop);
-        drop(current);
-        let large = fresh.heap_bytes() >= TRIM_FROM;
+fn current(inputs: &IndexInputs) -> Option<Arc<ProjectIndex>> {
+    let now = Instant::now();
+    let stale = {
         let mut slot = lock(&INDEX);
-        let replaced = if !walking.stopped()
-            && slot
-                .index
-                .as_ref()
-                .is_some_and(|index| index.inputs == inputs)
-        {
-            slot.index.replace(Arc::new(fresh))
+        let pos = slot
+            .projects
+            .iter()
+            .position(|entry| &entry.index.inputs == inputs)?;
+        if slot.is_stale(&slot.projects[pos], now) {
+            Some(slot.projects.remove(pos).index)
         } else {
-            None
-        };
-        drop(slot);
-        drop(walking);
-        drop(replaced);
-        large
-    }))
+            let pos = slot
+                .touch_project(&inputs.project_id, now)
+                .expect("project exists");
+            return Some(Arc::clone(&slot.projects[pos].index));
+        }
+    };
+    if let Some(index) = stale {
+        free_on_walker(index);
+    }
+    None
 }
 
-fn walk(inputs: &IndexInputs, session: u64, stop: &Arc<AtomicBool>) -> Option<ProjectIndex> {
+fn walk(inputs: &IndexInputs, stop: &Arc<AtomicBool>) -> Option<ProjectIndex> {
     let build = {
         let (inputs, stop) = (inputs.clone(), Arc::clone(stop));
-        move |done: mpsc::SyncSender<ProjectIndex>| {
-            let index = build_index(&inputs, session, None, &stop);
-            let large = index.heap_bytes() >= TRIM_FROM;
+        move |done: mpsc::SyncSender<Option<ProjectIndex>>| {
+            let index = build_index(&inputs, &stop);
+            let large = index
+                .as_ref()
+                .is_some_and(|idx| idx.heap_bytes() >= TRIM_FROM);
             let _ = done.send(index);
             large
         }
@@ -309,8 +271,10 @@ fn walk(inputs: &IndexInputs, session: u64, stop: &Arc<AtomicBool>) -> Option<Pr
     let fallback_at = Instant::now() + if queued { WALKER_WAIT } else { Duration::ZERO };
     loop {
         match built.recv_timeout(WAIT_CHECK) {
-            Ok(index) => return Some(index),
-            Err(mpsc::RecvTimeoutError::Disconnected) => return None,
+            Ok(Some(index)) => {
+                return (!stop.load(Ordering::Acquire)).then_some(index);
+            }
+            Ok(None) | Err(mpsc::RecvTimeoutError::Disconnected) => return None,
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
         if stop.load(Ordering::Acquire) {
@@ -326,7 +290,7 @@ fn walk(inputs: &IndexInputs, session: u64, stop: &Arc<AtomicBool>) -> Option<Pr
                     build(done);
                 });
             if spawned.is_err() {
-                return Some(build_index(inputs, session, None, stop));
+                return build_index(inputs, stop);
             }
         }
     }
@@ -340,27 +304,23 @@ fn free_on_walker(index: Arc<ProjectIndex>) {
     }));
 }
 
-fn build_index(
-    inputs: &IndexInputs,
-    session: u64,
-    previous: Option<&ProjectIndex>,
-    stop: &AtomicBool,
-) -> ProjectIndex {
-    build_index_within(inputs, session, previous, MAX_INDEXED_FILES, stop)
+fn build_index(inputs: &IndexInputs, stop: &AtomicBool) -> Option<ProjectIndex> {
+    build_index_within(inputs, MAX_INDEXED_FILES, stop)
 }
 
 fn build_index_within(
     inputs: &IndexInputs,
-    session: u64,
-    previous: Option<&ProjectIndex>,
     limit: usize,
     stop: &AtomicBool,
-) -> ProjectIndex {
+) -> Option<ProjectIndex> {
     let excluded = PathGlobs::new(&inputs.files_exclude);
     let count = inputs.roots.len();
     let mut used = 0;
     let mut roots = Vec::with_capacity(count);
     for (position, (root_id, root)) in inputs.roots.iter().enumerate() {
+        if stop.load(Ordering::Acquire) {
+            return None;
+        }
         let rules = IgnoreRules::load(
             root,
             inputs.use_ignore_files,
@@ -371,11 +331,9 @@ fn build_index_within(
             excluded: &excluded,
             stop,
             room: (limit - used) / (count - position),
-            expect: previous
-                .and_then(|index| index.roots.iter().find(|old| &old.root_id == root_id))
-                .map_or((0, 0), |old| (old.arena.len(), old.arena.text_len())),
+            expect: (0, 0),
         }
-        .run(root);
+        .run(root)?;
         used += walked.arena.len();
         roots.push(IndexedRoot {
             root_id: root_id.clone(),
@@ -383,9 +341,8 @@ fn build_index_within(
             truncated: walked.truncated,
         });
     }
-    ProjectIndex {
+    (!stop.load(Ordering::Acquire)).then(|| ProjectIndex {
         inputs: inputs.clone(),
         roots,
-        session,
-    }
+    })
 }

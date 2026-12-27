@@ -59,6 +59,30 @@ impl Listed {
             }
         }
     }
+
+    fn read_with_refs(
+        mut self,
+        runtime: &BackendRuntime,
+        repository: &Repository,
+        refs: &[u8],
+        count: usize,
+    ) -> AppResult<Self> {
+        let page = runtime.commit_graph_with_refs(
+            &repository.project_id,
+            &repository.root_id,
+            refs,
+            count,
+        )?;
+        for commit in page.commits {
+            let lanes = self.lanes.place(&commit);
+            self.commits.push(ListedCommit { commit, lanes });
+        }
+        self.next = page.next;
+        if self.next.is_some() && self.commits.len() < count {
+            return self.read(runtime, repository, count);
+        }
+        Ok(self)
+    }
 }
 
 pub(super) struct ShownCommit {
@@ -92,7 +116,7 @@ pub(super) struct CommitGraph {
     pub(super) state: Entity<WorkbenchState>,
     pub(super) open: bool,
     pub(super) repository: Option<Repository>,
-    git_revision: Option<u64>,
+    ref_stamp: Option<u64>,
     refs: Option<Arc<[u8]>>,
     pub(super) commits: Vec<ListedCommit>,
     lanes: OpenLanes,
@@ -118,7 +142,7 @@ impl CommitGraph {
             state,
             open: true,
             repository: None,
-            git_revision: None,
+            ref_stamp: None,
             refs: None,
             commits: Vec::new(),
             lanes: OpenLanes::default(),
@@ -160,13 +184,16 @@ impl CommitGraph {
                 root_id: repositories(roots).next()?.root_id.clone(),
             })
         });
-        let revision = Some(state.git_revision);
+        let ref_stamp = repository
+            .as_ref()
+            .and_then(|repo| state.runtime.repo_state().ref_stamp(&repo.project_id));
         if repository != self.repository {
+            self.ref_stamp = ref_stamp;
             self.show_repository(repository, cx);
-        } else if revision != self.git_revision {
+        } else if ref_stamp != self.ref_stamp {
+            self.ref_stamp = ref_stamp;
             self.look_for_news(false, cx);
         }
-        self.git_revision = revision;
     }
 
     pub(super) fn show_repository(
@@ -200,7 +227,8 @@ impl CommitGraph {
                     if known.is_some_and(|known| *known == *refs) {
                         return Ok(None);
                     }
-                    let listed = Listed::default().read(&runtime, &repository, count)?;
+                    let listed =
+                        Listed::default().read_with_refs(&runtime, &repository, &refs, count)?;
                     AppResult::Ok(Some((refs, listed)))
                 })
                 .await;

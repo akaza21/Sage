@@ -132,6 +132,7 @@ impl BackendRuntime {
             repo_state.refresh_git_on_file_changes(refresh_on_file_changes);
             repo_state.watch_project(project_id);
         } else {
+            self.inner.engine.repo_state().watch_project(None);
             let (rt, pid) = (self.clone(), project_id.map(str::to_owned));
             self.tokio_handle().spawn(async move {
                 let _ = rt

@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
 use sage_voice::{
@@ -36,6 +36,10 @@ use super::BackendEvent;
 const ANNOTATION_VOICE_WIRE_PREFIX: &str = "\x1fannotation:";
 #[cfg(windows)]
 const DATABASE_CLOSE_LIMIT: Duration = Duration::from_secs(1);
+
+static QUIT_SETTINGS_FLUSHES: Mutex<Vec<fn(&sage_workbench_store::SettingsStore)>> =
+    Mutex::new(Vec::new());
+static ACTIVE_TOAST_RUNTIME: Mutex<Option<Weak<super::RuntimeInner>>> = Mutex::new(None);
 
 #[cfg(windows)]
 pub(crate) fn shutdown_limit() -> Duration {
@@ -363,9 +367,34 @@ impl super::BackendRuntime {
         self.inner.voice.stop_dictation(flush);
     }
 
+    pub(crate) fn register_settings_quit_flush(flush: fn(&sage_workbench_store::SettingsStore)) {
+        let mut flushes = lock_or_recover(&QUIT_SETTINGS_FLUSHES);
+        if !flushes.iter().any(|&f| std::ptr::fn_addr_eq(f, flush)) {
+            flushes.push(flush);
+        }
+    }
+
+    pub(crate) fn set_active_toast_runtime(runtime: &Self) {
+        *lock_or_recover(&ACTIVE_TOAST_RUNTIME) = Some(Arc::downgrade(&runtime.inner));
+    }
+
+    pub(crate) fn emit_active_toast(message: String, is_error: bool) {
+        if let Some(inner) = lock_or_recover(&ACTIVE_TOAST_RUNTIME)
+            .as_ref()
+            .and_then(Weak::upgrade)
+        {
+            let _ = inner.events.send(BackendEvent::Toast { message, is_error });
+        }
+    }
+
     pub fn shutdown_background_workers(&self) {
         self.cancel_voice_download();
         self.inner.voice.free_all_workers();
+        let flushes = lock_or_recover(&QUIT_SETTINGS_FLUSHES).clone();
+        let settings = self.settings().clone();
+        for flush in flushes {
+            flush(&settings);
+        }
         self.inner.remote_hosts.shutdown_all();
         self.inner.engine.shutdown_blocking();
     }

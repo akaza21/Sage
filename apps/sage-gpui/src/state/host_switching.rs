@@ -67,6 +67,7 @@ impl WorkbenchState {
                 self.activate_repo_state();
             }
             HostId::Remote(iid) => {
+                self.runtime.engine().repo_state().watch_project(None);
                 if self.runtime.is_remote_host_connected(iid) {
                     self.spawn_remote_resync(iid, cx);
                 } else {

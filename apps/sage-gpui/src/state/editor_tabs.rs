@@ -1,5 +1,6 @@
 //! Bounded Editor tab strip (`File | Diff | Settings | Welcome | Review`) and `EditorReviewState` bridge.
 
+mod mru;
 mod pages;
 
 use gpui::Context;
@@ -91,6 +92,7 @@ impl WorkbenchState {
 
     pub(super) fn activate_resource_tab(&mut self, id: String, cx: &mut Context<Self>) {
         self.active_editor_tab_id = Some(id);
+        self.sync_mru_for(cx.entity_id(), true, cx);
         self.save_editor_tabs_soon(cx);
         self.show_editor_code();
         if self.window_mode == WorkbenchWindowMode::Editor {

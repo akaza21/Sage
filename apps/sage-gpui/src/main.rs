@@ -130,10 +130,22 @@ fn main() {
             cx.on_app_quit(move |_| {
                 let rt = runtime_quit.clone();
                 async move {
+                    rt.repo_state().shutdown_watches();
+                    rt.lsp().shutdown_all_blocking();
                     rt.shutdown_background_workers();
                 }
             })
             .detach();
+            let runtime_idle = runtime.clone();
+            runtime.tokio_handle().spawn(async move {
+                let mut tick = tokio::time::interval(std::time::Duration::from_secs(15));
+                tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                tick.tick().await;
+                loop {
+                    tick.tick().await;
+                    let _ = runtime_idle.lsp().reap_idle_servers().await;
+                }
+            });
             runtime.spawn_harness_discovery();
             state.update(cx, |s, cx| s.start_auto_connect_saved_hosts(cx));
             let weak_state = state.downgrade();

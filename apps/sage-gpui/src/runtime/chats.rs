@@ -1,7 +1,8 @@
 //! Thin delegating facade for projects, chats, artifacts, harness discovery, and overrides.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::MutexGuard;
 
 use sage_acp_core::CustomAcpAgent;
 use sage_acp_protocol::contract::SageChatId;
@@ -11,10 +12,14 @@ use sage_core::artifacts::{
 use sage_core::error::AppResult;
 use sage_domain::chat::{PinChatRequest, RenameChatRequest};
 use sage_domain::project::BootstrapSnapshot;
+use sage_domain::resource::ResourceRef;
 use sage_host_protocol::id::HostId;
 use sage_host_protocol::rpc::{ArtifactOpRequest, HostRequest};
 use sage_ui_model::ChatRailStatusViewModel;
-use sage_workbench_store::{CustomAcpAgentDraft, HarnessOverride};
+use sage_workbench_store::{
+    CustomAcpAgentDraft, EditorBufferStore as _, HarnessOverride, ProjectRegistryStore as _,
+    SavedEditorTabs,
+};
 
 use super::host_router_workspace::remote_unsupported;
 use super::{BackendRuntime, HarnessSignInAction, VerifiedHarnessBinary};
@@ -39,8 +44,8 @@ impl BackendRuntime {
         self.inner.engine.create_project(folder)
     }
 
-    pub fn switch_project(&self, target_project_id: &str) -> AppResult<BootstrapSnapshot> {
-        self.switch_project_for_host(self.host_for_project(target_project_id), target_project_id)
+    pub(super) fn lock_layout(&self) -> MutexGuard<'_, ()> {
+        self.inner.engine.lock_layout()
     }
 
     pub fn create_chat(&self, project_id: &str) -> AppResult<String> {
@@ -343,5 +348,53 @@ impl BackendRuntime {
 
     pub fn remove_custom_acp_agent(&self, id: &str) -> AppResult<Vec<CustomAcpAgent>> {
         self.inner.engine.remove_custom_acp_agent(id)
+    }
+
+    pub(crate) fn load_folder_tabs_data(
+        &self,
+        project_id: &str,
+    ) -> (SavedEditorTabs, Vec<ResourceRef>, HashSet<String>) {
+        let saved = self
+            .settings()
+            .editor_open_tabs(project_id)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        if self.host_for_project(project_id).is_remote() {
+            return (saved, Vec::new(), HashSet::new());
+        }
+        let unsaved = self
+            .database()
+            .unsaved_editor_files(project_id)
+            .unwrap_or_default();
+        let root_ids = self
+            .database()
+            .root_records(project_id)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|r| r.id)
+            .collect();
+        (saved, unsaved, root_ids)
+    }
+
+    pub(crate) fn load_unsaved_park_folders(
+        &self,
+        candidates: &[String],
+    ) -> Vec<(String, SavedEditorTabs, Vec<ResourceRef>, HashSet<String>)> {
+        let Ok(dirty) = self
+            .settings()
+            .projects_with_unsaved_editor_buffers(self.database())
+        else {
+            return Vec::new();
+        };
+        let dirty: HashSet<String> = dirty.into_iter().collect();
+        candidates
+            .iter()
+            .filter(|id| self.host_for_project(id).is_local() && dirty.contains(*id))
+            .filter_map(|id| {
+                let (saved, unsaved, root_ids) = self.load_folder_tabs_data(id);
+                (!unsaved.is_empty()).then(|| (id.clone(), saved, unsaved, root_ids))
+            })
+            .collect()
     }
 }

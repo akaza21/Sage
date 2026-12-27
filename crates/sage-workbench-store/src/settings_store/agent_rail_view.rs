@@ -101,7 +101,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
 
 impl SettingsStore {
     pub fn agent_rail_view(&self) -> AppResult<AgentRailView> {
-        let stored = ROW.read(&self.lock(), |row| {
+        let stored = ROW.read(&self.read_connection(), |row| {
             let (Named(organize), Named(ordering)) = (row.get(0)?, row.get(1)?);
             Ok(AgentRailView {
                 organize,

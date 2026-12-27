@@ -10,7 +10,8 @@ use sage_domain::resource::ResourceRef;
 use sage_git::blocks::{BlockAction, change_block, file_blocks};
 use sage_git::branch_diff::files_since_base;
 use sage_git::commit_graph::{
-    GraphCursor, GraphPage, MAX_GRAPH_PAGE, commit_files, commit_graph, graph_refs,
+    GraphCursor, GraphPage, MAX_GRAPH_PAGE, commit_files, commit_graph, commit_graph_with_refs,
+    graph_refs,
 };
 use sage_git::diff::GitDiffScope;
 use sage_git::file_history::{FileCommit, file_history};
@@ -112,6 +113,18 @@ impl LocalHostEngine {
     ) -> AppResult<GraphPage> {
         let workspace = self.workspace_for_root(project_id, root_id)?;
         let page = commit_graph(&workspace, from, MAX_GRAPH_PAGE);
+        self.block_on_tokio(page)
+    }
+
+    pub fn commit_graph_with_refs(
+        &self,
+        project_id: &str,
+        root_id: &str,
+        refs: &[u8],
+        count: usize,
+    ) -> AppResult<GraphPage> {
+        let workspace = self.workspace_for_root(project_id, root_id)?;
+        let page = commit_graph_with_refs(&workspace, refs, count);
         self.block_on_tokio(page)
     }
 

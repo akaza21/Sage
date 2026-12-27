@@ -137,12 +137,15 @@ fn a_read_waits_for_the_lock_of_a_working_git_but_not_for_an_old_one() {
 #[test]
 fn another_git_can_replace_head_while_sage_keeps_the_folder_from_being_renamed() {
     let (base, main, linked) = repository_with_a_slow_filter();
-    for root in [linked, main] {
+    for (idx, root) in [linked, main].into_iter().enumerate() {
         let workspace = Workspace::open("project", "root", &root).unwrap();
         let reading = GitRootAuthority::acquire(&workspace).unwrap();
         for round in 0..3 {
             git(&root, &["switch", "-q", "--detach"]);
-            git(&root, &["switch", "-q", "-C", &format!("round-{round}")]);
+            git(
+                &root,
+                &["switch", "-q", "-C", &format!("round-{idx}-{round}")],
+            );
         }
         #[cfg(windows)]
         assert!(fs::rename(&root, base.join("renamed")).is_err());

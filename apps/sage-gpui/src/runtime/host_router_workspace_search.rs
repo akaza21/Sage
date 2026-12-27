@@ -1,10 +1,13 @@
 //! Remote workspace search, quick-open, directory browsing, and unsaved-buffer helpers.
 
-use std::sync::atomic::AtomicU64;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::time::Duration;
 
 use sage_core::error::{AppError, AppResult};
-use sage_domain::editor::{BufferSnapshotRequest, EditorDocument};
+use sage_domain::editor::{
+    BufferRebaseRequest, BufferSnapshotRequest, EditorDocument, EditorSaveResult,
+};
 use sage_domain::project::WorkspaceEntry;
 use sage_domain::resource::ResourceRef;
 use sage_host_protocol::id::{HostId, RemotePath};
@@ -15,10 +18,13 @@ use sage_workspace::path_index::{
     Readied,
     query::{Outcome, Ranked},
 };
-use sage_workspace::search::{WorkspaceSearchMatch, WorkspaceSearchOptions};
+use sage_workspace::search::replace::{ReplaceSpec, ShownMatches};
+use sage_workspace::search::{
+    SearchControl, WorkspaceSearchMatch, WorkspaceSearchOptions, WorkspaceSearchOutcome,
+};
 
 use super::host_router_workspace::remote_unsupported;
-use super::{BackendRuntime, FileQuery};
+use super::{BackendRuntime, FileQuery, ReplaceReport, ReplacedFile};
 
 fn validated_preview_match(
     preview: &str,
@@ -269,6 +275,115 @@ impl BackendRuntime {
                 )?;
                 Ok(())
             }
+        }
+    }
+
+    pub fn replace_in_files(
+        &self,
+        project_id: &str,
+        spec: &ReplaceSpec,
+        files: Vec<(ShownMatches, String)>,
+        cancel: &AtomicBool,
+    ) -> AppResult<ReplaceReport> {
+        if self.host_for_project(project_id).is_remote() {
+            return Err(remote_unsupported("Search and replace across files"));
+        }
+        self.inner
+            .engine
+            .replace_in_files(project_id, spec, files, cancel)
+    }
+
+    pub fn undo_replace(
+        &self,
+        project_id: &str,
+        files: Vec<ReplacedFile>,
+    ) -> Vec<(ReplacedFile, String)> {
+        if self.host_for_project(project_id).is_remote() {
+            return files
+                .into_iter()
+                .map(|f| {
+                    (
+                        f,
+                        "Undoing replace is not available for remote projects yet.".into(),
+                    )
+                })
+                .collect();
+        }
+        self.inner.engine.undo_replace(project_id, files)
+    }
+
+    pub fn file_in_project(&self, project_id: &str, path: &Path) -> AppResult<ResourceRef> {
+        if self.host_for_project(project_id).is_remote() {
+            return Err(remote_unsupported("Resolving local paths"));
+        }
+        self.inner.engine.file_in_project(project_id, path)
+    }
+
+    pub fn save_editor_text_as(
+        &self,
+        project_id: &str,
+        request: BufferRebaseRequest,
+    ) -> AppResult<EditorSaveResult> {
+        match self.host_for_project(project_id) {
+            HostId::Local => self.inner.engine.save_editor_text_as(project_id, request),
+            host => self.remote_save_editor_text_as(host, project_id, request),
+        }
+    }
+
+    pub fn search_workspace(
+        &self,
+        project_id: &str,
+        query: &str,
+        options: &WorkspaceSearchOptions,
+        control: &SearchControl,
+    ) -> AppResult<(Vec<WorkspaceSearchMatch>, bool)> {
+        match self.host_for_project(project_id) {
+            HostId::Local => self
+                .inner
+                .engine
+                .search_workspace(project_id, query, options, control),
+            host => self.remote_search_workspace(host, project_id, query, options),
+        }
+    }
+
+    pub fn search_workspace_detailed(
+        &self,
+        project_id: &str,
+        query: &str,
+        options: &WorkspaceSearchOptions,
+        control: &SearchControl,
+    ) -> AppResult<WorkspaceSearchOutcome> {
+        match self.host_for_project(project_id) {
+            HostId::Local => self
+                .inner
+                .engine
+                .search_workspace_detailed(project_id, query, options, control),
+            host => {
+                let (matches, truncated) =
+                    self.remote_search_workspace(host, project_id, query, options)?;
+                Ok(WorkspaceSearchOutcome {
+                    matches,
+                    truncated,
+                    limit_reason: None,
+                })
+            }
+        }
+    }
+
+    pub fn list_workspace_files_bounded(
+        &self,
+        project_id: &str,
+    ) -> AppResult<Option<(Vec<WorkspaceEntry>, bool)>> {
+        match self.host_for_project(project_id) {
+            HostId::Local => self.inner.engine.list_workspace_files_bounded(project_id),
+            host => self.remote_list_workspace_files_bounded(host, project_id),
+        }
+    }
+
+    pub fn find_files(&self, project_id: &str, query: &FileQuery) -> AppResult<Outcome> {
+        match self.host_for_project(project_id) {
+            HostId::Local => self.inner.engine.find_files(project_id, query),
+            host => self.remote_find_files(host, project_id, query),
         }
     }
 }

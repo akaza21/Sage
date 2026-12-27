@@ -94,6 +94,21 @@ impl BackendRuntime {
         self.inner.engine.commit_graph(project_id, root_id, from)
     }
 
+    pub fn commit_graph_with_refs(
+        &self,
+        project_id: &str,
+        root_id: &str,
+        refs: &[u8],
+        count: usize,
+    ) -> AppResult<GraphPage> {
+        if self.host_for_project(project_id).is_remote() {
+            return Err(remote_unsupported("The Git commit graph"));
+        }
+        self.inner
+            .engine
+            .commit_graph_with_refs(project_id, root_id, refs, count)
+    }
+
     pub fn commit_files(
         &self,
         project_id: &str,
@@ -105,7 +120,6 @@ impl BackendRuntime {
         }
         self.inner.engine.commit_files(project_id, root_id, oid)
     }
-
     pub fn files_since_base(
         &self,
         project_id: &str,

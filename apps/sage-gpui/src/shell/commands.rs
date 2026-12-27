@@ -1,6 +1,6 @@
 use std::any::Any;
 
-use gpui::{Action, Context, FocusHandle, Window};
+use gpui::{Action, App, Context, Entity, FocusHandle, MouseButton, NavigationDirection, Window};
 use sage_domain::chat::WorkbenchWindowMode::{Agent, Editor, Surface};
 use sage_workbench_store::UiTheme;
 
@@ -8,7 +8,7 @@ use super::WorkbenchView;
 use super::command_list::{Command, all_commands, is_text_action};
 use super::keybindings::*;
 use crate::agent::GoToMessage;
-use crate::editor::{EditorCommand, RunSideCommand, SwitchBranch};
+use crate::editor::{EditorCommand, EditorView, RunSideCommand, SwitchBranch};
 use crate::state::{ActiveOverlay, SideCommand, WorkbenchState};
 
 pub(super) struct CommandPlaces {
@@ -68,7 +68,7 @@ pub(crate) fn side_commands() -> impl Iterator<Item = (SideCommand, &'static str
 
 type StateChange = fn(&mut WorkbenchState, &mut Context<WorkbenchState>);
 
-pub(super) const STATE_COMMANDS: [(&dyn Action, StateChange); 23] = [
+pub(super) const STATE_COMMANDS: [(&dyn Action, StateChange); 29] = [
     (&SwitchToSurface, |s, cx| s.set_window_mode(Surface, cx)),
     (&SwitchToAgentMode, |s, cx| s.set_window_mode(Agent, cx)),
     (&SwitchToEditorMode, |s, cx| s.set_window_mode(Editor, cx)),
@@ -119,8 +119,36 @@ pub(super) const STATE_COMMANDS: [(&dyn Action, StateChange); 23] = [
     (&ShowWelcome, WorkbenchState::open_welcome),
     (&NavigateBack, WorkbenchState::navigate_back),
     (&NavigateForward, WorkbenchState::navigate_forward),
+    (&NextTab, WorkbenchState::next_editor_tab),
+    (&PreviousTab, WorkbenchState::previous_editor_tab),
+    (&CycleMruNext, |s, cx| s.cycle_mru_editor_tab(true, cx)),
+    (&CycleMruPrevious, |s, cx| s.cycle_mru_editor_tab(false, cx)),
+    (&ScrollLineUp, |s, cx| {
+        EditorView::scroll_active_code_lines(s, cx.entity_id(), 1, cx);
+    }),
+    (&ScrollLineDown, |s, cx| {
+        EditorView::scroll_active_code_lines(s, cx.entity_id(), -1, cx);
+    }),
     (&SwitchBranch, WorkbenchState::pick_branch_in_front),
 ];
+
+pub(crate) fn handle_navigate_mouse_button(
+    state: &Entity<WorkbenchState>,
+    button: MouseButton,
+    cx: &mut App,
+) -> bool {
+    match button {
+        MouseButton::Navigate(NavigationDirection::Back) => {
+            state.update(cx, WorkbenchState::navigate_back);
+            true
+        }
+        MouseButton::Navigate(NavigationDirection::Forward) => {
+            state.update(cx, WorkbenchState::navigate_forward);
+            true
+        }
+        _ => false,
+    }
+}
 
 pub(super) fn toggle_theme(
     state: &mut WorkbenchState,

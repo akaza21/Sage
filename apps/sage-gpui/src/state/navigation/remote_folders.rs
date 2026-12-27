@@ -19,7 +19,7 @@ pub fn prompt_open_project_folder(state: Entity<WorkbenchState>, cx: &mut App) {
         return;
     }
     pick_folder(state, "Open project folder", cx, |state, folder, cx| {
-        state.open_new_folder(&folder, cx);
+        state.open_new_folder_async(folder, cx);
     });
 }
 

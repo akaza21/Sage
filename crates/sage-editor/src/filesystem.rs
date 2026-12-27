@@ -1,27 +1,25 @@
 use std::{
     fs::{self, File},
-    io::{Read, Write},
+    io::Read,
     path::Path,
     thread::sleep,
-    time::{Duration, Instant, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use sage_core::error::{AppError, AppResult};
 use uuid::Uuid;
 
-use crate::{
-    content::{canonicalize_editor_content, fingerprint},
-    persistence::EditorPersistence,
-};
-use sage_domain::{
-    editor::{DocumentVersion, PersistedEditorBuffer, TextEncoding},
-    resource::ResourceRef,
-};
+use crate::content::{canonicalize_editor_content, fingerprint};
+use sage_domain::editor::{DocumentVersion, PersistedEditorBuffer, TextEncoding};
 use sage_workspace::{
     MAX_EDITABLE_BYTES, RootIdentity, Workspace, decode_text, detect_line_ending, leaf_identity,
     open_workspace_text_file,
 };
 
+mod direct;
+
+pub use self::direct::DiskFileStat;
+pub(crate) use self::direct::{PreSwapCheck, stat_disk_document, stat_from_metadata};
 pub(super) use self::platform::HeldParent;
 
 /// One byte past the editor cap, so a read that fills it proves the file is
@@ -31,7 +29,7 @@ const LONGEST_READ: Duration = Duration::from_secs(1);
 const BETWEEN_TRIES: Duration = Duration::from_millis(20);
 const BYTES_PER_MEBIBYTE: u64 = 1024 * 1024;
 
-fn wait_while_in_use<T>(mut attempt: impl FnMut() -> AppResult<T>) -> AppResult<T> {
+pub(super) fn wait_while_in_use<T>(mut attempt: impl FnMut() -> AppResult<T>) -> AppResult<T> {
     let started = Instant::now();
     loop {
         match attempt() {
@@ -44,7 +42,7 @@ fn wait_while_in_use<T>(mut attempt: impl FnMut() -> AppResult<T>) -> AppResult<
 }
 
 /// Another program that shares nothing gets [`LONGEST_READ`] to close the file.
-fn open_when_free(
+pub(super) fn open_when_free(
     root: &Path,
     root_identity: RootIdentity,
     path: &str,
@@ -72,6 +70,26 @@ pub(super) fn read_disk_document(workspace: &Workspace, path: &str) -> AppResult
     disk_document_from(&file)
 }
 
+pub(super) fn read_disk_document_with_stat(
+    workspace: &Workspace,
+    path: &str,
+) -> AppResult<(DiskDocument, DiskFileStat)> {
+    let file = open_when_free(workspace.root(), workspace.root_identity(), path, None)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(AppError::InvalidRequest(
+            "resource is not a regular file".into(),
+        ));
+    }
+    if metadata.len() > MAX_EDITABLE_BYTES {
+        return Err(oversize_error());
+    }
+    let bytes = read_editable_bytes(&file)?;
+    let stat = stat_from_metadata(&file, &metadata)?;
+    let doc = disk_document_from_bytes(&metadata, bytes)?;
+    Ok((doc, stat))
+}
+
 /// A File (or folder) that does not exist is `None`.
 pub(super) fn read_disk_document_if_present(
     workspace: &Workspace,
@@ -93,13 +111,22 @@ pub(super) fn is_not_found(error: &AppError) -> bool {
 fn disk_document_from(file: &File) -> AppResult<DiskDocument> {
     let metadata = file.metadata()?;
     if !metadata.is_file() {
-        return Err(AppError::InvalidRequest("resource is not a file".into()));
+        return Err(AppError::InvalidRequest(
+            "resource is not a regular file".into(),
+        ));
     }
     if metadata.len() > MAX_EDITABLE_BYTES {
         return Err(oversize_error());
     }
 
     let bytes = read_editable_bytes(file)?;
+    disk_document_from_bytes(&metadata, bytes)
+}
+
+pub(super) fn disk_document_from_bytes(
+    metadata: &fs::Metadata,
+    bytes: Vec<u8>,
+) -> AppResult<DiskDocument> {
     let byte_len = bytes.len() as u64;
     let disk_fingerprint = fingerprint(&bytes);
     let (raw_content, encoding) = decode_text(bytes)?;
@@ -115,7 +142,7 @@ fn disk_document_from(file: &File) -> AppResult<DiskDocument> {
         version: DocumentVersion {
             fingerprint: disk_fingerprint,
             byte_len,
-            modified_at: modified_at_millis(&metadata),
+            modified_at: modified_at_millis(metadata),
         },
         canonical_content,
         line_ending: line_ending.into(),
@@ -124,7 +151,7 @@ fn disk_document_from(file: &File) -> AppResult<DiskDocument> {
     })
 }
 
-fn read_editable_bytes(reader: impl Read) -> AppResult<Vec<u8>> {
+pub(super) fn read_editable_bytes(reader: impl Read) -> AppResult<Vec<u8>> {
     let mut bytes = Vec::new();
     reader
         .take(EDITABLE_READ_PROBE_BYTES)
@@ -135,7 +162,7 @@ fn read_editable_bytes(reader: impl Read) -> AppResult<Vec<u8>> {
     Ok(bytes)
 }
 
-fn oversize_error() -> AppError {
+pub(super) fn oversize_error() -> AppError {
     AppError::ResourceLimit(format!(
         "file exceeds the {} MiB editor limit",
         MAX_EDITABLE_BYTES / BYTES_PER_MEBIBYTE
@@ -241,38 +268,53 @@ impl HeldParent {
         }
         Ok(())
     }
-
-    pub(super) fn write_temporary_file(
-        &self,
-        temp_name: &str,
-        permissions: fs::Permissions,
-        content: &[u8],
-    ) -> AppResult<RootIdentity> {
-        let mut file = self.create_new(temp_name)?;
-        let identity = leaf_identity(&file, &file.metadata()?)?;
-        file.write_all(content)?;
-        file.set_permissions(permissions)?;
-        file.sync_all()?;
-        Ok(identity)
-    }
 }
 
-impl HeldParent {
-    /// `false` when something already has `name`.
-    /// The content goes in from `temp_name` without replacing anything, so a File
-    /// that appears meanwhile is never touched. The Unix copy fallback is not
-    /// atomic: a reader may see the File partly written.
-    pub(super) fn create_document(
-        &self,
-        name: &str,
-        temp_name: &str,
-        content: &[u8],
-    ) -> AppResult<bool> {
-        let mut file = self.create_new_document(temp_name)?;
-        file.write_all(content)?;
-        file.sync_all()?;
-        drop(file);
-        self.rename_new(temp_name, name)
+pub(super) fn cleanup_stale_file_temps(
+    workspace: &Workspace,
+    parent: &HeldParent,
+    parent_path: &str,
+    file_name: &str,
+    keep_temp: Option<&str>,
+    min_age: Duration,
+) {
+    const MAX_SCAN_ENTRIES: usize = 4_096;
+    if file_name.is_empty() || parent.ensure_named_by(workspace, parent_path).is_err() {
+        return;
+    }
+    let dir = if parent_path.is_empty() {
+        workspace.root().to_path_buf()
+    } else {
+        workspace.root().join(parent_path)
+    };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let prefix = format!(".{file_name}.sage-");
+    let now = SystemTime::now();
+    for entry in entries.take(MAX_SCAN_ENTRIES).flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if Some(name) == keep_temp || !name.starts_with(&prefix) || !name.ends_with(".tmp") {
+            continue;
+        }
+        let Ok(meta) = fs::symlink_metadata(entry.path()) else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let stale = min_age.is_zero()
+            || meta
+                .modified()
+                .ok()
+                .and_then(|m| now.duration_since(m).ok())
+                .is_some_and(|age| age >= min_age);
+        if stale {
+            let _ = parent.remove(name);
+        }
     }
 }
 
@@ -290,20 +332,7 @@ pub(super) fn ensure_path_names(
     Ok(())
 }
 
-pub(super) fn cleanup_failed_save(
-    store: &dyn EditorPersistence,
-    project_id: &str,
-    resource: &ResourceRef,
-    parent: &HeldParent,
-    temp_name: &str,
-) {
-    let removed = parent.remove(temp_name);
-    if removed.is_ok() || removed.is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound) {
-        let _ = store.clear_editor_pending_temp(project_id, resource);
-    }
-}
-
-fn modified_at_millis(metadata: &fs::Metadata) -> Option<u64> {
+pub(super) fn modified_at_millis(metadata: &fs::Metadata) -> Option<u64> {
     metadata
         .modified()
         .ok()

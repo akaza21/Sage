@@ -4,9 +4,9 @@ use gpui::{
     Context, Entity, FocusHandle, Subscription, Task, UniformListScrollHandle, Window, prelude::*,
 };
 use gpui_component::input::{InputEvent, InputState};
-use sage_workspace::search::SearchControl;
+use sage_workspace::search::{SearchControl, SearchLimitReason};
 
-use crate::runtime::{MAX_SEARCH_MATCHES, SearchHit};
+use crate::runtime::SearchHit;
 use crate::state::WorkbenchState;
 
 use super::rail::EditorRail;
@@ -38,7 +38,7 @@ pub(super) struct SearchState {
     pub(super) scroll: UniformListScrollHandle,
     pub(super) replace: ReplaceState,
     pub(super) truncated: bool,
-    pub(super) capped: bool,
+    pub(super) limit_reason: Option<SearchLimitReason>,
     pub(super) ran: bool,
     pub(super) loading: bool,
     pub(super) error: Option<String>,
@@ -83,7 +83,7 @@ impl SearchState {
             scroll: UniformListScrollHandle::new(),
             replace,
             truncated: false,
-            capped: false,
+            limit_reason: None,
             ran: false,
             loading: false,
             error: None,
@@ -113,16 +113,28 @@ impl SearchState {
     }
 
     pub(super) fn clear(&mut self) {
+        self.clear_results();
+        self.replace.clear_for_project_switch();
+    }
+
+    pub(super) fn clear_results(&mut self) {
         self.supersede();
         self.active_query = None;
-        self.set_results(Vec::new(), [false, false], None);
+        self.set_results(Vec::new(), false, None, None);
         (self.ran, self.loading) = (false, false);
     }
 
-    fn set_results(&mut self, hits: Vec<SearchHit>, flags: [bool; 2], err: Option<String>) {
+    fn set_results(
+        &mut self,
+        hits: Vec<SearchHit>,
+        truncated: bool,
+        limit_reason: Option<SearchLimitReason>,
+        err: Option<String>,
+    ) {
         self.results = SearchResults::new(hits, self.results.as_tree);
         self.selected = None;
-        [self.truncated, self.capped] = flags;
+        self.truncated = truncated;
+        self.limit_reason = limit_reason;
         self.error = err;
     }
 
@@ -137,7 +149,7 @@ impl SearchState {
     /// Search-as-you-type: runs after a short pause, cancelling the superseded search now.
     fn schedule_search(&mut self, state: &State, cx: &mut Cx) {
         if self.query(cx).is_empty() {
-            self.clear();
+            self.clear_results();
             return cx.notify();
         }
         let (seq, state) = (self.supersede(), state.clone());
@@ -164,7 +176,7 @@ impl SearchState {
         let runtime = st.runtime.clone();
         let pid = st.active_project.as_ref().map(|p| p.id.clone());
         let Some(pid) = pid.filter(|_| !query.is_empty()) else {
-            self.clear();
+            self.clear_results();
             return cx.notify();
         };
         let options = self.filters.options(self.flags, cx);
@@ -189,7 +201,7 @@ impl SearchState {
                 .background_executor()
                 .spawn(async move {
                     runtime
-                        .search_workspace(&pid, &query, &options, &control)
+                        .search_workspace_detailed(&pid, &query, &options, &control)
                         .map_err(|err| err.public_message())
                 })
                 .await;
@@ -200,16 +212,19 @@ impl SearchState {
                 }
                 (search.loading, search.search_task, search.progress_task) = (false, None, None);
                 match result {
-                    Ok((hits, truncated)) => {
-                        let capped =
-                            truncated && search.control.matches_found() >= MAX_SEARCH_MATCHES;
-                        search.set_results(hits, [truncated, capped], None);
+                    Ok(outcome) => {
+                        search.set_results(
+                            outcome.matches,
+                            outcome.truncated,
+                            outcome.limit_reason,
+                            None,
+                        );
                         search.active_query = Some(captured_query);
                         search.refresh_preview(cx);
                     }
                     Err(err) => {
                         search.active_query = None;
-                        search.set_results(Vec::new(), [false, false], Some(err));
+                        search.set_results(Vec::new(), false, None, Some(err));
                     }
                 }
                 cx.notify();

@@ -948,6 +948,10 @@ fn round8_switch_during_thread_refresh_and_background_remote_turn_notification_c
     let rec = sample_record(iid, "Remote Dev");
     rt.upsert_remote_host(rec).expect("upsert");
 
+    let seed_chat_id = rt.create_chat(&pid).expect("create local chat");
+    rt.rename_chat(&pid, &seed_chat_id, "Local Seed Thread")
+        .expect("rename seed local chat");
+
     let state = cx.new(|_| WorkbenchState::new(rt.clone()));
     state.update(cx, |s, cx| {
         s.refresh_host_registry();
@@ -956,14 +960,37 @@ fn round8_switch_during_thread_refresh_and_background_remote_turn_notification_c
         s.ensure_thread_list(cx);
         s.switch_host(remote, cx);
     });
-    // Add a new local chat (renamed so it is not filtered as an untouched empty draft) while viewing remote.
-    let new_chat_id = rt.create_chat(&pid).expect("create local chat while away");
-    rt.rename_chat(&pid, &new_chat_id, "Added While Away")
-        .expect("rename local chat");
+    // Let the cancelled local thread-list refresh finish while on remote so `loading` would stay wedged without cancel_in_flight_load.
+    cx.background_executor.advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
+    // Verify switching to remote stops local folder watching and remote projects never resolve local disk paths/stats.
+    state.read_with(cx, |s, _| {
+        assert!(
+            !s.runtime.engine().repo_state().is_watching_complete(&pid),
+            "switching to remote must stop local folder watching"
+        );
+        let remote_res = sage_domain::resource::ResourceRef {
+            root_id: "root-0".into(),
+            relative_path: "src/lib.rs".into(),
+        };
+        s.runtime.register_remote_project(iid, "rem-p1");
+        assert!(s.runtime.project_root_path("rem-p1", "root-0").is_none());
+        assert!(
+            s.runtime
+                .read_editor_disk_baseline("rem-p1", &remote_res)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            s.runtime
+                .stat_editor_file_on_disk("rem-p1", &remote_res)
+                .unwrap()
+                .is_none()
+        );
+    });
+    // Switch back to Local WITHOUT an extra reload_bootstrap() — ensure_thread_list must not stay stuck.
     state.update(cx, |s, cx| {
         s.switch_host(HostId::Local, cx);
-        s.reload_bootstrap();
-        s.ensure_thread_list(cx);
     });
     cx.background_executor.advance_clock(Duration::from_secs(2));
     cx.run_until_parked();
@@ -972,8 +999,8 @@ fn round8_switch_during_thread_refresh_and_background_remote_turn_notification_c
             s.thread_list()
                 .rows()
                 .iter()
-                .any(|r| r.chat_ids.iter().any(|id| id == &new_chat_id)),
-            "switching back after mid-refresh host switch must not freeze thread list; expected {new_chat_id}"
+                .any(|r| r.chat_ids.iter().any(|id| id == &seed_chat_id)),
+            "switching back after mid-refresh host switch must not freeze thread list; expected {seed_chat_id}"
         );
     });
 

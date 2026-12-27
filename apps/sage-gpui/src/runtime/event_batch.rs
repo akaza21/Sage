@@ -117,3 +117,41 @@ fn replaced_by_newer(event: &BackendEvent) -> Option<[Option<String>; 2]> {
         | BackendEvent::Toast { .. } => None,
     }
 }
+
+pub(crate) fn wire_to_artifacts_notice(
+    notice: sage_host_protocol::event::WireArtifactsNotice,
+) -> sage_acp_service::ArtifactsNotice {
+    use sage_core::artifacts::ArtifactKind;
+    use sage_host_protocol::event::WireArtifactChange;
+
+    let change = match notice.change {
+        WireArtifactChange::Writing { artifact } => {
+            sage_acp_service::ArtifactChange::Writing(sage_acp_core::UnsavedArtifact {
+                tool_call_id: artifact.tool_call_id,
+                artifact_id: artifact.artifact_id,
+                title: artifact.title,
+                kind: artifact
+                    .kind
+                    .as_deref()
+                    .and_then(|k| ArtifactKind::parse(k).ok()),
+                language: artifact.language,
+                content: artifact.content,
+                open: artifact.open,
+                is_patch: artifact.is_patch,
+            })
+        }
+        WireArtifactChange::Saved {
+            artifact_id,
+            version,
+        } => sage_acp_service::ArtifactChange::Saved {
+            artifact_id,
+            version,
+        },
+        WireArtifactChange::Refused => sage_acp_service::ArtifactChange::Refused,
+    };
+    sage_acp_service::ArtifactsNotice {
+        project_id: notice.project_id,
+        chat_id: notice.chat_id,
+        change,
+    }
+}

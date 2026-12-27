@@ -73,17 +73,41 @@ pub(super) enum Run {
 impl Entry {
     pub(super) fn file(file: Ranked, line: Option<usize>, state: &WorkbenchState) -> Self {
         let start = file.relative_path.rfind('/').map_or(0, |slash| slash + 1);
-        let mut at = 0;
         let mut matches: Vec<Range<usize>> = Vec::new();
-        for (byte, letter) in file.relative_path.char_indices() {
-            if byte >= start && file.positions.binary_search(&at).is_ok() {
-                let found = byte - start..byte - start + letter.len_utf8();
-                match matches.last_mut() {
-                    Some(last) if last.end == found.start => last.end = found.end,
-                    _ => matches.push(found),
+        if !file.positions.is_empty() {
+            if file.relative_path.is_ascii() {
+                for &pos in &file.positions {
+                    let byte = pos as usize;
+                    if byte >= start {
+                        let rel = byte - start;
+                        match matches.last_mut() {
+                            Some(last) if last.end == rel => last.end = rel + 1,
+                            _ => matches.push(rel..rel + 1),
+                        }
+                    }
+                }
+            } else {
+                let prefix_utf16: u32 = file.relative_path[..start]
+                    .chars()
+                    .map(|ch| ch.len_utf16() as u32)
+                    .sum();
+                let mut at = prefix_utf16;
+                let mut cursor = file.positions.partition_point(|&p| p < prefix_utf16);
+                for (byte, letter) in file.relative_path[start..].char_indices() {
+                    if cursor >= file.positions.len() {
+                        break;
+                    }
+                    if file.positions[cursor] == at {
+                        cursor += 1;
+                        let found = byte..byte + letter.len_utf8();
+                        match matches.last_mut() {
+                            Some(last) if last.end == found.start => last.end = found.end,
+                            _ => matches.push(found),
+                        }
+                    }
+                    at += letter.len_utf16() as u32;
                 }
             }
-            at += letter.len_utf16() as u32;
         }
         let resource = ResourceRef {
             root_id: file.root_id,
@@ -300,9 +324,21 @@ impl Entry {
             use_regex: false,
         };
         let row = |hit: SearchHit| {
+            let lead = hit.preview.len() - hit.preview.trim_start().len();
             let label = hit.preview.trim();
+            let start = hit
+                .preview_match
+                .start
+                .saturating_sub(lead)
+                .min(label.len());
+            let end = hit.preview_match.end.saturating_sub(lead).min(label.len());
+            let matches =
+                (start < end && label.is_char_boundary(start) && label.is_char_boundary(end))
+                    .then_some(start..end)
+                    .into_iter()
+                    .collect();
             Self {
-                matches: find_case_insensitive_match_ranges(label, &query.query),
+                matches,
                 label: label.to_owned(),
                 run: Some(Run::OpenMatch(
                     hit.resource,

@@ -54,24 +54,24 @@ mod voice_ops;
 mod workbench_extras;
 
 use std::collections::{HashMap, HashSet};
-use std::time::Instant;
 
 use gpui::Task;
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_db::provider_usage::ProviderUsageSummary;
-use sage_domain::chat::{AgentChatSplit, WorkbenchWindowMode};
-use sage_domain::harness::{HarnessDefinition, ModelOption};
-use sage_domain::project::{ProjectListItem, ProjectSummary};
-use sage_domain::repository::ProjectRepositoryStatus;
-use sage_domain::resource::ResourceRef;
+use sage_domain::{
+    chat::{AgentChatSplit, WorkbenchWindowMode},
+    harness::{HarnessDefinition, ModelOption},
+    project::{ProjectListItem, ProjectSummary},
+    repository::ProjectRepositoryStatus,
+    resource::ResourceRef,
+};
 use sage_ui_model::EditorReviewState;
 use sage_workbench_store::{
     AgentPanelPreferences, DevicePreferences, EditorSettings, PullRequestRecord, SidebarEnrichment,
     TranscriptDisplayPrefs, UiTheme,
 };
 
-use crate::runtime::BackendRuntime;
-use crate::theme::DarkThemePreset;
+use crate::{runtime::BackendRuntime, theme::DarkThemePreset};
 
 pub(crate) use self::editor_resource_ops::{committed_tab_id, editor_tab_id, short_oid};
 pub use changes::{
@@ -210,11 +210,13 @@ pub struct WorkbenchState {
     pub artifacts_revision: u64,
     pub rail_revision: u64,
     pub git_revision: u64,
+    pub(crate) explorer_revision: u64,
     pub editor_save_revision: u64,
     pub editor_settings: EditorSettings,
     pub browser_prefs: sage_workbench_store::BrowserPreferences,
     pub editor_settings_revision: u64,
     pub(crate) editor_setting_layers: editor_options::EditorSettingLayers,
+    pub(super) project_switch_gen: u64,
     pub active_file_line_col: (usize, usize),
     pub nav_history: Vec<NavHistoryEntry>,
     pub nav_cursor: usize,
@@ -231,7 +233,7 @@ pub struct WorkbenchState {
     pub onboarding_completed: bool,
     pub voice_state: VoiceUiState,
     pub voice_dictation_insert: Option<(String, String)>,
-    pub voice_started_at: Option<Instant>,
+    pub voice_started_at: Option<std::time::Instant>,
     pub(super) voice_last_partial: Option<(String, String)>,
     pub(super) voice_pending_stop: Option<PendingVoiceStop>,
     pub(super) voice_stop_timeout_task: Option<Task<()>>,
@@ -362,8 +364,10 @@ impl WorkbenchState {
             artifacts_revision: 0,
             rail_revision: 0,
             git_revision: 0,
+            explorer_revision: 0,
             editor_save_revision: 0,
-            editor_setting_layers: Default::default(),
+            editor_setting_layers: p.editor_setting_layers,
+            project_switch_gen: 0,
             browser_prefs: p.browser_prefs,
             editor_settings_revision: 0,
             active_file_line_col: (1, 1),

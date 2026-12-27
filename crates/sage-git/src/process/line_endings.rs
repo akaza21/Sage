@@ -16,26 +16,37 @@ pub(super) async fn overrides(
     root: &Path,
     repository: &AdmittedRepository,
     repository_keys: &[u8],
-) -> Vec<String> {
-    let missing = KEYS.into_iter().filter(|key| {
-        !repository_keys
-            .split(|byte| *byte == 0)
-            .any(|listed| listed.eq_ignore_ascii_case(key.as_bytes()))
-    });
-    let missing = missing.collect::<Vec<_>>();
-    if missing.is_empty() {
-        return Vec::new();
+    check_fsmonitor: bool,
+) -> (Vec<String>, bool) {
+    let missing = KEYS
+        .into_iter()
+        .filter(|key| {
+            !repository_keys
+                .split(|byte| *byte == 0)
+                .any(|listed| listed.eq_ignore_ascii_case(key.as_bytes()))
+        })
+        .collect::<Vec<_>>();
+    if missing.is_empty() && !check_fsmonitor {
+        return (Vec::new(), false);
     }
     let Some(config) = PersonsConfig::read_admitted(root, repository).await else {
-        return Vec::new();
+        return (Vec::new(), false);
     };
-    missing
+    let line_endings = missing
         .into_iter()
         .filter_map(|key| {
             let value = accepted(key, &config.value(key)?.to_ascii_lowercase())?;
             Some(format!("{key}={value}"))
         })
-        .collect()
+        .collect();
+    let allow_fsmonitor = check_fsmonitor
+        && config.value("core.fsmonitor").is_some_and(|v| {
+            matches!(
+                v.trim().to_ascii_lowercase().as_str(),
+                "true" | "yes" | "on" | "1"
+            )
+        });
+    (line_endings, allow_fsmonitor)
 }
 
 fn accepted(key: &str, value: &str) -> Option<&'static str> {

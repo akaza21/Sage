@@ -9,7 +9,6 @@ use sage_acp_store::load_chat_statuses;
 use sage_core::error::{AppError, AppResult};
 use sage_domain::chat::{ChatLifecycleRequest, MoveChatRequest, PinChatRequest, RenameChatRequest};
 use sage_domain::project::{BootstrapSnapshot, ProjectSummary, ProjectSwitchRequest};
-use sage_project::conservative_overlap_key;
 use sage_ui_model::{ChatRailStatusViewModel, project_chat_status};
 use sage_workbench_store::{
     ArchivedChatDeleteStore, ArchivedThreadChat, ChatArchiveStore, ChatCreateStore,
@@ -104,21 +103,10 @@ impl LocalHostEngine {
         self.bootstrap()
     }
 
-    fn project_of_folder(&self, folder: &Path) -> AppResult<Option<String>> {
+    pub fn project_of_folder(&self, folder: &Path) -> AppResult<Option<String>> {
         let folder = folder_key(folder);
-        let mut projects = self.database().project_list()?;
-        projects.retain(|project| project.root_count == 1);
-        projects.sort_by_key(|project| std::cmp::Reverse(project.last_opened_at));
-        for project in projects {
-            let roots = self.database().root_records(&project.id)?;
-            if roots
-                .iter()
-                .any(|root| Path::new(&conservative_overlap_key(&root.absolute_path)) == folder)
-            {
-                return Ok(Some(project.id));
-            }
-        }
-        Ok(None)
+        let key = folder.to_string_lossy();
+        self.settings().project_of_folder_key(self.database(), &key)
     }
 
     pub fn switch_project(&self, target_project_id: &str) -> AppResult<BootstrapSnapshot> {
@@ -355,7 +343,7 @@ impl LocalHostEngine {
         Ok(thread.into_iter().map(|chat| chat.chat_id).collect())
     }
 
-    pub(crate) fn lock_layout(&self) -> MutexGuard<'_, ()> {
+    pub fn lock_layout(&self) -> MutexGuard<'_, ()> {
         self.inner
             .layout_lock
             .lock()

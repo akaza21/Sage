@@ -21,7 +21,8 @@ use sage_workspace::path_index::{
 use sage_workspace::resource_trash::ResourceTrashMarker;
 use sage_workspace::search::replace::{ReplaceSpec, Replacer, ShownMatches};
 use sage_workspace::search::{
-    SearchControl, SearchRules, WorkspaceSearchOptions, search_workspaces,
+    SearchControl, SearchRules, WorkspaceSearchOptions, WorkspaceSearchOutcome,
+    search_workspaces_detailed,
 };
 use sage_workspace::{MAX_EDITABLE_BYTES, Workspace};
 
@@ -45,6 +46,7 @@ pub struct ReplacedFile {
 pub struct ReplaceReport {
     pub replaced: Vec<ReplacedFile>,
     pub skipped: Vec<(ResourceRef, String)>,
+    pub cancelled: bool,
 }
 
 pub fn next_file_search() -> u64 {
@@ -184,12 +186,23 @@ impl LocalHostEngine {
         options: &WorkspaceSearchOptions,
         control: &SearchControl,
     ) -> AppResult<(Vec<SearchHit>, bool)> {
+        self.search_workspace_detailed(project_id, query, options, control)
+            .map(|outcome| (outcome.matches, outcome.truncated))
+    }
+
+    pub fn search_workspace_detailed(
+        &self,
+        project_id: &str,
+        query: &str,
+        options: &WorkspaceSearchOptions,
+        control: &SearchControl,
+    ) -> AppResult<WorkspaceSearchOutcome> {
         let workspaces = self.project_workspaces(project_id)?;
         let options = WorkspaceSearchOptions {
             rules: self.search_rules(project_id)?,
             ..options.clone()
         };
-        search_workspaces(&workspaces, query, &options, control)
+        search_workspaces_detailed(&workspaces, query, &options, control)
     }
 
     pub(crate) fn search_rules(&self, project_id: &str) -> AppResult<SearchRules> {
@@ -289,11 +302,16 @@ impl LocalHostEngine {
         project_id: &str,
         spec: &ReplaceSpec,
         files: Vec<(ShownMatches, String)>,
+        cancel: &AtomicBool,
     ) -> AppResult<ReplaceReport> {
         let replacer = Replacer::new(spec)?;
         let mut report = ReplaceReport::default();
         let mut undo_bytes = 0;
         for (shown, fingerprint) in files {
+            if cancel.load(Ordering::Relaxed) {
+                report.cancelled = true;
+                break;
+            }
             let (mut before, mut kept) = (String::new(), Vec::new());
             let written = self.replace_file(project_id, &shown.resource, &fingerprint, |text| {
                 if undo_bytes + text.len() > MAX_UNDO_BYTES {

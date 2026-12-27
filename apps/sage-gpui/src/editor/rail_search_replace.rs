@@ -1,15 +1,14 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use gpui::{AnyElement, Context, Entity, FocusHandle, Task, Window, div, prelude::*, px};
+use gpui::{AppContext as _, Context, Entity, FocusHandle, Task, Window};
 use gpui_component::input::InputState;
-use gpui_component::{Icon, IconName, h_flex, v_flex};
 use sage_core::error::AppResult;
 use sage_domain::resource::ResourceRef;
 use sage_workspace::search::replace::{ReplaceSpec, Replacer};
 
 use crate::runtime::{ReplaceReport, ReplacedFile};
-use crate::theme::SagePalette;
-use crate::ui::{ButtonTone, Dialog, dialog_over_window, ghost_icon_button, text_button};
 
 use super::code_tab_find::plain_error;
 use super::rail::EditorRail;
@@ -25,42 +24,79 @@ const UNSAVED_REASON: &str = "it has unsaved changes in the editor";
 pub(super) struct ReplaceState {
     pub(super) open: bool,
     pub(super) input: Entity<InputState>,
-    task: Option<Task<()>>,
+    pub(super) task: Option<Task<()>>,
+    cancel: Arc<AtomicBool>,
+    replace_gen: u64,
     single_replaced_at: Option<Instant>,
-    question: Option<ReplaceQuestion>,
-    question_focus: FocusHandle,
-    last: Option<LastReplace>,
+    pub(super) question: Option<ReplaceQuestion>,
+    pub(super) question_focus: FocusHandle,
+    last: Vec<LastReplace>,
 }
 
-struct ReplaceQuestion {
+pub(super) struct ReplaceQuestion {
     scope: ResultScope,
     spec: ReplaceSpec,
-    title: String,
-    detail: String,
+    pub(super) title: String,
+    pub(super) detail: String,
 }
 
-struct LastReplace {
-    project_id: String,
-    message: String,
-    skipped: Vec<(ResourceRef, String)>,
-    undo: Vec<ReplacedFile>,
+pub(super) struct LastReplace {
+    pub(super) project_id: String,
+    pub(super) message: String,
+    pub(super) skipped: Vec<(ResourceRef, String)>,
+    pub(super) undo: Vec<ReplacedFile>,
 }
 
 impl ReplaceState {
-    pub(super) fn new(window: &mut Window, cx: &mut Cx) -> Self {
+    pub(super) fn new<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Self {
         Self {
             open: false,
             input: cx.new(|cx| InputState::new(window, cx).placeholder("Replace")),
             task: None,
+            cancel: Arc::new(AtomicBool::new(false)),
+            replace_gen: 0,
             single_replaced_at: None,
             question: None,
             question_focus: cx.focus_handle(),
-            last: None,
+            last: Vec::new(),
         }
+    }
+
+    pub(super) fn is_replacing(&self) -> bool {
+        self.task.is_some()
     }
 
     pub(super) fn clear_question(&mut self) {
         self.question = None;
+    }
+
+    pub(super) fn clear_for_project_switch(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+        self.replace_gen = self.replace_gen.wrapping_add(1);
+        if let Some(task) = self.task.take() {
+            task.detach();
+        }
+    }
+
+    pub(super) fn last_for(&self, project_id: Option<&str>) -> Option<&LastReplace> {
+        let pid = project_id?;
+        self.last.iter().rfind(|item| item.project_id == pid)
+    }
+
+    pub(super) fn take_last_for(&mut self, project_id: &str) -> Option<LastReplace> {
+        let pos = self
+            .last
+            .iter()
+            .rposition(|item| item.project_id == project_id)?;
+        Some(self.last.remove(pos))
+    }
+
+    fn record_last(&mut self, entry: LastReplace) {
+        self.last.retain(|item| item.project_id != entry.project_id);
+        if self.last.len() >= 4 {
+            self.last.remove(0);
+        }
+        self.last.push(entry);
     }
 }
 
@@ -165,7 +201,7 @@ impl EditorRail {
             .collect()
     }
 
-    fn answer_question(&mut self, replace: bool, window: &mut Window, cx: &mut Cx) {
+    pub(super) fn answer_question(&mut self, replace: bool, window: &mut Window, cx: &mut Cx) {
         let question = self.search.replace.question.take();
         self.search
             .replace
@@ -190,23 +226,38 @@ impl EditorRail {
             .into_iter()
             .partition(|(shown, _)| state.has_dirty_editor_tab(&project_id, &shown.resource));
         let seq = self.search.seq;
-        self.search.replace.task = Some(cx.spawn(async move |this, cx| {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let replace = &mut self.search.replace;
+        replace.cancel = cancel.clone();
+        replace.replace_gen = replace.replace_gen.wrapping_add(1);
+        let run_gen = replace.replace_gen;
+        replace.task = Some(cx.spawn(async move |this, cx| {
             let project = project_id.clone();
             let report = cx
-                .background_spawn(async move { runtime.replace_in_files(&project, &spec, files) })
+                .background_spawn(async move {
+                    runtime.replace_in_files(&project, &spec, files, &cancel)
+                })
                 .await;
             let _ = this.update(cx, |rail, cx| {
-                rail.search.replace.task = None;
+                if rail.search.replace.replace_gen == run_gen {
+                    rail.search.replace.task = None;
+                }
                 let report = report.map(|mut report| {
-                    let unsaved = unsaved.into_iter();
                     report.skipped.extend(
-                        unsaved.map(|(shown, _)| (shown.resource, UNSAVED_REASON.to_owned())),
+                        unsaved
+                            .into_iter()
+                            .map(|(shown, _)| (shown.resource, UNSAVED_REASON.to_owned())),
                     );
                     report
                 });
                 rail.show_replaced(project_id, report, seq, cx);
             });
         }));
+        cx.notify();
+    }
+
+    pub(super) fn cancel_replace(&mut self, cx: &mut Cx) {
+        self.search.replace.cancel.store(true, Ordering::Relaxed);
         cx.notify();
     }
 
@@ -217,36 +268,66 @@ impl EditorRail {
         seq: u64,
         cx: &mut Cx,
     ) {
+        let same_project = self
+            .state
+            .read(cx)
+            .active_project
+            .as_ref()
+            .is_some_and(|p| p.id == project_id);
         let search = &mut self.search;
         let (message, mut report) = match report {
+            Ok(report) if report.cancelled && report.replaced.is_empty() => {
+                ("Replace cancelled.".into(), report)
+            }
             Ok(report) if report.replaced.is_empty() => ("Nothing was replaced.".into(), report),
             Ok(report) => {
                 let count = report.replaced.iter().map(|file| file.count).sum::<u64>();
                 let results = counted_results([count as usize, report.replaced.len()]);
-                (format!("Replaced {results}."), report)
+                let msg = if report.cancelled {
+                    format!("Replace cancelled after {results}.")
+                } else {
+                    format!("Replaced {results}.")
+                };
+                (msg, report)
             }
             Err(error) => (plain_error(error), ReplaceReport::default()),
         };
-        let results_are_current = search.seq == seq;
+        let results_are_current = same_project && search.seq == seq;
         if results_are_current {
             search.results.apply_replaced(&mut report.replaced);
             search.refresh_preview(cx);
         }
-        search.replace.last = Some(LastReplace {
+        let toast_msg = (!same_project && !report.replaced.is_empty()).then(|| message.clone());
+        search.replace.record_last(LastReplace {
             project_id,
             message,
             skipped: report.skipped,
             undo: report.replaced,
         });
-        if !results_are_current {
+        if same_project && !results_are_current {
             search.rerun_if_ran(&self.state, cx);
+        }
+        if let Some(msg) = toast_msg {
+            crate::ui::toast(&self.state, msg, false, cx);
         }
         cx.notify();
     }
 
-    fn undo_replace(&mut self, cx: &mut Cx) {
+    pub(super) fn undo_replace(&mut self, cx: &mut Cx) {
+        let Some(pid) = self
+            .state
+            .read(cx)
+            .active_project
+            .as_ref()
+            .map(|p| p.id.clone())
+        else {
+            return;
+        };
         let replace = &mut self.search.replace;
-        let Some(last) = replace.last.take_if(|_| replace.task.is_none()) else {
+        let Some(last) = (replace.task.is_none())
+            .then(|| replace.take_last_for(&pid))
+            .flatten()
+        else {
             return;
         };
         let state = self.state.read(cx);
@@ -257,6 +338,8 @@ impl EditorRail {
             .into_iter()
             .partition(|file| state.has_dirty_editor_tab(&project_id, &file.resource));
         let total = files.len();
+        self.search.replace.replace_gen = self.search.replace.replace_gen.wrapping_add(1);
+        let run_gen = self.search.replace.replace_gen;
         self.search.replace.task = Some(cx.spawn(async move |this, cx| {
             let project = project_id.clone();
             let mut kept = cx
@@ -272,116 +355,124 @@ impl EditorRail {
                 let skipped = kept
                     .iter()
                     .map(|(file, why)| (file.resource.clone(), why.clone()));
-                rail.search.replace.task = None;
-                rail.search.replace.last = Some(LastReplace {
+                if rail.search.replace.replace_gen == run_gen {
+                    rail.search.replace.task = None;
+                }
+                let same_project = rail
+                    .state
+                    .read(cx)
+                    .active_project
+                    .as_ref()
+                    .is_some_and(|p| p.id == project_id);
+                rail.search.replace.record_last(LastReplace {
                     project_id,
                     message: format!("Put back {}.", counted(restored, "file", "files")),
                     skipped: skipped.collect(),
                     undo: kept.into_iter().map(|(file, _)| file).collect(),
                 });
-                rail.search.rerun_if_ran(&rail.state, cx);
+                if same_project {
+                    rail.search.rerun_if_ran(&rail.state, cx);
+                } else {
+                    cx.notify();
+                }
             });
         }));
         cx.notify();
     }
 }
 
-impl SearchState {
-    pub(super) fn render_last_replace(
-        &self,
-        project_id: Option<&str>,
-        palette: SagePalette,
-        cx: &mut Cx,
-    ) -> Option<AnyElement> {
-        let last = self.replace.last.as_ref();
-        let last = last.filter(|last| Some(last.project_id.as_str()) == project_id)?;
-        Some(
-            v_flex()
-                .id("search-last-replace")
-                .debug_selector(|| "search-last-replace".to_owned())
-                .flex_shrink_0()
-                .max_h(px(160.0))
-                .overflow_y_scroll()
-                .mx(px(8.0))
-                .mb(px(6.0))
-                .p(px(6.0))
-                .pl(px(10.0))
-                .rounded(px(6.0))
-                .bg(palette.fill_soft)
-                .text_size(px(12.0))
-                .child(
-                    h_flex()
-                        .gap(px(4.0))
-                        .child(div().flex_1().min_w_0().child(last.message.clone()))
-                        .when(
-                            !last.undo.is_empty() && self.replace.task.is_none(),
-                            |row| {
-                                row.child(
-                                    text_button("search-undo-replace", "Undo", &palette)
-                                        .debug_selector(|| "search-undo-replace".to_owned())
-                                        .tab_index(0)
-                                        .focus_visible(move |button| {
-                                            button.bg(palette.row_selected)
-                                        })
-                                        .on_click(
-                                            cx.listener(|rail, _, _, cx| rail.undo_replace(cx)),
-                                        ),
-                                )
-                            },
-                        )
-                        .child(
-                            ghost_icon_button("search-last-close", IconName::Close, "Dismiss")
-                                .on_click(cx.listener(|rail, _, _, cx| {
-                                    rail.search.replace.last = None;
-                                    cx.notify();
-                                })),
-                        ),
-                )
-                .children(last.skipped.iter().map(|(resource, reason)| {
-                    let name = format!("search-skipped-{}", resource.relative_path);
-                    div()
-                        .debug_selector(move || name)
-                        .text_color(palette.warning)
-                        .child(format!("Skipped {}: {reason}.", resource.relative_path))
-                }))
-                .into_any_element(),
-        )
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{IntoElement, Render, TestAppContext, div};
+
+    struct Host(ReplaceState);
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
     }
 
-    pub(super) fn render_question(
-        &self,
-        palette: SagePalette,
-        window: &mut Window,
-        cx: &mut Cx,
-    ) -> Option<AnyElement> {
-        let question = self.replace.question.as_ref()?;
-        let answer = |replace: bool, cx: &mut Cx| {
-            let rail = cx.weak_entity();
-            move |window: &mut Window, cx: &mut gpui::App| {
-                let _ = rail.update(cx, |rail, cx| rail.answer_question(replace, window, cx));
-            }
+    #[gpui::test]
+    fn finished_replace_undo_survives_a_b_a_switch_with_lru_capacity_4(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let base = sage_test_support::TestTempDir::new("sage-replace-undo-aba");
+        let rt = crate::runtime::BackendRuntime::open_in(base.join("profile")).unwrap();
+        let dir_a = base.join("a");
+        std::fs::create_dir_all(&dir_a).unwrap();
+        std::fs::write(dir_a.join("a.rs"), "let old = 1;\n").unwrap();
+        let proj_a = rt.create_project(&dir_a).unwrap().project.unwrap();
+        let res = ResourceRef {
+            root_id: proj_a.roots[0].id.clone(),
+            relative_path: "a.rs".into(),
         };
-        let dialog = Dialog {
-            id: "search-replace-question",
-            title: question.title.clone().into(),
-            detail: question.detail.clone().into(),
-            icon: Icon::new(IconName::TriangleAlert).text_color(palette.warning),
-            buttons: Vec::new(),
-            focus: self.replace.question_focus.clone(),
-            palette,
-        }
-        .button(
-            "search-replace-confirm",
-            "Replace",
-            ButtonTone::Primary,
-            answer(true, cx),
-        )
-        .button(
-            "search-replace-cancel",
-            "Cancel",
-            ButtonTone::Plain,
-            answer(false, cx),
+        let hit = rt
+            .search_workspace_detailed(&proj_a.id, "old", &Default::default(), &Default::default())
+            .unwrap()
+            .matches
+            .remove(0);
+        let spec = ReplaceSpec {
+            query: "old".into(),
+            replacement: "new".into(),
+            case_sensitive: false,
+            whole_word: false,
+            use_regex: false,
+            preserve_case: false,
+        };
+        let shown = sage_workspace::search::replace::ShownMatches {
+            resource: res,
+            replaced: [((hit.line_number, hit.column_number), true)].into(),
+        };
+        let rep = rt
+            .replace_in_files(
+                &proj_a.id,
+                &spec,
+                vec![(shown, hit.fingerprint)],
+                &AtomicBool::new(false),
+            )
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir_a.join("a.rs")).unwrap(),
+            "let new = 1;\n"
         );
-        Some(dialog_over_window(dialog, answer(false, cx), window, cx))
+        let (view, vcx) = cx.add_window_view(|w, cx| Host(ReplaceState::new(w, cx)));
+        let empty = |pid: &str| LastReplace {
+            project_id: pid.into(),
+            message: pid.into(),
+            skipped: Vec::new(),
+            undo: Vec::new(),
+        };
+        view.update(vcx, |host, _| {
+            host.0.record_last(LastReplace {
+                project_id: proj_a.id.clone(),
+                message: "Replaced 1 result in 1 file.".into(),
+                skipped: Vec::new(),
+                undo: rep.replaced,
+            });
+            host.0.clear_for_project_switch();
+            assert!(host.0.last_for(Some("proj-b")).is_none());
+            host.0.clear_for_project_switch();
+            let kept = host.0.last_for(Some(&proj_a.id)).expect("A undo preserved");
+            assert_eq!(
+                (kept.message.as_str(), kept.undo.len()),
+                ("Replaced 1 result in 1 file.", 1)
+            );
+            for pid in ["proj-b", "proj-c", "proj-d"] {
+                host.0.record_last(empty(pid));
+            }
+            assert!(host.0.last_for(Some(&proj_a.id)).is_some());
+            let taken = host.0.take_last_for(&proj_a.id).unwrap();
+            assert!(rt.undo_replace(&proj_a.id, taken.undo).is_empty());
+            assert_eq!(
+                std::fs::read_to_string(dir_a.join("a.rs")).unwrap(),
+                "let old = 1;\n"
+            );
+            for pid in ["p1", "p2", "p3", "p4"] {
+                host.0.record_last(empty(pid));
+            }
+            assert!(
+                host.0.last_for(Some("proj-b")).is_none() && host.0.last_for(Some("p4")).is_some()
+            );
+        });
     }
 }

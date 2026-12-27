@@ -18,8 +18,10 @@ mod host_router_threads;
 mod host_router_turns;
 mod host_router_workspace;
 mod host_router_workspace_search;
+mod lsp;
 mod passwords;
 mod preferences;
+mod project_switch;
 mod remote_hosts;
 mod voice;
 mod workspace;
@@ -27,22 +29,26 @@ mod workspace;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use sage_acp_service::AcpService;
 use sage_core::error::AppResult;
+use sage_db::database::Database;
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 use sage_domain::project::BootstrapSnapshot;
-use sage_host_protocol::event::{
-    HostEvent, HostEventEnvelope, WireArtifactChange, WireArtifactsNotice,
-};
+use sage_harness_catalog::HarnessCatalog;
+use sage_host_protocol::event::{HostEvent, HostEventEnvelope};
 use sage_host_protocol::id::HostId;
 use sage_host_runtime::{HostRunMode, InProcessHostBackend, LocalHostEngine};
 use sage_remote_transport::host_manager::HostManager;
+use sage_repo_state::RepoStateService;
 use sage_resource_monitor::ResourceSnapshot;
+use sage_terminal::TerminalSessionPort;
 use sage_workbench_store::SettingsStore;
 use sage_workspace::Workspace;
 use tokio::sync::broadcast;
 use tokio::task::AbortHandle;
 
 pub use self::attachment_names::{AttachmentNameStore, MAX_REMEMBERED_IMAGE_NAMES};
+pub(crate) use self::event_batch::wire_to_artifacts_notice;
 pub use self::event_batch::{coalesce_backend_events, coalesce_runtime_events};
 pub use self::git::ProjectWorktree;
 pub use self::host_router_chats::{RewindChatArgs, RewindChatOutcome};
@@ -51,6 +57,7 @@ pub use self::host_router_threads::{
     listed_threads_from_bootstrap,
 };
 pub use self::host_router_turns::clamp_access_mode_to_host_max;
+pub use self::lsp::*;
 pub use self::passwords::{
     CredentialSource, ExternalCliStatus, ExternalVaultProvider, OriginCredential,
     exact_autofill_origin, probe_external_vault_clis,
@@ -167,6 +174,7 @@ struct RuntimeInner {
     browsing_history: sage_browser::BrowsingHistory,
     vault_provider: Mutex<ExternalVaultProvider>,
     voice: Arc<voice::VoiceManager>,
+    pub(in crate::runtime) lsp: Arc<lsp::LspRuntime>,
     events: broadcast::Sender<BackendEvent>,
     runtime_events: broadcast::Sender<RuntimeEvent>,
     bridge_abort: Mutex<Option<AbortHandle>>,
@@ -202,6 +210,12 @@ impl BackendRuntime {
         let vault_provider = Mutex::new(passwords::load_vault_provider(&profile_dir));
         let attachment_names = attachment_names::ProfileAttachmentNames::default();
         let voice = Arc::new(voice::VoiceManager::new(&profile_dir, events.clone()));
+        let lsp = lsp::LspRuntime::new(
+            &profile_dir,
+            engine.settings(),
+            &engine.tokio_handle(),
+            &events,
+        );
 
         let bridge = engine.tokio_handle().spawn({
             let engine = Arc::clone(&engine);
@@ -248,6 +262,7 @@ impl BackendRuntime {
                 browsing_history,
                 vault_provider,
                 voice,
+                lsp,
                 events,
                 runtime_events,
                 bridge_abort: Mutex::new(Some(bridge.abort_handle())),
@@ -266,15 +281,12 @@ impl BackendRuntime {
     pub fn subscribe(&self) -> broadcast::Receiver<BackendEvent> {
         self.inner.events.subscribe()
     }
-
     pub fn subscribe_runtime_events(&self) -> broadcast::Receiver<RuntimeEvent> {
         self.inner.runtime_events.subscribe()
     }
-
     pub fn browsing_history(&self) -> sage_browser::BrowsingHistory {
         self.inner.browsing_history.clone()
     }
-
     pub fn emit(&self, event: BackendEvent) {
         let _ = self
             .inner
@@ -282,27 +294,37 @@ impl BackendRuntime {
             .send(RuntimeEvent::Local(event.clone()));
         let _ = self.inner.events.send(event);
     }
-
     pub fn emit_host_event(&self, envelope: HostEventEnvelope) {
         let _ = self.inner.runtime_events.send(RuntimeEvent::Host(envelope));
     }
-
     pub fn profile_dir(&self) -> &Path {
         self.inner.engine.profile_dir()
     }
-
+    /// Persistent Chromium user-data directory (`<profile_dir>/browser-profile`).
     pub fn browser_profile_dir(&self) -> PathBuf {
         self.profile_dir().join("browser-profile")
     }
-
+    pub fn database(&self) -> &Database {
+        self.inner.engine.database()
+    }
     pub fn settings(&self) -> &SettingsStore {
         self.inner.engine.settings()
     }
-
+    pub fn repo_state(&self) -> &RepoStateService {
+        self.inner.engine.repo_state()
+    }
+    pub fn acp(&self) -> &AcpService {
+        self.inner.engine.acp()
+    }
+    pub fn harnesses(&self) -> &HarnessCatalog {
+        self.inner.engine.harnesses()
+    }
+    pub fn terminals(&self) -> &TerminalSessionPort {
+        self.inner.engine.terminals()
+    }
     pub fn passwords(&self) -> &sage_browser::PasswordsState {
         &self.inner.passwords
     }
-
     pub fn tokio_handle(&self) -> tokio::runtime::Handle {
         self.inner.engine.tokio_handle()
     }
@@ -325,41 +347,6 @@ impl BackendRuntime {
 
     pub fn primary_workspace(&self, project_id: &str) -> AppResult<Workspace> {
         self.inner.engine.primary_workspace(project_id)
-    }
-}
-
-pub(crate) fn wire_to_artifacts_notice(
-    notice: WireArtifactsNotice,
-) -> sage_acp_service::ArtifactsNotice {
-    let change = match notice.change {
-        WireArtifactChange::Writing { artifact } => {
-            sage_acp_service::ArtifactChange::Writing(sage_acp_core::UnsavedArtifact {
-                tool_call_id: artifact.tool_call_id,
-                artifact_id: artifact.artifact_id,
-                title: artifact.title,
-                kind: artifact
-                    .kind
-                    .as_deref()
-                    .and_then(|k| ArtifactKind::parse(k).ok()),
-                language: artifact.language,
-                content: artifact.content,
-                open: artifact.open,
-                is_patch: artifact.is_patch,
-            })
-        }
-        WireArtifactChange::Saved {
-            artifact_id,
-            version,
-        } => sage_acp_service::ArtifactChange::Saved {
-            artifact_id,
-            version,
-        },
-        WireArtifactChange::Refused => sage_acp_service::ArtifactChange::Refused,
-    };
-    sage_acp_service::ArtifactsNotice {
-        project_id: notice.project_id,
-        chat_id: notice.chat_id,
-        change,
     }
 }
 

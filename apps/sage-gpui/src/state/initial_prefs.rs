@@ -24,39 +24,41 @@ pub(in crate::state) struct InitialPrefs {
     pub surface_prefs: sage_workbench_store::SurfacePreferences,
     pub transcript_display: sage_workbench_store::TranscriptDisplayPrefs,
     pub editor_settings: sage_workbench_store::EditorSettings,
+    pub editor_setting_layers: crate::state::editor_options::EditorSettingLayers,
     pub onboarding_completed: bool,
 }
 
 impl InitialPrefs {
     pub(in crate::state) fn load(runtime: &BackendRuntime) -> Self {
-        let settings = runtime.settings();
-        let appearance = settings.ui_appearance().unwrap_or_default();
+        let (app_prefs, more_prefs, editor_init, flags) =
+            crate::state::editor_options::startup_settings(runtime);
+        let (appearance, device_prefs, sidebar_enrichment, rail_view) = app_prefs;
+        let (browser_prefs, agent_panel_prefs, surface_prefs, transcript_display) = more_prefs;
+        let (editor_settings, editor_setting_layers, done_chat_ids, planning) = editor_init;
+        let [sidebar_show_branches, keep_in_tray, onboarding_completed] = flags;
         let dark_preset =
             crate::theme::DarkThemePreset::from_preset_str(&appearance.dark_theme.preset);
-        let planning = settings.planning_chat_ids().unwrap_or_default();
-        let sidebar_show_branches = settings.show_branches().unwrap_or(true);
         let (starred_models, harness_models_cache) = WorkbenchState::load_persisted_models(runtime);
-        let browser_prefs = settings.browser_preferences().unwrap_or_default();
-        crate::browser::sync_download_preferences(&browser_prefs);
         Self {
             dark_preset,
             provider_usage: runtime.provider_usage(),
-            device_prefs: runtime.device_preferences(),
-            sidebar_enrichment: runtime.sidebar_enrichment(),
-            done_chat_ids: runtime.done_chat_ids(),
+            device_prefs,
+            sidebar_enrichment,
+            done_chat_ids,
             composer_plan_modes: planning.into_iter().map(|c| (c, true)).collect(),
             layout: WorkbenchState::load_initial_layout(runtime),
             sidebar_show_branches,
-            rail_view: settings.agent_rail_view().unwrap_or_default(),
-            keep_in_tray: runtime.keep_in_tray(),
+            rail_view,
+            keep_in_tray,
             starred_models,
             harness_models_cache,
             browser_prefs,
-            agent_panel_prefs: settings.agent_panel_preferences().unwrap_or_default(),
-            surface_prefs: settings.surface_preferences().unwrap_or_default(),
-            transcript_display: settings.transcript_display_prefs().unwrap_or_default(),
-            editor_settings: settings.editor_settings().unwrap_or_default(),
-            onboarding_completed: settings.onboarding_completed().unwrap_or(false),
+            agent_panel_prefs,
+            surface_prefs,
+            transcript_display,
+            editor_settings,
+            editor_setting_layers,
+            onboarding_completed,
             appearance,
         }
     }

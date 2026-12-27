@@ -66,6 +66,7 @@ pub(super) struct AsyncRefreshState {
     pub notified_chat: Option<(String, String)>,
     pub harness_toast_id: Option<u64>,
     pub quota_toast_id: Option<u64>,
+    pub(super) archive_restore_gen: u64,
 }
 
 impl AsyncRefreshState {

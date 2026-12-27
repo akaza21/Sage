@@ -171,6 +171,14 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
     if !empty {
         return Ok(());
     }
+    let has_legacy: bool = connection.one(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='editor_appearance')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !has_legacy {
+        return Ok(());
+    }
     let legacy = connection.maybe(
         "SELECT font_size, tab_size, word_wrap, line_numbers, show_whitespace
              FROM editor_appearance WHERE singleton = 1",
@@ -212,7 +220,7 @@ fn upsert(connection: &Connection, key: &str, value: &Value) -> AppResult<()> {
     Ok(())
 }
 
-fn read(connection: &Connection) -> AppResult<EditorSettings> {
+pub(super) fn read(connection: &Connection) -> AppResult<EditorSettings> {
     let mut settings = default_editor_settings();
     let rows = "SELECT key, value FROM editor_settings WHERE key <> ?1";
     read_rows(connection, rows, [TURN_EVENTS], &mut settings)?;
@@ -231,21 +239,25 @@ pub(super) fn read_rows(
         .db()?;
     for row in rows {
         let (key, raw) = row.db()?;
-        let Some(spec) = spec(&key) else {
-            note_once("unknown key", &key);
-            continue;
-        };
-        match serde_json::from_str(&raw)
-            .ok()
-            .and_then(|value| admit(spec, &value))
-        {
-            Some(value) => {
-                settings.insert(spec.key, value);
-            }
-            None => note_once("stored value has the wrong type", &key),
-        }
+        admit_stored_row(&key, &raw, settings);
     }
     Ok(())
+}
+
+pub(super) fn admit_stored_row(key: &str, raw: &str, settings: &mut EditorSettings) {
+    let Some(spec) = spec(key) else {
+        note_once("unknown key", key);
+        return;
+    };
+    match serde_json::from_str(raw)
+        .ok()
+        .and_then(|value| admit(spec, &value))
+    {
+        Some(value) => {
+            settings.insert(spec.key, value);
+        }
+        None => note_once("stored value has the wrong type", key),
+    }
 }
 
 pub(super) fn admit_change(
@@ -268,8 +280,30 @@ pub(super) fn admit_change(
 }
 
 impl SettingsStore {
+    pub fn admit_editor_setting(
+        &self,
+        key: &str,
+        value: &Value,
+    ) -> AppResult<Option<(&'static str, EditorValue)>> {
+        admit_change(key, value)
+    }
+
     pub fn editor_settings(&self) -> AppResult<EditorSettings> {
-        read(&self.lock())
+        read(&self.read_connection())
+    }
+
+    pub fn lsp_activation_mode(&self, project_id: Option<&str>) -> &'static str {
+        let settings = match project_id {
+            Some(pid) => self.editor_settings_in(pid),
+            None => self.editor_settings(),
+        };
+        match settings
+            .ok()
+            .and_then(|map| map.get("editor.lsp.mode").cloned())
+        {
+            Some(EditorValue::Text(mode)) => mode,
+            _ => "onDemand",
+        }
     }
 
     pub fn set_editor_settings(

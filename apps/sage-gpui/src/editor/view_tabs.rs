@@ -6,7 +6,7 @@ use crate::settings::EditorOptions;
 use crate::state::{EditorSideAt, EditorTab, EditorTabKind, ShownEditorSide, editor_tab_id};
 use crate::theme::SagePalette;
 
-use super::EditorView;
+use super::DiffPlace;
 use super::code_document::{CodeDocument, DocumentEvent, MovedFile};
 use super::code_options::shows_side_by_side;
 use super::code_tab::{CodeTabEvent, CodeTabView};
@@ -18,11 +18,12 @@ use super::rail_search_model::SearchJumpTarget;
 use super::sides::SideTab;
 use super::status_bar::{ActiveTabMeta, render_empty_state};
 use super::welcome::render_welcome;
+use super::{EditorView, MAX_LIVE_CLEAN_VIEWS};
 use crate::ui::cached_unless_screen_reader;
 
-const MAX_UNFINISHED_REVIEWS: usize = 32;
-const MAX_TEXT_WITH_SYNTAX_TREES: usize = 256 * 1024;
-const MAX_SHOWN_SIDES: usize = 2;
+pub(super) const MAX_UNFINISHED_REVIEWS: usize = 32;
+pub(super) const MAX_TEXT_WITH_SYNTAX_TREES: usize = 256 * 1024;
+pub(super) const MAX_SHOWN_SIDES: usize = 2;
 
 const fn shows_changes(kind: &EditorTabKind) -> bool {
     matches!(
@@ -32,6 +33,50 @@ const fn shows_changes(kind: &EditorTabKind) -> bool {
 }
 
 impl EditorView {
+    pub(super) fn touch_tab(&mut self, tab_id: &str) {
+        if self.tab_lru_seq == 0 || self.tab_last_used.get(tab_id) != Some(&self.tab_lru_seq) {
+            self.tab_lru_seq = self.tab_lru_seq.wrapping_add(1);
+            self.tab_last_used
+                .insert(tab_id.to_owned(), self.tab_lru_seq);
+        }
+    }
+
+    pub(super) fn enforce_live_view_budget(&mut self, cx: &mut Context<Self>) {
+        let asleep = self.editor_asleep;
+        let budget = if asleep { 0 } else { MAX_LIVE_CLEAN_VIEWS };
+        let visible = if asleep {
+            [None, None]
+        } else {
+            self.state.read(cx).visible_active_side_tabs()
+        };
+        let keys: Vec<_> = self
+            .code_tabs
+            .keys()
+            .chain(self.diff_tabs.keys())
+            .chain(self.image_tabs.keys())
+            .cloned()
+            .collect();
+        let (mut clean, mut evictable) = (0usize, Vec::new());
+        for key in keys {
+            if self.is_live_view_dirty(&key, cx) {
+                continue;
+            }
+            clean += 1;
+            let keep = !asleep && key.1 == EditorTab::REVIEW_ID
+                || visible.iter().flatten().any(|v| v == &key);
+            if !keep {
+                evictable.push((self.tab_last_used.get(&key.1).copied().unwrap_or(0), key));
+            }
+        }
+        if clean <= budget {
+            return;
+        }
+        evictable.sort_by_key(|(s, k)| (*s, k.1.clone(), k.0 as u8));
+        for (_, key) in evictable.into_iter().take(clean - budget) {
+            self.evict_live_view(&key, cx);
+        }
+    }
+
     pub(super) fn select_tab(&self, at: EditorSideAt, tab_id: String, cx: &mut Context<Self>) {
         self.state
             .update(cx, |st, cx| st.pick_editor_tab(at, tab_id, cx));
@@ -44,8 +89,9 @@ impl EditorView {
     }
 
     pub(super) fn active_code_view(&self, cx: &App) -> Option<Entity<CodeTabView>> {
-        let (view, _) = self.code_tabs.get(&self.active_tab(cx)?)?;
-        Some(view.clone())
+        self.code_tabs
+            .get(&self.active_tab(cx)?)
+            .map(|(v, _)| v.clone())
     }
 
     pub(super) fn active_diff_view(&self, cx: &App) -> Option<Entity<DiffTabView>> {
@@ -58,9 +104,10 @@ impl EditorView {
     }
 
     pub(super) fn document_of(&self, tab_id: &str, cx: &App) -> Option<Entity<CodeDocument>> {
-        let mut sides = [EditorSideAt::Left, EditorSideAt::Right].into_iter();
-        let (view, _) = sides.find_map(|at| self.code_tabs.get(&(at, tab_id.to_owned())))?;
-        Some(view.read(cx).document.clone())
+        [EditorSideAt::Left, EditorSideAt::Right]
+            .into_iter()
+            .find_map(|at| self.code_tabs.get(&(at, tab_id.to_owned())))
+            .map(|(view, _)| view.read(cx).document.clone())
     }
 
     pub(super) fn show_center(&self, cx: &mut Context<Self>) {
@@ -77,32 +124,30 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.rail.update(cx, |rail, cx| {
-            rail.run_branch_action(root_id, action, window, cx);
-        });
+        self.rail
+            .update(cx, |r, cx| r.run_branch_action(root_id, action, window, cx));
     }
 
     pub(crate) fn jump_to_line(&mut self, line: usize, cx: &mut Context<Self>) {
         self.show_center(cx);
         let st = self.state.read(cx);
         let active = st.active_editor_tab_id.as_deref();
-        let diff_target = st
+        let diff = st
             .editor_tabs
             .iter()
             .find(|t| Some(t.id.as_str()) == active && shows_changes(&t.kind))
-            .and_then(|t| t.kind.project_resource())
-            .map(|(pid, res)| (pid.to_owned(), res.clone()));
-        let Some((project_id, resource)) = diff_target else {
+            .and_then(|t| t.kind.project_resource());
+        let Some((pid, res)) = diff else {
             self.pending_jump = Some(SearchJumpTarget {
                 line,
                 ..Default::default()
             });
-            cx.notify();
-            return;
+            return cx.notify();
         };
+        let (pid, res) = (pid.to_owned(), res.clone());
         self.state.update(cx, |st, cx| {
-            if st.open_file_tab_for_project(project_id, resource.clone(), cx) {
-                st.editor_pending_line = Some((resource, Some(line)));
+            if st.open_file_tab_for_project(pid, res.clone(), cx) {
+                st.editor_pending_line = Some((res, Some(line)));
             }
         });
     }
@@ -123,16 +168,17 @@ impl EditorView {
         let (project_id, resource) = (project_id.to_owned(), resource.clone());
         let state = self.state.clone();
         let document = self.document_of(&tab.id, cx).unwrap_or_else(|| {
-            let document = cx.new(|cx| {
-                CodeDocument::new(state.clone(), tab.id.clone(), project_id, resource, cx)
-            });
-            cx.subscribe(&document, |this, _, event: &DocumentEvent, cx| {
+            let parked = self.parked_undo_history.take(&tab.id);
+            let id = tab.id.clone();
+            let doc =
+                cx.new(|cx| CodeDocument::new(state.clone(), id, project_id, resource, parked, cx));
+            cx.subscribe(&doc, |this, _, event: &DocumentEvent, cx| {
                 if let DocumentEvent::SavedAs(moved) = event {
                     this.keep_view_of_moved_file(moved, cx);
                 }
             })
             .detach();
-            document
+            doc
         });
         let view = cx.new(|cx| CodeTabView::new(state, at, document, window, cx));
         let events = cx.subscribe(&view, |this, view, event: &CodeTabEvent, cx| match event {
@@ -141,27 +187,6 @@ impl EditorView {
         });
         self.code_tabs.insert(key, (view.clone(), events));
         Some(view)
-    }
-
-    fn drop_syntax_trees_of_old_tabs(&mut self, shown: &SideTab, cx: &mut Context<Self>) {
-        let recent = &mut self.recent_code_tabs;
-        if recent.last() == Some(shown) {
-            return;
-        }
-        recent.retain(|tab| tab != shown && self.code_tabs.contains_key(tab));
-        recent.push(shown.clone());
-        let mut text_len = 0;
-        let is_over = |tab: &SideTab| {
-            let view = self.code_tabs.get(tab);
-            text_len += view.map_or(0, |(view, _)| view.read(cx).text_len(cx));
-            text_len > MAX_TEXT_WITH_SYNTAX_TREES
-        };
-        let old = recent.iter().rposition(is_over).map_or(0, |last| last + 1);
-        for tab in recent.drain(..old.min(recent.len().saturating_sub(MAX_SHOWN_SIDES))) {
-            if let Some((view, _)) = self.code_tabs.get(&tab) {
-                view.update(cx, |view, cx| view.drop_syntax_tree(cx));
-            }
-        }
     }
 
     pub(super) fn keep_view_of_moved_file(&mut self, moved: &MovedFile, cx: &mut Context<Self>) {
@@ -186,7 +211,9 @@ impl EditorView {
         }
         for at in [EditorSideAt::Left, EditorSideAt::Right] {
             if let Some((view, events)) = self.code_tabs.remove(&(at, old_id.clone())) {
-                view.update(cx, |view, cx| view.follow_moved_file(project_id, to, cx));
+                view.update(cx, |view, cx| {
+                    super::code_tab_bar::follow_moved_file_view(view, project_id, to, cx);
+                });
                 self.code_tabs.insert((at, new_id.clone()), (view, events));
             }
         }
@@ -197,7 +224,7 @@ impl EditorView {
         key: &SideTab,
         file: &ResourceRef,
         window: &Window,
-        cx: &App,
+        cx: &mut App,
     ) -> bool {
         let settings = &self.state.read(cx).editor_settings;
         let mut split_mode = shows_side_by_side(settings);
@@ -218,22 +245,23 @@ impl EditorView {
             self.diff_tabs.remove(key);
             self.keep_unfinished_review(view, cx);
         }
-        let mut unfinished = self.unfinished_reviews.iter();
         if key.1 == EditorTab::REVIEW_ID
-            && let Some(index) = unfinished.position(|(chat, view)| {
+            && let Some(index) = self.unfinished_reviews.iter().position(|(chat, view)| {
                 self.review_chat.as_ref() == Some(chat) && view.read(cx).resource == *file
             })
         {
             let (_, back) = self.unfinished_reviews.remove(index);
+            back.update(cx, |view, _| view.in_unfinished_reviews = false);
             self.diff_tabs.insert(key.clone(), back);
         }
         split_mode
     }
 
-    pub(super) fn keep_unfinished_review(&mut self, view: Entity<DiffTabView>, cx: &App) {
+    pub(super) fn keep_unfinished_review(&mut self, view: Entity<DiffTabView>, cx: &mut App) {
         if let Some(chat) = &self.review_chat
             && view.read(cx).is_unfinished(cx)
         {
+            view.update(cx, |view, _| view.in_unfinished_reviews = true);
             self.unfinished_reviews.push((chat.clone(), view));
             let over = self
                 .unfinished_reviews
@@ -262,45 +290,46 @@ impl EditorView {
         if side.is_active && !shows_changes(&tab.kind) {
             self.focused_diff_tab = None;
         }
-        let state = self.state.clone();
-        let full_size = StyleRefinement::default().size_full();
+        let (state, full_size) = (self.state.clone(), StyleRefinement::default().size_full());
         let key: SideTab = (side.at, tab.id.clone());
-        match &tab.kind {
+        self.editor_asleep = false;
+        self.touch_tab(&tab.id);
+        let result = match &tab.kind {
             EditorTabKind::File {
                 project_id,
                 resource,
                 ..
             } => {
                 if let Some(format) = image_format_for_path(&resource.relative_path) {
+                    let (pid, res) = (project_id.clone(), resource.clone());
                     let view = self.image_tabs.entry(key).or_insert_with(|| {
-                        let (project_id, resource) = (project_id.clone(), resource.clone());
-                        cx.new(|cx| ImageTabView::new(state, project_id, resource, format, cx))
+                        cx.new(|cx| ImageTabView::new(state, pid, res, format, cx))
                     });
                     let meta = ActiveTabMeta {
                         language: Some(image_format_label(format).into()),
                         ..Default::default()
                     };
-                    return (view.clone().into_any_element(), meta);
+                    (view.clone().into_any_element(), meta)
+                } else if let Some(view) = self.code_view(side.at, tab, window, cx) {
+                    if let Some(target) = jump {
+                        let code = view.clone();
+                        window.defer(cx, move |w, cx| {
+                            code.update(cx, |c, cx| c.go_to_match(target, w, cx))
+                        });
+                    }
+                    let code = view.read(cx);
+                    let is_open = code.document.read(cx).load_error.is_none();
+                    let meta = ActiveTabMeta {
+                        language: Some(language_name(code.language()).into()),
+                        line_ending: is_open.then(|| code.line_ending_label(cx)),
+                        encoding: code.document.read(cx).encoding.name(),
+                        indent: Some((code.options.tab_size, code.options.insert_spaces)),
+                        line_col: Some(code.cursor_line_col()),
+                    };
+                    (cached_unless_screen_reader(view, full_size, window), meta)
+                } else {
+                    (gpui::Empty.into_any_element(), ActiveTabMeta::default())
                 }
-                let Some(view) = self.code_view(side.at, tab, window, cx) else {
-                    return (gpui::Empty.into_any_element(), ActiveTabMeta::default());
-                };
-                if let Some(target) = jump {
-                    let code = view.clone();
-                    window.defer(cx, move |window, cx| {
-                        code.update(cx, |code, cx| code.go_to_match(target, window, cx));
-                    });
-                }
-                let code = view.read(cx);
-                let is_open = code.document.read(cx).load_error.is_none();
-                let meta = ActiveTabMeta {
-                    language: Some(language_name(code.language()).into()),
-                    line_ending: is_open.then(|| code.line_ending_label(cx)),
-                    encoding: code.document.read(cx).encoding.name(),
-                    indent: Some((code.options.tab_size, code.options.insert_spaces)),
-                    line_col: Some(code.cursor_line_col()),
-                };
-                (cached_unless_screen_reader(view, full_size, window), meta)
             }
             EditorTabKind::Diff {
                 project_id,
@@ -311,29 +340,47 @@ impl EditorView {
                 project_id,
                 resource,
             } => {
-                let split_mode = self.show_reviewed_file(&key, resource, window, cx);
-                let scope = self.pending_diff_scope.take_if(|(id, _)| *id == tab.id);
+                let mut split_mode = self.show_reviewed_file(&key, resource, window, cx);
+                let parked = (!self.diff_tabs.contains_key(&key))
+                    .then(|| self.parked_diff_places.remove(&key))
+                    .flatten();
+                if key.1 != EditorTab::REVIEW_ID
+                    && let Some(saved_split) = parked.as_ref().and_then(|p| p.split_mode)
+                {
+                    split_mode = saved_split;
+                }
+                let pending = self.pending_diff_scope.take_if(|(id, _)| *id == tab.id);
                 let scope = match &tab.kind {
                     EditorTabKind::Diff {
-                        compared: Some(compared),
-                        ..
-                    } => Some(compared.scope()),
-                    _ => scope.map(|(_, scope)| scope).unwrap_or_else(|| {
-                        let is_copy = state.read(cx).was_moved_or_split(&tab.id);
-                        let there = (key.0.other(), key.1.clone());
-                        let copied = self.diff_tabs.get(&there).filter(|_| is_copy);
-                        copied.and_then(|view| view.read(cx).scope.clone())
-                    }),
+                        compared: Some(c), ..
+                    } => Some(c.scope()),
+                    _ => match (pending, parked) {
+                        (Some((_, s)), _) => s,
+                        (None, Some(p)) => p.scope,
+                        (None, None) => {
+                            let is_copy = state.read(cx).was_moved_or_split(&tab.id);
+                            is_copy
+                                .then(|| {
+                                    self.diff_tabs
+                                        .get(&(key.0.other(), key.1.clone()))
+                                        .and_then(|v| v.read(cx).scope.clone())
+                                        .or_else(|| {
+                                            self.parked_diff_places
+                                                .get(&(key.0.other(), key.1.clone()))
+                                                .and_then(|p| p.scope.clone())
+                                        })
+                                })
+                                .flatten()
+                        }
+                    },
+                };
+                let (id, pid, res) = (tab.id.clone(), project_id.clone(), resource.clone());
+                let initial = DiffPlace {
+                    scope,
+                    split_mode: Some(split_mode),
                 };
                 let view = self.diff_tabs.entry(key.clone()).or_insert_with(|| {
-                    let (id, project_id) = (tab.id.clone(), project_id.clone());
-                    let resource = resource.clone();
-                    cx.new(|cx| {
-                        let mut view =
-                            DiffTabView::new(state, id, project_id, resource, scope, window, cx);
-                        view.split_mode = split_mode;
-                        view
-                    })
+                    cx.new(|cx| DiffTabView::new(state, side.at, id, pid, res, initial, window, cx))
                 });
                 if side.is_active && self.focused_diff_tab.as_ref() != Some(&key) {
                     let focus = view.read(cx).focus.clone();
@@ -357,6 +404,8 @@ impl EditorView {
                     .get_or_insert_with(|| cx.new(|cx| EditorOptions::in_tab(state, window, cx)));
                 (view.clone().into_any_element(), ActiveTabMeta::default())
             }
-        }
+        };
+        self.enforce_live_view_budget(cx);
+        result
     }
 }

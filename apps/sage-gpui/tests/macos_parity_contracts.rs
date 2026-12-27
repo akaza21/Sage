@@ -2,12 +2,25 @@ use gpui::{Action, KeyBinding, KeyContext, Keymap, Keystroke};
 use sage_gpui::platform::TargetPlatform as Os;
 use sage_gpui::shell::{FindInChat, NavigateBack, NavigateForward, command_bindings_for};
 
-fn has(bs: &[gpui::KeyBinding], k: &str, mods: (bool, bool, bool, bool)) -> bool {
+type Mods = (bool, bool, bool, bool);
+
+fn has(bs: &[gpui::KeyBinding], k: &str, mods: Mods) -> bool {
     bs.iter().any(|b| {
         b.keystrokes().iter().any(|ks| {
             let m = ks.modifiers();
             ks.key() == k && (m.platform, m.control, m.alt, m.shift) == mods
         })
+    })
+}
+
+fn has_action(bs: &[gpui::KeyBinding], action: &str, k: &str, mods: Mods) -> bool {
+    bs.iter().any(|b| {
+        b.action().name() == action
+            && b.keystrokes().len() == 1
+            && b.keystrokes().iter().any(|ks| {
+                let m = ks.modifiers();
+                ks.key() == k && (m.platform, m.control, m.alt, m.shift) == mods
+            })
     })
 }
 
@@ -41,10 +54,51 @@ fn macos_and_windows_use_their_own_keys_and_text_boxes_keep_theirs(cx: &mut gpui
             && has(&win, "left", (false, false, true, false))
             && has(&win, "f4", (false, true, false, false))
             && !has(&mac, "f4", (false, true, false, false))
-            && mac
-                .iter()
-                .all(|b| b.keystrokes().iter().all(|ks| !ks.modifiers().control))
     );
+    const MAC_CTRL_ALLOWED: [(&str, &str, Mods); 4] = [
+        (
+            "sage_workbench::CycleMruNext",
+            "tab",
+            (false, true, false, false),
+        ),
+        (
+            "sage_workbench::CycleMruPrevious",
+            "tab",
+            (false, true, false, true),
+        ),
+        (
+            "sage_workbench::ScrollLineUp",
+            "up",
+            (false, true, false, false),
+        ),
+        (
+            "sage_workbench::ScrollLineDown",
+            "down",
+            (false, true, false, false),
+        ),
+    ];
+    for b in &mac {
+        if b.keystrokes().iter().any(|ks| ks.modifiers().control) {
+            let allowed = b.keystrokes().len() == 1
+                && MAC_CTRL_ALLOWED.iter().any(|&(action, key, mods)| {
+                    let ks = &b.keystrokes()[0];
+                    let m = ks.modifiers();
+                    b.action().name() == action
+                        && ks.key() == key
+                        && (m.platform, m.control, m.alt, m.shift) == mods
+                });
+            assert!(
+                allowed,
+                "unexpected macOS control binding: {} ({:?})",
+                b.action().name(),
+                b.keystrokes()
+            );
+        }
+    }
+    for &(action, key, mods) in &MAC_CTRL_ALLOWED {
+        assert!(has_action(&mac, action, key, mods), "macOS {action}");
+        assert!(has_action(&win, action, key, mods), "Windows {action}");
+    }
     gpui::actions!(test_input_clash, [FakeOutdent, FakeIndent, FakeSearch]);
     let mut keymap = Keymap::new(vec![
         KeyBinding::new("cmd-[", FakeOutdent, Some("Input")),

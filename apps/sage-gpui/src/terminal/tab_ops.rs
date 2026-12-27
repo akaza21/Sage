@@ -11,9 +11,9 @@ use sage_host_protocol::id::{HostId, HostScoped};
 use crate::runtime::BackendRuntime;
 use crate::state::RightPaneLens;
 
-use super::TerminalDock;
 use super::ansi::SCROLLBACK_HISTORY;
 use super::session::TerminalTab;
+use super::{BottomPanelTab, TerminalDock};
 use crate::ui::toast;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Action)]
@@ -52,13 +52,18 @@ impl TerminalDock {
         }
         let is_open = state.terminal_open;
         if is_open {
+            self.active_panel_tab = BottomPanelTab::Terminal;
             self.output_feed = None;
+            self.sync_problems_active(cx);
         }
         match (command, self.active_tab_id()) {
             (TerminalCommand::New, _) => {
+                self.active_panel_tab = BottomPanelTab::Terminal;
+                self.output_feed = None;
                 self.spawn_session(None, true, cx);
                 self.state
                     .update(cx, |state, cx| state.show_editor_panel(cx));
+                self.sync_problems_active(cx);
             }
             _ if !is_open => {}
             (TerminalCommand::Clear, _) => self.clear_active(cx),
@@ -275,5 +280,51 @@ impl TerminalDock {
         {
             toast(&self.state, "Terminal input buffer full", true, cx);
         }
+    }
+
+    pub(crate) fn show_problems(&mut self, cx: &mut Context<Self>) {
+        self.active_panel_tab = super::BottomPanelTab::Problems;
+        self.output_feed = None;
+        self.pending_focus = false;
+        self.state
+            .update(cx, |state, cx| state.show_editor_panel(cx));
+        self.sync_problems_active(cx);
+        cx.notify();
+    }
+
+    pub(super) fn show_terminal(&mut self, cx: &mut Context<Self>) {
+        self.active_panel_tab = super::BottomPanelTab::Terminal;
+        self.output_feed = None;
+        self.pending_focus = true;
+        self.sync_problems_active(cx);
+        let st = self.state.read(cx);
+        if super::open_project(st).is_some()
+            || st.window_mode != sage_domain::chat::WorkbenchWindowMode::Agent
+        {
+            self.auto_start_session(true, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn sync_problems_active(&self, cx: &mut Context<Self>) {
+        let st = self.state.read(cx);
+        let active = st.window_mode == sage_domain::chat::WorkbenchWindowMode::Editor
+            && st.terminal_open
+            && self.active_panel_tab == super::BottomPanelTab::Problems;
+        self.problems.update(cx, |p, cx| p.set_active(active, cx));
+    }
+
+    pub(crate) fn focus_handle(&self) -> gpui::FocusHandle {
+        self.focus_handle.clone()
+    }
+
+    pub(crate) fn has_focus(&self, window: &gpui::Window, cx: &gpui::App) -> bool {
+        use gpui::Focusable as _;
+        self.focus_handle.is_focused(window) || self.output.focus_handle(cx).is_focused(window)
+    }
+
+    pub(crate) fn is_focus_handle(&self, handle: &gpui::FocusHandle, cx: &gpui::App) -> bool {
+        use gpui::Focusable as _;
+        self.focus_handle == *handle || self.output.focus_handle(cx) == *handle
     }
 }

@@ -8,16 +8,15 @@ use sage_domain::editor::{
     TextFile,
 };
 use sage_domain::file_operations::GitFileMutationAction;
-use sage_domain::project::{DirectoryListing, ProjectSummary, WorkspaceEntry};
+use sage_domain::project::{DirectoryListing, ProjectSummary};
 use sage_domain::resource::ResourceRef;
+use sage_editor::{DiskBaseline, DiskFileStat};
 use sage_host_protocol::id::{HostId, RemotePath};
 use sage_host_protocol::rpc::WorkspaceEntryCreateKind;
-use sage_workspace::path_index::query::Outcome;
-use sage_workspace::search::replace::{ReplaceSpec, ShownMatches};
-use sage_workspace::search::{SearchControl, WorkspaceSearchMatch, WorkspaceSearchOptions};
+use sage_host_runtime::{DirListOutcome, dir_list_error};
 
+use super::BackendRuntime;
 use super::host_router_workspace::remote_unsupported;
-use super::{BackendRuntime, FileQuery, ReplaceReport, ReplacedFile};
 
 impl BackendRuntime {
     pub fn project_summary(&self, project_id: &str) -> AppResult<ProjectSummary> {
@@ -56,6 +55,24 @@ impl BackendRuntime {
         }
     }
 
+    pub fn list_directories(
+        &self,
+        project_id: &str,
+        dirs: &[(String, String)],
+    ) -> Vec<((String, String), DirListOutcome)> {
+        match self.host_for_project(project_id) {
+            HostId::Local => self.inner.engine.list_directories(project_id, dirs),
+            host => dirs
+                .iter()
+                .map(|(root_id, rel)| {
+                    let res = self
+                        .remote_list_directory(host, project_id, root_id, rel)
+                        .map_err(dir_list_error);
+                    ((root_id.clone(), rel.clone()), res)
+                })
+                .collect(),
+        }
+    }
     pub fn read_text_file(&self, project_id: &str, resource: &ResourceRef) -> AppResult<TextFile> {
         match self.host_for_project(project_id) {
             HostId::Local => self.inner.engine.read_text_file(project_id, resource),
@@ -103,10 +120,50 @@ impl BackendRuntime {
         project_id: &str,
         resource: &ResourceRef,
     ) -> AppResult<EditorDocument> {
+        self.open_editor_document_with_stat(project_id, resource)
+            .map(|(doc, _)| doc)
+    }
+
+    pub fn open_editor_document_with_stat(
+        &self,
+        project_id: &str,
+        resource: &ResourceRef,
+    ) -> AppResult<(EditorDocument, Option<DiskFileStat>)> {
         match self.host_for_project(project_id) {
-            HostId::Local => self.inner.engine.open_editor_document(project_id, resource),
-            host => self.remote_open_editor_document(host, project_id, resource),
+            HostId::Local => self
+                .inner
+                .engine
+                .open_editor_document_with_stat(project_id, resource),
+            host => self
+                .remote_open_editor_document(host, project_id, resource)
+                .map(|doc| (doc, None)),
         }
+    }
+
+    pub fn read_editor_disk_baseline(
+        &self,
+        project_id: &str,
+        resource: &ResourceRef,
+    ) -> AppResult<Option<DiskBaseline>> {
+        if self.host_for_project(project_id).is_remote() {
+            return Ok(None);
+        }
+        self.inner
+            .engine
+            .read_editor_disk_baseline(project_id, resource)
+    }
+
+    pub fn stat_editor_file_on_disk(
+        &self,
+        project_id: &str,
+        resource: &ResourceRef,
+    ) -> AppResult<Option<DiskFileStat>> {
+        if self.host_for_project(project_id).is_remote() {
+            return Ok(None);
+        }
+        self.inner
+            .engine
+            .stat_editor_file_on_disk(project_id, resource)
     }
 
     pub fn editor_file_on_disk(
@@ -125,10 +182,8 @@ impl BackendRuntime {
         project_id: &str,
         request: BufferSnapshotRequest,
     ) -> AppResult<EditorSaveResult> {
-        match self.host_for_project(project_id) {
-            HostId::Local => self.inner.engine.save_editor_document(project_id, request),
-            host => self.remote_save_editor_document(host, project_id, request, false),
-        }
+        self.save_editor_document_direct_with_stat(project_id, request)
+            .map(|(saved, _)| saved)
     }
 
     pub fn save_editor_text_as_typed(
@@ -136,12 +191,39 @@ impl BackendRuntime {
         project_id: &str,
         request: BufferSnapshotRequest,
     ) -> AppResult<EditorSaveResult> {
+        self.save_editor_text_as_typed_direct_with_stat(project_id, request)
+            .map(|(saved, _)| saved)
+    }
+
+    pub fn save_editor_document_direct_with_stat(
+        &self,
+        project_id: &str,
+        request: BufferSnapshotRequest,
+    ) -> AppResult<(EditorSaveResult, Option<DiskFileStat>)> {
         match self.host_for_project(project_id) {
             HostId::Local => self
                 .inner
                 .engine
-                .save_editor_text_as_typed(project_id, request),
-            host => self.remote_save_editor_document(host, project_id, request, true),
+                .save_editor_document_direct_with_stat(project_id, request),
+            host => self
+                .remote_save_editor_document(host, project_id, request, false)
+                .map(|saved| (saved, None)),
+        }
+    }
+
+    pub fn save_editor_text_as_typed_direct_with_stat(
+        &self,
+        project_id: &str,
+        request: BufferSnapshotRequest,
+    ) -> AppResult<(EditorSaveResult, Option<DiskFileStat>)> {
+        match self.host_for_project(project_id) {
+            HostId::Local => self
+                .inner
+                .engine
+                .save_editor_text_as_typed_direct_with_stat(project_id, request),
+            host => self
+                .remote_save_editor_document(host, project_id, request, true)
+                .map(|saved| (saved, None)),
         }
     }
 
@@ -286,88 +368,6 @@ impl BackendRuntime {
                     .trash_workspace_resource(project_id, resource, is_directory)
             }
             host => self.remote_trash_workspace_resource(host, project_id, resource, is_directory),
-        }
-    }
-
-    pub fn replace_in_files(
-        &self,
-        project_id: &str,
-        spec: &ReplaceSpec,
-        files: Vec<(ShownMatches, String)>,
-    ) -> AppResult<ReplaceReport> {
-        if self.host_for_project(project_id).is_remote() {
-            return Err(remote_unsupported("Search and replace across files"));
-        }
-        self.inner.engine.replace_in_files(project_id, spec, files)
-    }
-
-    pub fn undo_replace(
-        &self,
-        project_id: &str,
-        files: Vec<ReplacedFile>,
-    ) -> Vec<(ReplacedFile, String)> {
-        if self.host_for_project(project_id).is_remote() {
-            return files
-                .into_iter()
-                .map(|f| {
-                    (
-                        f,
-                        "Undoing replace is not available for remote projects yet.".into(),
-                    )
-                })
-                .collect();
-        }
-        self.inner.engine.undo_replace(project_id, files)
-    }
-
-    pub fn file_in_project(&self, project_id: &str, path: &Path) -> AppResult<ResourceRef> {
-        if self.host_for_project(project_id).is_remote() {
-            return Err(remote_unsupported("Resolving local paths"));
-        }
-        self.inner.engine.file_in_project(project_id, path)
-    }
-
-    pub fn save_editor_text_as(
-        &self,
-        project_id: &str,
-        request: BufferRebaseRequest,
-    ) -> AppResult<EditorSaveResult> {
-        match self.host_for_project(project_id) {
-            HostId::Local => self.inner.engine.save_editor_text_as(project_id, request),
-            host => self.remote_save_editor_text_as(host, project_id, request),
-        }
-    }
-
-    pub fn search_workspace(
-        &self,
-        project_id: &str,
-        query: &str,
-        options: &WorkspaceSearchOptions,
-        control: &SearchControl,
-    ) -> AppResult<(Vec<WorkspaceSearchMatch>, bool)> {
-        match self.host_for_project(project_id) {
-            HostId::Local => self
-                .inner
-                .engine
-                .search_workspace(project_id, query, options, control),
-            host => self.remote_search_workspace(host, project_id, query, options),
-        }
-    }
-
-    pub fn list_workspace_files_bounded(
-        &self,
-        project_id: &str,
-    ) -> AppResult<Option<(Vec<WorkspaceEntry>, bool)>> {
-        match self.host_for_project(project_id) {
-            HostId::Local => self.inner.engine.list_workspace_files_bounded(project_id),
-            host => self.remote_list_workspace_files_bounded(host, project_id),
-        }
-    }
-
-    pub fn find_files(&self, project_id: &str, query: &FileQuery) -> AppResult<Outcome> {
-        match self.host_for_project(project_id) {
-            HostId::Local => self.inner.engine.find_files(project_id, query),
-            host => self.remote_find_files(host, project_id, query),
         }
     }
 }

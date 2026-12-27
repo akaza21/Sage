@@ -43,6 +43,7 @@ mod sequence_continue;
 pub mod stash;
 mod status;
 mod status_cache;
+mod status_numstat;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_fixture;
 mod workspace;
@@ -54,10 +55,7 @@ pub use crate::branches::{
 };
 #[cfg(feature = "test-support")]
 pub use crate::cli::run_git_with_policy;
-pub(crate) use crate::cli::{
-    GitOutput, GitProcessPolicy, ensure_success, repository_boundary_from_output,
-    run_git_with_authority,
-};
+pub(crate) use crate::cli::{GitOutput, GitProcessPolicy, ensure_success, run_git_with_authority};
 pub use crate::cli::{RepositoryBoundary, repository_boundary, run_git};
 pub(crate) use crate::diff::repository_diff_base;
 pub use crate::parse::MAX_CHANGES as MAX_STATUS_CHANGES;

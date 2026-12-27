@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use gpui::{App, AppContext as _, Context, Entity, Subscription, Task, Window};
 use gpui_component::input::{InputEvent, InputState};
@@ -18,9 +19,13 @@ use super::rail_git_repositories::RepositoryPart;
 
 type Listed = Result<Vec<ProjectWorktree>, String>;
 
+const FAILED_RETRY_BACKOFF: Duration = Duration::from_secs(10);
+
 pub(super) struct WorktreesState {
     lists: HashMap<String, Listed>,
     read: Option<Task<()>>,
+    loading_key: Option<(String, u64)>,
+    failed_key: Option<((String, u64), Instant)>,
     pub(super) branch: Entity<InputState>,
     pub(super) folder: Entity<InputState>,
     suggested_folder: String,
@@ -55,6 +60,8 @@ impl WorktreesState {
         Self {
             lists: HashMap::new(),
             read: None,
+            loading_key: None,
+            failed_key: None,
             _events: [
                 cx.subscribe_in(&branch, window, on_event),
                 cx.subscribe_in(&folder, window, on_event),
@@ -143,7 +150,40 @@ impl GitRailState {
 
 impl EditorRail {
     pub(super) fn load_worktrees(&mut self, cx: &mut Context<Self>) {
+        self.load_worktrees_for_key(None, cx);
+    }
+
+    pub(super) fn load_worktrees_for_key(
+        &mut self,
+        key: Option<(String, u64)>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(ref k) = key {
+            if self.git.worktrees.read.is_some()
+                && self.git.worktrees.loading_key.as_ref() == Some(k)
+            {
+                return;
+            }
+            if self
+                .git
+                .worktrees
+                .failed_key
+                .as_ref()
+                .is_some_and(|(failed, at)| failed == k && at.elapsed() < FAILED_RETRY_BACKOFF)
+            {
+                return;
+            }
+        } else {
+            self.git.worktrees.failed_key = None;
+        }
+        self.git.worktrees.loading_key = key.clone();
         let state = self.state.read(cx);
+        let expected_roots = state
+            .repositories
+            .roots
+            .iter()
+            .filter(|r| r.state == "repository")
+            .count();
         let open = state.active_project.iter().map(|project| &project.id);
         let projects = open.chain(state.projects.iter().map(|project| &project.id));
         let projects: Vec<String> = projects.cloned().collect();
@@ -152,9 +192,23 @@ impl EditorRail {
                 let list = runtime.git_worktrees(project_id, root_id, &projects);
                 Some(list.map_err(|error| error.public_message()))
             },
-            |git, lists| git.worktrees.lists = lists,
+            move |git, lists| {
+                git.worktrees.loading_key = None;
+                let all_ok = lists.len() == expected_roots && lists.values().all(Result::is_ok);
+                git.worktrees.lists = lists;
+                if all_ok {
+                    git.worktrees.failed_key = None;
+                    git.last_worktrees_key = key;
+                } else {
+                    git.worktrees.failed_key = key.map(|k| (k, Instant::now()));
+                    git.last_worktrees_key = None;
+                }
+            },
             cx,
         );
+        if self.git.worktrees.read.is_none() {
+            self.git.worktrees.loading_key = None;
+        }
     }
 
     pub(super) fn create_worktree(&mut self, root_id: String, cx: &mut Context<Self>) {

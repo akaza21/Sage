@@ -1,7 +1,8 @@
 use std::{
+    ffi::{OsStr, OsString},
     path::Path,
     process::{ExitStatus, Stdio},
-    sync::Arc,
+    sync::{Arc, OnceLock},
     time::Instant,
 };
 
@@ -39,9 +40,12 @@ pub use containment::abandon_cleanup_on_exit;
 pub use policy::GitProcessPolicy;
 #[cfg(any(test, feature = "test-support"))]
 pub use repository_config::trust_for_test as trust_repository_config_for_test;
+pub(crate) use repository_config::{AdmittedBoundary, exact_boundary as exact_repository_boundary};
 pub(crate) use root_authority::GitRootAuthority;
 #[cfg(any(test, feature = "test-support"))]
 pub use test_support::{GitContainmentTestObservation, GitProcessTestHarness, GitReaperTestHandle};
+#[doc(hidden)]
+pub use turns::subscribe_lock_waiters;
 
 const INHERITED_ENV: &[&str] = &[
     "SSH_AUTH_SOCK",
@@ -135,7 +139,18 @@ async fn run_inner(
             "workspace root changed before Git access".into(),
         ));
     }
-    run_admitted(
+    let fsmonitor_active = repository.as_ref().is_some_and(|r| r.allow_fsmonitor);
+    let authority_for_retry = if fsmonitor_active {
+        root_authority
+            .as_ref()
+            .map(GitRootAuthority::try_clone)
+            .transpose()?
+    } else {
+        None
+    };
+    let policy_for_retry =
+        (fsmonitor_active && !policy.mutation && !policy.remote_transport).then(|| policy.clone());
+    let result = run_admitted(
         root,
         args,
         stdout_limit,
@@ -143,12 +158,69 @@ async fn run_inner(
         root_authority,
         repository.as_ref(),
     )
-    .await
+    .await;
+    if fsmonitor_active {
+        let failed = match &result {
+            Ok(output) => !output.status.success(),
+            Err(_) => true,
+        };
+        if failed {
+            let updated =
+                repository_config::reprobe_fsmonitor(root, authority_for_retry.as_ref()).await;
+            if let (Some(updated_repo), Some(retry_policy)) = (updated, policy_for_retry)
+                && !updated_repo.allow_fsmonitor
+            {
+                return run_admitted(
+                    root,
+                    args,
+                    stdout_limit,
+                    retry_policy,
+                    authority_for_retry,
+                    Some(&updated_repo),
+                )
+                .await;
+            }
+        }
+    }
+    result
+}
+
+fn git_program() -> &'static OsStr {
+    static PROGRAM: OnceLock<OsString> = OnceLock::new();
+    PROGRAM.get_or_init(resolve_git_program).as_os_str()
+}
+
+fn resolve_git_program() -> OsString {
+    #[cfg(windows)]
+    {
+        if let Some(path_env) = std::env::var_os("PATH") {
+            for dir in std::env::split_paths(&path_env) {
+                let candidate = dir.join("git.exe");
+                if !candidate.is_file() {
+                    continue;
+                }
+                if dir
+                    .file_name()
+                    .is_some_and(|name| name.eq_ignore_ascii_case("cmd"))
+                    && let Some(parent) = dir.parent()
+                {
+                    for arch in ["mingw64", "clangarm64", "mingw32"] {
+                        let real = parent.join(arch).join("bin").join("git.exe");
+                        if real.is_file() {
+                            return real.into_os_string();
+                        }
+                    }
+                }
+                return candidate.into_os_string();
+            }
+        }
+    }
+    OsString::from("git")
 }
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn fixture_git() -> std::process::Command {
-    let mut command = std::process::Command::new("git");
+    let mut command = std::process::Command::new(git_program());
     for name in [
         "GIT_DIR",
         "GIT_WORK_TREE",
@@ -178,7 +250,7 @@ fn configured_command(
     remote_helpers: Option<&[String]>,
     is_clone: bool,
 ) -> Command {
-    let mut command = Command::new("git");
+    let mut command = Command::new(git_program());
     if args.first() != Some(&"update-index") {
         command.arg("--no-optional-locks");
     }
@@ -188,11 +260,17 @@ fn configured_command(
     {
         command.arg("--literal-pathspecs");
     }
-    const BASE_CFG: &str = "core.hooksPath=/dev/null core.longpaths=true core.fsmonitor=false core.attributesFile=/dev/null core.excludesFile=/dev/null maintenance.auto=false gc.auto=0 safe.bareRepository=explicit";
+    const BASE_CFG: &str = "core.hooksPath=/dev/null core.longpaths=true core.attributesFile=/dev/null core.excludesFile=/dev/null maintenance.auto=false gc.auto=0 safe.bareRepository=explicit";
     const BASE_ENV: &str = "GIT_ALLOW_PROTOCOL=file:git:http:https:ssh GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_SYSTEM=/dev/null GIT_NO_LAZY_FETCH=1 GIT_NO_REPLACE_OBJECTS=1 GIT_PAGER=cat GIT_TERMINAL_PROMPT=0 LC_ALL=C";
     for s in BASE_CFG.split(' ').chain(submodule_isolation::CONFIG) {
         command.args(["-c", s]);
     }
+    let fsmonitor = if repository.is_some_and(|r| r.allow_fsmonitor) {
+        "core.fsmonitor=true"
+    } else {
+        "core.fsmonitor=false"
+    };
+    command.args(["-c", fsmonitor]);
     if cfg!(windows) {
         command.args(["-c", "core.fscache=true"]);
     }
@@ -255,7 +333,7 @@ async fn read_host_config(
     repository: Option<(&Path, &repository_config::AdmittedRepository)>,
 ) -> Result<Vec<u8>, GitCredentialHelperFailure> {
     let err = GitCredentialHelperFailure::DiscoveryFailed;
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(git_program());
     if let Some((root, _)) = repository {
         cmd.arg("-C").arg(repository_config::os_path(root));
     }

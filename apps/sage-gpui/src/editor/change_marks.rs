@@ -5,6 +5,7 @@ use std::ops::Range;
 use gpui::{
     AnyElement, App, Context, Hsla, MouseButton, Pixels, Role, SharedString, div, prelude::*, px,
 };
+use gpui_component::Rope;
 use gpui_component::RopeExt as _;
 use gpui_component::input::GutterDecoration;
 use sage_domain::editor::FileDiff;
@@ -12,7 +13,7 @@ use sage_domain::editor::FileDiff;
 use crate::theme::SagePalette;
 
 use super::code_tab::CodeTabView;
-use super::code_tab_follow::{changed_ranges, moved};
+use super::code_tab_follow::{changed_ranges_str_rope, moved};
 use super::diff_runs::{first_new_line, split_runs};
 
 const MARK_HIT_WIDTH_PX: f32 = 9.0;
@@ -28,12 +29,12 @@ pub(super) struct MarkedChange {
 
 pub(super) fn mark_changes(
     saved: &str,
-    shown: &str,
+    shown: &Rope,
     diff: &FileDiff,
     palette: SagePalette,
 ) -> (Vec<GutterDecoration>, Vec<MarkedChange>) {
     let line_ranges = build_line_ranges(saved);
-    let (old, new) = changed_ranges(saved, shown);
+    let (old, new) = changed_ranges_str_rope(saved, shown);
     let text_of = |first: usize, count: usize| {
         let start = line_ranges.get(first.saturating_sub(1))?.start;
         let end = line_ranges.get((first + count).saturating_sub(2))?.end;
@@ -106,12 +107,19 @@ fn build_line_ranges(text: &str) -> Vec<Range<usize>> {
 
 impl CodeTabView {
     pub(super) fn apply_gutter_decorations(&mut self, cx: &mut Context<Self>) {
+        if self.large_file.plain_text {
+            self.changes.clear();
+            self.gutter_decorations.set(Vec::new(), cx);
+            self.keep_peek_on_its_change(cx);
+            cx.notify();
+            return;
+        }
         let document = self.document.read(cx);
         let (bars, changes) = match &document.last_diff {
             Some(diff) => {
                 let palette = self.state.read(cx).palette();
-                let shown = self.editor.read(cx).value();
-                mark_changes(&document.saved_content, &shown, diff, palette)
+                let shown = self.editor.read(cx).text();
+                mark_changes(&document.saved_content, shown, diff, palette)
             }
             None => Default::default(),
         };

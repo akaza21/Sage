@@ -58,7 +58,7 @@ pub fn run(inputs: &IndexInputs, query: &QuickOpenQuery<'_>, ticket: Ticket) -> 
     if !claim_generation(query.generation) {
         return Outcome::Superseded;
     }
-    let Some((index, readied)) = ready(inputs, query.session, query.generation, ticket) else {
+    let Some((index, readied)) = ready(inputs, query.generation, ticket) else {
         return Outcome::Superseded;
     };
     if superseded(query.generation) {

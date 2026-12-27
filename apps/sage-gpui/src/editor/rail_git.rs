@@ -49,6 +49,11 @@ pub(super) struct GitRailState {
     pub(super) repositories_open: bool,
     pub(super) changes_open: bool,
     pub(super) open_parts: HashSet<(String, RepositoryPart)>,
+    pub(super) was_visible: bool,
+    pub(super) last_stashes_key: Option<(String, u64)>,
+    pub(super) loading_stash: Option<(String, u64)>,
+    pub(super) failed_stash: Option<((String, u64), std::time::Instant)>,
+    pub(super) last_worktrees_key: Option<(String, u64)>,
     pub(super) stash_lists: HashMap<String, StashList>,
     pub(super) agent_marks: AgentMarks,
     pub(super) stash_read: Option<Task<()>>,
@@ -112,6 +117,11 @@ impl GitRailState {
             repositories_open: true,
             changes_open: true,
             open_parts: HashSet::new(),
+            was_visible: false,
+            last_stashes_key: None,
+            loading_stash: None,
+            failed_stash: None,
+            last_worktrees_key: None,
             stash_lists: HashMap::new(),
             agent_marks: AgentMarks::default(),
             stash_read: None,
@@ -157,6 +167,9 @@ impl GitRailState {
         self.stash_lists.clear();
         self.agent_marks = AgentMarks::default();
         self.stash_read = None;
+        self.was_visible = false;
+        (self.last_stashes_key, self.loading_stash, self.failed_stash) = (None, None, None);
+        self.last_worktrees_key = None;
     }
 
     pub(super) fn sync_inputs_and_clears(
@@ -235,10 +248,17 @@ impl GitRailState {
         cx: &mut Context<EditorRail>,
     ) {
         self.close_questions();
+        (self.last_stashes_key, self.failed_stash) = (None, None);
+        self.last_worktrees_key = None;
         let st = state.read(cx);
         if let Some(pid) = st.active_project.as_ref().map(|p| p.id.clone()) {
             st.refresh_repo_state(&pid, RefreshReason::UserRefresh);
         }
+        self.graph.update(cx, |graph, cx| {
+            if graph.open {
+                graph.look_for_news(false, cx);
+            }
+        });
         cx.notify();
     }
 

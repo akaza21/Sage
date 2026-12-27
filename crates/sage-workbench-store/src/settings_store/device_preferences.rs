@@ -67,7 +67,14 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
                custom_local_name INTEGER NOT NULL DEFAULT 0 CHECK (custom_local_name IN (0, 1)),
                remote_devices_json TEXT NOT NULL DEFAULT '[]'
              ) STRICT;",
-    )
+    )?;
+    let _ = connection.execute(
+        "INSERT OR IGNORE INTO device_preferences(
+           singleton, local_device_name, custom_local_name, remote_devices_json
+         ) VALUES (1, ?1, 0, '[]')",
+        params![detect_local_device_name()],
+    );
+    Ok(())
 }
 
 impl SettingsStore {
@@ -75,15 +82,17 @@ impl SettingsStore {
     /// machine name on first run (or whenever no custom name has been saved).
     pub fn device_preferences(&self) -> AppResult<DevicePreferences> {
         let detected = detect_local_device_name();
-        let connection = self.lock();
-        let row: Option<(String, i64, String)> = connection.maybe(
-            "SELECT local_device_name, custom_local_name, remote_devices_json
-                 FROM device_preferences WHERE singleton = 1",
-            [],
-            |r| r.try_into(),
-        )?;
+        let row: Option<(String, i64, String)> = {
+            let connection = self.read_connection();
+            connection.maybe(
+                "SELECT local_device_name, custom_local_name, remote_devices_json
+                     FROM device_preferences WHERE singleton = 1",
+                [],
+                |r| r.try_into(),
+            )?
+        };
         let Some((stored_name, custom_flag, remote_json)) = row else {
-            let _ = connection.execute(
+            let _ = self.lock().execute(
                 "INSERT OR IGNORE INTO device_preferences(
                    singleton, local_device_name, custom_local_name, remote_devices_json
                  ) VALUES (1, ?1, 0, '[]')",
@@ -101,7 +110,7 @@ impl SettingsStore {
             sanitize_device_name(&stored_name).unwrap_or_else(|| detected.clone())
         } else {
             if stored_name != detected {
-                let _ = connection.execute(
+                let _ = self.lock().execute(
                     "UPDATE device_preferences SET local_device_name = ?1
                         WHERE singleton = 1 AND custom_local_name = 0",
                     params![detected],

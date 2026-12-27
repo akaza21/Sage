@@ -3,7 +3,6 @@
 use gpui::Context;
 use sage_domain::project::BootstrapSnapshot;
 use sage_host_protocol::id::HostId;
-use sage_workbench_store::ProjectRegistryStore as _;
 
 use super::WorkbenchState;
 use crate::runtime::BackendEvent;
@@ -21,17 +20,8 @@ impl WorkbenchState {
             return;
         }
         match self.runtime.bootstrap_for_host(host_id) {
-            Ok(snap) => {
-                self.apply_bootstrap_snapshot(snap, preferred_chat_id);
-            }
-            Err(err) => {
-                self.bootstrap_error = Some(err.to_string());
-                self.bootstrap_loaded = true;
-                if let Ok(projects) = self.runtime.engine().database().project_list() {
-                    self.projects = projects;
-                    self.rail_revision = self.rail_revision.wrapping_add(1);
-                }
-            }
+            Ok(snap) => self.apply_bootstrap_snapshot(snap, preferred_chat_id),
+            Err(err) => self.apply_bootstrap_error(err),
         }
     }
 
@@ -39,6 +29,24 @@ impl WorkbenchState {
         &mut self,
         snap: BootstrapSnapshot,
         preferred_chat_id: Option<String>,
+    ) {
+        self.apply_bootstrap_snapshot_inner(snap, preferred_chat_id, None);
+    }
+
+    pub(super) fn apply_bootstrap_snapshot_with_cx(
+        &mut self,
+        snap: BootstrapSnapshot,
+        preferred_chat_id: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.apply_bootstrap_snapshot_inner(snap, preferred_chat_id, Some(cx));
+    }
+
+    fn apply_bootstrap_snapshot_inner(
+        &mut self,
+        snap: BootstrapSnapshot,
+        preferred_chat_id: Option<String>,
+        cx: Option<&mut Context<Self>>,
     ) {
         self.async_refresh.snapshot_replaced();
         self.bootstrap_error = None;
@@ -76,8 +84,7 @@ impl WorkbenchState {
             });
         self.sync_selected_harness_and_model(preferred);
         let next_project_id = self.active_project.as_ref().map(|p| p.id.clone());
-        let same_project = prev_project.as_deref().is_some()
-            && prev_project.as_deref() == next_project_id.as_deref();
+        let same_project = prev_project.is_some() && prev_project == next_project_id;
         if !same_project {
             if is_local {
                 self.runtime.sync_active_project_to_acp();
@@ -88,7 +95,11 @@ impl WorkbenchState {
             self.overview_terminals_chat_id = None;
             self.prune_removed_project_tabs();
             self.show_active_folder_tabs();
-            self.park_folders_with_unsaved_text();
+            if let Some(cx) = cx {
+                self.park_folders_with_unsaved_text_async(cx);
+            } else {
+                self.park_folders_with_unsaved_text();
+            }
             self.activate_repo_state();
             if prev_project.is_some() {
                 self.drop_wider_unsent_access();
@@ -133,21 +144,17 @@ impl WorkbenchState {
                 .agent_chat_split(&project.id)
                 .ok()
                 .flatten();
-            self.split_chats = if let Some(pair) = prev_transient_split {
+            self.split_chats = match prev_transient_split.or(loaded_split) {
                 Some(pair)
-            } else {
-                match loaded_split {
+                    if is_open(&pair.primary_chat_id) && is_open(&pair.secondary_chat_id) =>
+                {
                     Some(pair)
-                        if is_open(&pair.primary_chat_id) && is_open(&pair.secondary_chat_id) =>
-                    {
-                        Some(pair)
-                    }
-                    Some(_) => {
-                        let _ = self.runtime.settings().clear_agent_chat_split(&project.id);
-                        None
-                    }
-                    None => None,
                 }
+                Some(_) => {
+                    let _ = self.runtime.settings().clear_agent_chat_split(&project.id);
+                    None
+                }
+                None => None,
             };
             let explicit_pref = preferred_chat_id.filter(|p| is_open(p));
             if let Some(pref) = explicit_pref.clone() {
@@ -158,11 +165,10 @@ impl WorkbenchState {
                 .as_deref()
                 .is_some_and(|cid| transient_child.as_deref() == Some(cid));
             if !keeping_transient_child
-                && (self.active_chat_id.is_none()
-                    || self
-                        .active_chat_id
-                        .as_deref()
-                        .is_some_and(|cid| !is_open(cid)))
+                && self
+                    .active_chat_id
+                    .as_deref()
+                    .is_none_or(|cid| !is_open(cid))
             {
                 let persisted_active = snap
                     .active_tab_id
@@ -170,21 +176,18 @@ impl WorkbenchState {
                     .filter(|cid| is_open(cid))
                     .map(str::to_owned);
                 self.active_chat_id =
-                    persisted_active.or_else(|| rail.first().map(|chat| chat.id.clone()));
+                    persisted_active.or_else(|| rail.first().map(|c| c.id.clone()));
             }
-            // S-94 invariant: whenever a split pair is active, `active_chat_id` must belong
-            // to that pair so panes, highlight, title bar, and sidebar logos always agree.
-            if let Some(split) = &mut self.split_chats {
-                let in_split = self.active_chat_id.as_deref().is_some_and(|cid| {
+            if let Some(split) = &mut self.split_chats
+                && !self.active_chat_id.as_deref().is_some_and(|cid| {
                     cid == split.primary_chat_id || cid == split.secondary_chat_id
-                });
-                if !in_split {
-                    if let Some(pref) = explicit_pref {
-                        split.primary_chat_id = pref;
-                        let _ = self.runtime.settings().set_agent_chat_split(split.clone());
-                    } else {
-                        self.active_chat_id = Some(split.primary_chat_id.clone());
-                    }
+                })
+            {
+                if let Some(pref) = explicit_pref {
+                    split.primary_chat_id = pref;
+                    let _ = self.runtime.settings().set_agent_chat_split(split.clone());
+                } else {
+                    self.active_chat_id = Some(split.primary_chat_id.clone());
                 }
             }
             self.seed_nav_history();

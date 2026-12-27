@@ -34,7 +34,7 @@ const SHOW_BRANCHES: SingleRow = SingleRow {
     columns: &["show_branches"],
 };
 
-const MAX_MARKED_CHATS: i64 = MAX_PROJECTS * MAX_RESTORED_TABS as i64;
+pub(super) const MAX_MARKED_CHATS: i64 = MAX_PROJECTS * MAX_RESTORED_TABS as i64;
 const DONE_CHATS: &str = "done_chats";
 const PLANNING_CHATS: &str = "planning_chats";
 
@@ -112,7 +112,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
 
 impl SettingsStore {
     pub fn sidebar_enrichment(&self) -> AppResult<SidebarEnrichment> {
-        let stored = SHOWN.read(&self.lock(), |row| {
+        let stored = SHOWN.read(&self.read_connection(), |row| {
             Ok(SidebarEnrichment {
                 show_project: row.get(0)?,
                 show_device: row.get(1)?,
@@ -171,9 +171,7 @@ impl SettingsStore {
     }
 
     fn marked_chats(&self, table: &str) -> AppResult<HashSet<String>> {
-        let newest = format!("SELECT chat_id FROM {table} ORDER BY marked_at_ms DESC LIMIT ?1");
-        let chats = self.lock().values(&newest, [MAX_MARKED_CHATS])?;
-        Ok(HashSet::from_iter(chats))
+        read_marked_chats(&self.read_connection(), table)
     }
 
     pub fn reopen_done_before<'a>(
@@ -241,4 +239,13 @@ impl SettingsStore {
             Ok(())
         })
     }
+}
+
+pub(super) fn read_marked_chats(
+    connection: &Connection,
+    table: &str,
+) -> AppResult<HashSet<String>> {
+    let newest = format!("SELECT chat_id FROM {table} ORDER BY marked_at_ms DESC LIMIT ?1");
+    let chats = connection.rows(&newest, [MAX_MARKED_CHATS], |row| row.get(0))?;
+    Ok(HashSet::from_iter(chats))
 }

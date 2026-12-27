@@ -409,4 +409,40 @@ impl WorkbenchState {
             .session
             .take_if(|review| !has_tab && review.popover_mode == EditorChatPopoverMode::Closed);
     }
+
+    pub(crate) fn workspace_roots(&self, pid: &str) -> Vec<(String, std::path::PathBuf)> {
+        self.repositories
+            .roots
+            .iter()
+            .filter_map(|r| {
+                self.runtime
+                    .project_root_path(pid, &r.root_id)
+                    .map(|p| (r.root_id.clone(), p))
+            })
+            .collect()
+    }
+
+    pub(crate) fn workspace_root_for_resource(
+        &self,
+        pid: &str,
+        res: &ResourceRef,
+    ) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+        if res.root_id == "__sage_external_def__" {
+            let root = self
+                .repositories
+                .roots
+                .first()
+                .and_then(|r| self.runtime.project_root_path(pid, &r.root_id))?;
+            let file = self
+                .runtime
+                .lsp()
+                .external_definition_path(pid, res)
+                .unwrap_or_else(|| std::path::PathBuf::from(&res.relative_path));
+            return Some((root, file));
+        }
+        let root = (!res.is_untitled())
+            .then(|| self.runtime.project_root_path(pid, &res.root_id))
+            .flatten()?;
+        Some((root.clone(), root.join(&res.relative_path)))
+    }
 }

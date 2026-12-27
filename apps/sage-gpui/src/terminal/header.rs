@@ -12,8 +12,9 @@ use crate::ui::panel_icon_button;
 
 use super::header_menu::HeaderMenu;
 use super::output::{render_output_actions, render_panel_tabs};
+use super::problems::problem_badge_count;
 use super::registry::{TabPhase, TerminalCapacityError, TerminalSlot};
-use super::{TerminalCommand, TerminalDock};
+use super::{BottomPanelTab, TerminalCommand, TerminalDock};
 
 impl TerminalDock {
     pub(super) fn slot_label(&self, slot: &TerminalSlot) -> String {
@@ -87,7 +88,8 @@ pub(super) fn render_header(
     palette: SagePalette,
     cx: &mut Context<TerminalDock>,
 ) -> impl IntoElement {
-    let output = dock.output_on_top();
+    let tab_kind = dock.active_panel_tab;
+    let problem_count = problem_badge_count(dock.state.read(cx));
     let (fill_icon, fill_label) = if dock.state.read(cx).editor_panel_fills_center {
         (IconName::ChevronDown, "Restore panel size")
     } else {
@@ -100,11 +102,13 @@ pub(super) fn render_header(
         .justify_between()
         .gap_2()
         .px(px(8.0))
-        .child(render_panel_tabs(output, palette, cx))
-        .child(if output {
-            render_output_actions(palette).into_any_element()
-        } else {
-            render_terminal_actions(dock, palette, cx).into_any_element()
+        .child(render_panel_tabs(tab_kind, problem_count, palette, cx))
+        .child(match tab_kind {
+            BottomPanelTab::Output => render_output_actions(palette).into_any_element(),
+            BottomPanelTab::Problems => div().flex_1().into_any_element(),
+            BottomPanelTab::Terminal => {
+                render_terminal_actions(dock, palette, cx).into_any_element()
+            }
         })
         .child(
             panel_icon_button("term-fill-center", fill_icon, fill_label)

@@ -98,7 +98,7 @@ fn named_folder(folder: Option<String>) -> Option<String> {
 
 impl SettingsStore {
     pub fn browser_preferences(&self) -> AppResult<BrowserPreferences> {
-        let stored = ROW.read(&self.lock(), |row| {
+        let stored = ROW.read(&self.read_connection(), |row| {
             Ok(BrowserPreferences {
                 show_full_url: row.get(0)?,
                 search_engine: SearchEngine::parse(&row.get::<_, String>(1)?),
