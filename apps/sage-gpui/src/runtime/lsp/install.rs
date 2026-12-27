@@ -13,6 +13,7 @@ use sage_lsp::{
 };
 use tokio::sync::broadcast;
 
+use super::super::{BackendEvent, RuntimeEvent};
 use super::LspRuntime;
 use super::helpers::LspRuntimeEvent;
 use super::snapshot::{LspDownloadState, LspUiSnapshot, resolve_installed_pair, update_snapshot};
@@ -135,6 +136,19 @@ impl LspRuntime {
                 custom.as_deref(),
                 work,
             );
+            let failed = rt
+                .snapshot()
+                .downloads
+                .get(&id)
+                .and_then(|d| d.error.clone());
+            if let Some(message) = failed.filter(|_| !cancel.load(Ordering::Acquire)) {
+                let _ = rt
+                    .runtime_events
+                    .send(RuntimeEvent::Local(BackendEvent::Toast {
+                        message,
+                        is_error: true,
+                    }));
+            }
         });
         Ok(())
     }
@@ -175,7 +189,9 @@ fn run_install_blocking(
     let res = work(paths, cancel, &mut emit).map_err(|err| err.to_string());
     let installed = resolve_installed_pair(id, paths, custom_path);
     update_snapshot(snapshot, |s| {
-        s.set_installed(id, installed);
+        if res.is_ok() {
+            s.set_installed(id, installed);
+        }
         if let Some(st) = s.downloads.get_mut(&id) {
             (st.downloading, st.error) = (false, res.as_ref().err().cloned());
         }

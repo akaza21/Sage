@@ -223,7 +223,7 @@ impl EditorLanguagesView {
             .map(|p| p.display().to_string())
             .unwrap_or_else(|| format!("{} not found on PATH", spec.binary_name));
         let rt = self.state.read(cx).runtime.clone();
-        let usable_ws = ws.filter(|_| e.installed_path.is_some() && en);
+        let usable_ws = ws.filter(|_| !e.is_missing() && en);
         let is_server = matches!(spec.kind, ToolKind::Lsp | ToolKind::Both);
         let asks_first = if is_server {
             spec.requires_project_opt_in && mode.allows_on_demand()
@@ -270,9 +270,7 @@ impl EditorLanguagesView {
                     on_act,
                 ))
             });
-        let quick_install = (e.offers_install()
-            && !e.download.as_ref().is_some_and(|d| d.downloading))
-        .then(|| {
+        let quick_install = e.offers_install().then(|| {
             subtle_action_button(
                 format!("lsp-install-{}", id.id()),
                 "Install",

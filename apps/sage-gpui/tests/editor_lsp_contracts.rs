@@ -19,9 +19,9 @@ use sage_gpui::runtime::{
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{SideCommand, WorkbenchState};
 use sage_lsp::{
-    DiagnosticSource, DiagnosticsStore, LspActivationMode as Mode, LspError::*, LspManager,
-    LspManagerConfig, ServerId as Srv, ServerOverride, canonical_uri_key, parse_oxlint_json,
-    path_to_uri,
+    ArchiveFormat, DiagnosticSource, DiagnosticsStore, LspActivationMode as Mode, LspDownloadSpec,
+    LspError::*, LspManager, LspManagerConfig, ServerId as Srv, ServerOverride, canonical_uri_key,
+    parse_oxlint_json, path_to_uri,
 };
 use sage_test_support::TestTempDir;
 use sage_workbench_store::SettingsStore;
@@ -872,6 +872,20 @@ fn contract_stand_in_is_not_installed_and_offers_install() {
     lsp.refresh_installed_async(Some(&ws));
     wait_until("rust-analyzer is checked", || is_missing(Srv::RustAnalyzer));
     assert!(status(Srv::RustAnalyzer).offers_install());
+    let refused = LspDownloadSpec {
+        server_id: Srv::RustAnalyzer,
+        url: "https://example.com/rust-analyzer.gz".into(),
+        binary_name: "rust-analyzer".into(),
+        expected_sha256: "0".repeat(64),
+        expected_bytes: None,
+        archive: ArchiveFormat::Gz,
+    };
+    lsp.start_download(refused).unwrap();
+    wait_until("the refused download is told", || {
+        let download = status(Srv::RustAnalyzer).download;
+        download.is_some_and(|d| !d.downloading && d.error.is_some())
+    });
+    assert!(is_missing(Srv::RustAnalyzer) && status(Srv::RustAnalyzer).offers_install());
     assert!(!is_missing(Srv::Vtsls));
     lsp.start_server_async(ws.clone(), Srv::Vtsls, Mode::OnDemand, true, false);
     wait_until("the failed start is told", || is_missing(Srv::Vtsls));
