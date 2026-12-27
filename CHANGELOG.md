@@ -117,6 +117,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Code actions in the Editor apply their change. Before, Sage crashed. The list shows only actions that Sage can run.
 - Accepting a Go completion adds its import. `Ctrl/Cmd`+click opens the definition while the hover card is open. Before, it only moved the cursor.
+- Go to Definition and a click on a problem put the cursor on the name. Before, it was at the start of the line.
 - Error underlines stay in place while you type. Before, they disappeared or jumped.
 - Problems update when files change outside Sage. Before, they stayed old until you opened the file.
 - `Cancel` stops the download of a language server at once and stays when you install it again right away. Before, it could take 20 seconds or disappear.

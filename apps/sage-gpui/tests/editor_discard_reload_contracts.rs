@@ -7,6 +7,7 @@ use gpui::{
     AppContext as _, ClipboardItem, KeyUpEvent, Keystroke, Modifiers, MouseButton, TestAppContext,
     VisualTestContext, point, px,
 };
+use lsp_types::Position;
 use sage_domain::chat::WorkbenchWindowMode::{Agent, Editor};
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::resource::ResourceRef;
@@ -319,7 +320,7 @@ fn git_discard_reloads_mounted_inactive_clean_tab_and_preserves_unrelated_cursor
         read_active_editor_text(vcx) == "keep line 1\nkeep line 2\n"
     });
     state.update(&mut vcx, |s, cx| {
-        s.editor_pending_line = Some((keep.clone(), Some(2)));
+        s.editor_pending_line = Some((keep.clone(), Some(Position::new(1, 0))));
         cx.notify();
     });
     wait_until(&mut vcx, "keep cursor at Ln 2, Col 1", |vcx| {

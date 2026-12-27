@@ -340,15 +340,15 @@ pub(super) fn sync_editor_settings_and_line(
         (document.loading, document.resource.clone())
     };
     if !loading
-        && let Some(line) = view.state.update(cx, |s, _| {
+        && let Some(position) = view.state.update(cx, |s, _| {
             let is_active = s.active_editor_side() == view.side;
             s.editor_pending_line
                 .take_if(|(r, _)| is_active && *r == resource)
-                .map(|(_, l)| l)
+                .map(|(_, position)| position)
         })
     {
-        match line {
-            Some(line) => view.go_to_line(line, window, cx),
+        match position {
+            Some(position) => view.go_to_match(position.into(), window, cx),
             None => view
                 .editor
                 .update(cx, |editor, cx| editor.focus(window, cx)),

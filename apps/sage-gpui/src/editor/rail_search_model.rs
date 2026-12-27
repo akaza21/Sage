@@ -4,6 +4,7 @@ use std::ops::Range;
 use std::sync::atomic::AtomicBool;
 
 use gpui_component::{Rope, RopeExt as _};
+use lsp_types::Position;
 use sage_core::error::AppResult;
 use sage_workspace::MAX_EDITABLE_BYTES;
 use sage_workspace::search::replace::{ReplaceSpec, ReplacedText, Replacer};
@@ -36,8 +37,19 @@ impl SearchQueryOptions {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SearchJumpTarget {
     pub line: usize,
+    pub utf16_column: u32,
     pub found: Option<(SearchQueryOptions, u32)>,
     pub leaves_keyboard: bool,
+}
+
+impl From<Position> for SearchJumpTarget {
+    fn from(position: Position) -> Self {
+        Self {
+            line: position.line as usize + 1,
+            utf16_column: position.character,
+            ..Default::default()
+        }
+    }
 }
 
 /// Splits a repo-relative path into `(file_name, parent_dir)`.

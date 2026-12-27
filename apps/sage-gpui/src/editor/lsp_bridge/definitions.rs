@@ -155,7 +155,7 @@ pub(crate) fn open_definition_target(
     let Ok(path) = uri_to_path_in_roots(&p.uri, &root_refs) else {
         return true;
     };
-    let line = p.selection.map(|r| r.start.line as usize + 1);
+    let position = p.selection.map(|range| range.start);
     let uri = p.uri.clone();
     let (in_ws_res, is_lib) = (
         resolve_problem_resource(&roots, &uri),
@@ -167,7 +167,7 @@ pub(crate) fn open_definition_target(
             if st.active_project.as_ref().is_some_and(|p| p.id == pid)
                 && st.open_file_tab_for_project(pid, res.clone(), cx)
             {
-                st.editor_pending_line = Some((res, line));
+                st.editor_pending_line = Some((res, position));
             }
         });
         return true;
@@ -195,7 +195,7 @@ pub(crate) fn open_definition_target(
                     .lsp()
                     .mark_read_only_resource(pid.clone(), res.clone());
                 if st.open_file_tab_for_project(pid, res.clone(), cx) {
-                    st.editor_pending_line = Some((res, line));
+                    st.editor_pending_line = Some((res, position));
                 }
                 return;
             }
@@ -228,7 +228,7 @@ pub(crate) fn open_definition_target(
                 .lsp()
                 .register_external_definition(pid.clone(), res.clone(), path);
             if st.open_file_tab_for_project(pid, res.clone(), cx) {
-                st.editor_pending_line = Some((res, line));
+                st.editor_pending_line = Some((res, position));
             }
         });
     })

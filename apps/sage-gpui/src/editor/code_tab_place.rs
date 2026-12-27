@@ -14,6 +14,7 @@ use crate::state::{EditorSideAt, WorkbenchState};
 use super::code_document::CodeDocument;
 use super::code_tab::{CodeTabEvent, CodeTabView};
 use super::rail_search_model::{SearchJumpTarget, resolve_jump_in_document};
+use super::symbols::lsp_bridge::definitions::utf16_position_to_char_position;
 use super::symbols::symbol_at;
 
 const RECORD_DELAY: Duration = Duration::from_millis(300);
@@ -130,9 +131,16 @@ impl CodeTabView {
     ) {
         if let Some(locked) = &self.document.read(cx).display_override {
             target.line = locked.row_of_line(target.line) + 1;
+            target.utf16_column = 0;
         }
-        let (line_idx, col, highlight_range) =
-            resolve_jump_in_rope(self.editor.read(cx).text(), &target);
+        let text = self.editor.read(cx).text();
+        let (line_idx, mut col, highlight_range) = resolve_jump_in_rope(text, &target);
+        if target.found.is_none() {
+            let wanted = Position::new(line_idx as u32, target.utf16_column);
+            if wanted.character > 0 && line_idx < text.lines_len() {
+                col = utf16_position_to_char_position(text, &wanted).character as usize;
+            }
+        }
         let pos = Position::new(line_idx as u32, col as u32);
         let keyboard = window.focused(cx).filter(|_| target.leaves_keyboard);
         self.editor.update(cx, |ed, cx| {
@@ -273,7 +281,7 @@ fn resolve_jump_in_rope(
     let shifted = SearchJumpTarget {
         line: target.line.saturating_sub(start_line),
         found: target.found.clone(),
-        leaves_keyboard: target.leaves_keyboard,
+        ..Default::default()
     };
     let (local_line, col, local_range) = resolve_jump_in_document(&window_text, &shifted);
     (

@@ -1,5 +1,6 @@
 use gpui::{AnyElement, App, Context, Entity, StyleRefinement, Window, prelude::*};
 
+use lsp_types::Position;
 use sage_domain::resource::ResourceRef;
 
 use crate::settings::EditorOptions;
@@ -147,7 +148,8 @@ impl EditorView {
         let (pid, res) = (pid.to_owned(), res.clone());
         self.state.update(cx, |st, cx| {
             if st.open_file_tab_for_project(pid, res.clone(), cx) {
-                st.editor_pending_line = Some((res, Some(line)));
+                st.editor_pending_line =
+                    Some((res, Some(Position::new(line.saturating_sub(1) as u32, 0))));
             }
         });
     }

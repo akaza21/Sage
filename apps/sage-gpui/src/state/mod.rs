@@ -56,6 +56,7 @@ mod workbench_extras;
 use std::collections::{HashMap, HashSet};
 
 use gpui::Task;
+use lsp_types::Position;
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_db::provider_usage::ProviderUsageSummary;
 use sage_domain::{
@@ -187,7 +188,7 @@ pub struct WorkbenchState {
     pub(crate) browser_panes: remote_browser_mcp::BrowserPaneRegistry,
     remote_browser_leases: HashMap<u64, remote_browser_mcp::RemoteBrowserLease>,
     pub(super) pruned_project_tabs_hosts: HashSet<sage_host_protocol::id::HostId>,
-    pub editor_pending_line: Option<(ResourceRef, Option<usize>)>,
+    pub editor_pending_line: Option<(ResourceRef, Option<Position>)>,
     pub pending_focus_artifact: Option<PendingArtifactFocus>,
     pub pending_scroll_to_turn: Option<PendingChatJump>,
     pub(crate) overview_artifacts: OverviewArtifactsState,

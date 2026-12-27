@@ -416,7 +416,10 @@ fn contract_gpui_server_stopped_auto_mode_and_external_definitions() {
         )
     };
 
-    let nm = &[("node_modules/pkg/index.d.ts", "export type Pkg = string;\n")];
+    let nm = &[(
+        "node_modules/pkg/index.d.ts",
+        "/* 🦀🦀 */ export type Pkg = string;\n",
+    )];
     let mut u = Ui::mount(Ui::prep(
         "sage-gpui-lsp-e2e",
         nm,
@@ -454,15 +457,21 @@ fn contract_gpui_server_stopped_auto_mode_and_external_definitions() {
     });
 
     let cases = [
-        ("src/app.ts", "lib.ts", "stdlibVal"),
-        ("src/nm.ts", "index.d.ts", "export type Pkg"),
+        ("src/app.ts", "lib.ts", "stdlibVal", "code-tab-cursor-1-14"),
+        (
+            "src/nm.ts",
+            "index.d.ts",
+            "export type Pkg",
+            "code-tab-cursor-1-12",
+        ),
     ];
-    for (rel, tab, snip) in cases {
+    for (rel, tab, snip, name) in cases {
         if rel != "src/app.ts" {
             u.open(rel);
         }
         u.go_def();
         u.wait_st(tab, |s| s.editor_tabs.iter().any(|t| t.title == tab));
+        u.wait(name, |v| v.debug_bounds(name).is_some());
         let before = u.copy_body();
         assert!(before.contains(snip), "got: {before}");
         u.5.simulate_input("MUTATION");
@@ -1074,7 +1083,11 @@ fn run_fixture_lsp_server() {
                 let def =
                     doc.and_then(|t| t.lines().find_map(|l| l.strip_prefix("// DEF_TARGET:")));
                 let target = ok.then_some(def).flatten().map_or(uri, str::trim);
-                let r = rng(0, 1);
+                let r = if target == uri {
+                    rng(0, 1)
+                } else {
+                    rng(13, 14)
+                };
                 let res = json!([{"targetUri":target,"targetRange":r,"targetSelectionRange":r}]);
                 rjson(&mut w, &id, &res.to_string());
             }
