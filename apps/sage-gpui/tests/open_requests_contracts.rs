@@ -3285,7 +3285,7 @@ fn a_full_project_says_so_once_and_keeps_the_text(cx: &mut TestAppContext) {
     assert!(now.shows("send-error-banner-new-thread"));
     now.state.read_with(now.cx, |s, _| {
         let error = &s.last_send_errors[NEW_THREAD_KEY];
-        assert!(error.contains("Archive a thread"), "{error}");
+        assert!(error.contains("Delete a thread"), "{error}");
         assert!(!error.contains("resource limit"), "{error}");
         assert!(s.toasts.is_empty(), "the message box already says it");
         assert_eq!(s.composer_drafts[NEW_THREAD_KEY], "Fix the login");

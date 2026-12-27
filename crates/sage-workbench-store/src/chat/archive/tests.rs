@@ -1,6 +1,7 @@
 use super::*;
 use crate::chat::lifecycle::{create::ChatCreateStore, rename_chat};
 use crate::test_support::{TestProject, find_tab, new_tab};
+use sage_acp_store::MAX_OPEN_TABS;
 use sage_domain::chat::RenameChatRequest;
 
 fn request(store: &TestProject, project_id: &str, chat_id: &str) -> ChatLifecycleRequest {
@@ -69,28 +70,33 @@ fn archiving_the_open_chat_shows_the_next_then_the_previous_and_keeps_the_last()
 }
 
 #[test]
-fn a_full_layout_refuses_a_restore_and_many_archived_chats_take_one_more() {
+fn a_project_keeps_taking_threads_past_its_open_tab_limit() {
     let store = TestProject::new();
     let archived = store.add_chat();
     archive(&store, &archived).unwrap();
-    let mut tabs = store.layout().tabs;
-    for position in 1..MAX_RESTORED_TABS {
-        tabs.push(new_tab(
-            &format!("terminal-{position}"),
-            "terminal",
-            position,
-        ));
+    for _ in 0..MAX_OPEN_TABS {
+        store.add_chat();
     }
-    store.persist_tabs(tabs.clone(), &store.chat_id).unwrap();
-    let before = store.snapshot_json();
-    let error = restore(&store, &archived).unwrap_err();
-    assert!(matches!(error, AppError::ResourceLimit(_)));
-    assert_eq!(store.snapshot_json(), before);
+    restore(&store, &archived).unwrap();
+    let threads = MAX_OPEN_TABS + 2;
+    let store = store.reopen();
+    assert_eq!(store.snapshot().tabs.len(), threads);
 
-    tabs.truncate(1);
-    store.persist_tabs(tabs, &store.chat_id).unwrap();
+    let mut tabs = store.layout().tabs;
+    for position in threads..=threads + MAX_OPEN_TABS {
+        assert!(store.persist_tabs(tabs.clone(), &store.chat_id).is_ok());
+        let id = format!("terminal-{position}");
+        tabs.push(new_tab(&id, "terminal", position));
+    }
+    let error = store.persist_tabs(tabs, &store.chat_id).unwrap_err();
+    assert!(matches!(error, AppError::ResourceLimit(_)));
+}
+
+#[test]
+fn many_archived_chats_take_one_more() {
+    let store = TestProject::new();
     let open = store.add_chat();
-    for ordinal in 3..67 {
+    for ordinal in 2..66 {
         store.execute(
             "INSERT INTO chats(
                id,project_id,ordinal,title,projection_revision,created_at,updated_at
@@ -99,7 +105,7 @@ fn a_full_layout_refuses_a_restore_and_many_archived_chats_take_one_more() {
         );
     }
     archive(&store, &open).unwrap();
-    assert_eq!(store.snapshot().projects[0].rail_archived.len(), 66);
+    assert_eq!(store.snapshot().projects[0].rail_archived.len(), 65);
 }
 
 #[test]

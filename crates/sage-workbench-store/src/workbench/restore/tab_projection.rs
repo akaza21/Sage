@@ -5,7 +5,7 @@ use sage_domain::chat::WorkbenchTab;
 
 use super::{MAX_RESOURCE_TABS, MAX_RESTORED_TAB_BYTES};
 use crate::chat_rows::validate_chat_identifier;
-use sage_acp_store::MAX_RESTORED_TABS;
+use sage_acp_store::MAX_OPEN_TABS;
 
 const MAX_PERSISTED_BROWSER_URL_BYTES: usize = 2048;
 
@@ -21,9 +21,9 @@ pub(crate) fn admitted_owner_chat(id: &str) -> Option<&str> {
 }
 
 pub fn validate_tab_projection(tabs: &[WorkbenchTab]) -> AppResult<()> {
-    if tabs.len() > MAX_RESTORED_TABS {
+    if tabs.iter().filter(|tab| tab.kind != "chat").count() > MAX_OPEN_TABS {
         return Err(AppError::ResourceLimit(format!(
-            "project exceeds its {MAX_RESTORED_TABS}-tab restore limit"
+            "project exceeds its {MAX_OPEN_TABS}-tab restore limit"
         )));
     }
     let resource_count = tabs

@@ -6,34 +6,22 @@
 
 use sage_db::database::Database;
 
-use sage_acp_protocol::contract::{
-    ProjectionRevision, SageAgentSessionId, SageChatId, SageProjectId,
-};
-
 use super::{
     StoreError,
     chat_change::{ChatChange, SessionMutation},
     facts::commit,
-    session_resume::{parked_head, replace_parked, unstarted_continuation},
+    session_resume::{
+        ReplaceParkedSessionCommand, parked_head, replace_parked, unstarted_continuation,
+    },
     turn_undo::{UndoneThread, pending_thread_rewind},
 };
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RestartSessionCommand {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub expected_projection_revision: ProjectionRevision,
-    /// The Chat's parked head, whose pending rewind is a restart.
-    pub session_id: SageAgentSessionId,
-    pub now_millis: i64,
-}
 
 /// Replaces the parked head with a fresh `created` head on the same
 /// binding, linked to nothing. Repeating it while that head is still
 /// `created` returns it as a duplicate.
 pub fn restart_undone_session(
     database: &Database,
-    command: RestartSessionCommand,
+    command: ReplaceParkedSessionCommand,
 ) -> Result<SessionMutation, StoreError> {
     let project = command.project_id.as_str();
     let chat = command.chat_id.as_str();
@@ -62,7 +50,7 @@ pub fn restart_undone_session(
     let payload = serde_json::json!({"replacesSessionId": earlier});
     let session_id = replace_parked(
         &change,
-        (&command.session_id, &parked),
+        (&command, &parked),
         None,
         ("sessionRestarted", payload),
     )?;

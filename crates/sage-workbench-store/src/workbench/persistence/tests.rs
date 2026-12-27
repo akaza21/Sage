@@ -129,7 +129,9 @@ fn a_full_project_refuses_another_chat_without_changing_the_layout() {
     let before = store.snapshot_json();
     let error = store.database.create_chat(&store.layout()).unwrap_err();
     assert!(
-        error.to_string().contains(&format!("{limit}-Chat limit")),
+        error
+            .to_string()
+            .contains(&format!("It can hold {limit} threads")),
         "unexpected error: {error}"
     );
     assert_eq!(store.snapshot_json(), before);

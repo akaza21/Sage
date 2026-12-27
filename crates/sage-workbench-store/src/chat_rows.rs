@@ -1,5 +1,4 @@
 use rusqlite::{Connection, params};
-use sage_acp_store::MAX_RESTORED_TABS;
 use sage_core::error::{AppError, AppResult, refuse};
 use sage_core::limits::LIMITS;
 use sage_db::query::Query;
@@ -39,24 +38,6 @@ pub(crate) fn archived_chats_in(
             })
         },
     )
-}
-
-pub(crate) fn require_tab_room(open_tabs: usize) -> AppResult<()> {
-    if open_tabs >= MAX_RESTORED_TABS {
-        return Err(AppError::ResourceLimit(format!(
-            "This project is full. It can hold {MAX_RESTORED_TABS} chats and open files. \
-             Archive a thread or close a file you no longer need, then try again."
-        )));
-    }
-    Ok(())
-}
-
-pub(crate) fn require_stored_tab_room(connection: &Connection, project_id: &str) -> AppResult<()> {
-    let open_tabs: i64 = connection.value(
-        "SELECT COUNT(*) FROM workbench_tabs WHERE project_id=?1",
-        [project_id],
-    )?;
-    require_tab_room(open_tabs as usize)
 }
 
 pub(crate) fn next_tab_position(connection: &Connection, project_id: &str) -> AppResult<i64> {

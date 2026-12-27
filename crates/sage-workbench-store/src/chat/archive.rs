@@ -7,7 +7,7 @@ use sage_db::query::Query;
 use crate::{
     chat_rows::{
         attach_chat_tab_in, chat_is_attached, chat_title, first_chat_tab, next_tab_position,
-        require_stored_tab_room, require_tab_room, show_chat_tab, validate_chat_identifier,
+        show_chat_tab, validate_chat_identifier,
     },
     project_registry::is_active_project,
     side_chat_storage::link_side_thread_in,
@@ -173,7 +173,6 @@ fn restore_tab(
     layout: &mut ProjectLayoutRequest,
     chat: &str,
 ) -> AppResult<()> {
-    require_tab_room(layout.tabs.len())?;
     let title = chat_title(
         transaction,
         &layout.project_id,
@@ -217,7 +216,6 @@ fn restore_foreign_chat(
     if chat_is_attached(transaction, project_id, chat_id)? {
         return refuse("Chat is already attached to that Project");
     }
-    require_stored_tab_room(transaction, project_id)?;
     let title = chat_title(
         transaction,
         project_id,

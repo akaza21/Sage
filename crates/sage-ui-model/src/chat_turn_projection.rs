@@ -1,7 +1,10 @@
 use std::collections::HashSet;
 
 use sage_acp_protocol::{
-    contract::SageItemId, declared_test::CommandActivity, intent::ImageSource, lifecycle::TurnState,
+    contract::SageItemId,
+    declared_test::CommandActivity,
+    intent::{ImageSource, TextPhase},
+    lifecycle::TurnState,
 };
 use sage_acp_store::{
     AcpChatPage, ItemContent, ItemOrigin, ItemProjection, TextRole, ToolPresentation,
@@ -222,7 +225,12 @@ pub(crate) fn project_turn(
         }
     }
 
-    let final_answer = tail_item.filter(|item| is_text_role(item, TextRole::Assistant));
+    let is_answer = |item: &&ItemProjection| {
+        matches!(&item.content, ItemContent::Text { role: TextRole::Assistant, phase, .. }
+            if terminal || *phase != Some(TextPhase::Commentary))
+    };
+    let last_item = tail_item.or(chrono.last().copied().filter(|_| !terminal));
+    let final_answer = last_item.filter(is_answer);
     let failure_item = items
         .iter()
         .rfind(|i| failed && matches!(i.content, ItemContent::Error { kind: None, .. }));

@@ -14,13 +14,14 @@ pub use chat_title::auto_title::auto_title_first_prompt_in;
 pub use chat_title::title_source::{apply_harness_title_in, clear_harness_title_in};
 pub use db::{
     load_pending_thread_rewind, load_rewind_target, load_stored_session_config_choices,
-    load_unstarted_continuation, open_migrated_database, remember_start_session_config_choice,
-    store_session_config_choice,
+    load_unapplied_thread_rewind, load_unstarted_continuation, open_migrated_database,
+    remember_start_session_config_choice, store_session_config_choice,
 };
 pub use migration::open_or_migrate;
 pub use migration::opened::{LivePathAnchor, OpenedDatabase};
 pub use persisted_limits::{
-    MAX_DIRTY_BUFFERS, MAX_RESTORED_TABS, MAX_TOTAL_DIRTY_BYTES, MAX_TOTAL_DIRTY_METADATA_BYTES,
+    MAX_DIRTY_BUFFERS, MAX_OPEN_TABS, MAX_RESTORED_TABS, MAX_TOTAL_DIRTY_BYTES,
+    MAX_TOTAL_DIRTY_METADATA_BYTES,
 };
 pub use project_seed::{
     insert_chat_records, insert_project_row, insert_root, seed_chat_in, seed_empty_project,
@@ -155,9 +156,9 @@ pub use store::session_head::{
 pub use store::session_notice::{
     SessionNoticeCommand, clear_own_notices, record_session_notice, store_session_notice,
 };
-pub use store::session_restart::{RestartSessionCommand, restart_undone_session};
+pub use store::session_restart::restart_undone_session;
 pub use store::session_resume::{
-    ResumeEarlierSessionCommand, link_resumed_session, unstarted_continuation,
+    ReplaceParkedSessionCommand, link_resumed_session, unstarted_continuation,
 };
 pub use store::session_surface::{
     SessionEventCommand, activity_id as session_activity_id, chat_view as session_chat_view,
@@ -193,7 +194,7 @@ pub use store::turn_undo::recovery::{
 };
 pub use store::turn_undo::{
     RecordedUndo, ThreadRewind, TurnUndoneCommand, UndoneThread, pending_thread_rewind,
-    record_turn_undone, undo_withheld,
+    record_turn_undone, unapplied_thread_rewind, undo_withheld,
 };
 pub use store::workspace_queries::{
     ActiveWorkspaceCapture, PendingWorkspaceCaptureRow, TurnEditScopeInputs,
