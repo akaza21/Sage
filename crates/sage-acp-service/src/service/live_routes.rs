@@ -267,6 +267,9 @@ impl CodexSessionError {
                 "Could not start the harness process. Check Settings, Harnesses and try again."
                     .into()
             }
+            Self::AgentEnded { setup, said } => {
+                format!("{} The agent said: {said}", Self::LaunchSetup(*setup).user_message())
+            }
             Self::Recovery | Self::Session(_) => {
                 "The harness session had to reset before sending. Try sending again.".into()
             }

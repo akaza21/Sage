@@ -27,6 +27,8 @@ pub enum SessionNoticeLevel {
     Error,
 }
 
+pub const UNTIL_NEXT_MESSAGE: &str = "untilNextMessage:";
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SessionNotice {

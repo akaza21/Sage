@@ -1,7 +1,11 @@
 use std::collections::VecDeque;
 
+use sage_core::text::clip_chars;
 use serde::Serialize;
 use serde_json::Value;
+
+const LAST_WORDS_CHARS: usize = 300;
+const LAST_WORDS_LINES: usize = 40;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,7 +36,8 @@ impl SafeStderrDiagnostic {
 
 /// Retains bounded child stderr for native diagnostics only. Sinks receive
 /// either its length/truncation summary or a strictly structured, sanitized
-/// JSON-RPC error diagnostic.
+/// JSON-RPC error diagnostic. Only an agent that ended before it could take a
+/// message is quoted, sanitized and shortened (`last_words`).
 pub struct StderrRing {
     bytes: VecDeque<u8>,
     byte_limit: usize,
@@ -131,23 +136,54 @@ impl StderrRing {
         self.safe_diagnostic_since(0)
     }
 
+    fn whole_lines<'a>(&'a self, bytes: &'a [u8]) -> impl Iterator<Item = (u64, &'a [u8])> {
+        let front = self.front_offset();
+        let mut end = self.retained_total;
+        let lines = bytes.rsplit(|byte| *byte == b'\n').map(move |line| {
+            let start = end - line.len() as u64;
+            end = start.saturating_sub(1);
+            (start, line)
+        });
+        lines.filter(move |(start, _)| {
+            !(self.partial_front && *start == front) && !self.truncated_lines.contains(start)
+        })
+    }
+
+    pub(crate) fn last_words(&self) -> Option<String> {
+        if let Some(error) = self.safe_diagnostic().json_rpc_error_message() {
+            return Some(clip_chars(error, LAST_WORDS_CHARS, "…"));
+        }
+        let bytes = self.bytes.iter().copied().collect::<Vec<_>>();
+        let mut told = self
+            .whole_lines(&bytes)
+            .filter(|(_, line)| !line.trim_ascii_start().starts_with(b"{"))
+            .map(|(_, line)| String::from_utf8_lossy(line).replace(char::is_control, " "))
+            .take(LAST_WORDS_LINES)
+            .collect::<Vec<_>>();
+        told.reverse();
+        let told = sanitize_diagnostic_text(&told.join("\n"));
+        let mut lines = told
+            .lines()
+            .rev()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with("at "));
+        let latest = lines.next()?;
+        let shown = std::iter::once(latest)
+            .chain(lines)
+            .find(|line| line.to_ascii_lowercase().contains("error"));
+        Some(clip_chars(shown.unwrap_or(latest), LAST_WORDS_CHARS, "…"))
+    }
+
     /// The latest complete JSON-RPC error record that began at or after
     /// `watermark` wins: a harness writes its error after any startup log
     /// and may report more than one. A line cut by ring eviction or by the
     /// line limit is never read as a record.
     pub(crate) fn safe_diagnostic_since(&self, watermark: u64) -> SafeStderrDiagnostic {
         let bytes = self.bytes.iter().copied().collect::<Vec<_>>();
-        let front = self.front_offset();
-        let mut end = self.retained_total;
-        let record = bytes.rsplit(|byte| *byte == b'\n').find_map(|line| {
-            let start = end - line.len() as u64;
-            end = start.saturating_sub(1);
-            let is_whole =
-                !(self.partial_front && start == front) && !self.truncated_lines.contains(&start);
-            (is_whole && start >= watermark)
-                .then(|| json_rpc_diagnostic(line))
-                .flatten()
-        });
+        let record = self
+            .whole_lines(&bytes)
+            .take_while(|(start, _)| *start >= watermark)
+            .find_map(|(_, line)| json_rpc_diagnostic(line));
         record.unwrap_or_else(|| {
             let message = std::str::from_utf8(&bytes).ok();
             message

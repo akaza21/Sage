@@ -33,7 +33,7 @@ impl LocalHostEngine {
         self.sync_active_project_to_acp();
         let proj_id = SageProjectId::parse(&req.project_id).map_err(invalid_request)?;
         let chat_typed = SageChatId::parse(&req.chat_id).map_err(invalid_request)?;
-        if let Err(err) = sage_acp_store::clear_own_notices(self.database(), &chat_typed) {
+        if let Err(err) = sage_acp_store::clear_passing_notices(self.database(), &chat_typed) {
             tracing::warn!(%err, "earlier notices stay in the chat");
         }
         self.wait_until_sendable(&proj_id, &chat_typed).await;

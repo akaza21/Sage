@@ -2111,6 +2111,22 @@ fn a_background_command_that_reports_after_later_answers_keeps_the_agent() {
 }
 
 #[test]
+fn an_agent_for_one_folder_says_so_in_a_project_with_two() {
+    let codex = FakeCodex::install();
+    let rt = codex.open_runtime();
+    let project = rt.create_project(&codex.base.join("repo")).unwrap();
+    let project = project.project.unwrap().id;
+    let chat = rt.create_chat(&project).unwrap();
+    let second = codex.base.join("second");
+    std::fs::create_dir(&second).unwrap();
+    rt.engine().add_project_root(&project, &second).unwrap();
+    let mut events = rt.subscribe_runtime_events();
+    send(&rt, &project, &chat, "hello");
+    let error = send_error(&mut events);
+    assert!(error.contains("one folder only"), "{error}");
+}
+
+#[test]
 fn a_message_after_the_agent_stopped_in_the_middle_of_a_turn_continues_the_same_conversation() {
     let codex = FakeCodex::install();
     let rt = codex.open_runtime();

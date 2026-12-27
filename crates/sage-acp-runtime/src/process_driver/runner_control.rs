@@ -23,6 +23,7 @@ pub trait RunnerProcessControl:
     fn stderr_diagnostic(&self) -> Result<SafeStderrDiagnostic, LaunchError>;
     fn native_exit_code_if_exited(&self) -> Result<Option<i32>, LaunchError>;
     fn exit_before_termination(&self) -> Result<Option<TreeExit>, LaunchError>;
+    fn last_words(&self, deadline: Instant) -> Option<String>;
     #[cfg(any(debug_assertions, feature = "diagnostics"))]
     fn real_tree_control(&self) -> Option<TreeControl> {
         None
@@ -59,6 +60,10 @@ impl RunnerProcessControl for TreeControl {
 
     fn exit_before_termination(&self) -> Result<Option<TreeExit>, LaunchError> {
         TreeControl::exit_before_termination(self)
+    }
+
+    fn last_words(&self, deadline: Instant) -> Option<String> {
+        TreeControl::last_words(self, deadline)
     }
 
     #[cfg(any(debug_assertions, feature = "diagnostics"))]
@@ -156,6 +161,10 @@ impl RunnerProcessControl for RunnerControl {
 
     fn exit_before_termination(&self) -> Result<Option<TreeExit>, LaunchError> {
         self.0.exit_before_termination()
+    }
+
+    fn last_words(&self, deadline: Instant) -> Option<String> {
+        self.0.last_words(deadline)
     }
 
     #[cfg(any(debug_assertions, feature = "diagnostics"))]

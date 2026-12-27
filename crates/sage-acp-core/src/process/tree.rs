@@ -193,6 +193,12 @@ impl TreeControl {
         diagnostic.json_rpc_error_message().map(str::to_owned)
     }
 
+    pub fn last_words(&self, deadline: Instant) -> Option<String> {
+        self.exit_before_termination().ok()??;
+        let _ = self.0.stderr.wait_until(deadline);
+        self.0.stderr.read(StderrRing::last_words).ok()?
+    }
+
     pub fn wait_root_exit(&self) -> Result<TreeExit, LaunchError> {
         let deadline = self.native_wait_deadline()?;
         if cfg!(windows) {

@@ -38,7 +38,10 @@ pub(in super::super) fn permission_egress(
 ) -> Result<sage_acp_core::AdapterEgress, AdapterRuntimeError> {
     let (outcome, token) = match reply {
         PermissionReply::Deny => (
-            json!({"outcome":"cancelled"}),
+            match selected_option_id {
+                Some(id) => json!({"outcome":"selected","optionId":id}),
+                None => json!({"outcome":"cancelled"}),
+            },
             sage_acp_core::EgressToken::mandatory_deny(request_id.clone(), replay),
         ),
         PermissionReply::AllowOnce | PermissionReply::AllowAlways => (

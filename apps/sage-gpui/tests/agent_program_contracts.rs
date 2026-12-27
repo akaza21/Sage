@@ -4,8 +4,10 @@ use std::time::{Duration, Instant};
 
 use gpui::AppContext as _;
 use sage_acp_protocol::access_mode::SessionAccessMode;
+use sage_acp_protocol::contract::RequiredText;
+use sage_acp_protocol::intent::session_event::{SessionNotice, SessionNoticeLevel};
 use sage_acp_protocol::lifecycle::TurnState;
-use sage_acp_store::AcpChatPage;
+use sage_acp_store::{AcpChatPage, SessionNoticeCommand, store_session_notice};
 use sage_domain::harness::ModelOption;
 use sage_gpui::runtime::{BackendRuntime, RuntimeEvent, SendPromptRequest};
 use sage_gpui::state::{ChatComposerSelection, WorkbenchState};
@@ -137,6 +139,19 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
 });
 "#;
 
+fn prompt(project: &str, chat: &str, model: Option<&str>) -> SendPromptRequest {
+    SendPromptRequest {
+        project_id: project.into(),
+        chat_id: chat.into(),
+        binding_id: "custom-acp-1".into(),
+        model_id: model.map(str::to_owned),
+        effort: None,
+        access_mode: SessionAccessMode::Ask,
+        prompt_text: "hello".into(),
+        images: Vec::new(),
+    }
+}
+
 fn answered(runtime: &BackendRuntime, project: &str, chat: &str, turns: usize) -> AcpChatPage {
     answered_by(runtime, project, chat, turns, None)
 }
@@ -149,17 +164,7 @@ fn answered_by(
     model: Option<&str>,
 ) -> AcpChatPage {
     let mut events = runtime.subscribe_runtime_events();
-    let prompt = SendPromptRequest {
-        project_id: project.into(),
-        chat_id: chat.into(),
-        binding_id: "custom-acp-1".into(),
-        model_id: model.map(str::to_owned),
-        effort: None,
-        access_mode: SessionAccessMode::Ask,
-        prompt_text: "hello".into(),
-        images: Vec::new(),
-    };
-    runtime.send_prompt_async(prompt, Box::new(|| ()));
+    runtime.send_prompt_async(prompt(project, chat, model), Box::new(|| ()));
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         assert!(Instant::now() < deadline, "message {turns} got no answer");
@@ -279,6 +284,66 @@ fn the_models_an_own_agent_reports_can_be_picked_and_each_project_keeps_its_own_
     cx.run_until_parked();
     let shown = state.read_with(cx, |state, _| state.selection_for_chat(&chat).model_id);
     assert_eq!(shown.as_deref(), Some("small"));
+    runtime.shutdown_background_workers();
+}
+
+#[test]
+fn an_agent_that_ends_at_the_start_is_quoted_without_its_secrets() {
+    let folder = TestTempDir::new("sage-ending-agent");
+    let (runtime, project) = with_talkative_agent(&folder);
+    let ending = r#"process.stderr.write('loading\nError: no design may run as root, token=hunter2secret\n    at start (agent.js:1)\n{"level":"error","text":"internal"}\nbye\n');
+process.exitCode = 1;"#;
+    std::fs::write(folder.join("agent.js"), ending).unwrap();
+    let chat = runtime.create_chat(&project).unwrap();
+    let mut events = runtime.subscribe_runtime_events();
+    runtime.send_prompt_async(prompt(&project, &chat, None), Box::new(|| ()));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let error = loop {
+        assert!(Instant::now() < deadline, "the send did not fail");
+        match events.try_recv() {
+            Ok(RuntimeEvent::Host(env)) => {
+                if let HostEvent::SendFailed { error, .. } = env.event {
+                    break error;
+                }
+            }
+            _ => std::thread::sleep(Duration::from_millis(5)),
+        }
+    };
+    assert!(error.contains("Could not start"), "{error}");
+    assert!(
+        error.contains("The agent said: Error: no design may run as root"),
+        "{error}"
+    );
+    for hidden in ["hunter2secret", "internal", "loading", "bye"] {
+        assert!(!error.contains(hidden), "{hidden}: {error}");
+    }
+    runtime.shutdown_background_workers();
+}
+
+#[test]
+fn a_notice_about_one_turn_goes_with_the_next_message() {
+    let folder = TestTempDir::new("sage-passing-notice");
+    let (runtime, project) = with_talkative_agent(&folder);
+    let chat = runtime.create_chat(&project).unwrap();
+    let page = answered(&runtime, &project, &chat, 1);
+    for identity in ["untilNextMessage:Agent", "account"] {
+        let command = SessionNoticeCommand {
+            owner: page.current_owner().unwrap(),
+            notice: SessionNotice {
+                identity: Some(RequiredText::new("identity", identity).unwrap()),
+                level: SessionNoticeLevel::Warning,
+                diagnostic: false,
+                text: RequiredText::new("text", format!("about {identity}")).unwrap(),
+                source: Some(RequiredText::new("source", "agent").unwrap()),
+                usage_limit: None,
+            },
+            now_millis: 1,
+        };
+        store_session_notice(runtime.engine().database(), &command).unwrap();
+    }
+    let page = answered(&runtime, &project, &chat, 2);
+    let left = page.session_notices.iter().map(|left| left.text.as_str());
+    assert!(left.eq(["about account"]));
     runtime.shutdown_background_workers();
 }
 

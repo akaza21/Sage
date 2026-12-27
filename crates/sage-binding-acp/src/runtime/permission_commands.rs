@@ -53,6 +53,7 @@ impl StandardAcpRuntime {
             false,
             match reply {
                 PermissionReply::AllowAlways => record.allow_always_option_id.as_deref(),
+                PermissionReply::Deny => record.reject_once_option_id.as_deref(),
                 _ => record.allow_once_option_id.as_deref(),
             },
         )?;
@@ -83,6 +84,7 @@ impl StandardAcpRuntime {
             EgressToken::permission_cancel(external),
         );
         record.reply = PermissionReply::Deny;
+        record.reject_once_option_id = None;
         Ok(egress)
     }
 
