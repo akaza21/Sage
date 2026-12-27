@@ -22,7 +22,7 @@ use crate::state::WorkbenchState;
 
 use super::git_rules::{
     Transport, can_complete_merge, has_conflicts, has_staged_changes, is_unstaged,
-    message_placeholder, push_remote,
+    message_placeholder, push_remote, unfinished_sequence,
 };
 use super::rail::{EditorRail, project_and_runtime};
 use super::rail_git_agent_marks::AgentMarks;
@@ -36,6 +36,8 @@ use super::rail_git_tree::{ScmViewMode, is_root_truncated};
 use super::rail_git_worktrees::WorktreesState;
 use crate::popover::BoundsCell;
 use crate::ui::{line_width, toast};
+
+pub(super) const STILL_WORKING: &str = "Git is still working. Try again when it is done.";
 
 pub(super) struct CommitBox {
     pub(super) message: Entity<TextareaState>,
@@ -326,8 +328,11 @@ impl EditorRail {
         stage_all_first: bool,
         cx: &mut Context<Self>,
     ) {
-        if self.git.busy || message.is_empty() {
+        if message.is_empty() || self.git.committing {
             return;
+        }
+        if self.git.busy {
+            return toast(&self.state, STILL_WORKING, true, cx);
         }
         let state = self.state.read(cx);
         let Some(root) = repository(state, &root_id) else {
@@ -335,6 +340,13 @@ impl EditorRail {
         };
         if has_conflicts(root) {
             return toast(&self.state, CONFLICTS_LEFT, true, cx);
+        }
+        if let Some(sequence) = unfinished_sequence(root) {
+            let words = format!(
+                "The {} is not finished. Continue or abort it first.",
+                sequence.label()
+            );
+            return toast(&self.state, words, true, cx);
         }
         let stageable = root.changes.iter().filter(|change| is_unstaged(change));
         let stageable: Vec<_> = stageable.map(|change| change.resource.clone()).collect();
@@ -345,6 +357,8 @@ impl EditorRail {
         if nothing_picked && !stage_all_first {
             if !stageable.is_empty() {
                 self.git.ask(root_id, Question::StageAll(then), cx);
+            } else {
+                toast(&self.state, "There are no changes to commit.", true, cx);
             }
             return;
         }
@@ -370,9 +384,7 @@ impl EditorRail {
             },
             move |rail, left_out, cx| {
                 rail.say_left_out(left_out, cx);
-                if rail.git.message(&done_root, cx) == committed_message {
-                    rail.set_commit_message(&done_root, String::new(), cx);
-                }
+                rail.clear_used_message(&done_root, &committed_message, cx);
                 if let Some((transport, remote)) = next {
                     rail.remote_transport(done_root, remote, transport, cx);
                 }
@@ -391,9 +403,17 @@ impl EditorRail {
         if left_out > 0 {
             let files = if left_out == 1 { "file" } else { "files" };
             self.say(
-                format!("Left out {left_out} {files} behind a folder link."),
+                format!(
+                    "Left out {left_out} {files}: a submodule, behind a folder link, or a “\\” in the name. Use Git itself for it."
+                ),
                 cx,
             );
+        }
+    }
+
+    pub(super) fn clear_used_message(&mut self, root_id: &str, used: &str, cx: &mut Context<Self>) {
+        if self.state.read(cx).commit_message(root_id).trim() == used {
+            self.set_commit_message(root_id, String::new(), cx);
         }
     }
 

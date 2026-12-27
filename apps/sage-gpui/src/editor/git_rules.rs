@@ -168,6 +168,11 @@ pub fn exclusive_sequence(root: &RootRepositoryStatus) -> Option<ExclusiveSequen
     active.next().is_none().then_some(sequence)
 }
 
+/// A rebase, cherry-pick or revert, which goes on with Continue. A merge ends with a commit.
+pub fn unfinished_sequence(root: &RootRepositoryStatus) -> Option<ExclusiveSequence> {
+    exclusive_sequence(root).filter(|sequence| *sequence != ExclusiveSequence::Merge)
+}
+
 pub fn has_conflicts(root: &RootRepositoryStatus) -> bool {
     root.changes.iter().any(is_conflicted)
 }
