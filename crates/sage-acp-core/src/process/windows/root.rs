@@ -18,7 +18,7 @@ pub(in crate::process) struct NativeTree {
     process: NativeHandle,
     thread: Result<NativeHandle, LaunchError>,
     pub(super) job: JobBoundary,
-    artifact: VerifiedArtifact,
+    artifact: Option<VerifiedArtifact>,
     image: PathBuf,
     capacity: u32,
     contained: bool,
@@ -38,7 +38,7 @@ impl NativeTree {
             process,
             thread,
             job,
-            artifact,
+            artifact: Some(artifact),
             image,
             capacity: spec
                 .limits
@@ -54,8 +54,11 @@ impl NativeTree {
         // SAFETY: `process` is this tree's own live handle.
         unsafe { self.job.assign(self.process.raw()) }?;
         self.contained = true;
-        self.artifact
-            .matches_running_image(self.process.raw(), spec, &self.image)
+        let artifact = self
+            .artifact
+            .take()
+            .ok_or(LaunchError::ContainmentFailure)?;
+        artifact.matches_running_image(self.process.raw(), spec, &self.image)
     }
 
     pub(in crate::process) fn resume(&self) -> Result<(), LaunchError> {

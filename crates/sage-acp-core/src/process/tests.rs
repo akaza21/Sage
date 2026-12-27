@@ -217,6 +217,33 @@ fn a_batch_launcher_changed_after_verification_never_runs() {
 
 #[cfg(windows)]
 #[test]
+fn a_running_program_can_be_replaced_by_its_update() {
+    let directory = sage_test_support::temp_dir::TestTempDir::new("sage-running-program");
+    let program = directory.path().join("agent.exe");
+    let system_root = std::env::var_os("SystemRoot").unwrap();
+    let shell = PathBuf::from(&system_root).join(r"System32\cmd.exe");
+    std::fs::copy(shell, &program).unwrap();
+    let environment = vec![("SystemRoot".into(), system_root)];
+    let mut spec = test_launch::spec(73, program.clone(), Vec::new(), environment);
+    let (checked, moved) = (program.clone(), directory.path().join("agent.old.exe"));
+    let aside = moved.clone();
+    spec.set_test_after_artifact_verified(Box::new(move || {
+        assert!(std::fs::rename(&checked, &aside).is_err());
+    }));
+    let pool = TreeCapacityPool::live();
+    let tree =
+        PlatformSupervisor::launch(&spec, pool.try_acquire(spec.limits.descendants).unwrap())
+            .expect("the program starts");
+    let (mut stdin, _stdout, control) = tree.into_parts();
+    std::fs::rename(&program, &moved).unwrap();
+    std::fs::write(&program, b"the update").unwrap();
+    assert_eq!(control.native_exit_code_if_exited(), Ok(None));
+    stdin.close();
+    control.wait_zero().unwrap();
+}
+
+#[cfg(windows)]
+#[test]
 fn windows_npm_codex_launcher_hands_node_ordinary_script_and_working_directory_paths() {
     // Node 22.23 cannot load a main script named by a verbatim `\\?\` path,
     // and the launcher's canonical path is verbatim; the project root is too.
