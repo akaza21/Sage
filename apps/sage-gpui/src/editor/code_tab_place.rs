@@ -1,7 +1,7 @@
 use std::ops::Range;
 use std::time::Duration;
 
-use gpui::{App, Context, Entity, Focusable as _, Task, Window};
+use gpui::{App, ClipboardItem, Context, Entity, Focusable as _, Task, Window};
 use gpui_component::Rope;
 use gpui_component::input::{
     EditorState, Position, RangeDecoration, RangeDecorationStyle, RopeExt as _,
@@ -171,6 +171,18 @@ impl CodeTabView {
         match &self.document.read(cx).display_override {
             Some(locked) => locked.line_and_column(self.editor.read(cx).text(), row, column),
             None => (row + 1, column + 1),
+        }
+    }
+
+    pub(super) fn copy_unbroken(&self, cx: &mut Context<Self>) {
+        let editor = self.editor.read(cx);
+        let range = editor.selected_range();
+        if let Some(locked) = &self.document.read(cx).display_override
+            && !range.is_empty()
+        {
+            let text = locked.original_text(editor.text(), range);
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            cx.stop_propagation();
         }
     }
 
