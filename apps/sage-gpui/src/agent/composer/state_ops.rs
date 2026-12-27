@@ -298,7 +298,11 @@ impl ComposerView {
             self.active_popover = Some(ComposerPopover::Slash);
             self.refresh_slash_cache_if_needed(cx);
         } else if extract_mention_at_cursor(&text, cursor).is_some() {
-            self.active_popover = Some(ComposerPopover::Mention);
+            if self.active_popover.replace(ComposerPopover::Mention)
+                != Some(ComposerPopover::Mention)
+            {
+                self.mention_walked_project_id = None;
+            }
             self.read_mention_files(cx);
         } else if matches!(
             self.active_popover,
@@ -320,7 +324,6 @@ impl ComposerView {
             self.mention_walked_project_id = None;
         } else if self.mention_loading
             || self.mention_walked_project_id.as_ref() == Some(&project.id)
-            || !self.mention_files.is_empty()
         {
             return;
         }

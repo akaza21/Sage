@@ -112,7 +112,7 @@ pub fn windows_reserved_device_name(filename: &str) -> bool {
     suffix.is_some_and(|suffix| {
         matches!(
             suffix,
-            "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
         )
     })
 }
@@ -203,6 +203,34 @@ mod tests {
         assert_eq!(simplified_text(r"C:\already\plain"), None);
         let long = format!(r"\\?\C:\{}", "a".repeat(300));
         assert_eq!(simplified_text(&long), None);
+    }
+
+    #[test]
+    fn device_names_are_known_in_every_spelling() {
+        let numbered = ["0", "1", "9", "¹", "²", "³"];
+        let numbered = numbered.map(|digit| [format!("com{digit}"), format!("LPT{digit}.txt")]);
+        let named = [
+            "con",
+            "PRN",
+            "Aux.c",
+            "nul.tar.gz",
+            "NUL .txt",
+            "CLOCK$",
+            "conin$",
+            "CONOUT$",
+        ];
+        for name in named
+            .map(String::from)
+            .iter()
+            .chain(numbered.as_flattened())
+        {
+            assert!(windows_reserved_device_name(name), "{name}");
+        }
+        for name in [
+            "", "console", "com", "com10", "LPT", "a.nul", ".con", "clock", "com⁴",
+        ] {
+            assert!(!windows_reserved_device_name(name), "{name}");
+        }
     }
 
     #[test]

@@ -362,6 +362,7 @@ impl ExplorerState {
                 this.child(
                     panel_icon_button(id("rename"), AssetIcon::Pencil, "Rename").on_click(
                         cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
                             this.explorer
                                 .start_rename(renamed.clone(), name_for_ren.clone(), cx);
                         }),
@@ -374,6 +375,7 @@ impl ExplorerState {
                         format!("Move to {trash_name}"),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
                         this.request_trash(trashed.clone(), is_dir, cx);
                     })),
                 )

@@ -207,40 +207,25 @@ fn sync_parent_directory(_parent: &std::fs::File) -> std::io::Result<()> {
 pub(crate) fn validate_new_file_basename(basename: &str) -> AppResult<()> {
     if basename.is_empty() || basename.len() > MAX_NEW_FILE_NAME_BYTES {
         return Err(AppError::InvalidRequest(format!(
-            "file name must be 1-{MAX_NEW_FILE_NAME_BYTES} UTF-8 bytes"
+            "a name needs 1 to {MAX_NEW_FILE_NAME_BYTES} bytes"
         )));
     }
-    if basename == "."
-        || basename == ".."
-        || basename.chars().any(|character| {
-            character < ' ' || character == '\u{7f}' || r#"<>:"/\|?*"#.contains(character)
-        })
-    {
+    if basename.chars().any(|character| {
+        character < ' ' || character == '\u{7f}' || r#"<>:"/\|?*"#.contains(character)
+    }) {
         return Err(AppError::InvalidRequest(
-            "file name contains a non-portable character".into(),
+            "a name can't hold any of < > : \" / \\ | ? * or a control character".into(),
         ));
     }
     if basename.ends_with(['.', ' ']) {
         return Err(AppError::InvalidRequest(
-            "file name cannot end with a dot or space".into(),
+            "a name can't end with a dot or a space".into(),
         ));
     }
-    let stem = basename.split('.').next().unwrap_or_default();
-    let folded = stem.to_ascii_lowercase();
-    let reserved = matches!(folded.as_str(), "con" | "prn" | "aux" | "nul")
-        || folded
-            .strip_prefix("com")
-            .or_else(|| folded.strip_prefix("lpt"))
-            .is_some_and(|suffix| {
-                matches!(
-                    suffix,
-                    "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
-                )
-            });
-    if reserved {
-        return Err(AppError::InvalidRequest(
-            "file name is reserved on Windows".into(),
-        ));
+    if sage_core::win32_path::windows_reserved_device_name(basename) {
+        return Err(AppError::InvalidRequest(format!(
+            "Windows keeps the name {basename} for itself"
+        )));
     }
     Ok(())
 }

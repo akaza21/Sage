@@ -1026,6 +1026,71 @@ fn a_file_renamed_to_the_name_of_a_deleted_one_leaves_its_unsaved_text(cx: &mut 
 }
 
 #[gpui::test]
+fn the_menu_key_opens_the_menu_of_the_selected_file(cx: &mut TestAppContext) {
+    let (_base, _rt, api, _web, _state, mut vcx) = two_folders(cx);
+    click(&mut vcx, "explorer-entry-one.txt");
+    for key in ["shift-f10", "menu"] {
+        vcx.simulate_keystrokes("end");
+        vcx.simulate_keystrokes(key);
+        settle(&mut vcx);
+        assert!(vcx.debug_bounds("file-ctx-rename").is_some(), "{key}");
+        vcx.simulate_keystrokes("escape");
+        settle(&mut vcx);
+    }
+    vcx.simulate_keystrokes("end shift-f10");
+    settle(&mut vcx);
+    click(&mut vcx, "file-ctx-rename");
+    press("a", &mut vcx);
+    vcx.simulate_input("last.txt");
+    vcx.simulate_keystrokes("enter");
+    wait_until(&mut vcx, "the new name of the last file", |_| {
+        api.path.join("last.txt").exists() && !api.path.join("two.txt").exists()
+    });
+}
+
+#[gpui::test]
+fn a_renamed_file_takes_unsaved_text_along_also_of_a_tab_not_shown_yet(cx: &mut TestAppContext) {
+    let (_base, rt, api, _web, state, mut vcx) = two_folders(cx);
+    let database = rt.engine().database();
+    let stored = || database.unsaved_editor_files(&api.project_id).unwrap();
+    open(&state, api.file("two.txt"), &mut vcx);
+    type_text("end a", &mut vcx);
+    vcx.executor().advance_clock(Duration::from_secs(1));
+    wait_until(&mut vcx, "the kept text", |_| !stored().is_empty());
+    open(&state, api.file("long.txt"), &mut vcx);
+    state.update(&mut vcx, |s, _| s.flush_editor_tabs());
+
+    let rename = |from: &'static str, to: &str, vcx: &mut VisualTestContext| {
+        wait_until(vcx, from, |vcx| vcx.debug_bounds(from).is_some());
+        click(vcx, "explorer-entry-long.txt");
+        vcx.simulate_keystrokes("end f2");
+        settle(vcx);
+        press("a", vcx);
+        vcx.simulate_input(to);
+        vcx.simulate_keystrokes("enter");
+        wait_until(vcx, "the new name", |_| api.path.join(to).exists());
+    };
+    let (state, mut vcx) = open_window(&rt, cx);
+    switch(&state, &api, &mut vcx);
+    rename("explorer-entry-two.txt", "x.txt", &mut vcx);
+    wait_until(&mut vcx, "the text under the new name", |_| {
+        stored() == [api.file("x.txt")]
+    });
+    open(&state, api.file("x.txt"), &mut vcx);
+    type_text("end b", &mut vcx);
+    rename("explorer-entry-x.txt", "y.txt", &mut vcx);
+    settle(&mut vcx);
+    open(&state, api.file("y.txt"), &mut vcx);
+    let text = copied_text(&mut vcx);
+    assert!(text.contains('a') && text.contains('b'), "{text}");
+    press("s", &mut vcx);
+    wait_until(&mut vcx, "the save under the new name", |_| {
+        fs::read_to_string(api.path.join("y.txt")).is_ok_and(|saved| saved == text)
+    });
+    wait_until(&mut vcx, "no text left behind", |_| stored().is_empty());
+}
+
+#[gpui::test]
 fn a_renamed_folder_takes_unsaved_text_along_also_of_a_tab_not_shown_yet(cx: &mut TestAppContext) {
     let (_base, rt, api, _web, state, mut vcx) = two_folders(cx);
     fs::create_dir_all(api.path.join("docs/deep")).unwrap();

@@ -646,3 +646,24 @@ fn the_keyboard_opens_folders_and_files_in_the_right_pane(cx: &mut TestAppContex
         assert_eq!(titles, ["lib.rs"]);
     });
 }
+
+#[gpui::test]
+fn a_filtered_file_list_shows_a_new_file_without_a_press_on_refresh(cx: &mut TestAppContext) {
+    let fx = fixture(cx, WorkbenchWindowMode::Agent);
+    let vcx = mount(&fx, cx);
+    fx.state.update(vcx, |s, cx| {
+        s.open_right_pane_lens(RightPaneLens::Files, cx)
+    });
+    draw_settle(vcx);
+    let refresh = vcx.debug_bounds("rp-tree-refresh").unwrap();
+    let filter = refresh.center() - point(px(60.0), px(0.0));
+    vcx.simulate_click(filter, Modifiers::default());
+    vcx.simulate_input("fresh");
+    draw_settle(vcx);
+    let fresh = "rp-tree-entry-src/fresh.rs";
+    assert!(vcx.debug_bounds(fresh).is_none());
+    fs::write(fx.repo_a.join("src/fresh.rs"), "").unwrap();
+    sage_workspace::path_index::invalidate_project(&fx.proj_a.id);
+    refresh_repo(&fx, vcx);
+    assert!(vcx.debug_bounds(fresh).is_some());
+}

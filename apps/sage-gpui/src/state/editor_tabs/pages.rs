@@ -81,7 +81,12 @@ impl WorkbenchState {
             .filter(|project| Some(&project.id) != open_id)
             .collect();
         others.sort_by_key(|project| Reverse(project.last_opened_at));
-        let mut listed = HashSet::new();
+        let mut listed: HashSet<_> = self
+            .projects
+            .iter()
+            .filter(|project| Some(&project.id) == open_id)
+            .map(|project| (&project.parent_path, &project.name))
+            .collect();
         others.retain(|project| listed.insert((&project.parent_path, &project.name)));
         others.truncate(10);
         others

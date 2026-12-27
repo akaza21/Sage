@@ -1,4 +1,12 @@
-use sage_core::error::{AppError, AppResult};
+use std::{
+    collections::HashSet,
+    sync::{LazyLock, Mutex},
+};
+
+use sage_core::{
+    error::{AppError, AppResult},
+    sync::lock,
+};
 
 use crate::content::{
     encode_materialized, fingerprint, materialize_content, reject_oversized_materialized,
@@ -13,10 +21,16 @@ use crate::{
     resource::normalized_resource,
 };
 use sage_domain::{
-    editor::{PersistedEditorBuffer, ReplaceRecord},
+    editor::{PersistedEditorBuffer, ReplaceRecord, TextEncoding},
     resource::ResourceRef,
 };
 use sage_workspace::{Workspace, detect_line_ending, directory_skip::protected_workspace_name};
+
+/// Windows-1252 Files whose replaced text is plain ASCII, by project, root, path
+/// and fingerprint: undoing the replace needs their encoding again.
+static WESTERN_NOW_ASCII: LazyLock<Mutex<HashSet<NotedKey>>> = LazyLock::new(Mutex::default);
+type NotedKey = (String, String, String, String);
+const MAX_NOTED: usize = 8192;
 
 /// `content` has `\n` line ends, or its own when `line_ending` is mixed; restored on write.
 pub struct ReplaceSource {
@@ -91,9 +105,28 @@ pub fn replace_on_disk(
         return Ok(DiskReplace::NoMatches);
     }
     let materialized = replaced_file_text(&disk.canonical_content, &content, &disk.line_ending)?;
-    let encoded = encode_materialized(&materialized, disk.encoding)?;
+    let key = |fingerprint: &str| {
+        let root = resource.root_id.clone();
+        (project_id.into(), root, path.clone(), fingerprint.into())
+    };
+    let was_western = disk.encoding == TextEncoding::Windows1252
+        || lock(&WESTERN_NOW_ASCII).contains(&key(expected_fingerprint));
+    let western = was_western
+        .then(|| encode_materialized(&materialized, TextEncoding::Windows1252))
+        .and_then(Result::ok);
+    let encoded = match western {
+        Some(encoded) => encoded,
+        None => encode_materialized(&materialized, disk.encoding)?,
+    };
     let replaced_fingerprint = fingerprint(materialized.as_bytes());
     let written_fingerprint = fingerprint(&encoded);
+    if was_western && encoded.is_ascii() {
+        let mut noted = lock(&WESTERN_NOW_ASCII);
+        if noted.len() >= MAX_NOTED {
+            noted.clear();
+        }
+        noted.insert(key(&written_fingerprint));
+    }
 
     let (parent_path, file_name) = split_contract_path(&path);
     let parent = HeldParent::open(workspace, parent_path)?;
