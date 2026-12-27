@@ -688,9 +688,18 @@ fn git_discard_preserves_dirty_buffer_and_in_flight_edits_with_conflict_guard(
     );
     assert!(!tab_is_dirty(&state, &mut vcx, "save_race.txt"));
     focus_code_editor(&mut vcx);
-    vcx.simulate_keystrokes("end _ v 3");
+    vcx.simulate_keystrokes("end _ v");
     let prev_save_rev = state.read_with(&vcx, |s, _| s.editor_save_revision);
-    vcx.simulate_keystrokes("secondary-s");
+    let save = if cfg!(target_os = "macos") {
+        "cmd-s"
+    } else {
+        "ctrl-s"
+    };
+    vcx.update(|window, cx| {
+        for overtaken_key in [save, "3"] {
+            window.dispatch_keystroke(Keystroke::parse(overtaken_key).unwrap(), cx);
+        }
+    });
     wait_until(&mut vcx, "follow-up clean save succeeds after D1", |vcx| {
         state.read_with(vcx, |s, _| s.editor_save_revision != prev_save_rev)
     });

@@ -6,6 +6,7 @@ use gpui_component::Rope;
 use gpui_component::input::{
     EditorState, Position, RangeDecoration, RangeDecorationStyle, RopeExt as _,
 };
+use sage_editor::MAX_SAFE_SINGLE_LINE_BYTES;
 use sage_workbench_store::EditorPlace;
 
 use crate::state::{EditorSideAt, WorkbenchState};
@@ -20,6 +21,15 @@ const RECORD_DELAY: Duration = Duration::from_millis(300);
 pub(super) struct PlaceMemory {
     to_restore: Option<EditorPlace>,
     recording: Option<Task<()>>,
+    caret: Option<PlacedCaret>,
+}
+
+#[derive(PartialEq)]
+struct PlacedCaret {
+    offset: usize,
+    text_len: usize,
+    load: u64,
+    revision: u64,
 }
 
 impl PlaceMemory {
@@ -27,6 +37,7 @@ impl PlaceMemory {
         Self {
             to_restore: state.editor_place(side, tab_id),
             recording: None,
+            caret: None,
         }
     }
 }
@@ -134,6 +145,7 @@ impl CodeTabView {
         if !self.find.read(cx).is_open() {
             let palette = self.state.read(cx).palette();
             let decs = highlight_range
+                .filter(|range| range.len() <= MAX_SAFE_SINGLE_LINE_BYTES)
                 .map(|range| {
                     vec![
                         RangeDecoration::new(range.clone())
@@ -198,7 +210,18 @@ impl CodeTabView {
         cx: &mut Context<Self>,
     ) {
         self.record_place_soon(cx);
-        let pos = editor.read(cx).cursor_position();
+        let shown = editor.read(cx);
+        let caret = Some(PlacedCaret {
+            offset: shown.cursor(),
+            text_len: shown.text().len(),
+            load: self.shown_load,
+            revision: self.synced_doc_revision,
+        });
+        if self.place.caret == caret {
+            return;
+        }
+        let pos = shown.cursor_position();
+        self.place.caret = caret;
         let next = self.line_and_column(pos.line as usize, pos.character as usize, cx);
         if next == self.last_cursor {
             return;

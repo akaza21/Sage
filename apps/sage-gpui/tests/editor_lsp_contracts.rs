@@ -762,6 +762,9 @@ fn contract_completion_knows_the_text_just_typed() {
         u.5.simulate_input(typed);
         let want = [format!("{}_KNOWN", typed.trim_start_matches("d."))];
         u.wait(typed, |v| offered(v) == want);
+        ed.read_with(&u.5, |e, _| {
+            assert_eq!(e.completion_menu_state().items[0].documentation, None);
+        });
         let mut enter = Keystroke::parse("enter").unwrap();
         enter.key_char = None;
         u.5.simulate_event(KeyDownEvent {
@@ -920,7 +923,7 @@ fn run_fixture_lsp_server() {
                     .rsplit(|c: char| !c.is_alphanumeric())
                     .next()
                     .unwrap_or("");
-                let c = json!([{"label": "unrelated"}, {"label": format!("{word}_KNOWN")}]);
+                let c = json!([{"label": "unrelated"}, {"label": format!("{word}_KNOWN"), "documentation": {"kind": "markdown", "value": "\n"}}]);
                 rjson(&mut w, &id, &c.to_string());
             }
             "textDocument/completion" => {

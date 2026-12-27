@@ -172,14 +172,29 @@ impl CodeDocument {
         version: DocumentVersion,
         cx: &mut Context<Self>,
     ) {
+        self.saving = true;
+        self.disk_sync_task = None;
+        self.save_task = Some(cx.spawn(async move |this, cx| {
+            let _ = this.update(cx, |document, cx| {
+                document.write_text(reason, rebase_overwrite, version, cx);
+            });
+        }));
+        cx.notify();
+    }
+
+    fn write_text(
+        &mut self,
+        reason: SaveReason,
+        rebase_overwrite: bool,
+        version: DocumentVersion,
+        cx: &mut Context<Self>,
+    ) {
         let content = self.text.to_string();
         let saved_edit_seq = self.edit_seq;
         let line_ending = self.doc_line_ending.clone();
         let encoding = self.next_encoding.take().unwrap_or(self.encoding);
         let revision = self.copy.next_revision();
         let saved_to = self.resource.clone();
-        self.saving = true;
-        self.disk_sync_task = None;
         self.save_task = Some(self.file_work(
             move |runtime, project_id, resource| {
                 let req = if rebase_overwrite {
