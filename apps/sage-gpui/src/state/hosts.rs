@@ -24,8 +24,7 @@ use super::editor_folders::EditorFolders;
 use super::new_thread::HostNewThread;
 use super::repo_state_ops::empty_repo_status;
 use super::{
-    BrowserTabMeta, EditorTab, LoadedChat, OpenRequests, ThreadList, ThreadRow, WorkbenchState,
-    is_unsent_key,
+    BrowserTabMeta, EditorTab, LoadedChat, OpenRequests, ThreadRow, WorkbenchState, is_unsent_key,
 };
 use crate::runtime::{BackendRuntime, listed_threads_from_bootstrap};
 
@@ -48,7 +47,6 @@ pub struct HostWorkspaceSnapshot {
     pub chat_load_errors: HashMap<String, String>,
     pub repositories: ProjectRepositoryStatus,
     pub open_requests: OpenRequests,
-    pub thread_list: ThreadList,
     pub editor_tabs: Vec<EditorTab>,
     pub active_editor_tab_id: Option<String>,
     pub(in crate::state) editor_folders: EditorFolders,
@@ -79,7 +77,6 @@ impl Default for HostWorkspaceSnapshot {
             chat_load_errors: HashMap::new(),
             repositories: empty_repo_status(),
             open_requests: OpenRequests::default(),
-            thread_list: ThreadList::default(),
             editor_tabs: Vec::new(),
             active_editor_tab_id: None,
             editor_folders: EditorFolders::default(),
@@ -408,12 +405,7 @@ impl WorkbenchState {
         if is_unsent_key(chat_id) {
             return self.active_host_id();
         }
-        let listed_before = || {
-            let mut workspaces = self.hosts.workspaces.iter();
-            workspaces.find_map(|(_, workspace)| workspace.thread_list.row_of_chat(chat_id))
-        };
         self.thread_of_chat(chat_id)
-            .or_else(listed_before)
             .map_or_else(|| self.active_host_id(), |row| row.host_id)
     }
 }

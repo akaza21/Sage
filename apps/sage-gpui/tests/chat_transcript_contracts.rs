@@ -36,9 +36,10 @@ use sage_acp_store::{
 };
 use sage_domain::chat::{AgentChatSplit, WorkbenchWindowMode};
 use sage_domain::harness::HarnessDefinition;
+use sage_gpui::agent::annotations::ScopedAnnotationMarks;
 use sage_gpui::agent::artifact_surface::merge_chat_artifacts;
 use sage_gpui::agent::selectable_md::{
-    ActiveSelectionScope, ChatScopeSlot, SelectionScope, count_text_view_find_matches,
+    ActiveSelectionScope, ChatScopeSlot, SelectionScope, count_text_view_find_matches, mark_ranges,
     preprocess_chat_markdown,
 };
 use sage_gpui::agent::transcript_format::{
@@ -50,7 +51,10 @@ use sage_gpui::agent::{
 };
 use sage_gpui::runtime::{BackendEvent, BackendRuntime, RuntimeEvent, SendPromptRequest};
 use sage_gpui::shell::WorkbenchView;
-use sage_gpui::state::{PermissionTarget, SentPrompt, SubagentTranscriptRequest, WorkbenchState};
+use sage_gpui::state::{
+    CitationSource, ComposerCitationMeta, PermissionTarget, SentPrompt, SubagentTranscriptRequest,
+    WorkbenchState,
+};
 use sage_gpui::theme::SagePalette;
 use sage_host_protocol::event::HostEvent;
 use sage_test_support::TestTempDir;
@@ -1854,7 +1858,7 @@ fn a_long_answer_draws_only_what_is_near_and_still_reads_and_copies_as_one(
     let drawn_as_one = answer(1, "[x]");
     let answers = vec![answer(2, "(x)"), drawn_as_one];
     page.turns = BoundedVec::new("turns", answers).unwrap();
-    let (_state, vcx) = show_chat(cx, rt, page);
+    let (state, vcx) = show_chat(cx, rt, page);
     let scope = SelectionScope::ChatPane(ChatScopeSlot::Primary);
     let height = |vcx: &mut VisualTestContext, answer| {
         f32::from(vcx.debug_bounds(answer).unwrap().size.height)
@@ -1887,6 +1891,53 @@ fn a_long_answer_draws_only_what_is_near_and_still_reads_and_copies_as_one(
     let headings = copied.matches("Section ").count();
     assert_eq!((headings, copied.matches("let b = 2;").count()), (40, 40));
     assert!(copied.starts_with("(x)"));
+
+    let bounds =
+        |vcx: &VisualTestContext, part: usize| vcx.read(|cx| parts[part].1.read(cx).bounds());
+    let near = (0..20).find_map(|_| {
+        wheel(vcx, 100.0);
+        settle(vcx);
+        (1..parts.len()).find(|part| (bounds(vcx, *part).top() - chat.y).abs() < px(100.0))
+    });
+    let part = near.unwrap();
+    let from = bounds(vcx, part - 1).bottom_left() + point(px(60.0), px(-8.0));
+    let to = bounds(vcx, part).origin + point(px(200.0), px(60.0));
+    let held = gpui::MouseButton::Left;
+    vcx.simulate_mouse_down(from, held, Modifiers::none());
+    vcx.simulate_mouse_move(to, Some(held), Modifiers::none());
+    settle(vcx);
+    vcx.simulate_mouse_up(to, held, Modifiers::none());
+    settle(vcx);
+    let selected = vcx.read(ActiveSelectionScope::last_capture).unwrap();
+    let block = selected.source_item_id.clone();
+    state.update(vcx, |state, cx| {
+        let cited = ComposerCitationMeta {
+            source: CitationSource::Transcript,
+            quote: selected.selected_text.clone(),
+            comment: None,
+            source_label: None,
+            message_id: block,
+            artifact_id: None,
+            occurrence: 0,
+            anchor_pos: None,
+            anchor_scroll_y: None,
+        };
+        state.upsert_citation_chip("cited", cited, cx).unwrap();
+    });
+    let marked = vcx.read(|cx| {
+        let on_click = std::sync::Arc::new(|_: &str, _: &mut _, _: &mut _| {});
+        let marks = ScopedAnnotationMarks::for_transcript(state.read(cx), "cited", None, on_click);
+        let marks = marks.unwrap();
+        let marked_in = |(ix, view): &(usize, Entity<TextViewState>)| {
+            let marks = marks.for_block("item-2-0", *ix)?;
+            let text = view.read(cx).rendered_text();
+            let ranges = mark_ranges(text.as_str(), Some(&text), &marks.marks, &[]);
+            Some(text.as_str()[ranges[0].clone()].to_owned())
+        };
+        parts.iter().filter_map(marked_in).collect::<Vec<_>>()
+    });
+    assert_eq!(marked.len(), 2);
+    assert_eq!(marked.join("\n"), selected.selected_text);
 }
 
 #[gpui::test]

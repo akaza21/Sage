@@ -217,7 +217,10 @@ pub(super) fn render_lsp_status_pill(
         ),
         _ if entry.installed_path.is_some() && !entry.offers_install() => (
             format!("Start {name}"),
-            format!("Click to start {name} (OnDemand)"),
+            entry
+                .start_error
+                .clone()
+                .unwrap_or_else(|| format!("Click to start {name} (OnDemand)")),
             true,
         ),
         _ => (

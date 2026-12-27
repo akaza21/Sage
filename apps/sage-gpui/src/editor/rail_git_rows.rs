@@ -51,6 +51,7 @@ pub(super) struct ChangeRows<'a> {
     pub(super) filter_active: bool,
     pub(super) active_res: Option<&'a ResourceRef>,
     pub(super) trash_name: &'static str,
+    pub(super) is_remote: bool,
     pub(super) palette: SagePalette,
 }
 

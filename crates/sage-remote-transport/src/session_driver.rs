@@ -168,10 +168,10 @@ pub(crate) fn activate_connection_channels(
             data_tx,
         });
     }
-    *inner.state.lock().unwrap_or_else(PoisonError::into_inner) = HostConnectionState::Connected {
+    inner.state.send_replace(HostConnectionState::Connected {
         active_route: conn.stream.route.clone(),
         rtt_ms: None,
-    };
+    });
 
     if !conn.replay_available {
         let seq = inner.last_event_seq.load(Ordering::Acquire);
@@ -206,17 +206,17 @@ pub(crate) async fn run_session_loop(
                     Err(err) => {
                         let connect_err = HostConnectError::from(err);
                         if is_terminal_connect_error(&connect_err) {
-                            *inner.state.lock().unwrap_or_else(PoisonError::into_inner) =
-                                HostConnectionState::Failed { error: connect_err };
+                            inner
+                                .state
+                                .send_replace(HostConnectionState::Failed { error: connect_err });
                             return;
                         }
                         attempt = attempt.saturating_add(1);
                         let delay = jittered_backoff(attempt, next_jitter_seed(&mut session_seed));
-                        *inner.state.lock().unwrap_or_else(PoisonError::into_inner) =
-                            HostConnectionState::Reconnecting {
-                                last_error: connect_err.to_string(),
-                                next_retry_ms: delay.as_millis() as u64,
-                            };
+                        inner.state.send_replace(HostConnectionState::Reconnecting {
+                            last_error: connect_err.to_string(),
+                            next_retry_ms: delay.as_millis() as u64,
+                        });
                         tokio::select! {
                             _ = tokio::time::sleep(delay) => {}
                             _ = inner.reconnect_now.notified() => {}
@@ -230,18 +230,18 @@ pub(crate) async fn run_session_loop(
                         (c, ch)
                     }
                     Err(TransportError::Connect(err)) if is_terminal_connect_error(&err) => {
-                        *inner.state.lock().unwrap_or_else(PoisonError::into_inner) =
-                            HostConnectionState::Failed { error: err };
+                        inner
+                            .state
+                            .send_replace(HostConnectionState::Failed { error: err });
                         return;
                     }
                     Err(err) => {
                         attempt = attempt.saturating_add(1);
                         let delay = jittered_backoff(attempt, next_jitter_seed(&mut session_seed));
-                        *inner.state.lock().unwrap_or_else(PoisonError::into_inner) =
-                            HostConnectionState::Reconnecting {
-                                last_error: err.to_string(),
-                                next_retry_ms: delay.as_millis() as u64,
-                            };
+                        inner.state.send_replace(HostConnectionState::Reconnecting {
+                            last_error: err.to_string(),
+                            next_retry_ms: delay.as_millis() as u64,
+                        });
                         tokio::select! {
                             _ = tokio::time::sleep(delay) => {}
                             _ = inner.reconnect_now.notified() => {}
@@ -384,6 +384,10 @@ async fn drive_active_connection(
         }
     }
 
+    inner.state.send_replace(HostConnectionState::Reconnecting {
+        last_error: "remote host connection lost".into(),
+        next_retry_ms: 0,
+    });
     inner.disconnect_and_fail_in_flight(&HostRpcError::Disconnected {
         message: "remote host connection lost".into(),
     });

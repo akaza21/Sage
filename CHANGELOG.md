@@ -141,6 +141,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Scrolling and typing are faster in a chat with a very long answer. Sage draws only the parts of it that are near the screen.
 - The notices "Archived …" and "Marked as done" go away after 10 seconds. The time stops while the pointer or the keyboard is on one.
 - Files outside the project show their names in the summary of changed files, each on its own row with its own count. Before, they stood together as one file without a name.
+- A comment on text that goes across two parts of a long answer is marked in the answer. A changed file that Sage cannot open says why when you point at it.
 - Codex and Pi know what they had written when you stopped an answer. Before, they said they had written nothing.
 - On Linux, Sage opens its window, under Wayland and X11. Before, it ran in the background without a window or a message. Without a display it now says so and ends.
 - Code suggestions in the Editor know the text you just typed, fit the word before the cursor, and replace only that word.
@@ -150,7 +151,12 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A language server stops 3 minutes after its project was last shown. In Auto it starts again when you return, in On demand when you start it. Before, it kept its memory until the Editor was closed.
 - A save in the Editor holds everything typed before it. On Windows, `Ctrl+S` right after a word could leave its last letters out of the file.
 - `Edit Anyway` no longer draws a frame around the whole file.
+- A large file in the Editor uses less of the processor while nobody types.
+- The caret stops blinking, and stays visible, after five seconds without typing or moving it. So a large file no longer keeps the processor busy at rest while a screen reader or a similar tool is on.
 - The suggestion list shows no empty box beside it when a suggestion has no description, and its selected row is clear in dark and light.
+- Removing a language server in Settings > Editor > Languages no longer freezes the window while the server stops.
+- After a language server failed to start, the Editor offers to start it again. It offers to install it only when the program is missing or unusable. A project whose Rust toolchain has no rust-analyzer is told so when a Rust file opens, not only at the start.
+- Opening a Rust file no longer makes rustup download a missing toolchain, unless you let the project run its own code.
 - Keys pressed while Problems is in front no longer reach the terminal behind it. Output keeps following Git after the panel was closed, and a project first opened behind Output gets its shell when the terminal is shown.
 - A note on a pull request goes to a thread of the open project. Before, it could start work in another project that has the same repository. If only another project has a thread for the pull request, the box names that project before you send.
 - The welcome setup stays open when you click beside it or double-click `Continue`, and `Tab` stays inside it. Before, a stray click ended the setup for good, and the keyboard worked the page behind it.
@@ -358,6 +364,9 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A subagent that is open while its agent restarts keeps its messages. When there is no copy of them, the tab says so in plain words.
 - Settings, Chats highlights the agent whose models the title model list shows.
 - Branches, commits, and fetches made in a terminal show up in Sage right away, also in a worktree. Before, Linux and macOS, and worktrees on Windows, waited for a file change or for Sage to get the focus.
+- While a remote computer is chosen, the threads of this computer keep their status and still show when one waits for you or finishes.
+- When the connection to a remote computer is cut, the thread list says so at once, no status is left empty, and messages about it are in plain words.
+- Source Control no longer offers Ours, Theirs and Mark as Resolved in a remote project, where Sage cannot do it yet. The buttons are dim and say why.
 
 ## [0.1.0] - Initial Architecture Milestone
 

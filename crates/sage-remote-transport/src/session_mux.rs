@@ -10,7 +10,7 @@ use sage_host_protocol::id::{HostId, HostInstanceId};
 use sage_host_protocol::route::HostConnectionState;
 use sage_host_protocol::rpc::{HostRequest, HostResponse, HostRpcError};
 use sage_host_runtime::backend::{HostBackend, HostBackendFuture, TerminalStreamEvent};
-use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
 use crate::TransportError;
 use crate::session_driver::{activate_connection_channels, perform_handshake, run_session_loop};
@@ -152,11 +152,11 @@ impl RemoteHostSession {
     }
 
     pub fn connection_state(&self) -> HostConnectionState {
-        self.inner
-            .state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.inner.state.borrow().clone()
+    }
+
+    pub fn watch_connection(&self) -> watch::Receiver<HostConnectionState> {
+        self.inner.state.subscribe()
     }
 
     pub fn capabilities(&self) -> HostCapabilities {

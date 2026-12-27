@@ -15,7 +15,7 @@ use sage_host_protocol::route::{HostConnectionState, RouteKind};
 use sage_host_protocol::rpc::{HostRequest, HostResponse, HostRpcError};
 use sage_host_runtime::backend::TerminalStreamEvent;
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::{Notify, broadcast, mpsc, oneshot};
+use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
 use uuid::Uuid;
 
 use crate::session_tunnel_entry::TunnelEntry;
@@ -42,7 +42,7 @@ pub(crate) struct MuxInner {
     pub(crate) host_instance_id: Mutex<HostInstanceId>,
     pub(crate) daemon_host_name: Mutex<Option<String>>,
     pub(crate) pinned_host_id: Mutex<Option<HostInstanceId>>,
-    pub(crate) state: Mutex<HostConnectionState>,
+    pub(crate) state: watch::Sender<HostConnectionState>,
     pub(crate) capabilities: Mutex<HostCapabilities>,
     pub(crate) daemon_owned_by_us: AtomicBool,
     pub(crate) next_req_id: AtomicU64,
@@ -69,7 +69,7 @@ impl MuxInner {
             host_instance_id: Mutex::new(expected_host_id.unwrap_or_default()),
             daemon_host_name: Mutex::new(None),
             pinned_host_id: Mutex::new(expected_host_id),
-            state: Mutex::new(initial_state),
+            state: watch::Sender::new(initial_state),
             capabilities: Mutex::new(HostCapabilities::default()),
             daemon_owned_by_us: AtomicBool::new(false),
             next_req_id: AtomicU64::new(1),

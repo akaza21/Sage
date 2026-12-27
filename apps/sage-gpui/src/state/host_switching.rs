@@ -14,6 +14,7 @@ use sage_host_protocol::rpc::{RemoteBrowserTabState, ResyncSnapshot};
 
 use super::remote_browser_mcp::RemoteBrowserLease;
 use super::{RightPaneLens, WorkbenchState};
+use crate::runtime::read_error;
 
 impl WorkbenchState {
     pub fn switch_host(&mut self, target: HostId, cx: &mut Context<Self>) {
@@ -214,7 +215,7 @@ impl WorkbenchState {
                     Ok(snap) => s.apply_remote_resync_snapshot(iid, snap, cx),
                     Err(err) => {
                         if s.active_host_id() == target {
-                            s.bootstrap_error = Some(err.to_string());
+                            s.bootstrap_error = Some(read_error(err));
                             s.bootstrap_loaded = true;
                         }
                     }

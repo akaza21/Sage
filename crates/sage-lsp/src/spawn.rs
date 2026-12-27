@@ -130,9 +130,9 @@ pub(crate) async fn run_contained_command(
     program: &Path,
     args: &[OsString],
     cwd: &Path,
+    env: &[(OsString, OsString)],
     timeout_dur: Duration,
-    max_stdout: usize,
-    max_stderr: usize,
+    (max_stdout, max_stderr): (usize, usize),
     cancel: Option<&Arc<AtomicBool>>,
 ) -> Result<ContainedOutput> {
     if cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
@@ -141,6 +141,7 @@ pub(crate) async fn run_contained_command(
     let mut cmd = Command::new(program);
     cmd.args(args)
         .current_dir(cwd)
+        .envs(env.iter().map(|(k, v)| (k, v)))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

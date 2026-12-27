@@ -6,6 +6,8 @@ use sage_acp_store::{ChatStatus, ListedThread, ThreadMember, TurnStatus};
 use sage_core::error::AppResult;
 use sage_host_protocol::rpc::{HostResponse, WireThreadMember};
 
+use crate::runtime::read_error;
+
 pub fn listed_threads_from_bootstrap(
     snap: &sage_domain::project::BootstrapSnapshot,
     ids: Option<&[String]>,
@@ -38,7 +40,7 @@ pub fn listed_threads_from_bootstrap(
 pub(super) fn decode_thread_members(
     resp: AppResult<HostResponse>,
 ) -> Result<Vec<ThreadMember>, String> {
-    match resp.map_err(|e| e.to_string())? {
+    match resp.map_err(read_error)? {
         HostResponse::ThreadMembers(list) => Ok(list.into_iter().map(from_wire_member).collect()),
         _ => Err("unexpected LoadThreadMembers response".into()),
     }

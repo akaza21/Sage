@@ -32,7 +32,7 @@ impl RenderOnce for LspStatusMenuOverlay {
             self.entry.spec.id,
             self.entry.spec.display_name,
         );
-        rt.lsp().refresh_installed_async(false);
+        rt.lsp().refresh_installed_for(&self.ws, id);
         let installed = self.entry.installed_path.is_some();
         let (ws, mode, st_ent) = (self.ws, self.mode, self.state);
         let item = |key: &'static str,
@@ -63,7 +63,12 @@ impl RenderOnce for LspStatusMenuOverlay {
                 },
             ));
         }
-        if !self.entry.running && !self.entry.starting && installed && mode.allows_on_demand() {
+        if !self.entry.running
+            && !self.entry.starting
+            && !self.entry.is_removing
+            && installed
+            && mode.allows_on_demand()
+        {
             primary.push(item(
                 "lsp-start",
                 format!("Start {name}"),

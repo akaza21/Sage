@@ -435,6 +435,7 @@ fn mark(id: &str, quote: &str, occurrence: usize) -> AnnotationMark {
         comment: "comment".into(),
         footer: "You".into(),
         occurrence,
+        spans_parts: false,
     }
 }
 

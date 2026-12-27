@@ -56,7 +56,7 @@ impl ThreadsPage {
                 v_flex()
                     .named(format!("thread-card-{id}"))
                     .role(Role::ListBoxOption)
-                    .aria_label(thread.title.clone())
+                    .aria_label(thread.spoken_title.clone())
                     .aria_selected(look.selected)
                     .when(look.focused, |card| card.aria_active_descendant())
                     .p(px(10.0))
@@ -144,7 +144,7 @@ impl ThreadsPage {
                 status_label(id, status, &palette)
             }),
             (Grouping::Project, None) => {
-                (details.status).then(|| div().child(thread.row.words_without_status()))
+                (details.status).then(|| div().child(thread.words_without_status))
             }
         };
         let show_host = details.computer && self.board.grouping != Grouping::Host;
