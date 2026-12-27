@@ -1,4 +1,7 @@
-use std::{sync::Arc, time::Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use crate::service::{
     CodexLaunchSetupError, CodexSessionError, codex_operation::ActiveCodexOperation,
@@ -21,6 +24,8 @@ use super::{
         PendingCodexRecovery,
     },
 };
+
+const LAST_WORDS_WAIT: Duration = Duration::from_millis(500);
 
 impl Lane<'_> {
     #[expect(clippy::result_large_err, reason = "Err returns owned recovery state")]
@@ -288,8 +293,11 @@ impl Lane<'_> {
         match failure {
             ActivationStartFailure::Teardown { handoff, .. } => {
                 let host = Some((host, true));
-                self.finish_driver_abort(abort, handoff, substep.into(), host, active)
-                    .await
+                let error = self
+                    .finish_driver_abort(abort, handoff, substep.into(), host, active)
+                    .await;
+                let said = runner.last_words(Instant::now() + LAST_WORDS_WAIT);
+                error.quoting(said)
             }
             ActivationStartFailure::Projection { handoff, .. } => {
                 let journal = handoff.parts.journal;

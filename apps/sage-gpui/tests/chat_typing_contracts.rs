@@ -1,8 +1,8 @@
 //! Where the keyboard goes: to the message box of the chat in use, and back to it after a dialog.
 
 use gpui::{
-    AppContext as _, Entity, FocusHandle, Modifiers, TestAppContext, VisualTestContext,
-    WindowHandle, point, px, size,
+    AppContext as _, ClipboardItem, Entity, FocusHandle, Modifiers, TestAppContext,
+    VisualTestContext, WindowHandle, point, px, size,
 };
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_gpui::runtime::BackendRuntime;
@@ -14,6 +14,12 @@ const TERMINAL: &str = if cfg!(target_os = "macos") {
     "cmd-j"
 } else {
     "ctrl-j"
+};
+
+const PASTE: &str = if cfg!(target_os = "macos") {
+    "cmd-v"
+} else {
+    "ctrl-v"
 };
 
 struct Shown {
@@ -283,4 +289,26 @@ fn a_click_on_the_second_chat_sends_the_typing_there(cx: &mut TestAppContext) {
         assert_eq!(waiting.map(|sent| &sent.text).collect::<Vec<_>>(), ["forb"]);
     });
     assert_eq!(shown.text(false, vcx), "a");
+}
+
+#[gpui::test]
+fn a_long_paste_shows_its_end(cx: &mut TestAppContext) {
+    let (shown, vcx) = &mut Shown::open(cx);
+    shown.show_two_chats(vcx);
+    let message_box = shown.message_box(false, vcx).0;
+    focus(&message_box, vcx);
+    let lines: Vec<_> = (1..=400).map(|line| format!("line {line}")).collect();
+    let pasted = lines.join("\n");
+    vcx.write_to_clipboard(ClipboardItem::new_string(pasted.clone()));
+    press(PASTE, vcx);
+    assert_eq!(shown.text(false, vcx), pasted);
+
+    let tools = vcx.debug_bounds("comp-model-primary").unwrap();
+    let last_line = point(tools.left() + px(30.0), tools.top() - px(18.0));
+    vcx.simulate_click(last_line, Modifiers::default());
+    settle(vcx);
+    press("x", vcx);
+    let text = shown.text(false, vcx);
+    let changed = text.lines().position(|line| line.contains('x')).unwrap();
+    assert!(changed >= 398, "line {} was shown", changed + 1);
 }

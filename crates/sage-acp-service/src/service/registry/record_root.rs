@@ -47,23 +47,19 @@ pub(super) fn single_root_authority(
     database: &sage_db::database::Database,
     context: &dyn ProjectRoots,
 ) -> Result<ProjectRootAuthority, ProjectRootAcquisitionError> {
-    only_root(
-        database,
-        context,
-        AppError::InvalidRequest("the project requires exactly one root".into()),
-        "project root identity is invalid",
-    )
+    only_root(database, context, "project root identity is invalid")
 }
 
 fn only_root(
     database: &sage_db::database::Database,
     context: &dyn ProjectRoots,
-    not_one: AppError,
     bad_identity: &str,
 ) -> Result<ProjectRootAuthority, ProjectRootAcquisitionError> {
     let roots = database.root_records(context.project_id().as_str())?;
-    let [root] = roots.as_slice() else {
-        return Err(not_one.into());
+    let root = match roots.as_slice() {
+        [root] => root,
+        [] => return Err(AppError::InvalidRequest("the project has no root".into()).into()),
+        _ => return Err(ProjectRootAcquisitionError::SeveralFolders),
     };
     let root_id = sage_acp_protocol::contract::SageRootId::parse(root.id.clone())
         .map_err(|_| AppError::InvalidRequest(bad_identity.into()))?;
@@ -153,11 +149,6 @@ pub(super) fn codex_root_authority(
     database: &sage_db::database::Database,
     context: &dyn ProjectRoots,
 ) -> Result<CodexProjectRootAuthority, ProjectRootAcquisitionError> {
-    only_root(
-        database,
-        context,
-        AppError::HarnessUnavailable("Codex beta requires a Project with exactly one root".into()),
-        "Codex project root identity is invalid",
-    )
-    .map(CodexProjectRootAuthority::new)
+    only_root(database, context, "Codex project root identity is invalid")
+        .map(CodexProjectRootAuthority::new)
 }

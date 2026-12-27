@@ -1,5 +1,5 @@
-use std::io::{Read as _, Write as _};
-use std::net::TcpListener;
+use std::io::{self, Read as _, Write as _};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -127,14 +127,29 @@ pub(crate) fn serve(answer: impl Fn(&str, &str) -> String + Send + Sync + 'stati
         for mut stream in listener.incoming().flatten() {
             let answer = Arc::clone(&answer);
             std::thread::spawn(move || {
-                let mut buffer = [0u8; 4096];
-                let read = stream.read(&mut buffer).unwrap_or(0);
-                let request = String::from_utf8_lossy(&buffer[..read]);
-                if let Some(path) = request.split_whitespace().nth(1) {
-                    let _ = stream.write_all(answer(path, &request).as_bytes());
+                if let Err(error) = answer_one(&mut stream, &*answer) {
+                    let _ = writeln!(io::stderr(), "the page's server on port {port}: {error}");
                 }
             });
         }
     });
     port
+}
+
+/// Closing with unread bytes makes Windows reset the connection, and the browser loses the answer.
+fn answer_one(stream: &mut TcpStream, answer: &dyn Fn(&str, &str) -> String) -> io::Result<()> {
+    let (mut request, mut part) = (Vec::new(), [0u8; 4096]);
+    while !request.windows(4).any(|end| end == b"\r\n\r\n") {
+        match stream.read(&mut part)? {
+            0 => return Ok(()),
+            read => request.extend_from_slice(&part[..read]),
+        }
+    }
+    let request = String::from_utf8_lossy(&request);
+    let path = request.split_whitespace().nth(1).unwrap_or("/");
+    stream.write_all(answer(path, &request).as_bytes())?;
+    stream.shutdown(Shutdown::Write)?;
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    while stream.read(&mut part)? > 0 {}
+    Ok(())
 }

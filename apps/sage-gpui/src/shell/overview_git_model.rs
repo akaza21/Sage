@@ -1,8 +1,6 @@
-//! Pure model behind Overview's Source Control section: deduplicated branches,
-//! per-repository ahead/behind and capped dirty counts, honest scope copy, the
+//! Pure model behind Overview's Source Control section: the folder,
+//! branch, ahead/behind and capped dirty counts, honest scope copy, the
 //! chat's and current branch's pull requests, and an actionable `gh` hint.
-
-use std::collections::HashSet;
 
 use gpui::Hsla;
 use gpui_kit_assets::IconName as AssetIcon;
@@ -20,6 +18,7 @@ const MAX_PR_ROWS: usize = 3;
 /// One Git repository among the project's roots.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OverviewRepoLine {
+    pub folder: Option<String>,
     pub branch: String,
     pub ahead: u64,
     pub behind: u64,
@@ -29,7 +28,6 @@ pub struct OverviewRepoLine {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct OverviewGitModel {
-    pub branch_count: usize,
     pub repos: Vec<OverviewRepoLine>,
     /// Shown when no root is a readable repository.
     pub scope_message: Option<String>,
@@ -78,6 +76,7 @@ pub fn forge_hint(status: &ForgeStatus, shows_any: bool, now_ms: i64) -> Option<
 
 fn build_overview_git_model(
     repositories: &ProjectRepositoryStatus,
+    folder_name: impl Fn(&str) -> Option<String>,
     chat_prs: &[PullRequestRecord],
     branch_prs: &[PullRequestRecord],
     forge: Option<&ForgeStatus>,
@@ -89,6 +88,7 @@ fn build_overview_git_model(
         let dirty = root.changes.len();
         let truncated = repositories.truncated || is_root_truncated(root);
         OverviewRepoLine {
+            folder: folder_name(&root.root_id),
             branch: (root.branch.clone()).unwrap_or_else(|| "detached HEAD".into()),
             ahead: root.ahead,
             behind: root.behind,
@@ -97,7 +97,6 @@ fn build_overview_git_model(
         }
     });
     let repos: Vec<_> = repos.collect();
-    let branches: HashSet<_> = repos.iter().map(|repo| &repo.branch).collect();
     let unavailable = roots.iter().find(|root| root.state == "unavailable");
     let scope_message = repos.is_empty().then(|| match unavailable {
         Some(root) => match root.message.as_deref() {
@@ -117,7 +116,6 @@ fn build_overview_git_model(
     }
     let forge_hint = forge.and_then(|status| forge_hint(status, !prs.is_empty(), now_millis()));
     OverviewGitModel {
-        branch_count: branches.len(),
         repos,
         scope_message,
         prs,
@@ -151,6 +149,7 @@ pub(crate) fn overview_git_model_for(snap: &crate::state::WorkbenchState) -> Ove
         });
     build_overview_git_model(
         &snap.repositories,
+        |root_id| snap.root_display_name(root_id).map(str::to_owned),
         chat_prs,
         &branch_prs,
         forge.as_ref(),

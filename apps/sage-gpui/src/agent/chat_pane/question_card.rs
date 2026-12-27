@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Div, Entity, InteractiveElement as _,
-    IntoElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window,
-    div, prelude::FluentBuilder as _, px,
+    IntoElement as _, ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::scroll::{Scrollbar, ScrollbarMode};
@@ -21,7 +21,7 @@ use super::request_frame::{
 };
 use crate::requests::tick;
 use crate::theme::SagePalette;
-use crate::ui::words;
+use crate::ui::{Named as _, words};
 
 impl ChatPane {
     pub(super) fn submit_pending_question_answer(
@@ -50,23 +50,12 @@ impl ChatPane {
                     cx,
                 );
             }
-            Err(msg) => self.say_what_is_missing(Some(msg), cx),
+            Err(missing) => {
+                self.answering.missing_answer = Some(missing);
+                cx.notify();
+            }
         }
         true
-    }
-
-    pub(super) fn say_what_is_missing(&mut self, missing: Option<String>, cx: &mut Context<Self>) {
-        let old = self.answering.missing_answer_message.take();
-        if old.is_none() && missing.is_none() {
-            return;
-        }
-        self.answering.missing_answer_message = self.state.update(cx, |s, cx| {
-            if let Some(old) = old {
-                s.forget_message(old, cx);
-            }
-            cx.notify();
-            missing.map(|text| s.add_message(text, true, false))
-        });
     }
 
     pub(super) fn question_texts(&self, cx: &App) -> HashMap<String, String> {
@@ -103,7 +92,10 @@ impl ChatPane {
                 input
             });
             let sub = cx.subscribe_in(&inp, window, |this, _, ev: &InputEvent, win, cx| match ev {
-                InputEvent::Change => cx.notify(),
+                InputEvent::Change => {
+                    this.answering.missing_answer = None;
+                    cx.notify();
+                }
                 InputEvent::PressEnter { .. } => {
                     this.submit_pending_question_answer(win, cx);
                 }
@@ -206,6 +198,12 @@ pub(super) fn render_question_card(
             },
         )
     });
+    let missing = pane_ref.answering.missing_answer.clone().map(|missing| {
+        words(12.5, palette.danger, missing)
+            .named(format!("q-missing-{slot_tag}"))
+            .role(Role::Alert)
+            .into_any_element()
+    });
     let actions = action_row(field.or(beside), dismiss, submit, sending, palette);
     RequestFrame {
         selector: "perm-card-question",
@@ -213,7 +211,14 @@ pub(super) fn render_question_card(
         note,
         ..frame
     }
-    .render(reason.into_iter().chain(parts).chain([actions]), palette)
+    .render(
+        reason
+            .into_iter()
+            .chain(parts)
+            .chain(missing)
+            .chain([actions]),
+        palette,
+    )
 }
 
 fn render_one_of_several(
@@ -250,6 +255,7 @@ fn render_one_of_several(
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
             pane.update(cx, |pane, cx| {
+                pane.answering.missing_answer = None;
                 let picked = pane.question_choices.entry(id.clone()).or_default();
                 if let Some(at) = picked.iter().position(|p| p == &picks).filter(|_| many) {
                     picked.remove(at);

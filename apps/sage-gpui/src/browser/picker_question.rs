@@ -27,6 +27,7 @@ impl ChromiumSession {
         if let Some(before) = self.picker_ask.take() {
             self.bus.forget_reply(before.id);
         }
+        let page = self.page();
         let (id, payload) = self
             .bus
             .encode_command(Some(&self.session_id), method, params);
@@ -36,6 +37,7 @@ impl ChromiumSession {
             id,
             reply,
             since: Instant::now(),
+            page,
         });
     }
 
@@ -64,7 +66,7 @@ impl ChromiumSession {
         }
     }
 
-    fn picker_reply(&mut self) -> Option<(PickerStep, Value)> {
+    fn picker_reply(&mut self) -> Option<(PickerAsk, Value)> {
         let ask = self.picker_ask.take()?;
         let reply = match ask.reply.try_recv() {
             Err(TryRecvError::Empty) if ask.since.elapsed() < IO_TIMEOUT => {
@@ -81,7 +83,8 @@ impl ChromiumSession {
             self.call_picker(PickerStep::Read, world, "'read'");
             return None;
         }
-        Some((ask.step, reply["result"]["value"].clone()))
+        let value = reply["result"]["value"].clone();
+        Some((ask, value))
     }
 
     fn close_field(&mut self) -> Result<Option<FrameSnapshot>, CdpError> {
@@ -101,14 +104,17 @@ impl WorkerCtx {
             s.read_page_picker();
         }
         match s.picker_reply() {
-            Some((PickerStep::Answer, is_open)) if is_open == true => {
-                self.optional_frame(s.close_field())
+            Some((ask, is_open)) if ask.step == PickerStep::Answer => {
+                self.optional_frame(if is_open == true {
+                    s.close_field()
+                } else {
+                    finish_input(s, 40)
+                })
             }
-            Some((PickerStep::Answer, _)) => self.optional_frame(finish_input(s, 40)),
-            Some((_, found)) => {
+            Some((ask, found)) => {
                 let picker = PagePicker::parse(&found);
                 if picker.is_some() || s.picker_page.is_some() {
-                    s.picker_page = picker.is_some().then(|| s.page());
+                    s.picker_page = picker.is_some().then_some(ask.page);
                     self.ok(|b| b.page_picker = Some(picker));
                 }
                 true

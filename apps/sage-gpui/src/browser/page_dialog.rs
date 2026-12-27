@@ -25,7 +25,7 @@ use crate::ui::{ButtonTone, Dialog};
 
 const MAX_MESSAGE_BYTES: usize = 4096;
 /// How long a page that is being left gets no more questions through.
-const LEAVE_TIME: Duration = Duration::from_secs(5);
+const LEAVE_TIME: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Question {
@@ -161,6 +161,13 @@ impl CdpPipeBus {
                 );
             }
             self.answer_dialog(session_id, question == Question::Leave, None);
+        }
+    }
+
+    /// The page that was left is gone, or stays because the address led to no page.
+    pub(super) fn end_leaving(&self, session_id: &str) {
+        if let Some(slot) = self.session(session_id) {
+            lock(&slot.dialogs.0).leaving_since = None;
         }
     }
 

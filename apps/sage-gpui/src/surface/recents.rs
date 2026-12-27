@@ -240,7 +240,7 @@ impl RecentsPage {
         };
         let pin = listed.clone();
         div().child(
-            self.row_with_menu(id, thread.title.clone(), ROW_PX, window, cx)
+            self.row_with_menu(id, thread.spoken_title.clone(), ROW_PX, window, cx)
                 .child(div().size(px(14.0)).flex_shrink_0().children(status))
                 .child(row_text(
                     thread_title(thread, details, &palette),

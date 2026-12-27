@@ -34,7 +34,11 @@ fn a_turn_claude_code_cuts_short_fails_and_says_why() {
         "terminal_reason",
         json!("prompt_too_long"),
     );
+    let mut unchecked = result("success", "errors", json!(["Could not check: Task"]));
+    unchecked["is_error"] = json!(true);
+    unchecked["result"] = json!("The answer of the turn");
     for (frame, expected) in [
+        (unchecked, "Could not check: Task"),
         (
             result("error_max_turns", "num_turns", json!(5)),
             "maximum turn limit (5 turns)",

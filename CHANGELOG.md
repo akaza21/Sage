@@ -115,7 +115,23 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- When an agent ends before it can take your message, the error quotes what the agent wrote about it, shortened and without secrets. Before, it only said that the agent could not start.
+- A turn that Claude Code ends with an error shows the reason. Before, it could repeat the answer that already stood above.
+- `Deny` tells Antigravity and OpenCode that only this action was refused, not that the whole turn was stopped. The action stays refused.
+- A project with two folders says that Claude Code, Codex and Pi work with one folder only, and names agents that take several. Before, it said that the folder was unavailable.
+- The line "Claude Code's automatic review denied ..." goes away with your next message.
+- An answer that ends while its chat is open is marked as read. Before, the blue dot could stay beside the open chat.
+- Commands in the `/` menu always show their description. Before, a long hint could push it out.
+- Long pasted text shows its end, where the cursor is. Before, the message box stayed at the first lines.
+- A text that is too long to send says so and suggests to save it as a file in the project and name it with `@`. Before, it asked to remove an annotation.
+- Overview names the folder of each branch in a project with several folders, and counts two folders on `main` as two branches.
+- "Only the first 32 are listed" stands under the changed files only when there are more. Before, one large file was enough for such a note.
+- Sign in, Open Settings, Retry, Details, and Copy on a failed turn can be reached with `Tab` and are named for screen readers.
+- Overview says "1 file" for one file, and the theme pictures in Settings keep round corners.
+- The search for threads also finds text in the message box of a chat that was not sent. In Threads, a new thread without a name goes by the first line of that text.
+- When an answer to a question is missing, the card says which one. Before, a message covered the `Submit answer` button for up to 10 seconds.
 - `Choose File` on a web page opens the file window, and the page gets the files you choose. Before, nothing happened.
+- The address bar keeps the address you open while the page before it still changes. Before, it could jump back to the old one.
 - Lists and calendars of web pages and HTML artifacts can be seen and clicked. Before, they opened unseen.
 - A terminal that can't start says why, for example that the shell does not exist. Without a `SHELL` setting, Sage takes a shell that the computer has.
 - The tabs beside a chat, such as Changes and Files, come back after a restart.

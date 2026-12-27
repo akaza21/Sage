@@ -179,6 +179,7 @@ fn render_preview(theme: CuratedTheme, palette: SagePalette) -> Div {
         .overflow_hidden()
         .border_1()
         .border_color(palette.hairline);
+    let inside = px(5.0);
     let surface = |color| {
         let surface = v_flex().h_full().bg(rgb(color)).p(px(6.0));
         surface.justify_between()
@@ -191,8 +192,8 @@ fn render_preview(theme: CuratedTheme, palette: SagePalette) -> Div {
                 .child(bar(5.0, accent).w(px(14.0)))
         };
         return frame
-            .child(half(theme.shell_rgb, 0x3F3F46, theme.accent_rgb))
-            .child(half(theme.surface_rgb, 0xD4D4D8, 0x2563EB));
+            .child(half(theme.shell_rgb, 0x3F3F46, theme.accent_rgb).rounded_l(inside))
+            .child(half(theme.surface_rgb, 0xD4D4D8, 0x2563EB).rounded_r(inside));
     }
     let (line, muted_line) = match theme.ui_theme {
         UiTheme::Light => (0xD4D4DA, 0xE6E6EA),
@@ -204,6 +205,7 @@ fn render_preview(theme: CuratedTheme, palette: SagePalette) -> Div {
             v_flex()
                 .w(px(26.0))
                 .h_full()
+                .rounded_l(inside)
                 .bg(rgb(theme.shell_rgb))
                 .border_r_1()
                 .border_color(rgb(muted_line))
@@ -215,6 +217,7 @@ fn render_preview(theme: CuratedTheme, palette: SagePalette) -> Div {
         .child(
             surface(theme.surface_rgb)
                 .flex_1()
+                .rounded_r(inside)
                 .child(
                     h_flex()
                         .gap(px(4.0))

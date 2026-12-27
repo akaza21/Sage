@@ -189,7 +189,7 @@ fn unnamed_buttons(surface: &str, json: &str) -> Vec<String> {
         ],
         "surface/threads" => &[
             ("ListBoxOption", "Plan the release"),
-            ("ListBoxOption", "New chat"),
+            ("ListBoxOption", "New chat, not sent: Not sent yet"),
         ],
         "surface/projects" => &[("ListBoxOption", "repo")],
         "surface/recents" => &[("ListBoxOption", "Plan the release")],

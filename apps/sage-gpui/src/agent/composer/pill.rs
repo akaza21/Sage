@@ -122,7 +122,7 @@ pub(super) fn render_composer_pill(
 }
 
 fn render_text(textarea: &Entity<TextareaState>, composer: &Entity<ComposerView>) -> Div {
-    let (text, composer) = (textarea.clone(), composer.clone());
+    let (text, pasted_into, composer) = (textarea.clone(), textarea.clone(), composer.clone());
     div()
         .px(px(12.0))
         .pt(px(10.0))
@@ -140,13 +140,21 @@ fn render_text(textarea: &Entity<TextareaState>, composer: &Entity<ComposerView>
                 .appearance(false)
                 .bordered(false)
                 .small()
-                .on_paste(move |clipboard, _, cx| {
-                    composer.update(cx, |c, cx| match classify_clipboard_paste(clipboard) {
-                        ClipboardPastePayload::Image(image) => c.attach_clipboard_image(image, cx),
-                        ClipboardPastePayload::Files(paths) => c.attach_clipboard_files(paths, cx),
-                        ClipboardPastePayload::Text(_) | ClipboardPastePayload::Empty => false,
-                    })
-                }),
+                .on_paste(
+                    move |clipboard, window, cx| match classify_clipboard_paste(clipboard) {
+                        ClipboardPastePayload::Image(image) => {
+                            composer.update(cx, |c, cx| c.attach_clipboard_image(image, cx))
+                        }
+                        ClipboardPastePayload::Files(paths) => {
+                            composer.update(cx, |c, cx| c.attach_clipboard_files(paths, cx))
+                        }
+                        ClipboardPastePayload::Text(text) => {
+                            pasted_into.update(cx, |input, cx| input.replace(text, window, cx));
+                            true
+                        }
+                        ClipboardPastePayload::Empty => false,
+                    },
+                ),
         )
 }
 

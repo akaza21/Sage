@@ -193,6 +193,7 @@ impl BrowserPane {
             pending_url_sync: None,
             pending_clear_pin_inputs: false,
             nav_seq: 0,
+            opening_seq: None,
             find_seq: 0,
             find_in_flight: false,
             find_pending_step: 0,

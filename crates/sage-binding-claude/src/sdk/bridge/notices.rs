@@ -10,6 +10,7 @@ use sage_acp_protocol::{
             SESSION_ACTIVITY_COMMAND_LINE_BYTES, SESSION_ACTIVITY_LABEL_BYTES,
             SESSION_ACTIVITY_PROGRESS_BYTES, SESSION_NOTICE_TEXT_BYTES, SessionActivity,
             SessionActivityState, SessionNotice, SessionNoticeLevel, SessionScopedEvent,
+            UNTIL_NEXT_MESSAGE,
         },
     },
 };
@@ -148,7 +149,14 @@ impl SdkBridge {
             Some("permission_denied") => {
                 if let Some(tool) = field("tool_name") {
                     let text = format!("Claude Code's automatic review denied {tool}.");
-                    push_notice(inbound, SessionNoticeLevel::Warning, None, false, &text);
+                    let id = format!("{UNTIL_NEXT_MESSAGE}{tool}");
+                    push_notice(
+                        inbound,
+                        SessionNoticeLevel::Warning,
+                        Some(&id),
+                        false,
+                        &text,
+                    );
                 }
             }
             Some("session_writes_lost") => {

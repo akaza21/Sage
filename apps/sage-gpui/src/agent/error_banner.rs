@@ -226,6 +226,7 @@ fn details_toggle(
     let icon = tinted_icon(fold_icon(props.details_expanded), 11.0, palette.text_muted);
     let style = BannerActionStyle::GhostMuted;
     let button = banner_button(props.id("details"), icon, "Details", style, palette);
+    let button = button.aria_expanded(props.details_expanded);
     Some(button.on_click(picks(pane, move |pane, _, cx| {
         if !pane.expanded_turns.remove(&key) {
             pane.expanded_turns.insert(key.clone());
