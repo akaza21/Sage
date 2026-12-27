@@ -60,10 +60,9 @@ impl LspManager {
                 entry.hidden_since =
                     (!self.is_shown(key)).then(|| entry.hidden_since.unwrap_or_else(Instant::now));
             }
-            let editor_expired = !st.editor_active
-                && st
-                    .editor_left_at
-                    .is_some_and(|t| t.elapsed() >= self.config.editor_leave_sleep_ttl);
+            let editor_expired = self
+                .left_editor_at()
+                .is_some_and(|t| t.elapsed() >= self.config.editor_leave_sleep_ttl);
 
             let expired_keys: Vec<ServerKey> = if editor_expired {
                 st.servers.keys().cloned().collect()

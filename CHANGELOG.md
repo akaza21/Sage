@@ -123,6 +123,9 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A save in the Editor holds everything typed before it. On Windows, `Ctrl+S` right after a word could leave its last letters out of the file.
 - `Edit Anyway` no longer draws a frame around the whole file.
 - The suggestion list shows no empty box beside it when a suggestion has no description, and its selected row is clear in dark and light.
+- Removing a language server in Settings > Editor > Languages no longer freezes the window while the server stops.
+- After a language server failed to start, the Editor offers to start it again. It offers to install it only when the program is missing or unusable. A project whose Rust toolchain has no rust-analyzer is told so when a Rust file opens, not only at the start.
+- Opening a Rust file no longer makes rustup download a missing toolchain, unless you let the project run its own code.
 - Keys pressed while Problems is in front no longer reach the terminal behind it. Output keeps following Git after the panel was closed, and a project first opened behind Output gets its shell when the terminal is shown.
 - A note on a pull request goes to a thread of the open project. Before, it could start work in another project that has the same repository. If only another project has a thread for the pull request, the box names that project before you send.
 - The welcome setup stays open when you click beside it or double-click `Continue`, and `Tab` stays inside it. Before, a stray click ended the setup for good, and the keyboard worked the page behind it.

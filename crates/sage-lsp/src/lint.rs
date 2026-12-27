@@ -131,9 +131,9 @@ impl LintRunner {
             &binary,
             &args,
             workspace_root,
+            &[],
             timeout_dur,
-            MAX_LINT_STDOUT_BYTES,
-            MAX_LINT_STDERR_BYTES,
+            (MAX_LINT_STDOUT_BYTES, MAX_LINT_STDERR_BYTES),
             Some(&cancel),
         )
         .await?;

@@ -1,7 +1,7 @@
 use gpui::{AnyElement, Context, ParentElement, Styled, prelude::*, px};
 use gpui_component::input::Input;
 use gpui_component::{IconName, h_flex, v_flex};
-use sage_lsp::InstallMethod;
+use sage_lsp::{InstallMethod, ServerSpec};
 
 use super::EditorLanguagesView;
 use crate::runtime::LspCatalogEntry;
@@ -12,6 +12,28 @@ use crate::settings::ui::{action_button, card_row, muted_text, subtle_action_but
 use crate::theme::SagePalette;
 use crate::ui::toast;
 
+impl EditorLanguagesView {
+    fn remove_install(&mut self, spec: &'static ServerSpec, cx: &mut Context<Self>) {
+        let lsp = self.state.read(cx).runtime.lsp().clone();
+        if !lsp.begin_removal(spec.id) {
+            return;
+        }
+        cx.notify();
+        let removal = cx.background_spawn(async move { lsp.finish_removal(spec.id) });
+        let state = self.state.clone();
+        cx.spawn(async move |_, cx| {
+            let removed = removal.await;
+            let is_error = removed.is_err();
+            let words = removed.map_or_else(
+                |err| err,
+                |()| format!("Removed managed {}.", spec.display_name),
+            );
+            cx.update(|cx| toast(&state, words, is_error, cx));
+        })
+        .detach();
+    }
+}
+
 pub(super) fn render_drawer(
     view: &EditorLanguagesView,
     e: LspCatalogEntry,
@@ -20,6 +42,7 @@ pub(super) fn render_drawer(
     cx: &mut Context<EditorLanguagesView>,
 ) -> AnyElement {
     let (spec, id, en) = (e.spec, e.spec.id, e.enabled);
+    let downloading = e.download.as_ref().is_some_and(|d| d.downloading);
     let save_btn = action_button(
         format!("lsp-save-path-{}", id.id()),
         "Save Path",
@@ -53,20 +76,9 @@ pub(super) fn render_drawer(
             format!("lsp-rm-{}", id.id()),
             "Remove",
             IconName::Delete,
-            false,
+            e.is_removing || downloading,
             pal,
-            cx.listener(move |t, _, _, cx| {
-                match t.state.read(cx).runtime.lsp().remove_managed_install(id) {
-                    Ok(()) => toast(
-                        &t.state,
-                        format!("Removed managed {}.", spec.display_name),
-                        false,
-                        cx,
-                    ),
-                    Err(err) => toast(&t.state, err, true, cx),
-                }
-                cx.notify();
-            }),
+            cx.listener(move |t, _, _, cx| t.remove_install(spec, cx)),
         )
     });
     let path_well = input_well(Input::new(&view.path_input), pal.well(), pal)
@@ -79,7 +91,6 @@ pub(super) fn render_drawer(
         .child(save_btn)
         .children(clr_btn)
         .children(rm_btn);
-    let downloading = e.download.as_ref().is_some_and(|d| d.downloading);
     let install = if let Some(cmd) = lsp_install_cmd(&spec.install) {
         render_lsp_cmd_row(cmd, pal, mono, &view.state)
     } else {
@@ -89,7 +100,7 @@ pub(super) fn render_drawer(
                     format!("lsp-auto-dl-{}", id.id()),
                     "Install Latest (Checksum-Checked)",
                     IconName::ArrowDown,
-                    downloading,
+                    downloading || e.is_removing,
                     pal,
                     cx.listener(move |t, _, _, cx| t.start_curated_install(id, cx)),
                 )
@@ -98,7 +109,7 @@ pub(super) fn render_drawer(
             format!("lsp-dl-{}", id.id()),
             "Download & Check SHA-256",
             IconName::ArrowDown,
-            downloading,
+            downloading || e.is_removing,
             pal,
             cx.listener(move |t, _, _, cx| t.start_download(spec, cx)),
         );
