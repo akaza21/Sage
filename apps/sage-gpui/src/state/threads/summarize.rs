@@ -157,14 +157,10 @@ fn latest_result(chats: &[ThreadChat]) -> Option<ThreadResult> {
 }
 
 fn end_without_answer(chats: &[ThreadChat]) -> Option<ThreadResult> {
-    let ended = |chat: &ThreadChat| {
-        let status = &chat.member.status;
-        let turn = status.latest_turn.as_ref()?;
-        Some((status.chat_id.as_str().to_owned(), turn))
-    };
     let main_chats = chats.iter().filter(|chat| !chat.member.subagent);
-    let (chat_id, turn) = main_chats
-        .filter_map(ended)
+    let statuses = main_chats.map(|chat| &chat.member.status);
+    let (status, turn) = statuses
+        .filter_map(|status| Some((status, status.latest_turn.as_ref()?)))
         .max_by_key(|(_, turn)| turn.created_at)?;
     let has_answer =
         latest_result_text(chats).is_some_and(|(item, ..)| item.created_at >= turn.created_at);
@@ -181,7 +177,7 @@ fn end_without_answer(chats: &[ThreadChat]) -> Option<ThreadResult> {
         });
     let shown = format_turn_error_for_turn_state(Some(turn.state), reason.as_ref(), None, 0, None);
     Some(ThreadResult {
-        chat_id,
+        chat_id: status.chat_id.as_str().to_owned(),
         text: shown.title,
         failed: shown.severity != TurnErrorSeverity::Interrupted,
         created_at: turn.terminal_at.unwrap_or(turn.updated_at),

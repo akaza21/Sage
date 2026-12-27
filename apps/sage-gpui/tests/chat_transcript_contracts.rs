@@ -2082,6 +2082,7 @@ fn a_quick_drag_quotes_all_the_words_and_knows_which_ones_they_are(cx: &mut Test
         settle(vcx);
         state.read_with(vcx, |s, _| s.composer_drafts.get(&chat).cloned())
     };
+    vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
     vcx.simulate_keystrokes("escape");
     settle(vcx);
     assert!(vcx.debug_bounds("chat-primary-sel-comment").is_none());

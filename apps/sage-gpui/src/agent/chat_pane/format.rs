@@ -98,7 +98,10 @@ fn first_lines_of_quotes(text: &str) -> String {
     let is_quote = |line: &str| line.starts_with("> ");
     let mut lines: Vec<String> = Vec::new();
     for line in text.lines() {
-        match lines.last_mut().filter(|last| is_quote(last) && is_quote(line)) {
+        match lines
+            .last_mut()
+            .filter(|last| is_quote(last) && is_quote(line))
+        {
             Some(first) if first.ends_with('…') => {}
             Some(first) => first.push('…'),
             None => lines.push(line.to_owned()),
