@@ -234,12 +234,12 @@ impl CodeTabView {
         }
         let pos = shown.cursor_position();
         self.place.caret = caret;
+        self.mark_around_cursor_soon(cx);
         let next = self.line_and_column(pos.line as usize, pos.character as usize, cx);
         if next == self.last_cursor {
             return;
         }
         self.last_cursor = next;
-        self.mark_around_cursor_soon(cx);
         self.show_symbol(cx);
         cx.emit(CodeTabEvent::CursorChanged);
     }
