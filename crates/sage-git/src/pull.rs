@@ -1,8 +1,6 @@
 use sage_core::error::{AppError, AppResult};
 
-use crate::{
-    GitProcessPolicy, branches, budget, parse::is_conflicted, public_error, remote_transport,
-};
+use crate::{GitProcessPolicy, branches, budget, public_error, remote_transport};
 use sage_workspace::Workspace;
 
 const MAX_GIT_PULL_OUTPUT_BYTES: usize = 64 * 1024;
@@ -45,12 +43,6 @@ pub(crate) async fn pull_fast_forward_with_policy(
         GitProcessPolicy::mutation(budget::UNTIL_DONE),
     )
     .await?;
-    if String::from_utf8_lossy(&merge.stderr).contains("would be overwritten by merge") {
-        return Err(AppError::InvalidRequest(
-            "The new commits change files that you changed too. Commit or stash your changes first, then pull again"
-                .into(),
-        ));
-    }
     crate::ensure_success(&merge)
 }
 
@@ -64,9 +56,9 @@ async fn admit_fast_forward_pull(workspace: &Workspace) -> AppResult<String> {
     remote_transport::admit_idle_repository(workspace, "Git pull").await?;
 
     let status = crate::status(workspace).await?;
-    if status.changes.iter().any(is_conflicted) {
+    if status.truncated || !status.changes.is_empty() {
         return Err(AppError::InvalidRequest(
-            "Some files still have conflicts. Resolve them first, then pull again".into(),
+            "Commit or stash your changes first, then pull again".into(),
         ));
     }
     let branch = branches::named_branch(status.branch.as_deref())
