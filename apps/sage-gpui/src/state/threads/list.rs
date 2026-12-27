@@ -10,11 +10,16 @@ use sage_acp_store::{ListedThread, ThreadMember};
 use sage_host_protocol::id::HostId;
 
 use self::page::load_threads;
+pub(super) use self::page::unread_chats;
 use super::{ChatWork, SideChat, ThreadRow};
 use crate::state::WorkbenchState;
 use crate::ui::Status;
 
 pub(super) const REFRESH_INTERVAL: Duration = Duration::from_secs(1);
+
+pub(super) fn retry_wait(failed_before: u32) -> Duration {
+    REFRESH_INTERVAL * (1 << failed_before.min(6))
+}
 
 #[derive(Default)]
 pub struct ThreadList {
@@ -23,16 +28,34 @@ pub struct ThreadList {
     loaded: bool,
     error: Option<String>,
     stale: Stale,
+    unanswered: HashSet<String>,
+    failed_reads: u32,
+    retry: Option<Task<()>>,
     drafts: HashSet<String>,
     started_at: Option<Instant>,
     load: Option<Task<()>>,
 }
 
-#[derive(Default)]
-enum Stale {
-    #[default]
-    All,
-    Threads(HashSet<String>),
+struct Stale {
+    all: bool,
+    hosts: HashSet<HostId>,
+    threads: HashSet<String>,
+}
+
+impl Default for Stale {
+    fn default() -> Self {
+        Self {
+            all: true,
+            hosts: HashSet::new(),
+            threads: HashSet::new(),
+        }
+    }
+}
+
+impl Stale {
+    fn covers(&self, host_id: HostId) -> bool {
+        self.all || self.hosts.contains(&host_id)
+    }
 }
 
 impl ThreadList {
@@ -77,12 +100,11 @@ impl ThreadList {
         let thread_id = self
             .row_of_chat(chat_id)
             .map(|row| row.thread.thread_id.clone());
-        match (&mut self.stale, thread_id) {
-            (Stale::All, _) => {}
-            (Stale::Threads(stale), Some(thread_id)) => {
-                stale.insert(thread_id);
+        match thread_id {
+            Some(thread_id) => {
+                self.stale.threads.insert(thread_id);
             }
-            (Stale::Threads(_), None) => self.stale = Stale::All,
+            None => self.stale.all = true,
         }
     }
 
@@ -95,18 +117,24 @@ impl ThreadList {
     }
 
     pub(in crate::state) fn all_changed(&mut self) {
-        self.stale = Stale::All;
+        self.stale.all = true;
+    }
+
+    pub(super) fn host_changed(&mut self, host_id: HostId) {
+        self.stale.hosts.insert(host_id);
     }
 
     fn is_stale(&self) -> bool {
-        !matches!(&self.stale, Stale::Threads(stale) if stale.is_empty())
+        self.stale.all || !self.stale.hosts.is_empty() || !self.stale.threads.is_empty()
     }
 
-    fn take_stale(&mut self) -> Option<Vec<String>> {
-        match std::mem::replace(&mut self.stale, Stale::Threads(HashSet::new())) {
-            Stale::All => None,
-            Stale::Threads(stale) => Some(stale.into_iter().collect()),
-        }
+    fn take_stale(&mut self) -> Stale {
+        let nothing = Stale {
+            all: false,
+            hosts: HashSet::new(),
+            threads: HashSet::new(),
+        };
+        std::mem::replace(&mut self.stale, nothing)
     }
 
     fn apply_kept(&mut self, read_now: &[HostId], kept: Vec<Arc<ThreadRow>>) -> bool {
@@ -142,7 +170,12 @@ impl ThreadList {
         self.replace(rows) || first
     }
 
-    fn apply_members(&mut self, members: Vec<ThreadMember>, unread: &HashSet<String>) -> bool {
+    fn apply_members(
+        &mut self,
+        host_id: HostId,
+        members: Vec<ThreadMember>,
+        unread: &HashSet<String>,
+    ) -> bool {
         let mut by_thread: HashMap<String, Vec<ThreadMember>> = HashMap::new();
         for member in members {
             by_thread
@@ -154,8 +187,10 @@ impl ThreadList {
             .rows
             .iter()
             .map(|row| match by_thread.get(&row.thread.thread_id) {
-                Some(members) => Arc::new(row.with_members(members, unread)),
-                None => row.clone(),
+                Some(members) if row.host_id == host_id => {
+                    Arc::new(row.with_members(members, unread))
+                }
+                _ => row.clone(),
             })
             .collect();
         self.replace(rows)
@@ -163,7 +198,7 @@ impl ThreadList {
 
     pub fn cancel_in_flight_load(&mut self) {
         if self.load.take().is_some() {
-            self.stale = Stale::All;
+            self.stale.all = true;
         }
     }
 
@@ -228,13 +263,29 @@ impl WorkbenchState {
                         state.ensure_thread_list(cx);
                     }
                     Err(error) => {
-                        list.stale = Stale::All;
+                        list.stale.all = true;
                         if list.error.as_ref() != Some(&error) {
                             list.error = Some(error);
                             cx.notify();
                         }
                     }
                 }
+            });
+        }));
+    }
+
+    fn retry_reading(&mut self, page: &[(String, String)], cx: &mut Context<Self>) {
+        let list = &mut self.async_refresh.threads.list;
+        list.unanswered
+            .extend(page.iter().map(|(_, thread_id)| thread_id.clone()));
+        let wait = retry_wait(list.failed_reads);
+        list.failed_reads += 1;
+        list.retry = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |state, cx| {
+                let list = &mut state.async_refresh.threads.list;
+                list.stale.threads.extend(list.unanswered.drain());
+                state.ensure_thread_list(cx);
             });
         }));
     }

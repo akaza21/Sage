@@ -5,7 +5,8 @@ use gpui::{AsyncApp, Context, WeakEntity};
 use sage_acp_store::ThreadMember;
 use sage_host_protocol::id::{HostId, HostInstanceId};
 
-use super::MAX_THREADS_PER_CALL;
+use super::list::{retry_wait, unread_chats};
+use super::{MAX_THREADS_PER_CALL, ThreadRow};
 use crate::runtime::BackendRuntime;
 use crate::state::WorkbenchState;
 
@@ -28,7 +29,9 @@ impl WorkbenchState {
         };
         let rt = self.runtime.clone();
         cx.spawn(async move |this, cx| {
-            if read_remote_threads(&this, cx, &rt, iid, &project_id, vec![thread_id]).await {
+            if read_remote_threads(&this, cx, &rt, iid, &project_id, vec![thread_id]).await
+                == Ok(true)
+            {
                 let _ = this.update(cx, |s, cx| {
                     s.schedule_background_host_rail_refresh(HostId::Remote(iid), cx);
                 });
@@ -49,7 +52,7 @@ impl WorkbenchState {
     }
 
     pub(in crate::state) fn load_unread_remote_threads(
-        &self,
+        &mut self,
         iid: HostInstanceId,
         cx: &mut Context<Self>,
     ) {
@@ -60,27 +63,53 @@ impl WorkbenchState {
                 threads.push(row.thread.thread_id.clone());
             }
         }
+        let mut pages = Vec::new();
+        for (project_id, threads) in unread {
+            let chunks = threads.chunks(MAX_THREADS_PER_CALL);
+            pages.extend(chunks.map(|page| (project_id.clone(), page.to_vec())));
+        }
         let rt = self.runtime.clone();
-        cx.spawn(async move |this, cx| {
-            for (project_id, threads) in unread {
-                for page in threads.chunks(MAX_THREADS_PER_CALL) {
-                    read_remote_threads(&this, cx, &rt, iid, &project_id, page.to_vec()).await;
+        let read = cx.spawn(async move |this, cx| {
+            for failed_before in 0.. {
+                let mut failed = Vec::new();
+                for (project_id, page) in pages {
+                    let read =
+                        read_remote_threads(&this, cx, &rt, iid, &project_id, page.clone()).await;
+                    if read.is_err() {
+                        failed.push((project_id, page));
+                    }
                 }
+                pages = failed;
+                let host_id = HostId::Remote(iid);
+                let connected = this.read_with(cx, |s, _| s.is_host_connected(&host_id));
+                if pages.is_empty() || !connected.unwrap_or(false) {
+                    return;
+                }
+                let wait = retry_wait(failed_before);
+                cx.background_executor().timer(wait).await;
             }
-        })
-        .detach();
+        });
+        self.hosts.thread_reads.insert(iid, read);
+    }
+
+    pub(in crate::state) fn mark_kept_thread(&mut self, chat_id: &str, unread: bool) {
+        let mut kept = self.hosts.cached_threads.values_mut().flatten();
+        let holds = |row: &&mut Arc<ThreadRow>| row.chat_ids.iter().any(|id| id == chat_id);
+        if let Some(row) = kept.find(holds) {
+            Arc::make_mut(row).mark_chat(chat_id, unread);
+        }
     }
 
     pub(crate) fn update_cached_remote_thread_members(
         &mut self,
         iid: HostInstanceId,
         members: &[ThreadMember],
+        unread: &HashSet<String>,
     ) -> bool {
         let Some(rows) = self.hosts.cached_threads.get_mut(&iid) else {
             return false;
         };
         let thread_ids: HashSet<&str> = members.iter().map(|m| m.thread_id.as_str()).collect();
-        let unread = HashSet::new();
         let mut changed = false;
         for row in rows.iter_mut() {
             if !thread_ids.contains(row.thread.thread_id.as_str()) {
@@ -93,7 +122,7 @@ impl WorkbenchState {
             if matching.is_empty() {
                 continue;
             }
-            let updated = row.with_member_refs(&matching, &unread);
+            let updated = row.with_member_refs(&matching, unread);
             if updated != **row {
                 *row = Arc::new(updated);
                 changed = true;
@@ -110,20 +139,24 @@ async fn read_remote_threads(
     iid: HostInstanceId,
     project_id: &str,
     thread_ids: Vec<String>,
-) -> bool {
+) -> Result<bool, String> {
     let host_id = HostId::Remote(iid);
     let members = runtime.load_thread_members_on_host(host_id, project_id, thread_ids);
-    let Ok(members) = members.await else {
-        return false;
-    };
+    let members = members.await?;
+    let rt = runtime.clone();
+    let marked = cx.background_executor().spawn(async move {
+        let unread = unread_chats(&rt, &members)?;
+        Ok::<_, String>((members, unread))
+    });
+    let (members, unread) = marked.await?;
     let updated = state.update(cx, |s, cx| {
-        let changed = s.update_cached_remote_thread_members(iid, &members);
+        let changed = s.update_cached_remote_thread_members(iid, &members, &unread);
         if changed {
-            s.async_refresh.threads.all_changed();
+            s.async_refresh.threads.host_changed(host_id);
             s.ensure_thread_list(cx);
             cx.notify();
         }
         changed
     });
-    updated.unwrap_or(false)
+    Ok(updated.unwrap_or(false))
 }

@@ -96,6 +96,13 @@ impl Threads {
         }
     }
 
+    pub(super) fn host_changed(&mut self, host_id: HostId) {
+        self.list.host_changed(host_id);
+        for entry in self.entries.values_mut() {
+            entry.stale = true;
+        }
+    }
+
     fn want<'a>(&mut self, threads: impl IntoIterator<Item = (&'a str, &'a str)>) {
         for (project_id, thread_id) in threads.into_iter().take(MAX_THREADS_PER_CALL) {
             self.uses += 1;

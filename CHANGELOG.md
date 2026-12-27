@@ -343,6 +343,8 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - While a remote computer is chosen, the threads of this computer keep their status and still show when one waits for you or finishes.
 - When the connection to a remote computer is cut, the thread list says so at once, no status is left empty, and messages about it are in plain words.
 - Source Control no longer offers Ours, Theirs and Mark as Resolved in a remote project, where Sage cannot do it yet. The buttons are dim and say why.
+- A finished thread of a remote computer keeps its new-result dot when the connection is cut, and loses it once you open the thread.
+- Threads of a remote computer whose state could not be read are tried again by themselves, and switching to a remote computer no longer reads all threads of this one again.
 
 ## [0.1.0] - Initial Architecture Milestone
 

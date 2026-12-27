@@ -104,6 +104,17 @@ impl ThreadRow {
         }
     }
 
+    pub(super) fn mark_chat(&mut self, chat_id: &str, unread: bool) {
+        if self.thread.thread_id == chat_id {
+            self.main_chat.unread = unread;
+        }
+        let mut side_chats = self.side_chats.iter_mut();
+        if let Some(side) = side_chats.find(|side| side.chat_id == chat_id) {
+            side.work.unread = unread;
+        }
+        self.unread = self.main_chat.unread || self.side_chats.iter().any(|side| side.work.unread);
+    }
+
     pub(super) fn with_members(&self, members: &[ThreadMember], unread: &HashSet<String>) -> Self {
         let refs: Vec<&ThreadMember> = members.iter().collect();
         self.with_member_refs(&refs, unread)

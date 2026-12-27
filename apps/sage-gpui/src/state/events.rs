@@ -48,7 +48,8 @@ impl WorkbenchState {
         preferred_chat_id: Option<String>,
         cx: Option<&mut Context<Self>>,
     ) {
-        self.async_refresh.snapshot_replaced();
+        self.async_refresh
+            .snapshot_replaced(self.hosts.active_host_id);
         self.bootstrap_error = None;
         let prev_project = self.active_project.as_ref().map(|p| p.id.clone());
         let prev_chat_id = self.active_chat_id.clone();

@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 pub(super) use self::initial_prefs::InitialPrefs;
 
-use gpui::Context;
+use gpui::{Context, Task};
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_domain::chat::AgentChatSplit;
 use sage_domain::harness::{HarnessDefinition, ModelOption};
@@ -129,6 +129,7 @@ pub struct HostRegistryState {
     pub cached_summaries: HashMap<HostInstanceId, RemoteHostSummaryCache>,
     pub dev_ports: HashMap<HostInstanceId, Vec<ListeningPort>>,
     pub cached_threads: HashMap<HostInstanceId, Vec<Arc<ThreadRow>>>,
+    pub(in crate::state) thread_reads: HashMap<HostInstanceId, Task<()>>,
     pub open_add_host_form: bool,
     pub auto_connect_started: bool,
     pub remote_folder_picker: Option<super::RemoteFolderPickerRequest>,
@@ -161,6 +162,7 @@ impl HostRegistryState {
             cached_summaries,
             dev_ports: HashMap::new(),
             cached_threads: HashMap::new(),
+            thread_reads: HashMap::new(),
             open_add_host_form: false,
             auto_connect_started: false,
             remote_folder_picker: None,
@@ -316,7 +318,8 @@ impl WorkbenchState {
     pub fn cache_remote_bootstrap(&mut self, iid: HostInstanceId, snap: &BootstrapSnapshot) {
         self.runtime.register_remote_projects(iid, snap);
         self.hosts.cache_bootstrap_threads(iid, snap);
-        self.async_refresh.threads.all_changed();
+        let host_id = HostId::Remote(iid);
+        self.async_refresh.threads.host_changed(host_id);
     }
 
     pub fn all_known_hosts(&self) -> Vec<HostId> {

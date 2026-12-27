@@ -299,7 +299,7 @@ impl WorkbenchState {
                     s.hosts.workspaces.entry_mut(host_id).rail_dirty = true;
                 }
                 if host_id.is_remote() {
-                    s.async_refresh.threads.all_changed();
+                    s.async_refresh.threads.host_changed(host_id);
                     s.ensure_thread_list(cx);
                 }
                 if changed {
@@ -344,7 +344,7 @@ impl WorkbenchState {
                     }
                 }
                 entry.harnesses = loaded.2;
-                s.async_refresh.threads.all_changed();
+                s.async_refresh.threads.host_changed(HostId::Local);
                 s.ensure_thread_list(cx);
                 cx.notify();
             });
@@ -371,7 +371,7 @@ impl WorkbenchState {
                         s.hosts.open_requests_revision =
                             s.hosts.open_requests_revision.wrapping_add(1);
                     }
-                    s.async_refresh.threads.all_changed();
+                    s.async_refresh.threads.host_changed(HostId::Local);
                     s.ensure_thread_list(cx);
                     cx.notify();
                 }
