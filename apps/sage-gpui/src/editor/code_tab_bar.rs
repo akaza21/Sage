@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use gpui::{AnyElement, Context, Window, div, prelude::*, px, relative};
+use gpui::{AnyElement, Context, MouseMoveEvent, Window, div, prelude::*, px, relative};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Editor;
 use gpui_component::{Disableable as _, Sizable as _, h_flex};
@@ -68,6 +68,12 @@ pub(super) fn render_code_body(
             .font_family(options.font_family.clone())
             .text_size(px(options.font_size))
             .line_height(options.line_height)
+            .on_mouse_move(cx.listener(|view, event: &MouseMoveEvent, _, cx| {
+                if event.modifiers.secondary(cx) && view.editor.read(cx).hover_popover().is_some() {
+                    view.editor
+                        .update(cx, |editor, cx| editor.clear_hover_state(cx));
+                }
+            }))
             .child(
                 Editor::new(&view.editor)
                     .bordered(false)
