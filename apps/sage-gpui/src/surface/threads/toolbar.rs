@@ -115,6 +115,11 @@ impl ThreadsPage {
         } else {
             layout
         };
+        let (tab_padding, count_gap) = match layout {
+            Layout::Narrow => (5.0, 4.0),
+            _ if is_tight => (7.0, 5.0),
+            _ => (10.0, 7.0),
+        };
         let tabs = ThreadFilter::EACH.into_iter().zip(self.table.counts);
         let tabs = tabs.map(|(filter, count)| {
             let active = filter == self.filter;
@@ -125,8 +130,8 @@ impl ThreadsPage {
             .role(Role::Tab)
             .aria_label(format!("{}, {count}", filter.as_str()))
             .aria_selected(active)
-            .px(px(if is_tight { 7.0 } else { 10.0 }))
-            .gap(px(if is_tight { 5.0 } else { 7.0 }))
+            .px(px(tab_padding))
+            .gap(px(count_gap))
             .font_weight(FontWeight::MEDIUM)
             .when(active, |tab| {
                 tab.bg(palette.row_selected)

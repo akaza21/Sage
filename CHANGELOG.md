@@ -115,6 +115,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- On a narrow window with large text, all filters of the board on the Threads page are visible.
 - A result that arrives while the Inbox on Now is full comes next. Before, it went behind all older ones.
 - The line that names a missing answer stands beside the buttons of a question, so they no longer move. On Now, the same notice shows once.
 - Opening or closing "Worked for", a command group or a list of files keeps the row under the pointer. Before, at the end of a chat, a second click could land on something else.
