@@ -377,7 +377,7 @@ fn streamed_views(runtime: &mut CodexRuntime, item: &str, deltas: &[&str]) -> Ve
 #[test]
 fn a_reply_that_redaction_makes_longer_than_an_item_is_clipped_at_turn_end() {
     let mut runtime = active_runtime();
-    let delta = "token=abc ".repeat(2_500);
+    let delta = "pw=1 ".repeat(5_000);
     for _ in 0..10 {
         runtime.feed_ok(message_delta("reply", &delta));
     }

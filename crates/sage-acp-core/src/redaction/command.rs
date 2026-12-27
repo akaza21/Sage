@@ -29,7 +29,7 @@ pub(crate) fn redact(
         let path = paths.redact(body, whitespace, tail, mode).is_some();
         let continued = value.in_value();
         let literal_value = continued || secrets.next_value();
-        let quoted = secrets.quoted_value_start(body).is_some();
+        let quoted = secrets.quoted_value_start(body, mode).is_some();
         if path && mode == PathMode::Permission {
             return Err(ContractError::ForbiddenContent {
                 field: "permissionCommand",

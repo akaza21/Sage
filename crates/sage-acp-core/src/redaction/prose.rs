@@ -28,13 +28,15 @@ pub(super) fn redact_prose(
     input: &str,
     maximum: usize,
     path_display: ProsePaths,
+    mode: PathMode,
 ) -> Result<RedactedProse, ContractError> {
     let input = if path_display == ProsePaths::Redacted {
         shorten_safe_home_paths(input)
     } else {
         Cow::Borrowed(input)
     };
-    let (text, settled, truncated) = redact_secrets(field, input.as_ref(), maximum, path_display)?;
+    let (text, settled, truncated) =
+        redact_secrets(field, input.as_ref(), maximum, path_display, mode)?;
     let shortened = super::home::HomePrefix::current()
         .filter(|_| path_display == ProsePaths::Shown)
         .and_then(|home| match home.shorten(&text) {
@@ -104,10 +106,11 @@ fn redact_secrets(
     input: &str,
     maximum: usize,
     path_display: ProsePaths,
+    mode: PathMode,
 ) -> Result<(String, bool, bool), ContractError> {
     let pem = super::pem::redact_pem_with_status(input);
     let input = pem.text.as_ref();
-    let scanned = super::values::redact_values(field, input, maximum, PathMode::Prose)?;
+    let scanned = super::values::redact_values(field, input, maximum, mode)?;
     let input = &scanned.text;
     let mut output = Bounded::new(field, maximum);
     let mut secrets = SecretContext::default();
@@ -140,7 +143,7 @@ fn redact_secrets(
             let opening = if continued {
                 None
             } else {
-                secrets.quoted_value_start(body)
+                secrets.quoted_value_start(body, mode)
             };
             let quoted = continued || opening.is_some();
             quoted_token |= quoted;
@@ -150,9 +153,9 @@ fn redact_secrets(
                 ""
             };
             let prefix = &body[..body.len() - suffix.len()];
-            let secret = secrets.redact(prefix, "", continued, PathMode::Prose);
+            let secret = secrets.redact(prefix, "", continued, mode);
             let path = path_display == ProsePaths::Redacted
-                && paths.redact(prefix, "", tail, PathMode::Prose).is_some();
+                && paths.redact(prefix, "", tail, mode).is_some();
             if !continued {
                 let keep_quoted_placeholder = quoted
                     && value.quote.is_none()
@@ -173,7 +176,7 @@ fn redact_secrets(
             body = suffix.trim_start_matches([',', ';']);
             output.push(&suffix[..suffix.len() - body.len()])?;
         }
-        secrets.redact("", whitespace, false, PathMode::Prose);
+        secrets.redact("", whitespace, false, mode);
         paths.end_span(token);
         if !whitespace.is_empty() {
             value.escaped = false;

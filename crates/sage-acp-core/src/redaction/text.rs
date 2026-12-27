@@ -6,6 +6,8 @@ use unicode_segmentation::UnicodeSegmentation;
 use sage_acp_protocol::contract::ContractError;
 use sage_core::text::clip_utf8;
 
+#[path = "answers.rs"]
+mod answers;
 #[path = "command.rs"]
 pub(crate) mod command;
 #[path = "credentials.rs"]
@@ -59,7 +61,7 @@ pub fn redact_reply(
     input: &str,
     maximum: usize,
 ) -> Result<String, ContractError> {
-    Ok(redact_reply_settling(field, input, maximum)?.text)
+    Ok(redact_reply_settling(field, input, maximum, Mode::Prose)?.text)
 }
 
 /// Approval arguments must keep every nonsecret operation visible. Reuse the
@@ -74,7 +76,7 @@ pub fn redact_complete_arguments(
         return Err(ContractError::ForbiddenContent { field });
     }
     let embedded = embedded::redact(input, maximum, Mode::Prose, ProsePaths::Shown, field, true)?;
-    let redacted = prose::redact_prose(field, &embedded, maximum, ProsePaths::Shown)?;
+    let redacted = prose::redact_prose(field, &embedded, maximum, ProsePaths::Shown, Mode::Prose)?;
     if redacted.truncated {
         return Err(ContractError::ForbiddenContent { field });
     }
@@ -85,32 +87,36 @@ fn redact_reply_settling(
     field: &'static str,
     input: &str,
     maximum: usize,
+    mode: Mode,
 ) -> Result<prose::RedactedProse, ContractError> {
     let input = neutralized(input, false);
-    let embedded = embedded::redact(
-        &input,
-        maximum,
-        Mode::Prose,
-        ProsePaths::Shown,
-        field,
-        false,
-    )?;
-    prose::redact_prose(field, &embedded, maximum, ProsePaths::Shown)
+    let embedded = embedded::redact(&input, maximum, mode, ProsePaths::Shown, field, false)?;
+    prose::redact_prose(field, &embedded, maximum, ProsePaths::Shown, mode)
 }
 
-/// [`redact_reply`] with room for every redaction marker, failing closed to a
-/// single marker for text that cannot be redacted.
+/// An answer as the user reads it, with room for every redaction marker,
+/// failing closed to a single marker for text that cannot be redacted.
 pub fn reply_text(input: &str) -> String {
     reply_text_settling(input).text
 }
 
+/// Text about a command, a tool or a request, which hides any value after a
+/// sensitive key or flag. Bounded and failing closed like [`reply_text`].
+pub fn strict_text(input: &str) -> String {
+    settling(input, Mode::Prose).text
+}
+
 /// [`reply_text`], and whether nothing at its end waits for text after it.
 pub(crate) fn reply_text_settling(input: &str) -> prose::RedactedProse {
+    settling(input, Mode::Answer)
+}
+
+fn settling(input: &str, mode: Mode) -> prose::RedactedProse {
     let maximum = input
         .len()
         .saturating_mul(sage_core::limits::COMMAND_OUTPUT_REDACTION_BYTES)
         .max(REDACTED.len());
-    redact_reply_settling("text", input, maximum).unwrap_or_else(|_| prose::RedactedProse {
+    redact_reply_settling("text", input, maximum, mode).unwrap_or_else(|_| prose::RedactedProse {
         text: REDACTED.to_owned(),
         settled: false,
         truncated: true,
@@ -153,8 +159,8 @@ fn redact_with(
         return Ok(output.text);
     }
     let embedded = embedded::redact(input, maximum, mode, path_display, field, false)?;
-    if mode == Mode::Prose {
-        Ok(prose::redact_prose(field, &embedded, maximum, path_display)?.text)
+    if mode.is_prose() {
+        Ok(prose::redact_prose(field, &embedded, maximum, path_display, mode)?.text)
     } else {
         command::redact(field, &embedded, maximum, mode)
     }

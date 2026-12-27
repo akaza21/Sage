@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 use serde_json::{Map, Value};
 
-use sage_acp_core::{normalized_label_text, normalized_text};
+use sage_acp_core::{normalized_label_text, reply_text};
 use sage_acp_protocol::{
     codex_protocol::ChildTextRole,
     contract::{RequiredText, SafeText},
@@ -266,7 +266,7 @@ impl StandardAcpTranslator {
         }
         let turn_id = child_key(&external_id, "turn")?;
         if let Some(output) = extract_collaboration_output(update)
-            && let Ok(text) = normalized_text::<262_144>("text", &output)
+            && let Ok(text) = SafeText::<262_144>::new("text", reply_text(&output))
         {
             events.push(AdapterEvent::ChildLiveItem {
                 child_thread_id: external_id.clone(),
