@@ -1300,6 +1300,39 @@ fn a_page_that_asks_a_question_goes_on_with_the_answer(cx: &mut TestAppContext) 
     assert!(!shown(vcx, "browser-page-dialog"));
 }
 
+#[gpui::test]
+fn a_page_that_stays_because_the_address_was_a_download_can_ask_again(cx: &mut TestAppContext) {
+    let _chromium = claim_shared_chromium(cx);
+    let port = serve(|path, _| match path {
+        "/file" => response(
+            "Content-Disposition: attachment; filename=\"a.txt\"",
+            "hello",
+        ),
+        _ => html("<title>ready</title><script>onclick=()=>confirm('Sure?')</script>"),
+    });
+    let folder = TestTempDir::new("sage-asking-download");
+    let state =
+        cx.new(|_| WorkbenchState::new(BackendRuntime::open_in(folder.to_owned()).unwrap()));
+    let (pane, mut vcx) = open_pane(cx, &state, 1);
+    let vcx = &mut vcx;
+    let page = format!("http://127.0.0.1:{port}/");
+    load(vcx, &pane, &page);
+    wait_for_title(vcx, &pane, "ready");
+    wait_for(vcx, "the page is drawn", |vcx| {
+        shown(vcx, "browser-live-frame")
+    });
+    let asked = |vcx: &mut VisualTestContext| {
+        click(vcx, "browser-live-frame");
+        wait_for(vcx, "the question", |vcx| shown(vcx, "browser-page-dialog"));
+    };
+    asked(vcx);
+    load(vcx, &pane, &format!("{page}file"));
+    wait_for(vcx, "the address of the kept page", |vcx| {
+        pane.read_with(vcx, |pane, _| pane.current_url() == Some(page.as_str()))
+    });
+    asked(vcx);
+}
+
 const CHOICES_PAGE: &str = "<title>ready</title><body style='margin:0'><style>select,input{position:absolute;left:20px;width:200px;height:24px}</style><div style='width:600px;height:400px'><select style='top:20px'><option>One<option disabled>Two<optgroup label=More><option>Three<option>Four</optgroup></select><input type=date style='top:60px' value=2026-03-04 min=2026-03-02><input type=file multiple style='top:100px'></div><script>onchange=e=>{const t=e.target;document.title=t.files?[...t.files].map(f=>f.name).join():t.value}</script>";
 
 #[gpui::test]

@@ -168,7 +168,9 @@ impl WorkerCtx {
             self.started_nav = Some(nav);
             return true;
         };
-        match nav.finish(s, answer) {
+        let outcome = nav.finish(s, answer);
+        s.bus.end_leaving(&s.session_id);
+        match outcome {
             Ok(NavOutcome::Committed(snap)) => self.frame(nav.seq, Ok(snap), true),
             Ok(NavOutcome::KeptPage) => self.ok(|b| b.download_nav = Some(nav.seq)),
             Err(err) => self.navigation_failed(nav.seq, &nav.url, err),

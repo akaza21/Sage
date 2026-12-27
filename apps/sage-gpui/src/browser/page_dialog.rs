@@ -164,6 +164,13 @@ impl CdpPipeBus {
         }
     }
 
+    /// The page that was left is gone, or stays because the address led to no page.
+    pub(super) fn end_leaving(&self, session_id: &str) {
+        if let Some(slot) = self.session(session_id) {
+            lock(&slot.dialogs.0).leaving_since = None;
+        }
+    }
+
     /// Like [`Self::send_command_timeout`], without waiting for a person to answer the page.
     pub(super) fn send_command_within(
         &self,
