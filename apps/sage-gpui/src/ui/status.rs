@@ -1,9 +1,9 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, Div, ElementId, Hsla, InteractiveElement as _,
-    IntoElement as _, ParentElement as _, Role, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, div, percentage, px,
+    AnyElement, Div, Hsla, InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, TimedTransformation,
+    Transformation, div, px, svg,
 };
 use gpui_component::{Icon, StyledExt as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -101,15 +101,19 @@ impl NoticeTone {
     }
 }
 
-pub fn status_mark(id: impl Into<ElementId>, status: Status, palette: &SagePalette) -> AnyElement {
-    let icon = status.icon(palette);
+/// A running mark turns inside the painted scene, so the view around it is not drawn again.
+pub fn status_mark(status: Status, palette: &SagePalette) -> AnyElement {
     if status != Status::Running {
-        return icon.into_any_element();
+        return status.icon(palette).into_any_element();
     }
-    let turn = Animation::new(Duration::from_secs(1))
-        .repeat()
-        .with_max_fps(20.0);
-    icon.with_animation(id, turn, |icon, turn| icon.rotate(percentage(turn)))
+    let (_, icon, color) = status.look(palette);
+    let turn = TimedTransformation::rotation(Duration::from_secs(1), Transformation::default());
+    svg()
+        .path(icon.path())
+        .size(px(14.0))
+        .flex_shrink_0()
+        .text_color(color)
+        .with_timed_transformation(turn.with_max_fps(20.0))
         .into_any_element()
 }
 
@@ -122,13 +126,9 @@ pub fn subagent_status_text(state: SubagentUiState) -> &'static str {
     }
 }
 
-pub fn subagent_status_label(
-    id: impl Into<ElementId>,
-    state: SubagentUiState,
-    palette: &SagePalette,
-) -> Div {
+pub fn subagent_status_label(state: SubagentUiState, palette: &SagePalette) -> Div {
     let text = subagent_status_text(state);
-    labelled_status(id, Status::of_subagent(state), text, palette)
+    labelled_status(Status::of_subagent(state), text, palette)
 }
 
 pub fn unread_dot(chat_id: &str, unread: bool, palette: &SagePalette) -> Option<Stateful<Div>> {
@@ -146,16 +146,11 @@ pub fn unread_dot(chat_id: &str, unread: bool, palette: &SagePalette) -> Option<
     })
 }
 
-pub fn status_label(id: impl Into<ElementId>, status: Status, palette: &SagePalette) -> Div {
-    labelled_status(id, status, status.look(palette).0, palette)
+pub fn status_label(status: Status, palette: &SagePalette) -> Div {
+    labelled_status(status, status.look(palette).0, palette)
 }
 
-fn labelled_status(
-    id: impl Into<ElementId>,
-    status: Status,
-    label: &'static str,
-    palette: &SagePalette,
-) -> Div {
+fn labelled_status(status: Status, label: &'static str, palette: &SagePalette) -> Div {
     let (_, _, color) = status.look(palette);
     let asks = matches!(status, Status::NeedsInput | Status::Review | Status::Failed);
     h_flex()
@@ -166,6 +161,6 @@ fn labelled_status(
         .text_size(ui_px(12.0))
         .font_medium()
         .text_color(if asks { color } else { palette.text_secondary })
-        .child(status_mark(id, status, palette))
+        .child(status_mark(status, palette))
         .child(label)
 }

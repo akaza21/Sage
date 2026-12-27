@@ -112,9 +112,7 @@ impl Render for HoverOverview {
                     .gap(px(7.0))
                     .text_color(palette.text_muted)
                     .map(|row| match shown.status {
-                        Some(status) => {
-                            row.child(status_label("hover-overview-status", status, &palette))
-                        }
+                        Some(status) => row.child(status_label(status, &palette)),
                         None => row.child(shown.words_without_status),
                     })
                     .children(shown.agent.clone().map(|agent| format!("· {agent}"))),

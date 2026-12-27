@@ -361,6 +361,30 @@ impl WorkbenchState {
     ) {
         self.runtime
             .discover_harnesses_for_host(self.active_host_id(), true);
+        self.show_harness_refresh(message, cx);
+    }
+
+    pub fn is_rechecking_harnesses(&self) -> bool {
+        self.async_refresh.is_rechecking_harnesses
+    }
+
+    /// Looks again for the agents installed on this computer.
+    pub fn recheck_harnesses(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.async_refresh.is_rechecking_harnesses, true) {
+            return;
+        }
+        self.runtime.spawn_refresh_harnesses_and_caches();
+        self.show_harness_refresh("Refreshing harness discovery and caches…", cx);
+    }
+
+    pub(super) fn finish_harness_refresh(&mut self, error: Option<String>, cx: &mut Context<Self>) {
+        self.async_refresh.is_rechecking_harnesses = false;
+        let id = self.async_refresh.harness_toast_id.take();
+        self.finish_tracked_refresh_toast(id, "Harnesses updated.", error, cx);
+        cx.notify();
+    }
+
+    fn show_harness_refresh(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
         if !self.is_in_progress(self.async_refresh.harness_toast_id) {
             let id = self.push_progress_toast(message, cx);
             self.async_refresh.harness_toast_id = Some(id);

@@ -136,9 +136,7 @@ pub(super) fn muted(text: &'static str, palette: &SagePalette) -> Div {
 
 pub(super) fn render_place(shown: &Shown, palette: &SagePalette) -> Div {
     let status = match shown.status {
-        Some(status) => {
-            (shown.details.shows(status)).then(|| status_label("peek-status", status, palette))
-        }
+        Some(status) => (shown.details.shows(status)).then(|| status_label(status, palette)),
         None => (shown.details.status).then(|| div().child(shown.words_without_status)),
     };
     let has_status = status.is_some();

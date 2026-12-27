@@ -14,9 +14,12 @@ use crate::requests::{RequestCard, RequestChoice, allows, choice_surface, notes_
 use crate::theme::{MONO_FONT_FAMILY, SagePalette, harness_mark, ui_px};
 use crate::ui::{Status, line_width, quiet_button, text_button, words};
 
-const TITLE_GIVES_WAY: f32 = 100.0;
+const GIVES_WAY_FIRST: f32 = 10_000.0;
 const TITLE_KEEPS_CHARS: usize = 12;
 const TITLE_KEEPS_PX: f32 = 80.0;
+const PROJECT_KEEPS_CHARS: usize = 6;
+const PROJECT_KEEPS_PX: f32 = 72.0;
+const DEVICE_KEEPS_CHARS: usize = 16;
 const DEVICE_MAX_WIDTH: f32 = 180.0;
 
 impl Notch {
@@ -30,11 +33,18 @@ impl Notch {
     ) -> Div {
         let is_open = layer.mode == Mode::Open;
         let device = self.state.read(cx).host_display_name(&card.host_id);
+        let is_short_device = device.chars().count() <= DEVICE_KEEPS_CHARS;
         let project = (card.project.clone()).map(|project| {
+            let is_long = project.chars().count() > PROJECT_KEEPS_CHARS;
             let name = div().min_w_0().truncate().child(project);
             h_flex()
                 .debug_selector(|| "notch-project".into())
-                .min_w_0()
+                .map(|part| match is_long {
+                    true => part
+                        .flex_shrink(GIVES_WAY_FIRST)
+                        .min_w(ui_px(PROJECT_KEEPS_PX)),
+                    false => part.flex_shrink_0(),
+                })
                 .overflow_hidden()
                 .gap(px(4.0))
                 .child(name)
@@ -50,7 +60,7 @@ impl Notch {
             .child(render_status(layer.seq, palette))
             .child(
                 words(13.0, palette.text_primary, card.title.clone())
-                    .flex_shrink(TITLE_GIVES_WAY)
+                    .flex_shrink(GIVES_WAY_FIRST)
                     .debug_selector(|| "notch-title".into())
                     .min_w_0()
                     .when(card.title.chars().count() > TITLE_KEEPS_CHARS, |title| {
@@ -68,7 +78,8 @@ impl Notch {
                     .child(
                         div()
                             .debug_selector(|| "notch-device".into())
-                            .flex_shrink_0()
+                            .when(is_short_device, |device| device.flex_shrink_0())
+                            .min_w_0()
                             .max_w(ui_px(DEVICE_MAX_WIDTH))
                             .truncate()
                             .child(device),

@@ -139,10 +139,9 @@ impl ThreadsPage {
                     .child(project_mark(&thread.project, px(16.0), &palette))
                     .child(div().min_w_0().truncate().child(thread.project.clone()))
             }),
-            (Grouping::Project, Some(status)) => details.shows(status).then(|| {
-                let id = SharedString::from(format!("card-status-{id}"));
-                status_label(id, status, &palette)
-            }),
+            (Grouping::Project, Some(status)) => details
+                .shows(status)
+                .then(|| status_label(status, &palette)),
             (Grouping::Project, None) => {
                 (details.status).then(|| div().child(thread.words_without_status))
             }
@@ -228,8 +227,7 @@ impl ThreadsPage {
             .justify_between()
             .child(self.render_subagent_count(id, subagents, look, cx))
             .when(failed, |row| {
-                let id = SharedString::from(format!("card-status-{id}"));
-                row.child(status_label(id, Status::Failed, &palette))
+                row.child(status_label(Status::Failed, &palette))
             })
             .children(action.map(|(label, icon, text, background)| {
                 let open_id = id.clone();
@@ -319,7 +317,6 @@ fn render_card_subagent(
 ) -> AnyElement {
     let palette = look.palette;
     let (thread_id, line_id) = (thread_id.to_owned(), subagent.id.clone());
-    let mark_id = SharedString::from(format!("card-subagent-mark-{line_id}"));
     h_flex()
         .named(format!("card-subagent-{line_id}"))
         .role(Role::Button)
@@ -339,7 +336,7 @@ fn render_card_subagent(
             this.open_card_subagent(&thread_id, &line_id, cx);
         }))
         .children(branch_line(5.0, (11.0, 16.0), last, palette))
-        .child(status_mark(mark_id, subagent.status, &palette))
+        .child(status_mark(subagent.status, &palette))
         .child(
             words(12.5, palette.text_body, subagent.name.clone())
                 .flex_1()
