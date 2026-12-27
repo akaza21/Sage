@@ -5,16 +5,20 @@ use gpui::{
     AnyElement, Bounds, Div, Entity, Hsla, IntoElement, ParentElement, Pixels, ScrollHandle,
     SharedString, Styled, div, prelude::*, px,
 };
-use gpui_component::v_flex;
+use gpui_component::{input::SelectAll, v_flex};
 
 use super::canvas::{DiagramCanvasOptions, render_diagram_canvas_with_options};
 use super::svg_safe::svg_tag_starts;
 use super::{MAX_DIAGRAMS_PER_MESSAGE, MarkdownSegment};
 use crate::agent::annotations::ScopedAnnotationMarks;
+use crate::agent::chat_pane::answer_parts::{gap_above_part, split_long_prose};
+use crate::agent::chat_pane::find_registry::RenderedFindRegistry;
 use crate::agent::chat_pane::selectable_md::{FindHighlight, SelectableMarkdown, SelectionScope};
 use crate::popover::bounds_tracker;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
+
+const ANSWER_TEXT_SIZE: Pixels = px(14.0);
 
 fn is_drawn_line(line: &str) -> bool {
     let line = line.trim();
@@ -39,10 +43,19 @@ pub fn needs_segments(segments: &[MarkdownSegment]) -> bool {
         .iter()
         .any(|s| !matches!(s, MarkdownSegment::Prose(_)))
 }
-/// The parts of `text` when it holds a diagram or a text drawing.
-pub(crate) fn diagram_segments(text: &str) -> Option<Vec<MarkdownSegment>> {
+/// The parts an answer is drawn in: its diagrams, its text drawings and the text between them.
+pub(crate) fn answer_segments(text: &str) -> Vec<MarkdownSegment> {
     let segments = may_contain_diagram(text).then(|| split_mermaid_blocks(text));
-    segments.filter(|segments| needs_segments(segments))
+    let segments = segments.filter(|segments| needs_segments(segments));
+    let segments = segments.unwrap_or_else(|| vec![MarkdownSegment::Prose(text.to_owned())]);
+    let split = |segment| match segment {
+        MarkdownSegment::Prose(text) => {
+            let parts = split_long_prose(text).into_iter();
+            parts.map(MarkdownSegment::Prose).collect()
+        }
+        other => vec![other],
+    };
+    segments.into_iter().flat_map(split).collect()
 }
 struct Fence {
     mark: char,
@@ -185,27 +198,22 @@ impl ChatMarkdown<'_> {
         state: &Entity<WorkbenchState>,
         palette: &SagePalette,
     ) -> AnyElement {
-        let Some(segments) = diagram_segments(text) else {
-            let words = self.words(
-                self.id.clone(),
-                0,
-                MarkdownSegment::Prose(text.to_owned()),
-                state,
-            );
-            let selector = self.id;
-            let words = words.debug_selector(move || selector);
-            let words = words.line_height(px(22.75)).text_color(self.color);
-            return self.find.frame(words, palette).into_any_element();
-        };
-        let mut diagrams = 0;
-        let parts = segments.into_iter().enumerate().map(|(ix, segment)| {
+        let (mut diagrams, mut after_prose) = (0, None);
+        let parts = answer_segments(text).into_iter().enumerate();
+        let parts = parts.map(|(ix, segment)| {
+            let is_prose = matches!(segment, MarkdownSegment::Prose(_));
+            let gap = match (&segment, after_prose.replace(is_prose)) {
+                (_, None) => px(0.0).into(),
+                (MarkdownSegment::Prose(text), Some(true)) => {
+                    gap_above_part(text, ANSWER_TEXT_SIZE)
+                }
+                _ => px(10.0).into(),
+            };
             let (tag, name, source) = match segment {
                 MarkdownSegment::Mermaid(source) => ("m", "mmd", source),
                 MarkdownSegment::Svg(source) => ("s", "svg", source),
                 MarkdownSegment::Prose(_) | MarkdownSegment::Drawing(_) => {
-                    let id = format!("{}-p{ix}", self.id);
-                    let words = self.words(id, ix, segment, state);
-                    return words.line_height(px(23.0)).text_color(palette.text_body);
+                    return self.words(ix, segment, state).mt(gap);
                 }
             };
             let id = format!("{}-{tag}{ix}", self.id);
@@ -222,34 +230,46 @@ impl ChatMarkdown<'_> {
                 .debug_selector(|| format!("diag-anchor-{anchor}"))
                 .relative()
                 .w_full()
+                .mt(gap)
                 .children(jump.map(|(_, bounds)| bounds_tracker(bounds.clone())))
                 .child(card)
         });
-        let body = v_flex().w_full().gap(px(10.0)).children(parts);
+        let (scope, item_id) = (self.scope, self.item_id.to_owned());
+        let body = v_flex()
+            .w_full()
+            .line_height(px(22.75))
+            .text_color(self.color)
+            .children(parts)
+            .debug_selector(|| self.id.clone())
+            .capture_action(move |_: &SelectAll, _, cx| {
+                cx.stop_propagation();
+                for (_, view) in RenderedFindRegistry::views_for_item(scope, &item_id, cx) {
+                    view.update(cx, |view, cx| view.select_all(cx));
+                }
+            });
         self.find.frame(body, palette).into_any_element()
     }
 
-    fn words(
-        &self,
-        id: String,
-        ix: usize,
-        segment: MarkdownSegment,
-        state: &Entity<WorkbenchState>,
-    ) -> Div {
+    fn words(&self, ix: usize, segment: MarkdownSegment, state: &Entity<WorkbenchState>) -> Div {
         let keeps_lines = matches!(segment, MarkdownSegment::Drawing(_));
         let (MarkdownSegment::Prose(text)
         | MarkdownSegment::Drawing(text)
         | MarkdownSegment::Mermaid(text)
         | MarkdownSegment::Svg(text)) = segment;
         let scroll_handle = self.scroll_handle.clone();
+        let id = match ix {
+            0 => self.id.clone(),
+            _ => format!("{}-p{ix}", self.id),
+        };
         let mut words = SelectableMarkdown::new(SharedString::from(id), text, self.scope)
             .state(state.clone())
             .keep_lines(keeps_lines)
+            .rest_far_away()
             .find_in(self.item_id, ix, self.find, scroll_handle);
         let marks = self.annotation_marks;
         if let Some(marks) = marks.and_then(|marks| marks.for_block(self.item_id, ix)) {
             words = words.annotation_marks(marks.clone());
         }
-        div().w_full().text_size(px(14.0)).child(words)
+        div().w_full().text_size(ANSWER_TEXT_SIZE).child(words)
     }
 }

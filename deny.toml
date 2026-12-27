@@ -16,6 +16,7 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "2026-12-11: transitive `zvariant` via zbus / gpui-pre-linux 0.3.14; wait for upstream Linux desktop portal update" },
     { id = "RUSTSEC-2026-0371", reason = "2026-12-11: transitive `zbus_names` via zbus / gpui-pre-linux 0.3.14; wait for upstream Linux desktop portal update" },
     { id = "RUSTSEC-2026-0372", reason = "2026-12-11: transitive `zvariant_derive` via zbus / gpui-pre-linux 0.3.14; wait for upstream Linux desktop portal update" },
+    { id = "RUSTSEC-2026-0724", reason = "2026-12-27: transitive `zbus` 5.19.0 via gpui-pre-linux 0.3.14 / gpui-base 0.11.0 (Linux only); fixed only in zbus 6.9.0; owner decision: remove with the GPUI upgrade (#1287)" },
     { id = "RUSTSEC-2026-0543", reason = "2026-12-11: transitive `chrono` via gpui-pre 0.3.14 / gpui-pre-scheduler; no direct workspace usage" },
 ]
 

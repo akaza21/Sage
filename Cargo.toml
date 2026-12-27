@@ -48,7 +48,12 @@ sage-workspace-notify = { path = "crates/sage-workspace-notify" }
 # GPU-native desktop UI stack (`apps/sage-gpui`).
 # All crates are Apache-2.0 / MIT on crates.io (zero git forks, zero Zig).
 gpui = { package = "gpui-pre", version = "=0.3.14" }
-gpui-platform = { package = "gpui-pre-platform", version = "=0.3.14" }
+# `wayland` and `x11` open the window on Linux and do nothing on other systems.
+# They add 100 crates to the Linux build only, see docs/architecture.md.
+gpui-platform = { package = "gpui-pre-platform", version = "=0.3.14", features = [
+  "wayland",
+  "x11",
+] }
 gpui-component = { version = "=0.11.0", features = [
   "tree-sitter-bash",
   "tree-sitter-css",

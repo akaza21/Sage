@@ -106,6 +106,10 @@ impl ActiveSelectionScope {
         Self::current(cx) == scope || hovered == Some(scope)
     }
 
+    pub(super) fn is_dragging(scope: SelectionScope, cx: &App) -> bool {
+        (cx.try_global::<Self>()).is_some_and(|it| it.dragging_scope == Some(scope))
+    }
+
     pub fn last_capture(cx: &App) -> Option<SelectionCapture> {
         cx.try_global::<Self>()?.last_capture.clone()
     }

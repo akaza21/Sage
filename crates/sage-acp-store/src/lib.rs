@@ -141,7 +141,7 @@ pub use store::service_queries::session::{
     session_runtime_has_completed_turn,
 };
 pub use store::service_queries::{
-    browser_mcp_session_state_row, browser_turn_is_live, current_browser_owner_row,
+    CutOffText, browser_mcp_session_state_row, browser_turn_is_live, current_browser_owner_row,
     load_cut_off_turn_texts, load_texts_missed_by_agent, probe_child_transcript,
     server_request_kind,
 };

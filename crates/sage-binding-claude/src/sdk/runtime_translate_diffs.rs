@@ -124,7 +124,8 @@ impl DiffStore {
                 },
                 Err(reason) => SafeResourceLocation::unavailable(*reason),
             };
-            let summary = SafeText::new("fileSummary", op.describe(&resource)).or_frame()?;
+            let summary =
+                SafeText::new("fileSummary", op.summary(&resource, &diff.path)).or_frame()?;
             let payload = NormalizedPayload::file_summary_only(
                 FileChangeFacts {
                     resource: resource.clone(),
@@ -238,8 +239,8 @@ impl DiffStore {
                 };
                 diff.mapped = Some(fresh);
             }
-            let summary =
-                SafeText::new("fileSummary", diff.operation.describe(&diff.resource)).or_frame()?;
+            let summary = diff.operation.summary(&diff.resource, &diff.path);
+            let summary = SafeText::new("fileSummary", summary).or_frame()?;
             let facts = FileChangeFacts {
                 resource: diff.resource.clone(),
                 summary,

@@ -645,10 +645,10 @@ async fn only_a_message_claude_had_not_read_is_left_for_the_next_one() {
     let carried = load_cut_off_turn_texts(&db, &owner.session_id, next).unwrap();
     let user_messages: Vec<_> = carried
         .iter()
-        .filter(|(_, payload)| payload.contains("userPrompt"))
+        .filter(|text| text.payload_json.contains("userPrompt"))
         .collect();
     assert!(
-        matches!(user_messages[..], [(false, payload)] if payload.contains("was not read")),
+        matches!(user_messages[..], [text] if !text.stopped && text.payload_json.contains("was not read")),
         "{carried:?}"
     );
 }
@@ -874,13 +874,13 @@ async fn codex_patches_that_delete_create_and_move_files_keep_the_turn() {
     );
     let finished = files[1..].iter().map(|(summary, lifecycle)| {
         assert_eq!(*lifecycle, ItemLifecycle::Completed);
-        summary.as_str()
+        summary.lines().next().unwrap()
     });
     assert_eq!(
         finished.collect::<Vec<_>>(),
         [
-            "Deleted file",
-            "Deleted file",
+            "Deleted long.txt",
+            "Deleted outside.txt",
             "Deleted old.txt",
             "Created old.txt",
             "Edited new.txt",

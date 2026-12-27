@@ -37,6 +37,7 @@ pub(crate) mod splitter;
 mod titlebar;
 mod titlebar_parts;
 pub mod tray;
+mod undo_notice;
 pub mod window_placement;
 mod workbench_actions;
 
@@ -312,7 +313,7 @@ impl Render for WorkbenchView {
             || !snap.toasts.is_empty()
             || snap.message_list.is_open
             || snap.undo_archive.is_some()
-            || snap.marked_done_count().is_some();
+            || !snap.marked_done().is_empty();
 
         v_flex()
             .size_full()

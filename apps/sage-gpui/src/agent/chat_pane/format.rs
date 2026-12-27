@@ -1,7 +1,7 @@
 //! Times, changed files and shortened texts of a chat.
 
 use sage_acp_protocol::contract::SafeText;
-use sage_acp_protocol::intent::SafeResourceLocation;
+use sage_acp_protocol::intent::{SafeResourceLocation, UnavailableResourceReason, outside_file};
 use sage_acp_protocol::lifecycle::TurnState;
 use sage_acp_store::{
     FileChangeProjection, FileOperation, ItemContent, ItemProjection, PlanEntry, PlanEntryState,
@@ -107,11 +107,12 @@ pub use super::super::composer::dispatch::{
     HarnessAccessSwitchOutcome, resolve_harness_switch_access_mode,
 };
 
-fn change_key(location: &SafeResourceLocation) -> (Option<&str>, &str) {
-    (
-        location.named().map(|file| file.root_id.as_str()),
-        changed_file_name(location),
-    )
+/// Two changes with the same key are changes to one file. Without a name nobody can tell.
+fn change_key(change: &FileChangeProjection) -> Option<(Option<&str>, &str, &str)> {
+    if let Some(file) = change.resource.named() {
+        return Some((Some(file.root_id.as_str()), file.relative_path.as_str(), ""));
+    }
+    outside_file(change.summary.as_str()).map(|(name, place)| (None, name, place))
 }
 
 /// The file at `location`, if Sage can open it.
@@ -125,18 +126,24 @@ pub(super) fn file_to_open(location: &SafeResourceLocation) -> Option<ResourceRe
     }
 }
 
-pub fn changed_file_name(location: &SafeResourceLocation) -> &str {
-    match location {
-        SafeResourceLocation::Unavailable {
-            label,
-            display_resource: None,
-            ..
-        } => label.as_str(),
-        SafeResourceLocation::Resource { resource }
-        | SafeResourceLocation::Unavailable {
-            display_resource: Some(resource),
-            ..
-        } => resource.relative_path.as_str(),
+/// What a row calls the file, and a note when it is not in the project.
+pub fn changed_file_name(change: &FileChangeProjection) -> (&str, Option<&str>) {
+    if let Some(file) = change.resource.named() {
+        return (file.relative_path.as_str(), None);
+    }
+    use UnavailableResourceReason::{Foreign, Missing};
+    let note = match &change.resource {
+        SafeResourceLocation::Unavailable { reason, label, .. }
+            if !matches!(reason, Foreign | Missing) =>
+        {
+            label.as_str()
+        }
+        _ => "outside the project",
+    };
+    match outside_file(change.summary.as_str()) {
+        Some((name, _)) => (name, Some(note)),
+        None if note == "outside the project" => ("File outside the project", None),
+        None => (note, None),
     }
 }
 
@@ -161,8 +168,11 @@ pub fn collect_turn_file_changes(items: &[ItemProjection]) -> (Vec<FileChangePro
             continue;
         }
         for ch in changes.as_slice() {
-            let key = change_key(&ch.resource);
-            if let Some(existing) = merged.iter_mut().find(|e| change_key(&e.resource) == key) {
+            let key = change_key(ch);
+            let known = merged
+                .iter_mut()
+                .find(|known| key.is_some() && change_key(known) == key);
+            if let Some(existing) = known {
                 existing.additions = merge_counts(existing.additions, ch.additions);
                 existing.deletions = merge_counts(existing.deletions, ch.deletions);
                 existing.operation = match (existing.operation, ch.operation) {

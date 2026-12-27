@@ -1,6 +1,7 @@
 //! Agent Mode chat pane (`sage-ui-refresh` `C01`, `C09–C14`): entity, Find cache, render root.
 
 pub mod annotations;
+pub(crate) mod answer_parts;
 pub(crate) mod approval;
 mod approval_card;
 mod approval_keys;
@@ -13,10 +14,11 @@ mod earlier_turns;
 mod earlier_turns_ui;
 pub mod error_format;
 mod error_match;
+mod far_part;
 mod file_edits;
 mod find;
 mod find_cache;
-mod find_registry;
+pub(crate) mod find_registry;
 mod finished_work;
 mod folded_attempts;
 mod folds;

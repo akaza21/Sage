@@ -21,9 +21,8 @@ impl WorkbenchState {
         self.change_done(marks.collect(), cx);
     }
 
-    pub fn marked_done_count(&self) -> Option<usize> {
-        let count = self.async_refresh.marked_done.can_undo.len();
-        (count > 0).then_some(count)
+    pub fn marked_done(&self) -> &[String] {
+        &self.async_refresh.marked_done.can_undo
     }
 
     pub fn keep_marked_done(&mut self, cx: &mut Context<Self>) {

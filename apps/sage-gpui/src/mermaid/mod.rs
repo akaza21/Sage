@@ -46,7 +46,7 @@ pub(crate) use export::SavedPicture;
 pub use export::prepare_export_svg;
 pub use finished::DiagramId;
 pub(crate) use markdown::is_text_drawing;
-pub(crate) use markdown::{ChatMarkdown, diagram_segments};
+pub(crate) use markdown::{ChatMarkdown, answer_segments};
 pub use markdown::{JumpAnchorSlot, needs_segments, split_mermaid_blocks};
 pub use normalize::{
     BOLD_SMALL_TEXT_SCALE_THRESHOLD, DIAGRAM_NATURAL_FONT_PX, DiagramDisplayLayout,

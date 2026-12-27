@@ -17,6 +17,7 @@ use super::lightbox::render_image_lightbox;
 use super::messages::{message_corner, render_message_list, shown_toasts};
 use super::overlay_parts::{render_toasts, sync_toast_timers};
 use super::remote_folder_picker::RemoteFolderPickerView;
+use super::undo_notice::UndoNotice;
 
 pub(crate) struct OverlayHost {
     state: Entity<WorkbenchState>,
@@ -25,6 +26,7 @@ pub(crate) struct OverlayHost {
     dialog_focus: FocusHandle,
     last_overlay: Option<ActiveOverlay>,
     toast_timers: HashMap<u64, Task<()>>,
+    undo_notices: [UndoNotice; 2],
     _subscriptions: Vec<Subscription>,
 }
 
@@ -53,6 +55,17 @@ impl OverlayHost {
             }
         });
 
+        let undo_notices = UndoNotice::both(cx);
+        let mut subscriptions = vec![state_sub, dialog_sub];
+        for notice in &undo_notices {
+            subscriptions.push(cx.on_focus_in(&notice.focus, window, Self::sync_overlay));
+            subscriptions.push(
+                cx.on_focus_out(&notice.focus, window, |this, _, window, cx| {
+                    this.sync_overlay(window, cx);
+                }),
+            );
+        }
+
         Self {
             state,
             onboarding_view,
@@ -60,7 +73,8 @@ impl OverlayHost {
             dialog_focus,
             last_overlay: None,
             toast_timers: HashMap::new(),
-            _subscriptions: vec![state_sub, dialog_sub],
+            undo_notices,
+            _subscriptions: subscriptions,
         }
     }
 
@@ -84,6 +98,9 @@ impl OverlayHost {
             }
         }
         sync_toast_timers(&mut self.toast_timers, &self.state, cx);
+        for notice in &mut self.undo_notices {
+            notice.sync(&self.state, window, cx);
+        }
         cx.notify();
     }
 
@@ -143,18 +160,22 @@ impl OverlayHost {
 impl Render for OverlayHost {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let snap = self.state.read(cx);
-        let (overlay, lightbox, toasts, undo_archive, marked_done) = (
-            snap.overlay,
-            snap.lightbox.clone(),
-            shown_toasts(snap),
-            snap.undo_archive.clone(),
-            snap.marked_done_count(),
-        );
+        let (overlay, lightbox, toasts) = (snap.overlay, snap.lightbox.clone(), shown_toasts(snap));
         let palette = snap.palette();
         let corner = message_corner(snap.window_mode);
 
         let message_list = render_message_list(&self.state, palette, cx);
-        let has_toasts = !toasts.is_empty() || undo_archive.is_some() || marked_done.is_some();
+        let notices = self.undo_notices.iter().enumerate();
+        let undo_notices: Vec<_> = notices
+            .filter_map(|(index, notice)| {
+                let on_hover = cx.listener(move |host, is_hovered, window, cx| {
+                    host.undo_notices[index].is_hovered = *is_hovered;
+                    host.sync_overlay(window, cx);
+                });
+                notice.render(&self.state, palette, on_hover, cx)
+            })
+            .collect();
+        let has_toasts = !toasts.is_empty() || !undo_notices.is_empty();
         if overlay.is_none() && lightbox.is_none() && !has_toasts && message_list.is_none() {
             return div().into_any_element();
         }
@@ -171,8 +192,7 @@ impl Render for OverlayHost {
                 &self.state,
                 corner,
                 toasts,
-                undo_archive.as_ref(),
-                marked_done,
+                undo_notices,
                 palette,
             ));
         }
