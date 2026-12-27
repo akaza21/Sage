@@ -25,6 +25,7 @@ use super::new_thread::HostNewThread;
 use super::repo_state_ops::empty_repo_status;
 use super::{
     BrowserTabMeta, EditorTab, LoadedChat, OpenRequests, ThreadList, ThreadRow, WorkbenchState,
+    is_unsent_key,
 };
 use crate::runtime::{BackendRuntime, listed_threads_from_bootstrap};
 
@@ -400,12 +401,19 @@ impl WorkbenchState {
     }
 
     pub fn host_id_for_thread(&self, thread_id: &str) -> HostId {
-        self.thread_of_chat(thread_id)
-            .map_or_else(|| self.active_host_id(), |row| row.host_id)
+        self.host_id_for_chat(thread_id)
     }
 
     pub fn host_id_for_chat(&self, chat_id: &str) -> HostId {
+        if is_unsent_key(chat_id) {
+            return self.active_host_id();
+        }
+        let listed_before = || {
+            let mut workspaces = self.hosts.workspaces.iter();
+            workspaces.find_map(|(_, workspace)| workspace.thread_list.row_of_chat(chat_id))
+        };
         self.thread_of_chat(chat_id)
+            .or_else(listed_before)
             .map_or_else(|| self.active_host_id(), |row| row.host_id)
     }
 }

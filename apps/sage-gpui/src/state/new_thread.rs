@@ -5,6 +5,7 @@ use sage_acp_protocol::intent::ImageMediaType;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::project::{AgentRailChat, ProjectListItem};
 use sage_domain::repository::ProjectRepositoryStatus;
+use sage_host_protocol::id::HostId;
 use sage_repo_state::RefreshReason;
 
 use super::composer::SECRET_KIND;
@@ -68,6 +69,28 @@ impl WorkbenchState {
         self.new_thread.own_selection = saved.own_selection;
         for (key, selection) in saved.selections {
             self.chat_selections.insert(key.to_owned(), selection);
+        }
+    }
+
+    pub(super) fn return_agent_choice(
+        &mut self,
+        host_id: HostId,
+        key: &'static str,
+        selection: ChatComposerSelection,
+    ) {
+        if host_id == self.active_host_id() {
+            let shown = self.chat_selections.entry(key.to_owned());
+            shown.or_insert(selection);
+            return;
+        }
+        let saved = &mut self
+            .hosts
+            .workspaces
+            .entry_mut(host_id)
+            .new_thread
+            .selections;
+        if saved.iter().all(|(other, _)| *other != key) {
+            saved.push((key, selection));
         }
     }
 

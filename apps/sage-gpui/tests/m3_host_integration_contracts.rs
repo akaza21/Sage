@@ -820,7 +820,7 @@ fn replies_and_new_threads_keep_the_agents_of_each_computer(cx: &mut TestAppCont
         (vec![scripted()], false),
     ];
     for (remote_agents, sends) in cases {
-        for opened_before in [false, true] {
+        for (opened_before, stays_open) in [(false, false), (true, false), (true, true)] {
             let [dir, far_dir] = ["here", "there"].map(temp_dir);
             let [repo, far_repo] = [dir.join("repo"), far_dir.join("repo")];
             fs::create_dir_all(&repo).unwrap();
@@ -895,6 +895,8 @@ fn replies_and_new_threads_keep_the_agents_of_each_computer(cx: &mut TestAppCont
                     s.select_chat(chat.clone(), cx);
                 });
                 settle(cx);
+            }
+            if opened_before && !stays_open {
                 state.update(cx, |s, cx| s.switch_host(HostId::Local, cx));
                 settle(cx);
                 state.read_with(cx, |s, _| {
@@ -904,7 +906,9 @@ fn replies_and_new_threads_keep_the_agents_of_each_computer(cx: &mut TestAppCont
                 });
             }
             state.update(cx, |s, cx| {
-                s.harnesses = here();
+                if !stays_open {
+                    s.harnesses = here();
+                }
                 s.selected_harness_id = Some("scripted".into());
                 s.reply_to_thread(&far_project, &chat, "Go on".into(), cx);
             });

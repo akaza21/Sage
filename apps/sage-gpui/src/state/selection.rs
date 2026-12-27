@@ -102,6 +102,16 @@ impl WorkbenchState {
         })
     }
 
+    pub(super) fn lost_agent_of_loaded_chat(&mut self, chat_id: &str) -> bool {
+        self.seed_chat_selection_from_page(chat_id);
+        let loaded = self.chat_pages.get(chat_id);
+        let has_run = loaded.is_some_and(|it| it.page.current_or_last_session().is_some());
+        let chosen = self.selection_for_chat(chat_id).harness_id;
+        let host_id = self.host_id_for_chat(chat_id);
+        let mut agents = self.harnesses_on(host_id).iter();
+        has_run && !agents.any(|agent| Some(&agent.id) == chosen.as_ref())
+    }
+
     pub(super) fn agent_missing_message(&self, host_id: HostId) -> String {
         let host = self.host_display_name(&host_id);
         format!(
@@ -111,6 +121,14 @@ impl WorkbenchState {
 
     pub(super) fn seed_chat_selection_from_page(&mut self, chat_id: &str) {
         if self.chat_selections.contains_key(chat_id) {
+            let page = self.chat_pages.get(chat_id).map(|loaded| &loaded.page);
+            let own = page.and_then(|page| self.selection_from_page(page, false));
+            if let Some(selection) = self.chat_selections.get_mut(chat_id) {
+                selection.harness_id = selection
+                    .harness_id
+                    .take()
+                    .or(own.and_then(|it| it.harness_id));
+            }
             self.adopt_reported_model(chat_id);
             return;
         }

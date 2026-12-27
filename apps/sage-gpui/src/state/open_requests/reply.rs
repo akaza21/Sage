@@ -13,6 +13,14 @@ impl WorkbenchState {
         prompt: String,
         cx: &mut Context<Self>,
     ) {
+        if self.lost_agent_of_loaded_chat(chat_id) {
+            self.push_toast(
+                self.agent_missing_message(self.host_id_for_chat(chat_id)),
+                true,
+            );
+            self.keep_unsent_text(chat_id.to_owned(), prompt, cx);
+            return;
+        }
         let plan_mode = self.composer_plan_modes.get(chat_id) == Some(&true);
         let idle = self
             .chat_pages
