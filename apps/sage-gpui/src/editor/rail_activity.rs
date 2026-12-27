@@ -215,14 +215,17 @@ pub(super) fn render_lsp_status_pill(
             format!("{name} running · {rss_str}"),
             false,
         ),
-        _ if entry.installed_path.is_some() => (
+        _ if entry.installed_path.is_some() && !entry.offers_install() => (
             format!("Start {name}"),
             format!("Click to start {name} (OnDemand)"),
             true,
         ),
         _ => (
             format!("Install {name}"),
-            format!("{name} not found (click to install or set path)"),
+            entry
+                .start_error
+                .clone()
+                .unwrap_or_else(|| format!("{name} not found (click to install or set path)")),
             true,
         ),
     };

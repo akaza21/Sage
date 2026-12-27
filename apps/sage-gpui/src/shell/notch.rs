@@ -238,6 +238,9 @@ impl Render for Notch {
                 this.hovered = *hovered;
                 this.shrink_unless_hovered(window, cx);
             }))
+            .when(matches!(mode, Mode::Arrived | Mode::Answered), |frame| {
+                frame.capture_any_mouse_down(|_, window, _| window.prevent_default())
+            })
             .when(mode != Mode::Open, |frame| {
                 frame.on_mouse_down(MouseButton::Left, |_, window, cx| {
                     window.prevent_default();

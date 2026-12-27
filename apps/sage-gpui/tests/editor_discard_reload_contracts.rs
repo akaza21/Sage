@@ -196,8 +196,8 @@ fn second_click(vcx: &mut VisualTestContext, selector: &'static str) {
 }
 
 fn click_discard_row(vcx: &mut VisualTestContext, root_id: &str, path: &str) {
-    let [row, disc, ok] =
-        ["", "-disc", "-ok"].map(|part| &*format!("scm-changes-{root_id}:{path}{part}").leak());
+    let [row, disc, ok] = ["", "-disc", "-question-ok"]
+        .map(|part| &*format!("scm-changes-{root_id}:{path}{part}").leak());
     wait_until(vcx, "the changed row", |vcx| {
         vcx.debug_bounds(row).is_some()
     });
@@ -377,8 +377,8 @@ fn a_click_beside_the_files_of_source_control_never_types_in_the_open_file(
     state.update(&mut vcx, |s, cx| s.open_file_tab(file, cx));
     focus_code_editor(&mut vcx);
     vcx.update(|window, _| window.activate_window());
-    let [row, discard, ok] =
-        ["", "-disc", "-ok"].map(|part| &*format!("scm-changes-{root_id}:a.txt{part}").leak());
+    let [row, discard, ok] = ["", "-disc", "-question-ok"]
+        .map(|part| &*format!("scm-changes-{root_id}:a.txt{part}").leak());
     let type_after_click = |vcx: &mut VisualTestContext, spot| {
         vcx.simulate_click(spot, Modifiers::default());
         settle(vcx);

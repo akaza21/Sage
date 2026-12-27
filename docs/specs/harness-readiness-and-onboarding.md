@@ -59,7 +59,7 @@ Replace the coarse `available` / `unavailable` / `not_installed` presentation in
 
 ### 3. First-run setup wizard (T3 Code / Orca / OpenCode pattern)
 
-When Sage launches on a fresh profile (`onboarding_completed == false` in `settings.db`), open a clean centered Setup Wizard modal before the main chat workspace. Users can also re-open it anytime from **Settings -> Harnesses -> Run setup wizard**.
+When Sage launches on a fresh profile (`onboarding_completed == false` in `settings.db`), open a clean centered Setup Wizard modal before the main chat workspace. Users can also re-open it anytime from **Settings -> Harnesses -> Run setup wizard**. Only **Skip**, **Settings…**, **Start using Sage** and `Escape` end it; a click beside it does nothing, and `Tab` stays inside it.
 
 #### Step 1: Detect and enable harnesses
 - Runs automatic discovery across `PATH`, the saved Windows `Path`, known local install roots (npm, pnpm, Yarn, bun, Volta, fnm, Scoop, Cargo, `%LOCALAPPDATA%\agy\bin`, `%USERPROFILE%\.local\bin`), and detects partial/broken installs when helpful.

@@ -344,6 +344,10 @@ impl WorkbenchState {
 
     pub(super) fn return_failed_send(&mut self, chat_id: String, prompt: String, error: String) {
         self.return_unsent_prompt(&chat_id, prompt);
+        self.keep_send_error(chat_id, error);
+    }
+
+    pub(super) fn keep_send_error(&mut self, chat_id: String, error: String) {
         if !self.last_send_errors.contains_key(&chat_id)
             && self.last_send_errors.len() >= 16
             && let Some(evict) = self.last_send_errors.keys().next().cloned()

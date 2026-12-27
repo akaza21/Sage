@@ -9,6 +9,8 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Language tools in the Editor for TypeScript, JavaScript, Rust, Python, Go, JSON and CSS: suggestions, hover, definitions, outline, checks on save, and a Problems panel. Settings > Editor > Languages chooses between Off, Lint only, On demand, and Auto, and installs tools after checking the download.
+- `Ctrl+Space` (`Option+Escape` on macOS), `Trigger Suggest` in the Edit menu, and the command list open code suggestions.
 - Remote hosts via the headless `sage-host` daemon (`apps/sage-host`, `sage-host-protocol`, `sage-host-runtime`, `sage-remote-transport`): connect over SSH (ControlMaster + stdio proxy) or Tailscale Serve (loopback WSS with pairing), manage hosts in Settings > Remote Hosts, switch hosts from Surface, group/filter threads by host when remote hosts are saved, stream credit-bounded remote terminals with reconnect attach, and preview remote localhost servers through a loopback-only SOCKS5 proxy.
 - Every row and button of Overview, and of its usage card, can be reached with `Tab`, pressed with `Enter`, and is named for screen readers. Overview scrolls to what the keyboard reaches.
 - MCP servers of Claude Code and Codex in Settings > Harnesses > Configure: each server of the running chat with its state, its tools, and why it failed. Sign in to one or connect it again from there.
@@ -113,6 +115,21 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Code suggestions in the Editor know the text you just typed, fit the word before the cursor, and replace only that word.
+- rust-analyzer no longer runs a project's build scripts, macros or own compiler unless you allow it for that project. `Let It Run Project Code` in the status bar's menu, or `Enable` in Settings > Editor > Languages, allows it until Sage closes. Until then it uses your own Rust toolchain and the dependencies already downloaded, and a project without a `Cargo.toml` asks first.
+- A rust-analyzer that is found but cannot start is no longer shown as installed. The Editor says why and offers to install it. The reason is shown for every language server that stops while starting.
+- Pasting or typing a very long line no longer locks the file. A file that opens with lines over 64 KiB is still shown read-only first, with `Edit Anyway`. Its long lines wrap, so typing stays quick.
+- A language server stops 3 minutes after its project was last shown. In Auto it starts again when you return, in On demand when you start it. Before, it kept its memory until the Editor was closed.
+- Keys pressed while Problems is in front no longer reach the terminal behind it. Output keeps following Git after the panel was closed, and a project first opened behind Output gets its shell when the terminal is shown.
+- A note on a pull request goes to a thread of the open project. Before, it could start work in another project that has the same repository. If only another project has a thread for the pull request, the box names that project before you send.
+- The welcome setup stays open when you click beside it or double-click `Continue`, and `Tab` stays inside it. Before, a stray click ended the setup for good, and the keyboard worked the page behind it.
+- The keys of Threads, Projects, Recents and the Archive work after a click on an empty part of the page. Before, `/` and the arrow keys did nothing until you opened the page again. An answer you click at the top of the window leaves the keyboard on the page, too.
+- A pull that cannot reach the remote says so. Before, it blamed the history.
+- A thread whose agent is chosen but that has not run yet can move to another project.
+- Latest update on the Threads page shows the newest answer. Before, unsent text in a side thread hid it.
+- A thread whose message could not be sent stays in the Inbox after a restart, with its words and the error.
+- The heading of a note on a change can be read in a narrow window. It stands above the text and wraps, and the box is wider.
+- Screen readers find Cancel in the question before changes are discarded in Source Control.
 - A Claude chat goes on after Claude Code has updated itself, and still knows what was said. Before, its next message failed, and the one after that waited until Sage was started again. A turn you undid just before an update stays undone.
 - A project takes new threads until it holds 512, archived ones included. Before, it refused every new one at 64 threads that weren't archived.
 - An answer shows while it is being written. Before, only its first line showed until it was finished.

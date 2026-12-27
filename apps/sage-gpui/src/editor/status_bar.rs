@@ -182,9 +182,9 @@ pub(super) fn render_status_bar(
                             "Problems: {} errors, {} warnings",
                             diag_counts.errors, diag_counts.warnings
                         ))
-                        .on_click(cx.listener(|this, _, _, cx| {
+                        .on_click(cx.listener(|this, _, window, cx| {
                             this.terminal_dock
-                                .update(cx, |dock, cx| dock.show_problems(cx));
+                                .update(cx, |dock, cx| dock.show_problems(window, cx));
                         }))
                         .child(Icon::new(IconName::CircleX).size(px(12.5)).text_color(
                             if diag_counts.errors > 0 {

@@ -64,7 +64,7 @@ pub(super) struct CodeTabView {
     pub(super) peek_task: Option<Task<()>>,
     pub(super) change_action: Option<Task<()>>,
     pub(super) body_bounds: Rc<Cell<Bounds<Pixels>>>,
-    pub(super) applied_revisions: (u64, u64),
+    pub(super) applied_revisions: (u64, u64, bool),
     pub(super) options: CodeOptions,
     pub(super) shown_load: u64,
     pub(super) synced_doc_revision: u64,
@@ -204,7 +204,7 @@ impl CodeTabView {
             peek_task: None,
             change_action: None,
             body_bounds: Rc::default(),
-            applied_revisions: (settings_rev, 0),
+            applied_revisions: (settings_rev, 0, false),
             options,
             shown_load: 0,
             synced_doc_revision: 0,
@@ -251,11 +251,18 @@ impl CodeTabView {
     }
 
     pub(super) fn sync_lsp_and_diagnostics(&mut self, cx: &mut Context<Self>) {
-        let (t, g, p) = {
-            let d = self.document.read(cx);
-            (d.lsp.target(), d.lsp_gen.clone(), d.large_file.plain_text)
-        };
-        sync_editor_lsp_and_diagnostics(&self.editor, &mut self.lsp, t, &g, p, &self.state, cx);
+        let d = self.document.read(cx);
+        let target = d.lsp.target().map(|target| (target, d.lsp.sync()));
+        let (generation, plain) = (d.lsp_gen.clone(), d.large_file.plain_text);
+        sync_editor_lsp_and_diagnostics(
+            &self.editor,
+            &mut self.lsp,
+            target,
+            &generation,
+            plain,
+            &self.state,
+            cx,
+        );
     }
 
     pub(super) fn in_document(

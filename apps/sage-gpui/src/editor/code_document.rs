@@ -17,8 +17,8 @@ use crate::state::{ActiveOverlay, WorkbenchState};
 
 use super::active_code::resolve_doc_target;
 use super::code_options::{
-    LARGE_FILE_DISABLE_HIGHLIGHT_BYTES, inspect_and_chunk_display, inspect_rope_after_edit,
-    rope_eq, rope_eq_str,
+    LARGE_FILE_DISABLE_HIGHLIGHT_BYTES, LockedText, inspect_and_chunk_display,
+    inspect_rope_after_edit, rope_eq, rope_eq_str,
 };
 use super::code_tab::CodeTabView;
 use super::code_tab_follow::changed_ranges_rope;
@@ -42,7 +42,8 @@ pub(super) struct CodeDocument {
     pub(super) resource: ResourceRef,
     pub(super) text: DocumentRope,
     pub(super) loaded_shared: Option<SharedString>,
-    pub(super) display_override: Option<SharedString>,
+    pub(super) display_override: Option<LockedText>,
+    pub(super) long_lines_editable: bool,
     pub(super) large_file: LargeFileProfile,
     pub(super) content_revision: u64,
     pub(super) last_disk_stat: Option<DiskFileStat>,
@@ -139,6 +140,7 @@ impl CodeDocument {
             text: DocumentRope::default(),
             loaded_shared: None,
             display_override: None,
+            long_lines_editable: false,
             large_file: LargeFileProfile::default(),
             content_revision: 0,
             last_disk_stat: None,
@@ -233,8 +235,8 @@ impl CodeDocument {
                 match res {
                     Ok((text, lf, disp)) => {
                         let shared = SharedString::from(text);
-                        (view.load_error, view.large_file, view.display_override) =
-                            (None, lf, disp);
+                        view.load_error = None;
+                        view.take_size(lf, disp);
                         view.saved_content = shared.clone();
                         view.replace_text(shared, cx);
                     }
@@ -243,6 +245,26 @@ impl CodeDocument {
             },
             cx,
         ));
+    }
+
+    pub(super) fn take_size(&mut self, large_file: LargeFileProfile, locked: Option<LockedText>) {
+        self.large_file = large_file;
+        self.display_override = locked;
+        if self.long_lines_editable {
+            self.unlock_long_lines();
+        }
+    }
+
+    const fn unlock_long_lines(&mut self) {
+        self.long_lines_editable |= self.large_file.chunked_single_line;
+        self.large_file.chunked_single_line = false;
+    }
+
+    pub(super) fn edit_long_lines(&mut self, cx: &mut Context<Self>) {
+        self.unlock_long_lines();
+        self.display_override = None;
+        self.loads += 1;
+        cx.notify();
     }
 
     pub(super) fn replace_text(&mut self, text: SharedString, cx: &mut Context<Self>) {
@@ -324,6 +346,7 @@ impl CodeDocument {
         let ranges = (history != HistoryUpdate::None
             || text.len() > LARGE_FILE_DISABLE_HIGHLIGHT_BYTES)
             .then(|| changed_ranges_rope(&self.text.0, &text));
+        let was_plain = self.large_file.plain_text;
         self.large_file =
             inspect_rope_after_edit(&text, ranges.as_ref().map(|r| &r.1), self.large_file);
         if let Some(ranges) = ranges {
@@ -332,18 +355,17 @@ impl CodeDocument {
         }
         self.text = DocumentRope(text);
         self.loaded_shared = None;
-        self.display_override = self.large_file.chunked_single_line.then(|| {
-            self.loads += 1;
-            SharedString::from(sage_editor::chunk_long_lines_for_display(
-                &self.text.to_string(),
-                sage_editor::CHUNKED_DISPLAY_LINE_BYTES,
-            ))
-        });
+        self.display_override = None;
+        self.unlock_long_lines();
         self.content_revision = self.content_revision.wrapping_add(1);
         let (source_view, revision) = (edited_in.entity_id(), self.content_revision);
         self.last_edited_in = edited_in;
         self.lsp.mark_awaiting_save();
-        self.lsp.on_edited(&self.text.0, self.large_file.plain_text);
+        if was_plain && !self.large_file.plain_text {
+            self.sync_lsp_loaded(false, cx);
+        } else {
+            self.lsp.on_edited(&self.text.0, self.large_file.plain_text);
+        }
         self.note_change(cx);
         self.read_symbols(cx);
         cx.emit(DocumentEvent::Edited {

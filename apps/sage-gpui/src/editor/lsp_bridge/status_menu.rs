@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use gpui::{App, Entity, Global, Window, prelude::*};
-use sage_lsp::{InstallMethod, LspActivationMode, ServerId, spec_for};
+use sage_lsp::{LspActivationMode, ServerId};
 
 use crate::popover::PopoverAnchor;
 use crate::runtime::{BackendRuntime, LspCatalogEntry};
@@ -52,12 +52,7 @@ impl RenderOnce for LspStatusMenuOverlay {
             })
         };
         let mut primary = Vec::new();
-        if !installed
-            && matches!(
-                spec_for(id).install,
-                InstallMethod::GithubReleaseArchive { .. }
-            )
-        {
+        if self.entry.offers_install() {
             primary.push(item(
                 "lsp-install",
                 format!("Install {name}"),
@@ -92,6 +87,17 @@ impl RenderOnce for LspStatusMenuOverlay {
                     rt.lsp().stop_server_async(w, i);
                 },
             ));
+        }
+        if self.entry.spec.requires_project_opt_in && installed && mode.allows_on_demand() {
+            let (key, label) = if self.entry.project_opted_in {
+                ("lsp-limit", "Stop Running Project Code")
+            } else {
+                ("lsp-allow", "Let It Run Project Code")
+            };
+            primary.push(item(key, label.to_owned(), |_, rt, w, i, _, _| {
+                let is_allowed = rt.lsp().is_project_tool_enabled(&w, i);
+                rt.lsp().set_project_tool_enabled(w, i, !is_allowed);
+            }));
         }
         let cfg_label = if installed {
             "Language Settings…"

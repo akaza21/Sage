@@ -15,6 +15,7 @@ use crate::manager_types::{
     LSP_MAX_FILE_BYTES, LSP_MAX_LINE_BYTES, LspEvent, LspManagerConfig, ManagerState, ServerKey,
     ServerOverride, finish_crashed_entry,
 };
+use crate::project_code::{limit_launch, runs_project_code};
 use crate::uri::workspace_root_key;
 
 const EVENT_CHANNEL_CAPACITY: usize = 256;
@@ -24,6 +25,7 @@ pub struct LspManager {
     pub(crate) overrides: RwLock<HashMap<ServerId, ServerOverride>>,
     disabled_servers: RwLock<HashSet<ServerId>>,
     pub(crate) project_opt_ins: RwLock<HashSet<ServerKey>>,
+    pub(crate) shown_workspaces: RwLock<Option<HashSet<String>>>,
     pub(crate) explicitly_started: Arc<RwLock<HashSet<ServerKey>>>,
     pub(crate) state: Arc<AsyncMutex<ManagerState>>,
     spawn_gate: AsyncMutex<()>,
@@ -43,6 +45,7 @@ impl LspManager {
             overrides: RwLock::new(overrides),
             disabled_servers: RwLock::new(disabled_servers),
             project_opt_ins: RwLock::new(HashSet::new()),
+            shown_workspaces: RwLock::default(),
             explicitly_started: Arc::new(RwLock::new(HashSet::new())),
             state: Arc::new(AsyncMutex::new(ManagerState {
                 servers: HashMap::new(),
@@ -248,10 +251,22 @@ impl LspManager {
         if let Some(client) = self.take_live_or_evict_dead(key, user_initiated).await {
             return Ok(client);
         }
-        let (program, args, init_options) = self.resolve_launch(key.server_id)?;
+        let project_allowed = self.is_project_tool_enabled(&key.workspace_root, key.server_id);
+        let mut launch = self.resolve_launch(key.server_id)?;
+        if runs_project_code(key.server_id) && !project_allowed {
+            limit_launch(&mut launch, key).await?;
+        }
         self.evict_lru_to_capacity().await;
-        self.spawn_and_insert_entry(key, &program, &args, init_options, user_initiated)
-            .await
+        let started = self
+            .spawn_and_insert_entry(key, launch, project_allowed, user_initiated)
+            .await;
+        if let Err(err) = &started {
+            let _ = self.events_tx.send(LspEvent::ServerNotStarted {
+                key: key.clone(),
+                reason: err.to_string(),
+            });
+        }
+        started
     }
 
     async fn take_live_or_evict_dead(
@@ -259,11 +274,14 @@ impl LspManager {
         key: &ServerKey,
         user_initiated: bool,
     ) -> Option<Arc<LspClient>> {
-        let dead = {
+        let project_allowed = self.is_project_tool_enabled(&key.workspace_root, key.server_id);
+        let old = {
             let mut st = self.state.lock().await;
             let seq = self.next_seq();
             let entry = st.servers.get_mut(key)?;
-            if !entry.client.is_closed() {
+            let is_as_allowed =
+                entry.project_allowed == project_allowed || !runs_project_code(key.server_id);
+            if !entry.client.is_closed() && is_as_allowed {
                 entry.last_used_seq = seq;
                 let client = Arc::clone(&entry.client);
                 drop(st);
@@ -272,7 +290,11 @@ impl LspManager {
             }
             st.servers.remove(key)
         };
-        if let Some(entry) = dead {
+        if let Some(entry) = old {
+            if !entry.client.is_closed() {
+                self.stop_entry(key.clone(), entry).await;
+                return None;
+            }
             finish_crashed_entry(
                 key.clone(),
                 entry,

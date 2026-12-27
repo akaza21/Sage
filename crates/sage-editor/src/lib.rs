@@ -13,9 +13,9 @@ mod save_direct;
 mod untitled;
 
 pub use content::{
-    CHUNKED_DISPLAY_LINE_BYTES, LARGE_FILE_DISABLE_HIGHLIGHT_BYTES, LARGE_FILE_MAX_LINE_BYTES,
-    LargeFileProfile, MAX_SAFE_SINGLE_LINE_BYTES, SaveFormatOptions, canonicalize_editor_content,
-    chunk_long_lines_for_display,
+    CHUNKED_DISPLAY_LINE_BYTES, ChunkedText, LARGE_FILE_DISABLE_HIGHLIGHT_BYTES,
+    LARGE_FILE_MAX_LINE_BYTES, LargeFileProfile, MAX_SAFE_SINGLE_LINE_BYTES, SaveFormatOptions,
+    canonicalize_editor_content, chunk_long_lines_for_display,
 };
 pub use document::{
     DiskBaseline, discard_document, open_document, open_document_with_stat, read_disk_baseline,

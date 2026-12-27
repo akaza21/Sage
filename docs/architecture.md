@@ -50,6 +50,7 @@ crates/
   sage-remote-transport/  Client transport mux, SSH ControlMaster, Tailscale Serve WSS, binary bootstrap, and loopback-only SOCKS5 preview proxy
   sage-acp-protocol/      Normalized ACP wire contracts, capabilities, lifecycle DTOs
   sage-editor/            Documents, filesystem saves, and workspace replacement
+  sage-lsp/               Language servers and linters: catalog, stdio client, lifecycle, diagnostics, verified downloads
   sage-terminal/          PTY lifecycle, ConPTY/Unix backends, and bounded output
   sage-ui-model/          Pure-Rust view models built from stored chats
   sage-harness-catalog/   The agents Sage knows and how they are found
@@ -81,7 +82,7 @@ docs/                     Architecture notes, render contracts, engineering spec
 - **Durable Truth in Rust & SQLite:** Projects, multi-root resource identities, sessions, turns, transcripts, file snapshots, dirty-buffer recovery, settings, and provider usage ledgers persist in SQLite (WAL) owned by Rust.
 - **Editor Settings:** `settings.db` holds the person's own values (`editor_settings`) and those of a project (`project_editor_settings`), which win while that project is open and for its files. Both are set only in Sage; files inside a project cannot change them. Removing a project from Sage removes its values.
 - **Unsaved Editor Text:** While a file is not saved, `keep_unsaved_text` writes its text to `editor_buffers` in `sage.db`, one second after the last key and at least every five seconds, in the background and in turn with saves. When Sage stops by itself, the file opens with that text at the next start, not saved, also when its tab was lost; if the file changed on disk meanwhile, the bar asks which text to keep. The copy goes away after a save, an undo to the saved text, `Don't Save`, a reload from disk, or quitting without saving. Each project keeps at most 12 files of `4 MiB`; a file over that is named once in a notice. Read-only files are not copied, and a copy nobody touched for 90 days is removed at the start. A file without a place yet is a `ResourceRef::untitled` whose path no file can have. Its text lives only in `editor_buffers`, is written once more while Sage quits, counts in the same limits, and is not removed after 90 days; quitting asks about it only when it could not be written.
-- **Unsent Work:** Unsent text, attachments, context chips and queued messages of each chat are saved in `settings.db` (`unsent_work`, one row for each) about one second after a change, in the background and on a connection of its own, and once more when Sage quits. They return to their chats at the next start, a queued message with the access mode it was written with, text on Now with the project and agent chosen for it, and a chat that has not started with its agent. When that project or agent is gone, the composer says so and sends nothing until another one is chosen. Rows of chats that are no longer in `sage.db` are dropped. A mark written in the background just before a prompt goes out, compared with the chat's turns at the next start, keeps text the agent already has from coming back. Rows over `1 MiB` are kept only while the table stays under `64 MiB`. What is not kept is told once in a notice and saved later when there is room.
+- **Unsent Work:** Unsent text, attachments, context chips and queued messages of each chat are saved in `settings.db` (`unsent_work`, one row for each) about one second after a change, in the background and on a connection of its own, and once more when Sage quits. They return to their chats at the next start, a queued message with the access mode it was written with, text on Now with the project and agent chosen for it, and a chat that has not started with its agent. A message that could not be sent keeps its error too, so its thread stays in the Inbox. When that project or agent is gone, the composer says so and sends nothing until another one is chosen. Rows of chats that are no longer in `sage.db` are dropped. A mark written in the background just before a prompt goes out, compared with the chat's turns at the next start, keeps text the agent already has from coming back. Rows over `1 MiB` are kept only while the table stays under `64 MiB`. What is not kept is told once in a notice and saved later when there is room.
 - **Disposable UI:** Views read bounded projections through `BackendRuntime` and reload them on `BackendEvent`. Work that can take time runs in the background, and nothing a view holds has to survive it.
 
 ## 4. ACP-First Agent Harness Runtime
@@ -117,6 +118,16 @@ docs/                     Architecture notes, render contracts, engineering spec
   - Lists are strictly capped: Explorer (**500**), Search matches (**500**), Git changes (**300**).
   - Worktrees are optional and never replace the project model.
   - Queues, protocol frames, terminal buffers, transcripts, and config options are all statically bounded.
+
+### Language Servers & Linters (`sage-lsp`)
+
+- **Catalog:** vtsls, oxlint and Biome (TypeScript, JavaScript; Biome also JSON and CSS), rust-analyzer and `cargo clippy` (Rust), Ruff and basedpyright (Python), gopls (Go). They work on local projects only, not on remote hosts.
+- **Modes (`editor.lsp.mode`):** `off` runs nothing. `lintOnly` runs linters on save. `onDemand`, the default, starts a server when you ask for it. `auto` starts servers when a file opens.
+- **Installs:** oxlint, Biome, rust-analyzer and Ruff can be downloaded from their GitHub releases over HTTPS, from an allowlist of hosts. A download is kept only when its SHA-256 matches the published one. For the others Sage shows how to install them.
+- **Start failures:** rust-analyzer is asked for its version before it counts as installed, because rustup leaves a program behind that cannot run. When a server stops while starting, its last error lines are shown.
+- **Lifetime:** at most 3 servers run at once, and the least recently used one makes room. A server stops 3 minutes after its last file was closed or its project was last shown, and 2 minutes after the Editor was left.
+- **Project code:** rust-analyzer starts without build scripts, procedural macros, check on save, and the project's own compiler wrapper. `cargo clippy` does not run. Allowing a project lifts both limits for that project until Sage closes.
+- **Problems panel:** server and linter findings share one bounded store per file and project.
 
 ## 6. Remote Hosts (`sage-host`)
 

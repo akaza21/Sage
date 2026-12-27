@@ -1,6 +1,6 @@
 use sage_core::error::{AppError, AppResult};
 
-use crate::{GitProcessPolicy, branches, budget, remote_transport};
+use crate::{GitProcessPolicy, branches, budget, public_error, remote_transport};
 use sage_workspace::Workspace;
 
 const MAX_GIT_PULL_OUTPUT_BYTES: usize = 64 * 1024;
@@ -26,7 +26,8 @@ pub(crate) async fn pull_fast_forward_with_policy(
     )
     .await?;
     remote_transport::ensure_remote_transport_success(workspace, Err(&branch), false, &output)
-        .await?;
+        .await
+        .map_err(public_error::unreachable_remote)?;
     let status = crate::status(workspace).await?;
     if status.behind == 0 {
         return Ok(());

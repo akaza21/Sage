@@ -29,7 +29,7 @@ impl LspRuntime {
         let custom = self.server_override(id).0;
         let installed = resolve_installed_pair(id, &self.paths, custom.as_deref());
         update_snapshot(&self.snapshot, |snap| {
-            snap.installed.insert(id, installed);
+            snap.set_installed(id, installed);
         });
         let _ = self.events_tx.send(LspRuntimeEvent::OverridesChanged);
         Ok(())
@@ -148,7 +148,7 @@ fn run_install_blocking(
     let res = work(paths, cancel, &mut emit).map_err(|err| err.to_string());
     let installed = resolve_installed_pair(id, paths, custom_path);
     update_snapshot(snapshot, |s| {
-        s.installed.insert(id, installed);
+        s.set_installed(id, installed);
         if let Some(st) = s.downloads.get_mut(&id) {
             (st.downloading, st.error) = (false, res.as_ref().err().cloned());
         }

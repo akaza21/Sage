@@ -232,7 +232,7 @@ define_catalog! {
     Vtsls: "vtsls", Lsp, false, TS_LANGS, TS_EXTS, "vtsls", &["--stdio"], &[], InstallMethod::NpmPackage { package: "@vtsls/language-server", bin_name: "vtsls" };
     Oxlint: "oxlint", Linter, false, TS_LANGS, TS_EXTS, "oxlint", &[], &["--format=json"], InstallMethod::GithubReleaseArchive { repo: "oxc-project/oxc", archive: DEFAULT_ARCHIVE_COMPRESSED };
     Biome: "Biome", Linter, false, BIOME_LANGS, BIOME_EXTS, "biome", &[], &["lint", "--reporter=json"], InstallMethod::GithubReleaseArchive { repo: "biomejs/biome", archive: ArchiveFormat::Raw };
-    RustAnalyzer: "rust-analyzer", Lsp, false, &["rust"], &["rs"], "rust-analyzer", &[], &[], InstallMethod::GithubReleaseArchive { repo: "rust-lang/rust-analyzer", archive: DEFAULT_RA_ARCHIVE };
+    RustAnalyzer: "rust-analyzer", Lsp, true, &["rust"], &["rs"], "rust-analyzer", &[], &[], InstallMethod::GithubReleaseArchive { repo: "rust-lang/rust-analyzer", archive: DEFAULT_RA_ARCHIVE };
     CargoClippy: "cargo clippy", Linter, true, &["rust"], &["rs"], "cargo", &[], &["clippy", "--message-format=json", "--quiet"], InstallMethod::CargoBuiltin;
     Ruff: "Ruff", Both, false, &["python"], &["py", "pyi"], "ruff", &["server"], &["check", "--output-format=json", "--quiet"], InstallMethod::GithubReleaseArchive { repo: "astral-sh/ruff", archive: DEFAULT_ARCHIVE_COMPRESSED };
     Basedpyright: "basedpyright", Lsp, false, &["python"], &["py", "pyi"], "basedpyright-langserver", &["--stdio"], &[], InstallMethod::PipPackage { package: "basedpyright" };
