@@ -215,7 +215,7 @@ impl GitRailState {
         ));
         let is_cut = is_root_truncated(root);
         if is_cut && !root.changes.is_empty() {
-            section = section.child(render_truncated_cap_strip(p));
+            section = section.child(render_truncated_cap_strip(root.changes.len(), p));
         }
 
         let parts = partition_root_changes(&root.changes);

@@ -23,7 +23,6 @@ use crate::ui::first_click;
 use super::git_rules::{ExclusiveSequence, Resolution, Transport, has_staged_changes};
 use super::rail::EditorRail;
 use super::rail_git::GitRailState;
-use super::rail_git_tree::is_root_truncated;
 
 #[derive(Clone)]
 pub(super) enum Question {
@@ -82,9 +81,6 @@ impl Question {
                         format!("Add the staged files to “{last}” and give it the new message?")
                     }
                     (true, false) => format!("Add the staged files to “{last}”?"),
-                    (false, _) if is_root_truncated(root) => format!(
-                        "Give “{last}” the new message? Staged files that are not listed go in too."
-                    ),
                     (false, _) => format!("Give “{last}” the new message?"),
                 };
                 format!("{change} The commit as it is now is lost.")

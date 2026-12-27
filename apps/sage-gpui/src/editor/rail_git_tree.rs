@@ -230,6 +230,6 @@ pub fn format_right_pane_changes_count(count: usize, cap: usize, truncated: bool
     format!("({})", format_capped_count(count, cap, truncated))
 }
 
-pub fn truncated_cap_banner_text(cap: usize) -> String {
-    format!("Showing {cap} changes · the filter searches only these")
+pub fn truncated_cap_banner_text(shown: usize) -> String {
+    format!("Showing {shown} changes · the filter searches only these")
 }
