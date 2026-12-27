@@ -521,6 +521,29 @@ fn contract_on_demand_single_server_start_keeps_other_tabs_unspawned() {
         live.len() == 1 && live[0].key.server_id == Srv::Vtsls && live[0].open_documents == 1
     });
     assert!(!has_live(&u.2, Srv::Basedpyright, None));
+
+    let win = u.5.window_handle();
+    let ev = win
+        .downcast::<WorkbenchView>()
+        .unwrap()
+        .read_with(&u.5, |v, _| v.editor_view().clone())
+        .unwrap();
+    u.4.update(&mut u.5, |s, cx| {
+        s.window_mode = WinMode::Surface;
+        cx.notify();
+    });
+    ev.update(&mut u.5, |e, cx| e.sleep_clean_views(cx));
+    u.wait_live("sleep closes open doc on vtsls", Srv::Vtsls, Some(0));
+    u.4.update(&mut u.5, |s, cx| {
+        s.window_mode = WinMode::Editor;
+        cx.notify();
+    });
+    u.wait_live(
+        "returning to editor re-opens doc on live vtsls in OnDemand",
+        Srv::Vtsls,
+        Some(1),
+    );
+    assert!(!has_live(&u.2, Srv::Basedpyright, None));
 }
 
 fn contract_utf16_astral_positions_and_squiggles() {

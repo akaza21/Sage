@@ -109,11 +109,20 @@ impl LspDocStream {
             lock(&self.inner).target = Some(t);
             return;
         }
+        let server_live = mode.allows_on_demand()
+            && self
+                .rt
+                .lsp()
+                .live_servers_sync()
+                .iter()
+                .any(|info| info.key == ServerKey::new(&t.workspace_root, t.server_id));
         let (open, reload_sync) = {
             let mut st = lock(&self.inner);
             st.target = Some(t.clone());
             let same = prev.as_ref() == Some(&t);
-            let open = (user || mode.allows_auto_start()) && !(st.opened && same) && !st.opening;
+            let open = (user || mode.allows_auto_start() || server_live)
+                && !(st.opened && same)
+                && !st.opening;
             let reload_sync = same
                 && ((st.opened && (st.pending.is_some() || st.synced.as_ref() != Some(rope)))
                     || st.opening);

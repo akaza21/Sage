@@ -20,7 +20,7 @@ use crate::editor::symbols::lsp_bridge::{ProblemRow, build_problem_rows, spawn_l
 use crate::runtime::{LspRuntime, MAX_GIT_CHANGES, ProblemScopeFilter, ProblemSeverityFilter};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
-use crate::ui::{panel_icon_button, words};
+use crate::ui::{Labeled as _, panel_icon_button, words};
 
 #[derive(Debug, Clone)]
 pub(crate) enum ProblemsEvent {
@@ -184,12 +184,15 @@ impl ProblemsPanel {
             .as_ref()
             .map(|p| p.id.clone());
         let (res, line, col) = (row.resource.clone(), row.line, row.col);
+        let msg = single_line_message(&row.stored.diagnostic.message);
         h_flex()
             .id(("problem-row", idx))
             .debug_selector(move || format!("problem-row-{idx}"))
             .role(Role::Button)
+            .labeled(format!("{msg} ({}:{line}:{col})", row.display_path))
             .w_full()
-            .min_h(px(36.0))
+            .h(px(40.0))
+            .overflow_hidden()
             .px(px(10.0))
             .py(px(4.0))
             .gap(px(8.0))
@@ -219,12 +222,10 @@ impl ProblemsPanel {
                     .min_w_0()
                     .gap(px(1.0))
                     .child(
-                        words(
-                            12.5,
-                            pal.text_primary,
-                            row.stored.diagnostic.message.clone(),
-                        )
-                        .truncate(),
+                        words(12.5, pal.text_primary, msg)
+                            .whitespace_nowrap()
+                            .overflow_hidden()
+                            .text_ellipsis(),
                     )
                     .child(
                         h_flex()
@@ -258,6 +259,7 @@ impl ProblemsPanel {
             .id(id)
             .debug_selector(move || id.to_owned())
             .role(Role::Button)
+            .labeled(label)
             .h(px(20.0))
             .px(px(7.0))
             .flex()
@@ -362,6 +364,10 @@ impl Render for ProblemsPanel {
             )
             .child(body)
     }
+}
+
+fn single_line_message(message: &str) -> String {
+    message.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn active_file_uri_key(st: &WorkbenchState) -> Option<String> {
