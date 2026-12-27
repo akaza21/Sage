@@ -54,7 +54,7 @@ impl ThreadList {
         self.error.as_deref()
     }
 
-    pub(super) fn row_of_chat(&self, chat_id: &str) -> Option<&Arc<ThreadRow>> {
+    pub(in crate::state) fn row_of_chat(&self, chat_id: &str) -> Option<&Arc<ThreadRow>> {
         self.rows
             .iter()
             .find(|row| row.chat_ids.iter().any(|id| id == chat_id))

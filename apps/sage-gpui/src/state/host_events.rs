@@ -10,7 +10,7 @@ use gpui::Context;
 use sage_host_protocol::event::{
     HostEvent, HostEventEnvelope, WireArtifactChange, WireArtifactsNotice,
 };
-use sage_host_protocol::id::{HostId, HostInstanceId};
+use sage_host_protocol::id::HostId;
 
 use self::map::{is_host_only_event, map_host_event_to_backend};
 use super::WorkbenchState;
@@ -208,43 +208,11 @@ impl WorkbenchState {
         }
     }
 
-    fn refresh_background_remote_thread(
+    pub(super) fn schedule_background_host_rail_refresh(
         &mut self,
-        iid: HostInstanceId,
-        project_id: String,
-        chat_id: String,
+        host_id: HostId,
         cx: &mut Context<Self>,
     ) {
-        let known_thread_id = self.hosts.cached_threads.get(&iid).and_then(|rows| {
-            rows.iter()
-                .find(|r| r.thread.thread_id == chat_id || r.chat_ids.iter().any(|c| c == &chat_id))
-                .map(|r| r.thread.thread_id.clone())
-        });
-        let Some(thread_id) = known_thread_id else {
-            self.spawn_remote_resync(iid, cx);
-            return;
-        };
-        let rt = self.runtime.clone();
-        cx.spawn(async move |this, cx| {
-            let Ok(members) = rt
-                .load_thread_members_on_host(HostId::Remote(iid), &project_id, vec![thread_id])
-                .await
-            else {
-                return;
-            };
-            let _ = this.update(cx, |s, cx| {
-                if s.update_cached_remote_thread_members(iid, &members) {
-                    s.async_refresh.threads.all_changed();
-                    s.ensure_thread_list(cx);
-                    s.schedule_background_host_rail_refresh(HostId::Remote(iid), cx);
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-    }
-
-    fn schedule_background_host_rail_refresh(&mut self, host_id: HostId, cx: &mut Context<Self>) {
         let min_interval = super::async_refresh::RAIL_REFRESH_MIN_INTERVAL;
         let slot = self
             .async_refresh
@@ -252,6 +220,7 @@ impl WorkbenchState {
             .entry(host_id)
             .or_default();
         if slot.in_flight {
+            slot.changed_during_read = true;
             return;
         }
         let elapsed = slot.last.map(|t| t.elapsed()).unwrap_or(min_interval);
@@ -281,6 +250,7 @@ impl WorkbenchState {
             .entry(host_id)
             .or_default();
         if slot.in_flight {
+            slot.changed_during_read = true;
             return;
         }
         slot.in_flight = true;
@@ -300,10 +270,12 @@ impl WorkbenchState {
                 rt.bootstrap_on_host(host_id).await.ok()
             };
             let _ = this.update(cx, |s, cx| {
+                let mut changed = false;
                 if let Some(slot) = s.async_refresh.bg_rail_refresh.get_mut(&host_id) {
                     slot.in_flight = false;
                     slot.task = None;
                     slot.last = Some(std::time::Instant::now());
+                    changed = std::mem::take(&mut slot.changed_during_read);
                 }
                 if s.active_host_id() == host_id {
                     return;
@@ -324,6 +296,9 @@ impl WorkbenchState {
                 }
                 s.async_refresh.threads.all_changed();
                 s.ensure_thread_list(cx);
+                if changed {
+                    s.schedule_background_host_rail_refresh(host_id, cx);
+                }
                 cx.notify();
             });
         }));

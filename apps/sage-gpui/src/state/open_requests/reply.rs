@@ -13,6 +13,14 @@ impl WorkbenchState {
         prompt: String,
         cx: &mut Context<Self>,
     ) {
+        if self.lost_agent_of_loaded_chat(chat_id) {
+            self.push_toast(
+                self.agent_missing_message(self.host_id_for_chat(chat_id)),
+                true,
+            );
+            self.keep_unsent_text(chat_id.to_owned(), prompt, cx);
+            return;
+        }
         let plan_mode = self.composer_plan_modes.get(chat_id) == Some(&true);
         let idle = self
             .chat_pages
@@ -81,6 +89,8 @@ impl WorkbenchState {
         if !self.chat_selections.contains_key(chat_id) {
             let selection = self.selection_from_page(page, true);
             let Some(selection) = selection.filter(|s| s.harness_id.is_some()) else {
+                let message = self.agent_missing_message(self.host_id_for_chat(chat_id));
+                self.push_toast(message, true);
                 return false;
             };
             self.insert_chat_selection(chat_id.to_owned(), selection);

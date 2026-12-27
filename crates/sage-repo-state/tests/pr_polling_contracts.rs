@@ -27,7 +27,7 @@ use std::{env, fs, io::Write, path::PathBuf};
 fn main() {
     let dir = PathBuf::from(env::var_os("GH_CONFIG_DIR").unwrap());
     let args: Vec<String> = env::args().skip(1).collect();
-    let _ = writeln!(fs::OpenOptions::new().create(true).append(true).open(dir.join("calls.log")).unwrap(), "{}", args.join(" "));
+    fs::OpenOptions::new().create(true).append(true).open(dir.join("calls.log")).unwrap().write_all(format!("{}\n", args.join(" ")).as_bytes()).unwrap();
     let ok = fs::read_to_string(dir.join("auth.txt")).unwrap_or_default().trim() == "ok";
     match args.first().map(String::as_str) {
         Some("--version") => println!("gh version 2.70.0"),
