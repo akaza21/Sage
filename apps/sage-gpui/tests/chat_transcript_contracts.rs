@@ -3092,12 +3092,17 @@ fn commands_and_tools_named_in_any_language_are_shown(cx: &mut TestAppContext) {
             output_summary: None,
         };
         let said = vec![(None, says(TextRole::User, "Go on")), (None, tool)];
-        let shown = turn(&page, 1, TurnState::Completed, said);
-        page.turns = BoundedVec::new("turns", vec![shown]).unwrap();
+        let shown = turn(&page, 2, TurnState::Completed, said);
+        let long = says(TextRole::Assistant, &"A line\n\n".repeat(60));
+        let older = turn(&page, 1, TurnState::Completed, vec![(None, long)]);
+        page.turns = BoundedVec::new("turns", vec![shown, older]).unwrap();
         let (_, vcx) = show_chat(cx, rt, page);
-        click(vcx, "turn-work-hdr:closed:Worked for 3s · 1 action");
+        let closed = "turn-work-hdr:closed:Worked for 3s · 1 action";
+        let before = vcx.debug_bounds(closed).unwrap();
+        click(vcx, closed);
+        settle(vcx);
         let opened = vcx.debug_bounds("turn-work-hdr:open:Worked for 3s · 1 action");
-        assert!(opened.is_some());
+        assert_eq!(opened, Some(before), "the header stays under the pointer");
     }
 }
 

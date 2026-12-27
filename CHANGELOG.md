@@ -115,6 +115,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Opening or closing "Worked for", a command group or a list of files keeps the row under the pointer. Before, at the end of a chat, a second click could land on something else.
 - `Alt+Left` and `Alt+Right` in the browser go back and forward on the page. Before, they left the chat.
 - `Ctrl/Cmd` with `+`, `-` and `0` zoom the page in the browser.
 - A web address that cannot be reached keeps Sage's error page when you zoom, and a click beside the address goes into the address bar.

@@ -49,7 +49,7 @@ impl WorkbenchState {
             || self.has_live_turn(chat_id)
     }
 
-    pub(super) fn has_live_turn(&self, chat_id: &str) -> bool {
+    pub(crate) fn has_live_turn(&self, chat_id: &str) -> bool {
         self.chat_pages
             .get(chat_id)
             .is_some_and(|l| l.view.cancellable_turn_id.is_some())

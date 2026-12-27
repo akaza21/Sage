@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui::{
-    Div, Entity, Hsla, InteractiveElement as _, ParentElement as _, SharedString, Stateful,
+    App, Div, Entity, Hsla, InteractiveElement as _, ParentElement as _, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, px,
 };
 use gpui_component::h_flex;
@@ -56,9 +56,19 @@ pub(super) fn folds(
         .on_click(move |_, _, cx| {
             pane.update(cx, |pane, cx| {
                 fold(pane, &key);
+                pane.keep_header_in_place(cx);
                 cx.notify();
             });
         })
+}
+
+impl ChatPane {
+    fn keep_header_in_place(&mut self, cx: &App) {
+        let chat = self.last_chat_id.as_deref();
+        if chat.is_none_or(|chat| !self.state.read(cx).has_live_turn(chat)) {
+            self.stop_following();
+        }
+    }
 }
 
 /// `content` below its header, with a line at its side.
