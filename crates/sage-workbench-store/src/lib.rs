@@ -140,6 +140,7 @@ pub use settings_store::review_snapshots::{
     MarkReviewedResult, ReviewCheckpoint, ReviewSnapshotFile, ReviewSnapshotFileInput,
     TurnFileEditPair, compute_changes_since_last_review, content_sha256_hex,
 };
+pub use settings_store::right_pane_tabs::{RightPaneTab, RightPaneTabs};
 pub use settings_store::saved_thread_views::SavedThreadView;
 pub use settings_store::sidebar_enrichment::{SidebarEnrichment, ThreadOrder};
 pub use settings_store::surface_preferences::SurfacePreferences;

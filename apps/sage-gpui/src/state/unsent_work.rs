@@ -164,10 +164,19 @@ impl WorkbenchState {
             let write = this.update(cx, |state, cx| {
                 state.async_refresh.unsent.save_scheduled = false;
                 state.list_unsent_drafts(cx);
-                state.queue_unsent_changes()
+                [
+                    state.queue_unsent_changes(),
+                    state.right_pane_tabs_to_keep(),
+                ]
             });
-            let Ok(Some(write)) = write else { return };
-            cx.background_spawn(async move { write() }).await;
+            let Ok(writes) = write else { return };
+            if writes.iter().all(Option::is_none) {
+                return;
+            }
+            cx.background_spawn(
+                async move { writes.into_iter().flatten().for_each(|write| write()) },
+            )
+            .await;
             let _ = this.update(cx, |state, cx| {
                 if state.note_not_kept() {
                     cx.notify();
@@ -192,6 +201,9 @@ impl WorkbenchState {
     pub fn save_unsent_work_now(&mut self) {
         self.queue_unsent_changes();
         self.write_waiting()();
+        if let Some(write) = self.right_pane_tabs_to_keep() {
+            write();
+        }
     }
 
     fn write_waiting(&self) -> SaveFirst {
