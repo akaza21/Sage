@@ -105,16 +105,6 @@ fn is_text_role(item: &ItemProjection, expected: TextRole) -> bool {
     matches!(item.content, ItemContent::Text { role, .. } if role == expected)
 }
 
-fn is_commentary(item: &ItemProjection) -> bool {
-    matches!(
-        item.content,
-        ItemContent::Text {
-            phase: Some(TextPhase::Commentary),
-            ..
-        }
-    )
-}
-
 pub fn is_user_prompt(item: &ItemProjection) -> bool {
     is_text_role(item, TextRole::User) || matches!(item.content, ItemContent::UserPrompt { .. })
 }
@@ -235,13 +225,12 @@ pub(crate) fn project_turn(
         }
     }
 
-    let answer_in_progress = chrono
-        .last()
-        .copied()
-        .filter(|item| !terminal && !is_commentary(item));
-    let final_answer = tail_item
-        .or(answer_in_progress)
-        .filter(|item| is_text_role(item, TextRole::Assistant));
+    let is_answer = |item: &&ItemProjection| {
+        matches!(&item.content, ItemContent::Text { role: TextRole::Assistant, phase, .. }
+            if terminal || *phase != Some(TextPhase::Commentary))
+    };
+    let last_item = tail_item.or(chrono.last().copied().filter(|_| !terminal));
+    let final_answer = last_item.filter(is_answer);
     let failure_item = items
         .iter()
         .rfind(|i| failed && matches!(i.content, ItemContent::Error { kind: None, .. }));
