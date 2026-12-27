@@ -221,6 +221,8 @@ pub fn classify_lsp_event(
         LspRuntimeEvent::Lsp(_)
             | LspRuntimeEvent::LintUpdated(..)
             | LspRuntimeEvent::ServerError(..)
+            | LspRuntimeEvent::DownloadProgress(..)
+            | LspRuntimeEvent::DownloadFinished(..)
             | LspRuntimeEvent::OverridesChanged
     );
     let mut syms = false;

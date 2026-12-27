@@ -304,10 +304,10 @@ impl super::AcpService {
             .ok()
             .and_then(|mut pending| pending.remove(request_id));
         let _ =
-            self.transition_browser_permission(owner, request_id, BrowserPermissionChoice::Deny);
+            self.advance_browser_permission(owner, request_id, &[ServerRequestState::Cancelled]);
     }
 
-    pub(super) fn transition_browser_permission(
+    fn transition_browser_permission(
         &self,
         owner: &BrowserPermissionOwner,
         request_id: &SageServerRequestId,
@@ -329,6 +329,15 @@ impl super::AcpService {
                 ServerRequestState::ResolvedAllowed,
             ],
         };
+        self.advance_browser_permission(owner, request_id, states)
+    }
+
+    fn advance_browser_permission(
+        &self,
+        owner: &BrowserPermissionOwner,
+        request_id: &SageServerRequestId,
+        states: &[ServerRequestState],
+    ) -> Result<(), sage_acp_runtime::HostError> {
         for state in states {
             let now = sage_core::time::now_millis();
             self.journal

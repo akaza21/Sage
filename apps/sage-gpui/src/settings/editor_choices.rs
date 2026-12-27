@@ -361,7 +361,7 @@ pub(super) fn lsp_badge_meta(
     entry: &crate::runtime::LspCatalogEntry,
     palette: crate::theme::SagePalette,
 ) -> (String, gpui::Hsla, gpui::Hsla) {
-    if entry.download.as_ref().is_some_and(|d| d.downloading) {
+    if entry.is_installing() {
         (
             "Downloading…".into(),
             palette.accent_surface,
@@ -400,9 +400,9 @@ pub(super) fn lsp_badge_meta(
             palette.row_selected,
             palette.text_secondary,
         )
-    } else if entry.start_error.is_some() {
+    } else if entry.start_error.is_some() && !entry.is_missing() {
         ("Won't start".into(), palette.row_selected, palette.danger)
-    } else if entry.installed_path.is_some() {
+    } else if !entry.is_missing() {
         (
             "Installed".into(),
             palette.accent_surface,

@@ -434,6 +434,15 @@ fn chat_turn_composer_and_editor_review_contracts() {
             .unwrap()
             .contains("101 of 100 KB")
     );
+    let long_text = CI {
+        typed_bytes: MAX_EFFECTIVE_PROMPT_BYTES + 1,
+        ..big
+    };
+    let advice = project_composer_view(&long_text).disabled_reason.unwrap();
+    assert!(
+        advice.contains("in the project and name it with @"),
+        "{advice}"
+    );
     let no_p = CI {
         session_can_prompt: false,
         ..base

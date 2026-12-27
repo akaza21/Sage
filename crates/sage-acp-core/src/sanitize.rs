@@ -40,11 +40,6 @@ const MAX_REDACTED_OUTPUT: usize =
 
 fn checked_output(input: &str) -> Result<std::borrow::Cow<'_, str>, ContractError> {
     let maximum = LIMITS.wire.frame_bytes as usize;
-    if input.contains('\0') {
-        return Err(ContractError::ForbiddenContent {
-            field: "toolOutput",
-        });
-    }
     if input.len() > maximum {
         return Err(ContractError::InvalidLength {
             field: "toolOutput",
@@ -87,8 +82,8 @@ pub fn bounded_redacted_output(input: &str, cap: usize) -> String {
     if cap == 0 || input.is_empty() {
         return String::new();
     }
-    let raw = clip_utf8(input, LIMITS.wire.frame_bytes as usize).replace('\0', " ");
-    let clean = neutralized(&raw, false);
+    let raw = clip_utf8(input, LIMITS.wire.frame_bytes as usize);
+    let clean = neutralized(raw, false);
     let maximum = clean.len().saturating_mul(COMMAND_OUTPUT_REDACTION_BYTES);
     let redacted = redact("toolOutput", &clean, maximum, Mode::CommandOutput)
         .unwrap_or_else(|_| "[redacted]".to_owned());

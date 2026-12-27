@@ -54,6 +54,8 @@ pub struct ComposerAvailabilityInput {
     pub session_can_steer: bool,
     #[serde(default)]
     pub effective_prompt_bytes: usize,
+    #[serde(default)]
+    pub typed_bytes: usize,
     #[serde(default = "default_true")]
     pub has_prompt_content: bool,
 }
@@ -77,6 +79,7 @@ impl Default for ComposerAvailabilityInput {
             session_can_prompt: true,
             session_can_steer: false,
             effective_prompt_bytes: 0,
+            typed_bytes: 0,
             has_prompt_content: true,
         }
     }
@@ -183,6 +186,13 @@ fn non_turn_blocker(input: &ComposerAvailabilityInput) -> Option<String> {
     }
     if input.use_native_acp && input.chat_loading {
         return Some(WAIT_LOADING_HISTORY.to_owned());
+    }
+    if input.typed_bytes > MAX_EFFECTIVE_PROMPT_BYTES {
+        let kb = input.typed_bytes.div_ceil(1_000);
+        let max_kb = MAX_EFFECTIVE_PROMPT_BYTES / 1_000;
+        return Some(format!(
+            "This text is too long to send ({kb} of {max_kb} KB). Save it as a file in the project and name it with @."
+        ));
     }
     if input.effective_prompt_bytes > MAX_EFFECTIVE_PROMPT_BYTES {
         let kb = input.effective_prompt_bytes.div_ceil(1_000);

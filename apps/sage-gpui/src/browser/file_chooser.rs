@@ -87,7 +87,11 @@ impl BrowserPane {
             };
             let answer = cx.update(|cx| ask_for_paths(folder, takes_many, title.into(), cx));
             let result = match answer.await {
-                Ok(paths) if paths.is_empty() => return,
+                Ok(paths) if paths.is_empty() => {
+                    cx.background_spawn(async move { tell_cancelled(&bus, &page, field) })
+                        .await;
+                    return;
+                }
                 Ok(paths) => {
                     cx.background_spawn(async move { hand_over(&bus, &page, field, &paths) })
                         .await
@@ -109,4 +113,18 @@ fn hand_over(bus: &CdpPipeBus, page: &str, field: i64, paths: &[PathBuf]) -> Res
     bus.send_command(Some(page), "DOM.setFileInputFiles", params)
         .map(|_| ())
         .map_err(super::chromium::CdpError::into_message)
+}
+
+fn tell_cancelled(bus: &CdpPipeBus, page: &str, field: i64) {
+    let params = json!({ "backendNodeId": field });
+    let Ok(node) = bus.send_command(Some(page), "DOM.resolveNode", params) else {
+        return;
+    };
+    let call = json!({
+        "objectId": node["object"]["objectId"],
+        "functionDeclaration": "function(){this.dispatchEvent(new Event('cancel',{bubbles:true}))}",
+    });
+    let _ = bus.send_command(Some(page), "Runtime.callFunctionOn", call);
+    let object = json!({ "objectId": node["object"]["objectId"] });
+    let _ = bus.send_command(Some(page), "Runtime.releaseObject", object);
 }

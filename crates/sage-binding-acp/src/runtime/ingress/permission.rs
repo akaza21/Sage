@@ -52,6 +52,7 @@ impl StandardAcpRuntime {
                     true,
                     match existing.reply {
                         PermissionReply::AllowAlways => existing.allow_always_option_id.as_deref(),
+                        PermissionReply::Deny => existing.reject_once_option_id.as_deref(),
                         _ => existing.allow_once_option_id.as_deref(),
                     },
                 )?;
@@ -61,6 +62,7 @@ impl StandardAcpRuntime {
         }
         let allow_once_option_id = offered_option_id(&value, "allow_once");
         let allow_always_option_id = offered_option_id(&value, "allow_always");
+        let reject_once_option_id = offered_option_id(&value, "reject_once");
         let active = self.active.as_mut().or_teardown()?;
         let access_mode = active.turn.as_ref().or_teardown()?.access_mode;
         let turn_request_id = active.turn.as_ref().expect("active turn").request_id;
@@ -257,7 +259,10 @@ impl StandardAcpRuntime {
                 &wire_id,
                 reply,
                 false,
-                allow_once_option_id.as_deref(),
+                match reply {
+                    PermissionReply::Deny => reject_once_option_id.as_deref(),
+                    _ => allow_once_option_id.as_deref(),
+                },
             )?]
         };
         self.permissions.insert(
@@ -269,6 +274,7 @@ impl StandardAcpRuntime {
                 wire_id,
                 allow_once_option_id,
                 allow_always_option_id,
+                reject_once_option_id,
                 reply,
                 state: PermissionState::Pending,
                 turn_request_id,

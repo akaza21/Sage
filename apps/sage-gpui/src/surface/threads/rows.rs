@@ -69,7 +69,7 @@ impl ThreadsPage {
                     .flex_shrink_0()
                     .child(status.icon(&palette))
             });
-        row_shell(id, thread.title.clone(), THREAD_ROW_PX, look, cx)
+        row_shell(id, thread.spoken_title.clone(), THREAD_ROW_PX, look, cx)
             .border_b_1()
             .border_color(palette.hairline)
             .map(|row| Self::with_menu(row, id, cx))

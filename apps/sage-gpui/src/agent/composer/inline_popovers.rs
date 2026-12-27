@@ -4,7 +4,7 @@
 
 use gpui::{
     AnyElement, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, prelude::*, px,
+    StatefulInteractiveElement, Styled, div, prelude::*, px, relative,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{IconName, StyledExt as _, v_flex};
@@ -207,7 +207,12 @@ fn render_slash_row(
                 .min_w_0()
                 .truncate(),
         )
-        .children(arg_hint.map(|hint| words(11.5, palette.text_dim, hint).flex_shrink_0()))
+        .children(arg_hint.map(|hint| {
+            words(11.5, palette.text_dim, hint)
+                .flex_shrink_0()
+                .max_w(relative(0.25))
+                .truncate()
+        }))
         .when(show_chevron, |row| {
             row.child(tinted_icon(IconName::ChevronRight, 12.0, palette.text_dim))
         })

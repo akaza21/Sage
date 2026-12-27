@@ -480,6 +480,39 @@ fn remote_browser_mcp_permission_ownership_takeover_disconnect_and_resync_contra
             .contains("ok-snap")
     );
 
+    let unanswered = std::thread::spawn(move || {
+        let ask = json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "snapshotPage", "arguments": {"scope": {"tabId": 7}}}});
+        let answer = send_mcp(&mut client, &mut reader, ask);
+        (client, reader, answer)
+    });
+    let unanswered_id = wait_perm(&engine, &backend, &pid, &cid, &seen_reqs);
+    seen_reqs.insert(unanswered_id.clone());
+    let navigated = BrowserTabSyncEvent::Navigated {
+        tab_id: 7,
+        url: "https://example.com/away".into(),
+        tab_revision: 2,
+    };
+    let moves_on = HostRequest::BrowserTabSync {
+        project_id: pid_t.clone(),
+        chat_id: cid_t.clone(),
+        event: navigated,
+    };
+    call_rpc(&engine, &backend, "c1", moves_on).unwrap();
+    let (mut client, mut reader, answer) = unanswered.join().unwrap();
+    assert_eq!(answer["result"]["isError"], true, "{answer}");
+    let page = HostRequest::LoadChatPage {
+        project_id: pid.clone(),
+        chat_id: cid.clone(),
+        cursor: None,
+    };
+    let HostResponse::ChatPage(page) = call_rpc(&engine, &backend, "c1", page).unwrap() else {
+        panic!("expected ChatPage");
+    };
+    let turns = page.page_json["turns"].as_array().unwrap().iter();
+    let mut items = turns.flat_map(|turn| turn["items"].as_array().unwrap());
+    let request = items.find(|item| item["payload"]["requestId"] == unanswered_id.as_str());
+    assert_eq!(request.unwrap()["payload"]["state"], "cancelled");
+
     // Verify Navigated updates tab_revision + UserControl TakeOver/HandBack + mid-call disconnect -> OutcomeUnknown.
     for event in [
         BrowserTabSyncEvent::Navigated {

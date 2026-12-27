@@ -14,7 +14,7 @@ use sage_domain::resource::ResourceRef;
 use super::ChatSlot;
 use crate::state::WorkbenchState;
 use crate::theme::{SagePalette, active_conversation_width};
-use crate::ui::{Named as _, ghost_icon_button, tinted_icon, words};
+use crate::ui::{KeyboardStop as _, Named as _, ghost_icon_button, tinted_icon, words};
 
 pub(super) fn conversation_column() -> Div {
     div()
@@ -266,6 +266,7 @@ pub(super) fn banner_button(
                 .border_color(palette.hairline_strong)
         })
         .cursor_pointer()
+        .button_stop(label, palette)
         .hover(move |button| button.bg(hover_fill).text_color(hover_color))
         .text_size(px(11.5))
         .text_color(color)

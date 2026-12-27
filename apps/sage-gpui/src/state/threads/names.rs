@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
-use sage_acp_store::OpenRequest;
+use sage_acp_store::{ListedThread, OpenRequest};
 use sage_ui_model::RailSessionStatus;
 
 use super::{ChatWork, SideChat, ThreadRow};
-use crate::shell::display_chat_title;
+use crate::shell::{display_chat_title, named_by_text};
 use crate::state::WorkbenchState;
 use crate::ui::Status;
 
@@ -51,6 +51,20 @@ impl WorkbenchState {
             )
         };
         display_chat_title(self.chat_title(chat_id).or_else(listed).unwrap_or_default())
+    }
+
+    pub(crate) fn listed_title(&self, thread: &ListedThread) -> String {
+        named_by_text(&thread.title, &self.typed_text(&thread.thread_id))
+    }
+
+    pub(crate) fn spoken_title(&self, row: &ThreadRow) -> String {
+        let title = display_chat_title(&row.thread.title);
+        let listed = self.listed_title(&row.thread);
+        if row.rail.is_some() || listed == title {
+            listed
+        } else {
+            format!("{title}, not sent: {listed}")
+        }
     }
 
     pub(crate) fn unsent_side_text(&self, side: &SideChat) -> Option<String> {

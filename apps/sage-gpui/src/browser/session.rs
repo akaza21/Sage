@@ -252,7 +252,9 @@ impl BrowserPane {
             }
             if self.nav_seq == seq {
                 if is_navigation
-                    && (self.nav.loading || matches!(self.surface, EngineSurface::BlankPage))
+                    && (self.nav.loading
+                        || self.is_opening()
+                        || matches!(self.surface, EngineSurface::BlankPage))
                 {
                     let next = self
                         .last_live_frame
@@ -290,7 +292,7 @@ impl BrowserPane {
                     .last_live_frame
                     .as_ref()
                     .is_none_or(|p| p.url != frame.url || p.nav_gen != frame.nav_gen);
-                if meta_changed {
+                if meta_changed && !self.is_opening() {
                     self.apply_live_frame(frame, cx);
                 } else {
                     let title_changed = self

@@ -81,6 +81,7 @@ use self::shell_sig::ShellRenderSig;
 pub(crate) use self::shortcuts::{ChosenKeys, choose_keys, pressed_keys, reset_keys};
 pub use self::shortcuts::{command_bindings_for, load_shortcuts};
 pub use self::titlebar_parts::display_chat_title;
+pub(crate) use self::titlebar_parts::named_by_text;
 pub use crate::browser::keys::{
     BrowserCloseTab, BrowserFindInPage, BrowserFocusAddressBar, BrowserNewTab,
 };

@@ -234,7 +234,7 @@ impl StandardAcpTranslator {
         }
         if track.model.is_none()
             && let Some(raw_model) = output_model_id(update)
-            && let Ok(model) = normalized_label_text::<256>("model", &raw_model.replace('\0', ""))
+            && let Ok(model) = normalized_label_text::<256>("model", raw_model)
         {
             track.model = Some(model);
             changed = true;

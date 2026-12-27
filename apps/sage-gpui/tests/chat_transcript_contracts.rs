@@ -707,6 +707,66 @@ fn a_command_that_cannot_be_shown_is_denied_unless_the_user_chooses(cx: &mut Tes
 }
 
 #[gpui::test]
+fn a_chat_says_when_the_agent_stopped_without_a_word_after_deny(cx: &mut TestAppContext) {
+    let (_folder, rt, mut page) = empty_chat();
+    let request = |answer| {
+        let mut request = asks("request", ToolCategory::Execute, "Run a command");
+        if let ItemContent::PermissionRequest { state, .. } = &mut request {
+            *state = answer;
+        }
+        (None, request)
+    };
+    let says = |role, text: &str| {
+        let text = words(text);
+        (
+            None,
+            ItemContent::Text {
+                role,
+                text,
+                phase: None,
+            },
+        )
+    };
+    let thought = || {
+        let thought = ItemContent::ThoughtSummary {
+            summary: words("The user said no"),
+            duration_ms: None,
+            estimated_tokens: None,
+        };
+        (None, thought)
+    };
+    let denied = || request(ServerRequestState::ResolvedDeclined);
+    let answer = || says(TextRole::Assistant, "I could not run it.");
+    let cases = [
+        (true, TurnState::Completed, vec![denied()]),
+        (
+            true,
+            TurnState::Completed,
+            vec![answer(), denied(), thought()],
+        ),
+        (false, TurnState::Completed, vec![denied(), answer()]),
+        (
+            false,
+            TurnState::Completed,
+            vec![denied(), request(ServerRequestState::ResolvedAllowed)],
+        ),
+        (false, TurnState::Cancelled, vec![denied()]),
+        (false, TurnState::Running, vec![denied()]),
+    ];
+    let turns = cases.map(|(shown, state, items)| (shown, turn(&page, 1, state, items)));
+    page.turns = BoundedVec::new("turns", vec![turns[0].1.clone()]).unwrap();
+    let (state, vcx) = show_chat(cx, rt, page);
+    for (nth, (shown, turn)) in turns.into_iter().enumerate() {
+        update_turns(&state, vcx, vec![turn]);
+        assert_eq!(
+            vcx.debug_bounds("ended-after-denial").is_some(),
+            shown,
+            "case {nth}"
+        );
+    }
+}
+
+#[gpui::test]
 fn only_a_plan_is_reviewed_as_a_plan_and_only_the_users_words_are_shown_as_theirs(
     cx: &mut TestAppContext,
 ) {
@@ -2216,6 +2276,22 @@ fn a_background_command_that_reports_after_later_answers_keeps_the_agent() {
 }
 
 #[test]
+fn an_agent_for_one_folder_says_so_in_a_project_with_two() {
+    let codex = FakeCodex::install();
+    let rt = codex.open_runtime();
+    let project = rt.create_project(&codex.base.join("repo")).unwrap();
+    let project = project.project.unwrap().id;
+    let chat = rt.create_chat(&project).unwrap();
+    let second = codex.base.join("second");
+    std::fs::create_dir(&second).unwrap();
+    rt.engine().add_project_root(&project, &second).unwrap();
+    let mut events = rt.subscribe_runtime_events();
+    send(&rt, &project, &chat, "hello");
+    let error = send_error(&mut events);
+    assert!(error.contains("one folder only"), "{error}");
+}
+
+#[test]
 fn a_message_after_the_agent_stopped_in_the_middle_of_a_turn_continues_the_same_conversation() {
     let codex = FakeCodex::install();
     let rt = codex.open_runtime();
@@ -3436,12 +3512,8 @@ fn an_answer_typed_on_the_card_reaches_the_agent_by_enter_and_by_button(cx: &mut
             let (state, vcx) = show_chat(cx, rt.clone(), page);
             vcx.executor().advance_clock(Duration::from_secs(1));
             settle(vcx);
-            let asks_for_answer = |vcx: &mut VisualTestContext| {
-                state.read_with(vcx, |s, _| {
-                    let mut messages = s.message_list.messages.iter().chain(&s.toasts);
-                    messages.any(|m| m.message.starts_with("Please answer"))
-                })
-            };
+            let asks_for_answer =
+                |vcx: &mut VisualTestContext| vcx.debug_bounds("q-missing-primary").is_some();
             let open = |vcx: &mut VisualTestContext, chat| {
                 state.update(vcx, |s, cx| {
                     s.active_chat_id = chat;
@@ -3453,13 +3525,14 @@ fn an_answer_typed_on_the_card_reaches_the_agent_by_enter_and_by_button(cx: &mut
                 click(vcx, "q-submit-primary");
                 assert!(asks_for_answer(vcx), "an empty answer is not sent");
                 open(vcx, None);
-                assert!(!asks_for_answer(vcx), "the message stays with its chat");
+                assert!(!asks_for_answer(vcx), "the hint stays with its chat");
                 open(vcx, Some(chat.clone()));
                 vcx.executor().advance_clock(Duration::from_secs(1));
             }
             click(vcx, "q-reply");
             vcx.simulate_input("postgres");
             settle(vcx);
+            assert!(!asks_for_answer(vcx), "the hint leaves with the answer");
             if by_button {
                 click(vcx, "q-submit-primary");
             } else {
@@ -3471,8 +3544,6 @@ fn an_answer_typed_on_the_card_reaches_the_agent_by_enter_and_by_button(cx: &mut
             std::thread::sleep(Duration::from_millis(200));
             settle(vcx);
             assert_eq!(codex.rpc_log().matches("postgres").count(), 1, "{mode}");
-            let left = !asks_for_answer(vcx);
-            assert!(left, "the message leaves with the question");
         }
     }
 }

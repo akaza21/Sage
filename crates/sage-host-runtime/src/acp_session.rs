@@ -10,6 +10,7 @@ use sage_acp_service::{AdmittedBindingRecord, BindingProjectRoot};
 use sage_acp_store::{AcpChatPage, SessionProjection};
 use sage_core::error::{AppError, AppResult};
 use sage_host_protocol::event::HostEvent;
+use sage_project::ProjectRootAcquisitionError;
 
 use crate::live_config::{Choice, Offer, choose, offer, wanted, wanted_model};
 use crate::local_engine::LocalHostEngine;
@@ -186,12 +187,14 @@ pub(crate) fn format_activation_error(
     engine.emit(HostEvent::HarnessesUpdated);
     let raw_error = format!("{err:?}");
     let lowered = raw_error.to_ascii_lowercase();
+    let quotes_agent = matches!(err, sage_acp_service::CodexSessionError::AgentEnded { .. });
     let looks_like_auth = ["auth", "sign", "login"]
         .iter()
         .any(|word| lowered.contains(word));
-    if let Some((name, sign_in)) = engine
-        .harness_of(binding_id)
-        .and_then(|h| h.sign_in.map(|sign_in| (h.name, sign_in)))
+    if !quotes_agent
+        && let Some((name, sign_in)) = engine
+            .harness_of(binding_id)
+            .and_then(|h| h.sign_in.map(|sign_in| (h.name, sign_in)))
         && (looks_like_auth
             || sign_in
                 .offered_methods
@@ -233,7 +236,12 @@ impl LocalHostEngine {
             .project_root(self.database(), &roots)
             .map_err(|e| {
                 tracing::warn!(raw_error = ?e, "project root admission failed");
-                invalid_request("Project folder is unavailable. Reopen the project and try again.")
+                match e {
+                    ProjectRootAcquisitionError::SeveralFolders => invalid_request(e),
+                    _ => invalid_request(
+                        "Project folder is unavailable. Reopen the project and try again.",
+                    ),
+                }
             })?;
         Ok((roots, root))
     }

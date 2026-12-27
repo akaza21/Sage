@@ -1,6 +1,7 @@
 use std::{collections::VecDeque, fmt};
 
 use crate::incoming::command_output_token;
+use sage_acp_core::without_zeros;
 use sage_acp_protocol::command_output::{RetainedCommandOutput, retain_command_output};
 use sage_core::limits::{LIMITS, RETAINED_TOOL_OUTPUT_LINES};
 
@@ -183,12 +184,15 @@ impl CommandOutputStream {
             return Ok(());
         }
         let pending = std::mem::take(&mut self.pending);
-        let (replacement, redact_next) = command_output_token(&pending, self.redact_next);
-        if let Err(error) = self.append_safe(replacement) {
-            self.pending = pending;
-            return Err(error);
+        for part in without_zeros(&pending).split_inclusive(' ') {
+            let token = part.trim_end_matches(' ');
+            if !token.is_empty() {
+                let (shown, redact_next) = command_output_token(token, self.redact_next);
+                self.append_safe(shown)?;
+                self.redact_next = redact_next;
+            }
+            self.append_safe(&part[token.len()..])?;
         }
-        self.redact_next = redact_next;
         Ok(())
     }
 

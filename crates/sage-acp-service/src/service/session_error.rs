@@ -38,6 +38,11 @@ pub enum CodexSessionError {
     LaunchFailure(sage_process::error::LaunchError),
     #[error("Codex process launch setup failed: {0:?}")]
     LaunchSetup(CodexLaunchSetupError),
+    #[error("the agent ended while it started ({setup:?}): {said}")]
+    AgentEnded {
+        setup: CodexLaunchSetupError,
+        said: String,
+    },
 }
 
 impl CodexSessionError {
@@ -50,6 +55,17 @@ impl CodexSessionError {
                 Self::LaunchSetup(CodexLaunchSetupError::RunnerStartApprovalBridge)
             }
             _ => Self::LaunchSetup(CodexLaunchSetupError::RuntimeConstruction),
+        }
+    }
+
+    pub(super) fn quoting(self, said: Option<String>) -> Self {
+        match (self, said) {
+            (Self::LaunchSetup(setup), Some(said))
+                if setup != CodexLaunchSetupError::RunnerStartSessionNotFound =>
+            {
+                Self::AgentEnded { setup, said }
+            }
+            (error, _) => error,
         }
     }
 

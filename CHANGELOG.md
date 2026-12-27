@@ -115,7 +115,26 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A command that prints a zero character, as some Windows programs do, no longer cuts off the agent. The output is shown without it.
+- When an agent ends before it can take your message, the error quotes what the agent wrote about it, shortened and without secrets. Before, it only said that the agent could not start.
+- A turn that Claude Code ends with an error shows the reason. Before, it could repeat the answer that already stood above.
+- `Deny` tells Antigravity and OpenCode that only this action was refused, not that the whole turn was stopped. When an agent still ends without a word after it, the chat says so. The action stays refused.
+- A question about the web page that nobody answered in time is shown as cancelled. Before, it was shown as declined.
+- A project with two folders says that Claude Code, Codex and Pi work with one folder only, and names agents that take several. Before, it said that the folder was unavailable.
+- The line "Claude Code's automatic review denied ..." goes away with your next message.
+- An answer that ends while its chat is open is marked as read. Before, the blue dot could stay beside the open chat.
+- Commands in the `/` menu always show their description. Before, a long hint could push it out.
+- Long pasted text shows its end, where the cursor is. Before, the message box stayed at the first lines.
+- A text that is too long to send says so and suggests to save it as a file in the project and name it with `@`. Before, it asked to remove an annotation.
+- Overview names the folder of each branch in a project with several folders, and counts two folders on `main` as two branches.
+- "Only the first 32 are listed" stands under the changed files only when there are more. Before, one large file was enough for such a note.
+- Sign in, Open Settings, Retry, Details, and Copy on a failed turn can be reached with `Tab` and are named for screen readers.
+- Overview says "1 file" for one file, and the theme pictures in Settings keep round corners.
+- The search for threads also finds text in the message box of a chat that was not sent. In Threads, a new thread without a name goes by the first line of that text.
+- When an answer to a question is missing, the card says which one. Before, a message covered the `Submit answer` button for up to 10 seconds.
 - `Choose File` on a web page opens the file window, and the page gets the files you choose. Before, nothing happened.
+- The address bar keeps the address you open while the page before it still changes. Before, it could jump back to the old one.
+- Web page tabs keep their place among the tabs beside a chat after a restart. The recent pages of a new tab stand below its buttons and no longer cover them.
 - Lists and calendars of web pages and HTML artifacts can be seen and clicked. Before, they opened unseen.
 - A terminal that can't start says why, for example that the shell does not exist. Without a `SHELL` setting, Sage takes a shell that the computer has.
 - The tabs beside a chat, such as Changes and Files, come back after a restart.
@@ -138,6 +157,8 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The suggestion list shows no empty box beside it when a suggestion has no description, and its selected row is clear in dark and light.
 - Removing a language server in Settings > Editor > Languages no longer freezes the window while the server stops.
 - After a language server failed to start, the Editor offers to start it again. It offers to install it only when the program is missing or unusable. A project whose Rust toolchain has no rust-analyzer is told so when a Rust file opens, not only at the start.
+- Installing a language server from the Editor's status bar shows how far it is, can be cancelled, and says why when it fails.
+- After rust-analyzer was removed, Settings > Editor > Languages shows it as not installed and offers `Install`, also when rustup's own rust-analyzer is there but missing from the toolchain.
 - Opening a Rust file no longer makes rustup download a missing toolchain, unless you let the project run its own code.
 - Keys pressed while Problems is in front no longer reach the terminal behind it. Output keeps following Git after the panel was closed, and a project first opened behind Output gets its shell when the terminal is shown.
 - A note on a pull request goes to a thread of the open project. Before, it could start work in another project that has the same repository. If only another project has a thread for the pull request, the box names that project before you send.

@@ -1,7 +1,8 @@
 mod browser_pane;
 
 use std::collections::{HashMap, HashSet};
-use std::net::TcpListener;
+use std::io::{Read as _, Write as _};
+use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::sync::{
     Arc, Mutex, PoisonError,
@@ -43,6 +44,23 @@ const PRIMARY: &str = if cfg!(target_os = "macos") {
 } else {
     "ctrl"
 };
+
+#[test]
+fn a_page_request_that_arrives_in_parts_is_answered_whole() {
+    let page = html(&"x".repeat(200_000));
+    let whole = page.clone();
+    let port = serve(move |_, request| {
+        assert!(request.ends_with("\r\n\r\n"), "{request:?}");
+        page.clone()
+    });
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream.write_all(b"GET / HTTP/1.1\r\nHost: ").unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    stream.write_all(b"127.0.0.1\r\n\r\n").unwrap();
+    let mut answered = String::new();
+    stream.read_to_string(&mut answered).unwrap();
+    assert!(answered == whole);
+}
 
 #[test]
 fn hidden_tabs_freeze_and_a_crashed_tab_does_not_restart_in_a_loop() {
@@ -1282,7 +1300,40 @@ fn a_page_that_asks_a_question_goes_on_with_the_answer(cx: &mut TestAppContext) 
     assert!(!shown(vcx, "browser-page-dialog"));
 }
 
-const CHOICES_PAGE: &str = "<title>ready</title><body style='margin:0'><style>select,input{position:absolute;left:20px;width:200px;height:24px}</style><div style='width:600px;height:400px'><select style='top:20px'><option>One<option disabled>Two<optgroup label=More><option>Three<option>Four</optgroup></select><input type=date style='top:60px' value=2026-03-04 min=2026-03-02><input type=file multiple style='top:100px'></div><script>onchange=e=>{const t=e.target;document.title=t.files?[...t.files].map(f=>f.name).join():t.value}</script>";
+#[gpui::test]
+fn a_page_that_stays_because_the_address_was_a_download_can_ask_again(cx: &mut TestAppContext) {
+    let _chromium = claim_shared_chromium(cx);
+    let port = serve(|path, _| match path {
+        "/file" => response(
+            "Content-Disposition: attachment; filename=\"a.txt\"",
+            "hello",
+        ),
+        _ => html("<title>ready</title><script>onclick=()=>confirm('Sure?')</script>"),
+    });
+    let folder = TestTempDir::new("sage-asking-download");
+    let state =
+        cx.new(|_| WorkbenchState::new(BackendRuntime::open_in(folder.to_owned()).unwrap()));
+    let (pane, mut vcx) = open_pane(cx, &state, 1);
+    let vcx = &mut vcx;
+    let page = format!("http://127.0.0.1:{port}/");
+    load(vcx, &pane, &page);
+    wait_for_title(vcx, &pane, "ready");
+    wait_for(vcx, "the page is drawn", |vcx| {
+        shown(vcx, "browser-live-frame")
+    });
+    let asked = |vcx: &mut VisualTestContext| {
+        click(vcx, "browser-live-frame");
+        wait_for(vcx, "the question", |vcx| shown(vcx, "browser-page-dialog"));
+    };
+    asked(vcx);
+    load(vcx, &pane, &format!("{page}file"));
+    wait_for(vcx, "the address of the kept page", |vcx| {
+        pane.read_with(vcx, |pane, _| pane.current_url() == Some(page.as_str()))
+    });
+    asked(vcx);
+}
+
+const CHOICES_PAGE: &str = "<title>ready</title><body style='margin:0'><style>select,input{position:absolute;left:20px;width:200px;height:24px}</style><div style='width:600px;height:400px'><select style='top:20px'><option>One<option disabled>Two<optgroup label=More><option>Three<option>Four</optgroup></select><input type=date style='top:60px' value=2026-03-04 min=2026-03-02><input type=file multiple style='top:100px'></div><script>addEventListener('cancel',()=>document.title='cancelled');onchange=e=>{const t=e.target;document.title=t.files?[...t.files].map(f=>f.name).join():t.value}</script>";
 
 #[gpui::test]
 fn lists_calendars_and_file_windows_of_a_page_open_in_sage(cx: &mut TestAppContext) {
@@ -1341,6 +1392,10 @@ fn lists_calendars_and_file_windows_of_a_page_open_in_sage(cx: &mut TestAppConte
     wait_for_title(vcx, &pane, "2026-03-05");
     picker(vcx, false);
 
+    press(vcx, 60.0, 112.0);
+    wait_for(vcx, "the file window", |vcx| vcx.did_prompt_for_paths());
+    vcx.simulate_path_prompt_response(|_| None);
+    wait_for_title(vcx, &pane, "cancelled");
     press(vcx, 60.0, 112.0);
     wait_for(vcx, "the file window", |vcx| vcx.did_prompt_for_paths());
     vcx.simulate_path_prompt_response(|options| {

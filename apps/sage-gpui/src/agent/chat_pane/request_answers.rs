@@ -22,7 +22,7 @@ pub(super) struct Answering {
     pub(super) picked: Option<Task<()>>,
     pub(super) summary: SummaryBox,
     pub(super) scroll: ScrollHandle,
-    pub(super) missing_answer_message: Option<u64>,
+    pub(super) missing_answer: Option<String>,
 }
 
 impl Answering {

@@ -56,6 +56,7 @@ pub(super) struct PickerAsk {
     pub(super) id: u64,
     pub(super) reply: CommandReply,
     pub(super) since: Instant,
+    pub(super) page: (u64, Option<String>),
 }
 
 pub(super) struct PagePicker {

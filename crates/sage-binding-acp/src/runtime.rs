@@ -121,6 +121,7 @@ struct PermissionIntent {
     wire_id: Value,
     allow_once_option_id: Option<String>,
     allow_always_option_id: Option<String>,
+    reject_once_option_id: Option<String>,
     reply: PermissionReply,
     state: PermissionState,
     turn_request_id: u64,

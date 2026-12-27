@@ -3,7 +3,7 @@ use sage_core::limits::{COMMAND_OUTPUT_REDACTION_BYTES, LIMITS};
 use super::IngressError;
 use sage_acp_core::{
     Mode, hide_piped_secrets, redact_token, rewrite_workspace_command_paths,
-    sanitize_command_summary_with_roots, sanitized_content_output, strict_text,
+    sanitize_command_summary_with_roots, sanitized_content_output, strict_text, without_zeros,
 };
 
 pub(crate) fn sanitize(value: &str) -> String {
@@ -24,7 +24,7 @@ pub(crate) fn sanitized_command_output(value: &str) -> Result<String, IngressErr
         return Err(IngressError::Content);
     }
     sanitize_with_limit(
-        value,
+        &without_zeros(value),
         maximum_input.saturating_mul(COMMAND_OUTPUT_REDACTION_BYTES),
         Mode::CommandOutput,
     )

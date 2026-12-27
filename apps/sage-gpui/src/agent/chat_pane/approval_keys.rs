@@ -29,7 +29,7 @@ impl ChatPane {
                 .zip(self.last_approval_request_id.as_deref())
                 .is_some_and(|(loaded, last)| request_still_unanswered(loaded, last));
             self.answering.picked = None;
-            self.say_what_is_missing(None, cx);
+            self.answering.missing_answer = None;
             let has_new = pending_approval_id.is_some();
             self.approval_shown_at = cx.background_executor().now();
             let own_field_is_empty = self.own_field_is_empty(window, cx);

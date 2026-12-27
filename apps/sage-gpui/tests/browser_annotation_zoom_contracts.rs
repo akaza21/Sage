@@ -443,6 +443,40 @@ fn resizing_never_stretches_the_page_and_clicks_still_hit(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn the_address_being_opened_stays_when_the_page_before_it_changes_its_own(cx: &mut TestAppContext) {
+    let _chromium = claim_shared_chromium(cx);
+    let moved = Arc::new(AtomicBool::new(false));
+    let has_moved = Arc::clone(&moved);
+    let port = serve(move |path, _| {
+        if path == "/slow" {
+            std::thread::sleep(Duration::from_secs(5));
+            return response("Content-Type: text/html", "<title>Slow</title>");
+        }
+        has_moved.fetch_or(path == "/told", Relaxed);
+        response(
+            "Content-Type: text/html",
+            "<title>Old</title><p id='c'></p><script>let n=0;setInterval(()=>{c.textContent=n++},100);\
+             setTimeout(()=>{history.pushState({},'','/moved');document.title='Moved';fetch('/told')},2000)</script>",
+        )
+    });
+    let folder = TestTempDir::new("sage-address-kept");
+    let state =
+        cx.new(|_| WorkbenchState::new(BackendRuntime::open_in(folder.to_owned()).unwrap()));
+    let (pane, mut vcx) = open_pane(cx, &state, 1);
+    let vcx = &mut vcx;
+    load(vcx, &pane, &format!("http://127.0.0.1:{port}/old"));
+    wait_for_title(vcx, &pane, "Old");
+    let slow = format!("http://127.0.0.1:{port}/slow");
+    load(vcx, &pane, &slow);
+    wait_for(vcx, "the old page's own change", |vcx| {
+        moved.load(Relaxed) && title(vcx, &pane) == "Moved"
+    });
+    let address = pane.read_with(vcx, |pane, _| pane.current_url().map(str::to_owned));
+    assert_eq!(address, Some(slow));
+    wait_for_title(vcx, &pane, "Slow");
+}
+
+#[gpui::test]
 fn a_page_waiting_for_the_next_one_keeps_drawing_and_follows_the_pane_width(
     cx: &mut TestAppContext,
 ) {

@@ -8,7 +8,7 @@ use sage_core::limits::LIMITS;
 use super::super::{
     CodexAdapter, IncomingEvent, IngressDisposition, IngressError, ItemUpdateMode,
     normalize_materialized_command,
-    support::{content, expect_thread_and_turn, identity, text},
+    support::{content, expect_thread_and_turn, identity, shown_text, text},
 };
 
 pub(super) enum DeltaKind {
@@ -47,7 +47,7 @@ pub(super) fn command_output_delta(
     }
     let delta = params
         .text("delta")
-        .filter(|value| value.len() <= LIMITS.wire.frame_bytes as usize && !value.contains('\0'))
+        .filter(|value| value.len() <= LIMITS.wire.frame_bytes as usize)
         .ok_or(IngressError::Malformed)?;
     let command = adapter.append_command_output_delta(turn, external, delta)?;
     let (payload, tool_state, terminal) = normalize_materialized_command(&command)?;
@@ -84,7 +84,7 @@ pub(super) fn delta_event(
     }
     let value = match literal {
         Some(literal) => literal.to_owned(),
-        None => text(params, "delta", 262_144)?.to_owned(),
+        None => shown_text(params, "delta", 262_144)?.replace('\0', "\u{1}"),
     };
     let payload = match kind {
         DeltaKind::Text => NormalizedPayload::Text {

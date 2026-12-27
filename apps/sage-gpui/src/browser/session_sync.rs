@@ -215,7 +215,11 @@ impl BrowserPane {
             source: None,
         };
         let _ = self.nav.settle(&self.tab_key(), nav_id, comp, &history);
-        self.nav.loading = false;
+        (self.nav.loading, self.opening_seq) = (false, None);
+    }
+
+    pub(super) fn is_opening(&self) -> bool {
+        self.opening_seq == Some(self.nav_seq)
     }
 
     fn sync_url_display(&mut self, url: &str, cx: &Context<Self>) {
@@ -268,7 +272,7 @@ impl BrowserPane {
             patch(prev);
         }
         if !url.is_empty() && !is_error {
-            if !same_page {
+            if !same_page && !self.is_opening() {
                 self.current_url = Some(url.clone());
                 self.sync_url_display(&url, cx);
             }
@@ -309,6 +313,7 @@ impl BrowserPane {
     }
 
     pub(super) fn apply_live_frame(&mut self, mut frame: LiveFrame, cx: &mut Context<Self>) {
+        self.opening_seq = None;
         if let Some(prev) = &self.last_live_frame {
             // W50-P2-2: a top-frame navigation generation bump is always a document change even
             // when the destination runs `history.replaceState` / `#hash` before the next frame.

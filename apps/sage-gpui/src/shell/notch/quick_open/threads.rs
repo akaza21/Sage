@@ -37,7 +37,7 @@ impl QuickOpen {
         let runtime = state.runtime.clone();
         let host_id = state.active_host_id();
         let projects: Vec<_> = state.all_chat_containers().cloned().collect();
-        self.chats.begin(&projects, query.clone());
+        self.chats.begin(state, query.clone());
         let mut rounds = if self.chats.is_pending {
             MAX_SEARCH_ROUNDS
         } else {

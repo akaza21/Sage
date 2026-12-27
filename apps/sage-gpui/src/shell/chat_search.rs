@@ -2,14 +2,15 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
 use sage_db::database::Database;
-use sage_domain::project::ProjectListItem;
+use sage_domain::project::{AgentRailChat, ProjectListItem};
 use sage_host_protocol::id::HostId;
 use sage_workbench_store::{ProjectChatSearchRequest, SearchedTexts, search_project_chats};
 use sage_workspace::search::SearchControl;
 
 use super::chat_search_text::{ChatSearchHitRow, clean_search_snippet_markdown};
-use super::titlebar_parts::display_chat_title;
+use super::titlebar_parts::{display_chat_title, named_by_text};
 use crate::runtime::BackendRuntime;
+use crate::state::WorkbenchState;
 
 const MAX_CHAT_SEARCH_RESULTS: usize = 60;
 const MAX_SNIPPET_CHARS: usize = 128;
@@ -143,26 +144,52 @@ pub(super) fn search_chats(
     let needle = query.to_lowercase();
     let (mut found, mut searched) = (Vec::new(), SearchedTexts::All);
     for project in projects.iter().take_while(|_| !control.is_cancelled()) {
-        let mut by_chat: HashMap<String, ChatSearchHitRow> = HashMap::new();
-        let titles = title_matches(project, &needle);
         let (texts, searched_here) = text_matches(database, project, query, &needle);
         searched = searched.max(searched_here);
-        for hit in titles.into_iter().chain(texts) {
-            match by_chat.entry(hit.chat_id.clone()) {
-                Entry::Vacant(place) => {
-                    place.insert(hit);
-                }
-                Entry::Occupied(mut row) => {
-                    let row = row.get_mut();
-                    row.snippet = row.snippet.take().or(hit.snippet);
-                    row.matched_title |= hit.matched_title;
-                    row.updated_at = row.updated_at.max(hit.updated_at);
-                }
+        found.extend(title_matches(project, &needle));
+        found.extend(texts);
+    }
+    (best_first(one_per_chat(found)), searched)
+}
+
+fn one_per_chat(hits: impl IntoIterator<Item = ChatSearchHitRow>) -> Vec<ChatSearchHitRow> {
+    let mut by_chat: HashMap<String, ChatSearchHitRow> = HashMap::new();
+    for hit in hits {
+        match by_chat.entry(hit.chat_id.clone()) {
+            Entry::Vacant(place) => {
+                place.insert(hit);
+            }
+            Entry::Occupied(mut row) => {
+                let row = row.get_mut();
+                row.snippet = row.snippet.take().or(hit.snippet);
+                row.matched_title |= hit.matched_title;
+                row.updated_at = row.updated_at.max(hit.updated_at);
             }
         }
-        found.extend(by_chat.into_values());
     }
-    (best_first(found), searched)
+    by_chat.into_values().collect()
+}
+
+fn unsent_matches(state: &WorkbenchState, needle: &str) -> Vec<ChatSearchHitRow> {
+    let projects = state.all_chat_containers();
+    let chats = projects.flat_map(|project| project.rail_chats.iter().map(move |it| (project, it)));
+    let row = |(project, chat): (&ProjectListItem, &AgentRailChat)| {
+        let text = state.typed_text(&chat.id);
+        let found = !needle.is_empty() && text.to_lowercase().contains(needle);
+        found.then(|| ChatSearchHitRow {
+            updated_at: chat.updated_at.unwrap_or(0),
+            snippet: extract_snippet(&text, needle).map(|text| format!("Not sent: {text}")),
+            ..hit_row(project, &chat.id, &chat.title)
+        })
+    };
+    chats.filter_map(row).collect()
+}
+
+fn names_by_text(state: &WorkbenchState) -> HashMap<String, String> {
+    let chats = state.all_chat_containers().flat_map(|it| &it.rail_chats);
+    let nameless = chats.filter(|chat| display_chat_title(&chat.title) == "New chat");
+    let name = |chat: &AgentRailChat| named_by_text(&chat.title, &state.typed_text(&chat.id));
+    nameless.map(|chat| (chat.id.clone(), name(chat))).collect()
 }
 
 #[derive(Default)]
@@ -171,15 +198,18 @@ pub(super) struct ChatSearchState {
     pub(super) results: Vec<ChatSearchHitRow>,
     pub(super) is_pending: bool,
     pub(super) searched: SearchedTexts,
+    unsent: Vec<ChatSearchHitRow>,
+    names: HashMap<String, String>,
 }
 
 impl ChatSearchState {
-    pub(super) fn begin(&mut self, projects: &[ProjectListItem], query: String) {
+    pub(super) fn begin(&mut self, state: &WorkbenchState, query: String) {
         let needle = query.trim().to_lowercase();
-        let titles = projects
-            .iter()
-            .flat_map(|project| title_matches(project, &needle));
-        self.results = best_first(titles.collect());
+        self.unsent = unsent_matches(state, &needle);
+        self.names = names_by_text(state);
+        let projects = state.all_chat_containers();
+        let titles = projects.flat_map(|project| title_matches(project, &needle));
+        self.results = self.with_unsent(titles);
         self.is_pending = !needle.is_empty();
         self.searched = SearchedTexts::All;
         self.query = query;
@@ -190,8 +220,21 @@ impl ChatSearchState {
         (results, searched): (Vec<ChatSearchHitRow>, SearchedTexts),
         is_pending: bool,
     ) {
-        self.results = results;
+        self.results = self.with_unsent(results);
         self.searched = searched;
         self.is_pending = is_pending;
+    }
+
+    fn with_unsent(
+        &self,
+        found: impl IntoIterator<Item = ChatSearchHitRow>,
+    ) -> Vec<ChatSearchHitRow> {
+        let mut rows = best_first(one_per_chat(self.unsent.iter().cloned().chain(found)));
+        for row in &mut rows {
+            if let Some(name) = self.names.get(&row.chat_id) {
+                row.title.clone_from(name);
+            }
+        }
+        rows
     }
 }

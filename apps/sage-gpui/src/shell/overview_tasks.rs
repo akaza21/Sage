@@ -8,6 +8,7 @@ use gpui::{
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_store::PlanEntryState as Step;
+use sage_core::text::counted;
 
 use super::overview_model::{OverviewModel, PlanProceed};
 use super::overview_parts::{count_pill, link_row, marked_title, row_label, section};
@@ -178,7 +179,7 @@ pub(super) fn render_surfaces(
             .text_size(px(11.5));
         Some(counts)
     } else {
-        (changed > 0).then(|| note(format!("{changed} files")))
+        (changed > 0).then(|| note(counted(changed, "file")))
     };
     let changes = link_row(
         "ov-surf-changes",
