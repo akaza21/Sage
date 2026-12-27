@@ -28,6 +28,7 @@ impl LspManager {
             entry,
             &self.state,
             &self.diagnostics,
+            &self.lint_runner,
             &self.explicitly_started,
             &self.events_tx,
         )
@@ -74,6 +75,7 @@ impl LspManager {
     }
 
     pub async fn shutdown_all(&self) {
+        self.lint_runner.cancel_all();
         let entries: Vec<(ServerKey, ServerEntry)> = {
             let mut st = self.state.lock().await;
             st.servers.drain().collect()

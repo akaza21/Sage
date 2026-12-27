@@ -14,15 +14,7 @@ struct SourceLineCache {
 }
 
 impl SourceLineCache {
-    fn pos_1based_to_utf16(
-        &mut self,
-        abs_path: &Path,
-        line: Option<u64>,
-        col: Option<u64>,
-    ) -> Position {
-        let l = line.unwrap_or(1).saturating_sub(1) as u32;
-        let col_1 = col.unwrap_or(1);
-        let fallback_c = col_1.saturating_sub(1) as u32;
+    fn line_str(&mut self, abs_path: &Path, line_0: u32) -> Option<&str> {
         let text = self.files.entry(abs_path.to_path_buf()).or_insert_with(|| {
             let meta = std::fs::metadata(abs_path).ok()?;
             if meta.len() > LSP_MAX_FILE_BYTES as u64 {
@@ -30,19 +22,55 @@ impl SourceLineCache {
             }
             std::fs::read_to_string(abs_path).ok()
         });
-        let Some(text) = text.as_deref() else {
-            return Position::new(l, fallback_c);
+        let line_str = text.as_deref()?.split('\n').nth(line_0 as usize)?;
+        Some(line_str.trim_end_matches('\r'))
+    }
+
+    fn pos_1based_to_utf16(
+        &mut self,
+        abs_path: &Path,
+        line: Option<u64>,
+        col: Option<u64>,
+    ) -> Position {
+        let l = line.unwrap_or(1).saturating_sub(1) as u32;
+        let col_0 = col.unwrap_or(1).saturating_sub(1);
+        let Some(line_str) = self.line_str(abs_path, l) else {
+            return Position::new(l, col_0 as u32);
         };
-        let Some(line_str) = text.split('\n').nth(l as usize) else {
-            return Position::new(l, fallback_c);
-        };
-        let line_str = line_str.trim_end_matches('\r');
         let c = line_str
             .chars()
-            .take(col_1.saturating_sub(1) as usize)
+            .take(col_0 as usize)
             .map(|ch| ch.len_utf16() as u32)
             .sum();
         Position::new(l, c)
+    }
+
+    fn span_1based_len_to_utf16(
+        &mut self,
+        abs_path: &Path,
+        line: Option<u64>,
+        col: Option<u64>,
+        len: u64,
+    ) -> Range {
+        let l = line.unwrap_or(1).saturating_sub(1) as u32;
+        let col_0 = col.unwrap_or(1).saturating_sub(1);
+        let Some(line_str) = self.line_str(abs_path, l) else {
+            let start = Position::new(l, col_0 as u32);
+            let end = Position::new(l, start.character.saturating_add(len as u32));
+            return Range::new(start, end);
+        };
+        let mut chars = line_str.chars();
+        let start_c: u32 = (&mut chars)
+            .take(col_0 as usize)
+            .map(|ch| ch.len_utf16() as u32)
+            .sum();
+        let span_c: u32 = chars
+            .take(len as usize)
+            .map(|ch| ch.len_utf16() as u32)
+            .sum();
+        let start = Position::new(l, start_c);
+        let end = Position::new(l, start_c.saturating_add(span_c));
+        Range::new(start, end)
     }
 }
 
@@ -105,6 +133,7 @@ pub fn parse_oxlint_json(bytes: &[u8], workspace_root: &Path) -> Result<Vec<(Uri
     let Some(items) = items else {
         return Ok(Vec::new());
     };
+    let mut cache = SourceLineCache::default();
     let mut out = Vec::with_capacity(items.len());
     for item in items {
         let Some(filename) = item.get("filename").and_then(Value::as_str) else {
@@ -113,7 +142,7 @@ pub fn parse_oxlint_json(bytes: &[u8], workspace_root: &Path) -> Result<Vec<(Uri
         let Some(message) = item.get("message").and_then(Value::as_str) else {
             continue;
         };
-        let (_, uri) = resolve_diag_target(workspace_root, filename)?;
+        let (abs, uri) = resolve_diag_target(workspace_root, filename)?;
         let span = item
             .get("labels")
             .and_then(Value::as_array)
@@ -130,9 +159,8 @@ pub fn parse_oxlint_json(bytes: &[u8], workspace_root: &Path) -> Result<Vec<(Uri
         let len = span
             .and_then(|s| s.get("length"))
             .and_then(Value::as_u64)
-            .unwrap_or(1) as u32;
-        let start = pos_1based(line, col);
-        let end = Position::new(start.line, start.character.saturating_add(len));
+            .unwrap_or(1);
+        let range = cache.span_1based_len_to_utf16(&abs, line, col, len);
         let severity = match item.get("severity").and_then(Value::as_str) {
             Some("error") => DiagnosticSeverity::ERROR,
             Some("info" | "advice") => DiagnosticSeverity::INFORMATION,
@@ -145,7 +173,7 @@ pub fn parse_oxlint_json(bytes: &[u8], workspace_root: &Path) -> Result<Vec<(Uri
         out.push((
             uri,
             Diagnostic {
-                range: Range::new(start, end),
+                range,
                 severity: Some(severity),
                 code,
                 source: Some("oxlint".to_owned()),
@@ -291,12 +319,6 @@ fn resolve_diag_target(workspace_root: &Path, raw: &str) -> Result<(PathBuf, Uri
     Ok((abs, uri))
 }
 
-fn pos_1based(line: Option<u64>, col: Option<u64>) -> Position {
-    let l = line.unwrap_or(1).saturating_sub(1) as u32;
-    let c = col.unwrap_or(1).saturating_sub(1) as u32;
-    Position::new(l, c)
-}
-
 fn extract_biome_message(val: Option<&Value>) -> String {
     let Some(arr) = val.and_then(Value::as_array) else {
         return String::new();
@@ -346,7 +368,10 @@ fn biome_range(item: &Value, abs_path: &Path, cache: &mut SourceLineCache) -> Ra
 }
 
 fn byte_offset_to_pos(text: &str, offset: usize) -> Position {
-    let clamped = offset.min(text.len());
+    let mut clamped = offset.min(text.len());
+    while clamped > 0 && !text.is_char_boundary(clamped) {
+        clamped -= 1;
+    }
     let prefix = &text[..clamped];
     let mut line = 0u32;
     let mut col = 0u32;
@@ -359,4 +384,30 @@ fn byte_offset_to_pos(text: &str, offset: usize) -> Position {
         }
     }
     Position::new(line, col)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oxlint_and_byte_offset_handle_astral_utf8_and_mid_codepoint_offsets() {
+        let ns = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("sl_oxlint_{}_{ns}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("app.ts"), "const s = \"🚀\"; const bad = 1;\n").unwrap();
+        let json = br#"{"diagnostics":[{"filename":"app.ts","message":"unused","severity":"warning","labels":[{"span":{"line":1,"column":22,"length":3}}]}]}"#;
+        assert_eq!(
+            parse_oxlint_json(json, &dir).unwrap()[0].1.range,
+            Range::new(Position::new(0, 22), Position::new(0, 25))
+        );
+        let rocket_json = br#"{"diagnostics":[{"filename":"app.ts","message":"emoji","labels":[{"span":{"line":1,"column":12,"length":1}}]}]}"#;
+        assert_eq!(
+            parse_oxlint_json(rocket_json, &dir).unwrap()[0].1.range,
+            Range::new(Position::new(0, 11), Position::new(0, 13))
+        );
+        assert_eq!(byte_offset_to_pos("a🚀b", 2), Position::new(0, 1));
+        assert_eq!(byte_offset_to_pos("a🚀b", 5), Position::new(0, 3));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -13,6 +13,7 @@ use tokio::sync::{Mutex as AsyncMutex, broadcast};
 use crate::catalog::{LspPaths, ServerId};
 use crate::client::LspClient;
 use crate::diagnostics::{DiagnosticSource, DiagnosticsStore};
+use crate::lint::LintRunner;
 use crate::uri::workspace_root_key;
 
 pub const MAX_LIVE_LSP_SERVERS: usize = 3;
@@ -54,6 +55,7 @@ pub(crate) async fn finish_stopped_entry(
     mut entry: ServerEntry,
     state: &AsyncMutex<ManagerState>,
     diagnostics: &DiagnosticsStore,
+    lint_runner: &LintRunner,
     explicitly_started: &RwLock<HashSet<ServerKey>>,
     events_tx: &broadcast::Sender<LspEvent>,
 ) {
@@ -67,6 +69,7 @@ pub(crate) async fn finish_stopped_entry(
             .is_some_and(|cur| !std::sync::Arc::ptr_eq(&cur.client, &entry.client))
     };
     if !superseded {
+        lint_runner.cancel_workspace_tool(&key.workspace_root, key.server_id);
         cleanup_entry_state(&key, &entry, diagnostics, explicitly_started);
         let _ = events_tx.send(LspEvent::ServerStopped { key });
     }

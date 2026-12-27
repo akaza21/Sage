@@ -1,15 +1,18 @@
 use std::{
     collections::{HashMap, VecDeque, hash_map::DefaultHasher},
-    ffi::{CStr, CString},
-    fs::{self, File},
+    ffi::{CStr, CString, OsStr},
+    fs::{self, File, OpenOptions},
     hash::{Hash, Hasher},
     os::{
-        fd::{FromRawFd, IntoRawFd},
+        fd::{AsRawFd, FromRawFd, IntoRawFd},
         raw::c_int,
+        unix::{ffi::OsStrExt, fs::OpenOptionsExt},
     },
     path::Path,
-    time::{Duration, UNIX_EPOCH},
+    time::{Duration, Instant, UNIX_EPOCH},
 };
+
+use super::super::unix_events::SkipFolder;
 
 pub(super) const FOLDER_FLAGS: c_int = libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_NONBLOCK;
 
@@ -67,20 +70,139 @@ impl Drop for Listing {
 
 pub(super) const CAP_POLL_INTERVAL: Duration = Duration::from_secs(30);
 pub(super) const ENOSPC_RESYNC_INTERVAL: Duration = Duration::from_secs(5);
+const ENOSPC_MAX_INTERVAL: Duration = Duration::from_secs(30);
 const MAX_UNWATCHED_ROOTS: usize = 256;
 const MAX_UNWATCHED_STAMPS: usize = 1024;
 const POLL_DIRS_PER_TICK: usize = 64;
 const MAX_DIR_CHILDREN_HASHED: usize = 128;
 
-pub(super) fn drain_unwatched(
+pub(super) fn next_enospc_interval(current: Duration) -> Duration {
+    if current < Duration::from_secs(15) {
+        Duration::from_secs(15)
+    } else {
+        ENOSPC_MAX_INTERVAL
+    }
+}
+
+pub(super) fn schedule_timer(truncation: Truncation, enospc_interval: Duration) -> Option<Instant> {
+    match truncation {
+        Truncation::None => None,
+        Truncation::Cap => Some(Instant::now() + CAP_POLL_INTERVAL),
+        Truncation::Enospc => Some(Instant::now() + enospc_interval),
+    }
+}
+
+fn watch_cstr(fd: c_int, path: &CStr, mask: u32) -> std::io::Result<c_int> {
+    // SAFETY: `fd` is a live inotify descriptor and `path` is NUL-terminated for the call.
+    let watch = unsafe { libc::inotify_add_watch(fd, path.as_ptr(), mask) };
+    if watch < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(watch)
+}
+
+pub(super) fn add_watch_on(fd: c_int, folder: &File, mask: u32) -> std::io::Result<c_int> {
+    let path = CString::new(format!("/proc/self/fd/{}", folder.as_raw_fd()))
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "notify path"))?;
+    watch_cstr(fd, &path, mask)
+}
+
+pub(super) fn add_path_watch(fd: c_int, root: &Path, mask: u32) -> std::io::Result<c_int> {
+    let path = CString::new(root.as_os_str().as_bytes())
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "notify path"))?;
+    watch_cstr(fd, &path, mask)
+}
+
+pub(super) fn open_inotify_fd() -> std::io::Result<c_int> {
+    // SAFETY: `inotify_init1` takes only flags and returns a new descriptor or -1.
+    let fd = unsafe { libc::inotify_init1(libc::O_CLOEXEC | libc::O_NONBLOCK) };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(fd)
+}
+
+pub(super) fn close_fd(fd: c_int) {
+    // SAFETY: caller exclusively owns `fd` and closes it once.
+    unsafe { libc::close(fd) };
+}
+
+pub(super) fn poll_ready(
+    inotify_fd: c_int,
+    cancel_fd: c_int,
+    next_resync: Option<Instant>,
+) -> std::io::Result<bool> {
+    let mut pollfds = [
+        libc::pollfd {
+            fd: inotify_fd,
+            events: libc::POLLIN,
+            revents: 0,
+        },
+        libc::pollfd {
+            fd: cancel_fd,
+            events: libc::POLLIN,
+            revents: 0,
+        },
+    ];
+    // SAFETY: `pollfds` has 2 valid pollfd entries with live descriptors.
+    let ready = unsafe { libc::poll(pollfds.as_mut_ptr(), 2, poll_timeout_ms(next_resync)) };
+    if ready < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(pollfds[0].revents & libc::POLLIN != 0)
+}
+
+pub(super) fn read_inotify(fd: c_int, buffer: &mut [u8]) -> std::io::Result<usize> {
+    // SAFETY: `buffer` is writable for `buffer.len()` bytes and `fd` is live.
+    let read_bytes = unsafe { libc::read(fd, buffer.as_mut_ptr().cast(), buffer.len()) };
+    if read_bytes < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(read_bytes as usize)
+}
+
+pub(super) fn rm_watch(fd: c_int, watch: c_int) {
+    // SAFETY: `fd` is a live inotify descriptor and `watch` came from it.
+    unsafe { libc::inotify_rm_watch(fd, watch) };
+}
+
+pub(super) fn open_subdir(root: &Path, rel: &str, skip: SkipFolder) -> Option<File> {
+    let mut current = OpenOptions::new()
+        .read(true)
+        .custom_flags(FOLDER_FLAGS)
+        .open(root)
+        .ok()?;
+    for (index, seg) in rel.split('/').filter(|s| !s.is_empty()).enumerate() {
+        if skip(index == 0, OsStr::new(seg)) {
+            return None;
+        }
+        let name = CString::new(seg.as_bytes()).ok()?;
+        // SAFETY: `current` is an open directory descriptor and `name` is NUL-terminated.
+        let fd = unsafe {
+            libc::openat(
+                current.as_raw_fd(),
+                name.as_ptr(),
+                libc::O_RDONLY | libc::O_CLOEXEC | FOLDER_FLAGS,
+            )
+        };
+        if fd < 0 {
+            return None;
+        }
+        // SAFETY: `openat` returned a newly owned file descriptor.
+        current = unsafe { File::from_raw_fd(fd) };
+    }
+    Some(current)
+}
+
+pub(super) fn drain_unwatched<T>(
     current: Option<&str>,
-    queue: &mut VecDeque<(File, Option<String>)>,
+    queue: &mut VecDeque<(File, Option<String>, T)>,
     out: &mut Vec<String>,
 ) {
     if let Some(rel) = current {
         out.push(rel.to_owned());
     }
-    while let Some((_, rel)) = queue.pop_front() {
+    while let Some((_, rel, _)) = queue.pop_front() {
         if let Some(rel) = rel {
             out.push(rel);
         }
@@ -135,6 +257,32 @@ impl UnwatchedTracker {
             self.frontier.push_back(rel.clone());
         }
         self.roots = roots;
+    }
+
+    pub(super) fn add_roots(&mut self, root: &Path, incoming: Vec<String>) {
+        for rel in incoming {
+            if self.roots.len() >= MAX_UNWATCHED_ROOTS {
+                break;
+            }
+            if self.roots.iter().any(|existing| existing == &rel) {
+                continue;
+            }
+            let full = if rel.is_empty() {
+                root.to_path_buf()
+            } else {
+                root.join(&rel)
+            };
+            if self.stamps.len() < MAX_UNWATCHED_STAMPS
+                && !self.stamps.contains_key(&rel)
+                && let Some((stamp, _)) = dir_stamp(&full, false)
+            {
+                self.stamps.insert(rel.clone(), stamp);
+            }
+            if self.frontier.len() < MAX_UNWATCHED_STAMPS {
+                self.frontier.push_back(rel.clone());
+            }
+            self.roots.push(rel);
+        }
     }
 
     pub(super) fn poll_changed(&mut self, root: &Path) -> bool {
@@ -258,5 +406,47 @@ mod tests {
         fs::write(dir.join("sub/nested/b.rs"), "fn b() {}\n").unwrap();
         assert!(tracker.poll_changed(&dir));
         assert!(!tracker.poll_changed(&dir));
+    }
+
+    #[test]
+    fn unwatched_tracker_add_roots_preserves_existing_and_enospc_backs_off() {
+        let dir = TestTempDir::new("sage-linux-unwatched-add-roots");
+        fs::create_dir_all(dir.join("initial_unwatched/nested")).unwrap();
+        fs::create_dir_all(dir.join("added_unwatched/nested")).unwrap();
+        fs::write(dir.join("initial_unwatched/nested/a.rs"), "fn a() {}\n").unwrap();
+        fs::write(dir.join("added_unwatched/nested/b.rs"), "fn b() {}\n").unwrap();
+
+        let mut tracker = UnwatchedTracker::default();
+        tracker.reset(&dir, vec!["initial_unwatched".into()]);
+        tracker.add_roots(
+            &dir,
+            vec!["added_unwatched".into(), "initial_unwatched".into()],
+        );
+        assert!(!tracker.poll_changed(&dir));
+
+        fs::write(dir.join("initial_unwatched/nested/c.rs"), "fn c() {}\n").unwrap();
+        assert!(tracker.poll_changed(&dir));
+        assert!(!tracker.poll_changed(&dir));
+
+        fs::write(dir.join("added_unwatched/nested/d.rs"), "fn d() {}\n").unwrap();
+        assert!(tracker.poll_changed(&dir));
+        assert!(!tracker.poll_changed(&dir));
+
+        let extra: Vec<String> = (0..300).map(|i| format!("extra_{i}")).collect();
+        tracker.add_roots(&dir, extra);
+        assert_eq!(tracker.roots.len(), MAX_UNWATCHED_ROOTS);
+
+        assert_eq!(
+            next_enospc_interval(ENOSPC_RESYNC_INTERVAL),
+            Duration::from_secs(15)
+        );
+        assert_eq!(
+            next_enospc_interval(Duration::from_secs(15)),
+            Duration::from_secs(30)
+        );
+        assert_eq!(
+            next_enospc_interval(Duration::from_secs(30)),
+            Duration::from_secs(30)
+        );
     }
 }

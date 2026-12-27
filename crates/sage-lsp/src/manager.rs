@@ -29,7 +29,7 @@ pub struct LspManager {
     spawn_gate: AsyncMutex<()>,
     seq: AtomicU64,
     pub(crate) diagnostics: Arc<DiagnosticsStore>,
-    lint_runner: Arc<LintRunner>,
+    pub(crate) lint_runner: Arc<LintRunner>,
     pub(crate) events_tx: broadcast::Sender<LspEvent>,
 }
 
@@ -81,6 +81,7 @@ impl LspManager {
                 .write()
                 .unwrap_or_else(|e| e.into_inner())
                 .retain(|k| k.server_id != server_id);
+            self.lint_runner.cancel_tool_everywhere(server_id);
             self.diagnostics
                 .clear_source_everywhere(DiagnosticSource::Lint(server_id));
             self.diagnostics
@@ -95,6 +96,7 @@ impl LspManager {
             .unwrap_or_else(|e| e.into_inner())
             .retain(|k| k.workspace_key != ws_key);
         for &id in ServerId::ALL {
+            self.lint_runner.cancel_workspace_tool(workspace_root, id);
             self.diagnostics
                 .clear_source_for_workspace(workspace_root, DiagnosticSource::Lsp(id));
             self.diagnostics
@@ -167,6 +169,8 @@ impl LspManager {
     }
 
     pub async fn stop_server(&self, workspace_root: &Path, server_id: ServerId) -> Result<()> {
+        self.lint_runner
+            .cancel_workspace_tool(workspace_root, server_id);
         let key = ServerKey::new(workspace_root, server_id);
         let entry = self.state.lock().await.servers.remove(&key);
         if let Some(entry) = entry {

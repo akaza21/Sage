@@ -294,3 +294,63 @@ fn healthy_watches_keep_multi_project_lru_hits_while_failed_watch_expires() {
     path_index::forget_project("proj-healthy-a");
     path_index::forget_project("proj-healthy-b");
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_ignored_target_skips_inotify_budget_while_tracked_build_and_unignore_rewatch_work() {
+    use sage_workspace_notify::is_watch_complete;
+
+    let _guard = WATCH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (_dir, root) = init_git(
+        "sage-notify-linux-ws9",
+        &["scripts/build", "ignored_later/sub"],
+        &[
+            (".gitignore", "target/\nignored_later/\n"),
+            ("scripts/build/init.ts", "export {};\n"),
+            ("ignored_later/sub/keep.ts", "export {};\n"),
+        ],
+        &[".gitignore", "scripts/build/init.ts"],
+    );
+    for g in 0..42 {
+        let group = root.join(format!("target/g{g:02}"));
+        fs::create_dir_all(&group).unwrap();
+        for d in 0..100 {
+            fs::create_dir(group.join(format!("d{d:02}"))).unwrap();
+        }
+    }
+
+    let (gen_id, rx) = start_watch("proj-linux-ws9", "root-1", root.clone()).expect("start watch");
+    assert!(
+        is_watch_complete("proj-linux-ws9", gen_id),
+        "ignored target/ with >4096 subdirs must not exhaust watch cap"
+    );
+
+    fs::write(
+        root.join("scripts/build/new_tool.ts"),
+        "export const ok = true;\n",
+    )
+    .unwrap();
+    let notices = collect(&rx, Duration::from_secs(3), |ns| {
+        has_n(ns, "scripts/build/new_tool.ts", "created")
+            && has_n(ns, "scripts/build/new_tool.ts", "repository")
+    });
+    assert!(has_n(&notices, "scripts/build/new_tool.ts", "created"));
+    assert!(has_n(&notices, "scripts/build/new_tool.ts", "repository"));
+
+    fs::write(root.join(".gitignore"), "target/\n").unwrap();
+    let gitignore_notices = collect(&rx, Duration::from_secs(3), |ns| {
+        has_n(ns, ".gitignore", "changed")
+    });
+    assert!(has_n(&gitignore_notices, ".gitignore", "changed"));
+
+    fs::write(root.join("ignored_later/sub/after.ts"), "export {};\n").unwrap();
+    let unignored = collect(&rx, Duration::from_secs(3), |ns| {
+        has_n(ns, "ignored_later/sub/after.ts", "created")
+    });
+    assert!(
+        has_n(&unignored, "ignored_later/sub/after.ts", "created"),
+        "unignored dir should gain inotify watch after .gitignore change: {unignored:?}"
+    );
+
+    cancel_all_workspace_watches();
+}

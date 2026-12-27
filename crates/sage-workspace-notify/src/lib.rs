@@ -390,6 +390,10 @@ pub fn watch_workspace_notify(
         |root_ids| {
             let paths = resolve_roots(&project_id, root_ids)?;
             watch::record_watch_roots(&project_id, generation, &paths);
+            // Mark watched and focused before spawning watcher threads so an immediate
+            // startup failure calling `apply_unwatch_if_generation` cannot be overwritten.
+            sage_workspace::path_index::set_watched(&project_id, true);
+            sage_workspace::path_index::focus_project(&project_id);
             let emit = Arc::clone(&emit);
             watch::start_workspace_notify_watchers(&project_id, generation, paths, move |batch| {
                 emit(batch)
@@ -399,9 +403,6 @@ pub fn watch_workspace_notify(
         let _ = apply_unwatch_if_generation(&project_id, generation);
         return Err(error);
     }
-    // Mark this newly watched Project as watched and focused in Quick Open's LRU cache.
-    sage_workspace::path_index::set_watched(&project_id, true);
-    sage_workspace::path_index::focus_project(&project_id);
     emit_queued_workspace_notices(emit.as_ref(), value);
     Ok(generation)
 }

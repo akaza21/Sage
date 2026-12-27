@@ -20,7 +20,8 @@ use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::WorkbenchState;
 use sage_lsp::{
     DiagnosticSource, DiagnosticsStore, LspActivationMode as Mode, LspError::*, LspManager,
-    LspManagerConfig, ServerId as Srv, ServerOverride, canonical_uri_key, path_to_uri,
+    LspManagerConfig, ServerId as Srv, ServerOverride, canonical_uri_key, parse_oxlint_json,
+    path_to_uri,
 };
 use sage_test_support::TestTempDir;
 use sage_workbench_store::SettingsStore;
@@ -281,10 +282,27 @@ impl Ui {
             sage_gpui::shell::register_keybindings(cx);
         });
         let rt_c = rt.clone();
+        let mut rx = rt.subscribe();
         let state = cx.new(|_| {
             let mut s = WorkbenchState::new(rt_c);
             (s.window_mode, s.overlay) = (WinMode::Editor, None);
             s
+        });
+        let weak = state.downgrade();
+        cx.update(|app| {
+            app.spawn(async move |cx| {
+                while let Ok(ev) = rx.recv().await {
+                    let alive = cx.update(|cx| {
+                        weak.upgrade().is_some_and(|e| {
+                            (e.update(cx, |s, cx| s.handle_backend_event(ev, cx)), true).1
+                        })
+                    });
+                    if !alive {
+                        break;
+                    }
+                }
+            })
+            .detach();
         });
         let shown = state.clone();
         let win = cx.add_window(move |w, cx| WorkbenchView::new(shown, w, cx));
@@ -561,6 +579,7 @@ fn contract_utf16_astral_positions_and_squiggles() {
     let c2 = ("editor.lsp.mode", "auto");
     Ui::set_cfg(&p.2, &[c1, c2]);
     let mut u = Ui::mount(p);
+    u.wait_st("repo roots", |s| !s.repositories.roots.is_empty());
     let win = u.5.window_handle();
     let view = win.downcast::<WorkbenchView>().unwrap();
     u.open("src/astral.ts");
@@ -597,6 +616,39 @@ fn contract_utf16_astral_positions_and_squiggles() {
         let exp = (line0[..bs].chars().count() as u32, bs..(bs + 5));
         assert_eq!((d.diagnostic.range.start.character, d.range.clone()), exp);
     });
+
+    ed.update_in(&mut u.5, |e, w, cx| {
+        e.set_cursor_position(Position::new(1, 0), w, cx);
+    });
+    u.settle();
+    assert_eq!(ed.read_with(&u.5, |e, _| e.cursor_position().line), 1);
+    u.open("src/astral.py");
+    u.wait_st("py tab", |s| {
+        s.active_editor_file()
+            .is_some_and(|(_, r)| r.relative_path == "src/astral.py")
+    });
+    u.wait("problems status", |v| {
+        v.debug_bounds("editor-status-problems").is_some()
+    });
+    u.click("editor-status-problems");
+    u.wait("problems panel", |v| {
+        v.debug_bounds("panel-problems").is_some() && v.debug_bounds("problem-row-0").is_some()
+    });
+    u.click("problem-row-0");
+    let st = u.4.clone();
+    u.wait("jump to astral.ts", |v| {
+        let is_ts = st.read_with(v, |s, _| {
+            s.active_editor_file()
+                .is_some_and(|(_, r)| r.relative_path == "src/astral.ts")
+        });
+        let line0 = ev
+            .read_with(v, |e, cx| e.active_editor_state(cx))
+            .is_some_and(|ed| ed.read_with(v, |e, _| e.cursor_position().line == 0));
+        is_ts && line0
+    });
+    u.click(BODY);
+    let _ = ["up", "up", "end"].map(|k| u.5.simulate_keystrokes(k));
+    u.settle();
 
     u.5.dispatch_action(GoToDefinition);
     u.wait_st("utf16 def", |s| {
@@ -653,6 +705,18 @@ fn contract_utf16_astral_positions_and_squiggles() {
     let py_diags = ds.file_diagnostics(&u.1, &path_to_uri(&py).unwrap());
     assert_eq!(py_diags.len(), 1);
     assert_eq!(py_diags[0].diagnostic.range.start, Position::new(0, 10));
+
+    let ox_ts = u.1.join("src/ox_astral.ts");
+    write_file(&ox_ts, "const s = \"🚀\"; debugger;\n");
+    let ox_json = br#"{"diagnostics":[{"message":"no-debugger","code":"eslint(no-debugger)","severity":"error","filename":"src/ox_astral.ts","labels":[{"span":{"line":1,"column":16,"length":8}}]}]}"#;
+    let ox = parse_oxlint_json(ox_json, &u.1).unwrap();
+    assert_eq!(ox.len(), 1);
+    assert_eq!(ox[0].0, path_to_uri(&ox_ts).unwrap());
+    assert_eq!(ox[0].1.source.as_deref(), Some("oxlint"));
+    assert_eq!(
+        ox[0].1.range,
+        Range::new(Position::new(0, 16), Position::new(0, 24))
+    );
 }
 
 fn send_frame(w: &mut impl Write, s: &[u8]) {

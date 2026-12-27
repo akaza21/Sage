@@ -347,6 +347,7 @@ impl Render for ProblemsPanel {
             move |p| p.scope = next_scope,
         );
         v_flex()
+            .debug_selector(|| "panel-problems".to_owned())
             .size_full()
             .min_h_0()
             .child(
@@ -367,7 +368,12 @@ impl Render for ProblemsPanel {
 }
 
 fn single_line_message(message: &str) -> String {
-    message.split_whitespace().collect::<Vec<_>>().join(" ")
+    message
+        .lines()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" — ")
 }
 
 fn active_file_uri_key(st: &WorkbenchState) -> Option<String> {

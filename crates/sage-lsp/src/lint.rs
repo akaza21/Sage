@@ -15,7 +15,7 @@ pub use crate::lint_parsers::{
     parse_biome_json, parse_clippy_json, parse_oxlint_json, parse_ruff_json,
 };
 use crate::spawn::run_contained_command;
-use crate::uri::path_to_uri_in_roots;
+use crate::uri::{path_to_uri_in_roots, workspace_root_key};
 
 const FAST_LINT_TIMEOUT: Duration = Duration::from_secs(15);
 const CLIPPY_LINT_TIMEOUT: Duration = Duration::from_secs(60);
@@ -24,9 +24,27 @@ const MAX_LINT_STDERR_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct LintKey {
-    workspace_root: PathBuf,
+    workspace_key: String,
     tool: ServerId,
     file: Option<PathBuf>,
+}
+
+struct InFlightGuard<'a> {
+    in_flight: &'a Mutex<HashMap<LintKey, Arc<AtomicBool>>>,
+    key: LintKey,
+    cancel: Arc<AtomicBool>,
+}
+
+impl Drop for InFlightGuard<'_> {
+    fn drop(&mut self) {
+        let mut map = sage_core::sync::lock(self.in_flight);
+        if map
+            .get(&self.key)
+            .is_some_and(|cur| Arc::ptr_eq(cur, &self.cancel))
+        {
+            map.remove(&self.key);
+        }
+    }
 }
 
 #[derive(Default)]
@@ -37,6 +55,32 @@ pub struct LintRunner {
 impl LintRunner {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn cancel_workspace_tool(&self, workspace_root: &Path, tool: ServerId) {
+        let ws_key = workspace_root_key(workspace_root);
+        let map = sage_core::sync::lock(&self.in_flight);
+        for (key, flag) in map.iter() {
+            if key.workspace_key == ws_key && key.tool == tool {
+                flag.store(true, Ordering::Release);
+            }
+        }
+    }
+
+    pub fn cancel_tool_everywhere(&self, tool: ServerId) {
+        let map = sage_core::sync::lock(&self.in_flight);
+        for (key, flag) in map.iter() {
+            if key.tool == tool {
+                flag.store(true, Ordering::Release);
+            }
+        }
+    }
+
+    pub fn cancel_all(&self) {
+        let map = sage_core::sync::lock(&self.in_flight);
+        for flag in map.values() {
+            flag.store(true, Ordering::Release);
+        }
     }
 
     pub async fn run_on_save(
@@ -54,7 +98,7 @@ impl LintRunner {
 
         let workspace_scoped = matches!(tool, ServerId::CargoClippy);
         let key = LintKey {
-            workspace_root: workspace_root.to_path_buf(),
+            workspace_key: workspace_root_key(workspace_root),
             tool,
             file: (!workspace_scoped).then(|| file_path.to_path_buf()),
         };
@@ -66,6 +110,11 @@ impl LintRunner {
                 prev.store(true, Ordering::Release);
             }
         }
+        let _guard = InFlightGuard {
+            in_flight: &self.in_flight,
+            key,
+            cancel: Arc::clone(&cancel),
+        };
 
         let spec = spec_for(tool);
         let mut args: Vec<OsString> = spec.lint_args.iter().map(OsString::from).collect();
@@ -87,16 +136,8 @@ impl LintRunner {
             MAX_LINT_STDERR_BYTES,
             Some(&cancel),
         )
-        .await;
+        .await?;
 
-        {
-            let mut map = sage_core::sync::lock(&self.in_flight);
-            if map.get(&key).is_some_and(|cur| Arc::ptr_eq(cur, &cancel)) {
-                map.remove(&key);
-            }
-        }
-
-        let output = output?;
         if cancel.load(Ordering::Acquire) {
             return Err(LspError::Cancelled);
         }
@@ -126,6 +167,9 @@ impl LintRunner {
             }
         };
 
+        if cancel.load(Ordering::Acquire) {
+            return Err(LspError::Cancelled);
+        }
         let count = parsed.len();
         let source = DiagnosticSource::Lint(tool);
         if workspace_scoped {

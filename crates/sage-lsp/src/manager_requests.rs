@@ -33,6 +33,8 @@ impl LspManager {
         } else {
             opt_ins.remove(&key);
             drop(opt_ins);
+            self.lint_runner
+                .cancel_workspace_tool(workspace_root, server_id);
             self.diagnostics
                 .clear_source_for_workspace(workspace_root, DiagnosticSource::Lint(server_id));
         }
