@@ -132,6 +132,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Replace All in a file keeps the cursor in its place. Before, it jumped to the start.
 - In a narrow window, `Ctrl/Cmd+J` brings the panel out from behind a docked chat. Before, it closed the panel unseen.
 - Waiting tabs show their folder in projects with several folders, the button for unsaved text finds files on both sides, and a dragged changes tab shows its own name.
+- Continue keeps every commit that still has changes. Before, it could drop one whose message says “is now empty”. It also finishes a revert that has nothing left to change.
 - Continue says at once when a rebase, cherry-pick or revert was started with commit signing. Before, it failed part way.
 - Source Control follows your own Git ignore file. Before, files you ignore everywhere were listed as new.
 - Commit works in very large repositories and partial clones, and repositories with SHA-256 commit IDs open. Before, both failed.

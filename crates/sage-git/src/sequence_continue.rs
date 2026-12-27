@@ -25,6 +25,13 @@ impl Sequence {
         }
     }
 
+    fn unfinished_commit(self) -> &'static str {
+        match self {
+            Self::Rebase | Self::CherryPick => "CHERRY_PICK_HEAD",
+            Self::Revert => "REVERT_HEAD",
+        }
+    }
+
     async fn in_progress(self, workspace: &Workspace) -> AppResult<bool> {
         let found = in_progress(workspace).await?;
         Ok(match self {
@@ -85,7 +92,7 @@ pub(crate) async fn continue_sequence(
     if output.succeeded() {
         return Ok(());
     }
-    if String::from_utf8_lossy(&output.stderr).contains("is now empty") {
+    if has_nothing_to_commit(workspace, sequence).await? {
         let skipped = run_sequence(workspace, sequence, "--skip", process_policy).await?;
         return next_step(workspace, &skipped).await;
     }
@@ -99,6 +106,18 @@ async fn next_step(workspace: &Workspace, output: &GitOutput) -> AppResult<()> {
         ));
     }
     crate::ensure_success(output)
+}
+
+async fn has_nothing_to_commit(workspace: &Workspace, sequence: Sequence) -> AppResult<bool> {
+    let [unfinished] = admin_paths(workspace, [sequence.unfinished_commit()]).await?;
+    if !unfinished.exists() || has_conflicts(workspace).await? {
+        return Ok(false);
+    }
+    let staged = crate::workspace::run_git(workspace, &["diff", "--cached", "--quiet"], 1).await?;
+    if staged.exit_code() == Some(1) {
+        return Ok(false);
+    }
+    crate::ensure_success(&staged).map(|()| true)
 }
 
 async fn has_conflicts(workspace: &Workspace) -> AppResult<bool> {

@@ -2,6 +2,7 @@ use std::process::Command;
 
 use sage_core::error::AppResult;
 use sage_git::conflict::{continue_cherry_pick, continue_rebase};
+use sage_git::revert::continue_revert;
 
 use crate::support::{Repository, refusal};
 
@@ -56,6 +57,46 @@ fn continue_goes_on_until_the_next_conflict_and_drops_a_commit_with_nothing_left
     resolve(&repository, "both again\n");
     pick().unwrap();
     assert_eq!(repository.status(), "");
+    assert_eq!(repository.git(&["log", "-1", "--format=%s"]), "side two\n");
+}
+
+#[test]
+fn continue_keeps_a_commit_whose_message_sounds_like_nothing_is_left() {
+    let commits: [(&[&str], Continue); 2] = [
+        (&["rebase", "main"], |r| {
+            r.run(continue_rebase(&r.workspace))
+        }),
+        (&["cherry-pick", "main..topic"], |r| {
+            r.run(continue_cherry_pick(&r.workspace))
+        }),
+    ];
+    for (command, go_on) in commits {
+        let repository = diverged();
+        let subject = "Do not crash when the list is now empty";
+        repository.git(&["commit", "-q", "--amend", "-m", subject]);
+        repository.git(&["branch", "topic"]);
+        if command[0] == "cherry-pick" {
+            repository.git(&["switch", "-q", "main"]);
+        }
+        stop_at_conflict(&repository, command);
+        resolve(&repository, "both\n");
+        assert!(refusal(go_on(&repository)).contains("next commit has conflicts too"));
+        assert!(repository.status().contains("UU a.txt"));
+        resolve(&repository, "both again\n");
+        go_on(&repository).unwrap();
+        let last = repository.git(&["log", "-1", "--format=%s"]);
+        assert_eq!(last.trim(), subject);
+    }
+}
+
+#[test]
+fn a_revert_that_changes_nothing_any_more_is_finished_by_continue() {
+    let repository = diverged();
+    stop_at_conflict(&repository, &["revert", "--no-edit", "side~1"]);
+    resolve(&repository, "side two\n");
+    let revert = continue_revert(&repository.workspace);
+    repository.run(revert).unwrap();
+    assert!(!repository.path(".git/REVERT_HEAD").exists());
     assert_eq!(repository.git(&["log", "-1", "--format=%s"]), "side two\n");
 }
 
