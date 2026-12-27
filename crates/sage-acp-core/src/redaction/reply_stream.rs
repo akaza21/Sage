@@ -149,6 +149,9 @@ impl ReplyStream {
     }
 
     fn try_keep(&mut self, end: usize, tail: &str) {
+        if self.raw.contains(['\0', '\u{1}']) {
+            return;
+        }
         let Some(boundary) = self.boundary(end) else {
             return;
         };

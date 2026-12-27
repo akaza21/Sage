@@ -344,3 +344,21 @@ fn an_earlier_answer_is_forked_when_pi_kept_fewer_messages_than_sage() {
     assert_eq!(forked(&["second", "second", "third"]), None);
     assert_eq!(forked(&["second", "a", "b", "c", "d"]), None);
 }
+
+#[test]
+fn zero_characters_pass_in_an_answer_but_not_in_a_tool_name() {
+    let mut translator = admitted_translator(21);
+    accept_prompt(&mut translator, "turn-zero");
+    translator.ingest(br#"{"type":"agent_start"}"#).unwrap();
+    assert_eq!(
+        translator.ingest(br#"{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"do\u0000ne"}}"#),
+        Ok(vec![AdapterOutput::TextDelta {
+            text: "do\0ne".into()
+        }])
+    );
+    assert!(
+        translator
+            .ingest(br#"{"type":"tool_execution_start","toolCallId":"t","toolName":"re\u0000ad"}"#)
+            .is_err()
+    );
+}

@@ -195,6 +195,17 @@ pub(super) fn text<'a>(
     }
 }
 
+pub(super) fn shown_text<'a>(
+    object: &'a Map<String, Value>,
+    key: &str,
+    max: usize,
+) -> Result<&'a str, IngressError> {
+    object
+        .text(key)
+        .filter(|value| !value.is_empty() && value.len() <= max)
+        .ok_or(IngressError::Malformed)
+}
+
 pub(super) fn started_turn_id(
     turn: &Map<String, Value>,
     root_names_turn: impl FnOnce(&str) -> bool,

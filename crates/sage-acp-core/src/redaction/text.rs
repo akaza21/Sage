@@ -38,11 +38,14 @@ pub(crate) mod spans;
 pub(crate) mod tokens;
 #[path = "values.rs"]
 pub(crate) mod values;
+#[path = "zeros.rs"]
+mod zeros;
 
 pub use paths::PathMode as Mode;
 use prose::ProsePaths;
 pub use reply_stream::ReplyStream;
 use secrets::REDACTED;
+pub use zeros::without_zeros;
 
 pub fn redact(
     field: &'static str,
@@ -325,15 +328,16 @@ pub fn clip_display(value: &str, max: usize) -> String {
     )
 }
 
-/// Replaces control characters (other than tab and line breaks) with a
-/// space and, when `strip_format` is set, drops bidi, zero-width and other
-/// invisible format characters, so harness text cannot reorder or hide
-/// what the user sees.
+/// Takes out zero characters as [`without_zeros`] does, replaces other control
+/// characters (except tab and line breaks) with a space and, when
+/// `strip_format` is set, drops bidi, zero-width and other invisible format
+/// characters, so harness text cannot reorder or hide what the user sees.
 pub fn neutralized(input: &str, strip_format: bool) -> Cow<'_, str> {
+    let input = without_zeros(input);
     if !input.chars().any(|character| {
         (strip_format && is_stripped_format(character)) || is_neutralized_control(character)
     }) {
-        return Cow::Borrowed(input);
+        return input;
     }
     let kept = input
         .chars()

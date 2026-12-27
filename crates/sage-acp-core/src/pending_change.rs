@@ -28,6 +28,7 @@ pub fn push_pending_change(text: &mut String, path: &str, old: &str, new: &str) 
         patch
     });
     push_lines(text, path, patch);
+    push_zeros_note(text, &[old, new]);
 }
 
 pub fn push_pending_patch(text: &mut String, path: &str, patch: &str) {
@@ -49,6 +50,13 @@ pub fn push_pending_patch(text: &mut String, path: &str, patch: &str) {
         lines.collect()
     });
     push_lines(text, path, shown);
+    push_zeros_note(text, &[patch]);
+}
+
+fn push_zeros_note(text: &mut String, parts: &[&str]) {
+    if parts.iter().any(|part| part.contains('\0')) {
+        text.push_str("\n … this change contains zero characters, which are not shown");
+    }
 }
 
 fn without_secrets(side: &str) -> Option<String> {

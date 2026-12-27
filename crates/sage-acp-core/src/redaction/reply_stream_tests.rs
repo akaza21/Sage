@@ -274,3 +274,29 @@ fn a_value_after_a_kept_prefix_keeps_the_key_or_header_before_it() {
         }
     }
 }
+
+#[test]
+fn a_secret_beside_or_between_zero_characters_stays_hidden_however_it_arrives() {
+    let key = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+    let wide = |text: &str| text.replace("", "\0")[1..].to_owned();
+    for (sent, whole) in [
+        (format!("file\0{key}\0x end"), "file [redacted] x end"),
+        (format!("a\0b\0{key}\0x\0y end"), "ab [redacted] xy end"),
+        (format!("-\0a\0{key}\0 end"), "-a [redacted]  end"),
+        (wide(&format!("key {key} end")), "key [redacted] end"),
+        (format!("old: {}", wide(key)), "old: [redacted]"),
+        (format!("file\0{}", wide(key)), "file [redacted]"),
+        (wide("TOKEN=hunter2hunter2 end"), "[redacted] end"),
+    ] {
+        assert_eq!(reply_text(&sent), whole, "{sent:?}");
+        for chunk in [1, 2, 3, 7] {
+            for sent in [sent.clone(), sent.replace('\0', "\u{1}")] {
+                let (shown, mut stream) = streamed(&sent, chunk);
+                assert_eq!(stream.finished(), whole, "{sent:?} by {chunk}");
+                for (_, shown) in shown {
+                    assert!(!shown.contains("hun") && !shown.contains("hp"), "{shown}");
+                }
+            }
+        }
+    }
+}
