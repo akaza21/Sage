@@ -226,7 +226,7 @@ impl WorkbenchState {
         let target_project_id = req.target_project_id.clone();
         let stays_active = !matches!(req.arrival, DraftArrival::ActiveDraft);
         let auto_pin = req.auto_pin;
-        let draft_tabs = if stays_active {
+        let mut draft_tabs = if stays_active {
             Vec::new()
         } else {
             self.browser_tabs_of_draft()
@@ -325,6 +325,7 @@ impl WorkbenchState {
                                 state.carry_access_step_down(DRAFT_CHAT_KEY, &chat_id);
                             }
                             if shows_draft {
+                                draft_tabs.extend(state.browser_tabs_of_draft());
                                 state.active_project = snap.project;
                                 state.show_active_folder_tabs();
                                 state.active_chat_id = Some(chat_id.clone());

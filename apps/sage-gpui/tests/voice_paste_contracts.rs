@@ -333,35 +333,52 @@ fn a_site_opened_beside_a_new_chat_stays_when_the_chat_starts(cx: &mut TestAppCo
         if let Some(project) = project {
             at.runtime.switch_project(&project.id).unwrap();
         }
-        let site = state.update(cx, |s, cx| {
+        let sites = state.update(cx, |s, cx| {
             s.active_project = project.cloned();
             s.active_chat_id = None;
             s.sync_right_pane_tabs();
             if project.is_none() && chosen.is_some() {
                 s.create_private_chat(cx);
             }
-            let site = s.open_new_browser_tab(Some("https://a.test/".into()), cx);
+            let mut sites = vec![s.open_new_browser_tab(Some("https://a.test/".into()), cx)];
             if let Some(chosen) = chosen {
                 s.attach_active_chat_to_project(chosen, cx);
             } else {
                 s.dispatch_prompt_to_chat(None, "Start".into(), false, cx)
                     .unwrap();
+                sites.push(s.open_new_browser_tab(Some("https://b.test/".into()), cx));
             }
-            RightPaneLens::Browser(site.unwrap())
+            let sites = sites.into_iter();
+            sites
+                .map(|site| RightPaneLens::Browser(site.unwrap()))
+                .collect::<Vec<_>>()
         });
         cx.run_until_parked();
         state.read_with(cx, |s, _| {
             assert_ne!(s.active_chat_id.as_ref(), Some(&at.chat));
             assert!(s.active_chat_id.is_some());
             assert_eq!(
-                (&s.right_pane_tabs[..], s.right_pane_lens),
-                (&[site][..], site)
+                (&s.right_pane_tabs, Some(&s.right_pane_lens)),
+                (&sites, sites.last())
             );
             let tab = s.browser_tabs.last().unwrap();
             let open = s.active_project.as_ref().map(|project| &project.id);
             assert_eq!(tab.project_id.as_ref(), open);
         });
     }
+
+    at.runtime.switch_project(&at.project.id).unwrap();
+    let site = state.update(cx, |s, cx| {
+        let empty_chat = s.create_private_chat(cx);
+        assert!(s.select_chat_in_project(&at.project.id, at.chat.clone(), cx));
+        s.active_chat_id = None;
+        s.sync_right_pane_tabs();
+        let site = s.open_new_browser_tab(Some("https://c.test/".into()), cx);
+        s.create_projectless_new_chat(cx);
+        assert_eq!(s.active_chat_id, empty_chat);
+        RightPaneLens::Browser(site.unwrap())
+    });
+    state.read_with(cx, |s, _| assert_eq!(s.right_pane_tabs, [site]));
 }
 
 #[gpui::test]
