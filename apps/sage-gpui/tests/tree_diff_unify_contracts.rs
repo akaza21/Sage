@@ -263,21 +263,30 @@ fn a_note_on_lines_of_a_pull_request_goes_to_the_thread_that_wrote_it(cx: &mut T
     let (runtime, project_id) = fx
         .state
         .read_with(cx, |s, _| (s.runtime.clone(), fx.proj_a.id.clone()));
+    let other_project = fx.proj_b.id.clone();
     let writer = runtime.create_chat(&project_id).unwrap();
+    let title = "Rank threads by the last time somebody answered in them";
+    runtime.rename_chat(&project_id, &writer, title).unwrap();
+    let newer_elsewhere = runtime.create_chat(&other_project).unwrap();
     let session = "INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,
         binding_digest,capabilities_json,state,residency,legacy,revision,projection_revision,
         created_at,updated_at,terminal_at)
-        VALUES('s',?1,?2,1,'claude-acp',?3,'{}','failed','cold',0,1,1,1000,2000,2000)";
+        VALUES(?2,?1,?2,1,'claude-acp',?3,'{}','failed','cold',0,1,1,1000,?4,?4)";
     let connection = runtime.engine().database().write_connection().unwrap();
-    connection
-        .execute(session, [&project_id, &writer, &"0".repeat(64)])
-        .unwrap();
+    for (project, chat, updated) in [
+        (&project_id, &writer, 2000),
+        (&other_project, &newer_elsewhere, 3000),
+    ] {
+        connection
+            .execute(session, (project, chat, "0".repeat(64), updated))
+            .unwrap();
+    }
     drop(connection);
     git(&fx.repo_a, &["checkout", "-q", "-b", "ranking"]);
     let text = "pub fn a() {}\npub fn b() {}\npub fn c() {}\npub fn d() {}\n";
     fs::write(fx.repo_a.join("src/lib.rs"), text).unwrap();
     git(&fx.repo_a, &["commit", "-qam", "Rank"]);
-    let vcx = mount(&fx, cx);
+    let vcx = mount_sized(&fx, cx, (720.0, 800.0));
     fx.state.update(vcx, |s, cx| {
         let record = PullRequestRecord {
             number: 348,
@@ -285,7 +294,10 @@ fn a_note_on_lines_of_a_pull_request_goes_to_the_thread_that_wrote_it(cx: &mut T
             head_ref: Some("ranking".into()),
             ..PullRequestRecord::default()
         };
-        s.chat_pull_requests.insert(writer.clone(), vec![record]);
+        for chat in [&writer, &newer_elsewhere] {
+            s.chat_pull_requests
+                .insert(chat.clone(), vec![record.clone()]);
+        }
         let change = CommittedChange::PullRequest {
             number: 348,
             base: "refs/heads/main".into(),
@@ -304,6 +316,12 @@ fn a_note_on_lines_of_a_pull_request_goes_to_the_thread_that_wrote_it(cx: &mut T
     let last = vcx.debug_bounds("diff-cmt-3").unwrap().center();
     vcx.simulate_click(last, Modifiers::shift());
     draw_settle(vcx);
+    let [note, heading, send] = ["box", "heading", "submit"]
+        .map(|part| vcx.debug_bounds(format!("diff-comment-{part}").leak()))
+        .map(Option::unwrap);
+    assert!(heading.bottom() < send.top(), "the heading has its own row");
+    assert!(heading.size.height > px(18.0), "a long heading wraps");
+    assert!(heading.right() < note.right());
     click(vcx, "diff-comment-submit");
     let sent = "Add a test\n(Comment on `src/lib.rs (pull request #348, compared with main):2-4`)";
     fx.state.read_with(vcx, |s, _| {

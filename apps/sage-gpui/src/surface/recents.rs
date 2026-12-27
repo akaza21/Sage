@@ -3,15 +3,16 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Context, Div, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window,
-    div, prelude::FluentBuilder as _, px,
+    AnyElement, Context, Div, Entity, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_core::time::now_millis;
 
 use super::page::{page_column, page_error, page_frame, page_note, row_text, threads_error};
+use super::page_keyboard::keep_keyboard;
 use super::row_details::RowDetails;
 use super::row_list::{ListPage, RowList};
 use super::row_parts::selectable_row;
@@ -387,6 +388,7 @@ impl Render for RecentsPage {
         );
         page_frame("recents", "Recents", None::<Div>, palette)
             .on_key_down(cx.listener(Self::on_key_down))
+            .on_mouse_down(MouseButton::Left, cx.listener(keep_keyboard))
             .children(notice.map(|notice| page_column(notice).flex_shrink_0()))
             .child(self.render_list("surface-recents", "Recents", menu, cx))
     }

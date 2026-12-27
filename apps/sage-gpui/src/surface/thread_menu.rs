@@ -106,8 +106,12 @@ impl ThreadMenu {
         };
         let row = snap.thread_of_chat(&thread.thread_id);
         let is_side_thread = row.is_some_and(|row| row.thread.thread_id != thread.thread_id);
-        let has_run = thread.binding_id.is_some()
-            || row.is_some_and(|row| row.side_chat_has_run(&thread.thread_id));
+        let has_run = snap.is_chat_busy(&thread.thread_id)
+            || match row.filter(|row| row.loaded) {
+                Some(row) if is_side_thread => row.side_chat_has_run(&thread.thread_id),
+                Some(row) => row.rail.is_some(),
+                None => thread.binding_id.is_some(),
+            };
         let allowed = !has_run || thread.project_name.is_none();
         let move_label = if allowed {
             "Move to project"

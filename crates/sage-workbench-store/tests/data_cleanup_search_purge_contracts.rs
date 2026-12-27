@@ -11,9 +11,11 @@ use sage_acp_protocol::{
 };
 use sage_acp_store::{StartSessionCommand, hex_digest, load_chat_page, start_session};
 use sage_db::chat_search_index::IndexedChatItem;
+use sage_domain::chat::MoveChatRequest;
 use sage_workbench_store::{
-    CleanupScope, ProjectChatSearchRequest, ProjectChatSearchResponse, SearchedTexts, clean_up,
-    create_private_chat, search_project_chats, set_private_chat_project,
+    CleanupScope, ProjectChatSearchRequest, ProjectChatSearchResponse, ProjectCreateStore,
+    SearchedTexts, clean_up, create_private_chat, move_chat, search_project_chats,
+    set_private_chat_project,
 };
 
 #[test]
@@ -149,6 +151,11 @@ fn execute(store: &TestStore, sql: &str, params: impl rusqlite::Params) {
 const CAPABILITIES: &str = r#"{"schemaVersion":1,"protocolVersion":"acp-1","newSession":true,"resumeSession":false,"loadSession":false,"closeSession":true,"prompt":true,"cancel":true,"nativeSessionFork":false,"activeTurnSteer":false,"childConversationProjection":false,"childTranscriptRead":false,"collaborationEventProjection":false,"multiRootExtensionSchemaId":null,"modelCount":1,"configCount":0}"#;
 
 fn seed_finished_turn(store: &TestStore, project: &str, chat: &str) {
+    seed_session(store, project, chat);
+    seed_turn(store, project, chat);
+}
+
+fn seed_session(store: &TestStore, project: &str, chat: &str) {
     let digest = "a".repeat(64);
     execute(
         store,
@@ -162,6 +169,9 @@ fn seed_finished_turn(store: &TestStore, project: &str, chat: &str) {
          VALUES(?1,?2,'session',1,'exited',?3,10,20)",
         params![project, chat, digest],
     );
+}
+
+fn seed_turn(store: &TestStore, project: &str, chat: &str) {
     execute(
         store,
         "INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,client_intent_id,state,delivery_state,revision,created_at,updated_at,terminal_at)
@@ -289,6 +299,37 @@ fn a_private_chat_moves_to_a_project_with_its_whole_history_and_stays_usable() {
         },
     )
     .expect("the moved chat starts a new session in its project");
+}
+
+#[test]
+fn a_chat_moves_to_another_project_until_it_has_history() {
+    let store = TestStore::new();
+    let folder = sage_test_support::TestTempDir::new("sage-other-project");
+    let other = store.db.create_project_from_root(&folder).unwrap().id;
+    let chat = store.add_chat(&store.project);
+    seed_session(&store, &store.project, &chat);
+    let move_to = |from: &str, to: &str| {
+        let request = MoveChatRequest {
+            project_id: from.to_owned(),
+            chat_id: chat.clone(),
+            target_project_id: to.to_owned(),
+            current_layout: store.layout(from),
+        };
+        move_chat(&store.db, &request).map_err(|error| error.to_string())
+    };
+    move_to(&store.project, &other).expect("only its agent is chosen");
+    execute(
+        &store,
+        "INSERT INTO acp_imported_histories(session_id,history_json,created_at) VALUES('session','[]',1)",
+        [],
+    );
+    let refused = move_to(&other, &store.project).unwrap_err();
+    assert!(refused.contains("already run"), "{refused}");
+    execute(&store, "DELETE FROM acp_imported_histories", []);
+    seed_turn(&store, &other, &chat);
+    let refused = move_to(&other, &store.project).unwrap_err();
+    assert!(refused.contains("already run"), "{refused}");
+    assert_eq!(foreign_key_violations(&store), 0);
 }
 
 #[test]

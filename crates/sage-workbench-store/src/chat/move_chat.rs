@@ -58,6 +58,20 @@ pub(crate) fn move_chat_in(
     move_one_chat_in(transaction, request)
 }
 
+fn has_history(
+    transaction: &rusqlite::Transaction<'_>,
+    project: &str,
+    chat: &str,
+) -> AppResult<bool> {
+    transaction.value(
+        "SELECT EXISTS(SELECT 1 FROM turns WHERE project_id=?1 AND chat_id=?2)
+           OR EXISTS(SELECT 1 FROM acp_imported_histories i
+             JOIN agent_sessions s ON s.id=i.session_id
+             WHERE s.project_id=?1 AND s.chat_id=?2)",
+        [project, chat],
+    )
+}
+
 fn move_one_chat_in(
     transaction: &rusqlite::Transaction<'_>,
     request: &MoveChatRequest,
@@ -116,7 +130,10 @@ fn move_one_chat_in(
     let can_move = match (&welcome, sessions) {
         (_, 0) | (Some(_), 1) => true,
         (Some(_), _) => false,
-        (None, _) => crate::private_chat::is_internal(transaction, source)?,
+        (None, _) => {
+            crate::private_chat::is_internal(transaction, source)?
+                || !has_history(transaction, source, chat)?
+        }
     };
     if !can_move {
         return refuse("This thread has already run in this project, so it can't be moved yet.");

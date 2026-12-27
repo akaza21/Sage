@@ -59,6 +59,15 @@ fn with_reason(what_failed: &str, words: &str) -> String {
     }
 }
 
+pub(crate) fn unreachable_remote(error: AppError) -> AppError {
+    match error {
+        AppError::Git(words) if !is_auth_failure(&words) => {
+            AppError::InvalidRequest(with_reason("Git could not reach the remote.", &words))
+        }
+        error => error,
+    }
+}
+
 pub fn commit(error: &AppError) -> String {
     operation(error, &COMMIT)
 }

@@ -34,16 +34,20 @@ impl OverlayHost {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let onboarding_view = cx.new(|cx| OnboardingView::new(state.clone(), window, cx));
+        let dialog_focus = cx.focus_handle();
+        let onboarding_view =
+            cx.new(|cx| OnboardingView::new(state.clone(), dialog_focus.clone(), window, cx));
         let remote_folder_picker_view =
             cx.new(|cx| RemoteFolderPickerView::new(state.clone(), window, cx));
         let state_sub = cx.observe_in(&state, window, |this, _, window, cx| {
             this.sync_overlay(window, cx);
         });
-        let dialog_focus = cx.focus_handle();
         let dialog_sub = cx.on_focus_out(&dialog_focus, window, |this, _, window, cx| {
-            if this.state.read(cx).overlay == Some(ActiveOverlay::ConfirmQuit)
-                && !this.dialog_focus.contains_focused(window, cx)
+            let overlay = this.state.read(cx).overlay;
+            if matches!(
+                overlay,
+                Some(ActiveOverlay::ConfirmQuit | ActiveOverlay::Onboarding)
+            ) && !this.dialog_focus.contains_focused(window, cx)
             {
                 window.focus(&this.dialog_focus, cx);
             }
@@ -69,6 +73,7 @@ impl OverlayHost {
                 Some(ActiveOverlay::Onboarding) => {
                     self.onboarding_view
                         .update(cx, |v, cx| v.start_over(window, cx));
+                    window.focus(&self.dialog_focus, cx);
                 }
                 Some(ActiveOverlay::RemoteFolderPicker) => {
                     self.remote_folder_picker_view
@@ -125,14 +130,10 @@ impl OverlayHost {
             .when(centered, |d| d.items_center().py(px(16.0)))
             .when(!centered, |d| d.items_start().pt(px(72.0)))
             .bg(hsla(0.0, 0.0, 0.0, scrim_alpha))
-            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                backdrop_state.update(cx, |s, cx| {
-                    if s.overlay == Some(ActiveOverlay::Onboarding) {
-                        s.complete_onboarding(cx);
-                    } else {
-                        s.close_overlay(cx);
-                    }
-                });
+            .when(overlay != ActiveOverlay::Onboarding, |backdrop| {
+                backdrop.on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                    backdrop_state.update(cx, |s, cx| s.close_overlay(cx));
+                })
             })
             .child(card)
             .into_any_element()
