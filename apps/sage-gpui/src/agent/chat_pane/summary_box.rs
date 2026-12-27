@@ -1,10 +1,10 @@
 use gpui::{
-    AnyElement, App, EntityId, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    Pixels, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    canvas, div, prelude::FluentBuilder as _, px,
+    AnyElement, EntityId, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels,
+    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, canvas, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::scroll::Scrollbar;
-use gpui_component::{StyledExt as _, h_flex, v_flex};
+use gpui_component::v_flex;
 use sage_acp_protocol::intent::ToolCategory;
 
 use super::approval::{extract_plan_markdown_body, hides_part, is_plan_approval_card};
@@ -41,7 +41,6 @@ impl SummaryBox {
         summary: &Summary<'_>,
         view: EntityId,
         palette: &SagePalette,
-        on_show_all: impl Fn(&mut Window, &mut App) + 'static,
     ) -> AnyElement {
         let Summary {
             slot_tag,
@@ -137,7 +136,7 @@ impl SummaryBox {
                     .when(cut, |area| area.child(Scrollbar::vertical(&self.scroll))),
             )
             .when(cut, |column| {
-                column.child(self.render_cut_note(slot_tag, palette, on_show_all))
+                column.child(self.render_cut_note(palette))
             })
             .when(is_hidden_cmd, |column| {
                 column.child(
@@ -153,42 +152,15 @@ impl SummaryBox {
             .into_any_element()
     }
 
-    fn render_cut_note(
-        &self,
-        slot_tag: &str,
-        palette: &SagePalette,
-        on_show_all: impl Fn(&mut Window, &mut App) + 'static,
-    ) -> AnyElement {
-        let hover = palette.text_primary;
-        h_flex()
+    fn render_cut_note(&self, palette: &SagePalette) -> AnyElement {
+        div()
             .debug_selector(|| "perm-summary-cut".into())
-            .gap(px(8.0))
             .text_size(ui_px(12.0))
             .text_color(palette.warning)
             .child(if self.shown_all {
                 "Scroll to read the rest."
             } else {
                 "The end is not shown."
-            })
-            .when(!self.shown_all, |note| {
-                note.child(
-                    div()
-                        .id(SharedString::from(format!("perm-show-all-{slot_tag}")))
-                        .debug_selector(|| "perm-show-all".into())
-                        .role(Role::Button)
-                        .aria_label("Show all")
-                        .tab_index(0)
-                        .cursor_pointer()
-                        .font_medium()
-                        .text_color(palette.accent_text)
-                        .hover(move |s| s.text_color(hover))
-                        .focus_visible(move |s| s.text_color(hover))
-                        .on_click(move |_, window, cx| {
-                            cx.stop_propagation();
-                            on_show_all(window, cx);
-                        })
-                        .child("Show all"),
-                )
             })
             .into_any_element()
     }

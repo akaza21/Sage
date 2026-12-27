@@ -105,7 +105,6 @@ impl InboxCard {
                         .map(|reason| div().whitespace_normal().child(reason.to_owned())),
                 )
                 .when(show_summary, |details| {
-                    let card = cx.entity();
                     let summary = Summary {
                         slot_tag: "now",
                         item_id: self.item.key(),
@@ -114,12 +113,7 @@ impl InboxCard {
                         is_plan_approval: *is_plan_approval,
                         opened_height: None,
                     };
-                    details.child(self.summary.render(
-                        &summary,
-                        cx.entity_id(),
-                        palette,
-                        move |_, cx| card.update(cx, |card, cx| card.show_all(cx)),
-                    ))
+                    details.child(self.summary.render(&summary, cx.entity_id(), palette))
                 })
                 .into_any_element(),
         )
