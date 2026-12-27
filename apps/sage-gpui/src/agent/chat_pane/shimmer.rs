@@ -115,7 +115,7 @@ pub(super) fn render_shimmer_text(
         .into_any_element()
 }
 
-/// Renders the live `"Working for Xs"` spinner row at the bottom of an active turn.
+/// Renders the live `"Working for Xs"` row at the bottom of an active turn.
 pub(super) fn render_working_turn_indicator(
     slot_tag: &str,
     working_text: &str,
@@ -127,11 +127,10 @@ pub(super) fn render_working_turn_indicator(
         .items_center()
         .text_size(ui_px(13.0))
         .text_color(palette.text_muted)
-        .child(crate::loading::render_spinner(
-            gpui::SharedString::from(format!("working-turn-spin-{slot_tag}")),
-            crate::loading::SpinnerSize::Sm,
-            palette.accent,
-            true,
+        .child(crate::ui::status_mark(
+            gpui::SharedString::from(format!("working-turn-mark-{slot_tag}")),
+            crate::ui::Status::Running,
+            palette,
         ))
         .child(render_shimmer_text(
             working_text,

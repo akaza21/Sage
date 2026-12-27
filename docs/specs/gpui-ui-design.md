@@ -75,12 +75,15 @@ Keyboard: `Tab` in the message box goes on to its buttons (attach, model, access
 | Opens Settings | `Settings` (`Settings2` is for view options) |
 | Terminal, one command | `SquareTerminal`, `Terminal` |
 | Files, changes, artifacts, browser | `FolderOpen`, `FileDiff`, `LayoutDashboard`, `Globe` |
+| Plan mode, a written plan | `Lightbulb`, `ListChecks` |
+| Source Control, a branch | `GitBranch` |
+| The chosen row of a menu | `Check` in `accent` |
 | A file in a list | `render_file_icon`, by its type |
 | Opens inside Sage, opens outside | `ArrowUpRight`, `ExternalLink` |
 | This computer, another computer | `Laptop`, `Cpu` |
 
 - **Color:** amber waits for you, blue is working, red failed, green is done, grey is stopped or offline. Counts of code problems keep `CircleX`, as in RS Code.
-- **Motion:** the turning `LoaderCircle` of `status_mark` is work that runs, such as a thread or a check. The ring of `render_spinner` is Sage waiting for something.
+- **Motion:** the turning `LoaderCircle` of `status_mark` is work that runs, such as a thread, an answer or a check. The ring of `render_spinner` is Sage waiting for something.
 - **Text:** sentences for empty, loading and failed states are `12px`. Sage says "Could not …" when something failed, "Retry" on the button, and "…" as one character.
 - **Shade:** every dialog uses `SagePalette::dialog_shade`.
 - **Shipping an icon:** `gpui_kit_assets` embeds only its default icons. Any other one must be in the list in `theme_icons.rs`, or it draws nothing.

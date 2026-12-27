@@ -203,7 +203,7 @@ pub(super) fn render_branch_popover(
                 format!("br-open-git-{slot_tag}"),
                 "Open Source Control in Editor",
             )
-            .icon(AssetIcon::FileDiff)
+            .icon(AssetIcon::GitBranch)
             .on_pick(palette, composer, |c, _, cx| {
                 c.close_popover_silent(cx);
                 c.state.update(cx, |s, cx| {

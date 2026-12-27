@@ -140,7 +140,7 @@ impl MenuRow {
         let icon_color = self.icon_color(palette);
         let hover = palette.row_pressed;
         let is_checked = self.checked == Some(true);
-        let check = is_checked.then(|| Icon::new(IconName::Check));
+        let check = is_checked.then(|| tinted_icon(IconName::Check, 13.0, palette.accent));
         let keys_color = if self.disabled {
             palette.text_disabled
         } else {
@@ -161,9 +161,11 @@ impl MenuRow {
                     .w(px(26.0))
                     .flex_shrink_0()
                     .justify_center()
-                    .when_some(self.icon.or(check), |slot, icon| {
-                        slot.child(icon.size(px(13.0)).text_color(icon_color))
-                    }),
+                    .children(
+                        self.icon
+                            .map(|icon| tinted_icon(icon, 13.0, icon_color))
+                            .or(check),
+                    ),
             )
             .child(
                 words(13.0, label_color, self.label)

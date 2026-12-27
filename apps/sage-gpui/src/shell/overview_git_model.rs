@@ -29,6 +29,8 @@ pub struct OverviewRepoLine {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct OverviewGitModel {
     pub repos: Vec<OverviewRepoLine>,
+    /// A cold project has no roots until its first status run lands.
+    pub is_checking: bool,
     /// Shown when no root is a readable repository.
     pub scope_message: Option<String>,
     /// The chat's linked pull requests, then the current branch's, by URL.
@@ -99,13 +101,12 @@ fn build_overview_git_model(
     });
     let repos: Vec<_> = repos.collect();
     let unavailable = roots.iter().find(|root| root.state == "unavailable");
-    let scope_message = repos.is_empty().then(|| match unavailable {
+    let is_checking = roots.is_empty() && refreshing;
+    let scope_message = (repos.is_empty() && !is_checking).then(|| match unavailable {
         Some(root) => match root.message.as_deref() {
             None | Some("") => "Git status unavailable for this project".into(),
             Some(message) => format!("Git status unavailable: {message}"),
         },
-        // A cold project has no roots until its first status run lands.
-        None if roots.is_empty() && refreshing => "Checking Git status…".into(),
         None if is_unread => "Could not check Git status".into(),
         None if roots.is_empty() => "This project has no folder".into(),
         None => "No Git repository in this project".into(),
@@ -119,6 +120,7 @@ fn build_overview_git_model(
     let forge_hint = forge.and_then(|status| forge_hint(status, !prs.is_empty(), now_millis()));
     OverviewGitModel {
         repos,
+        is_checking,
         scope_message,
         prs,
         forge_hint,

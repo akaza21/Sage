@@ -44,7 +44,7 @@ pub(super) fn render_project_popover(
                 .as_ref()
                 .is_some_and(|chosen| chosen.id == project.id);
             let (id, name) = (project.id.clone(), project.name.clone());
-            let check = on.then(|| tinted_icon(IconName::Check, 13.0, palette.text_primary));
+            let check = on.then(|| tinted_icon(IconName::Check, 13.0, palette.accent));
             picker_row(format!("proj-opt-{slot_tag}-{idx}"), palette)
                 .menu_stop(name.clone(), palette)
                 .h_auto()

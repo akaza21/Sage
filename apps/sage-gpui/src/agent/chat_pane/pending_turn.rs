@@ -4,18 +4,18 @@
 use std::time::Duration;
 
 use gpui::{App, AsyncApp, Context, Entity, IntoElement, ParentElement, Styled, px};
-use gpui_component::{h_flex, v_flex};
+use gpui_component::v_flex;
 use sage_domain::harness::HarnessDefinition;
 
 use super::ChatPane;
 use super::image_cache::picture;
 use super::md_view::FindHighlight;
-use super::shimmer::render_shimmer_text;
+use super::shimmer::render_working_turn_indicator;
 use super::turn::render_reply_author;
 use super::user_bubble::UserBubble;
 use crate::agent::{ChatSlot, resolve_slot_chat_id};
 use crate::state::{DRAFT_CHAT_KEY, PendingSendTurn, WorkbenchState};
-use crate::theme::{SagePalette, ui_px};
+use crate::theme::SagePalette;
 
 pub(super) async fn next_shimmer_frame(cx: &AsyncApp) {
     let ms = cx.update(|cx| if cx.reduce_motion() { 1_000 } else { 60 });
@@ -103,26 +103,12 @@ pub(super) fn render_pending_send_turn(
         .w_full()
         .child(bubble)
         .children(author)
-        .child(
-            h_flex()
-                .gap(px(6.0))
-                .items_center()
-                .text_size(ui_px(13.0))
-                .text_color(palette.text_muted)
-                .child(crate::loading::render_spinner(
-                    gpui::SharedString::from(format!("pending-turn-spin-{}", pane_ref.slot.tag())),
-                    crate::loading::SpinnerSize::Sm,
-                    palette.accent,
-                    true,
-                ))
-                .child(render_shimmer_text(
-                    &thinking_text,
-                    true,
-                    shimmer_phase,
-                    palette.text_muted,
-                    palette,
-                )),
-        )
+        .child(render_working_turn_indicator(
+            &format!("pending-{}", pane_ref.slot.tag()),
+            &thinking_text,
+            shimmer_phase,
+            palette,
+        ))
 }
 
 pub(super) fn handle_pane_focus_click(
