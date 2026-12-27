@@ -7,7 +7,10 @@ use gpui::{
 use gpui_component::input::{Input, InputState};
 use gpui_component::{IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 
+use gpui_kit_assets::IconName as AssetIcon;
+
 use super::format::ACCESS_MODE_CHOICES;
+use crate::loading::{busy_button, loading_line};
 use crate::settings::{SettingsView, ui};
 use crate::theme::{SagePalette, ui_px};
 
@@ -50,7 +53,7 @@ pub(super) fn render_host_form(
                         )),
                 )
                 .child(labeled_input("Display Name", &f.display_name, p))
-                .child(labeled_input("SSH Host / Alias", &f.ssh_host, p))
+                .child(labeled_input("Address or SSH Name", &f.ssh_host, p))
                 .child(
                     h_flex()
                         .w_full()
@@ -75,12 +78,12 @@ pub(super) fn render_host_form(
                         .flex_wrap()
                         .gap(px(10.0))
                         .child(div().flex_1().min_w(px(180.0)).child(labeled_input(
-                            "IdentityFile",
+                            "Key File",
                             &f.identity_file,
                             p,
                         )))
                         .child(div().flex_1().min_w(px(180.0)).child(labeled_input(
-                            "ProxyJump",
+                            "Jump Host",
                             &f.proxy_jump,
                             p,
                         ))),
@@ -89,7 +92,7 @@ pub(super) fn render_host_form(
                     div()
                         .text_size(ui_px(11.5))
                         .text_color(p.text_muted)
-                        .child("Uses SSH agent or IdentityFile key authentication and known_hosts (no interactive password prompts)."),
+                        .child("Signs in with your SSH keys. If the computer wants a password or passphrase, Sage asks for it when you connect."),
                 )
                 .child(
                     h_flex()
@@ -108,7 +111,7 @@ pub(super) fn render_host_form(
                                         .child("Connect timeout"),
                                 )
                                 .child(ui::segmented_bar(p).children(
-                                    [(15u16, "15s"), (60u16, "60s SSO")].into_iter().map(
+                                    [(15u16, "15s"), (60u16, "60s")].into_iter().map(
                                         |(secs, lbl)| {
                                             ui::segment_pill(
                                                 format!("remote-form-timeout-{secs}"),
@@ -193,16 +196,8 @@ pub(super) fn render_host_form(
                     )
                 })
                 .when(f.testing, |col| {
-                    col.child(
-                        div()
-                            .px(px(10.0))
-                            .py(px(6.0))
-                            .rounded(px(6.0))
-                            .bg(p.accent_surface)
-                            .text_size(ui_px(12.0))
-                            .text_color(p.accent_text)
-                            .child("Testing SSH connection and daemon handshake…"),
-                    )
+                    let words = "Signing in and starting Sage there…";
+                    col.child(loading_line("remote-form-testing", words, &p))
                 })
                 .when_some(f.test_result.clone(), |col, res| {
                     let (bg, fg, msg) = match res {
@@ -211,7 +206,7 @@ pub(super) fn render_host_form(
                             p.success,
                             format!("Connection OK: {ok}"),
                         ),
-                        Err(err) => (p.danger_surface, p.danger, format!("Test failed: {err}")),
+                        Err(err) => (p.danger_surface, p.danger, format!("Could not connect: {err}")),
                     };
                     col.child(
                         div()
@@ -230,18 +225,7 @@ pub(super) fn render_host_form(
                         .flex_wrap()
                         .justify_between()
                         .gap(px(8.0))
-                        .child(ui::action_button(
-                            "remote-form-test",
-                            if f.testing {
-                                "Testing…"
-                            } else {
-                                "Test Connection"
-                            },
-                            IconName::RefreshCw,
-                            f.testing,
-                            p,
-                            cx.listener(|this, _, _, cx| this.test_remote_host_form(cx)),
-                        ))
+                        .child(if f.testing { busy_button("remote-form-test", "Testing…", p) } else { ui::action_button("remote-form-test","Test Connection",AssetIcon::Cpu,false,p,cx.listener(|this, _, _, cx| this.test_remote_host_form(cx))) })
                         .child(
                             h_flex()
                                 .gap(px(6.0))

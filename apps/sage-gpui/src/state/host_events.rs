@@ -64,6 +64,7 @@ impl WorkbenchState {
                     }
                     redraw = true;
                 }
+                RuntimeEvent::SignInQuestionsChanged => self.show_sign_in_question(cx),
                 RuntimeEvent::Local(backend_ev) => {
                     if self.is_writing_in_hidden_chat(&backend_ev) {
                         continue;

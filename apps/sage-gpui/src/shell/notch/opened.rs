@@ -130,6 +130,11 @@ impl Notch {
             .take(MAX_UP_NEXT)
             .collect();
         let hover = palette.row_selected;
+        let state = self.state.read(cx);
+        let computers: Vec<_> = (next.iter())
+            .map(|(_, card)| state.host_display_name(&card.host_id))
+            .collect();
+        let has_others = !state.hosts.records.is_empty();
         v_flex()
             .when(self.can_undo(), |list| {
                 list.child(self.render_sent(palette, cx).h(px(28.0)))
@@ -143,37 +148,46 @@ impl Notch {
                         .child("Up next"),
                 )
             })
-            .children(next.into_iter().map(|(request, card)| {
-                let id = request.request_id.as_str().to_owned();
-                let text = card.line();
-                h_flex()
-                    .id(SharedString::from(format!("notch-next-{id}")))
-                    .h(px(32.0))
-                    .px(px(4.0))
-                    .gap(px(10.0))
-                    .rounded(px(7.0))
-                    .cursor_pointer()
-                    .tab_index(0)
-                    .hover(move |row| row.bg(hover))
-                    .focus_visible(move |row| row.bg(hover))
-                    .role(Role::Button)
-                    .aria_label(format!("{}: {text}", card.title))
-                    .text_size(ui_px(13.0))
-                    .text_color(palette.text_secondary)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        if seq == this.layer.seq {
-                            this.open_waiting(&id, window, cx);
-                        }
-                    }))
-                    .child(Status::NeedsInput.icon(palette))
-                    .child(div().flex_1().min_w_0().truncate().child(text))
-                    .child(
-                        div()
-                            .max_w(relative(0.4))
-                            .truncate()
-                            .text_color(palette.text_muted)
-                            .child(card.title.clone()),
-                    )
-            }))
+            .children(
+                next.into_iter()
+                    .zip(computers)
+                    .map(|((request, card), computer)| {
+                        let id = request.request_id.as_str().to_owned();
+                        let text = card.line();
+                        let place = if has_others {
+                            format!("{} · {computer}", card.title)
+                        } else {
+                            card.title.clone()
+                        };
+                        h_flex()
+                            .id(SharedString::from(format!("notch-next-{id}")))
+                            .h(px(32.0))
+                            .px(px(4.0))
+                            .gap(px(10.0))
+                            .rounded(px(7.0))
+                            .cursor_pointer()
+                            .tab_index(0)
+                            .hover(move |row| row.bg(hover))
+                            .focus_visible(move |row| row.bg(hover))
+                            .role(Role::Button)
+                            .aria_label(format!("{place}: {text}"))
+                            .text_size(ui_px(13.0))
+                            .text_color(palette.text_secondary)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                if seq == this.layer.seq {
+                                    this.open_waiting(&id, window, cx);
+                                }
+                            }))
+                            .child(Status::NeedsInput.icon(palette))
+                            .child(div().flex_1().min_w_0().truncate().child(text))
+                            .child(
+                                div()
+                                    .max_w(relative(0.4))
+                                    .truncate()
+                                    .text_color(palette.text_muted)
+                                    .child(place),
+                            )
+                    }),
+            )
     }
 }

@@ -42,7 +42,6 @@ struct RootLook<'a> {
     filter: &'a str,
     active_res: Option<&'a ResourceRef>,
     trash_name: &'static str,
-    is_remote: bool,
     palette: SagePalette,
 }
 
@@ -94,7 +93,6 @@ impl GitRailState {
                 filter: &filter,
                 active_res: active_res.as_ref(),
                 trash_name: rail.state.read(cx).trash_name(),
-                is_remote: rail.state.read(cx).active_host_id().is_remote(),
                 palette,
             };
             body = body.child(self.render_root(root_idx, root, &look, window, cx));
@@ -204,15 +202,7 @@ impl GitRailState {
             ));
         }
         self.list.show_repository(&root.root_id);
-        section = section.child(render_commit(
-            self,
-            root_idx,
-            root,
-            look.is_remote,
-            p,
-            window,
-            cx,
-        ));
+        section = section.child(render_commit(self, root_idx, root, p, window, cx));
         let is_cut = is_root_truncated(root);
         if is_cut && !root.changes.is_empty() {
             section = section.child(render_truncated_cap_strip(p));
@@ -246,7 +236,6 @@ impl GitRailState {
                 filter_active,
                 active_res: look.active_res,
                 trash_name: look.trash_name,
-                is_remote: look.is_remote,
                 palette: p,
             };
             section = section.child(render_group(&rows, title, &shown, count, cx));

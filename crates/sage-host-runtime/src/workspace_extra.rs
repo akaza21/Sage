@@ -34,6 +34,7 @@ pub use crate::engine_dto_types::{FileQuery, SearchHit};
 const MAX_QUICK_OPEN_FILES: usize = 5_000;
 const MAX_UNDO_BYTES: usize = 64 * 1024 * 1024;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ReplacedFile {
     pub resource: ResourceRef,
     pub fingerprint: String,
@@ -42,7 +43,7 @@ pub struct ReplacedFile {
     before: String,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct ReplaceReport {
     pub replaced: Vec<ReplacedFile>,
     pub skipped: Vec<(ResourceRef, String)>,

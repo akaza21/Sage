@@ -1,9 +1,8 @@
 //! Pure formatting, matching, and conversion helpers for `Settings -> Remote Hosts` (`M2b`).
 
-use gpui::Hsla;
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_host_protocol::id::HostInstanceId;
-use sage_host_protocol::route::{BootstrapStage, HostConnectError, HostConnectionState, RouteKind};
+use sage_host_protocol::route::{HostConnectError, HostConnectionState};
 use sage_remote_transport::ssh_config::DiscoveredSshHost;
 use sage_remote_transport::tailscale_discovery::TailscalePeer;
 use sage_workbench_store::{
@@ -11,7 +10,7 @@ use sage_workbench_store::{
 };
 use uuid::Uuid;
 
-use crate::theme::SagePalette;
+use crate::ui::system_name;
 
 pub(crate) const ACCESS_MODE_CHOICES: &[(SessionAccessMode, &str)] = &[
     (SessionAccessMode::ReadOnly, "Read-only"),
@@ -94,8 +93,8 @@ pub(crate) fn short_fingerprint_label(rec: &RemoteHostRecord) -> Option<String> 
 
 pub(crate) fn os_arch_label(rec: &RemoteHostRecord) -> Option<String> {
     match (rec.os_kind, rec.arch) {
-        (Some(os), Some(arch)) => Some(format!("{} · {}", os.as_str(), arch.as_str())),
-        (Some(os), None) => Some(os.as_str().to_owned()),
+        (Some(os), Some(arch)) => Some(format!("{} · {}", system_name(os), arch.as_str())),
+        (Some(os), None) => Some(system_name(os).to_owned()),
         (None, Some(arch)) => Some(arch.as_str().to_owned()),
         (None, None) => None,
     }
@@ -132,63 +131,4 @@ pub(crate) fn is_auth_expired(state: &HostConnectionState) -> bool {
             error: HostConnectError::AuthExpired
         }
     )
-}
-
-pub(crate) fn connection_state_pill(
-    state: &HostConnectionState,
-    p: SagePalette,
-) -> (String, Hsla, Hsla) {
-    let ok_bg = p.success.opacity(0.14);
-    let warn_bg = p.warning.opacity(0.14);
-    match state {
-        HostConnectionState::Connected {
-            active_route,
-            rtt_ms,
-        } => {
-            let rtt = rtt_ms.map(|m| format!(" · {m} ms")).unwrap_or_default();
-            let route = match active_route {
-                RouteKind::TailscaleServeWss { .. } => "Tailscale Serve",
-                RouteKind::TailscaleSsh { .. } => "Tailscale SSH",
-                RouteKind::DirectSsh { .. } => "SSH",
-            };
-            (format!("Connected · {route}{rtt}"), ok_bg, p.success)
-        }
-        HostConnectionState::Connecting { .. } => {
-            ("Connecting…".into(), p.accent_surface, p.accent_text)
-        }
-        HostConnectionState::Bootstrapping { stage } => {
-            let s = match stage {
-                BootstrapStage::CheckingBinary => "checking binary",
-                BootstrapStage::DownloadingBinary => "downloading binary",
-                BootstrapStage::UploadingBinary => "uploading binary",
-                BootstrapStage::StartingDaemon => "starting daemon",
-                BootstrapStage::WaitingForSocket => "waiting for socket",
-            };
-            (
-                format!("Bootstrapping · {s}"),
-                p.accent_surface,
-                p.accent_text,
-            )
-        }
-        HostConnectionState::Authenticating => {
-            ("Authenticating".into(), p.accent_surface, p.accent_text)
-        }
-        HostConnectionState::Reconnecting { next_retry_ms, .. } => (
-            format!("Reconnecting ({}s)", (next_retry_ms / 1000).max(1)),
-            warn_bg,
-            p.warning,
-        ),
-        HostConnectionState::Failed {
-            error: HostConnectError::AuthExpired,
-        } => ("Sign-in expired".into(), warn_bg, p.warning),
-        HostConnectionState::Failed { error } => {
-            let msg = match error {
-                HostConnectError::AuthFailed => "Sign-in failed",
-                HostConnectError::HostIdentityMismatch => "Host key changed",
-                _ => "Could not reach",
-            };
-            (msg.into(), p.danger_surface, p.danger)
-        }
-        HostConnectionState::Disconnected => ("Disconnected".into(), p.fill_soft, p.text_secondary),
-    }
 }

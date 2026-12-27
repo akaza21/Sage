@@ -13,6 +13,8 @@ use sage_domain::{
 use serde::{Deserialize, Serialize};
 
 pub use crate::rpc_ops::*;
+pub use crate::rpc_repository::*;
+pub use crate::rpc_session::*;
 use crate::{event::ListeningPort, id::RemotePath};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
@@ -89,6 +91,9 @@ pub enum HostRequest {
     RestoreChat {
         project_id: String,
         chat_id: String,
+    },
+    RemoveProject {
+        project_id: String,
     },
     DeleteChat {
         project_id: String,
@@ -181,6 +186,8 @@ pub enum HostRequest {
     ApproveSubthread {
         project_id: String,
         subthread_id: String,
+        #[serde(default)]
+        allow_for_chat: bool,
     },
     DeclineSubthread {
         project_id: String,
@@ -210,6 +217,7 @@ pub enum HostRequest {
     WorkspaceOp(WorkspaceOpRequest),
     GitOp(GitOpRequest),
     TerminalOp(TerminalOpRequest),
+    SessionOp(SessionOpRequest),
     ListDevPorts,
     OpenTunnel {
         target_host: String,
@@ -274,6 +282,7 @@ pub enum HostResponse {
     WorkspaceOp(WorkspaceOpResponse),
     GitOp(GitOpResponse),
     TerminalOp(TerminalOpResponse),
+    SessionOp(SessionOpResponse),
     DevPorts(Vec<ListeningPort>),
     TunnelOpened {
         tunnel_id: u64,

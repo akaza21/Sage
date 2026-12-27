@@ -13,3 +13,5 @@ pub mod rpc;
 mod rpc_fs_git;
 mod rpc_git_term;
 mod rpc_ops;
+mod rpc_repository;
+mod rpc_session;

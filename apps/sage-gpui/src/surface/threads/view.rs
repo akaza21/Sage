@@ -23,6 +23,7 @@ use crate::popover::bounds_tracker;
 use crate::shell::MarkAllDone;
 use crate::surface::host_popover::host_icon_for;
 use crate::theme::{SagePalette, ui_px};
+use crate::ui::ComputerStatus;
 use crate::ui::{action_button, words};
 
 impl ThreadsPage {
@@ -71,6 +72,8 @@ impl ThreadsPage {
                         .child(count.to_string()),
                 )
                 .when(!*connected, |hdr| {
+                    let status =
+                        ComputerStatus::of_host(self.state.read(cx), host_id, &look.palette);
                     hdr.child(
                         div()
                             .px(px(6.0))
@@ -79,7 +82,7 @@ impl ThreadsPage {
                             .bg(look.palette.row_hover)
                             .text_size(ui_px(10.5))
                             .text_color(look.palette.text_muted)
-                            .child("Offline · cached"),
+                            .child(format!("{} · cached", status.words)),
                     )
                 })
                 .into_any_element(),

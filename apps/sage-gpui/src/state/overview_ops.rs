@@ -4,7 +4,8 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use gpui::{App, Context};
+use gpui::{App, AppContext as _, Context};
+use sage_host_protocol::rpc::WireGoalChange;
 
 use super::{
     ImageLightboxState, LightboxHiResDiagram, LightboxHiResKey, LightboxImageItem,
@@ -24,11 +25,7 @@ impl ImageLightboxState {
 
 impl WorkbenchState {
     /// Triggers a native session Goal mutation (`Pause` / `Clear`) for the active chat.
-    pub fn mutate_active_goal(
-        &mut self,
-        action: sage_acp_core::GoalAction,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn mutate_active_goal(&mut self, change: WireGoalChange, cx: &mut Context<Self>) {
         let target = self.active_chat_id.as_deref().and_then(|cid| {
             let loaded = self.chat_pages.get(cid)?;
             let sid = loaded.page.current_session_id.as_ref()?;
@@ -41,8 +38,18 @@ impl WorkbenchState {
         let Some((pid, cid, sid)) = target else {
             return;
         };
-        self.runtime.mutate_goal_async(pid, cid, sid, action);
-        cx.notify();
+        let runtime = self.runtime.clone();
+        let changed =
+            cx.background_spawn(async move { runtime.change_goal(pid, cid, sid, change) });
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = changed.await {
+                let _ = this.update(cx, |state, cx| {
+                    state.push_toast(error.public_message(), true);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     /// Opens the Image / Diagram Lightbox overlay at `active_index`.

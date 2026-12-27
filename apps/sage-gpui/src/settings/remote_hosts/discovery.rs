@@ -5,8 +5,10 @@ use gpui::{
     Styled, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{ActiveTheme as _, IconName, StyledExt as _, h_flex, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 
 use super::format::{peer_already_added, ssh_host_already_added};
+use crate::loading::busy_button;
 use crate::settings::{SettingsView, ui};
 use crate::theme::{SagePalette, ui_px};
 
@@ -124,14 +126,13 @@ pub(super) fn render_ssh_discovery(
         .min_w_0()
         .gap(px(8.0))
         .child(ui::subsection_header_with_right(
-            "~/.ssh/config Import",
-            Some(SharedString::from(
-                "One-click import for non-wildcard SSH aliases",
-            )),
-            super::accessible_subtle_button(
+            "Computers in Your SSH Settings",
+            Some(SharedString::from("Found in ~/.ssh/config")),
+            ui::action_button(
                 "remote-ssh-rescan",
                 "Scan",
-                "Scan",
+                IconName::RefreshCw,
+                false,
                 p,
                 cx.listener(|this, _, _, cx| this.refresh_ssh_config_discovery(cx)),
             ),
@@ -298,7 +299,7 @@ pub(super) fn render_tailscale_discovery(
                                             ui::action_button(
                                                 format!("remote-ts-pair-{idx}"),
                                                 "Pair Tailscale Serve",
-                                                IconName::Globe,
+                                                AssetIcon::Cpu,
                                                 false,
                                                 p,
                                                 cx.listener(move |this, _, window, cx| {
@@ -332,18 +333,18 @@ pub(super) fn render_tailscale_discovery(
             "Tailscale Peers",
             None,
             h_flex().gap(px(8.0)).children(backend_pill).child({
-                let refresh_label = if view.remote_hosts.tailscale_loading {
-                    "Probing…"
+                if view.remote_hosts.tailscale_loading {
+                    busy_button("remote-ts-refresh", "Refreshing…", p)
                 } else {
-                    "Refresh Peers"
-                };
-                super::accessible_subtle_button(
-                    "remote-ts-refresh",
-                    refresh_label,
-                    refresh_label,
-                    p,
-                    cx.listener(|this, _, _, cx| this.refresh_tailscale_discovery(cx)),
-                )
+                    ui::action_button(
+                        "remote-ts-refresh",
+                        "Refresh Peers",
+                        IconName::RefreshCw,
+                        false,
+                        p,
+                        cx.listener(|this, _, _, cx| this.refresh_tailscale_discovery(cx)),
+                    )
+                }
             }),
             p,
         ))

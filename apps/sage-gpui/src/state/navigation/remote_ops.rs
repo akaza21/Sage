@@ -186,6 +186,10 @@ impl WorkbenchState {
                                 s.refresh_repo_state(&pid, RefreshReason::ProjectActivated);
                             }
                         }
+                        Err(_) if !s.is_host_connected(&host_id) => {
+                            let computer = s.host_display_name(&host_id);
+                            s.push_toast(format!("{computer} is not connected."), true);
+                        }
                         Err(err) => s.push_toast(format!("Switch project failed: {err}"), true),
                     }
                     if want_resync && let HostId::Remote(iid) = host_id {

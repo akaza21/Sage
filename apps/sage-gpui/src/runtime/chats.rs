@@ -22,7 +22,7 @@ use sage_workbench_store::{
 };
 
 use super::host_router_workspace::remote_unsupported;
-use super::{BackendRuntime, HarnessSignInAction, VerifiedHarnessBinary};
+use super::{BackendRuntime, VerifiedHarnessBinary};
 
 impl BackendRuntime {
     pub(crate) fn load_rail_statuses(
@@ -300,13 +300,6 @@ impl BackendRuntime {
 
     pub fn spawn_prewarm_available_harnesses(&self) {
         self.inner.engine.spawn_prewarm_available_harnesses();
-    }
-
-    pub fn start_harness_sign_in(&self, harness_id: &str) -> Result<HarnessSignInAction, String> {
-        self.inner
-            .engine
-            .start_harness_sign_in(harness_id)
-            .map_err(|err| err.public_message())
     }
 
     pub fn verify_harness_binary_path(

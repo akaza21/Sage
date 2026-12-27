@@ -1,23 +1,22 @@
 //! Composer footer Device picker (`Run thread on`) and shared footer-popover header helper.
 
 use gpui::{
-    AnyElement, Entity, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
+    AnyElement, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
-use sage_host_protocol::id::{HostId, HostInstanceId};
-use sage_host_protocol::route::HostConnectionState;
-use sage_workbench_store::{DevicePreferences, RemoteHostOsKind};
+use sage_host_protocol::id::HostId;
+use sage_workbench_store::DevicePreferences;
 
 use super::ComposerView;
 use super::popovers::{name_and_detail, picker_row};
 use crate::popover::popover_surface;
 use crate::state::{SettingsSection, WorkbenchState};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 use crate::ui::{
-    KeyboardStop as _, MenuRow, Named as _, ghost_icon_button, menu_separator, menu_width, picks,
-    tinted_icon, words,
+    KeyboardStop as _, MenuRow, Named as _, SavedComputer, ghost_icon_button, menu_separator,
+    menu_width, picks, saved_computers, tinted_icon, words,
 };
 
 fn os_platform_label() -> &'static str {
@@ -49,38 +48,6 @@ pub(super) fn popover_header(
         )
 }
 
-fn host_state_meta(
-    snap: &WorkbenchState,
-    host_id: &HostId,
-    os_kind: Option<RemoteHostOsKind>,
-    palette: &SagePalette,
-) -> (String, Hsla) {
-    let os = match os_kind {
-        Some(RemoteHostOsKind::MacOs) => "macOS",
-        Some(RemoteHostOsKind::Windows) => "Windows",
-        Some(RemoteHostOsKind::Linux) | None => "Linux",
-    };
-    let (status, dot) = match snap.host_connection_state(host_id) {
-        Some(HostConnectionState::Connected {
-            rtt_ms: Some(ms), ..
-        }) => (format!("Connected · {ms} ms"), palette.success),
-        Some(HostConnectionState::Connected { rtt_ms: None, .. }) => {
-            ("Connected".to_owned(), palette.success)
-        }
-        Some(
-            HostConnectionState::Connecting { .. }
-            | HostConnectionState::Bootstrapping { .. }
-            | HostConnectionState::Authenticating
-            | HostConnectionState::Reconnecting { .. },
-        ) => ("Connecting…".to_owned(), palette.warning),
-        Some(HostConnectionState::Failed { .. }) => ("Error".to_owned(), palette.danger),
-        Some(HostConnectionState::Disconnected) | None => {
-            ("Offline · cached".to_owned(), palette.text_dim)
-        }
-    };
-    (format!("{os} · {status}"), dot)
-}
-
 pub(super) fn render_device_popover(
     workbench: &WorkbenchState,
     prefs: &DevicePreferences,
@@ -91,32 +58,7 @@ pub(super) fn render_device_popover(
     let active_host = workbench.active_host_id();
     let local_name = prefs.local_device_name.clone();
     let local_sub = format!("This computer · {}", os_platform_label());
-    let remote_rows: Vec<(Option<HostId>, String, String, String, Hsla)> = workbench
-        .hosts
-        .records
-        .iter()
-        .map(|rec| {
-            if let Ok(iid) = HostInstanceId::parse(&rec.host_id) {
-                let hid = HostId::Remote(iid);
-                let (sub, dot) = host_state_meta(workbench, &hid, rec.os_kind, palette);
-                (
-                    Some(hid),
-                    rec.host_id.clone(),
-                    rec.display_name.clone(),
-                    sub,
-                    dot,
-                )
-            } else {
-                (
-                    None,
-                    rec.host_id.clone(),
-                    rec.display_name.clone(),
-                    "Pending · click to connect".to_owned(),
-                    palette.text_dim,
-                )
-            }
-        })
-        .collect();
+    let remote_rows = saved_computers(workbench, palette);
 
     let mut pop = popover_surface(palette)
         .w(px(menu_width(286.0)))
@@ -163,41 +105,43 @@ pub(super) fn render_device_popover(
                 .py(px(6.0)),
         );
     } else {
-        for (hid, raw_id, name, sub, dot) in remote_rows {
-            let selected = hid.is_some_and(|h| active_host == h);
-            let click_id = raw_id.clone();
-            pop = pop.child(
-                picker_row(format!("dev-remote-{slot_tag}-{raw_id}"), palette)
-                    .menu_stop(name.clone(), palette)
-                    .h(px(38.0))
-                    .px(px(8.0))
-                    .when(selected, |row| row.bg(palette.row_selected))
-                    .on_click(picks(composer, move |c, win, cx| {
-                        c.close_popover(win, cx);
-                        c.state.update(cx, |s, cx| {
-                            s.select_or_connect_saved_host(click_id.clone(), cx);
-                        });
-                    }))
-                    .child(tinted_icon(AssetIcon::Cpu, 14.0, palette.text_muted))
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                h_flex()
-                                    .gap(px(6.0))
-                                    .items_center()
-                                    .child(div().size(px(6.0)).rounded(px(3.0)).bg(dot))
-                                    .child(
-                                        words(12.0, palette.text_body, name).min_w_0().truncate(),
-                                    ),
-                            )
-                            .child(words(10.5, palette.text_dim, sub).truncate()),
-                    )
-                    .when(selected, |row| {
-                        row.child(tinted_icon(IconName::Check, 14.0, palette.accent))
-                    }),
-            );
+        for SavedComputer {
+            host_id,
+            saved_id,
+            name,
+            detail,
+            status,
+        } in remote_rows
+        {
+            let selected = host_id == Some(active_host);
+            let mark = status.mark(format!("dev-status-{slot_tag}-{saved_id}"));
+            pop =
+                pop.child(
+                    picker_row(format!("dev-remote-{slot_tag}-{saved_id}"), palette)
+                        .menu_stop(name.clone(), palette)
+                        .h(px(38.0))
+                        .px(px(8.0))
+                        .when(selected, |row| row.bg(palette.row_selected))
+                        .on_click(picks(composer, move |c, win, cx| {
+                            c.close_popover(win, cx);
+                            c.state.update(cx, |s, cx| {
+                                s.select_or_connect_saved_host(saved_id.clone(), cx);
+                            });
+                        }))
+                        .child(tinted_icon(AssetIcon::Cpu, 14.0, palette.text_muted))
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .child(h_flex().gap(px(6.0)).items_center().child(mark).child(
+                                    words(12.0, palette.text_body, name).min_w_0().truncate(),
+                                ))
+                                .child(words(10.5, palette.text_dim, detail).truncate()),
+                        )
+                        .when(selected, |row| {
+                            row.child(tinted_icon(IconName::Check, 14.0, palette.accent))
+                        }),
+                );
         }
     }
 
@@ -257,7 +201,7 @@ pub(super) fn render_mention_no_project_row(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_xs()
+                .text_size(ui_px(12.0))
                 .text_color(palette.text_muted)
                 .child("Choose a project to mention files."),
         )

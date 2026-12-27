@@ -253,7 +253,16 @@ pub enum HostConnectError {
     AuthFailed,
     #[error("host pairing credential expired; re-pair required")]
     AuthExpired,
-    #[error("remote host identity did not match expected HostInstanceId")]
+    #[error("the sign-in was cancelled")]
+    SignInCancelled,
+    #[error(
+        "its SSH key has changed since you last connected. If you expected that, run `ssh-keygen -R \"{known_as}\"` in a terminal, then try again"
+    )]
+    #[serde(rename_all = "camelCase")]
+    HostKeyChanged { known_as: String },
+    #[error(
+        "another Sage installation answers at this address. If you expected that, remove the computer here and add it again"
+    )]
     HostIdentityMismatch,
     #[error("refused loopback fallback for remote host")]
     LoopbackRefused,
@@ -261,6 +270,19 @@ pub enum HostConnectError {
     BinaryVerifyFailed,
     #[error("transport error: {0}")]
     Transport(String),
+}
+
+impl HostConnectError {
+    pub const fn needs_a_person(&self) -> bool {
+        matches!(
+            self,
+            Self::HostIdentityMismatch
+                | Self::AuthFailed
+                | Self::AuthExpired
+                | Self::SignInCancelled
+                | Self::HostKeyChanged { .. }
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

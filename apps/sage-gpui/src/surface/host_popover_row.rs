@@ -1,5 +1,5 @@
 use gpui::{
-    FontWeight, Hsla, InteractiveElement as _, ParentElement as _, SharedString, Styled as _, div,
+    FontWeight, InteractiveElement as _, ParentElement as _, SharedString, Styled as _, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
@@ -7,17 +7,19 @@ use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::popover::popover_menu_row_shell;
 use crate::theme::{SagePalette, ui_px};
+use crate::ui::ComputerStatus;
 
 pub(super) fn host_row(
     id: String,
     icon: AssetIcon,
-    dot_color: Hsla,
+    status: &ComputerStatus,
     name: String,
     sub: String,
     selected: bool,
     palette: &SagePalette,
 ) -> gpui::Stateful<gpui::Div> {
     let sel = id.clone();
+    let mark = SharedString::from(format!("{id}-status"));
     popover_menu_row_shell(SharedString::from(id), palette)
         .debug_selector(move || sel.clone())
         .h(px(38.0))
@@ -35,7 +37,7 @@ pub(super) fn host_row(
                     h_flex()
                         .gap(px(6.0))
                         .items_center()
-                        .child(super::host_status_dot(dot_color))
+                        .child(status.mark(mark))
                         .child(
                             div()
                                 .min_w_0()
@@ -65,12 +67,4 @@ pub(super) fn host_row(
                     .text_color(palette.accent),
             )
         })
-}
-
-pub(super) fn os_hint(os_kind: Option<sage_workbench_store::RemoteHostOsKind>) -> &'static str {
-    match os_kind {
-        Some(sage_workbench_store::RemoteHostOsKind::MacOs) => "macOS",
-        Some(sage_workbench_store::RemoteHostOsKind::Windows) => "Windows",
-        _ => "Linux",
-    }
 }

@@ -1,5 +1,6 @@
 //! `HostId`-scoped workspace, dev-port, SOCKS5, and terminal operations on `BackendRuntime`.
 
+use std::mem::discriminant;
 use std::sync::Arc;
 
 use sage_core::error::{AppError, AppResult};
@@ -39,20 +40,27 @@ impl BackendRuntime {
         let mut events = session.subscribe();
         let mut connection = session.watch_connection();
         let tx = self.inner.runtime_events.clone();
-        let is_connected =
-            |state: &HostConnectionState| matches!(state, HostConnectionState::Connected { .. });
-        let mut was_connected = is_connected(&connection.borrow_and_update());
+        let mut shown = discriminant(&*connection.borrow_and_update());
+        let inner = Arc::downgrade(&self.inner);
         let bridge = async move {
             loop {
-                let before = was_connected;
                 let event = tokio::select! {
                     event = events.recv() => match event {
                         Ok(sequenced) => sequenced.event,
                         Err(RecvError::Lagged(_)) => HostEvent::Resync,
                         Err(RecvError::Closed) => break,
                     },
-                    Ok(state) = connection.wait_for(|now| is_connected(now) != before) => {
-                        was_connected = is_connected(&state);
+                    Ok(()) = connection.changed() => {
+                        let state = connection.borrow_and_update().clone();
+                        if shown == discriminant(&state) {
+                            continue;
+                        }
+                        shown = discriminant(&state);
+                        if matches!(state, HostConnectionState::Connected { .. })
+                            && let Some(inner) = inner.upgrade()
+                        {
+                            BackendRuntime { inner }.limit_access_again(iid).await;
+                        }
                         let _ = tx.send(RuntimeEvent::ConnectionChanged);
                         continue;
                     }
@@ -62,6 +70,12 @@ impl BackendRuntime {
             }
         };
         self.tokio_handle().spawn(bridge).abort_handle()
+    }
+
+    async fn limit_access_again(&self, iid: HostInstanceId) {
+        let max_access_mode = self.remote_host_max_access_mode(HostId::Remote(iid));
+        let limit = HostRequest::SetMaxAccessMode { max_access_mode };
+        let _ = self.call_host(HostId::Remote(iid), limit).await;
     }
 
     pub(crate) async fn call_host(

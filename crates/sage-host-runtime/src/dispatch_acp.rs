@@ -65,7 +65,7 @@ impl Drop for IntentReservationGuard<'_> {
     }
 }
 
-fn enforce_max_access_mode(
+pub(crate) fn enforce_max_access_mode(
     engine: &LocalHostEngine,
     requested: SessionAccessMode,
 ) -> Result<(), HostRpcError> {

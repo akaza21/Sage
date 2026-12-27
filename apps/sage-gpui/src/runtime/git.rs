@@ -11,9 +11,11 @@ use sage_git::diff::GitDiffScope;
 use sage_git::file_history::FileCommit;
 use sage_git::worktrees::Worktree;
 use sage_host_protocol::id::HostId;
+use sage_host_protocol::rpc::{GitOpRequest, RepositoryOp, WireBlockAction};
+use sage_repo_state::RefreshReason;
 
 use super::BackendRuntime;
-use super::host_router_workspace::remote_unsupported;
+use super::host_router_git::on_wire;
 
 #[derive(Clone)]
 pub struct ProjectWorktree {
@@ -69,15 +71,24 @@ impl BackendRuntime {
         resource: &ResourceRef,
         count: usize,
     ) -> AppResult<Vec<FileCommit>> {
-        if self.host_for_project(project_id).is_remote() {
-            return Err(remote_unsupported("File commit history"));
+        let host = self.host_for_project(project_id);
+        if host.is_remote() {
+            return self.remote_git_value(
+                host,
+                GitOpRequest::FileHistory {
+                    project_id: project_id.to_owned(),
+                    resource: resource.clone(),
+                    count,
+                },
+            );
         }
         self.inner.engine.file_commits(project_id, resource, count)
     }
 
     pub fn graph_refs(&self, project_id: &str, root_id: &str) -> AppResult<Vec<u8>> {
-        if self.host_for_project(project_id).is_remote() {
-            return Err(remote_unsupported("The Git commit graph"));
+        let host = self.host_for_project(project_id);
+        if host.is_remote() {
+            return self.remote_graph_refs(host, project_id, root_id);
         }
         self.inner.engine.graph_refs(project_id, root_id)
     }
@@ -88,8 +99,15 @@ impl BackendRuntime {
         root_id: &str,
         from: Option<GraphCursor>,
     ) -> AppResult<GraphPage> {
-        if self.host_for_project(project_id).is_remote() {
-            return Err(remote_unsupported("The Git commit graph"));
+        let host = self.host_for_project(project_id);
+        if host.is_remote() {
+            let from = from.as_ref().map(on_wire).transpose()?;
+            return self.remote_repository(
+                host,
+                project_id,
+                root_id,
+                RepositoryOp::CommitGraph { from },
+            );
         }
         self.inner.engine.commit_graph(project_id, root_id, from)
     }
@@ -101,8 +119,15 @@ impl BackendRuntime {
         refs: &[u8],
         count: usize,
     ) -> AppResult<GraphPage> {
-        if self.host_for_project(project_id).is_remote() {
-            return Err(remote_unsupported("The Git commit graph"));
+        let host = self.host_for_project(project_id);
+        if host.is_remote() {
+            let refs = refs.to_vec();
+            return self.remote_repository(
+                host,
+                project_id,
+                root_id,
+                RepositoryOp::CommitGraphWithRefs { refs, count },
+            );
         }
         self.inner
             .engine
@@ -115,8 +140,16 @@ impl BackendRuntime {
         root_id: &str,
         oid: &str,
     ) -> AppResult<(Vec<FileChange>, bool)> {
-        if self.host_for_project(project_id).is_remote() {
-            return Err(remote_unsupported("Viewing commit files"));
+        let host = self.host_for_project(project_id);
+        if host.is_remote() {
+            return self.remote_repository(
+                host,
+                project_id,
+                root_id,
+                RepositoryOp::CommitFiles {
+                    oid: oid.to_owned(),
+                },
+            );
         }
         self.inner.engine.commit_files(project_id, root_id, oid)
     }
@@ -127,8 +160,17 @@ impl BackendRuntime {
         base: &str,
         head: &str,
     ) -> AppResult<(Vec<FileChange>, bool)> {
-        if self.host_for_project(project_id).is_remote() {
-            return Err(remote_unsupported("Comparing files since base"));
+        let host = self.host_for_project(project_id);
+        if host.is_remote() {
+            return self.remote_repository(
+                host,
+                project_id,
+                root_id,
+                RepositoryOp::FilesSinceBase {
+                    base: base.to_owned(),
+                    head: head.to_owned(),
+                },
+            );
         }
         self.inner
             .engine
@@ -157,8 +199,24 @@ impl BackendRuntime {
         lines: Vec<DiffLine>,
         action: BlockAction,
     ) -> AppResult<()> {
-        if self.host_for_project(project_id).is_remote() {
-            return Err(remote_unsupported("Staging or discarding individual hunks"));
+        let host = self.host_for_project(project_id);
+        if host.is_remote() {
+            let action = match action {
+                BlockAction::Stage => WireBlockAction::Stage,
+                BlockAction::Unstage => WireBlockAction::Unstage,
+                BlockAction::Undo => WireBlockAction::Undo,
+            };
+            let changed = self.remote_git_value(
+                host,
+                GitOpRequest::ChangeBlock {
+                    project_id: project_id.to_owned(),
+                    resource: resource.clone(),
+                    lines,
+                    action,
+                },
+            );
+            self.refresh_repo_state(host, project_id, RefreshReason::GitMutation);
+            return changed;
         }
         self.inner
             .engine
@@ -287,8 +345,16 @@ impl BackendRuntime {
         root_id: &str,
         expected_head_oid: &str,
     ) -> AppResult<String> {
-        if self.host_for_project(project_id).is_remote() {
-            return Err(remote_unsupported("Undoing the last commit"));
+        let host = self.host_for_project(project_id);
+        if host.is_remote() {
+            return self.remote_repository(
+                host,
+                project_id,
+                root_id,
+                RepositoryOp::UndoLastCommit {
+                    shown_sha: expected_head_oid.to_owned(),
+                },
+            );
         }
         self.inner
             .engine

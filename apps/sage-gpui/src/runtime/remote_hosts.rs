@@ -2,6 +2,7 @@
 
 mod daemon;
 mod ops;
+mod sign_in;
 pub(super) mod transport;
 
 use std::collections::HashMap;
@@ -13,7 +14,7 @@ use sage_acp_store::ListedThread;
 use sage_core::error::AppResult;
 use sage_core::time::now_millis;
 use sage_host_protocol::id::HostInstanceId;
-use sage_host_protocol::route::{HostConnectError, HostConnectionState, RouteKind};
+use sage_host_protocol::route::{BootstrapStage, HostConnectError, HostConnectionState, RouteKind};
 use sage_host_protocol::rpc::{HostRequest, HostResponse};
 use sage_host_runtime::HostBackend as _;
 use sage_remote_transport::host_manager::{HandshakeHostInfo, HostManager};
@@ -26,12 +27,13 @@ use sage_workbench_store::{
 };
 use uuid::Uuid;
 
+pub use self::sign_in::SignInQuestion;
 use self::transport::{ActiveRemoteSession, RemoteConnector, lock};
 pub use self::transport::{
     HostTestOutcome, friendly_connect_error, to_store_arch, to_store_os, to_wire_route,
 };
 pub(super) use self::transport::{RemoteHostClientState, hydrate_host_manager};
-use super::BackendRuntime;
+use super::{BackendRuntime, RuntimeEvent};
 
 impl BackendRuntime {
     pub fn host_manager(&self) -> &Arc<HostManager> {
@@ -52,7 +54,13 @@ impl BackendRuntime {
 
     pub(crate) fn keep_remote_threads(&self, iid: HostInstanceId, threads: Vec<ListedThread>) {
         let rt = self.clone();
+        lock(&self.inner.remote_hosts.threads_to_keep).insert(iid, threads);
         self.tokio_handle().spawn_blocking(move || {
+            let hosts = &rt.inner.remote_hosts;
+            let _one_at_a_time = lock(&hosts.keeping_threads);
+            let Some(threads) = lock(&hosts.threads_to_keep).remove(&iid) else {
+                return;
+            };
             let kept = rt
                 .settings()
                 .save_remote_host_threads(&iid.to_string(), threads);
@@ -119,6 +127,9 @@ impl BackendRuntime {
             profile: self.profile_dir().to_path_buf(),
             idle_exit_secs,
             pinned_tailnet: rec.tailnet_name.clone(),
+            computer: rec.display_name.clone(),
+            sign_in: Arc::clone(&self.inner.remote_hosts.sign_in),
+            on_stage: self.stage_notes(&rec.host_id),
         });
         let cfg = SessionConfig {
             client_id,
@@ -134,6 +145,26 @@ impl BackendRuntime {
             .map_err(|e| HostConnectError::Transport(e.to_string()))?
             .map_err(HostConnectError::from)?;
         Ok((session, first))
+    }
+
+    fn stage_notes(&self, host_id: &str) -> Arc<dyn Fn(BootstrapStage) + Send + Sync> {
+        let hosts = Arc::downgrade(&self.inner);
+        let host_id = host_id.to_owned();
+        Arc::new(move |stage| {
+            let Some(inner) = hosts.upgrade() else {
+                return;
+            };
+            if let Some(state) = lock(&inner.remote_hosts.transient).get_mut(&host_id)
+                && matches!(
+                    state,
+                    HostConnectionState::Connecting { .. }
+                        | HostConnectionState::Bootstrapping { .. }
+                )
+            {
+                *state = HostConnectionState::Bootstrapping { stage };
+            }
+            let _ = inner.runtime_events.send(RuntimeEvent::ConnectionChanged);
+        })
     }
 
     pub fn upsert_remote_host(&self, record: RemoteHostRecord) -> AppResult<RemoteHostRecord> {
@@ -155,6 +186,16 @@ impl BackendRuntime {
         let _ = self.disconnect_remote_host(host_id);
         if let Ok(iid) = HostInstanceId::parse(host_id) {
             let _ = CredentialStore::in_dir(cred_store_dir(self.profile_dir())).delete(iid);
+        }
+        let record = self.settings().get_remote_host(host_id).ok().flatten();
+        for route in record.iter().flat_map(|record| &record.routes) {
+            if let Some(target) = to_wire_route(route)
+                .ok()
+                .as_ref()
+                .and_then(RouteKind::ssh_target)
+            {
+                self.inner.remote_hosts.sign_in.forget(target);
+            }
         }
         self.settings().delete_remote_host(host_id)
     }
@@ -332,6 +373,12 @@ impl BackendRuntime {
         lock(&self.inner.remote_hosts.by_instance)
             .get(&host_id)
             .and_then(|e| e.session.host_name())
+    }
+
+    pub fn hurry_reconnects(&self) {
+        for entry in lock(&self.inner.remote_hosts.sessions).values() {
+            entry.session.reconnect_now();
+        }
     }
 
     pub fn connected_remote_host_ids(&self) -> Vec<HostInstanceId> {

@@ -7,7 +7,7 @@ use crate::{
     rpc::{HostRequest, HostResponse, HostRpcError},
 };
 
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 pub const MAX_RPC_FRAME_BYTES: usize = 1_048_576;
 pub const SOCKET_FRAME_PART_BYTES: usize = 49_152;
 pub const MAX_UPLOAD_FRAME_BYTES: usize = 4_194_304;

@@ -14,6 +14,7 @@ mod host_router_artifacts;
 mod host_router_chats;
 mod host_router_git;
 mod host_router_repo;
+mod host_router_session;
 mod host_router_threads;
 mod host_router_turns;
 mod host_router_workspace;
@@ -65,7 +66,8 @@ pub use self::passwords::{
 pub use self::preferences::default_os_sage_profile_dir;
 pub(crate) use self::remote_hosts::transport::read_error;
 pub use self::remote_hosts::{
-    HostTestOutcome, friendly_connect_error, to_store_arch, to_store_os, to_wire_route,
+    HostTestOutcome, SignInQuestion, friendly_connect_error, to_store_arch, to_store_os,
+    to_wire_route,
 };
 pub use self::voice::VoiceProgressDto;
 #[cfg(windows)]
@@ -158,6 +160,7 @@ pub enum BackendEvent {
 pub enum RuntimeEvent {
     Host(HostEventEnvelope),
     ConnectionChanged,
+    SignInQuestionsChanged,
     Local(BackendEvent),
 }
 
@@ -246,7 +249,7 @@ impl BackendRuntime {
 
         let host_manager = Arc::new(HostManager::new());
         remote_hosts::hydrate_host_manager(engine.settings(), &host_manager);
-        let remote_hosts = remote_hosts::RemoteHostClientState::new();
+        let remote_hosts = remote_hosts::RemoteHostClientState::new(runtime_events.clone());
 
         Ok(Self {
             inner: Arc::new(RuntimeInner {

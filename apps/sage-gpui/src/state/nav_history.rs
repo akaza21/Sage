@@ -3,6 +3,7 @@
 use gpui::Context;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::resource::ResourceRef;
+use sage_host_protocol::id::HostId;
 use sage_workbench_store::SurfacePreferences;
 
 use super::{NavHistoryEntry, SurfacePage, WorkbenchState};
@@ -89,8 +90,18 @@ impl WorkbenchState {
         chat_id: String,
         cx: &mut Context<Self>,
     ) -> bool {
+        let host = self.host_id_for_chat(&chat_id);
+        self.open_chat_of_host(host, project_id, chat_id, cx)
+    }
+
+    pub fn open_chat_of_host(
+        &mut self,
+        target_host: HostId,
+        project_id: &str,
+        chat_id: String,
+        cx: &mut Context<Self>,
+    ) -> bool {
         self.record_one_nav_step(|s| {
-            let target_host = s.host_id_for_chat(&chat_id);
             if target_host != s.active_host_id() {
                 s.switch_host(target_host, cx);
             }

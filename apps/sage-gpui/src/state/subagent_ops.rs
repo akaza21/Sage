@@ -286,7 +286,7 @@ impl WorkbenchState {
                                 Some("This subagent wrote more than Sage can show.".into());
                         }
                         Err(_) if view.snapshot.is_some() => view.error = None,
-                        Err(err) => view.error = Some(err.to_string()),
+                        Err(err) => view.error = Some(err),
                     });
                 });
             }

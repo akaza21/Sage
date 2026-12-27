@@ -30,7 +30,7 @@ use crate::surface::{
     USAGE_CARD_W, render_quota_ring, render_usage_card, toggle_usage_card, usage_card_id,
 };
 use crate::theme::{DarkThemePreset, SagePalette, ui_px};
-use crate::ui::{Labeled as _, fold_icon, follow_keyboard, tinted_icon, words};
+use crate::ui::{ComputerStatus, Labeled as _, fold_icon, follow_keyboard, tinted_icon, words};
 
 pub(crate) const OVERVIEW_HEADING_H: f32 = 34.0;
 pub(crate) const OVERVIEW_MIN_H: f32 = 192.0;
@@ -40,7 +40,7 @@ const USAGE_AGE_CHECK: Duration = Duration::from_secs(60);
 struct Shown {
     look: (UiTheme, DarkThemePreset),
     host_id: HostId,
-    host_connected: bool,
+    connection: ComputerStatus,
     computer: SharedString,
     chat_id: Option<String>,
     model: Option<OverviewModel>,
@@ -52,7 +52,7 @@ impl Shown {
         Self {
             look: (state.theme, state.dark_preset),
             host_id,
-            host_connected: state.is_host_connected(&host_id),
+            connection: ComputerStatus::of_host(state, &host_id, &state.palette()),
             computer: state.host_display_name(&host_id).into(),
             chat_id: state.active_chat_id.clone(),
             model: state
@@ -156,11 +156,6 @@ impl OverviewPanel {
         } else {
             AssetIcon::Cpu
         };
-        let host_dot = if self.shown.host_connected {
-            palette.success
-        } else {
-            palette.text_dim
-        };
         let computer = h_flex()
             .min_w_0()
             .px(px(6.0))
@@ -170,13 +165,7 @@ impl OverviewPanel {
             .bg(palette.row_hover)
             .child(tinted_icon(host_icon, 11.0, palette.text_dim).flex_shrink_0())
             .when(self.shown.host_id.is_remote(), |el| {
-                el.child(
-                    div()
-                        .size(px(5.0))
-                        .rounded(px(2.5))
-                        .flex_shrink_0()
-                        .bg(host_dot),
-                )
+                el.child(self.shown.connection.mark("overview-computer"))
             })
             .child(
                 words(10.5, palette.text_muted, self.shown.computer.clone())
@@ -280,8 +269,7 @@ impl OverviewPanel {
                 self.shown.chat_id.as_deref(),
                 &model.subagents,
                 &self.shown.computer,
-                self.shown.host_id,
-                self.shown.host_connected,
+                (self.shown.host_id.is_remote()).then_some(&self.shown.connection),
                 palette,
             ))
             .children(render_bg_tasks_section(state, &model.bg_tasks, palette))

@@ -1,13 +1,13 @@
-//! Built-in `--ssh-askpass` broker over loopback TCP with single-use 256-bit SHA-256 bearer token.
+//! Built-in `--ssh-askpass` broker over loopback TCP with a 256-bit bearer token per `ssh` process.
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::future::Future;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream as StdTcpStream};
 use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
@@ -19,9 +19,10 @@ use zeroize::Zeroizing;
 
 use crate::TransportError;
 
-pub const ASKPASS_ARG: &str = "--ssh-askpass";
 pub const ASKPASS_ADDR_ENV: &str = "SAGE_ASKPASS_ADDR";
 pub const ASKPASS_TOKEN_ENV: &str = "SAGE_ASKPASS_TOKEN";
+const ASKPASS_HINT_ENV: &str = "SSH_ASKPASS_PROMPT";
+const MAX_PROMPTS_PER_PROCESS: usize = 12;
 const MAX_ASKPASS_LINE_BYTES: usize = 4096;
 const ASKPASS_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const ASKPASS_PROMPT_TIMEOUT: Duration = Duration::from_secs(120);
@@ -33,7 +34,6 @@ pub type AskpassPromptHandler = Arc<
 pub struct AskpassBroker {
     addr: SocketAddr,
     token: Zeroizing<String>,
-    used: Arc<AtomicBool>,
     task: JoinHandle<()>,
 }
 
@@ -47,36 +47,22 @@ impl AskpassBroker {
             Uuid::new_v4().simple()
         ));
         let token_digest: [u8; 32] = Sha256::digest(token.as_bytes()).into();
-        let used = Arc::new(AtomicBool::new(false));
-
-        let used_c = Arc::clone(&used);
+        let prompts = Arc::new(AtomicUsize::new(0));
         let task = tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
-                if used_c.load(Ordering::Acquire) {
-                    continue;
-                }
                 let handler_c = Arc::clone(&handler);
-                let used_inner = Arc::clone(&used_c);
+                let prompts = Arc::clone(&prompts);
                 tokio::spawn(async move {
-                    let _ = handle_askpass_conn(stream, token_digest, used_inner, handler_c).await;
+                    let _ = handle_askpass_conn(stream, token_digest, &prompts, handler_c).await;
                 });
             }
         });
 
-        Ok(Self {
-            addr,
-            token,
-            used,
-            task,
-        })
+        Ok(Self { addr, token, task })
     }
 
     pub fn addr(&self) -> SocketAddr {
         self.addr
-    }
-
-    pub fn is_consumed(&self) -> bool {
-        self.used.load(Ordering::Acquire)
     }
 
     pub fn token(&self) -> &str {
@@ -118,7 +104,7 @@ impl Drop for AskpassBroker {
 async fn handle_askpass_conn(
     mut stream: TcpStream,
     expected_digest: [u8; 32],
-    used: Arc<AtomicBool>,
+    prompts: &AtomicUsize,
     handler: AskpassPromptHandler,
 ) -> Result<(), ()> {
     let token_line = tokio::time::timeout(
@@ -133,7 +119,7 @@ async fn handle_askpass_conn(
     if !ct_eq_digest(&got_digest, &expected_digest) {
         return Err(());
     }
-    if used.swap(true, Ordering::AcqRel) {
+    if prompts.fetch_add(1, Ordering::AcqRel) >= MAX_PROMPTS_PER_PROCESS {
         return Err(());
     }
     let prompt_line = tokio::time::timeout(
@@ -191,8 +177,11 @@ fn ct_eq_digest(a: &[u8; 32], b: &[u8; 32]) -> bool {
 }
 
 pub fn run_askpass_helper_if_requested() {
-    if std::env::args_os().nth(1).as_deref() != Some(OsStr::new(ASKPASS_ARG)) {
+    if std::env::var_os(ASKPASS_TOKEN_ENV).is_none() {
         return;
+    }
+    if std::env::var_os(ASKPASS_HINT_ENV).is_some_and(|hint| hint == "none") {
+        std::process::exit(0);
     }
     let code = match run_askpass_helper() {
         Ok(()) => 0,
@@ -209,7 +198,7 @@ fn run_askpass_helper() -> Result<(), ()> {
     }
     let token = Zeroizing::new(std::env::var(ASKPASS_TOKEN_ENV).map_err(|_| ())?);
     let prompt = std::env::args()
-        .nth(2)
+        .nth(1)
         .unwrap_or_else(|| "SSH authentication prompt".to_owned());
 
     let mut stream =

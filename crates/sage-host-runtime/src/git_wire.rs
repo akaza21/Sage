@@ -6,13 +6,17 @@ use std::time::{Duration, Instant};
 
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::resource::ResourceRef;
+use sage_git::blocks::BlockAction;
 use sage_git::diff::GitDiffScope;
 use sage_host_protocol::event::HostEvent;
 use sage_host_protocol::id::RemotePath;
-use sage_host_protocol::rpc::{GitOpRequest, GitOpResponse, HostRpcError, WireGitDiffScope};
+use sage_host_protocol::rpc::{
+    GitOpRequest, GitOpResponse, HostRpcError, WireBlockAction, WireGitDiffScope,
+};
 use sage_repo_state::RefreshReason;
 
 use crate::dispatch_workspace::expand_remote_path;
+use crate::git_wire_repository::{answer, handle_repository_op};
 use crate::local_engine::{LocalHostEngine, map_app_error};
 
 pub(crate) struct CloneAbortGuard {
@@ -260,19 +264,12 @@ pub(crate) fn handle_git_op(
             let worktrees = engine
                 .git_worktrees(&project_id, &root_id, std::slice::from_ref(&project_id))
                 .map_err(map_app_error)?;
-            let worktrees_json = worktrees
-                .into_iter()
-                .map(|wt| {
-                    serde_json::json!({
-                        "path": wt.worktree.path.to_string_lossy(),
-                        "branch": wt.worktree.branch,
-                        "isMain": wt.worktree.is_main,
-                        "missing": wt.worktree.missing,
-                        "opens": wt.opens,
-                        "usedBy": wt.used_by,
-                    })
-                })
-                .collect();
+            let worktrees_json = worktrees.iter().map(serde_json::to_value);
+            let worktrees_json = worktrees_json.collect::<Result<_, _>>().map_err(|error| {
+                HostRpcError::InvalidRequest {
+                    message: error.to_string(),
+                }
+            })?;
             Ok(GitOpResponse::Worktrees { worktrees_json })
         }
         GitOpRequest::Clone {
@@ -326,6 +323,35 @@ pub(crate) fn handle_git_op(
                 })?;
             Ok(GitOpResponse::Clone { cloned_path })
         }
+        GitOpRequest::FileHistory {
+            project_id,
+            resource,
+            count,
+        } => answer(engine.file_commits(&project_id, &resource, count)),
+        GitOpRequest::ChangeBlock {
+            project_id,
+            resource,
+            lines,
+            action,
+        } => {
+            let action = match action {
+                WireBlockAction::Stage => BlockAction::Stage,
+                WireBlockAction::Unstage => BlockAction::Unstage,
+                WireBlockAction::Undo => BlockAction::Undo,
+            };
+            answer(engine.git_change_block(&project_id, &resource, lines, action))
+        }
+        GitOpRequest::ResolveConflict {
+            project_id,
+            resource,
+            action,
+            confirmed,
+        } => answer(engine.git_resolve_conflict(&project_id, &resource, action, confirmed)),
+        GitOpRequest::Repository {
+            project_id,
+            root_id,
+            action,
+        } => handle_repository_op(engine, &project_id, &root_id, action),
         GitOpRequest::CancelClone { clone_id } => {
             engine.cancel_clone_by_id(&clone_id);
             Ok(GitOpResponse::Ack)

@@ -6,10 +6,12 @@ use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use sage_acp_protocol::access_mode::SessionAccessMode;
+use sage_acp_store::ListedThread;
 use sage_core::error::AppError;
 use sage_host_protocol::event::{HostEvent, HostEventEnvelope};
 use sage_host_protocol::id::{HostId, HostInstanceId, RemoteArch, RemoteOsKind, RemotePath};
-use sage_host_protocol::route::{HostConnectError, HostConnectionState, RouteKind};
+use sage_host_protocol::route::{BootstrapStage, HostConnectError, HostConnectionState, RouteKind};
 use sage_host_protocol::rpc::{HostRpcError, HostStatusResponse};
 use sage_remote_transport::TransportError;
 use sage_remote_transport::bootstrap::{
@@ -34,6 +36,7 @@ use tokio::sync::broadcast;
 use tokio::task::AbortHandle;
 use uuid::Uuid;
 
+use super::sign_in::SignInDesk;
 use crate::runtime::RuntimeEvent;
 
 #[derive(Debug, Clone)]
@@ -75,10 +78,15 @@ pub(crate) struct RemoteHostClientState {
     pub(crate) repo_snapshots: Mutex<RemoteRepoSnapshotsCache>,
     pub(crate) project_hosts: Mutex<HashMap<String, HostInstanceId>>,
     pub(crate) refreshing_repos: Mutex<HashSet<(HostInstanceId, String)>>,
+    pub(crate) sign_in: Arc<SignInDesk>,
+    pub(crate) access_modes: Mutex<HashMap<String, SessionAccessMode>>,
+    pub(crate) threads_to_keep: Mutex<HashMap<HostInstanceId, Vec<ListedThread>>>,
+    pub(crate) keeping_threads: Mutex<()>,
+    pub(crate) keeping_unsaved: Mutex<()>,
 }
 
 impl RemoteHostClientState {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(events: broadcast::Sender<RuntimeEvent>) -> Self {
         Self {
             client_id: format!("gpui-{}", Uuid::new_v4()),
             sessions: Mutex::new(HashMap::new()),
@@ -88,6 +96,11 @@ impl RemoteHostClientState {
             repo_snapshots: Mutex::new(HashMap::new()),
             project_hosts: Mutex::new(HashMap::new()),
             refreshing_repos: Mutex::new(HashSet::new()),
+            sign_in: SignInDesk::new(events),
+            access_modes: Mutex::new(HashMap::new()),
+            threads_to_keep: Mutex::new(HashMap::new()),
+            keeping_threads: Mutex::new(()),
+            keeping_unsaved: Mutex::new(()),
         }
     }
 
@@ -214,6 +227,9 @@ pub(crate) struct RemoteConnector {
     pub(crate) profile: PathBuf,
     pub(crate) idle_exit_secs: Option<u64>,
     pub(crate) pinned_tailnet: Option<String>,
+    pub(crate) computer: String,
+    pub(crate) sign_in: Arc<SignInDesk>,
+    pub(crate) on_stage: Arc<dyn Fn(BootstrapStage) + Send + Sync>,
 }
 
 async fn dial_route(
@@ -247,9 +263,11 @@ async fn dial_route(
             let current_exe = std::env::current_exe().ok();
             let (notice_tx, mut notice_rx) = tokio::sync::mpsc::channel::<String>(8);
             let notice_host = c.expected.map_or(HostId::Local, HostId::Remote);
+            let computer = c.computer.clone();
             tokio::spawn(async move {
-                while let Some(msg) = notice_rx.recv().await {
-                    emit_transport_notice(notice_host, msg);
+                while let Some(url) = notice_rx.recv().await {
+                    let notice = format!("Open {url} to sign in to {computer}.");
+                    emit_transport_notice(notice_host, notice);
                 }
             });
             let opts = ControlMasterOptions {
@@ -260,7 +278,7 @@ async fn dial_route(
                 SshControlMaster::connect(
                     target.clone(),
                     opts,
-                    None,
+                    Some(c.sign_in.prompts_for(target, &c.computer)),
                     current_exe.as_deref(),
                     Some(notice_tx),
                 )
@@ -273,7 +291,7 @@ async fn dial_route(
                 env!("CARGO_PKG_VERSION"),
                 None,
                 move |os, arch| find_local_host_binary(&profile_dir, exe_ref.as_deref(), os, arch),
-                &mut |_| {},
+                &mut |stage| (c.on_stage)(stage),
             )
             .await?;
             let (stdout, stdin, guard) = master
@@ -300,13 +318,9 @@ impl TransportConnector for RemoteConnector {
             for route in ordered {
                 match dial_route(self, route).await {
                     Ok(s) => return Ok(s),
-                    Err(
-                        e @ TransportError::Connect(
-                            HostConnectError::AuthFailed
-                            | HostConnectError::AuthExpired
-                            | HostConnectError::HostIdentityMismatch,
-                        ),
-                    ) => return Err(e),
+                    Err(TransportError::Connect(e)) if e.needs_a_person() => {
+                        return Err(TransportError::Connect(e));
+                    }
                     Err(e) => last_err = Some(e),
                 }
             }

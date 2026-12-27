@@ -3,6 +3,7 @@
 use std::future::Future;
 use std::pin::Pin;
 
+use sage_host_protocol::frame::PROTOCOL_VERSION;
 use sage_host_protocol::id::{RemoteArch, RemoteOsKind};
 use sage_host_protocol::route::{BootstrapStage, HostConnectError};
 use sha2::{Digest, Sha256};
@@ -24,6 +25,7 @@ pub struct RemoteProbeResult {
     pub arch: RemoteArch,
     pub has_live_sock: bool,
     pub installed_version_matches: bool,
+    pub installed_sha256: String,
     pub binary_path: String,
 }
 
@@ -99,6 +101,7 @@ pub fn remote_probe_script(version: &str) -> Result<String, TransportError> {
          if [ -x \"$BIN\" ]; then \
            VER=$(\"$BIN\" --version 2>/dev/null || true); \
            echo \"VER=$VER\"; \
+           echo \"SUM=$( (sha256sum \"$BIN\" || shasum -a 256 \"$BIN\") 2>/dev/null | awk '{{print $1}}')\"; \
            if [ -S \"$HOME/.sage/run/host.sock\" ] && \"$BIN\" --status >/dev/null 2>&1; then \
              echo SOCK=1; \
            else \
@@ -147,6 +150,7 @@ pub fn parse_remote_probe(
     let mut has_live_sock = false;
     let mut binary_path = format!("$HOME/.sage/bin/sage-host-{expected_version}");
     let mut found_version = String::new();
+    let mut installed_sha256 = String::new();
     for line in lines {
         if line == "SOCK=1" {
             has_live_sock = true;
@@ -154,20 +158,32 @@ pub fn parse_remote_probe(
             binary_path = b.to_owned();
         } else if let Some(v) = line.strip_prefix("VER=") {
             found_version = v.to_owned();
+        } else if let Some(sum) = line.strip_prefix("SUM=") {
+            installed_sha256 = sum.to_owned();
         }
     }
-    let installed_version_matches = !found_version.is_empty()
-        && found_version
-            .split_whitespace()
-            .any(|tok| tok == expected_version || tok.strip_prefix('v') == Some(expected_version));
+    let installed_version_matches = found_version == host_version_line(expected_version);
     Ok(RemoteProbeResult {
         os,
         arch,
         has_live_sock,
         installed_version_matches,
+        installed_sha256,
         binary_path,
     })
 }
+
+pub fn host_version_line(version: &str) -> String {
+    format!("sage-host {version} (protocol {PROTOCOL_VERSION})")
+}
+
+pub(crate) const HELPER_BUSY_EXIT: i32 = 43;
+const REPLACE_WHEN_IDLE: &str = "BIN=\"$HOME/.sage/bin/sage-host-$V\"; \
+     if [ -x \"$BIN\" ] && \"$BIN\" --status >/dev/null 2>&1; then \
+       \"$BIN\" --stop >/dev/null 2>&1 || exit 43; \
+       N=0; while [ $N -lt 50 ] && \"$BIN\" --status >/dev/null 2>&1; do N=$((N+1)); sleep 0.1; done; \
+     fi; \
+     mv -f \"$TMP\" \"$BIN\"";
 
 pub fn remote_download_install_script(
     version: &str,
@@ -196,7 +212,7 @@ pub fn remote_download_install_script(
          GOT=$( (sha256sum \"$TMP\" 2>/dev/null || shasum -a 256 \"$TMP\") | awk '{{print $1}}' | tr 'A-F' 'a-f' ); \
          if [ \"$GOT\" != '{hex}' ]; then rm -f \"$TMP\"; exit 42; fi; \
          chmod 0755 \"$TMP\"; \
-         mv -f \"$TMP\" \"$HOME/.sage/bin/sage-host-{version}\""
+         V='{version}'; {REPLACE_WHEN_IDLE}"
     ))
 }
 
@@ -215,7 +231,7 @@ pub fn remote_stdin_install_script(
          GOT=$( (sha256sum \"$TMP\" 2>/dev/null || shasum -a 256 \"$TMP\") | awk '{{print $1}}' | tr 'A-F' 'a-f' ); \
          if [ \"$GOT\" != '{hex}' ]; then rm -f \"$TMP\"; exit 42; fi; \
          chmod 0755 \"$TMP\"; \
-         mv -f \"$TMP\" \"$HOME/.sage/bin/sage-host-{version}\""
+         V='{version}'; {REPLACE_WHEN_IDLE}"
     ))
 }
 
@@ -235,13 +251,27 @@ where
     let probe_out = executor.exec_script(&probe_script).await?;
     let probe = parse_remote_probe(&probe_out, version)?;
 
+    let existing = BootstrappedBinary {
+        remote_path: probe.binary_path.clone(),
+        os: probe.os,
+        arch: probe.arch,
+        used_existing: true,
+    };
     if probe.installed_version_matches {
-        return Ok(BootstrappedBinary {
-            remote_path: probe.binary_path,
-            os: probe.os,
-            arch: probe.arch,
-            used_existing: true,
-        });
+        let newer = resolve_local(probe.os, probe.arch).ok().flatten();
+        let Some((bytes, hex)) = newer.filter(|(_, hex)| *hex != probe.installed_sha256) else {
+            return Ok(existing);
+        };
+        on_stage(BootstrapStage::UploadingBinary);
+        let script = remote_stdin_install_script(version, &hex)?;
+        return match executor.upload_and_install(&script, &bytes).await {
+            Ok(()) => Ok(BootstrappedBinary {
+                used_existing: false,
+                ..existing
+            }),
+            Err(TransportError::HelperBusy) => Ok(existing),
+            Err(err) => Err(err),
+        };
     }
 
     if let Some(release) = checksum {
@@ -256,9 +286,10 @@ where
                     used_existing: false,
                 });
             }
-            Err(err @ TransportError::Connect(HostConnectError::BinaryVerifyFailed)) => {
-                return Err(err);
-            }
+            Err(
+                err @ (TransportError::Connect(HostConnectError::BinaryVerifyFailed)
+                | TransportError::HelperBusy),
+            ) => return Err(err),
             Err(_) => {}
         }
     }
@@ -288,9 +319,7 @@ where
     Err(TransportError::Bootstrap {
         stage: BootstrapStage::UploadingBinary,
         detail: format!(
-            "sage-host {version} is not installed on the remote host and no matching local binary was found for {:?}/{:?}. Install sage-host-{version} under ~/.sage/bin/ on the remote host or place sage-host-{}-{} in your local Sage profile remote-bins folder.",
-            probe.os,
-            probe.arch,
+            "this Sage has no helper for that kind of computer. Build `sage-host` for it, save it as sage-host-{}-{} in the remote-bins folder of your Sage profile, then try again",
             os_slug(probe.os),
             arch_slug(probe.arch),
         ),

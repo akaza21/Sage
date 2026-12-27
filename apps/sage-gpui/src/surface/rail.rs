@@ -9,10 +9,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::harness::HarnessBrand;
 
 use super::apps::{app_name, load_app_early, open_app_in_agent};
-use super::host_popover::{
-    host_icon_for, host_status_dot, host_status_dot_color, host_status_label,
-    render_rail_host_popover,
-};
+use super::host_popover::{host_icon_for, render_rail_host_popover};
 use super::provider_usage::provider_usage;
 use super::quota_ring::{
     QUOTA_RING_BRANDS, quota_card_bottom, render_quota_ring, render_usage_card, toggle_usage_card,
@@ -22,8 +19,7 @@ use crate::popover::PopoverDismissRegistry;
 use crate::shell::{OpenSettings, with_keys};
 use crate::state::SurfacePage;
 use crate::theme::{SagePalette, ui_px};
-use crate::ui::Labeled as _;
-use crate::ui::words;
+use crate::ui::{ComputerStatus, Labeled as _, words};
 
 fn page_items() -> [(SurfacePage, &'static str, Icon, &'static str); 5] {
     [
@@ -146,8 +142,7 @@ impl SurfaceView {
         );
         let active_host = snap.active_host_id();
         let device_name = snap.host_display_name(&active_host);
-        let host_dot = host_status_dot_color(snap, &active_host, &palette);
-        let host_status = host_status_label(snap, &active_host);
+        let host_status = ComputerStatus::of_host(snap, &active_host, &palette);
         let host_icon = host_icon_for(&active_host);
         let shown_rings: &[HarnessBrand] = if snap.surface_prefs.usage_rings {
             &QUOTA_RING_BRANDS
@@ -179,7 +174,10 @@ impl SurfaceView {
                     this.give_keyboard_to_list(page, cx);
                 }))
         });
-        let device_tip = format!("{device_name} · {host_status} (click to switch host)");
+        let device_tip = format!(
+            "{device_name} · {} (click to switch host)",
+            host_status.words
+        );
 
         v_flex()
             .w(px(rail_width(open)))
@@ -209,7 +207,9 @@ impl SurfaceView {
                     open,
                     palette,
                 )
-                .when(open, |btn| btn.child(host_status_dot(host_dot)))
+                .when(open, |btn| {
+                    btn.child(host_status.mark("surface-rail-device-status"))
+                })
                 .on_click(cx.listener(|this, _, window, cx| {
                     let was_open = this.host_popover_open;
                     let opens = PopoverDismissRegistry::should_open_on_toggle(

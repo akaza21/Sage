@@ -156,7 +156,12 @@ impl SettingsView {
                 self.reload_remote_hosts_snapshot(cx);
                 self.sync_remote_hosts_to_state(cx);
             }
-            Err(err) => toast(&self.state, format!("Import failed: {err}"), true, cx),
+            Err(err) => toast(
+                &self.state,
+                format!("Could not import the host: {err}"),
+                true,
+                cx,
+            ),
         }
         cx.notify();
     }
@@ -203,6 +208,8 @@ impl SettingsView {
                 });
                 view.reload_remote_hosts_snapshot(cx);
                 view.sync_remote_hosts_to_state(cx);
+                view.state
+                    .update(cx, |s, cx| s.connect_later(&host_id, 0, cx));
                 cx.notify();
             });
         })
@@ -260,7 +267,12 @@ impl SettingsView {
                     cx.notify();
                 });
             }
-            Err(err) => toast(&self.state, format!("Remove failed: {err}"), true, cx),
+            Err(err) => toast(
+                &self.state,
+                format!("Could not remove the host: {err}"),
+                true,
+                cx,
+            ),
         }
         cx.notify();
     }

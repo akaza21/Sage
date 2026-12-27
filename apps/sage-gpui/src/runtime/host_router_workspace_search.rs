@@ -1,7 +1,7 @@
 //! Remote workspace search, quick-open, directory browsing, and unsaved-buffer helpers.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use sage_core::error::{AppError, AppResult};
@@ -23,7 +23,9 @@ use sage_workspace::search::{
     SearchControl, WorkspaceSearchMatch, WorkspaceSearchOptions, WorkspaceSearchOutcome,
 };
 
+use super::host_router_git::on_wire;
 use super::host_router_workspace::remote_unsupported;
+use super::remote_hosts::transport::lock;
 use super::{BackendRuntime, FileQuery, ReplaceReport, ReplacedFile};
 
 fn validated_preview_match(
@@ -83,12 +85,7 @@ impl BackendRuntime {
             WorkspaceOpRequest::Search {
                 project_id: project_id.to_owned(),
                 query: query.to_owned(),
-                case_sensitive: options.case_sensitive,
-                regex: options.use_regex,
-                include_glob: None,
-                exclude_glob: None,
-                include_globs: options.include_patterns.clone(),
-                exclude_globs: options.exclude_patterns.clone(),
+                options: on_wire(options)?,
             },
         )? {
             WorkspaceOpResponse::Search { hits, truncated } => {
@@ -102,7 +99,7 @@ impl BackendRuntime {
                             column_number: h.column,
                             preview: h.line_text,
                             preview_match,
-                            fingerprint: String::new(),
+                            fingerprint: h.fingerprint,
                         }
                     })
                     .collect();
@@ -201,8 +198,18 @@ impl BackendRuntime {
         request: BufferSnapshotRequest,
         latest_revision: &AtomicU64,
     ) -> AppResult<()> {
-        if self.host_for_project(project_id).is_remote() {
-            return Err(remote_unsupported("Keeping an unsaved recovery copy"));
+        let host = self.host_for_project(project_id);
+        if host.is_remote() {
+            let _one_at_a_time = lock(&self.inner.remote_hosts.keeping_unsaved);
+            if latest_revision.load(Ordering::Acquire) != request.revision {
+                return Ok(());
+            }
+            let project_id = project_id.to_owned();
+            let op = WorkspaceOpRequest::KeepUnsavedText {
+                project_id,
+                request,
+            };
+            return self.remote_workspace_value(host, op);
         }
         self.inner
             .engine
@@ -217,7 +224,11 @@ impl BackendRuntime {
         latest_revision: &AtomicU64,
     ) -> AppResult<()> {
         if self.host_for_project(project_id).is_remote() {
-            return Ok(());
+            let _one_at_a_time = lock(&self.inner.remote_hosts.keeping_unsaved);
+            if latest_revision.load(Ordering::Acquire) != revision {
+                return Ok(());
+            }
+            return self.discard_unsaved_text(project_id, resource);
         }
         self.inner
             .engine
@@ -225,11 +236,13 @@ impl BackendRuntime {
     }
 
     pub fn quit_without_saving(&self, files: &[(String, ResourceRef)]) {
-        let local: Vec<_> = files
-            .iter()
-            .filter(|(pid, _)| self.host_for_project(pid).is_local())
-            .cloned()
-            .collect();
+        let is_local = |file: &(String, ResourceRef)| self.host_for_project(&file.0).is_local();
+        let (local, remote): (Vec<_>, Vec<_>) = files.iter().cloned().partition(is_local);
+        for (project_id, file) in remote {
+            if let Err(error) = self.discard_unsaved_text(&project_id, &file) {
+                tracing::warn!(%error, "a copy of unsaved text stays on another computer");
+            }
+        }
         if !local.is_empty() {
             self.inner.engine.quit_without_saving(&local);
         }
@@ -285,12 +298,49 @@ impl BackendRuntime {
         files: Vec<(ShownMatches, String)>,
         cancel: &AtomicBool,
     ) -> AppResult<ReplaceReport> {
-        if self.host_for_project(project_id).is_remote() {
-            return Err(remote_unsupported("Search and replace across files"));
+        let host = self.host_for_project(project_id);
+        if host.is_remote() {
+            return self.remote_replace_in_files(host, project_id, spec, files, cancel);
         }
         self.inner
             .engine
             .replace_in_files(project_id, spec, files, cancel)
+    }
+
+    fn remote_replace_in_files(
+        &self,
+        host: HostId,
+        project_id: &str,
+        spec: &ReplaceSpec,
+        files: Vec<(ShownMatches, String)>,
+        cancel: &AtomicBool,
+    ) -> AppResult<ReplaceReport> {
+        let spec = on_wire(spec)?;
+        let mut report = ReplaceReport::default();
+        for (shown, fingerprint) in files {
+            if cancel.load(Ordering::Relaxed) {
+                report.cancelled = true;
+                break;
+            }
+            let matches = shown.replaced.iter();
+            let op = WorkspaceOpRequest::ReplaceInFile {
+                project_id: project_id.to_owned(),
+                spec: spec.clone(),
+                resource: shown.resource.clone(),
+                matches: matches.map(|(&(line, at), &yes)| (line, at, yes)).collect(),
+                fingerprint,
+            };
+            match self.remote_workspace_value::<ReplaceReport>(host, op) {
+                Ok(done) => {
+                    report.replaced.extend(done.replaced);
+                    report.skipped.extend(done.skipped);
+                }
+                Err(error) => report
+                    .skipped
+                    .push((shown.resource, error.public_message())),
+            }
+        }
+        Ok(report)
     }
 
     pub fn undo_replace(
@@ -298,16 +348,21 @@ impl BackendRuntime {
         project_id: &str,
         files: Vec<ReplacedFile>,
     ) -> Vec<(ReplacedFile, String)> {
-        if self.host_for_project(project_id).is_remote() {
-            return files
-                .into_iter()
-                .map(|f| {
-                    (
-                        f,
-                        "Undoing replace is not available for remote projects yet.".into(),
-                    )
-                })
-                .collect();
+        let host = self.host_for_project(project_id);
+        if host.is_remote() {
+            let undo = |file: ReplacedFile| {
+                let undone = on_wire(&file).and_then(|sent| {
+                    let project_id = project_id.to_owned();
+                    let op = WorkspaceOpRequest::UndoReplace {
+                        project_id,
+                        file: sent,
+                    };
+                    self.remote_workspace_value::<Option<String>>(host, op)
+                });
+                let why = undone.unwrap_or_else(|error| Some(error.public_message()));
+                why.map(|why| (file, why))
+            };
+            return files.into_iter().filter_map(undo).collect();
         }
         self.inner.engine.undo_replace(project_id, files)
     }

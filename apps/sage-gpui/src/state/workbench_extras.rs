@@ -192,12 +192,13 @@ impl WorkbenchState {
 
     /// Initiates interactive sign-in for `harness_id` (native ACP auth or integrated terminal login).
     pub fn start_harness_sign_in_async(&mut self, harness_id: String, cx: &mut Context<Self>) {
+        let host_id = self.active_host_id();
         let rt = self.runtime.clone();
         let signed_in_hid = harness_id.clone();
         cx.spawn(async move |this, cx| {
             let outcome = cx
                 .background_executor()
-                .spawn(async move { rt.start_harness_sign_in(&harness_id) })
+                .spawn(async move { rt.start_harness_sign_in(host_id, &harness_id) })
                 .await;
             let _ = this.update(cx, |s, cx| match outcome {
                 Ok(crate::runtime::HarnessSignInAction::Authenticated) => {
@@ -210,7 +211,7 @@ impl WorkbenchState {
                     s.run_command_in_terminal(command, hint, cx);
                 }
                 Err(err) => {
-                    s.push_toast(err, true);
+                    s.push_toast(err.public_message(), true);
                     cx.notify();
                 }
             });

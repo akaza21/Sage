@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use gpui::Context;
+use gpui::{AppContext as _, Context};
 use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
 use sage_acp_service::access_rank;
 use sage_acp_store::{ChatSession, StoreError};
@@ -242,6 +242,10 @@ impl WorkbenchState {
                 self.harness_for_chat(chat_key)
                     .and_then(|h| h.binding_id.clone())
             });
+        let host_id = self.host_id_for_chat(chat_key);
+        if host_id.is_remote() {
+            return self.save_remote_access(host_id, project_id, chat_key, binding_id, mode, cx);
+        }
         let seq = self.runtime.begin_access_mode_update(
             &project_id,
             chat_key,
@@ -266,6 +270,36 @@ impl WorkbenchState {
             if let Err(err) = res {
                 let _ = weak.update(cx, |s, cx| {
                     s.push_toast(format!("Could not save access mode: {err}"), true);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn save_remote_access(
+        &self,
+        host_id: HostId,
+        project_id: String,
+        chat_id: &str,
+        binding_id: Option<String>,
+        mode: SessionAccessMode,
+        cx: &mut Context<Self>,
+    ) {
+        let runtime = self.runtime.clone();
+        let chat_id = chat_id.to_owned();
+        let saved = cx.background_spawn(async move {
+            let binding_id = binding_id.as_deref();
+            runtime.save_remote_access_mode(host_id, &project_id, &chat_id, binding_id, mode)
+        });
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = saved.await {
+                let _ = this.update(cx, |state, cx| {
+                    let message = error.public_message();
+                    state.push_toast(
+                        format!("Could not change the access there: {message}"),
+                        true,
+                    );
                     cx.notify();
                 });
             }

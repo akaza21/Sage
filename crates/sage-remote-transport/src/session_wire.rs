@@ -238,6 +238,7 @@ pub(crate) fn lane_for_request(req: &HostRequest) -> sage_host_protocol::frame::
         | HostRequest::MoveChat { .. }
         | HostRequest::ArchiveChat { .. }
         | HostRequest::RestoreChat { .. }
+        | HostRequest::RemoveProject { .. }
         | HostRequest::DeleteChat { .. }
         | HostRequest::SendPrompt { .. }
         | HostRequest::ForkChat { .. }
@@ -247,6 +248,7 @@ pub(crate) fn lane_for_request(req: &HostRequest) -> sage_host_protocol::frame::
         | HostRequest::ApproveSubthread { .. }
         | HostRequest::DeclineSubthread { .. }
         | HostRequest::CancelSubthread { .. }
+        | HostRequest::SessionOp(_)
         | HostRequest::TerminalOp(_) => RpcLane::Reply,
         HostRequest::GitOp(sage_host_protocol::rpc::GitOpRequest::CancelClone { .. }) => {
             RpcLane::Control

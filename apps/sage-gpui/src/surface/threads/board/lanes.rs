@@ -17,7 +17,7 @@ use super::{LaneKey, ProjectFilter};
 use crate::surface::host_popover::host_icon_for;
 use crate::surface::row_parts::selectable_list;
 use crate::theme::{SagePalette, ui_px};
-use crate::ui::{Named as _, tinted_icon, words};
+use crate::ui::{ComputerStatus, Named as _, tinted_icon, words};
 
 const MIN_LANE_PX: f32 = 270.0;
 const EDGE_PX: f32 = 48.0;
@@ -224,6 +224,14 @@ impl ThreadsPage {
         };
         let palette = self.state.read(cx).palette();
         let key = lane.key.clone();
+        let offline = match &lane.key {
+            LaneKey::Host(host_id) if lane.offline_cached => Some(ComputerStatus::of_host(
+                self.state.read(cx),
+                host_id,
+                &palette,
+            )),
+            _ => None,
+        };
         let title = format!("{}, {}", lane.title, lane.threads.len());
         v_flex()
             .named(lane.key.selector())
@@ -258,7 +266,7 @@ impl ThreadsPage {
                         words(13.0, palette.text_muted, lane.threads.len().to_string())
                             .font_weight(FontWeight::NORMAL),
                     )
-                    .when(lane.offline_cached, |hdr| {
+                    .when_some(offline, |hdr, status| {
                         hdr.child(
                             div()
                                 .px(px(6.0))
@@ -268,7 +276,7 @@ impl ThreadsPage {
                                 .text_size(ui_px(10.5))
                                 .font_weight(FontWeight::NORMAL)
                                 .text_color(palette.text_muted)
-                                .child("Offline · cached"),
+                                .child(format!("{} · cached", status.words)),
                         )
                     }),
             )

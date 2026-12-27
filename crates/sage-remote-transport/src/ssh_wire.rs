@@ -17,6 +17,8 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::process::{Child, ChildStdin, ChildStdout};
 
 use crate::TransportError;
+use crate::askpass::AskpassBroker;
+use crate::sign_in::SignInPrompts;
 
 pub async fn read_ssh_wire_frame<R: AsyncRead + Unpin>(
     reader: &mut R,
@@ -141,7 +143,18 @@ pub fn classify_ssh_stderr(exit_code: Option<i32>, stderr: &str) -> Option<HostC
     {
         return Some(HostConnectError::AuthFailed);
     }
+    if lower.contains("host key verification failed") {
+        return Some(HostConnectError::HostKeyChanged {
+            known_as: changed_host_key_name(stderr).unwrap_or_default(),
+        });
+    }
     None
+}
+
+fn changed_host_key_name(stderr: &str) -> Option<String> {
+    let (_, rest) = stderr.split_once("Host key for ")?;
+    let (name, _) = rest.split_once(" has changed")?;
+    Some(name.to_owned())
 }
 
 pub(crate) fn concise_ssh_stderr(stderr: &str, status: ExitStatus) -> String {
@@ -217,6 +230,7 @@ pub struct SshStdioStream {
     pub(crate) tree: ProcessTree,
     pub(crate) stdin: ChildStdin,
     pub(crate) stdout: ChildStdout,
+    pub(crate) askpass: Option<AskpassBroker>,
 }
 
 impl SshStdioStream {
@@ -227,6 +241,7 @@ impl SshStdioStream {
             SshStdioGuard {
                 child: self.child,
                 tree: self.tree,
+                _askpass: self.askpass,
             },
         )
     }
@@ -235,6 +250,7 @@ impl SshStdioStream {
 pub struct SshStdioGuard {
     child: Child,
     tree: ProcessTree,
+    _askpass: Option<AskpassBroker>,
 }
 
 impl Drop for SshStdioGuard {
@@ -251,9 +267,13 @@ pub(crate) async fn wait_for_connect_ready(
     control_path: &Path,
     use_control_master: bool,
     wait_deadline: Duration,
+    prompts: Option<&Arc<SignInPrompts>>,
 ) -> Result<bool, TransportError> {
-    let start = tokio::time::Instant::now();
+    let mut start = tokio::time::Instant::now();
     while start.elapsed() < wait_deadline {
+        if prompts.is_some_and(|prompts| prompts.person_took_time()) {
+            start = tokio::time::Instant::now();
+        }
         if let Ok(Some(status)) = child.try_wait() {
             if !status.success() {
                 let stderr = match capture {

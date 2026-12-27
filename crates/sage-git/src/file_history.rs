@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use sage_core::error::{AppError, AppResult};
 use sage_workspace::Workspace;
+use serde::{Deserialize, Serialize};
 
 use crate::{diff::path_before_rename, ensure_success, history::admit_subject, workspace::run_git};
 
@@ -11,7 +12,7 @@ const MAX_COMMITTED_BYTES: usize = 4 * 1024 * 1024;
 const MAX_LOG_PATH_ARG_BYTES: usize = 16 * 1024;
 const FIELDS: usize = 4;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileCommit {
     pub oid: String,
     pub author: String,

@@ -32,6 +32,7 @@ mod overview_tasks;
 mod remote_folder_picker;
 mod shell_sig;
 mod shortcuts;
+mod sign_in_dialog;
 pub mod single_instance;
 pub(crate) mod splitter;
 mod titlebar;
@@ -312,6 +313,7 @@ impl Render for WorkbenchView {
             || snap.lightbox.is_some()
             || !snap.toasts.is_empty()
             || snap.message_list.is_open
+            || snap.hosts.sign_in_question.is_some()
             || snap.undo_archive.is_some()
             || !snap.marked_done().is_empty();
 

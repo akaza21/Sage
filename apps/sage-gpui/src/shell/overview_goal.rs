@@ -7,8 +7,9 @@ use gpui::{
 };
 use gpui_component::h_flex;
 use gpui_kit_assets::IconName as AssetIcon;
-use sage_acp_core::{GoalAction, GoalState, GoalStatus};
+use sage_acp_core::{GoalState, GoalStatus};
 use sage_acp_store::{ItemContent, TextRole};
+use sage_host_protocol::rpc::WireGoalChange;
 
 use super::overview_parts::{count_pill, marked_title, section, small_button};
 use crate::state::{LoadedChat, WorkbenchState};
@@ -105,7 +106,7 @@ pub(super) fn render_goal_section(
     goal: &OverviewGoalView,
     palette: SagePalette,
 ) -> impl IntoElement + use<> {
-    let action = |id, label, name: &'static str, action: GoalAction| {
+    let action = |id, label, name: &'static str, action: WireGoalChange| {
         small_button(id, label, name, palette).on_click(picks(state, move |state, _, cx| {
             state.mutate_active_goal(action.clone(), cx);
         }))
@@ -115,7 +116,7 @@ pub(super) fn render_goal_section(
             "ov-goal-pause",
             "Pause",
             "Pause goal",
-            GoalAction::PauseExisting,
+            WireGoalChange::Pause,
         )
     });
     let clear = (goal.can_clear).then(|| {
@@ -123,7 +124,7 @@ pub(super) fn render_goal_section(
             "ov-goal-clear",
             "Clear",
             "Clear goal",
-            GoalAction::ClearExisting,
+            WireGoalChange::Clear,
         )
     });
     let (badge_fg, badge_bg) = if goal.status_is_done {

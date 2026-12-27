@@ -14,7 +14,7 @@ use gpui_component::{
 use sage_host_protocol::id::{HostId, RemotePath};
 use sage_host_protocol::rpc::RemoteDirEntry;
 
-use crate::loading::{SpinnerSize, render_spinner};
+use crate::loading::loading_line;
 use crate::state::{RemoteFolderPickerPurpose, RemoteFolderPickerRequest, WorkbenchState};
 use crate::theme::ui_px;
 use crate::ui::{Labeled as _, ghost_icon_button, words};
@@ -327,18 +327,11 @@ impl Render for RemoteFolderPickerView {
                     }),
             )
             .when(self.loading, |col| {
-                col.child(
-                    h_flex()
-                        .gap(px(6.0))
-                        .items_center()
-                        .child(render_spinner(
-                            "remote-folder-spinner",
-                            SpinnerSize::Xs,
-                            p.text_muted,
-                            true,
-                        ))
-                        .child(words(12.0, p.text_muted, "Listing folders…")),
-                )
+                col.child(loading_line(
+                    "remote-folder-spinner",
+                    "Listing folders…",
+                    &p,
+                ))
             })
             .when_some(self.error.clone(), |col, err| {
                 col.child(

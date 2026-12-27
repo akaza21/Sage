@@ -5,17 +5,17 @@ use gpui::{
     Styled, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{ActiveTheme as _, IconName, StyledExt as _, h_flex, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 use sage_host_protocol::route::HostConnectionState;
 use sage_workbench_store::RemoteHostRecord;
 
-use super::format::{
-    connection_state_pill, is_auth_expired, os_arch_label, short_fingerprint_label,
-};
+use super::format::{is_auth_expired, os_arch_label, short_fingerprint_label};
 use super::host_card_rows::{
     render_daemon_controls_row, render_policies_row, render_routes_row, render_status_drawer,
 };
 use crate::settings::{SettingsView, ui};
 use crate::theme::{SagePalette, ui_px};
+use crate::ui::ComputerStatus;
 
 pub(super) fn render_configured_hosts(
     view: &SettingsView,
@@ -53,10 +53,11 @@ pub(super) fn render_configured_hosts(
         .child(ui::subsection_header_with_right(
             "Configured Hosts",
             Some(SharedString::from(format!("{} saved", hosts.len()))),
-            super::accessible_subtle_button(
+            ui::action_button(
                 "remote-hosts-add-btn",
                 "Add Host",
-                "Add Host",
+                IconName::Plus,
+                false,
                 p,
                 cx.listener(|this, _, window, cx| {
                     this.remote_hosts.open_add_form(window, cx);
@@ -84,19 +85,11 @@ fn render_host_card(
         .cloned()
         .unwrap_or(HostConnectionState::Disconnected);
     let is_connected = matches!(state, HostConnectionState::Connected { .. });
-    let is_connecting = matches!(
-        state,
-        HostConnectionState::Connecting { .. }
-            | HostConnectionState::Bootstrapping { .. }
-            | HostConnectionState::Authenticating
-    );
-    let busy = view.remote_hosts.busy_host_ids.contains(&rec.host_id) || is_connecting;
+    let has_session = is_connected || matches!(state, HostConnectionState::Reconnecting { .. });
+    let status = ComputerStatus::of(&state, &p);
+    let busy = view.remote_hosts.busy_host_ids.contains(&rec.host_id)
+        || (status.is_connecting && !has_session);
     let confirming = view.remote_hosts.confirm_remove_id.as_deref() == Some(&rec.host_id);
-    let (pill_label, pill_bg, pill_fg) = if busy && !is_connected && !is_connecting {
-        ("Connecting…".to_owned(), p.accent_surface, p.accent_text)
-    } else {
-        connection_state_pill(&state, p)
-    };
     let fingerprint = short_fingerprint_label(rec);
     let os_arch = os_arch_label(rec);
 
@@ -155,7 +148,13 @@ fn render_host_card(
                                 .when_some(os_arch, |row, oa| {
                                     row.child(ui::status_badge(oa, p.fill_soft, p.text_secondary))
                                 })
-                                .child(ui::status_badge(pill_label, pill_bg, pill_fg)),
+                                .child(status.mark(format!("remote-host-status-mark-{idx}")))
+                                .child(
+                                    div()
+                                        .text_size(ui_px(11.5))
+                                        .text_color(p.text_secondary)
+                                        .child(status.words),
+                                ),
                         )
                         .child(
                             h_flex()
@@ -179,40 +178,39 @@ fn render_host_card(
                                 .child(
                                     ui::action_button(
                                         format!("remote-host-conn-{idx}"),
-                                        if is_connected {
+                                        if has_session {
                                             "Disconnect"
-                                        } else if busy {
-                                            "Connecting…"
                                         } else if matches!(
                                             state,
                                             HostConnectionState::Failed { .. }
                                         ) {
-                                            "Try Again"
+                                            "Retry"
                                         } else {
                                             "Connect"
                                         },
-                                        if is_connected {
-                                            IconName::Close
+                                        if has_session {
+                                            AssetIcon::X
+                                        } else if matches!(
+                                            state,
+                                            HostConnectionState::Failed { .. }
+                                        ) {
+                                            AssetIcon::RefreshCw
                                         } else {
-                                            IconName::Globe
+                                            AssetIcon::Cpu
                                         },
                                         busy,
                                         p,
                                         cx.listener(move |this, _, _, cx| {
                                             this.connect_or_disconnect_host(
                                                 id_connect.clone(),
-                                                !is_connected,
+                                                !has_session,
                                                 cx,
                                             );
                                         }),
                                     )
                                     .aria_label(format!(
                                         "{} {}",
-                                        if is_connected {
-                                            "Disconnect"
-                                        } else {
-                                            "Connect"
-                                        },
+                                        if has_session { "Disconnect" } else { "Connect" },
                                         rec.display_name
                                     )),
                                 )
@@ -242,7 +240,7 @@ fn render_host_card(
                                             ui::action_button(
                                                 format!("remote-host-rm-ok-{idx}"),
                                                 "Confirm Remove",
-                                                IconName::Delete,
+                                                AssetIcon::Trash,
                                                 false,
                                                 p,
                                                 cx.listener(move |this, _, _, cx| {

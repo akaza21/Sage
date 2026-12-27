@@ -12,8 +12,10 @@ use sage_host_protocol::rpc::{
     HostRequest, HostResponse, WorkspaceEntryCreateKind, WorkspaceOpRequest, WorkspaceOpResponse,
 };
 use sage_repo_state::RefreshReason;
+use serde::de::DeserializeOwned;
 
 use super::BackendRuntime;
+use super::host_router_git::unreadable;
 use super::remote_hosts::transport::lock;
 
 pub(super) fn remote_unsupported(feature: &str) -> AppError {
@@ -264,6 +266,19 @@ impl BackendRuntime {
             }
             _ => Err(AppError::InvalidRequest(
                 "unexpected EditorSaveAs response".into(),
+            )),
+        }
+    }
+
+    pub(super) fn remote_workspace_value<T: DeserializeOwned>(
+        &self,
+        host_id: HostId,
+        op: WorkspaceOpRequest,
+    ) -> AppResult<T> {
+        match self.remote_workspace_op(host_id, op)? {
+            WorkspaceOpResponse::Value { json } => serde_json::from_value(json).map_err(unreadable),
+            _ => Err(AppError::InvalidRequest(
+                "unexpected WorkspaceOp response".into(),
             )),
         }
     }

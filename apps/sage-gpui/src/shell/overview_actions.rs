@@ -1,7 +1,6 @@
 //! Async background-terminal refresh and stop actions for `Overview`.
 
 use gpui::{App, AppContext as _, Entity};
-use sage_acp_core::TerminalAction;
 use sage_acp_protocol::scheduler::RuntimeOwner;
 
 use crate::state::WorkbenchState;
@@ -30,11 +29,7 @@ pub(crate) fn refresh_overview_terminals(state: &Entity<WorkbenchState>, cx: &mu
         let runtime = state.runtime.clone();
         let chat_id = owner.chat_id.as_str().to_owned();
         cx.spawn(async move |this, cx| {
-            let list = cx.background_spawn(async move {
-                runtime
-                    .background_terminals(owner, TerminalAction::List)
-                    .unwrap_or_default()
-            });
+            let list = cx.background_spawn(async move { runtime.list_background_terminals(owner) });
             let list = list.await;
             this.update(cx, |state, cx| {
                 if state.active_chat_id.as_ref() == Some(&chat_id) {
@@ -58,13 +53,12 @@ pub(super) fn execute_stop_bg_task(
     cx.spawn(async move |cx| {
         let stopped = cx.background_spawn(async move {
             match action {
-                BgTaskStopAction::Activity(owner, key) => runtime
-                    .stop_session_activity(owner, &key)
-                    .map_err(|error| error.to_string()),
-                BgTaskStopAction::Terminal(owner, handle) => runtime
-                    .background_terminals(owner, TerminalAction::Stop(handle))
-                    .map(|_| ())
-                    .map_err(|error| format!("{error:?}")),
+                BgTaskStopAction::Activity(owner, key) => {
+                    runtime.stop_session_activity(owner, &key)
+                }
+                BgTaskStopAction::Terminal(owner, handle) => {
+                    runtime.stop_background_terminal(owner, handle)
+                }
             }
         });
         let stopped = stopped.await;
@@ -72,7 +66,7 @@ pub(super) fn execute_stop_bg_task(
             state.update(cx, |state, cx| {
                 match stopped {
                     Ok(()) => state.push_toast("Stop requested", false),
-                    Err(error) => state.push_toast(format!("Stop task failed: {error}"), true),
+                    Err(error) => state.push_toast(error.public_message(), true),
                 }
                 cx.notify();
             });

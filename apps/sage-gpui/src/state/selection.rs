@@ -188,6 +188,14 @@ impl WorkbenchState {
         );
         let access_mode = read_persisted
             .then(|| {
+                if host_id.is_remote() {
+                    return self.runtime.saved_access_mode_for_host(
+                        host_id,
+                        page.project_id.as_str(),
+                        page.chat_id.as_str(),
+                        session.binding_id.as_str(),
+                    );
+                }
                 let meta = self.runtime.saved_chat_selection_meta(
                     host_id,
                     page.project_id.as_str(),

@@ -23,7 +23,7 @@ impl SettingsView {
             }
             Err(err) => toast(
                 &self.state,
-                format!("Failed to save preferences: {err}"),
+                format!("Could not save the preferences: {err}"),
                 true,
                 cx,
             ),
@@ -75,7 +75,12 @@ impl SettingsView {
         let rt = self.state.read(cx).runtime.clone();
         let saved_id = rec.host_id.clone();
         if let Err(err) = rt.upsert_remote_host(rec) {
-            toast(&self.state, format!("Update failed: {err}"), true, cx);
+            toast(
+                &self.state,
+                format!("Could not change the host: {err}"),
+                true,
+                cx,
+            );
         } else {
             if let Some(m) = mode {
                 cx.spawn(async move |_, _| {
@@ -103,7 +108,8 @@ impl SettingsView {
                 match res {
                     Ok(st) => view.remote_hosts.status_panel = Some((host_id, st)),
                     Err(e) => {
-                        view.remote_hosts.feedback = Some((true, format!("Status failed: {e}")))
+                        view.remote_hosts.feedback =
+                            Some((true, format!("Could not read the status: {e}")))
                     }
                 }
                 cx.notify();
@@ -136,15 +142,14 @@ impl SettingsView {
                 match res {
                     Ok(Some(st)) => {
                         view.remote_hosts.status_panel = Some((host_id, st));
-                        view.remote_hosts.feedback = Some((false, "Daemon restarted.".into()));
+                        view.remote_hosts.feedback = Some((false, "Sage restarted there.".into()));
                     }
                     Ok(None) => {
                         view.remote_hosts.status_panel = None;
-                        view.remote_hosts.feedback = Some((false, "Daemon stopped.".into()));
+                        view.remote_hosts.feedback = Some((false, "Sage stopped there.".into()));
                     }
                     Err(e) => {
-                        view.remote_hosts.feedback =
-                            Some((true, format!("Daemon action failed: {e}")))
+                        view.remote_hosts.feedback = Some((true, format!("Could not do that: {e}")))
                     }
                 }
                 view.reload_remote_hosts_snapshot(cx);

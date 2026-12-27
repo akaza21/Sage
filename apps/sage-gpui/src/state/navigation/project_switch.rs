@@ -377,6 +377,15 @@ impl WorkbenchState {
         new_pid
     }
 
+    fn kept_project_name(&self, project_id: &str) -> String {
+        let mut kept = self.hosts.cached_threads.values().flatten();
+        let named = kept.find_map(|row| {
+            let thread = &row.thread;
+            (thread.project_id == project_id).then(|| thread.project_name.clone())?
+        });
+        named.unwrap_or_else(|| "Project".into())
+    }
+
     fn remote_placeholder_project(&self, project_id: &str) -> ProjectSummary {
         self.all_chat_containers()
             .find(|p| p.id == project_id)
@@ -389,7 +398,7 @@ impl WorkbenchState {
             .unwrap_or_else(|| ProjectSummary {
                 is_internal: false,
                 id: project_id.to_owned(),
-                name: project_id.to_owned(),
+                name: self.kept_project_name(project_id),
                 roots: Vec::new(),
             })
     }

@@ -4,7 +4,7 @@ use std::sync::{Arc, PoisonError};
 
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 use sage_acp_service::AcpHostError;
-use sage_acp_store::{ItemContent, OpenRequest};
+use sage_acp_store::{AcpChatPage, ItemContent, OpenRequest};
 use sage_browser::{BrowserFailure, valid_page_context_tab_id};
 use sage_core::error::{AppError, AppResult};
 use sage_host_protocol::rpc::{
@@ -90,6 +90,25 @@ impl LocalHostEngine {
         Ok(out)
     }
 
+    pub(crate) fn chat_page_on_wire(
+        &self,
+        page: &AcpChatPage,
+    ) -> Result<RemoteChatPage, HostRpcError> {
+        let (project_id, chat_id) = (page.project_id.as_str(), page.chat_id.as_str());
+        let session = page.current_or_last_session();
+        let access_mode = session.and_then(|session| {
+            self.saved_access_mode(project_id, chat_id, session.binding_id.as_str())
+        });
+        Ok(RemoteChatPage {
+            project_id: project_id.to_owned(),
+            chat_id: chat_id.to_owned(),
+            page_json: serde_json::to_value(page).map_err(|e| HostRpcError::InvalidRequest {
+                message: e.to_string(),
+            })?,
+            access_mode,
+        })
+    }
+
     pub async fn build_resync_snapshot(
         &self,
         active_project_id: Option<String>,
@@ -104,13 +123,9 @@ impl LocalHostEngine {
         if let Some(pid) = effective_project.as_deref() {
             for cid in visible_chat_ids.into_iter().take(4) {
                 if let Ok(page) = self.load_chat_page(pid, &cid)
-                    && let Ok(page_json) = serde_json::to_value(&page)
+                    && let Ok(page) = self.chat_page_on_wire(&page)
                 {
-                    visible_pages.push(RemoteChatPage {
-                        project_id: pid.to_owned(),
-                        chat_id: cid,
-                        page_json,
-                    });
+                    visible_pages.push(page);
                 }
             }
         }

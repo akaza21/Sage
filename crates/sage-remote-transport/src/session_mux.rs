@@ -26,10 +26,10 @@ pub use crate::session_wire::SessionConfig;
 const CONTROL_RPC_DEADLINE: Duration = Duration::from_secs(30);
 const REPLY_RPC_DEADLINE: Duration = Duration::from_secs(30);
 const DATA_RPC_DEADLINE: Duration = Duration::from_secs(60);
-const LONG_GIT_RPC_DEADLINE: Duration = Duration::from_secs(600);
+const LONG_RPC_DEADLINE: Duration = Duration::from_secs(600);
 
 fn rpc_deadline(lane: RpcLane, req: &HostRequest) -> Duration {
-    use sage_host_protocol::rpc::GitOpRequest;
+    use sage_host_protocol::rpc::{GitOpRequest, SessionOpRequest};
     if matches!(
         req,
         HostRequest::GitOp(
@@ -39,9 +39,14 @@ fn rpc_deadline(lane: RpcLane, req: &HostRequest) -> Duration {
                 | GitOpRequest::Push { .. }
                 | GitOpRequest::Sync { .. }
                 | GitOpRequest::Commit { .. }
-        )
+        ) | HostRequest::SessionOp(SessionOpRequest::StartHarnessSignIn { .. })
     ) {
-        return LONG_GIT_RPC_DEADLINE;
+        return LONG_RPC_DEADLINE;
+    }
+    if let HostRequest::GitOp(GitOpRequest::Repository { action, .. }) = req
+        && action.changes_repository()
+    {
+        return LONG_RPC_DEADLINE;
     }
     match lane {
         RpcLane::Control => CONTROL_RPC_DEADLINE,
@@ -177,6 +182,10 @@ impl RemoteHostSession {
 
     pub fn daemon_owned_by_us(&self) -> bool {
         self.inner.daemon_owned_by_us.load(Ordering::Acquire)
+    }
+
+    pub fn reconnect_now(&self) {
+        self.inner.reconnect_now.notify_waiters();
     }
 
     pub fn notify_system_wake(&self) {

@@ -5,6 +5,7 @@
 
 mod cached_view;
 mod can_disable;
+mod computer_status;
 mod context_menu;
 mod controls;
 mod dialog;
@@ -21,6 +22,7 @@ mod toast;
 
 pub use cached_view::cached_unless_screen_reader;
 pub use can_disable::{CanDisable, ReadAsDisabled};
+pub use computer_status::{ComputerStatus, SavedComputer, saved_computers, system_name};
 pub use context_menu::{ContextMenu, ContextMenuItem};
 pub use controls::{
     SegmentSize, action_button, change_counts, check_mark, confirm_buttons, divider, first_click,

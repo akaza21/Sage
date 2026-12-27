@@ -1,19 +1,17 @@
 //! Remote `GitOpRequest` routing for `BackendRuntime`.
 
-use std::path::PathBuf;
-
 use sage_core::error::{AppError, AppResult};
 use sage_domain::editor::FileDiff;
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::resource::ResourceRef;
 use sage_git::diff::GitDiffScope;
-use sage_git::worktrees::Worktree;
 use sage_git::{BranchDetail, LocalBranchList};
 use sage_host_protocol::id::{HostId, RemotePath};
 use sage_host_protocol::rpc::{
-    GitOpRequest, GitOpResponse, HostRequest, HostResponse, WireGitDiffScope,
+    GitOpRequest, GitOpResponse, HostRequest, HostResponse, RepositoryOp, WireGitDiffScope,
 };
 use sage_repo_state::RefreshReason;
+use serde::de::DeserializeOwned;
 
 use super::BackendRuntime;
 use super::git::ProjectWorktree;
@@ -32,6 +30,16 @@ fn map_wire_scope(scope: Option<GitDiffScope>) -> AppResult<Option<WireGitDiffSc
     }
 }
 
+pub(super) fn unreadable(error: impl std::fmt::Display) -> AppError {
+    AppError::InvalidRequest(format!(
+        "The other computer gave an unreadable answer: {error}"
+    ))
+}
+
+pub(super) fn on_wire(value: &impl serde::Serialize) -> AppResult<serde_json::Value> {
+    serde_json::to_value(value).map_err(unreadable)
+}
+
 impl BackendRuntime {
     pub(super) fn remote_git_op(
         &self,
@@ -40,6 +48,56 @@ impl BackendRuntime {
     ) -> AppResult<GitOpResponse> {
         match self.call_host_blocking(host_id, HostRequest::GitOp(op))? {
             HostResponse::GitOp(resp) => Ok(resp),
+            _ => Err(AppError::InvalidRequest("unexpected GitOp response".into())),
+        }
+    }
+
+    pub(super) fn remote_git_value<T: DeserializeOwned>(
+        &self,
+        host_id: HostId,
+        op: GitOpRequest,
+    ) -> AppResult<T> {
+        match self.remote_git_op(host_id, op)? {
+            GitOpResponse::Value { json } => serde_json::from_value(json).map_err(unreadable),
+            _ => Err(AppError::InvalidRequest("unexpected GitOp response".into())),
+        }
+    }
+
+    pub(super) fn remote_repository<T: DeserializeOwned>(
+        &self,
+        host_id: HostId,
+        project_id: &str,
+        root_id: &str,
+        op: RepositoryOp,
+    ) -> AppResult<T> {
+        let changes = op.changes_repository();
+        let answer = self.remote_git_value(
+            host_id,
+            GitOpRequest::Repository {
+                project_id: project_id.to_owned(),
+                root_id: root_id.to_owned(),
+                action: op,
+            },
+        );
+        if changes {
+            self.refresh_repo_state(host_id, project_id, RefreshReason::GitMutation);
+        }
+        answer
+    }
+
+    pub(super) fn remote_graph_refs(
+        &self,
+        host_id: HostId,
+        project_id: &str,
+        root_id: &str,
+    ) -> AppResult<Vec<u8>> {
+        let op = GitOpRequest::Repository {
+            project_id: project_id.to_owned(),
+            root_id: root_id.to_owned(),
+            action: RepositoryOp::GraphRefs,
+        };
+        match self.remote_git_op(host_id, op)? {
+            GitOpResponse::Bytes { bytes } => Ok(bytes),
             _ => Err(AppError::InvalidRequest("unexpected GitOp response".into())),
         }
     }
@@ -93,7 +151,9 @@ impl BackendRuntime {
             GitFileMutationAction::KeepOurs
             | GitFileMutationAction::KeepTheirs
             | GitFileMutationAction::MarkResolved => {
-                return Err(remote_unsupported("Resolving merge conflicts"));
+                return Err(AppError::InvalidRequest(
+                    "A merge conflict is resolved one file at a time.".into(),
+                ));
             }
         };
         let left_out = match self.remote_git_op(host_id, op)? {
@@ -314,38 +374,13 @@ impl BackendRuntime {
                 root_id: root_id.to_owned(),
             },
         )? {
-            GitOpResponse::Worktrees { worktrees_json } => Ok(worktrees_json
+            GitOpResponse::Worktrees { worktrees_json } => worktrees_json
                 .into_iter()
-                .filter_map(|v| {
-                    let path = PathBuf::from(v.get("path")?.as_str()?);
-                    let branch = v.get("branch").and_then(|b| b.as_str()).map(str::to_owned);
-                    let is_main = v.get("isMain").and_then(|b| b.as_bool()).unwrap_or(false);
-                    let missing = v.get("missing").and_then(|b| b.as_bool()).unwrap_or(false);
-                    let opens = v.get("opens").and_then(|s| s.as_str()).map(str::to_owned);
-                    let used_by = v
-                        .get("usedBy")
-                        .and_then(|a| a.as_array())
-                        .map(|arr| {
-                            arr.iter()
-                                .filter_map(|s| s.as_str().map(str::to_owned))
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    Some(ProjectWorktree {
-                        worktree: Worktree {
-                            path,
-                            is_main,
-                            is_open_here: false,
-                            head: None,
-                            branch,
-                            locked: false,
-                            missing,
-                        },
-                        opens,
-                        used_by,
-                    })
+                .map(|worktree| {
+                    let worktree = serde_json::from_value(worktree).map_err(unreadable)?;
+                    Ok(ProjectWorktree::from_engine(worktree))
                 })
-                .collect()),
+                .collect(),
             _ => Err(AppError::InvalidRequest(
                 "unexpected GitOp::Worktrees".into(),
             )),

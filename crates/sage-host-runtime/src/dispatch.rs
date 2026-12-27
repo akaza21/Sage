@@ -4,8 +4,7 @@ use std::sync::{Arc, PoisonError};
 
 use sage_acp_protocol::contract::SageProjectId;
 use sage_host_protocol::rpc::{
-    HostRequest, HostResponse, HostRpcError, HostStatusResponse, RemoteChatPage, WireThreadMember,
-    WireTurnStatus,
+    HostRequest, HostResponse, HostRpcError, HostStatusResponse, WireThreadMember, WireTurnStatus,
 };
 use sage_repo_state::RefreshReason;
 
@@ -41,15 +40,7 @@ impl LocalHostEngine {
                 let page = self
                     .load_chat_page_with_cursor(&project_id, &chat_id, cursor)
                     .map_err(map_app_error)?;
-                let page_json =
-                    serde_json::to_value(&page).map_err(|e| HostRpcError::InvalidRequest {
-                        message: e.to_string(),
-                    })?;
-                Ok(HostResponse::ChatPage(RemoteChatPage {
-                    project_id,
-                    chat_id,
-                    page_json,
-                }))
+                Ok(HostResponse::ChatPage(self.chat_page_on_wire(&page)?))
             }
             HostRequest::LoadThreadMembers {
                 project_id,
@@ -163,6 +154,24 @@ impl LocalHostEngine {
                     .map_err(map_app_error)?;
                 Ok(HostResponse::Ack)
             }
+            HostRequest::RemoveProject { project_id } => {
+                let engine = Arc::clone(self);
+                let removing = self
+                    .tokio_handle()
+                    .spawn_blocking(move || engine.remove_project(&project_id));
+                let outcome = removing
+                    .await
+                    .map_err(|e| HostRpcError::InvalidRequest {
+                        message: format!("removing the project failed: {e}"),
+                    })?
+                    .map_err(map_app_error)?;
+                match outcome.refusal {
+                    Some(refusal) => Err(map_app_error(refusal)),
+                    None => Ok(HostResponse::ChatIds {
+                        chat_ids: outcome.deleted,
+                    }),
+                }
+            }
             HostRequest::DeleteChat {
                 project_id,
                 chat_id,
@@ -210,6 +219,7 @@ impl LocalHostEngine {
             HostRequest::ApproveSubthread {
                 project_id,
                 subthread_id,
+                allow_for_chat,
             } => {
                 let parent_chat_id = sage_workbench_store::get_delegated_subthread(
                     self.database(),
@@ -223,7 +233,12 @@ impl LocalHostEngine {
                     message: "delegated subthread not found".into(),
                 })?
                 .parent_chat_id;
-                self.approve_delegated_spawn_async(project_id, parent_chat_id, subthread_id, false);
+                self.approve_delegated_spawn_async(
+                    project_id,
+                    parent_chat_id,
+                    subthread_id,
+                    allow_for_chat,
+                );
                 Ok(HostResponse::Ack)
             }
             HostRequest::DeclineSubthread {
@@ -325,6 +340,17 @@ impl LocalHostEngine {
             }
             HostRequest::TerminalOp(op) => {
                 Ok(HostResponse::TerminalOp(self.handle_terminal_op(op).await?))
+            }
+            HostRequest::SessionOp(op) => {
+                let engine = Arc::clone(self);
+                let resp = self
+                    .tokio_handle()
+                    .spawn_blocking(move || engine.handle_session_op(op))
+                    .await
+                    .map_err(|e| HostRpcError::InvalidRequest {
+                        message: format!("session task failed: {e}"),
+                    })??;
+                Ok(HostResponse::SessionOp(resp))
             }
             HostRequest::ListDevPorts => Ok(HostResponse::DevPorts(
                 crate::port_probe::list_dev_ports().await,

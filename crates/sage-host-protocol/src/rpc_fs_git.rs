@@ -12,7 +12,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::id::RemotePath;
 pub use crate::rpc_git_term::{
-    GitOpRequest, GitOpResponse, TerminalOpRequest, TerminalOpResponse, WireGitDiffScope,
+    GitOpRequest, GitOpResponse, TerminalOpRequest, TerminalOpResponse, WireBlockAction,
+    WireGitDiffScope,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -184,16 +185,7 @@ pub enum WorkspaceOpRequest {
     Search {
         project_id: String,
         query: String,
-        case_sensitive: bool,
-        regex: bool,
-        #[serde(default)]
-        include_glob: Option<String>,
-        #[serde(default)]
-        exclude_glob: Option<String>,
-        #[serde(default)]
-        include_globs: Vec<String>,
-        #[serde(default)]
-        exclude_globs: Vec<String>,
+        options: serde_json::Value,
     },
     FindFiles {
         project_id: String,
@@ -215,6 +207,31 @@ pub enum WorkspaceOpRequest {
     ListRemoteDirs {
         path: Option<RemotePath>,
     },
+    KeepUnsavedText {
+        project_id: String,
+        request: BufferSnapshotRequest,
+    },
+    MoveFile {
+        project_id: String,
+        from: ResourceRef,
+        to_folder: ResourceRef,
+    },
+    CopyFile {
+        project_id: String,
+        from: ResourceRef,
+        to_folder: ResourceRef,
+    },
+    ReplaceInFile {
+        project_id: String,
+        spec: serde_json::Value,
+        resource: ResourceRef,
+        matches: Vec<(u32, u32, bool)>,
+        fingerprint: String,
+    },
+    UndoReplace {
+        project_id: String,
+        file: serde_json::Value,
+    },
 }
 
 impl PartialEq for WorkspaceOpRequest {
@@ -234,6 +251,7 @@ pub struct WorkspaceSearchHitWire {
     pub line_text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview_match: Option<Range<usize>>,
+    pub fingerprint: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -249,6 +267,9 @@ pub struct WireRankedFile {
 pub enum WorkspaceOpResponse {
     Browse(DirectoryListing),
     Ack,
+    Value {
+        json: serde_json::Value,
+    },
     ReadText(TextFile),
     ReadImage {
         #[serde(with = "crate::b64_bytes")]

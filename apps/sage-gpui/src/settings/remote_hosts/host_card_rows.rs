@@ -113,14 +113,14 @@ pub(super) fn render_policies_row(
                         .text_size(ui_px(11.5))
                         .text_color(p.text_secondary)
                         .child(if keep_alive {
-                            "Daemon: Keep alive"
+                            "Sage keeps running there"
                         } else {
-                            "Daemon: 30m idle exit"
+                            "Sage stops there after 30 minutes idle"
                         }),
                 )
                 .child(ui::switch_control(
                     format!("remote-host-idle-{idx}"),
-                    "Keep remote daemon alive",
+                    "Keep Sage running there",
                     keep_alive,
                     p,
                     cx.listener(move |this, _, _, cx| {
@@ -157,7 +157,7 @@ pub(super) fn render_daemon_controls_row(
             div()
                 .text_size(ui_px(11.5))
                 .text_color(p.text_muted)
-                .child("Daemon controls"),
+                .child("Sage there"),
         )
         .child(
             h_flex()
@@ -175,7 +175,7 @@ pub(super) fn render_daemon_controls_row(
                 ))
                 .child(ui::action_button(
                     format!("remote-host-restart-{idx}"),
-                    "Restart Daemon",
+                    "Restart",
                     IconName::RefreshCw,
                     busy,
                     p,
@@ -185,7 +185,7 @@ pub(super) fn render_daemon_controls_row(
                 ))
                 .child(ui::action_button(
                     format!("remote-host-stop-{idx}"),
-                    "Stop Daemon",
+                    "Stop",
                     IconName::Close,
                     busy || !is_connected,
                     p,
@@ -212,37 +212,45 @@ pub(super) fn render_status_drawer(
         .bg(p.fill_soft)
         .border_1()
         .border_color(p.hairline)
-        .child(ui::meta_kv("PID", st.daemon_pid.to_string(), p, mono))
+        .child(ui::meta_kv("Process", st.daemon_pid.to_string(), p, mono))
         .child(ui::meta_kv("Version", st.host_version.clone(), p, mono))
         .child(ui::meta_kv(
-            "Uptime",
-            format!("{}s", st.uptime_secs),
+            "Running for",
+            plain_time(st.uptime_secs),
             p,
             mono,
         ))
         .child(ui::meta_kv(
-            "Clients",
+            "Connected apps",
             st.connected_clients.to_string(),
             p,
             mono,
         ))
         .child(ui::meta_kv(
-            "Active turns",
+            "Agents working",
             st.active_turns.to_string(),
             p,
             mono,
         ))
         .child(ui::meta_kv(
-            "Active PTYs",
+            "Open terminals",
             st.active_ptys.to_string(),
             p,
             mono,
         ))
         .child(ui::meta_kv(
-            "Idle exit",
-            format!("{}s", st.idle_exit_secs),
+            "Stops when idle for",
+            plain_time(st.idle_exit_secs),
             p,
             mono,
         ))
         .into_any_element()
+}
+
+fn plain_time(secs: u64) -> String {
+    match secs {
+        0..60 => format!("{secs} s"),
+        60..3600 => format!("{} min", secs / 60),
+        _ => format!("{} h {} min", secs / 3600, secs % 3600 / 60),
+    }
 }

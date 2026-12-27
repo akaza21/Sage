@@ -88,13 +88,14 @@ pub(crate) struct ColdActivateRequest<'a> {
     pub want_full_access: bool,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct ProjectWorktree {
     pub worktree: Worktree,
     pub opens: Option<String>,
     pub used_by: Vec<String>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct WorktreeUsers {
     pub projects: Vec<String>,
     pub open_files: Vec<(String, ResourceRef)>,

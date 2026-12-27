@@ -7,6 +7,7 @@ use sage_host::daemon::{DaemonConfig, run_daemon};
 use sage_host::pair::{create_pairing_code, query_status, request_stop};
 use sage_host::resolve_profile_dir;
 use sage_host::stdio_proxy::{DEFAULT_ON_DEMAND_IDLE_EXIT_SECS, run_stdio_proxy};
+use sage_host_protocol::frame::PROTOCOL_VERSION;
 use sage_host_protocol::id::RemoteServerKind;
 
 enum Command {
@@ -150,7 +151,10 @@ fn main() {
 
     let cmd = match parse_args() {
         Ok(Command::Version) => {
-            println!("sage-host {}", env!("CARGO_PKG_VERSION"));
+            println!(
+                "sage-host {} (protocol {PROTOCOL_VERSION})",
+                env!("CARGO_PKG_VERSION")
+            );
             return;
         }
         Ok(Command::Help) => {

@@ -66,7 +66,7 @@ impl WorkbenchState {
                 self.active_chat_id = None;
                 self.split_chats = None;
             }
-            self.reload_bootstrap();
+            self.reread_threads(self.runtime.host_for_project(project_id), cx);
             self.push_toast(format!("Removed {name}"), false);
         }
         cx.notify();

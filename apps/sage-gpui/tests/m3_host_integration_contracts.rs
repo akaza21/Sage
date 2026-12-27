@@ -1195,7 +1195,7 @@ fn a_cut_connection_shows_at_once_and_in_plain_words(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_conflict_on_a_remote_computer_offers_no_side(cx: &mut TestAppContext) {
+fn a_conflict_on_a_remote_computer_is_resolved_and_aborted_there(cx: &mut TestAppContext) {
     cx.background_executor.allow_parking();
     cx.update(gpui_component::init);
     let computers = two_computers(&[]);
@@ -1260,18 +1260,38 @@ fn a_conflict_on_a_remote_computer_offers_no_side(cx: &mut TestAppContext) {
     let over = vcx.debug_bounds(row).unwrap().center();
     vcx.simulate_mouse_move(over, None, Modifiers::default());
     vcx.update(|w, cx| w.draw(cx).clear(cx));
+    write("settled\n");
     let resolved = vcx.debug_bounds(format!("{row}-resolved").leak()).unwrap();
     vcx.simulate_click(resolved.center(), Modifiers::default());
+    let far_says = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(repo)
+            .output();
+        String::from_utf8(out.unwrap().stdout).unwrap()
+    };
+    let wait_there = |vcx: &mut gpui::VisualTestContext, what: &str, done: &dyn Fn() -> bool| {
+        let asked = std::time::Instant::now();
+        while !done() {
+            assert!(asked.elapsed() < Duration::from_secs(60), "never {what}");
+            let_time_pass(vcx);
+        }
+        for _ in 0..40 {
+            let_time_pass(vcx);
+        }
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+    };
+    wait_there(vcx, "resolved", &|| {
+        far_says(&["ls-files", "-u"]).is_empty()
+    });
     let abort = vcx.debug_bounds("scm-abort").unwrap();
     vcx.simulate_click(abort.center(), Modifiers::default());
-    for _ in 0..40 {
-        let_time_pass(vcx);
-        vcx.update(|w, cx| w.draw(cx).clear(cx));
-        assert!(vcx.debug_bounds("scm-question-ok").is_none());
-    }
-    state.read_with(vcx, |s, _| {
-        assert!(s.toasts.is_empty(), "nothing is refused")
-    });
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    let sure = vcx.debug_bounds("scm-question-ok").unwrap();
+    vcx.simulate_click(sure.center(), Modifiers::default());
+    let has_merge = || repo.join(".git/MERGE_HEAD").exists();
+    wait_there(vcx, "aborted", &|| !has_merge());
+    assert_eq!(fs::read_to_string(repo.join("a.txt")).unwrap(), "ours\n");
 }
 
 #[gpui::test]

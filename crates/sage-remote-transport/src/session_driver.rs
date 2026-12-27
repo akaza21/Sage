@@ -205,7 +205,7 @@ pub(crate) async fn run_session_loop(
                     Ok(s) => s,
                     Err(err) => {
                         let connect_err = HostConnectError::from(err);
-                        if is_terminal_connect_error(&connect_err) {
+                        if connect_err.needs_a_person() {
                             inner
                                 .state
                                 .send_replace(HostConnectionState::Failed { error: connect_err });
@@ -229,7 +229,7 @@ pub(crate) async fn run_session_loop(
                         let ch = activate_connection_channels(&inner, &c);
                         (c, ch)
                     }
-                    Err(TransportError::Connect(err)) if is_terminal_connect_error(&err) => {
+                    Err(TransportError::Connect(err)) if err.needs_a_person() => {
                         inner
                             .state
                             .send_replace(HostConnectionState::Failed { error: err });
@@ -258,15 +258,6 @@ pub(crate) async fn run_session_loop(
             attempt = 0;
         }
     }
-}
-
-fn is_terminal_connect_error(err: &HostConnectError) -> bool {
-    matches!(
-        err,
-        HostConnectError::HostIdentityMismatch
-            | HostConnectError::AuthFailed
-            | HostConnectError::AuthExpired
-    )
 }
 
 async fn drive_active_connection(

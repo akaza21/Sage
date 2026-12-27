@@ -30,10 +30,11 @@ pub(super) fn render_remote_hosts(
     let actions = h_flex()
         .flex_wrap()
         .gap(px(8.0))
-        .child(accessible_subtle_button(
+        .child(ui::action_button(
             "remote-hosts-refresh",
             "Refresh",
-            "Refresh",
+            IconName::RefreshCw,
+            false,
             p,
             cx.listener(|this, _, _, cx| this.refresh_remote_hosts_section(cx)),
         ))
@@ -56,7 +57,7 @@ pub(super) fn render_remote_hosts(
         .gap(px(20.0))
         .child(ui::page_header_with_actions(
             "Remote Hosts",
-            "Manage SSH and Tailscale remote host connections, access ceilings, and daemon policies.",
+            "Connect to your other computers over SSH or Tailscale, and choose what agents may do there.",
             p,
             actions,
         ))

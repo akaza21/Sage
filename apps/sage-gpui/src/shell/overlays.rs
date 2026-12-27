@@ -17,12 +17,14 @@ use super::lightbox::render_image_lightbox;
 use super::messages::{message_corner, render_message_list, shown_toasts};
 use super::overlay_parts::{render_toasts, sync_toast_timers};
 use super::remote_folder_picker::RemoteFolderPickerView;
+use super::sign_in_dialog::SignInDialog;
 use super::undo_notice::UndoNotice;
 
 pub(crate) struct OverlayHost {
     state: Entity<WorkbenchState>,
     onboarding_view: Entity<OnboardingView>,
     remote_folder_picker_view: Entity<RemoteFolderPickerView>,
+    sign_in_dialog: Entity<SignInDialog>,
     dialog_focus: FocusHandle,
     last_overlay: Option<ActiveOverlay>,
     toast_timers: HashMap<u64, Task<()>>,
@@ -41,6 +43,7 @@ impl OverlayHost {
             cx.new(|cx| OnboardingView::new(state.clone(), dialog_focus.clone(), window, cx));
         let remote_folder_picker_view =
             cx.new(|cx| RemoteFolderPickerView::new(state.clone(), window, cx));
+        let sign_in_dialog = cx.new(|cx| SignInDialog::new(state.clone(), window, cx));
         let state_sub = cx.observe_in(&state, window, |this, _, window, cx| {
             this.sync_overlay(window, cx);
         });
@@ -70,6 +73,7 @@ impl OverlayHost {
             state,
             onboarding_view,
             remote_folder_picker_view,
+            sign_in_dialog,
             dialog_focus,
             last_overlay: None,
             toast_timers: HashMap::new(),
@@ -97,6 +101,8 @@ impl OverlayHost {
                 _ => {}
             }
         }
+        self.sign_in_dialog
+            .update(cx, |dialog, cx| dialog.sync(window, cx));
         sync_toast_timers(&mut self.toast_timers, &self.state, cx);
         for notice in &mut self.undo_notices {
             notice.sync(&self.state, window, cx);
@@ -157,7 +163,7 @@ impl OverlayHost {
 }
 
 impl Render for OverlayHost {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let snap = self.state.read(cx);
         let (overlay, lightbox, toasts) = (snap.overlay, snap.lightbox.clone(), shown_toasts(snap));
         let palette = snap.palette();
@@ -175,7 +181,15 @@ impl Render for OverlayHost {
             })
             .collect();
         let has_toasts = !toasts.is_empty() || !undo_notices.is_empty();
-        if overlay.is_none() && lightbox.is_none() && !has_toasts && message_list.is_none() {
+        let sign_in = self
+            .sign_in_dialog
+            .update(cx, |dialog, cx| dialog.render(window, cx));
+        if overlay.is_none()
+            && lightbox.is_none()
+            && !has_toasts
+            && message_list.is_none()
+            && sign_in.is_none()
+        {
             return div().into_any_element();
         }
         let mut root = div().size_full().relative();
@@ -195,6 +209,8 @@ impl Render for OverlayHost {
                 palette,
             ));
         }
-        root.children(message_list).into_any_element()
+        root.children(message_list)
+            .children(sign_in)
+            .into_any_element()
     }
 }

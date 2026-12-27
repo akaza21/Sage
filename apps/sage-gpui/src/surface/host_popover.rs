@@ -6,22 +6,22 @@ mod row;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement,
+    AnyElement, App, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
-use sage_host_protocol::id::{HostId, HostInstanceId};
-use sage_host_protocol::route::HostConnectionState;
+use sage_host_protocol::id::HostId;
 
-use self::row::{host_row, os_hint};
+use self::row::host_row;
 
 use crate::popover::{
     PopoverDismissRegistry, popover_menu_row_shell, popover_surface, render_anchored_popover,
 };
 use crate::state::{SettingsSection, WorkbenchState};
 use crate::theme::{SagePalette, ui_px};
+use crate::ui::{ComputerStatus, SavedComputer, saved_computers};
 
 pub(in crate::surface) fn render_now_host_pill<V: 'static>(
     state: &Entity<WorkbenchState>,
@@ -32,30 +32,12 @@ pub(in crate::surface) fn render_now_host_pill<V: 'static>(
     on_toggle: impl Fn(&mut V, bool, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
 ) -> impl IntoElement {
-    let dot_color = host_status_dot_color(state.read(cx), &host_id, palette);
-    let connecting_any = state
-        .read(cx)
-        .runtime
-        .host_connection_states()
-        .values()
-        .any(|st| {
-            matches!(
-                st,
-                HostConnectionState::Connecting { .. }
-                    | HostConnectionState::Bootstrapping { .. }
-                    | HostConnectionState::Authenticating
-            )
-        });
+    let status = ComputerStatus::of_host(state.read(cx), &host_id, palette);
     let host_icon = host_icon_for(&host_id);
-    let label = if connecting_any {
-        format!("{device} · Connecting…")
+    let label = if status.is_connecting {
+        format!("{device} · {}", status.words)
     } else {
         device
-    };
-    let dot_color = if connecting_any {
-        palette.warning
-    } else {
-        dot_color
     };
     h_flex()
         .id("now-host-switcher")
@@ -70,7 +52,7 @@ pub(in crate::surface) fn render_now_host_pill<V: 'static>(
         .when(popover_open, |s| s.bg(palette.row_selected))
         .items_center()
         .child(Icon::new(host_icon).size(px(14.0)).flex_shrink_0())
-        .child(host_status_dot(dot_color))
+        .child(status.mark("now-host-status"))
         .child(div().min_w_0().truncate().child(label))
         .child(
             Icon::new(AssetIcon::ChevronDown)
@@ -170,57 +152,6 @@ pub(in crate::surface) const fn host_icon_for(host_id: &HostId) -> AssetIcon {
     }
 }
 
-pub(in crate::surface) fn host_status_dot_color(
-    state: &WorkbenchState,
-    host_id: &HostId,
-    palette: &SagePalette,
-) -> Hsla {
-    use HostConnectionState as S;
-    if host_id.is_local() {
-        return palette.success;
-    }
-    match state.host_connection_state(host_id) {
-        Some(S::Connected { .. }) => palette.success,
-        Some(
-            S::Connecting { .. }
-            | S::Bootstrapping { .. }
-            | S::Authenticating
-            | S::Reconnecting { .. },
-        ) => palette.warning,
-        Some(S::Failed { .. }) => palette.danger,
-        Some(S::Disconnected) | None => palette.text_dim,
-    }
-}
-
-pub(in crate::surface) fn host_status_label(state: &WorkbenchState, host_id: &HostId) -> String {
-    use HostConnectionState as S;
-    if host_id.is_local() {
-        return "This computer".to_owned();
-    }
-    match state.host_connection_state(host_id) {
-        Some(S::Connected {
-            rtt_ms: Some(ms), ..
-        }) => format!("Connected · {ms} ms"),
-        Some(S::Connected { rtt_ms: None, .. }) => "Connected".to_owned(),
-        Some(
-            S::Connecting { .. }
-            | S::Bootstrapping { .. }
-            | S::Authenticating
-            | S::Reconnecting { .. },
-        ) => "Connecting…".to_owned(),
-        Some(S::Failed { .. }) => "Error · cached".to_owned(),
-        Some(S::Disconnected) | None => "Offline · cached".to_owned(),
-    }
-}
-
-pub(in crate::surface) fn host_status_dot(color: Hsla) -> impl IntoElement {
-    div()
-        .size(px(6.0))
-        .rounded(px(3.0))
-        .flex_shrink_0()
-        .bg(color)
-}
-
 pub(in crate::surface) fn render_host_switcher_card(
     id_prefix: &'static str,
     state: &Entity<WorkbenchState>,
@@ -231,50 +162,8 @@ pub(in crate::surface) fn render_host_switcher_card(
     let snap = state.read(cx);
     let active_host = snap.active_host_id();
     let local_name = snap.local_device_name().to_owned();
-    let hosts: Vec<(Option<HostId>, String, String, String, Hsla)> = snap
-        .hosts
-        .records
-        .iter()
-        .map(|rec| match HostInstanceId::parse(&rec.host_id) {
-            Ok(iid) => {
-                let hid = HostId::Remote(iid);
-                let sub = format!(
-                    "{} · {}",
-                    os_hint(rec.os_kind),
-                    host_status_label(snap, &hid)
-                );
-                (
-                    Some(hid),
-                    rec.host_id.clone(),
-                    rec.display_name.clone(),
-                    sub,
-                    host_status_dot_color(snap, &hid, palette),
-                )
-            }
-            Err(_) => {
-                let raw_state = snap.runtime.host_connection_state(&rec.host_id);
-                let (sub, dot) = match raw_state {
-                    HostConnectionState::Connecting { .. }
-                    | HostConnectionState::Bootstrapping { .. }
-                    | HostConnectionState::Authenticating
-                    | HostConnectionState::Reconnecting { .. } => {
-                        ("Connecting…".into(), palette.warning)
-                    }
-                    HostConnectionState::Failed { .. } => {
-                        ("Could not reach · click to retry".into(), palette.danger)
-                    }
-                    _ => ("Not connected · click to connect".into(), palette.text_dim),
-                };
-                (
-                    None,
-                    rec.host_id.clone(),
-                    rec.display_name.clone(),
-                    sub,
-                    dot,
-                )
-            }
-        })
-        .collect();
+    let hosts = saved_computers(snap, palette);
+    let this_computer = ComputerStatus::of_host(snap, &HostId::Local, palette);
 
     let mut card = popover_surface(palette).w(px(276.0)).gap(px(2.0)).child(
         div()
@@ -291,9 +180,9 @@ pub(in crate::surface) fn render_host_switcher_card(
         host_row(
             format!("{id_prefix}-local"),
             AssetIcon::Laptop,
-            palette.success,
+            &this_computer,
             local_name,
-            "This computer".to_owned(),
+            this_computer.words.clone(),
             active_host.is_local(),
             palette,
         )
@@ -313,24 +202,30 @@ pub(in crate::surface) fn render_host_switcher_card(
                 .text_color(palette.text_dim)
                 .child("Remote hosts"),
         );
-        for (hid, raw_id, name, sub, dot) in hosts {
+        for SavedComputer {
+            host_id,
+            saved_id,
+            name,
+            detail,
+            status,
+        } in hosts
+        {
             let (st_h, close_h) = (state.clone(), on_close.clone());
-            let selected = hid.is_some_and(|h| active_host == h);
-            let click_id = raw_id.clone();
+            let selected = host_id == Some(active_host);
             card = card.child(
                 host_row(
-                    format!("{id_prefix}-{raw_id}"),
+                    format!("{id_prefix}-{saved_id}"),
                     AssetIcon::Cpu,
-                    dot,
+                    &status,
                     name,
-                    sub,
+                    detail,
                     selected,
                     palette,
                 )
                 .on_click(move |_, _, cx| {
                     close_h(cx);
                     st_h.update(cx, |s, cx| {
-                        s.select_or_connect_saved_host(click_id.clone(), cx);
+                        s.select_or_connect_saved_host(saved_id.clone(), cx);
                     });
                 }),
             );

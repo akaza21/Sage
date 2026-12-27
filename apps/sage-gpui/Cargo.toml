@@ -52,6 +52,7 @@ sage-ui-model.workspace = true
 sage-voice.workspace = true
 sage-workbench-store.workspace = true
 sage-workspace.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 similar.workspace = true
 tokio.workspace = true

@@ -13,7 +13,8 @@ use tokio::io::AsyncWriteExt;
 use crate::ipc::{IpcError, LocalStream, connect_local, read_raw_packet, write_raw_packet};
 
 pub const DEFAULT_ON_DEMAND_IDLE_EXIT_SECS: u64 = 1800;
-const DAEMON_START_TIMEOUT: Duration = Duration::from_secs(5);
+const DAEMON_START_TIMEOUT: Duration = Duration::from_secs(8);
+const DAEMON_RESPAWN_AFTER: Duration = Duration::from_secs(1);
 const STDIO_CHANNEL_CAP: usize = 64;
 
 #[derive(Debug, thiserror::Error)]
@@ -118,9 +119,13 @@ pub async fn ensure_connected(
     if let Ok(stream) = connect_local(profile_dir).await {
         return Ok(stream);
     }
-    spawn_detached_daemon(profile_dir, idle_exit_secs)?;
     let deadline = Instant::now() + DAEMON_START_TIMEOUT;
+    let mut spawned_at = None;
     while Instant::now() < deadline {
+        if spawned_at.is_none_or(|at: Instant| at.elapsed() >= DAEMON_RESPAWN_AFTER) {
+            spawn_detached_daemon(profile_dir, idle_exit_secs)?;
+            spawned_at = Some(Instant::now());
+        }
         if let Ok(stream) = connect_local(profile_dir).await {
             return Ok(stream);
         }

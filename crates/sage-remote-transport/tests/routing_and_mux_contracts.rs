@@ -258,7 +258,7 @@ impl TransportConnector for DuplexConnector {
 }
 
 #[test]
-fn session_mux_enforces_64_in_flight_cap_askpass_single_use_and_config_discovery_caps() {
+fn session_mux_enforces_64_in_flight_cap_askpass_token_and_config_discovery_caps() {
     let rt = Builder::new_current_thread().enable_all().build().unwrap();
     rt.block_on(async {
         let host_id = HostInstanceId::new();
@@ -300,7 +300,7 @@ fn session_mux_enforces_64_in_flight_cap_askpass_single_use_and_config_discovery
             let _ = t.await;
         }
 
-        // AskpassBroker single-use bearer token check.
+        // AskpassBroker answers every prompt of its own `ssh`, and nobody without the token.
         let broker = AskpassBroker::bind(Arc::new(|_prompt| {
             Box::pin(async { Some(Zeroizing::new("secret-pass".into())) })
         }))
@@ -310,23 +310,19 @@ fn session_mux_enforces_64_in_flight_cap_askpass_single_use_and_config_discovery
         assert!(envs.iter().any(|(k, _)| k == ASKPASS_ADDR_ENV));
         assert!(envs.iter().any(|(k, _)| k == ASKPASS_TOKEN_ENV));
 
-        let mut s1 = TcpStream::connect(broker.addr()).await.unwrap();
-        s1.write_all(format!("{}\nPassphrase?\n", broker.token()).as_bytes())
-            .await
-            .unwrap();
-        let mut resp = String::new();
-        s1.read_to_string(&mut resp).await.unwrap();
-        assert_eq!(resp.trim(), "secret-pass");
-        assert!(broker.is_consumed());
-
-        // Second attempt with same token must yield nothing (rejected).
-        let mut s2 = TcpStream::connect(broker.addr()).await.unwrap();
-        let _ = s2
-            .write_all(format!("{}\nPassphrase?\n", broker.token()).as_bytes())
-            .await;
-        let mut resp2 = String::new();
-        let _ = s2.read_to_string(&mut resp2).await;
-        assert!(resp2.is_empty());
+        for (token, answer) in [
+            (broker.token(), "secret-pass"),
+            ("not-the-token", ""),
+            (broker.token(), "secret-pass"),
+        ] {
+            let mut stream = TcpStream::connect(broker.addr()).await.unwrap();
+            let _ = stream
+                .write_all(format!("{token}\nPassphrase?\n").as_bytes())
+                .await;
+            let mut resp = String::new();
+            let _ = stream.read_to_string(&mut resp).await;
+            assert_eq!(resp.trim(), answer);
+        }
     });
 
     // SSH config Include depth <= 4 + tailscale_discovery pinned tailnet & tskey redaction.

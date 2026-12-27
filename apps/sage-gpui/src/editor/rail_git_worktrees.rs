@@ -316,8 +316,11 @@ impl EditorRail {
                     let removed = runtime.git_remove_worktree(project_id, &root, &worktree, &users);
                     removed.map(Ok)
                 } else {
-                    let free = runtime.refuse_worktree_in_use(&worktree, &users);
-                    free.map(|()| Err(runtime.unsaved_work_in_worktree(&worktree)))
+                    let free = runtime.refuse_worktree_in_use(project_id, &root, &worktree, &users);
+                    free.and_then(|()| {
+                        runtime.unsaved_work_in_worktree(project_id, &root, &worktree)
+                    })
+                    .map(Err)
                 }
                 .map_err(|err| err.public_message())
             },
@@ -367,10 +370,13 @@ impl EditorRail {
         folder: PathBuf,
         cx: &mut Context<Self>,
     ) {
-        let empty = folder.clone();
+        let (empty, root) = (folder.clone(), root_id.clone());
         self.run_git(
             "The folder can't be deleted",
-            move |runtime, _| Ok(runtime.remove_empty_folder(&empty)),
+            move |runtime, project_id| {
+                let removed = runtime.remove_empty_folder(project_id, &root, &empty);
+                removed.map_err(|error| error.public_message())
+            },
             move |rail, removed, cx| {
                 rail.git.question = None;
                 rail.tell_removed_worktree(root_id, folder, removed, cx);

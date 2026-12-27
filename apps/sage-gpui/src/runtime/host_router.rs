@@ -3,7 +3,6 @@
 
 use std::path::PathBuf;
 
-use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_core::error::{AppError, AppResult};
 use sage_domain::project::{BootstrapSnapshot, ProjectListItem, ProjectSummary};
 use sage_domain::resource::ResourceRef;
@@ -348,38 +347,6 @@ impl BackendRuntime {
         match host_id {
             HostId::Local => self.inner.engine.ensure_chat_pinned(project_id, chat_id),
             HostId::Remote(_) => Ok(false),
-        }
-    }
-
-    pub(crate) fn saved_access_mode_for_host(
-        &self,
-        host_id: HostId,
-        project_id: &str,
-        chat_id: &str,
-        binding: &str,
-    ) -> Option<SessionAccessMode> {
-        host_id
-            .is_local()
-            .then(|| {
-                self.inner
-                    .engine
-                    .saved_access_mode(project_id, chat_id, binding)
-            })
-            .flatten()
-    }
-
-    pub fn rename_chat_for_host(
-        &self,
-        host_id: HostId,
-        project_id: &str,
-        chat_id: &str,
-        title: &str,
-    ) -> AppResult<()> {
-        match host_id {
-            HostId::Local => self.inner.engine.rename_chat(project_id, chat_id, title),
-            HostId::Remote(_) => Err(AppError::InvalidRequest(
-                "renaming remote threads is not supported yet".into(),
-            )),
         }
     }
 

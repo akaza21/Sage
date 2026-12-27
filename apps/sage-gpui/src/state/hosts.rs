@@ -26,7 +26,7 @@ use super::repo_state_ops::empty_repo_status;
 use super::{
     BrowserTabMeta, EditorTab, LoadedChat, OpenRequests, ThreadRow, WorkbenchState, is_unsent_key,
 };
-use crate::runtime::{BackendRuntime, listed_threads_from_bootstrap};
+use crate::runtime::{BackendRuntime, SignInQuestion, listed_threads_from_bootstrap};
 
 pub struct HostWorkspaceSnapshot {
     pub projects: Vec<ProjectListItem>,
@@ -132,6 +132,8 @@ pub struct HostRegistryState {
     pub(in crate::state) thread_reads: HashMap<HostInstanceId, Task<()>>,
     pub open_add_host_form: bool,
     pub auto_connect_started: bool,
+    pub sign_in_question: Option<SignInQuestion>,
+    pub(in crate::state) connect_retries: HashMap<String, Task<()>>,
     pub remote_folder_picker: Option<super::RemoteFolderPickerRequest>,
     pub remote_clone_toasts: HashMap<String, (u64, String)>,
     pub workspaces: HostWorkspaceMap,
@@ -170,6 +172,8 @@ impl HostRegistryState {
             thread_reads: HashMap::new(),
             open_add_host_form: false,
             auto_connect_started: false,
+            sign_in_question: runtime.sign_in_question(),
+            connect_retries: HashMap::new(),
             remote_folder_picker: None,
             remote_clone_toasts: HashMap::new(),
             workspaces: HostWorkspaceMap::default(),
@@ -281,6 +285,12 @@ impl WorkbenchState {
             self.hosts.workspaces.take(&hid);
         }
         let raw_states = self.runtime.host_connection_states();
+        self.hosts.connect_retries.retain(|host_id, _| {
+            matches!(
+                raw_states.get(host_id),
+                Some(HostConnectionState::Failed { .. })
+            )
+        });
         let mut status_changed = false;
         for rec in &self.hosts.records {
             if let Ok(iid) = HostInstanceId::parse(&rec.host_id) {

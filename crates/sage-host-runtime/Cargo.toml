@@ -33,6 +33,7 @@ sage-terminal.workspace = true
 sage-ui-model.workspace = true
 sage-workbench-store.workspace = true
 sage-workspace.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 similar.workspace = true
 thiserror.workspace = true

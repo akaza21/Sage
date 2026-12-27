@@ -126,7 +126,7 @@ impl WorkbenchState {
         .detach();
     }
 
-    pub(super) fn drop_withdrawn_answers(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::state) fn drop_withdrawn_answers(&mut self, cx: &mut Context<Self>) {
         let live = self.live_open_request_keys();
         let is_gone = |held: &mut HeldAnswer| {
             !live.contains(&(held.host_id, held.request.request_id.as_str().to_owned()))

@@ -38,7 +38,7 @@ pub struct WorkspaceSearchOutcome {
     pub limit_reason: Option<SearchLimitReason>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WorkspaceSearchMatch {
     pub resource: ResourceRef,
     pub line_number: u32,

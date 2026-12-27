@@ -51,10 +51,9 @@ pub(crate) fn open_chat_to_side_in_project(
 
 pub(crate) fn toggle_pin_chat(state: &Entity<WorkbenchState>, pid: &str, cid: &str, cx: &mut App) {
     state.update(cx, |s, cx| {
-        if s.host_id_for_chat(cid).is_remote() {
-            s.push_toast("Pinning is not supported for remote host chats yet.", false);
-            cx.notify();
-            return;
+        let host_id = s.host_id_for_chat(cid);
+        if host_id.is_remote() {
+            return s.toggle_remote_pin(host_id, pid, cid, cx);
         }
         match s.runtime.toggle_pin_chat(pid, cid) {
             Ok(()) => {
