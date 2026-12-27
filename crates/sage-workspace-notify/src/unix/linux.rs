@@ -23,7 +23,7 @@ use std::{
 };
 
 use ignore_filter::{
-    DirWatchMode, WatchIgnoreFilter, apply_dir_events, is_gitignore_relative,
+    DirWatchMode, WatchIgnoreFilter, apply_dir_events, detect_ignore_rule_changes,
     reload_filter_and_exclude_watch,
 };
 use poll::{
@@ -340,18 +340,8 @@ pub(super) fn run_with_status(
                         &prepared.folders,
                     );
                     let mut enospc_hit = false;
-                    let gitignore_changed = prepared.ignore_filter.is_some()
-                        && batch
-                            .deliveries
-                            .iter()
-                            .any(|(rel, _)| is_gitignore_relative(rel));
-                    let exclude_changed = prepared.exclude_watch.is_some_and(|wd| {
-                        unix_events::inotify_bytes_touched_watch_file(
-                            &buffer[..read_bytes],
-                            wd,
-                            b"exclude",
-                        )
-                    });
+                    let (gitignore_changed, exclude_changed) =
+                        detect_ignore_rule_changes(&prepared, &batch, &buffer[..read_bytes]);
                     if batch.rewatch || gitignore_changed || exclude_changed {
                         if let Some(skip) = prepared.subfolders {
                             rewatch(&mut prepared, skip)?;
@@ -367,6 +357,14 @@ pub(super) fn run_with_status(
                         if prepared.truncation != Truncation::None && next_resync.is_none() {
                             next_resync = schedule_timer(prepared.truncation, enospc_interval);
                         }
+                    }
+                    if exclude_changed
+                        && let Ok((rel, action)) = unix_events::unix_watch_delivery(
+                            Some(".git/info/exclude"),
+                            unix_events::UnixWatchKind::Changed,
+                        )
+                    {
+                        deliver(rel, action);
                     }
                     for (relative, action) in batch.deliveries {
                         deliver(relative, action);

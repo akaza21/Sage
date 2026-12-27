@@ -126,7 +126,23 @@ pub(super) fn reload_filter_and_exclude_watch(
     filter
 }
 
-pub(super) fn is_gitignore_relative(relative: &str) -> bool {
+pub(super) fn detect_ignore_rule_changes(
+    prepared: &super::Prepared,
+    batch: &super::super::super::unix_events::InotifyBatch,
+    raw: &[u8],
+) -> (bool, bool) {
+    let gitignore = prepared.ignore_filter.is_some()
+        && batch
+            .deliveries
+            .iter()
+            .any(|(rel, _)| is_gitignore_relative(rel));
+    let exclude = prepared.exclude_watch.is_some_and(|wd| {
+        super::super::super::unix_events::inotify_bytes_touched_watch_file(raw, wd, b"exclude")
+    });
+    (gitignore, exclude)
+}
+
+fn is_gitignore_relative(relative: &str) -> bool {
     relative.rsplit('/').next() == Some(".gitignore") || relative == ".git/info/exclude"
 }
 

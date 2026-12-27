@@ -1306,3 +1306,237 @@ fn round10_local_switch_or_open_racing_host_switch_and_rapid_remote_folder_opens
         "remote helper must also end on the last clicked remote folder"
     );
 }
+
+/// Real duplex bridge that can inject per-RPC delays with concurrent dispatch.
+struct DelayedEngineConnector {
+    engine: Arc<LocalHostEngine>,
+    host_name: String,
+    resync_delay_ms: Arc<AtomicU64>,
+    create_delay_ms: Arc<AtomicU64>,
+}
+
+impl TransportConnector for DelayedEngineConnector {
+    fn connect(&self) -> BoxFuture<'_, Result<WireTransportStream, TransportError>> {
+        let engine = Arc::clone(&self.engine);
+        let host_name = self.host_name.clone();
+        let resync_delay_ms = Arc::clone(&self.resync_delay_ms);
+        let create_delay_ms = Arc::clone(&self.create_delay_ms);
+        Box::pin(async move {
+            let (client_io, server_io) = tokio::io::duplex(256 * 1024);
+            let (client_read, client_write) = tokio::io::split(client_io);
+            let (mut srv_read, srv_write) = tokio::io::split(server_io);
+            let srv_write = Arc::new(tokio::sync::Mutex::new(srv_write));
+            tokio::spawn(async move {
+                let mut asm = FramePartAssembler::default();
+                let mut client_id = String::from("test-client");
+                while let Ok(Some(frame)) = read_ssh_wire_frame(&mut srv_read, &mut asm).await {
+                    match frame {
+                        WireFrame::Hello { client_id: cid, .. } => {
+                            client_id = cid;
+                            let ack = WireFrame::HelloAck {
+                                protocol_version: PROTOCOL_VERSION,
+                                host_id: engine.host_instance_id(),
+                                event_log_id: engine.event_log_id(),
+                                host_name: host_name.clone(),
+                                os: RemoteOsKind::Linux,
+                                arch: RemoteArch::X86_64,
+                                always_on: true,
+                                daemon_owned_by_us: true,
+                                host_version: env!("CARGO_PKG_VERSION").into(),
+                                daemon_pid: std::process::id(),
+                                remote_server_kind: RemoteServerKind::Daemon,
+                                capabilities: HostCapabilities::default(),
+                                resume_event_seq: engine.event_seq(),
+                                replay_available: true,
+                            };
+                            let mut w = srv_write.lock().await;
+                            if write_ssh_wire_frame(&mut *w, &ack, true).await.is_err() {
+                                break;
+                            }
+                        }
+                        WireFrame::Ping { nonce } => {
+                            let mut w = srv_write.lock().await;
+                            let _ = write_ssh_wire_frame(&mut *w, &WireFrame::Pong { nonce }, true)
+                                .await;
+                        }
+                        WireFrame::RpcRequest {
+                            req_id, payload, ..
+                        } => {
+                            let delay = match &payload {
+                                HostRequest::ResyncSnapshot { .. } => {
+                                    resync_delay_ms.load(Ordering::SeqCst)
+                                }
+                                HostRequest::CreateProject { .. } => {
+                                    create_delay_ms.load(Ordering::SeqCst)
+                                }
+                                _ => 0,
+                            };
+                            let eng = Arc::clone(&engine);
+                            let cid = client_id.clone();
+                            let w = Arc::clone(&srv_write);
+                            tokio::spawn(async move {
+                                if delay > 0 {
+                                    tokio::time::sleep(Duration::from_millis(delay)).await;
+                                }
+                                let result = eng.dispatch(&cid, payload).await;
+                                let mut w = w.lock().await;
+                                let _ = write_ssh_wire_frame(
+                                    &mut *w,
+                                    &WireFrame::RpcResponse { req_id, result },
+                                    true,
+                                )
+                                .await;
+                            });
+                        }
+                        _ => {}
+                    }
+                }
+            });
+            Ok(WireTransportStream {
+                reader: Box::new(LengthPrefixedReader(client_read)),
+                writer: Box::new(LengthPrefixedWriter(client_write)),
+                route: RouteKind::DirectSsh {
+                    target: SshTarget::new(Some("dev".into()), "ubuntu-box", Some(22), None, None)
+                        .unwrap(),
+                },
+                guard: None,
+            })
+        })
+    }
+}
+
+#[gpui::test]
+fn round11_delayed_resync_open_folder_and_host_switch_contracts(cx: &mut TestAppContext) {
+    cx.background_executor.allow_parking();
+    let local_dir = temp_dir("r11-local");
+    let local_rt = BackendRuntime::open_in(local_dir.clone()).expect("open local runtime");
+    let _local_guard = RuntimeGuard(local_rt.clone(), local_dir);
+
+    let make_remote = |tag: &str| {
+        let dir = temp_dir(tag);
+        let engine = Arc::new(
+            LocalHostEngine::open_in(
+                dir.clone(),
+                HostRunMode::Daemon {
+                    idle_exit_secs: 0,
+                    started_by_us: true,
+                    server_kind: RemoteServerKind::Daemon,
+                },
+            )
+            .expect("open remote engine"),
+        );
+        let iid = engine.host_instance_id();
+        let rec = sample_record(iid, tag);
+        local_rt
+            .upsert_remote_host(rec.clone())
+            .expect("upsert remote host");
+        let resync_delay = Arc::new(AtomicU64::new(0));
+        let create_delay = Arc::new(AtomicU64::new(0));
+        let conn = Arc::new(DelayedEngineConnector {
+            engine: Arc::clone(&engine),
+            host_name: tag.into(),
+            resync_delay_ms: Arc::clone(&resync_delay),
+            create_delay_ms: Arc::clone(&create_delay),
+        });
+        local_rt
+            .tokio_handle()
+            .block_on(local_rt.connect_test_remote_session(rec, conn))
+            .expect("connect remote");
+        (
+            EngineGuard(Arc::clone(&engine), dir.clone()),
+            dir,
+            engine,
+            HostId::Remote(iid),
+            resync_delay,
+            create_delay,
+        )
+    };
+
+    let (_g1, dir1, eng1, rem1, resync_delay1, create_delay1) = make_remote("r11-rem1");
+    let (_g2, dir2, eng2, rem2, resync_delay2, _create_delay2) = make_remote("r11-rem2");
+    let rem1_a = dir1.join("rem1-a");
+    let rem1_b = dir1.join("rem1-b");
+    let rem1_c = dir1.join("rem1-c");
+    let rem2_a = dir2.join("rem2-a");
+    for d in [&rem1_a, &rem1_b, &rem1_c, &rem2_a] {
+        fs::create_dir_all(d).expect("mkdir");
+    }
+    eng1.create_project(&rem1_a).expect("seed rem1-a");
+    eng2.create_project(&rem2_a).expect("seed rem2-a");
+
+    let state = cx.new(|_| WorkbenchState::new(local_rt.clone()));
+    state.update(cx, |s, _| {
+        s.refresh_host_registry();
+        s.reload_bootstrap();
+    });
+    let wait_until = |cx: &mut TestAppContext, cond: &dyn Fn(&WorkbenchState) -> bool| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(6);
+        while std::time::Instant::now() < deadline {
+            cx.run_until_parked();
+            if state.read_with(cx, |s, _| cond(s)) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        cx.run_until_parked();
+        state.read_with(cx, |s, _| cond(s))
+    };
+
+    // 1. Slow initial resync + valid folder open before resync answers -> folder opens AND agents load.
+    resync_delay1.store(250, Ordering::SeqCst);
+    state.update(cx, |s, cx| {
+        s.switch_host(rem1, cx);
+        s.open_new_folder_async(rem1_b.clone(), cx);
+    });
+    assert!(
+        wait_until(cx, &|s| {
+            s.active_host_id() == rem1
+                && s.active_project.as_ref().map(|p| p.name.as_str()) == Some("rem1-b")
+                && !s.harnesses.is_empty()
+                && s.bootstrap_loaded
+        }),
+        "valid folder open during slow resync must show rem1-b and load remote harnesses"
+    );
+
+    // 2. Slow initial resync + failed folder open before resync answers -> error toast, still loads projects & agents.
+    resync_delay2.store(250, Ordering::SeqCst);
+    let missing = dir2.join("does-not-exist-r11");
+    state.update(cx, |s, cx| {
+        s.switch_host(rem2, cx);
+        s.open_new_folder_async(missing, cx);
+    });
+    assert!(
+        wait_until(cx, &|s| {
+            s.active_host_id() == rem2
+                && s.bootstrap_loaded
+                && !s.projects.is_empty()
+                && !s.harnesses.is_empty()
+                && s.toasts
+                    .iter()
+                    .any(|t| t.is_error && t.message.contains("Open folder failed"))
+        }),
+        "failed folder open during slow resync must still complete resync and load projects/harnesses"
+    );
+
+    // 3. Delayed remote folder open, switch to Local and back to Remote before answer -> new folder rem1-c is shown.
+    resync_delay1.store(0, Ordering::SeqCst);
+    state.update(cx, |s, cx| s.switch_host(rem1, cx));
+    assert!(wait_until(cx, &|s| {
+        s.active_host_id() == rem1
+            && s.active_project.as_ref().map(|p| p.name.as_str()) == Some("rem1-b")
+    }));
+    create_delay1.store(250, Ordering::SeqCst);
+    state.update(cx, |s, cx| {
+        s.open_new_folder_async(rem1_c.clone(), cx);
+        s.switch_host(HostId::Local, cx);
+        s.switch_host(rem1, cx);
+    });
+    assert!(
+        wait_until(cx, &|s| {
+            s.active_host_id() == rem1
+                && s.active_project.as_ref().map(|p| p.name.as_str()) == Some("rem1-c")
+                && !s.harnesses.is_empty()
+        }),
+        "switching to Local and back while remote folder open is in flight must still show rem1-c"
+    );
+}

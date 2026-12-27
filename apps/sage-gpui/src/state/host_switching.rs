@@ -191,11 +191,15 @@ impl WorkbenchState {
                 .resync_snapshot_for_host(target, active_pid, visible_chats)
                 .await;
             let _ = this.update(cx, |s, cx| {
-                if s.active_host_id() == target
-                    && (s.project_switch_gen != switch_gen
-                        || s.has_remote_project_op_in_flight(target))
-                {
-                    return;
+                if s.active_host_id() == target {
+                    if s.has_remote_project_op_in_flight(target) {
+                        s.request_resync_after_remote_project_ops(target);
+                        return;
+                    }
+                    if s.project_switch_gen != switch_gen {
+                        s.spawn_remote_resync(iid, cx);
+                        return;
+                    }
                 }
                 match res {
                     Ok(snap) => s.apply_remote_resync_snapshot(iid, snap, cx),

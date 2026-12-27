@@ -14,12 +14,10 @@ pub(in crate::state) enum PendingRemoteProjectOp {
         remote_folder: RemotePath,
         display: String,
         from_surface: bool,
-        generation: u64,
     },
     SwitchProject {
         pid: String,
         preferred_chat_id: Option<String>,
-        generation: u64,
     },
 }
 
@@ -27,6 +25,12 @@ pub(in crate::state) enum PendingRemoteProjectOp {
 pub(in crate::state) struct RemoteProjectOpQueue {
     in_flight: bool,
     pending: Option<PendingRemoteProjectOp>,
+    resync_after_queue: bool,
+}
+
+enum QueueStep {
+    DispatchedNext,
+    Idle { want_resync: bool },
 }
 
 impl WorkbenchState {
@@ -35,6 +39,14 @@ impl WorkbenchState {
             .remote_project_ops
             .get(&host_id)
             .is_some_and(|q| q.in_flight || q.pending.is_some())
+    }
+
+    pub(in crate::state) fn request_resync_after_remote_project_ops(&mut self, host_id: HostId) {
+        self.async_refresh
+            .remote_project_ops
+            .entry(host_id)
+            .or_default()
+            .resync_after_queue = true;
     }
 
     pub(in crate::state) fn spawn_remote_open_folder(
@@ -46,14 +58,12 @@ impl WorkbenchState {
         cx: &mut Context<Self>,
     ) {
         self.project_switch_gen = self.project_switch_gen.wrapping_add(1);
-        let generation = self.project_switch_gen;
         self.enqueue_remote_project_op(
             host_id,
             PendingRemoteProjectOp::OpenFolder {
                 remote_folder,
                 display,
                 from_surface,
-                generation,
             },
             cx,
         );
@@ -67,13 +77,11 @@ impl WorkbenchState {
         cx: &mut Context<Self>,
     ) {
         self.project_switch_gen = self.project_switch_gen.wrapping_add(1);
-        let generation = self.project_switch_gen;
         self.enqueue_remote_project_op(
             host_id,
             PendingRemoteProjectOp::SwitchProject {
                 pid,
                 preferred_chat_id,
-                generation,
             },
             cx,
         );
@@ -110,22 +118,23 @@ impl WorkbenchState {
                 remote_folder,
                 display,
                 from_surface,
-                generation,
             } => {
                 let res = rt.create_project_on_host(host_id, remote_folder).await;
                 let _ = this.update(cx, |s, cx| {
-                    if s.advance_remote_project_queue(host_id, cx) {
+                    let QueueStep::Idle { want_resync } =
+                        s.advance_remote_project_queue(host_id, cx)
+                    else {
                         return;
-                    }
+                    };
                     if s.active_host_id() != host_id {
                         if let Ok(snap) = res {
                             s.store_background_bootstrap_snapshot(host_id, snap);
                             s.ensure_thread_list(cx);
-                            cx.notify();
                         }
-                        return;
-                    }
-                    if s.project_switch_gen != generation {
+                        if want_resync && let HostId::Remote(iid) = host_id {
+                            s.spawn_remote_resync(iid, cx);
+                        }
+                        cx.notify();
                         return;
                     }
                     match res {
@@ -141,28 +150,32 @@ impl WorkbenchState {
                         }
                         Err(err) => s.push_toast(format!("Open folder failed: {err}"), true),
                     }
+                    if want_resync && let HostId::Remote(iid) = host_id {
+                        s.spawn_remote_resync(iid, cx);
+                    }
                     cx.notify();
                 });
             }
             PendingRemoteProjectOp::SwitchProject {
                 pid,
                 preferred_chat_id,
-                generation,
             } => {
                 let res = rt.switch_project_on_host(host_id, &pid).await;
                 let _ = this.update(cx, |s, cx| {
-                    if s.advance_remote_project_queue(host_id, cx) {
+                    let QueueStep::Idle { want_resync } =
+                        s.advance_remote_project_queue(host_id, cx)
+                    else {
                         return;
-                    }
+                    };
                     if s.active_host_id() != host_id {
                         if let Ok(snap) = res {
                             s.store_background_bootstrap_snapshot(host_id, snap);
                             s.ensure_thread_list(cx);
-                            cx.notify();
                         }
-                        return;
-                    }
-                    if s.project_switch_gen != generation {
+                        if want_resync && let HostId::Remote(iid) = host_id {
+                            s.spawn_remote_resync(iid, cx);
+                        }
+                        cx.notify();
                         return;
                     }
                     match res {
@@ -175,6 +188,9 @@ impl WorkbenchState {
                         }
                         Err(err) => s.push_toast(format!("Switch project failed: {err}"), true),
                     }
+                    if want_resync && let HostId::Remote(iid) = host_id {
+                        s.spawn_remote_resync(iid, cx);
+                    }
                     cx.notify();
                 });
             }
@@ -182,7 +198,12 @@ impl WorkbenchState {
         .detach();
     }
 
-    fn advance_remote_project_queue(&mut self, host_id: HostId, cx: &mut Context<Self>) -> bool {
+    fn advance_remote_project_queue(
+        &mut self,
+        host_id: HostId,
+        cx: &mut Context<Self>,
+    ) -> QueueStep {
+        let mut want_resync = false;
         let next = self
             .async_refresh
             .remote_project_ops
@@ -191,14 +212,15 @@ impl WorkbenchState {
                 let pending = q.pending.take();
                 if pending.is_none() {
                     q.in_flight = false;
+                    want_resync = std::mem::replace(&mut q.resync_after_queue, false);
                 }
                 pending
             });
         if let Some(op) = next {
             self.dispatch_remote_project_op(host_id, op, cx);
-            true
+            QueueStep::DispatchedNext
         } else {
-            false
+            QueueStep::Idle { want_resync }
         }
     }
 
