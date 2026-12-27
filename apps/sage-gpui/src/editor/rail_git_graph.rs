@@ -186,7 +186,8 @@ impl CommitGraph {
         });
         let ref_stamp = repository
             .as_ref()
-            .and_then(|repo| state.runtime.repo_state().ref_stamp(&repo.project_id));
+            .and_then(|repo| state.runtime.repo_stamps(&repo.project_id))
+            .map(|(refs, _)| refs);
         if repository != self.repository {
             self.ref_stamp = ref_stamp;
             self.show_repository(repository, cx);

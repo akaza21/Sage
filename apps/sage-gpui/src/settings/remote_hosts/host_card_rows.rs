@@ -11,6 +11,7 @@ use sage_workbench_store::{IdleShutdownPolicy, RemoteHostRecord};
 use super::format::{ACCESS_MODE_CHOICES, route_priority_and_target};
 use crate::settings::{SettingsView, ui};
 use crate::theme::{SagePalette, ui_px};
+use crate::ui::words;
 
 pub(super) fn render_routes_row(
     idx: usize,
@@ -112,15 +113,11 @@ pub(super) fn render_policies_row(
                     div()
                         .text_size(ui_px(11.5))
                         .text_color(p.text_secondary)
-                        .child(if keep_alive {
-                            "Sage keeps running there"
-                        } else {
-                            "Sage stops there after 30 minutes idle"
-                        }),
+                        .child("Keep running when idle"),
                 )
                 .child(ui::switch_control(
                     format!("remote-host-idle-{idx}"),
-                    "Keep Sage running there",
+                    "Keep running when idle",
                     keep_alive,
                     p,
                     cx.listener(move |this, _, _, cx| {
@@ -202,48 +199,32 @@ pub(super) fn render_status_drawer(
     p: SagePalette,
     mono: &SharedString,
 ) -> AnyElement {
+    let facts = [
+        ("Process", st.daemon_pid.to_string()),
+        ("Version", st.host_version.clone()),
+        ("Running for", plain_time(st.uptime_secs)),
+        ("Connected apps", st.connected_clients.to_string()),
+        ("Agents working", st.active_turns.to_string()),
+        ("Open terminals", st.active_ptys.to_string()),
+        ("Stops when idle for", plain_time(st.idle_exit_secs)),
+    ];
     h_flex()
         .w_full()
-        .min_w_0()
         .flex_wrap()
-        .gap(px(12.0))
+        .gap_x(px(20.0))
+        .gap_y(px(6.0))
         .p(px(10.0))
         .rounded(px(8.0))
         .bg(p.fill_soft)
         .border_1()
         .border_color(p.hairline)
-        .child(ui::meta_kv("Process", st.daemon_pid.to_string(), p, mono))
-        .child(ui::meta_kv("Version", st.host_version.clone(), p, mono))
-        .child(ui::meta_kv(
-            "Running for",
-            plain_time(st.uptime_secs),
-            p,
-            mono,
-        ))
-        .child(ui::meta_kv(
-            "Connected apps",
-            st.connected_clients.to_string(),
-            p,
-            mono,
-        ))
-        .child(ui::meta_kv(
-            "Agents working",
-            st.active_turns.to_string(),
-            p,
-            mono,
-        ))
-        .child(ui::meta_kv(
-            "Open terminals",
-            st.active_ptys.to_string(),
-            p,
-            mono,
-        ))
-        .child(ui::meta_kv(
-            "Stops when idle for",
-            plain_time(st.idle_exit_secs),
-            p,
-            mono,
-        ))
+        .children(facts.map(|(label, value)| {
+            h_flex()
+                .gap(px(6.0))
+                .whitespace_nowrap()
+                .child(words(12.0, p.text_muted, label))
+                .child(words(12.0, p.text_secondary, value).font_family(mono.clone()))
+        }))
         .into_any_element()
 }
 

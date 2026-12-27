@@ -82,6 +82,22 @@ impl ComputerStatus {
         )
     }
 
+    /// The status with the computer's name, which carries the words unless it is connected.
+    pub fn named(
+        state: &WorkbenchState,
+        host_id: &HostId,
+        palette: &SagePalette,
+    ) -> (Self, String) {
+        let status = Self::of_host(state, host_id, palette);
+        let name = state.host_display_name(host_id);
+        let label = if state.is_host_connected(host_id) {
+            name
+        } else {
+            format!("{name} · {}", status.words)
+        };
+        (status, label)
+    }
+
     pub fn mark(&self, id: impl Into<ElementId>) -> AnyElement {
         if self.is_connecting {
             return render_spinner(id, SpinnerSize::Xs, self.color, true);

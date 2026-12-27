@@ -234,7 +234,6 @@ impl NowPage {
         let host_pill = render_now_host_pill(
             &self.state,
             self.model.host_id,
-            self.model.device.clone(),
             self.host_popover_open,
             palette,
             |this: &mut Self, open, _| this.host_popover_open = open,

@@ -392,15 +392,16 @@ impl BackendRuntime {
         &self,
         record: RemoteHostRecord,
     ) -> Result<HostTestOutcome, String> {
-        let start = Instant::now();
         let (session, _) = self
             .open_session(&record, format!("test-{}", Uuid::new_v4()))
             .await
             .map_err(|e| e.to_string())?;
+        let start = Instant::now();
         let resp = session
             .call("test-probe", HostRequest::HostStatus)
             .await
             .map_err(|e| e.to_string());
+        let rtt_ms = u32::try_from(start.elapsed().as_millis()).unwrap_or(u32::MAX);
         let route = match session.connection_state() {
             HostConnectionState::Connected { active_route, .. } => active_route,
             _ => return Err("disconnected during test".into()),
@@ -415,7 +416,7 @@ impl BackendRuntime {
             os: status.os,
             arch: status.arch,
             route,
-            rtt_ms: start.elapsed().as_millis().min(u128::from(u32::MAX)) as u32,
+            rtt_ms,
             status,
         })
     }

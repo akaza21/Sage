@@ -302,11 +302,7 @@ impl EditorRail {
         {
             return;
         }
-        let rs = st.runtime.repo_state();
-        let (ref_stamp, stash_stamp) = (
-            rs.ref_stamp(pid).unwrap_or(0),
-            rs.stash_stamp(pid).unwrap_or(0),
-        );
+        let (ref_stamp, stash_stamp) = st.runtime.repo_stamps(pid).unwrap_or_default();
         let open = self.git.repositories_open;
         let stashes_needed = open
             || self

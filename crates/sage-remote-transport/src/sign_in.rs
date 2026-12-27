@@ -68,8 +68,13 @@ impl SignInPrompts {
         } else if let Some(known) = self.known().get(&prompt) {
             return Some(known.clone());
         }
+        let words = if refused {
+            format!("That was not accepted. Try again.\n{prompt}")
+        } else {
+            prompt.clone()
+        };
         let open = OpenPrompt::new(self);
-        let answer = tokio::time::timeout(QUESTION_LIMIT, (self.ask)(prompt.clone())).await;
+        let answer = tokio::time::timeout(QUESTION_LIMIT, (self.ask)(words)).await;
         let answer = answer.ok().flatten();
         drop(open);
         match &answer {

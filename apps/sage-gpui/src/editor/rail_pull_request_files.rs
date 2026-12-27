@@ -96,7 +96,8 @@ impl PullRequestFiles {
         let compared = Compared::of_open_branch(state);
         let ref_stamp = compared
             .as_ref()
-            .and_then(|compared| state.runtime.repo_state().ref_stamp(&compared.project_id));
+            .and_then(|compared| state.runtime.repo_stamps(&compared.project_id))
+            .map(|(refs, _)| refs);
         if self.compared != compared {
             self.compared = compared;
             self.files = None;

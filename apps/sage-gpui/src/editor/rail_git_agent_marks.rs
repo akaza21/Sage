@@ -7,7 +7,7 @@ use sage_acp_store::ListedThread;
 use sage_domain::resource::ResourceRef;
 use sage_ui_model::HarnessMark;
 
-use crate::agent::{agent_name, binding_brand};
+use crate::agent::{agent_name, binding_mark};
 use crate::state::WorkbenchState;
 use crate::ui::Status;
 
@@ -28,9 +28,7 @@ impl AgentMarks {
 
 pub(super) fn agent_look(binding: &str, state: &WorkbenchState) -> (HarnessMark, SharedString) {
     let agent = agent_name(state, binding).unwrap_or_else(|| binding.to_owned().into());
-    let brand = binding_brand(binding, &state.harnesses);
-    let mark = HarnessMark::from_harness(brand, &agent, Some(binding));
-    (mark, agent)
+    (binding_mark(binding, &state.harnesses), agent)
 }
 
 pub(super) fn thread_working_here(state: &WorkbenchState) -> Option<&ListedThread> {

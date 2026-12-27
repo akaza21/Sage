@@ -295,7 +295,13 @@ fn repository_and_file_actions_of_a_remote_project(
     let read = |name: &str| fs::read_to_string(repo.join(name)).unwrap();
     let committed = read("hello.txt");
     fs::write(repo.join("hello.txt"), "put away, awayish\n").unwrap();
+    let stamps = rt.repo_stamps(pid);
     rt.git_save_stash(pid, root, Some("later")).unwrap();
+    let moved = (0..500).any(|_| {
+        std::thread::sleep(Duration::from_millis(10));
+        rt.repo_stamps(pid) != stamps
+    });
+    assert!(moved, "the graph and the stashes follow the other computer");
     assert_eq!(read("hello.txt"), committed);
     let stashes = rt.git_stashes(pid, root).unwrap().stashes;
     assert!(stashes[0].message.contains("later"));

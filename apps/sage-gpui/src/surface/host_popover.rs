@@ -28,19 +28,13 @@ use crate::ui::{
 pub(in crate::surface) fn render_now_host_pill<V: 'static>(
     state: &Entity<WorkbenchState>,
     host_id: HostId,
-    device: String,
     popover_open: bool,
     palette: &SagePalette,
     on_toggle: impl Fn(&mut V, bool, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
 ) -> impl IntoElement {
-    let status = ComputerStatus::of_host(state.read(cx), &host_id, palette);
+    let (status, label) = ComputerStatus::named(state.read(cx), &host_id, palette);
     let host_icon = host_icon_for(&host_id);
-    let label = if status.is_connecting {
-        format!("{device} · {}", status.words)
-    } else {
-        device
-    };
     h_flex()
         .id("now-host-switcher")
         .debug_selector(|| "now-host-switcher".to_owned())

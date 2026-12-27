@@ -14,12 +14,12 @@ use sage_host_protocol::id::HostId;
 use sage_ui_model::HarnessMark;
 use sage_workbench_store::UiTheme;
 
-use super::binding_brand;
+use super::{binding_mark, harness_of_binding};
 use crate::loading::{
     DelayedLoadTracker, RetryCallback, render_delayed_loading_box, render_load_error_box,
 };
 use crate::popover::PopoverAnchor;
-use crate::state::{SideChat, WorkbenchState, resolve_harness_id_for_binding};
+use crate::state::{SideChat, WorkbenchState};
 use crate::theme::{DarkThemePreset, SagePalette, ui_px};
 use crate::ui::{
     ComputerStatus, KeyboardStop as _, Named as _, Status, fold_icon, quiet_button, unread_dot,
@@ -83,18 +83,20 @@ fn side_thread(state: &WorkbenchState, main_chat: &ListedThread, side: &SideChat
 }
 
 pub(crate) fn thread_mark(state: &WorkbenchState, thread: &ListedThread) -> Option<HarnessMark> {
+    let host_id = state.host_id_for_chat(&thread.thread_id);
     let binding = thread.binding_id.as_deref()?;
-    let brand = binding_brand(binding, &state.harnesses);
-    Some(HarnessMark::from_harness(brand, binding, Some(binding)))
+    Some(binding_mark(binding, state.harnesses_on(host_id)))
 }
 
 pub(crate) fn thread_agent(state: &WorkbenchState, thread: &ListedThread) -> Option<SharedString> {
-    agent_name(state, thread.binding_id.as_deref()?)
+    let host_id = state.host_id_for_chat(&thread.thread_id);
+    let harnesses = state.harnesses_on(host_id);
+    let harness = harness_of_binding(thread.binding_id.as_deref()?, harnesses)?;
+    Some(harness.name.clone().into())
 }
 
 pub(crate) fn agent_name(state: &WorkbenchState, binding: &str) -> Option<SharedString> {
-    let id = resolve_harness_id_for_binding(&state.harnesses, binding)?;
-    let harness = state.harnesses.iter().find(|harness| harness.id == id)?;
+    let harness = harness_of_binding(binding, &state.harnesses)?;
     Some(harness.name.clone().into())
 }
 

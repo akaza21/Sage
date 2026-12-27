@@ -6,8 +6,9 @@ use sage_remote_transport::ssh_config::DiscoveredSshHost;
 use sage_workbench_store::RemoteHostRecord;
 
 use super::format::ssh_host_to_record;
+use crate::runtime::to_store_os;
 use crate::settings::SettingsView;
-use crate::ui::toast;
+use crate::ui::{system_name, toast};
 
 impl SettingsView {
     pub(crate) fn reload_remote_hosts_snapshot(&mut self, cx: &mut Context<Self>) {
@@ -133,9 +134,9 @@ impl SettingsView {
                 view.remote_hosts.form.testing = false;
                 view.remote_hosts.form.test_result = Some(match res {
                     Ok(out) => Ok(format!(
-                        "{} · {} ({} ms)",
+                        "{} · {} · answers in {} ms",
                         out.host_name,
-                        out.os.as_str(),
+                        system_name(to_store_os(out.os)),
                         out.rtt_ms
                     )),
                     Err(e) => Err(e),
@@ -239,7 +240,7 @@ impl SettingsView {
                 view.remote_hosts.feedback = match res {
                     Ok(out) => Some((
                         false,
-                        format!("Test OK: {} ({} ms)", out.host_name, out.rtt_ms),
+                        format!("Test OK: {} answers in {} ms", out.host_name, out.rtt_ms),
                     )),
                     Err(e) if e == HostConnectError::SignInCancelled.to_string() => None,
                     Err(e) => Some((

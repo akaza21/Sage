@@ -13,7 +13,7 @@ use sage_workspace::path_index::query::Ranked;
 
 use super::branches::BranchStep;
 use super::layout::{LayoutPart, PLACED, SHOWN};
-use crate::agent::{binding_brand, format_relative_age};
+use crate::agent::{binding_mark, format_relative_age};
 use crate::editor::rail_search_model::{SearchJumpTarget, SearchQueryOptions};
 use crate::editor::rail_search_results::group_search_hits;
 use crate::editor::symbols::DocumentSymbol;
@@ -155,8 +155,8 @@ impl Entry {
             matches: find_case_insensitive_match_ranges(&hit.title, query),
             detail: hit.project_name.clone(),
             mark: bindings.get(hit.chat_id.as_str()).map(|binding| {
-                let brand = binding_brand(binding, &state.harnesses);
-                HarnessMark::from_harness(brand, binding, Some(binding))
+                let host_id = state.host_id_for_chat(&hit.chat_id);
+                binding_mark(binding, state.harnesses_on(host_id))
             }),
             run: Some(Run::OpenThread {
                 project: hit.project_id.clone(),

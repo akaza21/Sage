@@ -168,6 +168,19 @@ impl BackendRuntime {
         }
     }
 
+    /// Stamps that change with the branches and commits, and with the stashes, of a project.
+    pub fn repo_stamps(&self, project_id: &str) -> Option<(u64, u64)> {
+        let host_id = self.host_for_project(project_id);
+        let snapshot = self.repo_state_snapshot(host_id, project_id)?;
+        if host_id.is_remote() {
+            return Some((snapshot.generation, snapshot.generation));
+        }
+        let repo_state = self.inner.engine.repo_state();
+        repo_state
+            .ref_stamp(project_id)
+            .zip(repo_state.stash_stamp(project_id))
+    }
+
     pub fn set_repo_window_focused(
         &self,
         host_id: HostId,
