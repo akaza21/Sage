@@ -1,12 +1,15 @@
 use std::fs::{self, File};
-use std::io::{Cursor, Write};
+use std::io::{Cursor, Read, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use flate2::Compression;
 use flate2::write::{DeflateEncoder, GzEncoder};
-use sage_lsp::download::{parse_github_release_api_json, resolve_latest_github_release};
+use sage_lsp::download::{
+    parse_github_release_api_json, resolve_latest_github_release, save_download,
+};
 use sage_lsp::{
     ArchiveFormat, LspDownloadSpec, LspError, LspPaths, ServerId, is_allowed_download_host,
     validate_download_url, verify_and_install_archive, verify_sha256,
@@ -358,5 +361,54 @@ fn extraction_caps_reject_oversized_tar_and_gzip_fixtures_and_cancel_aborts() {
         Err(LspError::DownloadCancelled)
     ));
 
+    let _ = fs::remove_dir_all(&dir);
+}
+
+struct HangingBody(Option<Vec<u8>>);
+
+impl Read for HangingBody {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let Some(piece) = self.0.take() else {
+            std::thread::sleep(Duration::from_secs(20));
+            return Ok(0);
+        };
+        buf[..piece.len()].copy_from_slice(&piece);
+        Ok(piece.len())
+    }
+}
+
+#[test]
+fn cancel_ends_a_download_that_hangs() {
+    let dir = temp_dir("hang");
+    let spec = LspDownloadSpec {
+        server_id: ServerId::Biome,
+        url: String::new(),
+        binary_name: "biome".to_owned(),
+        expected_sha256: String::new(),
+        expected_bytes: None,
+        archive: ArchiveFormat::Raw,
+    };
+    let (part, cancel) = (dir.join("part"), AtomicBool::new(false));
+    let started = Instant::now();
+    let mut seen = 0;
+    let saved = save_download(
+        HangingBody(Some(b"first".to_vec())),
+        &spec,
+        &part,
+        None,
+        &cancel,
+        &mut |progress| {
+            seen = progress.bytes_downloaded;
+            cancel.store(true, Ordering::Release);
+        },
+    );
+    assert!(matches!(saved, Err(LspError::DownloadCancelled)));
+    assert_eq!(seen, 5);
+    assert!(started.elapsed() < Duration::from_secs(5));
+
+    let whole = Cursor::new(vec![7u8; 200_000]);
+    let cancel = AtomicBool::new(false);
+    save_download(whole, &spec, &part, None, &cancel, &mut |_| {}).unwrap();
+    assert_eq!(fs::read(&part).unwrap(), vec![7u8; 200_000]);
     let _ = fs::remove_dir_all(&dir);
 }
