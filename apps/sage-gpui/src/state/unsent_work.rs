@@ -316,7 +316,7 @@ impl WorkbenchState {
             let target = if chat == NEW_THREAD_KEY {
                 Some(self.new_thread_target())
             } else {
-                self.unsent_agent(chat)
+                self.unsent_agent_body(chat)
             };
             if parts.len() > first
                 && let Some(target) = target

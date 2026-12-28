@@ -225,7 +225,9 @@ impl WorkbenchState {
         }
 
         let Some(cid) = self.active_chat_id.clone() else {
-            let chosen = (self.chat_selections.get(DRAFT_CHAT_KEY)).and_then(|sel| sel.access_mode);
+            let draft = self.unsent_agent(DRAFT_CHAT_KEY);
+            let picked = draft.filter(|agent| !agent.is_access_unpicked);
+            let chosen = picked.and_then(|agent| agent.selection.access_mode);
             if let Some(chat_id) = self.create_chat_in_project(target_project_id, cx) {
                 if chosen.is_some() {
                     self.select_access_mode_for_chat(&chat_id, chosen, cx);

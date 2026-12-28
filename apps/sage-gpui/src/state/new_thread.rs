@@ -27,17 +27,23 @@ pub(super) struct NewThreadDraft {
     pub(super) chosen_project: Option<Option<String>>,
     pub(super) own_project: Option<Option<Option<String>>>,
     pub(super) default_selection: Option<ChatComposerSelection>,
-    pub(super) own_selection: Option<ChatComposerSelection>,
+    pub(super) own_agent: Option<UnsentAgent>,
     pub(super) carrying: Option<CarriedLoad>,
     pub(super) wants_focus: bool,
+}
+
+#[derive(Clone)]
+pub(super) struct UnsentAgent {
+    pub(super) selection: ChatComposerSelection,
+    pub(super) is_access_unpicked: bool,
 }
 
 #[derive(Default)]
 pub(super) struct HostNewThread {
     pub(super) chosen_project: Option<Option<String>>,
     pub(super) own_project: Option<Option<Option<String>>>,
-    pub(super) own_selection: Option<ChatComposerSelection>,
-    pub(super) selections: Vec<(&'static str, ChatComposerSelection)>,
+    pub(super) own_agent: Option<UnsentAgent>,
+    pub(super) agents: Vec<(&'static str, UnsentAgent)>,
 }
 
 pub struct UnsentPrompt {
@@ -49,27 +55,29 @@ pub struct UnsentPrompt {
 
 impl WorkbenchState {
     pub(super) fn take_new_thread(&mut self) -> HostNewThread {
-        let selections = [DRAFT_CHAT_KEY, NEW_THREAD_KEY]
+        let agents = [DRAFT_CHAT_KEY, NEW_THREAD_KEY]
             .into_iter()
             .filter_map(|key| {
+                let agent = self.unsent_agent(key);
                 self.access_memory.step_downs.remove(key);
                 self.access_memory.unpicked.remove(key);
-                Some((key, self.chat_selections.remove(key)?))
+                self.chat_selections.remove(key);
+                Some((key, agent?))
             });
         HostNewThread {
-            selections: selections.collect(),
+            agents: agents.collect(),
             chosen_project: self.new_thread.chosen_project.take(),
             own_project: self.new_thread.own_project.take(),
-            own_selection: self.new_thread.own_selection.take(),
+            own_agent: self.new_thread.own_agent.take(),
         }
     }
 
     pub(super) fn restore_new_thread(&mut self, saved: HostNewThread) {
         self.new_thread.chosen_project = saved.chosen_project;
         self.new_thread.own_project = saved.own_project;
-        self.new_thread.own_selection = saved.own_selection;
-        for (key, selection) in saved.selections {
-            self.chat_selections.insert(key.to_owned(), selection);
+        self.new_thread.own_agent = saved.own_agent;
+        for (key, agent) in saved.agents {
+            self.restore_unsent_agent(key, agent);
         }
     }
 
@@ -84,14 +92,13 @@ impl WorkbenchState {
             shown.or_insert(selection);
             return;
         }
-        let saved = &mut self
-            .hosts
-            .workspaces
-            .entry_mut(host_id)
-            .new_thread
-            .selections;
+        let saved = &mut self.hosts.workspaces.entry_mut(host_id).new_thread.agents;
         if saved.iter().all(|(other, _)| *other != key) {
-            saved.push((key, selection));
+            let agent = UnsentAgent {
+                selection,
+                is_access_unpicked: false,
+            };
+            saved.push((key, agent));
         }
     }
 
@@ -298,12 +305,14 @@ impl WorkbenchState {
             if let Some(own_project) = own_project.filter(|_| continues) {
                 self.new_thread.chosen_project = own_project;
             }
-            let own = self.new_thread.own_selection.take();
+            let own = self.new_thread.own_agent.take();
             if let Some(own) = own.filter(|_| continues) {
                 self.chat_selections.remove(NEW_THREAD_KEY);
                 self.access_memory.step_downs.remove(NEW_THREAD_KEY);
-                if own != self.selection_for_chat(NEW_THREAD_KEY) {
-                    self.insert_chat_selection(NEW_THREAD_KEY.to_owned(), own);
+                if !own.is_access_unpicked
+                    || own.selection != self.selection_for_chat(NEW_THREAD_KEY)
+                {
+                    self.restore_unsent_agent(NEW_THREAD_KEY, own);
                 }
             }
         }
