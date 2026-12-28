@@ -88,6 +88,23 @@ impl WorkbenchState {
         }
     }
 
+    pub(in crate::state) fn end_dictation_without_model(
+        &mut self,
+        session_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if self.composer_listens_to(session_id) {
+            self.voice_pending_stop = None;
+            let _ = self.runtime.take_voice_pre_dictation_draft();
+            self.reset_composer_voice_state();
+        } else if self.annotation_voice.listens_to(session_id) {
+            self.reset_annotation_voice_state(false);
+        } else {
+            return;
+        }
+        self.show_missing_voice_models(cx);
+    }
+
     pub(super) fn finish_composer_dictation(
         &mut self,
         error: Option<String>,

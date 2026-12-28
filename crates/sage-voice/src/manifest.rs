@@ -173,26 +173,55 @@ impl VoicePaths {
         self.is_engine_ready(ort) && self.installed_dir(model).is_some()
     }
 
-    pub fn missing_download_bytes(&self, ort: OrtRuntimeSpec, model: &VoiceModel) -> u64 {
-        let (runtime, own) = (self.runtime_dir(), self.model_dir(model));
-        let missing = |folder: &Path, files: &[ModelFileSpec]| -> u64 {
-            let files = files.iter();
-            files
-                .filter(|file| !holds_files(folder, &[**file]))
-                .map(|file| file.expected_bytes)
-                .sum()
-        };
-        let library = self.ort_library_path(ort);
-        let has_library = file_matches_size(&library, ort.expected_bytes);
-        let has_model = self.installed_dir(model).is_some();
-        missing(&runtime, &[MEL_FEATURES])
-            + if has_library { 0 } else { ort.compressed_bytes }
-            + if has_model {
-                0
-            } else {
-                missing(&own, model.files)
-            }
+    pub fn has_own_files(&self, model: &VoiceModel) -> bool {
+        let mut files = model.files.iter();
+        self.model_dir(model).exists() || files.any(|file| self.part_path(file).exists())
     }
+
+    pub(crate) fn part_path(&self, file: &ModelFileSpec) -> PathBuf {
+        let version = &file.sha256[..12];
+        self.temp_dir()
+            .join(format!("{}.{version}.part", file.filename))
+    }
+
+    pub(crate) fn ort_part_path(&self, ort: OrtRuntimeSpec) -> PathBuf {
+        self.temp_dir()
+            .join(format!("{}.deflate.part", ort.library_filename))
+    }
+
+    pub fn missing_download_bytes(&self, ort: OrtRuntimeSpec, model: &VoiceModel) -> u64 {
+        let missing = self.missing_parts(ort, model).into_iter();
+        missing.map(|(_, bytes)| bytes).sum()
+    }
+
+    pub fn remaining_download_bytes(&self, ort: OrtRuntimeSpec, model: &VoiceModel) -> u64 {
+        let missing = self.missing_parts(ort, model).into_iter();
+        missing
+            .map(|(part, bytes)| bytes.saturating_sub(file_len(&part)))
+            .sum()
+    }
+
+    fn missing_parts(&self, ort: OrtRuntimeSpec, model: &VoiceModel) -> Vec<(PathBuf, u64)> {
+        let mut missing = Vec::new();
+        if !file_matches_size(&self.ort_library_path(ort), ort.expected_bytes) {
+            missing.push((self.ort_part_path(ort), ort.compressed_bytes));
+        }
+        let mut wanted = vec![(self.runtime_dir(), MEL_FEATURES)];
+        if self.installed_dir(model).is_none() {
+            let own = self.model_dir(model);
+            wanted.extend(model.files.iter().map(|file| (own.clone(), *file)));
+        }
+        let files = wanted
+            .iter()
+            .filter(|(folder, file)| !holds_files(folder, &[*file]))
+            .map(|(_, file)| (self.part_path(file), file.expected_bytes));
+        missing.extend(files);
+        missing
+    }
+}
+
+pub(crate) fn file_len(path: &Path) -> u64 {
+    std::fs::metadata(path).map_or(0, |meta| meta.len())
 }
 
 fn holds_files(folder: &Path, files: &[ModelFileSpec]) -> bool {

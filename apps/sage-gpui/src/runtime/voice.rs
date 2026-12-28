@@ -175,9 +175,7 @@ impl VoiceManager {
         let ort = current_ort_runtime_spec()
             .ok_or_else(|| "Voice dictation is not supported on this platform.".to_owned())?;
         let paths = self.paths(&preferences);
-        let chosen = &preferences.selected_model;
-        let model = VoiceModel::to_use(chosen, |model| paths.is_ready_fast(ort, model))
-            .ok_or("Download a voice model in Settings, Voice first.")?;
+        let chosen = preferences.selected_model;
         let device_id = preferences.input_device_id;
         preflight_microphone_permission(query_microphone_permission(), || {
             request_microphone_permission(None)
@@ -202,10 +200,19 @@ impl VoiceManager {
         std::thread::Builder::new()
             .name("sage-voice-reader".into())
             .spawn(move || {
-                let launched = mgr.start_worker(&paths, ort, model, &session_id, device_id);
+                let model = VoiceModel::to_use(&chosen, |model| paths.is_ready_fast(ort, model));
+                let launched = match model {
+                    Some(model) => mgr.start_worker(&paths, ort, model, &session_id, device_id),
+                    None => Err("No voice model is ready.".to_owned()),
+                };
                 let mut stdout = match mgr.admit_worker(&session_id, launched) {
                     Ok(Some(stdout)) => stdout,
                     Ok(None) => return,
+                    Err(_) if model.is_none() => {
+                        let missing = BackendEvent::VoiceModelMissing { session_id };
+                        let _ = mgr.events.send(RuntimeEvent::Local(missing));
+                        return;
+                    }
                     Err(error) => {
                         mgr.send_ended(session_id, Some(error));
                         return;
@@ -300,8 +307,11 @@ impl VoiceManager {
 }
 
 impl super::BackendRuntime {
-    pub fn voice_is_ready(&self) -> bool {
+    pub fn voice_may_start(&self) -> bool {
         let preferences = self.settings().voice_preferences().unwrap_or_default();
+        if preferences.model_folder.is_some() {
+            return true;
+        }
         let paths = self.inner.voice.paths(&preferences);
         current_ort_runtime_spec().is_some_and(|ort| {
             let chosen = &preferences.selected_model;

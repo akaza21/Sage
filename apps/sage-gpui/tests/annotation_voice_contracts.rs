@@ -291,3 +291,39 @@ fn cancelled_voice_download_arrives_through_runtime_events() {
     }
     panic!("VoiceDownloadFinished did not arrive through subscribe_runtime_events");
 }
+
+#[cfg(not(target_os = "macos"))]
+#[gpui::test]
+fn an_unreachable_model_folder_ends_the_dictation_in_voice_settings(cx: &mut TestAppContext) {
+    cx.update(gpui_component::init);
+    let profile = TestTempDir::new("sage-voice-folder-gone");
+    let runtime = BackendRuntime::open_in(profile.to_owned()).unwrap();
+    let mut preferences = runtime.settings().voice_preferences().unwrap();
+    preferences.model_folder = Some(profile.join("gone").display().to_string());
+    runtime
+        .settings()
+        .set_voice_preferences(preferences)
+        .unwrap();
+    let mut events = runtime.subscribe_runtime_events();
+    let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
+
+    state.update(cx, |s, cx| {
+        s.start_or_toggle_voice_dictation("chat".into(), cx);
+        assert!(s.is_recording(), "the folder is read later");
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let missing = loop {
+        match events.try_recv() {
+            Ok(RuntimeEvent::Local(event @ BackendEvent::VoiceModelMissing { .. })) => break event,
+            _ => assert!(Instant::now() < deadline, "the missing model was not told"),
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    state.update(cx, |s, cx| {
+        s.handle_backend_event(missing, cx);
+        assert!(!s.is_recording());
+        let voice = sage_gpui::state::SettingsSection::Voice;
+        assert_eq!(s.requested_settings_section, Some(voice));
+    });
+    runtime.shutdown_background_workers();
+}
