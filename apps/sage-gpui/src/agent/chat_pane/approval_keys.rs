@@ -6,7 +6,7 @@ use sage_acp_protocol::lifecycle::ServerRequestState;
 use sage_acp_store::{ItemContent, ItemProjection};
 
 use super::ChatPane;
-use super::approval::latest_pending_permission_item;
+use super::approval::{latest_pending_permission_item, shown_request};
 use crate::agent::{ChatSlot, resolve_slot_chat_id};
 use crate::browser::BROWSER_PAGE_KEY_CONTEXT;
 use crate::state::LoadedChat;
@@ -20,9 +20,10 @@ impl ChatPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let loaded = chat_id.and_then(|id| self.state.read(cx).chat_pages.get(id));
-        let pending_approval_id = loaded
-            .and_then(latest_pending_permission_item)
+        let state = self.state.read(cx);
+        let loaded = chat_id.and_then(|id| state.chat_pages.get(id));
+        let pending_approval_id = chat_id
+            .and_then(|id| shown_request(state, id))
             .map(|item| item.id.as_str().to_owned());
         if self.last_approval_request_id != pending_approval_id {
             let still_unanswered = loaded

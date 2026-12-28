@@ -14,18 +14,25 @@ impl AcpService {
         &self,
         project: &SageProjectId,
     ) -> Result<(), ChatRuntimeRelease> {
+        self.release_unless_working(|owner| &owner.project_id == project)
+            .await
+    }
+
+    pub async fn release_unless_working(
+        &self,
+        is_here: impl Fn(&RuntimeOwner) -> bool,
+    ) -> Result<(), ChatRuntimeRelease> {
         let active = self.lanes.iter().filter_map(|lane| lane.scheduler.active());
         let active = active.map(|active| active.tree);
         let recovering = self.lanes.iter().filter_map(|lane| lane.recovery_owner());
-        let is_here = |owner: &RuntimeOwner| &owner.project_id == project;
-        let active: Vec<_> = active.filter(is_here).collect();
+        let active: Vec<_> = active.filter(&is_here).collect();
         let is_working = || active.iter().any(|owner| self.runs_background_work(owner));
         if sage_core::blocking::in_place(is_working) {
             return Err(ChatRuntimeRelease::TurnRunning);
         }
-        for owner in active.iter().cloned().chain(recovering.filter(is_here)) {
+        for owner in active.iter().cloned().chain(recovering.filter(&is_here)) {
             let deadline = explicit_close_deadline();
-            self.release_chat_runtime_until(project, &owner.chat_id, deadline, || true)
+            self.release_chat_runtime_until(&owner.project_id, &owner.chat_id, deadline, || true)
                 .await?;
         }
         Ok(())

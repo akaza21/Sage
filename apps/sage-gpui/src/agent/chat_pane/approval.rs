@@ -186,6 +186,24 @@ pub(super) fn latest_pending_permission_item(loaded: &LoadedChat) -> Option<&Ite
         .find(|item| PermissionTarget::from_item(item).is_some())
 }
 
+/// The request that the card of `chat_id` shows: an open one, or a question that the last turn
+/// left open.
+pub(super) fn shown_request<'a>(
+    state: &'a WorkbenchState,
+    chat_id: &str,
+) -> Option<&'a ItemProjection> {
+    let loaded = state.chat_pages.get(chat_id)?;
+    latest_pending_permission_item(loaded).or_else(|| {
+        let turn = loaded.page.turns.as_slice().first()?;
+        let mut items = turn.items.as_slice().iter().rev();
+        let left_open = items.find(|item| item.is_question_left_open())?;
+        let host = state.open_requests_for_host(state.host_id_for_chat(chat_id))?;
+        let is_listed = host.waiting().any(|open| open.item.id == left_open.id);
+        let sends = state.pending_send_turns.contains_key(chat_id);
+        (is_listed && !sends).then_some(left_open)
+    })
+}
+
 fn question_title(question: &UserInputQuestion) -> &str {
     [question.header.as_str(), question.question.as_str()]
         .into_iter()

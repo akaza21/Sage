@@ -3,6 +3,8 @@
 use sage_acp_protocol::contract::SafeText;
 use sage_acp_protocol::intent::AuthExpired;
 
+const MAX_REASON_CHARS: usize = 600;
+
 pub(super) fn contains_any(lower: &str, needles: &[&str]) -> bool {
     needles.iter().any(|n| lower.contains(n))
 }
@@ -163,12 +165,30 @@ pub(super) fn extract_exit_code(lower: &str) -> Option<i32> {
     token.parse::<i32>().ok()
 }
 
+/// The words of an error without the code in brackets that some harnesses put after them.
+pub(crate) fn without_code(message: &str) -> &str {
+    let message = message.trim();
+    let coded = message
+        .strip_suffix(']')
+        .and_then(|rest| rest.rsplit_once(" ["));
+    let is_code = |code: &str| {
+        code.contains('_')
+            && code
+                .bytes()
+                .all(|byte| byte == b'_' || byte.is_ascii_alphanumeric())
+    };
+    match coded {
+        Some((words, code)) if is_code(code) => words.trim_end(),
+        _ => message,
+    }
+}
+
 pub(super) fn concise_human_summary(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
+    let trimmed = without_code(raw);
     let lower = trimmed.to_ascii_lowercase();
     if trimmed.is_empty()
         || trimmed.contains('\n')
-        || trimmed.chars().count() > 140
+        || trimmed.chars().count() > MAX_REASON_CHARS
         || trimmed.contains('{')
         || lower.contains("stack backtrace")
         || lower.contains("panicked at")

@@ -154,11 +154,9 @@ impl WorkbenchState {
         };
         let is_gone =
             |sel: &ChatComposerSelection| sel.model_id.as_deref().and_then(offers) == Some(false);
-        let Some(selection) = self.chat_selections.get(chat_id) else {
-            return;
-        };
-        let keeps_effort = unnamed(selection);
-        if !keeps_effort && !is_gone(selection) {
+        let selection = self.chat_selections.get(chat_id);
+        let keeps_effort = selection.is_some_and(unnamed);
+        if !keeps_effort && !selection.is_some_and(is_gone) {
             return;
         }
         let reported = self

@@ -22,7 +22,8 @@ use crate::popover::PopoverAnchor;
 use crate::state::{SideChat, WorkbenchState};
 use crate::theme::{DarkThemePreset, SagePalette, ui_px};
 use crate::ui::{
-    ComputerStatus, KeyboardStop as _, Named as _, Status, fold_icon, quiet_button, unread_dot,
+    ComputerStatus, KeyboardStop as _, Named as _, Status, fold_icon, quiet_button, status_mark,
+    unread_dot,
 };
 
 mod heading;
@@ -66,6 +67,7 @@ struct ChatRow {
     chat_id: Option<String>,
     title: SharedString,
     unread: bool,
+    ongoing: Option<Status>,
     thread: Option<ListedThread>,
 }
 
@@ -112,6 +114,7 @@ impl Shown {
             chat_id: chat_id.map(str::to_owned),
             title,
             unread,
+            ongoing: None,
             thread: None,
         };
         let main_chat_id = row.map(|row| row.thread.thread_id.as_str()).or(active);
@@ -139,7 +142,9 @@ impl Shown {
                     let unsent = || state.unsent_side_text(side);
                     let unsent = (active != Some(&side.chat_id)).then(unsent).flatten();
                     let title = unsent.unwrap_or_else(|| state.shown_chat_title(&side.chat_id));
+                    let status = state.side_chat_status(host_id, side);
                     ChatRow {
+                        ongoing: status.filter(|status| status.is_ongoing()),
                         thread: Some(side_thread(state, main_chat, side)),
                         ..chat(Some(&side.chat_id), title.into(), side.work.unread)
                     }
@@ -243,6 +248,7 @@ impl ThreadSidebar {
             .child(div().min_w_0().truncate().child(chat.title.clone()))
             .children(unread_dot(chat_id, chat.unread, palette))
             .child(div().flex_1())
+            .children(chat.ongoing.map(|status| status_mark(status, palette)))
             .children(more)
             .into_any_element()
     }

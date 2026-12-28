@@ -11,7 +11,7 @@ use sage_host_protocol::id::HostId;
 
 use self::page::load_threads;
 pub(super) use self::page::unread_chats;
-use super::ThreadRow;
+use super::{SideChat, ThreadRow};
 use crate::state::WorkbenchState;
 use crate::ui::Status;
 
@@ -245,6 +245,10 @@ impl WorkbenchState {
 
     pub fn listed_thread_status(&self, row: &ThreadRow) -> Option<Status> {
         self.status_of_thread_on_host(row.host_id, &row.thread.thread_id, &row.chat_ids, row.rail)
+    }
+
+    pub fn side_chat_status(&self, host_id: HostId, side: &SideChat) -> Option<Status> {
+        self.status_of_thread_on_host(host_id, &side.chat_id, &side.work.chat_ids, side.work.rail)
     }
 
     pub fn ensure_thread_list(&mut self, cx: &mut Context<Self>) {

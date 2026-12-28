@@ -1,15 +1,15 @@
 use gpui::{
-    Div, ElementId, EntityId, InteractiveElement as _, ParentElement as _, ScrollHandle, Stateful,
-    StatefulInteractiveElement as _, Styled as _, canvas, div, prelude::FluentBuilder as _, px,
+    Div, ElementId, EntityId, InteractiveElement as _, ParentElement as _, Stateful,
+    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::scroll::{Scrollbar, ScrollbarMode};
 
-use super::{RequestCard, RequestChoice, is_cut, offered, request_text};
+use super::{ReadMark, RequestCard, RequestChoice, offered, request_text};
 use crate::theme::SagePalette;
 
 #[derive(Default)]
 pub(crate) struct RequestTextBox {
-    pub(crate) scroll: ScrollHandle,
+    pub(crate) read: ReadMark,
     shows_all: bool,
 }
 
@@ -18,12 +18,12 @@ impl RequestTextBox {
         &self,
         card: &'a RequestCard,
     ) -> impl Iterator<Item = Option<&'a RequestChoice>> + use<'a> {
-        offered(&card.choices, !self.shows_all && is_cut(&self.scroll))
+        offered(&card.choices, !self.shows_all && self.read.hides_end())
     }
 
     pub(crate) fn show_all(&mut self) {
         self.shows_all = true;
-        self.scroll.scroll_to_bottom();
+        self.read.scroll.scroll_to_bottom();
     }
 
     pub(crate) fn render(
@@ -40,7 +40,6 @@ impl RequestTextBox {
         } else {
             closed_height
         };
-        let (cut, measured) = (is_cut(&self.scroll), self.scroll.clone());
         div()
             .id(id)
             .relative()
@@ -49,24 +48,13 @@ impl RequestTextBox {
                     .id("request-text")
                     .max_h(px(height))
                     .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
+                    .track_scroll(&self.read.scroll)
                     .pr(px(10.0))
                     .child(request_text(card, question_px, palette)),
             )
-            .child(
-                canvas(
-                    move |_, window, cx| {
-                        if is_cut(&measured) != cut {
-                            window.defer(cx, move |_, cx| cx.notify(view));
-                        }
-                    },
-                    |_, (), _, _| {},
-                )
-                .absolute()
-                .size_0(),
-            )
-            .when(cut, |text| {
-                text.child(Scrollbar::vertical(&self.scroll).mode(ScrollbarMode::Always))
+            .child(self.read.watch(view))
+            .when(self.read.is_cut(), |text| {
+                text.child(Scrollbar::vertical(&self.read.scroll).mode(ScrollbarMode::Always))
             })
     }
 }

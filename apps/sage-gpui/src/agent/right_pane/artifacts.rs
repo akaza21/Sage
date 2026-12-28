@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use gpui::{AppContext as _, Context};
 use sage_acp_protocol::lifecycle::{ItemLifecycle, TurnState};
 use sage_acp_store::{ItemContent, TextRole, TurnProjection};
@@ -40,7 +42,7 @@ fn is_aborted_turn_state(state: TurnState) -> bool {
 }
 
 pub(super) fn collect_artifacts_from_turns(turns: &[TurnProjection]) -> Vec<ChatArtifact> {
-    let mut out = Vec::new();
+    let (mut out, mut plan_titles) = (Vec::new(), HashSet::new());
     for (idx, turn) in turns.iter().enumerate() {
         let aborted = is_aborted_turn_state(turn.state) || turn.terminal_reason.is_some();
         let turn_num = match turn.ordinal {
@@ -72,7 +74,10 @@ pub(super) fn collect_artifacts_from_turns(turns: &[TurnProjection]) -> Vec<Chat
             if let Some(plan) =
                 plan_markdown(item).filter(|_| item.lifecycle == ItemLifecycle::Completed)
             {
-                let title = plan_title(plan, turn_num);
+                let mut title = plan_title(plan, turn_num);
+                if !plan_titles.insert(title.clone()) {
+                    title.push_str(" (earlier)");
+                }
                 add(id.to_owned(), title, "Plan", "markdown", plan.to_owned());
                 continue;
             }

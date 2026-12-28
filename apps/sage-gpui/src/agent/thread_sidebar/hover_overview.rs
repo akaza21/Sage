@@ -105,6 +105,7 @@ impl Render for HoverOverview {
                     .text_size(ui_px(13.0))
                     .font_weight(FontWeight::MEDIUM)
                     .line_clamp(2)
+                    .text_ellipsis()
                     .child(shown.title.clone()),
             )
             .child(
@@ -120,6 +121,7 @@ impl Render for HoverOverview {
             .children(shown.result.clone().map(|result| {
                 div()
                     .line_clamp(3)
+                    .text_ellipsis()
                     .text_color(if shown.failed {
                         palette.danger
                     } else {

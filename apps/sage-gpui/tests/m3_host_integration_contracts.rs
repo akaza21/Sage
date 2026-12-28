@@ -829,6 +829,7 @@ fn connected_remote_prompt_permission_and_browser_mcp_contracts(cx: &mut TestApp
             .expect("remote dispatch");
 
         let target = PermissionTarget {
+            left_open: None,
             owner: sage_acp_protocol::scheduler::RuntimeOwner {
                 project_id: pid,
                 chat_id: cid,

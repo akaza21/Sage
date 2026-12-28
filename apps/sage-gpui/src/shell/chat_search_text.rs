@@ -44,14 +44,7 @@ pub fn clean_search_snippet_markdown(raw: &str) -> String {
         while let Some(rest) = s.strip_prefix('>') {
             s = rest.trim_start();
         }
-        let hash_count = s.bytes().take_while(|&b| b == b'#').count();
-        if (1..=6).contains(&hash_count) {
-            let after = &s[hash_count..];
-            if after.is_empty() || after.starts_with(char::is_whitespace) {
-                s = after.trim_start();
-            }
-        }
-        let cleaned = strip_inline_markdown(s);
+        let cleaned = without_line_markdown(s);
         if !cleaned.is_empty() {
             parts.push(cleaned);
         }
@@ -61,6 +54,15 @@ pub fn clean_search_snippet_markdown(raw: &str) -> String {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// One line as it reads without its heading, emphasis, code and link marks.
+pub fn without_line_markdown(line: &str) -> String {
+    let hash_count = line.bytes().take_while(|&b| b == b'#').count();
+    let after = &line[hash_count..];
+    let is_heading = (1..=6).contains(&hash_count)
+        && (after.is_empty() || after.starts_with(char::is_whitespace));
+    strip_inline_markdown(if is_heading { after.trim_start() } else { line })
 }
 
 fn strip_inline_markdown(input: &str) -> String {
