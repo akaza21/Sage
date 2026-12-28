@@ -1,5 +1,6 @@
 //! Per-chat `SessionAccessMode` persistence and SQLite restore (`CC3`).
 
+mod new_chats;
 mod remote;
 
 use std::collections::HashMap;
@@ -35,6 +36,7 @@ fn harness_access_label(harness: Option<&HarnessDefinition>, mode: SessionAccess
 pub(super) struct AccessMemory {
     pub(super) notice: Option<u64>,
     pub(super) step_downs: HashMap<String, AccessStepDown>,
+    pub(super) unpicked: HashMap<String, SessionAccessMode>,
     repeated_turns: HashMap<String, SessionAccessMode>,
     saving: HashMap<String, Option<AccessChange>>,
 }
@@ -141,13 +143,20 @@ impl WorkbenchState {
         current: &ChatComposerSelection,
         agent: &str,
     ) -> (SessionAccessMode, Option<String>) {
+        let is_unpicked = self.is_access_unpicked(chat_key, current);
+        let has_saved_default = is_unpicked && self.default_access_of(current).is_some();
         let chosen = self
             .access_memory
             .step_downs
             .remove(chat_key)
             .filter(|step| current.access_mode == Some(step.used))
             .map_or_else(
-                || self.effective_access_mode_for(chat_key, false),
+                || match self.harness_for_chat(chat_key) {
+                    Some(harness) if has_saved_default => {
+                        resolve_harness_access_mode(&harness.access_modes, None, false)
+                    }
+                    _ => self.effective_access_mode_for(chat_key, false),
+                },
                 |step| step.chosen,
             );
         let agent = self.harnesses.iter().find(|listed| listed.id == agent);
@@ -166,6 +175,9 @@ impl WorkbenchState {
                 .step_downs
                 .insert(chat_key.to_owned(), step);
         }
+        if is_unpicked {
+            self.remember_unpicked(chat_key, next.resolved_mode);
+        }
         (next.resolved_mode, next.notice)
     }
 
@@ -175,7 +187,9 @@ impl WorkbenchState {
         let admitted = self
             .harness_for_chat(DRAFT_CHAT_KEY)
             .map_or(&[][..], |h| &h.access_modes);
-        let default = resolve_harness_access_mode(admitted, None, false);
+        let default = self
+            .default_access_of(&self.selection_for_chat(DRAFT_CHAT_KEY))
+            .unwrap_or_else(|| resolve_harness_access_mode(admitted, None, false));
         if let Some(sel) = self.chat_selections.get_mut(DRAFT_CHAT_KEY) {
             sel.access_before_plan = None;
             if access_rank(chosen) > access_rank(default) {
@@ -187,6 +201,9 @@ impl WorkbenchState {
     pub(super) fn carry_access_step_down(&mut self, from: &str, to: &str) {
         if let Some(step) = self.access_memory.step_downs.remove(from) {
             self.access_memory.step_downs.insert(to.to_owned(), step);
+        }
+        if let Some(mode) = self.access_memory.unpicked.remove(from) {
+            self.access_memory.unpicked.insert(to.to_owned(), mode);
         }
     }
 
@@ -296,6 +313,7 @@ impl WorkbenchState {
         cx: &mut Context<Self>,
     ) {
         self.access_memory.step_downs.remove(chat_key);
+        self.access_memory.unpicked.remove(chat_key);
         let host_id = self.host_id_for_chat(chat_key);
         let mode = mode.map(|m| self.clamp_access_mode_for_host(host_id, m));
         let mut sel = self.selection_for_chat(chat_key);

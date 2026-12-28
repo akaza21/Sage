@@ -330,6 +330,8 @@ impl WorkbenchState {
                     .is_some_and(|h| !h.access_modes.is_empty());
         let (next_access, notice) = if same_harness {
             (prev_sel.access_mode, None)
+        } else if let Some(mode) = self.access_of_next_agent(chat_key, &prev_sel, &harness_id) {
+            (Some(mode), None)
         } else if had_mode {
             let (mode, notice) = self.access_for_next_agent(chat_key, &prev_sel, &harness_id);
             (Some(mode), notice)
@@ -367,6 +369,7 @@ impl WorkbenchState {
         model_id: String,
         cx: &mut Context<Self>,
     ) {
+        self.remember_shown_default(chat_key);
         let mut sel = self.selection_for_chat(chat_key);
         let keep_effort = sel.effort.as_deref().filter(|eff| {
             let Some(hid) = sel.harness_id.as_deref() else {
@@ -403,6 +406,7 @@ impl WorkbenchState {
         effort: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        self.remember_shown_default(chat_key);
         let mut sel = self.selection_for_chat(chat_key);
         sel.effort = effort.clone();
         if self.active_chat_id.as_deref().unwrap_or(DRAFT_CHAT_KEY) == chat_key {

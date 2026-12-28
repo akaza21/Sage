@@ -82,14 +82,14 @@ impl SettingsView {
             on_change(&device_name_input, cx, |_, cx| cx.notify()),
             on_change(&harness_cfg_input, cx, |_, cx| cx.notify()),
             on_change(&search_input, cx, |this, cx| {
-                this.confirm_delete = None;
+                this.confirming = None;
                 match this.shown_section(&this.listed_sections(cx)) {
                     Some(first) if first != this.active_section => this.select_section(first, cx),
                     _ => cx.notify(),
                 }
             }),
             on_change(&password_search_input, cx, |this, cx| {
-                this.confirm_delete = None;
+                this.confirming = None;
                 if this.active_section == SettingsSection::Passwords {
                     this.refresh_passwords_overview(cx);
                 }
@@ -153,6 +153,7 @@ impl SettingsView {
             harness_overrides: runtime.harness_overrides(),
             unusable_harness_paths: Vec::new(),
             expanded_harness_id: None,
+            harness_access: None,
             harness_mcp: None,
             harness_draft_for: None,
             harness_bin_input,
@@ -190,7 +191,7 @@ impl SettingsView {
             pinned_project_id: None,
             pinned_apps_loaded: false,
             pinned_apps_loading: false,
-            confirm_delete: None,
+            confirming: None,
             editing_pinned_app_id: None,
             stale_cutoff_days: 90,
             stale_preview_count: None,

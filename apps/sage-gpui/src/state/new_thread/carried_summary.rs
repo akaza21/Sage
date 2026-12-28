@@ -178,8 +178,9 @@ impl WorkbenchState {
             return;
         }
         let own = self.selection_for_chat(NEW_THREAD_KEY);
+        let picked = !self.is_access_unpicked(NEW_THREAD_KEY, &own);
         let again = ChatComposerSelection {
-            access_mode: own.access_mode.or(sent.access_mode),
+            access_mode: own.access_mode.filter(|_| picked).or(sent.access_mode),
             ..sent.clone()
         };
         self.new_thread.own_selection = Some(own);

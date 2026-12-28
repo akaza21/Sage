@@ -14,6 +14,7 @@ use gpui_component::{
 use sage_domain::harness::HarnessDefinition;
 
 use super::SettingsView;
+use super::harness_access::render_harness_access;
 use super::harness_readiness::format_unavailable_reason;
 use super::rows::{buttons, copy_button, error_text, input_well, muted_text};
 use super::ui::{action_button, divider, meta_kv};
@@ -74,6 +75,10 @@ pub(super) fn render_harness_drawer(
         .px(px(16.0))
         .py(px(14.0))
         .gap(px(12.0))
+        .when(!harness.access_modes.is_empty(), |col| {
+            col.child(render_harness_access(view, harness, palette, cx))
+                .child(divider(palette))
+        })
         .child(
             v_flex()
                 .gap(px(6.0))

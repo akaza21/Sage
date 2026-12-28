@@ -11,7 +11,6 @@ use sage_db::columns::add_column;
 use sage_db::error::SqliteResultExt;
 use sage_db::query::Query;
 
-pub(crate) mod access;
 pub(crate) mod agent_chat_split;
 pub(crate) mod agent_panel_preferences;
 pub(crate) mod agent_rail_view;
@@ -89,13 +88,6 @@ impl SettingsStore {
             workbench_layout::backup_before_migrate(&connection, path)?;
         {
             let migration = connection.transaction().db()?;
-            migration.script(
-                "CREATE TABLE IF NOT EXISTS session_access_mode (
-                   singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-                   mode TEXT NOT NULL CHECK (mode IN ('readOnly', 'ask', 'workspaceWrite'))
-                 ) STRICT;",
-            )?;
-            access::migrate(&migration)?;
             chat_access::migrate(&migration)?;
             turn_access::migrate(&migration)?;
             if user_version < SETTINGS_SCHEMA_VERSION

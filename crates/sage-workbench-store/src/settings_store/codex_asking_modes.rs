@@ -54,12 +54,7 @@ impl SettingsStore {
                 self.set_chat_access(&current.session_id, SessionAccessMode::ReadOnly, now)?;
             }
         }
-        self.lock().script(
-            "BEGIN;
-                 DELETE FROM binding_access_modes
-                   WHERE binding_id='codex-app-server' AND mode IN ('ask','acceptEdits','auto');
-                 CREATE TABLE codex_asking_modes_settled (singleton INTEGER) STRICT;
-                 COMMIT;",
-        )
+        self.lock()
+            .script("CREATE TABLE codex_asking_modes_settled (singleton INTEGER) STRICT;")
     }
 }

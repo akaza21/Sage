@@ -77,7 +77,7 @@
 - **Thinking / Effort Levels (`reasoning` + `thinkingLevelMap` + `--thinking` launch flag):**
   - `probe.rs` + `translator/payload.rs` compute exact per-model `effort_levels` from each model's `reasoning` boolean and `thinkingLevelMap` (matching Pi's `getSupportedThinkingLevels`, so models without `xhigh` or `max` never advertise invalid levels).
   - Launch selection binds via `sage_binding_pi::launch_effort_option` + `--thinking <level>` (`native_runtime.rs`), and live session rediscovery runs after `get_state` and `set_model` while marking `pi.thinking` unreported until ready (note: Pi has no separate "default" thinking value once a level is set, so returning to "Default" keeps the session's current level).
-- **Access Modes:** Pi has no modes of its own. `bridge/extension.mjs` sends each edit, command and extension tool to Sage, and Sage decides in Rust. Without the bridge only Read-only is offered. New chats start in Read-only, and Full access needs its confirmation.
+- **Access Modes:** Pi has no modes of its own. `bridge/extension.mjs` sends each edit, command and extension tool to Sage, and Sage decides in Rust. Without the bridge only Read-only is offered. New chats start in Read-only unless Settings > Harnesses says otherwise, and Full access needs its confirmation.
 
 | Mode | Edits in the workspace | Commands | Extension tools |
 |---|---|---|---|

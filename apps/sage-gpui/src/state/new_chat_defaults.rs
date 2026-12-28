@@ -34,6 +34,7 @@ impl WorkbenchState {
                 self.apply_default_agent_to_active_untouched_draft();
             }
         } else if keeps_unsaved {
+            self.remember_shown_default(&key);
             self.insert_chat_selection(key, shown);
         }
         cx.notify();

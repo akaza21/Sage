@@ -14,8 +14,8 @@ text_enum! {
         Plan => "plan",
         /// The harness approves actions it judges safe and asks about the rest.
         Auto => "auto",
-        /// Every action runs without asking. Granted per chat session after an
-        /// explicit confirmation; never a stored default.
+        /// Every action runs without asking. The person confirms it, for one chat or as a
+        /// harness's access for new chats.
         FullAccess => "fullAccess",
     }
 }
@@ -33,7 +33,7 @@ impl SessionAccessMode {
         }
     }
 
-    /// A mode requiring confirmation cannot be a stored default: it would reach every new chat without that confirmation.
+    /// A harness's own default never requires a confirmation: it would reach every new chat without one.
     pub fn is_default_eligible(self) -> bool {
         !self.needs_confirmation()
     }

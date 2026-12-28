@@ -64,7 +64,7 @@ impl SettingsView {
                 .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
         }
         self.active_section = section;
-        self.confirm_delete = None;
+        self.confirming = None;
         self.editing_pinned_app_id = None;
         self.sync_resources_auto_poll(cx);
         match section {
