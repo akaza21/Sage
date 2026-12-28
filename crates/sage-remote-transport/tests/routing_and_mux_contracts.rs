@@ -285,10 +285,7 @@ fn session_mux_enforces_64_in_flight_cap_askpass_token_and_config_discovery_caps
         let overflow = sess
             .call("c1", HostRequest::ProbeQuota { harness_id: None })
             .await;
-        assert!(matches!(
-            overflow,
-            Err(HostRpcError::CapacityExceeded { .. })
-        ));
+        assert!(matches!(overflow, Err(HostRpcError::HostBusy { .. })));
         sess.shutdown();
         for t in tasks {
             let _ = t.await;
