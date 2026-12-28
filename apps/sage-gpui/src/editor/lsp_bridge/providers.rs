@@ -31,6 +31,7 @@ use crate::state::WorkbenchState;
 use crate::ui::toast;
 
 const NO_CODE_ACTIONS: &str = "No code actions here.";
+const CODE_ACTIONS_FAILED: &str = "Code actions didn't load. Try again.";
 
 pub(crate) fn attach_lsp_providers(
     lsp: &mut Lsp,
@@ -242,7 +243,7 @@ impl SageLspProvider {
         st: &Entity<EditorState>,
         r: ByteRange<usize>,
         cx: &mut App,
-    ) -> Task<Result<Vec<CodeAction>>> {
+    ) -> Task<Result<Option<Vec<CodeAction>>>> {
         let text = st.read(cx).text().clone();
         let lr = Range::new(
             offset_to_utf16_position(&text, r.start),
@@ -262,21 +263,20 @@ impl SageLspProvider {
         lsp_call!(
             self,
             text.len(),
-            Vec::new(),
+            None,
             cx,
             |m, ws, id, fp, c| m.code_action(ws, id, fp, lr, diags, Some(&c)),
-            |items: Option<Vec<CodeActionOrCommand>>| items
-                .into_iter()
-                .flatten()
-                .filter_map(|i| match i {
-                    CodeActionOrCommand::CodeAction(a) => Some(a),
-                    _ => None,
-                })
-                .filter(|a| {
-                    let edits = a.edit.as_ref().map(|edit| edits_for_uri(edit, &uri));
-                    a.disabled.is_none() && edits.is_some_and(|edits| !edits.is_empty())
-                })
-                .collect()
+            |items: Option<Vec<CodeActionOrCommand>>| {
+                let actions = items.into_iter().flatten().filter_map(|item| match item {
+                    CodeActionOrCommand::CodeAction(action) => Some(action),
+                    CodeActionOrCommand::Command(_) => None,
+                });
+                let usable = actions.filter(|action| {
+                    let edits = action.edit.as_ref().map(|edit| edits_for_uri(edit, &uri));
+                    action.disabled.is_none() && edits.is_some_and(|edits| !edits.is_empty())
+                });
+                Some(usable.collect())
+            }
         )
     }
 }
@@ -295,12 +295,15 @@ impl CodeActionProvider for SageLspProvider {
         let found = self.find_code_actions(&st, r, cx);
         cx.spawn(async move |cx| {
             let found = found.await;
-            if found.as_ref().map_or(true, Vec::is_empty)
-                && let Some(state) = state.upgrade()
-            {
-                cx.update(|cx| toast(&state, NO_CODE_ACTIONS, false, cx));
+            let answer = match &found {
+                Ok(Some(actions)) if actions.is_empty() => Some((NO_CODE_ACTIONS, false)),
+                Ok(Some(_)) => None,
+                Ok(None) | Err(_) => Some((CODE_ACTIONS_FAILED, true)),
+            };
+            if let Some(((words, is_error), state)) = answer.zip(state.upgrade()) {
+                cx.update(|cx| toast(&state, words, is_error, cx));
             }
-            found
+            found.map(Option::unwrap_or_default)
         })
     }
     fn perform_code_action(

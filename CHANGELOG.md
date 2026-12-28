@@ -136,6 +136,12 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- An unsent message keeps the keyboard when you come back to a chat that waits for a permission, also when it is only a picture. Before, `Enter` could allow the request.
+- A permission card always names the place of a file outside the project, also when the agent's title already holds the file's name.
+- A deleted file inside the project is no longer called "outside the project" on Windows when the agent writes its path in the long `\\?\` form.
+- After a list on a web page closes, the page shows the change at once, and a key pressed right away reaches the page and not the closing list.
+- `Ctrl+.` in the Editor says so when the code actions didn't load. Before, it said that there are none.
+- On the Threads board, the Peek button no longer covers the end of a long project name on a card without a host name.
 - After a cancelled voice download, the button shows only what is left to load, and Delete removes the loaded part.
 - Pressing the microphone no longer freezes Sage while a voice model folder on a network drive does not answer.
 - Voice dictation can be downloaded again: the version Sage asked for no longer exists on Hugging Face. The new Parakeet v3 files are also more accurate and answer faster. If you already have the voice models, download them once more in Settings > Voice.

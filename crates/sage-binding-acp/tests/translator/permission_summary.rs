@@ -204,13 +204,26 @@ fn shell_permission_includes_sanitized_cwd_when_provided() {
 
 #[test]
 fn an_edit_permission_shows_the_lines_that_change() {
-    let (mut translator, _) = started(json!({"title": "File a.txt", "kind": "edit"}));
-    let asked = ask(
-        &mut translator,
-        json!({"toolCallId": "tool-1", "title": "File a.txt", "kind": "edit", "content": [
-            {"type": "diff", "path": "/w/a.txt", "oldText": "one\ntwo\n",
-                "newText": "one\nTOKEN=hunter2hunter2\n"}]}),
-        json!([{"optionId": "allow-once", "name": "Yes", "kind": "allow_once"}]),
-    );
-    assert_eq!(summary_of(&asked), "File a.txt\n one\n-two\n+[redacted]");
+    for (path, named) in [
+        ("/w/a.txt", "File a.txt"),
+        ("a.txt", "File a.txt"),
+        ("/other/a.txt", "File a.txt\n/other/a.txt"),
+        ("/w/../a.txt", "File a.txt\n[redacted]"),
+    ] {
+        let (mut translator, _) = started(json!({"title": "File a.txt", "kind": "edit"}));
+        let asked = translator.translate_permission_request_value_with_roots(
+            json!({"jsonrpc": "2.0", "id": 7, "method": "session/request_permission", "params": {
+                "sessionId": "session-1",
+                "toolCall": {"toolCallId": "tool-1", "title": "File a.txt", "kind": "edit", "content": [
+                    {"type": "diff", "path": path, "oldText": "one\ntwo\n",
+                        "newText": "one\nTOKEN=hunter2hunter2\n"}]},
+                "options": [{"optionId": "allow-once", "name": "Yes", "kind": "allow_once"}]
+            }}),
+            &[std::path::Path::new("/w")],
+        );
+        assert_eq!(
+            summary_of(&payloads(asked.unwrap())),
+            format!("{named}\n one\n-two\n+[redacted]")
+        );
+    }
 }

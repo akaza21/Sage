@@ -22,17 +22,16 @@ impl ChromiumSession {
         )
     }
 
-    pub(super) fn finish_closing_picker(&mut self) {
+    pub(super) fn finish_closing_picker(&mut self) -> Result<Option<FrameSnapshot>, CdpError> {
         let is_closing = |ask: &mut PickerAsk| ask.step == PickerStep::Answer;
         let Some(ask) = self.picker_ask.take_if(is_closing) else {
-            return;
+            return Ok(None);
         };
         let reply = ask.reply.recv_timeout(PAGE_ANSWER_TIMEOUT);
         self.bus.forget_reply(ask.id);
-        if let Ok(Ok(is_open)) = reply
-            && is_open["result"]["value"] == true
-        {
-            let _ = self.close_field();
+        match reply {
+            Ok(Ok(is_open)) if is_open["result"]["value"] == true => self.close_field(),
+            _ => Ok(None),
         }
     }
 

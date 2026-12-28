@@ -12,6 +12,7 @@ pub use exact::{
     sanitize_permission_command_with_roots, sanitize_permission_cwd,
 };
 
+pub use path_check::is_admitted_workspace_path;
 use sage_acp_protocol::contract::{ContractError, SafeText};
 pub use set_aside::hide_piped_secrets;
 use token_redaction::redact_tokens;

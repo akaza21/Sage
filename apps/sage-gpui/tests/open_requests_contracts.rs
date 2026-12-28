@@ -3139,6 +3139,11 @@ fn a_request_has_the_keyboard_again_after_a_visit_to_the_editor(cx: &mut TestApp
     vcx.simulate_click(composer, Modifiers::none());
     vcx.simulate_input("next");
     for (asked_meanwhile, draft) in [(false, "next!"), (true, "next!!")] {
+        if !asked_meanwhile {
+            let card = vcx.debug_bounds("perm-opt-allow-selected").expect("card");
+            let beside_the_answers = gpui::point(card.left() + px(4.0), card.top() - px(8.0));
+            vcx.simulate_click(beside_the_answers, Modifiers::none());
+        }
         vcx.simulate_keystrokes(label("cmd-3", "ctrl-3"));
         settle(vcx);
         if asked_meanwhile {

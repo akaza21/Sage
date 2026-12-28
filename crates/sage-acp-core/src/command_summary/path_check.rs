@@ -95,7 +95,7 @@ pub(super) fn is_safe_explicit_path(candidate: &str) -> bool {
     parse_without_credentials(candidate).is_some_and(|path| !has_sensitive_segment(&path))
 }
 
-pub(super) fn is_admitted_workspace_path(candidate: &str, workspace_roots: &[&Path]) -> bool {
+pub fn is_admitted_workspace_path(candidate: &str, workspace_roots: &[&Path]) -> bool {
     parse_without_credentials(candidate)
         .is_some_and(|path| path.below_any(workspace_roots).is_some())
 }

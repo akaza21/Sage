@@ -86,15 +86,13 @@ fn deleted_display_path_is_root_scoped_without_requiring_the_leaf_to_exist() {
     let mapper = NativeResourceMapper::new([root("root-one", project.clone())]).unwrap();
     let deleted = project.join("src/deleted.md");
     let deleted_path = native(&deleted);
-    #[cfg(windows)]
-    let deleted_path = deleted_path
-        .strip_prefix("\\\\?\\")
-        .unwrap_or(&deleted_path)
-        .to_owned();
+    let short = deleted_path.strip_prefix("\\\\?\\");
 
-    let display = mapper.try_map_missing_display(&deleted_path).unwrap();
-    assert_eq!(display.root_id.as_str(), "root-one");
-    assert_eq!(display.relative_path.as_str(), "src/deleted.md");
+    for spelling in [deleted_path.as_str(), short.unwrap_or(&deleted_path)] {
+        let display = mapper.try_map_missing_display(spelling).unwrap();
+        assert_eq!(display.root_id.as_str(), "root-one");
+        assert_eq!(display.relative_path.as_str(), "src/deleted.md");
+    }
     assert_eq!(
         mapper.try_map_existing(&native(&deleted)),
         Err(ResourceMapError::PathMissing)

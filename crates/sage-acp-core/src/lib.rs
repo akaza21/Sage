@@ -119,9 +119,10 @@ pub use command_list::{
 };
 pub use command_summary::{
     CommandSummaryError, collapse_windows_path_backslashes, command_with_note,
-    escape_hidden_format, hide_piped_secrets, is_hidden_format, rewrite_workspace_command_paths,
-    sanitize_command_summary_with_roots, sanitize_permission_command_with_cwd,
-    sanitize_permission_command_with_roots, sanitize_permission_cwd,
+    escape_hidden_format, hide_piped_secrets, is_admitted_workspace_path, is_hidden_format,
+    rewrite_workspace_command_paths, sanitize_command_summary_with_roots,
+    sanitize_permission_command_with_cwd, sanitize_permission_command_with_roots,
+    sanitize_permission_cwd,
 };
 pub use config_channel::{ChoiceRecorder, ConfigChannel, ConfigChannelError, SnapshotRecorder};
 pub use custom_agent::{CustomAcpAgent, MAX_CUSTOM_ACP_AGENTS, custom_acp_id, custom_acp_number};

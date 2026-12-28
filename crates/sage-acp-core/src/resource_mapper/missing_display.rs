@@ -20,12 +20,7 @@ impl NativeResourceMapper {
             return Err(ResourceMapError::PathNotCanonical);
         }
         #[cfg(windows)]
-        let supplied = {
-            if absolute_path.starts_with("\\\\") || absolute_path.starts_with("//") {
-                return Err(ResourceMapError::PathNotCanonical);
-            }
-            super::windows_comparison_spelling(absolute_path)
-        };
+        let supplied = super::windows_comparison_spelling(absolute_path);
         #[cfg(not(windows))]
         let supplied = absolute_path.to_owned();
 
