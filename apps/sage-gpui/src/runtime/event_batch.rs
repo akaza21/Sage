@@ -116,6 +116,7 @@ fn replaced_by_newer(event: &BackendEvent) -> Option<[Option<String>; 2]> {
         | BackendEvent::VoiceDownloadFinished(_)
         | BackendEvent::VoiceDictationEvent { .. }
         | BackendEvent::VoiceDictationEnded { .. }
+        | BackendEvent::VoiceModelMissing { .. }
         | BackendEvent::SteerAccepted { .. }
         | BackendEvent::SteerFallback { .. }
         | BackendEvent::SendFailed { .. }

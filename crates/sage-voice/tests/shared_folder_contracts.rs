@@ -59,3 +59,20 @@ fn delete_removes_the_own_copy_and_never_touches_the_shared_folder() {
     delete_unused_engine(&without_folder).unwrap();
     assert!(!paths.runtime_dir().exists());
 }
+
+#[test]
+fn a_kept_part_is_not_offered_for_download_again() {
+    let dir = TestTempDir::new("sage-voice-kept-part");
+    let paths = VoicePaths::new(dir.join("voice"), None);
+    let ort = sage_voice::current_ort_runtime_spec().expect("voice runs on this platform");
+    let whole = paths.remaining_download_bytes(ort, &COHERE_NANO);
+    assert_eq!(whole, paths.missing_download_bytes(ort, &COHERE_NANO));
+
+    fs::create_dir_all(paths.temp_dir()).unwrap();
+    let file = &COHERE_NANO.files[0];
+    let part = format!("{}.{}.part", file.filename, &file.sha256[..12]);
+    fs::write(paths.temp_dir().join(part), [0; 1000]).unwrap();
+    let left = paths.remaining_download_bytes(ort, &COHERE_NANO);
+    assert_eq!(left, whole - 1000);
+    assert!(paths.has_own_files(&COHERE_NANO), "it can be deleted");
+}

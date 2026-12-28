@@ -38,9 +38,9 @@ impl VoiceModelStatus {
             model,
             is_ready: paths.is_ready_fast(ort, &model),
             has_all_files: used.is_some(),
-            has_own_files: own.exists(),
+            has_own_files: paths.has_own_files(&model),
             is_from_folder: used.is_some_and(|used| used != own),
-            download_bytes: paths.missing_download_bytes(ort, &model),
+            download_bytes: paths.remaining_download_bytes(ort, &model),
         }
     }
 }

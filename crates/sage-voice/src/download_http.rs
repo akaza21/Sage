@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-use crate::manifest::is_allowed_download_host;
+use crate::manifest::{file_len, is_allowed_download_host};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -92,14 +92,14 @@ pub(crate) fn fetch_part(
     on_progress: &mut impl FnMut(VoiceDownloadProgress),
 ) -> Result<(), String> {
     let mut pauses = PAUSES.into_iter();
-    let mut most = part_len(part_path);
+    let mut most = file_len(part_path);
     loop {
         let message = match fetch_once(part, part_path, transfer, on_progress) {
             Ok(()) => return Ok(()),
             Err(Failure::Lasting(message)) => return Err(message),
             Err(Failure::MayPass(message)) => message,
         };
-        let have = part_len(part_path);
+        let have = file_len(part_path);
         if have > most {
             most = have;
             pauses = PAUSES.into_iter();
@@ -117,17 +117,13 @@ pub(crate) fn fetch_part(
     }
 }
 
-fn part_len(path: &Path) -> u64 {
-    fs::metadata(path).map_or(0, |meta| meta.len())
-}
-
 fn fetch_once(
     part: &RemotePart<'_>,
     part_path: &Path,
     transfer: &Transfer<'_>,
     on_progress: &mut impl FnMut(VoiceDownloadProgress),
 ) -> Result<(), Failure> {
-    let mut existing = part_len(part_path);
+    let mut existing = file_len(part_path);
     if existing > part.bytes {
         let _ = fs::remove_file(part_path);
         existing = 0;

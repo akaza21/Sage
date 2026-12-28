@@ -397,11 +397,15 @@ impl WorkbenchState {
     }
 
     fn ensure_voice_models_ready(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.runtime.voice_is_ready() {
-            return true;
+        let may_start = self.runtime.voice_may_start();
+        if !may_start {
+            self.show_missing_voice_models(cx);
         }
+        may_start
+    }
+
+    pub(super) fn show_missing_voice_models(&mut self, cx: &mut Context<Self>) {
         self.push_toast(MISSING_VOICE_MODELS_TOAST, false);
         self.open_settings_section(SettingsSection::Voice, cx);
-        false
     }
 }
