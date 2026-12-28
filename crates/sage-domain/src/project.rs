@@ -23,6 +23,8 @@ pub struct AgentRailChat {
     pub finished_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_binding_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_chat_id: Option<String>,
     /// Number of non-settled Sage-run child sub-agents currently owned by this parent chat.
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub active_subagent_count: u32,
@@ -41,6 +43,8 @@ pub struct ProjectListItem {
     pub parent_path: Option<String>,
     pub root_count: u32,
     pub last_opened_at: i64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub worktree_deleted: bool,
     #[serde(default)]
     pub rail_chats: Vec<AgentRailChat>,
     #[serde(default)]

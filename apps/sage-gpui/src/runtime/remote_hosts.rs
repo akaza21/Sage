@@ -119,7 +119,7 @@ impl BackendRuntime {
     }
 
     pub fn delete_remote_host(&self, host_id: &str) -> AppResult<()> {
-        let _ = self.disconnect_remote_host(host_id);
+        let _ = self.disconnect_and_end_terminals(host_id);
         if let Ok(iid) = HostInstanceId::parse(host_id) {
             let _ = CredentialStore::in_dir(cred_store_dir(self.profile_dir())).delete(iid);
             lock(&self.inner.remote_hosts.project_hosts).retain(|_, owner| *owner != iid);

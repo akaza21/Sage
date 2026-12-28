@@ -155,8 +155,8 @@ fn push_prose_with_raw_svgs(
 ) {
     let text = std::mem::take(prose);
     let push_prose = |segments: &mut Vec<MarkdownSegment>, text: &str| {
-        if !text.trim().is_empty() {
-            segments.push(MarkdownSegment::Prose(text.to_owned()));
+        if !text.trim().is_empty() || matches!(segments.last(), Some(MarkdownSegment::Prose(_))) {
+            push_or_merge_prose(segments, text.to_owned());
         }
     };
     let lower = text.to_ascii_lowercase();

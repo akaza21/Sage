@@ -87,6 +87,7 @@ impl LocalHostEngine {
             .database()
             .project_snapshot_with_catalog(self.guest_project(), &self.inner.harnesses)?;
         self.list_archived_threads(&mut snapshot)?;
+        self.mark_deleted_worktrees(&mut snapshot.projects)?;
         Ok(snapshot)
     }
 
@@ -101,6 +102,7 @@ impl LocalHostEngine {
 
     pub fn create_project(&self, folder: &Path) -> AppResult<BootstrapSnapshot> {
         if let Some(project_id) = self.project_of_folder(folder)? {
+            self.settings().forget_deleted_worktree(&project_id)?;
             return self.switch_project(&project_id);
         }
         self.change_projects(|database| database.create_project_from_root(folder))?;

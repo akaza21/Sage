@@ -425,6 +425,11 @@ fn path_admission_keeps_edits_inside_the_workspace() {
         fixture.save("held.txt").unwrap();
         holding.join().unwrap();
         assert_eq!(fs::read_to_string(&held_path).unwrap(), "again\n");
+        let locked = fs::File::open(&held_path).unwrap();
+        locked.lock().unwrap();
+        let holding = let_go_soon(locked);
+        assert_eq!(fixture.open("held.txt").unwrap().buffer.content, "again\n");
+        holding.join().unwrap();
         fixture.assert_no_temps();
     }
     assert_eq!(fs::read_to_string(outside_path).unwrap(), "unchanged");

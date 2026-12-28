@@ -323,6 +323,7 @@ fn surface_host_switchers_grouping_and_saved_view_contracts(cx: &mut TestAppCont
                     parent_path: None,
                     root_count: 1,
                     last_opened_at: 2_000,
+                    worktree_deleted: false,
                     rail_chats: vec![AgentRailChat {
                         id: "rem-chat-1".into(),
                         title: "Remote Build".into(),
@@ -333,6 +334,7 @@ fn surface_host_switchers_grouping_and_saved_view_contracts(cx: &mut TestAppCont
                         finished_at: Some(2_000),
                         last_binding_id: None,
                         active_subagent_count: 0,
+                        parent_chat_id: None,
                     }],
                     rail_archived: Vec::new(),
                 }],
@@ -743,6 +745,7 @@ fn connected_remote_prompt_permission_and_browser_mcp_contracts(cx: &mut TestApp
                 parent_path: None,
                 root_count: 1,
                 last_opened_at: 1000,
+                worktree_deleted: false,
                 rail_chats: vec![AgentRailChat {
                     id: "rem-c1".into(),
                     title: "Remote Chat".into(),
@@ -753,6 +756,7 @@ fn connected_remote_prompt_permission_and_browser_mcp_contracts(cx: &mut TestApp
                     finished_at: None,
                     last_binding_id: Some("codex-acp".into()),
                     active_subagent_count: 0,
+                    parent_chat_id: None,
                 }],
                 rail_archived: Vec::new(),
             }],
@@ -1056,7 +1060,7 @@ fn two_computers(remote_agents: &[HarnessDefinition]) -> TwoComputers {
 
     let iid = HostInstanceId::new();
     let rec = sample_record(iid, "Linux box");
-    rt.upsert_remote_host(rec.clone()).unwrap();
+    rt.upsert_remote_host(rec).unwrap();
     let recorded = Arc::new(Mutex::new(Vec::new()));
     let snap = ResyncSnapshot {
         bootstrap: far.bootstrap().unwrap(),
@@ -1070,19 +1074,7 @@ fn two_computers(remote_agents: &[HarnessDefinition]) -> TwoComputers {
     };
     let online = watch::Sender::new(true);
     let failing_reads = Arc::<AtomicUsize>::default();
-    let conn = Arc::new(MockRemoteConnector {
-        host_id: iid,
-        recorded: Arc::clone(&recorded),
-        snap: snap.clone(),
-        active_tabs: Arc::default(),
-        engine: Some(far.engine().clone()),
-        failing_reads: Arc::clone(&failing_reads),
-        online: online.clone(),
-    });
-    rt.tokio_handle()
-        .block_on(rt.connect_test_remote_session(rec, conn))
-        .unwrap();
-    TwoComputers {
+    let computers = TwoComputers {
         rt,
         far,
         iid,
@@ -1095,6 +1087,26 @@ fn two_computers(remote_agents: &[HarnessDefinition]) -> TwoComputers {
         online,
         failing_reads,
         _guards: guards,
+    };
+    computers.connect_again();
+    computers
+}
+
+impl TwoComputers {
+    fn connect_again(&self) {
+        self.online.send_replace(true);
+        let conn = Arc::new(MockRemoteConnector {
+            host_id: self.iid,
+            recorded: Arc::clone(&self.recorded),
+            snap: self.snap.clone(),
+            active_tabs: Arc::default(),
+            engine: Some(self.far.engine().clone()),
+            failing_reads: Arc::clone(&self.failing_reads),
+            online: self.online.clone(),
+        });
+        let record = sample_record(self.iid, "Linux box");
+        let connected = self.rt.connect_test_remote_session(record, conn);
+        self.rt.tokio_handle().block_on(connected).unwrap();
     }
 }
 
@@ -1957,6 +1969,61 @@ fn a_computer_where_sage_is_open_says_so_while_sage_keeps_trying() {
 }
 
 #[gpui::test]
+fn an_open_side_thread_there_stays_in_its_thread(cx: &mut TestAppContext) {
+    cx.background_executor.allow_parking();
+    let computers = two_computers(&[]);
+    let (rt, iid) = (&computers.rt, computers.iid);
+    let (project, main) = (&computers.far_project, &computers.chat);
+    let side = computers.far.create_side_thread(project, main).unwrap();
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    state.update(cx, |s, cx| s.switch_host(HostId::Remote(iid), cx));
+    let is_beside_its_main = |s: &WorkbenchState| {
+        let row = s.thread_of_chat(main);
+        let beside = row.is_some_and(|row| row.side_chats.iter().any(|it| it.chat_id == side));
+        beside
+            && s.thread_of_chat(&side)
+                .is_none_or(|row| row.thread.thread_id == *main)
+    };
+    wait_for(cx, &state, "the side thread there", is_beside_its_main);
+    let id = iid.to_string();
+    wait_for(cx, &state, "the threads are kept", |_| {
+        let kept = rt.settings().remote_host_threads(&id).unwrap();
+        kept.iter().any(|thread| thread.thread_id == side)
+    });
+    rt.disconnect_remote_host(&id).unwrap();
+    let restarted = cx.new(|_| WorkbenchState::new(rt.clone()));
+    restarted.read_with(cx, |s, _| {
+        let rows = &s.hosts.cached_threads[&iid];
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].side_chats[0].chat_id, side);
+    });
+}
+
+#[gpui::test]
+fn one_notice_answers_a_click_on_a_project_of_a_disconnected_computer(cx: &mut TestAppContext) {
+    cx.background_executor.allow_parking();
+    let computers = two_computers(&[]);
+    let (rt, iid) = (&computers.rt, computers.iid);
+    let id = iid.to_string();
+    rt.disconnect_remote_host(&id).unwrap();
+    rt.fail_test_host(
+        &id,
+        HostConnectError::HelperInTheWay(HelperInTheWay::AppOpen),
+    );
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    state.update(cx, |s, cx| {
+        s.cache_remote_bootstrap(iid, &computers.snap.bootstrap);
+        s.switch_host(HostId::Remote(iid), cx);
+        s.open_project_in_agent_async(&computers.far_project, cx);
+    });
+    wait_for(cx, &state, "an answer", |s| !s.toasts.is_empty());
+    state.read_with(cx, |s, _| {
+        let said: Vec<_> = s.toasts.iter().map(|toast| &toast.message).collect();
+        assert_eq!(said.len(), 1, "{said:?}");
+    });
+}
+
+#[gpui::test]
 fn projects_of_a_disconnected_computer_never_run_here(cx: &mut TestAppContext) {
     cx.background_executor.allow_parking();
     let plain = "The remote host is not connected. Connect it, then try again.";
@@ -2317,7 +2384,18 @@ fn a_terminal_there_says_when_the_connection_is_lost_and_when_it_has_ended(
     wait_until("term-starting-state", false);
     computers.online.send_replace(false);
     wait_until("term-not-connected", true);
-    rt.disconnect_remote_host(&iid.to_string()).unwrap();
+    let id = iid.to_string();
+    rt.disconnect_remote_host(&id).unwrap();
+    wait_until("term-process-exited", false);
+    wait_until("term-not-connected", true);
+    computers.connect_again();
+    wait_until("term-not-connected", false);
+    wait_until("term-process-exited", false);
+    let engine = computers.far.engine();
+    assert_eq!(engine.active_pty_count(), 1, "the same shell goes on");
+    engine.close_all_remote_terminals();
+    rt.disconnect_remote_host(&id).unwrap();
+    computers.connect_again();
     wait_until("term-process-exited", true);
 }
 

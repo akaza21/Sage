@@ -1,7 +1,6 @@
 use std::{ffi::OsString, path::Path};
 
 use super::{
-    admission::SDK_ARGS,
     fork::{Fork, ForkCopy},
     transcript,
 };
@@ -43,15 +42,6 @@ impl SessionLaunch {
     }
 
     pub(super) fn args(&self, config: Option<&Path>) -> Result<Vec<OsString>, AdapterRuntimeError> {
-        let mut args: Vec<OsString> = SDK_ARGS.iter().map(OsString::from).collect();
-        args.extend(self.session_args(config)?);
-        Ok(args)
-    }
-
-    pub(super) fn session_args(
-        &self,
-        config: Option<&Path>,
-    ) -> Result<Vec<OsString>, AdapterRuntimeError> {
         let mut args: Vec<OsString> = if self.resume {
             self.resume_args(config)?
         } else {

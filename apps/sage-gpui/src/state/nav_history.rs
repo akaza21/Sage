@@ -87,6 +87,9 @@ impl WorkbenchState {
             s.hovered_rail_pinned_app = None;
             s.set_window_mode(WorkbenchWindowMode::Surface, cx);
         });
+        if page == SurfacePage::Projects {
+            self.schedule_rail_refresh(cx);
+        }
         cx.notify();
     }
 

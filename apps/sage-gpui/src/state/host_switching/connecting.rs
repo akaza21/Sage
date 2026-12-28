@@ -57,6 +57,9 @@ impl WorkbenchState {
         );
         let is_wanted_now = earlier_tries == 0;
         let may_ask = is_wanted_now || !was_in_the_way;
+        if is_wanted_now {
+            self.hosts.asked_to_connect.insert(host_key.clone());
+        }
         self.runtime.mark_host_connecting(&host_key);
         self.refresh_host_registry();
         self.hosts.hosts_revision = self.hosts.hosts_revision.wrapping_add(1);
@@ -67,6 +70,9 @@ impl WorkbenchState {
                 .connect_remote_host(&host_key, may_ask, is_wanted_now)
                 .await;
             let _ = this.update(cx, |s, cx| {
+                if is_wanted_now {
+                    s.hosts.asked_to_connect.remove(&host_key);
+                }
                 s.refresh_host_registry();
                 let chosen = &mut s.hosts.chosen_when_ready;
                 let state = s.runtime.host_connection_state(&host_key);

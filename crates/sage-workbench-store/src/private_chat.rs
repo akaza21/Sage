@@ -282,7 +282,8 @@ pub(crate) fn list(database: &Database) -> AppResult<Vec<ProjectListItem>> {
         EXISTS(SELECT 1 FROM chat_tabs WHERE chat_id=c.id), {}, {},
         COALESCE((SELECT COUNT(*) FROM delegated_subthreads ds
             WHERE ds.project_id=c.project_id AND ds.parent_chat_id=c.id
-            AND ds.lifecycle IN ('queued','starting','running','waiting')),0)
+            AND ds.lifecycle IN ('queued','starting','running','waiting')),0),
+        json_extract(w.metadata_json,'$.parentChatId')
         FROM projects p JOIN chats c ON c.project_id=p.id
         JOIN {} owned ON owned.project_id=p.id AND owned.id=c.id
         LEFT JOIN workbench_tabs w ON w.id=c.id
@@ -304,6 +305,7 @@ pub(crate) fn list(database: &Database) -> AppResult<Vec<ProjectListItem>> {
                 root_count: 1,
                 parent_path: None,
                 last_opened_at: row.get(1)?,
+                worktree_deleted: false,
                 rail_chats: if attached {
                     vec![sage_domain::project::AgentRailChat {
                         id: chat_id.clone(),
@@ -315,6 +317,7 @@ pub(crate) fn list(database: &Database) -> AppResult<Vec<ProjectListItem>> {
                         finished_at: row.get(9)?,
                         last_binding_id: row.get(10)?,
                         active_subagent_count: row.get::<_, i64>(11)?.max(0) as u32,
+                        parent_chat_id: row.get(12)?,
                     }]
                 } else {
                     vec![]

@@ -4,7 +4,9 @@ use serde_json::{Map, Value, json};
 
 use sage_acp_core::{MessageFields, admit_browse_url};
 use sage_acp_protocol::access_mode::SessionAccessMode;
-use sage_acp_protocol::intent::{NormalizedPayload, ToolCategory, user_input::UserInputRequest};
+use sage_acp_protocol::intent::{
+    NormalizedPayload, PermissionOptionKind, ToolCategory, user_input::UserInputRequest,
+};
 use sage_core::limits::LIMITS;
 
 use super::super::CODEX_BROWSE_TOOL_NAME;
@@ -53,6 +55,12 @@ pub(super) fn server_request(
     };
     let always_allow_scopes = super::super::state::always::session_scope(method);
     let offered = offered_approval_kinds(params, !always_allow_scopes.is_empty());
+    if offered.contains(&PermissionOptionKind::AllowOnce)
+        && approval_text::accepts_itself(adapter, method, params)
+    {
+        let bytes = reply(id, "result", json!({"decision": "accept"}))?;
+        return Ok(IncomingEvent::HostToolReply { bytes }.into());
+    }
     let requested_permissions = (method == "item/permissions/requestApproval")
         .then(|| params.get("permissions").cloned())
         .flatten();
@@ -155,11 +163,8 @@ pub(super) mod approval_text;
 mod elicitation;
 pub(super) mod user_input;
 
-fn offered_approval_kinds(
-    params: &Map<String, Value>,
-    always: bool,
-) -> Vec<sage_acp_protocol::intent::PermissionOptionKind> {
-    use sage_acp_protocol::intent::PermissionOptionKind::{AllowAlways, AllowOnce, RejectOnce};
+fn offered_approval_kinds(params: &Map<String, Value>, always: bool) -> Vec<PermissionOptionKind> {
+    use PermissionOptionKind::{AllowAlways, AllowOnce, RejectOnce};
     let decisions = params.list("availableDecisions");
     if decisions.is_some_and(|decisions| !decisions.iter().any(|decision| decision == "accept")) {
         vec![RejectOnce]

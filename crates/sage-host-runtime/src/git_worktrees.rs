@@ -9,6 +9,7 @@ use sage_acp_core::ChatRuntimeRelease;
 use sage_acp_protocol::contract::SageProjectId;
 use sage_acp_store::{list_threads, load_thread_members};
 use sage_core::error::{AppError, AppResult};
+use sage_domain::project::ProjectListItem;
 use sage_domain::resource::ResourceRef;
 use sage_git::worktrees::{
     RemovedWorktree, add_worktree, list_worktrees, refuse_unsaved_work, remove_worktree,
@@ -180,9 +181,42 @@ impl LocalHostEngine {
         }
         let path = shown.worktree.path.clone();
         let _writer = self.git_writer();
-        self.git_side_work(project_id, root_id, |workspace| async move {
+        let removed = self.git_side_work(project_id, root_id, |workspace| async move {
             remove_worktree(&workspace, &path).await
-        })
+        })?;
+        if removed != RemovedWorktree::FilesStay {
+            for project_id in &shown.used_by {
+                if let Err(error) = self.remember_deleted_worktree(project_id) {
+                    tracing::warn!(%error, "a deleted worktree could not be remembered");
+                }
+            }
+        }
+        Ok(removed)
+    }
+
+    fn remember_deleted_worktree(&self, project_id: &str) -> AppResult<()> {
+        if self.database().root_records(project_id)?.len() == 1 {
+            self.settings().remember_deleted_worktree(project_id)?;
+        }
+        Ok(())
+    }
+
+    pub fn project_list(&self) -> AppResult<Vec<ProjectListItem>> {
+        let mut projects = self.database().project_list()?;
+        self.mark_deleted_worktrees(&mut projects)?;
+        Ok(projects)
+    }
+
+    pub(crate) fn mark_deleted_worktrees(&self, projects: &mut [ProjectListItem]) -> AppResult<()> {
+        let deleted = self.settings().deleted_worktrees()?;
+        for project in projects.iter_mut().filter(|it| deleted.contains(&it.id)) {
+            let roots = self.database().root_records(&project.id)?;
+            project.worktree_deleted = roots.iter().all(|root| holds_nothing(&root.absolute_path));
+            if !project.worktree_deleted {
+                self.settings().forget_deleted_worktree(&project.id)?;
+            }
+        }
+        Ok(())
     }
 
     pub fn unsaved_work_in_worktree(&self, shown: &ProjectWorktree) -> Option<String> {
@@ -287,6 +321,12 @@ fn parse_project(project_id: &str) -> AppResult<SageProjectId> {
 
 fn refuse<T>(why: String) -> AppResult<T> {
     Err(AppError::InvalidRequest(why))
+}
+
+fn holds_nothing(folder: &Path) -> bool {
+    folder
+        .read_dir()
+        .map_or(true, |mut files| files.next().is_none())
 }
 
 pub(crate) fn folder_key(folder: &Path) -> PathBuf {

@@ -106,7 +106,24 @@ impl WorkbenchState {
     }
 
     fn lists_thread(&self, thread: &ListedThread) -> bool {
-        !is_untouched_draft(thread) || self.holds_unsent_content(&thread.thread_id)
+        !is_untouched_draft(thread)
+            || self.holds_unsent_content(&thread.thread_id)
+            || self.uses_side_thread_of(&thread.thread_id)
+    }
+
+    fn uses_side_thread_of(&self, thread_id: &str) -> bool {
+        let chats = self
+            .all_known_hosts()
+            .into_iter()
+            .flat_map(|host_id| self.chat_containers_on(host_id))
+            .flat_map(|project| &project.rail_chats);
+        chats
+            .filter(|chat| chat.parent_chat_id.as_deref() == Some(thread_id))
+            .any(|chat| {
+                self.active_chat_id.as_ref() == Some(&chat.id)
+                    || self.is_started_thread(chat)
+                    || self.holds_unsent_content(&chat.id)
+            })
     }
 }
 

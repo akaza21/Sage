@@ -17,6 +17,8 @@ use live::validate_bounds;
 use merge::merge_snapshots;
 pub(crate) use settled::project_settled_children;
 
+const MAX_TRANSCRIPTS: i64 = 128;
+
 #[derive(Clone)]
 pub struct ChildTranscriptScope {
     pub owner: RuntimeOwner,
@@ -150,20 +152,7 @@ fn write_snapshot_in(
     if encoded.len() > MAX_SNAPSHOT_BYTES - 64 {
         return Err(ChildTranscriptStoreError::Capacity);
     }
-    let exists: bool = transaction.one(
-        "SELECT EXISTS(SELECT 1 FROM acp_child_thread_transcripts WHERE native_child_thread_id=?1)",
-        [scope.child_thread_id.as_str()],
-    )?;
-    if !exists {
-        let count: i64 = transaction.one(
-            "SELECT COUNT(*) FROM acp_child_thread_transcripts
-             WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND runtime_epoch=?4",
-            owner_params![scope.owner],
-        )?;
-        if count >= 32 {
-            return Err(ChildTranscriptStoreError::Capacity);
-        }
-    }
+    make_room(transaction, scope)?;
     transaction.execute(
         "INSERT INTO acp_child_thread_transcripts
          (native_child_thread_id,project_id,chat_id,session_id,runtime_epoch,parent_thread_id,
@@ -181,6 +170,31 @@ fn write_snapshot_in(
             stamp,
             advance_epoch
         ],
+    )?;
+    Ok(())
+}
+
+/// Drops the transcripts of the subagents that started first, ended ones before running ones,
+/// so that one more fits the run's limit.
+fn make_room(
+    transaction: &rusqlite::Transaction<'_>,
+    scope: &ChildTranscriptScope,
+) -> Result<(), rusqlite::Error> {
+    let exists: bool = transaction.one(
+        "SELECT EXISTS(SELECT 1 FROM acp_child_thread_transcripts WHERE native_child_thread_id=?1)",
+        [scope.child_thread_id.as_str()],
+    )?;
+    if exists {
+        return Ok(());
+    }
+    transaction.execute(
+        "DELETE FROM acp_child_thread_transcripts WHERE rowid IN (
+           SELECT t.rowid FROM acp_child_thread_transcripts t
+           LEFT JOIN acp_child_thread_states s USING(native_child_thread_id)
+           WHERE t.project_id=?1 AND t.chat_id=?2 AND t.session_id=?3 AND t.runtime_epoch=?4
+           ORDER BY COALESCE(s.state='running',0) DESC, t.rowid DESC
+           LIMIT -1 OFFSET ?5)",
+        owner_params![scope.owner, MAX_TRANSCRIPTS - 1],
     )?;
     Ok(())
 }

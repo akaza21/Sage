@@ -17,6 +17,7 @@ const MAX_ROOT_PATH_BYTES_TOTAL: usize =
 mod content_digest;
 mod diff_context;
 mod missing_display;
+mod write_admission;
 pub use content_digest::{ContentProbe, ContentState};
 pub use diff_context::read_diff_text;
 
@@ -183,6 +184,10 @@ impl ResourceMapper for NativeResourceMapper {
 
     fn map_missing_display(&self, absolute_path: &str) -> Option<SafeResourceRef> {
         self.try_map_missing_display(absolute_path).ok()
+    }
+
+    fn admits_write(&self, absolute_path: &str) -> bool {
+        self.holds_for_writing(absolute_path)
     }
 
     fn read_diff_context(&self, resource: &SafeResourceRef) -> Option<String> {

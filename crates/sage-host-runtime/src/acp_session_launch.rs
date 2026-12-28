@@ -189,6 +189,13 @@ impl LocalHostEngine {
         });
     }
 
+    pub(crate) fn warn_model_not_offered(&self, req: &SendPromptRequest, owner: &RuntimeOwner) {
+        let model = req.model_id.as_deref().unwrap_or_default().trim();
+        self.warn_in_chat(req, owner, |harness| {
+            format!("{harness} does not offer the model \"{model}\" any more, so this chat goes on with the model it has.")
+        });
+    }
+
     fn warn_in_chat(
         &self,
         req: &SendPromptRequest,

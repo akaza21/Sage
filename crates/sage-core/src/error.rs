@@ -149,8 +149,8 @@ pub enum AppError {
     TaskInterrupted(String),
 }
 
-/// `ERROR_SHARING_VIOLATION` and `ERROR_UNABLE_TO_REMOVE_REPLACED`: nothing was changed.
-const IN_USE_ON_WINDOWS: [i32; 2] = [32, 1175];
+/// `ERROR_SHARING_VIOLATION`, `ERROR_LOCK_VIOLATION` and `ERROR_UNABLE_TO_REMOVE_REPLACED`: nothing was changed.
+const IN_USE_ON_WINDOWS: [i32; 3] = [32, 33, 1175];
 
 impl AppError {
     pub fn is_file_in_use(&self) -> bool {

@@ -1,6 +1,7 @@
 //! Disk reload synchronization on repository changes for `CodeDocument`.
 
 use std::io::ErrorKind;
+use std::time::Duration;
 
 use gpui::{Context, SharedString};
 use sage_core::error::{AppError, AppResult};
@@ -11,6 +12,8 @@ use crate::runtime::BackendRuntime;
 
 use super::code_document::{CodeDocument, DocumentEvent, SaveReason};
 use super::code_options::{DiskSyncOutcome, inspect_and_chunk_display, rope_eq_str};
+
+const READ_AGAIN_AFTER: Duration = Duration::from_secs(5);
 
 pub(super) fn save_outcome_with_stat(
     runtime: BackendRuntime,
@@ -175,6 +178,7 @@ impl CodeDocument {
                 }
                 document.disk_stale = false;
                 document.was_not_read = on_disk.as_ref().is_err_and(could_not_read);
+                document.read_again_soon(cx);
                 if let Err(err) = &on_disk
                     && let Some(reason) = not_text(err)
                 {
@@ -201,7 +205,17 @@ impl CodeDocument {
 
     pub(super) fn read_again(&mut self, cx: &mut Context<Self>) {
         self.disk_stale = true;
+        self.disk_sync_task = None;
         cx.notify();
+    }
+
+    fn read_again_soon(&mut self, cx: &mut Context<Self>) {
+        self.disk_sync_task = self.was_not_read.then(|| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(READ_AGAIN_AFTER).await;
+                let _ = this.update(cx, |document, cx| document.read_again(cx));
+            })
+        });
     }
 
     fn is_clean_for_disk_reload(&self) -> bool {
@@ -227,6 +241,7 @@ impl CodeDocument {
         self.last_diff = outcome.diff;
         self.is_deleted = outcome.is_deleted;
         self.was_not_read = outcome.was_not_read;
+        self.read_again_soon(cx);
         if !outcome.fast_unchanged && !outcome.was_not_read {
             self.unreadable = outcome.unreadable;
         }
