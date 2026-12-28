@@ -1968,7 +1968,9 @@ fn a_ready_worktree_opens_on_the_computer_that_has_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_terminal_on_a_computer_that_was_disconnected_has_ended(cx: &mut TestAppContext) {
+fn a_terminal_there_says_when_the_connection_is_lost_and_when_it_has_ended(
+    cx: &mut TestAppContext,
+) {
     cx.background_executor.allow_parking();
     cx.update(gpui_component::init);
     let computers = two_computers(&[]);
@@ -1999,6 +2001,8 @@ fn a_terminal_on_a_computer_that_was_disconnected_has_ended(cx: &mut TestAppCont
     };
     wait_until("term-tab-close-1", true);
     wait_until("term-starting-state", false);
+    computers.online.send_replace(false);
+    wait_until("term-not-connected", true);
     rt.disconnect_remote_host(&iid.to_string()).unwrap();
     wait_until("term-process-exited", true);
 }

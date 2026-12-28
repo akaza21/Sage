@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -153,7 +153,6 @@ enum PtyBackend {
         handle: u64,
         stream: Mutex<Option<StreamToTab>>,
         output_rx: Mutex<Option<mpsc::Receiver<Vec<u8>>>>,
-        disconnected_notified: Arc<AtomicBool>,
     },
 }
 
@@ -201,23 +200,12 @@ impl PtyClient {
     ) -> Self {
         let (commands, mut queue) = mpsc::channel(COMMAND_CHANNEL_CAP);
         let (output_tx, output_rx) = mpsc::channel(OUTPUT_CHANNEL_CAP);
-        let disconnected_notified = Arc::new(AtomicBool::new(false));
         let worker_runtime = runtime.clone();
-        let worker_tx = output_tx.downgrade();
-        let worker_flag = Arc::clone(&disconnected_notified);
         runtime.tokio_handle().spawn(async move {
             while let Some(command) = queue.recv().await {
                 match command {
                     PtyCommand::Write(bytes) => {
-                        write_remote_chunked(
-                            &worker_runtime,
-                            host_id,
-                            handle,
-                            &bytes,
-                            &worker_flag,
-                            &worker_tx,
-                        )
-                        .await;
+                        write_remote_chunked(&worker_runtime, host_id, handle, &bytes).await;
                     }
                     PtyCommand::Resize(size) => {
                         resize_remote(&worker_runtime, host_id, handle, size).await;
@@ -234,7 +222,6 @@ impl PtyClient {
                 handle,
                 stream: Mutex::new(stream.map(|stream| (stream, output_tx))),
                 output_rx: Mutex::new(Some(output_rx)),
-                disconnected_notified,
             },
             cleared_rows: Arc::default(),
         }
@@ -298,16 +285,13 @@ impl PtyClient {
                 handle,
                 stream,
                 output_rx,
-                disconnected_notified,
             } => {
                 let received = lock(output_rx).take().unwrap_or_else(|| mpsc::channel(1).1);
                 let (runtime, host_id, handle) = (runtime.clone(), *host_id, *handle);
                 let stream = lock(stream).take();
-                let flag = Arc::clone(disconnected_notified);
                 runtime.tokio_handle().spawn(async move {
                     if let Some((stream_rx, output_tx)) = stream {
-                        pump_remote_output(runtime, host_id, handle, stream_rx, flag, output_tx)
-                            .await;
+                        pump_remote_output(runtime, host_id, handle, stream_rx, output_tx).await;
                     }
                 });
                 received

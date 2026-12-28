@@ -12,6 +12,7 @@ use crate::state::WorkbenchState;
 
 const FIRST_RETRY_PAUSE: Duration = Duration::from_secs(5);
 const MAX_RETRY_DOUBLINGS: u32 = 6;
+const MAX_DOUBLINGS_IN_THE_WAY: u32 = 2;
 
 impl WorkbenchState {
     pub fn select_or_connect_saved_host(&mut self, host_id: String, cx: &mut Context<Self>) {
@@ -57,7 +58,14 @@ impl WorkbenchState {
             let _ = this.update(cx, |s, cx| {
                 s.refresh_host_registry();
                 let chosen = &mut s.hosts.chosen_when_ready;
-                let is_tried = s.runtime.host_connection_state(&host_key).is_connecting();
+                let state = s.runtime.host_connection_state(&host_key);
+                let is_tried = state.is_connecting()
+                    || matches!(
+                        state,
+                        HostConnectionState::Failed {
+                            error: HostConnectError::HelperInTheWay(_)
+                        }
+                    );
                 let is_chosen = chosen.as_ref() == Some(&host_key);
                 if is_chosen && !(matches!(res, Ok(None)) && is_tried) {
                     *chosen = None;
@@ -112,11 +120,14 @@ impl WorkbenchState {
         let Some(record) = record.filter(|_| !error.needs_a_person()).cloned() else {
             return;
         };
-        let is_shown = self.is_active_key(host_id);
-        if !record.auto_connect && !is_shown {
+        let most_doublings = if matches!(error, HostConnectError::HelperInTheWay(_)) {
+            MAX_DOUBLINGS_IN_THE_WAY
+        } else if record.auto_connect || self.is_active_key(host_id) {
+            MAX_RETRY_DOUBLINGS
+        } else {
             return;
-        }
-        let pause = FIRST_RETRY_PAUSE * 2_u32.pow(earlier_tries.min(MAX_RETRY_DOUBLINGS));
+        };
+        let pause = FIRST_RETRY_PAUSE * 2_u32.pow(earlier_tries.min(most_doublings));
         let retry = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(pause).await;
             let _ = this.update(cx, |s, cx| {

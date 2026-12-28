@@ -95,6 +95,11 @@ fn render_host_card(
     let fingerprint = short_fingerprint_label(rec);
     let os_arch = os_arch_label(rec);
 
+    let (connect_words, connect_icon) = match &state {
+        _ if has_session => ("Disconnect", AssetIcon::X),
+        HostConnectionState::Failed { .. } => ("Retry", AssetIcon::RefreshCw),
+        _ => ("Connect", AssetIcon::Cpu),
+    };
     let id_connect = rec.host_id.clone();
     let rec_test = rec.clone();
     let rec_edit = rec.clone();
@@ -182,26 +187,8 @@ fn render_host_card(
                                 .child(
                                     ui::action_button(
                                         format!("remote-host-conn-{idx}"),
-                                        if has_session {
-                                            "Disconnect"
-                                        } else if matches!(
-                                            state,
-                                            HostConnectionState::Failed { .. }
-                                        ) {
-                                            "Retry"
-                                        } else {
-                                            "Connect"
-                                        },
-                                        if has_session {
-                                            AssetIcon::X
-                                        } else if matches!(
-                                            state,
-                                            HostConnectionState::Failed { .. }
-                                        ) {
-                                            AssetIcon::RefreshCw
-                                        } else {
-                                            AssetIcon::Cpu
-                                        },
+                                        connect_words,
+                                        connect_icon,
                                         busy,
                                         p,
                                         cx.listener(move |this, _, _, cx| {
@@ -212,11 +199,7 @@ fn render_host_card(
                                             );
                                         }),
                                     )
-                                    .aria_label(format!(
-                                        "{} {}",
-                                        if has_session { "Disconnect" } else { "Connect" },
-                                        rec.display_name
-                                    )),
+                                    .aria_label(format!("{connect_words} {}", rec.display_name)),
                                 )
                                 .child(super::accessible_subtle_button(
                                     format!("remote-host-test-{idx}"),
