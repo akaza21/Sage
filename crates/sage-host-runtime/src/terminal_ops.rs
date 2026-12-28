@@ -255,7 +255,10 @@ impl LocalHostEngine {
         Ok((
             TerminalOpResponse::Opened {
                 handle: numeric_id,
-                cwd: resolved_cwd.and_then(|path| RemotePath::new(path.to_string_lossy()).ok()),
+                cwd: resolved_cwd.and_then(|path| {
+                    let path = sage_core::win32_path::simplified(&path);
+                    RemotePath::new(path.to_string_lossy()).ok()
+                }),
             },
             returned_rx,
             attach_guard,
