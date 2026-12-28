@@ -10,28 +10,13 @@ use std::collections::HashSet;
 
 use gpui::Context;
 use sage_acp_store::OpenRequest;
-use sage_domain::project::{BootstrapSnapshot, ProjectSummary};
+use sage_domain::project::BootstrapSnapshot;
 use sage_host_protocol::id::{HostId, HostInstanceId};
 use sage_host_protocol::rpc::{RemoteBrowserTabState, ResyncSnapshot};
 
 use super::remote_browser_mcp::RemoteBrowserLease;
 use super::{RightPaneLens, WorkbenchState};
 use crate::runtime::read_error;
-
-fn keep_shown_project(
-    snap: &mut BootstrapSnapshot,
-    shown: Option<&ProjectSummary>,
-) -> Option<String> {
-    let shown = shown.filter(|it| snap.project.as_ref().is_none_or(|last| last.id != it.id))?;
-    let mut listed = snap.projects.iter().chain(&snap.unscoped_chats);
-    if !listed.any(|project| project.id == shown.id) {
-        return None;
-    }
-    snap.project = Some(shown.clone());
-    (snap.active_tab_id, snap.session_id) = (None, None);
-    (snap.selected_harness_id, snap.selected_model_id) = (None, None);
-    Some(shown.id.clone())
-}
 
 impl WorkbenchState {
     pub fn switch_host(&mut self, target: HostId, cx: &mut Context<Self>) {
@@ -162,7 +147,14 @@ impl WorkbenchState {
                     }
                 }
                 match res {
-                    Ok(snap) => s.apply_remote_resync_snapshot(iid, snap, cx),
+                    Ok(mut snap) => {
+                        let missed = s.keep_missed_project(target, &mut snap.bootstrap);
+                        s.apply_remote_resync_snapshot(iid, snap, cx);
+                        if let Some(pid) = missed.filter(|_| s.active_host_id() == target) {
+                            s.sync_active_selection_fields();
+                            s.spawn_remote_switch_project(target, pid, None, cx);
+                        }
+                    }
                     Err(err) => {
                         if s.active_host_id() == target {
                             s.bootstrap_error = Some(read_error(err));
@@ -179,7 +171,7 @@ impl WorkbenchState {
     pub fn apply_remote_resync_snapshot(
         &mut self,
         iid: HostInstanceId,
-        mut snap: ResyncSnapshot,
+        snap: ResyncSnapshot,
         cx: &mut Context<Self>,
     ) {
         self.cache_remote_bootstrap(iid, &snap.bootstrap);
@@ -205,13 +197,7 @@ impl WorkbenchState {
                 .iter()
                 .any(|h| h.install_state == "detecting" || h.version_checking);
             self.harnesses = snap.harnesses;
-            let shown = self.active_project.as_ref();
-            let kept = keep_shown_project(&mut snap.bootstrap, shown);
             self.apply_bootstrap_snapshot(snap.bootstrap, None);
-            if let Some(pid) = kept {
-                self.sync_active_selection_fields();
-                self.spawn_remote_switch_project(target, pid, None, cx);
-            }
             if needs_harness_probe {
                 self.runtime.discover_harnesses_for_host(target, false);
             }
@@ -250,7 +236,6 @@ impl WorkbenchState {
                 self.notify_finished_turns_for_host(target, &snap.bootstrap, cx);
             }
             let entry = self.hosts.workspaces.entry_mut(target);
-            keep_shown_project(&mut snap.bootstrap, entry.active_project.as_ref());
             entry.projects = snap.bootstrap.projects;
             entry.unscoped_chats = snap.bootstrap.unscoped_chats;
             entry.active_project = snap.bootstrap.project;

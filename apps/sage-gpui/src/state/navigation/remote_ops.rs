@@ -4,6 +4,7 @@
 //! in-flight RPC finishes (skipping intermediates) and drop stale UI answers.
 
 use gpui::Context;
+use sage_domain::project::BootstrapSnapshot;
 use sage_host_protocol::id::{HostId, RemotePath};
 use sage_host_protocol::route::HostConnectionState;
 use sage_repo_state::RefreshReason;
@@ -28,6 +29,7 @@ pub(in crate::state) struct RemoteProjectOpQueue {
     in_flight: bool,
     pending: Option<PendingRemoteProjectOp>,
     resync_after_queue: bool,
+    missed_project: Option<String>,
 }
 
 enum QueueStep {
@@ -91,6 +93,30 @@ impl WorkbenchState {
         );
     }
 
+    /// Keeps the project that was opened while the computer could not be asked for it.
+    pub(in crate::state) fn keep_missed_project(
+        &self,
+        host_id: HostId,
+        snap: &mut BootstrapSnapshot,
+    ) -> Option<String> {
+        let queue = self.async_refresh.remote_project_ops.get(&host_id)?;
+        let missed = queue.missed_project.as_ref()?;
+        let shown = if self.active_host_id() == host_id {
+            self.active_project.as_ref()
+        } else {
+            self.hosts.workspaces.get(&host_id)?.active_project.as_ref()
+        };
+        let shown = shown.filter(|project| project.id == *missed)?;
+        let mut listed = snap.projects.iter().chain(&snap.unscoped_chats);
+        if !listed.any(|project| project.id == *missed) {
+            return None;
+        }
+        snap.project = Some(shown.clone());
+        (snap.active_tab_id, snap.session_id) = (None, None);
+        (snap.selected_harness_id, snap.selected_model_id) = (None, None);
+        Some(missed.clone())
+    }
+
     fn enqueue_remote_project_op(
         &mut self,
         host_id: HostId,
@@ -102,6 +128,7 @@ impl WorkbenchState {
             .remote_project_ops
             .entry(host_id)
             .or_default();
+        queue.missed_project = None;
         if queue.in_flight {
             queue.pending = Some(op);
             return;
@@ -175,6 +202,10 @@ impl WorkbenchState {
                     else {
                         return;
                     };
+                    if res.is_err() && !s.is_host_connected(&host_id) {
+                        let queue = s.async_refresh.remote_project_ops.entry(host_id);
+                        queue.or_default().missed_project = Some(pid.clone());
+                    }
                     if s.active_host_id() != host_id {
                         if let Ok(snap) = res {
                             s.store_background_bootstrap_snapshot(host_id, snap);

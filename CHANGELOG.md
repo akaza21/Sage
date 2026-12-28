@@ -476,7 +476,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The error of a message that could not be sent goes away once the computer is connected again.
 - Lists with projects of the same name also name the computer, and a deleted worktree leaves Projects and the notice about it.
 - Results in `Settings > Remote Hosts` no longer move the page.
-- After a sign-in or a new connection to a remote computer, the chat you opened stays open. Before, the last one used there could take its place.
+- A chat you open on a remote computer before you sign in stays open after it. Before, the last one used there could take its place.
 - After a wrong password, the next question takes the keyboard at once.
 
 ## [0.1.0] - Initial Architecture Milestone

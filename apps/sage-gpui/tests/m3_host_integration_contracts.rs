@@ -1059,29 +1059,53 @@ fn a_chat_opened_before_the_sign_in_stays_open_after_it(cx: &mut TestAppContext)
     fs::create_dir_all(&other_repo).unwrap();
     let used_last = far.create_project(&other_repo).unwrap().project.unwrap().id;
     far.create_chat(&used_last).unwrap();
-    let mut snap = computers.snap.clone();
-    snap.bootstrap = far.bootstrap().unwrap();
-    assert_eq!(snap.bootstrap.project.as_ref().unwrap().id, used_last);
-
+    let mut events = rt.subscribe_runtime_events();
     let state = cx.new(|_| WorkbenchState::new(rt.clone()));
-    let assert_open = |s: &WorkbenchState, moment: &str| {
-        let project = s.active_project.as_ref().unwrap();
-        assert_eq!(project.id, computers.far_project, "{moment}");
-        assert_eq!(s.active_chat_id.as_ref(), Some(&computers.chat), "{moment}");
+    let mut wait =
+        |cx: &mut TestAppContext, what: &str, is_so: &dyn Fn(&WorkbenchState) -> bool| {
+            let started = std::time::Instant::now();
+            while !state.read_with(cx, |s, _| is_so(s)) {
+                assert!(started.elapsed() < Duration::from_secs(60), "never: {what}");
+                while let Ok(event) = events.try_recv() {
+                    state.update(cx, |s, cx| s.handle_runtime_events(vec![event], cx));
+                }
+                let_time_pass(cx);
+            }
+        };
+    let last_there = || far.bootstrap().unwrap().project.unwrap().id;
+    let is_loaded = |s: &WorkbenchState, chat: &str| {
+        s.active_chat_id.as_deref() == Some(chat) && s.chat_pages.contains_key(chat)
     };
+
+    computers.online.send_replace(false);
+    wait(cx, "the connection is cut", &|_| {
+        !rt.is_remote_host_connected(iid)
+    });
     state.update(cx, |s, cx| {
         s.refresh_host_registry();
-        s.cache_remote_bootstrap(iid, &snap.bootstrap);
+        s.cache_remote_bootstrap(iid, &computers.snap.bootstrap);
         s.switch_host(HostId::Remote(iid), cx);
         s.select_chat_in_project(&computers.far_project, computers.chat.clone(), cx);
-        for moment in ["signed in", "connected again"] {
-            s.apply_remote_resync_snapshot(iid, snap.clone(), cx);
-            assert_open(s, moment);
-        }
-        s.switch_host(HostId::Local, cx);
-        s.apply_remote_resync_snapshot(iid, snap, cx);
-        s.switch_host(HostId::Remote(iid), cx);
-        assert_open(s, "back from this computer");
+    });
+    wait(cx, "the chat can't load", &|s| {
+        s.chat_load_errors.contains_key(&computers.chat)
+    });
+    assert_eq!(last_there(), used_last);
+
+    computers.online.send_replace(true);
+    wait(cx, "the computer goes to the project of the chat", &|_| {
+        last_there() == computers.far_project
+    });
+    wait(cx, "the chat loads", &|s| is_loaded(s, &computers.chat));
+
+    state.update(cx, |s, cx| s.create_private_chat(cx));
+    wait(cx, "a new chat without a project loads", &|s| {
+        let chat = s.active_chat_id.clone().unwrap_or_default();
+        chat != computers.chat && is_loaded(s, &chat)
+    });
+    state.read_with(cx, |s, _| {
+        assert_eq!(s.active_project.as_ref().unwrap().id, last_there());
+        assert!(s.is_active_project_private());
     });
 }
 
