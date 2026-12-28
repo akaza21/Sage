@@ -201,7 +201,11 @@ pub(super) fn render_pull_request(
             }
         })
         .child(badge)
-        .child(words(12.0, p.text_primary, format!("#{num}")).font_weight(FontWeight::MEDIUM))
+        .child(
+            words(12.0, p.text_primary, format!("#{num}"))
+                .font_weight(FontWeight::MEDIUM)
+                .flex_shrink_0(),
+        )
         .child(title)
         .children(dot)
         .child(files_btn)

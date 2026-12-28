@@ -273,7 +273,7 @@ fn render_repo_block(
         .children(ab.map(|t| words(10.5, p.text_muted, t).flex_shrink_0()))
         .children(stats);
     let files =
-        (expanded && !repo.changes.is_empty()).then(|| {
+        (expanded && dirty).then(|| {
             let more = (repo.changed_count > repo.changes.len()).then(|| {
                 let total = repo
                     .dirty_label
