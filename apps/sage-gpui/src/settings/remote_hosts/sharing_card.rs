@@ -176,7 +176,7 @@ fn render_pairing_code(
                 None => div().child(words(
                     12.5,
                     p.text_secondary,
-                    "Type a code on the other host to pair it over Tailscale.",
+                    "Type a code on the other device to pair it over Tailscale.",
                 )),
             })
             .child(
