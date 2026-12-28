@@ -2000,15 +2000,19 @@ fn a_terminal_on_a_computer_that_was_disconnected_has_ended(cx: &mut TestAppCont
         s.terminal_open = true;
         cx.notify();
     });
-    let mut wait_until_shown = |selector: &'static str| {
+    let mut wait_until = |selector: &'static str, is_shown: bool| {
         let give_up = std::time::Instant::now() + Duration::from_secs(60);
-        while vcx.debug_bounds(selector).is_none() {
-            assert!(std::time::Instant::now() < give_up, "no {selector}");
+        while vcx.debug_bounds(selector).is_some() != is_shown {
+            assert!(
+                std::time::Instant::now() < give_up,
+                "{selector}: {is_shown}"
+            );
             let_time_pass(vcx);
             vcx.update(|w, cx| w.draw(cx).clear(cx));
         }
     };
-    wait_until_shown("term-tab-close-1");
+    wait_until("term-tab-close-1", true);
+    wait_until("term-starting-state", false);
     rt.disconnect_remote_host(&iid.to_string()).unwrap();
-    wait_until_shown("term-process-exited");
+    wait_until("term-process-exited", true);
 }
