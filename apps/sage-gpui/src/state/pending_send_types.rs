@@ -7,7 +7,8 @@ use gpui::Image;
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_store::AcpChatPage;
 
-use super::super::{ChatComposerSelection, ComposerAttachment, DRAFT_CHAT_KEY, NEW_THREAD_KEY};
+use super::super::new_thread::UnsentAgent;
+use super::super::{ComposerAttachment, DRAFT_CHAT_KEY, NEW_THREAD_KEY};
 
 pub const MAX_PENDING_SENDS: usize = 16;
 
@@ -62,7 +63,7 @@ pub(in crate::state) struct DraftSendRequest {
     pub prompt: String,
     pub images: Vec<(sage_acp_protocol::intent::ImageMediaType, Vec<u8>)>,
     pub binding_id: String,
-    pub selection: ChatComposerSelection,
+    pub agent: UnsentAgent,
     pub access_mode: SessionAccessMode,
     pub plan_mode: bool,
     pub target_project_id: Option<String>,

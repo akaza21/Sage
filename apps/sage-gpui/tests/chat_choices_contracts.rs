@@ -26,8 +26,8 @@ use sage_gpui::agent::{build_approval_options, build_user_input_answers};
 use sage_gpui::runtime::{BackendEvent, BackendRuntime, SessionReusePlan, plan_session_reuse};
 use sage_gpui::state::selection_access::repeated_access_mode;
 use sage_gpui::state::{
-    NEW_THREAD_KEY, WorkbenchState, resolve_default_agent_harness, resolve_harness_access_mode,
-    resolve_harness_id_for_binding,
+    NEW_THREAD_KEY, PendingSendSnapshot, UnsentPrompt, WorkbenchState,
+    resolve_default_agent_harness, resolve_harness_access_mode, resolve_harness_id_for_binding,
 };
 use sage_test_support::TestTempDir;
 use sage_workbench_store::NewChatDefaults;
@@ -429,21 +429,65 @@ fn full_access_of_one_agent_stays_with_it_after_a_restart_or_a_move(cx: &mut Tes
         s.select_harness_for_chat(&moved, "pi".into(), cx);
         assert_eq!(access(s, &moved), ReadOnly);
 
+        let mut attach_with_a_file = |s: &mut WorkbenchState, picked| {
+            s.create_projectless_new_chat(cx);
+            s.harnesses = agents(rt);
+            let left = s.active_chat_key();
+            if picked {
+                s.select_access_mode_for_chat(&left, Some(Ask), cx);
+            }
+            let private = s.active_project.clone().unwrap().id;
+            let its_folder = at.folder.join("profile/chat-workspaces").join(private);
+            std::fs::write(its_folder.join("notes.md"), "kept").unwrap();
+            s.attach_active_chat_to_project(pid, cx);
+            s.harnesses = agents(rt);
+            let moved = s.active_chat_key();
+            assert_ne!(moved, left);
+            s.select_harness_for_chat(&moved, "pi".into(), cx);
+            access(s, &moved)
+        };
+        assert_eq!(attach_with_a_file(s, false), ReadOnly);
         settings.set_new_chat_access("codex", Ask).unwrap();
         settings.set_new_chat_access("pi", FullAccess).unwrap();
-        s.create_projectless_new_chat(cx);
-        s.harnesses = agents(rt);
-        let left = s.active_chat_key();
-        s.select_access_mode_for_chat(&left, Some(Ask), cx);
-        let private = s.active_project.clone().unwrap().id;
-        let its_folder = at.folder.join("profile/chat-workspaces").join(private);
-        std::fs::write(its_folder.join("notes.md"), "kept").unwrap();
-        s.attach_active_chat_to_project(pid, cx);
-        s.harnesses = agents(rt);
-        let moved = s.active_chat_key();
-        assert_ne!(moved, left);
-        s.select_harness_for_chat(&moved, "pi".into(), cx);
-        assert_eq!(access(s, &moved), Ask, "picked, though it was the default");
+        let kept = attach_with_a_file(s, true);
+        assert_eq!(kept, Ask, "picked, though it was the default");
+    });
+}
+
+#[gpui::test]
+fn full_access_stays_with_its_agent_when_the_chat_could_not_be_created(cx: &mut TestAppContext) {
+    let at = ProjectWithChat::new();
+    let (rt, pid) = (&at.runtime, &at.project.id);
+    let settings = rt.settings();
+    let defaults = NewChatDefaults {
+        harness_id: Some("codex".into()),
+        ..Default::default()
+    };
+    settings.set_new_chat_defaults(defaults).unwrap();
+    settings.set_new_chat_access("codex", FullAccess).unwrap();
+    let state = workbench(rt, cx);
+    state.update(cx, |s, cx| {
+        s.choose_new_thread_project(Some(pid), cx);
+        rt.remove_project(pid).unwrap();
+        let unsent = UnsentPrompt {
+            prompt: "an idea".into(),
+            plan_mode: false,
+            images: Vec::new(),
+            snapshot: PendingSendSnapshot {
+                raw_draft: "an idea".into(),
+                attachments: Vec::new(),
+                chips: Vec::new(),
+            },
+        };
+        s.start_thread(unsent, false, cx).unwrap();
+    });
+    cx.run_until_parked();
+    state.update(cx, |s, cx| {
+        let access = |s: &WorkbenchState| s.effective_access_mode_for(NEW_THREAD_KEY, false);
+        assert_eq!(s.typed_text(NEW_THREAD_KEY), "an idea");
+        assert_eq!(access(s), FullAccess);
+        s.select_harness_for_chat(NEW_THREAD_KEY, "pi".into(), cx);
+        assert_eq!(access(s), ReadOnly);
     });
 }
 

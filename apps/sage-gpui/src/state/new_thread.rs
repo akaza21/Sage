@@ -85,19 +85,16 @@ impl WorkbenchState {
         &mut self,
         host_id: HostId,
         key: &'static str,
-        selection: ChatComposerSelection,
+        agent: UnsentAgent,
     ) {
         if host_id == self.active_host_id() {
-            let shown = self.chat_selections.entry(key.to_owned());
-            shown.or_insert(selection);
+            if !self.chat_selections.contains_key(key) {
+                self.restore_unsent_agent(key, agent);
+            }
             return;
         }
         let saved = &mut self.hosts.workspaces.entry_mut(host_id).new_thread.agents;
         if saved.iter().all(|(other, _)| *other != key) {
-            let agent = UnsentAgent {
-                selection,
-                is_access_unpicked: false,
-            };
             saved.push((key, agent));
         }
     }
@@ -333,9 +330,9 @@ impl WorkbenchState {
             snapshot,
         } = unsent;
         let draft_key = arrival.draft_key();
-        let selection = self.selection_for_chat(draft_key);
+        let agent = self.shown_agent(draft_key);
         let binding_id =
-            self.resolve_dispatch_binding(draft_key, selection.harness_id.as_deref(), cx)?;
+            self.resolve_dispatch_binding(draft_key, agent.selection.harness_id.as_deref(), cx)?;
         let access_mode = self.turn_access_mode_for(draft_key, plan_mode);
         let turn = self.build_pending_send_turn(draft_key, &prompt, &snapshot);
         let client_intent_id = turn.client_intent_id.clone();
@@ -351,7 +348,7 @@ impl WorkbenchState {
                 prompt,
                 images,
                 binding_id,
-                selection,
+                agent,
                 access_mode,
                 plan_mode,
                 target_project_id,

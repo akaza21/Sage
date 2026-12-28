@@ -154,10 +154,9 @@ impl WorkbenchState {
             self.return_thread = None;
             let has_content = self.holds_unsent_content(&cid);
             self.seed_chat_selection_from_page(&cid);
-            let own_choice =
-                self.chat_selections.get(&cid).cloned().filter(|sel| {
-                    has_content || (pid_to_open.is_none() && sel.access_mode.is_some())
-                });
+            let own_choice = self.unsent_agent(&cid).filter(|own| {
+                has_content || (pid_to_open.is_none() && own.selection.access_mode.is_some())
+            });
             if let Some(pid) = pid_to_open {
                 let draft_tabs = if self.active_chat_id.is_none() {
                     self.browser_tabs_of_draft()
@@ -172,7 +171,7 @@ impl WorkbenchState {
                 self.move_unsent_content_to(&cid);
             }
             match own_choice {
-                Some(sel) => self.insert_chat_selection(cid, sel),
+                Some(own) => self.restore_unsent_agent(&cid, own),
                 None => self.apply_new_chat_defaults_to_chat(&cid, cx),
             }
             self.request_composer_focus();
@@ -343,13 +342,14 @@ impl WorkbenchState {
         let draft_text = self.composer_drafts.remove(old_cid);
         let attachments = self.composer_attachments.remove(old_cid);
         let chips = self.composer_context_chips.remove(old_cid);
-        let selection = self.chat_selections.remove(old_cid);
+        let agent = self.unsent_agent(old_cid);
+        self.chat_selections.remove(old_cid);
         let Some(new_cid) = self.create_chat_in_project(target_project_id, cx) else {
             if let Some(text) = draft_text {
                 self.composer_drafts.insert(old_cid.to_owned(), text);
             }
-            if let Some(sel) = selection {
-                self.insert_chat_selection(old_cid.to_owned(), sel);
+            if let Some(agent) = agent {
+                self.restore_unsent_agent(old_cid, agent);
             }
             return;
         };
@@ -367,9 +367,9 @@ impl WorkbenchState {
         if let Some(c) = chips.filter(|c| !c.is_empty()) {
             self.composer_context_chips.insert(new_cid.clone(), c);
         }
-        if let Some(sel) = selection {
-            self.insert_chat_selection(new_cid.clone(), sel);
+        if let Some(agent) = agent {
             self.carry_access_step_down(old_cid, &new_cid);
+            self.restore_unsent_agent(&new_cid, agent);
             self.sync_active_selection_fields();
         }
         if let Some(priv_pid) = old_private_pid {
