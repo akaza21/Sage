@@ -62,7 +62,16 @@ pub(super) fn row_action(
     tab_stop: bool,
     palette: SagePalette,
 ) -> Stateful<Div> {
-    icon_button(SharedString::from(id), icon.into().size(px(15.0)), label)
+    let button = icon_button(SharedString::from(id), icon.into().size(px(15.0)), label);
+    row_action_look(button, tab_stop, palette)
+}
+
+pub(super) fn row_action_look(
+    button: Stateful<Div>,
+    tab_stop: bool,
+    palette: SagePalette,
+) -> Stateful<Div> {
+    button
         .text_color(palette.text_secondary)
         .keyboard_outline(&palette)
         .hover(move |style| style.bg(palette.fill_soft))

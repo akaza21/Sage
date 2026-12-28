@@ -12,6 +12,9 @@ use sage_domain::resource::ResourceRef;
 
 const MAX_COLLAPSED_PROMPT_LINES: usize = 6;
 const MAX_COLLAPSED_PROMPT_CHARS: usize = 420;
+const MAX_LINES_WITH_QUOTES: usize = 9;
+const MAX_OWN_LINES: usize = 3;
+const MAX_QUOTED_LINE_CHARS: usize = 80;
 const MAX_TURN_FILE_CHANGES: usize = 32;
 const MAX_PROCEED_STEPS: usize = 16;
 const MAX_PROCEED_STEP_CHARS: usize = 180;
@@ -85,29 +88,45 @@ pub fn format_relative_clock(ts_ms: i64) -> String {
 }
 
 /// What a long prompt shows until it is opened, and whether something was left out.
-pub(super) fn clamp_prompt_preview(text: &str) -> (String, bool) {
-    let whole = clamp_lines(text);
-    if whole.1 {
-        (clamp_lines(&first_lines_of_quotes(text)).0, true)
-    } else {
-        whole
-    }
+pub fn clamp_prompt_preview(text: &str) -> (String, bool) {
+    let (start, is_cut) = clamp_lines(text);
+    let quotes = is_cut.then(|| quotes_and_own_words(text)).flatten();
+    (quotes.unwrap_or(start), is_cut)
 }
 
-fn first_lines_of_quotes(text: &str) -> String {
+/// One line of every quote with its comment, and the start of what was written below them.
+fn quotes_and_own_words(text: &str) -> Option<String> {
     let is_quote = |line: &str| line.starts_with("> ");
     let mut lines: Vec<String> = Vec::new();
-    for line in text.lines() {
-        match lines
-            .last_mut()
-            .filter(|last| is_quote(last) && is_quote(line))
-        {
-            Some(first) if first.ends_with('…') => {}
-            Some(first) => first.push('…'),
-            None => lines.push(line.to_owned()),
+    let mut own_words = None;
+    for line in text.lines().filter(|line| !line.trim().is_empty()) {
+        if is_quote(line) {
+            let next = lines.len() + 1;
+            own_words = Some(next);
+            if let Some(first) = lines.last_mut().filter(|last| is_quote(last)) {
+                own_words = Some(next - 1);
+                if !first.ends_with('…') {
+                    first.push('…');
+                }
+                continue;
+            }
+        } else if line.starts_with("Comment: ") && own_words == Some(lines.len()) {
+            own_words = Some(lines.len() + 1);
         }
+        lines.push(clip_chars(line, MAX_QUOTED_LINE_CHARS, "…"));
     }
-    lines.join("\n")
+    let own_words = lines.split_off(own_words?);
+    let own_words = first_of(own_words, MAX_OWN_LINES);
+    let quotes = first_of(lines, MAX_LINES_WITH_QUOTES - own_words.len());
+    Some([quotes, own_words].concat().join("\n"))
+}
+
+fn first_of(mut lines: Vec<String>, most: usize) -> Vec<String> {
+    if lines.len() > most {
+        lines.truncate(most - 1);
+        lines.push("…".to_owned());
+    }
+    lines
 }
 
 fn clamp_lines(text: &str) -> (String, bool) {

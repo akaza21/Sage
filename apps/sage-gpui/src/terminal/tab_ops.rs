@@ -116,7 +116,10 @@ impl TerminalDock {
         match self.make_room() {
             Ok(()) => self.spawn_session(None, true, cx),
             Err(limit) if count == 0 => self.refuse(limit, true),
-            Err(_) => self.pending_focus = true,
+            Err(limit) => {
+                self.pending_focus = true;
+                self.say_limit_once(limit, cx);
+            }
         }
         cx.notify();
     }

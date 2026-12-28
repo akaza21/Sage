@@ -16,7 +16,7 @@ use sage_acp_service::{
     TerminalsError,
 };
 use sage_acp_store::{AcpChatPage, OpenRequest, TurnPageCursor};
-use sage_core::error::AppResult;
+use sage_core::error::{AppError, AppResult};
 use sage_domain::harness::ModelOption;
 use sage_host_protocol::id::HostId;
 use sage_host_protocol::rpc::HostRequest;
@@ -388,7 +388,10 @@ impl BackendRuntime {
         self.inner
             .engine
             .control_mcp_servers(harness_id, control)
-            .map_err(|e| e.to_string())
+            .map_err(|error| match error {
+                AppError::InvalidRequest(message) => message,
+                error => error.to_string(),
+            })
     }
 
     pub fn background_terminals(

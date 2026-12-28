@@ -72,7 +72,9 @@ pub mod artifact_surface {
     };
 }
 use self::thread_sidebar::ThreadSidebar;
-pub(crate) use self::thread_sidebar::{agent_name, focusable_row, thread_agent, thread_mark};
+pub(crate) use self::thread_sidebar::{
+    agent_name, binding_mark, focusable_row, thread_agent, thread_mark,
+};
 pub(crate) use self::widgets::{render_calm_banner_strip, render_calm_error_card};
 
 const AGENT_CENTER_MIN_PX: f32 = 320.0;

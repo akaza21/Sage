@@ -373,6 +373,9 @@ fn the_welcome_setup_keeps_the_keyboard_and_survives_stray_clicks(cx: &mut TestA
     let outside = gpui::point(px(20.0), px(450.0));
     bench.vcx.simulate_click(outside, Modifiers::default());
     bench.settle();
+    let before = bench.place();
+    bench.press(label("cmd-2", "ctrl-2"));
+    assert_eq!(bench.place(), before);
     assert!(bench.shows("onboard-back") && bench.shows("onboard-next"));
     assert!(!bench.read(|s| s.onboarding_completed));
 }

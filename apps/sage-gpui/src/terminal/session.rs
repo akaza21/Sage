@@ -146,7 +146,7 @@ impl TerminalDock {
         self.status = Some(TerminalStatus::Error(limit.message().to_owned()));
     }
 
-    fn say_limit_once(&self, limit: TerminalCapacityError, cx: &mut Context<Self>) {
+    pub(super) fn say_limit_once(&self, limit: TerminalCapacityError, cx: &mut Context<Self>) {
         self.state.update(cx, |state, cx| {
             let mut said = state.message_list.messages.iter();
             if let Some(id) = said.find_map(|it| (it.message == limit.message()).then_some(it.id)) {

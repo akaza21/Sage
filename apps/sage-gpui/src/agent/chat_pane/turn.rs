@@ -37,7 +37,8 @@ pub(super) fn render_reply_author(
     agent: &HarnessDefinition,
     palette: &SagePalette,
 ) -> impl IntoElement + use<> {
-    let mark = HarnessMark::from_harness(agent.brand, &agent.name, Some(&agent.id));
+    let binding = agent.binding_id.as_ref().unwrap_or(&agent.id);
+    let mark = HarnessMark::from_harness(agent.brand, &agent.name, Some(binding));
     let selector = format!("reply-author-{}", agent.name);
     h_flex()
         .debug_selector(move || selector)

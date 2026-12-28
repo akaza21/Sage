@@ -81,9 +81,13 @@ fn side_thread(state: &WorkbenchState, main_chat: &ListedThread, side: &SideChat
 }
 
 pub(crate) fn thread_mark(state: &WorkbenchState, thread: &ListedThread) -> Option<HarnessMark> {
-    let binding = thread.binding_id.as_deref()?;
+    Some(binding_mark(state, thread.binding_id.as_deref()?))
+}
+
+pub(crate) fn binding_mark(state: &WorkbenchState, binding: &str) -> HarnessMark {
     let brand = binding_brand(binding, &state.harnesses);
-    Some(HarnessMark::from_harness(brand, binding, Some(binding)))
+    let name = agent_name(state, binding);
+    HarnessMark::from_harness(brand, name.as_deref().unwrap_or(binding), Some(binding))
 }
 
 pub(crate) fn thread_agent(state: &WorkbenchState, thread: &ListedThread) -> Option<SharedString> {

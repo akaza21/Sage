@@ -1,21 +1,24 @@
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    AnyElement, Context, Div, InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{h_flex, v_flex};
+use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_core::time::now_millis;
 
 use super::super::row_details::RowDetails;
 use super::super::row_list::ListPage as _;
-use super::super::row_parts::{row_action, selectable_row};
+use super::super::row_parts::{row_action_look, selectable_row};
 use super::ThreadsPage;
 use super::graph::subagent_graph;
 use super::layout::Layout;
 use super::table::{THREAD_ROW_PX, TableThread, thread_title};
 use crate::theme::{SagePalette, harness_mark, ui_px};
-use crate::ui::{first_click, fold_icon, icon_button, status_label, status_mark, tinted_icon};
+use crate::ui::{
+    Labeled as _, first_click, fold_icon, icon_button, icon_square, status_label, status_mark,
+    tinted_icon,
+};
 
 pub(super) struct RowLook {
     pub(super) layout: Layout,
@@ -24,6 +27,7 @@ pub(super) struct RowLook {
     pub(super) now_ms: i64,
     pub(super) selected: bool,
     pub(super) focused: bool,
+    pub(super) peeked: bool,
 }
 
 impl ThreadsPage {
@@ -43,6 +47,7 @@ impl ThreadsPage {
             now_ms: now_millis(),
             selected,
             focused,
+            peeked: selected && self.peeked(cx).is_some(),
         }
     }
 
@@ -212,17 +217,21 @@ pub(super) fn render_peek_button(
     cx: &Context<ThreadsPage>,
 ) -> Stateful<Div> {
     let id = thread_id.to_owned();
-    row_action(
-        format!("thread-peek-{thread_id}"),
-        AssetIcon::Eye,
-        "Peek",
-        look.selected,
-        look.palette,
-    )
-    .on_click(first_click(cx.listener(move |this, _, window, cx| {
-        cx.stop_propagation();
-        this.toggle_peek(&id, window, cx);
-    })))
+    let button = icon_square(
+        SharedString::from(format!("thread-peek-{thread_id}")),
+        Icon::new(AssetIcon::Eye).size(px(15.0)),
+    );
+    let button = if look.peeked {
+        button.role(Role::Button).aria_label("Peek")
+    } else {
+        button.labeled("Peek")
+    };
+    row_action_look(button, look.selected, look.palette).on_click(first_click(cx.listener(
+        move |this, _, window, cx| {
+            cx.stop_propagation();
+            this.toggle_peek(&id, window, cx);
+        },
+    )))
 }
 
 pub(super) fn row_group(key: &str) -> SharedString {
