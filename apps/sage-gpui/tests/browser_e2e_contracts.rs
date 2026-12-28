@@ -1383,6 +1383,33 @@ fn a_page_that_is_busy_while_it_loads_is_shown_when_it_is_free(cx: &mut TestAppC
     });
 }
 
+#[gpui::test]
+fn a_busy_page_can_be_stopped_and_reloaded_again(cx: &mut TestAppContext) {
+    let _chromium = claim_shared_chromium(cx);
+    let port = serve(|_, _| {
+        html(
+            "<title>Free</title><script>if(performance.getEntriesByType('navigation')[0].type==='reload'){const end=performance.now()+6000;while(performance.now()<end){}}</script>",
+        )
+    });
+    let folder = TestTempDir::new("sage-busy-reload");
+    let state =
+        cx.new(|_| WorkbenchState::new(BackendRuntime::open_in(folder.to_owned()).unwrap()));
+    let (pane, mut vcx) = open_pane(cx, &state, 1);
+    let vcx = &mut vcx;
+    load(vcx, &pane, &format!("http://127.0.0.1:{port}/"));
+    wait_for(vcx, "the page", |vcx| {
+        shown(vcx, "browser-live-frame") && shown(vcx, "browser-reload")
+    });
+    click(vcx, "browser-reload");
+    std::thread::sleep(Duration::from_secs(1));
+    click(vcx, "browser-stop");
+    click(vcx, "browser-reload");
+    assert!(shown(vcx, "browser-stop"));
+    wait_for(vcx, "the page again", |vcx| shown(vcx, "browser-reload"));
+    assert!(state.read_with(vcx, |state, _| state.toasts.is_empty()));
+    assert_eq!(title(vcx, &pane), "Free");
+}
+
 const CHOICES_PAGE: &str = "<title>ready</title><body style='margin:0'><style>select,input{position:absolute;left:20px;width:200px;height:24px}</style><div style='width:600px;height:400px'><select style='top:20px'><option>One<option disabled>Two<optgroup label=More><option>Three<option>Four</optgroup></select><input type=date style='top:60px' value=2026-03-04 min=2026-03-02><input type=file multiple style='top:100px'></div><script>addEventListener('cancel',()=>document.title='cancelled');onchange=e=>{const t=e.target;document.title=t.files?[...t.files].map(f=>f.name).join():t.value}</script>";
 
 #[gpui::test]

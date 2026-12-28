@@ -21,6 +21,7 @@ use super::viewport_hygiene::{
 use super::warm_start::WorkerOutbox;
 use crate::mermaid::viewers::ARTIFACT_TOKEN_HEADER;
 
+const NO_PAGE_YET: &str = "Not attached to an active page";
 pub(super) const MAX_SCREENSHOT_BYTES: usize = 16 * 1024 * 1024;
 static SCREENCAST_START_COUNT: AtomicU64 = AtomicU64::new(0);
 
@@ -295,7 +296,11 @@ impl ChromiumSession {
         self.capture_count.fetch_add(1, Ordering::Relaxed);
         let shot = self
             .bus
-            .send_command_timeout(sid, "Page.captureScreenshot", params, rem()?)?;
+            .send_command_timeout(sid, "Page.captureScreenshot", params, rem()?)
+            .map_err(|err| match err {
+                CdpError::Command(text) if text.contains(NO_PAGE_YET) => CdpError::Timeout(text),
+                err => err,
+            })?;
         let captured = lm.map_or(self.audio.last_scroll, |m| (m.page_x, m.page_y));
         let before = std::mem::replace(&mut self.audio.last_scroll, captured);
         let scroll = Some(captured);

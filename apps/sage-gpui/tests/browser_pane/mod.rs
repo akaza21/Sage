@@ -5,7 +5,10 @@ use std::time::{Duration, Instant};
 
 use gpui::{AppContext as _, Entity, Modifiers, Pixels, Point, TestAppContext, VisualTestContext};
 use gpui_component::Root;
-use sage_gpui::browser::{BrowserPane, shared_host_is_alive_or_launching};
+use sage_gpui::browser::{
+    BrowserPane, browser_downloads_snapshot, cancel_download, clear_finished_downloads,
+    shared_host_is_alive_or_launching,
+};
 use sage_gpui::state::WorkbenchState;
 
 static SHARED_CHROMIUM: Mutex<()> = Mutex::new(());
@@ -18,13 +21,17 @@ pub(crate) fn wait_until_chromium_is_gone() {
     }
 }
 
-/// All tabs of a process share one Chromium and one set of download settings, which every new
-/// `WorkbenchState` replaces, so these tests must run one at a time.
+/// All tabs of a process share one Chromium, one list of downloads and one set of download
+/// settings, which every new `WorkbenchState` replaces, so these tests must run one at a time.
 pub(crate) fn claim_shared_chromium(cx: &mut TestAppContext) -> MutexGuard<'static, ()> {
     let guard = SHARED_CHROMIUM
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
     wait_until_chromium_is_gone();
+    for row in browser_downloads_snapshot() {
+        cancel_download(row.id);
+    }
+    clear_finished_downloads();
     cx.background_executor.allow_parking();
     cx.update(gpui_component::init);
     guard
