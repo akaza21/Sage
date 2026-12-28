@@ -667,7 +667,7 @@ fn a_sandboxed_page_reaches_no_other_server_and_still_gets_typing(cx: &mut TestA
     let target = format!("http://{}/", outside.local_addr().unwrap());
     let port = serve(move |_, _| {
         html(&format!(
-            "<title>Sandbox</title><input autofocus oninput=\"document.title='typed:'+this.value\" style='position:fixed;inset:40px 0 0;width:100vw;height:90vh'><select onchange='document.title=this.value' style='position:fixed;left:0;top:0;width:200px;height:30px'><option>One<option>Two</select><script>\
+            "<title>Sandbox</title><input autofocus oninput=\"setTimeout(()=>document.title='typed:'+this.value,20)\" style='position:fixed;inset:40px 0 0;width:100vw;height:90vh'><select onchange='document.title=this.value' style='position:fixed;left:0;top:0;width:200px;height:30px'><option>One<option>Two</select><script>\
             try{{fetch('{target}')}}catch(_){{}}\
             try{{location.href='{target}'}}catch(_){{}}\
             try{{window.open('{target}','_blank','noopener')}}catch(_){{}}</script>"
@@ -704,7 +704,6 @@ fn a_sandboxed_page_reaches_no_other_server_and_still_gets_typing(cx: &mut TestA
     wait_for(vcx, "the list", |vcx| shown(vcx, "browser-page-picker"));
     vcx.simulate_keystrokes("down escape");
     assert!(!shown(vcx, "browser-page-picker"));
-    std::thread::sleep(Duration::from_millis(300));
     click_at(vcx, page.origin + point(px(60.0), px(15.0)));
     wait_for(vcx, "the list", |vcx| shown(vcx, "browser-page-picker"));
     click(vcx, "browser-picker-1");

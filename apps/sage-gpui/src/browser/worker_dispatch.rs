@@ -241,6 +241,9 @@ impl WorkerCtx {
                 click_count,
                 capture,
             } => {
+                if kind == "mousePressed" {
+                    s.finish_closing_picker();
+                }
                 let res = s.pointer_event(kind, x, y, click_count, capture);
                 if kind == "mouseReleased" {
                     s.read_page_picker();

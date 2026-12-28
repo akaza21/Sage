@@ -293,6 +293,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A permission question about a file always names the file, also outside the project. Before, some agents' questions said only "Edit file?".
 - A folded message with several quotes shows a line of each quote, its comment, and what you wrote below them.
 - The Agent level says why a fifth terminal of a project does not open. Shortcuts no longer change what is behind the first setup. An agent you added has the same letter in the chat list and in its chat.
+- A list in a web page opens again when you click it right after closing it.
 - A web page that stays after Back, Forward, or Reload, because nothing new came, shows its next question at once. For 20 seconds Sage answered them unseen.
 - `Save link as…` in the browser always asks where to save, also when Sage is set to save downloads without asking. With asking on, a program you decided to keep asks too.
 - The reason why a message was not sent shows once, above the message box. The pop-up shows only when that chat is not on screen.

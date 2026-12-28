@@ -1,4 +1,4 @@
-//! Asks a page about its open list or calendar, without ever waiting for the page.
+//! Asks a page about its open list or calendar, and waits for the page only before a click that follows.
 
 use std::sync::mpsc::TryRecvError;
 use std::time::Instant;
@@ -6,7 +6,7 @@ use std::time::Instant;
 use serde_json::{Value, json};
 
 use super::cdp_input::{KeyInputSpec, dispatch_key, finish_input};
-use super::cdp_pipe::IO_TIMEOUT;
+use super::cdp_pipe::{IO_TIMEOUT, PAGE_ANSWER_TIMEOUT};
 use super::chromium::{CdpError, ChromiumSession, FrameSnapshot};
 use super::find_in_page::ISOLATED_WORLD;
 use super::page_picker::{PagePicker, PickerAsk, PickerStep};
@@ -20,6 +20,20 @@ impl ChromiumSession {
             self.audio.top_frame_nav_gen,
             self.audio.last_top_url.clone(),
         )
+    }
+
+    pub(super) fn finish_closing_picker(&mut self) {
+        let is_closing = |ask: &mut PickerAsk| ask.step == PickerStep::Answer;
+        let Some(ask) = self.picker_ask.take_if(is_closing) else {
+            return;
+        };
+        let reply = ask.reply.recv_timeout(PAGE_ANSWER_TIMEOUT);
+        self.bus.forget_reply(ask.id);
+        if let Ok(Ok(is_open)) = reply
+            && is_open["result"]["value"] == true
+        {
+            let _ = self.close_field();
+        }
     }
 
     /// Asks without waiting: a page that is being left answers only when the next one arrives.

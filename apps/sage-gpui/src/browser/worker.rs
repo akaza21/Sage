@@ -331,6 +331,7 @@ fn run_worker(
             }
         } else if session.input_frame_due.take().is_some() && !ctx.frozen {
             let frame = session.capture_frame_with_timeout(super::cdp_pipe::INPUT_TIMEOUT);
+            session.read_title_again_soon();
             ctx.frame(0, frame, false)
         } else if ctx.screencast_enabled {
             ctx.ensure_screencast(&mut session);
