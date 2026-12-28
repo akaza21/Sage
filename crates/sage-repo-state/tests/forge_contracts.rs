@@ -17,7 +17,9 @@ use sage_repo_state::{
     parse_pr_url, parse_remote_url,
 };
 use sage_test_support::TestTempDir;
-use sage_workbench_store::{PullRequestRecord, PullRequestReview, PullRequestState, SettingsStore};
+use sage_workbench_store::{
+    PullRequestMergeable, PullRequestRecord, PullRequestReview, PullRequestState, SettingsStore,
+};
 use serde_json::{Value, json};
 
 const SCRIPT: &str = "fake-gh.json";
@@ -30,12 +32,13 @@ fn main() {
     {
         std::process::exit(fake_gh(&dir));
     }
-    let contracts: [fn(); 9] = [
+    let contracts: [fn(); 10] = [
         merged_refresh_reaches_every_linked_chat,
         failures_classify_without_overwriting_or_leaking,
         batches_stay_within_four_graphql_calls,
         non_github_remote_starts_no_gh,
         branch_switch_mid_flight_never_leaks_stale_prs,
+        multi_root_branch_prs_discover_each_named_branch_and_skip_detached,
         partial_error_preserves_state_and_distinguishes_not_found,
         a_full_registry_drops_its_oldest_links_also_after_a_restart,
         long_descriptions_are_left_out_and_an_answer_too_long_is_an_error,
@@ -163,6 +166,7 @@ fn node(owner: &str, repo: &str, number: u64, state: &Value) -> Value {
         "headRefName": "feature", "baseRefName": "main", "author": { "login": "octo" },
         "bodyText": "body", "mergedAt": null, "closedAt": null, "updatedAt": "2026-12-01T10:00:00Z",
         "reviewDecision": "CHANGES_REQUESTED",
+        "additions": 84, "deletions": 19, "changedFiles": 4, "mergeable": "CONFLICTING",
         "commits": { "nodes": [{ "commit": { "statusCheckRollup": { "contexts": {
             "checkRunCountsByState": [
                 { "state": "SUCCESS", "count": 14 }, { "state": "SKIPPED", "count": 2 },
@@ -465,6 +469,20 @@ fn branch_switch_mid_flight_never_leaks_stale_prs() {
     let checks = found.checks.unwrap();
     assert_eq!([checks.passed, checks.failed, checks.running], [16, 2, 3]);
     assert_eq!(found.review, Some(PullRequestReview::ChangesRequested));
+    assert_eq!(
+        (
+            found.additions,
+            found.deletions,
+            found.changed_files,
+            found.mergeable
+        ),
+        (
+            Some(84),
+            Some(19),
+            Some(4),
+            Some(PullRequestMergeable::Conflicting)
+        )
+    );
     assert!(numbers("p1").is_empty());
 
     for failure in ["leak", "branch_partial"] {
@@ -486,6 +504,66 @@ fn branch_switch_mid_flight_never_leaks_stale_prs() {
     }
     h.service.subscribe_branch_pull_requests(None);
     assert!(numbers("p2").is_empty() && h.service.branch_forge("p2").is_none());
+}
+
+fn multi_root_branch_prs_discover_each_named_branch_and_skip_detached() {
+    let dir = TestTempDir::new("repo-state-multi-root");
+    let cfg = dir.path().join("gh");
+    std::fs::create_dir_all(&cfg).unwrap();
+    std::fs::write(
+        cfg.join(SCRIPT),
+        json!({ "auth": "ok", "branch": { "octo/one": 11, "octo/two": 22 } }).to_string(),
+    )
+    .unwrap();
+    let r1 = repository("https://github.com/octo/one.git");
+    let r2 = repository("https://github.com/octo/two.git");
+    let r3 = repository("https://github.com/octo/detached.git");
+    sage_git::test_fixture::git(&r3, &["checkout", "-q", "--detach"]);
+
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let specs = vec![
+        RootSpec {
+            root_id: "r1".into(),
+            path: r1,
+        },
+        RootSpec {
+            root_id: "r2".into(),
+            path: r2,
+        },
+        RootSpec {
+            root_id: "r3".into(),
+            path: r3,
+        },
+    ];
+    let svc = RepoStateService::new(RepoStateConfig {
+        runtime: rt.handle().clone(),
+        roots: Arc::new(move |id| {
+            Ok(if id == "multi" {
+                specs.clone()
+            } else {
+                Vec::new()
+            })
+        }),
+        settings: None,
+        gh: GhConfig {
+            program: std::env::current_exe().unwrap(),
+            env_overrides: vec![("GH_CONFIG_DIR".into(), OsString::from(&cfg))],
+            timeout: Duration::from_secs(10),
+        },
+        events: Arc::new(|_| {}),
+    });
+    rt.block_on(svc.refresh_and_wait("multi", RefreshReason::ProjectActivated));
+    svc.subscribe_branch_pull_requests(Some("multi"));
+    wait_until("both roots' PRs discovered", || {
+        let mut nums = numbers(&svc.branch_pull_requests("multi"));
+        nums.sort();
+        nums == [11, 22]
+    });
+    let calls = std::fs::read_to_string(cfg.join(CALLS)).unwrap_or_default();
+    assert!(
+        !calls.contains("r=detached"),
+        "detached HEAD must not query gh: {calls}"
+    );
 }
 
 fn partial_error_preserves_state_and_distinguishes_not_found() {

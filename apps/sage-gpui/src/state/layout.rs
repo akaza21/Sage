@@ -184,9 +184,12 @@ impl WorkbenchState {
         self.sync_chats_with_level();
         self.record_current_nav_entry();
         self.persist_layout();
-        if mode == WorkbenchWindowMode::Editor
-            && let Some(pid) = self.active_repo_project()
-        {
+        self.sync_branch_pull_requests();
+        let refresh = matches!(
+            mode,
+            WorkbenchWindowMode::Agent | WorkbenchWindowMode::Editor
+        );
+        if refresh && let Some(pid) = self.active_repo_project() {
             self.runtime
                 .refresh_repo_state_if_changed(self.active_host_id(), &pid);
         }

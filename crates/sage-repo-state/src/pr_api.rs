@@ -16,8 +16,8 @@ use crate::{
     forge::{ForgeStatus, PrKey, parse_pr_url, parse_remote_url},
     pr_refresh,
     prs::{
-        BranchTarget, MAX_BATCHES_PER_TICK, MAX_LINKS_PER_CHAT, MAX_URLS_PER_LINK, TICK,
-        placeholder, restore,
+        BranchSlot, BranchTarget, MAX_BATCHES_PER_TICK, MAX_BRANCH_TARGETS, MAX_LINKS_PER_CHAT,
+        MAX_URLS_PER_LINK, TICK, placeholder, restore,
     },
     remote_url,
 };
@@ -195,7 +195,9 @@ impl RepoStateService {
     /// Re-asks for the current branch's pull requests at once (after a push), plus due links.
     pub fn refresh_branch_pull_requests(&self) {
         self.inner().forge.expire_unready(now_millis());
-        self.inner().prs.lock().branch_due = None;
+        for slot in &mut self.inner().prs.lock().branches {
+            slot.due = None;
+        }
         pr_refresh::refresh_due(self.inner(), usize::MAX, false);
     }
 
@@ -213,32 +215,55 @@ impl RepoStateService {
     /// Pull requests whose head is the current branch of `project_id`, while subscribed.
     pub fn branch_pull_requests(&self, project_id: &str) -> Vec<PullRequestRecord> {
         let state = self.inner().prs.lock();
-        match &state.branch {
-            Some(target) if target.project_id == project_id => state.records(&state.branch_keys),
-            _ => Vec::new(),
+        let mut keys = Vec::new();
+        for slot in state
+            .branches
+            .iter()
+            .filter(|s| s.target.project_id == project_id)
+        {
+            for key in &slot.keys {
+                if !keys.contains(key) {
+                    keys.push(key.clone());
+                }
+            }
         }
+        state.records(&keys)
     }
 
     pub fn is_finding_branch_pull_requests(&self, project_id: &str) -> bool {
         let state = self.inner().prs.lock();
-        let target = state.branch.as_ref();
-        target.is_some_and(|target| target.project_id == project_id) && state.branch_due.is_none()
+        state
+            .branches
+            .iter()
+            .any(|s| s.target.project_id == project_id && s.due.is_none())
     }
 
     /// Why the last question for the branch's pull requests got no answer.
     pub fn branch_pull_requests_error(&self, project_id: &str) -> Option<String> {
         let state = self.inner().prs.lock();
-        let target = state.branch.as_ref()?;
-        let error = state.branch_error.clone();
-        error.filter(|_| target.project_id == project_id)
+        state
+            .branches
+            .iter()
+            .filter(|s| s.target.project_id == project_id)
+            .find_map(|s| s.error.clone())
     }
 
     /// The forge host behind `project_id`'s current branch and what Sage knows of it.
     pub fn branch_forge(&self, project_id: &str) -> Option<(String, ForgeStatus)> {
         let host = {
             let state = self.inner().prs.lock();
-            let target = state.branch.as_ref()?;
-            (target.project_id == project_id).then(|| target.remote.host.clone())?
+            let mut matching = state
+                .branches
+                .iter()
+                .filter(|s| s.target.project_id == project_id);
+            let first = matching.next()?;
+            matching
+                .find(|s| !crate::forge::is_known_non_github_host(&s.target.remote.host))
+                .unwrap_or(first)
+                .target
+                .remote
+                .host
+                .clone()
         };
         let status = self.forge_status(&host);
         Some((host, status))
@@ -261,12 +286,9 @@ impl RepoStateService {
             let mut state = inner.prs.lock();
             state.branch_sub_gen = state.branch_sub_gen.wrapping_add(1);
             state.branch_desired_project = project_id.map(str::to_owned);
-            let was_subscribed = state.branch.is_some();
+            let was_subscribed = !state.branches.is_empty();
             if project_id.is_none() {
-                state.branch = None;
-                state.branch_keys.clear();
-                state.branch_due = None;
-                state.branch_error = None;
+                state.branches.clear();
             }
             (state.branch_sub_gen, was_subscribed)
         };
@@ -278,25 +300,24 @@ impl RepoStateService {
         };
         let snapshot = self.snapshot(&project_id);
         self.inner().runtime.spawn_blocking(move || {
-            let target = snapshot.and_then(|snap| branch_target(&inner, &snap));
-            let has_target = target.is_some();
+            let targets = snapshot
+                .map(|snap| branch_targets(&inner, &snap))
+                .unwrap_or_default();
+            let has_targets = !targets.is_empty();
             let changed = {
                 let mut state = inner.prs.lock();
                 if state.branch_sub_gen != generation {
                     return;
                 }
-                let changed = state.branch != target;
+                let changed = !state.branches.iter().map(|s| &s.target).eq(targets.iter());
                 if changed {
-                    state.branch = target;
-                    state.branch_keys.clear();
-                    state.branch_due = None;
-                    state.branch_error = None;
+                    state.branches = targets.into_iter().map(BranchSlot::new).collect();
                 }
                 changed
             };
             if changed {
                 inner.emit(RepoStateEvent::PullRequestsChanged);
-                if has_target {
+                if has_targets {
                     pr_refresh::refresh_due(&inner, MAX_BATCHES_PER_TICK, false);
                 }
             }
@@ -304,22 +325,55 @@ impl RepoStateService {
     }
 }
 
-fn branch_target(inner: &Inner, snapshot: &crate::ProjectRepoSnapshot) -> Option<BranchTarget> {
-    let roots = (inner.roots)(&snapshot.project_id).ok()?;
-    snapshot.status.roots.iter().find_map(|status| {
-        let branch = status.branch.clone()?;
-        let root = roots.iter().find(|r| r.root_id == status.root_id)?;
+fn branch_targets(inner: &Inner, snapshot: &crate::ProjectRepoSnapshot) -> Vec<BranchTarget> {
+    let Ok(roots) = (inner.roots)(&snapshot.project_id) else {
+        return Vec::new();
+    };
+    let mut targets: Vec<BranchTarget> = Vec::new();
+    for status in &snapshot.status.roots {
+        if targets.len() >= MAX_BRANCH_TARGETS {
+            break;
+        }
+        let Some(branch) = status
+            .branch
+            .as_deref()
+            .filter(|b| !b.is_empty() && !b.ends_with(" (detached)"))
+        else {
+            continue;
+        };
+        let path = if status.state == sage_git::CHILD_REPOSITORY_STATE {
+            let Some((parent_id, child)) = sage_git::parse_child_root_id(&status.root_id) else {
+                continue;
+            };
+            let Some(root) = roots.iter().find(|r| r.root_id == parent_id) else {
+                continue;
+            };
+            root.path.join(child)
+        } else {
+            let Some(root) = roots.iter().find(|r| r.root_id == status.root_id) else {
+                continue;
+            };
+            root.path.clone()
+        };
         let remote_name = status
             .upstream
             .as_deref()
-            .and_then(|upstream| upstream.split('/').next())
+            .and_then(|u| u.split('/').next())
             .unwrap_or("origin");
-        let url =
-            remote_url(&root.path, remote_name).or_else(|| remote_url(&root.path, "origin"))?;
-        Some(BranchTarget {
+        let Some(remote) = remote_url(&path, remote_name)
+            .or_else(|| remote_url(&path, "origin"))
+            .and_then(|u| parse_remote_url(&u))
+        else {
+            continue;
+        };
+        let target = BranchTarget {
             project_id: snapshot.project_id.clone(),
-            remote: parse_remote_url(&url)?,
-            branch,
-        })
-    })
+            remote,
+            branch: branch.to_owned(),
+        };
+        if !targets.contains(&target) {
+            targets.push(target);
+        }
+    }
+    targets
 }

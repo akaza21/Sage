@@ -13,6 +13,7 @@ use crate::parse::NumstatByPath;
 pub const MAX_DIFF_LINES: usize = 16_000;
 pub(crate) const MAX_DIFF_BYTES: usize = 10 * 1024 * 1024;
 const MAX_COUNTED_NEW_FILES: usize = 200;
+const MAX_SINGLE_UNTRACKED_BYTES: u64 = 512 * 1024;
 const BINARY_SNIFF_BYTES: usize = 8_192;
 
 pub(crate) fn read_untracked_diff_prefix(
@@ -52,20 +53,35 @@ pub(crate) async fn untracked_line_counts(
     changes: Vec<FileChange>,
 ) -> NumstatByPath {
     let count = move || {
+        let mut sized: Vec<(u64, &FileChange)> = changes
+            .iter()
+            .filter(|c| c.worktree_status == "untracked")
+            .filter_map(|c| {
+                let path = workspace.root().join(&c.resource.relative_path);
+                let size = std::fs::metadata(path).ok()?.len();
+                (size <= MAX_SINGLE_UNTRACKED_BYTES).then_some((size, c))
+            })
+            .collect();
+        sized.sort_by(|(a_sz, a), (b_sz, b)| {
+            a_sz.cmp(b_sz)
+                .then_with(|| a.resource.relative_path.cmp(&b.resource.relative_path))
+        });
         let mut bytes_left = MAX_DIFF_BYTES as u64;
-        let untracked = changes.iter().filter(|c| c.worktree_status == "untracked");
-        let lines_of = |change: &FileChange| {
-            let path = &change.resource.relative_path;
-            let size = std::fs::metadata(workspace.root().join(path)).ok()?.len();
-            bytes_left = bytes_left.checked_sub(size)?;
-            let (content, is_binary, _) =
-                read_untracked_diff_prefix(&workspace, &change.resource).ok()?;
-            let lines = content.lines().count() as u64;
-            (!is_binary).then(|| (path.clone(), (Some(lines), Some(0))))
-        };
-        untracked
+        sized
+            .into_iter()
             .take(MAX_COUNTED_NEW_FILES)
-            .filter_map(lines_of)
+            .filter_map(|(size, change)| {
+                bytes_left = bytes_left.checked_sub(size)?;
+                let (content, is_binary, _) =
+                    read_untracked_diff_prefix(&workspace, &change.resource).ok()?;
+                let lines = content.lines().count() as u64;
+                (!is_binary).then(|| {
+                    (
+                        change.resource.relative_path.clone(),
+                        (Some(lines), Some(0)),
+                    )
+                })
+            })
             .collect()
     };
     tokio::task::spawn_blocking(count).await.unwrap_or_default()

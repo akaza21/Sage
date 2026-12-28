@@ -1,0 +1,209 @@
+//! Associated PR row and rich `Tooltip::element` PR hover card for Overview.
+
+use gpui::{
+    AnyElement, AppContext as _, Context, Div, Entity, FontWeight, Hsla, InteractiveElement as _,
+    IntoElement, MouseButton, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+};
+use gpui_component::{h_flex, tooltip::Tooltip, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
+use sage_core::{text::counted, time::now_millis};
+use sage_workbench_store::{
+    PullRequestChecks, PullRequestMergeable, PullRequestRecord, PullRequestReview,
+};
+
+use super::overview_git_model::pr_state_look;
+use super::overview_parts::{link_row, row_label};
+use crate::agent::format_relative_age;
+use crate::state::{EditorRailTab, WorkbenchState};
+use crate::theme::{SagePalette, ui_px};
+use crate::ui::{
+    Status, change_counts, marked_icon_button, picks, status_mark, tinted_icon, words,
+};
+
+struct PrCard(PullRequestRecord, SagePalette);
+
+pub(super) fn card_asset_row(i: AssetIcon, ic: Hsla, t: impl Into<SharedString>, tc: Hsla) -> Div {
+    let icon = tinted_icon(i, 12.5, ic).flex_shrink_0().into_any_element();
+    icon_row(icon, t.into(), tc)
+}
+
+fn icon_row(icon: AnyElement, text: SharedString, color: Hsla) -> Div {
+    let label = words(11.5, color, text).min_w_0().truncate();
+    h_flex()
+        .gap(px(6.0))
+        .items_center()
+        .child(icon)
+        .child(label)
+}
+
+fn check_status(c: PullRequestChecks, p: &SagePalette) -> (Status, Hsla) {
+    match (c.failed > 0, c.running > 0) {
+        (true, _) => (Status::Failed, p.danger),
+        (false, true) => (Status::Running, p.warning),
+        (false, false) => (Status::Done, p.success),
+    }
+}
+
+impl Render for PrCard {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let (pr, p) = (&self.0, self.1);
+        let (state_label, state_icon, state_color) = pr_state_look(pr.state, &p);
+        let title = pr
+            .title
+            .as_deref()
+            .filter(|t| !t.is_empty())
+            .unwrap_or("Pull request");
+        let age = format_relative_age(pr.updated_at_ms, now_millis());
+        let mut meta = vec![state_label.to_owned()];
+        if let Some(a) = pr.author.as_deref().filter(|a| !a.is_empty()) {
+            meta.push(format!("@{a}"));
+        }
+        if !age.is_empty() {
+            meta.push(age);
+        }
+        let heading = words(12.5, p.text_primary, title.to_owned())
+            .font_weight(FontWeight::MEDIUM)
+            .line_clamp(2);
+        let slug = words(11.0, p.text_muted, format!("#{} · {}", pr.number, pr.repo));
+        let mut card = v_flex()
+            .debug_selector(|| "ov-pr-hover-card".into())
+            .w(px(284.0))
+            .py(px(4.0))
+            .gap(px(5.0))
+            .child(heading)
+            .child(slug)
+            .child(card_asset_row(
+                state_icon,
+                state_color,
+                meta.join(" · "),
+                p.text_secondary,
+            ));
+        if let Some((b, h)) = pr.base_ref.as_deref().zip(pr.head_ref.as_deref()) {
+            card = card.child(card_asset_row(
+                AssetIcon::GitBranch,
+                p.text_muted,
+                format!("{b} ← {h}"),
+                p.text_muted,
+            ));
+        }
+        if let Some(c) = pr.checks {
+            let (st, _) = check_status(c, &p);
+            let parts = [
+                (c.failed, "failed"),
+                (c.running, "running"),
+                (c.passed, "passed"),
+            ];
+            let txt: Vec<_> = parts
+                .into_iter()
+                .filter(|(n, _)| *n > 0)
+                .map(|(n, l)| format!("{n} {l}"))
+                .collect();
+            card = card.child(icon_row(
+                status_mark(st, &p),
+                txt.join(", ").into(),
+                p.text_secondary,
+            ));
+        }
+        if let Some(r) = pr.review {
+            let (l, c) = match r {
+                PullRequestReview::Approved => ("Approved", p.success),
+                PullRequestReview::ChangesRequested => ("Changes requested", p.danger),
+                PullRequestReview::Required => ("Review required", p.warning),
+            };
+            card = card.child(card_asset_row(AssetIcon::MessageSquare, c, l, c));
+        }
+        if pr.changed_files.is_some() || pr.additions.is_some() || pr.deletions.is_some() {
+            let files = pr
+                .changed_files
+                .map(|n| words(11.5, p.text_secondary, counted(n as usize, "file")));
+            let diff = (pr.additions.is_some() || pr.deletions.is_some()).then(|| {
+                change_counts(pr.additions.unwrap_or(0), pr.deletions.unwrap_or(0), &p)
+                    .text_size(ui_px(11.5))
+            });
+            let row = h_flex()
+                .gap(px(6.0))
+                .items_center()
+                .child(tinted_icon(AssetIcon::FileDiff, 12.5, p.text_muted).flex_shrink_0());
+            card = card.child(row.children(files).children(diff));
+        }
+        if pr.mergeable == Some(PullRequestMergeable::Conflicting) {
+            card = card.child(card_asset_row(
+                AssetIcon::CircleAlert,
+                p.danger,
+                "Merge conflicts",
+                p.danger,
+            ));
+        }
+        if let Some(body) = pr.body_preview.as_deref().filter(|b| !b.is_empty()) {
+            card = card.child(words(11.0, p.text_muted, body.to_owned()).line_clamp(2));
+        }
+        card.child(words(10.5, p.text_dim, "Click to open on GitHub"))
+    }
+}
+
+pub(super) fn render_pull_request(
+    state: &Entity<WorkbenchState>,
+    idx: usize,
+    pr: &PullRequestRecord,
+    p: SagePalette,
+) -> impl IntoElement + use<> {
+    let (url, num, card_pr) = (pr.url.clone(), pr.number, pr.clone());
+    let (state_label, icon, color) = pr_state_look(pr.state, &p);
+    let shown = pr.title.clone().unwrap_or_else(|| pr.repo.clone());
+    let group: SharedString = format!("ov-pr-g-{idx}").into();
+    let dot = pr.checks.map(|c| {
+        div()
+            .size(px(6.0))
+            .rounded_full()
+            .bg(check_status(c, &p).1)
+            .flex_shrink_0()
+    });
+    let files_btn = marked_icon_button(
+        format!("ov-pr-files-{idx}"),
+        tinted_icon(AssetIcon::FileDiff, 11.5, p.text_muted),
+        "View PR files in Editor",
+    )
+    .size(px(18.0))
+    .rounded(px(4.0))
+    .opacity(0.0)
+    .group_hover(group.clone(), |s| s.opacity(1.0))
+    .hover(move |s| s.bg(p.row_selected))
+    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+    .on_click(picks(state, |s, _, cx| {
+        cx.stop_propagation();
+        s.open_source_control_in_editor_from_chat(EditorRailTab::PullRequest, None, cx);
+    }));
+    let ext = div()
+        .flex_shrink_0()
+        .opacity(0.0)
+        .group_hover(group.clone(), |s| s.opacity(1.0))
+        .child(tinted_icon(AssetIcon::ExternalLink, 11.0, p.text_dim));
+    let badge = div()
+        .debug_selector(move || format!("ov-pr-icon-{idx}"))
+        .flex_shrink_0()
+        .child(tinted_icon(icon, 13.0, color));
+    let title = row_label(shown.clone(), p)
+        .debug_selector(move || format!("ov-pr-title-{idx}"))
+        .text_size(ui_px(11.5));
+    let aria = format!("PR #{num} · {shown} · {state_label}");
+    link_row(format!("ov-pr-{idx}"), aria, 24.0, p)
+        .group(group)
+        .px(px(4.0))
+        .gap(px(5.0))
+        .tooltip(move |w, cx| {
+            let v = cx.new(|_| PrCard(card_pr.clone(), p));
+            Tooltip::element(move |_, _| v.clone()).build(w, cx)
+        })
+        .on_click(move |_, _, cx| {
+            if url.starts_with("https://") {
+                cx.open_url(&url);
+            }
+        })
+        .child(badge)
+        .child(words(12.0, p.text_primary, format!("#{num}")).font_weight(FontWeight::MEDIUM))
+        .child(title)
+        .children(dot)
+        .child(files_btn)
+        .child(ext)
+}

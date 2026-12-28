@@ -28,6 +28,7 @@ mod overview_git_section;
 mod overview_goal;
 mod overview_model;
 mod overview_parts;
+mod overview_pr_card;
 mod overview_sections;
 mod overview_tasks;
 mod remote_folder_picker;

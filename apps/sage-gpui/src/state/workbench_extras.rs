@@ -315,6 +315,7 @@ impl WorkbenchState {
     pub fn show_editor_side_bar(&mut self, tab: EditorRailTab, cx: &mut Context<Self>) {
         self.editor_rail_tab = tab;
         self.sidebar_collapsed = false;
+        self.sync_branch_pull_requests();
         cx.notify();
     }
 

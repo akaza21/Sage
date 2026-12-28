@@ -50,8 +50,8 @@ impl WorkbenchState {
         }
         let host_id = self.active_host_id();
         if host_id.is_remote() {
-            let summary = self.remote_placeholder_project(project_id);
-            self.active_project = Some(summary);
+            self.active_project = Some(self.remote_placeholder_project(project_id));
+            self.clear_remote_repos(project_id);
             if window_mode == Some(WorkbenchWindowMode::Agent) {
                 self.active_chat_id = None;
             } else if let Some(pref) = preferred_chat_id.clone() {
@@ -217,6 +217,7 @@ impl WorkbenchState {
         let host_id = self.active_host_id();
         if host_id.is_remote() {
             self.active_project = Some(self.remote_placeholder_project(project_id));
+            self.clear_remote_repos(project_id);
             if let Some(pref) = preferred_chat_id.clone() {
                 self.active_chat_id = Some(pref);
             }
@@ -380,32 +381,33 @@ impl WorkbenchState {
         new_pid
     }
 
-    fn kept_project_name(&self, project_id: &str) -> String {
-        let mut kept = self.hosts.cached_threads.values().flatten();
-        let known = kept.find(|row| row.thread.project_id == project_id);
-        known.map_or_else(
-            || "Project".into(),
-            |row| {
-                let name = row.thread.project_name.clone();
-                name.unwrap_or_else(|| "No project".into())
-            },
-        )
+    fn clear_remote_repos(&mut self, project_id: &str) {
+        self.async_refresh.repo_project = Some(project_id.to_owned());
+        self.async_refresh.repo_generation = 0;
+        self.repositories = crate::state::repo_state_ops::empty_repo_status();
+        self.git_revision = self.git_revision.wrapping_add(1);
+        self.sync_branch_pull_requests();
     }
 
     fn remote_placeholder_project(&self, project_id: &str) -> ProjectSummary {
-        self.all_chat_containers()
-            .find(|p| p.id == project_id)
-            .map(|p| ProjectSummary {
-                is_internal: false,
-                id: p.id.clone(),
-                name: p.name.clone(),
-                roots: Vec::new(),
+        let mut threads = self.hosts.cached_threads.values().flatten();
+        let name = (self.all_chat_containers().find(|p| p.id == project_id))
+            .map(|p| p.name.clone())
+            .or_else(|| {
+                let row = threads.find(|r| r.thread.project_id == project_id)?;
+                Some(
+                    row.thread
+                        .project_name
+                        .clone()
+                        .unwrap_or_else(|| "No project".into()),
+                )
             })
-            .unwrap_or_else(|| ProjectSummary {
-                is_internal: false,
-                id: project_id.to_owned(),
-                name: self.kept_project_name(project_id),
-                roots: Vec::new(),
-            })
+            .unwrap_or_else(|| "Project".into());
+        ProjectSummary {
+            is_internal: false,
+            id: project_id.to_owned(),
+            name,
+            roots: Vec::new(),
+        }
     }
 }

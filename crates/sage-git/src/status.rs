@@ -75,7 +75,7 @@ pub(crate) async fn all_changes_as_git_names_them(
     Ok(parsed)
 }
 
-async fn status_inner(
+pub(crate) async fn status_inner(
     workspace: &Workspace,
     allow_index_refresh: bool,
 ) -> AppResult<RootRepositoryStatus> {
@@ -277,7 +277,7 @@ pub async fn project_status(
     roots: Vec<(String, Result<Workspace, String>)>,
 ) -> ProjectRepositoryStatus {
     let started = Instant::now();
-    let mut results = vec![None; roots.len()];
+    let mut results: Vec<Option<Vec<RootRepositoryStatus>>> = vec![None; roots.len()];
     let mut tasks = Vec::with_capacity(roots.len());
     let semaphore = Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_ROOTS));
     for (index, (root_id, workspace)) in roots.into_iter().enumerate() {
@@ -288,27 +288,45 @@ pub async fn project_status(
                     index,
                     root_id,
                     tokio::spawn(async move {
-                        let _permit = semaphore.acquire_owned().await;
-                        status(&workspace).await
+                        let permit = Arc::clone(&semaphore).acquire_owned().await;
+                        let res = status(&workspace).await;
+                        drop(permit);
+                        match res {
+                            Ok(st) if st.state == "notRepository" && st.message.is_none() => {
+                                let children = crate::child_repos::discover_child_statuses(
+                                    &workspace, &semaphore,
+                                )
+                                .await;
+                                Ok(if children.is_empty() {
+                                    vec![st]
+                                } else {
+                                    children
+                                })
+                            }
+                            other => other.map(|st| vec![st]),
+                        }
                     }),
                 ));
             }
             Err(message) => {
-                results[index] = Some(RootRepositoryStatus::unavailable(root_id, message))
+                results[index] = Some(vec![RootRepositoryStatus::unavailable(root_id, message)])
             }
         }
     }
     for (index, root_id, task) in tasks {
         results[index] = Some(match task.await {
-            Ok(Ok(status)) => status,
-            Ok(Err(error)) => RootRepositoryStatus::unavailable(root_id, error.public_message()),
-            Err(error) => RootRepositoryStatus::unavailable(
+            Ok(Ok(statuses)) => statuses,
+            Ok(Err(error)) => vec![RootRepositoryStatus::unavailable(
+                root_id,
+                error.public_message(),
+            )],
+            Err(error) => vec![RootRepositoryStatus::unavailable(
                 root_id,
                 format!("Git status task failed: {error}"),
-            ),
+            )],
         });
     }
-    let mut roots = results.into_iter().flatten().collect::<Vec<_>>();
+    let mut roots = results.into_iter().flatten().flatten().collect::<Vec<_>>();
     share_change_budget(&mut roots);
     ProjectRepositoryStatus {
         truncated: roots.iter().any(|root| root.truncated),
