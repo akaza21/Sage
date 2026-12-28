@@ -3064,7 +3064,7 @@ fn one_press_in_a_chat_answers_and_a_lasting_number_waits_for_enter(cx: &mut Tes
     let tries = |vcx: &mut VisualTestContext| {
         vcx.executor().advance_clock(Duration::from_secs(1));
         settle(vcx);
-        state.read_with(vcx, |s, _| s.toasts.len())
+        state.update(vcx, |s, _| std::mem::take(&mut s.toasts).len())
     };
     assert_eq!(tries(vcx), 0);
     vcx.simulate_keystrokes("2");
@@ -3074,13 +3074,13 @@ fn one_press_in_a_chat_answers_and_a_lasting_number_waits_for_enter(cx: &mut Tes
     vcx.simulate_keystrokes("enter");
     assert_eq!(tries(vcx), 1);
     vcx.simulate_keystrokes("1");
-    assert_eq!(tries(vcx), 2, "a number answers");
+    assert_eq!(tries(vcx), 1, "a number answers");
     vcx.simulate_keystrokes("1");
     vcx.simulate_input("x");
-    assert_eq!(tries(vcx), 2, "typing on after a number takes it back");
+    assert_eq!(tries(vcx), 0, "typing on after a number takes it back");
     let deny = vcx.debug_bounds("perm-opt-deny-idle").expect("deny");
     vcx.simulate_click(deny.center(), Modifiers::none());
-    assert_eq!(tries(vcx), 3, "a click answers");
+    assert_eq!(tries(vcx), 1, "a click answers");
 }
 
 #[gpui::test]
@@ -3115,7 +3115,7 @@ fn the_message_box_has_the_keyboard_again_when_a_request_is_gone(cx: &mut TestAp
 fn a_request_has_the_keyboard_again_after_a_visit_to_the_editor(cx: &mut TestAppContext) {
     cx.update(sage_gpui::shell::register_keybindings);
     let (_folder, state, chat, vcx) = open_chat_with_a_request(cx, PERMISSION);
-    for (tries, open_notch) in [false, true].into_iter().enumerate() {
+    for open_notch in [false, true] {
         vcx.simulate_keystrokes(label("cmd-3", "ctrl-3"));
         settle(vcx);
         if open_notch {
@@ -3127,11 +3127,11 @@ fn a_request_has_the_keyboard_again_after_a_visit_to_the_editor(cx: &mut TestApp
         let answers = |vcx: &mut VisualTestContext| {
             vcx.simulate_keystrokes("enter");
             settle(vcx);
-            state.read_with(vcx, |s, _| s.toasts.len())
+            state.update(vcx, |s, _| std::mem::take(&mut s.toasts).len())
         };
-        assert_eq!(answers(vcx), tries, "a key pressed on the way is ignored");
+        assert_eq!(answers(vcx), 0, "a key pressed on the way is ignored");
         vcx.executor().advance_clock(Duration::from_secs(1));
-        assert_eq!(answers(vcx), tries + 1);
+        assert_eq!(answers(vcx), 1);
     }
 
     let model = vcx.debug_bounds("comp-model-primary").expect("composer");
