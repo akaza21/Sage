@@ -3,12 +3,13 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui::{
-    App, Div, Entity, Hsla, InteractiveElement as _, ParentElement as _, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, px,
+    App, Context, Div, Entity, Hsla, InteractiveElement as _, ParentElement as _, Pixels,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, px,
 };
 use gpui_component::h_flex;
 
 use super::ChatPane;
+use super::scroll_owner::{offset_after, offset_at_bottom};
 use crate::theme::SagePalette;
 
 /// Whether a part is open: what the person chose, else what the settings say.
@@ -62,11 +63,41 @@ pub(super) fn folds(
         })
 }
 
+/// Empty room below the last row, so that a chat that gets shorter keeps its place.
+#[derive(Default)]
+pub(super) struct RoomBelow {
+    height: Pixels,
+    is_new: bool,
+}
+
 impl ChatPane {
     fn keep_header_in_place(&mut self, cx: &App) {
         let chat = self.last_chat_id.as_deref();
         if chat.is_none_or(|chat| !self.state.read(cx).has_live_turn(chat)) {
             self.stop_following();
+            self.room_below.height += self.scroll_handle.bounds().size.height;
+            self.room_below.is_new = true;
+        }
+    }
+
+    /// The room to draw now. New room is as high as the view, and is cut to size once it is drawn.
+    pub(super) fn draw_room_below(&mut self, window: &mut Window, cx: &Context<Self>) -> Pixels {
+        if self.follow_bottom.is_following() {
+            self.room_below = RoomBelow::default();
+        } else if std::mem::take(&mut self.room_below.is_new) {
+            cx.on_next_frame(window, |pane, _, cx| pane.trim_room_below(cx));
+        }
+        self.room_below.height
+    }
+
+    /// Takes away the room that is out of sight.
+    pub(super) fn trim_room_below(&mut self, cx: &mut Context<Self>) {
+        let hidden =
+            offset_after(&self.scroll_handle, px(0.0)) - offset_at_bottom(&self.scroll_handle);
+        let height = (self.room_below.height - hidden).max(px(0.0));
+        if height != self.room_below.height && !self.room_below.is_new {
+            self.room_below.height = height;
+            cx.notify();
         }
     }
 }

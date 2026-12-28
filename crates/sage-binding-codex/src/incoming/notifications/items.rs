@@ -48,7 +48,7 @@ pub(super) fn item_event<M: ResourceMapper + ?Sized>(
                 .is_some_and(|changes| !changes.is_empty()));
     if file_change {
         let files = (!requested.is_terminal())
-            .then(|| files_to_approve(item, &mapper.lexical_roots()))
+            .then(|| files_to_approve(item, mapper))
             .flatten();
         adapter.note_files_awaiting_approval(text(params, "threadId", 512)?, external, files);
         let entries = normalize_file_changes(item, mapper, requested.is_terminal())?;

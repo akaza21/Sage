@@ -3720,6 +3720,44 @@ fn a_picture_an_agent_reads_is_shown_once(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn closing_the_last_part_of_a_chat_keeps_its_header_under_the_pointer(cx: &mut TestAppContext) {
+    let (_folder, rt, mut page) = empty_chat();
+    let png = sage_workbench_store::encode_bgra_png(8, 8, &[90; 8 * 8 * 4]).unwrap();
+    let picture = ItemContent::Image {
+        media_type: ImageMediaType::Png,
+        data_url: words(&format!("data:image/png;base64,{}", STANDARD.encode(png))),
+        source: ImageSource::Agent,
+    };
+    let text = says(
+        TextRole::Assistant,
+        &"Notes about persistence.\n\n".repeat(60),
+    );
+    let turns = [(2, picture), (1, text)]
+        .map(|(at, content)| turn(&page, at, TurnState::Completed, vec![(None, content)]));
+    page.turns = BoundedVec::new("turns", turns.to_vec()).unwrap();
+    let (_, vcx) = show_chat(cx, rt, page);
+    let header = |vcx: &mut VisualTestContext| {
+        vcx.debug_bounds("img-count-primary-turn-2-1-of-1")
+            .expect("the header of the pictures")
+            .center()
+    };
+    let is_open =
+        |vcx: &mut VisualTestContext| vcx.debug_bounds("img-thumb-primary-turn-2-0").is_some();
+    let at_first = header(vcx);
+    for open in [false, true, false] {
+        vcx.simulate_click(at_first, Modifiers::none());
+        settle(vcx);
+        assert_eq!((header(vcx), is_open(vcx)), (at_first, open));
+    }
+    wheel(vcx, 1_000.0);
+    settle(vcx);
+    wheel(vcx, -1_000.0);
+    settle(vcx);
+    let at_the_end = header(vcx).y;
+    assert!(at_the_end > at_first.y + px(20.0), "the room is gone");
+}
+
+#[gpui::test]
 fn a_second_click_on_an_answer_does_nothing(cx: &mut TestAppContext) {
     for answer in [PermissionDecision::AllowOnce, PermissionDecision::DENY] {
         let codex = FakeCodex::install();

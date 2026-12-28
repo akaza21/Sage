@@ -12,6 +12,7 @@ use super::{
     ChatComposerSelection, DRAFT_CHAT_KEY, MAX_CHAT_SELECTIONS, NEW_THREAD_KEY, WorkbenchState,
     composer::resolve_harness_id_for_binding, is_unsent_key,
 };
+use crate::runtime::{ModelSelection, select_model_option};
 
 pub(super) fn model_and_effort(
     config: Option<&SessionConfig>,
@@ -149,7 +150,17 @@ impl WorkbenchState {
         let unnamed = |sel: &ChatComposerSelection| {
             (sel.model_id.as_deref()).is_none_or(|model| model == ModelOption::AGENTS_OWN)
         };
-        if !self.chat_selections.get(chat_id).is_some_and(unnamed) {
+        let offers = |model: &str| {
+            let live = self.chat_pages.get(chat_id)?.page.session_config.as_ref()?;
+            Some(select_model_option(&live.config, Some(model), None) != ModelSelection::NotOffered)
+        };
+        let is_gone =
+            |sel: &ChatComposerSelection| sel.model_id.as_deref().and_then(offers) == Some(false);
+        let Some(selection) = self.chat_selections.get(chat_id) else {
+            return;
+        };
+        let keeps_effort = unnamed(selection);
+        if !keeps_effort && !is_gone(selection) {
             return;
         }
         let reported = self
@@ -162,7 +173,8 @@ impl WorkbenchState {
             && sel.harness_id == reported.harness_id
         {
             sel.model_id = reported.model_id;
-            sel.effort = sel.effort.take().or(reported.effort);
+            let kept = sel.effort.take().filter(|_| keeps_effort);
+            sel.effort = kept.or(reported.effort);
             if self.active_chat_id.as_deref() == Some(chat_id) {
                 self.selected_model_id = sel.model_id.clone();
                 self.selected_effort = sel.effort.clone();

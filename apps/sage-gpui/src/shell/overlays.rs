@@ -173,7 +173,7 @@ impl Render for OverlayHost {
         let snap = self.state.read(cx);
         let (overlay, lightbox, toasts) = (snap.overlay, snap.lightbox.clone(), shown_toasts(snap));
         let palette = snap.palette();
-        let corner = message_corner(snap.window_mode);
+        let corner = message_corner(snap);
 
         let message_list = render_message_list(&self.state, palette, cx);
         let notices = self.undo_notices.iter().enumerate();

@@ -710,8 +710,7 @@ fn stopping_declines_an_open_approval_then_interrupts_the_turn() {
     }
 }
 
-#[test]
-fn a_cancel_held_for_an_unnamed_turn_goes_out_with_the_frame_that_names_it() {
+fn runtime_with_accepted_compaction() -> CodexRuntime {
     let mut runtime = fixture_runtime();
     ready(&mut runtime);
     let mut compact = Prompt::new("sessionAction", "/compact").unwrap();
@@ -724,6 +723,18 @@ fn a_cancel_held_for_an_unnamed_turn_goes_out_with_the_frame_that_names_it() {
         ))
         .expect("compaction request");
     runtime.feed_ok(json!({"id":request_id(&compact),"result":{}}));
+    runtime
+}
+
+#[test]
+fn a_launched_agent_reports_an_accepted_turn_that_has_not_started() {
+    let launched = sage_acp_core::NativeRuntime::new(runtime_with_accepted_compaction());
+    assert!(launched.provisional_turn_pending());
+}
+
+#[test]
+fn a_cancel_held_for_an_unnamed_turn_goes_out_with_the_frame_that_names_it() {
+    let mut runtime = runtime_with_accepted_compaction();
     assert!(runtime.provisional_turn_pending());
     assert!(runtime.defer_cancel());
     let started = runtime.feed_ok(

@@ -125,6 +125,7 @@ pub(super) fn render_transcript(
             cx,
         );
     }
+    let room_below = pane_ref.draw_room_below(window, cx);
     let state_snap = pane_ref.state.read(cx);
     let chat = chat_id.and_then(|id| state_snap.chat_pages.get(id));
     let pending_send = state_snap.pending_send_turns.get(chat_key);
@@ -139,7 +140,8 @@ pub(super) fn render_transcript(
         .overflow_y_scroll()
         .track_scroll(&pane_ref.scroll_handle)
         .on_scroll(cx.listener(|pane, ev, window, cx| pane.on_user_scroll(ev, window, cx)))
-        .py(px(20.0))
+        .pt(px(20.0))
+        .pb(px(20.0) + room_below)
         .gap(px(TURN_GAP_PX));
     scroll = on_reached(scroll, &pane_ref.scroll_handle, scrolls_by_key(pane));
     let mut scroll_child_count = 0usize;

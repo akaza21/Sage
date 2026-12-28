@@ -145,6 +145,12 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Remote hosts: a click on a project of a host that is not connected, and `Stop`, show one notice instead of two. `Connect` shows its result in the row alone, so no notice covers `Stop`.
 - Removing a paired device also ends a terminal that was opened just as its connection broke.
 - A worktree deleted in Sage stays out of the project lists after a restart. When you make it again in the same folder, it is listed again.
+- Auto-accept edits accepts Codex's edits inside the project also on Windows without Codex's own sandbox, in chats and side threads. Commands, files outside the project, and files in `.git`, `.codex` and `.agents` still ask.
+- When Codex takes a message or `/compact` but does not start on it, the chat ends that turn after 30 seconds and says so. It no longer looks busy until you press Stop.
+- A chat whose model is no longer offered by its agent goes on with the model the agent has, and says so. Before, only the first message went through.
+- Closing the last list of a chat keeps its row under the pointer.
+- Messages in the Editor no longer cover the message box and Stop of a chat that is open there.
+- Words typed on after leaving a half-written refusal go into the message box, not into the refusal of a new request.
 - `Ctrl+.` says so when no language server is ready for the file, instead of asking to try again.
 - Remote hosts: while Sage is trying to connect, the row says so and no longer names the earlier pause. After `Stop`, the notice has plain words.
 - An unsent message keeps the keyboard when you come back to a chat that waits for a permission, also when it is only a picture. Before, `Enter` could allow the request.
@@ -465,7 +471,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A question that Codex asks while it goes on working shows as a question card with its choices, and the chat says that it needs input. Before, it was hidden in the folded steps.
 - A message typed in Plan mode reaches an agent that is already planning, instead of waiting until its turn ends.
 - After you change the model in a chat, a message typed while the agent works reaches it again, and Codex usage is counted under the model that ran.
-- Changing the agent to Codex on Windows no longer picks Workspace edits when Codex can't edit files in that mode. It picks Auto-accept edits, where Codex asks before each edit.
+- Changing the agent to Codex on Windows no longer picks Workspace edits when Codex can't edit files in that mode. It picks Auto-accept edits, where edits inside the project are accepted and Codex asks for everything else.
 - A Codex turn no longer ends with "Connection interrupted" when Codex deletes a file. The chat now names the deleted file.
 - Threads shows a finished subagent as done instead of running, also after a restart.
 - A chat counts as running while its Codex subagent still works, and Sage no longer closes an idle Codex under it.

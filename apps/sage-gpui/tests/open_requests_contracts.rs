@@ -3176,6 +3176,24 @@ fn a_request_has_the_keyboard_again_after_a_visit_to_the_editor(cx: &mut TestApp
     let shown = state.read_with(vcx, |s, _| s.composer_drafts.get(&chat).cloned());
     assert_eq!(shown.as_deref(), Some("next!!"), "the refusal is typed on");
     assert!(vcx.debug_bounds("perm-writein-selected").is_some());
+
+    vcx.simulate_keystrokes(label("cmd-3", "ctrl-3"));
+    settle(vcx);
+    change_turns(&state, &chat, vcx, |turns| {
+        close_request(turns, ServerRequestState::Cancelled);
+        ask_in_a_new_turn(turns, "npm test");
+    });
+    vcx.simulate_keystrokes(label("cmd-2", "ctrl-2"));
+    settle(vcx);
+    vcx.simulate_input("?");
+    settle(vcx);
+    let shown = state.read_with(vcx, |s, _| s.composer_drafts.get(&chat).cloned());
+    assert_eq!(
+        shown.as_deref(),
+        Some("next!!?"),
+        "not into the new refusal"
+    );
+    assert!(vcx.debug_bounds("perm-writein-idle").is_some());
 }
 
 #[gpui::test]

@@ -171,14 +171,16 @@ impl LocalHostEngine {
         keep_chat_access_choice(self, &owner, &req.binding_id, req.access_mode);
         apply_session_access_mode(&self.inner, &owner, &req.binding_id, req.access_mode).await?;
         if let Some(prev_model) = existing_model_id {
-            apply_session_model(
+            let has_model = apply_session_model(
                 &self.inner,
                 &owner,
                 req.model_id.as_deref(),
                 prev_model.as_deref(),
             )
             .await?;
-            if !apply_session_effort(&self.inner, &owner, req.effort.as_deref()).await? {
+            if !has_model {
+                self.warn_model_not_offered(req, &owner);
+            } else if !apply_session_effort(&self.inner, &owner, req.effort.as_deref()).await? {
                 self.warn_effort_not_applied(req, &owner);
             }
         }
