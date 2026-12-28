@@ -504,9 +504,10 @@ impl TransportConnector for MockRemoteConnector {
                                     Ok(HostResponse::ResyncSnapshot(Box::new(out)))
                                 }
                                 HostRequest::LoadThreadMembers { .. }
-                                | HostRequest::WorkspaceOp(WorkspaceOpRequest::EditorOpen {
-                                    ..
-                                }) if (failing_reads.fetch_update(Relaxed, Relaxed, |left| {
+                                | HostRequest::WorkspaceOp(
+                                    WorkspaceOpRequest::EditorOpen { .. }
+                                    | WorkspaceOpRequest::EditorFileOnDisk { .. },
+                                ) if (failing_reads.fetch_update(Relaxed, Relaxed, |left| {
                                     left.checked_sub(1)
                                 }))
                                 .is_ok() =>
@@ -2113,6 +2114,7 @@ fn a_computer_that_still_looks_for_its_agents_is_not_loaded_over_and_over(cx: &m
 fn a_file_there_that_was_not_read_never_counts_as_changed(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     cx.update(gpui_component::init);
+    cx.update(register_keybindings);
     let computers = two_computers(&[]);
     let file = computers.far_repo.join("a.txt");
     fs::write(&file, "one\n").unwrap();
@@ -2149,18 +2151,31 @@ fn a_file_there_that_was_not_read_never_counts_as_changed(cx: &mut TestAppContex
     };
     assert_eq!(text(vcx), "one\n");
 
-    computers.failing_reads.store(1000, Relaxed);
+    let fail_to_read = |vcx: &mut gpui::VisualTestContext| {
+        computers.failing_reads.store(1000, Relaxed);
+        state.update(vcx, |s, cx| {
+            s.git_revision += 1;
+            cx.notify();
+        });
+        settle(vcx);
+    };
     fs::write(&file, "two\n").unwrap();
-    state.update(vcx, |s, cx| {
-        s.git_revision += 1;
-        cx.notify();
-    });
-    settle(vcx);
+    fail_to_read(vcx);
     assert!(vcx.debug_bounds("code-save-as").is_none());
     let again = vcx.debug_bounds("code-read-again").unwrap();
     computers.failing_reads.store(0, Relaxed);
     vcx.simulate_click(again.center(), Modifiers::default());
     settle(vcx);
     assert_eq!(text(vcx), "two\n");
+    assert!(vcx.debug_bounds("code-read-again").is_none());
+
+    let body = vcx.debug_bounds("code-tab-editor-body").unwrap();
+    vcx.simulate_click(body.center(), Modifiers::default());
+    vcx.simulate_keystrokes("secondary-home x");
+    fail_to_read(vcx);
+    assert!(vcx.debug_bounds("code-read-again").is_some());
+    vcx.simulate_keystrokes("secondary-s");
+    settle(vcx);
+    assert_eq!(fs::read_to_string(&file).unwrap(), "xtwo\n");
     assert!(vcx.debug_bounds("code-read-again").is_none());
 }

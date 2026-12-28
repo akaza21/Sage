@@ -270,6 +270,7 @@ impl CodeDocument {
         reason: SaveReason,
         cx: &mut Context<Self>,
     ) {
+        self.was_not_read &= outcome.is_err();
         match outcome {
             Ok(saved) if saved.outcome == "conflict" => {
                 let is_still_gone = self.show_conflict(saved.document.disk);
