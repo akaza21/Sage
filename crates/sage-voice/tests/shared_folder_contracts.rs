@@ -75,4 +75,18 @@ fn a_kept_part_is_not_offered_for_download_again() {
     let left = paths.remaining_download_bytes(ort, &COHERE_NANO);
     assert_eq!(left, whole - 1000);
     assert!(paths.has_own_files(&COHERE_NANO), "it can be deleted");
+
+    let engine = format!("{}.deflate.part", ort.library_filename);
+    fs::write(paths.temp_dir().join(&engine), [0; 1000]).unwrap();
+    delete_model(&paths, &PARAKEET_V3).unwrap();
+    let left = paths.remaining_download_bytes(ort, &COHERE_NANO);
+    assert_eq!(left, whole - 1000, "the other model keeps its part");
+    delete_model(&paths, &COHERE_NANO).unwrap();
+    assert!(!paths.has_own_files(&COHERE_NANO));
+
+    fs::create_dir_all(paths.temp_dir()).unwrap();
+    fs::write(paths.temp_dir().join(engine), [0; 1000]).unwrap();
+    assert!(paths.has_own_files(&COHERE_NANO), "the engine alone");
+    delete_model(&paths, &COHERE_NANO).unwrap();
+    assert!(!paths.has_own_files(&COHERE_NANO));
 }

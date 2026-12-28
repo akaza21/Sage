@@ -164,7 +164,7 @@ impl WorkbenchState {
         }
     }
 
-    pub(super) fn holds_unsent_content(&self, chat_key: &str) -> bool {
+    pub(crate) fn holds_unsent_content(&self, chat_key: &str) -> bool {
         !self.typed_text(chat_key).trim().is_empty()
             || !self.attachments_for(chat_key).is_empty()
             || !self.context_chips_for(chat_key).is_empty()

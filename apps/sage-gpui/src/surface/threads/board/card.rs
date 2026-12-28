@@ -168,7 +168,7 @@ impl ThreadsPage {
                 div()
                     .relative()
                     .flex_1()
-                    .when(look.selected, |room| room.min_w(px(24.0)))
+                    .when(look.selected || !show_host, |room| room.min_w(px(24.0)))
                     .h_full()
                     .child(
                         render_peek_button(id, look, cx)

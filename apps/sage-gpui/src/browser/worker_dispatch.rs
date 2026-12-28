@@ -241,8 +241,8 @@ impl WorkerCtx {
                 click_count,
                 capture,
             } => {
-                if kind == "mousePressed" {
-                    s.finish_closing_picker();
+                if kind == "mousePressed" && !self.optional_frame(s.finish_closing_picker()) {
+                    return false;
                 }
                 let res = s.pointer_event(kind, x, y, click_count, capture);
                 if kind == "mouseReleased" {
@@ -262,6 +262,9 @@ impl WorkerCtx {
                 }
             }),
             C::Key(spec) => {
+                if !self.optional_frame(s.finish_closing_picker()) {
+                    return false;
+                }
                 let may_open = matches!(&*spec.key, "enter" | "space" | "down" | "up" | "f4");
                 let res = dispatch_key(s, &spec);
                 if may_open || s.picker_page.is_some() {
@@ -274,7 +277,10 @@ impl WorkerCtx {
                 s.answer_page_picker(chosen.as_ref());
                 true
             }
-            C::InsertText(text) => self.input_frame(seq, insert_text(s, &text)),
+            C::InsertText(text) => {
+                self.optional_frame(s.finish_closing_picker())
+                    && self.input_frame(seq, insert_text(s, &text))
+            }
             C::ReadSelection(intent) => self.answer(seq, s.read_sandbox_selection(), |b, text| {
                 b.sandbox_selections.push((intent, text));
             }),

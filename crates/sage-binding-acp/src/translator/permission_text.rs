@@ -1,3 +1,5 @@
+use std::path::Component;
+
 use serde_json::{Map, Value};
 
 use sage_acp_protocol::{contract::SafeText, intent::ToolCategory};
@@ -5,8 +7,9 @@ use sage_acp_protocol::{contract::SafeText, intent::ToolCategory};
 use super::TranslationError;
 use super::decode::fits_permission_payload;
 use sage_acp_core::{
-    CommandSummaryError, MessageFields, pending_file_action, push_pending_change,
-    sanitize_permission_command_with_cwd, sanitize_permission_cwd, text_under_label,
+    CommandSummaryError, MessageFields, is_admitted_workspace_path, pending_file_action,
+    push_pending_change, sanitize_permission_command_with_cwd, sanitize_permission_cwd,
+    text_under_label,
 };
 
 pub(super) fn card_summary(
@@ -47,7 +50,7 @@ fn with_changes(
     };
     files.retain(|path| !path.trim().is_empty());
     let mut text = match files.as_slice() {
-        [path] => naming_file(heading, path, shown),
+        [path] => naming_file(heading, path, workspace_roots, shown),
         _ => heading,
     };
     if changes.is_empty() && files.len() > 1 {
@@ -65,12 +68,21 @@ fn with_changes(
     text
 }
 
-fn naming_file(heading: String, path: &str, shown: impl Fn(&str) -> String) -> String {
+fn naming_file(
+    heading: String,
+    path: &str,
+    workspace_roots: &[&std::path::Path],
+    shown: impl Fn(&str) -> String,
+) -> String {
     if let Some(action) = heading.strip_suffix(" file?") {
         return format!("{action} {}?", shown(path));
     }
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
-    if heading.contains(name) {
+    let mut parts = std::path::Path::new(path).components();
+    let is_plain = !path.starts_with('~')
+        && parts.all(|part| matches!(part, Component::Normal(_) | Component::CurDir));
+    let is_below_project = is_plain || is_admitted_workspace_path(path, workspace_roots);
+    if is_below_project && heading.contains(name) {
         return heading;
     }
     format!("{heading}\n{}", shown(path))

@@ -55,14 +55,17 @@ impl WorkbenchState {
                 error: HostConnectError::HelperInTheWay(_)
             }
         );
-        let may_ask = earlier_tries == 0 || !was_in_the_way;
+        let is_wanted_now = earlier_tries == 0;
+        let may_ask = is_wanted_now || !was_in_the_way;
         self.runtime.mark_host_connecting(&host_key);
         self.refresh_host_registry();
         self.hosts.hosts_revision = self.hosts.hosts_revision.wrapping_add(1);
         cx.notify();
         let rt = self.runtime.clone();
         cx.spawn(async move |this, cx| {
-            let res = rt.connect_remote_host(&host_key, may_ask).await;
+            let res = rt
+                .connect_remote_host(&host_key, may_ask, is_wanted_now)
+                .await;
             let _ = this.update(cx, |s, cx| {
                 s.refresh_host_registry();
                 let chosen = &mut s.hosts.chosen_when_ready;

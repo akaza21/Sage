@@ -201,6 +201,9 @@ impl VoiceManager {
             .name("sage-voice-reader".into())
             .spawn(move || {
                 let model = VoiceModel::to_use(&chosen, |model| paths.is_ready_fast(ort, model));
+                if !mgr.is_dictating_in(&session_id) {
+                    return;
+                }
                 let launched = match model {
                     Some(model) => mgr.start_worker(&paths, ort, model, &session_id, device_id),
                     None => Err("No voice model is ready.".to_owned()),

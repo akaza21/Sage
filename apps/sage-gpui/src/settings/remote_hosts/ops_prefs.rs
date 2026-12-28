@@ -1,10 +1,38 @@
 //! Preferences, per-host policy updates, daemon control, and Tailscale pairing actions (`M2b`).
 
 use gpui::{Context, Window};
+use sage_core::text::counted;
+use sage_host_protocol::rpc::HostStatusResponse;
 use sage_workbench_store::{RemoteHostRecord, RemoteHostRoute, RemoteHostsPreferences};
 
 use crate::settings::SettingsView;
 use crate::ui::toast;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DaemonControl {
+    Restart,
+    Stop,
+    StopAnyway,
+}
+
+fn stop_anyway_question(status: Option<&HostStatusResponse>) -> String {
+    let running = status.map_or_else(Vec::new, |status| {
+        let other_apps = status.connected_clients.saturating_sub(1);
+        [
+            (status.active_turns, "working agent"),
+            (status.active_ptys, "open terminal"),
+            (other_apps, "other connected app"),
+        ]
+        .into_iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, noun)| counted(count as usize, noun))
+        .collect()
+    });
+    match running.as_slice() {
+        [] => "Sage there is still in use. Stop it anyway?".to_owned(),
+        running => format!("Still in use: {}. Stop it anyway?", running.join(", ")),
+    }
+}
 
 impl SettingsView {
     pub(crate) fn save_remote_hosts_prefs(
@@ -107,20 +135,34 @@ impl SettingsView {
     pub(crate) fn control_host_daemon(
         &mut self,
         host_id: String,
-        restart: bool,
+        control: DaemonControl,
         cx: &mut Context<Self>,
     ) {
         if !self.remote_hosts.busy_host_ids.insert(host_id.clone()) {
             return;
         }
+        self.remote_hosts.confirm_stop = None;
+        let restart = control == DaemonControl::Restart;
         let rt = self.state.read(cx).runtime.clone();
         cx.spawn(async move |this, cx| {
             let res = if restart {
                 rt.restart_remote_host_daemon(&host_id).await.map(Some)
             } else {
-                rt.stop_remote_host_daemon(&host_id, false)
-                    .await
-                    .map(|()| None)
+                let force = control == DaemonControl::StopAnyway;
+                match rt.stop_remote_host_daemon(&host_id, force).await {
+                    Ok(true) => Ok(None),
+                    Ok(false) => {
+                        let status = rt.remote_host_status(&host_id).await;
+                        let _ = this.update(cx, |view, cx| {
+                            view.remote_hosts.busy_host_ids.remove(&host_id);
+                            let question = stop_anyway_question(status.ok().as_ref());
+                            view.remote_hosts.confirm_stop = Some((host_id, question));
+                            cx.notify();
+                        });
+                        return;
+                    }
+                    Err(error) => Err(error),
+                }
             };
             let _ = this.update(cx, |view, cx| {
                 view.remote_hosts.busy_host_ids.remove(&host_id);

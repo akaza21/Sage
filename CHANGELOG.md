@@ -136,6 +136,21 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- An unsent message keeps the keyboard when you come back to a chat that waits for a permission, also when it is only a picture. Before, `Enter` could allow the request.
+- A permission card always names the place of a file outside the project, also when the agent's title already holds the file's name.
+- A deleted file inside the project is no longer called "outside the project" on Windows when the agent writes its path in the long `\\?\` form.
+- After a list on a web page closes, the page shows the change at once, and a key pressed right away reaches the page and not the closing list.
+- `Ctrl+.` in the Editor says so when the code actions didn't load. Before, it said that there are none.
+- On the Threads board, the Peek button no longer covers the end of a long project name on a card without a host name.
+- Deleting a voice model, or finishing its download, keeps the part of the other model that is already loaded. Delete is also offered when only a part of the speech engine is there.
+- Cancel on a voice download shows "Cancelling…" at once and until it has ended. A dictation that is stopped at once no longer starts the voice program.
+- A new chat without text keeps its access tied to its harness after a restart, so a default such as Full access does not go along to another harness. A harness that lists its access levels late starts with its own default.
+- Remote hosts: `Stop` on a host that is still in use says what is running there and offers `Stop Anyway`.
+- Remote hosts: when the pairing of a host has expired, Sage also tries its other addresses. `Retry` starts a new sign-in while Sage is trying in the background. The row shows the copying of the helper instead of asking to close Sage there.
+- Remote hosts: a project switch or a change while a host is loading no longer starts an additional load before the first one is shown. A busy host answers that it is busy, and a file search that was replaced no longer says that nothing was found.
+- Before the sign-in to a remote host, a chat without a project shows "No project". Signing in to an Antigravity version that is too old for it over SSH says so first.
+- The same notice is shown once instead of several times. In "Up next" on Now, a long result leaves room for the title of its thread.
+- The Editor offers `Try Again` when a changed file cannot be read, for example while another program uses it, and reads it again.
 - After a cancelled voice download, the button shows only what is left to load, and Delete removes the loaded part.
 - Pressing the microphone no longer freezes Sage while a voice model folder on a network drive does not answer.
 - Voice dictation can be downloaded again: the version Sage asked for no longer exists on Hugging Face. The new Parakeet v3 files are also more accurate and answer faster. If you already have the voice models, download them once more in Settings > Voice.

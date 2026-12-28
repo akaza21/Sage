@@ -34,10 +34,11 @@ use sage_remote_transport::tailscale_transport::{
     CredentialStore, TailscaleWssTransport, TlsClientOptions, cred_store_dir,
 };
 use sage_workbench_store::{RemoteHostArch, RemoteHostOsKind, RemoteHostRoute, SettingsStore};
-use tokio::sync::{broadcast, oneshot};
+use tokio::sync::broadcast;
 use tokio::task::AbortHandle;
 use uuid::Uuid;
 
+use super::connection_try::ConnectionTry;
 use super::local_helper::find_local_helper;
 use super::sign_in::SignInDesk;
 use crate::runtime::RuntimeEvent;
@@ -84,7 +85,7 @@ pub(crate) struct RemoteHostClientState {
     pub(crate) sessions: Mutex<HashMap<String, Arc<ActiveRemoteSession>>>,
     pub(crate) by_instance: Mutex<HashMap<HostInstanceId, Arc<ActiveRemoteSession>>>,
     pub(crate) transient: Mutex<HashMap<String, HostConnectionState>>,
-    pub(crate) connecting: Mutex<HashMap<String, (Uuid, oneshot::Sender<()>)>>,
+    pub(crate) connecting: Mutex<HashMap<String, ConnectionTry>>,
     pub(crate) root_paths_cache: Mutex<RemoteRootPathsCache>,
     pub(crate) repo_snapshots: Mutex<RemoteRepoSnapshotsCache>,
     pub(crate) repo_generation: AtomicU64,
@@ -274,13 +275,16 @@ impl TransportConnector for RemoteConnector {
             let ordered = RouteSelector
                 .order_routes(&self.routes, last_route.as_ref())
                 .map_err(TransportError::Connect)?;
-            let mut last_err = None;
+            let (mut last_err, mut expired) = (None, None);
             for route in ordered {
                 match dial_route(self, route, true).await {
                     Ok(s) => {
                         self.may_ask_person.store(true, Ordering::Release);
                         *lock(&self.last_route) = Some(s.route.clone());
                         return Ok(s);
+                    }
+                    Err(e @ TransportError::Connect(HostConnectError::AuthExpired)) => {
+                        expired = Some(e);
                     }
                     Err(TransportError::Connect(e)) if e.needs_a_person() => {
                         return Err(TransportError::Connect(e));
@@ -292,7 +296,12 @@ impl TransportConnector for RemoteConnector {
                     Err(e) => last_err = Some(e),
                 }
             }
-            Err(last_err.unwrap_or(TransportError::Closed))
+            let error = if last_route.is_some() {
+                last_err.or(expired)
+            } else {
+                expired.or(last_err)
+            };
+            Err(error.unwrap_or(TransportError::Closed))
         })
     }
 

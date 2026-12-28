@@ -345,11 +345,12 @@ impl WorkbenchView {
                     let keyboard = before.or_else(|| window.focused(cx));
                     self.remember_place(last.mode, keyboard, cx);
                 }
+                let left = self.left_place(mode, cx);
                 self.focus_before_settings
                     .take()
                     .and_then(|(level, handle)| (level == mode).then_some(handle))
-                    .or_else(|| self.request_to_focus(cx))
-                    .or_else(|| self.left_place(mode, cx))
+                    .or_else(|| self.request_to_focus(left.as_ref(), cx))
+                    .or(left)
                     .or_else(|| self.usual_place(cx))
             };
             if overlay.is_none() {

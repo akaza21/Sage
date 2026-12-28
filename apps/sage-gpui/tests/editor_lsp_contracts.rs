@@ -760,6 +760,7 @@ fn contract_completion_knows_the_text_just_typed() {
         (".incremental", "1"),
         ("src/typed.ts", "main();\n\n"),
         ("notes.txt", "notes\n"),
+        ("src/refused.ts", "ACTIONS_FAIL\n"),
     ];
     let p = Ui::prep("sage-gpui-lsp-typed", &files, &[(Srv::Vtsls, true, true)]);
     Ui::set_cfg(&p.2, &[("editor.lsp.mode", "auto")]);
@@ -817,14 +818,18 @@ fn contract_completion_knows_the_text_just_typed() {
     u.settle();
     assert!(offered(&mut u.5).is_empty());
 
-    for file in ["src/typed.ts", "notes.txt"] {
+    for (file, answer) in [
+        ("src/typed.ts", "No code actions here."),
+        ("notes.txt", "No code actions here."),
+        ("src/refused.ts", "Code actions didn't load. Try again."),
+    ] {
         u.open(file);
         u.click(BODY);
         u.4.update(&mut u.5, |s, _| s.toasts.clear());
         u.5.simulate_keystrokes("secondary-.");
         u.wait_st("an answer without code actions", |s| {
             let mut words = s.toasts.iter().map(|toast| toast.message.to_string());
-            words.any(|words| words == "No code actions here.")
+            words.any(|words| words == answer)
         });
     }
 }
@@ -1067,6 +1072,10 @@ fn run_fixture_lsp_server() {
                 let s = u16_col(line0, "DIAG_HERE");
                 let c = json!([{"label":"REPLACED_OK","textEdit":{"range":rng(s, s + 9),"newText":"REPLACED_OK"}}]);
                 rjson(&mut w, &id, &c.to_string());
+            }
+            "textDocument/codeAction" if line0.contains("ACTIONS_FAIL") => {
+                let error = json!({"jsonrpc":"2.0","id":id,"error":{"code":-32603,"message":"no"}});
+                send_frame(&mut w, error.to_string().as_bytes());
             }
             "textDocument/codeAction" => {
                 let s = u16_col(line0, "DIAG_TRIGGER");

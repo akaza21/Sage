@@ -4,8 +4,7 @@ use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_domain::harness::HarnessDefinition;
 
 use super::SettingsView;
-use super::harness_drawer::drawer_title;
-use super::rows::{choice_pills, muted_text, wrapped_pills};
+use super::rows::{choice_pills, drawer_title, muted_text, wrapped_pills};
 use crate::runtime::BackendRuntime;
 use crate::state::resolve_harness_access_mode;
 use crate::theme::SagePalette;

@@ -7,7 +7,7 @@ use sage_acp_store::{ItemContent, ItemProjection};
 
 use super::ChatPane;
 use super::approval::latest_pending_permission_item;
-use crate::agent::ChatSlot;
+use crate::agent::{ChatSlot, resolve_slot_chat_id};
 use crate::browser::BROWSER_PAGE_KEY_CONTEXT;
 use crate::state::LoadedChat;
 
@@ -33,6 +33,7 @@ impl ChatPane {
             let has_new = pending_approval_id.is_some();
             self.approval_shown_at = cx.background_executor().now();
             let own_field_is_empty = self.own_field_is_empty(window, cx);
+            let came_from_card = self.card_has_keyboard(window, cx);
             let may_take_keyboard = self.slot != ChatSlot::Editor || self.has_keyboard(window, cx);
             let left_without_card = !has_new
                 && if still_unanswered {
@@ -63,8 +64,9 @@ impl ChatPane {
                 && self.question_inputs.is_empty()
             {
                 cx.defer_in(window, move |pane, window, cx| {
-                    let writing =
-                        in_a_field(window) || pane.composer.read(cx).is_dictating_slot(cx);
+                    let writing = in_a_field(window)
+                        || pane.composer.read(cx).is_dictating_slot(cx)
+                        || (!came_from_card && pane.has_draft(cx));
                     if own_field_is_empty || !writing {
                         window.focus(&pane.approval_focus, cx);
                     }
@@ -77,11 +79,16 @@ impl ChatPane {
         self.composer.read(cx).textarea_focus_handle(cx)
     }
 
-    pub(crate) fn request_focus(&mut self, cx: &App) -> Option<FocusHandle> {
-        if !self.composer.read(cx).textarea.read(cx).value().is_empty() {
-            return None;
-        }
+    pub(crate) fn request_focus(
+        &mut self,
+        left: Option<&FocusHandle>,
+        cx: &App,
+    ) -> Option<FocusHandle> {
         self.drawn_request(cx)?;
+        if self.has_draft(cx) {
+            let left_the_card = left == Some(&self.approval_focus);
+            return left_the_card.then(|| self.composer_focus(cx));
+        }
         self.approval_shown_at = cx.background_executor().now();
         (self.question_inputs.is_empty()).then(|| self.approval_focus.clone())
     }
@@ -97,8 +104,13 @@ impl ChatPane {
             .any(|focus| focus.contains_focused(window, cx))
     }
 
+    fn has_draft(&self, cx: &App) -> bool {
+        let state = self.state.read(cx);
+        resolve_slot_chat_id(state, self.slot).is_some_and(|chat| state.holds_unsent_content(&chat))
+    }
+
     fn own_field_is_empty(&self, window: &Window, cx: &App) -> bool {
-        self.composer.read(cx).is_focused_and_empty(window, cx)
+        self.composer_focus(cx).is_focused(window) && !self.has_draft(cx)
             || self.answer_fields().any(|input| {
                 input.focus_handle(cx).is_focused(window) && input.read(cx).value().is_empty()
             })

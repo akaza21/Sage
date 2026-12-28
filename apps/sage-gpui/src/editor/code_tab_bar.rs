@@ -168,8 +168,11 @@ fn render_unreadable_banner(
     let save_as = |document: &mut CodeDocument, cx: &mut Context<CodeDocument>| {
         document.save_as(SaveReason::Asked, cx);
     };
-    let button = document_button("code-save-as", "Save As…", save_as, cx);
-    banner(&words, NoticeTone::Warning, [button], palette)
+    let buttons = [
+        document_button("code-read-again", "Try Again", CodeDocument::read_again, cx),
+        document_button("code-save-as", "Save As…", save_as, cx),
+    ];
+    banner(&words, NoticeTone::Warning, buttons, palette)
 }
 
 fn render_not_read_banner(palette: SagePalette, cx: &Context<CodeTabView>) -> AnyElement {
