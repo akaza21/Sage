@@ -24,6 +24,17 @@ struct Computer {
 }
 
 impl Computer {
+    fn profile(&self) -> PathBuf {
+        self.home.join("AppData").join("Sage").join("profile")
+    }
+
+    fn stop_helper(&self) -> bool {
+        let mut stop = Command::new(env!("CARGO_BIN_EXE_sage-host"));
+        stop.args(["--stop", "--force", "--profile-dir"])
+            .arg(self.profile());
+        stop.status().is_ok_and(|status| status.success())
+    }
+
     fn login(&self, command: &str) -> Command {
         let mut shell = Command::new("cmd.exe");
         shell
@@ -44,6 +55,13 @@ impl Computer {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(reported_exit_code(&stdout), output.status.code());
         (output.status.code(), format!("{stdout}{stderr}"))
+    }
+}
+
+impl Drop for Computer {
+    fn drop(&mut self) {
+        self.stop_helper();
+        let _ = std::fs::remove_dir_all(&self.home);
     }
 }
 
@@ -137,7 +155,7 @@ fn the_helper_is_installed_started_and_kept_on_a_windows_computer() {
 
     let start = format!("{} --stdio-proxy", found.binary_path);
     let mut proxy = computer.login(&start).spawn().unwrap();
-    let profile = computer.home.join("AppData").join("Sage").join("profile");
+    let profile = computer.profile();
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
         while connect_local(&profile).await.is_err() {
@@ -149,9 +167,7 @@ fn the_helper_is_installed_started_and_kept_on_a_windows_computer() {
     let ended = proxy.wait_with_output().unwrap();
     assert!(ended.status.success(), "{:?}", ended.stderr);
     runtime.block_on(ctrl_c_ends_the_program_in_a_terminal(&profile));
-    let mut stop = Command::new(env!("CARGO_BIN_EXE_sage-host"));
-    stop.args(["--stop", "--profile-dir"]).arg(&profile);
-    assert!(stop.status().unwrap().success());
+    assert!(computer.stop_helper());
     let (code, answer) = computer.run(&install, &upload);
     assert_eq!(code, Some(0), "{answer}");
 
@@ -159,5 +175,4 @@ fn the_helper_is_installed_started_and_kept_on_a_windows_computer() {
     std::fs::write(computer.home.join(installed), b"damaged").unwrap();
     assert!(!probe().installed_version_matches);
     assert_eq!(computer.run(&install, &upload).0, Some(0));
-    let _ = std::fs::remove_dir_all(&computer.home);
 }
