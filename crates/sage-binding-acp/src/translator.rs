@@ -30,6 +30,7 @@ mod images;
 mod open_items;
 mod permission_text;
 mod permissions;
+mod silent_subagents;
 mod structural_tools;
 mod terminal;
 pub(crate) mod tool_classify;
@@ -211,7 +212,13 @@ impl StandardAcpTranslator {
                 events
             }
             Some(SessionUpdateKind::ToolCallUpdate) => self.tool_update(update, resources)?,
-            Some(SessionUpdateKind::UsageUpdate) => vec![self.usage_update(update)],
+            Some(SessionUpdateKind::UsageUpdate) => {
+                let mut events = vec![self.usage_update(update)];
+                if silent_subagents::ends_a_step(update) {
+                    events.extend(self.replies.held_back().into_iter().map(Into::into));
+                }
+                events
+            }
             Some(
                 update_kind @ (SessionUpdateKind::AsyncTaskSpawned
                 | SessionUpdateKind::AsyncTaskProgress
@@ -224,6 +231,7 @@ impl StandardAcpTranslator {
                 UnmappedUpdate::Surfaced(reason) => vec![self.unsupported(kind, reason)?],
             },
         };
+        self.copy_steps_to_subagent(&mut events)?;
         self.remember_open(&mut events);
         if let Some(running) = self.turn_running() {
             events.insert(0, running);

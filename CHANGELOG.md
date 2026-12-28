@@ -136,6 +136,9 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A subagent of Antigravity counts as working until the turn ends, and its tab shows its commands. Before, it was shown as done as soon as it started.
+- The last word before Antigravity waits for a subagent is shown at once.
+- Changes shows line numbers for a chat's edit when another chat wrote next to it.
 - Choosing "Default model" in a running chat goes back to the model the agent started with. A chat that no longer knows it says so and keeps its model, instead of showing one model and using another.
 - A picture in an answer is shown when its file is in the project. Its name stands beside it as a link. A picture from the web is not loaded, only linked.
 - When an agent stops because Read-only allowed nothing it tried, the chat says so.

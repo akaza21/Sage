@@ -92,6 +92,7 @@ pub struct StandardAcpProfile {
     pub always_allow_warning_key: Option<&'static str>,
     pub mode_governed_access: bool,
     pub own_files_dir: Option<&'static str>,
+    pub silent_subagents: bool,
     pub accept_session_info_title: bool,
     pub capability_ceiling: StandardAcpCapabilityCeiling,
 }
@@ -127,6 +128,7 @@ impl StandardAcpProfile {
         always_allow_warning_key: None,
         mode_governed_access: false,
         own_files_dir: None,
+        silent_subagents: false,
         accept_session_info_title: true,
         capability_ceiling: StandardAcpCapabilityCeiling::FULL,
     };
@@ -177,6 +179,7 @@ pub const PROFILES: &[StandardAcpProfile] = &[
         always_allow_warning_key: Some("agy.security.warning"),
         mode_governed_access: true,
         own_files_dir: Some(".gemini/antigravity-cli/brain"),
+        silent_subagents: true,
         accept_session_info_title: false,
         ..StandardAcpProfile::PLAIN
     },
