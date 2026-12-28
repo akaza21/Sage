@@ -53,6 +53,7 @@ impl WorkbenchState {
             .into_iter()
             .filter_map(|key| {
                 self.access_memory.step_downs.remove(key);
+                self.access_memory.unpicked.remove(key);
                 Some((key, self.chat_selections.remove(key)?))
             });
         HostNewThread {

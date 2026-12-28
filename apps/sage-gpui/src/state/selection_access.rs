@@ -36,7 +36,7 @@ fn harness_access_label(harness: Option<&HarnessDefinition>, mode: SessionAccess
 pub(super) struct AccessMemory {
     pub(super) notice: Option<u64>,
     pub(super) step_downs: HashMap<String, AccessStepDown>,
-    unpicked: HashMap<String, SessionAccessMode>,
+    pub(super) unpicked: HashMap<String, SessionAccessMode>,
     repeated_turns: HashMap<String, SessionAccessMode>,
     saving: HashMap<String, Option<AccessChange>>,
 }

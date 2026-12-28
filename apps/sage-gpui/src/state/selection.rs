@@ -369,6 +369,7 @@ impl WorkbenchState {
         model_id: String,
         cx: &mut Context<Self>,
     ) {
+        self.remember_shown_default(chat_key);
         let mut sel = self.selection_for_chat(chat_key);
         let keep_effort = sel.effort.as_deref().filter(|eff| {
             let Some(hid) = sel.harness_id.as_deref() else {
@@ -405,6 +406,7 @@ impl WorkbenchState {
         effort: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        self.remember_shown_default(chat_key);
         let mut sel = self.selection_for_chat(chat_key);
         sel.effort = effort.clone();
         if self.active_chat_id.as_deref().unwrap_or(DRAFT_CHAT_KEY) == chat_key {

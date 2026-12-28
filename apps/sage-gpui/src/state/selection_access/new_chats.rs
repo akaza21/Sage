@@ -22,7 +22,7 @@ impl WorkbenchState {
         self.new_chat_access(current.harness_id.as_deref()?)
     }
 
-    pub(super) fn is_access_unpicked(
+    pub(in crate::state) fn is_access_unpicked(
         &self,
         chat_key: &str,
         current: &ChatComposerSelection,
@@ -30,11 +30,19 @@ impl WorkbenchState {
         let is_new = is_unsent_key(chat_key) || self.is_unstarted_draft_chat(chat_key);
         is_new
             && (current.access_mode.is_none()
-                || current.access_mode == self.default_access_of(current)
+                || !self.chat_selections.contains_key(chat_key)
                 || current.access_mode.as_ref() == self.access_memory.unpicked.get(chat_key))
     }
 
-    pub(super) fn remember_unpicked(&mut self, chat_key: &str, mode: SessionAccessMode) {
+    pub(in crate::state) fn remember_shown_default(&mut self, chat_key: &str) {
+        if !self.chat_selections.contains_key(chat_key)
+            && let Some(mode) = self.selection_for_chat(chat_key).access_mode
+        {
+            self.remember_unpicked(chat_key, mode);
+        }
+    }
+
+    pub(in crate::state) fn remember_unpicked(&mut self, chat_key: &str, mode: SessionAccessMode) {
         let kept = &self.chat_selections;
         let unpicked = &mut self.access_memory.unpicked;
         unpicked.retain(|key, _| kept.contains_key(key));
@@ -76,6 +84,9 @@ impl WorkbenchState {
         let access = self.new_chat_access(harness_id);
         for key in following {
             self.select_access_mode_for_chat(&key, access, cx);
+            if let Some(mode) = access {
+                self.remember_unpicked(&key, mode);
+            }
         }
         self.apply_default_agent_to_active_untouched_draft();
         self.refresh_new_thread_defaults();

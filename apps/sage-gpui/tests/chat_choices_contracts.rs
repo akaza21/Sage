@@ -341,6 +341,17 @@ fn a_new_chat_starts_with_the_access_saved_for_its_agent(cx: &mut TestAppContext
             .unwrap();
         assert_eq!(access(s, &open), Ask, "in use");
 
+        s.set_composer_draft(&open, String::new(), cx);
+        s.change_new_chat_access("claude-code", Ask, cx).unwrap();
+        s.select_harness_for_chat(&open, "codex".into(), cx);
+        s.select_access_mode_for_chat(&open, Some(Ask), cx);
+        s.select_harness_for_chat(&open, "claude-code".into(), cx);
+        s.change_new_chat_access("claude-code", FullAccess, cx)
+            .unwrap();
+        assert_eq!(access(s, &open), Ask, "picked, though it was the default");
+        s.select_harness_for_chat(&open, "codex".into(), cx);
+        assert_eq!(access(s, &open), Ask);
+
         let limited = new_chat(s, cx);
         for agent in &mut s.harnesses {
             agent.access_modes.retain(|mode| mode.id != FullAccess);

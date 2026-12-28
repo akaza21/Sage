@@ -46,6 +46,9 @@ impl WorkbenchState {
         let hid = sel.harness_id.clone();
         self.insert_chat_selection(chat_id.to_owned(), sel.clone());
         self.access_memory.step_downs.remove(chat_id);
+        if let Some(mode) = sel.access_mode {
+            self.remember_unpicked(chat_id, mode);
+        }
         if self.active_chat_id.as_deref() == Some(chat_id) {
             self.selected_harness_id = sel.harness_id;
             self.selected_model_id = sel.model_id;
