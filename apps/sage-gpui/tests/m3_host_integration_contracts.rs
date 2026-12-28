@@ -8,6 +8,8 @@
 //! 3. Surface host switchers (`surface-rail-device`, `now-host-switcher`, `"Add a computer…"` -> its form),
 //!    `Grouping::Host` (`"By computer"`), `HostFilter` (`threads-host`), and `SavedThreadView.host_filter` persistence work end-to-end.
 
+mod repeated_reads;
+
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -15,6 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui::{AppContext as _, Modifiers, TestAppContext, px, size};
+use repeated_reads::{the_read, whole_answer};
 use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
 use sage_acp_protocol::contract::{
     RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageServerRequestId, SageTurnId,
@@ -482,6 +485,7 @@ impl TransportConnector for MockRemoteConnector {
                             req_id, payload, ..
                         } => {
                             recorded.lock().unwrap().push(payload.clone());
+                            let (is_repeated, payload) = the_read(payload);
                             let res = match payload {
                                 HostRequest::ResyncSnapshot { .. } => {
                                     let mut out = snap.clone();
@@ -531,7 +535,7 @@ impl TransportConnector for MockRemoteConnector {
                                 &mut sw,
                                 &WireFrame::RpcResponse {
                                     req_id,
-                                    result: res,
+                                    result: whole_answer(is_repeated, res),
                                 },
                                 true,
                             )
