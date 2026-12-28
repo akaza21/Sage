@@ -1,6 +1,7 @@
 //! Remote host management, discovery, and connection lifecycle on `BackendRuntime`.
 
 mod connecting;
+mod connection_try;
 mod daemon;
 mod local_helper;
 mod ops;

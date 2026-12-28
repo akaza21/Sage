@@ -19,16 +19,11 @@ use sage_workbench_store::{
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
+use super::connection_try::ConnectionTry;
 use super::transport::{
     ActiveRemoteSession, HostTestOutcome, RemoteConnector, lock, to_wire_route,
 };
 use crate::runtime::{BackendRuntime, RuntimeEvent};
-
-pub(crate) struct ConnectionTry {
-    id: Uuid,
-    may_ask: bool,
-    _stop: oneshot::Sender<()>,
-}
 
 impl BackendRuntime {
     async fn open_session(
