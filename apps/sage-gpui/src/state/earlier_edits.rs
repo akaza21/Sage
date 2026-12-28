@@ -2,7 +2,8 @@ use gpui::{AppContext as _, Context, Task};
 use sage_acp_protocol::contract::SageTurnId;
 use sage_acp_store::AcpChatPage;
 use sage_core::error::AppResult;
-use sage_domain::repository::FileChange;
+use sage_host_runtime::edited_files::EarlierWork;
+use sage_ui_model::{TranscriptSubagent, add_older_subagents};
 
 use super::WorkbenchState;
 use super::async_refresh::EarlierEdits;
@@ -14,7 +15,7 @@ impl WorkbenchState {
         &mut self,
         chat_id: &str,
         page: &AcpChatPage,
-        in_oldest_turn: Vec<FileChange>,
+        in_oldest_turn: EarlierWork,
         cx: &mut Context<Self>,
     ) {
         let known = self.async_refresh.earlier_edits.remove(chat_id);
@@ -36,11 +37,17 @@ impl WorkbenchState {
                 }
                 (known.before_page, known.count)
             }
-            _ if is_remote => (Vec::new(), Some(self.count_edits_before(page, cx))),
+            _ if is_remote => (
+                EarlierWork::default(),
+                Some(self.count_edits_before(page, cx)),
+            ),
             known => {
                 match shown.and_then(|shown| edits_before(&oldest_turn, shown, known.as_ref())) {
-                    Some(files) => (files, known.and_then(|known| known.count)),
-                    None => (Vec::new(), Some(self.count_edits_before(page, cx))),
+                    Some(work) => (work, known.and_then(|known| known.count)),
+                    None => (
+                        EarlierWork::default(),
+                        Some(self.count_edits_before(page, cx)),
+                    ),
                 }
             }
         };
@@ -52,6 +59,16 @@ impl WorkbenchState {
         };
         let edits = &mut self.async_refresh.earlier_edits;
         edits.insert(chat_id.to_owned(), earlier);
+    }
+
+    pub(crate) fn earlier_subagents(
+        &self,
+        chat_id: &str,
+    ) -> impl Iterator<Item = TranscriptSubagent> {
+        let page = self.chat_pages.get(chat_id).map(|chat| &chat.page);
+        let earlier = self.async_refresh.earlier_edits.get(chat_id);
+        let earlier = earlier.filter(|it| page.is_some_and(|page| it.fits(page.turns.as_slice())));
+        earlier.into_iter().flat_map(EarlierEdits::subagents)
     }
 
     fn count_edits_before(&self, page: &AcpChatPage, cx: &mut Context<Self>) -> Task<()> {
@@ -67,11 +84,11 @@ impl WorkbenchState {
                     return runtime.remote_earlier_edits(host_id, project, chat, oldest);
                 }
                 let before = runtime.engine().edits_before(project, chat, oldest)?;
-                Ok::<_, sage_core::error::AppError>((Vec::new(), before))
+                Ok::<_, sage_core::error::AppError>((EarlierWork::default(), before))
             });
             let read = read.await;
             let _ = this.update(cx, |s, cx| match read {
-                Ok((in_oldest_turn, files)) => {
+                Ok((in_oldest_turn, work)) => {
                     let Some(earlier) = s.async_refresh.earlier_edits.get_mut(&chat_id) else {
                         return;
                     };
@@ -79,8 +96,9 @@ impl WorkbenchState {
                         earlier.in_oldest_turn = in_oldest_turn;
                     }
                     let mut edited = EditedFiles::default();
-                    edited.add_files(earlier.before_page.iter().chain(&files), &[]);
-                    earlier.before_page = edited.into_changes();
+                    edited.add_files(earlier.before_page.files.iter().chain(&work.files), &[]);
+                    earlier.before_page.files = edited.into_changes();
+                    add_older_subagents(&mut earlier.before_page.subagents, work.subagents);
                     earlier.count = None;
                     s.sync_editor_review_for_chat(&chat_id, false);
                     cx.notify();
@@ -98,13 +116,13 @@ fn holds_whole_chat(page: &AcpChatPage) -> bool {
 pub(super) fn edits_in_oldest_turn(
     runtime: &BackendRuntime,
     page: &AcpChatPage,
-) -> AppResult<Vec<FileChange>> {
+) -> AppResult<EarlierWork> {
     match page.turns.as_slice().last() {
         Some(oldest) if !holds_whole_chat(page) => {
             let engine = runtime.engine();
             engine.edits_in_turn(&page.project_id, &oldest.id)
         }
-        _ => Ok(Vec::new()),
+        _ => Ok(EarlierWork::default()),
     }
 }
 
@@ -112,11 +130,20 @@ fn edits_before(
     turn: &SageTurnId,
     shown: &AcpChatPage,
     known: Option<&EarlierEdits>,
-) -> Option<Vec<FileChange>> {
+) -> Option<EarlierWork> {
     let turns = shown.turns.as_slice();
     let is_known = known.map_or_else(|| holds_whole_chat(shown), |known| known.fits(turns));
     let place = turns.iter().position(|shown| shown.id == *turn);
     let older = &turns[place.filter(|_| is_known)? + 1..];
     let (_, files) = chat_edited_files_for_filter(older, ChatTurnFilter::AllTurns, &[], known);
-    Some(files.into_iter().map(|file| file.change).collect())
+    let mut work = EarlierWork {
+        files: files.into_iter().map(|file| file.change).collect(),
+        ..EarlierWork::default()
+    };
+    for turn in older {
+        work.add_subagents(turn.items.as_slice());
+    }
+    let known = known.into_iter().flat_map(EarlierEdits::subagents);
+    add_older_subagents(&mut work.subagents, known);
+    Some(work)
 }

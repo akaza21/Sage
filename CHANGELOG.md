@@ -146,6 +146,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - When Git refuses the name of a new branch, the menu of the chat box stays open with the name and the reason. Before, it closed, and what you typed next could start a thread.
 - Search in Settings finds the settings by the names on the pages, such as "Reduce motion" and "Conversation width".
 - A chat whose folder was deleted says so, and what you can do. The refusal to delete a worktree names the chat as the lists do.
+- "Subagents" in the Overview also counts those of a long chat's earlier turns. Before, the number went down as the chat went on.
 - "This chat" in Changes and Overview counts what the chat left in each file, also after a commit and after several edits of one file. A file it made is marked as added, one it deleted or renamed as deleted, and one it made and deleted again is not listed.
 - A subagent of Antigravity counts as working until the turn ends, and its tab shows its commands. Before, it was shown as done as soon as it started.
 - The last word before Antigravity waits for a subagent is shown at once.

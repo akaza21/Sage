@@ -6,6 +6,8 @@ use gpui::Context;
 use sage_acp_protocol::intent::PageCursor;
 use sage_domain::repository::FileChange;
 use sage_host_protocol::id::{HostId, HostInstanceId};
+use sage_host_runtime::edited_files::EarlierWork;
+use sage_ui_model::{SubagentUiState, TranscriptSubagent};
 use sage_workbench_store::NotificationPreference;
 
 use super::WorkbenchState;
@@ -405,14 +407,27 @@ impl WorkbenchState {
 
 pub(crate) struct EarlierEdits {
     pub(super) oldest_turn: sage_acp_protocol::contract::SageTurnId,
-    pub(super) in_oldest_turn: Vec<FileChange>,
-    pub(super) before_page: Vec<FileChange>,
+    pub(super) in_oldest_turn: EarlierWork,
+    pub(super) before_page: EarlierWork,
     pub(super) count: Option<gpui::Task<()>>,
 }
 
 impl EarlierEdits {
     pub(super) fn files(&self) -> impl Iterator<Item = &FileChange> {
-        self.in_oldest_turn.iter().chain(&self.before_page)
+        let before = &self.before_page.files;
+        self.in_oldest_turn.files.iter().chain(before)
+    }
+
+    /// The subagents of these turns. Whether one from before the page still works is not known.
+    pub(super) fn subagents(&self) -> impl Iterator<Item = TranscriptSubagent> {
+        let before = self.before_page.subagents.iter().cloned();
+        let before = before.map(|mut subagent| {
+            if subagent.state.is_active() {
+                subagent.state = SubagentUiState::Unknown;
+            }
+            subagent
+        });
+        (self.in_oldest_turn.subagents.iter().cloned()).chain(before)
     }
 
     pub(super) fn fits(&self, turns: &[sage_acp_store::TurnProjection]) -> bool {
