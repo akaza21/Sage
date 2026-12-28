@@ -1,36 +1,27 @@
-//! Sign-in for a window on another computer. The agent's own command runs here and shows a
-//! link; the person signs in with it over there, and the code comes back.
+//! The sign-in commands of agents that run for a window on another computer: what they show,
+//! and the code they take.
 
 use std::io::{Read, Write as _};
+use std::path::Path;
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 
 use sage_acp_core::{bounded_redacted_output, inherited_environment, known_harness_spec};
-use sage_acp_service::QuotaProbeTrigger;
 use sage_core::error::{AppError, AppResult};
 use sage_core::sync::lock;
-use sage_host_protocol::event::HostEvent;
-use sage_host_protocol::rpc::{HarnessLogin, LoginCode};
+use sage_host_protocol::rpc::HarnessLogin;
 use sage_process::process_tree::ProcessTree;
 use sage_process::spawn::spawn_suspended_std;
 use url::Url;
 use uuid::Uuid;
 
-use crate::local_engine::LocalHostEngine;
-
-const LINK_LIMIT: Duration = Duration::from_secs(30);
-const CODE_LIMIT: Duration = Duration::from_secs(60);
-const LOGIN_LIMIT: Duration = Duration::from_secs(9 * 60);
-const LOOK_EVERY: Duration = Duration::from_millis(50);
 const MAX_OUTPUT_BYTES: usize = 64 * 1024;
 const MAX_LINK_BYTES: usize = 16 * 1024;
-const MAX_CODE_BYTES: usize = 4096;
 const MAX_REASON_BYTES: usize = 300;
-const TOO_LATE: &str = "The sign-in took too long. Try again.";
+pub(crate) const TOO_LATE: &str = "The sign-in took too long. Try again.";
 
-struct LoginWay {
-    harness_id: &'static str,
+pub(crate) struct LoginWay {
+    pub(crate) harness_id: &'static str,
     arguments: &'static [&'static str],
     link_hosts: &'static [&'static str],
     shows_code: bool,
@@ -57,7 +48,7 @@ const LOGIN_WAYS: [LoginWay; 3] = [
     },
 ];
 
-fn login_way(harness_id: &str) -> Option<&'static LoginWay> {
+pub(crate) fn login_way(harness_id: &str) -> Option<&'static LoginWay> {
     LOGIN_WAYS.iter().find(|way| way.harness_id == harness_id)
 }
 
@@ -94,12 +85,12 @@ pub fn is_one_time_code(word: &str) -> bool {
 pub(crate) struct RunningLogins(Mutex<Vec<Arc<RunningLogin>>>);
 
 impl RunningLogins {
-    fn find(&self, login_id: &str) -> Option<Arc<RunningLogin>> {
+    pub(crate) fn find(&self, login_id: &str) -> Option<Arc<RunningLogin>> {
         let running = lock(&self.0);
         running.iter().find(|login| login.id == login_id).cloned()
     }
 
-    fn replace(&self, login: Arc<RunningLogin>) {
+    pub(crate) fn replace(&self, login: Arc<RunningLogin>) {
         let mut running = lock(&self.0);
         for other in running.extract_if(.., |other| other.way.harness_id == login.way.harness_id) {
             other.tree.terminate();
@@ -107,7 +98,7 @@ impl RunningLogins {
         running.push(login);
     }
 
-    fn end(&self, login_id: &str) {
+    pub(crate) fn end(&self, login_id: &str) {
         for login in lock(&self.0).extract_if(.., |login| login.id == login_id) {
             login.tree.terminate();
         }
@@ -120,10 +111,10 @@ impl RunningLogins {
     }
 }
 
-struct RunningLogin {
-    id: String,
-    way: &'static LoginWay,
-    name: String,
+pub(crate) struct RunningLogin {
+    pub(crate) id: String,
+    pub(crate) way: &'static LoginWay,
+    pub(crate) name: String,
     child: Mutex<Child>,
     tree: ProcessTree,
     input: Mutex<Option<ChildStdin>>,
@@ -141,12 +132,29 @@ impl Drop for RunningLogin {
 }
 
 impl RunningLogin {
-    fn start(way: &'static LoginWay, name: String, mut command: Command) -> AppResult<Arc<Self>> {
+    pub(crate) fn start(
+        way: &'static LoginWay,
+        name: String,
+        program: &Path,
+        config_dir: Option<String>,
+    ) -> AppResult<Arc<Self>> {
         let failed = || AppError::InvalidRequest(format!("Could not start {name} to sign in."));
+        let mut command = Command::new(program);
         command
+            .args(way.arguments)
+            .env_clear()
+            .envs(inherited_environment())
+            .env("BROWSER", "true")
+            .env("NO_COLOR", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if let Some(spec) = known_harness_spec(way.harness_id) {
+            command.envs(spec.launch_env.iter().copied());
+            if let (Some(name), Some(folder)) = (spec.config_dir_env_var, config_dir) {
+                command.env(name, folder);
+            }
+        }
         let mut child = spawn_suspended_std(&mut command).map_err(|_| failed())?;
         let tree = match ProcessTree::contain_blocking(&child) {
             Ok(tree) => tree,
@@ -175,7 +183,7 @@ impl RunningLogin {
         }))
     }
 
-    fn ended(&self) -> Option<ExitStatus> {
+    pub(crate) fn ended(&self) -> Option<ExitStatus> {
         let status = lock(&self.child).try_wait().ok().flatten();
         if status.is_some() {
             self.tree.mark_root_reaped();
@@ -187,7 +195,7 @@ impl RunningLogin {
         without_terminal_codes(&String::from_utf8_lossy(&lock(&self.said)))
     }
 
-    fn shown(&self) -> Option<HarnessLogin> {
+    pub(crate) fn shown(&self) -> Option<HarnessLogin> {
         let said = self.said();
         let whole = &said[..said.rfind(char::is_whitespace)?];
         let mut words = whole.split_whitespace();
@@ -202,7 +210,7 @@ impl RunningLogin {
         })
     }
 
-    fn send(&self, code: &str) -> AppResult<()> {
+    pub(crate) fn send(&self, code: &str) -> AppResult<()> {
         let mut input = lock(&self.input);
         let sent = input.as_mut().is_some_and(|input| {
             let line = format!("{code}\n");
@@ -212,7 +220,7 @@ impl RunningLogin {
             .ok_or_else(|| AppError::InvalidRequest(TOO_LATE.into()))
     }
 
-    fn why_it_failed(&self) -> AppError {
+    pub(crate) fn why_it_failed(&self) -> AppError {
         let name = &self.name;
         let said = self.said();
         if self.way.harness_id == "codex"
@@ -268,139 +276,4 @@ fn without_terminal_codes(text: &str) -> String {
         }
     }
     plain
-}
-
-impl LocalHostEngine {
-    /// `None` when the agent was signed in already.
-    pub fn start_harness_login(&self, harness_id: &str) -> AppResult<Option<HarnessLogin>> {
-        let mut harnesses = self.harness_definitions().into_iter();
-        let harness = harnesses.find(|harness| harness.id == harness_id);
-        let (Some(way), Some(harness)) = (login_way(harness_id), harness) else {
-            return Err(AppError::InvalidRequest(
-                "This agent can only be signed in with the terminal.".into(),
-            ));
-        };
-        let program = match harness_id {
-            "claude-code" => self.inner.harnesses.claude_cli_path(),
-            _ => harness.resolved_path.map(Into::into),
-        };
-        let program = program.ok_or_else(|| {
-            AppError::InvalidRequest(format!(
-                "{} was not found on the remote host.",
-                harness.name
-            ))
-        })?;
-        let mut command = Command::new(program);
-        command
-            .args(way.arguments)
-            .env_clear()
-            .envs(inherited_environment())
-            .env("BROWSER", "true")
-            .env("NO_COLOR", "1");
-        if let Some(spec) = known_harness_spec(harness_id) {
-            command.envs(spec.launch_env.iter().copied());
-            let registry = self.inner.harnesses.binding_registry();
-            if let (Some(name), Some(folder)) =
-                (spec.config_dir_env_var, registry.config_dir(harness_id))
-            {
-                command.env(name, folder);
-            }
-        }
-        let login = RunningLogin::start(way, harness.name, command)?;
-        self.inner.logins.replace(Arc::clone(&login));
-        let (logins, login_id) = (Arc::downgrade(&self.inner.logins), login.id.clone());
-        self.inner.tokio.spawn(async move {
-            tokio::time::sleep(LOGIN_LIMIT).await;
-            if let Some(logins) = logins.upgrade() {
-                logins.end(&login_id);
-            }
-        });
-
-        let give_up = Instant::now() + LINK_LIMIT;
-        let failure = loop {
-            let ended = login.ended();
-            if ended.is_some() {
-                std::thread::sleep(LOOK_EVERY);
-            } else if let Some(shown) = login.shown() {
-                return Ok(Some(shown));
-            }
-            match ended {
-                Some(status) if status.success() => {
-                    self.inner.logins.end(&login.id);
-                    self.harness_signed_in(harness_id);
-                    return Ok(None);
-                }
-                Some(_) => break login.why_it_failed(),
-                None if Instant::now() > give_up => {
-                    let name = &login.name;
-                    break AppError::InvalidRequest(format!(
-                        "{name} gave no link to sign in with."
-                    ));
-                }
-                None => std::thread::sleep(LOOK_EVERY),
-            }
-        };
-        self.inner.logins.end(&login.id);
-        Err(failure)
-    }
-
-    /// Waits until the agent has signed in, after `code` when the person got one to paste.
-    pub fn finish_harness_login(&self, login_id: &str, code: Option<&LoginCode>) -> AppResult<()> {
-        let too_late = || AppError::InvalidRequest(TOO_LATE.into());
-        let login = self.inner.logins.find(login_id).ok_or_else(too_late)?;
-        let code = code.map(|code| code.0.trim());
-        if let Some(code) = code {
-            if code.is_empty()
-                || code.len() > MAX_CODE_BYTES
-                || code.contains(|letter: char| letter.is_whitespace() || letter.is_control())
-            {
-                return Err(AppError::InvalidRequest(
-                    "That is not the whole code.".into(),
-                ));
-            }
-            login.send(code)?;
-        }
-        let give_up = code.map(|_| Instant::now() + CODE_LIMIT);
-        let outcome = loop {
-            if let Some(status) = login.ended() {
-                std::thread::sleep(LOOK_EVERY);
-                break match code {
-                    _ if status.success() => Ok(()),
-                    Some(_) => Err(AppError::InvalidRequest(format!(
-                        "{} did not accept the code. Try again to get a new one, or use the terminal to see what it says.",
-                        login.name
-                    ))),
-                    None => Err(login.why_it_failed()),
-                };
-            }
-            if give_up.is_some_and(|limit| Instant::now() > limit)
-                || self.inner.logins.find(login_id).is_none()
-            {
-                break Err(too_late());
-            }
-            std::thread::sleep(LOOK_EVERY);
-        };
-        self.inner.logins.end(login_id);
-        if outcome.is_ok() {
-            self.harness_signed_in(login.way.harness_id);
-        }
-        outcome
-    }
-
-    pub fn cancel_harness_login(&self, login_id: &str) {
-        self.inner.logins.end(login_id);
-    }
-
-    pub(crate) fn harness_signed_in(&self, harness_id: &str) {
-        let harnesses = &self.inner.harnesses;
-        if let Some(record) = harnesses.binding_registry().for_harness(harness_id) {
-            record.clear_recorded_sign_in();
-        }
-        harnesses.invalidate_probe_caches();
-        self.spawn_prewarm_available_harnesses();
-        self.spawn_quota_probe_with_trigger(QuotaProbeTrigger::OnDemand {
-            harness_id: harness_id.to_owned(),
-        });
-        self.emit(HostEvent::HarnessesUpdated);
-    }
 }

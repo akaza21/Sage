@@ -48,6 +48,7 @@ mod harness_catalog_ops;
 mod harness_catalog_wire;
 mod harness_discovery;
 mod harness_login;
+mod harness_login_ops;
 mod list_dir;
 mod live_config;
 mod local_engine_helpers;
