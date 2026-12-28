@@ -20,7 +20,7 @@ pub enum ServeError {
         "HTTPS is off in your tailnet. Turn on HTTPS certificates at https://login.tailscale.com/admin/dns."
     )]
     HttpsOff,
-    #[error("This computer has no name in your tailnet. Turn on MagicDNS in Tailscale.")]
+    #[error("This device has no name in your tailnet. Turn on MagicDNS in Tailscale.")]
     NoName,
     #[error(
         "Tailscale does not let your account change what it serves. On Linux, run `sudo tailscale set --operator=$USER` once."

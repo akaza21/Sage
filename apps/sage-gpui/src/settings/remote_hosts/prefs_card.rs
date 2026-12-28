@@ -24,12 +24,12 @@ pub(super) fn render_global_prefs(
         None,
         ui::linear_card(p)
             .child(ui::setting_row(
-                "Auto-connect saved computers on launch",
-                "Automatically connect saved remote computers when Sage starts.",
+                "Auto-connect saved hosts on launch",
+                "Automatically connect saved remote hosts when Sage starts.",
                 p,
                 ui::switch_control(
                     "remote-pref-autoconnect",
-                    "Auto-connect saved computers on launch",
+                    "Auto-connect saved hosts on launch",
                     all_auto,
                     p,
                     cx.listener(move |this, _, _, cx| this.toggle_all_auto_connect(!all_auto, cx)),
@@ -37,12 +37,12 @@ pub(super) fn render_global_prefs(
             ))
             .child(ui::divider(p))
             .child(ui::setting_row(
-                "Find computers in your SSH settings",
+                "Find hosts in your SSH settings",
                 "Lists the names in ~/.ssh/config, ready to import.",
                 p,
                 ui::switch_control(
                     "remote-pref-ssh-discover",
-                    "Find computers in your SSH settings",
+                    "Find hosts in your SSH settings",
                     prefs.auto_import_ssh_config,
                     p,
                     cx.listener(move |this, _, _, cx| {
@@ -55,7 +55,7 @@ pub(super) fn render_global_prefs(
             .child(ui::divider(p))
             .child(ui::setting_row(
                 "Discover Tailscale peers",
-                "Lists the computers that are online in your tailnet.",
+                "Lists the hosts that are online in your tailnet.",
                 p,
                 ui::switch_control(
                     "remote-pref-ts-discover",
@@ -72,7 +72,7 @@ pub(super) fn render_global_prefs(
             .child(ui::divider(p))
             .child(ui::setting_row(
                 "When nothing runs there",
-                "Whether Sage on a new remote computer stops after 30 minutes idle or keeps running.",
+                "Whether Sage on a new remote host stops after 30 minutes idle or keeps running.",
                 p,
                 ui::segmented_bar(p).children(
                     [
@@ -101,7 +101,7 @@ pub(super) fn render_global_prefs(
             .child(ui::divider(p))
             .child(ui::setting_row(
                 "Default SSH timeout",
-                "How long to wait for a new computer to answer. Use 60 seconds when it signs you in through a browser.",
+                "How long to wait for a new host to answer. Use 60 seconds when it signs you in through a browser.",
                 p,
                 ui::segmented_bar(p).children(
                     [(15u16, "15s"), (60u16, "60s")]

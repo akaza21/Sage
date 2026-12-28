@@ -75,7 +75,7 @@ impl ComputerStatus {
                     HostConnectError::SignInCancelled => ("Not signed in", true),
                     refused if refused.is_refused_sign_in() => ("Sign-in failed", false),
                     HostConnectError::HostKeyChanged { .. } => ("SSH key changed", false),
-                    HostConnectError::HostIdentityMismatch => ("Another computer answered", false),
+                    HostConnectError::HostIdentityMismatch => ("Another host answered", false),
                     _ => ("Could not reach", false),
                 };
                 if needs_you {
@@ -109,7 +109,7 @@ impl ComputerStatus {
 
     pub fn of_host(state: &WorkbenchState, host_id: &HostId, palette: &SagePalette) -> Self {
         if host_id.is_local() {
-            return Self::connected("This computer".to_owned(), palette);
+            return Self::connected("This device".to_owned(), palette);
         }
         let connection = state.host_connection_state(host_id);
         Self::of(

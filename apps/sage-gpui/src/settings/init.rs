@@ -61,7 +61,7 @@ impl SettingsView {
             cx.new(|cx| InputState::new(window, cx).placeholder(placeholder))
         };
         let search_input = input("Search settings…");
-        let device_name_input = input("Name of this computer");
+        let device_name_input = input("Name of this device");
         let password_search_input = input("Filter by site or username…");
         let harness_bin_input = input("Auto-detected (paste absolute path to .exe, .cmd, or .bat)");
         let harness_cfg_input = input("Default config directory");

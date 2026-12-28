@@ -20,7 +20,7 @@ pub(crate) fn expand_remote_path(raw: &str) -> Result<PathBuf, HostRpcError> {
     let trimmed = raw.trim();
     if trimmed == "~" {
         std::env::home_dir().ok_or_else(|| HostRpcError::NotFound {
-            message: "Could not determine the home folder on the remote computer.".into(),
+            message: "Could not determine the home folder on the remote host.".into(),
         })
     } else if let Some(rest) = trimmed
         .strip_prefix("~/")
@@ -28,7 +28,7 @@ pub(crate) fn expand_remote_path(raw: &str) -> Result<PathBuf, HostRpcError> {
     {
         Ok(std::env::home_dir()
             .ok_or_else(|| HostRpcError::NotFound {
-                message: "Could not determine the home folder on the remote computer.".into(),
+                message: "Could not determine the home folder on the remote host.".into(),
             })?
             .join(rest))
     } else if cfg!(windows) && trimmed == ALL_DRIVES {

@@ -31,7 +31,7 @@ impl NowPage {
         }
         let is_on = self.only_this_computer;
         let label = if is_on {
-            "Show all computers".to_owned()
+            "Show all hosts".to_owned()
         } else {
             let name = state.host_display_name(&self.model.host_id);
             format!("Show only {name}")

@@ -247,7 +247,7 @@ pub fn card_status_summary(harness: &HarnessDefinition, state: HarnessCardState)
     match state {
         HarnessCardState::Detecting => "Checking installed binary and version…".to_owned(),
         HarnessCardState::NotSupported if harness.install_state == "unavailable" => {
-            "Found on this computer, but Sage can't start chats with it yet.".to_owned()
+            "Found on this device, but Sage can't start chats with it yet.".to_owned()
         }
         HarnessCardState::NotSupported => "Sage can't start chats with it yet.".to_owned(),
         HarnessCardState::NeedsSetup => harness

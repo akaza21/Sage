@@ -208,7 +208,7 @@ fn download_row_subtitle(row: &DownloadRowSnapshot) -> String {
             None => format!("Downloading · {}", format_bytes(row.received_bytes)),
         },
         DownloadRowState::AwaitingDangerousDecision => {
-            "This file type can harm your computer".to_owned()
+            "This file type can harm your device".to_owned()
         }
         DownloadRowState::AwaitingSaveLocation => "Choose where to save…".to_owned(),
         DownloadRowState::Completed if row.file_missing => "Removed".to_owned(),

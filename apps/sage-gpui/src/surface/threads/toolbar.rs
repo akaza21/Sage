@@ -181,8 +181,8 @@ impl ThreadsPage {
                     let label = format!("Has pull request, sorted by {}", order.to_lowercase());
                     ("Has pull request", label)
                 } else if is_grouped {
-                    let label = format!("Grouped by computer, sorted by {}", order.to_lowercase());
-                    ("By computer", label)
+                    let label = format!("Grouped by host, sorted by {}", order.to_lowercase());
+                    ("By host", label)
                 } else {
                     (order, format!("Sorted by {}", order.to_lowercase()))
                 };
@@ -308,7 +308,7 @@ impl ThreadsPage {
         let grouped = match self.board.grouping {
             Grouping::Status => "Grouped by status",
             Grouping::Project => "Grouped by project",
-            Grouping::Host => "Grouped by computer",
+            Grouping::Host => "Grouped by host",
         };
         let keys = self.board_move_hint().unwrap_or_default();
         format!("{grouped} · Space to peek · Enter to open{keys}")

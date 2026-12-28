@@ -62,7 +62,7 @@ impl HostFilter {
 
     pub(super) fn name(self, state: &WorkbenchState) -> SharedString {
         match self {
-            Self::All => "All computers".into(),
+            Self::All => "All hosts".into(),
             Self::Host(host_id) => state.host_display_name(&host_id).into(),
         }
     }
@@ -92,7 +92,7 @@ pub(super) trait HostFiltered: ListPage {
             HostFilter::All => AssetIcon::Network,
             HostFilter::Host(host_id) => host_icon_for(&host_id),
         };
-        let label = format!("Computer: {name}");
+        let label = format!("Host: {name}");
         let button = filter_button(Self::HOST_BUTTON, icon, name, is_narrow, palette)
             .when(choice.shown != HostFilter::All, |button| {
                 button.text_color(palette.text_primary)

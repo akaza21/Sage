@@ -10,26 +10,26 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Cohere Nano is the recommended model for voice dictation: a smaller download that uses less memory and also covers languages such as Arabic, Chinese, Japanese and Korean. Parakeet stays available. Settings > Voice lists both.
-- Settings > Voice can use a voice model that is already on your computer: choose its folder. Sage checks the files first and never changes or deletes them.
+- Settings > Voice can use a voice model that is already on your device: choose its folder. Sage checks the files first and never changes or deletes them.
 - Language tools in the Editor for TypeScript, JavaScript, Rust, Python, Go, JSON and CSS: suggestions, hover, definitions, outline, checks on save, and a Problems panel. Settings > Editor > Languages chooses between Off, Lint only, On demand, and Auto, and installs tools after checking the download.
 - `Ctrl+Space` (`Option+Escape` on macOS), `Trigger Suggest` in the Edit menu, and the command list open code suggestions.
 - Remote hosts via the headless `sage-host` daemon (`apps/sage-host`, `sage-host-protocol`, `sage-host-runtime`, `sage-remote-transport`): connect over SSH (ControlMaster + stdio proxy) or Tailscale Serve (loopback WSS with pairing), manage hosts in Settings > Remote Hosts, switch hosts from Surface, group/filter threads by host when remote hosts are saved, stream credit-bounded remote terminals with reconnect attach, and preview remote localhost servers through a loopback-only SOCKS5 proxy.
-- Let your other computers use an open Sage: a switch in Settings > Remote Hosts lets them connect over SSH, and a second choice sets up a Tailscale address, shows a pairing code, and lists paired devices, which can be removed at once. It says what is wrong when HTTPS is off, the port is taken, or Tailscale refuses.
-- Each saved computer shows why it is not connected, which of its addresses is in use, and how much was sent and received, and can be left out of connecting at launch. Sage returns to the better address by itself when it answers again.
-- Projects, Recents and Archived threads list every computer and can show one of them alone, as Threads does. A button on Now leaves only the threads of the chosen computer.
-- Pairing a computer over Tailscale that is saved already keeps its name, its SSH address and its settings. Removing a paired device also ends the terminals it started. The forms of Remote Hosts open in view.
-- A remote computer that runs low on memory or is overloaded is marked until it is calm again, and Sage says so.
-- A Windows computer can be the remote computer over SSH. Sage puts its helper there itself, agents keep running when the connection ends, and the folder picker shows the drives.
-- The desktop packages contain the helper for remote computers with Linux and macOS (Intel and ARM) and Windows (Intel).
-- When the Sage app is open on the remote computer, or another version of Sage is in use there, the computer's row says so, and Sage connects by itself soon after that ends, unless the sign-in needs a new code. `Stop Trying` ends the tries.
-- On a Windows computer that is reached over SSH, Antigravity cannot use its sign-in. Sage says so instead of offering a sign-in that cannot help. The form for a remote computer warns about administrator accounts on Windows.
-- The Editor follows the files and Git changes of a remote computer again after Disconnect and Connect in Settings, and after a restart of Sage there. When it cannot read an open file again, it says so and offers `Try Again`.
-- Connecting to a remote computer loads its projects once instead of again and again while Sage there still looks for its agents.
-- A terminal on a remote computer shows that it has ended when its shell is gone, also after Disconnect or after Sage was replaced there.
-- Ways to connect to a remote computer that need a person work: Sage asks for the password, the passphrase of a key, or a verification code in its own window, and never writes them to disk.
-- Projects on a remote computer can do what only local ones could: commit graph, file history, single changes, stashes, worktrees, merge conflicts, continue and abort, undo commit, pull requests, replace in files, copying and moving files, and comparing two files. What does not work there yet, such as language tools, says so.
-- Threads on a remote computer can be renamed and pinned, change their access and their goal, and stop their background work.
-- "Next Step" and the notch name the computer of a waiting thread.
+- Let your other devices use an open Sage: a switch in Settings > Remote Hosts lets them connect over SSH, and a second choice sets up a Tailscale address, shows a pairing code, and lists paired devices, which can be removed at once. It says what is wrong when HTTPS is off, the port is taken, or Tailscale refuses.
+- Each saved host shows why it is not connected, which of its addresses is in use, and how much was sent and received, and can be left out of connecting at launch. Sage returns to the better address by itself when it answers again.
+- Projects, Recents and Archived threads list every host and can show one of them alone, as Threads does. A button on Now leaves only the threads of the chosen host.
+- Pairing a host over Tailscale that is saved already keeps its name, its SSH address and its settings. Removing a paired device also ends the terminals it started. The forms of Remote Hosts open in view.
+- A remote host that runs low on memory or is overloaded is marked until it is calm again, and Sage says so.
+- A Windows host can be used over SSH. Sage puts its helper there itself, agents keep running when the connection ends, and the folder picker shows the drives.
+- The desktop packages contain the helper for remote hosts with Linux and macOS (Intel and ARM) and Windows (Intel).
+- When the Sage app is open on the remote host, or another version of Sage is in use there, the host's row says so, and Sage connects by itself soon after that ends, unless the sign-in needs a new code. `Stop Trying` ends the tries.
+- On a Windows host that is reached over SSH, Antigravity cannot use its sign-in. Sage says so instead of offering a sign-in that cannot help. The form for a remote host warns about administrator accounts on Windows.
+- The Editor follows the files and Git changes of a remote host again after Disconnect and Connect in Settings, and after a restart of Sage there. When it cannot read an open file again, it says so and offers `Try Again`.
+- Connecting to a remote host loads its projects once instead of again and again while Sage there still looks for its agents.
+- A terminal on a remote host shows that it has ended when its shell is gone, also after Disconnect or after Sage was replaced there.
+- Ways to connect to a remote host that need a person work: Sage asks for the password, the passphrase of a key, or a verification code in its own window, and never writes them to disk.
+- Projects on a remote host can do what only local ones could: commit graph, file history, single changes, stashes, worktrees, merge conflicts, continue and abort, undo commit, pull requests, replace in files, copying and moving files, and comparing two files. What does not work there yet, such as language tools, says so.
+- Threads on a remote host can be renamed and pinned, change their access and their goal, and stop their background work.
+- "Next Step" and the notch name the host of a waiting thread.
 - Every row and button of Overview, and of its usage card, can be reached with `Tab`, pressed with `Enter`, and is named for screen readers. Overview scrolls to what the keyboard reaches.
 - MCP servers of Claude Code and Codex in Settings > Harnesses > Configure: each server of the running chat with its state, its tools, and why it failed. Sign in to one or connect it again from there.
 - Change, clear, or reset any shortcut in Settings > Keyboard Shortcuts. It warns when another command already uses the keys, counts at once, and stays after a restart, also when a new command of Sage would use the same keys. Keys that text fields or the system need can't be taken. Voice dictation is a command too and can get a shortcut.
@@ -46,7 +46,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Idle Model Unload in Settings > Voice works: after a dictation the speech model stays loaded for the chosen time, five minutes unless you change it, so the next dictation starts faster. `Immediate` frees its memory at once, as before. The microphone is closed in between.
 - Hover Overview works again: resting on a chat in Agent's sidebar shows its title, status, agent and latest result.
 - Side threads in Agent: `New side thread` in the sidebar starts a separate chat inside the open thread. It starts with the main chat's access choice, is kept like any other chat, and returns to its thread when it is restored from the Archive. Links lead from the main chat to its side threads and back.
-- Subagents under the reply that started them: one group with how many are done, and a row for each. A subagent opened in the chat's place shows its name, computer, and result, with `Message parent` and `Open as chat`.
+- Subagents under the reply that started them: one group with how many are done, and a row for each. A subagent opened in the chat's place shows its name, host, and result, with `Message parent` and `Open as chat`.
 - Find and replace in the Editor: `Ctrl/Cmd+F` finds and `Ctrl+H` replaces, with Match Case, Match Whole Word, and Use Regular Expression, where `$1` stands for the first group. `F3` and `Shift+F3` go to the next and previous match.
 - Replace in files from the Editor's Search: each result shows the new text before anything changes, one result, one file, or all of them can be replaced, and Undo puts the files back. Files with unsaved changes and files that changed since the search are skipped and named.
 - Search in the Editor lists every match, not only one per line, and a match, a file, or all results can be left out of the list or folded. The results show as a list or as a folder tree, where a whole folder can also be replaced or left out. `Ctrl/Cmd+Shift+F` opens it.
@@ -105,7 +105,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- A chat on a remote computer sends only what changed: a 20-second answer in a chat of 20 turns took 47 KB instead of 6.4 MB. SSH connections are compressed.
+- A chat on a remote host sends only what changed: a 20-second answer in a chat of 20 turns took 47 KB instead of 6.4 MB. SSH connections are compressed.
 - Sage has a new icon, a silver folded S on black, in the taskbar, the tray, the title bar, and wherever the app shows its own mark.
 - Overview is now the lower half of Agent's left sidebar, open by default, instead of a panel behind a button in the title bar. Drag the line above it to share the height; a click on its heading or `Ctrl+Alt+O` folds it. It stays visible beside the right pane, and shows the usage left of every provider the thread uses and how much context the open chat has used.
 - Sage needs less memory with many chats and files open. A long chat keeps only the messages near the visible part drawn, and the Editor keeps the colors of the files you looked at last. Waiting and typing in a long chat redraws only the message box, not the whole chat.
@@ -115,7 +115,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The count of threads that need an answer stands left of the shortcut in the title bar's search field.
 - Waiting messages stand in rows above the message box, not at the end of the chat.
 - Messages, requests and the message box of a chat have the same width and line up.
-- A card on the Threads board shows the mark of its project, and a long project name no longer hides the computer's name.
+- A card on the Threads board shows the mark of its project, and a long project name no longer hides the host's name.
 - Source Control starts fewer Git programs for a commit, a fetch, pull or push, a new branch, and Continue or Abort. Committing a merge starts about half as many.
 - Each project has its own letter and color in Projects and in the project menu, worked out from its name.
 - Changes in Agent is one list: a file opens its changes under its own row, and a second click folds it. In the wide view the list stays beside the changes, which now fill the full height. The shown file stays open when other files join the list, except while Following latest opens the newest one.
@@ -123,10 +123,10 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The Editor is closer to its design: denser Explorer rows with guide lines, larger icons in the side bar, tabs, and panel, code on the same background as its card, and tab titles in the color of the file's Git status. The page without an open file lists the most used commands with their keys, `Ln, Col` in the status bar opens Go to Line, and Keyboard Shortcuts and Output are in the menus.
 - Settings > Keyboard Shortcuts lists every command with its keys and can be searched. Menus, tooltips and that page read the keys from the same list, so they always agree.
 - Settings is a page in Surface instead of a pop-up, with a new Surface page for the sidebar, what Now shows, where a new thread opens, and request notices. In Editor, `Ctrl/Cmd+,` opens a tab with the editing options and a link to all settings.
-- The Agent sidebar starts with the open thread: its name, status, computer, main chat, side threads, and a menu for each. The old list with its icon rail is gone: every thread is in Threads, Recents, and Projects in Surface. The title bar shows the project and the thread, and each chat header names the chat inside the thread.
+- The Agent sidebar starts with the open thread: its name, status, host, main chat, side threads, and a menu for each. The old list with its icon rail is gone: every thread is in Threads, Recents, and Projects in Surface. The title bar shows the project and the thread, and each chat header names the chat inside the thread.
 - Raised minimum Node.js engine requirement to `>=22.13.0` and exact-pinned `mermaid` to `12.4.0`.
 - Reconciled Windows bundle configuration (`src-tauri/tauri.windows.conf.json`) to target NSIS with SHA-256 package checksums.
-- Finished plans are listed in Artifacts. A subagent in Overview shows its status, name, computer, and Stop on one line, and in the chat's place it has its facts under its name. The project menu on the first page opens below its button.
+- Finished plans are listed in Artifacts. A subagent in Overview shows its status, name, host, and Stop on one line, and in the chat's place it has its facts under its name. The project menu on the first page opens below its button.
 - The switches for project, device, agent, pull request, diff stats, timestamps, and status badges now change Threads, Recents, and Peek. There is a new one for the branch.
 - Timeline of the open file under the files in Explorer: unsaved changes, the threads that edited it, and its commits. The Outline follows the text while you type and marks the symbol at the cursor.
 - The Editor is made of cards: a 44px left bar joined to the side bar, the tabs and file, the panel, and a status bar below. Outline moved under the files in Explorer, the panel can fill the center, and the branch in the status bar opens Source Control.
@@ -172,7 +172,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The terminal keeps all lines of long output, up to its 10,000 lines. Before, thousands of lines could be missing in the middle. A command that prints without end no longer freezes Sage.
 - The terminal shows accents that are stored apart from their letter, follows slow scrolling on a touchpad, and passes on `Ctrl+/` and `Ctrl+_`. Find marks stay with their own terminal.
 - On a narrow window, all filters of the Threads page are visible, also with large text and many threads. When they need the room, the buttons beside them move to a second line.
-- Cards on the board show the whole name of the project. A long computer name is shortened first.
+- Cards on the board show the whole name of the project. A long host name is shortened first.
 - A result that arrives while the Inbox on Now is full comes next. Before, it went behind all older ones.
 - The line that names a missing answer stands beside the buttons of a question, so they no longer move. On Now, the same notice shows once.
 - Opening or closing "Worked for", a command group or a list of files keeps the row under the pointer. Before, at the end of a chat, a second click could land on something else.
@@ -235,7 +235,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Choose File` on a web page opens the file window, and the page gets the files you choose. Before, nothing happened.
 - The address bar keeps the address you open while the page before it still changes. Before, it could jump back to the old one.
 - Web page tabs keep their place among the tabs beside a chat after a restart. The recent pages of a new tab stand below its buttons and no longer cover them. `+` puts the cursor in the search box.
-- Interface Font Size in Settings > Appearance changes the text of the whole app, also of chats, lists, and menus. Before, most of it kept its size. Menus get wider with it, and in the notch a long thread title gives way so the name of the computer stays readable.
+- Interface Font Size in Settings > Appearance changes the text of the whole app, also of chats, lists, and menus. Before, most of it kept its size. Menus get wider with it, and in the notch a long thread title gives way so the name of the host stays readable.
 - Lists and calendars of web pages and HTML artifacts can be seen and clicked. Before, they opened unseen.
 - A terminal that can't start says why, for example that the shell does not exist. Without a `SHELL` setting, Sage takes a shell that the computer has.
 - The tabs beside a chat, such as Changes and Files, come back after a restart.
@@ -474,27 +474,27 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A subagent that is open while its agent restarts keeps its messages. When there is no copy of them, the tab says so in plain words.
 - Settings, Chats highlights the agent whose models the title model list shows.
 - Branches, commits, and fetches made in a terminal show up in Sage right away, also in a worktree. Before, Linux and macOS, and worktrees on Windows, waited for a file change or for Sage to get the focus.
-- While a remote computer is chosen, the threads of this computer keep their status and still show when one waits for you or finishes.
-- When the connection to a remote computer is cut, the thread list says so at once, no status is left empty, and messages about it are in plain words.
-- A finished thread of a remote computer keeps its new-result dot when the connection is cut, and loses it once you open the thread.
-- Threads of a remote computer whose state could not be read are tried again by themselves, and switching to a remote computer no longer reads all threads of this one again.
-- When a remote computer is connected again, its projects and an open chat that could not load do so by themselves. The new-result dot of a remote thread goes only once its chat has loaded. While the connection is cut, the thread list keeps the last text it knows.
-- The count in the search box, its messages and its answers cover the waiting threads of all computers, whichever one is chosen.
-- An answer still reaches its thread when you choose another computer in the seconds before it is sent. Before, it was lost.
-- Threads of a remote computer are listed as cached when Sage starts without the connection, up to 500 for each computer.
-- A remote computer that could not be reached is tried again by itself, and at once when you come back to Sage. Before, one failure was the end.
-- Sage replaces its helper on a remote computer when it is from another build. While an agent works there, it waits.
-- A changed host key, a missing key file and a computer without a helper are explained in one sentence.
-- Every screen shows a remote computer with the same icon, color and words for connecting, connected, waiting, and failed.
-- Agent sign-in, usage, models, background work, goals and side chats of a remote thread are those of its own computer. Before, some of them asked this one.
-- The access limit of a remote computer is in force before the first message after every connection.
+- While a remote host is chosen, the threads of this device keep their status and still show when one waits for you or finishes.
+- When the connection to a remote host is cut, the thread list says so at once, no status is left empty, and messages about it are in plain words.
+- A finished thread of a remote host keeps its new-result dot when the connection is cut, and loses it once you open the thread.
+- Threads of a remote host whose state could not be read are tried again by themselves, and switching to a remote host no longer reads all threads of this one again.
+- When a remote host is connected again, its projects and an open chat that could not load do so by themselves. The new-result dot of a remote thread goes only once its chat has loaded. While the connection is cut, the thread list keeps the last text it knows.
+- The count in the search box, its messages and its answers cover the waiting threads of all hosts, whichever one is chosen.
+- An answer still reaches its thread when you choose another host in the seconds before it is sent. Before, it was lost.
+- Threads of a remote host are listed as cached when Sage starts without the connection, up to 500 for each host.
+- A remote host that could not be reached is tried again by itself, and at once when you come back to Sage. Before, one failure was the end.
+- Sage replaces its helper on a remote host when it is from another build. While an agent works there, it waits.
+- A changed host key, a missing key file and a host without a helper are explained in one sentence.
+- Every screen shows a remote host with the same icon, color and words for connecting, connected, waiting, and failed.
+- Agent sign-in, usage, models, background work, goals and side chats of a remote thread are those of its own host. Before, some of them asked this one.
+- The access limit of a remote host is in force before the first message after every connection.
 - Quitting asks about unsaved files of remote projects too.
-- Text you typed for a remote chat is shown after a restart, also before you sign in there, and typing no longer replaces it. Queued messages come back once the computer is connected.
+- Text you typed for a remote chat is shown after a restart, also before you sign in there, and typing no longer replaces it. Queued messages come back once the host is connected.
 - Queued messages go out one after the other, also when an answer ends at once. Before, the rest could stay "Queued".
-- The error of a message that could not be sent goes away once the computer is connected again.
-- Lists with projects of the same name also name the computer, and a deleted worktree leaves Projects and the notice about it.
+- The error of a message that could not be sent goes away once the host is connected again.
+- Lists with projects of the same name also name the host, and a deleted worktree leaves Projects and the notice about it.
 - Results in `Settings > Remote Hosts` no longer move the page.
-- A chat you open on a remote computer before you sign in stays open after it. Before, the last one used there could take its place.
+- A chat you open on a remote host before you sign in stays open after it. Before, the last one used there could take its place.
 - After a wrong password, the next question takes the keyboard at once.
 
 ## [0.1.0] - Initial Architecture Milestone

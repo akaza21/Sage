@@ -32,7 +32,7 @@ pub(super) fn render_configured_hosts(
                     div()
                         .text_size(ui_px(12.5))
                         .text_color(p.text_muted)
-                        .child("No remote computers saved yet. Add one or import one below."),
+                        .child("No remote hosts saved yet. Add one or import one below."),
                 ),
             )
             .into_any_element()
@@ -55,11 +55,11 @@ pub(super) fn render_configured_hosts(
         .min_w_0()
         .gap(px(8.0))
         .child(ui::subsection_header_with_right(
-            "Remote Computers",
+            "Hosts",
             Some(SharedString::from(format!("{} saved", hosts.len()))),
             ui::action_button(
                 "remote-hosts-add-btn",
-                "Add Computer",
+                "Add Host",
                 IconName::Plus,
                 false,
                 p,

@@ -20,7 +20,7 @@ use super::{BackendRuntime, Picture};
 const MAX_KEPT_ACCESS_MODES: usize = 512;
 
 pub(super) fn unexpected() -> AppError {
-    AppError::InvalidRequest("The other computer gave an answer Sage does not know.".into())
+    AppError::InvalidRequest("The other host gave an answer Sage does not know.".into())
 }
 
 impl BackendRuntime {

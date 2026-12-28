@@ -49,7 +49,7 @@ pub(super) fn render_trouble(
     let reason = friendly_connect_error(&rec.display_name, &raw);
     let seen = rec.last_seen_ms.map(format_relative_clock);
     let details = format!(
-        "Computer: {}\nLast connected: {}\nError: {raw}",
+        "Host: {}\nLast connected: {}\nError: {raw}",
         rec.display_name,
         seen.as_deref().unwrap_or("never"),
     );

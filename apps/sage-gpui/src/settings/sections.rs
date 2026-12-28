@@ -292,7 +292,7 @@ pub(super) fn render_appearance(
     );
     let device_rows = [
         setting_row(
-            "Computer Name",
+            "Device Name",
             "Shown in the composer footer, Overview, and thread lists.",
             palette,
             buttons([
@@ -329,8 +329,8 @@ pub(super) fn render_appearance(
         ),
         dsw(
             "enr-dev",
-            "Computer",
-            "Show the computer name in Threads, Recents, and Peek.",
+            "Host",
+            "Show the host name in Threads, Recents, and Peek.",
             enrichment.show_device,
             |e| e.show_device = !e.show_device,
         ),
@@ -376,7 +376,7 @@ pub(super) fn render_appearance(
 
     page(
         "Appearance",
-        "Theme, text size, reading width, computer name, and thread details.",
+        "Theme, text size, reading width, device name, and thread details.",
         palette,
     )
     .child(card_section(
@@ -392,8 +392,8 @@ pub(super) fn render_appearance(
         palette,
     ))
     .child(rows_section(
-        "This Computer",
-        "How this computer is called in Sage.",
+        "This Device",
+        "How this device is called in Sage.",
         device_rows,
         palette,
     ))

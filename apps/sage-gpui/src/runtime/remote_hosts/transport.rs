@@ -330,7 +330,7 @@ pub fn friendly_connect_error(host_name: &str, raw_err: &str) -> String {
         || lower.contains("transport closed")
     {
         return format!(
-            "Could not reach {host_name}. Check that the computer is on and reachable, then try again."
+            "Could not reach {host_name}. Check that the host is on and reachable, then try again."
         );
     }
     if lower.contains("permission denied")
@@ -378,24 +378,24 @@ pub fn to_store_arch(arch: RemoteArch) -> RemoteHostArch {
 }
 
 pub(crate) const NOT_CONNECTED: &str =
-    "The remote computer is not connected. Connect it, then try again.";
+    "The remote host is not connected. Connect it, then try again.";
 
 pub(crate) fn map_rpc_err(err: HostRpcError) -> AppError {
     AppError::ComputerDidNotAnswer(match err {
         HostRpcError::Disconnected { message } if message == CONNECTION_LOST => {
-            "The connection was cut before the remote computer answered. Check if it did what you asked, then try again."
+            "The connection was cut before the remote host answered. Check if it did what you asked, then try again."
                 .into()
         }
         HostRpcError::Disconnected { .. } => NOT_CONNECTED.into(),
         HostRpcError::Timeout { .. } => {
-            "The remote computer did not answer in time. Check if it did what you asked, then try again."
+            "The remote host did not answer in time. Check if it did what you asked, then try again."
                 .into()
         }
         HostRpcError::HostBusy { .. } => {
-            "The remote computer is busy. Try again in a moment.".into()
+            "The remote host is busy. Try again in a moment.".into()
         }
         HostRpcError::VersionMismatch { .. } => {
-            "The remote computer runs a different version of Sage. Update Sage on both, then try again."
+            "The remote host runs a different version of Sage. Update Sage on both, then try again."
                 .into()
         }
         HostRpcError::InvalidRequest { message } | HostRpcError::CapacityExceeded { message } => {

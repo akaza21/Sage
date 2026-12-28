@@ -74,7 +74,7 @@ impl SettingsView {
                 self.sync_remote_hosts_to_state(cx);
             }
             Err(err) => {
-                let words = format!("Could not change the computer: {err}");
+                let words = format!("Could not change the host: {err}");
                 toast(&self.state, words, true, cx);
             }
         }

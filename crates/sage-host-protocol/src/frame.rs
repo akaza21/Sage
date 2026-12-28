@@ -20,7 +20,7 @@ pub const CONNECTION_LOST: &str = "the connection was cut before an answer came"
 
 pub fn too_large_to_send(max_bytes: usize) -> String {
     let limit = max_bytes / (1024 * 1024);
-    format!("This is too large to send between the two computers. The limit is {limit} MB.")
+    format!("This is too large to send between the two hosts. The limit is {limit} MB.")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
@@ -39,7 +39,7 @@ pub enum HelperInTheWay {
     #[error("a newer version of Sage runs there. Update Sage here, then connect again")]
     Newer,
     #[error(
-        "Sage is open on that computer. Turn on sharing there under Settings > Remote Hosts, or close it, then connect again"
+        "Sage is open on that host. Turn on sharing there under Settings > Remote Hosts, or close it, then connect again"
     )]
     AppOpen,
 }

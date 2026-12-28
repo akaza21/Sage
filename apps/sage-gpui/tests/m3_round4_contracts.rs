@@ -303,7 +303,7 @@ fn repository_and_file_actions_of_a_remote_project(
         std::thread::sleep(Duration::from_millis(10));
         rt.repo_stamps(pid) != stamps
     });
-    assert!(moved, "the graph and the stashes follow the other computer");
+    assert!(moved, "the graph and the stashes follow the other host");
     assert_eq!(read("hello.txt"), committed);
     let stashes = rt.git_stashes(pid, root).unwrap().stashes;
     assert!(stashes[0].message.contains("later"));

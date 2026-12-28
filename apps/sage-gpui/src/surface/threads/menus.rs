@@ -117,8 +117,7 @@ impl ThreadsPage {
         });
         let only_linked = self.has_pull_request;
         let group_host = self.list_group_by_host;
-        let by_host =
-            MenuRow::new("threads-group-by-host", "Group by computer").checked(group_host);
+        let by_host = MenuRow::new("threads-group-by-host", "Group by host").checked(group_host);
         let linked =
             MenuRow::new("threads-has-pull-request", "Has pull request").checked(only_linked);
         v_flex()

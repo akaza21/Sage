@@ -61,7 +61,7 @@ pub(crate) fn list_remote_dirs(
         _ => std::env::home_dir()
             .or_else(|| std::env::current_dir().ok())
             .ok_or_else(|| HostRpcError::NotFound {
-                message: "Could not determine a starting folder on the remote computer.".into(),
+                message: "Could not determine a starting folder on the remote host.".into(),
             })?,
     };
     let canonical =

@@ -87,7 +87,7 @@ fn render_model_row(
 fn files_text(status: &VoiceModelStatus) -> Option<String> {
     let place = match status.is_from_folder {
         true => "In your model folder",
-        false => "On this computer",
+        false => "On this device",
     };
     let missing = format_mb(status.download_bytes);
     if status.is_ready {
@@ -215,7 +215,7 @@ pub(super) fn render_folder_row(
     card_row()
         .gap(px(6.0))
         .child(split_row(
-            row_title("Model folder on this computer", palette),
+            row_title("Model folder on this device", palette),
             buttons([choose].into_iter().chain(stop)),
         ))
         .child(muted_text(px(12.0), detail, palette))

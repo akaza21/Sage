@@ -68,7 +68,7 @@ pub(super) fn find_local_helper(
             let size_mb = (meta.len() as f64) / (1024.0 * 1024.0);
             let limit_mb = MAX_HOST_BINARY_BYTES / (1024 * 1024);
             oversized_note = Some(format!(
-                "Found sage-host binary at {}, but it is {:.1} MB (exceeds the {limit_mb} MB upload limit). Build a release binary or install it on the remote computer manually.",
+                "Found sage-host binary at {}, but it is {:.1} MB (exceeds the {limit_mb} MB upload limit). Build a release binary or install it on the remote host manually.",
                 path.display(),
                 size_mb
             ));
@@ -80,7 +80,7 @@ pub(super) fn find_local_helper(
     }
     Err(oversized_note.unwrap_or_else(|| {
         format!(
-            "Sage has no helper for this kind of computer yet. Build `sage-host` on a computer of the same kind, save the file here as {}, then try again",
+            "Sage has no helper for this kind of host yet. Build `sage-host` on a machine of the same kind, save the file here as {}, then try again",
             in_profile.display()
         )
     }))

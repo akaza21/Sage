@@ -61,11 +61,11 @@ impl WorkbenchState {
             Ok(updated) => {
                 let label = updated.local_device_name.clone();
                 self.device_prefs = updated;
-                self.push_toast(format!("This computer is now called {label}"), false);
+                self.push_toast(format!("This device is now called {label}"), false);
                 true
             }
             Err(err) => {
-                self.push_toast(format!("Could not rename this computer: {err}"), true);
+                self.push_toast(format!("Could not rename this device: {err}"), true);
                 false
             }
         };

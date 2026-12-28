@@ -128,7 +128,7 @@ impl BackendRuntime {
             let done = tokio::time::timeout(LONGEST_QUIT_WAIT, work).await;
             let done = done.unwrap_or_else(|_| {
                 Err(AppError::InvalidRequest(
-                    "the other computer did not answer in time".into(),
+                    "the other host did not answer in time".into(),
                 ))
             });
             if let Err(error) = &done {

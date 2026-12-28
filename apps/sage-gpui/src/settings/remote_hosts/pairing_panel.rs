@@ -17,9 +17,9 @@ pub(super) fn render_pairing_panel(
 ) -> AnyElement {
     let pf = &view.remote_hosts.pair_form;
     let subtitle = if pf.peer_name.is_empty() {
-        "Enter the address and the code that the other computer shows in Settings > Remote Hosts > This Computer. Without the app there, run `sage-host --pair`."
+        "Enter the address and the code that the other host shows in Settings > Remote Hosts > This Device. Without the app there, run `sage-host --pair`."
     } else {
-        "Get the code on that computer in Settings > Remote Hosts > This Computer. Without the app there, run `sage-host --pair`."
+        "Get the code on that host in Settings > Remote Hosts > This Device. Without the app there, run `sage-host --pair`."
     };
 
     ui::linear_card(p)
@@ -114,7 +114,7 @@ pub(super) fn render_pairing_panel(
                         } else {
                             ui::action_button(
                                 "remote-pair-submit",
-                                "Pair Computer",
+                                "Pair Host",
                                 IconName::Check,
                                 false,
                                 p,
