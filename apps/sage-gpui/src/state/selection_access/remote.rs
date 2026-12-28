@@ -6,6 +6,7 @@ use sage_acp_service::access_rank;
 use sage_core::error::AppResult;
 use sage_host_protocol::id::HostId;
 
+use super::asks_when_forgotten;
 use crate::state::WorkbenchState;
 
 #[derive(Clone)]
@@ -33,14 +34,26 @@ impl WorkbenchState {
         if !self.is_remote_access_unknown(chat_id) {
             return Ok(());
         }
-        let message = "This chat is still loading. Send again in a moment.";
-        self.reject_draft_toast(message, cx);
-        Err(message.to_owned())
+        let host_id = self.host_id_for_chat(chat_id);
+        let message = if self.is_host_connected(&host_id) {
+            "This chat is still loading. Send again in a moment.".to_owned()
+        } else {
+            let computer = self.host_display_name(&host_id);
+            format!("{computer} is not connected, so this chat could not load yet.")
+        };
+        self.reject_draft_toast(&message, cx);
+        Err(message)
     }
 
     pub(in crate::state) fn adopt_remote_access(&mut self, chat_id: &str) {
         let known = self.runtime.remote_chat_access(chat_id);
-        if let Some(mode) = known.and_then(|access| access.mode)
+        let mode = known.and_then(|access| access.mode).or_else(|| {
+            let page = self.chat_pages.get(chat_id)?;
+            let harness = self.harness_for_chat(chat_id)?;
+            let is_used = !page.page.turns.as_slice().is_empty();
+            asks_when_forgotten(harness.binding_id.as_deref().filter(|_| is_used)?)
+        });
+        if let Some(mode) = mode
             && self.host_id_for_chat(chat_id).is_remote()
             && !self.access_memory.saving.contains_key(chat_id)
             && let Some(selection) = self.chat_selections.get_mut(chat_id)

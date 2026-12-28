@@ -24,7 +24,8 @@ impl WorkbenchState {
             .iter()
             .find(|r| r.host_id == host_id)
             .map_or_else(|| host_id.clone(), |r| r.display_name.clone());
-        self.connect_host_key(host_id, name, true, 0, cx);
+        self.hosts.chosen_when_ready = Some(host_id.clone());
+        self.connect_host_key(host_id, name, 0, cx);
     }
 
     pub(crate) fn connect_and_sync_remote_host(
@@ -35,14 +36,13 @@ impl WorkbenchState {
         let Some(rec) = self.hosts.record_for(iid).cloned() else {
             return;
         };
-        self.connect_host_key(rec.host_id, rec.display_name, false, 0, cx);
+        self.connect_host_key(rec.host_id, rec.display_name, 0, cx);
     }
 
     fn connect_host_key(
         &mut self,
         host_key: String,
         display_name: String,
-        switch_on_connect: bool,
         earlier_tries: u32,
         cx: &mut Context<Self>,
     ) {
@@ -56,11 +56,17 @@ impl WorkbenchState {
             let res = rt.connect_remote_host(&host_key).await;
             let _ = this.update(cx, |s, cx| {
                 s.refresh_host_registry();
+                let chosen = &mut s.hosts.chosen_when_ready;
+                let is_tried = s.runtime.host_connection_state(&host_key).is_connecting();
+                let is_chosen = chosen.as_ref() == Some(&host_key);
+                if is_chosen && !(matches!(res, Ok(None)) && is_tried) {
+                    *chosen = None;
+                }
                 match res {
                     Ok(None) => {}
                     Ok(Some(rec)) => {
                         if let Ok(iid) = HostInstanceId::parse(&rec.host_id) {
-                            if switch_on_connect {
+                            if is_chosen {
                                 s.switch_host(HostId::Remote(iid), cx);
                             } else {
                                 s.spawn_remote_resync(iid, cx);
@@ -121,7 +127,7 @@ impl WorkbenchState {
     }
 
     fn connect_again(&mut self, record: RemoteHostRecord, tries: u32, cx: &mut Context<Self>) {
-        self.connect_host_key(record.host_id, record.display_name, false, tries, cx);
+        self.connect_host_key(record.host_id, record.display_name, tries, cx);
     }
 
     pub(crate) fn hurry_remote_connections(&mut self, cx: &mut Context<Self>) {
