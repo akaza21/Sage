@@ -16,7 +16,7 @@ use sage_host_protocol::rpc::HostRpcError;
 use tokio::sync::mpsc;
 
 use crate::TransportError;
-use crate::heartbeat::{Heartbeat, UNANSWERED_PROBE};
+use crate::heartbeat::Heartbeat;
 use crate::session_reattach::spawn_reattach_active_terminals;
 use crate::session_wire::{
     ActiveSenders, MuxInner, SessionConfig, TransportConnector, WireTransportStream,
@@ -404,20 +404,14 @@ async fn find_better_route(
     loop {
         tokio::time::sleep(pause).await;
         pause = (pause * 2).min(LONGEST_ROUTE_CHECK);
-        until_unused(inner).await;
+        inner.until_unused().await;
         let Some(stream) = connector.connect_better(current).await else {
             continue;
         };
-        until_unused(inner).await;
+        inner.until_unused().await;
         if let Ok(conn) = perform_handshake(inner, config, stream).await {
             return conn;
         }
-    }
-}
-
-async fn until_unused(inner: &MuxInner) {
-    while inner.is_in_use() {
-        tokio::time::sleep(UNANSWERED_PROBE).await;
     }
 }
 

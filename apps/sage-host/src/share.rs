@@ -3,7 +3,6 @@
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use sage_core::sync::lock;
 use sage_host_runtime::local_engine::LocalHostEngine;
@@ -95,7 +94,7 @@ impl SharedComputer {
         if let Some(accepting) = accepting {
             let _ = accepting.await;
         }
-        self.state.engine.reap_orphaned_terminals(Duration::ZERO);
+        self.state.engine.close_all_remote_terminals();
         let _ = discard_pairing_codes(self.profile_dir());
         cleanup_listener_endpoint(self.profile_dir());
     }

@@ -309,15 +309,23 @@ impl LocalHostEngine {
     }
 
     pub(crate) fn close_project_terminals(&self, project_id: &str) {
+        self.close_remote_terminals(|scope| scope.project.as_str() == project_id);
+    }
+
+    pub fn close_all_remote_terminals(&self) {
+        self.close_remote_terminals(|_| true);
+    }
+
+    fn close_remote_terminals(&self, is_ending: impl Fn(&TerminalScope) -> bool) {
         let sessions = &self.terminal_streams().sessions;
-        let of_project: Vec<u64> = sessions
+        let ending: Vec<u64> = sessions
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
-            .filter(|(_, entry)| entry.scope.project.as_str() == project_id)
+            .filter(|(_, entry)| is_ending(&entry.scope))
             .map(|(handle, _)| *handle)
             .collect();
-        for handle in of_project {
+        for handle in ending {
             let _ = self.close_remote_terminal(handle);
         }
     }

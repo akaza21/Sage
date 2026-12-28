@@ -19,6 +19,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
 use uuid::Uuid;
 
+use crate::heartbeat::UNANSWERED_PROBE;
 use crate::session_reads::KeptAnswers;
 use crate::session_tunnel_entry::TunnelEntry;
 use crate::sign_in::SignInPrompts;
@@ -72,6 +73,12 @@ impl MuxInner {
     /// A request waits or a preview is open, so the connection must not change now.
     pub(crate) fn is_in_use(&self) -> bool {
         !lock(&self.in_flight).is_empty() || !lock(&self.tunnels).is_empty()
+    }
+
+    pub(crate) async fn until_unused(&self) {
+        while self.is_in_use() {
+            tokio::time::sleep(UNANSWERED_PROBE).await;
+        }
     }
 
     pub(crate) fn new(

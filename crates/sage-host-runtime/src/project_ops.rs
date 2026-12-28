@@ -113,6 +113,11 @@ impl LocalHostEngine {
     }
 
     pub fn switch_project(&self, target_project_id: &str) -> AppResult<BootstrapSnapshot> {
+        if self.guest.is_some() {
+            self.database().project_summary(target_project_id)?;
+            self.remember_guest_project(target_project_id);
+            return self.bootstrap();
+        }
         self.change_projects(|database| {
             database.switch_project(&ProjectSwitchRequest {
                 target_project_id: target_project_id.to_owned(),
@@ -304,6 +309,7 @@ impl LocalHostEngine {
         target_project_id: &str,
         chat_id: &str,
     ) -> AppResult<()> {
+        let follows_chat = self.guest_project().as_deref() == Some(source_project_id);
         self.change_projects(|database| {
             let layout = database.project_layout(source_project_id)?;
             sage_workbench_store::move_chat(
@@ -317,7 +323,11 @@ impl LocalHostEngine {
             )?;
             sage_workbench_store::cleanup_empty_private_chats(database);
             Ok(())
-        })
+        })?;
+        if follows_chat {
+            self.remember_guest_project(target_project_id);
+        }
+        Ok(())
     }
 
     pub fn delete_archived_chat(&self, project_id: &str, chat_id: &str) -> AppResult<Vec<String>> {

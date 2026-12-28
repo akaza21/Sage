@@ -1087,7 +1087,15 @@ fn a_chat_opened_before_the_sign_in_stays_open_after_it(cx: &mut TestAppContext)
                 let_time_pass(cx);
             }
         };
-    let last_there = || far.bootstrap().unwrap().project.unwrap().id;
+    let last_there = || {
+        let asked = far
+            .engine()
+            .dispatch("this-computer", HostRequest::Bootstrap);
+        let Ok(HostResponse::Bootstrap(seen)) = far.tokio_handle().block_on(asked) else {
+            panic!("expected a bootstrap");
+        };
+        seen.project.unwrap().id
+    };
     let is_loaded = |s: &WorkbenchState, chat: &str| {
         s.active_chat_id.as_deref() == Some(chat) && s.chat_pages.contains_key(chat)
     };
