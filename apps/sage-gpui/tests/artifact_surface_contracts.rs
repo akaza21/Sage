@@ -109,7 +109,7 @@ fn text_is_selected_in_the_chat_or_in_the_artifact_never_in_both(cx: &mut TestAp
 
 #[test]
 fn a_revision_request_carries_the_edit_and_the_comments() {
-    assert!(compose_revision_prompt("Doc", "Doc", "same", "same", &[]).is_none());
+    assert!(compose_revision_prompt("doc-1", "Doc", "Doc", 2, "same", "same", &[]).is_none());
     let comment = |id, side, line, quote: &str| ArtifactComment {
         id,
         side,
@@ -121,9 +121,21 @@ fn a_revision_request_carries_the_edit_and_the_comments() {
         comment(1, CommentSide::New, 2, "new"),
         comment(2, CommentSide::Old, 2, "old line"),
     ];
-    let prompt = compose_revision_prompt("Doc", "Doc", "a\nold line\n", "a\nnew\n", &comments);
+    let prompt = compose_revision_prompt(
+        "doc-1",
+        "Doc",
+        "Doc",
+        2,
+        "a\nold line\n",
+        "a\nnew\n",
+        &comments,
+    );
     let prompt = prompt.unwrap();
     for part in [
+        "artifact_id=\"doc-1\"",
+        "v2",
+        "sage_patch_artifact",
+        "Do NOT create a new artifact",
         "```diff",
         "[L2] `new` — comment 1",
         "[Removed L2] `old line` — comment 2",
@@ -380,6 +392,7 @@ fn the_catalog_lists_documents_once_in_order_and_no_source_code() {
         origin: ArtifactOrigin::Db,
         origin_turn: None,
         origin_anchor: None,
+        history: Vec::new(),
     };
     let older = extract_older_turn_artifacts(&[older], &[], 256);
     let merged = merge_chat_artifacts(&[promoted], Some(&loaded), &[], &older);
@@ -390,6 +403,34 @@ fn the_catalog_lists_documents_once_in_order_and_no_source_code() {
     assert_eq!(diagram.origin_anchor.as_deref(), Some("item-1-0-mmd-0"));
     assert_eq!(readme.title, "README.md");
     assert_eq!(readme.origin_turn, Some(("turn-2".into(), 2)));
+
+    // Follow-up transcript diagrams share semantic identity -> v1..v2 with zero "Turn N" titles.
+    let page2 = empty_page(&saved);
+    let t1 = finished_turn(
+        &page2,
+        1,
+        vec![answer(
+            "## Auth Flow\n```mermaid\nflowchart LR\nA --> B\n```",
+        )],
+    );
+    let t2 = finished_turn(
+        &page2,
+        2,
+        vec![answer(
+            "## Auth Flow\n```mermaid\nflowchart LR\nA --> B --> C\n```",
+        )],
+    );
+    let coalesced = merge_chat_artifacts(
+        &[],
+        Some(&chat_turns::loaded(page2, vec![t2, t1])),
+        &[],
+        &[],
+    );
+    assert_eq!(coalesced.len(), 1);
+    assert_eq!(coalesced[0].title, "Auth Flow");
+    assert!(!coalesced[0].title.contains("Turn "));
+    assert_eq!((coalesced[0].version, coalesced[0].version_count), (2, 2));
+    assert_eq!(coalesced[0].history.len(), 2);
 }
 
 #[gpui::test]
@@ -684,6 +725,15 @@ fn an_artifact_shows_while_the_agent_writes_it_until_it_is_saved_or_refused(
         vec![notice(&saved.chat, writing("call-2", Some("page"), "new"))],
     );
     assert!(shown(vcx, WRITING), "a new version of the open artifact");
+    state.read_with(vcx, |state, _| {
+        let live = state
+            .active_chat_artifact_catalog()
+            .into_iter()
+            .find(|a| a.id == "page")
+            .unwrap();
+        assert_eq!((live.version, live.version_count), (2, 2));
+        assert!(matches!(live.origin, ArtifactOrigin::Writing { .. }));
+    });
     send(vcx, vec![notice(&saved.chat, ArtifactChange::Refused)]);
     assert!(shown(vcx, "rp-artifact-active-page") && !shown(vcx, WRITING));
 

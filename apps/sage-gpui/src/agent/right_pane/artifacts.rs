@@ -11,8 +11,8 @@ use crate::mermaid::{MarkdownSegment, is_supported_mermaid_header, split_mermaid
 use super::AgentRightPane;
 use super::artifact_db_ops::AnnotationDbOp;
 use super::artifact_model::{
-    ArtifactOrigin, SaveOutcome, compose_revision_prompt, mermaid_artifact_title, plan_title,
-    validate_relative_artifact_path,
+    ArtifactOrigin, SaveOutcome, compose_revision_prompt, extract_markdown_headings,
+    mermaid_artifact_title, plan_title, svg_artifact_title, validate_relative_artifact_path,
 };
 use crate::ui::toast;
 
@@ -30,19 +30,38 @@ pub struct ChatArtifact {
     pub origin: ArtifactOrigin,
     pub origin_turn: Option<(String, usize)>,
     pub origin_anchor: Option<String>,
+    pub history: Vec<String>,
 }
 
-fn is_aborted_turn_state(state: TurnState) -> bool {
-    matches!(
-        state,
-        TurnState::Cancelled | TurnState::Failed | TurnState::Cancelling | TurnState::Interrupted
-    )
+impl ChatArtifact {
+    pub(super) fn version_content(&self, version: u32) -> Option<&str> {
+        self.history
+            .get(usize::try_from(version.checked_sub(1)?).ok()?)
+            .map(String::as_str)
+    }
+
+    pub(crate) fn badge_label(&self) -> Option<(String, bool)> {
+        if matches!(self.origin, ArtifactOrigin::Writing { .. }) {
+            let v = self.version.max(self.version_count);
+            let label = if v >= 2 {
+                format!("v{v}…")
+            } else {
+                "Live".into()
+            };
+            return Some((label, true));
+        }
+        let ver =
+            (self.from_db || self.version_count >= 2).then(|| format!("v{}", self.version.max(1)));
+        ver.map(|v| (v, false))
+    }
 }
 
 pub(super) fn collect_artifacts_from_turns(turns: &[TurnProjection]) -> Vec<ChatArtifact> {
+    use TurnState::{Cancelled, Cancelling, Failed, Interrupted};
     let mut out = Vec::new();
     for (idx, turn) in turns.iter().enumerate() {
-        let aborted = is_aborted_turn_state(turn.state) || turn.terminal_reason.is_some();
+        let aborted = matches!(turn.state, Cancelled | Failed | Cancelling | Interrupted)
+            || turn.terminal_reason.is_some();
         let turn_num = match turn.ordinal {
             0 => turns.len() - idx,
             ordinal => ordinal as usize,
@@ -65,6 +84,7 @@ pub(super) fn collect_artifacts_from_turns(turns: &[TurnProjection]) -> Vec<Chat
                     turn_num,
                 },
                 origin_turn: Some((turn_id.to_owned(), turn_num)),
+                history: Vec::new(),
             });
         };
         for item in turn.items.as_slice().iter().rev() {
@@ -72,7 +92,7 @@ pub(super) fn collect_artifacts_from_turns(turns: &[TurnProjection]) -> Vec<Chat
             if let Some(plan) =
                 plan_markdown(item).filter(|_| item.lifecycle == ItemLifecycle::Completed)
             {
-                let title = plan_title(plan, turn_num);
+                let title = plan_title(plan);
                 add(id.to_owned(), title, "Plan", "markdown", plan.to_owned());
                 continue;
             }
@@ -86,22 +106,27 @@ pub(super) fn collect_artifacts_from_turns(turns: &[TurnProjection]) -> Vec<Chat
                     if !(raw.contains("```") || raw.contains("<svg")) {
                         continue;
                     }
-                    let mut drawings = split_mermaid_blocks(raw);
-                    drawings.retain(|s| {
-                        matches!(s, MarkdownSegment::Mermaid(_) | MarkdownSegment::Svg(_))
-                    });
-                    for (idx, drawing) in drawings.into_iter().enumerate().rev() {
-                        match drawing {
-                            MarkdownSegment::Mermaid(src) if !src.trim().is_empty() => {
-                                let title = mermaid_artifact_title(&src, turn_num);
-                                add(format!("{id}-mmd-{idx}"), title, "Diagram", "mermaid", src);
+                    let (mut heading, mut drawings) = (None, Vec::new());
+                    for seg in split_mermaid_blocks(raw) {
+                        match seg {
+                            MarkdownSegment::Prose(md) => {
+                                if let Some(h) = extract_markdown_headings(&md).pop() {
+                                    heading = Some(h.text);
+                                }
                             }
-                            MarkdownSegment::Svg(src) if looks_like_svg(&src) => {
-                                let title = format!("Turn {turn_num} SVG");
-                                add(format!("{id}-svg-{idx}"), title, "Diagram", "svg", src);
+                            MarkdownSegment::Mermaid(s) if !s.trim().is_empty() => {
+                                let t = mermaid_artifact_title(&s, heading.as_deref());
+                                drawings.push(("mmd", "mermaid", t, s));
+                            }
+                            MarkdownSegment::Svg(s) if looks_like_svg(&s) => {
+                                let t = svg_artifact_title(&s, heading.as_deref());
+                                drawings.push(("svg", "svg", t, s));
                             }
                             _ => {}
                         }
+                    }
+                    for (idx, (tag, lang, title, src)) in drawings.into_iter().enumerate().rev() {
+                        add(format!("{id}-{tag}-{idx}"), title, "Diagram", lang, src);
                     }
                 }
                 ItemContent::ExtensionMessage { label, text, .. } => {
@@ -160,9 +185,22 @@ impl AgentRightPane {
         };
         let key = (chat_id.clone(), art.id.clone());
         let open_notes = self.artifact_annotations.store.open_notes_for(&art.id);
+        let active_version = self
+            .artifact_editor
+            .selected_version
+            .unwrap_or(art.version)
+            .max(1);
         let note_feedback = compose_annotations_feedback(&art.title, &open_notes);
         let draft_feedback = self.artifact_editor.drafts.get(&key).and_then(|d| {
-            compose_revision_prompt(&art.title, art.kind, &d.original, &d.edited, &d.comments)
+            compose_revision_prompt(
+                &art.id,
+                &art.title,
+                art.kind,
+                active_version,
+                &d.original,
+                &d.edited,
+                &d.comments,
+            )
         });
         let prompt = match (draft_feedback, note_feedback) {
             (Some(rev), Some(notes)) => format!("{rev}\n\n{notes}"),

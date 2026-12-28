@@ -72,7 +72,7 @@ pub(super) fn unsaved_id(unsaved: &UnsavedArtifact) -> String {
     id.unwrap_or_else(|| format!("{UNSAVED}{}", unsaved.tool_call_id))
 }
 
-pub(super) fn show_unsaved(
+pub(crate) fn show_unsaved(
     catalog: &mut Vec<ChatArtifact>,
     unsaved: &[UnsavedArtifact],
     keeps_saved: impl Fn(&str) -> bool,
@@ -89,7 +89,11 @@ pub(super) fn show_unsaved(
                     saved.title.clone_from(title);
                 }
                 saved.markdown.clone_from(&artifact.content);
-                saved.version_count = 1;
+                if !matches!(saved.origin, ArtifactOrigin::Writing { .. }) {
+                    let next = saved.version_count.max(saved.version).saturating_add(1);
+                    saved.version = next;
+                    saved.version_count = next;
+                }
                 saved.origin = origin.clone();
             }
             continue;
@@ -110,6 +114,7 @@ pub(super) fn show_unsaved(
             origin,
             origin_turn: None,
             origin_anchor: None,
+            history: Vec::new(),
         };
         catalog.insert(0, new);
     }

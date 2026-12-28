@@ -608,3 +608,43 @@ fn clicks_and_drags_move_the_diagram_as_expected(cx: &mut TestAppContext) {
     assert!((double_click(vcx, middle) - fitted).abs() < px(1.));
     assert!(double_click(vcx, node) > fitted * 1.5);
 }
+
+struct RightPaneArtifactDiagram(Entity<WorkbenchState>, String);
+
+impl Render for RightPaneArtifactDiagram {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = self.0.read(cx).palette();
+        let opts = DiagramCanvasOptions::artifact_pane("rp-art-v-wide", &self.1, false, "Wide");
+        div()
+            .w(px(620.))
+            .h(px(900.))
+            .child(render_diagram_canvas_with_options(
+                opts,
+                self.0.clone(),
+                &palette,
+            ))
+    }
+}
+
+#[gpui::test]
+fn right_pane_wide_diagram_fills_stage_at_readable_scale(cx: &mut TestAppContext) {
+    let _pictures = claim_pictures();
+    let folder = TestTempDir::new("sage-rp-diagram-autofit");
+    let state = open_state(cx, &folder);
+    let wide = (0..10).fold("flowchart LR\n".to_owned(), |s, n| {
+        format!("{s}N{n}[Service {n}] --> N{}[Service {}]\n", n + 1, n + 1)
+    });
+    let (_, vcx) = cx.add_window_view(move |_, _| RightPaneArtifactDiagram(state, wide));
+    frames(vcx, 8);
+    let stage = vcx.debug_bounds("rp-art-v-wide-stage").unwrap();
+    let img = vcx.debug_bounds("rp-art-v-wide-stage-img").unwrap();
+    assert!(
+        f32::from(stage.size.height) >= 360.0,
+        "stage squashed: {stage:?}"
+    );
+    assert!(
+        f32::from(img.size.width) >= f32::from(stage.size.width) * 0.9,
+        "not legible: {img:?}"
+    );
+    vcx.update(|window, _| window.remove_window());
+}

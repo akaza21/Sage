@@ -132,8 +132,15 @@ pub fn compose_annotations_feedback(title: &str, notes: &[ArtifactAnnotation]) -
     if open.is_empty() {
         return None;
     }
+    let artifact_id = open[0].artifact_id.as_str();
+    let max_version = open.iter().map(|n| n.version).max().unwrap_or(1).max(1);
+    let ids = open
+        .iter()
+        .map(|n| format!("\"{}\"", n.id))
+        .collect::<Vec<_>>()
+        .join(", ");
     let mut out = format!(
-        "Review feedback on \"{}\" ({}):\n",
+        "Review feedback on \"{}\" (artifact_id=\"{artifact_id}\", v{max_version}, {}):\n",
         title_or_artifact(title),
         counted(open.len(), "open annotation")
     );
@@ -154,7 +161,9 @@ pub fn compose_annotations_feedback(title: &str, notes: &[ArtifactAnnotation]) -
         }
         out.push_str(&format!("Comment: {}\n", note.comment.trim()));
     }
-    out.push_str("\nPlease address these annotations and update the artifact accordingly.");
+    out.push_str(&format!(
+        "\nUpdate existing artifact artifact_id=\"{artifact_id}\" in place using sage_patch_artifact or sage_update_artifact and pass resolved_annotation_ids=[{ids}]. Do NOT create a new artifact."
+    ));
     Some(out)
 }
 

@@ -14,7 +14,7 @@ use super::hit_index::{DiagramHitIndex, should_show_hover_callout};
 use super::normalize::STAGE_PAD_PX;
 use super::stage_callout::render_hover_callout;
 use super::stage_overlay::render_stage_overlay;
-use super::zoom_pan::{ZOOM_STEP, ZoomPanState, artifact_stage_height};
+use super::zoom_pan::{ZOOM_STEP, ZoomPanState, artifact_stage_height, compute_artifact_open_view};
 use crate::popover::{BoundsCell, bounds_tracker};
 use crate::theme::{SagePalette, ui_px};
 use crate::ui::picks;
@@ -62,8 +62,9 @@ impl ZoomStageState {
         self.forget_pointer();
     }
 
-    pub(super) fn show(&mut self, diagram: DiagramId) {
+    pub(super) fn show(&mut self, diagram: DiagramId, content: (f32, f32), stage: (f32, f32)) {
         if self.shown.replace(diagram) != Some(diagram) {
+            self.viewport = compute_artifact_open_view(content.0, content.1, stage.0, stage.1);
             self.forget_pointer();
         }
     }

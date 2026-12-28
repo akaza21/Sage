@@ -139,6 +139,9 @@ fn only_open_comments_go_to_the_agent_as_last_edited() {
         compose_annotations_feedback("Plan", &comments.notes_for("plan")).unwrap()
     };
     let sent = feedback(&comments);
+    assert!(sent.contains("artifact_id=\"plan\""), "{sent}");
+    assert!(sent.contains("sage_patch_artifact"), "{sent}");
+    assert!(sent.contains("resolved_annotation_ids=["), "{sent}");
     assert!(sent.contains("> First line\n> Second line\n"), "{sent}");
     assert!(sent.contains("Comment: Join them"), "{sent}");
     assert!(!sent.contains("Already done"), "{sent}");

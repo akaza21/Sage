@@ -3,7 +3,8 @@ use super::{
 };
 use sage_acp_core::JsonRpcEnvelope;
 use sage_acp_core::{
-    ARTIFACT_MCP_FRAME_BYTES, ArtifactCapability, artifact_mcp_tools, is_artifact_tool,
+    ARTIFACT_MCP_FRAME_BYTES, ARTIFACT_SERVER_INSTRUCTIONS, ArtifactCapability, artifact_mcp_tools,
+    is_artifact_tool,
 };
 use sage_core::limits::BROWSER_LIMITS;
 use serde::Deserialize;
@@ -195,11 +196,19 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
                 if !envelope.params.is_object() && !envelope.params.is_null() {
                     return json_rpc_error(&envelope.id, -32602, "Invalid params");
                 }
+                let instructions = if self.artifact_capability.is_some() {
+                    format!(
+                        "{} {ARTIFACT_SERVER_INSTRUCTIONS}",
+                        pinned::SERVER_INSTRUCTIONS
+                    )
+                } else {
+                    pinned::SERVER_INSTRUCTIONS.to_owned()
+                };
                 json!({
                     "protocolVersion": envelope.negotiated_protocol_version(),
                     "capabilities": {"tools": {}},
                     "serverInfo": {"name": "sage-browser", "version": env!("CARGO_PKG_VERSION")},
-                    "instructions": pinned::SERVER_INSTRUCTIONS
+                    "instructions": instructions
                 })
             }
             "ping" => json!({}),

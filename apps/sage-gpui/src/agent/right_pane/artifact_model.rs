@@ -9,7 +9,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::resource::ResourceRef;
 use similar::TextDiff;
 
-use crate::mermaid::{detect_mermaid_kind, is_supported_mermaid_header};
+use crate::mermaid::detect_mermaid_kind;
 use crate::shell::chat_search_text::first_line;
 
 pub use super::header_model::{lens_after_artifact, shown_tabs};
@@ -123,8 +123,10 @@ pub(super) fn markdown_fence_for(body: &str) -> String {
 
 /// Builds a crisp, harness-agnostic revision request containing edits and/or inline review notes.
 pub fn compose_revision_prompt(
+    artifact_id: &str,
     title: &str,
     kind: &str,
+    version: u32,
     original: &str,
     edited: &str,
     comments: &[ArtifactComment],
@@ -133,7 +135,10 @@ pub fn compose_revision_prompt(
     if !has_edits && comments.is_empty() {
         return None;
     }
-    let mut out = format!("Revision feedback for {kind} \"{title}\":\n");
+    let version = version.max(1);
+    let mut out = format!(
+        "Revision feedback for {kind} \"{title}\" (artifact_id=\"{artifact_id}\", v{version}):\n"
+    );
     if has_edits {
         let raw_udiff = TextDiff::from_lines(original, edited)
             .unified_diff()
@@ -166,11 +171,17 @@ pub fn compose_revision_prompt(
             } else {
                 format!("`{q}` — ")
             };
-            let (n, line) = (idx + 1, c.line);
-            out.push_str(&format!("{n}. [{removed}L{line}] {snippet}{}\n", c.body));
+            out.push_str(&format!(
+                "{}. [{removed}L{}] {snippet}{}\n",
+                idx + 1,
+                c.line,
+                c.body
+            ));
         }
     }
-    out.push_str("\nPlease update the artifact to incorporate this feedback.");
+    out.push_str(&format!(
+        "\nUpdate existing artifact artifact_id=\"{artifact_id}\" (currently v{version}) in place using sage_patch_artifact or sage_update_artifact. Do NOT create a new artifact."
+    ));
     Some(out)
 }
 
@@ -278,39 +289,85 @@ pub(super) fn is_media(kind: &str) -> bool {
 
 /// Maps an artifact kind/language to an embedded Lucide icon for headers and inline chat cards.
 pub fn artifact_kind_icon(kind: &str, lang: &str) -> AssetIcon {
-    match (
-        kind.trim().to_ascii_lowercase().as_str(),
-        lang.trim().to_ascii_lowercase().as_str(),
-    ) {
+    let k = kind.trim().to_ascii_lowercase();
+    let l = lang.trim().to_ascii_lowercase();
+    match (k.as_str(), l.as_str()) {
         ("mermaid" | "svg" | "diagram", _) | (_, "mermaid" | "svg") => AssetIcon::Layers,
         ("plan", _) => AssetIcon::ListChecks,
         ("html" | "htm", _) | (_, "html" | "htm") => AssetIcon::Globe,
         ("csv" | "tsv" | "widget", _) | (_, "csv" | "tsv" | "widget") => AssetIcon::LayoutGrid,
         ("code" | "source", _) | (_, "code") => AssetIcon::Terminal,
+        ("audio", _) | (_, "audio" | "mp3" | "wav" | "ogg" | "flac") => AssetIcon::Volume2,
         ("image" | "img" | "video", _)
         | (
             _,
             "image" | "png" | "jpg" | "jpeg" | "webp" | "gif" | "video" | "mp4" | "webm" | "mov",
         ) => AssetIcon::Images,
-        ("audio", _) | (_, "audio" | "mp3" | "wav" | "ogg" | "flac") => AssetIcon::Volume2,
         _ => AssetIcon::FileText,
     }
 }
 
-pub(super) fn plan_title(plan: &str, turn_num: usize) -> String {
-    let heading = plan.lines().find(|line| line.starts_with('#'));
-    match heading.map(first_line) {
-        Some(title) if !title.is_empty() => title,
-        _ => format!("Turn {turn_num} Plan"),
-    }
+fn clean_title(raw: &str) -> Option<String> {
+    let s = raw.trim().trim_matches(|c| "\"'`[]()".contains(c));
+    let out: String = s
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(64)
+        .collect();
+    (!out.is_empty()).then_some(out)
 }
 
-pub(super) fn mermaid_artifact_title(src: &str, turn_num: usize) -> String {
-    let label = Some(src)
-        .filter(|src| is_supported_mermaid_header(src))
-        .and_then(detect_mermaid_kind)
-        .unwrap_or("Mermaid");
-    format!("Turn {turn_num} {label}")
+pub(super) fn plan_title(plan: &str) -> String {
+    plan.lines()
+        .find(|l| l.starts_with('#'))
+        .map(first_line)
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| "Plan".to_owned())
+}
+
+pub(super) fn mermaid_artifact_title(src: &str, heading: Option<&str>) -> String {
+    let mut subgraph = None;
+    for line in src.lines().map(str::trim) {
+        let low = line.to_ascii_lowercase();
+        for pfx in [
+            "title:",
+            "title ",
+            "acctitle:",
+            "pie title ",
+            "pie showdata title ",
+        ] {
+            if low.starts_with(pfx)
+                && let Some(t) = clean_title(&line[pfx.len()..])
+            {
+                return t;
+            }
+        }
+        if subgraph.is_none() && low.starts_with("subgraph ") {
+            let rest = line[9..].trim();
+            subgraph = clean_title(rest.split_once('[').map_or(rest, |(_, b)| b));
+        }
+    }
+    heading
+        .and_then(clean_title)
+        .or(subgraph)
+        .unwrap_or_else(|| match detect_mermaid_kind(src) {
+            Some(k @ ("Sequence" | "Class" | "State" | "ER")) => format!("{k} diagram"),
+            Some(other) => other.to_owned(),
+            None => "Mermaid Diagram".to_owned(),
+        })
+}
+
+pub(super) fn svg_artifact_title(src: &str, preceding_heading: Option<&str>) -> String {
+    let lower = src.to_ascii_lowercase();
+    let tag = lower.find("<title").and_then(|s| {
+        let open = lower[s..].find('>')?;
+        let end = lower[s + open + 1..].find("</title>")?;
+        clean_title(&src[s + open + 1..s + open + 1 + end])
+    });
+    tag.or_else(|| preceding_heading.and_then(clean_title))
+        .unwrap_or_else(|| "SVG Diagram".to_owned())
 }
 
 pub(crate) fn suggest_artifact_path_for(title: &str, lang: &str) -> String {
@@ -322,19 +379,8 @@ pub(crate) fn suggest_artifact_path_for(title: &str, lang: &str) -> String {
         "widget" => "json",
         _ => "md",
     };
-    let mut slug = String::new();
-    for ch in title.chars() {
-        if ch.is_ascii_alphanumeric() {
-            slug.push(ch.to_ascii_lowercase());
-        } else if !slug.is_empty() && !slug.ends_with('-') {
-            slug.push('-');
-        }
-        if slug.len() >= 36 {
-            break;
-        }
-    }
-    let clean = slug.trim_matches('-');
-    let stem = if clean.is_empty() { "artifact" } else { clean };
+    let clean = sage_acp_core::artifact_slug(title, 36);
+    let stem = if clean.is_empty() { "artifact" } else { &clean };
     format!("docs/{stem}.{ext}")
 }
 

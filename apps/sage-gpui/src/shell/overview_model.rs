@@ -88,14 +88,25 @@ impl OverviewModel {
         model.changed_count = files.len();
         model.command_count = files.iter().filter(|f| f.by_command).count();
 
+        let pid = snap.active_project.as_ref().map(|p| p.id.as_str());
+        let cid = snap.active_chat_id.as_deref();
+        let notes = snap
+            .overview_artifacts
+            .db
+            .as_ref()
+            .filter(|(p, c, _, _, _)| pid == Some(p.as_str()) && cid == Some(c.as_str()))
+            .map_or(&[][..], |(_, _, _, _, anns)| anns.as_slice());
         let catalog = snap.active_chat_artifact_catalog();
         model.artifact_count = catalog.len();
         model.artifact_rows = catalog
             .into_iter()
             .take(MAX_ARTIFACT_ROWS)
-            .map(|a| OverviewArtifactRow {
-                label: format!("{} · {}", a.kind, a.title),
-                artifact_id: a.id,
+            .map(|a| {
+                let open = notes
+                    .iter()
+                    .filter(|n| !n.resolved && n.artifact_id == a.id)
+                    .count();
+                OverviewArtifactRow::from_artifact(&a, open)
             })
             .collect();
         model.collect_usage(snap);

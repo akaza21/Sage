@@ -133,12 +133,25 @@ impl AcpService {
         if !self.artifacts_mcp.load(Ordering::Acquire) {
             return None;
         }
-        let port = Arc::new(crate::artifacts_mcp::StoreArtifactsPort::new(
-            self.database.artifacts().clone(),
-            owner.project_id.as_str(),
-            owner.chat_id.as_str(),
-            Arc::clone(&self.artifacts_notice_sink),
-        ));
+        let (db_turn, turn_owner) = (self.database.clone(), owner.clone());
+        let port = Arc::new(
+            crate::artifacts_mcp::StoreArtifactsPort::new(
+                self.database.artifacts().clone(),
+                owner.project_id.as_str(),
+                owner.chat_id.as_str(),
+                Arc::clone(&self.artifacts_notice_sink),
+            )
+            .with_turn_id_resolver(Arc::new(move || {
+                sage_acp_store::latest_active_turn_for_chat(
+                    &db_turn,
+                    turn_owner.project_id.as_str(),
+                    turn_owner.chat_id.as_str(),
+                )
+                .ok()
+                .flatten()
+                .map(|(_, _, _, id)| id)
+            })),
+        );
         admission.set_artifact_capability(
             Arc::clone(&port) as Arc<dyn sage_acp_core::ArtifactCapability>
         );

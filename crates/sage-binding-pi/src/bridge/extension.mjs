@@ -382,14 +382,21 @@ export default function sageBridge(pi) {
           throw new Error(parsed.error || "Sage artifact operation failed");
         return { content: [{ type: "text", text: parsed.text }], details: {} };
       };
+      const ARTIFACT_INSTRUCTIONS =
+        "Sage local Artifact tools. Prefer kind 'widget' (native GPUI JSON, <= 128 KiB) for KPI dashboards, charts, sortable tables, tabs, checklists, and composer actions. Use 'mermaid' or 'svg' for architecture, flow, sequence, ER, state, or UI diagrams instead of ASCII/Unicode boxes, and 'markdown', 'csv', 'code', 'image', 'audio', or 'video' for structured deliverables; reserve 'html' for bespoke offline JS/Canvas prototypes using --sage-* CSS tokens (--sage-bg, --sage-surface, --sage-fg, --sage-muted, --sage-border, --sage-accent, --sage-success, --sage-warning, --sage-danger, --sage-chart-1..6, --sage-radius, --sage-font-sans, --sage-font-mono). Always supply a stable kebab-case artifact_id (e.g. 'auth-flow', 'q4-dashboard') and update existing artifacts in place with sage_patch_artifact (prefer edits: [{find, replace}]) or sage_update_artifact (passing resolved_annotation_ids). Call sage_list_artifacts / sage_read_artifact to inspect IDs and user annotations.";
       const specs = [
         [
           "sage_create_artifact",
-          "Create a rich local artifact in Sage (markdown, mermaid, svg, html, csv, code, image, audio, video, widget). Prefer kind 'widget' for native KPI dashboards/charts/tables/checklists and 'mermaid', 'svg', or 'html' for architecture/flow/sequence/ER/UI diagrams instead of ASCII/Unicode text boxes.",
+          ARTIFACT_INSTRUCTIONS,
           {
             type: "object",
             properties: {
-              id: { type: "string" },
+              artifact_id: {
+                type: "string",
+                description:
+                  "Stable kebab-case slug id (1..=64 alnum/'-'/'_', e.g. 'auth-flow'); reusing same id + kind creates vN+1.",
+              },
+              id: { type: "string", description: "Alias for artifact_id." },
               title: { type: "string" },
               kind: {
                 type: "string",
@@ -416,66 +423,89 @@ export default function sageBridge(pi) {
               actionable: { type: "boolean" },
               open: { type: "boolean" },
             },
-            required: ["title", "kind", "content"],
+            required: ["artifact_id", "title", "kind", "content"],
             additionalProperties: false,
           },
         ],
         [
           "sage_update_artifact",
-          "Create a new immutable version (v+1) of an existing Sage artifact in this chat.",
+          "Publish the next immutable version (vN+1) of an existing Sage artifact in this chat.",
           {
             type: "object",
             properties: {
-              id: { type: "string" },
+              artifact_id: { type: "string" },
+              id: { type: "string", description: "Alias for artifact_id." },
               content: { type: "string" },
               summary: { type: "string" },
               title: { type: "string" },
+              resolved_annotation_ids: {
+                type: "array",
+                items: { type: "string" },
+              },
               resolvedAnnotationIds: {
                 type: "array",
                 items: { type: "string" },
               },
             },
-            required: ["id", "content"],
+            required: ["artifact_id", "content"],
             additionalProperties: false,
           },
         ],
         [
           "sage_patch_artifact",
-          "Incrementally patch an existing Sage artifact in real time using find+replace and/or append without resending the full document.",
+          "Incrementally patch an existing Sage artifact via edits ([{find, replace}]), find+replace, and/or append to produce vN+1.",
           {
             type: "object",
             properties: {
-              id: { type: "string" },
+              artifact_id: { type: "string" },
+              id: { type: "string", description: "Alias for artifact_id." },
+              edits: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    find: { type: "string" },
+                    replace: { type: "string" },
+                  },
+                  required: ["find", "replace"],
+                  additionalProperties: false,
+                },
+              },
               find: { type: "string" },
               replace: { type: "string" },
               append: { type: "string" },
               summary: { type: "string" },
               title: { type: "string" },
+              resolved_annotation_ids: {
+                type: "array",
+                items: { type: "string" },
+              },
               resolvedAnnotationIds: {
                 type: "array",
                 items: { type: "string" },
               },
             },
-            required: ["id"],
+            required: ["artifact_id"],
             additionalProperties: false,
           },
         ],
         [
           "sage_read_artifact",
-          "Read an artifact content and all unresolved user highlight annotations.",
+          "Read an artifact content, version history, and unresolved user highlight annotations.",
           {
             type: "object",
             properties: {
-              id: { type: "string" },
-              version: { type: "integer" },
+              artifact_id: { type: "string" },
+              id: { type: "string", description: "Alias for artifact_id." },
+              version: { type: "integer", minimum: 1, maximum: 200 },
             },
-            required: ["id"],
+            required: ["artifact_id"],
             additionalProperties: false,
           },
         ],
         [
           "sage_list_artifacts",
-          "List all artifacts in the current chat with version numbers and unresolved annotation counts.",
+          "List all artifacts in the current chat with ids, version numbers, and unresolved annotation counts.",
           { type: "object", properties: {}, additionalProperties: false },
         ],
       ];

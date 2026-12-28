@@ -41,11 +41,20 @@ fn is_diagram_bounds_visible(bounds: Bounds<Pixels>, viewport: Size<Pixels>) -> 
         && shows(at.x, size.width, viewport.width, VIEWPORT_PREFETCH_X_PX)
 }
 
-fn shown_height(opts: &DiagramCanvasOptions, w: f32, h: f32) -> f32 {
+fn stage_max_height(opts: &DiagramCanvasOptions, viewport_h: f32) -> f32 {
+    let base = opts.max_height();
+    if opts.frameless || !opts.id.starts_with("rp-art-") {
+        base
+    } else {
+        (viewport_h - 270.0).clamp(base, 820.0)
+    }
+}
+
+fn shown_height(opts: &DiagramCanvasOptions, w: f32, h: f32, viewport_h: f32) -> f32 {
     if opts.frameless {
         compute_inline_display_size(w, h).1 + HOVER_GUTTER_H
     } else {
-        artifact_stage_height(h, opts.max_height())
+        artifact_stage_height(h, stage_max_height(opts, viewport_h))
     }
 }
 
@@ -60,6 +69,8 @@ impl RenderOnce for DiagramCanvasView {
         let (opts, p) = (&self.opts, self.palette);
         let (id, raw, frameless) = (&opts.id, opts.is_raw_svg, opts.frameless);
         let keyed = |name: &str| SharedString::from(format!("dc-{name}-{id}"));
+        let viewport = window.viewport_size();
+        let viewport_h = f32::from(viewport.height);
         let canvas = window.use_keyed_state(keyed("mode"), cx, |_, _| {
             let size = super::known_diagram_size(&opts.source, raw, p.is_dark);
             DiagramCanvasState {
@@ -68,7 +79,7 @@ impl RenderOnce for DiagramCanvasView {
                 bounds: Rc::default(),
                 more_btn_bounds: Rc::default(),
                 was_visible: Rc::default(),
-                last_height_px: size.map_or(220.0, |(w, h)| shown_height(opts, w, h)),
+                last_height_px: size.map_or(220.0, |(w, h)| shown_height(opts, w, h, viewport_h)),
                 picture_in_view: None,
             }
         });
@@ -78,7 +89,6 @@ impl RenderOnce for DiagramCanvasView {
             let canvas = canvas.read(cx);
             (canvas.mode, canvas.menu_open, canvas.bounds.get())
         };
-        let viewport = window.viewport_size();
         let in_view = bounds.is_some_and(|bounds| is_diagram_bounds_visible(bounds, viewport));
         let shows_diagram = mode == DiagramMode::Diagram && in_view;
         let spec = DiagramRasterSpec {
@@ -98,7 +108,7 @@ impl RenderOnce for DiagramCanvasView {
             let drawn = entry.drawn();
             canvas.picture_in_view = drawn.map(|drawn| drawn.render_image.clone());
             if let Some(drawn) = drawn {
-                canvas.last_height_px = shown_height(opts, drawn.width, drawn.height);
+                canvas.last_height_px = shown_height(opts, drawn.width, drawn.height, viewport_h);
             }
             (waiting_h, canvas.last_height_px)
         });
@@ -273,16 +283,19 @@ impl DiagramCard<'_> {
         cx: &mut App,
     ) -> AnyElement {
         let (opts, id, dark) = (self.opts, &self.opts.id, self.palette.is_dark);
-        let max_height = opts.max_height();
+        let max_height = stage_max_height(opts, f32::from(window.viewport_size().height));
         let shown = DiagramId::of(&opts.source, opts.is_raw_svg, dark);
-        let (viewport, discrete_click, bounds) = stage.update(cx, |stage, _| {
-            stage.show(shown);
-            (stage.viewport, stage.take_step(), stage.bounds.get())
-        });
-        let stage_w = bounds.map_or(width.max(480.0 + STAGE_PAD_PX * 2.0), |bounds| {
-            f32::from(bounds.size.width).max(184.0)
-        });
         let size = (drawn.width, drawn.height);
+        let (viewport, discrete_click, stage_w) = stage.update(cx, |stage, _| {
+            let stage_w = stage
+                .bounds
+                .get()
+                .map_or(width.max(480.0 + STAGE_PAD_PX * 2.0), |bounds| {
+                    f32::from(bounds.size.width).max(184.0)
+                });
+            stage.show(shown, size, (stage_w, max_height));
+            (stage.viewport, stage.take_step(), stage_w)
+        });
         let (spec, plan) = compute_artifact_stage_plan(
             viewport,
             stage_w,
