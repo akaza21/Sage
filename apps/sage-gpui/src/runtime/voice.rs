@@ -21,8 +21,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
 use sage_voice::{
-    VOICE_MODELS, VOICE_WORKER_ARG, VoiceDownloadProgress, VoiceInputDevice, VoiceModel,
-    VoicePaths, WorkerCommand, current_ort_runtime_spec, delete_model, download_model,
+    VOICE_WORKER_ARG, VoiceDownloadProgress, VoiceInputDevice, VoiceModel, VoicePaths,
+    WorkerCommand, current_ort_runtime_spec, delete_model, delete_unused_engine, download_model,
     list_input_devices, preflight_microphone_permission, query_microphone_permission,
     request_microphone_permission, write_frame,
 };
@@ -102,8 +102,10 @@ impl VoiceManager {
         profile_dir: &std::path::Path,
         events: broadcast::Sender<RuntimeEvent>,
     ) -> Self {
+        let voice_root = profile_dir.join("voice");
+        VoicePaths::new(voice_root.clone(), None).reuse_features_beside_parakeet();
         Self {
-            voice_root: profile_dir.join("voice"),
+            voice_root,
             events,
             download_cancel: Mutex::new(None),
             dictation: Mutex::new(None),
@@ -302,9 +304,8 @@ impl super::BackendRuntime {
         let preferences = self.settings().voice_preferences().unwrap_or_default();
         let paths = self.inner.voice.paths(&preferences);
         current_ort_runtime_spec().is_some_and(|ort| {
-            VOICE_MODELS
-                .iter()
-                .any(|model| paths.is_ready_fast(ort, model))
+            let chosen = &preferences.selected_model;
+            VoiceModel::to_use(chosen, |model| paths.is_ready_fast(ort, model)).is_some()
         })
     }
 
@@ -367,6 +368,17 @@ impl super::BackendRuntime {
         self.inner.voice.free_all_workers();
         delete_model(&self.inner.voice.paths(&preferences), &model)
             .map_err(|err| format!("Could not delete {}: {err}", model.name))
+    }
+
+    pub(crate) fn release_voice_folder(&self, preferences: &VoicePreferences) {
+        let voice = &self.inner.voice;
+        voice.free_idle_worker();
+        if voice.has_active_worker() || lock_or_recover(&voice.download_cancel).is_some() {
+            return;
+        }
+        if let Err(error) = delete_unused_engine(&voice.paths(preferences)) {
+            tracing::warn!(%error, "the unused voice engine could not be deleted");
+        }
     }
 
     fn start_dictation_target(&self, target: RuntimeVoiceTarget) -> Result<String, String> {

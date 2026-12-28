@@ -83,15 +83,24 @@ fn download_artifacts(
 }
 
 pub fn delete_model(paths: &VoicePaths, model: &VoiceModel) -> io::Result<()> {
-    let mut unused = vec![paths.model_dir(model), paths.temp_dir()];
-    let mut others = VOICE_MODELS.iter().filter(|other| *other != model);
-    if !paths.has_shared_folder() && !others.any(|other| paths.model_dir(other).exists()) {
-        unused.push(paths.runtime_dir());
+    remove_folder(&paths.model_dir(model))?;
+    remove_folder(&paths.temp_dir())?;
+    delete_unused_engine(paths)
+}
+
+pub fn delete_unused_engine(paths: &VoicePaths) -> io::Result<()> {
+    let mut models = VOICE_MODELS.iter();
+    if paths.has_shared_folder() || models.any(|model| paths.model_dir(model).exists()) {
+        return Ok(());
     }
-    for folder in unused.into_iter().filter(|folder| folder.exists()) {
-        fs::remove_dir_all(folder)?;
+    remove_folder(&paths.runtime_dir())
+}
+
+fn remove_folder(folder: &Path) -> io::Result<()> {
+    match fs::remove_dir_all(folder) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 fn download_ort_runtime(

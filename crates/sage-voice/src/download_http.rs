@@ -23,6 +23,7 @@ pub struct VoiceDownloadProgress {
 
 const MAX_REDIRECTS: usize = 5;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+const SILENCE_TIMEOUT: Duration = Duration::from_secs(10);
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(120);
 
 const CANCEL_CHECK: Duration = Duration::from_millis(100);
@@ -91,7 +92,7 @@ pub(crate) fn fetch_part(
     on_progress: &mut impl FnMut(VoiceDownloadProgress),
 ) -> Result<(), String> {
     let mut pauses = PAUSES.into_iter();
-    let mut had = part_len(part_path);
+    let mut most = part_len(part_path);
     loop {
         let message = match fetch_once(part, part_path, transfer, on_progress) {
             Ok(()) => return Ok(()),
@@ -99,7 +100,8 @@ pub(crate) fn fetch_part(
             Err(Failure::MayPass(message)) => message,
         };
         let have = part_len(part_path);
-        if std::mem::replace(&mut had, have) < have {
+        if have > most {
+            most = have;
             pauses = PAUSES.into_iter();
         }
         let Some(pause) = pauses.next() else {
@@ -198,6 +200,7 @@ fn open_allowlisted_stream(
 ) -> Result<ureq::http::Response<ureq::Body>, Failure> {
     let agent = ureq::Agent::config_builder()
         .timeout_connect(Some(CONNECT_TIMEOUT))
+        .timeout_per_read(Some(SILENCE_TIMEOUT))
         .max_redirects(0)
         .http_status_as_error(false)
         .build()

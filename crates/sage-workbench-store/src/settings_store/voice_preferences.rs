@@ -82,13 +82,12 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
     if !sql.is_some_and(|sql| sql.contains("selected_model IN")) {
         return connection.script(CREATE_TABLE);
     }
-    let recommended = RECOMMENDED_VOICE_MODEL.id;
     connection.script(&format!(
         "ALTER TABLE voice_preferences RENAME TO voice_preferences_one_model;
          {CREATE_TABLE}
          INSERT INTO voice_preferences
            (singleton, selected_model, input_device_id, idle_unload_secs)
-           SELECT singleton, '{recommended}', input_device_id, idle_unload_secs
+           SELECT singleton, selected_model, input_device_id, idle_unload_secs
            FROM voice_preferences_one_model;
          DROP TABLE voice_preferences_one_model;"
     ))

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 use crate::error::VoiceError;
-use crate::models::{MEL_FEATURES, ModelFileSpec, VOICE_MODELS, VoiceModel};
+use crate::models::{MEL_FEATURES, ModelFileSpec, PARAKEET_V3, VOICE_MODELS, VoiceModel};
 
 pub(crate) const ORT_VERSION: &str = "1.23.2";
 
@@ -131,6 +131,19 @@ impl VoicePaths {
 
     pub(crate) fn has_shared_folder(&self) -> bool {
         self.shared.is_some()
+    }
+
+    pub fn reuse_features_beside_parakeet(&self) {
+        let file = MEL_FEATURES;
+        let wanted = self.runtime_dir().join(file.filename);
+        let beside = self.model_dir(&PARAKEET_V3).join(file.filename);
+        if self.runtime_dir().is_dir()
+            && !file_matches_size(&wanted, file.expected_bytes)
+            && verify_file_digest(&beside, file.expected_bytes, file.sha256).is_ok()
+            && let Err(error) = std::fs::copy(&beside, &wanted)
+        {
+            tracing::warn!(%error, "the speech features could not be moved to the voice engine");
+        }
     }
 
     pub fn is_engine_ready(&self, ort: OrtRuntimeSpec) -> bool {

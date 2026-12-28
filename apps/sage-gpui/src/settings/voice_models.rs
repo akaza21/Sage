@@ -231,8 +231,14 @@ impl SettingsView {
                 this.voice_folder_error = None;
                 cx.notify();
             });
+            let Ok(own) = this.read_with(cx, |this, cx| {
+                let runtime = &this.state.read(cx).runtime;
+                runtime.voice_paths(&this.voice_prefs)
+            }) else {
+                return;
+            };
             let checking = cx.background_executor().spawn(async move {
-                check_shared_folder(&folder).map_err(|error| error.to_string())?;
+                check_shared_folder(&folder, own.root()).map_err(|error| error.to_string())?;
                 path_text(folder)
             });
             let checked = checking.await;
@@ -249,6 +255,8 @@ impl SettingsView {
 
     fn save_voice_folder(&mut self, folder: Option<String>, cx: &mut Context<Self>) {
         self.change_voice_prefs("voice model folder", |p| p.model_folder = folder, cx);
+        let runtime = self.state.read(cx).runtime.clone();
+        runtime.release_voice_folder(&self.voice_prefs);
         self.voice_loading = false;
         self.refresh_voice_status(cx);
     }

@@ -164,7 +164,7 @@ fn detokenize(tokens: &[usize], pieces: &[String]) -> String {
             .and_then(|hex| u8::from_str_radix(hex.strip_suffix('>')?, 16).ok());
         if let Some(byte) = byte {
             text.push(byte);
-        } else if !(piece.starts_with("<|") && piece.ends_with("|>")) {
+        } else if piece != "<unk>" && !(piece.starts_with("<|") && piece.ends_with("|>")) {
             text.extend_from_slice(piece.as_bytes());
         }
     }

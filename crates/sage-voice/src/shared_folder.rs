@@ -4,7 +4,11 @@ use crate::error::VoiceError;
 use crate::manifest::{VoicePaths, verify_file_digest};
 use crate::models::{ModelFileSpec, VOICE_MODELS, VoiceModel};
 
-pub fn check_shared_folder(folder: &Path) -> Result<Vec<VoiceModel>, VoiceError> {
+pub fn check_shared_folder(folder: &Path, own_root: &Path) -> Result<Vec<VoiceModel>, VoiceError> {
+    let resolved = (folder.canonicalize().ok()).zip(own_root.canonicalize().ok());
+    if resolved.is_some_and(|(folder, own_root)| folder.starts_with(own_root)) {
+        return Err(VoiceError::FolderIsSages);
+    }
     let entries = std::fs::read_dir(folder).map_err(|source| VoiceError::ReadArtifact {
         path: folder.display().to_string(),
         source,

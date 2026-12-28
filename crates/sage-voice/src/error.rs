@@ -85,6 +85,8 @@ pub enum VoiceError {
     FolderHasOtherVersion(&'static str),
     #[error("This folder has GGUF files, which Sage can't use. It needs the ONNX files.")]
     FolderHoldsGguf,
+    #[error("This is Sage's own voice folder. Choose a folder outside it.")]
+    FolderIsSages,
     #[error("This folder has no voice model that Sage can use.")]
     FolderHasNoModel,
     #[error("Download cancelled.")]

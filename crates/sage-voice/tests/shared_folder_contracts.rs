@@ -3,7 +3,8 @@ use std::path::Path;
 
 use sage_test_support::TestTempDir;
 use sage_voice::{
-    COHERE_NANO, PARAKEET_V3, VoiceError, VoiceModel, VoicePaths, check_shared_folder, delete_model,
+    COHERE_NANO, PARAKEET_V3, VoiceError, VoiceModel, VoicePaths, check_shared_folder,
+    delete_model, delete_unused_engine,
 };
 
 fn stand_ins(folder: &Path, model: &VoiceModel) {
@@ -17,7 +18,7 @@ fn stand_ins(folder: &Path, model: &VoiceModel) {
 #[test]
 fn a_folder_that_does_not_fit_is_refused_with_its_reason() {
     let folder = TestTempDir::new("sage-shared-folder");
-    let refused = || check_shared_folder(&folder).unwrap_err();
+    let refused = || check_shared_folder(&folder, &folder.join("voice")).unwrap_err();
     assert!(matches!(refused(), VoiceError::FolderHasNoModel));
 
     fs::write(folder.join("model.GGUF"), "gguf").unwrap();
@@ -44,6 +45,8 @@ fn delete_removes_the_own_copy_and_never_touches_the_shared_folder() {
     stand_ins(&paths.model_dir(&COHERE_NANO), &COHERE_NANO);
     fs::create_dir_all(paths.runtime_dir()).unwrap();
 
+    let own = check_shared_folder(&dir.join("voice/models"), paths.root()).unwrap_err();
+    assert!(matches!(own, VoiceError::FolderIsSages));
     delete_model(&paths, &COHERE_NANO).unwrap();
 
     assert!(!paths.model_dir(&COHERE_NANO).exists());
@@ -52,4 +55,7 @@ fn delete_removes_the_own_copy_and_never_touches_the_shared_folder() {
         assert!(shared.join(file.filename).is_file());
         assert!(shared.join(COHERE_NANO.id).join(file.filename).is_file());
     }
+    let without_folder = VoicePaths::new(dir.join("voice"), None);
+    delete_unused_engine(&without_folder).unwrap();
+    assert!(!paths.runtime_dir().exists());
 }

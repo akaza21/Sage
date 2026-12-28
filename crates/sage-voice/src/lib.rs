@@ -22,7 +22,7 @@ mod worker_loader;
 pub use capture::{
     CaptureFeed, OpenSoundSource, SoundSource, capture_stream_error, list_input_devices,
 };
-pub use download::{VoiceDownloadProgress, delete_model, download_model};
+pub use download::{VoiceDownloadProgress, delete_model, delete_unused_engine, download_model};
 pub use error::VoiceError;
 pub use manifest::{
     OrtRuntimeSpec, VoicePaths, current_ort_runtime_spec, file_matches_size, hex_lower,
