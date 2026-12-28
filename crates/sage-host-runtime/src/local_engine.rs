@@ -436,20 +436,6 @@ impl LocalHostEngine {
         (ms > 0).then(|| std::time::Duration::from_millis(ms))
     }
 
-    pub(crate) fn limit_access_of(&self, client_id: &str, limit: Option<SessionAccessMode>) {
-        let mut limits = lock_or_recover(&self.inner.access_limits);
-        match limit {
-            Some(limit) => limits.insert(client_id.to_owned(), limit),
-            None => limits.remove(client_id),
-        };
-    }
-
-    pub(crate) fn access_limit_of(&self, client_id: &str) -> Option<SessionAccessMode> {
-        lock_or_recover(&self.inner.access_limits)
-            .get(client_id)
-            .copied()
-    }
-
     pub fn set_staged_upload_ttl(&self, ttl: std::time::Duration) {
         lock_or_recover(&self.inner.staged_uploads).set_pending_ttl(ttl);
     }

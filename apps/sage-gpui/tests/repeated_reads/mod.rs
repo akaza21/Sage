@@ -3,14 +3,14 @@
 use sage_host_protocol::json_patch::JsonPatch;
 use sage_host_protocol::rpc::{ChangedRead, HostRequest, HostResponse, HostRpcError};
 
-pub fn the_read(request: HostRequest) -> (bool, HostRequest) {
+pub(crate) fn the_read(request: HostRequest) -> (bool, HostRequest) {
     match request {
         HostRequest::ReadChanges { read, .. } => (true, *read),
         request => (false, request),
     }
 }
 
-pub fn whole_answer(
+pub(crate) fn whole_answer(
     is_repeated: bool,
     answer: Result<HostResponse, HostRpcError>,
 ) -> Result<HostResponse, HostRpcError> {

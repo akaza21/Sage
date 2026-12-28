@@ -8,7 +8,7 @@ use sage_host_protocol::rpc::{
     WireRewoundPicture,
 };
 
-use crate::dispatch_acp::enforce_max_access_mode;
+use crate::access_limits::enforce_max_access_mode;
 use crate::harness_discovery::HarnessSignInAction;
 use crate::local_engine::{LocalHostEngine, map_app_error};
 

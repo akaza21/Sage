@@ -1,6 +1,7 @@
 //! Headless Sage host engine and `HostBackend` implementation shared by local `sage-gpui`
 //! and remote `sage-host`.
 
+mod access_limits;
 pub mod acp_ops;
 pub mod artifact_ops;
 pub mod backend;

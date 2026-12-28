@@ -12,6 +12,7 @@ use sage_host_protocol::rpc::{
     HostRequest, HostResponse, HostRpcError, WireBrowserPermissionChoice,
 };
 
+use crate::access_limits::enforce_max_access_mode;
 use crate::acp_ops::SendPromptRequest;
 use crate::engine_state_types::{BoundedIntentLedger, IntentReserveOutcome};
 use crate::local_engine::{LocalHostEngine, map_app_error};
@@ -63,25 +64,6 @@ impl Drop for IntentReservationGuard<'_> {
             })));
         }
     }
-}
-
-pub(crate) fn enforce_max_access_mode(
-    engine: &LocalHostEngine,
-    client_id: &str,
-    requested: SessionAccessMode,
-) -> Result<(), HostRpcError> {
-    if let Some(cap) = engine.access_limit_of(client_id)
-        && sage_acp_service::access_rank(requested) > sage_acp_service::access_rank(cap)
-    {
-        return Err(HostRpcError::PermissionDenied {
-            message: format!(
-                "requested access mode '{}' exceeds host cap '{}'",
-                requested.label(),
-                cap.label()
-            ),
-        });
-    }
-    Ok(())
 }
 
 impl LocalHostEngine {
