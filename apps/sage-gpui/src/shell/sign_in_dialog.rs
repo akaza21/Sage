@@ -1,5 +1,9 @@
 //! The question for a password, passphrase or code while a remote computer signs you in.
 
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, FocusHandle, Focusable as _, IntoElement,
     ParentElement as _, Styled as _, Subscription, Window, div, px,
@@ -12,13 +16,16 @@ use crate::runtime::SignInQuestion;
 use crate::state::WorkbenchState;
 use crate::ui::{ButtonTone, Dialog, REMOTE_COMPUTER_ICON, over_window};
 
+const STILL_TYPING: Duration = Duration::from_millis(1500);
+
 pub(super) struct SignInDialog {
     state: Entity<WorkbenchState>,
     question: Option<SignInQuestion>,
     answer: Entity<InputState>,
     focus: FocusHandle,
     focus_before: Option<FocusHandle>,
-    _enter: Subscription,
+    last_key: Rc<Cell<Option<Instant>>>,
+    _subscriptions: [Subscription; 2],
 }
 
 impl SignInDialog {
@@ -33,13 +40,17 @@ impl SignInDialog {
                 this.finish(true, window, cx);
             }
         });
+        let last_key = Rc::<Cell<Option<Instant>>>::default();
+        let noted = Rc::clone(&last_key);
+        let keys = cx.intercept_keystrokes(move |_, _, _| noted.set(Some(Instant::now())));
         Self {
             state,
             question: None,
             answer,
             focus: cx.focus_handle(),
             focus_before: None,
-            _enter: enter,
+            last_key,
+            _subscriptions: [enter, keys],
         }
     }
 
@@ -52,7 +63,8 @@ impl SignInDialog {
         if next == self.question {
             return;
         }
-        if self.question.is_none() {
+        let is_opening = self.question.is_none();
+        if is_opening {
             self.focus_before = window.focused(cx);
         }
         self.question = next;
@@ -61,7 +73,10 @@ impl SignInDialog {
             input.set_masked(true, window, cx);
         });
         if self.is_open() {
-            window.focus(&self.answer.focus_handle(cx), cx);
+            let typed_elsewhere = is_opening
+                && (self.last_key.get()).is_some_and(|last| last.elapsed() < STILL_TYPING);
+            let field = self.answer.focus_handle(cx);
+            window.focus(if typed_elsewhere { &self.focus } else { &field }, cx);
         } else if let Some(before) = self.focus_before.take() {
             window.focus(&before, cx);
         }

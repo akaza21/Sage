@@ -14,7 +14,6 @@ use crate::TransportError;
 use crate::askpass::{AskpassBroker, AskpassPromptHandler};
 
 pub type Secret = Zeroizing<String>;
-/// Answers that outlive one try, so that a reconnect does not ask again.
 pub type KnownAnswers = Arc<Mutex<HashMap<String, Secret>>>;
 
 const QUESTION_LIMIT: Duration = Duration::from_secs(120);
@@ -95,7 +94,12 @@ impl SignInPrompts {
 }
 
 fn stays_the_same(prompt: &str) -> bool {
-    let prompt = prompt.to_ascii_lowercase();
+    let names = |word: &&str| word.contains(['@', '/', '\\', '\'', '"', '`']);
+    let words: Vec<_> = prompt
+        .split_whitespace()
+        .filter(|word| !names(word))
+        .collect();
+    let prompt = words.join(" ").to_ascii_lowercase();
     let is_used_once = ["one-time", "one time", "otp", "code"];
     ["password", "passphrase", "pin for"]
         .iter()

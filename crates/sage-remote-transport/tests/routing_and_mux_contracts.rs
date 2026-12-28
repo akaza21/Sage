@@ -357,7 +357,7 @@ fn session_mux_enforces_64_in_flight_cap_askpass_token_and_config_discovery_caps
             }
         };
         let waiting = sign_in(None).broker().await.unwrap();
-        let unanswered = question(waiting.addr(), waiting.token(), "me@box's password:");
+        let unanswered = question(waiting.addr(), waiting.token(), "me@codebox's password:");
         let unanswered = tokio::spawn(unanswered);
         while asked.lock().unwrap().is_empty() {
             tokio::task::yield_now().await;
@@ -368,7 +368,10 @@ fn session_mux_enforces_64_in_flight_cap_askpass_token_and_config_discovery_caps
             "",
             "the question ends with its ssh"
         );
-        for (words, times) in [("me@box's password:", 2), ("Verification code:", 2)] {
+        for (words, times) in [
+            ("me@codebox's password:", 2),
+            ("(me@codebox) Verification code:", 2),
+        ] {
             for _ in 0..2 {
                 let prompts = sign_in(Some("typed"));
                 let broker = prompts.broker().await.unwrap();
