@@ -191,7 +191,7 @@ impl LocalHostEngine {
             client_intents: Mutex::default(),
             resolved_permissions: Mutex::default(),
             staged_uploads: Mutex::default(),
-            max_access_mode: Mutex::new(None),
+            access_limits: Mutex::default(),
             remote_browser,
             kept_reads: KeptReads::default(),
             event_log_id,

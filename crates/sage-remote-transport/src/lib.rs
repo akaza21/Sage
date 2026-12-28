@@ -4,6 +4,7 @@
 
 pub mod askpass;
 pub mod bootstrap;
+mod heartbeat;
 pub mod host_manager;
 pub mod route_manager;
 mod session_driver;
@@ -21,9 +22,11 @@ pub mod ssh_config;
 mod ssh_control_dir;
 pub mod ssh_transport;
 mod ssh_wire;
+mod tailscale_cli;
 mod tailscale_creds;
 pub mod tailscale_discovery;
 mod tailscale_http;
+pub mod tailscale_serve;
 pub mod tailscale_transport;
 
 use sage_host_protocol::codec::CodecError;
@@ -33,6 +36,8 @@ use sage_host_protocol::rpc::HostRpcError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum TailscaleCliError {
+    #[error("Tailscale is not installed on this computer.")]
+    NotInstalled,
     #[error("Tailscale is not running.")]
     NotRunning,
     #[error("You are not signed in to Tailscale.")]

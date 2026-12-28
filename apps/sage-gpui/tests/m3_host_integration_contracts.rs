@@ -373,6 +373,16 @@ fn surface_host_switchers_grouping_and_saved_view_contracts(cx: &mut TestAppCont
     assert!(vcx.debug_bounds("lane-host-local").is_some());
     let remote_lane: &'static str = format!("lane-host-{remote}").leak();
     assert!(vcx.debug_bounds(remote_lane).is_some());
+
+    // The filter on Projects shows one computer alone.
+    state.update(vcx, |s, cx| s.open_surface_page(SurfacePage::Projects, cx));
+    settle(vcx);
+    let project_row: &'static str = format!("surface-new-{}", proj.id).leak();
+    let only_remote: &'static str = format!("projects-host-{remote}").leak();
+    assert!(vcx.debug_bounds(project_row).is_some());
+    click(vcx, "projects-host");
+    click(vcx, only_remote);
+    assert!(vcx.debug_bounds(project_row).is_none());
 }
 
 fn agent(id: &str, binding_id: &str) -> HarnessDefinition {

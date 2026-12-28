@@ -408,6 +408,7 @@ impl super::BackendRuntime {
             flush(&settings);
         }
         self.inner.remote_hosts.shutdown_all();
+        self.end_sharing_before_quit();
         self.inner.engine.shutdown_blocking();
     }
 }

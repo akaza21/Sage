@@ -1,5 +1,6 @@
 mod apps;
 mod archive;
+mod host_filter;
 mod host_popover;
 mod menu_item;
 mod now;

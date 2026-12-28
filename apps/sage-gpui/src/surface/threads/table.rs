@@ -8,9 +8,10 @@ use gpui_component::h_flex;
 use sage_host_protocol::id::HostId;
 use sage_ui_model::HarnessMark;
 
+use super::super::host_filter::HostFilter;
 use super::super::row_details::RowDetails;
 use super::details::{ThreadDetails, one_line};
-use super::filter::{HostFilter, ProjectFilter, ThreadFilter, project_label};
+use super::filter::{ProjectFilter, ThreadFilter, project_label};
 use super::order::arrange;
 use super::{Status, WorkbenchState};
 use crate::agent::thread_mark;
@@ -319,13 +320,6 @@ impl ThreadTable {
                 || SharedString::from(host_id.to_string()),
                 |(_, n, _)| n.clone(),
             )
-    }
-
-    pub(super) fn host_filter_name(&self, host: &HostFilter) -> SharedString {
-        match host {
-            HostFilter::All => "All computers".into(),
-            HostFilter::Host(host_id) => self.host_display_name(host_id),
-        }
     }
 
     pub(super) fn project_name(&self, project: &ProjectFilter) -> SharedString {

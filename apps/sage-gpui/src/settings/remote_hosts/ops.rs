@@ -19,6 +19,7 @@ impl SettingsView {
         if let Ok(prefs) = rt.remote_hosts_preferences() {
             self.remote_hosts.prefs = prefs;
         }
+        self.remote_hosts.sharing = rt.sharing_preferences();
         self.remote_hosts.states = rt.host_connection_states();
         self.remote_hosts.loaded = true;
     }

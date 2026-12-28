@@ -1,10 +1,7 @@
 //! Preferences, per-host policy updates, daemon control, and Tailscale pairing actions (`M2b`).
 
 use gpui::{Context, Window};
-use sage_acp_protocol::access_mode::SessionAccessMode;
-use sage_workbench_store::{
-    IdleShutdownPolicy, RemoteHostRecord, RemoteHostRoute, RemoteHostsPreferences,
-};
+use sage_workbench_store::{RemoteHostRecord, RemoteHostRoute, RemoteHostsPreferences};
 
 use crate::settings::SettingsView;
 use crate::ui::toast;
@@ -49,49 +46,37 @@ impl SettingsView {
         cx.notify();
     }
 
-    pub(crate) fn update_host_record_field(
+    pub(crate) fn change_saved_host(
         &mut self,
         host_id: &str,
-        mode: Option<SessionAccessMode>,
-        policy: Option<IdleShutdownPolicy>,
         cx: &mut Context<Self>,
+        change: impl FnOnce(&mut RemoteHostRecord),
     ) {
-        let Some(mut rec) = self
-            .remote_hosts
-            .hosts
-            .iter()
-            .find(|h| h.host_id == host_id)
-            .cloned()
-        else {
+        let saved = self.remote_hosts.hosts.iter();
+        let Some(old) = saved.clone().find(|host| host.host_id == host_id) else {
             return;
         };
-        if let Some(m) = mode {
-            rec.max_access_mode = m;
-        }
-        if let Some(p) = policy {
-            rec.idle_shutdown_policy = p;
-            rec.always_on = p == IdleShutdownPolicy::KeepAlive;
-        }
+        let mut rec = old.clone();
+        change(&mut rec);
+        let new_limit = (rec.max_access_mode != old.max_access_mode).then_some(rec.max_access_mode);
         let rt = self.state.read(cx).runtime.clone();
-        let saved_id = rec.host_id.clone();
-        if let Err(err) = rt.upsert_remote_host(rec) {
-            toast(
-                &self.state,
-                format!("Could not change the computer: {err}"),
-                true,
-                cx,
-            );
-        } else {
-            if let Some(m) = mode {
-                cx.spawn(async move |_, _| {
-                    let _ = rt
-                        .sync_remote_host_max_access_mode(&saved_id, Some(m))
-                        .await;
-                })
-                .detach();
+        match rt.upsert_remote_host(rec) {
+            Ok(saved) => {
+                if new_limit.is_some() {
+                    cx.spawn(async move |_, _| {
+                        let _ = rt
+                            .sync_remote_host_max_access_mode(&saved.host_id, new_limit)
+                            .await;
+                    })
+                    .detach();
+                }
+                self.reload_remote_hosts_snapshot(cx);
+                self.sync_remote_hosts_to_state(cx);
             }
-            self.reload_remote_hosts_snapshot(cx);
-            self.sync_remote_hosts_to_state(cx);
+            Err(err) => {
+                let words = format!("Could not change the computer: {err}");
+                toast(&self.state, words, true, cx);
+            }
         }
         cx.notify();
     }

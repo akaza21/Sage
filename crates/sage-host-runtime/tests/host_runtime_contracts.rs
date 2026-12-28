@@ -27,9 +27,9 @@ use sage_domain::resource::ResourceRef;
 use sage_host_protocol::event::HostEvent;
 use sage_host_protocol::id::{HostId, RemoteServerKind};
 use sage_host_protocol::rpc::{
-    GitOpRequest, GitOpResponse, HostRequest, HostResponse, HostRpcError, TerminalOpRequest,
-    TerminalOpResponse, WirePermissionDecision, WorkspaceOpRequest, WorkspaceOpResponse,
-    WorkspacePathClass,
+    GitOpRequest, GitOpResponse, HostRequest, HostResponse, HostRpcError, SessionOpRequest,
+    TerminalOpRequest, TerminalOpResponse, WirePermissionDecision, WorkspaceOpRequest,
+    WorkspaceOpResponse, WorkspacePathClass,
 };
 use sage_host_runtime::{
     HostBackend, HostRunMode, InProcessHostBackend, LocalHostEngine, TerminalStreamEvent,
@@ -715,7 +715,7 @@ fn dispatch_async_git_delete_editor_rebase_and_terminal_open_contract() {
 }
 
 /// Contracts locked in:
-/// 1. `SetMaxAccessMode` rejects escalating `SendPrompt`/`SteerTurn.plans_under` with `PermissionDenied`.
+/// 1. `SetMaxAccessMode` limits one client and rejects escalating `SendPrompt`/`SteerTurn.plans_under` with `PermissionDenied`.
 /// 2. Abandoned uploads expire by TTL and evict oldest at 16; missing staged IDs fail atomically with `NotFound`.
 /// 3. `Ask` does not block a later `AllowOnce`; `ResyncSnapshot` captures `event_seq` before reads; multi-root classify, `ProjectRootPaths`, and `LoadThreadMembers` return expected wire structs.
 #[test]
@@ -802,6 +802,20 @@ fn shard1_runtime_contracts_max_access_uploads_ask_resync_and_roots() {
                 steer_denied,
                 Err(HostRpcError::PermissionDenied { .. })
             ));
+            let allow_writes = || {
+                HostRequest::SessionOp(SessionOpRequest::SetAccessMode {
+                    project_id: pid.clone(),
+                    chat_id: cid.clone(),
+                    binding_id: None,
+                    access_mode: SessionAccessMode::WorkspaceWrite,
+                })
+            };
+            let limited = backend.call("c1", allow_writes()).await;
+            assert!(matches!(
+                limited,
+                Err(HostRpcError::PermissionDenied { .. })
+            ));
+            backend.call("c2", allow_writes()).await.unwrap();
             backend
                 .call(
                     "c1",

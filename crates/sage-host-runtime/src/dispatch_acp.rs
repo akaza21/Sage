@@ -67,9 +67,10 @@ impl Drop for IntentReservationGuard<'_> {
 
 pub(crate) fn enforce_max_access_mode(
     engine: &LocalHostEngine,
+    client_id: &str,
     requested: SessionAccessMode,
 ) -> Result<(), HostRpcError> {
-    if let Some(cap) = engine.max_access_mode()
+    if let Some(cap) = engine.access_limit_of(client_id)
         && sage_acp_service::access_rank(requested) > sage_acp_service::access_rank(cap)
     {
         return Err(HostRpcError::PermissionDenied {
@@ -101,7 +102,7 @@ impl LocalHostEngine {
                 prompt_text,
                 staged_attachment_ids,
             } => {
-                enforce_max_access_mode(self, access_mode)?;
+                enforce_max_access_mode(self, client_id, access_mode)?;
                 self.inner
                     .remote_browser
                     .note_client_activity(client_id, Some((&project_id, &chat_id)));
@@ -199,7 +200,7 @@ impl LocalHostEngine {
                 plans_under,
             } => {
                 if let Some(mode) = plans_under {
-                    enforce_max_access_mode(self, mode)?;
+                    enforce_max_access_mode(self, client_id, mode)?;
                 }
                 self.inner
                     .remote_browser

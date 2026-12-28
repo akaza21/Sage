@@ -7,7 +7,9 @@ use gpui::{
 };
 use gpui_component::{IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
+use sage_host_protocol::id::HostId;
 
+use super::host_filter::{HostChoice, HostFilter, HostFiltered};
 use super::menu_item::menu_item;
 use super::page::{page_column, page_error, page_frame, page_note, row_text, threads_error};
 use super::page_keyboard::keep_keyboard;
@@ -36,11 +38,14 @@ pub(super) struct ProjectsPage {
     state: Entity<WorkbenchState>,
     projects: Vec<Project>,
     drawn_from: Option<(Inputs, u64)>,
+    host: HostChoice,
     list: RowList,
     _state_sub: Subscription,
 }
 
 struct Project {
+    host_id: HostId,
+    computer: Option<String>,
     id: String,
     name: SharedString,
     counts: [usize; COUNTED.len()],
@@ -55,6 +60,7 @@ impl ProjectsPage {
             state,
             projects: Vec::new(),
             drawn_from: None,
+            host: HostChoice::default(),
             list: RowList::new(cx),
             _state_sub,
         };
@@ -84,9 +90,17 @@ impl ProjectsPage {
                 *count += usize::from(filter.shows(status));
             }
         }
-        self.projects = state
-            .listed_projects()
-            .map(|project| Project {
+        let has_computers = !state.hosts.records.is_empty();
+        let hosts = state.all_known_hosts().into_iter();
+        self.projects = hosts
+            .filter(|host_id| self.host.shown.shows(*host_id))
+            .flat_map(|host_id| {
+                let each = state.listed_projects_on(host_id);
+                each.map(move |project| (host_id, project))
+            })
+            .map(|(host_id, project)| Project {
+                host_id,
+                computer: has_computers.then(|| state.host_display_name(&host_id)),
                 counts: counts.get(&*project.id).copied().unwrap_or_default(),
                 id: project.id.clone(),
                 name: project.name.clone().into(),
@@ -152,7 +166,7 @@ impl ProjectsPage {
                     palette,
                     cx,
                     move |this: &mut Self, cx| {
-                        create_chat_in_project(&this.state, Some(new_in.clone()), cx);
+                        this.create_chat_in(&new_in, cx);
                     },
                 ))
                 .child(menu_item(
@@ -173,7 +187,25 @@ impl ProjectsPage {
         )
     }
 
+    fn create_chat_in(&self, id: &str, cx: &mut Context<Self>) {
+        self.go_to_computer_of(id, cx);
+        create_chat_in_project(&self.state, Some(id.to_owned()), cx);
+    }
+
+    fn go_to_computer_of(&self, id: &str, cx: &mut Context<Self>) {
+        let project = self.projects.iter().find(|project| project.id == id);
+        let Some(host_id) = project.map(|project| project.host_id) else {
+            return;
+        };
+        self.state.update(cx, |state, cx| {
+            if state.active_host_id() != host_id {
+                state.switch_host(host_id, cx);
+            }
+        });
+    }
+
     fn open_project(&self, id: &str, cx: &mut Context<Self>) {
+        self.go_to_computer_of(id, cx);
         self.state.update(cx, |state, cx| {
             state.open_project_in_agent_async(id, cx);
         });
@@ -204,7 +236,7 @@ impl ListPage for ProjectsPage {
                 .iter()
                 .any(|project| project.id == id && project.counts[0] == 0);
         if empty {
-            create_chat_in_project(&self.state, Some(id.to_owned()), cx);
+            self.create_chat_in(id, cx);
         } else {
             cx.emit(ShowThreads(id.to_owned()));
         }
@@ -213,13 +245,24 @@ impl ListPage for ProjectsPage {
     fn render_row(&self, index: usize, window: &Window, cx: &Context<Self>) -> AnyElement {
         let state = self.state.read(cx);
         let palette = state.palette();
-        let Project { id, name, counts } = &self.projects[index];
+        let Project {
+            computer,
+            id,
+            name,
+            counts,
+            ..
+        } = &self.projects[index];
         let [threads, inbox, running] = *counts;
         let detail = match threads {
             _ if !state.thread_list().loaded() => String::new(),
             0 => "No threads yet".to_owned(),
             1 => "1 thread".to_owned(),
             _ => format!("{threads} threads"),
+        };
+        let detail = match computer {
+            Some(computer) if detail.is_empty() => computer.clone(),
+            Some(computer) => format!("{detail} · {computer}"),
+            None => detail,
         };
         let count = |count: usize, label: &str| {
             div()
@@ -248,7 +291,7 @@ impl ListPage for ProjectsPage {
                         "New chat in project",
                         cx,
                         move |this, cx| {
-                            create_chat_in_project(&this.state, Some(project_id.clone()), cx);
+                            this.create_chat_in(&project_id, cx);
                         },
                     ))
                     .child(self.more_button(id, cx)),
@@ -257,12 +300,29 @@ impl ListPage for ProjectsPage {
     }
 }
 
+impl HostFiltered for ProjectsPage {
+    const HOST_BUTTON: &str = "projects-host";
+
+    fn host_choice(&self) -> &HostChoice {
+        &self.host
+    }
+
+    fn show_host(&mut self, shown: HostFilter, cx: &mut Context<Self>) {
+        self.host.shown = shown;
+        self.drawn_from = None;
+        self.sync(cx);
+    }
+}
+
 impl Render for ProjectsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.take_focus(window, cx);
         let state = self.state.read(cx);
         let (palette, loaded) = (state.palette(), state.bootstrap_loaded);
-        let computer = state.host_display_name(&state.active_host_id());
+        let computer = match self.host.shown {
+            HostFilter::All => state.host_display_name(&state.active_host_id()),
+            HostFilter::Host(host_id) => state.host_display_name(&host_id),
+        };
         let (new_state, retry_state) = (self.state.clone(), self.state.clone());
         let error = state.bootstrap_error.as_ref().map(|error| {
             let message = format!("Could not load workspace: {error}");
@@ -287,8 +347,13 @@ impl Render for ProjectsPage {
             window,
             cx,
         );
+        let menu = menu.or_else(|| self.render_host_menu(window, cx));
+        let actions = h_flex()
+            .gap(px(8.0))
+            .children(self.render_host_button(false, cx))
+            .child(new_project);
         let threads_error = threads_error("surface-projects-threads", &self.state, palette, cx);
-        page_frame("projects", "Projects", Some(new_project), palette)
+        page_frame("projects", "Projects", Some(actions), palette)
             .on_key_down(cx.listener(Self::on_key_down))
             .on_mouse_down(MouseButton::Left, cx.listener(keep_keyboard))
             .map(|page| {
@@ -302,6 +367,7 @@ impl Render for ProjectsPage {
                         )
                         .track_focus(&self.list.focus),
                     ))
+                    .children(menu)
                 } else {
                     page.children(
                         error

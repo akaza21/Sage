@@ -257,7 +257,7 @@ pub(crate) struct EngineInner {
     pub(crate) client_intents: Mutex<BoundedIntentLedger>,
     pub(crate) resolved_permissions: Mutex<BoundedPermissionLedger>,
     pub(crate) staged_uploads: Mutex<StagedUploadRegistry>,
-    pub(crate) max_access_mode: Mutex<Option<SessionAccessMode>>,
+    pub(crate) access_limits: Mutex<HashMap<String, SessionAccessMode>>,
     pub(crate) remote_browser: Arc<RemoteBrowserState>,
     pub(crate) kept_reads: KeptReads,
     pub(crate) event_log_id: Uuid,
@@ -392,6 +392,7 @@ impl LocalHostEngine {
 
     pub fn disconnect_client(&self, client_id: &str) {
         self.inner.kept_reads.forget_client(client_id);
+        self.limit_access_of(client_id, None);
         sage_acp_core::visibility::remove_client_shown_chats(client_id);
         let empty = self.inner.remote_browser.disconnect_client(client_id);
         sage_acp_core::visibility::set_has_active_clients(!empty);
@@ -435,12 +436,18 @@ impl LocalHostEngine {
         (ms > 0).then(|| std::time::Duration::from_millis(ms))
     }
 
-    pub fn set_max_access_mode(&self, max_access_mode: Option<SessionAccessMode>) {
-        *lock_or_recover(&self.inner.max_access_mode) = max_access_mode;
+    pub(crate) fn limit_access_of(&self, client_id: &str, limit: Option<SessionAccessMode>) {
+        let mut limits = lock_or_recover(&self.inner.access_limits);
+        match limit {
+            Some(limit) => limits.insert(client_id.to_owned(), limit),
+            None => limits.remove(client_id),
+        };
     }
 
-    pub fn max_access_mode(&self) -> Option<SessionAccessMode> {
-        *lock_or_recover(&self.inner.max_access_mode)
+    pub(crate) fn access_limit_of(&self, client_id: &str) -> Option<SessionAccessMode> {
+        lock_or_recover(&self.inner.access_limits)
+            .get(client_id)
+            .copied()
     }
 
     pub fn set_staged_upload_ttl(&self, ttl: std::time::Duration) {

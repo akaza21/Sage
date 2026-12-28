@@ -93,6 +93,13 @@ impl Drop for InFlightGuard {
     }
 }
 
+/// What this session sent and received, before SSH packs it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SessionTraffic {
+    pub sent_bytes: u64,
+    pub received_bytes: u64,
+}
+
 pub struct RemoteHostSession {
     inner: Arc<MuxInner>,
     tokio_handle: tokio::runtime::Handle,
@@ -155,6 +162,13 @@ impl RemoteHostSession {
             *rtt_ms = lock(&self.inner.round_trip).map(|time| time.as_millis().max(1) as u32);
         }
         state
+    }
+
+    pub fn traffic(&self) -> SessionTraffic {
+        SessionTraffic {
+            sent_bytes: self.inner.sent_bytes.load(Ordering::Relaxed),
+            received_bytes: self.inner.received_bytes.load(Ordering::Relaxed),
+        }
     }
 
     pub fn watch_connection(&self) -> watch::Receiver<HostConnectionState> {

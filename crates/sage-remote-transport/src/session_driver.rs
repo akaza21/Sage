@@ -8,14 +8,15 @@ use sage_core::sync::lock;
 use sage_host_protocol::codec::{CodecError, FramePartAssembler};
 use sage_host_protocol::event::HostEvent;
 use sage_host_protocol::frame::{
-    CONNECTION_LOST, ClientCapabilities, IDLE_PING_INTERVAL_MS, MAX_UPLOAD_FRAME_BYTES,
-    PING_TIMEOUT_MS, PROTOCOL_VERSION, RpcLane, WireFrame, too_large_to_send,
+    CONNECTION_LOST, ClientCapabilities, MAX_UPLOAD_FRAME_BYTES, PROTOCOL_VERSION, RpcLane,
+    WireFrame, too_large_to_send,
 };
 use sage_host_protocol::route::{HostConnectError, HostConnectionState, RouteKind};
 use sage_host_protocol::rpc::HostRpcError;
 use tokio::sync::mpsc;
 
 use crate::TransportError;
+use crate::heartbeat::{Heartbeat, UNANSWERED_PROBE};
 use crate::session_reattach::spawn_reattach_active_terminals;
 use crate::session_wire::{
     ActiveSenders, MuxInner, SessionConfig, TransportConnector, WireTransportStream,
@@ -27,10 +28,8 @@ const CONTROL_CAP: usize = 64;
 const REPLY_CAP: usize = 64;
 const DATA_CAP: usize = 256;
 const HEALTHY_RESET_SECS: u64 = 30;
-const UNANSWERED_PROBE: Duration = Duration::from_secs(1);
 const FIRST_ROUTE_CHECK: Duration = Duration::from_secs(60);
 const LONGEST_ROUTE_CHECK: Duration = Duration::from_secs(30 * 60);
-const CHECK_LIMIT: Duration = Duration::from_secs(3);
 const FIRST_ACK_LIMIT: Duration = Duration::from_secs(30);
 
 pub(crate) struct HandshakenConn {
@@ -172,7 +171,7 @@ pub(crate) fn activate_connection_channels(
     }
 
     {
-        let mut senders = inner.senders.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut senders = lock(&inner.senders);
         let conn_gen = inner
             .connection_gen
             .fetch_add(1, Ordering::SeqCst)
@@ -310,14 +309,14 @@ async fn drive_active_connection(
                 else => break,
             };
             match writer.write_frame(&frame, allow_48k).await {
-                Ok(()) => {}
+                Ok(sent) => {
+                    inner_writer
+                        .sent_bytes
+                        .fetch_add(sent as u64, Ordering::Relaxed);
+                }
                 Err(TransportError::Codec(CodecError::FrameTooLarge { max_bytes, .. })) => {
                     if let WireFrame::RpcRequest { req_id, .. } = frame
-                        && let Some(tx) = inner_writer
-                            .in_flight
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .remove(&req_id)
+                        && let Some(tx) = lock(&inner_writer.in_flight).remove(&req_id)
                     {
                         let _ = tx.send(Err(HostRpcError::InvalidRequest {
                             message: too_large_to_send(max_bytes),
@@ -331,10 +330,14 @@ async fn drive_active_connection(
 
     let (inbound_tx, mut inbound_rx) =
         mpsc::channel::<Result<Option<WireFrame>, TransportError>>(64);
+    let inner_reader = Arc::clone(inner);
     let _reader_abort = AbortOnDrop(tokio::spawn(async move {
         let mut assembler = FramePartAssembler::new(MAX_UPLOAD_FRAME_BYTES);
         loop {
             let res = reader.read_frame(&mut assembler).await;
+            inner_reader
+                .received_bytes
+                .fetch_add(assembler.take_received_bytes(), Ordering::Relaxed);
             let stop = !matches!(&res, Ok(Some(_)));
             if inbound_tx.send(res).await.is_err() || stop {
                 break;
@@ -364,11 +367,10 @@ async fn drive_active_connection(
                 handle_inbound_frame(inner, &control_tx, frame);
             }
             _ = inner.check_now.notified() => {
-                let _ = control_tx.try_send(heartbeat.probe());
-                heartbeat.answer_by = Some(Instant::now() + CHECK_LIMIT);
+                let _ = control_tx.try_send(heartbeat.check_now());
             }
             _ = inner.request_sent.notified() => {
-                heartbeat.waiting_since.get_or_insert_with(Instant::now);
+                heartbeat.request_sent();
             }
             found = &mut find_better, if better.is_none() => better = Some(found),
             _ = tokio::time::sleep_until(heartbeat.due(is_waiting).into()) => {
@@ -411,61 +413,6 @@ async fn find_better_route(
         if let Ok(conn) = perform_handshake(inner, config, stream).await {
             return conn;
         }
-    }
-}
-
-struct Heartbeat {
-    heard_at: Instant,
-    asked: Option<(u64, Instant)>,
-    waiting_since: Option<Instant>,
-    answer_by: Option<Instant>,
-    nonce: u64,
-}
-
-impl Heartbeat {
-    fn new() -> Self {
-        Self {
-            heard_at: Instant::now(),
-            asked: None,
-            waiting_since: None,
-            answer_by: None,
-            nonce: 0,
-        }
-    }
-
-    fn probe(&mut self) -> WireFrame {
-        self.nonce += 1;
-        self.asked = Some((self.nonce, Instant::now()));
-        WireFrame::Ping { nonce: self.nonce }
-    }
-
-    fn heard(&mut self, frame: &WireFrame) -> Option<Duration> {
-        self.heard_at = Instant::now();
-        self.waiting_since = None;
-        self.answer_by = None;
-        let (asked, at) = self.asked?;
-        matches!(frame, WireFrame::Pong { nonce } if *nonce == asked).then(|| at.elapsed())
-    }
-
-    fn lost_at(&self) -> Instant {
-        let silent = self.heard_at + Duration::from_millis(PING_TIMEOUT_MS);
-        self.answer_by.map_or(silent, |by| by.min(silent))
-    }
-
-    fn is_lost(&self) -> bool {
-        Instant::now() >= self.lost_at()
-    }
-
-    fn due(&self, is_waiting: bool) -> Instant {
-        let pause = if is_waiting {
-            UNANSWERED_PROBE
-        } else {
-            Duration::from_millis(IDLE_PING_INTERVAL_MS)
-        };
-        let asked_at = self.asked.map(|(_, at)| at);
-        let quiet_since = [asked_at, self.waiting_since].into_iter().flatten();
-        let next_probe = quiet_since.fold(self.heard_at, Instant::max) + pause;
-        next_probe.min(self.lost_at())
     }
 }
 

@@ -1,27 +1,22 @@
 //! Headless `sage-host --daemon` server and idle-exit supervisor.
 
-use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::path::PathBuf;
-use std::sync::atomic::AtomicU32;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
 use sage_host_protocol::event::{HostEvent, SequencedHostEvent};
 use sage_host_protocol::id::RemoteServerKind;
 use sage_host_runtime::HostRunMode;
 use sage_host_runtime::local_engine::LocalHostEngine;
-use tokio::sync::{broadcast, watch};
+use tokio::sync::broadcast;
+use tokio::task::JoinHandle;
 
 use crate::daemon_client::handle_client;
-use crate::daemon_queue::{AcceptGate, DaemonState, EventRingBuffer};
+use crate::daemon_queue::DaemonState;
 use crate::ipc::{LocalListener, cleanup_listener_endpoint};
 use crate::lock::{DaemonLock, LockError};
-
-#[path = "tailscale_listener.rs"]
-mod tailscale_listener;
-
-use tailscale_listener::TailscaleLoopbackListener;
+use crate::tailscale_listener::TailscaleLoopbackListener;
 
 #[derive(Debug, Clone)]
 pub struct DaemonConfig {
@@ -55,7 +50,6 @@ pub async fn run_daemon(config: DaemonConfig) -> Result<(), DaemonError> {
         }
         None => None,
     };
-    let tailscale_serve = ts_listener.is_some();
     let engine = Arc::new(LocalHostEngine::open_in(
         config.profile_dir.clone(),
         HostRunMode::Daemon {
@@ -65,37 +59,8 @@ pub async fn run_daemon(config: DaemonConfig) -> Result<(), DaemonError> {
         },
     )?);
 
-    let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
-    let mut rx = engine.subscribe();
-    let initial_seq = engine.event_seq();
-    let state = Arc::new(DaemonState {
-        engine: Arc::clone(&engine),
-        clients: Mutex::new(HashMap::new()),
-        ring: Mutex::new(EventRingBuffer::starting_at(initial_seq)),
-        active_remote_children: AtomicU32::new(0),
-        accept_gate: Mutex::new(AcceptGate::default()),
-        shutdown_tx,
-    });
-
-    let event_pump = tokio::spawn({
-        let state = Arc::clone(&state);
-        async move {
-            loop {
-                match rx.recv().await {
-                    Ok(seq_ev) => dispatch_sequenced_event(&state, seq_ev),
-                    Err(broadcast::error::RecvError::Lagged(_)) => {
-                        let synth = SequencedHostEvent {
-                            event_log_id: state.engine.event_log_id(),
-                            seq: state.engine.event_seq(),
-                            event: HostEvent::Resync,
-                        };
-                        dispatch_sequenced_event(&state, synth);
-                    }
-                    Err(broadcast::error::RecvError::Closed) => break,
-                }
-            }
-        }
-    });
+    let state = DaemonState::new(Arc::clone(&engine), false);
+    let event_pump = spawn_event_pump(&state);
 
     let supervisor = tokio::spawn({
         let state = Arc::clone(&state);
@@ -141,49 +106,7 @@ pub async fn run_daemon(config: DaemonConfig) -> Result<(), DaemonError> {
         }
     });
 
-    loop {
-        if *shutdown_rx.borrow() {
-            break;
-        }
-        tokio::select! {
-            _ = shutdown_rx.changed() => {
-                if *shutdown_rx.borrow() {
-                    break;
-                }
-            }
-            accepted = listener.accept() => {
-                match accepted {
-                    Ok(stream) => {
-                        if let Some(guard) = state.try_begin_handshake() {
-                            let state = Arc::clone(&state);
-                            tokio::spawn(async move {
-                                handle_client(state, stream, tailscale_serve, guard).await;
-                            });
-                        }
-                    }
-                    Err(err) => {
-                        tracing::warn!(%err, "daemon accept failed");
-                        tokio::time::sleep(Duration::from_millis(50)).await;
-                    }
-                }
-            }
-            ts_accepted = accept_optional_ts(ts_listener.as_ref()) => {
-                match ts_accepted {
-                    Ok(stream) => {
-                        if let Some(ts) = ts_listener.as_ref()
-                            && let Some(guard) = state.try_begin_handshake()
-                        {
-                            ts.spawn_connection(stream, Arc::clone(&state), guard);
-                        }
-                    }
-                    Err(err) => {
-                        tracing::warn!(%err, "tailscale loopback accept failed");
-                        tokio::time::sleep(Duration::from_millis(50)).await;
-                    }
-                }
-            }
-        }
-    }
+    accept_clients(&state, &mut listener, ts_listener.as_ref()).await;
 
     supervisor.abort();
     event_pump.abort();
@@ -196,6 +119,79 @@ pub async fn run_daemon(config: DaemonConfig) -> Result<(), DaemonError> {
     Ok(())
 }
 
+pub(crate) fn spawn_event_pump(state: &Arc<DaemonState>) -> JoinHandle<()> {
+    let mut rx = state.engine.subscribe();
+    let state = Arc::clone(state);
+    tokio::spawn(async move {
+        loop {
+            match rx.recv().await {
+                Ok(seq_ev) => dispatch_sequenced_event(&state, seq_ev),
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    let synth = SequencedHostEvent {
+                        event_log_id: state.engine.event_log_id(),
+                        seq: state.engine.event_seq(),
+                        event: HostEvent::Resync,
+                    };
+                    dispatch_sequenced_event(&state, synth);
+                }
+                Err(broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    })
+}
+
+pub(crate) async fn accept_clients(
+    state: &Arc<DaemonState>,
+    local: &mut LocalListener,
+    ts_listener: Option<&TailscaleLoopbackListener>,
+) {
+    let tailscale_serve = ts_listener.is_some();
+    let mut shutdown_rx = state.shutdown_tx.subscribe();
+    loop {
+        if *shutdown_rx.borrow() {
+            break;
+        }
+        tokio::select! {
+            _ = shutdown_rx.changed() => {
+                if *shutdown_rx.borrow() {
+                    break;
+                }
+            }
+            accepted = local.accept() => {
+                match accepted {
+                    Ok(stream) => {
+                        if let Some(guard) = state.try_begin_handshake() {
+                            let state = Arc::clone(state);
+                            tokio::spawn(async move {
+                                handle_client(state, stream, tailscale_serve, guard).await;
+                            });
+                        }
+                    }
+                    Err(err) => {
+                        tracing::warn!(%err, "daemon accept failed");
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
+                }
+            }
+            ts_accepted = accept_optional_ts(ts_listener) => {
+                match ts_accepted {
+                    Ok(stream) => {
+                        if let Some(ts) = ts_listener
+                            && let Some(guard) = state.try_begin_handshake()
+                        {
+                            ts.spawn_connection(stream, Arc::clone(state), guard);
+                        }
+                    }
+                    Err(err) => {
+                        tracing::warn!(%err, "tailscale loopback accept failed");
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
+                }
+            }
+        }
+    }
+}
+
 async fn accept_optional_ts(
     listener: Option<&TailscaleLoopbackListener>,
 ) -> std::io::Result<tokio::net::TcpStream> {
@@ -205,14 +201,21 @@ async fn accept_optional_ts(
     }
 }
 
-fn write_tailscale_addr_file(profile_dir: &std::path::Path, addr: SocketAddr) {
-    let path = profile_dir.join("run").join("tailscale-loopback.addr");
-    let _ = std::fs::write(path, addr.to_string());
+fn tailscale_addr_file(profile_dir: &Path) -> PathBuf {
+    profile_dir.join("run").join("tailscale-loopback.addr")
 }
 
-fn cleanup_tailscale_addr_file(profile_dir: &std::path::Path) {
-    let path = profile_dir.join("run").join("tailscale-loopback.addr");
-    let _ = std::fs::remove_file(path);
+pub(crate) fn write_tailscale_addr_file(profile_dir: &Path, addr: SocketAddr) {
+    let _ = std::fs::write(tailscale_addr_file(profile_dir), addr.to_string());
+}
+
+pub(crate) fn last_tailscale_addr(profile_dir: &Path) -> Option<SocketAddr> {
+    let written = std::fs::read_to_string(tailscale_addr_file(profile_dir)).ok()?;
+    written.trim().parse().ok()
+}
+
+fn cleanup_tailscale_addr_file(profile_dir: &Path) {
+    let _ = std::fs::remove_file(tailscale_addr_file(profile_dir));
 }
 
 fn dispatch_sequenced_event(state: &DaemonState, seq_ev: SequencedHostEvent) {

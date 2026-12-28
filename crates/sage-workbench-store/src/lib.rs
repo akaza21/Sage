@@ -133,6 +133,7 @@ pub use settings_store::pull_requests::{
 pub use settings_store::remote_hosts::{
     IdleShutdownPolicy, MAX_REMOTE_HOSTS, RemoteHostArch, RemoteHostOsKind, RemoteHostRecord,
     RemoteHostRoute, RemoteHostSshTarget, RemoteHostSummaryCache, RemoteHostsPreferences,
+    SharingPreferences,
 };
 pub use settings_store::review_snapshots::{
     ChangeAuthorship, ChangeSinceLastReview, CurrentReviewFileState, MAX_REVIEW_CHECKPOINTS,

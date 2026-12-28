@@ -7,10 +7,13 @@ pub mod daemon_queue;
 mod daemon_rpc;
 mod daemon_tunnels;
 mod daemon_wire;
+mod device_access;
 pub mod ipc;
 pub mod lock;
 pub mod pair;
+pub mod share;
 pub mod stdio_proxy;
+mod tailscale_listener;
 
 use std::path::PathBuf;
 

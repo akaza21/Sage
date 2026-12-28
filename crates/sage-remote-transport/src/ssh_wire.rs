@@ -55,17 +55,20 @@ pub async fn write_ssh_wire_frame<W: AsyncWrite + Unpin>(
     writer: &mut W,
     frame: &WireFrame,
     allow_48k_parts: bool,
-) -> Result<(), TransportError> {
+) -> Result<usize, TransportError> {
     let json = encode_frame(frame)?;
+    let mut sent = 0;
     if allow_48k_parts && json.len() > SOCKET_FRAME_PART_BYTES {
         for part in split_frame_parts(&json)? {
             write_raw_packet(writer, &part).await?;
+            sent += part.len();
         }
     } else {
         write_raw_packet(writer, json.as_bytes()).await?;
+        sent = json.len();
     }
     writer.flush().await?;
-    Ok(())
+    Ok(sent)
 }
 
 async fn write_raw_packet<W: AsyncWrite + Unpin>(

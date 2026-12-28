@@ -1225,16 +1225,21 @@ fn large_chat_page_unicast_seq_and_quiet_pty_detach_contract() {
             read
         };
         let mut held = serde_json::Value::Null;
-        let whole = read_changes(20, None).await;
-        whole.changes.apply(&mut held).unwrap();
-        let answer: HostResponse = serde_json::from_value(held.clone()).unwrap();
-        assert_eq!(answer, HostResponse::Bootstrap(boot.clone()));
-        let same = read_changes(21, Some(whole.version)).await;
-        assert_eq!(
-            serde_json::to_value(&same.changes).unwrap(),
-            serde_json::json!([])
-        );
-        let unknown = read_changes(22, Some(whole.version)).await;
+        let mut version = None;
+        for req_id in 20.. {
+            let read = read_changes(req_id, version).await;
+            let changes = serde_json::to_value(&read.changes).unwrap();
+            if version.is_some() && changes == serde_json::json!([]) {
+                break;
+            }
+            read.changes.apply(&mut held).unwrap();
+            version = Some(read.version);
+        }
+        let fresh = read_changes(10, None).await;
+        let mut whole = serde_json::Value::Null;
+        fresh.changes.apply(&mut whole).unwrap();
+        assert_eq!(held, whole);
+        let unknown = read_changes(11, version).await;
         unknown.changes.apply(&mut serde_json::Value::Null).unwrap();
         let pid = boot
             .unscoped_chats

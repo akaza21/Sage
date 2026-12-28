@@ -46,9 +46,25 @@ pub(crate) struct DaemonState {
     pub(crate) active_remote_children: AtomicU32,
     pub(crate) accept_gate: Mutex<AcceptGate>,
     pub(crate) shutdown_tx: watch::Sender<bool>,
+    pub(crate) runs_in_app: bool,
+    pub(crate) pairings_changed: watch::Sender<()>,
 }
 
 impl DaemonState {
+    pub(crate) fn new(engine: Arc<LocalHostEngine>, runs_in_app: bool) -> Arc<Self> {
+        let latest_seq = engine.event_seq();
+        Arc::new(Self {
+            engine,
+            clients: Mutex::new(HashMap::new()),
+            ring: Mutex::new(EventRingBuffer::starting_at(latest_seq)),
+            active_remote_children: AtomicU32::new(0),
+            accept_gate: Mutex::new(AcceptGate::default()),
+            shutdown_tx: watch::Sender::new(false),
+            runs_in_app,
+            pairings_changed: watch::Sender::new(()),
+        })
+    }
+
     pub(crate) fn connected_client_count(&self) -> u32 {
         let guard = self.clients.lock().unwrap_or_else(PoisonError::into_inner);
         u32::try_from(guard.len()).unwrap_or(u32::MAX)

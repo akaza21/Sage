@@ -1,6 +1,7 @@
 //! Client stream handling (local IPC + Tailscale loopback WS) and daemon RPC execution.
 
 use std::collections::HashMap;
+use std::pin::pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, PoisonError};
 
@@ -39,6 +40,7 @@ pub(crate) async fn handle_client(
         ClientWriter::<tokio::net::TcpStream>::Local(w),
         tailscale_serve,
         handshake_guard,
+        std::future::pending(),
     )
     .await;
 }
@@ -46,8 +48,8 @@ pub(crate) async fn handle_client(
 pub(crate) async fn handle_ws_client<S>(
     state: Arc<DaemonState>,
     ws: WebSocketStream<S>,
-    tailscale_serve: bool,
     handshake_guard: HandshakeGuard,
+    until: impl Future<Output = ()>,
 ) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -56,8 +58,9 @@ pub(crate) async fn handle_ws_client<S>(
         state,
         ClientReader::Ws(r),
         ClientWriter::Ws(w),
-        tailscale_serve,
+        true,
         handshake_guard,
+        until,
     )
     .await;
 }
@@ -68,6 +71,7 @@ async fn serve_client<S>(
     mut writer: ClientWriter<S>,
     tailscale_serve: bool,
     handshake_guard: HandshakeGuard,
+    until: impl Future<Output = ()>,
 ) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -205,6 +209,8 @@ async fn serve_client<S>(
     let in_flight: InFlightRpcs = Arc::new(std::sync::Mutex::new(HashMap::new()));
     let tunnels = Arc::new(ClientTunnels::new());
     let mut next_rpc_seq = 1_u64;
+    let mut shutdown_rx = state.shutdown_tx.subscribe();
+    let mut until = pin!(until);
 
     loop {
         let frame = tokio::select! {
@@ -213,6 +219,8 @@ async fn serve_client<S>(
                 _ => break,
             },
             _ = writer_closed_rx.changed() => break,
+            _ = shutdown_rx.changed() => break,
+            () = &mut until => break,
         };
         match frame {
             WireFrame::Ping { nonce } => {

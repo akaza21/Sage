@@ -97,7 +97,7 @@ impl LocalHostEngine {
                 Ok(HostResponse::ThreadMembers(wire))
             }
             HostRequest::SetMaxAccessMode { max_access_mode } => {
-                self.set_max_access_mode(max_access_mode);
+                self.limit_access_of(client_id, max_access_mode);
                 Ok(HostResponse::Ack)
             }
             HostRequest::CreateProject { folder } => {
@@ -313,10 +313,10 @@ impl LocalHostEngine {
                 Ok(HostResponse::TerminalOp(self.handle_terminal_op(op).await?))
             }
             HostRequest::SessionOp(op) => {
-                let engine = Arc::clone(self);
+                let (engine, client_id) = (Arc::clone(self), client_id.to_owned());
                 let resp = self
                     .tokio_handle()
-                    .spawn_blocking(move || engine.handle_session_op(op))
+                    .spawn_blocking(move || engine.handle_session_op(&client_id, op))
                     .await
                     .map_err(|e| HostRpcError::InvalidRequest {
                         message: format!("session task failed: {e}"),
@@ -381,6 +381,7 @@ impl LocalHostEngine {
             active_ptys: self.active_pty_count(),
             uptime_secs: self.uptime_secs(),
             idle_exit_secs: self.idle_exit_secs(),
+            memory_bytes: sage_resource_monitor::sum_rss_bytes_for_pids(&[std::process::id()]),
         }
     }
 }

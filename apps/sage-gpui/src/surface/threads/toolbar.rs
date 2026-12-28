@@ -6,20 +6,20 @@ use gpui::{
 use gpui_component::{Icon, IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
+use super::super::host_filter::{HostFiltered as _, bar_button, filter_button};
 use super::super::page::search_field;
 use super::super::row_list::ListPage as _;
 use super::ThreadsPage;
 use super::board::Grouping;
-use super::filter::{HostFilter, ProjectFilter, ThreadFilter};
+use super::filter::{ProjectFilter, ThreadFilter};
 use super::layout::Layout;
-use super::menus::{GROUPING, HOSTS, MARK_ALL_DONE, ORDER, PROJECTS};
+use super::menus::{GROUPING, MARK_ALL_DONE, ORDER, PROJECTS};
 use super::order::order_label;
 use crate::popover::{BoundsCell, bounds_tracker};
 use crate::shell::{MarkAllDone, OpenChatSearch, keys_of};
 use crate::theme::{SagePalette, ui_px};
-use crate::ui::host_icon_for;
 use crate::ui::{
-    KeyboardStop as _, Labeled as _, Named as _, ReadAsDisabled as _, action_button, icon_button,
+    KeyboardStop as _, Labeled as _, ReadAsDisabled as _, action_button, icon_button,
     segmented_bar, tinted_icon, words,
 };
 
@@ -42,11 +42,11 @@ impl ThreadsPage {
                     .font_weight(FontWeight::SEMIBOLD),
             )
             .child(
-                render_menu_button(
+                filter_button(
                     "threads-saved-views",
                     AssetIcon::Layers,
                     "Saved views".into(),
-                    layout,
+                    layout == Layout::Narrow,
                     palette,
                 )
                 .aria_label("Saved views")
@@ -106,8 +106,7 @@ impl ThreadsPage {
         palette: SagePalette,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
-        let has_hosts =
-            !self.state.read(cx).hosts.records.is_empty() || self.host != HostFilter::All;
+        let has_hosts = self.host.shown.is_offered(self.state.read(cx));
         let extra_menus = usize::from(self.board.shown) + usize::from(has_hosts);
         let is_tight = layout == Layout::Narrow || (layout == Layout::Mid && extra_menus > 0);
         let layout = if layout == Layout::Mid && extra_menus > 1 {
@@ -170,8 +169,9 @@ impl ThreadsPage {
             .when(self.board.shown, |filters| {
                 let name = self.board.grouping.as_str();
                 let (id, icon) = ("threads-grouping", AssetIcon::Columns2);
-                let button = render_menu_button(id, icon, name.into(), layout, palette)
-                    .aria_label(format!("Columns: {name}"));
+                let button =
+                    filter_button(id, icon, name.into(), layout == Layout::Narrow, palette)
+                        .aria_label(format!("Columns: {name}"));
                 filters.child(opens_menu(button, GROUPING, &self.grouping_button, cx))
             })
             .child({
@@ -187,37 +187,31 @@ impl ThreadsPage {
                     (order, format!("Sorted by {}", order.to_lowercase()))
                 };
                 let (id, icon) = ("threads-order", AssetIcon::ListFilter);
-                let button = render_menu_button(id, icon, name.into(), layout, palette)
-                    .when(self.has_pull_request || is_grouped, |button| {
-                        button.text_color(palette.text_primary)
-                    })
-                    .aria_label(label);
+                let button =
+                    filter_button(id, icon, name.into(), layout == Layout::Narrow, palette)
+                        .when(self.has_pull_request || is_grouped, |button| {
+                            button.text_color(palette.text_primary)
+                        })
+                        .aria_label(label);
                 opens_menu(button, ORDER, &self.order_button, cx)
             })
             .child({
                 let name = self.table.project_name(&self.project);
                 let (icon, label) = (AssetIcon::Folder, format!("Project: {name}"));
-                let button = render_menu_button("threads-project", icon, name, layout, palette)
-                    .when(self.project != ProjectFilter::All, |button| {
-                        button.text_color(palette.text_primary)
-                    })
-                    .aria_label(label);
+                let button = filter_button(
+                    "threads-project",
+                    icon,
+                    name,
+                    layout == Layout::Narrow,
+                    palette,
+                )
+                .when(self.project != ProjectFilter::All, |button| {
+                    button.text_color(palette.text_primary)
+                })
+                .aria_label(label);
                 opens_menu(button, PROJECTS, &self.project_button, cx)
             })
-            .when(has_hosts, |filters| {
-                let name = self.table.host_filter_name(&self.host);
-                let label = format!("Computer: {name}");
-                let icon = match self.host {
-                    HostFilter::All => AssetIcon::Network,
-                    HostFilter::Host(ref h) => host_icon_for(h),
-                };
-                let button = render_menu_button("threads-host", icon, name, layout, palette)
-                    .when(self.host != HostFilter::All, |button| {
-                        button.text_color(palette.text_primary)
-                    })
-                    .aria_label(label);
-                filters.child(opens_menu(button, HOSTS, &self.host_button, cx))
-            })
+            .children(self.render_host_button(layout == Layout::Narrow, cx))
             .child(
                 render_icon_button(
                     "threads-collapse-all",
@@ -362,38 +356,6 @@ fn render_icon_button(
         .tab_index(0)
         .keyboard_outline(&palette)
         .hover(move |style| style.bg(palette.row_hover))
-}
-
-fn bar_button(id: impl Into<SharedString>, palette: SagePalette) -> Stateful<Div> {
-    h_flex()
-        .named(id)
-        .role(Role::Button)
-        .tab_index(0)
-        .h(px(30.0))
-        .gap(px(7.0))
-        .flex_shrink_0()
-        .rounded(px(7.0))
-        .keyboard_outline(&palette)
-        .cursor_pointer()
-        .text_size(ui_px(12.5))
-        .text_color(palette.text_secondary)
-}
-fn render_menu_button(
-    id: &'static str,
-    icon: AssetIcon,
-    name: SharedString,
-    layout: Layout,
-    palette: SagePalette,
-) -> Stateful<Div> {
-    bar_button(id, palette)
-        .relative()
-        .px(px(9.0))
-        .hover(move |style| style.bg(palette.row_hover))
-        .child(Icon::new(icon).size(px(13.0)))
-        .when(layout != Layout::Narrow, |button| {
-            button.child(div().max_w(px(180.0)).truncate().child(name))
-        })
-        .child(Icon::new(IconName::ChevronDown).size(px(12.0)))
 }
 
 fn opens_menu(

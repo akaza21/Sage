@@ -30,6 +30,7 @@ use sage_remote_transport::ssh_transport::{
     make_control_socket_path,
 };
 use sage_remote_transport::tailscale_discovery::parse_tailscale_status_json;
+use sage_remote_transport::tailscale_serve::{RouteHolder, parse_route_holder};
 use sage_remote_transport::tailscale_transport::{
     CredentialStore, PairedHostCredential, TailscaleWssTransport, TlsClientOptions,
     enforce_wss_url, mint_ws_ticket, pair_with_host, upload_prompt_attachment,
@@ -860,5 +861,47 @@ fn stdin_install_script_preserves_multimegabyte_payload_with_sh_and_dash_and_rep
             "--make-way\n--make-way --new-build\n"
         );
         let _ = std::fs::remove_dir_all(&home);
+    }
+}
+
+#[test]
+fn a_tailnet_port_of_another_app_is_never_taken_over() {
+    let web = |port: u16, handlers: &str| {
+        format!(
+            r#"{{"TCP":{{"{port}":{{"HTTPS":true}}}},"Web":{{"box.ts.net:{port}":{{"Handlers":{handlers}}}}}}}"#
+        )
+    };
+    let root = |proxy: &str| web(443, &format!(r#"{{"/":{{"Proxy":"{proxy}"}}}}"#));
+    let ours = root("http://127.0.0.1:5000");
+    let funnel = ours.replacen('{', r#"{"AllowFunnel":{"box.ts.net:443":true},"#, 1);
+    let cases = [
+        ("{}".to_owned(), RouteHolder::Nobody),
+        (web(8443, r#"{"/":{"Text":"hi"}}"#), RouteHolder::Nobody),
+        (ours.clone(), RouteHolder::Ours),
+        (
+            root("http://localhost:6000"),
+            RouteHolder::LoopbackPort(6000),
+        ),
+        (root("http://10.0.0.2:5000"), RouteHolder::AnotherApp),
+        (
+            web(
+                443,
+                r#"{"/":{"Proxy":"http://127.0.0.1:5000"},"/a":{"Text":"hi"}}"#,
+            ),
+            RouteHolder::AnotherApp,
+        ),
+        (
+            r#"{"TCP":{"443":{"TCPForward":"127.0.0.1:22"}}}"#.to_owned(),
+            RouteHolder::AnotherApp,
+        ),
+        (
+            format!(r#"{{"Foreground":{{"session":{ours}}}}}"#),
+            RouteHolder::AnotherApp,
+        ),
+        (funnel, RouteHolder::AnotherApp),
+    ];
+    for (status, holder) in cases {
+        let read = parse_route_holder(status.as_bytes(), 443, 5000).unwrap();
+        assert_eq!(read, holder, "{status}");
     }
 }

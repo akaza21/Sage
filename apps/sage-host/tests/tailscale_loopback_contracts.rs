@@ -3,6 +3,7 @@
 //! 2. Forged `Tailscale-User-Login` + missing/wrong paired token returns `401 Unauthorized`.
 //! 3. `capabilities.tailscale_serve == true` when enabled, and full TLS `pair_with_host` +
 //!    `upload_prompt_attachment` + `TailscaleWssTransport` + `RemoteHostSession` RPC works.
+//! 4. An open app shares its own engine: over SSH and paired, until the device is removed.
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -14,12 +15,14 @@ use std::time::{Duration, Instant};
 use rcgen::generate_simple_self_signed;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use sage_host::ipc::{connect_local, read_wire_frame, write_wire_frame};
-use sage_host::pair::create_pairing_code;
+use sage_host::pair::{create_pairing_code, paired_devices};
+use sage_host::share::SharedComputer;
 use sage_host_protocol::codec::FramePartAssembler;
 use sage_host_protocol::frame::{ClientCapabilities, PROTOCOL_VERSION, WireFrame};
 use sage_host_protocol::route::{HostConnectError, RouteKind};
 use sage_host_protocol::rpc::{HostRequest, HostResponse};
-use sage_host_runtime::backend::HostBackend;
+use sage_host_runtime::backend::{HostBackend, HostRunMode};
+use sage_host_runtime::local_engine::LocalHostEngine;
 use sage_remote_transport::TransportError;
 use sage_remote_transport::session_mux::{RemoteHostSession, SessionConfig};
 use sage_remote_transport::session_wire::{TransportConnector, WireTransportStream};
@@ -340,4 +343,80 @@ fn tailscale_loopback_rejects_non_loopback_bind_header_spoof_and_serves_wss_rpc(
     assert!(stop.success());
     let exit = daemon.wait().unwrap();
     assert!(exit.success());
+}
+
+#[test]
+fn an_open_app_is_shared_until_the_device_is_removed() {
+    let dir = TempDir::new("shared");
+    let profile = dir.0.join("profile");
+    let engine = LocalHostEngine::open_in(profile.clone(), HostRunMode::InProcess).unwrap();
+    let engine = Arc::new(engine);
+    let host_id = engine.host_instance_id();
+
+    let rt = Builder::new_multi_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let shared = SharedComputer::start(Arc::clone(&engine)).await.unwrap();
+        let port = shared.local_port();
+        assert!(sage_host::control::query_status(&profile).await.is_ok());
+
+        let upstream = SocketAddr::from(([127, 0, 0, 1], port));
+        let (tls_addr, roots) = spawn_tls_bridge(upstream, "peer.tailnet.ts.net");
+        let tls = TlsClientOptions {
+            custom_roots: Some(roots),
+            connect_addr: Some(tls_addr),
+        };
+        let wss_url = format!("wss://peer.tailnet.ts.net:{}", tls_addr.port());
+        let credentials = CredentialStore::in_dir(dir.0.join("creds"));
+        let code = create_pairing_code(&profile).unwrap();
+        assert!(code.can_pair(&[]));
+        let paired = pair_with_host(&wss_url, &code.code, "laptop", &credentials, &tls)
+            .await
+            .unwrap();
+        let devices = paired_devices(&profile).unwrap();
+        assert_eq!(devices[0].label, "laptop");
+        assert!(!code.can_pair(&devices));
+
+        let connect = || {
+            RemoteHostSession::connect_once(
+                Arc::new(WssConnector {
+                    wss_url: wss_url.clone(),
+                    token: paired.token.clone(),
+                    tls: tls.clone(),
+                }),
+                SessionConfig {
+                    client_id: "laptop".into(),
+                    client_version: "0.1.0".into(),
+                    expected_host_id: Some(host_id),
+                    auth_proof: None,
+                },
+            )
+        };
+        let session = connect().await.unwrap();
+        let status = session.call("laptop", HostRequest::HostStatus).await;
+        assert!(matches!(status, Ok(HostResponse::HostStatus(_))));
+        assert!(
+            sage_host::control::request_stop(&profile, false)
+                .await
+                .is_err()
+        );
+
+        shared.forget_device(&devices[0].token_sha256).unwrap();
+        let ending = async {
+            let status = || session.call("laptop", HostRequest::HostStatus);
+            while status().await.is_ok() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), ending)
+            .await
+            .expect("the open connection ends");
+        assert!(connect().await.is_err());
+
+        shared.stop().await;
+        assert!(sage_host::control::query_status(&profile).await.is_err());
+        let again = SharedComputer::start(Arc::clone(&engine)).await.unwrap();
+        assert_eq!(again.local_port(), port);
+        again.stop().await;
+    });
+    drop(rt);
 }

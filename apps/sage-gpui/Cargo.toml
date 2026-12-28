@@ -39,6 +39,7 @@ sage-domain.workspace = true
 sage-editor.workspace = true
 sage-git.workspace = true
 sage-harness-catalog.workspace = true
+sage-host.workspace = true
 sage-host-protocol.workspace = true
 sage-host-runtime.workspace = true
 sage-lsp.workspace = true

@@ -162,6 +162,7 @@ pub struct FramePartAssembler {
     max_bytes: usize,
     in_progress: bool,
     buffer: Vec<u8>,
+    received_bytes: u64,
 }
 
 impl Default for FramePartAssembler {
@@ -176,7 +177,12 @@ impl FramePartAssembler {
             max_bytes,
             in_progress: false,
             buffer: Vec::new(),
+            received_bytes: 0,
         }
+    }
+
+    pub fn take_received_bytes(&mut self) -> u64 {
+        std::mem::take(&mut self.received_bytes)
     }
 
     pub fn is_in_progress(&self) -> bool {
@@ -189,6 +195,7 @@ impl FramePartAssembler {
     }
 
     pub fn push_part(&mut self, part: &[u8]) -> Result<Option<Vec<u8>>, CodecError> {
+        self.received_bytes += part.len() as u64;
         if part.is_empty() {
             self.reset();
             return Err(CodecError::EmptyFrame);

@@ -61,6 +61,8 @@ pub(crate) struct MuxInner {
     pub(crate) round_trip: Mutex<Option<Duration>>,
     pub(crate) kept_answers: KeptAnswers,
     pub(crate) reconnect_now: Notify,
+    pub(crate) sent_bytes: AtomicU64,
+    pub(crate) received_bytes: AtomicU64,
     pub(crate) closed: AtomicBool,
     pub(crate) access_limit: Mutex<Option<HostRequest>>,
 }
@@ -92,6 +94,8 @@ impl MuxInner {
             round_trip: Mutex::new(None),
             kept_answers: KeptAnswers::default(),
             reconnect_now: Notify::new(),
+            sent_bytes: AtomicU64::new(0),
+            received_bytes: AtomicU64::new(0),
             closed: AtomicBool::new(false),
             access_limit: Mutex::new(None),
         })
@@ -146,7 +150,7 @@ pub trait FrameWriter: Send {
         &'a mut self,
         frame: &'a WireFrame,
         allow_48k_parts: bool,
-    ) -> BoxFuture<'a, Result<(), TransportError>>;
+    ) -> BoxFuture<'a, Result<usize, TransportError>>;
 }
 
 pub struct LengthPrefixedReader<R>(pub R);
@@ -166,7 +170,7 @@ impl<W: AsyncWrite + Unpin + Send> FrameWriter for LengthPrefixedWriter<W> {
         &'a mut self,
         frame: &'a WireFrame,
         allow_48k_parts: bool,
-    ) -> BoxFuture<'a, Result<(), TransportError>> {
+    ) -> BoxFuture<'a, Result<usize, TransportError>> {
         Box::pin(write_ssh_wire_frame(&mut self.0, frame, allow_48k_parts))
     }
 }

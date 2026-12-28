@@ -24,7 +24,7 @@ pub enum PairError {
     Json(#[from] serde_json::Error),
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PairedClientEntry {
     pub label: String,
@@ -37,6 +37,14 @@ pub struct PairedClientEntry {
 pub struct PendingPairingCode {
     pub code: String,
     pub expires_at_ms: i64,
+}
+
+impl PendingPairingCode {
+    pub fn can_pair(&self, devices: &[PairedClientEntry]) -> bool {
+        let made_at = self.expires_at_ms - PAIRING_TTL_MILLIS;
+        let is_used = devices.iter().any(|device| device.created_at_ms > made_at);
+        !is_used && self.expires_at_ms > sage_core::time::now_millis()
+    }
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -147,6 +155,25 @@ pub fn verify_paired_token(profile_dir: &Path, token: &str) -> bool {
         .any(|c| constant_time_eq(c.token_sha256.as_bytes(), candidate.as_bytes()))
 }
 
+pub fn paired_devices(profile_dir: &Path) -> Result<Vec<PairedClientEntry>, PairError> {
+    let _guard = PAIRED_STORE_LOCK
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    Ok(load_paired_file(&paired_clients_path(profile_dir))?.clients)
+}
+
+pub fn forget_paired_device(profile_dir: &Path, token_sha256: &str) -> Result<(), PairError> {
+    let _guard = PAIRED_STORE_LOCK
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let path = paired_clients_path(profile_dir);
+    let mut file_data = load_paired_file(&path)?;
+    file_data
+        .clients
+        .retain(|client| client.token_sha256 != token_sha256);
+    save_paired_file(&path, &file_data)
+}
+
 fn paired_clients_path(profile_dir: &Path) -> PathBuf {
     profile_dir.join("paired-clients.json")
 }
@@ -202,7 +229,7 @@ fn save_paired_file(path: &Path, data: &PairedClientsFile) -> Result<(), PairErr
     Ok(())
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     let mut out = String::with_capacity(64);
     for byte in digest {
