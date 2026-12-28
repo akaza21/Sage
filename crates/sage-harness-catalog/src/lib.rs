@@ -20,6 +20,7 @@ use published_releases::PublishedReleases;
 use sage_acp_service::BindingRegistry;
 use sage_domain::harness::HarnessInstallState;
 
+pub use catalog_definition::is_below;
 pub use draft_commands::record_draft_commands;
 pub use updates::{PublishedRelease, UpdateSource, published_releases, update_sources};
 

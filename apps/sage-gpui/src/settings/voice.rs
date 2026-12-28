@@ -158,11 +158,18 @@ pub(super) fn download_label(voice: &VoiceUiState) -> Option<&'static str> {
 
 pub(super) fn download_progress(voice: &VoiceUiState) -> (f32, String) {
     let Some(progress) = &voice.progress else {
-        return (0.02, "Preparing verified HTTPS download…".to_owned());
+        let label = match voice.is_cancelling {
+            true => "Cancelling…",
+            false => "Preparing verified HTTPS download…",
+        };
+        return (0.02, label.to_owned());
     };
     let (done, total) = (progress.bytes_downloaded, progress.total_bytes);
     let ratio = (total > 0).then(|| (done as f64 / total as f64).clamp(0.0, 1.0) as f32);
     let file = progress.current_file.as_deref().unwrap_or("voice model");
+    if voice.is_cancelling {
+        return (ratio.unwrap_or(1.0), "Cancelling…".to_owned());
+    }
     if let Some(message) = &progress.message {
         return (ratio.unwrap_or(1.0), message.clone());
     }
@@ -178,7 +185,10 @@ pub(super) fn start_download(state: &Entity<WorkbenchState>, model: VoiceModel, 
     state.update(cx, |state, cx| {
         state.voice_state.error = None;
         match state.runtime.start_voice_download(model) {
-            Ok(()) => state.voice_state.downloading = Some(model),
+            Ok(()) => {
+                state.voice_state.downloading = Some(model);
+                state.voice_state.is_cancelling = false;
+            }
             Err(err) => state.push_toast(err, true),
         }
         cx.notify();
@@ -188,10 +198,8 @@ pub(super) fn start_download(state: &Entity<WorkbenchState>, model: VoiceModel, 
 pub(super) fn cancel_download(state: &Entity<WorkbenchState>, cx: &mut App) {
     state.update(cx, |state, cx| {
         state.runtime.cancel_voice_download();
-        if let Some(progress) = &mut state.voice_state.progress {
-            progress.message = Some("Cancelling…".to_owned());
-            cx.notify();
-        }
+        state.voice_state.is_cancelling = true;
+        cx.notify();
     });
 }
 

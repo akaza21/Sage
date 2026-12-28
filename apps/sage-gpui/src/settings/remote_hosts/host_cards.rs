@@ -305,6 +305,7 @@ fn render_host_card(
                 .child(render_routes_row(idx, rec, &state, p, &mono, cx))
                 .child(render_policies_row(idx, rec, p, cx))
                 .child(render_daemon_controls_row(
+                    view,
                     idx,
                     &rec.host_id,
                     is_connected,

@@ -2,7 +2,7 @@ use gpui::{
     AnyElement, App, ClickEvent, Context, Div, Hsla, IntoElement, ParentElement, SharedString,
     Stateful, Styled, Window, div, prelude::FluentBuilder, px,
 };
-use gpui_component::{IconName, Sizable as _, h_flex, input::Input, v_flex};
+use gpui_component::{IconName, Sizable as _, StyledExt as _, h_flex, input::Input, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use super::SettingsView;
@@ -235,4 +235,10 @@ pub(super) fn copy_button(
         copy_and_toast(&view.state, text.clone(), told, cx);
     });
     action_button(id, label, IconName::Copy, false, palette, copy)
+}
+
+pub(super) fn drawer_title(text: impl IntoElement, palette: SagePalette) -> Div {
+    muted_text(px(12.5), text, palette)
+        .font_medium()
+        .text_color(palette.text_primary)
 }

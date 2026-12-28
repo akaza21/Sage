@@ -266,7 +266,11 @@ impl LocalHostEngine {
                         files,
                         truncated,
                     ),
-                    Outcome::Superseded => (Vec::new(), 0, false),
+                    Outcome::Superseded => {
+                        return Err(HostRpcError::HostBusy {
+                            message: "another search replaced this one".into(),
+                        });
+                    }
                 };
                 Ok(WorkspaceOpResponse::FoundFiles {
                     results,

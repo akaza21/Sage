@@ -2,7 +2,7 @@ use sage_acp_core::ReleaseVersion;
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_domain::harness::{HarnessDefinition, HarnessTransport, HarnessUnavailableReason};
 
-pub(crate) fn is_below(version: Option<&str>, minimum: &str) -> bool {
+pub fn is_below(version: Option<&str>, minimum: &str) -> bool {
     version
         .and_then(ReleaseVersion::parse)
         .zip(ReleaseVersion::parse(minimum))

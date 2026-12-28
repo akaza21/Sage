@@ -10,6 +10,7 @@ use sage_core::error::{AppError, AppResult};
 use sage_host_protocol::event::HostEvent;
 use sage_host_protocol::rpc::{HarnessLogin, LoginCode};
 
+use crate::harness_discovery::check_version_can_sign_in;
 use crate::harness_login::{RunningLogin, TOO_LATE, login_way};
 use crate::local_engine::LocalHostEngine;
 
@@ -29,6 +30,7 @@ impl LocalHostEngine {
                 "This agent can only be signed in with the terminal.".into(),
             ));
         };
+        check_version_can_sign_in(&harness)?;
         let program = match harness_id {
             "claude-code" => self.inner.harnesses.claude_cli_path(),
             _ => harness.resolved_path.map(PathBuf::from),

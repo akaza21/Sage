@@ -7,7 +7,7 @@ use gpui::{
     div, prelude::FluentBuilder, px,
 };
 use gpui_component::{
-    Icon, IconName, Sizable as _, StyledExt as _, h_flex,
+    Icon, IconName, Sizable as _, h_flex,
     input::{Input, InputState},
     v_flex,
 };
@@ -16,7 +16,7 @@ use sage_domain::harness::HarnessDefinition;
 use super::SettingsView;
 use super::harness_access::render_harness_access;
 use super::harness_readiness::format_unavailable_reason;
-use super::rows::{buttons, copy_button, error_text, input_well, muted_text};
+use super::rows::{buttons, copy_button, drawer_title, error_text, input_well, muted_text};
 use super::ui::{action_button, divider, meta_kv};
 use crate::loading::busy_button;
 use crate::theme::SagePalette;
@@ -252,12 +252,6 @@ fn save_and_reset(
         )
     });
     [save].into_iter().chain(reset).collect()
-}
-
-pub(super) fn drawer_title(text: impl IntoElement, palette: SagePalette) -> Div {
-    muted_text(px(12.5), text, palette)
-        .font_medium()
-        .text_color(palette.text_primary)
 }
 
 fn command_row(

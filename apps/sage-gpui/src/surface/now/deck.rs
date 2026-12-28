@@ -370,10 +370,10 @@ impl NowPage {
                                 page.bring_to_front(&key, window, cx);
                             }))
                             .child(item.thread().status.icon(palette))
-                            .child(div().min_w_0().truncate().child(headline))
+                            .child(div().flex_1().min_w_0().truncate().child(headline))
                             .child(
                                 title_and_place(item.thread(), palette)
-                                    .ml_auto()
+                                    .flex_shrink_0()
                                     .max_w(relative(0.5)),
                             )
                     }))

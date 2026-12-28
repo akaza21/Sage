@@ -1895,8 +1895,16 @@ fn a_file_that_turns_binary_says_so_until_it_is_text_again(cx: &mut TestAppConte
     let says_so = |vcx: &mut VisualTestContext| vcx.debug_bounds("code-save-as").is_some();
     write(&mut vcx, b"a\0b");
     assert!(says_so(&mut vcx), "with the text of the file");
+    let file = fs::File::options().write(true).open(repo.join("notes.txt"));
+    let file = file.unwrap();
+    let as_before = file.metadata().unwrap().modified().unwrap();
+    fs::write(repo.join("notes.txt"), "one").unwrap();
+    file.set_modified(as_before).unwrap();
+    let again = vcx.debug_bounds("code-read-again").expect("Try Again");
+    vcx.simulate_click(again.center(), gpui::Modifiers::none());
+    let_disk_work_end(&mut vcx);
+    assert!(!says_so(&mut vcx), "readable again, with the same time");
     write(&mut vcx, b"one\n");
-    assert!(!says_so(&mut vcx));
 
     vcx.simulate_keystrokes("secondary-home x");
     write(&mut vcx, b"a\0bc");

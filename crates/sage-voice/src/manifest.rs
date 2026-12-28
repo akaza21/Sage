@@ -174,8 +174,20 @@ impl VoicePaths {
     }
 
     pub fn has_own_files(&self, model: &VoiceModel) -> bool {
+        self.has_model_files(model)
+            || self.has_engine_files() && !VOICE_MODELS.iter().any(|it| self.has_model_files(it))
+    }
+
+    pub(crate) fn has_model_files(&self, model: &VoiceModel) -> bool {
         let mut files = model.files.iter();
         self.model_dir(model).exists() || files.any(|file| self.part_path(file).exists())
+    }
+
+    fn has_engine_files(&self) -> bool {
+        current_ort_runtime_spec().is_some_and(|ort| {
+            self.ort_part_path(ort).exists()
+                || !self.has_shared_folder() && self.ort_library_path(ort).exists()
+        })
     }
 
     pub(crate) fn part_path(&self, file: &ModelFileSpec) -> PathBuf {

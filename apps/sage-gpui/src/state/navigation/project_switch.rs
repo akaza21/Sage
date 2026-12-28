@@ -382,11 +382,14 @@ impl WorkbenchState {
 
     fn kept_project_name(&self, project_id: &str) -> String {
         let mut kept = self.hosts.cached_threads.values().flatten();
-        let named = kept.find_map(|row| {
-            let thread = &row.thread;
-            (thread.project_id == project_id).then(|| thread.project_name.clone())?
-        });
-        named.unwrap_or_else(|| "Project".into())
+        let known = kept.find(|row| row.thread.project_id == project_id);
+        known.map_or_else(
+            || "Project".into(),
+            |row| {
+                let name = row.thread.project_name.clone();
+                name.unwrap_or_else(|| "No project".into())
+            },
+        )
     }
 
     fn remote_placeholder_project(&self, project_id: &str) -> ProjectSummary {

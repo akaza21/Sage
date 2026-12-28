@@ -76,6 +76,7 @@ pub struct PendingSendSnapshot {
 pub struct VoiceUiState {
     pub downloading: Option<sage_voice::VoiceModel>,
     pub progress: Option<VoiceProgressDto>,
+    pub is_cancelling: bool,
     pub error: Option<String>,
     pub dictating_chat_id: Option<String>,
     pub session_id: String,
