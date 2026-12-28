@@ -127,8 +127,6 @@ impl BackendRuntime {
         }
     }
 
-    /// Connects a saved computer. `None` when another try is already running, or when this one was
-    /// stopped by a disconnect or by removing the computer.
     pub async fn connect_remote_host(
         &self,
         host_id: &str,

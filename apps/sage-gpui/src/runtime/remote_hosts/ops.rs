@@ -7,6 +7,7 @@ use sage_core::error::{AppError, AppResult};
 use sage_domain::resource::ResourceRef;
 use sage_host_protocol::event::{HostEvent, HostEventEnvelope, ListeningPort};
 use sage_host_protocol::id::{HostId, HostInstanceId, RemotePath};
+use sage_host_protocol::route::HostConnectionState;
 use sage_host_protocol::rpc::{
     ClassifiedWorkspacePath, HostRequest, HostResponse, TerminalOpRequest, TerminalOpResponse,
     WorkspaceOpRequest, WorkspaceOpResponse,
@@ -39,7 +40,8 @@ impl BackendRuntime {
         let mut events = session.subscribe();
         let mut connection = session.watch_connection();
         let tx = self.inner.runtime_events.clone();
-        let mut shown = discriminant(&*connection.borrow_and_update());
+        let look = |state: &HostConnectionState| (discriminant(state), state.is_in_long_pause());
+        let mut shown = look(&connection.borrow_and_update());
         let bridge = async move {
             loop {
                 let event = tokio::select! {
@@ -49,12 +51,17 @@ impl BackendRuntime {
                         Err(RecvError::Closed) => break,
                     },
                     Ok(()) = connection.changed() => {
-                        let state = discriminant(&*connection.borrow_and_update());
+                        let state = look(&connection.borrow_and_update());
                         if shown == state {
                             continue;
                         }
+                        let event = if shown.0 == state.0 {
+                            RuntimeEvent::ConnectingStep
+                        } else {
+                            RuntimeEvent::ConnectionChanged
+                        };
                         shown = state;
-                        let _ = tx.send(RuntimeEvent::ConnectionChanged);
+                        let _ = tx.send(event);
                         continue;
                     }
                 };

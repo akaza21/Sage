@@ -110,7 +110,7 @@ fn render_subagent(
         .children(
             connection
                 .filter(|_| !is_stalled)
-                .map(|connection| connection.mark(format!("ov-sub-computer-{idx}"))),
+                .map(|connection| connection.mark(format!("ov-sub-computer-{}", sub.item_id))),
         )
         .child(
             beside_name(words(11.0, place_color, place.to_owned()), place)

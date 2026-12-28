@@ -311,6 +311,8 @@ pub enum HostConnectionState {
     },
 }
 
+const LONG_PAUSE_MS: u64 = 5_000;
+
 impl HostConnectionState {
     pub const fn is_connecting(&self) -> bool {
         matches!(
@@ -320,5 +322,9 @@ impl HostConnectionState {
                 | Self::Authenticating
                 | Self::Reconnecting { .. }
         )
+    }
+
+    pub const fn is_in_long_pause(&self) -> bool {
+        matches!(self, Self::Reconnecting { next_retry_ms, .. } if *next_retry_ms >= LONG_PAUSE_MS)
     }
 }

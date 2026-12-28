@@ -148,7 +148,9 @@ fn render_host_card(
                                 .when_some(os_arch, |row, oa| {
                                     row.child(ui::status_badge(oa, p.fill_soft, p.text_secondary))
                                 })
-                                .child(status.mark(format!("remote-host-status-mark-{idx}")))
+                                .child(
+                                    status.mark(format!("remote-host-status-mark-{}", rec.host_id)),
+                                )
                                 .child(
                                     div()
                                         .text_size(ui_px(11.5))

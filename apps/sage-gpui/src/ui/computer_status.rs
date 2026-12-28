@@ -24,6 +24,7 @@ pub struct ComputerStatus {
     pub words: String,
     pub color: Hsla,
     pub is_connecting: bool,
+    is_pausing: bool,
 }
 
 impl ComputerStatus {
@@ -44,6 +45,7 @@ impl ComputerStatus {
                     words: format!("Connected · {route}{speed}"),
                     color: palette.success,
                     is_connecting: false,
+                    is_pausing: false,
                 };
             }
             S::Connecting { .. } => ("Connecting…", palette.accent),
@@ -66,6 +68,7 @@ impl ComputerStatus {
             words: words.to_owned(),
             color,
             is_connecting: state.is_connecting(),
+            is_pausing: state.is_in_long_pause(),
         }
     }
 
@@ -75,6 +78,7 @@ impl ComputerStatus {
                 words: "This computer".to_owned(),
                 color: palette.success,
                 is_connecting: false,
+                is_pausing: false,
             };
         }
         let connection = state.host_connection_state(host_id);
@@ -100,7 +104,6 @@ impl ComputerStatus {
         (status, label)
     }
 
-    /// A computer that connects for the first time, which no screen can show as chosen yet.
     pub fn of_first_connection(
         state: &WorkbenchState,
         palette: &SagePalette,
@@ -112,7 +115,7 @@ impl ComputerStatus {
     }
 
     pub fn mark(&self, id: impl Into<ElementId>) -> AnyElement {
-        if self.is_connecting {
+        if self.is_connecting && !self.is_pausing {
             return render_spinner(id, SpinnerSize::Xs, self.color, true);
         }
         div()
