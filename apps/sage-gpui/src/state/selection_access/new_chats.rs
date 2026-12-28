@@ -63,11 +63,8 @@ impl WorkbenchState {
         agent: &str,
         is_access_known: bool,
     ) -> Option<SessionAccessMode> {
-        let mut agents = self.harnesses.iter();
-        let lists_access = agents.any(|h| h.id == agent && !h.access_modes.is_empty());
-        let mode = self.new_chat_access(agent).or_else(|| {
-            (is_access_known && lists_access).then(|| self.access_offered_by(agent, None))
-        });
+        let own = || is_access_known.then(|| self.access_offered_by(agent, None));
+        let mode = self.new_chat_access(agent).or_else(own);
         self.access_memory.step_downs.remove(chat_key);
         self.access_memory.unpicked.remove(chat_key);
         if let Some(mode) = mode {
