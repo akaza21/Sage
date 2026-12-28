@@ -152,7 +152,7 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         binding_id: Some("claude-code-sdk"),
         sign_in: Some(KnownHarnessSignIn {
             command: "claude auth login",
-            hint: "Complete sign-in in the terminal.",
+            hint: "Sign in to your Claude account.",
             status_check: Some(sage_domain::harness::HarnessSignInCheck::ClaudeCli),
         }),
         brand: Some(HarnessBrand::Claude),
