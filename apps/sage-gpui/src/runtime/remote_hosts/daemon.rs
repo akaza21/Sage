@@ -150,7 +150,7 @@ impl BackendRuntime {
                 .spawn(async { tokio::time::sleep(Duration::from_millis(250)).await })
                 .await;
         }
-        let rec = self.connect_remote_host(host_id, true).await;
+        let rec = self.connect_remote_host(host_id, true, true).await;
         let rec = rec.map_err(|error| error.to_string())?;
         let rec = rec.ok_or_else(|| NOT_CONNECTED.to_owned())?;
         self.remote_host_status(&rec.host_id).await

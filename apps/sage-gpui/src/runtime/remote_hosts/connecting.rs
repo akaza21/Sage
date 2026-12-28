@@ -20,9 +20,15 @@ use tokio::sync::oneshot;
 use uuid::Uuid;
 
 use super::transport::{
-    ActiveRemoteSession, ConnectionTry, HostTestOutcome, RemoteConnector, lock, to_wire_route,
+    ActiveRemoteSession, HostTestOutcome, RemoteConnector, lock, to_wire_route,
 };
 use crate::runtime::{BackendRuntime, RuntimeEvent};
+
+pub(crate) struct ConnectionTry {
+    id: Uuid,
+    may_ask: bool,
+    _stop: oneshot::Sender<()>,
+}
 
 impl BackendRuntime {
     async fn open_session(
@@ -147,6 +153,7 @@ impl BackendRuntime {
         &self,
         host_id: &str,
         may_ask: bool,
+        is_wanted_now: bool,
     ) -> Result<Option<RemoteHostRecord>, HostConnectError> {
         let rec = self
             .settings()
@@ -163,7 +170,7 @@ impl BackendRuntime {
             _stop: stop,
         };
         match lock(&hosts.connecting).entry(rec.host_id.clone()) {
-            Entry::Occupied(mut running) if may_ask && !running.get().may_ask => {
+            Entry::Occupied(mut running) if is_wanted_now && !running.get().may_ask => {
                 running.insert(own_try);
             }
             Entry::Occupied(_) => return Ok(None),
@@ -187,14 +194,15 @@ impl BackendRuntime {
         let session = match opened {
             Ok(session) => session,
             Err(_) if !finish_try() => return Ok(None),
-            Err(error @ HostConnectError::SignInCancelled) if !may_ask => return Err(error),
             Err(error) => {
-                lock(&hosts.transient).insert(
-                    rec.host_id.clone(),
-                    HostConnectionState::Failed {
-                        error: error.clone(),
-                    },
-                );
+                let mut transient = lock(&hosts.transient);
+                let shows_steps = transient
+                    .get(&rec.host_id)
+                    .is_some_and(HostConnectionState::is_connecting);
+                if may_ask || shows_steps || !matches!(error, HostConnectError::SignInCancelled) {
+                    let error = error.clone();
+                    transient.insert(rec.host_id.clone(), HostConnectionState::Failed { error });
+                }
                 return Err(error);
             }
         };

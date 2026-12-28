@@ -21,6 +21,21 @@ pub enum HarnessSignInAction {
     RunInTerminal { command: String, hint: String },
 }
 
+fn signs_in_as_file(harness: &HarnessDefinition) -> bool {
+    harness.id == "antigravity" && !sage_process::desktop::runs_on_the_desktop()
+}
+
+pub(crate) fn check_version_can_sign_in(harness: &HarnessDefinition) -> AppResult<()> {
+    let version = harness.version.as_deref();
+    if signs_in_as_file(harness) && is_below(version, ANTIGRAVITY_SIGN_IN_AS_FILE_MIN_VERSION) {
+        return Err(AppError::InvalidRequest(format!(
+            "This version of {} can't sign in over SSH. Update it to {ANTIGRAVITY_SIGN_IN_AS_FILE_MIN_VERSION} or newer on that host, then sign in.",
+            harness.name
+        )));
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedHarnessBinary {
     pub resolved_path: String,
@@ -230,20 +245,8 @@ impl LocalHostEngine {
             .find(|h| h.id == harness_id)
             .ok_or_else(|| AppError::InvalidRequest(format!("Unknown harness '{harness_id}'.")))?;
 
-        let signs_in_as_file =
-            def.id == "antigravity" && !sage_process::desktop::runs_on_the_desktop();
-        if signs_in_as_file
-            && is_below(
-                def.version.as_deref(),
-                ANTIGRAVITY_SIGN_IN_AS_FILE_MIN_VERSION,
-            )
-        {
-            return Err(AppError::InvalidRequest(format!(
-                "This version of {} can't sign in over SSH. Update it to {ANTIGRAVITY_SIGN_IN_AS_FILE_MIN_VERSION} or newer on that host, then sign in.",
-                def.name
-            )));
-        }
-        if !signs_in_as_file
+        check_version_can_sign_in(&def)?;
+        if !signs_in_as_file(&def)
             && let (Some(binding_id), Some(sign_in)) =
                 (def.binding_id.as_deref(), def.sign_in.as_ref())
             && let Some(method) = sign_in.offered_methods.as_ref().and_then(|m| m.first())

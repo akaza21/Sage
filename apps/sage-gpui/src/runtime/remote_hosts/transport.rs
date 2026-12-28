@@ -34,10 +34,11 @@ use sage_remote_transport::tailscale_transport::{
     CredentialStore, TailscaleWssTransport, TlsClientOptions, cred_store_dir,
 };
 use sage_workbench_store::{RemoteHostArch, RemoteHostOsKind, RemoteHostRoute, SettingsStore};
-use tokio::sync::{broadcast, oneshot};
+use tokio::sync::broadcast;
 use tokio::task::AbortHandle;
 use uuid::Uuid;
 
+use super::connecting::ConnectionTry;
 use super::local_helper::find_local_helper;
 use super::sign_in::SignInDesk;
 use crate::runtime::RuntimeEvent;
@@ -77,12 +78,6 @@ pub(crate) type RemoteRepoSnapshotsCache =
 pub(crate) struct RemoteChatAccess {
     pub(crate) mode: Option<SessionAccessMode>,
     pub(crate) binding_id: Option<String>,
-}
-
-pub(crate) struct ConnectionTry {
-    pub(super) id: Uuid,
-    pub(super) may_ask: bool,
-    pub(super) _stop: oneshot::Sender<()>,
 }
 
 pub(crate) struct RemoteHostClientState {
@@ -301,7 +296,12 @@ impl TransportConnector for RemoteConnector {
                     Err(e) => last_err = Some(e),
                 }
             }
-            Err(expired.or(last_err).unwrap_or(TransportError::Closed))
+            let error = if last_route.is_some() {
+                last_err.or(expired)
+            } else {
+                expired.or(last_err)
+            };
+            Err(error.unwrap_or(TransportError::Closed))
         })
     }
 
