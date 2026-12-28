@@ -15,6 +15,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A Windows computer can be the remote computer over SSH. Sage puts its helper there itself, agents keep running when the connection ends, and the folder picker shows the drives.
 - The desktop packages contain the helper for remote computers with Linux and macOS (Intel and ARM) and Windows (Intel).
 - When the Sage app is open on the remote computer, or another version of Sage is in use there, the computer's row says so, and Sage keeps trying quietly until it can connect.
+- A terminal on a remote computer shows that it has ended when its shell is gone, also after Disconnect or after Sage was replaced there.
 - Ways to connect to a remote computer that need a person work: Sage asks for the password, the passphrase of a key, or a verification code in its own window, and never writes them to disk.
 - Projects on a remote computer can do what only local ones could: commit graph, file history, single changes, stashes, worktrees, merge conflicts, continue and abort, undo commit, pull requests, replace in files, copying and moving files, and comparing two files. What does not work there yet, such as language tools, says so.
 - Threads on a remote computer can be renamed and pinned, change their access and their goal, and stop their background work.

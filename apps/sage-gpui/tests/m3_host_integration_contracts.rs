@@ -1966,3 +1966,35 @@ fn a_ready_worktree_opens_on_the_computer_that_has_it(cx: &mut TestAppContext) {
     });
     assert_eq!(rt.bootstrap().unwrap().projects.len(), here + 1);
 }
+
+#[gpui::test]
+fn a_terminal_on_a_computer_that_was_disconnected_has_ended(cx: &mut TestAppContext) {
+    cx.background_executor.allow_parking();
+    cx.update(gpui_component::init);
+    let computers = two_computers(&[]);
+    let (rt, iid) = (computers.rt.clone(), computers.iid);
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    let (_view, vcx) =
+        cx.add_window_view(|window, cx| WorkbenchView::new(state.clone(), window, cx));
+    vcx.simulate_resize(size(px(1280.0), px(800.0)));
+    state.update(vcx, |s, cx| {
+        s.complete_onboarding(cx);
+        s.refresh_host_registry();
+        s.apply_remote_resync_snapshot(iid, computers.snap.clone(), cx);
+        s.switch_host(HostId::Remote(iid), cx);
+        s.set_window_mode(WorkbenchWindowMode::Editor, cx);
+        s.terminal_open = true;
+        cx.notify();
+    });
+    let mut wait_until_shown = |selector: &'static str| {
+        let give_up = std::time::Instant::now() + Duration::from_secs(60);
+        while vcx.debug_bounds(selector).is_none() {
+            assert!(std::time::Instant::now() < give_up, "no {selector}");
+            let_time_pass(vcx);
+            vcx.update(|w, cx| w.draw(cx).clear(cx));
+        }
+    };
+    wait_until_shown("term-tab-close-1");
+    rt.disconnect_remote_host(&iid.to_string()).unwrap();
+    wait_until_shown("term-process-exited");
+}

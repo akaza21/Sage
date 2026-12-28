@@ -17,6 +17,11 @@ const BACKEND_HOME_PROJECT_ID: &str = "__home__";
 pub(super) const REMOTE_DISCONNECTED_TERMINAL_NOTICE: &str =
     "\r\n\x1b[33m[Connection to remote computer is down. Waiting to reconnect…]\x1b[0m\r\n";
 
+pub(super) type StreamToTab = (
+    broadcast::Receiver<TerminalStreamEvent>,
+    mpsc::Sender<Vec<u8>>,
+);
+
 pub(super) struct OpenedRemotePty {
     pub(super) handle: u64,
     pub(super) stream: Option<broadcast::Receiver<TerminalStreamEvent>>,
@@ -62,7 +67,7 @@ pub(super) async fn write_remote_chunked(
     handle: u64,
     bytes: &[u8],
     disconnected_notified: &Arc<AtomicBool>,
-    output: &mpsc::Sender<Vec<u8>>,
+    output: &mpsc::WeakSender<Vec<u8>>,
 ) {
     let text = String::from_utf8_lossy(bytes);
     let mut rest = text.as_ref();
@@ -77,7 +82,10 @@ pub(super) async fn write_remote_chunked(
                 disconnected_notified.store(false, Ordering::Release);
             }
             Err(err) => {
-                if !err.contains("ended") && !disconnected_notified.swap(true, Ordering::AcqRel) {
+                if !err.contains("ended")
+                    && let Some(output) = output.upgrade()
+                    && !disconnected_notified.swap(true, Ordering::AcqRel)
+                {
                     let _ =
                         output.try_send(REMOTE_DISCONNECTED_TERMINAL_NOTICE.as_bytes().to_vec());
                 }

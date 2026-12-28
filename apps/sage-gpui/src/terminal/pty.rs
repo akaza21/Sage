@@ -23,7 +23,8 @@ use crate::runtime::BackendRuntime;
 use super::authority::{HOME_TERMINAL_PROJECT_ID, TerminalProjectAuthority};
 use super::cells::GridSize;
 use super::remote_pty::{
-    open_remote_pty, pump_remote_output, resize_remote, toast_write_error, write_remote_chunked,
+    StreamToTab, open_remote_pty, pump_remote_output, resize_remote, toast_write_error,
+    write_remote_chunked,
 };
 
 const OUTPUT_CHANNEL_CAP: usize = 64;
@@ -150,8 +151,7 @@ enum PtyBackend {
         runtime: BackendRuntime,
         host_id: HostId,
         handle: u64,
-        stream: Mutex<Option<broadcast::Receiver<TerminalStreamEvent>>>,
-        output_tx: mpsc::Sender<Vec<u8>>,
+        stream: Mutex<Option<StreamToTab>>,
         output_rx: Mutex<Option<mpsc::Receiver<Vec<u8>>>>,
         disconnected_notified: Arc<AtomicBool>,
     },
@@ -203,7 +203,7 @@ impl PtyClient {
         let (output_tx, output_rx) = mpsc::channel(OUTPUT_CHANNEL_CAP);
         let disconnected_notified = Arc::new(AtomicBool::new(false));
         let worker_runtime = runtime.clone();
-        let worker_tx = output_tx.clone();
+        let worker_tx = output_tx.downgrade();
         let worker_flag = Arc::clone(&disconnected_notified);
         runtime.tokio_handle().spawn(async move {
             while let Some(command) = queue.recv().await {
@@ -232,8 +232,7 @@ impl PtyClient {
                 runtime,
                 host_id,
                 handle,
-                stream: Mutex::new(stream),
-                output_tx,
+                stream: Mutex::new(stream.map(|stream| (stream, output_tx))),
                 output_rx: Mutex::new(Some(output_rx)),
                 disconnected_notified,
             },
@@ -298,17 +297,15 @@ impl PtyClient {
                 host_id,
                 handle,
                 stream,
-                output_tx,
                 output_rx,
                 disconnected_notified,
             } => {
                 let received = lock(output_rx).take().unwrap_or_else(|| mpsc::channel(1).1);
                 let (runtime, host_id, handle) = (runtime.clone(), *host_id, *handle);
                 let stream = lock(stream).take();
-                let output_tx = output_tx.clone();
                 let flag = Arc::clone(disconnected_notified);
                 runtime.tokio_handle().spawn(async move {
-                    if let Some(stream_rx) = stream {
+                    if let Some((stream_rx, output_tx)) = stream {
                         pump_remote_output(runtime, host_id, handle, stream_rx, flag, output_tx)
                             .await;
                     }
