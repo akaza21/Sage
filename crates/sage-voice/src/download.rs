@@ -1,31 +1,32 @@
-//! Resumable, SHA-256-verified downloader for Parakeet TDT v3 weights and ONNX Runtime.
+//! Resumable, SHA-256-verified downloader for voice models and ONNX Runtime.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, Read, Write};
+use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 
 use flate2::read::DeflateDecoder;
 use sha2::{Digest, Sha256};
 
 pub use crate::download_http::VoiceDownloadProgress;
 use crate::download_http::{
-    CopyProgress, atomic_replace, copy_with_progress, ensure_plain_directory,
-    open_allowlisted_stream,
+    RemotePart, Transfer, atomic_replace, ensure_plain_directory, fetch_part,
 };
 use crate::error::VoiceError;
 use crate::manifest::{
-    ModelFileSpec, OrtRuntimeSpec, PARAKEET_V3_FILES, VoicePaths, file_matches_size, hex_lower,
-    total_download_bytes, verify_file_digest,
+    OrtRuntimeSpec, VoicePaths, file_matches_size, hex_lower, verify_file_digest,
 };
+use crate::models::{MEL_FEATURES, ModelFileSpec, VOICE_MODELS, VoiceModel};
 
-pub fn download_all_artifacts(
+pub fn download_model(
     paths: &VoicePaths,
+    model: &VoiceModel,
     ort: OrtRuntimeSpec,
     cancel: &Arc<AtomicBool>,
     on_progress: impl FnMut(VoiceDownloadProgress),
 ) -> Result<(), VoiceError> {
-    download_all_artifacts_inner(paths, ort, cancel, on_progress).map_err(|msg| {
+    download_artifacts(paths, model, ort, cancel, on_progress).map_err(|msg| {
         if msg == "Download cancelled." {
             VoiceError::DownloadCancelled
         } else {
@@ -34,67 +35,40 @@ pub fn download_all_artifacts(
     })
 }
 
-fn download_all_artifacts_inner(
+fn download_artifacts(
     paths: &VoicePaths,
+    model: &VoiceModel,
     ort: OrtRuntimeSpec,
     cancel: &Arc<AtomicBool>,
     mut on_progress: impl FnMut(VoiceDownloadProgress),
 ) -> Result<(), String> {
     ensure_plain_directory(paths.root())?;
-    ensure_plain_directory(&paths.model_dir())?;
     ensure_plain_directory(&paths.runtime_dir())?;
     ensure_plain_directory(&paths.temp_dir())?;
 
-    let total_bytes = total_download_bytes(Some(ort));
-    let mut completed_base = 0u64;
-
-    if cancel.load(Ordering::Relaxed) {
-        return Err("Download cancelled.".into());
+    let total_bytes = paths.missing_download_bytes(ort, model);
+    let mut transfer = Transfer {
+        cancel,
+        completed: 0,
+        total_bytes,
+    };
+    if !file_matches_size(&paths.ort_library_path(ort), ort.expected_bytes) {
+        download_ort_runtime(paths, ort, &transfer, &mut on_progress)?;
+        transfer.completed += ort.compressed_bytes;
     }
-    let ort_final = paths.ort_library_path(ort);
-    if file_matches_size(&ort_final, ort.expected_bytes)
-        && verify_file_digest(&ort_final, ort.expected_bytes, ort.sha256).is_ok()
-    {
-        completed_base += ort.compressed_bytes;
-    } else {
-        download_ort_runtime(
-            paths,
-            ort,
-            cancel,
-            completed_base,
-            total_bytes,
-            &mut on_progress,
-        )?;
-        completed_base += ort.compressed_bytes;
+    let mut wanted = vec![(paths.runtime_dir(), MEL_FEATURES)];
+    if paths.installed_dir(model).is_none() {
+        let own = paths.model_dir(model);
+        wanted.extend(model.files.iter().map(|file| (own.clone(), *file)));
     }
-
-    for spec in PARAKEET_V3_FILES {
-        if cancel.load(Ordering::Relaxed) {
-            return Err("Download cancelled.".into());
-        }
-        let final_path = paths.model_file(spec.filename);
-        if file_matches_size(&final_path, spec.expected_bytes)
-            && verify_file_digest(&final_path, spec.expected_bytes, spec.sha256).is_ok()
-        {
-            completed_base += spec.expected_bytes;
-            on_progress(VoiceDownloadProgress {
-                stage: "downloading".into(),
-                bytes_downloaded: completed_base,
-                total_bytes,
-                current_file: Some(spec.filename.to_owned()),
-                message: None,
-            });
+    for (folder, spec) in wanted {
+        let final_path = folder.join(spec.filename);
+        if file_matches_size(&final_path, spec.expected_bytes) {
             continue;
         }
-        download_model_file(
-            paths,
-            *spec,
-            cancel,
-            completed_base,
-            total_bytes,
-            &mut on_progress,
-        )?;
-        completed_base += spec.expected_bytes;
+        transfer.check_cancelled()?;
+        download_model_file(paths, &final_path, spec, &transfer, &mut on_progress)?;
+        transfer.completed += spec.expected_bytes;
     }
 
     let _ = fs::remove_dir_all(paths.temp_dir());
@@ -108,15 +82,14 @@ fn download_all_artifacts_inner(
     Ok(())
 }
 
-pub fn delete_all_artifacts(paths: &VoicePaths) -> io::Result<()> {
-    if paths.model_dir().exists() {
-        fs::remove_dir_all(paths.model_dir())?;
+pub fn delete_model(paths: &VoicePaths, model: &VoiceModel) -> io::Result<()> {
+    let mut unused = vec![paths.model_dir(model), paths.temp_dir()];
+    let mut others = VOICE_MODELS.iter().filter(|other| *other != model);
+    if !paths.has_shared_folder() && !others.any(|other| paths.model_dir(other).exists()) {
+        unused.push(paths.runtime_dir());
     }
-    if paths.runtime_dir().exists() {
-        fs::remove_dir_all(paths.runtime_dir())?;
-    }
-    if paths.temp_dir().exists() {
-        fs::remove_dir_all(paths.temp_dir())?;
+    for folder in unused.into_iter().filter(|folder| folder.exists()) {
+        fs::remove_dir_all(folder)?;
     }
     Ok(())
 }
@@ -124,60 +97,22 @@ pub fn delete_all_artifacts(paths: &VoicePaths) -> io::Result<()> {
 fn download_ort_runtime(
     paths: &VoicePaths,
     ort: OrtRuntimeSpec,
-    cancel: &Arc<AtomicBool>,
-    completed_base: u64,
-    total_bytes: u64,
+    transfer: &Transfer<'_>,
     on_progress: &mut impl FnMut(VoiceDownloadProgress),
 ) -> Result<(), String> {
     let deflate_part = paths
         .temp_dir()
         .join(format!("{}.deflate.part", ort.library_filename));
-    let mut existing = fs::metadata(&deflate_part).map(|m| m.len()).unwrap_or(0);
-    if existing > ort.compressed_bytes {
-        let _ = fs::remove_file(&deflate_part);
-        existing = 0;
-    }
-
-    if existing < ort.compressed_bytes {
-        let range_start = ort.deflate_offset + existing;
-        let range_end = ort.deflate_offset + ort.compressed_bytes - 1;
-        let range_header = format!("bytes={range_start}-{range_end}");
-        let response = open_allowlisted_stream(ort.archive_url, Some(&range_header))?;
-        let status = response.status().as_u16();
-        if status != 206 {
-            return Err(format!(
-                "ONNX Runtime server did not honor Range request (HTTP {status})."
-            ));
-        }
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&deflate_part)
-            .map_err(|err| format!("Failed to open {}: {err}", deflate_part.display()))?;
-        let mut reader = response.into_body().into_reader();
-        copy_with_progress(
-            &mut reader,
-            &mut file,
-            &CopyProgress {
-                expected_remaining: ort.compressed_bytes - existing,
-                cancel,
-                progress_start: completed_base + existing,
-                total_bytes,
-                current_file: ort.library_filename,
-            },
-            on_progress,
-        )?;
-        file.sync_all()
-            .map_err(|err| format!("Failed to flush ORT download: {err}"))?;
-    }
-
-    on_progress(VoiceDownloadProgress {
-        stage: "verifying".into(),
-        bytes_downloaded: completed_base + ort.compressed_bytes,
-        total_bytes,
-        current_file: Some(ort.library_filename.to_owned()),
-        message: Some(format!("Extracting & verifying {}…", ort.library_filename)),
-    });
+    let name = ort.library_filename;
+    let part = RemotePart {
+        name,
+        url: ort.archive_url,
+        offset: ort.deflate_offset,
+        bytes: ort.compressed_bytes,
+    };
+    fetch_part(&part, &deflate_part, transfer, on_progress)?;
+    let note = format!("Extracting & verifying {name}…");
+    on_progress(transfer.progress("verifying", name, part.bytes, Some(note)));
 
     let lib_part = paths
         .temp_dir()
@@ -191,10 +126,9 @@ fn download_ort_runtime(
     let mut buf = [0u8; 64 * 1024];
     let mut extracted = 0u64;
     loop {
-        if cancel.load(Ordering::Relaxed) {
+        transfer.check_cancelled().inspect_err(|_| {
             let _ = fs::remove_file(&lib_part);
-            return Err("Download cancelled.".into());
-        }
+        })?;
         let n = decoder
             .read(&mut buf)
             .map_err(|err| format!("Failed to decompress ONNX Runtime: {err}"))?;
@@ -239,65 +173,22 @@ fn download_ort_runtime(
 
 fn download_model_file(
     paths: &VoicePaths,
+    final_path: &Path,
     spec: ModelFileSpec,
-    cancel: &Arc<AtomicBool>,
-    completed_base: u64,
-    total_bytes: u64,
+    transfer: &Transfer<'_>,
     on_progress: &mut impl FnMut(VoiceDownloadProgress),
 ) -> Result<(), String> {
     let version = &spec.sha256[..12];
     let part_path = (paths.temp_dir()).join(format!("{}.{version}.part", spec.filename));
-    let mut existing = fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
-    if existing > spec.expected_bytes {
-        let _ = fs::remove_file(&part_path);
-        existing = 0;
-    }
-
-    if existing < spec.expected_bytes {
-        let range = (existing > 0).then(|| format!("bytes={existing}-"));
-        let response = open_allowlisted_stream(spec.url, range.as_deref())?;
-        let status = response.status().as_u16();
-        let (mut file, start_offset) = if status == 206 && existing > 0 {
-            let f = OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&part_path)
-                .map_err(|err| format!("Failed to open {}: {err}", part_path.display()))?;
-            (f, existing)
-        } else if status == 200 {
-            let f = File::create(&part_path)
-                .map_err(|err| format!("Failed to create {}: {err}", part_path.display()))?;
-            (f, 0)
-        } else {
-            return Err(format!(
-                "Download failed for {} (HTTP {status}).",
-                spec.filename
-            ));
-        };
-        let mut reader = response.into_body().into_reader();
-        copy_with_progress(
-            &mut reader,
-            &mut file,
-            &CopyProgress {
-                expected_remaining: spec.expected_bytes - start_offset,
-                cancel,
-                progress_start: completed_base + start_offset,
-                total_bytes,
-                current_file: spec.filename,
-            },
-            on_progress,
-        )?;
-        file.sync_all()
-            .map_err(|err| format!("Failed to flush {}: {err}", spec.filename))?;
-    }
-
-    on_progress(VoiceDownloadProgress {
-        stage: "verifying".into(),
-        bytes_downloaded: completed_base + spec.expected_bytes,
-        total_bytes,
-        current_file: Some(spec.filename.to_owned()),
-        message: Some(format!("Verifying {}…", spec.filename)),
-    });
+    let part = RemotePart {
+        name: spec.filename,
+        url: spec.url,
+        offset: 0,
+        bytes: spec.expected_bytes,
+    };
+    fetch_part(&part, &part_path, transfer, on_progress)?;
+    let note = format!("Verifying {}…", spec.filename);
+    on_progress(transfer.progress("verifying", spec.filename, part.bytes, Some(note)));
 
     if let Err(err) = verify_file_digest(&part_path, spec.expected_bytes, spec.sha256) {
         let _ = fs::remove_file(&part_path);
@@ -307,5 +198,5 @@ fn download_model_file(
         ));
     }
 
-    atomic_replace(&part_path, &paths.model_file(spec.filename))
+    atomic_replace(&part_path, final_path)
 }

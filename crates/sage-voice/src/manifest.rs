@@ -5,12 +5,9 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 use crate::error::VoiceError;
+use crate::models::{MEL_FEATURES, ModelFileSpec, VOICE_MODELS, VoiceModel};
 
-pub const PARAKEET_TDT_V3_MODEL_ID: &str = "parakeet-tdt-0.6b-v3";
 pub(crate) const ORT_VERSION: &str = "1.23.2";
-
-#[cfg(test)]
-const HF_COMMIT_BASE: &str = "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/14bad591109f9512ad41f964d38c55b3c5d4a67e";
 
 const NUGET_ORT_URL: &str = "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.23.2/microsoft.ml.onnxruntime.1.23.2.nupkg";
 
@@ -23,14 +20,6 @@ pub(crate) const ALLOWED_DOWNLOAD_HOSTS: &[&str] = &[
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ModelFileSpec {
-    pub filename: &'static str,
-    pub url: &'static str,
-    pub expected_bytes: u64,
-    pub sha256: &'static str,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OrtRuntimeSpec {
     pub platform_id: &'static str,
     pub library_filename: &'static str,
@@ -40,39 +29,6 @@ pub struct OrtRuntimeSpec {
     pub expected_bytes: u64,
     pub sha256: &'static str,
 }
-
-pub const PARAKEET_V3_FILES: &[ModelFileSpec] = &[
-    ModelFileSpec {
-        filename: "encoder-model.int8.onnx",
-        url: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/14bad591109f9512ad41f964d38c55b3c5d4a67e/encoder-model.int8.onnx",
-        expected_bytes: 636_386_400,
-        sha256: "9aae7296cc0207f48dab8f983a8a359ec21cf7bdc224d0e70af1a817681cc441",
-    },
-    ModelFileSpec {
-        filename: "decoder_joint-model.int8.onnx",
-        url: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/14bad591109f9512ad41f964d38c55b3c5d4a67e/decoder_joint-model.int8.onnx",
-        expected_bytes: 23_543_873,
-        sha256: "4a4a463225c6fb65618ce2d26b4a38e825a372a170b7dcbc1cd23a3e6d6dc5b0",
-    },
-    ModelFileSpec {
-        filename: "nemo128.onnx",
-        url: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/14bad591109f9512ad41f964d38c55b3c5d4a67e/nemo128.onnx",
-        expected_bytes: 138_778,
-        sha256: "52a876971ab68a567d3654ae5790234601146ca2808381204e00fdc5b99a3c07",
-    },
-    ModelFileSpec {
-        filename: "vocab.txt",
-        url: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/14bad591109f9512ad41f964d38c55b3c5d4a67e/vocab.txt",
-        expected_bytes: 93_939,
-        sha256: "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
-    },
-    ModelFileSpec {
-        filename: "config.json",
-        url: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/14bad591109f9512ad41f964d38c55b3c5d4a67e/config.json",
-        expected_bytes: 221,
-        sha256: "eaab520009b972fb278a2ecdadb80661031aac7d14cda8b23b6a89eefe1ddd1c",
-    },
-];
 
 pub fn current_ort_runtime_spec() -> Option<OrtRuntimeSpec> {
     ort_runtime_spec_for(std::env::consts::OS, std::env::consts::ARCH)
@@ -138,36 +94,27 @@ pub(crate) fn ort_runtime_spec_for(os: &str, arch: &str) -> Option<OrtRuntimeSpe
     }
 }
 
-pub fn total_download_bytes(ort: Option<OrtRuntimeSpec>) -> u64 {
-    let model_bytes: u64 = PARAKEET_V3_FILES.iter().map(|f| f.expected_bytes).sum();
-    model_bytes + ort.map_or(0, |spec| spec.compressed_bytes)
-}
-
-pub fn total_disk_bytes(ort: Option<OrtRuntimeSpec>) -> u64 {
-    let model_bytes: u64 = PARAKEET_V3_FILES.iter().map(|f| f.expected_bytes).sum();
-    model_bytes + ort.map_or(0, |spec| spec.expected_bytes)
-}
-
 #[derive(Debug, Clone)]
 pub struct VoicePaths {
     root: PathBuf,
+    shared: Option<PathBuf>,
 }
 
 impl VoicePaths {
-    pub fn new(root: PathBuf) -> Self {
-        Self { root }
+    pub fn new(root: PathBuf, shared: Option<PathBuf>) -> Self {
+        Self { root, shared }
     }
 
     pub fn root(&self) -> &Path {
         &self.root
     }
 
-    pub fn model_dir(&self) -> PathBuf {
-        self.root.join("models").join(PARAKEET_TDT_V3_MODEL_ID)
+    pub fn model_dir(&self, model: &VoiceModel) -> PathBuf {
+        self.root.join("models").join(model.id)
     }
 
-    pub fn model_file(&self, filename: &str) -> PathBuf {
-        self.model_dir().join(filename)
+    pub(crate) fn places_in(folder: &Path, model: &VoiceModel) -> [PathBuf; 2] {
+        [folder.to_owned(), folder.join(model.id)]
     }
 
     pub fn runtime_dir(&self) -> PathBuf {
@@ -182,28 +129,63 @@ impl VoicePaths {
         self.root.join("tmp")
     }
 
-    pub fn is_ready_fast(&self, ort: OrtRuntimeSpec) -> bool {
-        let ort_ok = file_matches_size(&self.ort_library_path(ort), ort.expected_bytes);
-        if !ort_ok {
-            return false;
-        }
-        PARAKEET_V3_FILES
-            .iter()
-            .all(|spec| file_matches_size(&self.model_file(spec.filename), spec.expected_bytes))
+    pub(crate) fn has_shared_folder(&self) -> bool {
+        self.shared.is_some()
     }
 
-    pub fn installed_bytes(&self, ort: OrtRuntimeSpec) -> u64 {
-        let mut total = 0u64;
-        if let Ok(meta) = std::fs::metadata(self.ort_library_path(ort)) {
-            total += meta.len();
-        }
-        for spec in PARAKEET_V3_FILES {
-            if let Ok(meta) = std::fs::metadata(self.model_file(spec.filename)) {
-                total += meta.len();
-            }
-        }
-        total
+    pub fn is_engine_ready(&self, ort: OrtRuntimeSpec) -> bool {
+        file_matches_size(&self.ort_library_path(ort), ort.expected_bytes)
+            && holds_files(&self.runtime_dir(), &[MEL_FEATURES])
     }
+
+    pub fn installed_dir(&self, model: &VoiceModel) -> Option<PathBuf> {
+        let shared = self.shared.iter();
+        std::iter::once(self.model_dir(model))
+            .chain(shared.flat_map(|folder| Self::places_in(folder, model)))
+            .find(|place| holds_files(place, model.files))
+    }
+
+    pub fn models_in_shared_folder(&self) -> Vec<VoiceModel> {
+        let Some(folder) = &self.shared else {
+            return Vec::new();
+        };
+        let is_there = |model: &&VoiceModel| {
+            let places = Self::places_in(folder, model);
+            places.iter().any(|place| holds_files(place, model.files))
+        };
+        VOICE_MODELS.iter().filter(is_there).copied().collect()
+    }
+
+    pub fn is_ready_fast(&self, ort: OrtRuntimeSpec, model: &VoiceModel) -> bool {
+        self.is_engine_ready(ort) && self.installed_dir(model).is_some()
+    }
+
+    pub fn missing_download_bytes(&self, ort: OrtRuntimeSpec, model: &VoiceModel) -> u64 {
+        let (runtime, own) = (self.runtime_dir(), self.model_dir(model));
+        let missing = |folder: &Path, files: &[ModelFileSpec]| -> u64 {
+            let files = files.iter();
+            files
+                .filter(|file| !holds_files(folder, &[**file]))
+                .map(|file| file.expected_bytes)
+                .sum()
+        };
+        let library = self.ort_library_path(ort);
+        let has_library = file_matches_size(&library, ort.expected_bytes);
+        let has_model = self.installed_dir(model).is_some();
+        missing(&runtime, &[MEL_FEATURES])
+            + if has_library { 0 } else { ort.compressed_bytes }
+            + if has_model {
+                0
+            } else {
+                missing(&own, model.files)
+            }
+    }
+}
+
+fn holds_files(folder: &Path, files: &[ModelFileSpec]) -> bool {
+    files
+        .iter()
+        .all(|file| file_matches_size(&folder.join(file.filename), file.expected_bytes))
 }
 
 pub fn file_matches_size(path: &Path, expected_bytes: u64) -> bool {
@@ -293,15 +275,6 @@ mod tests {
             assert_eq!(spec.sha256.len(), 64);
             assert!(spec.compressed_bytes < spec.expected_bytes);
             assert!(spec.archive_url.starts_with("https://api.nuget.org/"));
-        }
-    }
-
-    #[test]
-    fn parakeet_manifest_urls_are_pinned_to_commit() {
-        for spec in PARAKEET_V3_FILES {
-            assert!(spec.url.starts_with(HF_COMMIT_BASE));
-            assert_eq!(spec.sha256.len(), 64);
-            assert!(spec.expected_bytes > 0);
         }
     }
 

@@ -21,11 +21,12 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
 use sage_voice::{
-    VOICE_WORKER_ARG, VoiceDownloadProgress, VoiceInputDevice, VoicePaths, WorkerCommand,
-    current_ort_runtime_spec, delete_all_artifacts, download_all_artifacts, list_input_devices,
-    preflight_microphone_permission, query_microphone_permission, request_microphone_permission,
-    write_frame,
+    VOICE_MODELS, VOICE_WORKER_ARG, VoiceDownloadProgress, VoiceInputDevice, VoiceModel,
+    VoicePaths, WorkerCommand, current_ort_runtime_spec, delete_model, download_model,
+    list_input_devices, preflight_microphone_permission, query_microphone_permission,
+    request_microphone_permission, write_frame,
 };
+use sage_workbench_store::VoicePreferences;
 use tokio::sync::broadcast;
 
 use self::telemetry::LiveVoiceTelemetry;
@@ -122,11 +123,16 @@ impl VoiceManager {
         lock_or_recover(&self.dictation).is_some()
     }
 
-    pub(super) fn paths(&self) -> VoicePaths {
-        VoicePaths::new(self.voice_root.clone())
+    pub(super) fn paths(&self, preferences: &VoicePreferences) -> VoicePaths {
+        let shared = preferences.model_folder.as_ref().map(PathBuf::from);
+        VoicePaths::new(self.voice_root.clone(), shared)
     }
 
-    pub(super) fn start_download(self: &Arc<Self>) -> Result<(), String> {
+    pub(super) fn start_download(
+        self: &Arc<Self>,
+        paths: VoicePaths,
+        model: VoiceModel,
+    ) -> Result<(), String> {
         let ort = current_ort_runtime_spec()
             .ok_or_else(|| "Voice dictation is not supported on this platform.".to_owned())?;
         let cancel = Arc::new(AtomicBool::new(false));
@@ -143,9 +149,8 @@ impl VoiceManager {
         std::thread::Builder::new()
             .name("sage-voice-download".into())
             .spawn(move || {
-                let paths = mgr.paths();
                 let ev = mgr.events.clone();
-                let res = download_all_artifacts(&paths, ort, &cancel, |progress| {
+                let res = download_model(&paths, &model, ort, &cancel, |progress| {
                     let _ = ev.send(RuntimeEvent::Local(BackendEvent::VoiceProgress(progress)));
                 })
                 .map_err(|err| err.to_string());
@@ -163,14 +168,15 @@ impl VoiceManager {
     pub(super) fn start_dictation(
         self: &Arc<Self>,
         target: RuntimeVoiceTarget,
-        device_id: Option<String>,
+        preferences: VoicePreferences,
     ) -> Result<String, String> {
         let ort = current_ort_runtime_spec()
             .ok_or_else(|| "Voice dictation is not supported on this platform.".to_owned())?;
-        let paths = self.paths();
-        if !paths.is_ready_fast(ort) {
-            return Err("Download offline voice models in Settings, Voice first.".into());
-        }
+        let paths = self.paths(&preferences);
+        let chosen = &preferences.selected_model;
+        let model = VoiceModel::to_use(chosen, |model| paths.is_ready_fast(ort, model))
+            .ok_or("Download a voice model in Settings, Voice first.")?;
+        let device_id = preferences.input_device_id;
         preflight_microphone_permission(query_microphone_permission(), || {
             request_microphone_permission(None)
         })
@@ -194,7 +200,7 @@ impl VoiceManager {
         std::thread::Builder::new()
             .name("sage-voice-reader".into())
             .spawn(move || {
-                let launched = mgr.start_worker(&paths, ort, &session_id, device_id);
+                let launched = mgr.start_worker(&paths, ort, model, &session_id, device_id);
                 let mut stdout = match mgr.admit_worker(&session_id, launched) {
                     Ok(Some(stdout)) => stdout,
                     Ok(None) => return,
@@ -293,7 +299,17 @@ impl VoiceManager {
 
 impl super::BackendRuntime {
     pub fn voice_is_ready(&self) -> bool {
-        current_ort_runtime_spec().is_some_and(|ort| self.inner.voice.paths().is_ready_fast(ort))
+        let preferences = self.settings().voice_preferences().unwrap_or_default();
+        let paths = self.inner.voice.paths(&preferences);
+        current_ort_runtime_spec().is_some_and(|ort| {
+            VOICE_MODELS
+                .iter()
+                .any(|model| paths.is_ready_fast(ort, model))
+        })
+    }
+
+    pub(crate) fn voice_paths(&self, preferences: &VoicePreferences) -> VoicePaths {
+        self.inner.voice.paths(preferences)
     }
 
     pub fn has_active_voice_worker(&self) -> bool {
@@ -333,8 +349,10 @@ impl super::BackendRuntime {
         list_input_devices().unwrap_or_default()
     }
 
-    pub fn start_voice_download(&self) -> Result<(), String> {
-        self.inner.voice.start_download()
+    pub fn start_voice_download(&self, model: VoiceModel) -> Result<(), String> {
+        let preferences = self.settings().voice_preferences().unwrap_or_default();
+        let paths = self.inner.voice.paths(&preferences);
+        self.inner.voice.start_download(paths, model)
     }
 
     pub fn cancel_voice_download(&self) {
@@ -343,19 +361,18 @@ impl super::BackendRuntime {
         }
     }
 
-    pub fn delete_voice_models(&self) -> Result<(), String> {
+    pub fn delete_voice_model(&self, model: VoiceModel) -> Result<(), String> {
+        let preferences = self.settings().voice_preferences().unwrap_or_default();
         self.cancel_voice_download();
         self.inner.voice.free_all_workers();
-        delete_all_artifacts(&self.inner.voice.paths())
-            .map_err(|err| format!("Could not remove voice models: {err}"))
+        delete_model(&self.inner.voice.paths(&preferences), &model)
+            .map_err(|err| format!("Could not delete {}: {err}", model.name))
     }
 
     fn start_dictation_target(&self, target: RuntimeVoiceTarget) -> Result<String, String> {
         let preferences = self.settings().voice_preferences().unwrap_or_default();
         self.set_voice_idle_unload(preferences.idle_unload_secs);
-        self.inner
-            .voice
-            .start_dictation(target, preferences.input_device_id)
+        self.inner.voice.start_dictation(target, preferences)
     }
 
     pub fn set_voice_idle_unload(&self, seconds: Option<u32>) {

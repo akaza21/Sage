@@ -3,7 +3,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use crate::capture::{AudioCapture, OpenSoundSource, open_microphone};
-use crate::decoder::ParakeetEngine;
+use crate::engine::VoiceEngine;
 use crate::error::VoiceError;
 use crate::pipeline::PreLoadBuffer;
 use crate::protocol::{VOICE_WORKER_ARG, WorkerCommand, WorkerEvent, read_frame, write_frame};
@@ -91,10 +91,11 @@ fn run_worker_loop(open: OpenSoundSource) -> Result<(), VoiceError> {
                     break;
                 }
                 WorkerCommand::Load {
+                    model_id,
                     model_dir,
                     ort_lib_path,
                 } => {
-                    loader.start_load(model_dir, ort_lib_path)?;
+                    loader.start_load(model_id, model_dir, ort_lib_path)?;
                 }
                 WorkerCommand::StartSession {
                     session_id,
@@ -226,7 +227,7 @@ fn flush_session_on_stop(
 
 fn dispatch_segment_actions(
     active: &mut ActiveSession,
-    eng: &mut ParakeetEngine,
+    eng: &mut VoiceEngine,
     actions: Vec<SegmentAction>,
 ) -> Result<Option<(String, &'static str)>, VoiceError> {
     let mut latest_partial: Option<(u64, Vec<f32>)> = None;
@@ -261,7 +262,7 @@ fn dispatch_segment_actions(
 
 fn emit_partial(
     active: &mut ActiveSession,
-    engine: &mut ParakeetEngine,
+    engine: &mut VoiceEngine,
     utterance_id: u64,
     audio: &[f32],
 ) -> Result<(), VoiceError> {
@@ -294,7 +295,7 @@ fn emit_partial(
 
 fn emit_final(
     active: &mut ActiveSession,
-    engine: &mut ParakeetEngine,
+    engine: &mut VoiceEngine,
     utterance_id: u64,
     audio: &[f32],
 ) -> Result<(), VoiceError> {

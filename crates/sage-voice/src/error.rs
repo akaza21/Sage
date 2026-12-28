@@ -72,6 +72,21 @@ pub enum VoiceError {
     StartStdinThread(#[source] io::Error),
     #[error("voice worker stdout write failed: {0}")]
     WriteStdoutFrame(#[source] io::Error),
+    #[error("Unknown voice model: {0}")]
+    UnknownModel(String),
+    #[error("This folder has {model}, but {file} is missing.")]
+    FolderMissesFile {
+        model: &'static str,
+        file: &'static str,
+    },
+    #[error(
+        "This folder has {0} in another version. Sage only uses the version it was tested with."
+    )]
+    FolderHasOtherVersion(&'static str),
+    #[error("This folder has GGUF files, which Sage can't use. It needs the ONNX files.")]
+    FolderHoldsGguf,
+    #[error("This folder has no voice model that Sage can use.")]
+    FolderHasNoModel,
     #[error("Download cancelled.")]
     DownloadCancelled,
     #[error("{0}")]

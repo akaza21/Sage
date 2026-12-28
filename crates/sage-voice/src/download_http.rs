@@ -1,10 +1,10 @@
 //! Allowlisted HTTPS streaming and filesystem safety helpers for voice downloads.
 
-use std::fs;
+use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -25,12 +25,140 @@ const MAX_REDIRECTS: usize = 5;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(120);
 
-pub(crate) struct CopyProgress<'a> {
-    pub expected_remaining: u64,
-    pub cancel: &'a Arc<AtomicBool>,
-    pub progress_start: u64,
+const CANCEL_CHECK: Duration = Duration::from_millis(100);
+const PAUSES: [Duration; 5] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(8),
+    Duration::from_secs(16),
+];
+const CANCELLED: &str = "Download cancelled.";
+
+pub(crate) struct Transfer<'a> {
+    pub cancel: &'a AtomicBool,
+    pub completed: u64,
     pub total_bytes: u64,
-    pub current_file: &'a str,
+}
+
+impl Transfer<'_> {
+    pub(crate) fn check_cancelled(&self) -> Result<(), String> {
+        match self.cancel.load(Ordering::Relaxed) {
+            true => Err(CANCELLED.into()),
+            false => Ok(()),
+        }
+    }
+
+    pub(crate) fn progress(
+        &self,
+        stage: &str,
+        file: &str,
+        file_bytes: u64,
+        message: Option<String>,
+    ) -> VoiceDownloadProgress {
+        VoiceDownloadProgress {
+            stage: stage.into(),
+            bytes_downloaded: (self.completed + file_bytes).min(self.total_bytes),
+            total_bytes: self.total_bytes,
+            current_file: Some(file.to_owned()),
+            message,
+        }
+    }
+}
+
+pub(crate) struct RemotePart<'a> {
+    pub name: &'a str,
+    pub url: &'a str,
+    pub offset: u64,
+    pub bytes: u64,
+}
+
+enum Failure {
+    MayPass(String),
+    Lasting(String),
+}
+
+impl From<String> for Failure {
+    fn from(message: String) -> Self {
+        Self::Lasting(message)
+    }
+}
+
+pub(crate) fn fetch_part(
+    part: &RemotePart<'_>,
+    part_path: &Path,
+    transfer: &Transfer<'_>,
+    on_progress: &mut impl FnMut(VoiceDownloadProgress),
+) -> Result<(), String> {
+    let mut pauses = PAUSES.into_iter();
+    let mut had = part_len(part_path);
+    loop {
+        let message = match fetch_once(part, part_path, transfer, on_progress) {
+            Ok(()) => return Ok(()),
+            Err(Failure::Lasting(message)) => return Err(message),
+            Err(Failure::MayPass(message)) => message,
+        };
+        let have = part_len(part_path);
+        if std::mem::replace(&mut had, have) < have {
+            pauses = PAUSES.into_iter();
+        }
+        let Some(pause) = pauses.next() else {
+            return Err(message);
+        };
+        let note = "The connection failed. Trying again…".to_owned();
+        on_progress(transfer.progress("waiting", part.name, have, Some(note)));
+        let resume = Instant::now() + pause;
+        while Instant::now() < resume {
+            transfer.check_cancelled()?;
+            sleep(CANCEL_CHECK);
+        }
+    }
+}
+
+fn part_len(path: &Path) -> u64 {
+    fs::metadata(path).map_or(0, |meta| meta.len())
+}
+
+fn fetch_once(
+    part: &RemotePart<'_>,
+    part_path: &Path,
+    transfer: &Transfer<'_>,
+    on_progress: &mut impl FnMut(VoiceDownloadProgress),
+) -> Result<(), Failure> {
+    let mut existing = part_len(part_path);
+    if existing > part.bytes {
+        let _ = fs::remove_file(part_path);
+        existing = 0;
+    }
+    if existing == part.bytes {
+        return Ok(());
+    }
+    let is_slice = part.offset > 0;
+    let last = part.offset + part.bytes - 1;
+    let range =
+        (is_slice || existing > 0).then(|| format!("bytes={}-{last}", part.offset + existing));
+    let response = open_allowlisted_stream(part.url, range.as_deref())?;
+    let status = response.status().as_u16();
+    let (file, start) = match status {
+        206 if range.is_some() => {
+            let file = OpenOptions::new().create(true).append(true).open(part_path);
+            (file, existing)
+        }
+        200 if !is_slice => (File::create(part_path), 0),
+        _ => {
+            let message = format!("Download failed for {} (HTTP {status}).", part.name);
+            return Err(match status {
+                408 | 429 | 500..=599 => Failure::MayPass(message),
+                _ => Failure::Lasting(message),
+            });
+        }
+    };
+    let mut file = file.map_err(|err| format!("Failed to open {}: {err}", part_path.display()))?;
+    let mut reader = response.into_body().into_reader();
+    copy_with_progress(&mut reader, &mut file, part, start, transfer, on_progress)?;
+    file.sync_all()
+        .map_err(|err| format!("Failed to flush {}: {err}", part.name))?;
+    Ok(())
 }
 
 pub(crate) fn ensure_plain_directory(path: &Path) -> Result<(), String> {
@@ -64,10 +192,10 @@ pub(crate) fn atomic_replace(src: &Path, dst: &Path) -> Result<(), String> {
     })
 }
 
-pub(crate) fn open_allowlisted_stream(
+fn open_allowlisted_stream(
     initial_url: &str,
     range: Option<&str>,
-) -> Result<ureq::http::Response<ureq::Body>, String> {
+) -> Result<ureq::http::Response<ureq::Body>, Failure> {
     let agent = ureq::Agent::config_builder()
         .timeout_connect(Some(CONNECT_TIMEOUT))
         .max_redirects(0)
@@ -84,7 +212,7 @@ pub(crate) fn open_allowlisted_stream(
         }
         let resp = req
             .call()
-            .map_err(|err| format!("Download request failed: {err}"))?;
+            .map_err(|err| Failure::MayPass(format!("Download request failed: {err}")))?;
         let status = resp.status().as_u16();
         if matches!(status, 301 | 302 | 303 | 307 | 308) {
             let location = resp
@@ -101,7 +229,9 @@ pub(crate) fn open_allowlisted_stream(
         }
         return Ok(resp);
     }
-    Err("Too many redirects during model download.".into())
+    Err(Failure::Lasting(
+        "Too many redirects during model download.".into(),
+    ))
 }
 
 fn validate_download_url(raw: &str) -> Result<(), String> {
@@ -118,59 +248,45 @@ fn validate_download_url(raw: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn copy_with_progress(
+fn copy_with_progress(
     reader: &mut impl Read,
     writer: &mut impl Write,
-    ctx: &CopyProgress<'_>,
+    part: &RemotePart<'_>,
+    start: u64,
+    transfer: &Transfer<'_>,
     on_progress: &mut impl FnMut(VoiceDownloadProgress),
-) -> Result<(), String> {
+) -> Result<(), Failure> {
+    let name = part.name;
     let mut buf = [0u8; 64 * 1024];
-    let mut copied = 0u64;
+    let mut have = start;
     let mut last_emit = Instant::now() - PROGRESS_INTERVAL;
 
     loop {
-        if ctx.cancel.load(Ordering::Relaxed) {
-            return Err("Download cancelled.".into());
-        }
+        transfer.check_cancelled()?;
         let n = reader
             .read(&mut buf)
-            .map_err(|err| format!("Network read error for {}: {err}", ctx.current_file))?;
+            .map_err(|err| Failure::MayPass(format!("Network read error for {name}: {err}")))?;
         if n == 0 {
             break;
         }
-        copied += n as u64;
-        if copied > ctx.expected_remaining {
-            return Err(format!(
-                "Download for {} exceeded expected size.",
-                ctx.current_file
-            ));
+        have += n as u64;
+        if have > part.bytes {
+            return Err(format!("Download for {name} exceeded expected size.").into());
         }
         writer
             .write_all(&buf[..n])
-            .map_err(|err| format!("Disk write error for {}: {err}", ctx.current_file))?;
+            .map_err(|err| format!("Disk write error for {name}: {err}"))?;
         if last_emit.elapsed() >= PROGRESS_INTERVAL {
             last_emit = Instant::now();
-            on_progress(VoiceDownloadProgress {
-                stage: "downloading".into(),
-                bytes_downloaded: (ctx.progress_start + copied).min(ctx.total_bytes),
-                total_bytes: ctx.total_bytes,
-                current_file: Some(ctx.current_file.to_owned()),
-                message: None,
-            });
+            on_progress(transfer.progress("downloading", name, have, None));
         }
     }
-    if copied != ctx.expected_remaining {
-        return Err(format!(
-            "Download for {} ended early ({copied}/{} bytes).",
-            ctx.current_file, ctx.expected_remaining
-        ));
+    if have != part.bytes {
+        let total = part.bytes;
+        return Err(Failure::MayPass(format!(
+            "Download for {name} ended early ({have}/{total} bytes)."
+        )));
     }
-    on_progress(VoiceDownloadProgress {
-        stage: "downloading".into(),
-        bytes_downloaded: (ctx.progress_start + copied).min(ctx.total_bytes),
-        total_bytes: ctx.total_bytes,
-        current_file: Some(ctx.current_file.to_owned()),
-        message: None,
-    });
+    on_progress(transfer.progress("downloading", name, have, None));
     Ok(())
 }

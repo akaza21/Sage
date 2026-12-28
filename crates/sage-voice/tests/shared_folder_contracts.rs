@@ -1,0 +1,55 @@
+use std::fs::{self, File};
+use std::path::Path;
+
+use sage_test_support::TestTempDir;
+use sage_voice::{
+    COHERE_NANO, PARAKEET_V3, VoiceError, VoiceModel, VoicePaths, check_shared_folder, delete_model,
+};
+
+fn stand_ins(folder: &Path, model: &VoiceModel) {
+    fs::create_dir_all(folder).unwrap();
+    for file in model.files {
+        let stand_in = File::create(folder.join(file.filename)).unwrap();
+        stand_in.set_len(file.expected_bytes.min(1 << 20)).unwrap();
+    }
+}
+
+#[test]
+fn a_folder_that_does_not_fit_is_refused_with_its_reason() {
+    let folder = TestTempDir::new("sage-shared-folder");
+    let refused = || check_shared_folder(&folder).unwrap_err();
+    assert!(matches!(refused(), VoiceError::FolderHasNoModel));
+
+    fs::write(folder.join("model.GGUF"), "gguf").unwrap();
+    assert!(matches!(refused(), VoiceError::FolderHoldsGguf));
+
+    let place = folder.join(PARAKEET_V3.id);
+    stand_ins(&place, &PARAKEET_V3);
+    let name = PARAKEET_V3.name;
+    assert!(matches!(refused(), VoiceError::FolderHasOtherVersion(model) if model == name));
+
+    fs::remove_file(place.join("vocab.txt")).unwrap();
+    let reason = refused().to_string();
+    assert!(reason.contains("vocab.txt"), "{reason}");
+}
+
+#[test]
+fn delete_removes_the_own_copy_and_never_touches_the_shared_folder() {
+    let dir = TestTempDir::new("sage-shared-delete");
+    let shared = dir.join("shared");
+    for folder in [shared.clone(), shared.join(COHERE_NANO.id)] {
+        stand_ins(&folder, &COHERE_NANO);
+    }
+    let paths = VoicePaths::new(dir.join("voice"), Some(shared.clone()));
+    stand_ins(&paths.model_dir(&COHERE_NANO), &COHERE_NANO);
+    fs::create_dir_all(paths.runtime_dir()).unwrap();
+
+    delete_model(&paths, &COHERE_NANO).unwrap();
+
+    assert!(!paths.model_dir(&COHERE_NANO).exists());
+    assert!(paths.runtime_dir().exists(), "the shared model needs it");
+    for file in COHERE_NANO.files {
+        assert!(shared.join(file.filename).is_file());
+        assert!(shared.join(COHERE_NANO.id).join(file.filename).is_file());
+    }
+}
