@@ -28,26 +28,52 @@ pub(super) fn card_summary(
 }
 
 fn with_changes(
-    mut text: String,
+    heading: String,
     tool: &Map<String, Value>,
     workspace_roots: &[&std::path::Path],
 ) -> String {
-    let content = tool.list("content");
-    let changes: Vec<_> = content
-        .into_iter()
-        .flatten()
+    let entries = |list| tool.list(list).into_iter().flatten();
+    let path_of = |entry: &Value| entry.text("path").unwrap_or_default().to_owned();
+    let shown = |path: &str| {
+        sanitize_permission_cwd(path, workspace_roots).unwrap_or_else(|| "[redacted]".to_owned())
+    };
+    let changes: Vec<_> = entries("content")
         .filter(|entry| entry.text("type") == Some("diff"))
         .collect();
+    let mut files: Vec<String> = if changes.is_empty() {
+        entries("locations").map(path_of).collect()
+    } else {
+        changes.iter().copied().map(path_of).collect()
+    };
+    files.retain(|path| !path.trim().is_empty());
+    let mut text = match files.as_slice() {
+        [path] => naming_file(heading, path, shown),
+        _ => heading,
+    };
+    if changes.is_empty() && files.len() > 1 {
+        for path in &files {
+            text.extend(["\n", &shown(path)]);
+        }
+    }
     for change in &changes {
         let part = |key| change.text(key).unwrap_or_default();
         if changes.len() > 1 {
-            let path = sanitize_permission_cwd(part("path"), workspace_roots);
-            text.push('\n');
-            text.push_str(path.as_deref().unwrap_or("Another file"));
+            text.extend(["\n", &shown(part("path"))]);
         }
         push_pending_change(&mut text, part("path"), part("oldText"), part("newText"));
     }
     text
+}
+
+fn naming_file(heading: String, path: &str, shown: impl Fn(&str) -> String) -> String {
+    if let Some(action) = heading.strip_suffix(" file?") {
+        return format!("{action} {}?", shown(path));
+    }
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    if heading.contains(name) {
+        return heading;
+    }
+    format!("{heading}\n{}", shown(path))
 }
 
 fn with_text_content(label: &str, tool: &Map<String, Value>) -> String {
