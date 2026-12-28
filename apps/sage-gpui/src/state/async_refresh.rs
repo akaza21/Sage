@@ -56,6 +56,7 @@ pub(super) struct AsyncRefreshState {
     pub missing_folders: std::collections::HashSet<String>,
     pub last_chat_page_refresh: std::collections::HashMap<String, std::time::Instant>,
     pub earlier_edits: std::collections::HashMap<String, EarlierEdits>,
+    pub chat_lines: std::collections::HashMap<String, super::changes::ChatLines>,
     pub chat_page_load_gen: std::collections::HashMap<String, u64>,
     pub pending_visible_chat_loads: Vec<(String, String)>,
     pub pending_chat_page_reloads: std::collections::HashMap<String, String>,

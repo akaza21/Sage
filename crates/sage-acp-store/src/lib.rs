@@ -95,7 +95,8 @@ pub use store::database_store::DatabaseAcpStore;
 pub use store::earlier_edits::{load_oldest_turn_edits, visit_edits_before};
 pub use store::facts::hex_digest;
 pub use store::file_edits::{
-    FileEdit, SavedEdit, chat_file_edits, file_edits, last_edit_of_each_file,
+    EditedFileTexts, FileEdit, SavedEdit, chat_file_edits, file_edits, last_edit_of_each_file,
+    visit_files_of_chat,
 };
 pub use store::harness_turn::open_harness_turn;
 pub use store::history::{load_chat_page_reserving, load_fork_history};

@@ -100,14 +100,100 @@ pub fn chat_file_edits(
             Ok(String::from_utf8_lossy(row.get_ref(column)?.as_bytes()?).into_owned())
         };
         let (old_text, new_text) = (text(1)?, text(2)?);
+        let edited_at = row.get(0)?;
         match edits.last_mut() {
             Some(last) if last.new_text == old_text => last.new_text = new_text,
             _ => edits.push(SavedEdit {
-                edited_at: row.get(0)?,
+                edited_at,
                 old_text,
                 new_text,
             }),
         }
     }
     Ok(edits)
+}
+
+#[derive(Debug, Default)]
+pub struct EditedFileTexts {
+    pub root_id: String,
+    pub relative_path: String,
+    pub is_created: bool,
+    pub is_deleted: bool,
+    pub edits: Vec<SavedEdit>,
+    is_whole: bool,
+}
+
+impl EditedFileTexts {
+    fn add(&mut self, edited_at: i64, old_text: String, new_text: String) {
+        let is_once = |text: &str, part: &str| !part.is_empty() && text.matches(part).count() == 1;
+        match self.edits.last_mut() {
+            Some(last) if last.new_text == old_text => last.new_text = new_text,
+            Some(last) if is_once(&last.new_text, &old_text) => {
+                last.new_text = last.new_text.replacen(&old_text, &new_text, 1);
+            }
+            Some(last) if is_once(&old_text, &last.new_text) => {
+                last.old_text = old_text.replacen(&last.new_text, &last.old_text, 1);
+                last.new_text = new_text;
+            }
+            _ => self.edits.push(SavedEdit {
+                edited_at,
+                old_text,
+                new_text,
+            }),
+        }
+    }
+}
+
+/// Visits each file whose edits by the chat are all saved, with edits of the same text joined.
+pub fn visit_files_of_chat(
+    database: &Database,
+    project: &str,
+    chat: &str,
+    mut visit: impl FnMut(&EditedFileTexts),
+) -> Result<(), StoreError> {
+    let connection = database.read_connection();
+    let mut statement = connection.prepare(concat!(
+        "SELECT json_extract(i.payload_json,'$.payload.resource.resource.rootId') AS root,
+           json_extract(i.payload_json,'$.payload.resource.resource.relativePath') AS path,
+           json_extract(i.payload_json,'$.payload.operation'), i.updated_at, f.old_blob, f.new_blob
+         FROM items i LEFT JOIN acp_file_change_snapshots f ON f.item_id=i.id
+           AND f.snapshot_revision=(SELECT MAX(s.snapshot_revision)
+             FROM acp_file_change_snapshots s WHERE s.item_id=i.id)
+         WHERE i.project_id=?1 AND i.chat_id=?2 AND i.kind='fileChangeDiff'
+           AND i.lifecycle='completed'
+           AND (i.tool_state IS NULL OR i.tool_state IN ('completed','cancelled'))
+           AND root IS NOT NULL AND path IS NOT NULL AND ",
+        super::turn_undo::visible_turn!("i.session_id", "i.turn_id"),
+        " ORDER BY root, path, i.created_at, i.ordinal"
+    ))?;
+    let mut rows = statement.query([project, chat])?;
+    let mut file = EditedFileTexts::default();
+    while let Some(row) = rows.next()? {
+        let (root_id, relative_path): (String, String) = (row.get(0)?, row.get(1)?);
+        let operation: Option<String> = row.get(2)?;
+        if (&root_id, &relative_path) != (&file.root_id, &file.relative_path) {
+            if file.is_whole {
+                visit(&file);
+            }
+            file = EditedFileTexts {
+                root_id,
+                relative_path,
+                is_created: operation.as_deref() == Some("created"),
+                is_whole: true,
+                ..EditedFileTexts::default()
+            };
+        }
+        file.is_deleted = operation.as_deref() == Some("deleted");
+        let texts: (Option<Vec<u8>>, Option<Vec<u8>>) = (row.get(4)?, row.get(5)?);
+        let (Some(old), Some(new)) = texts else {
+            file.is_whole = false;
+            continue;
+        };
+        let text = |blob: Vec<u8>| String::from_utf8_lossy(&blob).replace("\r\n", "\n");
+        file.add(row.get(3)?, text(old), text(new));
+    }
+    if file.is_whole {
+        visit(&file);
+    }
+    Ok(())
 }

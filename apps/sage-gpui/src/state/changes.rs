@@ -1,11 +1,15 @@
 //! Strictly chat-scoped edited-file extraction from ACP turn projections
 //! plus shared `sage-git` status classifiers (handling word & single-char codes).
 
+mod edited_lines;
+
 use gpui::Hsla;
 use sage_domain::repository::FileChange;
 pub(crate) use sage_host_runtime::edited_files::{
     ChatEditedFile, EditedFiles, edited_files_in_turns, is_edit_made,
 };
+
+pub(crate) use edited_lines::ChatLines;
 
 use crate::theme::SagePalette;
 
