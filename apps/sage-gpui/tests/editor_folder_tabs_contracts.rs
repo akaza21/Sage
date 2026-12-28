@@ -298,6 +298,31 @@ fn unsaved_text_waits_in_its_folder_and_quitting_asks_about_it(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn waiting_unsaved_text_of_the_other_side_is_found_and_names_its_folder(cx: &mut TestAppContext) {
+    let (base, rt, api, web, state, mut vcx) = two_folders(cx);
+    for name in ["one.txt", "two.txt"] {
+        open(&state, api.file(name), &mut vcx);
+    }
+    type_text("x", &mut vcx);
+    press("alt-right", &mut vcx);
+    vcx.simulate_keystrokes("f6");
+    switch(&state, &web, &mut vcx);
+    click(&mut vcx, "editor-unsaved-elsewhere");
+    let found = [side(&["one.txt"], false), side(&["two.txt"], true)];
+    assert_eq!(sides(&state, &vcx), found);
+
+    let more = base.join("more");
+    fs::create_dir(&more).unwrap();
+    rt.add_project_root(&api.project_id, &more).unwrap();
+    switch(&state, &web, &mut vcx);
+    state.update(&mut vcx, |s, _| s.flush_editor_tabs());
+    let (state, mut vcx) = open_window(&rt, cx);
+    switch(&state, &api, &mut vcx);
+    let named = [side(&["api/one.txt"], false), side(&["api/two.txt"], true)];
+    assert_eq!(sides(&state, &vcx), named);
+}
+
+#[gpui::test]
 fn stored_tabs_come_back_without_files_of_other_folders(cx: &mut TestAppContext) {
     let (_base, rt, api, web, state, mut vcx) = two_folders(cx);
     let side = |files: &[ResourceRef], active| SavedEditorSide {
@@ -391,6 +416,24 @@ fn remove_project(state: &Entity<WorkbenchState>, folder: &Folder, vcx: &mut Vis
     for target in [&*more, "pa-rm", "proj-rm-ok"] {
         click(vcx, target);
     }
+}
+
+#[gpui::test]
+fn a_deleted_folder_leaves_open_recent_and_a_restored_one_returns(cx: &mut TestAppContext) {
+    let (base, _rt, _api, web, state, mut vcx) = two_folders(cx);
+    state.update(&mut vcx, |state, cx| state.open_welcome(cx));
+    let row: &'static str = format!("welcome-recent-{}", web.project_id).leak();
+    let is_listed = |vcx: &mut VisualTestContext| vcx.debug_bounds(row).is_some();
+    wait_until(&mut vcx, "the folder is listed", is_listed);
+
+    let elsewhere = base.join("elsewhere");
+    fs::rename(&web.path, &elsewhere).unwrap();
+    vcx.update(|_, cx| sage_gpui::shell::handle_window_focus(&state, cx));
+    wait_until(&mut vcx, "the folder left the list", |vcx| !is_listed(vcx));
+
+    fs::rename(&elsewhere, &web.path).unwrap();
+    vcx.update(|_, cx| sage_gpui::shell::handle_window_focus(&state, cx));
+    wait_until(&mut vcx, "the folder is listed again", is_listed);
 }
 
 fn rename_two_to_one(vcx: &mut VisualTestContext) {
@@ -1026,6 +1069,71 @@ fn a_file_renamed_to_the_name_of_a_deleted_one_leaves_its_unsaved_text(cx: &mut 
 }
 
 #[gpui::test]
+fn the_menu_key_opens_the_menu_of_the_selected_file(cx: &mut TestAppContext) {
+    let (_base, _rt, api, _web, _state, mut vcx) = two_folders(cx);
+    click(&mut vcx, "explorer-entry-one.txt");
+    for key in ["shift-f10", "menu"] {
+        vcx.simulate_keystrokes("end");
+        vcx.simulate_keystrokes(key);
+        settle(&mut vcx);
+        assert!(vcx.debug_bounds("file-ctx-rename").is_some(), "{key}");
+        vcx.simulate_keystrokes("escape");
+        settle(&mut vcx);
+    }
+    vcx.simulate_keystrokes("end shift-f10");
+    settle(&mut vcx);
+    click(&mut vcx, "file-ctx-rename");
+    press("a", &mut vcx);
+    vcx.simulate_input("last.txt");
+    vcx.simulate_keystrokes("enter");
+    wait_until(&mut vcx, "the new name of the last file", |_| {
+        api.path.join("last.txt").exists() && !api.path.join("two.txt").exists()
+    });
+}
+
+#[gpui::test]
+fn a_renamed_file_takes_unsaved_text_along_also_of_a_tab_not_shown_yet(cx: &mut TestAppContext) {
+    let (_base, rt, api, _web, state, mut vcx) = two_folders(cx);
+    let database = rt.engine().database();
+    let stored = || database.unsaved_editor_files(&api.project_id).unwrap();
+    open(&state, api.file("two.txt"), &mut vcx);
+    type_text("end a", &mut vcx);
+    vcx.executor().advance_clock(Duration::from_secs(1));
+    wait_until(&mut vcx, "the kept text", |_| !stored().is_empty());
+    open(&state, api.file("long.txt"), &mut vcx);
+    state.update(&mut vcx, |s, _| s.flush_editor_tabs());
+
+    let rename = |from: &'static str, to: &str, vcx: &mut VisualTestContext| {
+        wait_until(vcx, from, |vcx| vcx.debug_bounds(from).is_some());
+        click(vcx, "explorer-entry-long.txt");
+        vcx.simulate_keystrokes("end f2");
+        settle(vcx);
+        press("a", vcx);
+        vcx.simulate_input(to);
+        vcx.simulate_keystrokes("enter");
+        wait_until(vcx, "the new name", |_| api.path.join(to).exists());
+    };
+    let (state, mut vcx) = open_window(&rt, cx);
+    switch(&state, &api, &mut vcx);
+    rename("explorer-entry-two.txt", "x.txt", &mut vcx);
+    wait_until(&mut vcx, "the text under the new name", |_| {
+        stored() == [api.file("x.txt")]
+    });
+    open(&state, api.file("x.txt"), &mut vcx);
+    type_text("end b", &mut vcx);
+    rename("explorer-entry-x.txt", "y.txt", &mut vcx);
+    settle(&mut vcx);
+    open(&state, api.file("y.txt"), &mut vcx);
+    let text = copied_text(&mut vcx);
+    assert!(text.contains('a') && text.contains('b'), "{text}");
+    press("s", &mut vcx);
+    wait_until(&mut vcx, "the save under the new name", |_| {
+        fs::read_to_string(api.path.join("y.txt")).is_ok_and(|saved| saved == text)
+    });
+    wait_until(&mut vcx, "no text left behind", |_| stored().is_empty());
+}
+
+#[gpui::test]
 fn a_renamed_folder_takes_unsaved_text_along_also_of_a_tab_not_shown_yet(cx: &mut TestAppContext) {
     let (_base, rt, api, _web, state, mut vcx) = two_folders(cx);
     fs::create_dir_all(api.path.join("docs/deep")).unwrap();
@@ -1176,6 +1284,12 @@ fn an_untitled_file_outlasts_quitting_and_is_saved_where_you_choose(cx: &mut Tes
     let (state, mut vcx) = open_window(&rt, cx);
     switch(&state, &api, &mut vcx);
     assert_eq!(shown(&state, &vcx), tabs(&both, "Untitled-2"));
+    state.update(&mut vcx, |s, cx| {
+        s.git_revision = s.git_revision.wrapping_add(1);
+        cx.notify();
+    });
+    settle(&mut vcx);
+    assert!(vcx.debug_bounds("code-save-as").is_none());
     assert_eq!(copied_text(&mut vcx), "ab");
     press("s", &mut vcx);
     choose(base.join("outside.txt"), &mut vcx);

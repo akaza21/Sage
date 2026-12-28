@@ -253,6 +253,7 @@ impl DiffTabView {
                     Err(err) => {
                         let words = format!("Git action failed: {}", err.public_message());
                         toast(&view.state, words, true, cx);
+                        view.reload(cx);
                     }
                 }
                 cx.notify();

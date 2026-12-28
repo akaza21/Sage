@@ -174,7 +174,7 @@ impl EditorRail {
         cx: &mut Context<Self>,
     ) {
         self.run_git(
-            "Sequence continue failed",
+            "Continue stopped",
             move |runtime, project_id| match seq {
                 ExclusiveSequence::Rebase => runtime
                     .git_continue_rebase(project_id, &root_id)
@@ -223,7 +223,7 @@ impl EditorRail {
 
     pub(super) fn amend(&mut self, root_id: String, sha: String, cx: &mut Context<Self>) {
         let message = self.git.message(&root_id, cx);
-        let done_root = root_id.clone();
+        let (done_root, used) = (root_id.clone(), message.clone());
         self.answer_with_git(
             "Amend failed",
             move |runtime, project_id| {
@@ -232,7 +232,7 @@ impl EditorRail {
                 amended.map_err(|err| public_error::commit(&err))
             },
             move |rail, (), cx| {
-                rail.set_commit_message(&done_root, String::new(), cx);
+                rail.clear_used_message(&done_root, &used, cx);
                 rail.say("Amended the last commit", cx);
             },
             cx,

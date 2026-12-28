@@ -66,6 +66,7 @@ pub(super) struct CodeDocument {
     pub(super) edit_seq: u64,
     pub(super) confirm_revert: bool,
     pub(super) is_deleted: bool,
+    pub(super) unreadable: Option<String>,
     pub(super) dirty: bool,
     pub(super) saving: bool,
     pub(super) next_save: Option<SaveReason>,
@@ -162,6 +163,7 @@ impl CodeDocument {
             edit_seq: 0,
             confirm_revert: false,
             is_deleted: false,
+            unreadable: None,
             dirty: false,
             saving: false,
             next_save: None,
@@ -304,7 +306,7 @@ impl CodeDocument {
         let (text, path, target, rt, is_typing) = (
             self.text.0.clone(),
             self.resource.relative_path.clone(),
-            self.lsp.target(),
+            self.lsp.target().map(|target| (target, self.lsp.sync())),
             st.runtime.clone(),
             self.symbols.is_some(),
         );

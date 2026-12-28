@@ -86,13 +86,12 @@ impl EditorView {
     pub(super) fn draggable_tab(
         &self,
         element: Stateful<Div>,
-        at: EditorSideAt,
-        index: usize,
+        (at, index): (EditorSideAt, usize),
         tab: &EditorTab,
+        title: SharedString,
         palette: SagePalette,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        let title = SharedString::from(tab.title.clone());
         let drag = EditorDrag::Tab {
             from: at,
             tab_id: tab.id.clone(),

@@ -3,10 +3,11 @@
 
 use std::{fs, path::Path};
 
-use sage_git::status;
+use sage_domain::file_operations::GitFileMutationAction::Discard;
+use sage_git::{batch::mutate_paths, status};
 use sage_test_support::temp_dir::TestTempDir;
 
-use crate::support::{git, init, open};
+use crate::support::{git, init, open, refusal, resource};
 
 fn committed(root: &Path, file: &str) {
     fs::create_dir_all(root).unwrap();
@@ -76,14 +77,25 @@ fn parent_and_nested_repositories_both_report_status() {
         ["nested-new.txt untracked", "nested.txt modified"]
     );
     assert_eq!(changes(&parent.join("sub")), ["lib.txt modified"]);
+
+    let discard = |paths: &[&str]| {
+        let files: Vec<_> = paths.iter().copied().map(resource).collect();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(mutate_paths(&open(&parent), &files, Discard))
+    };
+    assert_eq!(discard(&["embedded", "parent.txt"]).unwrap(), 1);
+    assert_eq!(
+        changes(&parent),
+        ["embedded modified", "parent-new.txt untracked"]
+    );
+    assert!(refusal(discard(&["embedded"])).contains("is a submodule"));
 }
 
 #[cfg(unix)]
 #[test]
 fn a_folder_link_to_another_place_leaves_the_other_changes_listed() {
-    use crate::support::{Repository, refusal, resource};
+    use crate::support::Repository;
     use sage_domain::file_operations::GitFileMutationAction::Stage;
-    use sage_git::batch::mutate_paths;
 
     let outside = TestTempDir::new("sage-git-outside-link");
     let repository = Repository::unborn();

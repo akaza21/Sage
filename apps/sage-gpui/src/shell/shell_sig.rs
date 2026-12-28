@@ -46,7 +46,7 @@ impl ShellRenderSig {
             surface_page: s.surface_page,
             sidebar_open: s.sidebar_open(),
             right_pane_open: s.right_pane_open,
-            terminal_open: s.terminal_open,
+            terminal_open: s.shows_editor_panel(),
             overlay: s.overlay,
             lightbox_open: s.lightbox.is_some(),
             signing_in: s.hosts.sign_in_question.is_some(),

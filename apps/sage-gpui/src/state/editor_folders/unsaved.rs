@@ -214,12 +214,12 @@ impl WorkbenchState {
             .iter()
             .filter(|(_, tabs)| tabs.tabs().any(EditorTab::is_unsaved))
             .find_map(|(id, tabs)| {
-                let side = &tabs.active_side;
-                let mut unsaved = side.tabs.iter().filter(|tab| tab.is_unsaved());
-                let tab = unsaved
-                    .clone()
-                    .find(|tab| Some(&tab.id) == side.active_tab_id.as_ref())
-                    .or_else(|| unsaved.next());
+                let is_shown = |tab: &&EditorTab| {
+                    let mut sides = tabs.sides();
+                    sides.any(|side| side.active_tab_id.as_ref() == Some(&tab.id))
+                };
+                let unsaved = || tabs.tabs().filter(|tab| tab.is_unsaved());
+                let tab = unsaved().find(is_shown).or_else(|| unsaved().next());
                 Some((id.clone()?, tab.map(|tab| tab.id.clone())))
             });
         let Some((project_id, tab_id)) = target else {
@@ -230,6 +230,7 @@ impl WorkbenchState {
             return;
         }
         if let Some(tab_id) = tab_id {
+            self.use_side_of_tab(&tab_id);
             self.select_editor_tab(tab_id, cx);
         }
         self.record_current_nav_entry();

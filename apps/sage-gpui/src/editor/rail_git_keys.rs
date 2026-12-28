@@ -1,8 +1,8 @@
 use std::cell::{Cell, RefCell};
 
 use gpui::{
-    ClickEvent, Context, Div, FocusHandle, Focusable as _, KeyDownEvent, ScrollHandle, Stateful,
-    Window, prelude::*,
+    App, ClickEvent, Context, Div, FocusHandle, Focusable as _, KeyDownEvent, ScrollHandle,
+    Stateful, Window, prelude::*,
 };
 
 use crate::popover::{BoundsCell, bounds_tracker};
@@ -67,6 +67,11 @@ impl ChangeList {
                 cx.notify();
             }
         }))
+    }
+
+    pub(super) fn row_with_keyboard(&self, window: &Window, cx: &App) -> Option<&str> {
+        let is_inside = window.last_input_was_keyboard() && self.focus.contains_focused(window, cx);
+        self.selected.as_deref().filter(|_| is_inside)
     }
 
     fn step(&mut self, from: &str, key: &str) -> bool {

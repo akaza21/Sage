@@ -232,11 +232,6 @@ impl EditorRail {
             ExplorerCrudMode::NewFolder(_) => (true, None),
             ExplorerCrudMode::Rename(from) => (explorer.tree.is_dir(from), Some(from.clone())),
         };
-        if let Some(from) = &renamed_from
-            && self.refuse_open_text(from, "renaming", cx)
-        {
-            return;
-        }
         let (done, failed) = match &mode {
             ExplorerCrudMode::NewFile(_) => (format!("Created {name}"), "create"),
             ExplorerCrudMode::NewFolder(_) => (format!("Created folder {name}"), "create"),

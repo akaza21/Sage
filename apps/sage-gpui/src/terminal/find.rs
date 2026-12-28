@@ -81,6 +81,7 @@ impl TerminalDock {
 
     pub(super) fn refresh_find_matches(&mut self, scroll_to_first: bool, cx: &mut Context<Self>) {
         let query = self.find_input.read(cx).value();
+        self.found_in = self.active_tab_id();
         let tab = self.active_tab();
         self.find_matches = tab.map_or_else(Vec::new, |tab| find_in_terminal(&tab.term, &query));
         if scroll_to_first || self.find_active_idx >= self.find_matches.len() {

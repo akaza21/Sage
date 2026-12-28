@@ -10,7 +10,7 @@ use gpui::{
 use gpui_component::scroll::Scrollbar;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
-use lsp_types::DiagnosticSeverity;
+use lsp_types::{DiagnosticSeverity, Position};
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::resource::ResourceRef;
 use sage_lsp::{DiagnosticCounts, canonical_uri_key, path_to_uri_in_roots};
@@ -29,7 +29,7 @@ pub(crate) enum ProblemsEvent {
     Jump {
         project_id: String,
         resource: ResourceRef,
-        line: usize,
+        position: Position,
     },
 }
 
@@ -71,18 +71,15 @@ pub(crate) fn apply_problem_jump(
     let ProblemsEvent::Jump {
         project_id,
         resource,
-        line,
+        position,
     } = ev;
-    let (pid, res, line) = (project_id.clone(), resource.clone(), *line);
+    let (pid, res, position) = (project_id.clone(), resource.clone(), *position);
     st.update(cx, |s, cx| {
         if s.open_file_tab_for_project(pid, res.clone(), cx) {
-            s.editor_pending_line = Some((res, Some(line)));
+            s.editor_pending_line = Some((res, Some(position)));
         }
     });
-    SearchJumpTarget {
-        line,
-        ..Default::default()
-    }
+    position.into()
 }
 
 type ProblemsSig = (
@@ -200,6 +197,7 @@ impl ProblemsPanel {
             .as_ref()
             .map(|p| p.id.clone());
         let (res, line, col) = (row.resource.clone(), row.line, row.col);
+        let position = row.stored.diagnostic.range.start;
         let msg = single_line_message(&row.stored.diagnostic.message);
         h_flex()
             .id(("problem-row", idx))
@@ -221,7 +219,7 @@ impl ProblemsPanel {
                     cx.emit(ProblemsEvent::Jump {
                         project_id,
                         resource,
-                        line,
+                        position,
                     });
                 }
             }))

@@ -232,7 +232,9 @@ impl TerminalDock {
             ScrollDelta::Lines(by) => by.y,
             ScrollDelta::Pixels(by) => f32::from(by.y) / line_height,
         };
-        let lines = lines.round() as i32;
+        self.scroll_rest += lines;
+        let lines = self.scroll_rest.trunc() as i32;
+        self.scroll_rest = self.scroll_rest.fract();
         if lines == 0 {
             return;
         }

@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use lsp_types::{DiagnosticSeverity, Uri};
+use lsp_types::{DiagnosticSeverity, FileChangeType, Uri};
 use sage_core::sync::lock;
 use sage_lsp::uri::workspace_root_key;
 use sage_lsp::{
@@ -12,6 +12,7 @@ use sage_lsp::{
     ServerId, ServerKey, StoredDiagnostic, canonical_uri_key, check_program, path_to_uri_in_roots,
     uri_to_path_in_roots,
 };
+use sage_repo_state::{FileChange, FilesOnDisk};
 use tokio::sync::broadcast::{self, error::RecvError};
 
 use super::super::{BackendEvent, RuntimeEvent};
@@ -108,7 +109,7 @@ pub(super) fn spawn_manager_event_loop(
                     Err(RecvError::Lagged(_)) => {
                         let live = mgr.live_servers().await;
                         update_snapshot(&snap, |s| s.live_servers = live);
-                        let _ = tx.send(LspRuntimeEvent::StatsUpdated);
+                        let _ = tx.send(LspRuntimeEvent::OverridesChanged);
                     }
                     Err(RecvError::Closed) => break,
                 },
@@ -122,6 +123,38 @@ pub(super) fn spawn_manager_event_loop(
                         let _ = tx.send(LspRuntimeEvent::StatsUpdated);
                     }
                 }
+            }
+        }
+    });
+}
+
+pub(super) fn spawn_files_on_disk_loop(
+    manager: &Arc<LspManager>,
+    mut files_on_disk: broadcast::Receiver<FilesOnDisk>,
+    tokio: &tokio::runtime::Handle,
+) {
+    let manager = Arc::clone(manager);
+    tokio.spawn(async move {
+        loop {
+            match files_on_disk.recv().await {
+                Ok(told) => {
+                    let how = |change| match change {
+                        FileChange::Created => FileChangeType::CREATED,
+                        FileChange::Changed => FileChangeType::CHANGED,
+                        FileChange::Deleted => FileChangeType::DELETED,
+                    };
+                    let files = told.files.into_iter().map(|(p, c)| (p, how(c)));
+                    let files: Vec<_> = files.collect();
+                    manager.files_changed(&told.root, &files).await;
+                }
+                Err(RecvError::Lagged(_)) => {
+                    for server in manager.live_servers().await {
+                        let root = server.key.workspace_root;
+                        let whole = [(root.clone(), FileChangeType::CHANGED)];
+                        manager.files_changed(&root, &whole).await;
+                    }
+                }
+                Err(RecvError::Closed) => break,
             }
         }
     });

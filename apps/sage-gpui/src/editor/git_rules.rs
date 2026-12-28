@@ -99,8 +99,6 @@ pub fn is_unstaged(c: &FileChange) -> bool {
 
 pub fn is_safe_discard(c: &FileChange) -> bool {
     !is_conflicted(c)
-        && c.original_resource.is_none()
-        && !matches!(c.index_status.as_str(), "renamed" | "copied")
         && matches!(
             c.worktree_status.as_str(),
             "modified" | "typeChanged" | "deleted"
@@ -166,6 +164,10 @@ pub fn exclusive_sequence(root: &RootRepositoryStatus) -> Option<ExclusiveSequen
     let mut active = flags.into_iter().filter(|(is_on, _)| *is_on);
     let (_, sequence) = active.next()?;
     active.next().is_none().then_some(sequence)
+}
+
+pub fn unfinished_sequence(root: &RootRepositoryStatus) -> Option<ExclusiveSequence> {
+    exclusive_sequence(root).filter(|sequence| *sequence != ExclusiveSequence::Merge)
 }
 
 pub fn has_conflicts(root: &RootRepositoryStatus) -> bool {

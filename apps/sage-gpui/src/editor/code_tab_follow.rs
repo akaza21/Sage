@@ -176,7 +176,7 @@ impl CodeTabView {
     }
 }
 
-fn keep_place_rope(
+pub(super) fn keep_place_rope(
     editor: &mut EditorState,
     text: &Rope,
     cx: &mut Context<EditorState>,

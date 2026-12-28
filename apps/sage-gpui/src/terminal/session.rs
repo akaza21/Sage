@@ -9,6 +9,7 @@ use gpui::{Context, Task};
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::resource::ResourceRef;
 use sage_host_protocol::id::{HostId, RemoteOsKind, RemotePath};
+use sage_terminal::OUTPUT_PAGE_BYTES;
 use sage_workbench_store::EditorValue;
 
 use super::ansi::SCROLLBACK_HISTORY;
@@ -24,6 +25,7 @@ use super::registry::{TerminalCapacityError, TerminalSlot};
 use super::{TerminalDock, TerminalStatus, is_terminal_visible_in_ui};
 use crate::ui::{copy_and_toast, toast};
 
+const PAUSE_FOR_DRAWING: Duration = Duration::from_millis(4);
 const SHELL_READY_PAUSE: Duration = Duration::from_millis(350);
 
 pub(super) struct TerminalTab {
@@ -170,6 +172,9 @@ impl TerminalDock {
             Ok(tab_id) => tab_id,
             Err(limit) => {
                 self.refuse(limit, true);
+                self.state.update(cx, |state, _| {
+                    state.toasts.retain(|told| told.message != limit.message());
+                });
                 return toast(&self.state, limit.message(), false, cx);
             }
         };
@@ -251,6 +256,9 @@ impl TerminalDock {
                 let shown = dock.update(cx, |dock, cx| dock.take_output(tab_id, &bytes, cx));
                 if shown.is_err() {
                     return;
+                }
+                if bytes.len() == OUTPUT_PAGE_BYTES {
+                    cx.background_executor().timer(PAUSE_FOR_DRAWING).await;
                 }
             }
             dock.update(cx, |dock, cx| {

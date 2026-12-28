@@ -1,7 +1,7 @@
 //! Disk reload synchronization on repository changes for `CodeDocument`.
 
 use gpui::{Context, SharedString};
-use sage_core::error::AppResult;
+use sage_core::error::{AppError, AppResult};
 use sage_domain::editor::{BufferRebaseRequest, BufferSnapshotRequest, EditorSaveResult};
 use sage_editor::DiskFileStat;
 
@@ -37,6 +37,14 @@ pub(super) fn save_outcome_with_stat(
         Ok((saved, stat)) => (Ok(saved), stat),
         Err(err) => (Err(err), None),
     }
+}
+
+fn not_text(err: &AppError) -> Option<String> {
+    matches!(
+        err,
+        AppError::InvalidRequest(_) | AppError::ResourceLimit(_)
+    )
+    .then(|| err.public_message())
 }
 
 impl CodeDocument {
@@ -75,7 +83,7 @@ impl CodeDocument {
             self.refresh_git_gutter(cx);
             return;
         }
-        if !self.disk_stale || !active {
+        if !self.disk_stale || !active || self.resource.is_untitled() {
             return;
         }
         let is_clean = self.is_clean_for_disk_reload();
@@ -99,15 +107,17 @@ impl CodeDocument {
                     .flatten();
                 let fast_unchanged =
                     matches!((prev_stat, current_stat), (Some(a), Some(b)) if a == b);
+                let mut unreadable = None;
                 let (stat, document, large_file, display_override, is_deleted) = if fast_unchanged {
                     (current_stat, None, None, None, false)
                 } else {
-                    let opened = runtime
-                        .open_editor_document_with_stat(&project_id, &file)
-                        .ok();
+                    let opened = runtime.open_editor_document_with_stat(&project_id, &file);
                     let (document, stat) = match opened {
-                        Some((doc, stat)) => (Some(doc), stat.or(current_stat)),
-                        None => (None, current_stat),
+                        Ok((doc, stat)) => (Some(doc), stat.or(current_stat)),
+                        Err(err) => {
+                            unreadable = not_text(&err);
+                            (None, current_stat)
+                        }
                     };
                     let (large_file, display_override) = match &document {
                         Some(d) => {
@@ -131,6 +141,7 @@ impl CodeDocument {
                     large_file,
                     display_override,
                     is_deleted,
+                    unreadable,
                     diff,
                 }
             },
@@ -151,9 +162,17 @@ impl CodeDocument {
                     return;
                 }
                 document.disk_stale = false;
+                if let Err(err) = &on_disk
+                    && let Some(reason) = not_text(err)
+                {
+                    document.unreadable = Some(reason);
+                    document.is_deleted = false;
+                    document.conflict = None;
+                }
                 let (Ok(on_disk), Some(base)) = (on_disk, &document.doc_base) else {
                     return;
                 };
+                document.unreadable = None;
                 if base.fingerprint != on_disk.fingerprint {
                     document.is_deleted = document.show_conflict(on_disk);
                 } else {
@@ -189,6 +208,9 @@ impl CodeDocument {
         }
         self.last_diff = outcome.diff;
         self.is_deleted = outcome.is_deleted;
+        if !outcome.fast_unchanged {
+            self.unreadable = outcome.unreadable;
+        }
         if self.is_clean_for_disk_reload() {
             self.disk_stale = false;
             self.last_disk_stat = outcome.stat;

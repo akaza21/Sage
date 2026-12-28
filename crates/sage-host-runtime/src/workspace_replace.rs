@@ -12,6 +12,7 @@ use crate::engine_dto_types::SearchHit;
 use crate::local_engine::LocalHostEngine;
 use crate::workspace_ops::DbEditorStore;
 
+pub const CHANGED_SINCE_READ: &str = "it changed in the meantime";
 pub const MAX_UNDO_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -117,9 +118,7 @@ impl LocalHostEngine {
             .and_then(|workspace| replace_on_disk(&store, &workspace, resource, fingerprint, edit));
         match written {
             Ok(DiskReplace::Written { fingerprint, count }) => Ok((fingerprint, count)),
-            Ok(DiskReplace::Stale | DiskReplace::NoMatches) => {
-                Err("it changed in the meantime".into())
-            }
+            Ok(DiskReplace::Stale | DiskReplace::NoMatches) => Err(CHANGED_SINCE_READ.into()),
             Ok(DiskReplace::KeptUnsaved { .. }) => {
                 Err("the new text could not be checked on disk, open the file to look".into())
             }

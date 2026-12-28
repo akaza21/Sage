@@ -124,13 +124,13 @@ fn encode_control_chord(keystroke: &Keystroke) -> Option<Vec<u8>> {
         return Some(text.as_bytes().to_vec());
     }
     let byte = match keystroke.key.as_str() {
+        "_" | "-" | "/" => 0x1f,
         _ if mods.shift => return None,
         "space" | "@" => 0x00,
         "[" => 0x1b,
         "\\" => 0x1c,
         "]" => 0x1d,
         "^" | "6" => 0x1e,
-        "_" | "-" => 0x1f,
         key => match key.as_bytes() {
             [letter] if letter.is_ascii_alphabetic() => letter.to_ascii_lowercase() - b'a' + 1,
             _ => return None,
@@ -219,6 +219,8 @@ mod tests {
             (ks("v", None, ctrl_shift), None),
             (ks("insert", None, shift), None),
             (ks("j", None, ctrl), Some(b"\n")),
+            (ks("/", None, ctrl), Some(b"\x1f")),
+            (ks("-", None, ctrl_shift), Some(b"\x1f")),
             (ks("2", None, ctrl), None),
         ];
 

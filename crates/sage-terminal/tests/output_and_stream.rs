@@ -44,3 +44,31 @@ fn bounded_output_ring_enforces_byte_line_chunk_caps_and_paged_cursors() {
     }
     assert_eq!(newline_count, OUTPUT_LINES - 1);
 }
+
+#[test]
+fn a_program_that_prints_faster_than_sage_reads_loses_nothing() {
+    let buffer = TerminalOutputBuffer::new();
+    let printed = "\n".repeat(3 * OUTPUT_BYTES);
+    let program = std::thread::spawn({
+        let (buffer, printed) = (buffer.clone(), printed.clone());
+        move || {
+            for chunk in printed.as_bytes().chunks(OUTPUT_CHUNK_BYTES) {
+                buffer.append(chunk).unwrap();
+            }
+            buffer.mark_exited();
+        }
+    });
+    let (mut cursor, mut read) = (0, 0);
+    loop {
+        let page = buffer.page(cursor).unwrap();
+        assert!(!page.truncated);
+        read += page.bytes.len();
+        cursor = page.next_cursor;
+        if page.exited {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    program.join().unwrap();
+    assert_eq!(read, printed.len());
+}

@@ -7,6 +7,7 @@ use gpui::{
     AppContext as _, ClipboardItem, KeyUpEvent, Keystroke, Modifiers, MouseButton, TestAppContext,
     VisualTestContext, point, px,
 };
+use lsp_types::Position;
 use sage_domain::chat::WorkbenchWindowMode::{Agent, Editor};
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::resource::ResourceRef;
@@ -319,7 +320,7 @@ fn git_discard_reloads_mounted_inactive_clean_tab_and_preserves_unrelated_cursor
         read_active_editor_text(vcx) == "keep line 1\nkeep line 2\n"
     });
     state.update(&mut vcx, |s, cx| {
-        s.editor_pending_line = Some((keep.clone(), Some(2)));
+        s.editor_pending_line = Some((keep.clone(), Some(Position::new(1, 0))));
         cx.notify();
     });
     wait_until(&mut vcx, "keep cursor at Ln 2, Col 1", |vcx| {
@@ -736,6 +737,7 @@ fn replace_uses_current_matches_and_moves_on(cx: &mut TestAppContext) {
         read_active_editor_text(vcx) == "a cat, a cat\n"
     });
     click(&mut vcx, "code-replace-all");
+    assert!(vcx.debug_bounds("code-tab-cursor-2-1").is_some());
     assert_eq!(read_active_editor_text(&mut vcx), "a , a \n");
     vcx.simulate_keystrokes("secondary-z");
     assert_eq!(read_active_editor_text(&mut vcx), "a cat, a cat\n");
@@ -1416,6 +1418,25 @@ fn replace_in_files_leaves_out_what_was_dismissed_unsaved_or_changed_and_can_be_
     });
     assert_eq!(on_disk("read-only.txt"), "foo\n");
 
+    vcx.simulate_keystrokes(SEARCH);
+    settle(&mut vcx);
+    vcx.simulate_keystrokes(REPLACE_ALL);
+    settle(&mut vcx);
+    click(&mut vcx, "search-replace-confirm");
+    wait_until(&mut vcx, "both matches are replaced", |_| {
+        on_disk("a.txt") == "one bar\r\nbar two\r\n"
+    });
+    wait_until(&mut vcx, "Undo is offered", |vcx| {
+        vcx.debug_bounds("search-undo-replace").is_some()
+    });
+    fs::write(repo.join("a.txt"), files[0].1).unwrap();
+    click(&mut vcx, "search-undo-replace");
+    wait_until(&mut vcx, "a changed file is not offered again", |vcx| {
+        vcx.debug_bounds("search-skipped-a.txt").is_some()
+            && vcx.debug_bounds("search-undo-replace").is_none()
+    });
+    vcx.executor().advance_clock(Duration::from_millis(200));
+
     wait_until(&mut vcx, "the results are back", |vcx| {
         vcx.debug_bounds(first).is_some()
     });
@@ -1853,6 +1874,40 @@ fn a_file_changed_on_disk_keeps_the_cursor_of_both_sides(cx: &mut TestAppContext
         Some("message"),
         "the keyboard stays there"
     );
+}
+
+#[gpui::test]
+fn a_file_that_turns_binary_says_so_until_it_is_text_again(cx: &mut TestAppContext) {
+    let (_base, repo, _, _, root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "unreadable", &[("notes.txt", "one\n")]);
+    let file = resource(&root_id, "notes.txt");
+    state.update(&mut vcx, |s, cx| s.open_file_tab(file, cx));
+    focus_code_editor(&mut vcx);
+    let write = |vcx: &mut VisualTestContext, bytes: &[u8]| {
+        fs::write(repo.join("notes.txt"), bytes).unwrap();
+        state.update(vcx, |s, cx| {
+            s.git_revision = s.git_revision.wrapping_add(1);
+            cx.notify();
+        });
+        let_disk_work_end(vcx);
+    };
+    let says_so = |vcx: &mut VisualTestContext| vcx.debug_bounds("code-save-as").is_some();
+    write(&mut vcx, b"a\0b");
+    assert!(says_so(&mut vcx), "with the text of the file");
+    write(&mut vcx, b"one\n");
+    assert!(!says_so(&mut vcx));
+
+    vcx.simulate_keystrokes("secondary-home x");
+    write(&mut vcx, b"a\0bc");
+    assert!(says_so(&mut vcx), "with unsaved text");
+    vcx.simulate_keystrokes("secondary-z");
+    let_disk_work_end(&mut vcx);
+    assert!(!tab_is_dirty(&state, &mut vcx, "notes.txt"));
+    assert!(says_so(&mut vcx), "after undo");
+    assert_eq!(read_active_editor_text(&mut vcx), "one\n");
+    write(&mut vcx, b"two\n");
+    assert!(!says_so(&mut vcx));
+    assert_eq!(read_active_editor_text(&mut vcx), "two\n");
 }
 
 #[gpui::test]

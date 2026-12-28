@@ -316,6 +316,19 @@ impl CommitGraph {
         }
     }
 
+    pub(super) fn open_menu_below(&mut self, oid: &str) -> bool {
+        let Some(row) = self.row_of(oid) else {
+            return false;
+        };
+        let list = self.scroll.0.borrow().base_handle.clone();
+        let below = list.offset() + point(px(0.0), px((row + 1) as f32 * ROW_HEIGHT));
+        self.menu = Some((
+            GraphMenu::Commit(oid.to_owned()),
+            list.bounds().origin + below,
+        ));
+        true
+    }
+
     pub(super) fn toggle_commit(&mut self, oid: &str, cx: &mut Context<Self>) {
         self.files_task = None;
         cx.notify();

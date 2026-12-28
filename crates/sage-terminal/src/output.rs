@@ -4,6 +4,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
+    time::{Duration, Instant},
 };
 use tokio::sync::watch;
 
@@ -11,6 +12,10 @@ use crate::types::{
     OUTPUT_BYTES, OUTPUT_CHUNK_BYTES, OUTPUT_LINES, OUTPUT_PAGE_BYTES, TerminalError,
     TerminalOutputPage,
 };
+
+const UNREAD_BYTES: u64 = 48 * 1024;
+const LONGEST_WAIT: Duration = Duration::from_millis(250);
+const BETWEEN_LOOKS: Duration = Duration::from_millis(1);
 
 #[derive(Clone)]
 pub struct TerminalOutputBuffer {
@@ -25,6 +30,14 @@ struct OutputRing {
     bytes: VecDeque<u8>,
     lines: usize,
     truncations: u64,
+    read_to: u64,
+    gave_up_at: Option<u64>,
+}
+
+impl OutputRing {
+    fn end(&self) -> u64 {
+        self.truncations.saturating_add(self.bytes.len() as u64)
+    }
 }
 
 impl Default for TerminalOutputBuffer {
@@ -48,6 +61,7 @@ impl TerminalOutputBuffer {
         if chunk.len() > OUTPUT_CHUNK_BYTES {
             return Err(TerminalError::Backend);
         }
+        self.wait_for_reader()?;
         let mut ring = self.ring.lock().map_err(|_| TerminalError::Backend)?;
         for &byte in chunk {
             if byte == b'\n' {
@@ -63,9 +77,25 @@ impl TerminalOutputBuffer {
                 }
             }
         }
-        let end = ring.truncations.saturating_add(ring.bytes.len() as u64);
-        self.changed.send_replace(end);
+        self.changed.send_replace(ring.end());
         Ok(())
+    }
+
+    fn wait_for_reader(&self) -> Result<(), TerminalError> {
+        let started = Instant::now();
+        loop {
+            let mut ring = self.ring.lock().map_err(|_| TerminalError::Backend)?;
+            let is_behind = ring.end().saturating_sub(ring.read_to) > UNREAD_BYTES;
+            if !is_behind || ring.gave_up_at == Some(ring.read_to) {
+                return Ok(());
+            }
+            if started.elapsed() >= LONGEST_WAIT {
+                ring.gave_up_at = Some(ring.read_to);
+                return Ok(());
+            }
+            drop(ring);
+            std::thread::sleep(BETWEEN_LOOKS);
+        }
     }
 
     pub(crate) fn subscribe(&self) -> watch::Receiver<u64> {
@@ -94,14 +124,12 @@ impl TerminalOutputBuffer {
         // Read `exited` (Acquire) before locking `ring` so any final chunk
         // appended before `mark_exited()` (Release) is already visible in `ring`.
         let process_exited = self.is_exited();
-        let ring = self.ring.lock().map_err(|_| TerminalError::Backend)?;
-        let end = ring
-            .truncations
-            .checked_add(ring.bytes.len() as u64)
-            .ok_or(TerminalError::Backend)?;
+        let mut ring = self.ring.lock().map_err(|_| TerminalError::Backend)?;
+        let end = ring.end();
         if cursor > end {
             return Err(TerminalError::InvalidInput);
         }
+        ring.read_to = cursor;
         let truncated = cursor < ring.truncations;
         let start = cursor.max(ring.truncations);
         let offset = (start - ring.truncations) as usize;

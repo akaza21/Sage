@@ -11,10 +11,13 @@ use sage_lsp::{DocumentChange, LSP_MAX_FILE_BYTES, LspActivationMode, ServerKey}
 use super::definitions::offset_to_utf16_position;
 
 use crate::editor::active_code::{LspDocTarget, workspace_root_for_resource};
+use crate::editor::code_tab_follow::changed_ranges_rope;
 use crate::runtime::BackendRuntime;
 use crate::state::WorkbenchState;
 
 const CHANGE_DEBOUNCE: Duration = Duration::from_millis(150);
+const OPEN_CHECKS: usize = 40;
+const OPEN_CHECK_PAUSE: Duration = Duration::from_millis(25);
 
 #[derive(Default)]
 struct StreamInner {
@@ -49,6 +52,26 @@ impl LspDocSync {
             .spawn(async move { sync.flush().await });
     }
 
+    fn is_opening_on_live_server(&self) -> bool {
+        let st = lock(&self.inner);
+        let Some(target) = st.target.as_ref().filter(|_| st.opening) else {
+            return false;
+        };
+        let key = ServerKey::new(&target.workspace_root, target.server_id);
+        let live = self.rt.lsp().live_servers_sync();
+        live.iter().any(|server| server.key == key)
+    }
+
+    pub(crate) async fn flush_once_open(&self) -> bool {
+        for _ in 0..OPEN_CHECKS {
+            if !self.is_opening_on_live_server() {
+                break;
+            }
+            tokio::time::sleep(OPEN_CHECK_PAUSE).await;
+        }
+        self.flush().await
+    }
+
     pub(crate) async fn flush(&self) -> bool {
         let _guard = self.send_gate.lock().await;
         let (t, old_r, new_r) = {
@@ -65,7 +88,7 @@ impl LspDocSync {
             st.synced = Some(n.clone());
             (t, o, n)
         };
-        let (or, nr) = diff_rope_byte_ranges(&old_r, &new_r);
+        let (or, nr) = changed_ranges_rope(&old_r, &new_r);
         let range = Range::new(
             offset_to_utf16_position(&old_r, or.start),
             offset_to_utf16_position(&old_r, or.end),
@@ -385,38 +408,13 @@ impl LspDocStream {
         };
         if let Some(t) = target {
             let mgr = Arc::clone(self.sync.rt.lsp().manager());
+            let send_gate = Arc::clone(&self.sync.send_gate);
             self.sync.rt.tokio_handle().spawn(async move {
+                let _guard = send_gate.lock().await;
                 let _ = mgr
                     .close_document(&t.workspace_root, t.server_id, &t.file_path)
                     .await;
             });
         }
     }
-}
-
-fn diff_rope_byte_ranges(
-    old: &Rope,
-    new: &Rope,
-) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
-    let prefix = old
-        .bytes()
-        .zip(new.bytes())
-        .take_while(|(a, b)| a == b)
-        .count();
-    let start = old
-        .floor_char_boundary(prefix)
-        .min(new.floor_char_boundary(prefix));
-    let (max_end, mut same_end) = ((old.len() - start).min(new.len() - start), 0usize);
-    for (a, b) in old
-        .chars_at(old.len())
-        .reversed()
-        .zip(new.chars_at(new.len()).reversed())
-    {
-        let len = a.len_utf8();
-        if a != b || same_end + len > max_end {
-            break;
-        }
-        same_end += len;
-    }
-    (start..old.len() - same_end, start..new.len() - same_end)
 }

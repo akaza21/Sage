@@ -187,7 +187,7 @@ pub struct WorkbenchState {
     pub(crate) browser_panes: remote_browser_mcp::BrowserPaneRegistry,
     remote_browser_leases: HashMap<u64, remote_browser_mcp::RemoteBrowserLease>,
     pub(super) pruned_project_tabs_hosts: HashSet<sage_host_protocol::id::HostId>,
-    pub editor_pending_line: Option<(ResourceRef, Option<usize>)>,
+    pub editor_pending_line: Option<(ResourceRef, Option<lsp_types::Position>)>,
     pub pending_focus_artifact: Option<PendingArtifactFocus>,
     pub pending_scroll_to_turn: Option<PendingChatJump>,
     pub(crate) overview_artifacts: OverviewArtifactsState,

@@ -60,10 +60,11 @@ impl CancelHandle {
     }
 
     pub async fn cancelled(&self) {
+        let notified = self.inner.notify.notified();
         if self.is_cancelled() {
             return;
         }
-        self.inner.notify.notified().await;
+        notified.await;
     }
 }
 

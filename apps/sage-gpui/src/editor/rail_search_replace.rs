@@ -8,7 +8,7 @@ use sage_core::error::AppResult;
 use sage_domain::resource::ResourceRef;
 use sage_workspace::search::replace::{ReplaceSpec, Replacer};
 
-use crate::runtime::{ReplaceReport, ReplacedFile};
+use crate::runtime::{CHANGED_SINCE_READ, ReplaceReport, ReplacedFile};
 
 use super::code_tab_find::plain_error;
 use super::rail::EditorRail;
@@ -368,7 +368,11 @@ impl EditorRail {
                     project_id,
                     message: format!("Put back {}.", counted(restored, "file", "files")),
                     skipped: skipped.collect(),
-                    undo: kept.into_iter().map(|(file, _)| file).collect(),
+                    undo: kept
+                        .into_iter()
+                        .filter(|(_, why)| why != CHANGED_SINCE_READ)
+                        .map(|(file, _)| file)
+                        .collect(),
                 });
                 if same_project {
                     rail.search.rerun_if_ran(&rail.state, cx);

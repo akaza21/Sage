@@ -15,6 +15,7 @@ pub(crate) enum EditorPart {
 pub(super) struct EditorChatPlace {
     mode: EditorChatPopoverMode,
     steps_aside: bool,
+    covers_code: bool,
     part_asked: Option<EditorPart>,
 }
 
@@ -22,6 +23,7 @@ impl EditorChatPlace {
     pub(super) const HIDDEN: Self = Self {
         mode: EditorChatPopoverMode::Closed,
         steps_aside: false,
+        covers_code: false,
         part_asked: None,
     };
 }
@@ -148,6 +150,21 @@ impl WorkbenchState {
         if std::mem::take(&mut self.editor_chat_place.steps_aside) {
             cx.notify();
         }
+    }
+
+    pub(crate) fn set_editor_chat_covers_code(&mut self, covers: bool, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.editor_chat_place.covers_code, covers) != covers {
+            cx.notify();
+        }
+    }
+
+    pub(crate) const fn shows_editor_panel(&self) -> bool {
+        self.terminal_open && !self.editor_chat_place.covers_code
+    }
+
+    pub(crate) fn asks_for_covered_panel(&self) -> bool {
+        self.editor_chat_place.covers_code
+            && self.editor_chat_place.part_asked == Some(EditorPart::Panel)
     }
 
     pub(crate) const fn take_editor_part_asked(&mut self) -> Option<EditorPart> {

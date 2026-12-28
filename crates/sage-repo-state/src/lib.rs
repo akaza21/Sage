@@ -11,6 +11,7 @@
 //! The UI reads snapshots and never starts `git` or `gh` itself.
 
 mod branch_hint;
+mod files_on_disk;
 pub mod forge;
 mod git_state;
 mod pr_api;
@@ -25,6 +26,7 @@ use sage_core::error::AppResult;
 use sage_workbench_store::{PullRequestRecord, SettingsStore};
 
 pub use branch_hint::{BranchHint, branch_hint, remote_url};
+pub use files_on_disk::{FileChange, FilesOnDisk};
 pub use forge::{
     ForgeError, ForgeStatus, GhConfig, PrKey, RemoteIdentity, parse_pr_url, parse_remote_url,
 };

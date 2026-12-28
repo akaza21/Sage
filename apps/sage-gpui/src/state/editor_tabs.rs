@@ -4,6 +4,7 @@ mod mru;
 mod pages;
 
 use gpui::Context;
+use lsp_types::Position;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::resource::ResourceRef;
 use sage_ui_model::{
@@ -224,7 +225,9 @@ impl WorkbenchState {
             return;
         };
         let pending_origin = self.prepare_editor_origin_from_chat(cx);
-        let pending_line = line.filter(|&l| l > 0).map(|l| (resource.clone(), Some(l)));
+        let pending_line = line
+            .and_then(|line| line.checked_sub(1))
+            .map(|row| (resource.clone(), Some(Position::new(row as u32, 0))));
         if self.open_file_tab_for_project(project_id, resource, cx) {
             self.editor_pending_line = pending_line;
             if let Some(origin) = pending_origin {

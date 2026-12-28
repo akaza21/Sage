@@ -27,6 +27,7 @@ pub(super) use self::platform::HeldParent;
 const EDITABLE_READ_PROBE_BYTES: u64 = MAX_EDITABLE_BYTES + 1;
 const LONGEST_READ: Duration = Duration::from_secs(1);
 const BETWEEN_TRIES: Duration = Duration::from_millis(20);
+const LONGEST_NAME_IN_TEMP: usize = 200;
 const BYTES_PER_MEBIBYTE: u64 = 1024 * 1024;
 
 pub(super) fn wait_while_in_use<T>(mut attempt: impl FnMut() -> AppResult<T>) -> AppResult<T> {
@@ -173,6 +174,13 @@ pub(super) fn split_contract_path(path: &str) -> (&str, &str) {
     path.rsplit_once('/').unwrap_or(("", path))
 }
 
+fn temp_prefix(file_name: &str) -> String {
+    if file_name.len() > LONGEST_NAME_IN_TEMP {
+        return format!(".{}.sage-", fingerprint(file_name.as_bytes()));
+    }
+    format!(".{file_name}.sage-")
+}
+
 pub(super) fn temporary_contract_path(path: &str) -> AppResult<String> {
     let (parent, file_name) = split_contract_path(path);
     if file_name.is_empty() {
@@ -180,7 +188,7 @@ pub(super) fn temporary_contract_path(path: &str) -> AppResult<String> {
             "file name must not be empty".into(),
         ));
     }
-    let temp_name = format!(".{file_name}.sage-{}.tmp", Uuid::new_v4());
+    let temp_name = format!("{}{}.tmp", temp_prefix(file_name), Uuid::new_v4());
     Ok(if parent.is_empty() {
         temp_name
     } else {
@@ -290,7 +298,7 @@ pub(super) fn cleanup_stale_file_temps(
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
-    let prefix = format!(".{file_name}.sage-");
+    let prefix = temp_prefix(file_name);
     let now = SystemTime::now();
     for entry in entries.take(MAX_SCAN_ENTRIES).flatten() {
         let name = entry.file_name();
@@ -344,7 +352,7 @@ fn recorded_temp_is_valid(document_path: &str, temp_path: &str) -> bool {
     let (document_parent, file_name) = split_contract_path(document_path);
     let (temp_parent, temp_name) = split_contract_path(temp_path);
     document_parent == temp_parent
-        && temp_name.starts_with(&format!(".{file_name}.sage-"))
+        && temp_name.starts_with(&temp_prefix(file_name))
         && temp_name.ends_with(".tmp")
 }
 

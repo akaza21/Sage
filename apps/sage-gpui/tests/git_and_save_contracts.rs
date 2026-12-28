@@ -256,6 +256,10 @@ fn chunked_single_line_file_blocks_replace_and_never_corrupts_disk(cx: &mut Test
     assert!(!is_dirty, "chunked read-only file must never become dirty");
     assert_eq!(read_to_string(&min_path).unwrap(), original);
 
+    vcx.simulate_keystrokes("escape secondary-a secondary-c");
+    let copied = vcx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some(&*original));
+
     vcx.simulate_keystrokes("escape");
     click(vcx, "code-edit-anyway");
     vcx.simulate_input("typed ");

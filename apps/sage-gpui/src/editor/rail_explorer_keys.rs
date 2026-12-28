@@ -1,11 +1,13 @@
-use gpui::{Context, Entity, KeyDownEvent, ScrollStrategy, Window};
+use gpui::{Context, Entity, KeyDownEvent, ScrollStrategy, Window, point, px};
 use sage_domain::project::WorkspaceEntry;
 
+use crate::file_actions::{FileMenu, MenuTarget};
 use crate::state::WorkbenchState;
 
-use super::rail::EditorRail;
+use super::rail::{EditorRail, EditorRailEvent};
 use super::rail_explorer::{ExplorerRow, ExplorerState};
-use super::rail_explorer_move::folder_of;
+use super::rail_explorer_move::{folder_of, top_folder};
+use super::rail_rows::ROW_HEIGHT;
 
 const ROWS_PER_PAGE_KEY: usize = 10;
 
@@ -21,6 +23,34 @@ impl EditorRail {
             let first = rows.iter().filter_map(ExplorerRow::as_entry).next();
             self.explorer.selected_resource = first.map(|row| row.entry.resource.clone());
         }
+        cx.notify();
+    }
+
+    pub(super) fn open_menu_of_selected(&mut self, cx: &mut Context<Self>) {
+        let rows = self.explorer.rows(self.state.read(cx));
+        let selected = self.explorer.selected_resource.as_ref();
+        let entry_at = |(at, row): (usize, &ExplorerRow)| {
+            let entry = &row.as_entry()?.entry;
+            (Some(&entry.resource) == selected)
+                .then(|| (at + 1, entry.resource.clone(), entry.kind == "directory"))
+        };
+        let first_root = || {
+            let project = self.state.read(cx).active_project.as_ref()?;
+            Some((0, top_folder(&project.roots.first()?.id), true))
+        };
+        let picked = rows.iter().enumerate().find_map(entry_at);
+        let Some((rows_above, resource, is_dir)) = picked.or_else(first_root) else {
+            return;
+        };
+        self.explorer.selected_resource = (rows_above > 0).then(|| resource.clone());
+        let list = self.explorer.scroll.0.borrow().base_handle.clone();
+        let bounds = list.bounds();
+        let below_row = bounds.top() + list.offset().y + px(rows_above as f32 * ROW_HEIGHT);
+        let y = below_row.clamp(bounds.top(), bounds.bottom());
+        cx.emit(EditorRailEvent::OpenFileMenu(FileMenu {
+            target: MenuTarget::TreeEntry { resource, is_dir },
+            position: point(bounds.left() + px(ROW_HEIGHT), y),
+        }));
         cx.notify();
     }
 }

@@ -192,7 +192,7 @@ impl Contents<'_> {
                 self.action("Side Bar", ToggleSidebar)
                     .checked(state.sidebar_open()),
                 self.action("Panel", ToggleTerminal)
-                    .checked(state.terminal_open),
+                    .checked(state.shows_editor_panel()),
                 self.action("Chat", ToggleRightPane)
                     .checked(state.shows_editor_chat())
                     .only_if(state.editor_chat().is_some()),

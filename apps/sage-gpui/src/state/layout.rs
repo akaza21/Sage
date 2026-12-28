@@ -387,8 +387,11 @@ impl WorkbenchState {
             WorkbenchWindowMode::Surface | WorkbenchWindowMode::Agent => {
                 self.open_terminal_surface(cx);
             }
+            WorkbenchWindowMode::Editor if !self.shows_editor_panel() => {
+                self.show_editor_panel(cx);
+            }
             WorkbenchWindowMode::Editor => {
-                self.terminal_open = !self.terminal_open;
+                self.terminal_open = false;
                 cx.notify();
             }
         }

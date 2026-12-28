@@ -176,7 +176,7 @@ impl Workspace {
         let canonical = canonical_contract_relative(&self.root, &resolved)?;
         if canonical != resource.relative_path {
             return Err(AppError::InvalidRequest(
-                "resource path is not the canonical root-relative identity".into(),
+                "this path leads to another one, such as through a link, and Sage only opens or changes the file itself".into(),
             ));
         }
         Ok(canonical)

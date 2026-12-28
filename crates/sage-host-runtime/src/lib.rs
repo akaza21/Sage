@@ -78,4 +78,4 @@ pub use workspace_extra::{FileQuery, SearchHit, next_file_search};
 pub use workspace_ops::{
     MAX_EXPLORER_ENTRIES, MAX_GIT_CHANGES, MAX_SEARCH_MATCHES, validate_safe_svg_bytes,
 };
-pub use workspace_replace::{MAX_UNDO_BYTES, ReplaceReport, ReplacedFile};
+pub use workspace_replace::{CHANGED_SINCE_READ, MAX_UNDO_BYTES, ReplaceReport, ReplacedFile};

@@ -79,12 +79,42 @@ impl WorkbenchState {
             .projects
             .iter()
             .filter(|project| Some(&project.id) != open_id)
+            .filter(|project| !self.async_refresh.missing_folders.contains(&project.id))
             .collect();
         others.sort_by_key(|project| Reverse(project.last_opened_at));
-        let mut listed = HashSet::new();
+        let mut listed: HashSet<_> = self
+            .projects
+            .iter()
+            .filter(|project| Some(&project.id) == open_id)
+            .map(|project| (&project.parent_path, &project.name))
+            .collect();
         others.retain(|project| listed.insert((&project.parent_path, &project.name)));
         others.truncate(10);
         others
+    }
+
+    pub(crate) fn find_missing_folders(&self, cx: &mut Context<Self>) {
+        let runtime = self.runtime.clone();
+        let listed: Vec<_> = self
+            .projects
+            .iter()
+            .map(|project| project.id.clone())
+            .collect();
+        cx.spawn(async move |this, cx| {
+            let missing = cx
+                .background_spawn(async move {
+                    let is_missing = |id: &String| runtime.missing_project_folder(id).is_some();
+                    listed.into_iter().filter(is_missing).collect()
+                })
+                .await;
+            let _ = this.update(cx, |state, cx| {
+                if state.async_refresh.missing_folders != missing {
+                    state.async_refresh.missing_folders = missing;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn open_recent_folder(&self, project: &ProjectListItem, cx: &mut Context<Self>) {
@@ -102,6 +132,7 @@ impl WorkbenchState {
                 Some(folder) => {
                     let words = format!("The folder of “{name}” is gone: {}", folder.display());
                     state.push_toast(words, true);
+                    state.async_refresh.missing_folders.insert(id);
                     cx.notify();
                 }
                 None => state.open_project_folder(&id, cx),
