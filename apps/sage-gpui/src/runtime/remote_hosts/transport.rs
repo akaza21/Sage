@@ -1,9 +1,7 @@
 //! Remote host transport state, `RemoteConnector`, and multiplexed loopback tunnel dialer.
 
 use std::collections::{HashMap, HashSet};
-use std::future::Future;
 use std::path::PathBuf;
-use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -159,10 +157,7 @@ pub(crate) struct SshTunnelDialer {
 }
 
 impl LoopbackTunnelDialer for SshTunnelDialer {
-    fn dial_loopback(
-        &self,
-        port: u16,
-    ) -> Pin<Box<dyn Future<Output = Result<BoxedTunnelStream, TransportError>> + Send + '_>> {
+    fn dial_loopback(&self, port: u16) -> BoxFuture<'_, Result<BoxedTunnelStream, TransportError>> {
         Box::pin(async move {
             self.session
                 .open_loopback_tunnel(&self.client_id, port)

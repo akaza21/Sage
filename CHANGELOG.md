@@ -136,7 +136,15 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- When another program holds a changed file, the Editor says that it could not be read and offers `Try Again`. Before, it kept the old text without a word, also after the file was free.
+- When another program holds a changed file, the Editor says that it could not be read and offers `Try Again`. Once the file is free, the new text comes in by itself. Before, it kept the old text without a word, also after the file was free.
+- A very short lock on a file no longer shows a notice in the Editor.
+- Remote hosts on Windows: a one-time code is asked once per connection, no longer for each step. Only the first connection to a host that also runs Windows can still ask more than once.
+- Remote hosts: terminals go on after `Disconnect` when you connect again within five minutes. Before, they showed as ended although their shells still ran.
+- Remote hosts: the project you chose for an unsent new thread is kept after a restart, also before you sign in.
+- Remote hosts: an open side thread stays under its thread in the lists. Before, it stood alone as "New chat".
+- Remote hosts: a click on a project of a host that is not connected, and `Stop`, show one notice instead of two. `Connect` shows its result in the row alone, so no notice covers `Stop`.
+- Removing a paired device also ends a terminal that was opened just as its connection broke.
+- A worktree deleted in Sage stays out of the project lists after a restart. When you make it again in the same folder, it is listed again.
 - `Ctrl+.` says so when no language server is ready for the file, instead of asking to try again.
 - Remote hosts: while Sage is trying to connect, the row says so and no longer names the earlier pause. After `Stop`, the notice has plain words.
 - An unsent message keeps the keyboard when you come back to a chat that waits for a permission, also when it is only a picture. Before, `Enter` could allow the request.

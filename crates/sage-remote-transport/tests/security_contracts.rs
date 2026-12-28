@@ -984,7 +984,7 @@ async fn one_sign_in_checks_installs_and_becomes_the_helper() {
             sha256_hex,
         })
     };
-    let installed = ensure_remote_binary(&shell, "0.1.0", None, find, &mut |_| {}).await;
+    let installed = ensure_remote_binary(&*shell, "0.1.0", None, find, &mut |_| {}).await;
     let path = installed.unwrap().remote_path;
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
     let proxy = shell.become_proxy(&format!("'{path}' --stdio-proxy")).await;

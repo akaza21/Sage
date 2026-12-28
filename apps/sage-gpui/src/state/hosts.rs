@@ -15,7 +15,6 @@ pub use self::host_workspace::*;
 pub(super) use self::initial_prefs::InitialPrefs;
 
 use gpui::{Context, Task};
-use sage_acp_store::ListedThread;
 use sage_domain::harness::HarnessDefinition;
 use sage_domain::project::{BootstrapSnapshot, ProjectListItem};
 use sage_host_protocol::event::ListeningPort;
@@ -23,10 +22,10 @@ use sage_host_protocol::id::{HostId, HostInstanceId, RemoteOsKind};
 use sage_host_protocol::route::{HostConnectError, HostConnectionState};
 use sage_workbench_store::{RemoteHostOsKind, RemoteHostRecord, RemoteHostSummaryCache};
 
+use super::threads::thread_rows;
 use super::{ThreadRow, WorkbenchState, is_unsent_key};
 use crate::runtime::{
     BackendRuntime, NOT_CONNECTED, SignInQuestion, listed_threads_from_bootstrap,
-    split_side_threads,
 };
 
 #[derive(Default)]
@@ -408,29 +407,4 @@ impl WorkbenchState {
         self.thread_of_chat(chat_id)
             .map_or_else(|| self.active_host_id(), |row| row.host_id)
     }
-}
-
-fn thread_rows(
-    iid: HostInstanceId,
-    listed: Vec<ListedThread>,
-    before: &HashMap<String, Arc<ThreadRow>>,
-) -> Vec<Arc<ThreadRow>> {
-    let (threads, mut side_threads) = split_side_threads(listed);
-    let threads = threads
-        .into_iter()
-        .map(|thread| match before.get(&thread.thread_id) {
-            Some(row) => row.relisted(thread),
-            None => ThreadRow::unloaded_for_host(HostId::Remote(iid), thread),
-        });
-    let mut rows: Vec<_> = threads.collect();
-    side_threads.sort_by_key(|side| side.created_at);
-    for side in side_threads {
-        let parent = side.parent_chat_id.as_ref();
-        let mut holding = rows.iter_mut();
-        let row = holding.find(|row| parent.is_some_and(|id| row.chat_ids.contains(id)));
-        if let Some(row) = row {
-            row.add_side_chat(side.thread_id, side.title);
-        }
-    }
-    rows.into_iter().map(Arc::new).collect()
 }

@@ -176,7 +176,7 @@ impl SettingsView {
                     }
                     Ok(None) => {
                         view.remote_hosts.status_panel = None;
-                        (format!("Sage stopped on {name}"), false)
+                        (format!("Sage on {name} has stopped."), false)
                     }
                     Err(e) if restart => (format!("Could not restart Sage on {name}: {e}"), true),
                     Err(e) => (format!("Could not stop Sage on {name}: {e}"), true),

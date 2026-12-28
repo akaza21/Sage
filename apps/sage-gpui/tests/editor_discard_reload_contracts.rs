@@ -1982,7 +1982,11 @@ fn a_changed_file_that_is_held_says_so_and_is_read_when_free(cx: &mut TestAppCon
         wait_until(&mut vcx, "a notice", |vcx| is_shown(vcx, "code-read-again"));
         assert_eq!(read_active_editor_text(&mut vcx), before);
         let_go();
-        click(&mut vcx, "code-read-again");
+        if was_binary {
+            click(&mut vcx, "code-read-again");
+        } else {
+            vcx.executor().advance_clock(Duration::from_secs(5));
+        }
         wait_until(&mut vcx, "the new text", |vcx| {
             read_active_editor_text(vcx) == text
         });

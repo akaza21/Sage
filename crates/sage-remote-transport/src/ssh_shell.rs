@@ -34,7 +34,7 @@ pub struct SshShell {
 }
 
 pub enum OpenedShell {
-    Ready(SshShell),
+    Ready(Box<SshShell>),
     NotFound(String),
 }
 
@@ -73,7 +73,7 @@ impl SshShell {
         .await??;
         let Some(status) = opened else {
             let line = Mutex::new(Some(line));
-            return Ok(OpenedShell::Ready(Self { line }));
+            return Ok(OpenedShell::Ready(Box::new(Self { line })));
         };
         line.tree.mark_root_reaped();
         let errors = errors.finish(STDERR_DRAIN_BUDGET).await;
