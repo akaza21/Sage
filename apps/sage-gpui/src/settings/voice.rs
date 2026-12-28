@@ -41,6 +41,7 @@ pub(super) fn render_voice(
     let probe = view.voice_probe.as_ref();
     let supported = probe.is_some_and(VoiceRuntimeStatus::is_supported);
     let ready = probe.is_some_and(|probe| probe.ready);
+    let is_outdated = probe.is_some_and(|probe| !probe.ready && probe.installed_bytes > 0);
     let expected_size = expected_size(probe);
 
     let (badge_label, badge_bg, badge_fg) = if let Some(label) = download_label(&voice_ui) {
@@ -54,6 +55,12 @@ pub(super) fn render_voice(
             "Unsupported platform",
             palette.danger_surface,
             palette.danger,
+        )
+    } else if is_outdated {
+        (
+            "Download needed",
+            palette.row_selected,
+            palette.text_secondary,
         )
     } else {
         (
@@ -72,11 +79,11 @@ pub(super) fn render_voice(
         Some(status) if status.ready => {
             format!("Installed ({})", format_mb(status.installed_bytes))
         }
-        Some(status) => format!(
-            "{} / {} on disk",
-            format_mb(status.installed_bytes),
-            format_mb(status.expected_bytes)
-        ),
+        Some(_) if voice_ui.downloading => "Downloading…".to_owned(),
+        Some(_) if is_outdated => {
+            "Files are incomplete or out of date. Download them again to dictate.".to_owned()
+        }
+        Some(_) => "Nothing downloaded".to_owned(),
         None => "Checking local voice cache…".to_owned(),
     };
 
@@ -114,17 +121,8 @@ pub(super) fn render_voice(
             palette,
             cx.listener(|this, _, _, cx| cancel_download(&this.state, cx)),
         ))
-    } else if ready {
-        Some(action_button(
-            "voice-delete-models",
-            "Delete models",
-            AssetIcon::Trash,
-            false,
-            palette,
-            cx.listener(|this, _, _, cx| this.delete_voice_models(cx)),
-        ))
     } else {
-        supported.then(|| {
+        (supported && !ready).then(|| {
             action_button(
                 "voice-download",
                 format!("Download ({expected_size})"),
@@ -135,6 +133,16 @@ pub(super) fn render_voice(
             )
         })
     };
+    let delete_button = (!voice_ui.downloading && (ready || is_outdated)).then(|| {
+        action_button(
+            "voice-delete-models",
+            "Delete models",
+            AssetIcon::Trash,
+            false,
+            palette,
+            cx.listener(|this, _, _, cx| this.delete_voice_models(cx)),
+        )
+    });
     let refresh = icon_action_button(
         "voice-refresh",
         IconName::RefreshCw,
@@ -147,7 +155,12 @@ pub(super) fn render_voice(
     let note = muted_text(px(12.0), note, palette)
         .flex_1()
         .min_w(px(200.0));
-    let actions = buttons(main_button.into_iter().chain([refresh]));
+    let actions = buttons(
+        main_button
+            .into_iter()
+            .chain(delete_button)
+            .chain([refresh]),
+    );
     let worker_rows = [status_row, card_row().child(split_row(note, actions))];
 
     let default_device = (
@@ -213,7 +226,7 @@ pub(super) fn render_voice(
 
 pub(super) fn expected_size(probe: Option<&VoiceRuntimeStatus>) -> String {
     probe.map_or_else(
-        || "653 MB".to_owned(),
+        || "643 MB".to_owned(),
         |probe| format_mb(probe.expected_bytes),
     )
 }
