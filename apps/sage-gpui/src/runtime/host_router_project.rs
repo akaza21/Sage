@@ -119,7 +119,7 @@ impl BackendRuntime {
             chat_id,
             turn_id,
             resource: resource.clone(),
-            has_git_diff: sage_host_runtime::has_changes(&git),
+            git: sage_host_runtime::git_shows(&git),
         };
         match self.project_op::<Option<FileDiff>>(host_id, op) {
             Ok(Some(diff)) => (Ok(diff), true),

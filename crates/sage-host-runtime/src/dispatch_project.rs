@@ -71,10 +71,10 @@ impl LocalHostEngine {
                 chat_id,
                 turn_id,
                 resource,
-                has_git_diff,
+                git,
             } => {
                 let turn = (chat_id, turn_id);
-                answer(self.saved_chat_diff(&project_id, &turn, &resource, has_git_diff))
+                answer(self.saved_chat_diff(&project_id, &turn, &resource, git))
             }
             ProjectOp::UncommittedAgentEdits {
                 project_id,
