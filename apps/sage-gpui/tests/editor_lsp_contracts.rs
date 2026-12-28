@@ -761,8 +761,13 @@ fn contract_completion_knows_the_text_just_typed() {
         ("src/typed.ts", "main();\n\n"),
         ("notes.txt", "notes\n"),
         ("src/refused.ts", "ACTIONS_FAIL\n"),
+        ("src/lib.rs", "fn main() {}\n"),
     ];
-    let p = Ui::prep("sage-gpui-lsp-typed", &files, &[(Srv::Vtsls, true, true)]);
+    let p = Ui::prep(
+        "sage-gpui-lsp-typed",
+        &files,
+        &[(Srv::Vtsls, true, true), (Srv::RustAnalyzer, false, false)],
+    );
     Ui::set_cfg(&p.2, &[("editor.lsp.mode", "auto")]);
     let mut u = Ui::mount(p);
     u.open("src/typed.ts");
@@ -822,6 +827,10 @@ fn contract_completion_knows_the_text_just_typed() {
         ("src/typed.ts", "No code actions here."),
         ("notes.txt", "No code actions here."),
         ("src/refused.ts", "Code actions didn't load. Try again."),
+        (
+            "src/lib.rs",
+            "No code actions: no language server is ready for this file.",
+        ),
     ] {
         u.open(file);
         u.click(BODY);

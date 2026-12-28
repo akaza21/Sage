@@ -341,6 +341,13 @@ impl HostConnectionState {
         }
     }
 
+    pub fn end_pause(&mut self) -> bool {
+        match self {
+            Self::Reconnecting { next_retry_ms, .. } => std::mem::take(next_retry_ms) > 0,
+            _ => false,
+        }
+    }
+
     pub const fn is_in_long_pause(&self) -> bool {
         matches!(self, Self::Reconnecting { next_retry_ms, .. } if *next_retry_ms >= LONG_PAUSE_MS)
     }

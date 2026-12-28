@@ -215,6 +215,7 @@ pub(crate) async fn run_session_loop(
         let (conn, channels) = match pending.take() {
             Some(pair) => pair,
             None => {
+                inner.state.send_if_modified(HostConnectionState::end_pause);
                 let raw = match connector.connect().await {
                     Ok(s) => s,
                     Err(err) => {
