@@ -170,10 +170,10 @@ pub(super) fn delete_button<D>(
 where
     D: Fn(&mut SettingsView, &mut Context<SettingsView>) + 'static,
 {
-    if view.confirm_delete.as_ref() != Some(&id) {
+    if view.confirming.as_ref() != Some(&id) {
         let asking = id.clone();
         let ask = cx.listener(move |view, _, _, cx| {
-            view.confirm_delete = Some(asking.clone());
+            view.confirming = Some(asking.clone());
             cx.notify();
         });
         return action_button(id, label, AssetIcon::Trash, busy, palette, ask).into_any_element();
@@ -182,7 +182,7 @@ where
         let view = cx.weak_entity();
         move |_: &mut Window, cx: &mut App| {
             let _ = view.update(cx, |view, cx| {
-                view.confirm_delete = None;
+                view.confirming = None;
                 if let Some(delete) = delete.as_ref().filter(|_| !busy) {
                     delete(view, cx);
                 }

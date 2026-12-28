@@ -330,6 +330,8 @@ impl WorkbenchState {
                     .is_some_and(|h| !h.access_modes.is_empty());
         let (next_access, notice) = if same_harness {
             (prev_sel.access_mode, None)
+        } else if let Some(mode) = self.access_of_next_agent(chat_key, &prev_sel, &harness_id) {
+            (Some(mode), None)
         } else if had_mode {
             let (mode, notice) = self.access_for_next_agent(chat_key, &prev_sel, &harness_id);
             (Some(mode), notice)

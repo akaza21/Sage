@@ -543,7 +543,7 @@ flowchart LR
 - **Home-shortening and URL preservation versus privacy invariants?** `~/` is not an absolute native path and has a prose precedent. It is acceptable if the contract text is amended. Keeping the URL *path* verbatim is **not** safe as a rule (C18b). The redaction callers mostly have **no** mapper in hand (C16).
 - **Exact idle-park race?** Not the one in the spec. See C19–C21: an atomic in the reader threads is neither sufficient nor aimed at the decision point.
 - **Title truncation mechanism?** Word-granular, with a grapheme cut only for an over-long first word (C22).
-- **Where does access mode live today?** In `sage-workbench-store` `settings_store`: `binding_access_modes` (per-binding default) plus `chat_access_choices` / `chat_access_confirmations` (per **session**). Nothing lives in `sage-acp-store`. A chat-keyed pre-session row needs a small additive `CREATE TABLE IF NOT EXISTS`-style change in `settings_store/chat_access.rs` (that module migrates with idempotent DDL, not numbered migrations), not an `sage-acp-store` schema bump.
+- **Where does access mode live today?** In `sage-workbench-store` `settings_store`: `new_chat_access` (per-harness default for new chats) plus `chat_access_choices` / `chat_access_confirmations` (per **session**). Nothing lives in `sage-acp-store`. A chat-keyed pre-session row needs a small additive `CREATE TABLE IF NOT EXISTS`-style change in `settings_store/chat_access.rs` (that module migrates with idempotent DDL, not numbered migrations), not an `sage-acp-store` schema bump.
 - **L4 or L5 for `sage-ui-model`?** L4, with no service edge (C25, C26).
 - **Do `ChatViewModel` and `TurnBlock` cover reality?** Not yet (C27, C28, 8.3 #8).
 - **Are WS-1..WS-6 disjoint?** No (C30).

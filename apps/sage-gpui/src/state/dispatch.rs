@@ -383,6 +383,7 @@ impl WorkbenchState {
         self.refuse_unknown_access(&chat_id, cx)?;
         self.seed_chat_selection_from_page(&chat_id);
         let sel = self.selection_for_chat(&chat_id);
+        self.insert_chat_selection(chat_id.clone(), sel.clone());
         let binding_id = self.resolve_dispatch_binding(&chat_id, sel.harness_id.as_deref(), cx)?;
         let Some(project_id) = self.project_id_for_chat(&chat_id) else {
             let msg = "Open a project folder before sending a prompt.".to_owned();

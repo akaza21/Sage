@@ -1,9 +1,11 @@
 use rusqlite::{Connection, params};
+use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_core::error::{AppResult, refuse};
 use sage_db::query::Query;
 use serde::{Deserialize, Serialize};
 
 use super::SettingsStore;
+use super::chat_access::{mode_text, read_mode};
 use super::single_row::SingleRow;
 
 const ROW: SingleRow = SingleRow {
@@ -34,6 +36,10 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
              CHECK (model_id IS NULL OR length(CAST(model_id AS BLOB)) BETWEEN 1 AND 256),
            effort TEXT
              CHECK (effort IS NULL OR length(CAST(effort AS BLOB)) BETWEEN 1 AND 256)
+         ) STRICT;
+         CREATE TABLE IF NOT EXISTS new_chat_access (
+           harness_id TEXT PRIMARY KEY,
+           mode TEXT NOT NULL
          ) STRICT;",
     )
 }
@@ -86,5 +92,24 @@ impl SettingsStore {
             ROW.save(&connection, values)?;
         }
         Ok(value)
+    }
+
+    pub fn new_chat_access(&self, harness_id: &str) -> AppResult<Option<SessionAccessMode>> {
+        let text: Option<String> = self.lock().maybe(
+            "SELECT mode FROM new_chat_access WHERE harness_id=?1",
+            [harness_id],
+            |row| row.get(0),
+        )?;
+        Ok(text.and_then(|text| read_mode(harness_id, &text)))
+    }
+
+    pub fn set_new_chat_access(&self, harness_id: &str, mode: SessionAccessMode) -> AppResult<()> {
+        admitted_value("harness", Some(harness_id))?;
+        self.lock().run(
+            "INSERT INTO new_chat_access(harness_id,mode) VALUES (?1,?2)
+             ON CONFLICT(harness_id) DO UPDATE SET mode=excluded.mode",
+            params![harness_id, mode_text(mode)],
+        )?;
+        Ok(())
     }
 }

@@ -83,7 +83,7 @@ pub(super) fn render_archived_chats_card(
             |this, scope, _, cx| {
                 this.archived_scope = scope;
                 this.archived_page = 0;
-                this.confirm_delete = None;
+                this.confirming = None;
                 cx.notify();
             },
         ))));
@@ -100,7 +100,7 @@ pub(super) fn render_archived_chats_card(
         let turn = |id, label, icon, disabled, to: usize| {
             let on_click = cx.listener(move |this: &mut SettingsView, _: &ClickEvent, _, cx| {
                 this.archived_page = to;
-                this.confirm_delete = None;
+                this.confirming = None;
                 cx.notify();
             });
             action_button(id, label, icon, disabled, palette, on_click)
@@ -227,7 +227,7 @@ impl SettingsView {
         if std::mem::replace(&mut self.archived_busy, true) {
             return;
         }
-        self.confirm_delete = None;
+        self.confirming = None;
         self.archived_task = self.in_background(cx, work, move |this, res, cx| {
             this.archived_busy = false;
             let deleted = res.as_deref().unwrap_or_default();

@@ -131,7 +131,7 @@ impl SettingsView {
     pub(super) fn refresh_pinned_apps(&mut self, cx: &mut Context<Self>) {
         let project_id = self.active_project_id(cx);
         self.pinned_project_id = project_id.clone();
-        self.confirm_delete = None;
+        self.confirming = None;
         self.pinned_apps_loading = true;
         self.browser_data
             .pinned_delay
@@ -189,7 +189,7 @@ impl SettingsView {
         self.passwords_seq = self.passwords_seq.wrapping_add(1);
         let seq = self.passwords_seq;
         if probe_clis {
-            self.confirm_delete = None;
+            self.confirming = None;
         }
         self.passwords_loading = self.passwords_overview.is_none();
         self.passwords_load_task = self.in_background(
@@ -276,7 +276,7 @@ impl SettingsView {
         if std::mem::replace(&mut self.passwords_op_busy, true) {
             return;
         }
-        self.confirm_delete = None;
+        self.confirming = None;
         self.passwords_op_task = self.in_background(cx, work, move |this, res, cx| {
             this.passwords_op_busy = false;
             match res {

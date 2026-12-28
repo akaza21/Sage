@@ -45,6 +45,7 @@ impl SettingsView {
         }
         self.expanded_harness_id = Some(harness_id.clone());
         self.clear_harness_verify_state();
+        self.load_harness_access(&harness_id, &rt);
         self.harness_mcp = Some(cx.new(|cx| McpServers::new(self.state.clone(), harness_id, cx)));
         cx.notify();
     }

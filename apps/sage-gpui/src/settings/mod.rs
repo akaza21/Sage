@@ -21,6 +21,7 @@ mod editor_languages;
 mod editor_option_row;
 mod editor_options;
 mod editor_options_tab;
+mod harness_access;
 mod harness_actions;
 mod harness_card;
 mod harness_drawer;
@@ -72,6 +73,7 @@ use gpui_component::{
     v_flex,
 };
 use sage_acp_core::{CustomAcpAgent, TitlePreferences};
+use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_browser::PasswordsOverview;
 use sage_domain::harness::ModelOption;
 use sage_resource_monitor::ResourceSnapshot;
@@ -114,6 +116,7 @@ pub struct SettingsView {
     pub(super) harness_overrides: Vec<HarnessOverride>,
     pub(super) unusable_harness_paths: Vec<String>,
     pub(super) expanded_harness_id: Option<String>,
+    harness_access: Option<SessionAccessMode>,
     harness_mcp: Option<Entity<harness_mcp::McpServers>>,
     pub(super) harness_draft_for: Option<String>,
     pub(super) harness_bin_input: Entity<InputState>,
@@ -147,7 +150,7 @@ pub struct SettingsView {
     pub(super) resource_poll_gen: u64,
     pub(super) browser_prefs: BrowserPreferences,
     browser_data: browser_data::BrowserDataState,
-    pub(super) confirm_delete: Option<String>,
+    pub(super) confirming: Option<String>,
     pub(super) pinned_apps: Vec<PinnedAppRecord>,
     pub(super) pinned_project_id: Option<String>,
     pub(super) pinned_apps_loaded: bool,

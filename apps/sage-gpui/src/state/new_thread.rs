@@ -246,11 +246,12 @@ impl WorkbenchState {
         };
         let (model_id, effort) =
             resolve_default_model_for_harness(defaults.as_ref(), &hid, models, None);
+        let access_mode = self.new_chat_access(&hid);
         Some(ChatComposerSelection {
             harness_id: Some(hid),
             model_id,
             effort,
-            access_mode: None,
+            access_mode,
             access_before_plan: None,
         })
     }

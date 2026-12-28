@@ -20,7 +20,7 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let closed = self.confirm_delete.take().is_some()
+        let closed = self.confirming.take().is_some()
             || self.close_open_part(cx)
             || self.clear_search(window, cx);
         if closed {

@@ -9,6 +9,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Settings > Harnesses > Configure sets the access that new chats of each harness start with, from the levels it offers in the chat. Full access asks for confirmation once there. Chats you already have keep their access, and a remote host's `Max access` still applies.
 - Cohere Nano is the recommended model for voice dictation: a smaller download that uses less memory and also covers languages such as Arabic, Chinese, Japanese and Korean. Parakeet stays available. Settings > Voice lists both.
 - Settings > Voice can use a voice model that is already on your device: choose its folder. Sage checks the files first and never changes or deletes them.
 - Language tools in the Editor for TypeScript, JavaScript, Rust, Python, Go, JSON and CSS: suggestions, hover, definitions, outline, checks on save, and a Problems panel. Settings > Editor > Languages chooses between Off, Lint only, On demand, and Auto, and installs tools after checking the download.

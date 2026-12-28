@@ -39,13 +39,9 @@ impl WorkbenchState {
         chat_id: &str,
         cx: &mut Context<Self>,
     ) {
-        let Some(mut sel) = self.resolve_new_chat_default_selection() else {
+        let Some(sel) = self.resolve_new_chat_default_selection() else {
             return;
         };
-        let host_id = self.active_host_id();
-        sel.access_mode = sel
-            .access_mode
-            .map(|m| self.clamp_access_mode_for_host(host_id, m));
         let _ = self.runtime.settings().clear_chat_draft_access(chat_id);
         let hid = sel.harness_id.clone();
         self.insert_chat_selection(chat_id.to_owned(), sel.clone());
