@@ -37,7 +37,6 @@ impl WorkbenchState {
         if !self.sidebar_auto_pin {
             return;
         }
-        let mut changed_local = false;
         if let Some(chat) = self
             .projects
             .iter_mut()
@@ -47,9 +46,6 @@ impl WorkbenchState {
             && !chat.pinned
         {
             chat.pinned = true;
-            changed_local = true;
-        }
-        if changed_local {
             self.rail_revision = self.rail_revision.wrapping_add(1);
         }
         let rt = self.runtime.clone();

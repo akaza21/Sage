@@ -105,20 +105,17 @@ impl CodeDocument {
         undo_history: TabUndoHistory,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (last_git_rev, last_save_rev, rev, mode, rt) = {
+        let (last_git_rev, last_save_rev, rules, lsp_sig, rt) = {
             let st = state.read(cx);
+            let rev = st.editor_settings_revision;
             (
                 st.git_revision,
                 st.editor_save_revision,
-                st.editor_settings_revision,
-                (
-                    st.overlay == Some(ActiveOverlay::ConfirmQuit),
-                    st.window_mode == WorkbenchWindowMode::Editor,
-                ),
+                (rev, st.overlay == Some(ActiveOverlay::ConfirmQuit)),
+                (rev, st.window_mode == WorkbenchWindowMode::Editor),
                 st.runtime.clone(),
             )
         };
-        let (seen_rules, seen_lsp) = ((rev, mode.0), (rev, mode.1));
         let ext_path = is_external_definition_resource(&resource).then(|| {
             rt.lsp()
                 .external_definition_path(&project_id, &resource)
@@ -186,8 +183,8 @@ impl CodeDocument {
             asked_to_close: false,
             read_only,
             undo_history,
-            auto_save_rules: seen_rules,
-            lsp_sync_sig: seen_lsp,
+            auto_save_rules: rules,
+            lsp_sync_sig: lsp_sig,
             _subscriptions: [state_sub, quit_sub],
         };
         if let Some(path) = ext_path {
