@@ -37,7 +37,7 @@ pub(crate) async fn status_without_index_refresh(
     status_inner(workspace, false).await
 }
 
-fn name_as_on_disk(workspace: &Workspace, changes: &mut [FileChange]) {
+pub(crate) fn name_as_on_disk(workspace: &Workspace, changes: &mut [FileChange]) {
     for change in changes {
         for resource in std::iter::once(&mut change.resource).chain(&mut change.original_resource) {
             if let Ok(identity) = workspace.git_resource_identity(resource) {
@@ -49,6 +49,14 @@ fn name_as_on_disk(workspace: &Workspace, changes: &mut [FileChange]) {
 
 /// Every change, also those that [`status`] leaves out of its capped list.
 pub(crate) async fn all_changes(workspace: &Workspace) -> AppResult<ParsedStatus> {
+    let mut parsed = all_changes_as_git_names_them(workspace).await?;
+    name_as_on_disk(workspace, &mut parsed.changes);
+    Ok(parsed)
+}
+
+pub(crate) async fn all_changes_as_git_names_them(
+    workspace: &Workspace,
+) -> AppResult<ParsedStatus> {
     let root = workspace.root();
     if !matches!(repository_boundary(root).await?, RepositoryBoundary::Exact) {
         return Err(AppError::InvalidRequest(
@@ -58,13 +66,12 @@ pub(crate) async fn all_changes(workspace: &Workspace) -> AppResult<ParsedStatus
     let output = run_git(root, &STATUS_ARGUMENTS, MAX_ALL_CHANGES_BYTES).await?;
     ensure_success(&output)?;
     let (root_id, is_cut) = (workspace.root_id(), output.stdout_truncated);
-    let mut parsed = parse_status(root_id, &output.stdout, is_cut, usize::MAX)?;
+    let parsed = parse_status(root_id, &output.stdout, is_cut, usize::MAX)?;
     if parsed.truncated {
         return Err(AppError::ResourceLimit(
             "There are too many changed files to change them all at once. Use Git itself.".into(),
         ));
     }
-    name_as_on_disk(workspace, &mut parsed.changes);
     Ok(parsed)
 }
 

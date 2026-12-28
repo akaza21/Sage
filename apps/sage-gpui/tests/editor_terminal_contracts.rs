@@ -158,7 +158,7 @@ fn editor_dock_sleeps_idle_shells_and_keeps_used_and_agent_shells(cx: &mut TestA
 
     let shells = rt.engine().terminals().active_session_count().unwrap();
     state.update(vcx, |s, cx| {
-        s.active_project = Some(c);
+        s.active_project = Some(c.clone());
         cx.notify();
     });
     settle(vcx);
@@ -168,6 +168,19 @@ fn editor_dock_sleeps_idle_shells_and_keeps_used_and_agent_shells(cx: &mut TestA
     });
     let why = "the Agent pane starts a shell in a project first seen behind Output";
     step(vcx, Some(Agent), shells + 1, why);
+
+    let more = base.join("more");
+    fs::create_dir_all(&more).unwrap();
+    let with_more = rt.add_project_root(&c.id, &more).unwrap();
+    for (project, running) in [(with_more, shells + 1), (c, shells)] {
+        state.update(vcx, |s, cx| {
+            s.active_project = Some(project);
+            cx.notify();
+        });
+        settle(vcx);
+        let count = rt.engine().terminals().active_session_count().unwrap();
+        assert_eq!(count, running);
+    }
     let _ = rt.engine().terminals().shutdown();
 }
 

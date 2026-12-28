@@ -756,7 +756,11 @@ fn contract_utf16_astral_positions_and_squiggles() {
 }
 
 fn contract_completion_knows_the_text_just_typed() {
-    let files = [(".incremental", "1"), ("src/typed.ts", "main();\n\n")];
+    let files = [
+        (".incremental", "1"),
+        ("src/typed.ts", "main();\n\n"),
+        ("notes.txt", "notes\n"),
+    ];
     let p = Ui::prep("sage-gpui-lsp-typed", &files, &[(Srv::Vtsls, true, true)]);
     Ui::set_cfg(&p.2, &[("editor.lsp.mode", "auto")]);
     let mut u = Ui::mount(p);
@@ -812,6 +816,17 @@ fn contract_completion_knows_the_text_just_typed() {
     std::thread::sleep(Duration::from_millis(300));
     u.settle();
     assert!(offered(&mut u.5).is_empty());
+
+    for file in ["src/typed.ts", "notes.txt"] {
+        u.open(file);
+        u.click(BODY);
+        u.4.update(&mut u.5, |s, _| s.toasts.clear());
+        u.5.simulate_keystrokes("secondary-.");
+        u.wait_st("an answer without code actions", |s| {
+            let mut words = s.toasts.iter().map(|toast| toast.message.to_string());
+            words.any(|words| words == "No code actions here.")
+        });
+    }
 }
 
 fn contract_squiggles_wait_for_the_text_and_move_with_it() {
@@ -1065,7 +1080,8 @@ fn run_fixture_lsp_server() {
                         {"textDocument":{"uri":uri,"version":1},"edits":[ed(0,5,"")]},
                     ]}},
                 ]);
-                rjson(&mut w, &id, &ca.to_string());
+                let ca = line0.contains("DIAG_TRIGGER").then_some(ca);
+                rjson(&mut w, &id, &json!(ca).to_string());
             }
             "textDocument/definition" => {
                 let pos = &msg["params"]["position"];

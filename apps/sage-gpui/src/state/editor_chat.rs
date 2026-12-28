@@ -162,6 +162,11 @@ impl WorkbenchState {
         self.terminal_open && !self.editor_chat_place.covers_code
     }
 
+    pub(crate) fn asks_for_covered_panel(&self) -> bool {
+        self.editor_chat_place.covers_code
+            && self.editor_chat_place.part_asked == Some(EditorPart::Panel)
+    }
+
     pub(crate) const fn take_editor_part_asked(&mut self) -> Option<EditorPart> {
         self.editor_chat_place.part_asked.take()
     }

@@ -327,6 +327,7 @@ impl SearchState {
                 )
                 .children(last.skipped.iter().map(|(resource, reason)| {
                     let name = format!("search-skipped-{}", resource.relative_path);
+                    let reason = reason.trim_end_matches('.');
                     div()
                         .debug_selector(move || name)
                         .text_color(palette.warning)

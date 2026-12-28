@@ -280,6 +280,7 @@ impl TerminalDock {
     fn follow_state(&mut self, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
         let visible = is_terminal_visible_in_ui(state);
+        let returns_from_chat = state.asks_for_covered_panel();
         let mode = state.window_mode;
         let active_host = state.active_host_id();
         let project = open_project(state);
@@ -302,7 +303,8 @@ impl TerminalDock {
         if let Some((id, folders)) = project {
             let key = HostScoped::new(active_host, id.clone());
             let known = self.known_project_roots.get(&key);
-            if known.is_some_and(|known| *known != folders) {
+            let has_lost_one = |known: &Vec<String>| known.iter().any(|id| !folders.contains(id));
+            if known.is_some_and(has_lost_one) {
                 self.project_authority.reload_host_project(active_host, &id);
                 self.reap_project_sessions(active_host, &id, &runtime);
             }
@@ -330,8 +332,8 @@ impl TerminalDock {
         self.last_mode = mode;
         let terminal_shown = visible && self.terminal_on_top(cx);
         let terminal_was_shown = std::mem::replace(&mut self.terminal_was_shown, terminal_shown);
-        if terminal_shown && (!terminal_was_shown || project_switched) {
-            let focus_after = !project_switched && !self.was_visible;
+        if terminal_shown && (!terminal_was_shown || project_switched || returns_from_chat) {
+            let focus_after = !project_switched && (!self.was_visible || returns_from_chat);
             if can_auto_start {
                 self.auto_start_session(focus_after, cx);
             }

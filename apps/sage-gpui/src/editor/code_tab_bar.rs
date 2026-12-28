@@ -17,6 +17,7 @@ use super::code_options::{CodeOptions, MAX_SAFE_SINGLE_LINE_BYTES};
 use super::code_tab::CodeTabView;
 use super::marks_lane::{LANE_WIDTH_PX, marks_lane};
 use super::own_numbers::{hidden_numbers, own_numbers};
+use super::symbols::lsp_bridge::answer_without_code_actions;
 
 pub(super) fn render_code_body(
     view: &CodeTabView,
@@ -58,6 +59,7 @@ pub(super) fn render_code_body(
         let readonly = document.read_only || view.large_file.chunked_single_line;
         div()
             .debug_selector(|| "code-tab-editor-body".into())
+            .capture_action(answer_without_code_actions(&view.editor, &view.state))
             .relative()
             .flex_1()
             .min_h_0()

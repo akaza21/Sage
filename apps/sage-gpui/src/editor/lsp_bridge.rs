@@ -26,6 +26,7 @@ use lsp_types::DiagnosticSeverity;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_lsp::{CancelHandle, ServerKey};
 
+pub(in crate::editor) use self::providers::answer_without_code_actions;
 use self::providers::{attach_lsp_providers, clear_lsp_providers};
 use self::squiggles::Squiggles;
 pub(crate) use self::stream::{LspDocStream, LspDocSync};

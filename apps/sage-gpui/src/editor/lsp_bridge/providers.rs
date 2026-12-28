@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use gpui::{App, Entity, Result, Task, WeakEntity, Window};
 use gpui_base::input::{
     CodeActionProvider, CompletionProvider, DefinitionProvider, EditorState, HoverProvider, Lsp,
+    ToggleCodeActions,
 };
 use gpui_component::Rope;
 use lsp_types::{
@@ -27,6 +28,9 @@ use super::stream::LspDocSync;
 use crate::editor::active_code::LspDocTarget;
 use crate::runtime::BackendRuntime;
 use crate::state::WorkbenchState;
+use crate::ui::toast;
+
+const NO_CODE_ACTIONS: &str = "No code actions here.";
 
 pub(crate) fn attach_lsp_providers(
     lsp: &mut Lsp,
@@ -38,13 +42,14 @@ pub(crate) fn attach_lsp_providers(
     weak: WeakEntity<WorkbenchState>,
 ) {
     let key = canonical_uri_key(&target.uri);
-    let p = Rc::new(SageLspProvider(LspTabContext {
+    let context = LspTabContext {
         rt,
         sync,
         target,
         doc_gen,
         expected,
-    }));
+    };
+    let p = Rc::new(SageLspProvider(context, weak.clone()));
     lsp.hover_provider = Some(p.clone());
     lsp.definition_provider = Some(p.clone());
     lsp.completion_provider = Some(p.clone());
@@ -60,6 +65,18 @@ pub(crate) fn clear_lsp_providers(lsp: &mut Lsp) {
     lsp.completion_provider = None;
     lsp.show_document = None;
     lsp.code_action_providers.clear();
+}
+
+pub(in crate::editor) fn answer_without_code_actions(
+    editor: &Entity<EditorState>,
+    state: &Entity<WorkbenchState>,
+) -> impl Fn(&ToggleCodeActions, &mut Window, &mut App) + 'static {
+    let (editor, state) = (editor.clone(), state.clone());
+    move |_, _, cx| {
+        if editor.read(cx).lsp().code_action_providers.is_empty() {
+            toast(&state, NO_CODE_ACTIONS, false, cx);
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -128,7 +145,7 @@ fn completion_context(asked: CompletionContext) -> CompletionContext {
     }
 }
 
-struct SageLspProvider(LspTabContext);
+struct SageLspProvider(LspTabContext, WeakEntity<WorkbenchState>);
 impl HoverProvider for SageLspProvider {
     fn hover(
         &self,
@@ -219,15 +236,11 @@ impl CompletionProvider for SageLspProvider {
                 .all(|c| is_word_char(c) || matches!(c, '.' | ':' | '<' | '"' | '/' | '@' | '#'))
     }
 }
-impl CodeActionProvider for SageLspProvider {
-    fn id(&self) -> gpui::SharedString {
-        self.0.target.server_id.id().into()
-    }
-    fn code_actions(
+impl SageLspProvider {
+    fn find_code_actions(
         &self,
-        st: Entity<EditorState>,
+        st: &Entity<EditorState>,
         r: ByteRange<usize>,
-        _: &mut Window,
         cx: &mut App,
     ) -> Task<Result<Vec<CodeAction>>> {
         let text = st.read(cx).text().clone();
@@ -265,6 +278,30 @@ impl CodeActionProvider for SageLspProvider {
                 })
                 .collect()
         )
+    }
+}
+impl CodeActionProvider for SageLspProvider {
+    fn id(&self) -> gpui::SharedString {
+        self.0.target.server_id.id().into()
+    }
+    fn code_actions(
+        &self,
+        st: Entity<EditorState>,
+        r: ByteRange<usize>,
+        _: &mut Window,
+        cx: &mut App,
+    ) -> Task<Result<Vec<CodeAction>>> {
+        let state = self.1.clone();
+        let found = self.find_code_actions(&st, r, cx);
+        cx.spawn(async move |cx| {
+            let found = found.await;
+            if found.as_ref().map_or(true, Vec::is_empty)
+                && let Some(state) = state.upgrade()
+            {
+                cx.update(|cx| toast(&state, NO_CODE_ACTIONS, false, cx));
+            }
+            found
+        })
     }
     fn perform_code_action(
         &self,

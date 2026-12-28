@@ -134,7 +134,10 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - In a narrow window, `Ctrl/Cmd+J` brings the panel out from behind a docked chat. Before, it closed the panel unseen.
 - Waiting tabs show their folder in projects with several folders, the button for unsaved text finds files on both sides, and a dragged changes tab shows its own name.
 - Continue keeps every commit that still has changes. Before, it could drop one whose message says “is now empty”. It also finishes a revert that has nothing left to change.
-- `Stage All Changes` and `Unstage All Changes` take less than a second for 20,000 files. Before, they took many.
+- `Stage All Changes` and `Unstage All Changes` take little longer than Git itself, also for 20,000 files. Before, Sage looked at every file several times.
+- Adding a folder to a project keeps its terminals running. Before, it closed them without a word.
+- `Ctrl+J` puts the cursor in the terminal, also when the terminal takes the place of the chat in a narrow window.
+- `Ctrl+.` says when there are no code actions. Before, nothing happened.
 - Continue says at once when a rebase, cherry-pick or revert was started with commit signing. Before, it failed part way.
 - Source Control follows your own Git ignore file. Before, files you ignore everywhere were listed as new.
 - Commit works in very large repositories and partial clones, and repositories with SHA-256 commit IDs open. Before, both failed.
@@ -353,7 +356,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Removing a project works right after an agent answered in it. Before, Sage asked to try again until the agent's program had ended.
 - Git commands of an agent or another program fail far less often because Sage uses the same repository at that moment ("unable to write symref for HEAD", "index.lock: File exists"). Sage lets them finish first, and Source Control still follows when they never pause.
 - A new branch is created and opened in one step, so nothing is left behind when your changes don't fit on it. Sage reads the repository only before and after its own Git work, and an error shows Git's reason.
-- A stash, branch switch, pull, abort or discard that takes long is no longer stopped half way. Source Control says beside its title that Git is still working, and Sage asks before it quits meanwhile.
+- A stash, branch switch, pull, abort or discard that takes long is no longer stopped half way. Source Control says beside its title at once that Git is working, and Sage asks before it quits meanwhile.
 - A branch picked in the status bar while other Git work runs is no longer dropped without a word. Sage says that Git is still working and to pick it again when that is done.
 - A project whose data cannot be read no longer moves its chats to the Archive when you switch projects, and no longer blocks the next start: Sage stays in the project you had open and lists the others.
 - Opening an older chat that is not in the Inbox no longer jumps to another chat when its project reloads.

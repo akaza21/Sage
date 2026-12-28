@@ -24,7 +24,6 @@ use super::rail_git_chrome::{
     render_changes_header, render_more_button, render_truncated_cap_strip,
 };
 use super::rail_git_commit::render_commit;
-use super::rail_git_graph_rows::small;
 use super::rail_git_repositories::RepositoryPart;
 use super::rail_git_rows::{ChangeGroup, ChangeRows};
 use super::rail_git_sections::render_group;
@@ -35,7 +34,7 @@ use super::rail_rows::{pane_header, side_bar_title};
 
 const SCROLLBAR_WIDTH: f32 = 8.0;
 
-const LONG_WORK: Duration = Duration::from_secs(5);
+const LONG_WORK: Duration = Duration::from_millis(300);
 const FAILED_RETRY_BACKOFF: Duration = Duration::from_secs(10);
 
 struct RootLook<'a> {
@@ -111,9 +110,9 @@ impl GitRailState {
             .min_h_0()
             .child(
                 side_bar_title("Source Control").when(self.takes_long, |title| {
-                    let tip = "Git is still working. Keep Sage open until it is done.";
+                    let tip = "Keep Sage open until Git is done.";
                     title.child(
-                        small("Git is still working".into(), palette)
+                        loading_line("scm-working", "Git is working…", &palette)
                             .id("scm-takes-long")
                             .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx)),
                     )
@@ -188,7 +187,7 @@ impl GitRailState {
             h_flex()
                 .h(px(26.0))
                 .pl(px(12.0))
-                .pr(px(4.0))
+                .pr(px(SCROLLBAR_WIDTH))
                 .justify_between()
                 .child(
                     words(12.0, p.text_secondary, name.to_owned())

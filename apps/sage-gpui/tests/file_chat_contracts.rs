@@ -153,6 +153,12 @@ fn the_panel_comes_out_from_behind_a_chat_in_a_narrow_window(cx: &mut TestAppCon
     draw(vcx);
     assert!(vcx.debug_bounds("editor-panel").is_none());
     assert!(toggle(vcx), "shown again");
+    let terminal_has_keyboard = vcx.update(|window, cx| {
+        let view = window.root::<WorkbenchView>().flatten().unwrap();
+        let terminal = view.read(cx).terminal_focus_handle(cx);
+        terminal.is_focused(window)
+    });
+    assert!(terminal_has_keyboard);
     assert!(!toggle(vcx), "closed");
 }
 

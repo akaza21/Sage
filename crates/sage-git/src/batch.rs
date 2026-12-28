@@ -1,6 +1,7 @@
 use std::{
     collections::{BTreeSet, HashSet},
     path::Path,
+    time::Duration,
 };
 
 use sage_core::error::{AppError, AppResult};
@@ -18,15 +19,27 @@ use crate::{
 pub const MAX_BATCH_PATHS: usize = 300;
 const WHOLE_FOLDER: &str = ".";
 
-fn is_out_of_reach(workspace: &Workspace, resource: &ResourceRef) -> bool {
-    if resource.relative_path.contains('\\') {
-        return true;
-    }
+fn is_link(workspace: &Workspace, folder: &Path) -> bool {
+    let folder = workspace.root().join(folder);
+    folder.symlink_metadata().is_ok_and(|m| m.is_symlink())
+}
+
+fn folders_of(resource: &ResourceRef) -> impl Iterator<Item = &Path> {
     let folders = Path::new(&resource.relative_path).ancestors().skip(1);
-    folders
-        .map(|folder| workspace.root().join(folder))
-        .take_while(|folder| folder != workspace.root())
-        .any(|folder| folder.symlink_metadata().is_ok_and(|m| m.is_symlink()))
+    folders.filter(|folder| !folder.as_os_str().is_empty())
+}
+
+fn is_out_of_reach(workspace: &Workspace, resource: &ResourceRef) -> bool {
+    resource.relative_path.contains('\\')
+        || folders_of(resource).any(|folder| is_link(workspace, folder))
+}
+
+fn are_all_in_reach(workspace: &Workspace, resources: &[&ResourceRef]) -> bool {
+    let folders: HashSet<_> = resources.iter().flat_map(|file| folders_of(file)).collect();
+    !resources
+        .iter()
+        .any(|file| file.relative_path.contains('\\'))
+        && !folders.iter().any(|folder| is_link(workspace, folder))
 }
 
 /// Validate the complete selection before issuing one contained Git mutation.
@@ -63,26 +76,19 @@ pub async fn mutate_paths(
     } else {
         projected.changes
     };
-    mutate_listed(
-        workspace,
-        resources.iter().collect(),
-        &changes,
-        action,
-        false,
-    )
-    .await
+    mutate_listed(workspace, resources.iter().collect(), &changes, action).await
 }
 
 /// Stages or unstages every change, however many there are. Conflicts stay as they are.
 pub async fn mutate_all(workspace: &Workspace, action: GitFileMutationAction) -> AppResult<usize> {
-    let status = crate::status::all_changes(workspace).await?;
-    mutate_all_listed(workspace, &status, action).await
+    let status = crate::status::all_changes_as_git_names_them(workspace).await?;
+    mutate_all_listed(workspace, status, action).await
 }
 
 /// Refuses when something is staged that the capped list may not have shown: the commit would take
 /// more than the person was told.
 pub async fn stage_all_to_commit(workspace: &Workspace) -> AppResult<usize> {
-    let status = crate::status::all_changes(workspace).await?;
+    let status = crate::status::all_changes_as_git_names_them(workspace).await?;
     if status
         .changes
         .iter()
@@ -94,15 +100,14 @@ pub async fn stage_all_to_commit(workspace: &Workspace) -> AppResult<usize> {
                 .into(),
         ));
     }
-    mutate_all_listed(workspace, &status, GitFileMutationAction::Stage).await
+    mutate_all_listed(workspace, status, GitFileMutationAction::Stage).await
 }
 
 async fn mutate_all_listed(
     workspace: &Workspace,
-    status: &ParsedStatus,
+    mut status: ParsedStatus,
     action: GitFileMutationAction,
 ) -> AppResult<usize> {
-    let changes = &status.changes;
     let status_of: fn(&FileChange) -> &str = match action {
         GitFileMutationAction::Stage => |change| &change.worktree_status,
         GitFileMutationAction::Unstage => |change| &change.index_status,
@@ -113,10 +118,27 @@ async fn mutate_all_listed(
         }
     };
     let is_wanted = |change: &&FileChange| !matches!(status_of(change), "unchanged" | "conflicted");
-    let wanted = changes.iter().filter(is_wanted);
+    let is_unclear =
+        |change: &FileChange| status_of(change) == "unknown" || crate::parse::is_conflicted(change);
+    if status.names_all && !status.changes.iter().any(is_unclear) {
+        let wanted = status.changes.iter().filter(is_wanted);
+        let wanted: Vec<_> = wanted.map(|change| &change.resource).collect();
+        if wanted.is_empty() {
+            return Ok(0);
+        }
+        if are_all_in_reach(workspace, &wanted) {
+            let paths = wanted.iter().map(|file| &file.relative_path);
+            refuse_unstageable(workspace, paths, action).await?;
+            let limit = time_limit(wanted.len(), action);
+            return run(workspace, [WHOLE_FOLDER], action, limit)
+                .await
+                .map(|()| 0);
+        }
+    }
+    crate::status::name_as_on_disk(workspace, &mut status.changes);
+    let wanted = status.changes.iter().filter(is_wanted);
     let resources = wanted.map(|change| &change.resource).collect();
-    let is_everything = status.names_all && !changes.iter().any(crate::parse::is_conflicted);
-    mutate_listed(workspace, resources, changes, action, is_everything).await
+    mutate_listed(workspace, resources, &status.changes, action).await
 }
 
 async fn mutate_listed(
@@ -124,7 +146,6 @@ async fn mutate_listed(
     resources: Vec<&ResourceRef>,
     changes: &[FileChange],
     action: GitFileMutationAction,
-    is_everything: bool,
 ) -> AppResult<usize> {
     let submodules: HashSet<_> = changes
         .iter()
@@ -136,7 +157,6 @@ async fn mutate_listed(
     let (mut left_out, mut resources): (HashSet<_>, HashSet<_>) = resources
         .into_iter()
         .partition(|file| submodules.contains(file) || is_out_of_reach(workspace, file));
-    let is_everything = is_everything && left_out.is_empty();
     if resources.is_empty() {
         std::mem::swap(&mut left_out, &mut resources);
     }
@@ -152,14 +172,39 @@ async fn mutate_listed(
     if paths.is_empty() {
         return Ok(left_out.len());
     }
+    refuse_unstageable(workspace, &paths, action).await?;
+    let limit = time_limit(paths.len(), action);
+    let paths = paths.iter().map(String::as_str);
+    run(workspace, paths, action, limit)
+        .await
+        .map(|()| left_out.len())
+}
+
+async fn refuse_unstageable<'a>(
+    workspace: &Workspace,
+    paths: impl IntoIterator<Item = &'a String>,
+    action: GitFileMutationAction,
+) -> AppResult<()> {
     if action == GitFileMutationAction::Stage {
-        crate::filters::refuse_filtered_files(workspace, &paths).await?;
+        crate::filters::refuse_filtered_files(workspace, paths).await?;
     }
-    let time_limit = if paths.len() > MAX_BATCH_PATHS {
+    Ok(())
+}
+
+fn time_limit(files: usize, action: GitFileMutationAction) -> Duration {
+    if files > MAX_BATCH_PATHS {
         budget::UNTIL_DONE
     } else {
         budget::mutation(action)
-    };
+    }
+}
+
+async fn run<'a>(
+    workspace: &Workspace,
+    paths: impl IntoIterator<Item = &'a str>,
+    action: GitFileMutationAction,
+    time_limit: Duration,
+) -> AppResult<()> {
     let mut arguments = match action {
         GitFileMutationAction::Stage => vec!["add"],
         // Path-limited reset also handles an unborn HEAD, without a separate probe.
@@ -169,9 +214,6 @@ async fn mutate_listed(
         _ => unreachable!("batch action was validated"),
     };
     arguments.extend(["--pathspec-from-file=-", "--pathspec-file-nul"]);
-    if is_everything {
-        paths = BTreeSet::from([WHOLE_FOLDER.to_owned()]);
-    }
     // The contained runner supplies --literal-pathspecs. Keep the bounded paths
     // off the command line, which has a 32,767-character limit on Windows.
     let input = paths.into_iter().fold(Vec::new(), |mut input, path| {
@@ -186,5 +228,5 @@ async fn mutate_listed(
         GitProcessPolicy::mutation(time_limit).with_stdin(input),
     )
     .await?;
-    crate::ensure_success(&output).map(|()| left_out.len())
+    crate::ensure_success(&output)
 }
