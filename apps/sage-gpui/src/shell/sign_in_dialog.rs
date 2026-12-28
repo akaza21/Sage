@@ -74,6 +74,7 @@ impl SignInDialog {
         });
         if self.is_open() {
             let typed_elsewhere = is_opening
+                && window.last_input_was_keyboard()
                 && (self.last_key.get()).is_some_and(|last| last.elapsed() < STILL_TYPING);
             let field = self.answer.focus_handle(cx);
             window.focus(if typed_elsewhere { &self.focus } else { &field }, cx);

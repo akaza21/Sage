@@ -136,6 +136,13 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Remote hosts: after a second short cut of the connection Sage tries again at once. Sending, answering a question and `Stop` also try at once. Before, it could wait for over a minute.
+- Remote hosts: `Retry` in a chat connects its host, and asks for the password when one is needed. Before, it did nothing.
+- Remote hosts: the password question of `Test Connection` takes what you type without a click first.
+- Remote hosts: a running thread no longer shows as "Not started" while its host reconnects, and Now names the project of a thread whose host is not connected.
+- When Git refuses the name of a new branch, the menu of the chat box stays open with the name and the reason. Before, it closed, and what you typed next could start a thread.
+- Search in Settings finds the settings by the names on the pages, such as "Reduce motion" and "Conversation width".
+- A chat whose folder was deleted says so, and what you can do. The refusal to delete a worktree names the chat as the lists do.
 - When another program holds a changed file, the Editor says that it could not be read and offers `Try Again`. Once the file is free, the new text comes in by itself. Before, it kept the old text without a word, also after the file was free.
 - A very short lock on a file no longer shows a notice in the Editor.
 - Remote hosts on Windows: a one-time code is asked once per connection, no longer for each step. A host that also runs Windows can still ask two or three times.

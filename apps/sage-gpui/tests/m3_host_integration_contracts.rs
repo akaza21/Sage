@@ -1747,7 +1747,9 @@ fn a_password_goes_to_the_computer_that_asks_and_never_into_a_chat(cx: &mut Test
         s.select_chat_in_project(&computers.project, chat.unwrap(), cx);
     });
     let accepted = ("enter", Some("open sesame"));
-    for (keys, sent) in [accepted, accepted, ("escape", None)] {
+    for (keys, sent) in [accepted, accepted, ("escape", None), accepted] {
+        vcx.simulate_keystrokes("a backspace");
+        vcx.simulate_click(gpui::point(px(2.0), px(2.0)), Modifiers::default());
         let runtime = rt.clone();
         let answer = rt.tokio_handle().spawn(async move {
             let words = "Password for me@linux-box:".into();
@@ -1955,6 +1957,121 @@ fn a_new_try_replaces_the_failure_of_the_connection_before() {
     );
     computers.rt.mark_host_connecting(&id);
     assert!(computers.rt.host_connection_state(&id).is_connecting());
+}
+
+#[gpui::test]
+fn what_you_do_in_a_chat_connects_its_computer_at_once(cx: &mut TestAppContext) {
+    let pause = |state: &HostConnectionState| match state {
+        HostConnectionState::Reconnecting { next_retry_ms, .. } => *next_retry_ms,
+        _ => 0,
+    };
+    let (computers, id) = after_the_next_try_fails(
+        || TransportError::Closed,
+        |state| matches!(state, HostConnectionState::Reconnecting { next_retry_ms, .. } if *next_retry_ms > 0),
+    );
+    let (rt, host_id) = (&computers.rt, HostId::Remote(computers.iid));
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    let target = PermissionTarget {
+        owner: sage_acp_protocol::scheduler::RuntimeOwner {
+            project_id: SageProjectId::parse(&computers.far_project).unwrap(),
+            chat_id: SageChatId::parse(&computers.chat).unwrap(),
+            session_id: SageAgentSessionId::parse("sess-1").unwrap(),
+            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+        },
+        turn_id: SageTurnId::parse("turn-1").unwrap(),
+        request_id: SageServerRequestId::parse("req-cut").unwrap(),
+        accepts_deny_reason: false,
+        is_plan_approval: false,
+    };
+    for is_answer in [true, false] {
+        let before = pause(&rt.host_connection_state(&id));
+        state.update(cx, |s, cx| {
+            if is_answer {
+                s.answer_request_on_host(host_id, &target, PermissionDecision::AllowOnce, None, cx);
+            } else {
+                s.cancel_active_send_or_turn(&computers.chat, cx);
+            }
+        });
+        let done = std::time::Instant::now();
+        while pause(&rt.host_connection_state(&id)) <= before {
+            assert!(done.elapsed() < Duration::from_secs(1), "it only waits");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+#[gpui::test]
+fn retry_in_a_chat_connects_its_computer(cx: &mut TestAppContext) {
+    cx.background_executor.allow_parking();
+    cx.update(gpui_component::init);
+    let computers = two_computers(&[]);
+    let (rt, iid, chat) = (&computers.rt, computers.iid, &computers.chat);
+    rt.disconnect_remote_host(&iid.to_string()).unwrap();
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    let (_view, vcx) =
+        cx.add_window_view(|window, cx| WorkbenchView::new(state.clone(), window, cx));
+    state.update(vcx, |s, cx| {
+        s.complete_onboarding(cx);
+        s.set_window_mode(WorkbenchWindowMode::Agent, cx);
+        s.cache_remote_bootstrap(iid, &computers.snap.bootstrap);
+        s.switch_host(HostId::Remote(iid), cx);
+        s.select_chat_in_project(&computers.far_project, chat.clone(), cx);
+    });
+    wait_for(vcx, &state, "the chat can't load", |s| {
+        s.chat_load_errors.contains_key(chat)
+    });
+    rt.disconnect_remote_host(&iid.to_string()).unwrap();
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    let retry = vcx.debug_bounds("chat-err-retry").unwrap().center();
+    vcx.simulate_click(retry, Modifiers::default());
+    assert!(rt.host_connection_state(&iid.to_string()).is_connecting());
+}
+
+#[gpui::test]
+fn a_new_running_thread_there_stays_listed_when_the_connection_is_cut(cx: &mut TestAppContext) {
+    cx.background_executor.allow_parking();
+    let computers = two_computers(&[]);
+    let (rt, far, iid) = (&computers.rt, &computers.far, computers.iid);
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    state.update(cx, |s, cx| {
+        s.switch_host(HostId::Remote(iid), cx);
+    });
+    wait_for(cx, &state, "the threads there are listed", |s| {
+        s.thread_of_chat(&computers.chat).is_some()
+    });
+    let chat = far.create_chat(&computers.far_project).unwrap();
+    seed_turn(far, &computers.far_project, &chat, "second-acp", "running");
+    let status = |s: &WorkbenchState| s.listed_thread_status(s.thread_of_chat(&chat)?);
+    let chat_changes = |cx: &mut TestAppContext| {
+        state.update(cx, |s, cx| {
+            let event = HostEvent::ProjectionChanged {
+                project_id: computers.far_project.clone(),
+                chat_id: chat.clone(),
+            };
+            let host_id = HostId::Remote(iid);
+            s.handle_host_event_envelope(HostEventEnvelope { host_id, event }, cx);
+            s.ensure_thread_list(cx);
+        });
+    };
+    chat_changes(cx);
+    let started = std::time::Instant::now();
+    while state.read_with(cx, |s, _| status(s)) != Some(Status::Running) {
+        assert!(started.elapsed() < Duration::from_secs(60), "never runs");
+        let_time_pass(cx);
+    }
+    computers.online.send_replace(false);
+    while rt.is_remote_host_connected(iid) {
+        assert!(started.elapsed() < Duration::from_secs(60), "never cut");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    chat_changes(cx);
+    state.update(cx, |s, cx| {
+        s.handle_runtime_events(vec![RuntimeEvent::ConnectionChanged], cx);
+    });
+    for _ in 0..40 {
+        let_time_pass(cx);
+    }
+    assert_eq!(state.read_with(cx, |s, _| status(s)), Some(Status::Running));
 }
 
 #[test]

@@ -274,6 +274,7 @@ impl WorkbenchState {
             return None;
         }
         self.open_requests.take_held(&request_id);
+        self.runtime.check_connections();
         cx.notify();
         let started_in = match &decision {
             PermissionDecision::AllowOnce => Some(SessionAccessMode::Ask),

@@ -115,6 +115,19 @@ impl WorkbenchState {
         }
     }
 
+    pub(crate) fn retry_chat_page(
+        &mut self,
+        project_id: &str,
+        chat_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_host_connected(&self.active_host_id()) {
+            self.reload_chat_page(project_id, chat_id, cx);
+        } else {
+            self.retry_bootstrap_for_active_host(cx);
+        }
+    }
+
     pub(crate) fn has_pending_visible_chat_loads(&self) -> bool {
         !self.async_refresh.pending_visible_chat_loads.is_empty()
     }

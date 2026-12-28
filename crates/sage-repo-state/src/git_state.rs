@@ -393,7 +393,7 @@ async fn compute(
                 .into_iter()
                 .map(|root| {
                     let workspace = Workspace::open(&id, &root.root_id, &root.path)
-                        .map_err(|error| error.to_string());
+                        .map_err(|error| error.public_message());
                     (root.root_id, workspace)
                 })
                 .collect();

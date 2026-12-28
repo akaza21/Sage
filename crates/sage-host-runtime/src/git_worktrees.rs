@@ -280,7 +280,8 @@ impl LocalHostEngine {
                 .clone()
                 .find(|t| !users.done_threads.contains(&t.thread_id))
             {
-                let title = &open.title;
+                let title = open.title.trim();
+                let title = title.strip_prefix("Chat:").unwrap_or(title).trim();
                 return refuse(format!(
                     "The chat “{title}” works in it. Mark it as done or archive it first."
                 ));

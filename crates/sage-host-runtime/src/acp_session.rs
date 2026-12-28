@@ -244,7 +244,7 @@ impl LocalHostEngine {
                 match e {
                     ProjectRootAcquisitionError::SeveralFolders => invalid_request(e),
                     _ => invalid_request(
-                        "Project folder is unavailable. Reopen the project and try again.",
+                        "The folder of this chat is gone or can't be opened. Put it back, or start a new thread in another project.",
                     ),
                 }
             })?;
