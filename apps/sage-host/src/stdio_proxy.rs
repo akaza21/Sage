@@ -1,5 +1,5 @@
 //! `--stdio-proxy`: connects to the running `--daemon` (or spawns it detached with
-//! `--idle-exit-secs 1800` and stripped `SSH_AUTH_SOCK`) and relays length-prefixed frames.
+//! `--idle-exit-secs 1800` and without the `SSH_*` variables of the connection) and relays length-prefixed frames.
 
 use std::io::{Read, Write};
 use std::path::Path;
@@ -15,6 +15,13 @@ use crate::ipc::{IpcError, LocalStream, connect_local, read_raw_packet, write_ra
 pub const DEFAULT_ON_DEMAND_IDLE_EXIT_SECS: u64 = 1800;
 const DAEMON_START_TIMEOUT: Duration = Duration::from_secs(8);
 const DAEMON_RESPAWN_AFTER: Duration = Duration::from_secs(1);
+const OF_THIS_CONNECTION_ONLY: [&str; 5] = [
+    "SSH_AUTH_SOCK",
+    "SSH_CLIENT",
+    "SSH_CONNECTION",
+    "SSH_ORIGINAL_COMMAND",
+    "SSH_TTY",
+];
 const STDIO_CHANNEL_CAP: usize = 64;
 
 #[derive(Debug, thiserror::Error)]
@@ -143,10 +150,12 @@ pub fn spawn_detached_daemon(profile_dir: &Path, idle_exit_secs: u64) -> std::io
         .arg("--idle-exit-secs")
         .arg(idle_exit_secs.to_string())
         .arg("--started-by-proxy")
-        .env_remove("SSH_AUTH_SOCK")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    for variable in OF_THIS_CONNECTION_ONLY {
+        cmd.env_remove(variable);
+    }
 
     #[cfg(unix)]
     {
