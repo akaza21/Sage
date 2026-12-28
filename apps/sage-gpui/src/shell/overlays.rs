@@ -5,8 +5,8 @@ use std::collections::HashMap;
 
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement as _, Render, Styled as _, Subscription, Task, Window,
-    div, prelude::FluentBuilder as _, px,
+    IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Render, Styled as _,
+    Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::settings::OnboardingView;
@@ -84,6 +84,15 @@ impl OverlayHost {
             undo_notices,
             _subscriptions: subscriptions,
         }
+    }
+
+    pub(super) fn end_typing_elsewhere(
+        &mut self,
+        _: &MouseDownEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.sign_in_dialog.read(cx).end_typing_elsewhere();
     }
 
     fn sync_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {

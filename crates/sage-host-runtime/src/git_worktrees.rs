@@ -9,6 +9,7 @@ use sage_acp_core::ChatRuntimeRelease;
 use sage_acp_protocol::contract::SageProjectId;
 use sage_acp_store::{list_threads, load_thread_members};
 use sage_core::error::{AppError, AppResult};
+use sage_domain::chat::display_chat_title;
 use sage_domain::project::ProjectListItem;
 use sage_domain::resource::ResourceRef;
 use sage_git::worktrees::{
@@ -280,8 +281,7 @@ impl LocalHostEngine {
                 .clone()
                 .find(|t| !users.done_threads.contains(&t.thread_id))
             {
-                let title = open.title.trim();
-                let title = title.strip_prefix("Chat:").unwrap_or(title).trim();
+                let title = display_chat_title(&open.title);
                 return refuse(format!(
                     "The chat “{title}” works in it. Mark it as done or archive it first."
                 ));

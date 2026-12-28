@@ -82,12 +82,12 @@ pub(crate) use self::overview::{OVERVIEW_HEADING_H, OVERVIEW_MIN_H, OverviewPane
 use self::shell_sig::ShellRenderSig;
 pub(crate) use self::shortcuts::{ChosenKeys, choose_keys, pressed_keys, reset_keys};
 pub use self::shortcuts::{command_bindings_for, load_shortcuts};
-pub use self::titlebar_parts::display_chat_title;
 pub(crate) use self::titlebar_parts::named_by_text;
 pub use crate::browser::keys::{
     BrowserCloseTab, BrowserFindInPage, BrowserFocusAddressBar, BrowserNewTab,
 };
 use crate::editor::RunSideCommand;
+pub use sage_domain::chat::display_chat_title;
 
 use self::workbench_actions::{FocusTransition, note_typed_keys};
 pub use self::workbench_actions::{handle_window_blur, handle_window_focus};
@@ -338,6 +338,9 @@ impl Render for WorkbenchView {
                     cx.stop_propagation();
                 }
             }))
+            .capture_any_mouse_down(
+                window.listener_for(&self.overlay_host, OverlayHost::end_typing_elsewhere),
+            )
             .capture_any_mouse_up(|_, _, cx| {
                 cx.defer(crate::popover::PopoverDismissRegistry::clear_outside_dismiss);
             })

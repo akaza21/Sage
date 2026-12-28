@@ -2312,12 +2312,7 @@ fn a_worktree_is_created_opened_and_deleted_from_source_control(cx: &mut TestApp
         .unwrap();
     drop(connection);
     ask(vcx);
-    refused(vcx, "Mark it as done");
-    assert!(
-        said(&state, vcx)
-            .iter()
-            .all(|words| !words.contains("Chat:"))
-    );
+    refused(vcx, "The chat “New chat” works in it. Mark it as done");
     assert!(vcx.debug_bounds("scm-question-ok").is_none());
     state.update(vcx, |s, cx| s.set_done(&chat, true, cx));
 

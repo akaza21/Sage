@@ -1746,10 +1746,16 @@ fn a_password_goes_to_the_computer_that_asks_and_never_into_a_chat(cx: &mut Test
         s.set_window_mode(WorkbenchWindowMode::Agent, cx);
         s.select_chat_in_project(&computers.project, chat.unwrap(), cx);
     });
-    let accepted = ("enter", Some("open sesame"));
-    for (keys, sent) in [accepted, accepted, ("escape", None), accepted] {
+    let accepted = (true, "enter", Some("open sesame"));
+    let cancelled = (true, "escape", None);
+    let still_typing = (false, "enter escape", None);
+    for (clicks, keys, sent) in [accepted, accepted, cancelled, accepted, still_typing] {
         vcx.simulate_keystrokes("a backspace");
-        vcx.simulate_click(gpui::point(px(2.0), px(2.0)), Modifiers::default());
+        let corner = gpui::point(px(2.0), px(2.0));
+        vcx.simulate_mouse_move(corner, None, Modifiers::default());
+        if clicks {
+            vcx.simulate_click(corner, Modifiers::default());
+        }
         let runtime = rt.clone();
         let answer = rt.tokio_handle().spawn(async move {
             let words = "Password for me@linux-box:".into();
@@ -2022,9 +2028,12 @@ fn retry_in_a_chat_connects_its_computer(cx: &mut TestAppContext) {
     });
     rt.disconnect_remote_host(&iid.to_string()).unwrap();
     vcx.update(|window, cx| window.draw(cx).clear(cx));
+    let is_left_alone =
+        || rt.host_connection_state(&iid.to_string()) == HostConnectionState::Disconnected;
+    assert!(is_left_alone());
     let retry = vcx.debug_bounds("chat-err-retry").unwrap().center();
     vcx.simulate_click(retry, Modifiers::default());
-    assert!(rt.host_connection_state(&iid.to_string()).is_connecting());
+    assert!(!is_left_alone());
 }
 
 #[gpui::test]

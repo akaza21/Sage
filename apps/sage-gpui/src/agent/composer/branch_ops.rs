@@ -129,7 +129,6 @@ impl ComposerView {
         cx.spawn_in(window, async move |this, cx| {
             let created = created.await;
             let _ = this.update_in(cx, |c, window, cx| {
-                c.branch_list = None;
                 let is_shown = c.active_popover == Some(ComposerPopover::Branch)
                     && c.new_branch == NewBranch::Creating;
                 match created {
@@ -144,6 +143,7 @@ impl ComposerView {
                         toast(&c.state, words, true, cx);
                     }
                     Ok(_) => {
+                        c.branch_list = None;
                         if is_shown {
                             c.close_popover(window, cx);
                         }

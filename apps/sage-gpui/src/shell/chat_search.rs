@@ -7,7 +7,7 @@ use sage_workbench_store::{ProjectChatSearchResult, SearchedTexts};
 use sage_workspace::search::SearchControl;
 
 use super::chat_search_text::{ChatSearchHitRow, clean_search_snippet_markdown};
-use super::titlebar_parts::{display_chat_title, named_by_text};
+use super::{display_chat_title, titlebar_parts::named_by_text};
 use crate::runtime::BackendRuntime;
 use crate::state::WorkbenchState;
 
