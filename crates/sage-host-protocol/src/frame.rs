@@ -23,7 +23,8 @@ pub fn too_large_to_send(max_bytes: usize) -> String {
     format!("This is too large to send between the two computers. The limit is {limit} MB.")
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[serde(rename_all = "camelCase")]
 pub enum HelperInTheWay {
     #[error("Sage is still in use there")]
     InUse = 43,

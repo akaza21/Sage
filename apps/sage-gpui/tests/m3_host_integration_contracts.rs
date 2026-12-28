@@ -31,7 +31,7 @@ use sage_host_protocol::event::{
     BrowserCommandOwner, BrowserTabLifecycleAction, HostBrowserCommand, HostBrowserRequest,
     HostBrowserScope, HostEvent, HostEventEnvelope,
 };
-use sage_host_protocol::frame::{HostCapabilities, PROTOCOL_VERSION, WireFrame};
+use sage_host_protocol::frame::{HelperInTheWay, HostCapabilities, PROTOCOL_VERSION, WireFrame};
 use sage_host_protocol::id::{
     HostId, HostInstanceId, HostScoped, RemoteArch, RemoteOsKind, RemotePath, RemoteServerKind,
 };
@@ -62,7 +62,8 @@ use sage_gpui::state::{
     Comparison, EditorRailTab, MessageAction, NEW_THREAD_KEY, PendingSendTurn, PermissionTarget,
     RightPaneLens, SettingsSection, SurfacePage, WorkbenchState, validate_desktop_external_url,
 };
-use sage_gpui::ui::Status;
+use sage_gpui::theme::SagePalette;
+use sage_gpui::ui::{ComputerStatus, Status};
 
 fn temp_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("sage-m3-{tag}-{}", Uuid::new_v4()));
@@ -1579,19 +1580,21 @@ fn a_password_goes_to_the_computer_that_asks_and_never_into_a_chat(cx: &mut Test
     }
 }
 
-struct CancelledSignIn(MockRemoteConnector, AtomicUsize);
+struct FailsLater(MockRemoteConnector, AtomicUsize, fn() -> TransportError);
 
-impl TransportConnector for CancelledSignIn {
+impl TransportConnector for FailsLater {
     fn connect(&self) -> BoxFuture<'_, Result<WireTransportStream, TransportError>> {
         if self.1.fetch_add(1, Relaxed) == 0 {
             return self.0.connect();
         }
-        Box::pin(async { Err(HostConnectError::SignInCancelled.into()) })
+        Box::pin(std::future::ready(Err((self.2)())))
     }
 }
 
-#[test]
-fn a_new_try_replaces_the_failure_of_the_connection_before() {
+fn after_the_next_try_fails(
+    error: fn() -> TransportError,
+    is_shown: fn(&HostConnectionState) -> bool,
+) -> (TwoComputers, String) {
     let computers = two_computers(&[]);
     let (rt, iid) = (&computers.rt, computers.iid);
     let connector = MockRemoteConnector {
@@ -1603,7 +1606,7 @@ fn a_new_try_replaces_the_failure_of_the_connection_before() {
         failing_reads: Arc::default(),
         online: computers.online.clone(),
     };
-    let connector = Arc::new(CancelledSignIn(connector, AtomicUsize::new(0)));
+    let connector = Arc::new(FailsLater(connector, AtomicUsize::new(0), error));
     let saved = sample_record(iid, "Linux box");
     let id = saved.host_id.clone();
     rt.tokio_handle()
@@ -1611,15 +1614,32 @@ fn a_new_try_replaces_the_failure_of_the_connection_before() {
         .unwrap();
     computers.online.send_replace(false);
     let give_up = std::time::Instant::now() + Duration::from_secs(30);
-    while !matches!(
-        rt.host_connection_state(&id),
-        HostConnectionState::Failed { .. }
-    ) {
+    while !is_shown(&rt.host_connection_state(&id)) {
         assert!(std::time::Instant::now() < give_up);
         std::thread::sleep(Duration::from_millis(5));
     }
-    rt.mark_host_connecting(&id);
-    assert!(rt.host_connection_state(&id).is_connecting());
+    (computers, id)
+}
+
+#[test]
+fn a_new_try_replaces_the_failure_of_the_connection_before() {
+    let (computers, id) = after_the_next_try_fails(
+        || HostConnectError::SignInCancelled.into(),
+        |state| matches!(state, HostConnectionState::Failed { .. }),
+    );
+    computers.rt.mark_host_connecting(&id);
+    assert!(computers.rt.host_connection_state(&id).is_connecting());
+}
+
+#[test]
+fn a_computer_where_sage_is_open_says_so_while_sage_keeps_trying() {
+    after_the_next_try_fails(
+        || HelperInTheWay::AppOpen.into(),
+        |state| {
+            let status = ComputerStatus::of(state, &SagePalette::dark());
+            status.is_connecting && status.words == "Close Sage there to connect"
+        },
+    );
 }
 
 #[gpui::test]

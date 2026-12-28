@@ -228,7 +228,7 @@ pub(crate) async fn run_session_loop(
                         attempt = attempt.saturating_add(1);
                         let delay = jittered_backoff(attempt, next_jitter_seed(&mut session_seed));
                         inner.state.send_replace(HostConnectionState::Reconnecting {
-                            last_error: connect_err.to_string(),
+                            last_error: connect_err,
                             next_retry_ms: delay.as_millis() as u64,
                         });
                         tokio::select! {
@@ -253,7 +253,7 @@ pub(crate) async fn run_session_loop(
                         attempt = attempt.saturating_add(1);
                         let delay = jittered_backoff(attempt, next_jitter_seed(&mut session_seed));
                         inner.state.send_replace(HostConnectionState::Reconnecting {
-                            last_error: err.to_string(),
+                            last_error: err.into(),
                             next_retry_ms: delay.as_millis() as u64,
                         });
                         tokio::select! {
@@ -388,7 +388,7 @@ async fn drive_active_connection(
     }
 
     inner.state.send_replace(HostConnectionState::Reconnecting {
-        last_error: "remote host connection lost".into(),
+        last_error: HostConnectError::Transport("remote host connection lost".into()),
         next_retry_ms: 0,
     });
     inner.disconnect_and_fail_in_flight(&HostRpcError::Disconnected {

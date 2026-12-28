@@ -269,6 +269,7 @@ impl TransportConnector for RemoteConnector {
                     Err(TransportError::Connect(e)) if e.needs_a_person() => {
                         return Err(TransportError::Connect(e));
                     }
+                    Err(e @ TransportError::HelperInTheWay(_)) => return Err(e),
                     Err(e) => last_err = Some(e),
                 }
             }
