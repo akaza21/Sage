@@ -128,7 +128,7 @@ impl AgentSignInDialog {
                 "Open the sign-in page and enter this code there. This window closes when you are signed in.".into()
             }
             AgentSignInStep::Waiting { .. } => {
-                "The sign-in page is open in your browser. Sign in there, then paste the code it shows here.".into()
+                "The sign-in page is open in your browser. Sign in there, then paste the code from that page.".into()
             }
             AgentSignInStep::Checking { .. } => "Checking the code…".into(),
             AgentSignInStep::Failed(reason) => reason.clone(),

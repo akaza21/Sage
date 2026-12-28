@@ -74,7 +74,7 @@ pub use backend::{HostBackend, HostRunMode, InProcessHostBackend, TerminalStream
 pub use dispatch::{current_arch, current_os_kind};
 pub use git_worktrees::{AGENT_IS_WORKING, ProjectWorktree, WorktreeUsers};
 pub use harness_discovery::{HarnessSignInAction, VerifiedHarnessBinary};
-pub use harness_login::{can_sign_in_from_another_computer, is_login_link, is_one_time_code};
+pub use harness_login::{can_sign_in_from_another_computer, is_one_time_code, login_link};
 pub use harness_ops::SlashCommandEntry;
 pub use list_dir::{DirListOutcome, dir_list_error};
 pub use local_engine::{HostEngineError, LocalHostEngine, Picture};

@@ -57,14 +57,17 @@ impl WorkbenchState {
         cx.notify();
     }
 
+    pub fn has_sign_in_window(&self, harness_id: &str) -> bool {
+        matches!(self.active_host_id(), HostId::Remote(host) if self.runtime.remote_host_signs_agents_in(host))
+            && can_sign_in_from_another_computer(harness_id)
+    }
+
     pub fn sign_in_to_harness(&mut self, harness_id: String, cx: &mut Context<Self>) {
         let host_id = self.active_host_id();
         let harness = self.harnesses.iter().find(|h| h.id == harness_id);
         let agent = harness.map(|harness| harness.name.clone());
-        let Some(agent) =
-            agent.filter(|_| !host_id.is_local() && can_sign_in_from_another_computer(&harness_id))
-        else {
-            self.start_harness_sign_in_async(harness_id, cx);
+        let Some(agent) = agent.filter(|_| self.has_sign_in_window(&harness_id)) else {
+            self.start_harness_sign_in_async(host_id, harness_id, cx);
             return;
         };
         self.cancel_agent_sign_in(cx);
@@ -102,9 +105,9 @@ impl WorkbenchState {
 
     pub fn sign_in_with_terminal(&mut self, cx: &mut Context<Self>) {
         if let Some(sign_in) = &self.hosts.agent_sign_in {
-            let harness_id = sign_in.harness_id.clone();
+            let (host_id, harness_id) = (sign_in.host_id, sign_in.harness_id.clone());
             self.cancel_agent_sign_in(cx);
-            self.start_harness_sign_in_async(harness_id, cx);
+            self.start_harness_sign_in_async(host_id, harness_id, cx);
         }
     }
 

@@ -65,23 +65,20 @@ pub fn can_sign_in_from_another_computer(harness_id: &str) -> bool {
     login_way(harness_id).is_some()
 }
 
-pub fn is_login_link(harness_id: &str, link: &str) -> bool {
-    let Some(way) = login_way(harness_id).filter(|_| link.len() <= MAX_LINK_BYTES) else {
-        return false;
-    };
-    Url::parse(link).is_ok_and(|url| {
-        let known = |host: &str| {
-            way.link_hosts.iter().any(|known| {
-                host.strip_suffix(known)
-                    .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
-            })
-        };
-        url.scheme() == "https"
-            && url.username().is_empty()
-            && url.password().is_none()
-            && url.port().is_none()
-            && url.host_str().is_some_and(known)
-    })
+/// The link as a browser may open it, when it leads to the sign-in of this agent.
+pub fn login_link(harness_id: &str, shown: &str) -> Option<String> {
+    let way = login_way(harness_id).filter(|_| shown.len() <= MAX_LINK_BYTES)?;
+    let url = Url::parse(shown).ok()?;
+    let host = url.host_str()?;
+    let is_known = way.link_hosts.iter().any(|known| {
+        host.strip_suffix(known)
+            .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
+    });
+    let is_plain = url.scheme() == "https"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none();
+    (is_known && is_plain).then(|| url.into())
 }
 
 pub fn is_one_time_code(word: &str) -> bool {
@@ -194,11 +191,11 @@ impl RunningLogin {
         let said = self.said();
         let whole = &said[..said.rfind(char::is_whitespace)?];
         let mut words = whole.split_whitespace();
-        let link = words.find(|word| is_login_link(self.way.harness_id, word))?;
+        let link = words.find_map(|word| login_link(self.way.harness_id, word))?;
         let one_time_code = words.find(|word| is_one_time_code(word));
         (one_time_code.is_some() || !self.way.shows_code).then(|| HarnessLogin {
             login_id: self.id.clone(),
-            link: link.to_owned(),
+            link,
             one_time_code: one_time_code
                 .filter(|_| self.way.shows_code)
                 .map(str::to_owned),
@@ -218,15 +215,10 @@ impl RunningLogin {
     fn why_it_failed(&self) -> AppError {
         let name = &self.name;
         let said = self.said();
-        let lower = said.to_lowercase();
         if self.way.harness_id == "codex"
-            && [
-                "device code login is not enabled",
-                "failed with status 403",
-                "failed with status 404",
-            ]
-            .iter()
-            .any(|words| lower.contains(words))
+            && said
+                .to_lowercase()
+                .contains("device code login is not enabled")
         {
             return AppError::InvalidRequest(
                 "Your ChatGPT account does not allow this sign-in yet. Turn on device code login in the security settings of ChatGPT, then try again.".into(),
@@ -293,7 +285,10 @@ impl LocalHostEngine {
             _ => harness.resolved_path.map(Into::into),
         };
         let program = program.ok_or_else(|| {
-            AppError::InvalidRequest(format!("{} was not found on this computer.", harness.name))
+            AppError::InvalidRequest(format!(
+                "{} was not found on the remote host.",
+                harness.name
+            ))
         })?;
         let mut command = Command::new(program);
         command
@@ -365,12 +360,7 @@ impl LocalHostEngine {
             }
             login.send(code)?;
         }
-        let give_up = Instant::now()
-            + if code.is_some() {
-                CODE_LIMIT
-            } else {
-                LOGIN_LIMIT
-            };
+        let give_up = code.map(|_| Instant::now() + CODE_LIMIT);
         let outcome = loop {
             if let Some(status) = login.ended() {
                 std::thread::sleep(LOOK_EVERY);
@@ -383,7 +373,9 @@ impl LocalHostEngine {
                     None => Err(login.why_it_failed()),
                 };
             }
-            if Instant::now() > give_up || self.inner.logins.find(login_id).is_none() {
+            if give_up.is_some_and(|limit| Instant::now() > limit)
+                || self.inner.logins.find(login_id).is_none()
+            {
                 break Err(too_late());
             }
             std::thread::sleep(LOOK_EVERY);

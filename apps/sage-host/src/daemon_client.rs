@@ -310,6 +310,7 @@ fn hello_ack(
             frame_parts_48k: true,
             browser_mcp: true,
             prompt_attachment_upload: true,
+            agent_login: true,
         },
         resume_event_seq,
         replay_available,

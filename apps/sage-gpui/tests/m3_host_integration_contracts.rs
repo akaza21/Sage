@@ -593,6 +593,7 @@ impl TransportConnector for MockRemoteConnector {
                     remote_server_kind: RemoteServerKind::Daemon,
                     capabilities: HostCapabilities {
                         browser_mcp: true,
+                        agent_login: engine.is_some(),
                         ..Default::default()
                     },
                     resume_event_seq: 0,
@@ -811,6 +812,7 @@ fn connected_remote_prompt_permission_and_browser_mcp_contracts(cx: &mut TestApp
     state.update(cx, |s, cx| {
         assert_eq!(s.active_host_id(), remote);
         assert_eq!(s.harnesses.len(), 1);
+        assert!(!s.has_sign_in_window("codex"), "an older helper has none");
         s.select_access_mode_for_chat("rem-c1", Some(SessionAccessMode::Ask), cx);
         s.dispatch_prompt_to_chat(Some("rem-c1".into()), "hello remote".into(), false, cx)
             .expect("remote dispatch");
@@ -1795,7 +1797,7 @@ fn an_agent_there_is_signed_in_with_the_browser_here(cx: &mut TestAppContext) {
     let computers = two_computers(&agents);
     let (far, dir) = (&computers.far, &computers.far_repo);
     let asks_for_code = format!(
-        "echo 'Open this URL:'; echo '  {LINK}'; echo 'Paste the code:'; read -r code; \
+        "echo 'Open this URL:'; echo '  {LINK}\"'; echo 'Paste the code:'; read -r code; \
          [ \"$code\" = 4/right ] || {{ echo 'Error: token exchange failed' >&2; exit 1; }}"
     );
     pretend_agent(far, dir, "antigravity", "1.6.2", &asks_for_code);
@@ -1825,7 +1827,7 @@ fn an_agent_there_is_signed_in_with_the_browser_here(cx: &mut TestAppContext) {
     };
 
     start(vcx, "antigravity");
-    assert_eq!(vcx.opened_url().as_deref(), Some(LINK));
+    assert_eq!(vcx.opened_url(), Some(format!("{LINK}%22")), "no raw quote");
     vcx.simulate_input("4/wrong");
     vcx.simulate_keystrokes("enter");
     wait_for(vcx, &state, "the refusal is told", |s| {

@@ -4,6 +4,7 @@
 use gpui::{Context, Window};
 use sage_core::error::AppResult;
 use sage_domain::repository::RootRepositoryStatus;
+use sage_host_protocol::id::HostId;
 use sage_workbench_store::{SidebarEnrichment, SurfacePreferences, ThreadOrder, UiTheme};
 
 use crate::theme::{DarkThemePreset, SagePalette, apply_sage_theme_preset};
@@ -191,8 +192,12 @@ impl WorkbenchState {
     }
 
     /// Initiates interactive sign-in for `harness_id` (native ACP auth or integrated terminal login).
-    pub fn start_harness_sign_in_async(&mut self, harness_id: String, cx: &mut Context<Self>) {
-        let host_id = self.active_host_id();
+    pub fn start_harness_sign_in_async(
+        &mut self,
+        host_id: HostId,
+        harness_id: String,
+        cx: &mut Context<Self>,
+    ) {
         let rt = self.runtime.clone();
         let signed_in_hid = harness_id.clone();
         cx.spawn(async move |this, cx| {

@@ -31,6 +31,7 @@ pub(super) fn render_harness_drawer(
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
     let hid = harness.id.clone();
+    let has_sign_in_window = view.state.read(cx).has_sign_in_window(&hid);
     let (saved_bin, saved_cfg) = view.saved_override(&hid);
     let (saved_bin, saved_cfg) = (saved_bin.unwrap_or_default(), saved_cfg.unwrap_or_default());
     let current_bin = view.harness_bin_input.read(cx).value().trim().to_owned();
@@ -162,6 +163,8 @@ pub(super) fn render_harness_drawer(
                                 format!("hc-drawer-signin-{hid}"),
                                 if signed_in {
                                     "Switch account"
+                                } else if has_sign_in_window {
+                                    "Sign in"
                                 } else {
                                     "Run in terminal"
                                 },
@@ -170,11 +173,7 @@ pub(super) fn render_harness_drawer(
                                 palette,
                                 cx.listener(move |this, _, _, cx| {
                                     this.state.update(cx, |s, cx| {
-                                        if signed_in {
-                                            s.sign_in_to_harness(sign_hid.clone(), cx);
-                                        } else {
-                                            s.start_harness_sign_in_async(sign_hid.clone(), cx);
-                                        }
+                                        s.sign_in_to_harness(sign_hid.clone(), cx);
                                     });
                                 }),
                             ),

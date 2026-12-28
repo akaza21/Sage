@@ -12,7 +12,7 @@ use sage_host_protocol::rpc::{
     HarnessLogin, HostRequest, HostResponse, LoginCode, RemoteChatPage, SessionOpRequest as Op,
     SessionOpResponse as Reply, WireGoalChange,
 };
-use sage_host_runtime::{HarnessSignInAction, is_login_link, is_one_time_code};
+use sage_host_runtime::{HarnessSignInAction, is_one_time_code, login_link};
 
 use super::remote_hosts::RemoteChatAccess;
 use super::{BackendRuntime, Picture};
@@ -303,10 +303,10 @@ impl BackendRuntime {
         {
             Reply::HarnessSignedIn => Ok(None),
             Reply::HarnessLogin(login)
-                if is_login_link(harness_id, &login.link)
-                    && login.one_time_code.as_deref().is_none_or(is_one_time_code) =>
+                if login.one_time_code.as_deref().is_none_or(is_one_time_code) =>
             {
-                Ok(Some(login))
+                let link = login_link(harness_id, &login.link).ok_or_else(unexpected)?;
+                Ok(Some(HarnessLogin { link, ..login }))
             }
             _ => Err(unexpected()),
         }
