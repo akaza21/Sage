@@ -42,7 +42,7 @@ pub(super) fn render_remote_hosts(
         ))
         .child(ui::action_button(
             "remote-hosts-header-add",
-            "Add Computer",
+            "Add Host",
             IconName::Plus,
             false,
             p,
@@ -59,7 +59,7 @@ pub(super) fn render_remote_hosts(
         .gap(px(20.0))
         .child(ui::page_header_with_actions(
             "Remote Hosts",
-            "Connect to your other computers over SSH or Tailscale, and choose what agents may do there.",
+            "Connect to remote hosts over SSH or Tailscale, and choose what agents may do there.",
             p,
             actions,
         ))

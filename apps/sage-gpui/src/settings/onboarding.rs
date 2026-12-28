@@ -57,7 +57,7 @@ impl OnboardingView {
         cx: &mut Context<Self>,
     ) -> Self {
         let device_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Name of this computer"));
+            cx.new(|cx| InputState::new(window, cx).placeholder("Name of this device"));
         let typed = cx.subscribe(&device_input, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 cx.notify();

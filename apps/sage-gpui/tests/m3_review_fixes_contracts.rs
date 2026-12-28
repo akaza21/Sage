@@ -745,7 +745,7 @@ fn remote_repo_event_for_other_project_does_not_loop_and_archived_draft_and_host
             event_seq: 1,
         };
         s.apply_remote_resync_snapshot(iid, snap, cx);
-        let offline = "The remote computer is not connected. Connect it, then try again.";
+        let offline = "The remote host is not connected. Connect it, then try again.";
         for (chat, error) in [("rem-arch-1", offline), ("rc-1", "Sign in first.")] {
             s.last_send_errors.insert(chat.into(), error.into());
         }

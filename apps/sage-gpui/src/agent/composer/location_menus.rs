@@ -57,7 +57,7 @@ pub(super) fn render_device_popover(
 ) -> AnyElement {
     let active_host = workbench.active_host_id();
     let local_name = prefs.local_device_name.clone();
-    let local_sub = format!("This computer · {}", os_platform_label());
+    let local_sub = format!("This device · {}", os_platform_label());
     let remote_rows = saved_computers(workbench, palette);
 
     let mut pop = popover_surface(palette)
@@ -96,7 +96,7 @@ pub(super) fn render_device_popover(
                 }),
         )
         .child(
-            words(10.5, palette.text_dim, "Remote computers")
+            words(10.5, palette.text_dim, "Remote hosts")
                 .px(px(8.0))
                 .pt(px(6.0))
                 .pb(px(2.0)),
@@ -104,7 +104,7 @@ pub(super) fn render_device_popover(
 
     if remote_rows.is_empty() {
         pop = pop.child(
-            words(11.5, palette.text_muted, "No remote computers saved")
+            words(11.5, palette.text_muted, "No remote hosts saved")
                 .px(px(8.0))
                 .py(px(6.0)),
         );
@@ -151,7 +151,7 @@ pub(super) fn render_device_popover(
 
     pop.child(menu_separator(palette))
         .child(
-            MenuRow::new(format!("dev-rename-{slot_tag}"), "Rename this computer…")
+            MenuRow::new(format!("dev-rename-{slot_tag}"), "Rename this device…")
                 .icon(AssetIcon::Pencil)
                 .on_pick(palette, composer, |c, _, cx| {
                     c.open_settings(SettingsSection::Appearance, cx);
@@ -160,7 +160,7 @@ pub(super) fn render_device_popover(
                 .child(words(11.0, palette.text_muted, local_name).flex_shrink_0()),
         )
         .child(
-            MenuRow::new(format!("dev-add-host-{slot_tag}"), "Add a computer…")
+            MenuRow::new(format!("dev-add-host-{slot_tag}"), "Add a host…")
                 .icon(IconName::Plus)
                 .on_pick(palette, composer, |c, _, cx| {
                     c.close_popover_silent(cx);
@@ -170,7 +170,7 @@ pub(super) fn render_device_popover(
                 .keyboard_stop(palette),
         )
         .child(
-            MenuRow::new(format!("dev-manage-hosts-{slot_tag}"), "Manage computers…")
+            MenuRow::new(format!("dev-manage-hosts-{slot_tag}"), "Manage hosts…")
                 .icon(IconName::Settings)
                 .on_pick(palette, composer, |c, _, cx| {
                     c.close_popover_silent(cx);

@@ -32,12 +32,12 @@ pub(super) fn render_sharing(
     let status = view.state.read(cx).runtime.sharing_status();
     let mono = cx.theme().mono_font_family.clone();
     let switch = ui::setting_row(
-        "Let your other computers use this one",
-        "While this Sage is open, they can see its projects and chats, run commands and change files here. Any computer that can sign in here over SSH can connect.",
+        "Let your other devices use this one",
+        "While this Sage is open, they can see its projects and chats, run commands and change files here. Any device that can sign in here over SSH can connect.",
         p,
         ui::switch_control(
             "share-this-computer",
-            "Let your other computers use this one",
+            "Let your other devices use this one",
             prefs.is_shared,
             p,
             cx.listener(move |this, _, _, cx| {
@@ -99,7 +99,7 @@ pub(super) fn render_sharing(
             .child(ui::divider(p))
             .child(render_device(index, device, view, p, cx))
     });
-    ui::card_section("This Computer", None, card.children(devices), p).into_any_element()
+    ui::card_section("This Device", None, card.children(devices), p).into_any_element()
 }
 
 fn render_address(
@@ -176,7 +176,7 @@ fn render_pairing_code(
                 None => div().child(words(
                     12.5,
                     p.text_secondary,
-                    "Type a code on the other computer to pair it over Tailscale.",
+                    "Type a code on the other host to pair it over Tailscale.",
                 )),
             })
             .child(

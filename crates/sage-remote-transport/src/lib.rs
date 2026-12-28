@@ -37,7 +37,7 @@ use sage_host_protocol::rpc::HostRpcError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum TailscaleCliError {
-    #[error("Tailscale is not installed on this computer.")]
+    #[error("Tailscale is not installed on this device.")]
     NotInstalled,
     #[error("Tailscale is not running.")]
     NotRunning,

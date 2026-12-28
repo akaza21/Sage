@@ -1765,7 +1765,7 @@ fn requests_here_are_counted_and_answered_while_a_remote_computer_is_chosen(
     bench.state.read_with(bench.vcx, |s, _| {
         for (_, request) in s.all_waiting_open_requests() {
             let card = RequestCard::new(s, request).unwrap();
-            assert_eq!(card.host_id, HostId::Local, "it names its own computer");
+            assert_eq!(card.host_id, HostId::Local, "it names its own host");
         }
     });
 

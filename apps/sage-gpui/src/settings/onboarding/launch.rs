@@ -120,7 +120,7 @@ impl OnboardingView {
                 .gap(px(10.0))
                 .child(icon_title(
                     AssetIcon::Laptop,
-                    "Name of this computer",
+                    "Name of this device",
                     palette,
                 ))
                 .child(muted_text(px(12.0), detail, palette))

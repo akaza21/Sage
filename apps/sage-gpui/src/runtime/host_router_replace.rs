@@ -68,7 +68,8 @@ impl BackendRuntime {
                     report.skipped.extend(done.skipped);
                 }
                 Err(HostRpcError::Disconnected { .. } | HostRpcError::Timeout { .. }) => {
-                    let why = "The other computer stopped answering. This file may have changed. Check it.";
+                    let why =
+                        "The other host stopped answering. This file may have changed. Check it.";
                     report.skipped.push((shown.resource, why.into()));
                     report.cancelled = true;
                     break;
@@ -79,7 +80,7 @@ impl BackendRuntime {
             }
         }
         if report.cancelled && !cancel.load(Ordering::Relaxed) {
-            let why = "Not replaced. The other computer stopped answering.";
+            let why = "Not replaced. The other host stopped answering.";
             let rest = files.map(|(shown, _)| (shown.resource, why.to_owned()));
             report.skipped.extend(rest);
         }

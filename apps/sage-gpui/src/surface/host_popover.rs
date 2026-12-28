@@ -163,7 +163,7 @@ pub(in crate::surface) fn render_host_switcher_card(
             .text_size(ui_px(11.0))
             .font_weight(FontWeight::MEDIUM)
             .text_color(palette.text_muted)
-            .child("Local computer"),
+            .child("Local device"),
     );
 
     let (st_local, close_local) = (state.clone(), on_close.clone());
@@ -191,7 +191,7 @@ pub(in crate::surface) fn render_host_switcher_card(
                 .pb(px(2.0))
                 .text_size(ui_px(10.5))
                 .text_color(palette.text_dim)
-                .child("Remote computers"),
+                .child("Remote hosts"),
         );
         for SavedComputer {
             host_id,
@@ -248,7 +248,7 @@ pub(in crate::surface) fn render_host_switcher_card(
                 ren_id,
                 ren_sel,
                 Icon::new(AssetIcon::Pencil),
-                "Rename this computer…",
+                "Rename this device…",
                 palette,
             )
             .on_click(move |_, _, cx| {
@@ -263,7 +263,7 @@ pub(in crate::surface) fn render_host_switcher_card(
                 add_id,
                 add_sel,
                 Icon::new(IconName::Plus),
-                "Add a computer…",
+                "Add a host…",
                 palette,
             )
             .on_click(move |_, _, cx| {
@@ -276,7 +276,7 @@ pub(in crate::surface) fn render_host_switcher_card(
                 mgr_id,
                 mgr_sel,
                 Icon::new(IconName::Settings),
-                "Manage computers…",
+                "Manage hosts…",
                 palette,
             )
             .on_click(move |_, _, cx| {

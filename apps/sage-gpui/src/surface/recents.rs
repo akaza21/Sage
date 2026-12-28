@@ -373,7 +373,7 @@ impl Render for RecentsPage {
         } else if empty && self.load_opened.is_none() && threads.loaded() {
             let line = match self.host.shown {
                 HostFilter::All => "No threads yet. Start a chat and it shows up here.",
-                HostFilter::Host(_) => "No threads on this computer.",
+                HostFilter::Host(_) => "No threads on this host.",
             };
             Some(page_note(line, palette))
         } else if empty {

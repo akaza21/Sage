@@ -48,7 +48,7 @@ impl CodeDocument {
         };
         if runtime.host_for_project(&project_id).is_remote() {
             return Err(AppError::InvalidRequest(
-                "a file on another computer can't get a new name here yet. Create the file in \
+                "a file on another host can't get a new name here yet. Create the file in \
                  Explorer, then paste the text into it."
                     .into(),
             ));

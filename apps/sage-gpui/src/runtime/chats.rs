@@ -129,7 +129,7 @@ impl BackendRuntime {
         let host = self.host_for_project(source_project_id);
         if host.is_remote() {
             if self.host_for_project(target_project_id) != host {
-                return Err(remote_unsupported("Moving threads between computers"));
+                return Err(remote_unsupported("Moving threads between hosts"));
             }
             let _ = self.call_host_blocking(
                 host,

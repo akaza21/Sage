@@ -46,7 +46,7 @@ pub(super) fn render_ssh_discovery(
                         div()
                             .text_size(ui_px(12.5))
                             .text_color(p.text_muted)
-                            .child("No computers found in ~/.ssh/config."),
+                            .child("No hosts found in ~/.ssh/config."),
                     ),
                 )
             },
@@ -126,7 +126,7 @@ pub(super) fn render_ssh_discovery(
         .min_w_0()
         .gap(px(8.0))
         .child(ui::subsection_header_with_right(
-            "Computers in Your SSH Settings",
+            "Hosts in Your SSH Settings",
             Some(SharedString::from("Found in ~/.ssh/config")),
             ui::action_button(
                 "remote-ssh-rescan",

@@ -115,7 +115,7 @@ pub(super) fn compute_composer_view_model(
         vm.is_transient_wait = false;
         vm.disabled_reason = Some(if is_connected {
             format!(
-                "No agent is installed on {host_name}. Install Claude Code, Codex, or another supported agent CLI on that computer, then refresh harnesses."
+                "No agent is installed on {host_name}. Install Claude Code, Codex, or another supported agent CLI on that host, then refresh harnesses."
             )
         } else {
             s.not_connected_words(&s.active_host_id())

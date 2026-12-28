@@ -6,7 +6,7 @@
 //! 2. `WorkbenchState` isolates per-host workspaces across `switch_host` and routes background `HostEventEnvelope`s
 //!    to inactive `HostWorkspaceMap` entries without mutating the active host.
 //! 3. Surface host switchers (`surface-rail-device`, `now-host-switcher`, `"Add a computer…"` -> its form),
-//!    `Grouping::Host` (`"By computer"`), `HostFilter` (`threads-host`), and `SavedThreadView.host_filter` persistence work end-to-end.
+//!    `Grouping::Host` (`"By host"`), `HostFilter` (`threads-host`), and `SavedThreadView.host_filter` persistence work end-to-end.
 
 mod repeated_reads;
 
@@ -371,7 +371,7 @@ fn surface_host_switchers_grouping_and_saved_view_contracts(cx: &mut TestAppCont
     });
     assert!(vcx.debug_bounds("remote-form-save").is_some());
 
-    // Surface Threads: multi-host rows, HostFilter menu, and Grouping::Host ("By computer") lanes.
+    // Surface Threads: multi-host rows, HostFilter menu, and Grouping::Host ("By host") lanes.
     state.update(vcx, |s, cx| s.open_surface_page(SurfacePage::Threads, cx));
     settle(vcx);
     vcx.executor().advance_clock(Duration::from_secs(1));
@@ -408,7 +408,7 @@ fn surface_host_switchers_grouping_and_saved_view_contracts(cx: &mut TestAppCont
     click(vcx, "threads-as-board");
     assert!(vcx.debug_bounds("lane-Not loaded").is_some());
     click(vcx, "threads-grouping");
-    click(vcx, "threads-grouping-By computer");
+    click(vcx, "threads-grouping-By host");
     assert!(vcx.debug_bounds("lane-host-local").is_some());
     let remote_lane: &'static str = format!("lane-host-{remote}").leak();
     assert!(vcx.debug_bounds(remote_lane).is_some());
@@ -1248,7 +1248,7 @@ fn a_chat_opened_before_the_sign_in_stays_open_after_it(cx: &mut TestAppContext)
     assert_eq!(last_there(), used_last);
 
     computers.online.send_replace(true);
-    wait(cx, "the computer goes to the project of the chat", &|_| {
+    wait(cx, "the host goes to the project of the chat", &|_| {
         last_there() == computers.far_project
     });
     wait(cx, "the chat loads", &|s| is_loaded(s, &computers.chat));
@@ -1377,7 +1377,7 @@ fn a_cut_connection_shows_at_once_and_in_plain_words(cx: &mut TestAppContext) {
         vcx.update(|w, cx| w.draw(cx).clear(cx));
     }
 
-    let plain = "The remote computer is not connected. Connect it, then try again.";
+    let plain = "The remote host is not connected. Connect it, then try again.";
     state.update(vcx, |s, cx| {
         s.ensure_threads([(computers.far_project.as_str(), chat.as_str())], cx);
     });
@@ -1799,7 +1799,7 @@ fn a_computer_where_sage_is_open_says_so_while_sage_keeps_trying() {
 #[gpui::test]
 fn projects_of_a_disconnected_computer_never_run_here(cx: &mut TestAppContext) {
     cx.background_executor.allow_parking();
-    let plain = "The remote computer is not connected. Connect it, then try again.";
+    let plain = "The remote host is not connected. Connect it, then try again.";
     let computers = two_computers(&[]);
     let (rt, iid, far_project) = (&computers.rt, computers.iid, &computers.far_project);
     let is_refused = |rt: &BackendRuntime| {
@@ -2235,7 +2235,7 @@ fn a_computer_that_still_looks_for_its_agents_is_not_loaded_over_and_over(cx: &m
     let loads = count(|it| matches!(it, HostRequest::ResyncSnapshot { .. }));
     assert_eq!(loads, 2, "once, and once for what changed meanwhile");
     let searches = count(|it| matches!(it, HostRequest::DiscoverHarnesses { .. }));
-    assert_eq!(searches, 0, "that computer already looks");
+    assert_eq!(searches, 0, "that host already looks");
 }
 
 #[gpui::test]

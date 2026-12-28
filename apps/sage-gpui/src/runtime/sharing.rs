@@ -92,7 +92,7 @@ impl BackendRuntime {
             Err(error) => {
                 self.set_sharing_status(SharingStatus {
                     address: None,
-                    problem: Some(format!("Could not share this computer: {error}.")),
+                    problem: Some(format!("Could not share this device: {error}.")),
                     devices: self.read_paired_devices(),
                 });
                 self.start_again_later();

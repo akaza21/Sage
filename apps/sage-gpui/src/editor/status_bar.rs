@@ -148,7 +148,7 @@ pub(super) fn render_status_bar(
         .text_color(palette.text_secondary)
         .children(computer.map(|(status, label)| {
             item("editor-status-computer")
-                .labeled(format!("{label}. Manage computers"))
+                .labeled(format!("{label}. Manage hosts"))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.state.update(cx, |st, cx| {
                         st.open_settings_section(SettingsSection::RemoteHosts, cx);

@@ -5,7 +5,7 @@
 //! clean, bounded, display-ready device name (e.g. `"Akaza"`, `"MacBook-Pro"`).
 
 const MAX_DEVICE_NAME_CHARS: usize = 64;
-pub const FALLBACK_DEVICE_NAME: &str = "This computer";
+pub const FALLBACK_DEVICE_NAME: &str = "This device";
 
 /// Detects the current host's human-friendly device name from the OS.
 pub fn detect_local_device_name() -> String {

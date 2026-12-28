@@ -67,7 +67,7 @@ pub(super) fn render_model_empty_state(
         && let Some(host_name) = remote_host_name
     {
         format!(
-            "{harness_full} is not installed on {host_name}. Install it on that computer, then click Refresh."
+            "{harness_full} is not installed on {host_name}. Install it on that host, then click Refresh."
         )
     } else {
         empty_state.message(harness_full)

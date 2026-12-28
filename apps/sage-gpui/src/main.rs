@@ -229,7 +229,7 @@ fn main() {
             let window_handle = match opened {
                 Ok(handle) => handle,
                 Err(err) => {
-                    let problem = "Sage could not open its window. Check that a graphics driver for this computer is installed and up to date.";
+                    let problem = "Sage could not open its window. Check that a graphics driver for this device is installed and up to date.";
                     logging::report_startup_failure(&logs_dir, problem, &format!("{err:#}"));
                     std::process::exit(1);
                 }

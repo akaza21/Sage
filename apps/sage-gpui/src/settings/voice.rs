@@ -67,7 +67,7 @@ pub(super) fn render_voice(
     let note = match is_unsupported {
         true => "Offline speech is not available on this platform.",
         false => {
-            "Downloads are verified, and no memory is used until you start dictation. Speed and accuracy were measured on a 4-core computer without a graphics card, and yours may differ."
+            "Downloads are verified, and no memory is used until you start dictation. Speed and accuracy were measured on a 4-core machine without a graphics card, and yours may differ."
         }
     };
     let note = muted_text(px(12.0), note, palette)
@@ -129,7 +129,7 @@ pub(super) fn render_voice(
     )
     .child(section_with_right(
         "Voice Models",
-        "Turns speech into text on this computer. Your voice is not sent anywhere.",
+        "Turns speech into text on this device. Your voice is not sent anywhere.",
         status_badge(badge_label, badge_bg, badge_fg),
         rows_card(model_rows, palette),
         palette,

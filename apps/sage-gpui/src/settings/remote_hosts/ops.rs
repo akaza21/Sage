@@ -163,7 +163,7 @@ impl SettingsView {
             }
             Err(err) => toast(
                 &self.state,
-                format!("Could not import the computer: {err}"),
+                format!("Could not import the host: {err}"),
                 true,
                 cx,
             ),
@@ -277,7 +277,7 @@ impl SettingsView {
             }
             Err(err) => toast(
                 &self.state,
-                format!("Could not remove the computer: {err}"),
+                format!("Could not remove the host: {err}"),
                 true,
                 cx,
             ),

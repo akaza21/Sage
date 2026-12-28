@@ -265,7 +265,7 @@ pub enum HostConnectError {
     #[serde(rename_all = "camelCase")]
     HostKeyChanged { known_as: String },
     #[error(
-        "another Sage installation answers at this address. If you expected that, remove the computer here and add it again"
+        "another Sage installation answers at this address. If you expected that, remove the host here and add it again"
     )]
     HostIdentityMismatch,
     #[error("refused loopback fallback for remote host")]
