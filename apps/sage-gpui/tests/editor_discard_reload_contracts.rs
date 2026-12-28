@@ -1919,6 +1919,78 @@ fn a_file_that_turns_binary_says_so_until_it_is_text_again(cx: &mut TestAppConte
     assert_eq!(read_active_editor_text(&mut vcx), "two\n");
 }
 
+#[cfg(windows)]
+fn hold_file(path: &Path, only_its_bytes: bool) -> impl FnOnce() + use<> {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    let mut options = fs::File::options();
+    options.read(true);
+    if !only_its_bytes {
+        options.share_mode(0);
+    }
+    let held = options.open(path).unwrap();
+    if only_its_bytes {
+        held.lock().unwrap();
+    }
+    move || drop(held)
+}
+
+#[cfg(unix)]
+fn hold_file(path: &Path, _: bool) -> impl FnOnce() + use<> {
+    let (path, away) = (path.to_owned(), path.with_extension("held"));
+    fs::rename(&path, &away).unwrap();
+    let held = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    move || {
+        drop(held);
+        fs::rename(away, path).unwrap();
+    }
+}
+
+#[gpui::test]
+fn a_changed_file_that_is_held_says_so_and_is_read_when_free(cx: &mut TestAppContext) {
+    let (_base, repo, _, _, root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "held", &[("notes.txt", "start\n")]);
+    let file = resource(&root_id, "notes.txt");
+    state.update(&mut vcx, |s, cx| s.open_file_tab(file, cx));
+    focus_code_editor(&mut vcx);
+    let look_again = |vcx: &mut VisualTestContext| {
+        state.update(vcx, |s, cx| {
+            s.git_revision = s.git_revision.wrapping_add(1);
+            cx.notify();
+        });
+    };
+    let is_shown = |vcx: &mut VisualTestContext, button| vcx.debug_bounds(button).is_some();
+    let path = repo.join("notes.txt");
+    let mut before = "start\n";
+    for (only_its_bytes, was_binary, text) in [
+        (false, false, "one\n"),
+        (true, false, "two\n"),
+        (false, true, "three\n"),
+        (true, true, "four\n"),
+    ] {
+        if was_binary {
+            fs::write(&path, b"a\0b").unwrap();
+            look_again(&mut vcx);
+            wait_until(&mut vcx, "binary", |vcx| is_shown(vcx, "code-save-as"));
+        }
+        fs::write(&path, text).unwrap();
+        let let_go = hold_file(&path, only_its_bytes);
+        look_again(&mut vcx);
+        if was_binary {
+            std::thread::sleep(Duration::from_secs(3));
+            let_disk_work_end(&mut vcx);
+        }
+        wait_until(&mut vcx, "a notice", |vcx| is_shown(vcx, "code-read-again"));
+        assert_eq!(read_active_editor_text(&mut vcx), before);
+        let_go();
+        click(&mut vcx, "code-read-again");
+        wait_until(&mut vcx, "the new text", |vcx| {
+            read_active_editor_text(vcx) == text
+        });
+        assert!(!is_shown(&mut vcx, "code-read-again"));
+        before = text;
+    }
+}
+
 #[gpui::test]
 fn saving_cleans_up_only_when_asked_and_auto_save_never_overwrites(cx: &mut TestAppContext) {
     let (_base, repo, _, pid, root_id, state, mut vcx) =

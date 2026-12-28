@@ -1,5 +1,7 @@
 //! Disk reload synchronization on repository changes for `CodeDocument`.
 
+use std::io::ErrorKind;
+
 use gpui::{Context, SharedString};
 use sage_core::error::{AppError, AppResult};
 use sage_domain::editor::{BufferRebaseRequest, BufferSnapshotRequest, EditorSaveResult};
@@ -45,6 +47,14 @@ fn not_text(err: &AppError) -> Option<String> {
         AppError::InvalidRequest(_) | AppError::ResourceLimit(_)
     )
     .then(|| err.public_message())
+}
+
+fn could_not_read(err: &AppError) -> bool {
+    match err {
+        AppError::ComputerDidNotAnswer(_) => true,
+        AppError::Io(error) => error.kind() != ErrorKind::NotFound,
+        _ => false,
+    }
 }
 
 impl CodeDocument {
@@ -116,7 +126,7 @@ impl CodeDocument {
                         Ok((doc, stat)) => (Some(doc), stat.or(current_stat)),
                         Err(err) => {
                             unreadable = not_text(&err);
-                            was_not_read = matches!(err, AppError::ComputerDidNotAnswer(_));
+                            was_not_read = could_not_read(&err);
                             (None, current_stat)
                         }
                     };
@@ -143,7 +153,7 @@ impl CodeDocument {
                     display_override,
                     is_deleted,
                     unreadable,
-                    was_not_read,
+                    was_not_read: was_not_read && !is_deleted,
                     diff,
                 }
             },
@@ -164,7 +174,7 @@ impl CodeDocument {
                     return;
                 }
                 document.disk_stale = false;
-                document.was_not_read = matches!(on_disk, Err(AppError::ComputerDidNotAnswer(_)));
+                document.was_not_read = on_disk.as_ref().is_err_and(could_not_read);
                 if let Err(err) = &on_disk
                     && let Some(reason) = not_text(err)
                 {
@@ -222,7 +232,8 @@ impl CodeDocument {
         }
         if self.is_clean_for_disk_reload() {
             self.disk_stale = false;
-            self.last_disk_stat = outcome.stat.filter(|_| self.unreadable.is_none());
+            let was_read = self.unreadable.is_none() && !self.was_not_read;
+            self.last_disk_stat = outcome.stat.filter(|_| was_read);
             if outcome.fast_unchanged {
                 cx.emit(DocumentEvent::GutterChanged);
                 cx.notify();
