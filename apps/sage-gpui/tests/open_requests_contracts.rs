@@ -3378,6 +3378,13 @@ fn a_file_edited_many_times_counts_what_the_chat_left_in_it(cx: &mut TestAppCont
         ("before.js", "updated", ["a\n", "b\n"]),
         ("before.js", "deleted", ["b\n", ""]),
         ("after.js", "created", ["", "b\n"]),
+        ("apart.js", "updated", ["a\n", "b\n"]),
+        ("apart.js", "updated", ["x\n", "y\n"]),
+        ("apart.js", "updated", ["b\n", "c\n"]),
+        ("word.js", "updated", ["false", "true"]),
+        ("word.js", "updated", ["const z = true;", "const z = null;"]),
+        ("around.js", "updated", ["b\n", "B\n"]),
+        ("around.js", "updated", ["a\nB\nc\n", "a\nB\nC\n"]),
     ];
     for (at, (path, operation, texts)) in (now_millis()..).zip(edits) {
         let file = ResourceRef {
@@ -3429,9 +3436,15 @@ fn a_file_edited_many_times_counts_what_the_chat_left_in_it(cx: &mut TestAppCont
         listed.contains(&count("after.js", "added", 1, 0)),
         "{listed:?}"
     );
+    for file in ["apart.js", "word.js", "around.js"] {
+        assert!(
+            listed.contains(&count(file, "modified", 2, 2)),
+            "{file}: {listed:?}"
+        );
+    }
     assert_eq!(
         listed.len(),
-        4,
+        7,
         "a file made and deleted again is not listed"
     );
 }
