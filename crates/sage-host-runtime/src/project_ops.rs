@@ -95,7 +95,8 @@ impl LocalHostEngine {
     }
 
     pub fn add_project_root(&self, project_id: &str, folder: &Path) -> AppResult<ProjectSummary> {
-        self.database().add_project_root(project_id, folder)
+        let is_open_there = self.guest_project().as_deref() == Some(project_id);
+        self.database().add_root(project_id, folder, !is_open_there)
     }
 
     pub fn create_project(&self, folder: &Path) -> AppResult<BootstrapSnapshot> {

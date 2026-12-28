@@ -16,7 +16,12 @@ use crate::settings::{SettingsView, ui};
 use crate::theme::SagePalette;
 use crate::ui::{confirm_buttons, toast, words};
 
-const HTTPS_PORTS: [(u16, &str); 3] = [(443, "443"), (8443, "8443"), (10443, "10443")];
+const HTTPS_PORTS: [(Option<u16>, &str); 4] = [
+    (None, "Off"),
+    (Some(443), "443"),
+    (Some(8443), "8443"),
+    (Some(10443), "10443"),
+];
 
 pub(super) fn render_sharing(
     view: &SettingsView,
@@ -28,7 +33,7 @@ pub(super) fn render_sharing(
     let mono = cx.theme().mono_font_family.clone();
     let switch = ui::setting_row(
         "Let your other computers use this one",
-        "While this Sage is open, they can see its projects and chats, run commands and change files here, over SSH or paired over Tailscale.",
+        "While this Sage is open, they can see its projects and chats, run commands and change files here. Any computer that can sign in here over SSH can connect.",
         p,
         ui::switch_control(
             "share-this-computer",
@@ -61,21 +66,29 @@ pub(super) fn render_sharing(
         )
     });
     let port_row = ui::setting_row(
-        "Port of its Tailscale address",
-        "Choose another one when an app on this computer already uses it.",
+        "Tailscale address",
+        "Also lets paired devices of your tailnet connect, without SSH. Choose a port that no other app here uses.",
         p,
         ui::segmented_bar(p).children(ports),
     );
     let code = view.remote_hosts.pairing_code.as_ref();
     let code = code.filter(|code| code.can_pair(&status.devices));
     let has_address = status.address.is_some();
+    let has_address_row = prefs.https_port.is_some() || status.problem.is_some();
     let card = ui::linear_card(p)
         .child(switch)
         .when(prefs.is_shared, |card| {
             card.child(ui::divider(p))
                 .child(port_row)
-                .child(ui::divider(p))
-                .child(render_address(status.address, status.problem, p, &mono, cx))
+                .when(has_address_row, |card| {
+                    card.child(ui::divider(p)).child(render_address(
+                        status.address,
+                        status.problem,
+                        p,
+                        &mono,
+                        cx,
+                    ))
+                })
                 .when(has_address, |card| {
                     card.child(ui::divider(p))
                         .child(render_pairing_code(code, p, &mono, cx))
@@ -117,7 +130,7 @@ fn render_address(
             words(
                 12.5,
                 p.text_secondary,
-                format!("Not reachable over Tailscale. {problem} Sage checks again every minute."),
+                format!("{problem} Sage checks again every minute."),
             )
             .flex_1()
             .min_w_0(),

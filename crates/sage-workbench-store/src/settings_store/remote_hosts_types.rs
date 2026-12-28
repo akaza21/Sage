@@ -110,20 +110,11 @@ pub struct RemoteHostsPreferences {
     pub default_connect_timeout_secs: u16,
 }
 
-/// Whether other computers may use this one, and the port of its tailnet address.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Whether other computers may use this one, and the port of its tailnet address if it has one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct SharingPreferences {
     pub is_shared: bool,
-    pub https_port: u16,
-}
-
-impl Default for SharingPreferences {
-    fn default() -> Self {
-        Self {
-            is_shared: false,
-            https_port: 443,
-        }
-    }
+    pub https_port: Option<u16>,
 }
 
 impl Default for RemoteHostsPreferences {

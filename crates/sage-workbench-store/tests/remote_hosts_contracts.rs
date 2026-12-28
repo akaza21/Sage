@@ -130,10 +130,12 @@ fn remote_hosts_crud_bounds_and_promotion_dedupe_contract() {
     };
     store.set_remote_hosts_preferences(prefs.clone()).unwrap();
     assert!(!store.sharing_preferences().unwrap().is_shared);
-    let sharing = SharingPreferences {
+    let [over_ssh, sharing] = [None, Some(8443)].map(|https_port| SharingPreferences {
         is_shared: true,
-        https_port: 8443,
-    };
+        https_port,
+    });
+    store.set_sharing_preferences(over_ssh).unwrap();
+    assert_eq!(store.sharing_preferences().unwrap(), over_ssh);
     store.set_sharing_preferences(sharing).unwrap();
     drop(store);
 

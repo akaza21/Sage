@@ -20,6 +20,7 @@ use sage_host::pair::{create_pairing_code, forget_paired_device, paired_devices}
 use sage_host::share::SharedComputer;
 use sage_host_protocol::codec::FramePartAssembler;
 use sage_host_protocol::frame::{ClientCapabilities, PROTOCOL_VERSION, RpcLane, WireFrame};
+use sage_host_protocol::id::RemotePath;
 use sage_host_protocol::route::{HostConnectError, RouteKind};
 use sage_host_protocol::rpc::{HostRequest, HostResponse, TerminalOpRequest};
 use sage_host_runtime::backend::{HostBackend, HostRunMode};
@@ -479,6 +480,16 @@ fn an_open_app_keeps_its_window_and_ends_what_other_computers_started() {
             };
             assert_eq!(seen.project.unwrap().id, far);
         }
+        let second_folder = dir.0.join("far-too");
+        std::fs::create_dir_all(&second_folder).unwrap();
+        let add_folder = HostRequest::AddProjectRoot {
+            project_id: far.clone(),
+            folder: RemotePath::new(second_folder.to_string_lossy()).unwrap(),
+        };
+        let HostResponse::ProjectSummary(grown) = ask(&mut guest, add_folder).await else {
+            panic!("expected the project");
+        };
+        assert_eq!(grown.roots.len(), 2);
         assert_eq!(project_in_app(), near);
 
         let far_chat = engine.create_chat(&far).unwrap();

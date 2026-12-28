@@ -37,7 +37,7 @@ pub(super) struct Sharing {
 
 struct Running {
     computer: Arc<SharedComputer>,
-    https_port: u16,
+    https_port: Option<u16>,
     route_keeper: AbortHandle,
 }
 
@@ -78,7 +78,7 @@ impl BackendRuntime {
         });
     }
 
-    async fn start_sharing(&self, https_port: u16) -> Option<Running> {
+    async fn start_sharing(&self, https_port: Option<u16>) -> Option<Running> {
         let computer = match SharedComputer::start(Arc::clone(self.engine())).await {
             Ok(computer) => Arc::new(computer),
             Err(error) => {
@@ -114,13 +114,17 @@ impl BackendRuntime {
         });
     }
 
-    async fn keep_route(self, computer: Arc<SharedComputer>, https_port: u16) {
+    async fn keep_route(self, computer: Arc<SharedComputer>, https_port: Option<u16>) {
         let mut device_changes = computer.device_changes();
         loop {
             let (port, last_port) = (computer.local_port(), computer.last_local_port());
-            let (address, problem) = match publish(port, last_port, https_port).await {
-                Ok(address) => (Some(address), None),
-                Err(error) => (None, Some(error.to_string())),
+            let published = match https_port {
+                Some(https_port) => publish(port, last_port, https_port).await.map(Some),
+                None => Ok(None),
+            };
+            let (address, problem) = match published {
+                Ok(address) => (address, None),
+                Err(error) => (None, Some(format!("Not reachable over Tailscale. {error}"))),
             };
             self.set_sharing_status(SharingStatus {
                 address,
@@ -201,7 +205,9 @@ impl Running {
     async fn stop(self) {
         self.route_keeper.abort();
         self.computer.stop().await;
-        if let Err(error) = unpublish(self.computer.local_port(), self.https_port).await {
+        if let Some(https_port) = self.https_port
+            && let Err(error) = unpublish(self.computer.local_port(), https_port).await
+        {
             tracing::info!(%error, "the tailnet address of this computer was not removed");
         }
     }

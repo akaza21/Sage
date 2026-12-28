@@ -161,6 +161,8 @@ const SELECT_COLS: &str = "SELECT host_id, display_name, routes_json, preferred_
     os_kind, arch, tailnet_name, always_on, auto_connect, idle_shutdown_policy, \
     max_access_mode, connect_timeout_secs, last_seen_ms, cached_summary_json FROM remote_hosts";
 
+const NO_ADDRESS: u16 = 0;
+
 impl SettingsStore {
     fn lock_conn(&self) -> MutexGuard<'_, Connection> {
         self.0
@@ -370,7 +372,7 @@ impl SettingsStore {
                 |row| {
                     Ok(SharingPreferences {
                         is_shared: row.get(0)?,
-                        https_port: row.get(1)?,
+                        https_port: Some(row.get(1)?).filter(|port| *port != NO_ADDRESS),
                     })
                 },
             )
@@ -384,7 +386,7 @@ impl SettingsStore {
             .execute(
                 "INSERT OR REPLACE INTO sharing_preferences (singleton, is_shared, https_port)
                  VALUES (1, ?1, ?2)",
-                params![prefs.is_shared, prefs.https_port],
+                params![prefs.is_shared, prefs.https_port.unwrap_or(NO_ADDRESS)],
             )
             .db()?;
         Ok(())
