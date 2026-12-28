@@ -5,7 +5,7 @@ name: Desktop packages
 # branch to package that branch. Every package also holds the helper that Sage
 # puts on a remote computer, for each kind of computer it can be built for.
 # The Linux helpers are built on an older Ubuntu, so that they start on older
-# servers too. ONNX Runtime has no ready library for Intel Macs, so they have none.
+# servers too. A helper that cannot be built fails the run, not the packages.
 #
 # No Cargo cache: a release cache per platform would push the Linux caches
 # that pull requests restore out of the repository's cache quota.
@@ -22,6 +22,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
+      fail-fast: false
       matrix:
         include:
           - target: linux-x86_64
@@ -30,6 +31,9 @@ jobs:
             runner: ubuntu-22.04-arm
           - target: macos-aarch64
             runner: macos-latest
+          - target: macos-x86_64
+            runner: macos-latest
+            triple: x86_64-apple-darwin
           - target: windows-x86_64
             runner: windows-latest
             ending: .exe
@@ -52,6 +56,12 @@ jobs:
         run: |
           rustup toolchain install
           rustup show active-toolchain
+      - name: Add the other kind of Mac
+        if: matrix.triple
+        shell: bash
+        run: |
+          rustup target add ${{ matrix.triple }}
+          echo "CARGO_BUILD_TARGET=${{ matrix.triple }}" >> "$GITHUB_ENV"
       - name: Build the helper
         shell: bash
         run: cargo build --release -p sage-host --bin sage-host --locked
@@ -59,9 +69,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          "target/release/sage-host${{ matrix.ending }}" --version
           mkdir -p work/helper
-          cp "target/release/sage-host${{ matrix.ending }}" \
+          cp "target/${{ matrix.triple }}/release/sage-host${{ matrix.ending }}" \
             "work/helper/sage-host-${{ matrix.target }}${{ matrix.ending }}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -73,6 +82,7 @@ jobs:
   macos:
     name: macOS release binary
     needs: helpers
+    if: ${{ !cancelled() }}
     runs-on: macos-latest
     timeout-minutes: 60
     env:
@@ -101,8 +111,9 @@ jobs:
           bin="target/release/sage-gpui"
           test -x "$bin"
           mkdir -p work/macos-package
-          chmod 0755 work/helpers/sage-host-*
+          mkdir -p work/helpers
           cp "$bin" work/helpers/
+          chmod 0755 work/helpers/*
           tar -czf work/macos-package/sage-gpui-macos.tar.gz -C work/helpers .
           cd work/macos-package
           printf '%s\n' "$GITHUB_SHA" > source.txt
@@ -117,6 +128,7 @@ jobs:
   windows:
     name: Windows release binary
     needs: helpers
+    if: ${{ !cancelled() }}
     runs-on: windows-latest
     timeout-minutes: 60
     env:
@@ -148,6 +160,7 @@ jobs:
           }
           New-Item -ItemType Directory -Force -Path work/windows-package | Out-Null
           $archive = "work/windows-package/sage-gpui-windows-x86_64.zip"
+          New-Item -ItemType Directory -Force -Path work/helpers | Out-Null
           Copy-Item -LiteralPath $bin -Destination work/helpers
           Compress-Archive -Path work/helpers/* -DestinationPath $archive -Force
           Set-Content -Encoding utf8NoBOM work/windows-package/source.txt $env:GITHUB_SHA
@@ -163,6 +176,7 @@ jobs:
   linux:
     name: Linux release binary
     needs: helpers
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -212,8 +226,9 @@ jobs:
           bin="target/release/sage-gpui"
           test -x "$bin"
           mkdir -p work/linux-package
-          chmod 0755 work/helpers/sage-host-*
+          mkdir -p work/helpers
           cp "$bin" work/helpers/
+          chmod 0755 work/helpers/*
           tar -czf work/linux-package/sage-gpui-linux-x86_64.tar.gz -C work/helpers .
           cd work/linux-package
           printf '%s\n' "$GITHUB_SHA" > source.txt

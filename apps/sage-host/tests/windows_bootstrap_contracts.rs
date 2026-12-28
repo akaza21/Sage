@@ -86,5 +86,10 @@ fn the_helper_is_installed_started_and_kept_on_a_windows_computer() {
     assert!(stop.status().unwrap().success());
     let (code, answer) = computer.run(&install, &upload);
     assert_eq!(code, Some(0), "{answer}");
+
+    let installed = format!(".sage/bin/sage-host-{VERSION}.exe");
+    std::fs::write(computer.home.join(installed), b"damaged").unwrap();
+    assert!(!probe().installed_version_matches);
+    assert_eq!(computer.run(&install, &upload).0, Some(0));
     let _ = std::fs::remove_dir_all(&computer.home);
 }

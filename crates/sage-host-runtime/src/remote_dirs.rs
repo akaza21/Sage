@@ -7,8 +7,7 @@ use sage_host_protocol::rpc::{HostRpcError, RemoteDirEntry, WorkspaceOpResponse}
 
 use crate::list_dir::expand_remote_path;
 
-/// The folder above every drive of a Windows computer, which has no path of its own.
-const ALL_DRIVES: &str = "\\";
+pub(crate) const ALL_DRIVES: &str = "\\";
 
 fn list_drives() -> Result<WorkspaceOpResponse, HostRpcError> {
     let remote_path = |path: String| {

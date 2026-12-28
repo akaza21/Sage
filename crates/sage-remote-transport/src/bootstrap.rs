@@ -10,7 +10,7 @@ use sage_host_protocol::route::{BootstrapStage, HostConnectError};
 use sha2::{Digest, Sha256};
 
 use crate::TransportError;
-use crate::bootstrap_windows::{windows_install_script, windows_probe_script};
+use crate::bootstrap_windows::{reported_error, windows_install_script, windows_probe_script};
 
 pub const MAX_HOST_BINARY_BYTES: usize = 64 * 1024 * 1024;
 
@@ -341,7 +341,13 @@ async fn upload<E: RemoteBootstrapExecutor>(
         (RemoteShell::Posix, script)
     };
     let bytes = helper.read().await?;
-    executor.upload_and_install(shell, &script, &bytes).await
+    match executor.upload_and_install(shell, &script, &bytes).await {
+        Err(TransportError::Bootstrap { stage, detail }) => Err(TransportError::Bootstrap {
+            stage,
+            detail: reported_error(&detail).unwrap_or(&detail).to_owned(),
+        }),
+        other => other,
+    }
 }
 
 async fn probe_remote<E: RemoteBootstrapExecutor>(
@@ -360,7 +366,14 @@ async fn probe_remote<E: RemoteBootstrapExecutor>(
     let answer = executor.exec_script(RemoteShell::PowerShell, &script).await;
     match answer.and_then(|stdout| parse_remote_probe(&stdout, version)) {
         Err(TransportError::Bootstrap { stage, detail }) => {
-            Err(not_posix.unwrap_or(TransportError::Bootstrap { stage, detail }))
+            let reported = reported_error(&detail).map(str::to_owned);
+            match (reported, not_posix) {
+                (None, Some(not_posix)) => Err(not_posix),
+                (reported, _) => Err(TransportError::Bootstrap {
+                    stage,
+                    detail: reported.unwrap_or(detail),
+                }),
+            }
         }
         other => other,
     }

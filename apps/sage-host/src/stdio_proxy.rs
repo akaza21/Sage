@@ -168,8 +168,6 @@ pub fn spawn_detached_daemon(profile_dir: &Path, idle_exit_secs: u64) -> std::io
     cmd.spawn().map(drop)
 }
 
-/// The SSH server of Windows ends every program of a connection with it, and keeps the connection
-/// open while a program still holds its input or output.
 #[cfg(windows)]
 fn spawn_outside_the_connection(cmd: &mut Command) -> std::io::Result<()> {
     use std::os::windows::io::AsRawHandle;
@@ -195,6 +193,7 @@ fn spawn_outside_the_connection(cmd: &mut Command) -> std::io::Result<()> {
         .spawn()
     {
         Err(err) if err.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => {
+            tracing::warn!("the helper cannot leave this connection, so it ends with it");
             cmd.creation_flags(detached).spawn().map(drop)
         }
         spawned => spawned.map(drop),

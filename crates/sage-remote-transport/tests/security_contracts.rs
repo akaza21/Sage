@@ -337,6 +337,7 @@ impl RemoteBootstrapExecutor for MockScriptExec {
 
 struct NoPosixShell {
     powershell_answer: Option<&'static str>,
+    powershell_error: &'static str,
     uploads: Mutex<Vec<RemoteShell>>,
 }
 
@@ -352,7 +353,10 @@ impl RemoteBootstrapExecutor for NoPosixShell {
                 .filter(|_| shell == RemoteShell::PowerShell)
                 .ok_or_else(|| TransportError::Bootstrap {
                     stage: BootstrapStage::CheckingBinary,
-                    detail: format!("{shell:?} not found"),
+                    detail: match shell {
+                        RemoteShell::PowerShell => self.powershell_error.to_owned(),
+                        RemoteShell::Posix => "'sh' is not recognized".to_owned(),
+                    },
                 })
         })
     }
@@ -385,6 +389,7 @@ async fn a_computer_without_a_posix_shell_is_asked_in_powershell() {
         powershell_answer: Some(
             "\r\nWindows_NT\r\nAMD64\r\nBIN=\"C:\\Users\\A B\\h.exe\"\r\nVER=\r\n\r\nSAGE_EXIT=0\r\n",
         ),
+        powershell_error: "",
         uploads: Mutex::default(),
     };
     let installed = ensure_remote_binary(&windows, "0.1.0", None, find, &mut |_| {})
@@ -394,13 +399,25 @@ async fn a_computer_without_a_posix_shell_is_asked_in_powershell() {
     assert_eq!(*windows.uploads.lock().unwrap(), [RemoteShell::PowerShell]);
     std::fs::remove_file(helper_file).unwrap();
 
-    let neither = NoPosixShell {
-        powershell_answer: None,
-        uploads: Mutex::default(),
-    };
-    let find = |_, _| Err(String::new());
-    let refused = ensure_remote_binary(&neither, "0.1.0", None, find, &mut |_| {}).await;
-    assert!(refused.unwrap_err().to_string().contains("Posix not found"));
+    for (powershell_error, shown) in [
+        ("powershell.exe: not found", "'sh' is not recognized"),
+        (
+            "noise SAGE_ERROR=Access is denied.\r\n",
+            "Access is denied.",
+        ),
+    ] {
+        let failing = NoPosixShell {
+            powershell_answer: None,
+            powershell_error,
+            uploads: Mutex::default(),
+        };
+        let find = |_, _| Err(String::new());
+        let refused = ensure_remote_binary(&failing, "0.1.0", None, find, &mut |_| {}).await;
+        let Err(TransportError::Bootstrap { detail, .. }) = refused else {
+            panic!("the probe must fail");
+        };
+        assert_eq!(detail, shown);
+    }
 }
 
 #[test]

@@ -13,6 +13,7 @@ use sage_workspace::path_glob::{PathGlobs, default_files_exclude};
 use sage_workspace::{ListDirectoryOptions, Workspace};
 
 use crate::local_engine::LocalHostEngine;
+use crate::remote_dirs::ALL_DRIVES;
 use crate::workspace_ops::MAX_EXPLORER_ENTRIES;
 
 pub(crate) fn expand_remote_path(raw: &str) -> Result<PathBuf, HostRpcError> {
@@ -30,6 +31,10 @@ pub(crate) fn expand_remote_path(raw: &str) -> Result<PathBuf, HostRpcError> {
                 message: "Could not determine the home folder on the remote computer.".into(),
             })?
             .join(rest))
+    } else if cfg!(windows) && trimmed == ALL_DRIVES {
+        Err(HostRpcError::InvalidRequest {
+            message: "Choose a drive first.".into(),
+        })
     } else if cfg!(windows) && trimmed.len() == 2 && trimmed.ends_with(':') {
         Ok(PathBuf::from(format!("{trimmed}\\")))
     } else {

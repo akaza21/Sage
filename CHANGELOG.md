@@ -13,7 +13,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Ctrl+Space` (`Option+Escape` on macOS), `Trigger Suggest` in the Edit menu, and the command list open code suggestions.
 - Remote hosts via the headless `sage-host` daemon (`apps/sage-host`, `sage-host-protocol`, `sage-host-runtime`, `sage-remote-transport`): connect over SSH (ControlMaster + stdio proxy) or Tailscale Serve (loopback WSS with pairing), manage hosts in Settings > Remote Hosts, switch hosts from Surface, group/filter threads by host when remote hosts are saved, stream credit-bounded remote terminals with reconnect attach, and preview remote localhost servers through a loopback-only SOCKS5 proxy.
 - A Windows computer can be the remote computer over SSH. Sage puts its helper there itself, agents keep running when the connection ends, and the folder picker shows the drives.
-- The desktop packages contain the helper for remote computers with Linux (Intel and ARM), macOS (Apple chip) and Windows.
+- The desktop packages contain the helper for remote computers with Linux and macOS (Intel and ARM) and Windows (Intel).
 - When the Sage app is open on the remote computer, connecting says so instead of failing without a reason.
 - Ways to connect to a remote computer that need a person work: Sage asks for the password, the passphrase of a key, or a verification code in its own window, and never writes them to disk.
 - Projects on a remote computer can do what only local ones could: commit graph, file history, single changes, stashes, worktrees, merge conflicts, continue and abort, undo commit, pull requests, replace in files, copying and moving files, and comparing two files. What does not work there yet, such as language tools, says so.

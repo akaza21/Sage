@@ -8,13 +8,13 @@ use crate::bootstrap::{validate_sha256_hex, validate_version_token};
 
 const UPLOAD_LINE_BYTES: usize = 48 * 1024;
 const EXIT_MARK: &str = "SAGE_EXIT=";
+const ERROR_MARK: &str = "SAGE_ERROR=";
 const START: &str = "$ProgressPreference='SilentlyContinue';$ErrorActionPreference='Stop';\
      try{[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)}catch{};\
      $code=1;try{";
-const END: &str = "}catch{[Console]::Error.WriteLine($_.Exception.Message)};\
+const END: &str = "}catch{[Console]::Error.WriteLine('SAGE_ERROR='+$_.Exception.Message)};\
      [Console]::Out.WriteLine(\"`nSAGE_EXIT=$code\");exit $code";
 
-/// Reads the same in `cmd.exe`, PowerShell and `bash`, whichever of them the computer logs in with.
 pub fn powershell_command(script: &str) -> String {
     let utf16: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
     format!(
@@ -23,7 +23,6 @@ pub fn powershell_command(script: &str) -> String {
     )
 }
 
-/// PowerShell reads its input as text, so the file travels as lines of base64.
 pub fn as_powershell_input(payload: &[u8]) -> Vec<u8> {
     let mut lines = String::with_capacity(payload.len() / 3 * 4 + payload.len() / 1024 + 8);
     for chunk in payload.chunks(UPLOAD_LINE_BYTES) {
@@ -33,12 +32,16 @@ pub fn as_powershell_input(payload: &[u8]) -> Vec<u8> {
     lines.into_bytes()
 }
 
-/// A login shell of PowerShell turns every failed exit code into 1, so the script also prints it.
 pub fn reported_exit_code(stdout: &str) -> Option<i32> {
     stdout
         .lines()
         .rev()
         .find_map(|line| line.trim().strip_prefix(EXIT_MARK)?.parse().ok())
+}
+
+pub(crate) fn reported_error(stderr: &str) -> Option<&str> {
+    let (_, error) = stderr.split_once(ERROR_MARK)?;
+    Some(error.trim())
 }
 
 pub fn windows_probe_script(version: &str) -> Result<String, TransportError> {
@@ -53,9 +56,11 @@ pub fn windows_probe_script(version: &str) -> Result<String, TransportError> {
          $out=@('','Windows_NT',$arch,\"BIN=$run\");\
          if(Test-Path -LiteralPath $bin){{\
            $ErrorActionPreference='Continue';\
-           $out+=\"VER=$(& $bin --version 2>$null)\";\
-           $out+=\"SUM=$((Get-FileHash -LiteralPath $bin -Algorithm SHA256).Hash.ToLowerInvariant())\";\
-           & $bin --make-way 2>$null|Out-Null;$out+=\"WAY=$LASTEXITCODE\"\
+           try{{\
+             $out+=\"VER=$(& $bin --version 2>$null)\";\
+             $out+=\"SUM=$((Get-FileHash -LiteralPath $bin -Algorithm SHA256).Hash.ToLowerInvariant())\";\
+             & $bin --make-way 2>$null|Out-Null;$out+=\"WAY=$LASTEXITCODE\"\
+           }}catch{{$out+='VER='}}\
          }}else{{$out+='VER='}};\
          [Console]::Out.WriteLine($out -join \"`n\");$code=0\
          {END}"
@@ -73,7 +78,7 @@ pub fn windows_install_script(
         "{START}\
          $dir=Join-Path $env:USERPROFILE '.sage\\bin';[void](New-Item -ItemType Directory -Force $dir);\
          $bin=Join-Path $dir 'sage-host-{version}.exe';\
-         Get-ChildItem -LiteralPath $dir -Filter '.sage-host.old.*'|Remove-Item -Force -ErrorAction SilentlyContinue;\
+         Get-ChildItem -LiteralPath $dir -Filter '.sage-host.*' -Force|Remove-Item -Force -ErrorAction SilentlyContinue;\
          $tmp=Join-Path $dir \".sage-host.tmp.$PID.exe\";\
          try{{\
            $file=[IO.File]::Create($tmp);\
