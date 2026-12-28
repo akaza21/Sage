@@ -147,9 +147,10 @@ pub use harness_discovery::version_probe::{
     StreamOutput, VersionCommandOutput, run_bounded_command, run_bounded_command_with_env,
 };
 pub use harness_discovery::{
-    ANTIGRAVITY_LAUNCH_ENV, ANTIGRAVITY_MIN_VERSION, BINARY_PROBE_FAILURE_BACKOFF_MS,
-    BinaryFileIdentity, CLAUDE_MIN_VERSION, DiscoveredPiLaunch, DiscoverySource,
-    DisplayVersionCache, HarnessExecutable, InstalledHarness, KNOWN_HARNESS_SPECS,
+    ANTIGRAVITY_LAUNCH_ENV, ANTIGRAVITY_MIN_VERSION, ANTIGRAVITY_SIGN_IN_AS_FILE,
+    ANTIGRAVITY_SIGN_IN_AS_FILE_MIN_VERSION, ANTIGRAVITY_SIGN_IN_WITHOUT_BROWSER,
+    BINARY_PROBE_FAILURE_BACKOFF_MS, BinaryFileIdentity, CLAUDE_MIN_VERSION, DiscoveredPiLaunch,
+    DiscoverySource, DisplayVersionCache, HarnessExecutable, InstalledHarness, KNOWN_HARNESS_SPECS,
     KnownHarnessSignIn, KnownHarnessSpec, PATH_BYTES_MAX, PI_PACKAGE, PiLaunchDiscovery,
     ProbeLimits, authentic_harness_file, authentic_regular_file, cached_sha256_file,
     claude_sdk_executable, clean_display_path, complete_search_path,

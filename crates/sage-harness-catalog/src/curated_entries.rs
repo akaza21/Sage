@@ -3,10 +3,15 @@ use crate::{
     catalog_definition::{self, CuratedProtocol, definition, safe_display_version},
     simulator_admission, simulator_in_catalog, version_details,
 };
-use sage_acp_core::known_harness_spec;
+use sage_acp_core::{
+    ANTIGRAVITY_SIGN_IN_AS_FILE_MIN_VERSION, ANTIGRAVITY_SIGN_IN_WITHOUT_BROWSER,
+    known_harness_spec,
+};
 use sage_acp_service::ModelProvider;
 use sage_acp_store::SIMULATOR_ID;
 use sage_domain::harness::{HarnessDefinition, HarnessUnavailableReason};
+
+const OWN_SIGN_IN_OVER_SSH: &str = "Over SSH, Antigravity needs its own sign-in on this host, also if you are signed in on its desktop. Once is enough.";
 
 impl HarnessCatalog {
     fn registered_protocol(&self, harness_id: &str) -> CuratedProtocol<'_> {
@@ -174,19 +179,28 @@ impl HarnessCatalog {
         if notice.is_none() && methods.is_empty() {
             return;
         }
-        if definition.id == "antigravity"
+        let needs_own_sign_in =
+            definition.id == "antigravity" && !sage_process::desktop::runs_on_the_desktop();
+        if needs_own_sign_in
             && definition.install_state == "available"
-            && !sage_process::desktop::runs_on_the_desktop()
+            && catalog_definition::is_below(
+                definition.version.as_deref(),
+                ANTIGRAVITY_SIGN_IN_AS_FILE_MIN_VERSION,
+            )
         {
             definition.install_state = "unavailable".into();
-            definition.unavailable_reason = Some(HarnessUnavailableReason::SignInClosedToSsh);
+            definition.unavailable_reason = Some(HarnessUnavailableReason::VersionTooOld);
+            definition.minimum_version = Some(ANTIGRAVITY_SIGN_IN_AS_FILE_MIN_VERSION.into());
             definition.sign_in = None;
             return;
         }
         let offered = (!methods.is_empty()).then_some(methods);
         match &mut definition.sign_in {
             Some(sign_in) => {
-                if let Some(notice) = notice {
+                if needs_own_sign_in {
+                    sign_in.command = ANTIGRAVITY_SIGN_IN_WITHOUT_BROWSER.into();
+                    sign_in.hint = OWN_SIGN_IN_OVER_SSH.into();
+                } else if let Some(notice) = notice {
                     sign_in.hint = notice;
                 }
                 sign_in.offered_methods = offered;

@@ -156,6 +156,10 @@ pub fn spawn_detached_daemon(profile_dir: &Path, idle_exit_secs: u64) -> std::io
     for variable in OF_THIS_CONNECTION_ONLY {
         cmd.env_remove(variable);
     }
+    if !sage_process::desktop::runs_on_the_desktop() {
+        let (name, value) = sage_acp_core::ANTIGRAVITY_SIGN_IN_AS_FILE;
+        cmd.env(name, value);
+    }
 
     #[cfg(unix)]
     {
