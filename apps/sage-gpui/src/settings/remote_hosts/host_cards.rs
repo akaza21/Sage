@@ -65,7 +65,7 @@ pub(super) fn render_configured_hosts(
                 p,
                 cx.listener(|this, _, window, cx| {
                     this.remote_hosts.open_add_form(window, cx);
-                    cx.notify();
+                    this.show_remote_form(cx);
                 }),
             ),
             p,
@@ -247,7 +247,7 @@ fn render_host_card(
                                     p,
                                     cx.listener(move |this, _, window, cx| {
                                         this.remote_hosts.open_edit_form(&rec_edit, window, cx);
-                                        cx.notify();
+                                        this.show_remote_form(cx);
                                     }),
                                 ))
                                 .child(if confirming {

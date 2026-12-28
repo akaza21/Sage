@@ -320,6 +320,7 @@ impl Render for ProjectsPage {
         let state = self.state.read(cx);
         let (palette, loaded) = (state.palette(), state.bootstrap_loaded);
         let computer = match self.host.shown {
+            HostFilter::All if !state.hosts.records.is_empty() => "any computer".to_owned(),
             HostFilter::All => state.host_display_name(&state.active_host_id()),
             HostFilter::Host(host_id) => state.host_display_name(&host_id),
         };
