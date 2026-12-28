@@ -1320,6 +1320,13 @@ rl.on('line', (line) => {{
       if (mode === 'asks_and_ends') send({{ method: 'turn/completed', params: {{ threadId: tid, turn: {{ id: turnId, status: 'completed' }} }} }});
       return;
     }}
+    if (mode === 'asks_and_takes_back') {{
+      const questions = [{{ id: 'db', header: 'Database', question: 'Which one?', options: null }}];
+      send({{ id: 902, method: 'item/tool/requestUserInput', params: {{ threadId: tid, turnId, itemId: 'ask', questions }} }});
+      send({{ method: 'serverRequest/resolved', params: {{ threadId: tid, requestId: 902 }} }});
+      send({{ method: 'turn/completed', params: {{ threadId: tid, turn: {{ id: turnId, status: 'completed' }} }} }});
+      return;
+    }}
     if (mode.startsWith('asks_')) {{
       const question = {{ id: 'db', header: 'Database', question: 'Which one?', isOther: true, isSecret: mode === 'asks_secret', options: mode === 'asks_choice' ? [{{ label: 'mysql', description: '' }}, {{ label: 'sqlite', description: '' }}] : null }};
       send({{ id: 901, method: 'item/tool/requestUserInput', params: {{ threadId: tid, turnId, itemId: 'ask', questions: mode === 'asks_two' ? [question, {{ ...question, id: 'region' }}] : [question] }} }});
@@ -3696,6 +3703,24 @@ fn a_question_codex_ends_its_turn_with_stays_open_until_it_is_answered(cx: &mut 
             _ => "stop asking",
         };
         assert_eq!(sent(&codex), expected);
+    }
+}
+
+#[test]
+fn a_question_that_codex_took_back_or_whose_turn_was_undone_stays_closed() {
+    for (mode, open) in [("asks_and_takes_back", 0), ("asks_and_ends", 1)] {
+        let codex = FakeCodex::install();
+        let rt = codex.open_runtime();
+        let (project, chat) = codex.chat_with_one_turn(&rt);
+        codex.set_mode(mode);
+        send(&rt, &project, &chat, "which database?");
+        codex.wait_turn_complete(&rt, &project, &chat, 2);
+        assert_eq!(rt.open_requests().unwrap().len(), open, "{mode}");
+        let turn = latest_turn(&rt, &project, &chat);
+        let session = turn.session_id.as_str();
+        rt.rewind_chat_to_turn(&project, &chat, session, turn.id.as_str(), false)
+            .unwrap();
+        assert!(rt.open_requests().unwrap().is_empty(), "{mode}");
     }
 }
 

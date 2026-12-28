@@ -11,6 +11,7 @@ use super::{
     projection_decode::{ItemRow, decode_item},
     rows::FromRow,
     terminalize::OPEN_TURNS,
+    turn_undo::visible_turn,
 };
 use crate::projection::{ItemContent, ItemProjection};
 
@@ -22,6 +23,12 @@ pub struct OpenRequest {
     pub thread_title: String,
     pub binding_id: String,
 }
+
+/// A question that came with a message, so the agent went on without waiting. Only the end of the
+/// turn cancels it, while the agent itself can take back any other request.
+const ASKED_IN_MESSAGE: &str = "r.state='cancelled' AND EXISTS(
+    SELECT 1 FROM items said WHERE said.turn_id=r.turn_id AND said.kind='text'
+     AND 'string:'||said.external_item_id=r.external_request_id)";
 
 impl OpenRequest {
     /// Whether the agent ended its turn without waiting for this answer, which then goes out as
@@ -50,6 +57,7 @@ impl ItemProjection {
 /// The questions of the running turns, and those that the last answer of a chat ended with.
 pub fn load_open_requests(database: &Database) -> Result<Vec<OpenRequest>, StoreError> {
     let connection = database.read_connection();
+    let connection = connection.unchecked_transaction()?;
     let mut requests = read(
         &connection,
         &format!(
@@ -59,12 +67,16 @@ pub fn load_open_requests(database: &Database) -> Result<Vec<OpenRequest>, Store
     )?;
     let ended = read(
         &connection,
-        "SELECT t.project_id,t.chat_id,t.session_id,t.id,t.runtime_epoch
+        concat!(
+            "SELECT t.project_id,t.chat_id,t.session_id,t.id,t.runtime_epoch
          FROM chat_tabs tab CROSS JOIN chat_session_heads h
            ON h.project_id=tab.project_id AND h.chat_id=tab.chat_id
          CROSS JOIN turns t ON t.session_id=h.session_id AND t.state='completed'
-          AND t.ordinal=(SELECT MAX(ordinal) FROM turns WHERE session_id=h.session_id)",
-        "r.state='cancelled'",
+          AND t.ordinal=(SELECT MAX(ordinal) FROM turns WHERE session_id=h.session_id)
+          AND ",
+            visible_turn!("t.session_id", "t.id")
+        ),
+        ASKED_IN_MESSAGE,
     )?;
     requests.extend(ended.into_iter().filter(OpenRequest::outlives_its_turn));
     Ok(requests)
