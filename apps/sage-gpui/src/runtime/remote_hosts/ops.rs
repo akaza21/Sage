@@ -42,7 +42,11 @@ impl BackendRuntime {
         let tx = self.inner.runtime_events.clone();
         let look = |state: &HostConnectionState| {
             let route = state.active_route().cloned();
-            (discriminant(state), state.is_in_long_pause(), route)
+            let pause = match state {
+                HostConnectionState::Reconnecting { next_retry_ms, .. } => Some(*next_retry_ms),
+                _ => None,
+            };
+            (discriminant(state), pause, route)
         };
         let mut shown = look(&connection.borrow_and_update());
         let bridge = async move {

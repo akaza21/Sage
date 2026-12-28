@@ -136,6 +136,9 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- When another program holds a changed file, the Editor says that it could not be read and offers `Try Again`. Before, it kept the old text without a word, also after the file was free.
+- `Ctrl+.` says so when no language server is ready for the file, instead of asking to try again.
+- Remote hosts: while Sage is trying to connect, the row says so and no longer names the earlier pause. After `Stop`, the notice has plain words.
 - An unsent message keeps the keyboard when you come back to a chat that waits for a permission, also when it is only a picture. Before, `Enter` could allow the request.
 - A permission card always names the place of a file outside the project, also when the agent's title already holds the file's name.
 - A deleted file inside the project is no longer called "outside the project" on Windows when the agent writes its path in the long `\\?\` form.
