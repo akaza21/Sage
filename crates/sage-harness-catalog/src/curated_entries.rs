@@ -175,12 +175,16 @@ impl HarnessCatalog {
         definition: &mut HarnessDefinition,
         record: &sage_acp_service::BindingRecord,
     ) {
+        let needs_own_sign_in =
+            definition.id == "antigravity" && !sage_process::desktop::runs_on_the_desktop();
+        if needs_own_sign_in && let Some(sign_in) = &mut definition.sign_in {
+            sign_in.command = ANTIGRAVITY_SIGN_IN_WITHOUT_BROWSER.into();
+            sign_in.hint = OWN_SIGN_IN_OVER_SSH.into();
+        }
         let (notice, methods) = record.recorded_sign_in();
         if notice.is_none() && methods.is_empty() {
             return;
         }
-        let needs_own_sign_in =
-            definition.id == "antigravity" && !sage_process::desktop::runs_on_the_desktop();
         if needs_own_sign_in
             && definition.install_state == "available"
             && catalog_definition::is_below(
@@ -197,10 +201,7 @@ impl HarnessCatalog {
         let offered = (!methods.is_empty()).then_some(methods);
         match &mut definition.sign_in {
             Some(sign_in) => {
-                if needs_own_sign_in {
-                    sign_in.command = ANTIGRAVITY_SIGN_IN_WITHOUT_BROWSER.into();
-                    sign_in.hint = OWN_SIGN_IN_OVER_SSH.into();
-                } else if let Some(notice) = notice {
+                if let Some(notice) = notice.filter(|_| !needs_own_sign_in) {
                     sign_in.hint = notice;
                 }
                 sign_in.offered_methods = offered;
