@@ -14,6 +14,7 @@ use crate::daemon::{
     write_tailscale_addr_file,
 };
 use crate::daemon_queue::DaemonState;
+use crate::device_access::end_terminals_of_forgotten;
 use crate::ipc::{LocalListener, cleanup_listener_endpoint};
 use crate::load_watch::watch_load;
 use crate::pair::discard_pairing_codes;
@@ -48,11 +49,12 @@ impl SharedComputer {
         let event_pump = spawn_event_pump(&state);
         let load_watch = tokio::spawn(watch_load(Arc::clone(&state)));
         let terminal_reaper = tokio::spawn({
-            let engine = Arc::clone(&state.engine);
+            let state = Arc::clone(&state);
             async move {
                 loop {
                     tokio::time::sleep(REAP_EVERY).await;
-                    engine.reap_orphaned_terminals(ORPHAN_PTY_GRACE);
+                    end_terminals_of_forgotten(&state);
+                    state.engine.reap_orphaned_terminals(ORPHAN_PTY_GRACE);
                 }
             }
         });
@@ -84,9 +86,10 @@ impl SharedComputer {
         self.state.pairings_changed.subscribe()
     }
 
-    /// Ends the connections of devices that are no longer paired.
+    /// Ends the connections and terminals of devices that are no longer paired.
     pub fn devices_changed(&self) {
         self.state.pairings_changed.send_replace(());
+        end_terminals_of_forgotten(&self.state);
     }
 
     /// Ends the connections of paired devices, and leaves those of SSH helpers alone.

@@ -14,6 +14,7 @@ use tokio::task::{JoinHandle, JoinSet};
 
 use crate::daemon_client::handle_client;
 use crate::daemon_queue::DaemonState;
+use crate::device_access::end_terminals_of_forgotten;
 use crate::ipc::{LocalListener, cleanup_listener_endpoint};
 use crate::load_watch::watch_load;
 use crate::lock::{DaemonLock, LockError};
@@ -82,6 +83,7 @@ pub async fn run_daemon(config: DaemonConfig) -> Result<(), DaemonError> {
             let mut idle_since: Option<Instant> = None;
             loop {
                 tick.tick().await;
+                end_terminals_of_forgotten(&state);
                 let reaped = state.engine.reap_orphaned_terminals(ORPHAN_PTY_GRACE);
                 if reaped > 0 {
                     tracing::info!(reaped, "closed orphaned remote terminal session(s)");

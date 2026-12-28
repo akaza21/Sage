@@ -72,3 +72,19 @@ async fn until_forgotten(state: &DaemonState, device: &str) {
         let _ = tokio::time::timeout(PAIRING_CHECK_INTERVAL, changes.changed()).await;
     }
 }
+
+/// Ends the terminals that a device opened before its pairing was removed.
+pub(crate) fn end_terminals_of_forgotten(state: &DaemonState) {
+    let devices = state.engine.devices_with_terminals();
+    if devices.is_empty() {
+        return;
+    }
+    let Ok(paired) = paired_devices(state.engine.profile_dir()) else {
+        return;
+    };
+    for device in devices {
+        if paired.iter().all(|entry| entry.token_sha256 != device) {
+            state.engine.close_terminals_of_device(&device);
+        }
+    }
+}

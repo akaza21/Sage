@@ -412,6 +412,15 @@ fn an_open_app_is_shared_until_the_device_is_removed() {
                 .await
                 .is_err()
         );
+        let open_terminal = || {
+            HostRequest::TerminalOp(TerminalOpRequest::Open {
+                project_id: String::new(),
+                cwd: None,
+                cols: 80,
+                rows: 24,
+                initial_command: None,
+            })
+        };
         let mut over_ssh = connect_local(&profile).await.unwrap();
         let hello = WireFrame::Hello {
             protocol_version: PROTOCOL_VERSION,
@@ -428,7 +437,7 @@ fn an_open_app_is_shared_until_the_device_is_removed() {
         let ask = WireFrame::RpcRequest {
             req_id: 1,
             lane: RpcLane::Control,
-            payload: HostRequest::HostStatus,
+            payload: open_terminal(),
         };
         write_wire_frame(&mut over_ssh, &ask, true).await.unwrap();
         let mut parts = FramePartAssembler::new(1 << 20);
@@ -438,9 +447,12 @@ fn an_open_app_is_shared_until_the_device_is_removed() {
         ) {}
 
         let session = connect().await.unwrap();
+        session.call("laptop", open_terminal()).await.unwrap();
+        assert_eq!(engine.active_pty_count(), 2);
         forget_paired_device(&profile, &devices[0].token_sha256).unwrap();
         shared.devices_changed();
         ends(session).await;
+        assert_eq!(engine.active_pty_count(), 1, "only the device's own ends");
         assert!(connect().await.is_err());
 
         shared.stop().await;
