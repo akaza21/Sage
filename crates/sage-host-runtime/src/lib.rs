@@ -43,6 +43,7 @@ mod git_wire;
 mod git_wire_pull_requests;
 mod git_wire_repository;
 mod git_worktrees;
+mod guests;
 mod harness_catalog_ops;
 mod harness_catalog_wire;
 mod harness_discovery;

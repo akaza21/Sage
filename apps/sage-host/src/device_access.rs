@@ -52,10 +52,10 @@ impl TicketStore {
 pub(crate) async fn until_forgotten(state: &DaemonState, device: &str) {
     let mut changes = state.pairings_changed.subscribe();
     loop {
-        let _ = tokio::time::timeout(PAIRING_CHECK_INTERVAL, changes.changed()).await;
         let paired = paired_devices(state.engine.profile_dir());
         if paired.is_ok_and(|paired| paired.iter().all(|entry| entry.token_sha256 != device)) {
             return;
         }
+        let _ = tokio::time::timeout(PAIRING_CHECK_INTERVAL, changes.changed()).await;
     }
 }

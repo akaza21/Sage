@@ -28,7 +28,7 @@ pub(super) fn render_sharing(
     let mono = cx.theme().mono_font_family.clone();
     let switch = ui::setting_row(
         "Let your other computers use this one",
-        "They see the projects and chats of this Sage while it is open, over SSH or paired over Tailscale.",
+        "While this Sage is open, they can see its projects and chats, run commands and change files here, over SSH or paired over Tailscale.",
         p,
         ui::switch_control(
             "share-this-computer",
@@ -237,14 +237,21 @@ impl SettingsView {
     }
 
     fn show_pairing_code(&mut self, cx: &mut Context<Self>) {
-        match self.state.read(cx).runtime.new_pairing_code() {
-            Ok(code) => self.remote_hosts.pairing_code = Some(code),
-            Err(error) => {
-                let words = format!("Could not make a pairing code: {error}");
-                toast(&self.state, words, true, cx);
-            }
-        }
-        cx.notify();
+        let runtime = self.state.read(cx).runtime.clone();
+        cx.spawn(async move |this, cx| {
+            let made = runtime.new_pairing_code().await;
+            let _ = this.update(cx, |this, cx| {
+                match made {
+                    Ok(code) => this.remote_hosts.pairing_code = Some(code),
+                    Err(error) => {
+                        let words = format!("Could not make a pairing code: {error}");
+                        toast(&this.state, words, true, cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn ask_to_forget_device(&mut self, token_sha256: Option<String>, cx: &mut Context<Self>) {

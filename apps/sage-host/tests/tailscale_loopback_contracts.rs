@@ -14,13 +14,14 @@ use std::time::{Duration, Instant};
 
 use rcgen::generate_simple_self_signed;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
-use sage_host::ipc::{connect_local, read_wire_frame, write_wire_frame};
-use sage_host::pair::{create_pairing_code, paired_devices};
+use sage_acp_core::visibility::{is_chat_visible, is_window_minimized};
+use sage_host::ipc::{LocalStream, connect_local, read_wire_frame, write_wire_frame};
+use sage_host::pair::{create_pairing_code, forget_paired_device, paired_devices};
 use sage_host::share::SharedComputer;
 use sage_host_protocol::codec::FramePartAssembler;
-use sage_host_protocol::frame::{ClientCapabilities, PROTOCOL_VERSION, WireFrame};
+use sage_host_protocol::frame::{ClientCapabilities, PROTOCOL_VERSION, RpcLane, WireFrame};
 use sage_host_protocol::route::{HostConnectError, RouteKind};
-use sage_host_protocol::rpc::{HostRequest, HostResponse};
+use sage_host_protocol::rpc::{HostRequest, HostResponse, TerminalOpRequest};
 use sage_host_runtime::backend::{HostBackend, HostRunMode};
 use sage_host_runtime::local_engine::LocalHostEngine;
 use sage_remote_transport::TransportError;
@@ -400,7 +401,8 @@ fn an_open_app_is_shared_until_the_device_is_removed() {
                 .is_err()
         );
 
-        shared.forget_device(&devices[0].token_sha256).unwrap();
+        forget_paired_device(&profile, &devices[0].token_sha256).unwrap();
+        shared.devices_changed();
         let ending = async {
             let status = || session.call("laptop", HostRequest::HostStatus);
             while status().await.is_ok() {
@@ -419,4 +421,93 @@ fn an_open_app_is_shared_until_the_device_is_removed() {
         again.stop().await;
     });
     drop(rt);
+}
+
+#[test]
+fn an_open_app_keeps_its_window_and_ends_what_other_computers_started() {
+    let dir = TempDir::new("guests");
+    let profile = dir.0.join("profile");
+    let engine = LocalHostEngine::open_in(profile.clone(), HostRunMode::InProcess).unwrap();
+    let engine = Arc::new(engine);
+    let open_project = |name: &str| {
+        let folder = dir.0.join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        engine.create_project(&folder).unwrap().project.unwrap().id
+    };
+    let (far, near) = (open_project("far"), open_project("near"));
+    let project_in_app = || engine.bootstrap().unwrap().project.unwrap().id;
+    let near_chat = engine.create_chat(&near).unwrap();
+    engine.set_shown_chats([near_chat.clone()]);
+
+    let rt = Builder::new_multi_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let shared = SharedComputer::start(Arc::clone(&engine)).await.unwrap();
+        let hello = |client: &str| WireFrame::Hello {
+            protocol_version: PROTOCOL_VERSION,
+            client_id: client.into(),
+            client_version: "0.1.0".into(),
+            client_capabilities: ClientCapabilities::default(),
+            auth_proof: None,
+            last_event_log_id: None,
+            last_event_seq: 0,
+        };
+        let ask = async |stream: &mut LocalStream, payload: HostRequest| {
+            let request = WireFrame::RpcRequest {
+                req_id: 1,
+                lane: RpcLane::Data,
+                payload,
+            };
+            let mut parts = FramePartAssembler::new(1 << 20);
+            write_wire_frame(stream, &request, true).await.unwrap();
+            loop {
+                let frame = read_wire_frame(stream, &mut parts).await.unwrap().unwrap();
+                if let WireFrame::RpcResponse { result, .. } = frame {
+                    return result.unwrap();
+                }
+            }
+        };
+        let mut guest = connect_local(&profile).await.unwrap();
+        write_wire_frame(&mut guest, &hello("guest"), true)
+            .await
+            .unwrap();
+        let switch = HostRequest::SwitchProject {
+            target_project_id: far.clone(),
+        };
+        for request in [switch, HostRequest::Bootstrap] {
+            let HostResponse::Bootstrap(seen) = ask(&mut guest, request).await else {
+                panic!("expected a bootstrap");
+            };
+            assert_eq!(seen.project.unwrap().id, far);
+        }
+        assert_eq!(project_in_app(), near);
+
+        let far_chat = engine.create_chat(&far).unwrap();
+        let shown = HostRequest::SetShownChats {
+            chat_ids: vec![far_chat.clone()],
+        };
+        ask(&mut guest, shown).await;
+        assert!(is_chat_visible(&near_chat) && is_chat_visible(&far_chat));
+
+        let terminal = HostRequest::TerminalOp(TerminalOpRequest::Open {
+            project_id: far.clone(),
+            cwd: None,
+            cols: 80,
+            rows: 24,
+            initial_command: None,
+        });
+        ask(&mut guest, terminal).await;
+        assert_eq!(engine.active_pty_count(), 1);
+
+        let mut silent = connect_local(&profile).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        shared.stop().await;
+        let _ = write_wire_frame(&mut silent, &hello("late"), true).await;
+        assert!(!matches!(
+            read_wire_frame(&mut silent, &mut FramePartAssembler::new(1 << 20)).await,
+            Ok(Some(_))
+        ));
+        assert_eq!(engine.active_pty_count(), 0);
+        assert!(is_chat_visible(&near_chat) && !is_chat_visible(&far_chat));
+        assert!(!is_window_minimized());
+    });
 }

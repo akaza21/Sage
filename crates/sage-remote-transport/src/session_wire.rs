@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use sage_core::sync::lock;
 use sage_host_protocol::codec::FramePartAssembler;
 use sage_host_protocol::event::{HostEvent, SequencedHostEvent};
 use sage_host_protocol::frame::{HostCapabilities, WireFrame};
@@ -68,6 +69,11 @@ pub(crate) struct MuxInner {
 }
 
 impl MuxInner {
+    /// A request waits or a preview is open, so the connection must not change now.
+    pub(crate) fn is_in_use(&self) -> bool {
+        !lock(&self.in_flight).is_empty() || !lock(&self.tunnels).is_empty()
+    }
+
     pub(crate) fn new(
         expected_host_id: Option<HostInstanceId>,
         initial_state: HostConnectionState,

@@ -353,7 +353,7 @@ async fn drive_active_connection(
     tokio::pin!(find_better);
     loop {
         let is_waiting = !lock(&inner.in_flight).is_empty();
-        if better.is_some() && !is_waiting {
+        if better.is_some() && !inner.is_in_use() {
             break;
         }
         tokio::select! {
@@ -404,15 +404,20 @@ async fn find_better_route(
     loop {
         tokio::time::sleep(pause).await;
         pause = (pause * 2).min(LONGEST_ROUTE_CHECK);
+        until_unused(inner).await;
         let Some(stream) = connector.connect_better(current).await else {
             continue;
         };
-        while !lock(&inner.in_flight).is_empty() {
-            tokio::time::sleep(UNANSWERED_PROBE).await;
-        }
+        until_unused(inner).await;
         if let Ok(conn) = perform_handshake(inner, config, stream).await {
             return conn;
         }
+    }
+}
+
+async fn until_unused(inner: &MuxInner) {
+    while inner.is_in_use() {
+        tokio::time::sleep(UNANSWERED_PROBE).await;
     }
 }
 

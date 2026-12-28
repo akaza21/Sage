@@ -100,14 +100,13 @@ impl TailscaleLoopbackListener {
         Ok(self.listener.accept().await?.0)
     }
 
-    pub(crate) fn spawn_connection(
+    pub(crate) fn serve(
         &self,
         stream: TcpStream,
         state: Arc<DaemonState>,
         guard: HandshakeGuard,
-    ) {
-        let tickets = Arc::clone(&self.tickets);
-        tokio::spawn(async move { handle_http_or_ws(stream, state, tickets, guard).await });
+    ) -> impl Future<Output = ()> + Send + use<> {
+        handle_http_or_ws(stream, state, Arc::clone(&self.tickets), guard)
     }
 }
 
@@ -137,21 +136,32 @@ async fn handle_http_or_ws(
     tickets: Arc<Mutex<TicketStore>>,
     guard: HandshakeGuard,
 ) {
-    let Ok(Ok(head)) = tokio::time::timeout(HTTP_READ_TIMEOUT, read_http_head(&mut stream)).await
-    else {
-        return;
+    let mut shutdown_rx = state.shutdown_tx.subscribe();
+    let upgrading = tokio::select! {
+        _ = shutdown_rx.wait_for(|is_ending| *is_ending) => None,
+        upgrading = answer_http(&mut stream, &state, &tickets) => upgrading,
     };
-    match (head.method.as_str(), head.path.as_str()) {
-        ("POST", "/sage/v1/pair") => handle_pair(&mut stream, &state, &head).await,
-        ("POST", "/sage/v1/ws-ticket") => {
-            handle_ws_ticket(&mut stream, &state, &tickets, &head).await
-        }
-        ("POST", "/sage/v1/attachments") => {
-            handle_attachment(&mut stream, &state, &tickets, &head).await
-        }
-        ("GET", "/sage/v1/ws") => handle_ws_upgrade(stream, state, tickets, head, guard).await,
-        _ => drop(write_err(&mut stream, 404, "not found").await),
+    if let Some(head) = upgrading {
+        handle_ws_upgrade(stream, state, tickets, head, guard).await;
     }
+}
+
+/// Answers one request. Returns the head of a request that asks for a WebSocket instead.
+async fn answer_http(
+    stream: &mut TcpStream,
+    state: &DaemonState,
+    tickets: &Arc<Mutex<TicketStore>>,
+) -> Option<ParsedRequestHead> {
+    let head = tokio::time::timeout(HTTP_READ_TIMEOUT, read_http_head(stream)).await;
+    let head = head.ok()?.ok()?;
+    match (head.method.as_str(), head.path.as_str()) {
+        ("POST", "/sage/v1/pair") => handle_pair(stream, state, &head).await,
+        ("POST", "/sage/v1/ws-ticket") => handle_ws_ticket(stream, state, tickets, &head).await,
+        ("POST", "/sage/v1/attachments") => handle_attachment(stream, state, tickets, &head).await,
+        ("GET", "/sage/v1/ws") => return Some(head),
+        _ => drop(write_err(stream, 404, "not found").await),
+    }
+    None
 }
 
 async fn read_http_head(stream: &mut TcpStream) -> std::io::Result<ParsedRequestHead> {
@@ -361,7 +371,8 @@ async fn handle_ws_upgrade(
     let mut ws_config = WebSocketConfig::default();
     ws_config.max_message_size = Some(MAX_UPLOAD_FRAME_BYTES + 64 * 1024);
     ws_config.max_frame_size = Some(MAX_UPLOAD_FRAME_BYTES + 64 * 1024);
-    if let Ok(ws) = tokio_tungstenite::accept_async_with_config(prefixed, Some(ws_config)).await {
+    let accepting = tokio_tungstenite::accept_async_with_config(prefixed, Some(ws_config));
+    if let Ok(Ok(ws)) = tokio::time::timeout(HTTP_READ_TIMEOUT, accepting).await {
         let forgotten = until_forgotten(&state, &device);
         handle_ws_client(Arc::clone(&state), ws, guard, forgotten).await;
     }

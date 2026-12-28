@@ -258,6 +258,7 @@ pub(crate) struct EngineInner {
     pub(crate) resolved_permissions: Mutex<BoundedPermissionLedger>,
     pub(crate) staged_uploads: Mutex<StagedUploadRegistry>,
     pub(crate) access_limits: Mutex<HashMap<String, SessionAccessMode>>,
+    pub(crate) guest_projects: Mutex<HashMap<String, String>>,
     pub(crate) remote_browser: Arc<RemoteBrowserState>,
     pub(crate) kept_reads: KeptReads,
     pub(crate) event_log_id: Uuid,
@@ -270,11 +271,12 @@ pub(crate) struct EngineInner {
 #[derive(Clone)]
 pub struct LocalHostEngine {
     pub(crate) inner: Arc<EngineInner>,
+    pub(crate) guest: Option<Arc<str>>,
 }
 
 impl LocalHostEngine {
     pub(crate) fn from_inner(inner: Arc<EngineInner>) -> Self {
-        Self { inner }
+        Self { inner, guest: None }
     }
 
     pub fn host_instance_id(&self) -> HostInstanceId {
@@ -393,12 +395,19 @@ impl LocalHostEngine {
     pub fn disconnect_client(&self, client_id: &str) {
         self.inner.kept_reads.forget_client(client_id);
         self.limit_access_of(client_id, None);
+        self.forget_guest(client_id);
         sage_acp_core::visibility::remove_client_shown_chats(client_id);
         let empty = self.inner.remote_browser.disconnect_client(client_id);
         sage_acp_core::visibility::set_has_active_clients(!empty);
         if empty {
-            self.repo_state().set_window_focused(false);
+            self.follow_app_window();
         }
+    }
+
+    /// Without the window of an app, or with that window behind others, only clients count.
+    pub(crate) fn follow_app_window(&self) {
+        let is_in_front = sage_acp_core::visibility::is_app_in_front();
+        self.repo_state().set_window_focused(is_in_front);
     }
 
     pub fn subscribe_terminal(

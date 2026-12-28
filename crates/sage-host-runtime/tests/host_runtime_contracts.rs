@@ -523,7 +523,7 @@ fn resolve_permission_idempotency_conflict_and_multi_client_visibility_contract(
     engine
         .tokio_handle()
         .block_on(backend.disconnect_client("c2"));
-    assert!(!sage_acp_core::visibility::has_active_clients());
+    assert!(sage_acp_core::visibility::is_window_minimized());
     let before_seq = engine.event_seq();
     engine.emit(HostEvent::SubthreadsChanged {
         project_id: pid,

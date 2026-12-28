@@ -10,13 +10,17 @@ use sage_host_protocol::id::RemoteServerKind;
 use sage_host_runtime::HostRunMode;
 use sage_host_runtime::local_engine::LocalHostEngine;
 use tokio::sync::broadcast;
-use tokio::task::JoinHandle;
+use tokio::task::{JoinHandle, JoinSet};
 
 use crate::daemon_client::handle_client;
 use crate::daemon_queue::DaemonState;
 use crate::ipc::{LocalListener, cleanup_listener_endpoint};
 use crate::lock::{DaemonLock, LockError};
 use crate::tailscale_listener::TailscaleLoopbackListener;
+
+pub(crate) const REAP_EVERY: Duration = Duration::from_secs(5);
+pub(crate) const ORPHAN_PTY_GRACE: Duration = Duration::from_secs(300);
+const CLIENTS_END_LIMIT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone)]
 pub struct DaemonConfig {
@@ -66,11 +70,10 @@ pub async fn run_daemon(config: DaemonConfig) -> Result<(), DaemonError> {
         let state = Arc::clone(&state);
         let idle_exit_secs = config.idle_exit_secs;
         async move {
-            const ORPHAN_PTY_GRACE: Duration = Duration::from_secs(300);
             let tick_dur = if idle_exit_secs > 0 && idle_exit_secs < 5 {
                 Duration::from_millis(200)
             } else {
-                Duration::from_secs(5)
+                REAP_EVERY
             };
             let mut tick = tokio::time::interval(tick_dur);
             tick.tick().await;
@@ -140,6 +143,7 @@ pub(crate) fn spawn_event_pump(state: &Arc<DaemonState>) -> JoinHandle<()> {
     })
 }
 
+/// Serves clients until the shutdown, and returns when their connections have ended too.
 pub(crate) async fn accept_clients(
     state: &Arc<DaemonState>,
     local: &mut LocalListener,
@@ -147,6 +151,7 @@ pub(crate) async fn accept_clients(
 ) {
     let tailscale_serve = ts_listener.is_some();
     let mut shutdown_rx = state.shutdown_tx.subscribe();
+    let mut clients = JoinSet::new();
     loop {
         if *shutdown_rx.borrow() {
             break;
@@ -157,14 +162,13 @@ pub(crate) async fn accept_clients(
                     break;
                 }
             }
+            Some(_) = clients.join_next() => {}
             accepted = local.accept() => {
                 match accepted {
                     Ok(stream) => {
                         if let Some(guard) = state.try_begin_handshake() {
                             let state = Arc::clone(state);
-                            tokio::spawn(async move {
-                                handle_client(state, stream, tailscale_serve, guard).await;
-                            });
+                            clients.spawn(handle_client(state, stream, tailscale_serve, guard));
                         }
                     }
                     Err(err) => {
@@ -179,7 +183,7 @@ pub(crate) async fn accept_clients(
                         if let Some(ts) = ts_listener
                             && let Some(guard) = state.try_begin_handshake()
                         {
-                            ts.spawn_connection(stream, Arc::clone(state), guard);
+                            clients.spawn(ts.serve(stream, Arc::clone(state), guard));
                         }
                     }
                     Err(err) => {
@@ -190,6 +194,8 @@ pub(crate) async fn accept_clients(
             }
         }
     }
+    let ending = async { while clients.join_next().await.is_some() {} };
+    let _ = tokio::time::timeout(CLIENTS_END_LIMIT, ending).await;
 }
 
 async fn accept_optional_ts(

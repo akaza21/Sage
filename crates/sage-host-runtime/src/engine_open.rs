@@ -192,6 +192,7 @@ impl LocalHostEngine {
             resolved_permissions: Mutex::default(),
             staged_uploads: Mutex::default(),
             access_limits: Mutex::default(),
+            guest_projects: Mutex::default(),
             remote_browser,
             kept_reads: KeptReads::default(),
             event_log_id,
@@ -255,7 +256,7 @@ impl LocalHostEngine {
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(idle_handle);
 
-        let engine = Self { inner };
+        let engine = Self::from_inner(inner);
         engine.forget_old_unsaved_text();
         engine.sync_active_project_to_acp();
         if matches!(mode, HostRunMode::Daemon { .. }) {

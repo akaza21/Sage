@@ -32,6 +32,10 @@ impl LocalHostEngine {
         client_id: &str,
         req: HostRequest,
     ) -> Result<HostResponse, HostRpcError> {
+        if self.runs_in_app() && self.guest.is_none() {
+            let engine = Arc::new(self.acting_for(client_id));
+            return Box::pin(engine.dispatch(client_id, req)).await;
+        }
         match req {
             HostRequest::ReadChanges { read, since } => {
                 self.read_changes(client_id, *read, since).await

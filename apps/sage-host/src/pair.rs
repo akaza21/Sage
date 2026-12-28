@@ -6,6 +6,7 @@ use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, PoisonError};
 
+use sage_core::sync::lock;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -81,6 +82,18 @@ pub fn create_pairing_code(profile_dir: &Path) -> Result<PendingPairingCode, Pai
     file_data.pending.push(entry.clone());
     save_paired_file(&path, &file_data)?;
     Ok(entry)
+}
+
+/// Ends every code that has not been used yet.
+pub fn discard_pairing_codes(profile_dir: &Path) -> Result<(), PairError> {
+    let _guard = lock(&PAIRED_STORE_LOCK);
+    let path = paired_clients_path(profile_dir);
+    let mut file_data = load_paired_file(&path)?;
+    if file_data.pending.is_empty() {
+        return Ok(());
+    }
+    file_data.pending.clear();
+    save_paired_file(&path, &file_data)
 }
 
 pub fn approve_pairing_code(

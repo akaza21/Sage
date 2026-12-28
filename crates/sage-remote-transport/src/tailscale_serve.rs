@@ -1,7 +1,6 @@
 //! Publishes a loopback port of this computer to its tailnet with `tailscale serve`.
 
 use std::collections::HashMap;
-use std::net::{Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -12,7 +11,6 @@ use crate::tailscale_discovery::probe_tailscale_peers;
 use crate::{TailscaleCliError, TransportError};
 
 const SERVE_TIMEOUT: Duration = Duration::from_secs(10);
-const PORT_CHECK_TIMEOUT: Duration = Duration::from_millis(500);
 
 #[derive(Debug, thiserror::Error)]
 pub enum ServeError {
@@ -137,18 +135,14 @@ async fn route_holder(https_port: u16, local_port: u16) -> Result<RouteHolder, T
     parse_route_holder(&status, https_port, local_port)
 }
 
-async fn is_listening(port: u16) -> bool {
-    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-    let connecting = tokio::net::TcpStream::connect(address);
-    matches!(
-        tokio::time::timeout(PORT_CHECK_TIMEOUT, connecting).await,
-        Ok(Ok(_)) | Err(_)
-    )
-}
-
 /// Sends `https_port` of this computer's tailnet name to `local_port`, unless another app has it.
-/// A route to a port where nothing listens any more is replaced. Returns the address to pair with.
-pub async fn publish(local_port: u16, https_port: u16) -> Result<String, ServeError> {
+/// Only a route to `last_local_port`, which Sage used before, is replaced. Returns the address to
+/// pair with.
+pub async fn publish(
+    local_port: u16,
+    last_local_port: Option<u16>,
+    https_port: u16,
+) -> Result<String, ServeError> {
     let status = probe_tailscale_peers().await?;
     if !status.cap_https {
         return Err(ServeError::HttpsOff);
@@ -159,7 +153,7 @@ pub async fn publish(local_port: u16, https_port: u16) -> Result<String, ServeEr
     let is_taken = match route_holder(https_port, local_port).await? {
         RouteHolder::Ours => return Ok(address(&status.self_dns_name, https_port)),
         RouteHolder::Nobody => false,
-        RouteHolder::LoopbackPort(port) => is_listening(port).await,
+        RouteHolder::LoopbackPort(port) => Some(port) != last_local_port,
         RouteHolder::AnotherApp => true,
     };
     if is_taken {

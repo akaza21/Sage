@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::pin::pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, PoisonError};
+use std::time::Duration;
 
 use futures_util::StreamExt;
 use sage_host_protocol::codec::FramePartAssembler;
@@ -24,6 +25,8 @@ use crate::daemon_rpc::{InFlightRpcs, cancel_all_rpcs, cancel_rpc_request, dispa
 use crate::daemon_tunnels::ClientTunnels;
 use crate::daemon_wire::{ClientReader, ClientWriter, WriteFrameError};
 use crate::ipc::LocalStream;
+
+const HELLO_LIMIT: Duration = Duration::from_secs(10);
 
 static NEXT_CONN_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -76,7 +79,19 @@ async fn serve_client<S>(
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let mut assembler = FramePartAssembler::new(MAX_UPLOAD_FRAME_BYTES);
-    let Ok(Some(hello)) = reader.read_frame(&mut assembler).await else {
+    let mut shutdown_rx = state.shutdown_tx.subscribe();
+    let mut until = pin!(async {
+        tokio::select! {
+            _ = shutdown_rx.wait_for(|is_ending| *is_ending) => {}
+            () = until => {}
+        }
+    });
+    let hello = tokio::select! {
+        biased;
+        () = &mut until => return,
+        hello = tokio::time::timeout(HELLO_LIMIT, reader.read_frame(&mut assembler)) => hello,
+    };
+    let Ok(Ok(Some(hello))) = hello else {
         return;
     };
     let WireFrame::Hello {
@@ -209,8 +224,6 @@ async fn serve_client<S>(
     let in_flight: InFlightRpcs = Arc::new(std::sync::Mutex::new(HashMap::new()));
     let tunnels = Arc::new(ClientTunnels::new());
     let mut next_rpc_seq = 1_u64;
-    let mut shutdown_rx = state.shutdown_tx.subscribe();
-    let mut until = pin!(until);
 
     loop {
         let frame = tokio::select! {
@@ -219,7 +232,6 @@ async fn serve_client<S>(
                 _ => break,
             },
             _ = writer_closed_rx.changed() => break,
-            _ = shutdown_rx.changed() => break,
             () = &mut until => break,
         };
         match frame {
