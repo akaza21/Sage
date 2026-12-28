@@ -13,7 +13,7 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_gpui::agent::AgentView;
 use sage_gpui::browser::{BrowserTabState, detect_local_dev_servers};
 use sage_gpui::runtime::BackendRuntime;
-use sage_gpui::shell::{CloseEditorTab, register_keybindings};
+use sage_gpui::shell::{CloseEditorTab, QuitApp, register_keybindings};
 use sage_gpui::state::{RightPaneLens, WorkbenchState};
 use sage_gpui::terminal::{
     MAX_TERMINALS_PER_PROJECT, TerminalCapacityError, TerminalDock, TerminalProjectAuthority,
@@ -90,16 +90,19 @@ struct TerminalInApp {
     terminal: Entity<TerminalDock>,
     focus: FocusHandle,
     closed_tabs: Rc<Cell<u32>>,
+    quits: Rc<Cell<u32>>,
 }
 
 impl Render for TerminalInApp {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let closed = Rc::clone(&self.closed_tabs);
+        let quits = Rc::clone(&self.quits);
         div()
             .key_context("Workbench")
             .track_focus(&self.focus)
             .size_full()
             .on_action(move |_: &CloseEditorTab, _, _| closed.set(closed.get() + 1))
+            .on_action(move |_: &QuitApp, _, _| quits.set(quits.get() + 1))
             .child(self.terminal.clone())
     }
 }
@@ -109,6 +112,7 @@ struct Shells {
     state: Entity<WorkbenchState>,
     app_focus: FocusHandle,
     closed_tabs: Rc<Cell<u32>>,
+    quits: Rc<Cell<u32>>,
     folder: TestTempDir,
 }
 
@@ -128,12 +132,14 @@ impl Shells {
         let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
         let app_focus = cx.update(|cx| cx.focus_handle());
         let closed_tabs = Rc::new(Cell::new(0));
+        let quits = Rc::new(Cell::new(0));
         let window = cx.add_window(|window, cx| {
             let terminal = cx.new(|cx| TerminalDock::new(state.clone(), window, cx));
             let app = cx.new(|_| TerminalInApp {
                 terminal,
                 focus: app_focus.clone(),
                 closed_tabs: Rc::clone(&closed_tabs),
+                quits: Rc::clone(&quits),
             });
             Root::new(app, window, cx)
         });
@@ -142,6 +148,7 @@ impl Shells {
             state,
             app_focus,
             closed_tabs,
+            quits,
             folder,
         };
         (shells, VisualTestContext::from_window(window.into(), cx))
@@ -250,6 +257,14 @@ fn only_a_running_shell_takes_the_keyboard_and_a_closed_one_stays_closed(cx: &mu
     });
     shells.reopen(vcx);
     assert!(nothing_has_the_keyboard(vcx), "a shell that ended");
+    click(vcx, "term-process-exited");
+    assert!(!nothing_has_the_keyboard(vcx));
+    vcx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-q"
+    } else {
+        "ctrl-q"
+    });
+    assert_eq!(shells.quits.get(), 1);
 }
 
 #[gpui::test]

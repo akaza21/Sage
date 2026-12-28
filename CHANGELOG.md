@@ -169,6 +169,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The browsing history in Settings is up to date each time you open it, and lists pages that a link opened in a new tab.
 - Browser tabs in a narrow side pane show their titles. `Pin web app` and `Close tab` appear over the title while the pointer is on the tab.
 - `Open browser` on the Apps page opens a browser tab.
+- Shortcuts such as `Ctrl+Q` work while the keyboard is in a terminal whose shell has ended. Before, that terminal kept them and nothing happened.
 - Overview shows how many files were changed by commands in full, in the `Files` row.
 - When an agent fails, the chat says why in the agent's own words, without a code in front of them.
 - The time in Threads is the last activity of the thread, the same that the list is sorted by.
