@@ -304,7 +304,7 @@ fn a_new_chat_starts_with_the_access_saved_for_its_agent(cx: &mut TestAppContext
         chat
     };
     let access = |s: &WorkbenchState, chat: &str| s.effective_access_mode_for(chat, false);
-    state.update(cx, |s, cx| {
+    let unlisted = state.update(cx, |s, cx| {
         let before = new_chat(s, cx);
         assert_eq!(access(s, &before), Auto, "nothing is saved");
         s.select_harness_for_chat(&picked, "codex".into(), cx);
@@ -316,6 +316,8 @@ fn a_new_chat_starts_with_the_access_saved_for_its_agent(cx: &mut TestAppContext
         assert_eq!(access(s, &chat), FullAccess);
         s.select_harness_for_chat(&chat, "pi".into(), cx);
         assert_eq!(access(s, &chat), ReadOnly, "Full access was for Codex only");
+        let notice = s.select_harness_for_chat_with_notice(&chat, "claude-code".into(), cx);
+        assert_eq!((access(s, &chat), notice), (Auto, None), "its own default");
         s.select_harness_for_chat(&chat, "codex".into(), cx);
         assert_eq!(access(s, &chat), FullAccess);
         s.select_access_mode_for_chat(&chat, Some(Ask), cx);
@@ -361,12 +363,22 @@ fn a_new_chat_starts_with_the_access_saved_for_its_agent(cx: &mut TestAppContext
         assert_eq!(access(s, &limited), Auto);
         s.harnesses = agents(rt);
         assert_eq!(access(s, &limited), Auto, "an update does not raise it");
+
+        let unlisted = new_chat(s, cx);
+        s.select_harness_for_chat(&unlisted, "codex".into(), cx);
+        let mut listed = s.harnesses.iter_mut();
+        listed.find(|h| h.id == "pi").unwrap().access_modes.clear();
+        s.select_harness_for_chat(&unlisted, "pi".into(), cx);
+        assert_eq!(access(s, &unlisted), ReadOnly);
+        unlisted
     });
     cx.run_until_parked();
     let reopened = workbench(rt, cx);
     reopened.update(cx, |s, cx| {
         s.select_chat(picked.clone(), cx);
         assert_eq!(access(s, &picked), WorkspaceWrite);
+        s.select_chat(unlisted.clone(), cx);
+        assert_eq!(access(s, &unlisted), ReadOnly);
         let chat = new_chat(s, cx);
         assert_eq!(access(s, &chat), FullAccess);
     });

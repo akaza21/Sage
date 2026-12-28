@@ -7,8 +7,8 @@ use gpui::Image;
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_store::AcpChatPage;
 
-use super::super::new_thread::UnsentAgent;
 use super::super::{ComposerAttachment, DRAFT_CHAT_KEY, NEW_THREAD_KEY};
+use crate::state::selection_access::unsent_agent::UnsentAgent;
 
 pub const MAX_PENDING_SENDS: usize = 16;
 
