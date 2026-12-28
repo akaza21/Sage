@@ -185,12 +185,7 @@ impl WorkbenchState {
         if let Some(chips) = self.composer_context_chips.remove(DRAFT_CHAT_KEY) {
             self.composer_context_chips.insert(chat(), chips);
         }
-        let Some(selection) = self.chat_selections.remove(DRAFT_CHAT_KEY) else {
-            return false;
-        };
-        self.insert_chat_selection(chat(), selection);
-        self.carry_access_step_down(DRAFT_CHAT_KEY, &chat());
-        true
+        self.move_draft_agent_to(chat_id)
     }
 
     pub(crate) fn take_chat_of_draft(&mut self) -> Option<String> {
@@ -382,6 +377,7 @@ impl WorkbenchState {
         };
         self.refuse_unknown_access(&chat_id, cx)?;
         self.seed_chat_selection_from_page(&chat_id);
+        self.remember_shown_default(&chat_id);
         let sel = self.selection_for_chat(&chat_id);
         self.insert_chat_selection(chat_id.clone(), sel.clone());
         let binding_id = self.resolve_dispatch_binding(&chat_id, sel.harness_id.as_deref(), cx)?;

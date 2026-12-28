@@ -36,6 +36,7 @@ use sage_workbench_store::{
 use uuid::Uuid;
 
 use sage_gpui::runtime::{BackendRuntime, RuntimeEvent, clamp_access_mode_to_host_max};
+use sage_gpui::state::NEW_THREAD_KEY;
 use sage_gpui::state::{PendingSendSnapshot, WorkbenchState};
 
 fn temp_dir(tag: &str) -> PathBuf {
@@ -132,6 +133,38 @@ fn max_access_mode_clamping_contract() {
         rt.clamp_access_mode_for_host(HostId::Remote(iid), M::Auto),
         M::Ask
     );
+}
+
+#[gpui::test]
+fn another_agent_never_asks_a_host_for_more_than_its_max_access(cx: &mut TestAppContext) {
+    use SessionAccessMode::{Ask, FullAccess};
+    cx.background_executor.allow_parking();
+    let dir = temp_dir("capped-agents");
+    let rt = BackendRuntime::open_in(dir.clone()).expect("open runtime");
+    let _guard = RuntimeGuard(rt.clone(), dir);
+    let iid = HostInstanceId::new();
+    rt.upsert_remote_host(sample_record(iid, "Capped", Ask))
+        .expect("upsert");
+    let settings = rt.settings();
+    settings
+        .set_new_chat_access("claude-code", FullAccess)
+        .unwrap();
+
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    state.update(cx, |s, cx| {
+        s.refresh_host_registry();
+        s.switch_host(HostId::Remote(iid), cx);
+        s.harnesses = rt.harness_definitions();
+        for agent in &mut s.harnesses {
+            let binding = agent.binding_id.as_deref().unwrap_or_default();
+            agent.access_modes = sage_acp_core::admitted_modes(binding, true, Ok(()));
+        }
+        for agent in ["claude-code", "antigravity"] {
+            s.select_harness_for_chat(NEW_THREAD_KEY, agent.into(), cx);
+            let sent = s.selection_for_chat(NEW_THREAD_KEY).access_mode;
+            assert_eq!(sent, Some(Ask), "{agent}");
+        }
+    });
 }
 
 #[gpui::test]

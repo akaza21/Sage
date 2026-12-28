@@ -250,7 +250,7 @@ impl WorkbenchState {
         if part == TARGET && chat == NEW_THREAD_KEY {
             self.restore_new_thread_target(host_id, body);
         } else if part == TARGET {
-            self.restore_unsent_agent(chat, body);
+            self.read_unsent_agent(&chat, body);
         } else if part == SEND_ERROR {
             self.keep_send_error(chat, body.to_owned());
         } else if part == TEXT || part == TEXT_TYPED_DURING_SEND {
