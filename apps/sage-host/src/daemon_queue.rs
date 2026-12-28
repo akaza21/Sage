@@ -265,6 +265,7 @@ fn is_coalescable(event: &HostEvent) -> bool {
             | HostEvent::HarnessesUpdated
             | HostEvent::HarnessModelsReady { .. }
             | HostEvent::CommandsChanged
+            | HostEvent::McpServersChanged
             | HostEvent::PinnedAppsChanged
             | HostEvent::RepoStateChanged { .. }
             | HostEvent::QuotaUpdated(_)

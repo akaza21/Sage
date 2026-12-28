@@ -14,7 +14,7 @@ impl ChatPane {
         cx: &App,
     ) -> Option<(PermissionTarget, UserInputAnswers)> {
         let (request, target) = self.drawn_request(cx).and_then(pending_question)?;
-        let mut texts = self.question_texts(cx);
+        let mut texts = self.question_texts(&request, cx);
         let questions = request.questions.as_slice();
         let unanswered = questions.iter().find(|question| {
             let id = question.id.as_str();

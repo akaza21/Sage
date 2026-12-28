@@ -166,12 +166,14 @@ fn local_sage_artifacts_auto_approves_in_auto_and_accept_edits_only() {
 }
 
 #[test]
-fn a_new_file_is_asked_about_as_new_and_an_empty_one_as_an_edit() {
+fn a_question_about_a_file_names_it_and_says_whether_it_is_new() {
     let mut fix = agy_turn("new-file", Ask, false);
     std::fs::write(fix.root.join("empty.txt"), "").unwrap();
     for (req_id, name, asked) in [
-        (201, "heron.txt", "Create file?\n+hello"),
-        (202, "empty.txt", "Edit file?\n+hello"),
+        (201, "heron.txt", "Create heron.txt?\n+hello"),
+        (202, "empty.txt", "Edit empty.txt?\n+hello"),
+        (203, "../elsewhere/a.txt", "Create [redacted]?\n+hello"),
+        (204, "/elsewhere/a.txt", "Create /elsewhere/a.txt?\n+hello"),
     ] {
         let path = fix.root.join(name);
         let call = json!({"toolCallId": name, "title": format!("Edited {name}"), "kind": "edit",

@@ -333,35 +333,52 @@ fn a_site_opened_beside_a_new_chat_stays_when_the_chat_starts(cx: &mut TestAppCo
         if let Some(project) = project {
             at.runtime.switch_project(&project.id).unwrap();
         }
-        let site = state.update(cx, |s, cx| {
+        let sites = state.update(cx, |s, cx| {
             s.active_project = project.cloned();
             s.active_chat_id = None;
             s.sync_right_pane_tabs();
             if project.is_none() && chosen.is_some() {
                 s.create_private_chat(cx);
             }
-            let site = s.open_new_browser_tab(Some("https://a.test/".into()), cx);
+            let mut sites = vec![s.open_new_browser_tab(Some("https://a.test/".into()), cx)];
             if let Some(chosen) = chosen {
                 s.attach_active_chat_to_project(chosen, cx);
             } else {
                 s.dispatch_prompt_to_chat(None, "Start".into(), false, cx)
                     .unwrap();
+                sites.push(s.open_new_browser_tab(Some("https://b.test/".into()), cx));
             }
-            RightPaneLens::Browser(site.unwrap())
+            let sites = sites.into_iter();
+            sites
+                .map(|site| RightPaneLens::Browser(site.unwrap()))
+                .collect::<Vec<_>>()
         });
         cx.run_until_parked();
         state.read_with(cx, |s, _| {
             assert_ne!(s.active_chat_id.as_ref(), Some(&at.chat));
             assert!(s.active_chat_id.is_some());
             assert_eq!(
-                (&s.right_pane_tabs[..], s.right_pane_lens),
-                (&[site][..], site)
+                (&s.right_pane_tabs, Some(&s.right_pane_lens)),
+                (&sites, sites.last())
             );
             let tab = s.browser_tabs.last().unwrap();
             let open = s.active_project.as_ref().map(|project| &project.id);
             assert_eq!(tab.project_id.as_ref(), open);
         });
     }
+
+    at.runtime.switch_project(&at.project.id).unwrap();
+    let site = state.update(cx, |s, cx| {
+        let empty_chat = s.create_private_chat(cx);
+        assert!(s.select_chat_in_project(&at.project.id, at.chat.clone(), cx));
+        s.active_chat_id = None;
+        s.sync_right_pane_tabs();
+        let site = s.open_new_browser_tab(Some("https://c.test/".into()), cx);
+        s.create_projectless_new_chat(cx);
+        assert_eq!(s.active_chat_id, empty_chat);
+        RightPaneLens::Browser(site.unwrap())
+    });
+    state.read_with(cx, |s, _| assert_eq!(s.right_pane_tabs, [site]));
 }
 
 #[gpui::test]
@@ -470,6 +487,19 @@ fn editing_a_waiting_message_moves_it_to_the_message_box_unless_it_is_being_sent
         let texts = s.queued_prompts_for(chat).iter().map(|q| q.text.as_str());
         let expected = ["Better", "On its way", "Stays", "A comment on an artifact"];
         assert_eq!(texts.collect::<Vec<_>>(), expected);
+        s.clear_composer_extras(chat, cx);
+        s.composer_drafts.remove(chat);
+        let images = picture();
+        assert!(s.queue_prompt_with_plan_and_images(chat, "Drop me".into(), false, images, cx));
+        let dropped = s.queued_prompts_for(chat).last().unwrap().id;
+        s.edit_queued_prompt(chat, dropped, cx);
+        s.restored_drafts.clear();
+        assert!(s.queue_prompt(chat, "Waits".into(), cx));
+        s.set_composer_draft(chat, String::new(), cx);
+        let picture = s.attachments_for(chat)[0].id.clone();
+        s.remove_attachment(chat, &picture, cx);
+        assert!(s.queue_prompt_with_plan_and_images(chat, "Newest".into(), false, vec![], cx));
+        assert_eq!(s.queued_prompts_for(chat).last().unwrap().text, "Newest");
     });
 }
 

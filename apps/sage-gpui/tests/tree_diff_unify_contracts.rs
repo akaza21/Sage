@@ -568,7 +568,9 @@ fn an_unsent_comment_goes_with_a_new_chat_when_its_first_message_is_sent(cx: &mu
     let vcx = mount_sized(&fx, cx, (1400.0, 1000.0));
     refresh_repo(&fx, vcx);
     fx.state.update(vcx, |s, cx| {
+        s.open_surface_page(sage_gpui::state::SurfacePage::Now, cx);
         s.active_chat_id = None;
+        s.set_window_mode(WorkbenchWindowMode::Agent, cx);
         s.sync_right_pane_tabs();
         let harness = s.harnesses.first_mut().unwrap();
         harness.install_state = "available".into();
@@ -594,6 +596,13 @@ fn an_unsent_comment_goes_with_a_new_chat_when_its_first_message_is_sent(cx: &mu
         s.context_chips_for(&chat).last().unwrap().payload.clone()
     });
     assert_eq!(sent, "src/lib.rs:1\nno");
+    fx.state.update(vcx, |s, cx| {
+        s.create_projectless_new_chat(cx);
+        s.navigate_back(cx);
+        assert_eq!(s.active_chat_id.as_ref(), Some(&chat));
+        s.navigate_back(cx);
+        assert_eq!(s.window_mode, WorkbenchWindowMode::Surface);
+    });
 }
 
 #[gpui::test]

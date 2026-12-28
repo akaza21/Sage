@@ -74,8 +74,16 @@ struct Asked {
     open: Option<Question>,
     closed_at: Option<Instant>,
     leaving_since: Option<Instant>,
+    is_loading_next: bool,
+    top_frame: Option<String>,
     stayed: bool,
     pane: Option<WorkerOutbox>,
+}
+
+impl Asked {
+    fn is_top_frame(&self, event: &Value) -> bool {
+        self.top_frame.is_some() && event["params"]["frameId"].as_str() == self.top_frame.as_deref()
+    }
 }
 
 #[derive(Default)]
@@ -105,6 +113,18 @@ impl PageDialogs {
                 }
             }
             "Page.frameNavigated" if event.pointer("/params/frame/parentId").is_none() => {
+                asked.leaving_since = None;
+                asked.top_frame = event
+                    .pointer("/params/frame/id")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+            }
+            "Page.frameStartedNavigating" if asked.is_top_frame(event) => {
+                asked.is_loading_next = true;
+            }
+            "Page.frameStoppedLoading"
+                if asked.is_top_frame(event) && std::mem::take(&mut asked.is_loading_next) =>
+            {
                 asked.leaving_since = None;
             }
             _ => {}
@@ -148,6 +168,7 @@ impl CdpPipeBus {
         let open = {
             let mut asked = lock(&slot.dialogs.0);
             if asked.open.is_some() {
+                asked.is_loading_next = false;
                 asked.leaving_since = Some(Instant::now());
             }
             asked.open

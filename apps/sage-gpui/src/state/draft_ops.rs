@@ -160,7 +160,14 @@ impl WorkbenchState {
                     has_content || (pid_to_open.is_none() && sel.access_mode.is_some())
                 });
             if let Some(pid) = pid_to_open {
-                self.select_chat_in_project(&pid, cid.clone(), cx);
+                let draft_tabs = if self.active_chat_id.is_none() {
+                    self.browser_tabs_of_draft()
+                } else {
+                    Vec::new()
+                };
+                if self.select_chat_in_project(&pid, cid.clone(), cx) {
+                    self.give_browser_tabs(draft_tabs, &cid, &pid);
+                }
             }
             if !has_content {
                 self.move_unsent_content_to(&cid);
@@ -191,7 +198,10 @@ impl WorkbenchState {
                 self.apply_new_chat_defaults_to_chat(&created, cx);
                 self.request_composer_focus();
             }
-            Err(err) => self.push_toast(format!("New chat failed: {err}"), true),
+            Err(err) => self.push_toast(
+                format!("Could not start a chat: {}", err.public_message()),
+                true,
+            ),
         }
         cx.notify();
     }
@@ -281,7 +291,10 @@ impl WorkbenchState {
                     return;
                 }
                 Err(err) if !is_unstarted => {
-                    self.push_toast(format!("Could not attach chat to project: {err}"), true);
+                    self.push_toast(
+                        format!("Could not attach chat to project: {}", err.public_message()),
+                        true,
+                    );
                     cx.notify();
                     return;
                 }

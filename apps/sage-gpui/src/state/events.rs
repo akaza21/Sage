@@ -286,6 +286,9 @@ impl WorkbenchState {
             BackendEvent::CommandsChanged => {
                 self.draft_commands_rev = self.draft_commands_rev.wrapping_add(1);
             }
+            BackendEvent::McpServersChanged => {
+                self.async_refresh.mcp_servers_rev += 1;
+            }
             BackendEvent::PinnedAppsChanged => {
                 self.pinned_apps_rev = self.pinned_apps_rev.wrapping_add(1);
             }

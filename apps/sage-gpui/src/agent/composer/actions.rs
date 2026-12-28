@@ -7,6 +7,7 @@ use gpui::{App, AppContext as _, Context, Focusable as _, Window};
 use super::attachment_io::{
     attach_in_background, attachment_from_clipboard_image, read_bounded_attachment,
 };
+use super::busy_send::{ACCESS_WAITS_FOR_THE_TURN, MenuCommand};
 use super::dispatch::{execute_send_or_queue, execute_slash_action};
 use super::inline_popovers::SlashAction;
 use super::queued::replace_mention_in_draft;
@@ -201,30 +202,27 @@ impl ComposerView {
         cx: &mut Context<Self>,
     ) {
         let raw = self.textarea.read(cx).value().trim().to_owned();
-        if raw.starts_with('/') && !raw.contains(char::is_whitespace) {
-            let cmd = raw.trim_start_matches('/').to_ascii_lowercase();
-            match cmd.as_str() {
-                "model" | "models" => {
-                    self.replace_draft("", win, cx);
-                    self.toggle_popover(ComposerPopover::Model, win, cx);
-                    return;
-                }
-                "effort" => {
-                    self.replace_draft("", win, cx);
-                    self.active_popover = Some(ComposerPopover::Model);
-                    self.model_flyout = ModelFlyout::Effort;
-                    cx.notify();
-                    return;
-                }
-                "access" | "permissions" => {
-                    if !self.refuses_access_change(cx) {
-                        self.replace_draft("", win, cx);
-                        self.toggle_popover(ComposerPopover::Access, win, cx);
-                    }
-                    return;
-                }
-                _ => {}
+        match MenuCommand::parse(&raw) {
+            Some(MenuCommand::Model) => {
+                self.replace_draft("", win, cx);
+                self.toggle_popover(ComposerPopover::Model, win, cx);
+                return;
             }
+            Some(MenuCommand::Effort) => {
+                self.replace_draft("", win, cx);
+                self.active_popover = Some(ComposerPopover::Model);
+                self.model_flyout = ModelFlyout::Effort;
+                cx.notify();
+                return;
+            }
+            Some(MenuCommand::Access) => {
+                if !self.refuses_access_change(cx) {
+                    self.replace_draft("", win, cx);
+                    self.toggle_popover(ComposerPopover::Access, win, cx);
+                }
+                return;
+            }
+            None => {}
         }
         if self.answers_open_question(&raw, cx)
             || execute_send_or_queue(
@@ -246,8 +244,7 @@ impl ComposerView {
         let s = self.state.read(cx);
         let busy = resolve_slot_chat_id(s, self.slot).is_some_and(|chat| s.is_chat_busy(&chat));
         if busy {
-            let wait = "Wait for the current turn to finish before changing access mode.";
-            toast(&self.state, wait, false, cx);
+            toast(&self.state, ACCESS_WAITS_FOR_THE_TURN, false, cx);
         }
         busy
     }

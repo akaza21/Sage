@@ -56,6 +56,7 @@ pub(super) struct NowPage {
     focus: FocusHandle,
     number_down: Option<usize>,
     numbers_off: bool,
+    is_composing: bool,
     host_popover_open: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -110,9 +111,12 @@ impl NowPage {
             focus: cx.focus_handle(),
             number_down: None,
             numbers_off: false,
+            is_composing: false,
             host_popover_open: false,
             _subscriptions: subscriptions,
         };
+        let composing = page.hide_numbers_while_composing(window, cx);
+        page._subscriptions.extend(composing);
         page.sync(window, cx);
         cx.defer_in(window, Self::follow_idle_focus);
         page

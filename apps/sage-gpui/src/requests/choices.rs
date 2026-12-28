@@ -181,7 +181,7 @@ pub(crate) fn tick(on_light: bool, palette: &SagePalette) -> Icon {
     let color = if on_light {
         palette.text_inverse
     } else {
-        palette.success
+        palette.accent_text
     };
     tinted_icon(IconName::Check, 14.0, color).flex_shrink_0()
 }

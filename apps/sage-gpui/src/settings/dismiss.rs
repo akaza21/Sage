@@ -1,4 +1,4 @@
-use gpui::{App, Context};
+use gpui::{App, Context, Window};
 
 use super::SettingsView;
 use super::nav::{SettingsSection, sections_matching};
@@ -15,12 +15,27 @@ impl SettingsView {
             .or_else(|| listed.first().copied())
     }
 
-    pub(crate) fn close_innermost_open_part(&mut self, cx: &mut Context<Self>) -> bool {
-        let closed = self.confirm_delete.take().is_some() || self.close_open_part(cx);
+    pub(crate) fn close_innermost_open_part(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let closed = self.confirm_delete.take().is_some()
+            || self.close_open_part(cx)
+            || self.clear_search(window, cx);
         if closed {
             cx.notify();
         }
         closed
+    }
+
+    fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let is_searching = !self.search_input.read(cx).value().is_empty();
+        if is_searching {
+            self.search_input
+                .update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        is_searching
     }
 
     fn close_open_part(&mut self, cx: &App) -> bool {

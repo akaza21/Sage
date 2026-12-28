@@ -153,6 +153,48 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Long pastes reach the terminal whole. Before, a paste over 64 KB was cut off and could leave the terminal stuck.
 - The terminal keeps all lines of long output, up to its 10,000 lines. Before, thousands of lines could be missing in the middle. A command that prints without end no longer freezes Sage.
 - The terminal shows accents that are stored apart from their letter, follows slow scrolling on a touchpad, and passes on `Ctrl+/` and `Ctrl+_`. Find marks stay with their own terminal.
+- On a narrow window with large text, all filters of the board on the Threads page are visible.
+- A result that arrives while the Inbox on Now is full comes next. Before, it went behind all older ones.
+- The line that names a missing answer stands beside the buttons of a question, so they no longer move. On Now, the same notice shows once.
+- Opening or closing "Worked for", a command group or a list of files keeps the row under the pointer. Before, at the end of a chat, a second click could land on something else.
+- `Alt+Left` and `Alt+Right` in the browser go back and forward on the page. Before, they left the chat.
+- `Ctrl/Cmd` with `+`, `-` and `0` zoom the page in the browser.
+- A web address that cannot be reached keeps Sage's error page when you zoom, and a click beside the address goes into the address bar.
+- Back returns to a chat you started from an empty Agent page.
+- A card on the board that is dropped where it cannot go disappears at once.
+- `Escape` clears the search in Settings before it closes Settings. A double click on Peek opens it instead of opening and closing it.
+- The notice after you switch an agent off names the agent and says that its chats keep it.
+- Closing a browser tab that a link opened closes it. Before, a tab with "This site can't be reached" could take its place.
+- `Ctrl+W` closes a browser tab that a link just opened, without a click in the page first.
+- A thread that you stopped is called Interrupted in Threads, Now and the sidebar, and no longer waits in the Inbox for a review.
+- A thread whose last turn ended without an answer says how it ended. Before, Threads and Now showed the answer of an older turn.
+- After saving or closing a comment, `Ask Sage`, `Escape` on a selection, and closing Find in chat, the next letters go into the message box. Before, they were lost.
+- A question with choices and a text field marks what will be sent, in a chat and on Now: your own words take the mark off a choice, and after picking a choice the words stay in the field, dimmed, and are not sent.
+- Now hides the numbers of the answers while you write in its message box, where a number is only text.
+- Archived chats in Settings > Data go by their plain names, as everywhere else.
+- Lines of a list no longer jump to heading size while an answer is written.
+- Very long answers with links, TOML, JSON or HTML in them scroll and type as fast as other long answers.
+- A comment on a very large selection no longer slows down scrolling and typing while its card is open.
+- Live command output in UTF-16 no longer gets extra spaces, and a long answer that holds a zero character appears as steadily as any other.
+- The tooltip of a changed file that Sage cannot open no longer says that the file is outside the project when it is not.
+- Archive works on the only thread of a project too. The project stays, without a thread, and Undo and Restore bring the thread back. Before, a technical message appeared.
+- Threads shows the question an agent asks. Before, some agents only got "Answer the agent's questions".
+- Archived threads are listed newest first.
+- On Now, an answer that goes on after its first line ends with "…". Up next leaves more room for the thread's name, and the agent marks stand in one line.
+- On the Threads board in a window about 1000 wide, the number beside "All" is no longer cut off. A selected row keeps its color under the pointer.
+- When a project, a folder or a thread can't be added because Sage or the project is full, the message says so in plain words and what to do.
+- A message that you write after clearing a waiting one, and taking its picture out last, goes to the end of the queue. Before, it took the place of the cleared one.
+- While an agent works, the button for `/access` and `/permissions` says that the turn must finish first. Before, it promised to run at once.
+- `Show all` stands once on a request card that does not fit, not twice.
+- An agent that is updated within a few seconds after Sage read its version shows the new version. Before, Sage could keep the old one.
+- On Linux, Sage opens under X11 when the Wayland display it was told about does not answer. When no display answers, or the window cannot open because of the graphics driver, it says so in plain words and ends.
+- On Linux and macOS, other users of the computer can no longer open Sage's profile folder and its databases. An existing profile is closed to them at the next start.
+- When Sage cannot start and could not write its log, the message no longer names a log file that is not there.
+- The MCP servers of an agent in Settings > Harnesses > Configure update by themselves when the agent reports a change.
+- Overview says that the Git status could not be checked when a project's folders cannot be read. Before, "Checking Git status…" could stay.
+- `Delete CSV file` in Settings > Passwords goes away when the imported file is no longer where it was.
+- The setup window shows that the voice model is ready as soon as its download ends, and no longer offers to download it again.
+- Trying to open more terminals than allowed shows one message, not a new one each time.
 - A command that prints a zero character, as some Windows programs do, no longer cuts off the agent. The output is shown without it.
 - Opening a chat at the moment its agent starts no longer fails now and then with "durable data is corrupt".
 - When an agent ends before it can take your message, the error quotes what the agent wrote about it, shortened and without secrets. Before, it only said that the agent could not start.
@@ -246,7 +288,12 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A second click on an answer to an agent, such as `Deny`, does nothing. Before, it said `Your answer wasn't sent` although the first click had worked.
 - A picture an agent reads from the project shows once under its turn. Before, it counted as two.
 - Under a turn in which an agent looked at many pictures, the first 16 show and the line says how many there were. Before, about half of them showed, and nothing said that more were left out.
-- A site opened beside a new chat stays there when you send the first message or choose a project for the chat.
+- A site opened beside a new chat stays there when you send the first message or choose a project for the chat, also when it opens while the chat starts, and it comes along when New Chat returns to an empty chat.
+- A web page that keeps itself busy for more than 10 seconds while it loads is shown once it is free, and no longer as a site that can't be reached. The same goes for Back, Forward, and Reload. These show Stop from the first moment, and a second Reload no longer reports a restarted browser.
+- A permission question about a file always names the file, also outside the project. Before, some agents' questions said only "Edit file?".
+- A folded message with several quotes shows a line of each quote, its comment, and what you wrote below them.
+- The Agent level says why a fifth terminal of a project does not open. Shortcuts no longer change what is behind the first setup. An agent you added has the same letter in the chat list and in its chat.
+- A web page that stays after Back, Forward, or Reload, because nothing new came, shows its next question at once. For 20 seconds Sage answered them unseen.
 - `Save link as…` in the browser always asks where to save, also when Sage is set to save downloads without asking. With asking on, a program you decided to keep asks too.
 - The reason why a message was not sent shows once, above the message box. The pop-up shows only when that chat is not on screen.
 - An OpenCode chat remembers its earlier messages after a restart of Sage. If the conversation was deleted in OpenCode, the chat goes on with a new one and says so.

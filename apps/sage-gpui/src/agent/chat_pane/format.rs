@@ -12,6 +12,9 @@ use sage_domain::resource::ResourceRef;
 
 const MAX_COLLAPSED_PROMPT_LINES: usize = 6;
 const MAX_COLLAPSED_PROMPT_CHARS: usize = 420;
+const MAX_LINES_WITH_QUOTES: usize = 9;
+const MAX_OWN_LINES: usize = 3;
+const MAX_QUOTED_LINE_CHARS: usize = 80;
 const MAX_TURN_FILE_CHANGES: usize = 32;
 const MAX_PROCEED_STEPS: usize = 16;
 const MAX_PROCEED_STEP_CHARS: usize = 180;
@@ -85,7 +88,48 @@ pub fn format_relative_clock(ts_ms: i64) -> String {
 }
 
 /// What a long prompt shows until it is opened, and whether something was left out.
-pub(super) fn clamp_prompt_preview(text: &str) -> (String, bool) {
+pub fn clamp_prompt_preview(text: &str) -> (String, bool) {
+    let (start, is_cut) = clamp_lines(text);
+    let quotes = is_cut.then(|| quotes_and_own_words(text)).flatten();
+    (quotes.unwrap_or(start), is_cut)
+}
+
+/// One line of every quote with its comment, and the start of what was written below them.
+fn quotes_and_own_words(text: &str) -> Option<String> {
+    let is_quote = |line: &str| line.starts_with("> ");
+    let mut lines: Vec<String> = Vec::new();
+    let mut own_words = None;
+    for line in text.lines().filter(|line| !line.trim().is_empty()) {
+        if is_quote(line) {
+            let next = lines.len() + 1;
+            own_words = Some(next);
+            if let Some(first) = lines.last_mut().filter(|last| is_quote(last)) {
+                own_words = Some(next - 1);
+                if !first.ends_with('…') {
+                    first.push('…');
+                }
+                continue;
+            }
+        } else if line.starts_with("Comment: ") && own_words == Some(lines.len()) {
+            own_words = Some(lines.len() + 1);
+        }
+        lines.push(clip_chars(line, MAX_QUOTED_LINE_CHARS, "…"));
+    }
+    let own_words = lines.split_off(own_words?);
+    let own_words = first_of(own_words, MAX_OWN_LINES);
+    let quotes = first_of(lines, MAX_LINES_WITH_QUOTES - own_words.len());
+    Some([quotes, own_words].concat().join("\n"))
+}
+
+fn first_of(mut lines: Vec<String>, most: usize) -> Vec<String> {
+    if lines.len() > most {
+        lines.truncate(most - 1);
+        lines.push("…".to_owned());
+    }
+    lines
+}
+
+fn clamp_lines(text: &str) -> (String, bool) {
     let mut left = MAX_COLLAPSED_PROMPT_CHARS;
     let mut lines = Vec::new();
     for (nth, line) in text.lines().enumerate() {
@@ -126,20 +170,24 @@ pub(super) fn file_to_open(location: &SafeResourceLocation) -> Option<ResourceRe
     }
 }
 
+pub(super) fn is_outside_project(location: &SafeResourceLocation) -> bool {
+    use UnavailableResourceReason::{Foreign, Missing};
+    matches!(
+        location,
+        SafeResourceLocation::Unavailable {
+            reason: Foreign | Missing,
+            display_resource: None,
+            ..
+        }
+    )
+}
+
 /// What a row calls the file, and a note when Sage does not open it.
 pub fn changed_file_name(change: &FileChangeProjection) -> (&str, Option<&str>) {
     if let Some(file) = change.resource.named() {
         return (file.relative_path.as_str(), None);
     }
-    use UnavailableResourceReason::{Foreign, Missing};
-    let is_outside = matches!(
-        &change.resource,
-        SafeResourceLocation::Unavailable {
-            reason: Foreign | Missing,
-            ..
-        }
-    );
-    let (note, unnamed) = if is_outside {
+    let (note, unnamed) = if is_outside_project(&change.resource) {
         ("outside the project", "File outside the project")
     } else {
         ("cannot be opened here", "File that cannot be opened here")

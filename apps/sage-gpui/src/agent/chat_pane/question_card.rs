@@ -13,7 +13,9 @@ use sage_acp_protocol::permissions::PermissionDecision;
 
 use super::ChatPane;
 pub use super::approval::build_user_input_answers;
-use super::approval::resolve_permission_clearing;
+use super::approval::{
+    choice_replaces_text, resolve_permission_clearing, text_replaces_choice, texts_to_send,
+};
 use super::approval_ui::{pending_question, pending_question_for_chat, render_question_url_row};
 use super::request_answers::{Offer, one_step_question};
 use super::request_frame::{
@@ -32,7 +34,7 @@ impl ChatPane {
         let Some((req, target)) = self.drawn_request(cx).and_then(pending_question) else {
             return false;
         };
-        let texts = self.question_texts(cx);
+        let texts = self.question_texts(&req, cx);
         match build_user_input_answers(&req, &self.question_choices, &texts) {
             Ok(answers) => {
                 if let Some(url) = &req.url
@@ -58,11 +60,14 @@ impl ChatPane {
         true
     }
 
-    pub(super) fn question_texts(&self, cx: &App) -> HashMap<String, String> {
-        self.question_inputs
-            .iter()
-            .map(|(id, input)| (id.clone(), input.read(cx).value().to_string()))
-            .collect()
+    pub(super) fn question_texts(
+        &self,
+        request: &UserInputRequest,
+        cx: &App,
+    ) -> HashMap<String, String> {
+        let typed = self.question_inputs.iter();
+        let typed = typed.map(|(id, input)| (id.clone(), input.read(cx).value().to_string()));
+        texts_to_send(request, &self.question_choices, typed.collect())
     }
 
     pub(super) fn sync_question_inputs(
@@ -91,9 +96,13 @@ impl ChatPane {
                 }
                 input
             });
-            let sub = cx.subscribe_in(&inp, window, |this, _, ev: &InputEvent, win, cx| match ev {
+            let (id, replaces) = (q.id.as_str().to_owned(), text_replaces_choice(q));
+            let sub = cx.subscribe_in(&inp, window, move |this, typed, ev, win, cx| match ev {
                 InputEvent::Change => {
                     this.answering.missing_answer = None;
+                    if replaces && !typed.read(cx).value().trim().is_empty() {
+                        this.question_choices.remove(&id);
+                    }
                     cx.notify();
                 }
                 InputEvent::PressEnter { .. } => {
@@ -204,7 +213,12 @@ pub(super) fn render_question_card(
             .role(Role::Alert)
             .into_any_element()
     });
-    let actions = action_row(field.or(beside), dismiss, submit, sending, palette);
+    let leading = field.or(beside);
+    let (beside, missing) = match leading {
+        None => (missing.map(|missing| div().child(missing)), None),
+        leading => (leading, missing),
+    };
+    let actions = action_row(beside, dismiss, submit, sending, palette);
     RequestFrame {
         selector: "perm-card-question",
         question,
@@ -283,5 +297,10 @@ fn render_one_of_several(
         .when(question.options.is_some(), |column| {
             column.child(answer_row().children(options))
         })
-        .children(input.map(|input| h_flex().child(text_field(input, question.secret, palette))))
+        .children(input.map(|input| {
+            let unsent = choice_replaces_text(question, &pane_ref.question_choices);
+            h_flex()
+                .when(unsent, |field| field.opacity(0.5))
+                .child(text_field(input, question.secret, palette))
+        }))
 }

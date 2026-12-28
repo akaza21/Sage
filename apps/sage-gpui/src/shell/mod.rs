@@ -371,7 +371,16 @@ impl Render for WorkbenchView {
             .map(|root| {
                 STATE_COMMANDS.iter().fold(root, |root, (action, change)| {
                     let state = self.state.clone();
-                    root.on_boxed_action(*action, move |_, _, cx| state.update(cx, *change))
+                    root.on_boxed_action(*action, move |_, _, cx| {
+                        state.update(cx, |state, cx| {
+                            if state
+                                .overlay
+                                .is_none_or(crate::state::ActiveOverlay::is_in_notch)
+                            {
+                                change(state, cx);
+                            }
+                        });
+                    })
                 })
             })
             .child(titlebar::render_titlebar(

@@ -49,6 +49,12 @@ pub(super) enum InboxItem {
     Result(ThreadRow),
 }
 
+fn opening_line(text: &str) -> String {
+    let line = first_line(text);
+    let goes_on = text.trim().contains('\n') && !line.ends_with('…');
+    format!("{line}{}", if goes_on { " …" } else { "" })
+}
+
 impl InboxItem {
     pub(super) fn key(&self) -> &str {
         match self {
@@ -202,7 +208,7 @@ impl NowModel {
                 ) {
                     _ if status == Status::Running && !started => "Starting…".to_owned(),
                     (Some(send_error), _) => send_error.clone(),
-                    (None, Some(result)) => first_line(&result.text),
+                    (None, Some(result)) => opening_line(&result.text),
                     _ if status == Status::Running => "Working".to_owned(),
                     _ if error.is_some() => "The latest result could not be read.".to_owned(),
                     _ => String::new(),

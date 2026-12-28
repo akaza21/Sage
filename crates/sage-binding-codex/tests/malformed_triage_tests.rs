@@ -304,19 +304,18 @@ fn zero_characters_never_end_a_session_or_reach_shown_text() {
         json!({"item":{"type":"commandExecution","id":"cmd","command":"ls","status":status,
             "aggregatedOutput":output}})
     };
-    let output =
-        "a\0b T\0O\0K\0E\0N\0=\0a\0b\0c\0d\0 file\0ghp_abcdefghijklmnopqrstuvwxyz0123456789\0x\n";
+    let output = "a\0b T\0O\0K\0E\0N\0=\0a\0b\0c\0d\0 file\0ghp_abcdefghijklmnopqrstuvwxyz0123456789\0x c\0 \0 \0d\0\n";
     for (method, params, shown) in [
         ("item/started", command("inProgress", ""), ""),
         (
             "item/commandExecution/outputDelta",
             json!({"itemId":"cmd","delta":output}),
-            "a b [redacted] file [redacted] x",
+            "a b [redacted] file [redacted] x c  d",
         ),
         (
             "item/completed",
             command("completed", output),
-            "a b [redacted] file [redacted] x",
+            "a b [redacted] file [redacted] x c  d",
         ),
         (
             "item/agentMessage/delta",

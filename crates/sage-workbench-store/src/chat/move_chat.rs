@@ -147,7 +147,8 @@ fn move_one_chat_in(
         .unwrap_or(false);
     if target_is_full {
         return Err(AppError::ResourceLimit(format!(
-            "Target Project has reached its {MAX_CHATS_PER_PROJECT}-Chat limit"
+            "That project is full. It can hold {MAX_CHATS_PER_PROJECT} threads, archived ones \
+             included. Delete one there, then try again."
         )));
     }
     let now = now_millis();

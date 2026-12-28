@@ -213,6 +213,9 @@ impl WorkbenchState {
             HostEvent::HarnessRefreshFinished { error } if host_id.is_local() => {
                 self.finish_harness_refresh(error, cx);
             }
+            HostEvent::McpServersChanged if host_id.is_local() => {
+                self.async_refresh.mcp_servers_rev += 1;
+            }
             HostEvent::RepoStateChanged { project_id: None } => {}
             HostEvent::RepoStateChanged {
                 project_id: Some(pid),

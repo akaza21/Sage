@@ -37,7 +37,8 @@ pub(super) fn render_reply_author(
     agent: &HarnessDefinition,
     palette: &SagePalette,
 ) -> impl IntoElement + use<> {
-    let mark = HarnessMark::from_harness(agent.brand, &agent.name, Some(&agent.id));
+    let binding = agent.binding_id.as_ref().unwrap_or(&agent.id);
+    let mark = HarnessMark::from_harness(agent.brand, &agent.name, Some(binding));
     let selector = format!("reply-author-{}", agent.name);
     h_flex()
         .debug_selector(move || selector)
@@ -115,7 +116,7 @@ pub(super) fn render_turn(
         let (id, text) = (item.id.as_str(), text.as_str());
         let hl = pane_ref.highlight_for(at, ctx.active_find, ctx.find_query);
         let (marks, color) = (ctx.annotation_marks, palette.text_body);
-        let answer = pane_ref.render_answer_text("md", (id, text), hl, marks, color, palette);
+        let answer = pane_ref.render_answer_text("md", (item, text), hl, marks, color, palette);
         let copy = copy_button(
             format!("copy-a-{slot_tag}-{id}"),
             "Copy response",

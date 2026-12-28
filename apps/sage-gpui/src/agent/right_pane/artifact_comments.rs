@@ -90,7 +90,7 @@ impl AgentRightPane {
                 footer: format!("{} · Click to open in Comments", mark_meta(&i)),
                 occurrence: occurrence_from_anchor(&i.anchor),
                 id: i.id,
-                quote: i.quote,
+                quote: Arc::new(i.quote),
                 comment: i.comment,
                 spans_parts: false,
             })

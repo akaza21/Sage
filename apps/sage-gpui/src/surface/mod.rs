@@ -236,9 +236,10 @@ impl SurfaceView {
         }
     }
 
-    pub(crate) fn close_open_settings_part(&self, cx: &mut App) -> bool {
-        self.settings
-            .update(cx, |settings, cx| settings.close_innermost_open_part(cx))
+    pub(crate) fn close_open_settings_part(&self, window: &mut Window, cx: &mut App) -> bool {
+        self.settings.update(cx, |settings, cx| {
+            settings.close_innermost_open_part(window, cx)
+        })
     }
 }
 

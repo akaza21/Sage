@@ -26,7 +26,8 @@ use sage_acp_protocol::intent::{
     ToolCategory,
 };
 use sage_acp_protocol::lifecycle::{
-    Residency, ServerRequestState, SessionState, ToolState, TurnState, TurnTerminalReason,
+    ItemLifecycle, Residency, ServerRequestState, SessionState, ToolState, TurnState,
+    TurnTerminalReason,
 };
 use sage_acp_protocol::permissions::PermissionDecision;
 use sage_acp_protocol::scheduler::RuntimeOwner;
@@ -64,6 +65,32 @@ fn line_breaks_are_kept_and_code_and_tables_stay_as_written() {
     assert_eq!(preprocess_chat_markdown("1\n2\n3"), "1  \n2  \n3");
     let code_and_table = "```text\n+---+\n| a |\n```\n\n| Flag | Value |\n| --- | --- |\n| a | 1 |";
     assert_eq!(preprocess_chat_markdown(code_and_table), code_and_table);
+}
+
+#[gpui::test]
+fn the_line_above_a_list_keeps_its_size_while_the_next_entry_arrives(cx: &mut TestAppContext) {
+    let mut height = |text: &str, lifecycle| {
+        let (_folder, rt, mut page) = empty_chat();
+        let said = vec![(None, says(TextRole::Assistant, text))];
+        let mut running = turn(&page, 1, TurnState::Running, said);
+        let mut item = running.items.as_slice()[0].clone();
+        item.lifecycle = lifecycle;
+        running.items = BoundedVec::new("items", vec![item]).unwrap();
+        page.turns = BoundedVec::new("turns", vec![running]).unwrap();
+        let (_, vcx) = show_chat(cx, rt, page);
+        vcx.debug_bounds("md-primary-item-1-0").unwrap().size.height
+    };
+    let list = "- one\n- two";
+    let shown = height(list, ItemLifecycle::Started);
+    for underline in ["\n  -", "\n  --", "\n  ="] {
+        let text = format!("{list}{underline}");
+        assert_eq!(
+            height(&text, ItemLifecycle::Started),
+            shown,
+            "{underline:?}"
+        );
+    }
+    assert!(height("- one\n- two\n  ---", ItemLifecycle::Completed) > shown);
 }
 
 #[gpui::test]
@@ -1845,8 +1872,8 @@ fn a_long_answer_draws_only_what_is_near_and_still_reads_and_copies_as_one(
 ) {
     let (_folder, rt, mut page) = empty_chat();
     let section = |nth| {
-        let code = "```rust\nlet a = 1;\n\nlet b = 2;\n```";
-        let words = "Some words about it. ".repeat(12);
+        let code = "```rust\nlet a = 1;\n\n[b]: x\nlet b = 2;\n```";
+        let words = format!("[x] {}", "Some words about it. ".repeat(12));
         format!("## Section {nth}\n\n{words}\n\n- one\n- two\n\n### Code\n\n{code}\n\n{words}\n\n")
     };
     let sections: String = (1..=40).map(section).collect();
@@ -1855,7 +1882,7 @@ fn a_long_answer_draws_only_what_is_near_and_still_reads_and_copies_as_one(
         let said = vec![(None, says(TextRole::Assistant, &text))];
         turn(&page, ordinal, TurnState::Completed, said)
     };
-    let drawn_as_one = answer(1, "[x]");
+    let drawn_as_one = answer(1, "[x]: https://example.com\n\n(x)");
     let answers = vec![answer(2, "(x)"), drawn_as_one];
     page.turns = BoundedVec::new("turns", answers).unwrap();
     let (state, vcx) = show_chat(cx, rt, page);
@@ -2016,7 +2043,8 @@ fn a_quick_drag_quotes_all_the_words_and_knows_which_ones_they_are(cx: &mut Test
     let said = vec![(None, says(TextRole::Assistant, answer))];
     let answered = turn(&page, 1, TurnState::Completed, said);
     page.turns = BoundedVec::new("turns", vec![answered]).unwrap();
-    let (_state, vcx) = show_chat(cx, rt, page);
+    let chat = page.chat_id.as_str().to_owned();
+    let (state, vcx) = show_chat(cx, rt, page);
     let text = vcx.debug_bounds("md-primary-item-1-0").unwrap();
     let mut quoted = Vec::new();
     for y in (4..f32::from(text.size.height) as i32).step_by(6) {
@@ -2047,6 +2075,39 @@ fn a_quick_drag_quotes_all_the_words_and_knows_which_ones_they_are(cx: &mut Test
     quoted.dedup();
     let places = [0, 2, 3, 1].map(|nth| ("Made both files.".to_owned(), Some(nth)));
     assert_eq!(quoted, places);
+
+    let typed = |vcx: &mut VisualTestContext, text: &str| {
+        settle(vcx);
+        vcx.simulate_input(text);
+        settle(vcx);
+        state.read_with(vcx, |s, _| s.composer_drafts.get(&chat).cloned())
+    };
+    vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
+    vcx.simulate_keystrokes("escape");
+    settle(vcx);
+    assert!(vcx.debug_bounds("chat-primary-sel-comment").is_none());
+    assert_eq!(typed(vcx, "why").as_deref(), Some("why"));
+    vcx.simulate_mouse_down(
+        text.origin + point(px(1.0), px(4.0)),
+        gpui::MouseButton::Left,
+        Modifiers::none(),
+    );
+    vcx.simulate_mouse_move(
+        text.origin + point(px(400.0), px(4.0)),
+        Some(gpui::MouseButton::Left),
+        Modifiers::none(),
+    );
+    settle(vcx);
+    vcx.simulate_mouse_up(
+        text.origin + point(px(400.0), px(4.0)),
+        gpui::MouseButton::Left,
+        Modifiers::none(),
+    );
+    settle(vcx);
+    click(vcx, "chat-primary-sel-comment");
+    vcx.simulate_input("a note");
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(typed(vcx, " so").as_deref(), Some("why so"));
 }
 
 #[gpui::test]
@@ -3031,12 +3092,17 @@ fn commands_and_tools_named_in_any_language_are_shown(cx: &mut TestAppContext) {
             output_summary: None,
         };
         let said = vec![(None, says(TextRole::User, "Go on")), (None, tool)];
-        let shown = turn(&page, 1, TurnState::Completed, said);
-        page.turns = BoundedVec::new("turns", vec![shown]).unwrap();
+        let shown = turn(&page, 2, TurnState::Completed, said);
+        let long = says(TextRole::Assistant, &"A line\n\n".repeat(60));
+        let older = turn(&page, 1, TurnState::Completed, vec![(None, long)]);
+        page.turns = BoundedVec::new("turns", vec![shown, older]).unwrap();
         let (_, vcx) = show_chat(cx, rt, page);
-        click(vcx, "turn-work-hdr:closed:Worked for 3s · 1 action");
+        let closed = "turn-work-hdr:closed:Worked for 3s · 1 action";
+        let before = vcx.debug_bounds(closed).unwrap();
+        click(vcx, closed);
+        settle(vcx);
         let opened = vcx.debug_bounds("turn-work-hdr:open:Worked for 3s · 1 action");
-        assert!(opened.is_some());
+        assert_eq!(opened, Some(before), "the header stays under the pointer");
     }
 }
 
@@ -3391,6 +3457,12 @@ fn the_button_says_whether_the_agent_reads_the_message_now_or_later(cx: &mut Tes
         ("busy", true, "/hi", "Queue: sends after the agent's answer"),
         ("busy", true, "/plan", "Run: a command of Sage, at once"),
         ("busy", true, "/model", "Run: a command of Sage, at once"),
+        (
+            "busy",
+            true,
+            "/access",
+            "Wait for the current turn to finish before changing access mode.",
+        ),
         ("busy", false, "hi", "Queue: sends after the agent's answer"),
         ("asks", true, "hi", "Send: declines the open request first"),
         (

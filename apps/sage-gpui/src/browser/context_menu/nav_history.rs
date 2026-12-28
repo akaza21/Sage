@@ -83,8 +83,6 @@ impl BrowserPane {
     ) {
         self.nav_history_menu = None;
         crate::popover::PopoverDismissRegistry::unregister("browser-nav-history", cx);
-        self.nav.loading = true;
-        self.sync_tab_meta(cx);
         self.submit_nav_cmd(WorkerCommand::GoToHistoryEntry(entry_id), cx);
     }
 }

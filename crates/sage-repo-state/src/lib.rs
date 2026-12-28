@@ -51,6 +51,9 @@ pub enum RepoStateEvent {
         project_id: String,
         generation: u64,
     },
+    GitUnavailable {
+        project_id: String,
+    },
     /// Files changed while the watch leaves Git alone.
     FilesChanged {
         project_id: String,

@@ -48,6 +48,10 @@ pub fn marked_icon_button(
     mark: impl IntoElement,
     label: impl Into<SharedString>,
 ) -> Stateful<Div> {
+    icon_square(id, mark).labeled(label)
+}
+
+pub(crate) fn icon_square(id: impl Into<ElementId>, mark: impl IntoElement) -> Stateful<Div> {
     let id = id.into();
     let selector = id.clone();
     div()
@@ -61,7 +65,6 @@ pub fn marked_icon_button(
         .justify_center()
         .cursor_pointer()
         .child(mark)
-        .labeled(label)
 }
 
 /// Compact ghost `gpui-component` icon button with a paired tooltip + accessible name.

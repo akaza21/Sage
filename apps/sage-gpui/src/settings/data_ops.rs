@@ -14,6 +14,7 @@ use super::rows::{
 };
 use super::ui::{action_button, card_row};
 use crate::agent::{archived_place, confirm_delete_label, deleted_message};
+use crate::shell::display_chat_title;
 use crate::theme::SagePalette;
 use crate::ui::toast;
 
@@ -40,7 +41,7 @@ pub(super) fn render_archived_chats_card(
             project_id: id.to_owned(),
             project_name: name.to_owned(),
             chat_id: chat.id.clone(),
-            title: chat.title.clone(),
+            title: display_chat_title(&chat.title),
             other_chats: chat.other_chats,
         };
         chats.iter().map(row).collect()

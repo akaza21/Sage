@@ -223,7 +223,7 @@ impl ThreadsPage {
             return div().into_any_element();
         };
         let palette = self.state.read(cx).palette();
-        let key = lane.key.clone();
+        let (key, dropped_on) = (lane.key.clone(), lane.key.clone());
         let offline = match &lane.key {
             LaneKey::Host(host_id) if lane.offline_cached => Some(ComputerStatus::of_host(
                 self.state.read(cx),
@@ -238,14 +238,17 @@ impl ThreadsPage {
             .w(px(width))
             .h_full()
             .rounded(px(12.0))
-            .can_drop(move |dragged, _, _| {
-                dragged
-                    .downcast_ref::<DraggedCard>()
-                    .is_some_and(|card| card.to == key)
+            .drag_over::<DraggedCard>(move |style, card, _, _| {
+                if card.to == key {
+                    style.bg(palette.accent_surface)
+                } else {
+                    style
+                }
             })
-            .drag_over::<DraggedCard>(move |style, _, _, _| style.bg(palette.accent_surface))
-            .on_drop(cx.listener(|this, card: &DraggedCard, _, cx| {
-                this.move_card(&card.thread_id, &card.to, cx);
+            .on_drop(cx.listener(move |this, card: &DraggedCard, _, cx| {
+                if card.to == dropped_on {
+                    this.move_card(&card.thread_id, &card.to, cx);
+                }
             }))
             .child(
                 h_flex()

@@ -353,12 +353,14 @@ async fn run(inner: Arc<Inner>, project_id: String) {
         };
         entry.phase = rerun.map_or(Phase::Idle, Phase::Queued);
         drop(entries);
-        if let Some(generation) = generation {
-            inner.emit(RepoStateEvent::GitChanged {
-                project_id: project_id.clone(),
+        let project_id = project_id.clone();
+        inner.emit(match generation {
+            Some(generation) => RepoStateEvent::GitChanged {
+                project_id,
                 generation,
-            });
-        }
+            },
+            None => RepoStateEvent::GitUnavailable { project_id },
+        });
         if rerun.is_none() {
             return;
         }

@@ -23,7 +23,7 @@ use super::links::RemoteOsc7Scanner;
 use super::pty::{PtyClient, ShellAccess, SpawnedShell, spawn_shell};
 use super::registry::{TerminalCapacityError, TerminalSlot};
 use super::{TerminalDock, TerminalStatus, is_terminal_visible_in_ui};
-use crate::ui::{copy_and_toast, toast};
+use crate::ui::copy_and_toast;
 
 const PAUSE_FOR_DRAWING: Duration = Duration::from_millis(4);
 const SHELL_READY_PAUSE: Duration = Duration::from_millis(350);
@@ -148,6 +148,16 @@ impl TerminalDock {
         self.status = Some(TerminalStatus::Error(limit.message().to_owned()));
     }
 
+    pub(super) fn say_limit_once(&self, limit: TerminalCapacityError, cx: &mut Context<Self>) {
+        self.state.update(cx, |state, cx| {
+            let mut said = state.message_list.messages.iter();
+            if let Some(id) = said.find_map(|it| (it.message == limit.message()).then_some(it.id)) {
+                state.forget_message(id, cx);
+            }
+            state.push_toast(limit.message(), false);
+        });
+    }
+
     pub(super) fn spawn_shell(
         &mut self,
         chosen_shell: Option<String>,
@@ -172,10 +182,7 @@ impl TerminalDock {
             Ok(tab_id) => tab_id,
             Err(limit) => {
                 self.refuse(limit, true);
-                self.state.update(cx, |state, _| {
-                    state.toasts.retain(|told| told.message != limit.message());
-                });
-                return toast(&self.state, limit.message(), false, cx);
+                return self.say_limit_once(limit, cx);
             }
         };
         let state = self.state.read(cx);

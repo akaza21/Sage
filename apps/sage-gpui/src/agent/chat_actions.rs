@@ -61,7 +61,10 @@ pub(crate) fn toggle_pin_chat(state: &Entity<WorkbenchState>, pid: &str, cid: &s
                 s.flip_listed_pin(cid);
                 s.reload_bootstrap();
             }
-            Err(err) => s.push_toast(format!("Pin failed: {err}"), true),
+            Err(err) => s.push_toast(
+                format!("Could not pin the thread: {}", err.public_message()),
+                true,
+            ),
         }
         cx.notify();
     });
@@ -95,7 +98,10 @@ pub(crate) fn archive_chat_with_undo(
         state.update(cx, |s, cx| {
             match archived {
                 Err(err) => {
-                    s.push_toast(format!("Archive failed. {}", err.public_message()), true);
+                    s.push_toast(
+                        format!("Could not archive the thread: {}", err.public_message()),
+                        true,
+                    );
                 }
                 Ok(archived) => {
                     for chat_id in &archived {
@@ -197,7 +203,10 @@ pub(crate) fn delete_archived_chat_confirmed(
                     }
                     Err(err) => {
                         s.reread_threads(host_id, cx);
-                        s.push_toast(format!("Delete failed: {err}"), true);
+                        s.push_toast(
+                            format!("Could not delete the thread: {}", err.public_message()),
+                            true,
+                        );
                     }
                 }
                 cx.notify();

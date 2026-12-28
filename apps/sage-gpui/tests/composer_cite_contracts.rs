@@ -6,9 +6,11 @@ use sage_gpui::agent::annotations::{
     AnnotationComposerCallbacks, AnnotationComposerView, SelectionSource, TextSelectionAnchor,
     stage_annotations_feedback_in_composer,
 };
+use sage_gpui::agent::transcript_format::clamp_prompt_preview;
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::state::{
     CitationSource, ComposerCitationMeta, MAX_CONTEXT_CHIPS, WorkbenchState, compose_prompt,
+    format_citation_payload,
 };
 use sage_test_support::TestTempDir;
 
@@ -35,6 +37,24 @@ fn selection(source: SelectionSource) -> TextSelectionAnchor {
         anchor_x: 200.0,
         anchor_y: 180.0,
     }
+}
+
+#[test]
+fn a_folded_message_shows_every_quote_and_what_you_wrote() {
+    let chips = ["one", "two", "three"].map(|name| {
+        let quote = format!("{name} {}\nmore", "long ".repeat(60));
+        citation(name, &quote, Some(&format!("About {name}")))
+    });
+    let quotes = chips.each_ref().map(format_citation_payload).join("\n\n");
+    let own = "Fix all three.\nThen\nrun\nthe\ntests.";
+    let (shown, is_cut) = clamp_prompt_preview(&format!("{quotes}\n\n{own}"));
+    let lines: Vec<&str> = shown.lines().collect();
+    assert!(is_cut && lines.len() == 9, "{shown}");
+    for (nth, name) in ["one", "two", "three"].into_iter().enumerate() {
+        assert!(lines[2 * nth].starts_with(&format!("> {name} long")));
+        assert_eq!(lines[2 * nth + 1], format!("Comment: About {name}"));
+    }
+    assert_eq!(lines[6..], ["Fix all three.", "Then", "…"]);
 }
 
 #[gpui::test]

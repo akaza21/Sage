@@ -113,7 +113,6 @@ impl BrowserPane {
             self.take_keyboard(window, cx);
         }
         self.navigate_live_or_fallback(normalized, cx);
-        self.sync_tab_meta(cx);
     }
 
     pub(crate) fn take_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -290,8 +289,9 @@ impl BrowserPane {
         self.exit_comment_mode(cx);
         if let Some(worker) = &self.worker {
             worker.leave_page();
-            let _ = self.bump_nav_seq();
+            (self.nav.loading, self.opening_seq) = (true, Some(self.bump_nav_seq()));
             self.send_worker(cmd);
+            self.sync_tab_meta(cx);
         }
         cx.notify();
     }

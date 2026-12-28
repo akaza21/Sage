@@ -41,7 +41,7 @@ See [docs/architecture.md](docs/architecture.md) and [docs/specs/gpui-ui-design.
 - Platform native build prerequisites:
   - **Windows**: Microsoft C++ Build Tools & Windows SDK
   - **macOS**: Xcode Command Line Tools (`macOS 11+`)
-  - **Linux**: X11/Wayland development headers, Vulkan/OpenGL drivers, and ALSA (`libasound2-dev` for voice capture). The normal build commands below include both X11 and Wayland; Sage uses Wayland when the session offers it. The packages are listed in [`desktop-packages.yml`](.github/workflows/desktop-packages.yml). The Linux archive holds only the program, so the computer that runs it needs `libxcb`, `libxkbcommon` and `libxkbcommon-x11`.
+  - **Linux**: X11/Wayland development headers, Vulkan/OpenGL drivers, and ALSA (`libasound2-dev` for voice capture). The normal build commands below include both X11 and Wayland; Sage uses Wayland when the session offers it and X11 otherwise. The packages are listed in [`desktop-packages.yml`](.github/workflows/desktop-packages.yml). The Linux archive holds only the program, so the computer that runs it needs `libxcb`, `libxkbcommon` and `libxkbcommon-x11`.
 
 Install and sign in to at least one supported local agent CLI (for example `claude`, `codex`, `agy`, `opencode`, or `pi`) to run live agent turns.
 

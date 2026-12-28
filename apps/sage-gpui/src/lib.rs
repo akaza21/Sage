@@ -20,6 +20,8 @@ pub mod chips;
 pub mod editor;
 pub mod file_actions;
 pub mod file_icons;
+#[cfg(target_os = "linux")]
+pub mod linux_display;
 pub mod loading;
 pub mod logging;
 pub mod mermaid;

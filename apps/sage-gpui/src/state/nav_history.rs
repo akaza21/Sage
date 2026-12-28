@@ -50,10 +50,16 @@ impl WorkbenchState {
         if self.nav_replaying || self.nav_history.get(self.nav_cursor) == Some(&entry) {
             return;
         }
-        if self.nav_cursor + 1 < self.nav_history.len() {
-            self.nav_history.truncate(self.nav_cursor + 1);
+        let opens_first_chat = matches!(
+            (self.nav_history.get(self.nav_cursor), &entry),
+            (Some(NavHistoryEntry::Agent { host_id: blank }), NavHistoryEntry::AgentChat { host_id, .. })
+                if blank == host_id
+        );
+        self.nav_history
+            .truncate(self.nav_cursor + usize::from(!opens_first_chat));
+        if self.nav_history.last() != Some(&entry) {
+            self.nav_history.push(entry);
         }
-        self.nav_history.push(entry);
         if self.nav_history.len() > MAX_NAV_HISTORY {
             self.nav_history.remove(0);
         }

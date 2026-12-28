@@ -59,6 +59,7 @@ fn host_replaced_by_newer(event: &HostEvent) -> Option<[Option<String>; 2]> {
         HostEvent::Resync
         | HostEvent::HarnessesUpdated
         | HostEvent::CommandsChanged
+        | HostEvent::McpServersChanged
         | HostEvent::PinnedAppsChanged
         | HostEvent::QuotaUpdated(_)
         | HostEvent::RemotePortsChanged { .. } => Some([None, None]),
@@ -104,6 +105,7 @@ fn replaced_by_newer(event: &BackendEvent) -> Option<[Option<String>; 2]> {
         BackendEvent::Resync
         | BackendEvent::HarnessesUpdated
         | BackendEvent::CommandsChanged
+        | BackendEvent::McpServersChanged
         | BackendEvent::PinnedAppsChanged
         | BackendEvent::QuotaUpdated(_)
         | BackendEvent::VoiceProgress(_) => Some([None, None]),

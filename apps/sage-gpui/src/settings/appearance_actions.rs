@@ -91,7 +91,12 @@ impl SettingsView {
         cx.notify();
     }
 
-    pub(super) fn toggle_harness_enabled(&mut self, harness_id: String, cx: &mut Context<Self>) {
+    pub(super) fn toggle_harness_enabled(
+        &mut self,
+        harness_id: String,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) {
         let next_enabled = !self.ui_appearance.is_harness_enabled(&harness_id);
         let result = self.state.update(cx, |s, cx| {
             s.set_harness_enabled(&harness_id, next_enabled, cx)
@@ -101,12 +106,12 @@ impl SettingsView {
             Ok(disabled) => {
                 self.ui_appearance.disabled_harnesses = disabled;
                 if next_enabled {
-                    format!("Enabled {harness_id} for chats.")
+                    format!("{name} is in the agent menu again.")
                 } else {
-                    format!("Hidden {harness_id} from quick selector.")
+                    format!("{name} is hidden from the agent menu. Chats that use it keep it.")
                 }
             }
-            Err(err) => format!("Could not update harness visibility: {err}"),
+            Err(err) => format!("Could not show or hide {name}: {err}"),
         };
         toast(&self.state, message, is_error, cx);
         cx.notify();
