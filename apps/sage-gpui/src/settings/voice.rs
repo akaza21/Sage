@@ -67,7 +67,9 @@ pub(super) fn render_voice(
     );
     let note = match is_unsupported {
         true => "Offline speech is not available on this platform.",
-        false => "Verified offline downloads. Uses no memory until you start dictation.",
+        false => {
+            "Downloads are verified, and no memory is used until you start dictation. Speed and accuracy were measured on a 4-core computer without a graphics card, and yours may differ."
+        }
     };
     let note = muted_text(px(12.0), note, palette)
         .flex_1()
@@ -169,7 +171,7 @@ pub(super) fn download_progress(voice: &VoiceUiState) -> (f32, String) {
         return (0.05, format!("Downloading {file}…"));
     };
     let (done, total, percent) = (format_mb(done), format_mb(total), ratio * 100.0);
-    let label = format!("{file} · {done} / {total} ({percent:.0}%)");
+    let label = format!("{done} of {total} ({percent:.0}%)");
     (ratio, label)
 }
 

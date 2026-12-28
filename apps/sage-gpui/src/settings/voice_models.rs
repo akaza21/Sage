@@ -58,6 +58,14 @@ fn render_model_row(
         let bar = utilization_bar(ratio, palette.text_muted, palette);
         v_flex().gap(px(6.0)).child(label).child(bar)
     });
+    let origin = format!(
+        "{} by {} · {} languages · {}",
+        model.full_name,
+        model.maker,
+        model.languages.len(),
+        format_mb(model.total_bytes())
+    );
+    let languages = format!("Languages: {}.", model.languages.join(", "));
     let files = status.filter(|_| progress.is_none()).and_then(files_text);
 
     card_row()
@@ -66,7 +74,9 @@ fn render_model_row(
             title,
             model_buttons(view, model, status, is_in_use, palette, cx),
         ))
-        .child(muted_text(px(12.0), model.summary, palette))
+        .child(muted_text(px(12.0), origin, palette).text_color(palette.text_secondary))
+        .child(muted_text(px(12.0), model.measured, palette))
+        .child(muted_text(px(12.0), languages, palette))
         .children(
             files
                 .map(|text| muted_text(px(12.0), text, palette).text_color(palette.text_secondary)),
@@ -79,10 +89,9 @@ fn files_text(status: &VoiceModelStatus) -> Option<String> {
         true => "In your model folder",
         false => "On this computer",
     };
-    let size = format_mb(status.model.total_bytes());
     let missing = format_mb(status.download_bytes);
     if status.is_ready {
-        Some(format!("{place} ({size})"))
+        Some(format!("{place}."))
     } else if status.has_all_files {
         Some(format!(
             "{place}. Sage still needs its speech engine ({missing})."

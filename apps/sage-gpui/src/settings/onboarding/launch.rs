@@ -86,8 +86,10 @@ impl OnboardingView {
         let title = icon_title(IconName::Mic, "Offline Voice Dictation", palette)
             .child(status_badge(badge, bg, fg).py(px(1.5)));
         let detail = format!(
-            "{} speech model ({size}). Dictate directly into the composer with zero cloud audio; you can download later in Settings, Voice.",
-            RECOMMENDED_VOICE_MODEL.name
+            "{} by {} ({size}), for {} languages. Dictate directly into the composer with zero cloud audio; you can download later in Settings, Voice.",
+            RECOMMENDED_VOICE_MODEL.name,
+            RECOMMENDED_VOICE_MODEL.maker,
+            RECOMMENDED_VOICE_MODEL.languages.len()
         );
         linear_card(palette).child(
             card_row()
