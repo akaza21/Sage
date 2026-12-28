@@ -9,6 +9,7 @@ use sage_acp_protocol::session_config::{ConfigId, ConfigMutation, ConfigValue, S
 use sage_acp_service::{AdmittedBindingRecord, BindingProjectRoot};
 use sage_acp_store::{AcpChatPage, SessionProjection};
 use sage_core::error::{AppError, AppResult};
+use sage_domain::harness::{HarnessUnavailableReason, SIGN_IN_CLOSED_TO_SSH};
 use sage_host_protocol::event::HostEvent;
 use sage_project::ProjectRootAcquisitionError;
 
@@ -188,13 +189,18 @@ pub(crate) fn format_activation_error(
     let raw_error = format!("{err:?}");
     let lowered = raw_error.to_ascii_lowercase();
     let quotes_agent = matches!(err, sage_acp_service::CodexSessionError::AgentEnded { .. });
+    let harness = engine.harness_of(binding_id);
+    if harness.as_ref().and_then(|h| h.unavailable_reason)
+        == Some(HarnessUnavailableReason::SignInClosedToSsh)
+    {
+        return AppError::InvalidRequest(SIGN_IN_CLOSED_TO_SSH.to_owned());
+    }
     let looks_like_auth = ["auth", "sign", "login"]
         .iter()
         .any(|word| lowered.contains(word));
     if !quotes_agent
-        && let Some((name, sign_in)) = engine
-            .harness_of(binding_id)
-            .and_then(|h| h.sign_in.map(|sign_in| (h.name, sign_in)))
+        && let Some((name, sign_in)) =
+            harness.and_then(|h| h.sign_in.map(|sign_in| (h.name, sign_in)))
         && (looks_like_auth
             || sign_in
                 .offered_methods

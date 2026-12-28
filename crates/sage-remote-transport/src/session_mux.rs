@@ -260,7 +260,7 @@ impl RemoteHostSession {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
             if map.len() >= MAX_IN_FLIGHT_RPCS {
-                return Err(HostRpcError::CapacityExceeded {
+                return Err(HostRpcError::HostBusy {
                     message: format!("max {MAX_IN_FLIGHT_RPCS} in-flight RPCs exceeded"),
                 });
             }

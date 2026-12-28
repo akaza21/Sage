@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -86,6 +87,7 @@ pub(crate) struct RemoteHostClientState {
     pub(crate) connecting: Mutex<HashMap<String, (Uuid, oneshot::Sender<()>)>>,
     pub(crate) root_paths_cache: Mutex<RemoteRootPathsCache>,
     pub(crate) repo_snapshots: Mutex<RemoteRepoSnapshotsCache>,
+    pub(crate) repo_generation: AtomicU64,
     pub(crate) project_hosts: Mutex<HashMap<String, HostInstanceId>>,
     pub(crate) refreshing_repos: Mutex<HashSet<(HostInstanceId, String)>>,
     pub(crate) sign_in: Arc<SignInDesk>,
@@ -105,6 +107,7 @@ impl RemoteHostClientState {
             connecting: Mutex::default(),
             root_paths_cache: Mutex::new(HashMap::new()),
             repo_snapshots: Mutex::new(HashMap::new()),
+            repo_generation: AtomicU64::new(1),
             project_hosts: Mutex::new(HashMap::new()),
             refreshing_repos: Mutex::new(HashSet::new()),
             sign_in: SignInDesk::new(events),
@@ -174,6 +177,7 @@ pub(crate) struct RemoteConnector {
     pub(crate) pinned_tailnet: Option<String>,
     pub(crate) computer: String,
     pub(crate) sign_in: Arc<SignInDesk>,
+    pub(crate) may_ask_person: AtomicBool,
     pub(crate) on_stage: Arc<dyn Fn(BootstrapStage) + Send + Sync>,
     pub(crate) last_route: Mutex<Option<RouteKind>>,
 }
@@ -181,7 +185,7 @@ pub(crate) struct RemoteConnector {
 async fn dial_route(
     c: &RemoteConnector,
     route: RouteKind,
-    may_ask: bool,
+    signs_in: bool,
 ) -> Result<WireTransportStream, TransportError> {
     match &route {
         RouteKind::TailscaleServeWss { url } => {
@@ -222,7 +226,8 @@ async fn dial_route(
                 connect_timeout_secs: c.timeout,
                 use_askpass: false,
             };
-            let prompts = may_ask.then(|| c.sign_in.prompts_for(target, &c.computer));
+            let may_ask = signs_in && c.may_ask_person.load(Ordering::Acquire);
+            let prompts = signs_in.then(|| c.sign_in.prompts_for(target, &c.computer, may_ask));
             let master = Arc::new(
                 SshControlMaster::connect(
                     target.clone(),
@@ -241,7 +246,7 @@ async fn dial_route(
                 None,
                 move |os, arch| find_local_helper(&profile_dir, exe_ref.as_deref(), os, arch),
                 &mut |stage| {
-                    if may_ask {
+                    if signs_in {
                         (c.on_stage)(stage);
                     }
                 },
@@ -273,13 +278,17 @@ impl TransportConnector for RemoteConnector {
             for route in ordered {
                 match dial_route(self, route, true).await {
                     Ok(s) => {
+                        self.may_ask_person.store(true, Ordering::Release);
                         *lock(&self.last_route) = Some(s.route.clone());
                         return Ok(s);
                     }
                     Err(TransportError::Connect(e)) if e.needs_a_person() => {
                         return Err(TransportError::Connect(e));
                     }
-                    Err(e @ TransportError::HelperInTheWay(_)) => return Err(e),
+                    Err(e @ TransportError::HelperInTheWay(_)) => {
+                        self.may_ask_person.store(false, Ordering::Release);
+                        return Err(e);
+                    }
                     Err(e) => last_err = Some(e),
                 }
             }
@@ -372,7 +381,7 @@ pub(crate) const NOT_CONNECTED: &str =
     "The remote computer is not connected. Connect it, then try again.";
 
 pub(crate) fn map_rpc_err(err: HostRpcError) -> AppError {
-    AppError::InvalidRequest(match err {
+    AppError::ComputerDidNotAnswer(match err {
         HostRpcError::Disconnected { message } if message == CONNECTION_LOST => {
             "The connection was cut before the remote computer answered. Check if it did what you asked, then try again."
                 .into()
@@ -389,8 +398,10 @@ pub(crate) fn map_rpc_err(err: HostRpcError) -> AppError {
             "The remote computer runs a different version of Sage. Update Sage on both, then try again."
                 .into()
         }
-        HostRpcError::InvalidRequest { message } => message,
-        other => other.to_string(),
+        HostRpcError::InvalidRequest { message } | HostRpcError::CapacityExceeded { message } => {
+            return AppError::InvalidRequest(message);
+        }
+        other => return AppError::InvalidRequest(other.to_string()),
     })
 }
 

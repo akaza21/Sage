@@ -315,6 +315,7 @@ pub fn format_unavailable_reason(reason: HarnessUnavailableReason) -> &'static s
         HarnessUnavailableReason::CandidateInvalid => {
             "Executable path failed local security validation."
         }
+        HarnessUnavailableReason::SignInClosedToSsh => sage_domain::harness::SIGN_IN_CLOSED_TO_SSH,
         HarnessUnavailableReason::CapabilityProjectionUnavailable => {
             "Could not load protocol capabilities for this harness."
         }

@@ -67,6 +67,7 @@ pub(super) struct CodeDocument {
     pub(super) confirm_revert: bool,
     pub(super) is_deleted: bool,
     pub(super) unreadable: Option<String>,
+    pub(super) was_not_read: bool,
     pub(super) dirty: bool,
     pub(super) saving: bool,
     pub(super) next_save: Option<SaveReason>,
@@ -161,6 +162,7 @@ impl CodeDocument {
             confirm_revert: false,
             is_deleted: false,
             unreadable: None,
+            was_not_read: false,
             dirty: false,
             saving: false,
             next_save: None,
@@ -320,10 +322,6 @@ impl CodeDocument {
                 cx.notify();
             });
         }));
-    }
-
-    pub(super) const fn is_display_locked(&self) -> bool {
-        self.large_file.chunked_single_line || self.display_override.is_some()
     }
 
     pub(super) const fn is_edit_locked(&self) -> bool {

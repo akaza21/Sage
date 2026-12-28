@@ -107,7 +107,7 @@ impl CodeDocument {
                     .flatten();
                 let fast_unchanged =
                     matches!((prev_stat, current_stat), (Some(a), Some(b)) if a == b);
-                let mut unreadable = None;
+                let (mut unreadable, mut was_not_read) = (None, false);
                 let (stat, document, large_file, display_override, is_deleted) = if fast_unchanged {
                     (current_stat, None, None, None, false)
                 } else {
@@ -116,6 +116,7 @@ impl CodeDocument {
                         Ok((doc, stat)) => (Some(doc), stat.or(current_stat)),
                         Err(err) => {
                             unreadable = not_text(&err);
+                            was_not_read = matches!(err, AppError::ComputerDidNotAnswer(_));
                             (None, current_stat)
                         }
                     };
@@ -142,6 +143,7 @@ impl CodeDocument {
                     display_override,
                     is_deleted,
                     unreadable,
+                    was_not_read,
                     diff,
                 }
             },
@@ -162,6 +164,7 @@ impl CodeDocument {
                     return;
                 }
                 document.disk_stale = false;
+                document.was_not_read = matches!(on_disk, Err(AppError::ComputerDidNotAnswer(_)));
                 if let Err(err) = &on_disk
                     && let Some(reason) = not_text(err)
                 {
@@ -186,6 +189,11 @@ impl CodeDocument {
         ));
     }
 
+    pub(super) fn read_again(&mut self, cx: &mut Context<Self>) {
+        self.disk_stale = true;
+        cx.notify();
+    }
+
     fn is_clean_for_disk_reload(&self) -> bool {
         let blocked = self.dirty
             || self.loading
@@ -208,7 +216,8 @@ impl CodeDocument {
         }
         self.last_diff = outcome.diff;
         self.is_deleted = outcome.is_deleted;
-        if !outcome.fast_unchanged {
+        self.was_not_read = outcome.was_not_read;
+        if !outcome.fast_unchanged && !outcome.was_not_read {
             self.unreadable = outcome.unreadable;
         }
         if self.is_clean_for_disk_reload() {
