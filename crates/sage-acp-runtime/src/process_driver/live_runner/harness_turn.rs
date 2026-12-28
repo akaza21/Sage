@@ -1,11 +1,9 @@
 use std::sync::Weak;
 
 use crate::{
-    AdapterPumpError, CoordinatorError, HostError, JournalError, PreparedProcessWrite,
-    ProjectIntentAuthority, RuntimeHost, StartNotification,
+    AdapterPumpError, HostError, PreparedProcessWrite, ProjectIntentAuthority, RuntimeHost,
+    StartNotification,
 };
-use sage_acp_protocol::scheduler::SchedulerError;
-use sage_acp_store::StoreError;
 
 use super::{
     FirstTurnWorkerContext, FirstTurnWorkerRecovery, FirstTurnWorkerState, HarnessProcess,
@@ -14,7 +12,7 @@ use super::{
     failed,
 };
 use crate::process_driver::{
-    CompletedDriverParts, PrepareTurnError, PrepareTurnFailure, TurnStart,
+    CompletedDriverParts, TurnStart,
     live_worker::{RetainedRecoveryGuard, boxed, halted},
 };
 
@@ -59,7 +57,7 @@ async fn open<H: HarnessProcess, Auth: ProjectIntentAuthority>(
     .await
     {
         Ok(turn) => turn,
-        Err(failure) if refused(&failure) => {
+        Err(failure) if failure.nothing_recorded() => {
             tracing::info!(
                 activation_checkpoint = "live_runner.harness_turn.declined",
                 error = %failure.error,
@@ -192,22 +190,6 @@ async fn activate<H: HarnessProcess, Auth: ProjectIntentAuthority>(
         return Err(failed(FirstTurnWorkerState::Active(active)));
     }
     Ok((FirstTurnWorkerState::Active(active), Some(notification)))
-}
-
-fn refused<P>(failure: &PrepareTurnFailure<P>) -> bool {
-    failure.recovery.is_none()
-        && matches!(
-            &failure.error,
-            PrepareTurnError::Prepare(
-                CoordinatorError::Intent
-                    | CoordinatorError::Scheduler(SchedulerError::TurnCapacity)
-                    | CoordinatorError::Journal(JournalError::Store(
-                        StoreError::Capacity { .. }
-                            | StoreError::RepositoryBusy(_)
-                            | StoreError::Conflict("sessionEpoch")
-                    ))
-            )
-        )
 }
 
 pub(super) fn settle(pending: &mut Option<StartNotification>) -> Result<(), HostError> {

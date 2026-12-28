@@ -90,7 +90,8 @@ pub(super) fn render_switch_mode_row(
         let decided = plan_decision.filter(|state| *state != ServerRequestState::ResponseQueued);
         let decided = decided.map(RequestOutcome::of).or(match tool_state {
             Some(ToolState::Completed) => Some(RequestOutcome::Allowed),
-            Some(ToolState::Failed | ToolState::Cancelled) => Some(RequestOutcome::Declined),
+            Some(ToolState::Declined) => Some(RequestOutcome::Declined),
+            Some(ToolState::Cancelled) => Some(RequestOutcome::Cancelled),
             Some(ToolState::WaitingForApproval) => Some(RequestOutcome::Waiting),
             _ => None,
         });
@@ -99,6 +100,9 @@ pub(super) fn render_switch_mode_row(
             Some(RequestOutcome::Declined) => ("Declined", palette.text_muted),
             Some(RequestOutcome::Cancelled) => ("Cancelled", palette.text_muted),
             Some(RequestOutcome::Waiting) => ("Awaiting review", palette.accent_text),
+            None if tool_state == Some(ToolState::Failed) => {
+                ("Refused by the agent", palette.text_muted)
+            }
             None => ("Proposed plan", palette.text_muted),
         };
         let md_id = format!("plan-md-{id}");

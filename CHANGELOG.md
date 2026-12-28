@@ -136,6 +136,12 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A chat no longer ends with its 33rd subagent. Sage keeps the newest 128 of them to read, and the ones that still run.
+- An answer that ends just as Claude starts by itself to report a finished subagent no longer ends the agent and its background commands. Your next message arrives once.
+- Claude Code installed with npm starts on Linux and macOS, also on a remote host. Before, Sage said "Binary changed on disk".
+- Claude Code starts for the user root, also on a remote host. It allows no `Full access` there, so Sage does not offer it.
+- The text above a diagram stays where it is when the diagram arrives.
+- A plan that the agent itself refused says "Refused by the agent" and no longer "Declined".
 - When another program holds a changed file, the Editor says that it could not be read and offers `Try Again`. Before, it kept the old text without a word, also after the file was free.
 - `Ctrl+.` says so when no language server is ready for the file, instead of asking to try again.
 - Remote hosts: while Sage is trying to connect, the row says so and no longer names the earlier pause. After `Stop`, the notice has plain words.

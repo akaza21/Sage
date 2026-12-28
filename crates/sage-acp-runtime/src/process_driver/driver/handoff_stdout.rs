@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use crate::AdapterBatchJournal;
 
 use super::ProcessAdapterDriver;
@@ -9,9 +11,10 @@ impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> ProcessAdapte
     pub(crate) async fn read_handoff_stdout(
         &mut self,
         mailbox: &DriverMailbox,
+        patience: Duration,
     ) -> Result<bool, DriverError> {
         self.ensure_running()?;
-        if self.pending_exit.is_some() || self.pump.next_turn_started() {
+        if self.pending_exit.is_some() {
             return Ok(false);
         }
         let queued = mailbox
@@ -37,13 +40,11 @@ impl<H: HarnessProcess, J: AdapterBatchJournal, L: TreeLeaseOwner> ProcessAdapte
                 accepted = self.pump.drain_stdout_deferred(now_millis).await;
             }
         }
-        if read {
-            self.pump
-                .flush_deferred()
-                .await
-                .map_err(|error| self.pump_error(error))?;
+        let flushed = self.pump.flush_deferred().await;
+        if flushed.map_err(|error| self.pump_error(error))? || read {
             self.flush_all_ingress(now_millis, &mut progress).await?;
+            return Ok(true);
         }
-        Ok(read)
+        Ok(self.pump.awaits_rest_of_frame() && mailbox.wait_for_handoff_stdout(patience))
     }
 }

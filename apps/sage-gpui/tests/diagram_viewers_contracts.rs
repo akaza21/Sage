@@ -51,6 +51,16 @@ fn a_drawing_runs_no_script_and_opens_no_local_file() {
 }
 
 #[test]
+fn a_diagram_leaves_the_text_before_it_in_one_piece() {
+    let text = "## One\n\n```rust\none();\n```\n\n```rust\ntwo();\n```\n\n## Two\n\nWords\n\n";
+    let answer = format!("{text}```mermaid\nflowchart LR\nA --> B\n```\n");
+    assert_eq!(
+        split_mermaid_blocks(&answer)[0],
+        MarkdownSegment::Prose(text.into())
+    );
+}
+
+#[test]
 fn only_real_diagrams_are_drawn() {
     for text in [
         "+------+     +------+\n| Auth | --> | API  |\n+------+     +------+",

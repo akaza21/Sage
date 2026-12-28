@@ -15,6 +15,11 @@ pub(super) fn settle_next<H: HarnessProcess>(
         responder.respond(Err(HostError::RepositoryBusy(pause)));
         return FirstTurnWorkerState::Reusable(Box::new(failure.parts));
     }
+    if failure.nothing_recorded() {
+        tracing::info!(error = ?failure.error, "ACP worker refused a message before recording it");
+        responder.respond(Err(HostError::Intent));
+        return FirstTurnWorkerState::Reusable(Box::new(failure.parts));
+    }
     responder.respond(Err(HostError::RecoveryRequired));
     halted(
         "next-turn-prepare",
