@@ -31,7 +31,7 @@ pub(super) fn render_card_host_meta(
     palette: &SagePalette,
 ) -> AnyElement {
     h_flex()
-        .min_w(px(30.0))
+        .min_w(ui_px(if offline_cached { 82.0 } else { 30.0 }))
         .flex_shrink(HOST_GIVES_WAY)
         .gap(px(5.0))
         .items_center()

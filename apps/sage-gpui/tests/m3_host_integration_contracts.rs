@@ -1051,6 +1051,41 @@ fn replies_and_new_threads_keep_the_agents_of_each_computer(cx: &mut TestAppCont
 }
 
 #[gpui::test]
+fn a_chat_opened_before_the_sign_in_stays_open_after_it(cx: &mut TestAppContext) {
+    cx.background_executor.allow_parking();
+    let computers = two_computers(&[]);
+    let (rt, far, iid) = (&computers.rt, &computers.far, computers.iid);
+    let other_repo = computers.far_repo.with_file_name("used-last");
+    fs::create_dir_all(&other_repo).unwrap();
+    let used_last = far.create_project(&other_repo).unwrap().project.unwrap().id;
+    far.create_chat(&used_last).unwrap();
+    let mut snap = computers.snap.clone();
+    snap.bootstrap = far.bootstrap().unwrap();
+    assert_eq!(snap.bootstrap.project.as_ref().unwrap().id, used_last);
+
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    let assert_open = |s: &WorkbenchState, moment: &str| {
+        let project = s.active_project.as_ref().unwrap();
+        assert_eq!(project.id, computers.far_project, "{moment}");
+        assert_eq!(s.active_chat_id.as_ref(), Some(&computers.chat), "{moment}");
+    };
+    state.update(cx, |s, cx| {
+        s.refresh_host_registry();
+        s.cache_remote_bootstrap(iid, &snap.bootstrap);
+        s.switch_host(HostId::Remote(iid), cx);
+        s.select_chat_in_project(&computers.far_project, computers.chat.clone(), cx);
+        for moment in ["signed in", "connected again"] {
+            s.apply_remote_resync_snapshot(iid, snap.clone(), cx);
+            assert_open(s, moment);
+        }
+        s.switch_host(HostId::Local, cx);
+        s.apply_remote_resync_snapshot(iid, snap, cx);
+        s.switch_host(HostId::Remote(iid), cx);
+        assert_open(s, "back from this computer");
+    });
+}
+
+#[gpui::test]
 fn threads_of_this_computer_keep_their_state_beside_a_remote_one(cx: &mut TestAppContext) {
     cx.background_executor.allow_parking();
     let computers = two_computers(&[]);

@@ -169,37 +169,34 @@ impl ThreadsPage {
             }))
             .when(self.board.shown, |filters| {
                 let name = self.board.grouping.as_str();
-                let icon = AssetIcon::Columns2;
-                let button =
-                    render_menu_button("threads-grouping", icon, name.into(), layout, palette)
-                        .aria_label(format!("Columns: {name}"));
+                let (id, icon) = ("threads-grouping", AssetIcon::Columns2);
+                let button = render_menu_button(id, icon, name.into(), layout, palette)
+                    .aria_label(format!("Columns: {name}"));
                 filters.child(opens_menu(button, GROUPING, &self.grouping_button, cx))
             })
             .child({
                 let order = order_label(self.order);
+                let is_grouped = self.list_group_by_host && !self.board.shown;
                 let (name, label) = if self.has_pull_request {
                     let label = format!("Has pull request, sorted by {}", order.to_lowercase());
                     ("Has pull request", label)
-                } else if self.list_group_by_host && !self.board.shown {
+                } else if is_grouped {
                     let label = format!("Grouped by computer, sorted by {}", order.to_lowercase());
                     ("By computer", label)
                 } else {
                     (order, format!("Sorted by {}", order.to_lowercase()))
                 };
-                let icon = AssetIcon::ListFilter;
-                let button =
-                    render_menu_button("threads-order", icon, name.into(), layout, palette)
-                        .when(
-                            self.has_pull_request || (self.list_group_by_host && !self.board.shown),
-                            |button| button.text_color(palette.text_primary),
-                        )
-                        .aria_label(label);
+                let (id, icon) = ("threads-order", AssetIcon::ListFilter);
+                let button = render_menu_button(id, icon, name.into(), layout, palette)
+                    .when(self.has_pull_request || is_grouped, |button| {
+                        button.text_color(palette.text_primary)
+                    })
+                    .aria_label(label);
                 opens_menu(button, ORDER, &self.order_button, cx)
             })
             .child({
                 let name = self.table.project_name(&self.project);
-                let label = format!("Project: {name}");
-                let icon = AssetIcon::Folder;
+                let (icon, label) = (AssetIcon::Folder, format!("Project: {name}"));
                 let button = render_menu_button("threads-project", icon, name, layout, palette)
                     .when(self.project != ProjectFilter::All, |button| {
                         button.text_color(palette.text_primary)
@@ -209,7 +206,7 @@ impl ThreadsPage {
             })
             .when(has_hosts, |filters| {
                 let name = self.table.host_filter_name(&self.host);
-                let label = format!("Host: {name}");
+                let label = format!("Computer: {name}");
                 let icon = match self.host {
                     HostFilter::All => AssetIcon::Network,
                     HostFilter::Host(ref h) => host_icon_for(h),
