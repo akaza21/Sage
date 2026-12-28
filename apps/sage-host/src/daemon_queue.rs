@@ -48,6 +48,7 @@ pub(crate) struct DaemonState {
     pub(crate) shutdown_tx: watch::Sender<bool>,
     pub(crate) runs_in_app: bool,
     pub(crate) pairings_changed: watch::Sender<()>,
+    pub(crate) address_withdrawn: watch::Sender<()>,
 }
 
 impl DaemonState {
@@ -62,6 +63,7 @@ impl DaemonState {
             shutdown_tx: watch::Sender::new(false),
             runs_in_app,
             pairings_changed: watch::Sender::new(()),
+            address_withdrawn: watch::Sender::new(()),
         })
     }
 
@@ -286,6 +288,7 @@ fn is_coalescable(event: &HostEvent) -> bool {
             | HostEvent::RepoStateChanged { .. }
             | HostEvent::QuotaUpdated(_)
             | HostEvent::RemotePortsChanged { .. }
+            | HostEvent::ComputerLoad { .. }
             | HostEvent::Resync
     )
 }

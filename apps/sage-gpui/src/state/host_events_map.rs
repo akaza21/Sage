@@ -13,6 +13,7 @@ pub(super) fn is_host_only_event(event: &HostEvent) -> bool {
         event,
         HostEvent::OpenExternalUrl { .. }
             | HostEvent::RemotePortsChanged { .. }
+            | HostEvent::ComputerLoad { .. }
             | HostEvent::TerminalEnded { .. }
             | HostEvent::CloneProgress { .. }
             | HostEvent::BrowserMcpCommand { .. }

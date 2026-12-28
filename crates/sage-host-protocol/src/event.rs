@@ -295,6 +295,10 @@ pub enum HostEvent {
     RemotePortsChanged {
         ports: Vec<ListeningPort>,
     },
+    ComputerLoad {
+        is_low_on_memory: bool,
+        is_overloaded: bool,
+    },
     TerminalEnded {
         handle: u64,
     },

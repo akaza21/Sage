@@ -11,6 +11,7 @@ use gpui_component::{Icon, IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_core::time::now_millis;
 
+use super::host_filter::{HostChoice, HostFilter, HostFiltered};
 use super::page::{page_column, page_error, page_frame, page_note, row_text, threads_error};
 use super::page_keyboard::keep_keyboard;
 use super::row_details::RowDetails;
@@ -39,6 +40,7 @@ pub(super) struct RecentsPage {
     load_opened: Option<Task<()>>,
     details: HashMap<String, Rc<ThreadDetails>>,
     drawn_from: Option<(Inputs, u64)>,
+    host: HostChoice,
     list: RowList,
     loading: DelayedLoadTracker,
     _state_sub: Subscription,
@@ -71,6 +73,7 @@ impl RecentsPage {
             load_opened: None,
             details: HashMap::new(),
             drawn_from: None,
+            host: HostChoice::default(),
             list: RowList::new(cx),
             loading: DelayedLoadTracker::default(),
             _state_sub,
@@ -146,8 +149,8 @@ impl RecentsPage {
             Some(_) => state.thread_list().rows(),
             None => &[],
         };
-        let by_chat: HashMap<&str, &Arc<ThreadRow>> = rows
-            .iter()
+        let rows = || (rows.iter()).filter(|row| self.host.shown.shows(row.host_id));
+        let by_chat: HashMap<&str, &Arc<ThreadRow>> = rows()
             .flat_map(|row| row.chat_ids.iter().map(move |id| (id.as_str(), row)))
             .collect();
         let mut listed = HashSet::new();
@@ -156,13 +159,12 @@ impl RecentsPage {
             .iter()
             .flatten()
             .filter_map(|id| by_chat.get(id.as_str()).copied())
-            .chain(rows)
+            .chain(rows())
             .filter(|row| !row.thread.pinned && listed.insert(&row.thread.thread_id))
             .take(MAX_RECENT)
             .map(|row| Item::Thread(TableThread::new(state, row)))
             .collect();
-        let pinned: Vec<_> = rows
-            .iter()
+        let pinned: Vec<_> = rows()
             .filter(|row| row.thread.pinned)
             .map(|row| Item::Thread(TableThread::new(state, row)))
             .collect();
@@ -333,6 +335,20 @@ impl ListPage for RecentsPage {
     }
 }
 
+impl HostFiltered for RecentsPage {
+    const HOST_BUTTON: &str = "recents-host";
+
+    fn host_choice(&self) -> &HostChoice {
+        &self.host
+    }
+
+    fn show_host(&mut self, shown: HostFilter, cx: &mut Context<Self>) {
+        self.host.shown = shown;
+        self.rebuild(cx);
+        self.sync(cx);
+    }
+}
+
 impl Render for RecentsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.take_focus(window, cx);
@@ -355,7 +371,10 @@ impl Render for RecentsPage {
                 },
             ))
         } else if empty && self.load_opened.is_none() && threads.loaded() {
-            let line = "No threads yet. Start a chat and it shows up here.";
+            let line = match self.host.shown {
+                HostFilter::All => "No threads yet. Start a chat and it shows up here.",
+                HostFilter::Host(_) => "No threads on this computer.",
+            };
             Some(page_note(line, palette))
         } else if empty {
             Some(div().pt(px(26.0)).child(render_delayed_loading_box(
@@ -385,7 +404,9 @@ impl Render for RecentsPage {
             window,
             cx,
         );
-        page_frame("recents", "Recents", None::<Div>, palette)
+        let menu = menu.or_else(|| self.render_host_menu(window, cx));
+        let filter = self.render_host_button(false, cx);
+        page_frame("recents", "Recents", filter, palette)
             .on_key_down(cx.listener(Self::on_key_down))
             .on_mouse_down(MouseButton::Left, cx.listener(keep_keyboard))
             .children(notice.map(|notice| page_column(notice).flex_shrink_0()))

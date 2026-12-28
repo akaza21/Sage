@@ -31,6 +31,7 @@ pub struct ComputerStatus {
     pub color: Hsla,
     pub is_connecting: bool,
     pub is_connected: bool,
+    pub has_warning: bool,
     still_icon: Option<AssetIcon>,
 }
 
@@ -90,6 +91,7 @@ impl ComputerStatus {
             color,
             is_connecting: state.is_connecting(),
             is_connected: false,
+            has_warning: false,
             still_icon: icon,
         }
     }
@@ -100,6 +102,7 @@ impl ComputerStatus {
             color: palette.success,
             is_connecting: false,
             is_connected: true,
+            has_warning: false,
             still_icon: Some(AssetIcon::CircleCheck),
         }
     }
@@ -113,6 +116,29 @@ impl ComputerStatus {
             connection.unwrap_or(&HostConnectionState::Disconnected),
             palette,
         )
+        .warning_of_load(state, *host_id, palette)
+    }
+
+    pub fn warning_of_load(
+        mut self,
+        state: &WorkbenchState,
+        host_id: HostId,
+        palette: &SagePalette,
+    ) -> Self {
+        if let HostId::Remote(iid) = host_id
+            && self.is_connected
+            && let Some(warning) = state.hosts.load_warnings.get(&iid)
+        {
+            self.words = (*warning).to_owned();
+            self.color = palette.warning;
+            self.still_icon = Some(AssetIcon::TriangleAlert);
+            self.has_warning = true;
+        }
+        self
+    }
+
+    fn needs_words(&self) -> bool {
+        !self.is_connected || self.has_warning
     }
 
     /// The status with the computer's name, which carries the words unless it is connected.
@@ -123,10 +149,10 @@ impl ComputerStatus {
     ) -> (Self, String) {
         let status = Self::of_host(state, host_id, palette);
         let name = state.host_display_name(host_id);
-        let label = if state.is_host_connected(host_id) {
-            name
-        } else {
+        let label = if status.needs_words() {
             format!("{name} · {}", status.words)
+        } else {
+            name
         };
         (status, label)
     }
@@ -161,7 +187,7 @@ impl ComputerStatus {
             .flex_shrink_0()
             .gap(px(4.0))
             .child(self.mark(id))
-            .when(!self.is_connected, |row| {
+            .when(self.needs_words(), |row| {
                 let words = words(size, palette.text_secondary, self.words.clone());
                 row.child(words.min_w_0().truncate())
             })
@@ -202,6 +228,10 @@ pub fn saved_computers(state: &WorkbenchState, palette: &SagePalette) -> Vec<Sav
             .map(HostId::Remote);
         let connection = state.runtime.host_connection_state(&record.host_id);
         let status = ComputerStatus::of(&connection, palette);
+        let status = match host_id {
+            Some(host_id) => status.warning_of_load(state, host_id, palette),
+            None => status,
+        };
         let hint = match (&connection, host_id) {
             (HostConnectionState::Failed { .. }, _) => " · click to try again",
             (HostConnectionState::Disconnected, None) => " · click to connect",

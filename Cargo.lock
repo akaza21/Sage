@@ -6923,6 +6923,7 @@ dependencies = [
  "sage-host-protocol",
  "sage-host-runtime",
  "sage-remote-transport",
+ "sage-resource-monitor",
  "serde",
  "serde_json",
  "sha2 0.10.9",

@@ -14,7 +14,8 @@ use sage_host::pair::{
 use sage_host::share::SharedComputer;
 use sage_remote_transport::tailscale_serve::{publish, unpublish};
 use sage_workbench_store::SharingPreferences;
-use tokio::task::AbortHandle;
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
 
 use super::{BackendRuntime, RuntimeEvent};
 
@@ -38,7 +39,8 @@ pub(super) struct Sharing {
 struct Running {
     computer: Arc<SharedComputer>,
     https_port: Option<u16>,
-    route_keeper: AbortHandle,
+    leave_tailnet: oneshot::Sender<()>,
+    route_keeper: JoinHandle<()>,
 }
 
 impl BackendRuntime {
@@ -61,19 +63,25 @@ impl BackendRuntime {
         self.tokio_handle().spawn(async move {
             let mut running = runtime.inner.sharing.running.lock().await;
             let prefs = runtime.sharing_preferences();
-            let is_current = match &*running {
-                Some(running) => prefs.is_shared && running.https_port == prefs.https_port,
-                None => !prefs.is_shared,
-            };
-            if is_current {
-                return;
-            }
-            if let Some(old) = running.take() {
-                old.stop().await;
-            }
-            runtime.set_sharing_status(SharingStatus::default());
-            if prefs.is_shared {
-                *running = runtime.start_sharing(prefs.https_port).await;
+            match running.take() {
+                Some(current) if prefs.is_shared => {
+                    *running = Some(if current.https_port == prefs.https_port {
+                        current
+                    } else {
+                        let computer = Arc::clone(&current.computer);
+                        current.leave_tailnet().await;
+                        computer.disconnect_devices();
+                        runtime.publish_on(computer, prefs.https_port)
+                    });
+                }
+                Some(old) => {
+                    old.stop().await;
+                    runtime.set_sharing_status(SharingStatus::default());
+                }
+                None if prefs.is_shared => {
+                    *running = runtime.start_sharing(prefs.https_port).await;
+                }
+                None => runtime.set_sharing_status(SharingStatus::default()),
             }
         });
     }
@@ -91,16 +99,24 @@ impl BackendRuntime {
                 return None;
             }
         };
+        Some(self.publish_on(computer, https_port))
+    }
+
+    fn publish_on(&self, computer: Arc<SharedComputer>, https_port: Option<u16>) -> Running {
         self.set_sharing_status(SharingStatus {
             devices: self.read_paired_devices(),
             ..SharingStatus::default()
         });
-        let keeping = self.clone().keep_route(Arc::clone(&computer), https_port);
-        Some(Running {
+        let (leave_tailnet, leaving) = oneshot::channel();
+        let keeping = self
+            .clone()
+            .keep_route(Arc::clone(&computer), https_port, leaving);
+        Running {
             computer,
             https_port,
-            route_keeper: self.tokio_handle().spawn(keeping).abort_handle(),
-        })
+            leave_tailnet,
+            route_keeper: self.tokio_handle().spawn(keeping),
+        }
     }
 
     fn start_again_later(&self) {
@@ -114,7 +130,13 @@ impl BackendRuntime {
         });
     }
 
-    async fn keep_route(self, computer: Arc<SharedComputer>, https_port: Option<u16>) {
+    /// Removes the route once it is told to leave, and never while `tailscale` still adds it.
+    async fn keep_route(
+        self,
+        computer: Arc<SharedComputer>,
+        https_port: Option<u16>,
+        mut leaving: oneshot::Receiver<()>,
+    ) {
         let mut device_changes = computer.device_changes();
         loop {
             let (port, last_port) = (computer.local_port(), computer.last_local_port());
@@ -131,7 +153,15 @@ impl BackendRuntime {
                 problem,
                 devices: self.read_paired_devices(),
             });
-            let _ = tokio::time::timeout(ROUTE_CHECK_INTERVAL, device_changes.changed()).await;
+            tokio::select! {
+                _ = &mut leaving => break,
+                _ = tokio::time::timeout(ROUTE_CHECK_INTERVAL, device_changes.changed()) => {}
+            }
+        }
+        if let Some(https_port) = https_port
+            && let Err(error) = unpublish(computer.local_port(), https_port).await
+        {
+            tracing::info!(%error, "the tailnet address of this computer was not removed");
         }
     }
 
@@ -203,12 +233,12 @@ impl BackendRuntime {
 
 impl Running {
     async fn stop(self) {
-        self.route_keeper.abort();
-        self.computer.stop().await;
-        if let Some(https_port) = self.https_port
-            && let Err(error) = unpublish(self.computer.local_port(), https_port).await
-        {
-            tracing::info!(%error, "the tailnet address of this computer was not removed");
-        }
+        let computer = Arc::clone(&self.computer);
+        tokio::join!(computer.stop(), self.leave_tailnet());
+    }
+
+    async fn leave_tailnet(self) {
+        drop(self.leave_tailnet);
+        let _ = self.route_keeper.await;
     }
 }

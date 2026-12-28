@@ -1,4 +1,5 @@
 mod away;
+mod computer_filter;
 mod deck;
 mod inbox_card;
 mod model;
@@ -58,6 +59,7 @@ pub(super) struct NowPage {
     numbers_off: bool,
     is_composing: bool,
     host_popover_open: bool,
+    only_this_computer: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -113,6 +115,7 @@ impl NowPage {
             numbers_off: false,
             is_composing: false,
             host_popover_open: false,
+            only_this_computer: false,
             _subscriptions: subscriptions,
         };
         let composing = page.hide_numbers_while_composing(window, cx);
@@ -142,11 +145,12 @@ impl NowPage {
         let uncovered = before.as_ref().is_none_or(|before| before.covered) && !sig.covered;
         let look_changed = before.as_ref().is_none_or(|before| before.look != sig.look);
         let rail_changed = before.is_none_or(|before| before.rail_revision != sig.rail_revision);
+        let shown = self.shown(cx);
         self.state.update(cx, |s, cx| {
             if uncovered {
                 s.refresh_new_thread_defaults();
             }
-            let threads: Vec<_> = recent_threads(s)
+            let threads: Vec<_> = recent_threads(s, shown)
                 .into_iter()
                 .map(|(project, chat)| (project.to_owned(), chat.id.clone()))
                 .collect();
@@ -197,7 +201,11 @@ impl NowPage {
     }
 
     fn rebuild(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let model = NowModel::build(self.state.read(cx), self.read_marks.as_ref());
+        let model = NowModel::build(
+            self.state.read(cx),
+            self.shown(cx),
+            self.read_marks.as_ref(),
+        );
         if self.model == model {
             return;
         }
@@ -270,7 +278,8 @@ impl NowPage {
                     .text_color(palette.text_secondary)
                     .child(scope)
                     .child(div().w(px(1.0)).h(px(14.0)).bg(palette.hairline_strong))
-                    .child(host_pill),
+                    .child(host_pill)
+                    .children(self.render_only_this_computer(palette, cx)),
             )
     }
 

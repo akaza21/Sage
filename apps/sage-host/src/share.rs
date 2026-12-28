@@ -15,6 +15,7 @@ use crate::daemon::{
 };
 use crate::daemon_queue::DaemonState;
 use crate::ipc::{LocalListener, cleanup_listener_endpoint};
+use crate::load_watch::watch_load;
 use crate::pair::discard_pairing_codes;
 use crate::tailscale_listener::TailscaleLoopbackListener;
 
@@ -23,6 +24,7 @@ pub struct SharedComputer {
     local_addr: SocketAddr,
     last_addr: Option<SocketAddr>,
     event_pump: JoinHandle<()>,
+    load_watch: JoinHandle<()>,
     terminal_reaper: JoinHandle<()>,
     accepting: Mutex<Option<JoinHandle<()>>>,
 }
@@ -44,6 +46,7 @@ impl SharedComputer {
         write_tailscale_addr_file(&profile_dir, local_addr);
         let state = DaemonState::new(engine, true);
         let event_pump = spawn_event_pump(&state);
+        let load_watch = tokio::spawn(watch_load(Arc::clone(&state)));
         let terminal_reaper = tokio::spawn({
             let engine = Arc::clone(&state.engine);
             async move {
@@ -62,6 +65,7 @@ impl SharedComputer {
             local_addr,
             last_addr,
             event_pump,
+            load_watch,
             terminal_reaper,
             accepting: Mutex::new(Some(accepting)),
         })
@@ -85,10 +89,16 @@ impl SharedComputer {
         self.state.pairings_changed.send_replace(());
     }
 
+    /// Ends the connections of paired devices, and leaves those of SSH helpers alone.
+    pub fn disconnect_devices(&self) {
+        self.state.address_withdrawn.send_replace(());
+    }
+
     /// Ends every connection and the terminals opened over them, and frees the port and the socket.
     pub async fn stop(&self) {
         self.state.shutdown_tx.send_replace(true);
         self.event_pump.abort();
+        self.load_watch.abort();
         self.terminal_reaper.abort();
         let accepting = lock(&self.accepting).take();
         if let Some(accepting) = accepting {

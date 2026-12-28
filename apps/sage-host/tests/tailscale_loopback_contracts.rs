@@ -393,6 +393,17 @@ fn an_open_app_is_shared_until_the_device_is_removed() {
                 },
             )
         };
+        let ends = async |session: Arc<RemoteHostSession>| {
+            let ending = async {
+                let status = || session.call("laptop", HostRequest::HostStatus);
+                while status().await.is_ok() {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(5), ending)
+                .await
+                .expect("the open connection ends");
+        };
         let session = connect().await.unwrap();
         let status = session.call("laptop", HostRequest::HostStatus).await;
         assert!(matches!(status, Ok(HostResponse::HostStatus(_))));
@@ -401,18 +412,35 @@ fn an_open_app_is_shared_until_the_device_is_removed() {
                 .await
                 .is_err()
         );
+        let mut over_ssh = connect_local(&profile).await.unwrap();
+        let hello = WireFrame::Hello {
+            protocol_version: PROTOCOL_VERSION,
+            client_id: "desk".into(),
+            client_version: "0.1.0".into(),
+            client_capabilities: ClientCapabilities::default(),
+            last_event_log_id: None,
+            last_event_seq: 0,
+            auth_proof: None,
+        };
+        write_wire_frame(&mut over_ssh, &hello, true).await.unwrap();
+        shared.disconnect_devices();
+        ends(session).await;
+        let ask = WireFrame::RpcRequest {
+            req_id: 1,
+            lane: RpcLane::Control,
+            payload: HostRequest::HostStatus,
+        };
+        write_wire_frame(&mut over_ssh, &ask, true).await.unwrap();
+        let mut parts = FramePartAssembler::new(1 << 20);
+        while !matches!(
+            read_wire_frame(&mut over_ssh, &mut parts).await.unwrap(),
+            Some(WireFrame::RpcResponse { result: Ok(_), .. })
+        ) {}
 
+        let session = connect().await.unwrap();
         forget_paired_device(&profile, &devices[0].token_sha256).unwrap();
         shared.devices_changed();
-        let ending = async {
-            let status = || session.call("laptop", HostRequest::HostStatus);
-            while status().await.is_ok() {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        };
-        tokio::time::timeout(Duration::from_secs(5), ending)
-            .await
-            .expect("the open connection ends");
+        ends(session).await;
         assert!(connect().await.is_err());
 
         shared.stop().await;
