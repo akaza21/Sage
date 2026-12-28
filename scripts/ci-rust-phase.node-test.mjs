@@ -287,11 +287,35 @@ test("after merge and desktop packages build pure-Rust GPUI binaries cleanly", a
   assert.deepEqual(needs, ["rust", "packages"]);
 
   const pkgWorkflow = await packagesWorkflow();
-  assert.deepEqual(jobIds(pkgWorkflow), ["macos", "windows", "linux"]);
+  assert.deepEqual(jobIds(pkgWorkflow), [
+    "helpers",
+    "macos",
+    "windows",
+    "linux",
+  ]);
+  const helpers = jobBlock(pkgWorkflow, "helpers");
+  assert.match(
+    helpers,
+    /cargo build --release -p sage-host --bin sage-host --locked/,
+  );
+  assert.deepEqual(
+    [...helpers.matchAll(/- target: (\S+)/g)].map((match) => match[1]),
+    [
+      "linux-x86_64",
+      "linux-aarch64",
+      "macos-aarch64",
+      "macos-x86_64",
+      "windows-x86_64",
+    ],
+  );
   for (const osJob of ["macos", "windows", "linux"]) {
     assert.match(
       jobBlock(pkgWorkflow, osJob),
       /cargo build --release -p sage-gpui --bin sage-gpui --locked/,
+    );
+    assert.match(
+      jobBlock(pkgWorkflow, osJob),
+      /needs: helpers\n[\s\S]*path: work\/helpers\n/,
     );
   }
 });

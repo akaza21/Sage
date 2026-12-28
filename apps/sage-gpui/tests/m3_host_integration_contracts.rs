@@ -34,7 +34,7 @@ use sage_host_protocol::event::{
     BrowserCommandOwner, BrowserTabLifecycleAction, HostBrowserCommand, HostBrowserRequest,
     HostBrowserScope, HostEvent, HostEventEnvelope,
 };
-use sage_host_protocol::frame::{HostCapabilities, PROTOCOL_VERSION, WireFrame};
+use sage_host_protocol::frame::{HelperInTheWay, HostCapabilities, PROTOCOL_VERSION, WireFrame};
 use sage_host_protocol::id::{
     HostId, HostInstanceId, HostScoped, RemoteArch, RemoteOsKind, RemotePath, RemoteServerKind,
 };
@@ -65,7 +65,8 @@ use sage_gpui::state::{
     Comparison, EditorRailTab, MessageAction, NEW_THREAD_KEY, PendingSendTurn, PermissionTarget,
     RightPaneLens, SettingsSection, SurfacePage, WorkbenchState, validate_desktop_external_url,
 };
-use sage_gpui::ui::Status;
+use sage_gpui::theme::SagePalette;
+use sage_gpui::ui::{ComputerStatus, Status};
 
 fn temp_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("sage-m3-{tag}-{}", Uuid::new_v4()));
@@ -1593,19 +1594,21 @@ fn a_password_goes_to_the_computer_that_asks_and_never_into_a_chat(cx: &mut Test
     }
 }
 
-struct CancelledSignIn(MockRemoteConnector, AtomicUsize);
+struct FailsLater(MockRemoteConnector, AtomicUsize, fn() -> TransportError);
 
-impl TransportConnector for CancelledSignIn {
+impl TransportConnector for FailsLater {
     fn connect(&self) -> BoxFuture<'_, Result<WireTransportStream, TransportError>> {
         if self.1.fetch_add(1, Relaxed) == 0 {
             return self.0.connect();
         }
-        Box::pin(async { Err(HostConnectError::SignInCancelled.into()) })
+        Box::pin(std::future::ready(Err((self.2)())))
     }
 }
 
-#[test]
-fn a_new_try_replaces_the_failure_of_the_connection_before() {
+fn after_the_next_try_fails(
+    error: fn() -> TransportError,
+    is_shown: fn(&HostConnectionState) -> bool,
+) -> (TwoComputers, String) {
     let computers = two_computers(&[]);
     let (rt, iid) = (&computers.rt, computers.iid);
     let connector = MockRemoteConnector {
@@ -1617,7 +1620,7 @@ fn a_new_try_replaces_the_failure_of_the_connection_before() {
         failing_reads: Arc::default(),
         online: computers.online.clone(),
     };
-    let connector = Arc::new(CancelledSignIn(connector, AtomicUsize::new(0)));
+    let connector = Arc::new(FailsLater(connector, AtomicUsize::new(0), error));
     let saved = sample_record(iid, "Linux box");
     let id = saved.host_id.clone();
     rt.tokio_handle()
@@ -1625,15 +1628,32 @@ fn a_new_try_replaces_the_failure_of_the_connection_before() {
         .unwrap();
     computers.online.send_replace(false);
     let give_up = std::time::Instant::now() + Duration::from_secs(30);
-    while !matches!(
-        rt.host_connection_state(&id),
-        HostConnectionState::Failed { .. }
-    ) {
+    while !is_shown(&rt.host_connection_state(&id)) {
         assert!(std::time::Instant::now() < give_up);
         std::thread::sleep(Duration::from_millis(5));
     }
-    rt.mark_host_connecting(&id);
-    assert!(rt.host_connection_state(&id).is_connecting());
+    (computers, id)
+}
+
+#[test]
+fn a_new_try_replaces_the_failure_of_the_connection_before() {
+    let (computers, id) = after_the_next_try_fails(
+        || HostConnectError::SignInCancelled.into(),
+        |state| matches!(state, HostConnectionState::Failed { .. }),
+    );
+    computers.rt.mark_host_connecting(&id);
+    assert!(computers.rt.host_connection_state(&id).is_connecting());
+}
+
+#[test]
+fn a_computer_where_sage_is_open_says_so_while_sage_keeps_trying() {
+    after_the_next_try_fails(
+        || HelperInTheWay::AppOpen.into(),
+        |state| {
+            let status = ComputerStatus::of(state, &SagePalette::dark());
+            status.is_connecting && status.words == "Share or close Sage there to connect"
+        },
+    );
 }
 
 #[gpui::test]
@@ -1959,4 +1979,36 @@ fn a_ready_worktree_opens_on_the_computer_that_has_it(cx: &mut TestAppContext) {
         assert!(s.active_host_id().is_local());
     });
     assert_eq!(rt.bootstrap().unwrap().projects.len(), here + 1);
+}
+
+#[gpui::test]
+fn a_terminal_on_a_computer_that_was_disconnected_has_ended(cx: &mut TestAppContext) {
+    cx.background_executor.allow_parking();
+    cx.update(gpui_component::init);
+    let computers = two_computers(&[]);
+    let (rt, iid) = (computers.rt.clone(), computers.iid);
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    let (_view, vcx) =
+        cx.add_window_view(|window, cx| WorkbenchView::new(state.clone(), window, cx));
+    vcx.simulate_resize(size(px(1280.0), px(800.0)));
+    state.update(vcx, |s, cx| {
+        s.complete_onboarding(cx);
+        s.refresh_host_registry();
+        s.apply_remote_resync_snapshot(iid, computers.snap.clone(), cx);
+        s.switch_host(HostId::Remote(iid), cx);
+        s.set_window_mode(WorkbenchWindowMode::Editor, cx);
+        s.terminal_open = true;
+        cx.notify();
+    });
+    let mut wait_until_shown = |selector: &'static str| {
+        let give_up = std::time::Instant::now() + Duration::from_secs(60);
+        while vcx.debug_bounds(selector).is_none() {
+            assert!(std::time::Instant::now() < give_up, "no {selector}");
+            let_time_pass(vcx);
+            vcx.update(|w, cx| w.draw(cx).clear(cx));
+        }
+    };
+    wait_until_shown("term-tab-close-1");
+    rt.disconnect_remote_host(&iid.to_string()).unwrap();
+    wait_until_shown("term-process-exited");
 }

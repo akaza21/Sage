@@ -23,7 +23,8 @@ pub fn too_large_to_send(max_bytes: usize) -> String {
     format!("This is too large to send between the two computers. The limit is {limit} MB.")
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[serde(rename_all = "camelCase")]
 pub enum HelperInTheWay {
     #[error("Sage is still in use there")]
     InUse = 43,
@@ -37,13 +38,23 @@ pub enum HelperInTheWay {
     OldNotOurs,
     #[error("a newer version of Sage runs there. Update Sage here, then connect again")]
     Newer,
+    #[error(
+        "Sage is open on that computer. Turn on sharing there under Settings > Remote Hosts, or close it, then connect again"
+    )]
+    AppOpen,
 }
 
 impl HelperInTheWay {
     pub fn from_exit_code(code: i32) -> Option<Self> {
-        [Self::InUse, Self::OldInUse, Self::OldNotOurs, Self::Newer]
-            .into_iter()
-            .find(|known| *known as i32 == code)
+        [
+            Self::InUse,
+            Self::OldInUse,
+            Self::OldNotOurs,
+            Self::Newer,
+            Self::AppOpen,
+        ]
+        .into_iter()
+        .find(|known| *known as i32 == code)
     }
 }
 

@@ -20,7 +20,8 @@ use uuid::Uuid;
 
 use crate::TransportError;
 use crate::askpass::AskpassBroker;
-use crate::bootstrap::{RemoteBootstrapExecutor, RemoteExecFuture};
+use crate::bootstrap::{RemoteBootstrapExecutor, RemoteExecFuture, RemoteShell};
+use crate::bootstrap_windows::{as_powershell_input, powershell_command, reported_exit_code};
 use crate::sign_in::{SignInPrompts, free_while_asking, unless_cancelled, within};
 #[cfg(unix)]
 use crate::ssh_argv::build_control_exit_args;
@@ -257,35 +258,30 @@ impl SshControlMaster {
 
     async fn run_remote_command(
         &self,
+        shell: RemoteShell,
         script: &str,
-        stdin_bytes: Option<&[u8]>,
+        payload: Option<&[u8]>,
     ) -> Result<String, TransportError> {
-        let quoted_script;
-        let remote_cmd: Vec<&str> = if stdin_bytes.is_some() {
+        let command = match (shell, payload) {
+            (RemoteShell::PowerShell, _) => powershell_command(script),
             // Pass the upload script via `sh -c '...'` so stdin carries ONLY raw binary bytes.
             // Piping script + binary to `sh -s` fails on dash (Ubuntu/Debian), which buffers stdin
             // ahead and consumes the start of the binary before `cat` runs.
-            quoted_script = posix_single_quote(script);
-            vec!["sh", "-c", &quoted_script]
-        } else {
-            vec!["sh", "-s"]
+            (RemoteShell::Posix, Some(_)) => format!("sh -c {}", posix_single_quote(script)),
+            (RemoteShell::Posix, None) => "sh -s".to_owned(),
         };
-        let (mut cmd, _askpass) = self.child_command(&remote_cmd).await?;
+        let input = match (shell, payload) {
+            (RemoteShell::PowerShell, payload) => as_powershell_input(payload.unwrap_or_default()),
+            (RemoteShell::Posix, Some(payload)) => payload.to_vec(),
+            (RemoteShell::Posix, None) => format!("{script}\n").into_bytes(),
+        };
+        let (mut cmd, _askpass) = self.child_command(&[&command]).await?;
         let mut child = spawn_suspended_tokio(&mut cmd)?;
         let tree = ProcessTree::contain(&child)?;
 
         let stdin_writer = child.stdin.take().map(|mut stdin| {
-            let bytes = match stdin_bytes {
-                Some(payload) => payload.to_vec(),
-                None => {
-                    let mut buf = Vec::with_capacity(script.len() + 1);
-                    buf.extend_from_slice(script.as_bytes());
-                    buf.push(b'\n');
-                    buf
-                }
-            };
             tokio::spawn(async move {
-                let _ = stdin.write_all(&bytes).await;
+                let _ = stdin.write_all(&input).await;
                 let _ = stdin.shutdown().await;
             })
         });
@@ -297,7 +293,7 @@ impl SshControlMaster {
             );
         let err_task = tokio::spawn(async move { read_async_capped(stderr_pipe, 65_536).await });
 
-        let timeout = if stdin_bytes.is_some() {
+        let timeout = if payload.is_some() {
             SSH_UPLOAD_TIMEOUT
         } else {
             SSH_EXEC_TIMEOUT
@@ -321,36 +317,44 @@ impl SshControlMaster {
             });
             return Err(unless_cancelled(prompts, TransportError::Connect(err)));
         }
-        if status.code() == Some(42) {
+        let stdout = String::from_utf8_lossy(&out_bytes).into_owned();
+        let code = reported_exit_code(&stdout).or(status.code());
+        if code == Some(42) {
             return Err(TransportError::Connect(
                 HostConnectError::BinaryVerifyFailed,
             ));
         }
-        if let Some(in_the_way) = status.code().and_then(HelperInTheWay::from_exit_code) {
+        if let Some(in_the_way) = code.and_then(HelperInTheWay::from_exit_code) {
             return Err(in_the_way.into());
         }
-        if !status.success() {
+        if code != Some(0) {
             return Err(TransportError::Bootstrap {
                 stage: BootstrapStage::CheckingBinary,
                 detail: err_str,
             });
         }
-        Ok(String::from_utf8_lossy(&out_bytes).into_owned())
+        Ok(stdout)
     }
 }
 
 impl RemoteBootstrapExecutor for SshControlMaster {
-    fn exec_script<'a>(&'a self, script: &'a str) -> RemoteExecFuture<'a, String> {
-        Box::pin(async move { self.run_remote_command(script, None).await })
+    fn exec_script<'a>(
+        &'a self,
+        shell: RemoteShell,
+        script: &'a str,
+    ) -> RemoteExecFuture<'a, String> {
+        Box::pin(async move { self.run_remote_command(shell, script, None).await })
     }
 
     fn upload_and_install<'a>(
         &'a self,
+        shell: RemoteShell,
         script: &'a str,
         payload: &'a [u8],
     ) -> RemoteExecFuture<'a, ()> {
         Box::pin(async move {
-            self.run_remote_command(script, Some(payload)).await?;
+            self.run_remote_command(shell, script, Some(payload))
+                .await?;
             Ok(())
         })
     }

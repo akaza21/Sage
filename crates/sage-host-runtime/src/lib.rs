@@ -54,6 +54,7 @@ mod pty_manager;
 mod quota_ops;
 mod read_changes;
 mod remote_browser_bridge;
+mod remote_dirs;
 mod staged_uploads;
 mod terminal_stream;
 mod workspace_extra;

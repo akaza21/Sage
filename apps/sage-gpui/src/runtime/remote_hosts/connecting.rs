@@ -96,10 +96,19 @@ impl BackendRuntime {
             && let Some(route) = rec.routes.first().and_then(|r| to_wire_route(r).ok())
         {
             self.drop_failed_session(host_id);
-            lock(&self.inner.remote_hosts.transient).insert(
-                rec.host_id,
-                HostConnectionState::Connecting { route, attempt: 1 },
+            let mut transient = lock(&self.inner.remote_hosts.transient);
+            let is_in_the_way = matches!(
+                transient.get(host_id),
+                Some(HostConnectionState::Failed {
+                    error: HostConnectError::HelperInTheWay(_)
+                })
             );
+            if !is_in_the_way {
+                transient.insert(
+                    rec.host_id,
+                    HostConnectionState::Connecting { route, attempt: 1 },
+                );
+            }
         }
     }
 

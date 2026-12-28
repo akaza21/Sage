@@ -151,6 +151,13 @@ fn parse_args() -> Result<Command, String> {
     }
 }
 
+#[cfg(windows)]
+fn let_terminals_receive_ctrl_c() {
+    // SAFETY: passes no callback. It only clears the inherited wish to ignore Ctrl+C, which every
+    // program that the daemon starts would inherit too.
+    unsafe { windows_sys::Win32::System::Console::SetConsoleCtrlHandler(None, 0) };
+}
+
 #[expect(
     clippy::print_stderr,
     clippy::print_stdout,
@@ -190,6 +197,11 @@ fn main() {
         sage_acp_core::look_for_installed_harnesses();
         // SAFETY: runs single-threaded at process startup before spawning worker threads.
         unsafe { sage_acp_core::complete_search_path() };
+    }
+
+    #[cfg(windows)]
+    if matches!(cmd, Command::Daemon { .. }) {
+        let_terminals_receive_ctrl_c();
     }
 
     let rt = tokio::runtime::Builder::new_multi_thread()

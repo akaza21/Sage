@@ -10,6 +10,7 @@ use sage_host_protocol::route::{BootstrapStage, HostConnectError};
 use sha2::{Digest, Sha256};
 
 use crate::TransportError;
+use crate::bootstrap_windows::{reported_error, windows_install_script, windows_probe_script};
 
 pub const MAX_HOST_BINARY_BYTES: usize = 64 * 1024 * 1024;
 
@@ -58,10 +59,21 @@ impl LocalHelper {
 pub type RemoteExecFuture<'a, T> =
     Pin<Box<dyn Future<Output = Result<T, TransportError>> + Send + 'a>>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemoteShell {
+    Posix,
+    PowerShell,
+}
+
 pub trait RemoteBootstrapExecutor: Send + Sync {
-    fn exec_script<'a>(&'a self, script: &'a str) -> RemoteExecFuture<'a, String>;
+    fn exec_script<'a>(
+        &'a self,
+        shell: RemoteShell,
+        script: &'a str,
+    ) -> RemoteExecFuture<'a, String>;
     fn upload_and_install<'a>(
         &'a self,
+        shell: RemoteShell,
         script: &'a str,
         payload: &'a [u8],
     ) -> RemoteExecFuture<'a, ()>;
@@ -131,7 +143,7 @@ pub fn parse_remote_probe(
     stdout: &str,
     expected_version: &str,
 ) -> Result<RemoteProbeResult, TransportError> {
-    let mut lines = stdout.lines().map(str::trim);
+    let mut lines = stdout.trim_start().lines().map(str::trim);
     let os_raw = lines.next().unwrap_or("");
     let arch_raw = lines.next().unwrap_or("");
     let os = match os_raw {
@@ -258,9 +270,7 @@ where
     F: FnOnce(RemoteOsKind, RemoteArch) -> Result<LocalHelper, String> + Send + 'static,
 {
     on_stage(BootstrapStage::CheckingBinary);
-    let probe_script = remote_probe_script(version)?;
-    let probe_out = executor.exec_script(&probe_script).await?;
-    let probe = parse_remote_probe(&probe_out, version)?;
+    let probe = probe_remote(executor, version).await?;
     let (os, arch) = (probe.os, probe.arch);
     let binary = |used_existing| BootstrappedBinary {
         remote_path: probe.binary_path.clone(),
@@ -270,11 +280,12 @@ where
     };
 
     if !probe.installed_version_matches
+        && os != RemoteOsKind::Windows
         && let Some(release) = checksum
     {
         on_stage(BootstrapStage::DownloadingBinary);
         let dl_script = remote_download_install_script(version, release)?;
-        match executor.exec_script(&dl_script).await {
+        match executor.exec_script(RemoteShell::Posix, &dl_script).await {
             Ok(_) => return Ok(binary(false)),
             Err(
                 err @ (TransportError::Connect(HostConnectError::BinaryVerifyFailed)
@@ -296,7 +307,7 @@ where
             !probe.installed_sha256.is_empty() && helper.sha256_hex != probe.installed_sha256
         });
         if let Some(helper) = other_build {
-            match upload(executor, version, helper, on_stage).await {
+            match upload(executor, os, version, helper, on_stage).await {
                 Ok(()) => return Ok(binary(false)),
                 Err(err) if !leaves_helper_usable(&err) => return Err(err),
                 Err(_) => {}
@@ -310,20 +321,62 @@ where
         detail,
     };
     let helper = local.map_err(refused)?;
-    upload(executor, version, helper, on_stage).await?;
+    upload(executor, os, version, helper, on_stage).await?;
     Ok(binary(false))
 }
 
 async fn upload<E: RemoteBootstrapExecutor>(
     executor: &E,
+    os: RemoteOsKind,
     version: &str,
     helper: LocalHelper,
     on_stage: &mut (dyn FnMut(BootstrapStage) + Send),
 ) -> Result<(), TransportError> {
     on_stage(BootstrapStage::UploadingBinary);
-    let script = remote_stdin_install_script(version, &helper.sha256_hex)?;
+    let (shell, script) = if os == RemoteOsKind::Windows {
+        let script = windows_install_script(version, &helper.sha256_hex)?;
+        (RemoteShell::PowerShell, script)
+    } else {
+        let script = remote_stdin_install_script(version, &helper.sha256_hex)?;
+        (RemoteShell::Posix, script)
+    };
     let bytes = helper.read().await?;
-    executor.upload_and_install(&script, &bytes).await
+    match executor.upload_and_install(shell, &script, &bytes).await {
+        Err(TransportError::Bootstrap { stage, detail }) => Err(TransportError::Bootstrap {
+            stage,
+            detail: reported_error(&detail).unwrap_or(&detail).to_owned(),
+        }),
+        other => other,
+    }
+}
+
+async fn probe_remote<E: RemoteBootstrapExecutor>(
+    executor: &E,
+    version: &str,
+) -> Result<RemoteProbeResult, TransportError> {
+    let script = remote_probe_script(version)?;
+    let answer = executor.exec_script(RemoteShell::Posix, &script).await;
+    let not_posix = match answer.and_then(|stdout| parse_remote_probe(&stdout, version)) {
+        Ok(probe) if probe.os != RemoteOsKind::Windows => return Ok(probe),
+        Ok(_) => None,
+        Err(err @ TransportError::Bootstrap { .. }) => Some(err),
+        Err(err) => return Err(err),
+    };
+    let script = windows_probe_script(version)?;
+    let answer = executor.exec_script(RemoteShell::PowerShell, &script).await;
+    match answer.and_then(|stdout| parse_remote_probe(&stdout, version)) {
+        Err(TransportError::Bootstrap { stage, detail }) => {
+            let reported = reported_error(&detail).map(str::to_owned);
+            match (reported, not_posix) {
+                (None, Some(not_posix)) => Err(not_posix),
+                (reported, _) => Err(TransportError::Bootstrap {
+                    stage,
+                    detail: reported.unwrap_or(detail),
+                }),
+            }
+        }
+        other => other,
+    }
 }
 
 fn leaves_helper_usable(err: &TransportError) -> bool {

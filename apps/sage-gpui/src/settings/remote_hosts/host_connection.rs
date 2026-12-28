@@ -37,7 +37,7 @@ pub(super) fn render_trouble(
                 0 => "Sage is connecting again.".to_owned(),
                 secs => format!("Sage tries again within {secs} s."),
             };
-            (last_error.clone(), Some(next))
+            (last_error.to_string(), Some(next))
         }
         HostConnectionState::Disconnected => {
             let seen = format_relative_clock(rec.last_seen_ms?);
