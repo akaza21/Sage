@@ -2,6 +2,7 @@
 
 pub mod annotations;
 pub(crate) mod answer_parts;
+mod answer_pictures;
 pub(crate) mod approval;
 mod approval_card;
 mod approval_keys;
@@ -38,6 +39,7 @@ mod message_buttons;
 pub(crate) mod message_marks;
 mod pane_ops;
 mod pending_turn;
+mod picture_links;
 mod pinned_request;
 pub(crate) mod plan_card;
 mod proposed_plan;

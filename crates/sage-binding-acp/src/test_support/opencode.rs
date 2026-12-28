@@ -50,6 +50,14 @@ pub fn open_session_command(runtime: &mut NativeRuntime, native_root: &str) {
         .expect("session written");
 }
 
+pub fn model_option(current: &str) -> Value {
+    serde_json::json!({
+        "id": "model", "name": "Model", "category": "model", "type": "select",
+        "currentValue": current,
+        "options": [{"value": "own", "name": "Own"}, {"value": "other", "name": "Other"}]
+    })
+}
+
 pub fn ready_runtime(root: &Path, epoch: u64, label: &str, version: &str) -> NativeRuntime {
     let mut runtime = constructed_runtime(root, epoch, label, version);
     let mut inbound = inbound_smoke_frames().into_iter();
@@ -61,7 +69,7 @@ pub fn ready_runtime(root: &Path, epoch: u64, label: &str, version: &str) -> Nat
         "id": "mode", "name": "Session Mode", "category": "mode", "type": "select",
         "currentValue": "build",
         "options": [{"value": "plan", "name": "Plan"}, {"value": "build", "name": "Build"}]
-    }]);
+    }, model_option("own")]);
     ingest(&mut runtime, session);
     runtime
 }

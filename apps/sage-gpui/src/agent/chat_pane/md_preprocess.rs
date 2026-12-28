@@ -1,6 +1,8 @@
 //! Chat Markdown preprocessing (S-42 single-newline preservation, S-35 in-progress plan markers)
 //! and structured Plan checklist detection for `SelectableMarkdown`.
 
+use super::picture_links::name_pictures;
+
 /// Plan step state parsed from a generated Plan markdown artifact (`- [x]`, `- [-]`, `- [!]`, `- [ ]`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlanStepKind {
@@ -112,11 +114,12 @@ pub fn format_plan_checklist_markdown(plan: &ParsedPlanChecklist) -> String {
 ///   breaks untouched.
 /// - Replaces any standalone `- [-]` / `- [!]` task markers outside code fences with clean
 ///   semantic glyphs so literal `"[-]"` never leaks into rendered prose.
+/// - Puts the name of each picture behind it as a link.
 pub fn preprocess_chat_markdown(raw: &str) -> String {
     if let Some(plan) = parse_plan_checklist_markdown(raw) {
         return format_plan_checklist_markdown(&plan);
     }
-    if !raw.contains('\n') && !raw.contains("[-]") && !raw.contains("[!]") {
+    if !raw.contains('\n') && !["[-]", "[!]", "!["].iter().any(|mark| raw.contains(mark)) {
         return raw.to_owned();
     }
     let normalized = if raw.contains('\r') {
@@ -176,7 +179,7 @@ pub fn preprocess_chat_markdown(raw: &str) -> String {
             in_table = false;
         }
 
-        let rewritten = rewrite_nonstandard_task_marker(line);
+        let rewritten = rewrite_nonstandard_task_marker(line).or_else(|| name_pictures(line));
         let cur = rewritten.as_deref().unwrap_or(line);
         out.push_str(cur);
 

@@ -15,6 +15,7 @@ use sage_acp_protocol::intent::{
 };
 use sage_acp_protocol::lifecycle::ServerRequestState;
 use sage_acp_protocol::permissions::PermissionIntent;
+use sage_acp_protocol::session_config::{ConfigId, ConfigMutation, ConfigValue};
 use sage_acp_store::{
     ActivateSessionCommand, AdapterInboundBatchCommand, AdapterInboundEvent, AdapterStoreOwner,
     CompleteActivationCommand, PrepareTurnCommand, PrepareTurnStore as _, RequestStateCommand,
@@ -23,6 +24,7 @@ use sage_acp_store::{
 };
 use sage_core::time::now_millis;
 use sage_domain::editor::{BufferRebaseRequest, DocumentVersion, TextEncoding};
+use sage_domain::harness::ModelOption;
 use sage_domain::resource::ResourceRef;
 use sage_host_protocol::event::HostEvent;
 use sage_host_protocol::id::{HostId, RemoteServerKind};
@@ -1109,4 +1111,38 @@ fn a_profile_is_closed_to_other_users_also_when_it_was_open_before() {
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(open)).unwrap();
         }
     }
+}
+
+#[test]
+fn asking_for_the_agents_own_model_leaves_a_named_one_or_says_that_it_cannot() {
+    use sage_host_runtime::{ModelSelection, select_model_option};
+    let config = |current: &str, default: Option<&str>| {
+        let mut option = serde_json::json!({
+            "id": "model", "name": "Model", "category": "model", "type": "select",
+            "currentValue": current,
+            "options": [{"value": "own", "name": "Own"}, {"value": "other", "name": "Other"}]
+        });
+        if let Some(default) = default {
+            option["defaultValue"] = default.into();
+        }
+        serde_json::from_value(serde_json::json!({ "configOptions": [option] })).expect("config")
+    };
+    let select =
+        |config| select_model_option(&config, Some(ModelOption::AGENTS_OWN), Some("other"));
+    let expected = ConfigMutation::Option {
+        config_id: ConfigId::new("id", "model").expect("id"),
+        value: ConfigValue::Select {
+            value: ConfigId::new("value", "own").expect("value"),
+        },
+    };
+    let known = Some("own");
+    assert_eq!(
+        select(config("other", known)),
+        ModelSelection::Change(expected)
+    );
+    assert_eq!(select(config("own", known)), ModelSelection::Current);
+    assert_eq!(
+        select(config("other", None)),
+        ModelSelection::DefaultUnknown
+    );
 }

@@ -41,12 +41,9 @@ fn is_aborted_turn_state(state: TurnState) -> bool {
 
 pub(super) fn collect_artifacts_from_turns(turns: &[TurnProjection]) -> Vec<ChatArtifact> {
     let mut out = Vec::new();
-    for (idx, turn) in turns.iter().enumerate() {
+    for turn in turns {
         let aborted = is_aborted_turn_state(turn.state) || turn.terminal_reason.is_some();
-        let turn_num = match turn.ordinal {
-            0 => turns.len() - idx,
-            ordinal => ordinal as usize,
-        };
+        let turn_num = turn.ordinal as usize + 1;
         let turn_id = turn.id.as_str();
         let mut add = |id: String, title, kind, lang: &str, markdown| {
             out.push(ChatArtifact {

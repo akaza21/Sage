@@ -136,6 +136,10 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Choosing "Default model" in a running chat goes back to the model the agent started with. A chat that no longer knows it says so and keeps its model, instead of showing one model and using another.
+- A picture in an answer is shown when its file is in the project. Its name stands beside it as a link. A picture from the web is not loaded, only linked.
+- When an agent stops because Read-only allowed nothing it tried, the chat says so.
+- A diagram and a changed file name the right turn.
 - When another program holds a changed file, the Editor says that it could not be read and offers `Try Again`. Once the file is free, the new text comes in by itself. Before, it kept the old text without a word, also after the file was free.
 - A very short lock on a file no longer shows a notice in the Editor.
 - Remote hosts on Windows: a one-time code is asked once per connection, no longer for each step. A host that also runs Windows can still ask two or three times.

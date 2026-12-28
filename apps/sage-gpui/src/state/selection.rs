@@ -2,34 +2,34 @@
 //! and persisted `AgentRailView` / `EditorSettings` helpers.
 
 use gpui::Context;
-use sage_acp_protocol::session_config::{ConfigKind, SessionConfig};
+use sage_acp_protocol::session_config::{ConfigId, ConfigKind, ConfigOption, SessionConfig};
 use sage_acp_store::AcpChatPage;
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 use sage_host_protocol::id::HostId;
+
+use crate::runtime::{DEFAULT_MODEL_UNKNOWN, ModelSelection, select_model_option};
 
 use super::selection_access::asks_when_forgotten;
 use super::{
     ChatComposerSelection, DRAFT_CHAT_KEY, MAX_CHAT_SELECTIONS, NEW_THREAD_KEY, WorkbenchState,
     composer::resolve_harness_id_for_binding, is_unsent_key,
 };
-use crate::runtime::{ModelSelection, select_model_option};
+
+fn select_option<'a>(config: &'a SessionConfig, keys: &[&str]) -> Option<&'a ConfigOption> {
+    let is_key = |id: &ConfigId| keys.contains(&id.as_str());
+    config.config_options.as_slice().iter().find(|option| {
+        matches!(option.kind, ConfigKind::Select { .. })
+            && (option.category.as_ref().is_some_and(is_key) || is_key(&option.id))
+    })
+}
 
 pub(super) fn model_and_effort(
     config: Option<&SessionConfig>,
     started_model: Option<String>,
 ) -> (Option<String>, Option<String>) {
-    let current = |keys: &[&str]| {
-        config?.config_options.as_slice().iter().find_map(|opt| {
-            let category = opt.category.as_ref();
-            let matches = category.is_some_and(|c| keys.contains(&c.as_str()))
-                || keys.contains(&opt.id.as_str());
-            match &opt.kind {
-                ConfigKind::Select { current_value, .. } if matches => {
-                    Some(current_value.as_str().to_owned())
-                }
-                _ => None,
-            }
-        })
+    let current = |keys: &[&str]| match &select_option(config?, keys)?.kind {
+        ConfigKind::Select { current_value, .. } => Some(current_value.as_str().to_owned()),
+        _ => None,
     };
     let effort = current(&["effort", "thought_level"])
         .filter(|effort| !effort.eq_ignore_ascii_case("default"));
@@ -375,6 +375,28 @@ impl WorkbenchState {
         notice
     }
 
+    /// The model that the agent's own choice stands for in a chat that has already started, or
+    /// `None` when the chat no longer knows it.
+    fn named_model(&self, chat_key: &str, model_id: String) -> Option<String> {
+        let started = self.chat_pages.get(chat_key).and_then(|loaded| {
+            let own = self.selection_from_page(&loaded.page, true)?;
+            let agent = self.selection_for_chat(chat_key).harness_id;
+            (own.harness_id == agent).then_some((&loaded.page, own.model_id))
+        });
+        let Some((page, current)) = started.filter(|_| model_id == ModelOption::AGENTS_OWN) else {
+            return Some(model_id);
+        };
+        let Some(reported) = &page.session_config else {
+            return current.is_none_or(|it| it == model_id).then_some(model_id);
+        };
+        let config = &reported.config;
+        if select_model_option(config, Some(&model_id), None) == ModelSelection::DefaultUnknown {
+            return None;
+        }
+        let default = select_option(config, &["model"]).and_then(|it| it.default_value.as_ref());
+        Some(default.map_or(model_id, |default| default.as_str().to_owned()))
+    }
+
     pub fn select_model_for_chat(
         &mut self,
         chat_key: &str,
@@ -382,6 +404,11 @@ impl WorkbenchState {
         cx: &mut Context<Self>,
     ) {
         self.remember_shown_default(chat_key);
+        let Some(model_id) = self.named_model(chat_key, model_id) else {
+            self.push_toast(DEFAULT_MODEL_UNKNOWN, true);
+            cx.notify();
+            return;
+        };
         let mut sel = self.selection_for_chat(chat_key);
         let keep_effort = sel.effort.as_deref().filter(|eff| {
             let Some(hid) = sel.harness_id.as_deref() else {

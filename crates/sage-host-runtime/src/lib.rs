@@ -69,8 +69,8 @@ pub use acp_edits::has_changes;
 pub use acp_ops::{ChatTurn, SendPromptRequest, SteerTurnRequest, diff_line};
 pub use acp_prompts::{build_command_prompt, build_goal_command_prompt};
 pub use acp_session::{
-    EffortSelection, FORGETS_EARLIER_MESSAGES, ModelSelection, SaveFirst, SessionReusePlan,
-    plan_session_reuse, same_binding, select_effort_option, select_model_option,
+    DEFAULT_MODEL_UNKNOWN, EffortSelection, FORGETS_EARLIER_MESSAGES, ModelSelection, SaveFirst,
+    SessionReusePlan, plan_session_reuse, same_binding, select_effort_option, select_model_option,
 };
 pub use backend::{HostBackend, HostRunMode, InProcessHostBackend, TerminalStreamEvent};
 pub use dispatch::{current_arch, current_os_kind};

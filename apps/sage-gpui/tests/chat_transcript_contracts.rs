@@ -65,6 +65,27 @@ fn line_breaks_are_kept_and_code_and_tables_stay_as_written() {
     assert_eq!(preprocess_chat_markdown("1\n2\n3"), "1  \n2  \n3");
     let code_and_table = "```text\n+---+\n| a |\n```\n\n| Flag | Value |\n| --- | --- |\n| a | 1 |";
     assert_eq!(preprocess_chat_markdown(code_and_table), code_and_table);
+    for (written, shown) in [
+        (
+            "![a map](docs/map.png)",
+            "![a map](docs/map.png) [a map](docs/map.png)",
+        ),
+        (
+            "![](docs/map (1).png) end",
+            "![](docs/map (1).png) [map (1).png](docs/map (1).png) end",
+        ),
+        (
+            "[![CI](ci.png)](https://ci.test)",
+            "[![CI](ci.png) CI](https://ci.test)",
+        ),
+        (
+            "`![a](b)` ![x](data:image/png;base64,AA==)",
+            "`![a](b)` ![x](data:image/png;base64,AA==)",
+        ),
+        ("Stop![1", "Stop![1"),
+    ] {
+        assert_eq!(preprocess_chat_markdown(written), shown);
+    }
 }
 
 #[gpui::test]
