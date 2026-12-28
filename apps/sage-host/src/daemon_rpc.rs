@@ -363,6 +363,10 @@ async fn execute_daemon_rpc(
             )),
             None,
         ),
+        HostRequest::GracefulStop { .. } if state.runs_in_app => {
+            let message = "Sage is open as an app on that computer. Close it there.".into();
+            (Err(HostRpcError::Conflict { message }), None)
+        }
         HostRequest::GracefulStop { force } => {
             if !state.try_begin_shutdown(force, 1) {
                 return (

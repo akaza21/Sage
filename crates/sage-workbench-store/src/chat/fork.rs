@@ -89,11 +89,11 @@ fn stage_fork_chat(
     {
         return refuse("The forked Chat is not in the current Project layout");
     }
-    let chat_id = insert_layout_chat(
-        transaction,
-        current_layout,
-        "Fork a Chat from its own active Project",
-    )?;
+    let is_active = crate::project_registry::is_active_project(transaction, project)?;
+    if is_active {
+        persist_layout_in(transaction, current_layout)?;
+    }
+    let chat_id = insert_new_chat(transaction, project, is_active, None)?;
     let titles = transaction.values::<String>(
         "SELECT title FROM chats WHERE project_id=?1 ORDER BY ordinal LIMIT 4097",
         [project],

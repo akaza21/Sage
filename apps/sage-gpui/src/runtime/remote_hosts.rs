@@ -17,6 +17,7 @@ use sage_core::error::AppResult;
 use sage_host_protocol::id::HostInstanceId;
 use sage_host_protocol::route::{HostConnectionState, RouteKind};
 use sage_remote_transport::host_manager::HostManager;
+use sage_remote_transport::session_mux::SessionTraffic;
 use sage_remote_transport::ssh_config::{DiscoveredSshHost, parse_default_ssh_config};
 use sage_remote_transport::tailscale_discovery::{TailscaleStatus, probe_tailscale_peers};
 use sage_remote_transport::tailscale_transport::{CredentialStore, cred_store_dir};
@@ -173,9 +174,16 @@ impl BackendRuntime {
             .and_then(|e| e.session.host_name())
     }
 
-    pub fn hurry_reconnects(&self) {
+    pub fn remote_host_traffic(&self, host_id: &str) -> SessionTraffic {
+        lock(&self.inner.remote_hosts.sessions)
+            .get(host_id)
+            .map(|entry| entry.session.traffic())
+            .unwrap_or_default()
+    }
+
+    pub fn check_connections(&self) {
         for entry in lock(&self.inner.remote_hosts.sessions).values() {
-            entry.session.reconnect_now();
+            entry.session.check_connection();
         }
     }
 

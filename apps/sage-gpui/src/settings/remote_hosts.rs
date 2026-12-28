@@ -4,11 +4,13 @@ mod discovery;
 mod format;
 mod host_card_rows;
 mod host_cards;
+mod host_connection;
 mod host_form;
 mod ops;
 mod ops_prefs;
 mod pairing_panel;
 mod prefs_card;
+mod sharing_card;
 mod state;
 
 use gpui::{
@@ -71,6 +73,7 @@ pub(super) fn render_remote_hosts(
         .child(host_cards::render_configured_hosts(view, p, cx))
         .child(discovery::render_ssh_discovery(view, p, cx))
         .child(discovery::render_tailscale_discovery(view, p, cx))
+        .child(sharing_card::render_sharing(view, p, cx))
         .into_any_element()
 }
 

@@ -11,8 +11,9 @@ use sage_workbench_store::RemoteHostRecord;
 
 use super::format::{is_auth_expired, os_arch_label, short_fingerprint_label};
 use super::host_card_rows::{
-    render_daemon_controls_row, render_policies_row, render_routes_row, render_status_drawer,
+    render_daemon_controls_row, render_policies_row, render_status_drawer,
 };
+use super::host_connection::{render_routes_row, render_trouble};
 use crate::settings::{SettingsView, ui};
 use crate::theme::{SagePalette, ui_px};
 use crate::ui::ComputerStatus;
@@ -114,15 +115,19 @@ fn render_host_card(
     let rec_repair = rec.clone();
     let id_remove = rec.host_id.clone();
     let id_remove_confirm = rec.host_id.clone();
-    let id_mode = rec.host_id.clone();
-    let id_policy = rec.host_id.clone();
 
+    let app_state = view.state.read(cx);
     let status_drawer = view
         .remote_hosts
         .status_panel
         .as_ref()
         .filter(|(id, _)| id == &rec.host_id)
-        .map(|(_, st)| render_status_drawer(st, p, &mono));
+        .map(|(_, st)| {
+            let traffic = app_state.runtime.remote_host_traffic(&rec.host_id);
+            render_status_drawer(st, traffic, p, &mono)
+        });
+    let tries_again = app_state.hosts.keeps_trying(&rec.host_id);
+    let trouble = render_trouble(idx, rec, &state, tries_again, p, cx);
 
     ui::linear_card(p)
         .child(
@@ -288,8 +293,9 @@ fn render_host_card(
                                 }),
                         ),
                 )
-                .child(render_routes_row(idx, rec, p, &mono))
-                .child(render_policies_row(idx, rec, id_mode, id_policy, p, cx))
+                .children(trouble)
+                .child(render_routes_row(idx, rec, &state, p, &mono, cx))
+                .child(render_policies_row(idx, rec, p, cx))
                 .child(render_daemon_controls_row(
                     idx,
                     &rec.host_id,

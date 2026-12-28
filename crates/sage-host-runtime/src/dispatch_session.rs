@@ -8,7 +8,7 @@ use sage_host_protocol::rpc::{
     WireRewoundPicture,
 };
 
-use crate::dispatch_acp::enforce_max_access_mode;
+use crate::access_limits::enforce_max_access_mode;
 use crate::harness_discovery::HarnessSignInAction;
 use crate::local_engine::{LocalHostEngine, map_app_error};
 
@@ -21,6 +21,7 @@ fn refused(error: impl ToString) -> HostRpcError {
 impl LocalHostEngine {
     pub(crate) fn handle_session_op(
         &self,
+        client_id: &str,
         op: SessionOpRequest,
     ) -> Result<SessionOpResponse, HostRpcError> {
         use SessionOpRequest as Op;
@@ -45,7 +46,7 @@ impl LocalHostEngine {
                 binding_id,
                 access_mode,
             } => {
-                enforce_max_access_mode(self, access_mode)?;
+                enforce_max_access_mode(self, client_id, access_mode)?;
                 done(self.set_chat_access_mode(
                     &project_id,
                     &chat_id,

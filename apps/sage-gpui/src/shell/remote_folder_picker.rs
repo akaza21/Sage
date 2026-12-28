@@ -46,10 +46,8 @@ impl RemoteFolderPickerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let path_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("Enter remote folder path (e.g. /home/user/repo)")
-        });
+        let path_input = cx
+            .new(|cx| InputState::new(window, cx).placeholder("Path of a folder on that computer"));
         let sub = cx.subscribe_in(&path_input, window, |this, _, event, window, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
                 this.browse_typed_path(window, cx);

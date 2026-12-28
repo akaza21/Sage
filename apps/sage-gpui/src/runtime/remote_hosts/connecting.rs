@@ -50,15 +50,15 @@ impl BackendRuntime {
             pinned_tailnet: rec.tailnet_name.clone(),
             computer: rec.display_name.clone(),
             sign_in: Arc::clone(&self.inner.remote_hosts.sign_in),
-            may_ask: AtomicBool::new(may_ask),
+            may_ask_person: AtomicBool::new(may_ask),
             on_stage: self.stage_notes(&rec.host_id),
+            last_route: std::sync::Mutex::default(),
         });
         let cfg = SessionConfig {
             client_id,
             client_version: env!("CARGO_PKG_VERSION").to_owned(),
             expected_host_id,
             auth_proof: None,
-            ping_cohort: None,
         };
         let connect = async move {
             tokio::select! {

@@ -97,6 +97,7 @@ fn download_all_artifacts_inner(
         completed_base += spec.expected_bytes;
     }
 
+    let _ = fs::remove_dir_all(paths.temp_dir());
     on_progress(VoiceDownloadProgress {
         stage: "ready".into(),
         bytes_downloaded: total_bytes,
@@ -244,7 +245,8 @@ fn download_model_file(
     total_bytes: u64,
     on_progress: &mut impl FnMut(VoiceDownloadProgress),
 ) -> Result<(), String> {
-    let part_path = paths.temp_dir().join(format!("{}.part", spec.filename));
+    let version = &spec.sha256[..12];
+    let part_path = (paths.temp_dir()).join(format!("{}.{version}.part", spec.filename));
     let mut existing = fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
     if existing > spec.expected_bytes {
         let _ = fs::remove_file(&part_path);

@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use gpui::Context;
 use sage_acp_protocol::intent::PageCursor;
 use sage_domain::repository::FileChange;
-use sage_host_protocol::id::HostId;
+use sage_host_protocol::id::{HostId, HostInstanceId};
 use sage_workbench_store::NotificationPreference;
 
 use super::WorkbenchState;
@@ -61,6 +61,8 @@ pub(super) struct AsyncRefreshState {
     pub pending_visible_chat_loads: Vec<(String, String)>,
     pub pending_chat_page_reloads: std::collections::HashMap<String, String>,
     pub chat_page_reload_task: Option<gpui::Task<()>>,
+    pub remote_page_reads: std::collections::HashMap<String, usize>,
+    pub background_resyncs: std::collections::HashMap<HostInstanceId, bool>,
     pub dirty_browser_tab_ids: std::collections::HashSet<u64>,
     pub pending_browser_tab_ops: std::collections::VecDeque<super::browser_tab_writer::PersistOp>,
     pub browser_tab_persist_first_dirty: Option<std::time::Instant>,

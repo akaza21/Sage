@@ -12,10 +12,13 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Language tools in the Editor for TypeScript, JavaScript, Rust, Python, Go, JSON and CSS: suggestions, hover, definitions, outline, checks on save, and a Problems panel. Settings > Editor > Languages chooses between Off, Lint only, On demand, and Auto, and installs tools after checking the download.
 - `Ctrl+Space` (`Option+Escape` on macOS), `Trigger Suggest` in the Edit menu, and the command list open code suggestions.
 - Remote hosts via the headless `sage-host` daemon (`apps/sage-host`, `sage-host-protocol`, `sage-host-runtime`, `sage-remote-transport`): connect over SSH (ControlMaster + stdio proxy) or Tailscale Serve (loopback WSS with pairing), manage hosts in Settings > Remote Hosts, switch hosts from Surface, group/filter threads by host when remote hosts are saved, stream credit-bounded remote terminals with reconnect attach, and preview remote localhost servers through a loopback-only SOCKS5 proxy.
+- Let your other computers use an open Sage: a switch in Settings > Remote Hosts lets them connect over SSH, and a second choice sets up a Tailscale address, shows a pairing code, and lists paired devices, which can be removed at once. It says what is wrong when HTTPS is off, the port is taken, or Tailscale refuses.
+- Each saved computer shows why it is not connected, which of its addresses is in use, and how much was sent and received, and can be left out of connecting at launch. Sage returns to the better address by itself when it answers again.
+- Projects and Archived threads list every computer and can show one of them alone, as Threads does.
 - A Windows computer can be the remote computer over SSH. Sage puts its helper there itself, agents keep running when the connection ends, and the folder picker shows the drives.
 - The desktop packages contain the helper for remote computers with Linux and macOS (Intel and ARM) and Windows (Intel).
 - When the Sage app is open on the remote computer, or another version of Sage is in use there, the computer's row says so, and Sage connects by itself soon after that ends, unless the sign-in needs a new code. `Stop Trying` ends the tries.
-- For a Windows computer over SSH, Sage says that Antigravity cannot use its sign-in there, instead of offering a sign-in that cannot help. The form for a remote computer warns about administrator accounts on Windows.
+- On a Windows computer that is reached over SSH, Antigravity can use its sign-in only through an open Sage that lets your other computers use it. Sage says so instead of offering a sign-in that cannot help. The form for a remote computer warns about administrator accounts on Windows.
 - The Editor follows the files and Git changes of a remote computer again after Disconnect and Connect in Settings, and after a restart of Sage there.
 - A terminal on a remote computer shows that it has ended when its shell is gone, also after Disconnect or after Sage was replaced there.
 - Ways to connect to a remote computer that need a person work: Sage asks for the password, the passphrase of a key, or a verification code in its own window, and never writes them to disk.
@@ -97,6 +100,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- A chat on a remote computer sends only what changed: a 20-second answer in a chat of 20 turns took 47 KB instead of 6.4 MB. SSH connections are compressed.
 - Sage has a new icon, a silver folded S on black, in the taskbar, the tray, the title bar, and wherever the app shows its own mark.
 - Overview is now the lower half of Agent's left sidebar, open by default, instead of a panel behind a button in the title bar. Drag the line above it to share the height; a click on its heading or `Ctrl+Alt+O` folds it. It stays visible beside the right pane, and shows the usage left of every provider the thread uses and how much context the open chat has used.
 - Sage needs less memory with many chats and files open. A long chat keeps only the messages near the visible part drawn, and the Editor keeps the colors of the files you looked at last. Waiting and typing in a long chat redraws only the message box, not the whole chat.
@@ -125,6 +129,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Voice dictation can be downloaded again: the version Sage asked for no longer exists on Hugging Face. The new Parakeet v3 files are also more accurate and answer faster. If you already have the voice models, download them once more in Settings > Voice.
 - Code actions in the Editor apply their change. Before, Sage crashed. The list shows only actions that Sage can run.
 - Accepting a Go completion adds its import. `Ctrl/Cmd`+click opens the definition while the hover card is open. Before, it only moved the cursor.
 - Go to Definition and a click on a problem put the cursor on the name. Before, it was at the start of the line.

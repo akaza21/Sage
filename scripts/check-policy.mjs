@@ -49,8 +49,8 @@ const REVIEWED_SPAWN_MODULES = new Map([
     "Contained OpenSSH ControlMaster, multiplexed stdio-proxy channel, bootstrap exec, and loopback port forwards",
   ],
   [
-    "crates/sage-remote-transport/src/tailscale_discovery.rs",
-    "Bounded `tailscale status --json` discovery with env_clear allowlist, 3.5s timeout, 2 MiB cap, and closed error enum",
+    "crates/sage-remote-transport/src/tailscale_cli.rs",
+    "Bounded `tailscale status` and `tailscale serve` calls with env_clear allowlist, a time limit, 2 MiB cap, and closed error enum",
   ],
   [
     "apps/sage-gpui/src/browser/chromium_launch.rs",

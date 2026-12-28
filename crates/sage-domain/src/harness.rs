@@ -140,7 +140,7 @@ pub enum HarnessUnavailableReason {
     BindingMissing,
 }
 
-pub const SIGN_IN_CLOSED_TO_SSH: &str = "Windows does not open this agent's sign-in over SSH, and signing in again does not change that. Use another agent on this computer.";
+pub const SIGN_IN_CLOSED_TO_SSH: &str = "Windows does not open this agent's sign-in over SSH, and signing in again does not change that. Use another agent there, or open Sage on that computer and let your other computers use it.";
 
 /// Brand identity is curated install metadata, never inferred from a name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -175,13 +175,15 @@ pub(crate) struct RemoteConnector {
     pub(crate) pinned_tailnet: Option<String>,
     pub(crate) computer: String,
     pub(crate) sign_in: Arc<SignInDesk>,
-    pub(crate) may_ask: AtomicBool,
+    pub(crate) may_ask_person: AtomicBool,
     pub(crate) on_stage: Arc<dyn Fn(BootstrapStage) + Send + Sync>,
+    pub(crate) last_route: Mutex<Option<RouteKind>>,
 }
 
 async fn dial_route(
     c: &RemoteConnector,
     route: RouteKind,
+    signs_in: bool,
 ) -> Result<WireTransportStream, TransportError> {
     match &route {
         RouteKind::TailscaleServeWss { url } => {
@@ -222,17 +224,15 @@ async fn dial_route(
                 connect_timeout_secs: c.timeout,
                 use_askpass: false,
             };
-            let prompts = {
-                let may_ask = c.may_ask.load(Ordering::Acquire);
-                c.sign_in.prompts_for(target, &c.computer, may_ask)
-            };
+            let may_ask = signs_in && c.may_ask_person.load(Ordering::Acquire);
+            let prompts = signs_in.then(|| c.sign_in.prompts_for(target, &c.computer, may_ask));
             let master = Arc::new(
                 SshControlMaster::connect(
                     target.clone(),
                     opts,
-                    Some(Arc::clone(&prompts)),
+                    prompts.clone(),
                     current_exe.as_deref(),
-                    Some(notice_tx),
+                    may_ask.then_some(notice_tx),
                 )
                 .await?,
             );
@@ -243,7 +243,11 @@ async fn dial_route(
                 env!("CARGO_PKG_VERSION"),
                 None,
                 move |os, arch| find_local_helper(&profile_dir, exe_ref.as_deref(), os, arch),
-                &mut |stage| (c.on_stage)(stage),
+                &mut |stage| {
+                    if signs_in {
+                        (c.on_stage)(stage);
+                    }
+                },
             )
             .await?;
             let (stdout, stdin, guard) = master
@@ -255,7 +259,7 @@ async fn dial_route(
                 writer: Box::new(LengthPrefixedWriter(stdin)),
                 route,
                 guard: Some(Box::new((master, guard))),
-                sign_in: Some(prompts),
+                sign_in: prompts,
             })
         }
     }
@@ -264,27 +268,46 @@ async fn dial_route(
 impl TransportConnector for RemoteConnector {
     fn connect(&self) -> BoxFuture<'_, Result<WireTransportStream, TransportError>> {
         Box::pin(async move {
+            let last_route = lock(&self.last_route).clone();
             let ordered = RouteSelector
-                .order_routes(&self.routes, None)
+                .order_routes(&self.routes, last_route.as_ref())
                 .map_err(TransportError::Connect)?;
             let mut last_err = None;
             for route in ordered {
-                match dial_route(self, route).await {
+                match dial_route(self, route, true).await {
                     Ok(s) => {
-                        self.may_ask.store(true, Ordering::Release);
+                        self.may_ask_person.store(true, Ordering::Release);
+                        *lock(&self.last_route) = Some(s.route.clone());
                         return Ok(s);
                     }
                     Err(TransportError::Connect(e)) if e.needs_a_person() => {
                         return Err(TransportError::Connect(e));
                     }
                     Err(e @ TransportError::HelperInTheWay(_)) => {
-                        self.may_ask.store(false, Ordering::Release);
+                        self.may_ask_person.store(false, Ordering::Release);
                         return Err(e);
                     }
                     Err(e) => last_err = Some(e),
                 }
             }
             Err(last_err.unwrap_or(TransportError::Closed))
+        })
+    }
+
+    fn connect_better<'a>(
+        &'a self,
+        current: &'a RouteKind,
+    ) -> BoxFuture<'a, Option<WireTransportStream>> {
+        Box::pin(async move {
+            let ordered = RouteSelector.order_routes(&self.routes, None).ok()?;
+            let is_better = |route: &RouteKind| route.priority_rank() > current.priority_rank();
+            for route in ordered.into_iter().filter(is_better) {
+                if let Ok(stream) = dial_route(self, route, false).await {
+                    *lock(&self.last_route) = Some(stream.route.clone());
+                    return Some(stream);
+                }
+            }
+            None
         })
     }
 }

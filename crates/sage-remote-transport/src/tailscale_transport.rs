@@ -321,10 +321,12 @@ impl TailscaleWssWriter {
         &mut self,
         frame: &WireFrame,
         allow_48k_parts: bool,
-    ) -> Result<(), TransportError> {
+    ) -> Result<usize, TransportError> {
         let json = encode_frame(frame)?;
+        let mut sent = 0;
         if allow_48k_parts && json.len() > SOCKET_FRAME_PART_BYTES {
             for part in split_frame_parts(&json)? {
+                sent += part.len();
                 let text = String::from_utf8(part).map_err(|_| CodecError::InvalidUtf8)?;
                 self.0
                     .send(Message::Text(text.into()))
@@ -332,12 +334,13 @@ impl TailscaleWssWriter {
                     .map_err(map_ws_err)?;
             }
         } else {
+            sent = json.len();
             self.0
                 .send(Message::Text(json.into()))
                 .await
                 .map_err(map_ws_err)?;
         }
-        Ok(())
+        Ok(sent)
     }
 }
 
@@ -355,7 +358,7 @@ impl FrameWriter for TailscaleWssWriter {
         &'a mut self,
         frame: &'a WireFrame,
         allow_48k_parts: bool,
-    ) -> BoxFuture<'a, Result<(), TransportError>> {
+    ) -> BoxFuture<'a, Result<usize, TransportError>> {
         Box::pin(TailscaleWssWriter::write_frame(
             self,
             frame,

@@ -241,7 +241,6 @@ fn gpui_cx_spawn_session_call_does_not_panic_without_tokio_reactor(cx: &mut Test
                 client_version: env!("CARGO_PKG_VERSION").into(),
                 expected_host_id: Some(iid),
                 auth_proof: None,
-                ping_cohort: None,
             },
         ))
         .expect("connect session");

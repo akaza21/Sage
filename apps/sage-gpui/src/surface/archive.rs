@@ -10,9 +10,11 @@ use gpui_component::{Icon, IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_host_protocol::id::HostId;
 
+use super::host_filter::{HostChoice, HostFilter, HostFiltered};
 use super::page::{page_column, page_frame, page_note, row_text, search_field};
 use super::page_keyboard::keep_keyboard;
 use super::row_list::{ListPage, RowList};
+use super::threads::Inputs;
 use crate::agent::{
     archived_place, confirm_delete_label, delete_archived_chat_confirmed, restore_archived_chat,
 };
@@ -25,7 +27,8 @@ const ROW_PX: f32 = 67.0;
 pub(super) struct ArchivePage {
     state: Entity<WorkbenchState>,
     chats: Vec<ArchivedChat>,
-    drawn_from: Option<u64>,
+    drawn_from: Option<(Inputs, u64)>,
+    host: HostChoice,
     search: Entity<InputState>,
     deleting: Option<String>,
     list: RowList,
@@ -63,6 +66,7 @@ impl ArchivePage {
             state,
             chats: Vec::new(),
             drawn_from: None,
+            host: HostChoice::default(),
             search,
             deleting: None,
             list: RowList::new(cx),
@@ -77,18 +81,37 @@ impl ArchivePage {
         if opened {
             self.deleting = None;
         }
-        if showing && self.drawn_from != Some(self.state.read(cx).rail_revision) {
+        if !showing {
+            return;
+        }
+        let state = self.state.read(cx);
+        let is_current = self.drawn_from.as_ref().is_some_and(|(inputs, revision)| {
+            *revision == state.rail_revision && inputs.still_match(state)
+        });
+        if !is_current {
             self.rebuild(cx);
         }
     }
 
     fn rebuild(&mut self, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
-        self.drawn_from = Some(state.rail_revision);
+        self.drawn_from = Some((Inputs::capture(state), state.rail_revision));
         let query = self.search.read(cx).value().trim().to_lowercase();
         self.chats.clear();
-        let host_id = state.active_host_id();
-        for project in state.all_chat_containers() {
+        let has_computers = !state.hosts.records.is_empty();
+        let hosts = state.all_known_hosts().into_iter();
+        let containers = hosts
+            .filter(|host_id| self.host.shown.shows(*host_id))
+            .flat_map(|host_id| {
+                let each = state.chat_containers_on(host_id);
+                each.map(move |container| (host_id, container))
+            });
+        for (host_id, project) in containers {
+            let on_computer = if has_computers {
+                format!(" · {}", state.host_display_name(&host_id))
+            } else {
+                String::new()
+            };
             let name = if project.name.is_empty() {
                 "No project"
             } else {
@@ -101,7 +124,8 @@ impl ArchivePage {
                     self.chats.push(ArchivedChat {
                         host_id,
                         project_id: project.id.clone(),
-                        place: archived_place(name, chat.other_chats).into(),
+                        place: format!("{}{on_computer}", archived_place(name, chat.other_chats))
+                            .into(),
                         delete_label: confirm_delete_label(chat.other_chats).into(),
                         id: chat.id.clone(),
                         title: title.into(),
@@ -209,6 +233,20 @@ impl ListPage for ArchivePage {
     }
 }
 
+impl HostFiltered for ArchivePage {
+    const HOST_BUTTON: &str = "archive-host";
+
+    fn host_choice(&self) -> &HostChoice {
+        &self.host
+    }
+
+    fn show_host(&mut self, shown: HostFilter, cx: &mut Context<Self>) {
+        self.host.shown = shown;
+        self.deleting = None;
+        self.rebuild(cx);
+    }
+}
+
 impl Render for ArchivePage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.take_focus(window, cx);
@@ -232,20 +270,28 @@ impl Render for ArchivePage {
             .gap(px(12.0))
             .justify_between()
             .child(search_field(&self.search, palette))
-            .child(cleanup);
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .gap(px(8.0))
+                    .children(self.render_host_button(false, cx))
+                    .child(cleanup),
+            );
         let none = self.chats.is_empty().then(|| {
-            if self.search.read(cx).value().trim().is_empty() {
+            let shows_all = self.host.shown == HostFilter::All;
+            if shows_all && self.search.read(cx).value().trim().is_empty() {
                 "No archived threads."
             } else {
                 "No archived threads match."
             }
         });
+        let menu = self.render_host_menu(window, cx);
         page_frame("archive", "Archived threads", None::<Icon>, palette)
             .on_key_down(cx.listener(Self::on_escape))
             .on_key_down(cx.listener(Self::on_key_down))
             .on_mouse_down(MouseButton::Left, cx.listener(keep_keyboard))
             .child(page_column(tools).flex_shrink_0())
             .children(none.map(|line| page_column(page_note(line, palette)).flex_shrink_0()))
-            .child(self.render_list("surface-archive", "Archived threads", None, cx))
+            .child(self.render_list("surface-archive", "Archived threads", menu, cx))
     }
 }

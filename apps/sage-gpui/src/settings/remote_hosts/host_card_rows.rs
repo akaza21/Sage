@@ -1,74 +1,23 @@
-//! Route priority chips, access/idle policy row, daemon controls, and status drawer (`M2b`).
+//! Access/idle policy row, daemon controls, and status drawer (`M2b`).
 
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement, SharedString, Styled,
-    div, px,
+    AnyElement, App, ClickEvent, Context, Div, IntoElement, ParentElement, SharedString, Styled,
+    Window, div, px,
 };
-use gpui_component::{IconName, StyledExt as _, h_flex};
+use gpui_component::{IconName, h_flex};
 use sage_host_protocol::rpc::HostStatusResponse;
+use sage_remote_transport::session_mux::SessionTraffic;
 use sage_workbench_store::{IdleShutdownPolicy, RemoteHostRecord};
 
-use super::format::{ACCESS_MODE_CHOICES, route_priority_and_target};
+use super::format::ACCESS_MODE_CHOICES;
+use crate::editor::image_tab::format_byte_size;
 use crate::settings::{SettingsView, ui};
 use crate::theme::{SagePalette, ui_px};
 use crate::ui::words;
 
-pub(super) fn render_routes_row(
-    idx: usize,
-    rec: &RemoteHostRecord,
-    p: SagePalette,
-    mono: &SharedString,
-) -> AnyElement {
-    h_flex()
-        .w_full()
-        .min_w_0()
-        .flex_wrap()
-        .gap(px(6.0))
-        .children(rec.routes.iter().enumerate().map(|(r_idx, route)| {
-            let (prio, kind, target) = route_priority_and_target(r_idx, route);
-            h_flex()
-                .id(SharedString::from(format!(
-                    "remote-host-route-{idx}-{r_idx}"
-                )))
-                .min_w_0()
-                .px(px(7.0))
-                .py(px(3.0))
-                .gap(px(5.0))
-                .rounded(px(6.0))
-                .bg(p.fill_soft)
-                .border_1()
-                .border_color(p.hairline)
-                .child(
-                    div()
-                        .text_size(ui_px(10.0))
-                        .font_semibold()
-                        .text_color(p.accent_text)
-                        .child(prio),
-                )
-                .child(
-                    div()
-                        .text_size(ui_px(11.0))
-                        .text_color(p.text_secondary)
-                        .child(kind),
-                )
-                .child(
-                    div()
-                        .max_w(px(260.0))
-                        .truncate()
-                        .font_family(mono.clone())
-                        .text_size(ui_px(11.0))
-                        .text_color(p.text_primary)
-                        .child(target),
-                )
-        }))
-        .into_any_element()
-}
-
 pub(super) fn render_policies_row(
     idx: usize,
     rec: &RemoteHostRecord,
-    id_mode: String,
-    id_policy: String,
     p: SagePalette,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
@@ -91,7 +40,7 @@ pub(super) fn render_policies_row(
                 )
                 .child(
                     ui::segmented_bar(p).children(ACCESS_MODE_CHOICES.iter().map(|&(m, lbl)| {
-                        let host = id_mode.clone();
+                        let host = rec.host_id.clone();
                         ui::segment_pill(
                             format!("remote-host-mode-{idx}-{lbl}"),
                             lbl,
@@ -100,7 +49,7 @@ pub(super) fn render_policies_row(
                             ui::SegmentSize::Compact,
                             p,
                             cx.listener(move |this, _, _, cx| {
-                                this.update_host_record_field(&host, Some(m), None, cx);
+                                this.change_saved_host(&host, cx, |rec| rec.max_access_mode = m);
                             }),
                         )
                     })),
@@ -108,29 +57,56 @@ pub(super) fn render_policies_row(
         )
         .child(
             h_flex()
-                .gap(px(8.0))
-                .child(
-                    div()
-                        .text_size(ui_px(11.5))
-                        .text_color(p.text_secondary)
-                        .child("Keep running when idle"),
-                )
-                .child(ui::switch_control(
+                .flex_wrap()
+                .gap(px(16.0))
+                .child(render_switch(
+                    format!("remote-host-auto-{idx}"),
+                    "Connect on launch",
+                    rec.auto_connect,
+                    p,
+                    cx.listener({
+                        let host = rec.host_id.clone();
+                        move |this, _, _, cx| {
+                            this.change_saved_host(&host, cx, |rec| {
+                                rec.auto_connect = !rec.auto_connect;
+                            });
+                        }
+                    }),
+                ))
+                .child(render_switch(
                     format!("remote-host-idle-{idx}"),
                     "Keep running when idle",
                     keep_alive,
                     p,
-                    cx.listener(move |this, _, _, cx| {
-                        let next = if keep_alive {
-                            IdleShutdownPolicy::Exit30m
-                        } else {
-                            IdleShutdownPolicy::KeepAlive
-                        };
-                        this.update_host_record_field(&id_policy, None, Some(next), cx);
+                    cx.listener({
+                        let host = rec.host_id.clone();
+                        move |this, _, _, cx| {
+                            this.change_saved_host(&host, cx, |rec| {
+                                rec.always_on = !keep_alive;
+                                rec.idle_shutdown_policy = if keep_alive {
+                                    IdleShutdownPolicy::Exit30m
+                                } else {
+                                    IdleShutdownPolicy::KeepAlive
+                                };
+                            });
+                        }
                     }),
                 )),
         )
         .into_any_element()
+}
+
+fn render_switch(
+    id: String,
+    label: &'static str,
+    is_on: bool,
+    p: SagePalette,
+    toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Div {
+    h_flex()
+        .gap(px(8.0))
+        .child(words(11.5, p.text_secondary, label))
+        .child(ui::switch_control(id, label, is_on, p, toggle))
 }
 
 pub(super) fn render_daemon_controls_row(
@@ -196,6 +172,7 @@ pub(super) fn render_daemon_controls_row(
 
 pub(super) fn render_status_drawer(
     st: &HostStatusResponse,
+    traffic: SessionTraffic,
     p: SagePalette,
     mono: &SharedString,
 ) -> AnyElement {
@@ -207,6 +184,12 @@ pub(super) fn render_status_drawer(
         ("Agents working", st.active_turns.to_string()),
         ("Open terminals", st.active_ptys.to_string()),
         ("Stops when idle for", plain_time(st.idle_exit_secs)),
+        ("Memory", format_byte_size(st.memory_bytes as usize)),
+        (
+            "Received",
+            format_byte_size(traffic.received_bytes as usize),
+        ),
+        ("Sent", format_byte_size(traffic.sent_bytes as usize)),
     ];
     h_flex()
         .w_full()

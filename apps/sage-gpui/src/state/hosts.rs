@@ -89,6 +89,10 @@ impl HostRegistryState {
         }
     }
 
+    pub(crate) fn keeps_trying(&self, host_id: &str) -> bool {
+        self.connect_retries.contains_key(host_id)
+    }
+
     pub fn record_for(&self, host_id: HostInstanceId) -> Option<&RemoteHostRecord> {
         let target = host_id.to_string();
         self.records.iter().find(|r| r.host_id == target)
@@ -353,6 +357,19 @@ impl WorkbenchState {
         }
         let workspace = self.hosts.workspaces.get(&host_id);
         workspace.map_or(&[], |workspace| &workspace.projects)
+    }
+
+    pub(crate) fn chat_containers_on(
+        &self,
+        host_id: HostId,
+    ) -> impl Iterator<Item = &ProjectListItem> {
+        let without_project = if host_id == self.active_host_id() {
+            &self.unscoped_chats[..]
+        } else {
+            let workspace = self.hosts.workspaces.get(&host_id);
+            workspace.map_or(&[][..], |workspace| &workspace.unscoped_chats)
+        };
+        self.projects_on(host_id).iter().chain(without_project)
     }
 
     pub(crate) fn harnesses_on(&self, host_id: HostId) -> &[HarnessDefinition] {

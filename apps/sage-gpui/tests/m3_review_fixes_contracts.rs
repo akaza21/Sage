@@ -7,12 +7,15 @@
 //!    in-flight `pending_sends` for background `SendFailed` recovery; remote `ResyncSnapshot` never steals
 //!    colliding local browser tab IDs.
 
+mod repeated_reads;
+
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui::{AppContext as _, TestAppContext};
+use repeated_reads::{the_read, whole_answer};
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 use sage_domain::project::{AgentRailChat, BootstrapSnapshot, ProjectListItem};
@@ -248,6 +251,7 @@ impl TransportConnector for TabCollisionConnector {
                         req_id, payload, ..
                     } = frame
                     {
+                        let (is_repeated, payload) = the_read(payload);
                         let res = match payload {
                             HostRequest::ResyncSnapshot { .. } => {
                                 Ok(HostResponse::ResyncSnapshot(Box::new(ResyncSnapshot {
@@ -267,7 +271,7 @@ impl TransportConnector for TabCollisionConnector {
                             &mut sw,
                             &WireFrame::RpcResponse {
                                 req_id,
-                                result: res,
+                                result: whole_answer(is_repeated, res),
                             },
                             true,
                         )

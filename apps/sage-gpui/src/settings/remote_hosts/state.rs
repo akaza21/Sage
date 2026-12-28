@@ -5,12 +5,14 @@ use std::collections::{HashMap, HashSet};
 use gpui::{App, AppContext as _, Context, Entity, Window};
 use gpui_component::input::InputState;
 use sage_acp_protocol::access_mode::SessionAccessMode;
+use sage_host::pair::PendingPairingCode;
 use sage_host_protocol::route::HostConnectionState;
 use sage_host_protocol::rpc::HostStatusResponse;
 use sage_remote_transport::ssh_config::DiscoveredSshHost;
 use sage_remote_transport::tailscale_discovery::{TailscalePeer, TailscaleStatus};
 use sage_workbench_store::{
     RemoteHostRecord, RemoteHostRoute, RemoteHostSshTarget, RemoteHostsPreferences,
+    SharingPreferences,
 };
 use uuid::Uuid;
 
@@ -47,6 +49,7 @@ pub(crate) struct PairingModalState {
 pub(crate) struct RemoteHostsSettingsState {
     pub(crate) hosts: Vec<RemoteHostRecord>,
     pub(crate) prefs: RemoteHostsPreferences,
+    pub(crate) sharing: SharingPreferences,
     pub(crate) states: HashMap<String, HostConnectionState>,
     pub(crate) ssh_discovered: Vec<DiscoveredSshHost>,
     pub(crate) ssh_error: Option<String>,
@@ -57,6 +60,8 @@ pub(crate) struct RemoteHostsSettingsState {
     pub(crate) busy_host_ids: HashSet<String>,
     pub(crate) confirm_remove_id: Option<String>,
     pub(crate) status_panel: Option<(String, HostStatusResponse)>,
+    pub(crate) pairing_code: Option<PendingPairingCode>,
+    pub(crate) forgetting_device: Option<String>,
     pub(crate) form_open: bool,
     pub(crate) form: HostFormState,
     pub(crate) pair_open: bool,
@@ -71,6 +76,7 @@ impl RemoteHostsSettingsState {
         Self {
             hosts: Vec::new(),
             prefs: RemoteHostsPreferences::default(),
+            sharing: SharingPreferences::default(),
             states: HashMap::new(),
             ssh_discovered: Vec::new(),
             ssh_error: None,
@@ -81,6 +87,8 @@ impl RemoteHostsSettingsState {
             busy_host_ids: HashSet::new(),
             confirm_remove_id: None,
             status_panel: None,
+            pairing_code: None,
+            forgetting_device: None,
             form_open: false,
             form: HostFormState {
                 editing_host_id: None,
@@ -245,17 +253,15 @@ impl RemoteHostsSettingsState {
             .editing_host_id
             .as_deref()
             .and_then(|id| self.hosts.iter().find(|r| r.host_id == id));
-        let existing_wss: Vec<RemoteHostRoute> = existing
-            .map(|prev| {
-                prev.routes
-                    .iter()
-                    .filter(|r| matches!(r, RemoteHostRoute::TailscaleServeWss { .. }))
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default();
+        let mut routes = existing.map_or_else(Vec::new, |prev| prev.routes.clone());
+        let is_ssh =
+            |route: &RemoteHostRoute| !matches!(route, RemoteHostRoute::TailscaleServeWss { .. });
+        let ssh_at = routes.iter().position(is_ssh);
+        if let Some(at) = ssh_at {
+            routes.remove(at);
+        }
         let host = read(&self.form.ssh_host);
-        if host.is_empty() && existing_wss.is_empty() {
+        if host.is_empty() && routes.is_empty() {
             return Err("SSH host or alias is required.".to_owned());
         }
         let port = match opt(&self.form.ssh_port) {
@@ -271,7 +277,6 @@ impl RemoteHostsSettingsState {
             .or_else(|| (!host.is_empty()).then(|| host.clone()))
             .or_else(|| existing.map(|r| r.display_name.clone()))
             .ok_or_else(|| "Display name is required.".to_owned())?;
-        let mut routes = existing_wss;
         if !host.is_empty() {
             let target = RemoteHostSshTarget {
                 user: opt(&self.form.ssh_user),
@@ -285,7 +290,7 @@ impl RemoteHostsSettingsState {
             } else {
                 RemoteHostRoute::DirectSsh { target }
             };
-            routes.push(route);
+            routes.insert(ssh_at.unwrap_or(routes.len()), route);
         }
         let host_id = existing
             .map(|r| r.host_id.clone())

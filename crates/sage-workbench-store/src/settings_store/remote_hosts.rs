@@ -14,6 +14,7 @@ use super::SettingsStore;
 pub use super::remote_hosts_types::{
     IdleShutdownPolicy, MAX_REMOTE_HOSTS, RemoteHostArch, RemoteHostOsKind, RemoteHostRecord,
     RemoteHostRoute, RemoteHostSshTarget, RemoteHostSummaryCache, RemoteHostsPreferences,
+    SharingPreferences,
 };
 use super::remote_hosts_types::{MAX_CONNECT_TIMEOUT_SECS, MAX_ROUTES_PER_HOST};
 
@@ -37,6 +38,11 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
                auto_import_ssh_config INTEGER NOT NULL DEFAULT 1 CHECK (auto_import_ssh_config IN (0, 1)),
                default_idle_policy TEXT NOT NULL DEFAULT 'exit30m' CHECK (default_idle_policy IN ('exit30m', 'keepAlive')),
                default_connect_timeout_secs INTEGER NOT NULL DEFAULT 15
+             ) STRICT;
+             CREATE TABLE IF NOT EXISTS sharing_preferences (
+               singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+               is_shared INTEGER NOT NULL CHECK (is_shared IN (0, 1)),
+               https_port INTEGER NOT NULL
              ) STRICT;
              CREATE TABLE IF NOT EXISTS remote_host_threads (
                host_id TEXT PRIMARY KEY REFERENCES remote_hosts(host_id) ON DELETE CASCADE,
@@ -154,6 +160,8 @@ fn row_to_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<RemoteHostRecord> 
 const SELECT_COLS: &str = "SELECT host_id, display_name, routes_json, preferred_route_kind, \
     os_kind, arch, tailnet_name, always_on, auto_connect, idle_shutdown_policy, \
     max_access_mode, connect_timeout_secs, last_seen_ms, cached_summary_json FROM remote_hosts";
+
+const NO_ADDRESS: u16 = 0;
 
 impl SettingsStore {
     fn lock_conn(&self) -> MutexGuard<'_, Connection> {
@@ -353,6 +361,35 @@ impl SettingsStore {
             default_idle_policy: IdleShutdownPolicy::parse(&policy).unwrap_or_default(),
             default_connect_timeout_secs: timeout.clamp(1, MAX_CONNECT_TIMEOUT_SECS) as u16,
         })
+    }
+
+    pub fn sharing_preferences(&self) -> AppResult<SharingPreferences> {
+        let saved = self
+            .lock_conn()
+            .query_row(
+                "SELECT is_shared, https_port FROM sharing_preferences WHERE singleton = 1",
+                [],
+                |row| {
+                    Ok(SharingPreferences {
+                        is_shared: row.get(0)?,
+                        https_port: Some(row.get(1)?).filter(|port| *port != NO_ADDRESS),
+                    })
+                },
+            )
+            .optional()
+            .db()?;
+        Ok(saved.unwrap_or_default())
+    }
+
+    pub fn set_sharing_preferences(&self, prefs: SharingPreferences) -> AppResult<()> {
+        self.lock_conn()
+            .execute(
+                "INSERT OR REPLACE INTO sharing_preferences (singleton, is_shared, https_port)
+                 VALUES (1, ?1, ?2)",
+                params![prefs.is_shared, prefs.https_port.unwrap_or(NO_ADDRESS)],
+            )
+            .db()?;
+        Ok(())
     }
 
     pub fn set_remote_hosts_preferences(

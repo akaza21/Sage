@@ -14,9 +14,7 @@ pub(crate) fn watch_pull_requests(
                 repo_state.subscribe_branch_pull_requests(project_id.as_deref());
             }
             PullRequestAction::WindowFocus { is_focused: true } => repo_state.window_focused(None),
-            PullRequestAction::WindowFocus { is_focused: false } => {
-                repo_state.set_window_focused(false);
-            }
+            PullRequestAction::WindowFocus { is_focused: false } => engine.follow_app_window(),
             PullRequestAction::LinkToChat { chat_id, urls } => {
                 repo_state.link_chat_pull_requests(&chat_id, &urls);
             }

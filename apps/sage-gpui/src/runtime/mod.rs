@@ -28,6 +28,7 @@ mod preferences;
 mod project_switch;
 mod remote_answers;
 mod remote_hosts;
+mod sharing;
 mod unsaved_copies;
 mod voice;
 mod workspace;
@@ -181,6 +182,7 @@ struct RuntimeInner {
     backend: Arc<InProcessHostBackend>,
     pub(super) host_manager: Arc<HostManager>,
     pub(super) remote_hosts: remote_hosts::RemoteHostClientState,
+    sharing: sharing::Sharing,
     remote_pull_requests: host_router_pull_requests::RemotePullRequests,
     remote_sends: Mutex<Vec<String>>,
     attachment_names: attachment_names::ProfileAttachmentNames,
@@ -267,6 +269,7 @@ impl BackendRuntime {
                 backend,
                 host_manager,
                 remote_hosts,
+                sharing: Default::default(),
                 remote_pull_requests: Default::default(),
                 remote_sends: Mutex::default(),
                 attachment_names,
