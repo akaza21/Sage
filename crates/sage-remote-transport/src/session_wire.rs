@@ -1,15 +1,15 @@
-//! Transport-agnostic async frame reader/writer and `PingCohort` coordination.
+//! Transport-agnostic async frame reader/writer.
 
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use sage_host_protocol::codec::FramePartAssembler;
 use sage_host_protocol::event::{HostEvent, SequencedHostEvent};
-use sage_host_protocol::frame::{HostCapabilities, IDLE_PING_INTERVAL_MS, WireFrame};
+use sage_host_protocol::frame::{HostCapabilities, WireFrame};
 use sage_host_protocol::id::HostInstanceId;
 use sage_host_protocol::route::{HostConnectionState, RouteKind};
 use sage_host_protocol::rpc::{HostRequest, HostResponse, HostRpcError};
@@ -18,6 +18,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
 use uuid::Uuid;
 
+use crate::session_reads::KeptAnswers;
 use crate::session_tunnel_entry::TunnelEntry;
 use crate::sign_in::SignInPrompts;
 
@@ -29,7 +30,6 @@ pub struct SessionConfig {
     pub client_version: String,
     pub expected_host_id: Option<HostInstanceId>,
     pub auth_proof: Option<String>,
-    pub ping_cohort: Option<Arc<PingCohort>>,
 }
 
 pub(crate) struct ActiveSenders {
@@ -56,7 +56,10 @@ pub(crate) struct MuxInner {
     pub(crate) tunnels: Mutex<HashMap<u64, Arc<TunnelEntry>>>,
     pub(crate) last_event_log_id: Mutex<Option<Uuid>>,
     pub(crate) last_event_seq: AtomicU64,
-    pub(crate) wake_notify: Notify,
+    pub(crate) check_now: Notify,
+    pub(crate) request_sent: Notify,
+    pub(crate) round_trip: Mutex<Option<Duration>>,
+    pub(crate) kept_answers: KeptAnswers,
     pub(crate) reconnect_now: Notify,
     pub(crate) closed: AtomicBool,
     pub(crate) access_limit: Mutex<Option<HostRequest>>,
@@ -84,7 +87,10 @@ impl MuxInner {
             tunnels: Mutex::new(HashMap::new()),
             last_event_log_id: Mutex::new(None),
             last_event_seq: AtomicU64::new(0),
-            wake_notify: Notify::new(),
+            check_now: Notify::new(),
+            request_sent: Notify::new(),
+            round_trip: Mutex::new(None),
+            kept_answers: KeptAnswers::default(),
             reconnect_now: Notify::new(),
             closed: AtomicBool::new(false),
             access_limit: Mutex::new(None),
@@ -175,52 +181,20 @@ pub struct WireTransportStream {
 
 pub trait TransportConnector: Send + Sync {
     fn connect(&self) -> BoxFuture<'_, Result<WireTransportStream, TransportError>>;
-}
 
-/// Coalesces idle heartbeat wake windows across multiple open host sessions.
-#[derive(Debug)]
-pub struct PingCohort {
-    interval: Duration,
-    last_window: Mutex<Instant>,
-    nonce: AtomicU64,
-}
-
-impl Default for PingCohort {
-    fn default() -> Self {
-        Self::new(Duration::from_millis(IDLE_PING_INTERVAL_MS))
-    }
-}
-
-impl PingCohort {
-    pub fn new(interval: Duration) -> Self {
-        Self {
-            interval,
-            last_window: Mutex::new(Instant::now() - interval),
-            nonce: AtomicU64::new(1),
-        }
-    }
-
-    pub fn should_ping(&self, now: Instant) -> Option<u64> {
-        let mut last = self
-            .last_window
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if now.duration_since(*last) >= self.interval {
-            *last = now;
-            Some(self.nonce.fetch_add(1, Ordering::Relaxed))
-        } else {
-            None
-        }
-    }
-
-    pub fn next_nonce(&self) -> u64 {
-        self.nonce.fetch_add(1, Ordering::Relaxed)
+    /// Dials a route that ranks above `current`, without asking the person anything.
+    fn connect_better<'a>(
+        &'a self,
+        _current: &'a RouteKind,
+    ) -> BoxFuture<'a, Option<WireTransportStream>> {
+        Box::pin(std::future::ready(None))
     }
 }
 
 pub(crate) fn lane_for_request(req: &HostRequest) -> sage_host_protocol::frame::RpcLane {
     use sage_host_protocol::frame::RpcLane;
     match req {
+        HostRequest::ReadChanges { read, .. } => lane_for_request(read),
         HostRequest::ResyncSnapshot { .. }
         | HostRequest::SteerTurn { .. }
         | HostRequest::CancelTurn { .. }
@@ -393,8 +367,4 @@ pub(crate) fn handle_inbound_frame(
         }
         _ => {}
     }
-}
-
-pub(crate) fn shared_default_cohort() -> Arc<PingCohort> {
-    Arc::new(PingCohort::default())
 }

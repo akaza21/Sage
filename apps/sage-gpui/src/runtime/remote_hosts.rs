@@ -173,9 +173,9 @@ impl BackendRuntime {
             .and_then(|e| e.session.host_name())
     }
 
-    pub fn hurry_reconnects(&self) {
+    pub fn check_connections(&self) {
         for entry in lock(&self.inner.remote_hosts.sessions).values() {
-            entry.session.reconnect_now();
+            entry.session.check_connection();
         }
     }
 

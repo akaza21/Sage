@@ -131,7 +131,6 @@ impl BackendRuntime {
             client_version: env!("CARGO_PKG_VERSION").to_owned(),
             expected_host_id: expected,
             auth_proof: None,
-            ping_cohort: None,
         };
         let session = self
             .tokio_handle()

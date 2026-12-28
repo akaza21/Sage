@@ -33,6 +33,9 @@ impl LocalHostEngine {
         req: HostRequest,
     ) -> Result<HostResponse, HostRpcError> {
         match req {
+            HostRequest::ReadChanges { read, since } => {
+                self.read_changes(client_id, *read, since).await
+            }
             HostRequest::Bootstrap => {
                 let snap = self.bootstrap().map_err(map_app_error)?;
                 Ok(HostResponse::Bootstrap(Box::new(snap)))

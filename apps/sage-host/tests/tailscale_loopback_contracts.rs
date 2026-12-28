@@ -307,7 +307,6 @@ fn tailscale_loopback_rejects_non_loopback_bind_header_spoof_and_serves_wss_rpc(
                 client_version: "0.1.0".into(),
                 expected_host_id: Some(host_id),
                 auth_proof: None,
-                ping_cohort: None,
             },
         )
         .await

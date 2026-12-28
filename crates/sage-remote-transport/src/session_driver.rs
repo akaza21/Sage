@@ -1,4 +1,4 @@
-//! Session handshake, reconnect loop, heartbeat/wake probe driver, and inbound dispatch.
+//! Session handshake, reconnect loop, heartbeat, and inbound dispatch.
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
@@ -8,17 +8,17 @@ use sage_core::sync::lock;
 use sage_host_protocol::codec::{CodecError, FramePartAssembler};
 use sage_host_protocol::event::HostEvent;
 use sage_host_protocol::frame::{
-    CONNECTION_LOST, ClientCapabilities, MAX_UPLOAD_FRAME_BYTES, PING_TIMEOUT_MS, PROTOCOL_VERSION,
-    RpcLane, WireFrame, too_large_to_send,
+    CONNECTION_LOST, ClientCapabilities, IDLE_PING_INTERVAL_MS, MAX_UPLOAD_FRAME_BYTES,
+    PING_TIMEOUT_MS, PROTOCOL_VERSION, RpcLane, WireFrame, too_large_to_send,
 };
-use sage_host_protocol::route::{HostConnectError, HostConnectionState};
+use sage_host_protocol::route::{HostConnectError, HostConnectionState, RouteKind};
 use sage_host_protocol::rpc::HostRpcError;
 use tokio::sync::mpsc;
 
 use crate::TransportError;
 use crate::session_reattach::spawn_reattach_active_terminals;
 use crate::session_wire::{
-    ActiveSenders, MuxInner, PingCohort, SessionConfig, TransportConnector, WireTransportStream,
+    ActiveSenders, MuxInner, SessionConfig, TransportConnector, WireTransportStream,
     handle_inbound_frame, init_jitter_seed, jittered_backoff, next_jitter_seed,
 };
 use crate::sign_in::{unless_cancelled, within};
@@ -27,8 +27,10 @@ const CONTROL_CAP: usize = 64;
 const REPLY_CAP: usize = 64;
 const DATA_CAP: usize = 256;
 const HEALTHY_RESET_SECS: u64 = 30;
-const UNANSWERED_PROBE_MS: u64 = 1_000;
-const WAKE_RACE_MS: u64 = 150;
+const UNANSWERED_PROBE: Duration = Duration::from_secs(1);
+const FIRST_ROUTE_CHECK: Duration = Duration::from_secs(60);
+const LONGEST_ROUTE_CHECK: Duration = Duration::from_secs(30 * 60);
+const CHECK_LIMIT: Duration = Duration::from_secs(3);
 const FIRST_ACK_LIMIT: Duration = Duration::from_secs(30);
 
 pub(crate) struct HandshakenConn {
@@ -204,7 +206,6 @@ pub(crate) async fn run_session_loop(
     inner: Arc<MuxInner>,
     connector: Arc<dyn TransportConnector>,
     config: SessionConfig,
-    cohort: Arc<PingCohort>,
     initial: Option<(HandshakenConn, PreparedChannels)>,
 ) {
     let mut pending = initial;
@@ -267,7 +268,11 @@ pub(crate) async fn run_session_loop(
         };
 
         let connected_at = Instant::now();
-        drive_active_connection(&inner, &cohort, conn, channels).await;
+        let better = drive_active_connection(&inner, &connector, &config, conn, channels).await;
+        pending = better.map(|conn| {
+            let channels = activate_connection_channels(&inner, &conn);
+            (conn, channels)
+        });
         if connected_at.elapsed() >= Duration::from_secs(HEALTHY_RESET_SECS) {
             attempt = 0;
         }
@@ -276,10 +281,11 @@ pub(crate) async fn run_session_loop(
 
 async fn drive_active_connection(
     inner: &Arc<MuxInner>,
-    cohort: &Arc<PingCohort>,
+    connector: &Arc<dyn TransportConnector>,
+    config: &SessionConfig,
     conn: HandshakenConn,
     channels: PreparedChannels,
-) {
+) -> Option<HandshakenConn> {
     let HandshakenConn {
         stream, allow_48k, ..
     } = conn;
@@ -323,8 +329,6 @@ async fn drive_active_connection(
         }
     }));
 
-    // Read complete frames in a dedicated task so the 100 ms heartbeat tick
-    // never cancels a non-cancel-safe `read_exact` mid-frame.
     let (inbound_tx, mut inbound_rx) =
         mpsc::channel::<Result<Option<WireFrame>, TransportError>>(64);
     let _reader_abort = AbortOnDrop(tokio::spawn(async move {
@@ -340,60 +344,129 @@ async fn drive_active_connection(
 
     spawn_reattach_active_terminals(inner);
 
-    let mut last_rx = Instant::now();
-    let mut last_probe = Instant::now();
-    let mut wake_deadline: Option<Instant> = None;
-    let mut tick = tokio::time::interval(Duration::from_millis(100));
-    tick.tick().await;
-
+    let mut heartbeat = Heartbeat::new();
+    let mut better = None;
+    let find_better = find_better_route(inner, connector, config, &stream.route);
+    tokio::pin!(find_better);
     loop {
+        let is_waiting = !lock(&inner.in_flight).is_empty();
+        if better.is_some() && !is_waiting {
+            break;
+        }
         tokio::select! {
             msg = inbound_rx.recv() => {
-                match msg {
-                    Some(Ok(Some(frame))) => {
-                        last_rx = Instant::now();
-                        wake_deadline = None;
-                        handle_inbound_frame(inner, &control_tx, frame);
-                    }
-                    _ => break,
+                let Some(Ok(Some(frame))) = msg else {
+                    break;
+                };
+                if let Some(round_trip) = heartbeat.heard(&frame) {
+                    *lock(&inner.round_trip) = Some(round_trip);
                 }
+                handle_inbound_frame(inner, &control_tx, frame);
             }
-            _ = inner.wake_notify.notified() => {
-                let _ = control_tx.try_send(WireFrame::Ping { nonce: cohort.next_nonce() });
-                wake_deadline = Some(Instant::now() + Duration::from_millis(WAKE_RACE_MS));
+            _ = inner.check_now.notified() => {
+                let _ = control_tx.try_send(heartbeat.probe());
+                heartbeat.answer_by = Some(Instant::now() + CHECK_LIMIT);
             }
-            _ = tick.tick() => {
-                let now = Instant::now();
-                if let Some(wd) = wake_deadline && now >= wd {
+            _ = inner.request_sent.notified() => {
+                heartbeat.waiting_since.get_or_insert_with(Instant::now);
+            }
+            found = &mut find_better, if better.is_none() => better = Some(found),
+            _ = tokio::time::sleep_until(heartbeat.due(is_waiting).into()) => {
+                if heartbeat.is_lost() {
                     break;
                 }
-                if now.duration_since(last_rx) >= Duration::from_millis(PING_TIMEOUT_MS) {
-                    break;
-                }
-                let has_in_flight = !inner.in_flight.lock().unwrap_or_else(PoisonError::into_inner).is_empty();
-                if has_in_flight
-                    && now.duration_since(last_rx) >= Duration::from_millis(UNANSWERED_PROBE_MS)
-                    && now.duration_since(last_probe) >= Duration::from_millis(UNANSWERED_PROBE_MS)
-                {
-                    last_probe = now;
-                    let _ = control_tx.try_send(WireFrame::Ping { nonce: cohort.next_nonce() });
-                } else if !has_in_flight
-                    && now.duration_since(last_rx) >= Duration::from_millis(5000)
-                    && let Some(nonce) = cohort.should_ping(now)
-                {
-                    let _ = control_tx.try_send(WireFrame::Ping { nonce });
-                }
+                let _ = control_tx.try_send(heartbeat.probe());
             }
         }
     }
 
-    inner.state.send_replace(HostConnectionState::Reconnecting {
-        last_error: "remote host connection lost".into(),
-        next_retry_ms: 0,
-    });
+    if better.is_none() {
+        inner.state.send_replace(HostConnectionState::Reconnecting {
+            last_error: "remote host connection lost".into(),
+            next_retry_ms: 0,
+        });
+    }
     inner.disconnect_and_fail_in_flight(&HostRpcError::Disconnected {
         message: CONNECTION_LOST.into(),
     });
+    better
+}
+
+async fn find_better_route(
+    inner: &MuxInner,
+    connector: &Arc<dyn TransportConnector>,
+    config: &SessionConfig,
+    current: &RouteKind,
+) -> HandshakenConn {
+    let mut pause = FIRST_ROUTE_CHECK;
+    loop {
+        tokio::time::sleep(pause).await;
+        pause = (pause * 2).min(LONGEST_ROUTE_CHECK);
+        let Some(stream) = connector.connect_better(current).await else {
+            continue;
+        };
+        while !lock(&inner.in_flight).is_empty() {
+            tokio::time::sleep(UNANSWERED_PROBE).await;
+        }
+        if let Ok(conn) = perform_handshake(inner, config, stream).await {
+            return conn;
+        }
+    }
+}
+
+struct Heartbeat {
+    heard_at: Instant,
+    asked: Option<(u64, Instant)>,
+    waiting_since: Option<Instant>,
+    answer_by: Option<Instant>,
+    nonce: u64,
+}
+
+impl Heartbeat {
+    fn new() -> Self {
+        Self {
+            heard_at: Instant::now(),
+            asked: None,
+            waiting_since: None,
+            answer_by: None,
+            nonce: 0,
+        }
+    }
+
+    fn probe(&mut self) -> WireFrame {
+        self.nonce += 1;
+        self.asked = Some((self.nonce, Instant::now()));
+        WireFrame::Ping { nonce: self.nonce }
+    }
+
+    fn heard(&mut self, frame: &WireFrame) -> Option<Duration> {
+        self.heard_at = Instant::now();
+        self.waiting_since = None;
+        self.answer_by = None;
+        let (asked, at) = self.asked?;
+        matches!(frame, WireFrame::Pong { nonce } if *nonce == asked).then(|| at.elapsed())
+    }
+
+    fn lost_at(&self) -> Instant {
+        let silent = self.heard_at + Duration::from_millis(PING_TIMEOUT_MS);
+        self.answer_by.map_or(silent, |by| by.min(silent))
+    }
+
+    fn is_lost(&self) -> bool {
+        Instant::now() >= self.lost_at()
+    }
+
+    fn due(&self, is_waiting: bool) -> Instant {
+        let pause = if is_waiting {
+            UNANSWERED_PROBE
+        } else {
+            Duration::from_millis(IDLE_PING_INTERVAL_MS)
+        };
+        let asked_at = self.asked.map(|(_, at)| at);
+        let quiet_since = [asked_at, self.waiting_since].into_iter().flatten();
+        let next_probe = quiet_since.fold(self.heard_at, Instant::max) + pause;
+        next_probe.min(self.lost_at())
+    }
 }
 
 struct AbortOnDrop(tokio::task::JoinHandle<()>);

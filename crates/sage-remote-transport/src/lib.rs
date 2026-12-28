@@ -8,6 +8,7 @@ pub mod host_manager;
 pub mod route_manager;
 mod session_driver;
 pub mod session_mux;
+mod session_reads;
 mod session_reattach;
 mod session_tunnel;
 mod session_tunnel_entry;

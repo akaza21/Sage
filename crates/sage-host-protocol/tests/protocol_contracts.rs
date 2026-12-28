@@ -5,6 +5,7 @@
 //! 2. Adversarial JSON frames (depth 33, >1,048,576 nodes, duplicate keys, NUL bytes, truncated EOF, non-object root) fail closed.
 //! 3. Frames >48 KiB split on UTF-8 boundaries into `\x1e`-prefixed parts and reassemble within `max_bytes`.
 //! 4. `SshTarget` and `RouteKind` reject option prefixes, shell metacharacters, loopback WSS, and plaintext ws://.
+//! 5. A repeated read carries only what changed, and applying it gives the new answer exactly.
 
 use sage_host_protocol::{
     codec::{
@@ -17,12 +18,14 @@ use sage_host_protocol::{
         SOCKET_FRAME_PART_BYTES, WireFrame,
     },
     id::{HostId, HostInstanceId, RemoteOsKind, RemotePath},
+    json_patch::JsonPatch,
     route::{RouteKind, SshTarget},
     rpc::{
         GitOpResponse, HostRequest, HostResponse, SessionOpResponse, WireRewoundPicture,
         WorkspaceOpRequest,
     },
 };
+use serde_json::json;
 use uuid::Uuid;
 
 #[test]
@@ -254,4 +257,46 @@ fn ssh_target_and_route_validation_contract() {
         seq: 1,
         event: HostEvent::Resync,
     };
+}
+
+#[test]
+fn a_repeated_read_sends_only_what_changed() {
+    let long = "a long finished answer ".repeat(400);
+    let turn = |id: u32, text: &str| json!({ "id": id, "items": [{ "text": text }], "open": true });
+    let page = json!({ "title": "Chat", "turns": [turn(2, "Hel"), turn(1, &long)], "next": null });
+    for (what, now) in [
+        ("nothing", page.clone()),
+        (
+            "streamed text",
+            json!({ "title": "Chat", "turns": [turn(2, "Hello"), turn(1, &long)], "next": null }),
+        ),
+        (
+            "a new turn",
+            json!({ "title": "Chat", "turns": [turn(3, "Hi"), turn(2, "Hel"), turn(1, &long)], "next": null }),
+        ),
+        (
+            "the oldest turn left",
+            json!({ "title": "Chat", "turns": [turn(3, "Hi"), turn(2, "Hel!")], "next": "c" }),
+        ),
+        (
+            "a field left",
+            json!({ "title": "Other", "turns": [turn(1, &long)] }),
+        ),
+        (
+            "a new field",
+            json!({ "title": "Chat", "turns": [{ "id": 2, "items": [], "done": 1 }, turn(1, &long)], "next": null }),
+        ),
+    ] {
+        let patch = JsonPatch::between(&page, &now);
+        let wire = serde_json::to_string(&patch).unwrap();
+        assert!(wire.len() < 300, "{what}: {wire}");
+        let mut held = page.clone();
+        let read: JsonPatch = serde_json::from_str(&wire).unwrap();
+        read.apply(&mut held).unwrap();
+        assert_eq!(held, now, "{what}");
+        assert!(
+            what == "nothing" || patch.apply(&mut json!({})).is_err(),
+            "{what}"
+        );
+    }
 }

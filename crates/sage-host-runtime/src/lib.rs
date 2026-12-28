@@ -51,6 +51,7 @@ mod local_engine_helpers;
 mod project_ops_extra;
 mod pty_manager;
 mod quota_ops;
+mod read_changes;
 mod remote_browser_bridge;
 mod staged_uploads;
 mod terminal_stream;

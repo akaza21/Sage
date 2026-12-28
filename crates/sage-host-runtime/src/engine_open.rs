@@ -31,6 +31,7 @@ use crate::local_engine_helpers::{
 };
 use crate::pty_manager::TerminalStreamManager;
 use crate::quota_ops::usage_to_wire;
+use crate::read_changes::KeptReads;
 use crate::remote_host_host::HeadlessAcpHost;
 
 impl LocalHostEngine {
@@ -192,6 +193,7 @@ impl LocalHostEngine {
             staged_uploads: Mutex::default(),
             max_access_mode: Mutex::new(None),
             remote_browser,
+            kept_reads: KeptReads::default(),
             event_log_id,
             event_seq: Arc::clone(&event_seq),
             events: events_tx,

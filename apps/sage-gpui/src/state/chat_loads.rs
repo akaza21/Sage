@@ -220,6 +220,10 @@ impl WorkbenchState {
             self.pending_sends.contains_key(chat_id) && !self.runtime.is_send_in_flight(chat_id);
         let rt = self.runtime.clone();
         let host_id = self.active_host_id();
+        if host_id.is_remote() {
+            let reading = &mut self.async_refresh.remote_page_reads;
+            *reading.entry(chat_id.to_owned()).or_default() += 1;
+        }
         let (pid, cid) = (project_id.to_owned(), chat_id.to_owned());
         let delay = rt.chat_page_load_delay();
         cx.spawn(async move |this, cx| {
@@ -242,6 +246,9 @@ impl WorkbenchState {
                     .map(|page| (page, Ok(Vec::new())))
             };
             let _ = this.update(cx, |s, cx| {
+                if host_id.is_remote() {
+                    s.finish_remote_page_read(&cid, cx);
+                }
                 if s.active_host_id() != host_id {
                     return;
                 }
@@ -278,6 +285,23 @@ impl WorkbenchState {
         .detach();
     }
 
+    fn finish_remote_page_read(&mut self, chat_id: &str, cx: &mut Context<Self>) {
+        let refresh = &mut self.async_refresh;
+        if let Some(reads) = refresh.remote_page_reads.get_mut(chat_id) {
+            *reads -= 1;
+            if *reads > 0 {
+                return;
+            }
+            refresh.remote_page_reads.remove(chat_id);
+        }
+        refresh
+            .last_chat_page_refresh
+            .insert(chat_id.to_owned(), Instant::now());
+        if let Some(project_id) = refresh.pending_chat_page_reloads.remove(chat_id) {
+            self.schedule_visible_chat_reload(project_id, chat_id.to_owned(), cx);
+        }
+    }
+
     pub(super) fn reload_visible_chat_from_projection(
         &mut self,
         project_id: &str,
@@ -293,6 +317,11 @@ impl WorkbenchState {
         chat_id: String,
         cx: &mut Context<Self>,
     ) {
+        if self.async_refresh.remote_page_reads.contains_key(&chat_id) {
+            let pending = &mut self.async_refresh.pending_chat_page_reloads;
+            pending.insert(chat_id, project_id);
+            return;
+        }
         let elapsed = self
             .async_refresh
             .last_chat_page_refresh

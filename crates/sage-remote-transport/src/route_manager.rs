@@ -1,11 +1,10 @@
 //! `RouteSelector`: `TailscaleServeWss > TailscaleSsh > DirectSsh` priority,
-//! last-working-first, bounded parallel route racing (`#62693`), `5s` upgrade
-//! hysteresis, `HostIdentityMismatch` abort, and strict refusal of loopback fallback.
+//! last-working-first, bounded parallel route racing (`#62693`),
+//! `HostIdentityMismatch` abort, and strict refusal of loopback fallback.
 
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use sage_host_protocol::id::HostInstanceId;
 use sage_host_protocol::route::{HostConnectError, RouteKind, is_loopback_name};
@@ -13,7 +12,6 @@ use tokio::task::JoinSet;
 
 use crate::TransportError;
 
-pub const UPGRADE_HYSTERESIS: Duration = Duration::from_secs(5);
 pub const MAX_PARALLEL_ROUTE_RACES: usize = 4;
 
 pub type RouteDialFuture<'a, T> =
@@ -42,38 +40,6 @@ pub fn validate_remote_route(route: &RouteKind) -> Result<(), HostConnectError> 
         }
     }
     Ok(())
-}
-
-#[derive(Debug, Default)]
-pub struct UpgradeHysteresis {
-    candidate: Option<(RouteKind, Instant)>,
-}
-
-impl UpgradeHysteresis {
-    pub fn reset(&mut self) {
-        self.candidate = None;
-    }
-
-    pub fn observe_healthy(
-        &mut self,
-        active: &RouteKind,
-        candidate: &RouteKind,
-        now: Instant,
-    ) -> bool {
-        if candidate.priority_rank() <= active.priority_rank() {
-            self.candidate = None;
-            return false;
-        }
-        match &self.candidate {
-            Some((prev, since)) if prev == candidate => {
-                now.duration_since(*since) >= UPGRADE_HYSTERESIS
-            }
-            _ => {
-                self.candidate = Some((candidate.clone(), now));
-                false
-            }
-        }
-    }
 }
 
 #[derive(Debug, Default, Clone)]

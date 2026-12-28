@@ -31,6 +31,7 @@ use crate::engine_state_types::{
 use crate::event_sink::OpenRequestWatch;
 use crate::local_engine_helpers::{BackgroundTokioRuntime, SentOriginals};
 use crate::pty_manager::TerminalStreamManager;
+use crate::read_changes::KeptReads;
 use crate::staged_uploads::StagedUploadRegistry;
 
 pub use crate::local_engine_helpers::{HostEngineError, Picture, map_app_error};
@@ -258,6 +259,7 @@ pub(crate) struct EngineInner {
     pub(crate) staged_uploads: Mutex<StagedUploadRegistry>,
     pub(crate) max_access_mode: Mutex<Option<SessionAccessMode>>,
     pub(crate) remote_browser: Arc<RemoteBrowserState>,
+    pub(crate) kept_reads: KeptReads,
     pub(crate) event_log_id: Uuid,
     pub(crate) event_seq: Arc<AtomicU64>,
     pub(crate) events: broadcast::Sender<SequencedHostEvent>,
@@ -389,6 +391,7 @@ impl LocalHostEngine {
     }
 
     pub fn disconnect_client(&self, client_id: &str) {
+        self.inner.kept_reads.forget_client(client_id);
         sage_acp_core::visibility::remove_client_shown_chats(client_id);
         let empty = self.inner.remote_browser.disconnect_client(client_id);
         sage_acp_core::visibility::set_has_active_clients(!empty);

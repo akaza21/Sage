@@ -1215,6 +1215,27 @@ fn large_chat_page_unicast_seq_and_quiet_pty_detach_contract() {
         else {
             panic!("expected Bootstrap")
         };
+        let mut read_changes = async |req_id, since| {
+            let read = Box::new(HostRequest::Bootstrap);
+            let request = HostRequest::ReadChanges { read, since };
+            let reply = rpc_call(&mut s1, &mut asm1, req_id, request).await;
+            let Ok(HostResponse::ChangedSince(read)) = reply else {
+                panic!("expected ChangedSince, got {reply:?}")
+            };
+            read
+        };
+        let mut held = serde_json::Value::Null;
+        let whole = read_changes(20, None).await;
+        whole.changes.apply(&mut held).unwrap();
+        let answer: HostResponse = serde_json::from_value(held.clone()).unwrap();
+        assert_eq!(answer, HostResponse::Bootstrap(boot.clone()));
+        let same = read_changes(21, Some(whole.version)).await;
+        assert_eq!(
+            serde_json::to_value(&same.changes).unwrap(),
+            serde_json::json!([])
+        );
+        let unknown = read_changes(22, Some(whole.version)).await;
+        unknown.changes.apply(&mut serde_json::Value::Null).unwrap();
         let pid = boot
             .unscoped_chats
             .first()
