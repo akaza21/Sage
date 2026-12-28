@@ -14,7 +14,7 @@ use super::rail::EditorRail;
 use super::rail_git::{is_list_cut, repository};
 use super::rail_git_questions::Question;
 
-const CHANGE_FAILED: &str = "Git action failed";
+const CHANGE_FAILED: &str = "Could not change the files in Git";
 
 impl EditorRail {
     pub(super) fn change_files(
@@ -112,7 +112,7 @@ impl EditorRail {
         }
         let trashed = new.clone();
         self.run_git(
-            "Discard failed",
+            "Could not discard the changes",
             move |runtime, project_id| {
                 let left_out = if changed.is_empty() {
                     0

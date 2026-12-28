@@ -169,7 +169,10 @@ pub(crate) fn restore_archived_chat(
                     s.reread_threads(host_id, cx);
                     s.push_toast("Chat restored", false);
                 }
-                Err(err) => s.push_toast(format!("Restore failed. {}", err.public_message()), true),
+                Err(err) => s.push_toast(
+                    format!("Could not restore the thread: {}", err.public_message()),
+                    true,
+                ),
             }
             cx.notify();
         });

@@ -266,6 +266,13 @@ fn ssh_target_and_argv_reject_injection_table_and_enforce_safe_flags() {
             "Too many authentication failures",
             Some(HostConnectError::AuthFailed),
         ),
+        (
+            Some(255),
+            "Warning: Identity file C:/Users/me/no key not accessible: No such file or directory.\r\nme@box: Permission denied (publickey).",
+            Some(HostConnectError::Transport(
+                "the key file C:/Users/me/no key could not be read. Choose another one in Settings > Remote Hosts".into(),
+            )),
+        ),
         (Some(1), "Permission denied (publickey).", None),
         (
             Some(1),

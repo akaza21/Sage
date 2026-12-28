@@ -12,6 +12,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 use super::NowPage;
 use super::inbox_card::InboxCard;
 use super::model::{InboxItem, InboxOrder, NowModel};
+use super::thread_rows::title_and_place;
 use crate::loading::{SpinnerSize, render_spinner};
 use crate::state::SurfacePage;
 use crate::theme::{SagePalette, ui_px};
@@ -371,13 +372,9 @@ impl NowPage {
                             .child(item.thread().status.icon(palette))
                             .child(div().min_w_0().truncate().child(headline))
                             .child(
-                                div()
+                                title_and_place(item.thread(), palette)
                                     .ml_auto()
-                                    .min_w_0()
-                                    .max_w(relative(0.5))
-                                    .truncate()
-                                    .text_color(palette.text_muted)
-                                    .child(item.thread().title.clone()),
+                                    .max_w(relative(0.5)),
                             )
                     }))
                     .with_animation(

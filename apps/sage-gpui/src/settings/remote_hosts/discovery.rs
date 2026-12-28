@@ -46,7 +46,7 @@ pub(super) fn render_ssh_discovery(
                         div()
                             .text_size(ui_px(12.5))
                             .text_color(p.text_muted)
-                            .child("No hosts found in ~/.ssh/config."),
+                            .child("No computers found in ~/.ssh/config."),
                     ),
                 )
             },

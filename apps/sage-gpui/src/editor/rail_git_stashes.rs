@@ -94,7 +94,7 @@ impl EditorRail {
         }
         let message = self.git.stash_message.read(cx).value().trim().to_owned();
         self.answer_with_git(
-            "Stash failed",
+            "Could not stash",
             move |runtime, project_id| {
                 let message = (!message.is_empty()).then_some(message.as_str());
                 let saved = runtime.git_save_stash(project_id, &root_id, message);
@@ -120,7 +120,7 @@ impl EditorRail {
             return;
         }
         self.run_git(
-            if keep { "Apply failed" } else { "Pop failed" },
+            if keep { "Could not apply the stash" } else { "Could not pop the stash" },
             move |runtime, project_id| {
                 let restored = runtime.git_restore_stash(project_id, &root_id, &oid, keep);
                 restored.map_err(|err| err.public_message())

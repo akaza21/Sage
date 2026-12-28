@@ -16,11 +16,13 @@ use sage_domain::harness::HarnessDefinition;
 use sage_domain::project::{BootstrapSnapshot, ProjectListItem};
 use sage_host_protocol::event::ListeningPort;
 use sage_host_protocol::id::{HostId, HostInstanceId, RemoteOsKind};
-use sage_host_protocol::route::HostConnectionState;
+use sage_host_protocol::route::{HostConnectError, HostConnectionState};
 use sage_workbench_store::{RemoteHostOsKind, RemoteHostRecord, RemoteHostSummaryCache};
 
 use super::{ThreadRow, WorkbenchState, is_unsent_key};
-use crate::runtime::{BackendRuntime, SignInQuestion, listed_threads_from_bootstrap};
+use crate::runtime::{
+    BackendRuntime, NOT_CONNECTED, SignInQuestion, listed_threads_from_bootstrap,
+};
 
 #[derive(Default)]
 pub struct HostRegistryState {
@@ -230,6 +232,17 @@ impl WorkbenchState {
         }
     }
 
+    pub(super) fn forget_connection_errors(&mut self) {
+        let mut errors = std::mem::take(&mut self.last_send_errors);
+        errors.retain(|chat_id, error| {
+            let host_id = self.host_id_for_chat(chat_id);
+            host_id.is_local()
+                || !self.is_host_connected(&host_id)
+                || !error.contains(NOT_CONNECTED)
+        });
+        self.last_send_errors = errors;
+    }
+
     pub fn remove_deleted_host_state(&mut self, host_id: &str, cx: &mut Context<Self>) {
         if let Ok(iid) = HostInstanceId::parse(host_id) {
             let target = HostId::Remote(iid);
@@ -314,6 +327,16 @@ impl WorkbenchState {
         match host_id {
             HostId::Local => true,
             HostId::Remote(iid) => self.runtime.is_remote_host_connected(*iid),
+        }
+    }
+
+    pub(crate) fn not_connected_words(&self, host_id: &HostId) -> String {
+        let computer = self.host_display_name(host_id);
+        match self.host_connection_state(host_id) {
+            Some(HostConnectionState::Failed {
+                error: HostConnectError::SignInCancelled | HostConnectError::AuthExpired,
+            }) => format!("You are not signed in to {computer}."),
+            _ => format!("{computer} is not connected."),
         }
     }
 

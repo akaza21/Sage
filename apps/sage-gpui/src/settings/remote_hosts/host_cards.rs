@@ -23,39 +23,41 @@ pub(super) fn render_configured_hosts(
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
     let hosts = &view.remote_hosts.hosts;
-    let body: AnyElement =
-        if hosts.is_empty() {
-            ui::linear_card(p)
-                .child(ui::card_row().child(
-                    div().text_size(ui_px(12.5)).text_color(p.text_muted).child(
-                        "No remote hosts configured yet. Add an SSH host or import one below.",
-                    ),
-                ))
-                .into_any_element()
-        } else {
-            v_flex()
-                .w_full()
-                .min_w_0()
-                .gap(px(10.0))
-                .children(
-                    hosts
-                        .iter()
-                        .enumerate()
-                        .map(|(i, rec)| render_host_card(i, rec, view, p, cx)),
-                )
-                .into_any_element()
-        };
+    let body: AnyElement = if hosts.is_empty() {
+        ui::linear_card(p)
+            .child(
+                ui::card_row().child(
+                    div()
+                        .text_size(ui_px(12.5))
+                        .text_color(p.text_muted)
+                        .child("No remote computers saved yet. Add one or import one below."),
+                ),
+            )
+            .into_any_element()
+    } else {
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .gap(px(10.0))
+            .children(
+                hosts
+                    .iter()
+                    .enumerate()
+                    .map(|(i, rec)| render_host_card(i, rec, view, p, cx)),
+            )
+            .into_any_element()
+    };
 
     v_flex()
         .w_full()
         .min_w_0()
         .gap(px(8.0))
         .child(ui::subsection_header_with_right(
-            "Configured Hosts",
+            "Remote Computers",
             Some(SharedString::from(format!("{} saved", hosts.len()))),
             ui::action_button(
                 "remote-hosts-add-btn",
-                "Add Host",
+                "Add Computer",
                 IconName::Plus,
                 false,
                 p,

@@ -16,7 +16,8 @@ use sage_gpui::runtime::{BackendEvent, BackendRuntime, RuntimeEvent};
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::shell::close_guard::{confirm_quit_text, handle_explicit_quit};
 use sage_gpui::state::{
-    ActiveOverlay, EditorRailTab, EditorTab, EditorTabKind, SideCommand, WorkbenchState,
+    ActiveOverlay, EditorRailTab, EditorTab, EditorTabKind, MessageAction, SideCommand,
+    SurfacePage, WorkbenchState,
 };
 use sage_repo_state::RefreshReason;
 use sage_test_support::TestTempDir;
@@ -2149,12 +2150,17 @@ fn a_worktree_is_created_opened_and_deleted_from_source_control(cx: &mut TestApp
     });
     assert!(vcx.debug_bounds("scm-question-ok").is_none());
 
-    let ready = state.read_with(vcx, |s, _| s.toasts.last().unwrap().id);
-    click(vcx, format!("toast-action-{ready}").leak());
+    let offers = |vcx: &mut VisualTestContext| {
+        state.read_with(vcx, |s, _| {
+            let mut messages = s.message_list.messages.iter();
+            messages.any(|it| matches!(it.action, Some(MessageAction::OpenWorktree(..))))
+        })
+    };
+    click(vcx, ROW);
+    assert!(offers(vcx));
     let opened = state.read_with(vcx, |s, _| s.active_project.clone().unwrap());
     assert_ne!(opened.id, pid);
     refresh_git_state(&rt, &opened.id, &state, vcx);
-    click(vcx, "scm-part-Worktrees");
     wait_until(vcx, "the way back", |vcx| {
         vcx.debug_bounds("scm-worktree-Main folder").is_some()
     });
@@ -2219,6 +2225,21 @@ fn a_worktree_is_created_opened_and_deleted_from_source_control(cx: &mut TestApp
         vcx.debug_bounds(ROW).is_none() && !folder.exists()
     });
     git(&repo, &["rev-parse", "--verify", "agent/work"]);
+    assert!(!offers(vcx), "nothing is left to open");
+    state.update(vcx, |s, cx| s.open_surface_page(SurfacePage::Projects, cx));
+    settle(vcx);
+    let mut lists = |id: &str| {
+        let row: &'static str = format!("surface-row-{id}").leak();
+        vcx.debug_bounds(row).is_some()
+    };
+    assert!(lists(&pid) && !lists(&opened.id));
+    let connection = rt.engine().database().write_connection().unwrap();
+    let count = "SELECT count(*) FROM chats WHERE id=?1";
+    let kept: i64 = connection
+        .query_row(count, [&chat], |row| row.get(0))
+        .unwrap();
+    assert_eq!(kept, 1, "its chat stays");
+    drop(connection);
     drop(rt);
 }
 

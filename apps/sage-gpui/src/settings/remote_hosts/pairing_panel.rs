@@ -19,7 +19,7 @@ pub(super) fn render_pairing_panel(
     let subtitle = if pf.peer_name.is_empty() {
         "Enter the Tailscale Serve URL and 10-minute pairing code from sage-host pair."
     } else {
-        "Pairing codes expire after 10 minutes. Run `sage-host pair` on the remote machine."
+        "Pairing codes expire after 10 minutes. Run `sage-host pair` on the remote computer."
     };
 
     ui::linear_card(p)
@@ -114,7 +114,7 @@ pub(super) fn render_pairing_panel(
                         } else {
                             ui::action_button(
                                 "remote-pair-submit",
-                                "Pair Host",
+                                "Pair Computer",
                                 IconName::Check,
                                 false,
                                 p,

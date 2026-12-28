@@ -131,7 +131,13 @@ pub fn classify_ssh_stderr(exit_code: Option<i32>, stderr: &str) -> Option<HostC
         || lower.contains("too many authentication failures")
         || lower.contains("no more authentication methods")
     {
-        return Some(HostConnectError::AuthFailed);
+        return Some(
+            missing_key_file(stderr).map_or(HostConnectError::AuthFailed, |file| {
+                HostConnectError::Transport(format!(
+                    "the key file {file} could not be read. Choose another one in Settings > Remote Hosts"
+                ))
+            }),
+        );
     }
     if lower.contains("host key verification failed") {
         return Some(HostConnectError::HostKeyChanged {
@@ -139,6 +145,12 @@ pub fn classify_ssh_stderr(exit_code: Option<i32>, stderr: &str) -> Option<HostC
         });
     }
     None
+}
+
+fn missing_key_file(stderr: &str) -> Option<&str> {
+    let (_, rest) = stderr.split_once("Identity file ")?;
+    let (file, _) = rest.split_once(" not accessible")?;
+    Some(file)
 }
 
 fn changed_host_key_name(stderr: &str) -> Option<String> {

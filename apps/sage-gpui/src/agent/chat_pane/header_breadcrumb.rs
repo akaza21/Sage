@@ -43,8 +43,12 @@ pub(super) fn render_header_host_chip(
                 .size(px(12.0))
                 .flex_shrink_0(),
         )
-        .child(status.mark(id))
         .child(div().min_w_0().truncate().child(computer))
+        .child(
+            status
+                .mark_with_words(id, 12.0, palette)
+                .max_w(ui_px(120.0)),
+        )
         .into_any_element()
 }
 

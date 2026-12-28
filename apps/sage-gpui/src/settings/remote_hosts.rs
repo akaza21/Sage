@@ -13,7 +13,7 @@ mod state;
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, InteractiveElement as _, IntoElement, ParentElement,
-    Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled, Window, div,
+    Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled, Window,
     prelude::FluentBuilder, px,
 };
 use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
@@ -40,7 +40,7 @@ pub(super) fn render_remote_hosts(
         ))
         .child(ui::action_button(
             "remote-hosts-header-add",
-            "Add Host",
+            "Add Computer",
             IconName::Plus,
             false,
             p,
@@ -61,33 +61,6 @@ pub(super) fn render_remote_hosts(
             p,
             actions,
         ))
-        .when_some(view.remote_hosts.feedback.clone(), |col, (is_err, msg)| {
-            let (bg, fg) = if is_err {
-                (p.danger_surface, p.danger)
-            } else {
-                (p.accent_surface, p.accent_text)
-            };
-            col.child(
-                h_flex()
-                    .w_full()
-                    .justify_between()
-                    .px(px(12.0))
-                    .py(px(8.0))
-                    .rounded(px(8.0))
-                    .bg(bg)
-                    .child(div().text_size(ui_px(12.5)).text_color(fg).child(msg))
-                    .child(accessible_subtle_button(
-                        "remote-hosts-feedback-dismiss",
-                        "Dismiss",
-                        "Dismiss feedback",
-                        p,
-                        cx.listener(|this, _, _, cx| {
-                            this.remote_hosts.feedback = None;
-                            cx.notify();
-                        }),
-                    )),
-            )
-        })
         .when(view.remote_hosts.form_open, |col| {
             col.child(host_form::render_host_form(view, p, cx))
         })

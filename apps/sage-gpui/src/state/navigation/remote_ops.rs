@@ -5,6 +5,7 @@
 
 use gpui::Context;
 use sage_host_protocol::id::{HostId, RemotePath};
+use sage_host_protocol::route::HostConnectionState;
 use sage_repo_state::RefreshReason;
 
 use crate::state::{ArchivedUndo, WorkbenchState};
@@ -155,7 +156,7 @@ impl WorkbenchState {
                                 s.create_chat_in_project(pid, cx);
                             }
                         }
-                        Err(err) => s.push_toast(format!("Open folder failed: {err}"), true),
+                        Err(err) => s.push_toast(format!("Could not open the folder: {err}"), true),
                     }
                     if want_resync && let HostId::Remote(iid) = host_id {
                         s.spawn_remote_resync(iid, cx);
@@ -194,10 +195,15 @@ impl WorkbenchState {
                             }
                         }
                         Err(_) if !s.is_host_connected(&host_id) => {
-                            let computer = s.host_display_name(&host_id);
-                            s.push_toast(format!("{computer} is not connected."), true);
+                            let state = s.host_connection_state(&host_id);
+                            if !state.is_some_and(HostConnectionState::is_connecting) {
+                                let words = s.not_connected_words(&host_id);
+                                s.push_toast(words, true);
+                            }
                         }
-                        Err(err) => s.push_toast(format!("Switch project failed: {err}"), true),
+                        Err(err) => {
+                            s.push_toast(format!("Could not open the project: {err}"), true)
+                        }
                     }
                     if want_resync && let HostId::Remote(iid) = host_id {
                         s.spawn_remote_resync(iid, cx);
@@ -252,9 +258,10 @@ impl WorkbenchState {
                         s.reread_threads(host_id, cx);
                         s.push_toast(format!("Restored {}", undo.title), false);
                     }
-                    Err(err) => {
-                        s.push_toast(format!("Restore failed. {}", err.public_message()), true)
-                    }
+                    Err(err) => s.push_toast(
+                        format!("Could not restore the thread: {}", err.public_message()),
+                        true,
+                    ),
                 }
                 cx.notify();
             });

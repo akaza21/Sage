@@ -69,7 +69,7 @@ pub use self::passwords::{
     exact_autofill_origin, probe_external_vault_clis,
 };
 pub use self::preferences::default_os_sage_profile_dir;
-pub(crate) use self::remote_hosts::transport::read_error;
+pub(crate) use self::remote_hosts::transport::{NOT_CONNECTED, read_error};
 pub use self::remote_hosts::{
     HostTestOutcome, SignInQuestion, friendly_connect_error, to_store_arch, to_store_os,
     to_wire_route,
@@ -182,6 +182,7 @@ struct RuntimeInner {
     pub(super) host_manager: Arc<HostManager>,
     pub(super) remote_hosts: remote_hosts::RemoteHostClientState,
     remote_pull_requests: host_router_pull_requests::RemotePullRequests,
+    remote_sends: Mutex<Vec<String>>,
     attachment_names: attachment_names::ProfileAttachmentNames,
     passwords: sage_browser::PasswordsState,
     browsing_history: sage_browser::BrowsingHistory,
@@ -267,6 +268,7 @@ impl BackendRuntime {
                 host_manager,
                 remote_hosts,
                 remote_pull_requests: Default::default(),
+                remote_sends: Mutex::default(),
                 attachment_names,
                 passwords,
                 browsing_history,

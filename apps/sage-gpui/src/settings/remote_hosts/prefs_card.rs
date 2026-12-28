@@ -24,12 +24,12 @@ pub(super) fn render_global_prefs(
         None,
         ui::linear_card(p)
             .child(ui::setting_row(
-                "Auto-connect saved hosts on launch",
-                "Automatically connect saved remote hosts when Sage starts.",
+                "Auto-connect saved computers on launch",
+                "Automatically connect saved remote computers when Sage starts.",
                 p,
                 ui::switch_control(
                     "remote-pref-autoconnect",
-                    "Auto-connect saved hosts on launch",
+                    "Auto-connect saved computers on launch",
                     all_auto,
                     p,
                     cx.listener(move |this, _, _, cx| this.toggle_all_auto_connect(!all_auto, cx)),
@@ -101,7 +101,7 @@ pub(super) fn render_global_prefs(
             .child(ui::divider(p))
             .child(ui::setting_row(
                 "Default SSH timeout",
-                "How long to wait for a new host to answer. Use 60 seconds when it signs you in through a browser.",
+                "How long to wait for a new computer to answer. Use 60 seconds when it signs you in through a browser.",
                 p,
                 ui::segmented_bar(p).children(
                     [(15u16, "15s"), (60u16, "60s")]

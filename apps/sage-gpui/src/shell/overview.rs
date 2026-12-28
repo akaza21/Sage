@@ -161,14 +161,16 @@ impl OverviewPanel {
             .rounded(px(5.0))
             .bg(palette.row_hover)
             .child(tinted_icon(host_icon, 11.0, palette.text_dim).flex_shrink_0())
-            .when(self.shown.host_id.is_remote(), |el| {
-                el.child(self.shown.connection.mark("overview-computer"))
-            })
             .child(
                 words(10.5, palette.text_muted, self.shown.computer.clone())
                     .min_w_0()
                     .truncate(),
-            );
+            )
+            .when(self.shown.host_id.is_remote(), |el| {
+                let status = &self.shown.connection;
+                let status = status.mark_with_words("overview-computer", 10.5, &palette);
+                el.child(status.max_w(ui_px(105.0)))
+            });
         focusable_row("overview-heading", &palette)
             .h(px(OVERVIEW_HEADING_H))
             .px(px(8.0))

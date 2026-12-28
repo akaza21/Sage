@@ -30,9 +30,9 @@ pub(super) use self::recent::threads_in_inbox;
 use self::sig::NowSig;
 use crate::agent::{ChatSlot, ComposerView};
 use crate::loading::render_load_error_box;
-use crate::state::WorkbenchState;
+use crate::state::{SurfacePage, WorkbenchState};
 use crate::theme::{SagePalette, ui_px};
-use crate::ui::words;
+use crate::ui::{Labeled as _, words};
 
 const STACK_BELOW_PX: f32 = 960.0;
 
@@ -227,14 +227,27 @@ impl NowPage {
         palette: &SagePalette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let scope = |icon: AssetIcon, label: &str| {
-            h_flex()
-                .min_w_0()
-                .gap(px(7.0))
-                .items_center()
-                .child(Icon::new(icon).size(px(14.0)).flex_shrink_0())
-                .child(div().min_w_0().truncate().child(label.to_owned()))
-        };
+        let hover = palette.row_hover;
+        let scope = h_flex()
+            .id("now-projects")
+            .debug_selector(|| "now-projects".to_owned())
+            .labeled("Open Projects")
+            .tab_index(0)
+            .min_w_0()
+            .gap(px(7.0))
+            .px(px(8.0))
+            .py(px(4.0))
+            .rounded(px(7.0))
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .focus_visible(move |s| s.bg(hover))
+            .items_center()
+            .on_click(cx.listener(|page, _, _, cx| {
+                page.state
+                    .update(cx, |s, cx| s.open_surface_page(SurfacePage::Projects, cx));
+            }))
+            .child(Icon::new(AssetIcon::Folder).size(px(14.0)).flex_shrink_0())
+            .child(div().min_w_0().truncate().child(self.model.scope.clone()));
         let host_pill = render_now_host_pill(
             &self.state,
             self.model.host_id,
@@ -255,7 +268,7 @@ impl NowPage {
                     .items_center()
                     .text_size(ui_px(13.0))
                     .text_color(palette.text_secondary)
-                    .child(scope(AssetIcon::Folder, &self.model.scope))
+                    .child(scope)
                     .child(div().w(px(1.0)).h(px(14.0)).bg(palette.hairline_strong))
                     .child(host_pill),
             )

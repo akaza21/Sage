@@ -345,7 +345,7 @@ impl CodeDocument {
                 let told_before =
                     std::mem::replace(&mut self.auto_save_failed, reason == SaveReason::Auto);
                 if reason != SaveReason::Auto || !told_before {
-                    self.tell_failure(format!("Save failed: {err}"), cx);
+                    self.tell_failure(format!("Could not save: {err}"), cx);
                     self.copy.told_failure = Some(err);
                 }
             }
@@ -395,7 +395,7 @@ impl CodeDocument {
     }
 
     pub(super) fn tell_not_discarded(&self, err: &AppError, cx: &mut Context<Self>) {
-        let words = format!("Discard failed: {}", err.public_message());
+        let words = format!("Could not discard the changes: {}", err.public_message());
         toast(&self.state, words, true, cx);
     }
 

@@ -168,6 +168,7 @@ impl WorkbenchState {
     ) {
         self.cache_remote_bootstrap(iid, &snap.bootstrap);
         self.restore_unsent_work_for_host(iid, &snap.bootstrap);
+        self.forget_connection_errors();
         let target = HostId::Remote(iid);
         let mut open_reqs: Vec<OpenRequest> = Vec::with_capacity(snap.open_requests.len());
         for remote in snap.open_requests {

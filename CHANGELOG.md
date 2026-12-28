@@ -469,6 +469,11 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Agent sign-in, usage, models, background work, goals and side chats of a remote thread are those of its own computer. Before, some of them asked this one.
 - The access limit of a remote computer is in force before the first message after every connection.
 - Quitting asks about unsaved files of remote projects too.
+- Text you typed for a remote chat is shown after a restart, also before you sign in there, and typing no longer replaces it. Queued messages come back once the computer is connected.
+- Queued messages go out one after the other, also when an answer ends at once. Before, the rest could stay "Queued".
+- The error of a message that could not be sent goes away once the computer is connected again.
+- Lists with projects of the same name also name the computer, and a deleted worktree leaves Projects and the notice about it.
+- Results in `Settings > Remote Hosts` no longer move the page.
 
 ## [0.1.0] - Initial Architecture Milestone
 

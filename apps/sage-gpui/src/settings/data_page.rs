@@ -228,7 +228,7 @@ impl SettingsView {
                         let msg = format!("Deleted {count} old chat{plural}.");
                         toast(&this.state, msg, false, cx);
                     }
-                    Err(err) => toast(&this.state, format!("Cleanup failed: {err}"), true, cx),
+                    Err(err) => toast(&this.state, format!("Could not clean up: {err}"), true, cx),
                 }
             },
         );

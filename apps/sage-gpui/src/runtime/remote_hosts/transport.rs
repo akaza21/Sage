@@ -287,6 +287,8 @@ pub fn friendly_connect_error(host_name: &str, raw_err: &str) -> String {
         || lower.contains("name or service not known")
         || lower.contains("temporary failure in name resolution")
         || lower.contains("connection closed")
+        || lower.contains("connection reset")
+        || lower.contains("kex_exchange_identification")
         || lower.contains("transport closed")
     {
         return format!(

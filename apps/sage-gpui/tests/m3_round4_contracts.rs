@@ -1637,7 +1637,7 @@ fn round11_delayed_resync_open_folder_and_host_switch_contracts(cx: &mut TestApp
                 && !s.harnesses.is_empty()
                 && s.toasts
                     .iter()
-                    .any(|t| t.is_error && t.message.contains("Open folder failed"))
+                    .any(|t| t.is_error && t.message.contains("Could not open the folder"))
         }),
         "failed folder open during slow resync must still complete resync and load projects/harnesses"
     );

@@ -1,5 +1,7 @@
 //! `HostId`-scoped turn dispatch, steering, cancel, and chat lifecycle routing on `BackendRuntime`.
 
+use std::sync::{MutexGuard, PoisonError};
+
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::contract::ClientIntentId;
 use sage_acp_protocol::intent::ImageMediaType;
@@ -7,7 +9,7 @@ use sage_acp_service::access_rank;
 use sage_core::error::AppResult;
 use sage_host_protocol::event::{HostEvent, HostEventEnvelope};
 use sage_host_protocol::id::HostId;
-use sage_host_protocol::rpc::HostRequest;
+use sage_host_protocol::rpc::{HostRequest, HostResponse};
 
 use super::{BackendRuntime, SaveFirst, SendPromptRequest, SteerTurnRequest};
 
@@ -95,45 +97,57 @@ impl BackendRuntime {
             return;
         }
         let rt = self.clone();
+        self.remote_sends().push(req.chat_id.clone());
         self.tokio_handle().spawn(async move {
             save_first();
-            let staged_attachment_ids = match stage_prompt_images(&rt, host_id, req.images).await {
-                Ok(ids) => ids,
-                Err(err) => {
-                    rt.emit_host_event(HostEventEnvelope {
-                        host_id,
-                        event: HostEvent::SendFailed {
-                            chat_id: req.chat_id,
-                            prompt: req.prompt_text,
-                            error: err.to_string(),
-                        },
-                    });
-                    return;
+            let (project_id, chat_id) = (req.project_id.clone(), req.chat_id.clone());
+            let prompt = req.prompt_text.clone();
+            let sent = rt.send_remote_prompt(host_id, req, client_intent_id).await;
+            {
+                let mut sends = rt.remote_sends();
+                if let Some(ended) = sends.iter().position(|chat| *chat == chat_id) {
+                    sends.swap_remove(ended);
                 }
-            };
-            let access_mode = rt.clamp_access_mode_for_host(host_id, req.access_mode);
-            let wire = HostRequest::SendPrompt {
-                client_intent_id: client_intent_id.unwrap_or_default(),
-                project_id: req.project_id,
-                chat_id: req.chat_id.clone(),
-                binding_id: req.binding_id,
-                model_id: req.model_id,
-                effort: req.effort,
-                access_mode,
-                prompt_text: req.prompt_text.clone(),
-                staged_attachment_ids,
-            };
-            if let Err(err) = rt.call_host(host_id, wire).await {
-                rt.emit_host_event(HostEventEnvelope {
-                    host_id,
-                    event: HostEvent::SendFailed {
-                        chat_id: req.chat_id,
-                        prompt: req.prompt_text,
-                        error: err.to_string(),
-                    },
-                });
             }
+            let event = match sent {
+                Ok(_) => HostEvent::ProjectionChanged {
+                    project_id,
+                    chat_id,
+                },
+                Err(err) => HostEvent::SendFailed {
+                    chat_id,
+                    prompt,
+                    error: err.to_string(),
+                },
+            };
+            rt.emit_host_event(HostEventEnvelope { host_id, event });
         });
+    }
+
+    pub(super) fn remote_sends(&self) -> MutexGuard<'_, Vec<String>> {
+        let sends = self.inner.remote_sends.lock();
+        sends.unwrap_or_else(PoisonError::into_inner)
+    }
+
+    async fn send_remote_prompt(
+        &self,
+        host_id: HostId,
+        req: SendPromptRequest,
+        client_intent_id: Option<ClientIntentId>,
+    ) -> AppResult<HostResponse> {
+        let staged_attachment_ids = stage_prompt_images(self, host_id, req.images).await?;
+        let wire = HostRequest::SendPrompt {
+            client_intent_id: client_intent_id.unwrap_or_default(),
+            project_id: req.project_id,
+            chat_id: req.chat_id,
+            binding_id: req.binding_id,
+            model_id: req.model_id,
+            effort: req.effort,
+            access_mode: self.clamp_access_mode_for_host(host_id, req.access_mode),
+            prompt_text: req.prompt_text,
+            staged_attachment_ids,
+        };
+        self.call_host(host_id, wire).await
     }
 
     pub fn steer_turn_for_host(
@@ -222,7 +236,7 @@ impl BackendRuntime {
                 rt.emit_host_event(HostEventEnvelope {
                     host_id,
                     event: HostEvent::Toast {
-                        message: format!("Stop failed: {err}"),
+                        message: format!("Could not stop the agent: {err}"),
                         is_error: true,
                     },
                 });
@@ -264,7 +278,7 @@ impl BackendRuntime {
                 rt.emit_host_event(HostEventEnvelope {
                     host_id,
                     event: HostEvent::Toast {
-                        message: format!("Stop failed: {err}"),
+                        message: format!("Could not stop the agent: {err}"),
                         is_error: true,
                     },
                 });

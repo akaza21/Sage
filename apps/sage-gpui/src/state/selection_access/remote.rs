@@ -38,8 +38,7 @@ impl WorkbenchState {
         let message = if self.is_host_connected(&host_id) {
             "This chat is still loading. Send again in a moment.".to_owned()
         } else {
-            let computer = self.host_display_name(&host_id);
-            format!("{computer} is not connected, so this chat could not load yet.")
+            self.not_connected_words(&host_id)
         };
         self.reject_draft_toast(&message, cx);
         Err(message)

@@ -141,8 +141,23 @@ impl ThreadSidebar {
             let group = "row-thread-heading".into();
             self.render_more_button("thread-more".into(), &thread.thread_id, group, palette, cx)
         });
-        let show_host =
-            !self.state.read(cx).hosts.records.is_empty() || self.shown.host_id.is_remote();
+        let is_remote = self.shown.host_id.is_remote();
+        let show_host = is_remote || !self.state.read(cx).hosts.records.is_empty();
+        let computer = || {
+            let icon = Icon::new(host_icon_for(&self.shown.host_id)).size(px(12.0));
+            let status = &self.shown.connection;
+            let status = status.mark_with_words("open-thread-computer", 12.0, palette);
+            h_flex()
+                .min_w_0()
+                .gap(px(7.0))
+                .children(show_host.then(|| icon.flex_shrink_0()))
+                .child(
+                    words(12.0, palette.text_muted, self.shown.computer.clone())
+                        .min_w_0()
+                        .truncate(),
+                )
+                .children(show_host.then_some(status))
+        };
         self.chat_row(chat, "thread-heading".to_owned(), palette, cx)
             .mt(px(8.0))
             .py(px(8.0))
@@ -173,22 +188,10 @@ impl ThreadSidebar {
                         Some(status) => row.child(status_label(status, palette)),
                         None => row.child(self.shown.words_without_status),
                     })
-                    .child("·")
-                    .when(show_host, |row| {
-                        row.child(
-                            Icon::new(host_icon_for(&self.shown.host_id))
-                                .size(px(12.0))
-                                .flex_shrink_0(),
-                        )
-                        .child(self.shown.connection.mark("open-thread-computer"))
+                    .map(|row| match is_remote {
+                        true => row.child(div().flex_1()),
+                        false => row.child("·").child(computer().flex_1()),
                     })
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(self.shown.computer.clone()),
-                    )
                     .children(
                         self.shown
                             .mark
@@ -196,5 +199,6 @@ impl ThreadSidebar {
                             .map(|mark| harness_mark(mark, 14.0, palette)),
                     ),
             )
+            .when(is_remote, |heading| heading.child(computer()))
     }
 }

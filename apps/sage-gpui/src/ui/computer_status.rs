@@ -1,11 +1,16 @@
 //! How a remote computer's connection reads on every screen: words, color and mark.
 
-use gpui::{AnyElement, ElementId, Hsla, IntoElement as _, Styled as _, div, px};
+use gpui::{
+    AnyElement, Div, ElementId, Hsla, IntoElement as _, ParentElement as _, Styled as _,
+    prelude::FluentBuilder as _, px,
+};
+use gpui_component::h_flex;
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_host_protocol::id::{HostId, HostInstanceId};
 use sage_host_protocol::route::{BootstrapStage, HostConnectError, HostConnectionState, RouteKind};
 use sage_workbench_store::RemoteHostOsKind;
 
+use super::{tinted_icon, words};
 use crate::loading::{SpinnerSize, render_spinner};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
@@ -24,13 +29,14 @@ pub struct ComputerStatus {
     pub words: String,
     pub color: Hsla,
     pub is_connecting: bool,
-    is_pausing: bool,
+    pub is_connected: bool,
+    still_icon: Option<AssetIcon>,
 }
 
 impl ComputerStatus {
     pub fn of(state: &HostConnectionState, palette: &SagePalette) -> Self {
         use HostConnectionState as S;
-        let (words, color) = match state {
+        let (words, color, icon) = match state {
             S::Connected {
                 active_route,
                 rtt_ms,
@@ -41,45 +47,54 @@ impl ComputerStatus {
                     RouteKind::DirectSsh { .. } => "SSH",
                 };
                 let speed = rtt_ms.map(|ms| format!(" · {ms} ms")).unwrap_or_default();
-                return Self {
-                    words: format!("Connected · {route}{speed}"),
-                    color: palette.success,
-                    is_connecting: false,
-                    is_pausing: false,
-                };
+                return Self::connected(format!("Connected · {route}{speed}"), palette);
             }
-            S::Connecting { .. } => ("Connecting…", palette.accent),
-            S::Bootstrapping { stage } => (setup_words(*stage), palette.accent),
-            S::Authenticating => ("Signing in…", palette.accent),
-            S::Reconnecting { .. } => ("Reconnecting…", palette.accent),
-            S::Failed { error } => match error {
-                HostConnectError::AuthExpired => ("Sign-in expired", palette.warning),
-                HostConnectError::SignInCancelled => ("Not signed in", palette.warning),
-                HostConnectError::AuthFailed => ("Sign-in failed", palette.danger),
-                HostConnectError::HostKeyChanged { .. } => ("SSH key changed", palette.danger),
-                HostConnectError::HostIdentityMismatch => {
-                    ("Another computer answered", palette.danger)
+            S::Connecting { .. } => ("Connecting…", palette.accent, None),
+            S::Bootstrapping { stage } => (setup_words(*stage), palette.accent, None),
+            S::Authenticating => ("Signing in…", palette.accent, None),
+            S::Reconnecting { .. } => {
+                let icon = state.is_in_long_pause().then_some(AssetIcon::Clock3);
+                ("Reconnecting…", palette.accent, icon)
+            }
+            S::Failed { error } => {
+                let (words, needs_you) = match error {
+                    HostConnectError::AuthExpired => ("Sign-in expired", true),
+                    HostConnectError::SignInCancelled => ("Not signed in", true),
+                    HostConnectError::AuthFailed => ("Sign-in failed", false),
+                    HostConnectError::HostKeyChanged { .. } => ("SSH key changed", false),
+                    HostConnectError::HostIdentityMismatch => ("Another computer answered", false),
+                    _ => ("Could not reach", false),
+                };
+                if needs_you {
+                    (words, palette.warning, Some(AssetIcon::TriangleAlert))
+                } else {
+                    (words, palette.danger, Some(AssetIcon::CircleAlert))
                 }
-                _ => ("Could not reach", palette.danger),
-            },
-            S::Disconnected => ("Offline", palette.text_dim),
+            }
+            S::Disconnected => ("Offline", palette.text_dim, Some(AssetIcon::WifiOff)),
         };
         Self {
             words: words.to_owned(),
             color,
             is_connecting: state.is_connecting(),
-            is_pausing: state.is_in_long_pause(),
+            is_connected: false,
+            still_icon: icon,
+        }
+    }
+
+    fn connected(words: String, palette: &SagePalette) -> Self {
+        Self {
+            words,
+            color: palette.success,
+            is_connecting: false,
+            is_connected: true,
+            still_icon: Some(AssetIcon::CircleCheck),
         }
     }
 
     pub fn of_host(state: &WorkbenchState, host_id: &HostId, palette: &SagePalette) -> Self {
         if host_id.is_local() {
-            return Self {
-                words: "This computer".to_owned(),
-                color: palette.success,
-                is_connecting: false,
-                is_pausing: false,
-            };
+            return Self::connected("This computer".to_owned(), palette);
         }
         let connection = state.host_connection_state(host_id);
         Self::of(
@@ -115,15 +130,29 @@ impl ComputerStatus {
     }
 
     pub fn mark(&self, id: impl Into<ElementId>) -> AnyElement {
-        if self.is_connecting && !self.is_pausing {
-            return render_spinner(id, SpinnerSize::Xs, self.color, true);
+        match self.still_icon {
+            Some(icon) => tinted_icon(icon, 12.0, self.color)
+                .flex_shrink_0()
+                .into_any_element(),
+            None => render_spinner(id, SpinnerSize::Xs, self.color, true),
         }
-        div()
-            .size(px(6.0))
+    }
+
+    /// The mark beside a computer's name, with the words unless it is connected.
+    pub fn mark_with_words(
+        &self,
+        id: impl Into<ElementId>,
+        size: f32,
+        palette: &SagePalette,
+    ) -> Div {
+        h_flex()
             .flex_shrink_0()
-            .rounded_full()
-            .bg(self.color)
-            .into_any_element()
+            .gap(px(4.0))
+            .child(self.mark(id))
+            .when(!self.is_connected, |row| {
+                let words = words(size, palette.text_secondary, self.words.clone());
+                row.child(words.min_w_0().truncate())
+            })
     }
 }
 

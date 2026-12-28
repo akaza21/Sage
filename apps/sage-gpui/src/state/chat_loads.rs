@@ -216,6 +216,8 @@ impl WorkbenchState {
             *slot
         };
         self.chat_load_errors.remove(chat_id);
+        let shows_send =
+            self.pending_sends.contains_key(chat_id) && !self.runtime.is_send_in_flight(chat_id);
         let rt = self.runtime.clone();
         let host_id = self.active_host_id();
         let (pid, cid) = (project_id.to_owned(), chat_id.to_owned());
@@ -260,7 +262,11 @@ impl WorkbenchState {
                                 s.async_refresh.earlier_edits.remove(&cid);
                             }
                         }
+                        let shows_send = shows_send && s.pending_sends.contains_key(&cid);
                         s.apply_chat_page_update(&pid, &cid, page, from_projection, cx);
+                        if shows_send {
+                            s.drain_queued_prompt_if_idle(&cid, cx);
+                        }
                     }
                     Err(err) => {
                         s.chat_load_errors.insert(cid, read_error(err));

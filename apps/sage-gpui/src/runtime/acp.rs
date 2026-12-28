@@ -62,6 +62,7 @@ impl BackendRuntime {
 
     pub fn is_send_in_flight(&self, chat_id: &str) -> bool {
         self.inner.engine.is_send_in_flight(chat_id)
+            || self.remote_sends().iter().any(|chat| chat == chat_id)
     }
 
     pub fn send_prompt_async(&self, req: SendPromptRequest, save_first: SaveFirst) {

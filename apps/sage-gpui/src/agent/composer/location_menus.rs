@@ -96,7 +96,7 @@ pub(super) fn render_device_popover(
                 }),
         )
         .child(
-            words(10.5, palette.text_dim, "Remote hosts")
+            words(10.5, palette.text_dim, "Remote computers")
                 .px(px(8.0))
                 .pt(px(6.0))
                 .pb(px(2.0)),
@@ -104,7 +104,7 @@ pub(super) fn render_device_popover(
 
     if remote_rows.is_empty() {
         pop = pop.child(
-            words(11.5, palette.text_muted, "No remote hosts saved")
+            words(11.5, palette.text_muted, "No remote computers saved")
                 .px(px(8.0))
                 .py(px(6.0)),
         );
@@ -151,7 +151,7 @@ pub(super) fn render_device_popover(
 
     pop.child(menu_separator(palette))
         .child(
-            MenuRow::new(format!("dev-rename-{slot_tag}"), "Rename this device")
+            MenuRow::new(format!("dev-rename-{slot_tag}"), "Rename this computer…")
                 .icon(AssetIcon::Pencil)
                 .on_pick(palette, composer, |c, _, cx| {
                     c.open_settings(SettingsSection::Appearance, cx);
@@ -160,7 +160,7 @@ pub(super) fn render_device_popover(
                 .child(words(11.0, palette.text_muted, local_name).flex_shrink_0()),
         )
         .child(
-            MenuRow::new(format!("dev-add-host-{slot_tag}"), "Add new host…")
+            MenuRow::new(format!("dev-add-host-{slot_tag}"), "Add a computer…")
                 .icon(IconName::Plus)
                 .on_pick(palette, composer, |c, _, cx| {
                     c.close_popover_silent(cx);
@@ -170,7 +170,7 @@ pub(super) fn render_device_popover(
                 .keyboard_stop(palette),
         )
         .child(
-            MenuRow::new(format!("dev-manage-hosts-{slot_tag}"), "Manage hosts…")
+            MenuRow::new(format!("dev-manage-hosts-{slot_tag}"), "Manage computers…")
                 .icon(IconName::Settings)
                 .on_pick(palette, composer, |c, _, cx| {
                     c.close_popover_silent(cx);

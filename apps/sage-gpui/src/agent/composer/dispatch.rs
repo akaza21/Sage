@@ -118,7 +118,7 @@ pub(super) fn compute_composer_view_model(
                 "No agent is installed on {host_name}. Install Claude Code, Codex, or another supported agent CLI on that computer, then refresh harnesses."
             )
         } else {
-            format!("{host_name} is not connected.")
+            s.not_connected_words(&s.active_host_id())
         });
     }
     vm

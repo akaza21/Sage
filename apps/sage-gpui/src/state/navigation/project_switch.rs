@@ -124,7 +124,7 @@ impl WorkbenchState {
                     }
                     Ok(None) => return,
                     Err(err) => {
-                        state.push_toast(format!("Switch project failed: {err}"), true);
+                        state.push_toast(format!("Could not open the project: {err}"), true);
                     }
                 }
                 cx.notify();
@@ -239,7 +239,7 @@ impl WorkbenchState {
             }
             Ok(None) => false,
             Err(err) => {
-                self.push_toast(format!("Switch project failed: {err}"), true);
+                self.push_toast(format!("Could not open the project: {err}"), true);
                 cx.notify();
                 false
             }

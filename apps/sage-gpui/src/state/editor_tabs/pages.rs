@@ -73,11 +73,17 @@ impl WorkbenchState {
         }
     }
 
+    pub(crate) fn listed_projects(&self) -> impl Iterator<Item = &ProjectListItem> {
+        let deleted = &self.async_refresh.deleted_worktrees;
+        self.projects
+            .iter()
+            .filter(|project| !deleted.contains(&project.id))
+    }
+
     pub(crate) fn recent_folders(&self) -> Vec<&ProjectListItem> {
         let open_id = self.active_project.as_ref().map(|project| &project.id);
         let mut others: Vec<_> = self
-            .projects
-            .iter()
+            .listed_projects()
             .filter(|project| Some(&project.id) != open_id)
             .filter(|project| !self.async_refresh.missing_folders.contains(&project.id))
             .collect();

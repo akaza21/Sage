@@ -239,7 +239,7 @@ impl EditorRail {
         let (shown_root, created) = (root_id.clone(), PathBuf::from(&folder));
         let host_id = self.state.read(cx).active_host_id();
         self.run_git(
-            "Create worktree failed",
+            "Could not create the worktree",
             move |runtime, project_id| {
                 runtime
                     .git_add_worktree(project_id, &root_id, &branch, &folder)
@@ -314,6 +314,7 @@ impl EditorRail {
             return;
         }
         let state = self.state.read(cx);
+        let host_id = state.active_host_id();
         let files = state.every_editor_tab();
         let files = files.filter_map(|tab| tab.kind.project_resource());
         let users = WorktreeUsers {
@@ -345,6 +346,10 @@ impl EditorRail {
                         rail.git.ask(root_id, question, cx);
                     }
                     Ok(removed) => {
+                        let folder_stays = removed == RemovedWorktree::FilesStay;
+                        rail.state.update(cx, |state, cx| {
+                            state.forget_worktree(host_id, &shown, folder_stays, cx);
+                        });
                         rail.tell_removed_worktree(root_id, shown.worktree.path, removed, cx);
                     }
                 }

@@ -59,6 +59,9 @@ impl WorkbenchState {
         self.bootstrap_loaded = true;
         self.unscoped_chats = snap.unscoped_chats;
         self.active_project = snap.project;
+        if let Some(project) = &self.active_project {
+            self.async_refresh.deleted_worktrees.remove(&project.id);
+        }
         self.chat_load_errors.retain(|cid, _| {
             self.projects
                 .iter()
@@ -341,6 +344,7 @@ impl WorkbenchState {
                 {
                     self.try_steer_queued_entry(&chat_id, next_id);
                 }
+                self.send_next_queued(&chat_id, cx);
             }
             BackendEvent::SteerFallback { chat_id, queue_id } => {
                 if let Some(item) = self
@@ -350,7 +354,7 @@ impl WorkbenchState {
                 {
                     item.steering = false;
                 }
-                self.drain_queued_prompt_if_idle(&chat_id, cx);
+                self.send_next_queued(&chat_id, cx);
             }
             BackendEvent::SendFailed {
                 chat_id,

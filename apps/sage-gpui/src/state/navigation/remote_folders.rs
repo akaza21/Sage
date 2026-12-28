@@ -64,7 +64,7 @@ pub fn prompt_add_project_root(state: Entity<WorkbenchState>, cx: &mut App) {
                     state.refresh_repo_state(&project_id, RefreshReason::ProjectActivated);
                     state.push_toast(format!("Added {}", folder.display()), false);
                 }
-                Err(err) => state.push_toast(format!("Add folder failed: {err}"), true),
+                Err(err) => state.push_toast(format!("Could not add the folder: {err}"), true),
             }
             cx.notify();
         },
@@ -137,7 +137,7 @@ impl WorkbenchState {
                         }
                         s.push_toast(format!("Added {display}"), false);
                     }
-                    Err(err) => s.push_toast(format!("Add folder failed: {err}"), true),
+                    Err(err) => s.push_toast(format!("Could not add the folder: {err}"), true),
                 }
                 cx.notify();
             });

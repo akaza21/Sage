@@ -1,5 +1,5 @@
 //! Appearance section for `SettingsView`: Curated first-class Themes,
-//! Interface Font Size & Density, Reading Layout, Local Device identity, and thread details.
+//! Interface Font Size & Density, Reading Layout, this computer's name, and thread details.
 
 use gpui::{
     AnyElement, Context, Div, Entity, IntoElement as _, ParentElement, Styled, prelude::*, px,
@@ -292,8 +292,8 @@ pub(super) fn render_appearance(
     );
     let device_rows = [
         setting_row(
-            "Local Device Name",
-            "Shown in the composer footer, Overview host row, and thread lists.",
+            "Computer Name",
+            "Shown in the composer footer, Overview, and thread lists.",
             palette,
             buttons([
                 name.into_any_element(),
@@ -329,7 +329,7 @@ pub(super) fn render_appearance(
         ),
         dsw(
             "enr-dev",
-            "Device",
+            "Computer",
             "Show the computer name in Threads, Recents, and Peek.",
             enrichment.show_device,
             |e| e.show_device = !e.show_device,
@@ -376,7 +376,7 @@ pub(super) fn render_appearance(
 
     page(
         "Appearance",
-        "Theme, text size, reading width, device name, and thread details.",
+        "Theme, text size, reading width, computer name, and thread details.",
         palette,
     )
     .child(card_section(
@@ -392,8 +392,8 @@ pub(super) fn render_appearance(
         palette,
     ))
     .child(rows_section(
-        "Local Device",
-        "Identify this workstation in footers, Overview, and thread lists.",
+        "This Computer",
+        "How this computer is called in Sage.",
         device_rows,
         palette,
     ))

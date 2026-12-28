@@ -2681,6 +2681,44 @@ fn a_waiting_message_goes_out_however_the_chat_learns_that_the_answer_ended(
 }
 
 #[gpui::test]
+fn waiting_messages_go_out_one_by_one_when_an_answer_ends_at_once(cx: &mut TestAppContext) {
+    let codex = FakeCodex::install();
+    let rt = codex.open_runtime();
+    let (project, chat) = codex.chat_with_one_turn(&rt);
+    codex.set_mode("busy_until_ok");
+    send(&rt, &project, &chat, "look around");
+    wait_while("the answer started", || {
+        let turn = latest_turn(&rt, &project, &chat);
+        turn.state.is_terminal() || turn.items.as_slice().len() < 2
+    });
+    let mut events = rt.subscribe_runtime_events();
+    let page = rt.load_chat_page(&project, &chat).unwrap();
+    let (state, vcx) = show_chat(cx, rt.clone(), page);
+    state.update(vcx, |s, cx| {
+        for text in ["/one", "/two"] {
+            assert!(s.queue_prompt(&chat, text.into(), cx));
+        }
+    });
+    codex.set_mode("ok");
+    for left in [1, 0] {
+        codex.wait_turn_complete(&rt, &project, &chat, 3 - left);
+        wait_while("the send ended", || rt.is_send_in_flight(&chat));
+        wait_while("the next message goes out", || {
+            while let Ok(event) = events.try_recv() {
+                state.update(vcx, |s, cx| s.handle_runtime_events(vec![event], cx));
+            }
+            vcx.executor().advance_clock(Duration::from_millis(50));
+            settle(vcx);
+            state.read_with(vcx, |s, _| s.queued_prompts_for(&chat).len() > left)
+        });
+    }
+    codex.wait_turn_complete(&rt, &project, &chat, 4);
+    let turns = codex.sent_turns();
+    let sent = turns[2..].iter().map(|turn| &turn["input"][0]["text"]);
+    assert_eq!(sent.collect::<Vec<_>>(), ["/one", "/two"]);
+}
+
+#[gpui::test]
 fn a_message_typed_right_after_stop_is_not_added_to_the_stopped_answer(cx: &mut TestAppContext) {
     let codex = FakeCodex::install();
     let rt = codex.open_runtime();

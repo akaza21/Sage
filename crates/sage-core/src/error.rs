@@ -90,7 +90,7 @@ pub enum AppError {
     #[error("harness is not available: {0}")]
     HarnessUnavailable(String),
 
-    #[error("invalid request: {0}")]
+    #[error("{0}")]
     InvalidRequest(String),
 
     #[error("unsupported operation: {0}")]
@@ -214,12 +214,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn public_messages_drop_the_refusal_prefix_and_hide_task_detail() {
+    fn public_messages_say_the_refusal_and_hide_task_detail() {
         let refusal = AppError::InvalidRequest("Only an archived Chat can be deleted".into());
-        assert_eq!(
-            refusal.to_string(),
-            "invalid request: Only an archived Chat can be deleted"
-        );
         assert_eq!(
             refusal.public_message(),
             "Only an archived Chat can be deleted"

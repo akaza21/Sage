@@ -109,7 +109,11 @@ impl OnboardingView {
         linear_card(palette).child(
             card_row()
                 .gap(px(10.0))
-                .child(icon_title(AssetIcon::Laptop, "Local device name", palette))
+                .child(icon_title(
+                    AssetIcon::Laptop,
+                    "Name of this computer",
+                    palette,
+                ))
                 .child(muted_text(px(12.0), detail, palette))
                 .child(
                     h_flex()

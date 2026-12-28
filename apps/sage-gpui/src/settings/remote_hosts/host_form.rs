@@ -21,9 +21,9 @@ pub(super) fn render_host_form(
 ) -> AnyElement {
     let f = &view.remote_hosts.form;
     let title = if f.editing_host_id.is_some() {
-        "Edit Remote Host"
+        "Edit Remote Computer"
     } else {
-        "Add Remote Host"
+        "Add Remote Computer"
     };
 
     ui::linear_card(p)

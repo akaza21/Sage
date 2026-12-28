@@ -21,7 +21,7 @@ use crate::{event::ListeningPort, id::RemotePath};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
 #[serde(tag = "code", rename_all = "camelCase")]
 pub enum HostRpcError {
-    #[error("invalid request: {message}")]
+    #[error("{message}")]
     InvalidRequest { message: String },
     #[error("not found: {message}")]
     NotFound { message: String },

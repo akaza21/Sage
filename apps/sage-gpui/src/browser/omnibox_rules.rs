@@ -335,7 +335,7 @@ pub(crate) fn dev_server_section_title(host_id: HostId, host_name: Option<&str>)
 /// Empty-state message for New Tab dev-server chips scoped to the active host (`M2b`).
 pub(crate) fn dev_server_empty_message(host_id: HostId) -> &'static str {
     if host_id.is_remote() {
-        "No listening dev ports detected on this remote host."
+        "No listening dev ports detected on this remote computer."
     } else {
         "No local dev servers detected on common ports."
     }

@@ -107,16 +107,22 @@ fn render_subagent(
         .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
         .child(status_mark(Status::of_subagent(sub.ui_state), &palette))
         .child(row_label(sub.role_label.clone(), palette).flex_auto())
-        .children(
+        .when(
+            connection.is_none_or(|it| it.is_connected || is_stalled),
+            |row| {
+                row.child(
+                    beside_name(words(11.0, place_color, place.to_owned()), place)
+                        .max_w(px(110.0))
+                        .truncate(),
+                )
+            },
+        )
+        .children(connection.filter(|_| !is_stalled).map(|connection| {
+            let id = format!("ov-sub-computer-{}", sub.item_id);
             connection
-                .filter(|_| !is_stalled)
-                .map(|connection| connection.mark(format!("ov-sub-computer-{}", sub.item_id))),
-        )
-        .child(
-            beside_name(words(11.0, place_color, place.to_owned()), place)
-                .max_w(px(110.0))
-                .truncate(),
-        )
+                .mark_with_words(SharedString::from(id), 11.0, &palette)
+                .max_w(ui_px(110.0))
+        }))
         .children(stop)
         .when_some(child, |row, (parent_chat_id, child_thread_id)| {
             let request = SubagentTranscriptRequest {

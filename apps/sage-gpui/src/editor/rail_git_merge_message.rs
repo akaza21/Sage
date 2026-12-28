@@ -96,7 +96,7 @@ impl EditorRail {
     ) {
         let read_root = root_id.clone();
         self.run_git(
-            "Commit failed",
+            "Could not commit",
             move |runtime, project_id| {
                 let message = runtime.git_merge_message(project_id, &read_root);
                 Ok(message.unwrap_or_default())
@@ -164,7 +164,7 @@ impl EditorRail {
         let project = state.active_project.as_ref().map(|it| it.id.clone());
         let (done_root, committed_message) = (root_id.clone(), message.clone());
         let started = self.run_git(
-            "Commit failed",
+            "Could not commit",
             move |runtime, project_id| {
                 let left_out = if !stage_all_first || stageable.is_empty() {
                     Ok(0)

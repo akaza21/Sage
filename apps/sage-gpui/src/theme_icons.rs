@@ -107,6 +107,7 @@ gpui_kit_assets::icon_assets!(
         Volume2,
         VolumeX,
         WholeWord,
+        WifiOff,
         Wrench,
         X
     ]

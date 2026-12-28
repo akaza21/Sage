@@ -166,7 +166,7 @@ impl WorkbenchState {
         let host_id = self.active_host_id();
         if host_id.is_remote() {
             let Ok(remote_folder) = RemotePath::new(folder.to_string_lossy().into_owned()) else {
-                self.push_toast("Open folder failed: invalid folder path.", true);
+                self.push_toast("Could not open the folder: invalid folder path.", true);
                 cx.notify();
                 return;
             };
@@ -243,7 +243,7 @@ impl WorkbenchState {
         if host_id.is_remote() {
             match RemotePath::new(folder.to_string_lossy()) {
                 Ok(folder) => self.open_remote_folder_path(host_id, folder, new_thread, cx),
-                Err(error) => self.push_toast(format!("Open folder failed: {error}"), true),
+                Err(error) => self.push_toast(format!("Could not open the folder: {error}"), true),
             }
             cx.notify();
             return;
@@ -283,7 +283,10 @@ impl WorkbenchState {
         self.show_done(chat_id, done);
         self.changed_done_by_hand(chat_id);
         if let Err(err) = self.runtime.set_chat_done(chat_id, done) {
-            self.push_toast(format!("Persist done state failed: {err}"), true);
+            self.push_toast(
+                format!("Could not save which threads are done: {err}"),
+                true,
+            );
         }
         cx.notify();
     }
@@ -331,9 +334,10 @@ impl WorkbenchState {
                         }
                         state.push_toast(format!("Restored {title}"), false);
                     }
-                    Err(err) => {
-                        state.push_toast(format!("Restore failed. {}", err.public_message()), true)
-                    }
+                    Err(err) => state.push_toast(
+                        format!("Could not restore the thread: {}", err.public_message()),
+                        true,
+                    ),
                 }
                 cx.notify();
             });

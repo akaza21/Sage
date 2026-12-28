@@ -9,6 +9,7 @@ use sage_host_protocol::id::HostId;
 use sage_workbench_store::NotificationPreference;
 
 use super::WorkbenchState;
+use crate::runtime::listed_threads_from_bootstrap;
 
 mod older_artifacts;
 mod quitting;
@@ -53,6 +54,7 @@ pub(super) struct AsyncRefreshState {
     pub mcp_servers_rev: u64,
     pub threads: super::threads::Threads,
     pub missing_folders: std::collections::HashSet<String>,
+    pub deleted_worktrees: std::collections::HashSet<String>,
     pub last_chat_page_refresh: std::collections::HashMap<String, std::time::Instant>,
     pub earlier_edits: std::collections::HashMap<String, EarlierEdits>,
     pub chat_page_load_gen: std::collections::HashMap<String, u64>,
@@ -160,6 +162,10 @@ impl WorkbenchState {
                 if let Some((snap, notifies)) = snap.filter(|_| usable) {
                     if notifies {
                         state.notify_finished_turns(&snap, cx);
+                    }
+                    if let HostId::Remote(iid) = host_id {
+                        let threads = listed_threads_from_bootstrap(&snap, None);
+                        state.runtime.keep_remote_threads(iid, threads);
                     }
                     state.projects = snap.projects;
                     state.unscoped_chats = snap.unscoped_chats;

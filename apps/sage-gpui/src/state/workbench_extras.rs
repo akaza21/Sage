@@ -43,10 +43,10 @@ impl WorkbenchState {
                 appearance.theme = theme;
                 appearance.dark_theme.preset = preset.as_preset_str().to_owned();
                 if let Err(err) = self.runtime.settings().set_ui_appearance(appearance) {
-                    self.push_toast(format!("Save theme failed: {err}"), true);
+                    self.push_toast(format!("Could not save the theme: {err}"), true);
                 }
             }
-            Err(err) => self.push_toast(format!("Load theme settings failed: {err}"), true),
+            Err(err) => self.push_toast(format!("Could not load the theme settings: {err}"), true),
         }
         apply_sage_theme_preset(theme, preset, window, cx);
         cx.notify();
@@ -61,11 +61,11 @@ impl WorkbenchState {
             Ok(updated) => {
                 let label = updated.local_device_name.clone();
                 self.device_prefs = updated;
-                self.push_toast(format!("Device name set to {label}"), false);
+                self.push_toast(format!("This computer is now called {label}"), false);
                 true
             }
             Err(err) => {
-                self.push_toast(format!("Rename device failed: {err}"), true);
+                self.push_toast(format!("Could not rename this computer: {err}"), true);
                 false
             }
         };
@@ -76,7 +76,7 @@ impl WorkbenchState {
     pub fn set_sidebar_enrichment(&mut self, next: SidebarEnrichment, cx: &mut Context<Self>) {
         self.sidebar_enrichment = next;
         if let Err(err) = self.runtime.set_sidebar_enrichment(next) {
-            self.push_toast(format!("Save sidebar enrichment failed: {err}"), true);
+            self.push_toast(format!("Could not save this setting: {err}"), true);
         }
         cx.notify();
     }
@@ -284,7 +284,7 @@ impl WorkbenchState {
                 self.mark_remote_chat(chat_id, true);
                 self.async_refresh.threads.list.chat_changed(chat_id);
             }
-            Err(err) => self.push_toast(format!("Mark unread failed: {err}"), true),
+            Err(err) => self.push_toast(format!("Could not mark the thread unread: {err}"), true),
         }
         cx.notify();
     }

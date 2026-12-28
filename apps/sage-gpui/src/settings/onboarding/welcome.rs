@@ -16,7 +16,7 @@ const CAPABILITIES: [(&str, &str, IconName); 4] = [
     ),
     (
         "Fast Local Storage",
-        "Native desktop speed with local chat history stored on your device.",
+        "Native desktop speed with local chat history stored on your computer.",
         IconName::Cpu,
     ),
     (

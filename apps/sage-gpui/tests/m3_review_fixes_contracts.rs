@@ -32,7 +32,7 @@ use sage_workbench_store::{
 };
 use uuid::Uuid;
 
-use sage_gpui::runtime::{BackendRuntime, clamp_access_mode_to_host_max};
+use sage_gpui::runtime::{BackendRuntime, RuntimeEvent, clamp_access_mode_to_host_max};
 use sage_gpui::state::{PendingSendSnapshot, WorkbenchState};
 
 fn temp_dir(tag: &str) -> PathBuf {
@@ -381,6 +381,74 @@ fn remote_browser_tab_id_collision_is_rejected_contract(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn a_remote_draft_is_shown_and_kept_before_the_sign_in(cx: &mut TestAppContext) {
+    cx.background_executor.allow_parking();
+    let dir = temp_dir("remote-draft-before-sign-in");
+    let rt = BackendRuntime::open_in(dir.clone()).expect("open runtime");
+    let _guard = RuntimeGuard(rt.clone(), dir);
+    let iid = HostInstanceId::new();
+    rt.upsert_remote_host(sample_record(iid, "Far", SessionAccessMode::WorkspaceWrite))
+        .expect("upsert");
+    let row = |chat: &str, part: &str, body: String| sage_workbench_store::UnsentWorkRow {
+        chat_id: chat.into(),
+        part: part.into(),
+        body: Some(body),
+    };
+    let queued = r#"{"text":"queued there","access":"ask"}"#;
+    let sending = r#"{"since":5,"parts":["text"]}"#;
+    rt.settings()
+        .save_unsent_work([
+            row("far-1", "host", iid.to_string()),
+            row("far-1", "text", "typed there".into()),
+            row("far-1", "queued:1", queued.into()),
+            row("far-2", "host", iid.to_string()),
+            row("far-2", "text", "maybe sent".into()),
+            row("far-2", "sending", sending.into()),
+        ])
+        .unwrap();
+
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    state.update(cx, |s, cx| {
+        assert_eq!(s.typed_text("far-1"), "typed there");
+        assert_eq!(s.typed_text("far-2"), "", "it may have arrived");
+        s.set_composer_draft("far-1", "typed there and more".into(), cx);
+        s.set_composer_draft("far-2", "newer".into(), cx);
+        s.save_unsent_work_now();
+        let rows = rt.settings().unsent_work().unwrap();
+        let body = |chat: &str, part: &str| {
+            let row = rows.iter().find(|r| r.chat_id == chat && r.part == part);
+            row.and_then(|row| row.body.clone()).unwrap_or_default()
+        };
+        assert_eq!(body("far-1", "text"), "typed there and more");
+        assert_eq!(body("far-1", "queued:1"), queued);
+        assert_eq!(body("far-1", "host"), iid.to_string());
+        assert_eq!(body("far-2", "text"), "maybe sent");
+
+        let mut bootstrap = sample_bootstrap("far-1", "One");
+        let mut second = sample_bootstrap("far-2", "Two");
+        bootstrap.projects[0]
+            .rail_chats
+            .append(&mut second.projects[0].rail_chats);
+        s.refresh_host_registry();
+        s.switch_host(HostId::Remote(iid), cx);
+        let snap = ResyncSnapshot {
+            bootstrap,
+            open_requests: Vec::new(),
+            visible_pages: Vec::new(),
+            harnesses: Vec::new(),
+            repo_state: None,
+            active_browser_tabs: Vec::new(),
+            event_log_id: Uuid::new_v4(),
+            event_seq: 1,
+        };
+        s.apply_remote_resync_snapshot(iid, snap, cx);
+        assert_eq!(s.typed_text("far-1"), "typed there and more");
+        assert_eq!(s.queued_prompts_for("far-1")[0].text, "queued there");
+        assert!(s.typed_text("far-2").contains("newer"));
+    });
+}
+
+#[gpui::test]
 fn remote_unsent_picture_not_duplicated_across_resyncs_and_failed_send_reuses_intent_id(
     cx: &mut TestAppContext,
 ) {
@@ -673,6 +741,12 @@ fn remote_repo_event_for_other_project_does_not_loop_and_archived_draft_and_host
             event_seq: 1,
         };
         s.apply_remote_resync_snapshot(iid, snap, cx);
+        let offline = "The remote computer is not connected. Connect it, then try again.";
+        for (chat, error) in [("rem-arch-1", offline), ("rc-1", "Sign in first.")] {
+            s.last_send_errors.insert(chat.into(), error.into());
+        }
+        s.handle_runtime_events(vec![RuntimeEvent::ConnectionChanged], cx);
+        assert_eq!(s.last_send_errors.keys().collect::<Vec<_>>(), ["rc-1"]);
         // 2. Archived remote chat draft is restored; unseen remote chat row is left untouched in DB.
         assert_eq!(
             s.composer_drafts.get("rem-arch-1").map(String::as_str),

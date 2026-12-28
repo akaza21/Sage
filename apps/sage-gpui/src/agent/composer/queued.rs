@@ -10,13 +10,10 @@ use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_core::text::clip_utf8;
 
 use super::{ComposerPopover, ComposerView};
-use crate::agent::ChatSlot;
 use crate::popover::{popover_surface, render_anchored_popover};
-use crate::state::{WorkbenchState, composer::file_mention};
+use crate::state::composer::file_mention;
 use crate::theme::{SagePalette, ui_px};
 use crate::ui::{KeyboardStop as _, Named as _, picks, tinted_icon, words};
-
-const ROOM_FOR_PROJECTS_BELOW: gpui::Pixels = px(810.0);
 
 pub(super) fn set_textarea_value_at_end(
     ta: &Entity<gpui_component::input::TextareaState>,
@@ -85,21 +82,6 @@ pub(super) fn opens_from_footer(menu: Option<ComposerPopover>) -> bool {
                 | ComposerPopover::Access
         )
     )
-}
-
-pub(super) fn footer_menu_edge(
-    menu: Option<ComposerPopover>,
-    slot: ChatSlot,
-    state: &WorkbenchState,
-    window: &gpui::Window,
-) -> Div {
-    let on_first_page = slot == ChatSlot::NewThread && !state.has_threads();
-    let has_room = window.viewport_size().height >= ROOM_FOR_PROJECTS_BELOW;
-    if menu == Some(ComposerPopover::Project) && on_first_page && has_room {
-        div().top_full().mt(px(4.0))
-    } else {
-        above_message(4.0)
-    }
 }
 
 pub(super) fn render_popover_anchor(

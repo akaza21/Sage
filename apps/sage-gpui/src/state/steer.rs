@@ -191,6 +191,15 @@ impl WorkbenchState {
         }
     }
 
+    pub(super) fn send_next_queued(&mut self, chat_id: &str, cx: &mut Context<Self>) {
+        if self.chat_pages.contains_key(chat_id) {
+            self.drain_queued_prompt_if_idle(chat_id, cx);
+        } else if let Some(thread) = self.thread_of_chat(chat_id) {
+            let project_id = thread.thread.project_id.clone();
+            self.drain_background_queued_chat(&project_id, chat_id, cx);
+        }
+    }
+
     /// Drains queued prompts for a non-visible chat whose background turn just completed.
     pub(super) fn drain_background_queued_chat(
         &mut self,

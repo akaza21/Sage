@@ -1,12 +1,13 @@
 use std::collections::{HashMap, HashSet};
 
 use sage_host_protocol::id::{HostId, HostInstanceId};
+use sage_workbench_store::UnsentWorkRow;
 
 use super::{
-    ATTACHMENT, CHIP, COMMIT_MESSAGE, HOST, QUEUED, SEND_ERROR, TARGET, TEXT,
-    TEXT_TYPED_DURING_SEND, UNKNOWN, body,
+    ATTACHMENT, CHIP, COMMIT_MESSAGE, HOST, QUEUED, SEND_ERROR, SENDING, TARGET, TEXT,
+    TEXT_TYPED_DURING_SEND, UNKNOWN, WaitingChat, body,
 };
-use crate::state::{DRAFT_CHAT_KEY, NEW_THREAD_KEY, WorkbenchState};
+use crate::state::{DRAFT_CHAT_KEY, NEW_THREAD_KEY, WorkbenchState, is_unsent_key};
 
 fn parse_sending_mark(raw: &str) -> Option<(i64, Vec<String>)> {
     let v: serde_json::Value = serde_json::from_str(raw).ok()?;
@@ -28,15 +29,18 @@ impl WorkbenchState {
                 return;
             }
         };
-        let remote_chats: HashSet<String> = rows
+        let computers: HashMap<String, HostInstanceId> = rows
             .iter()
-            .filter(|r| r.part == HOST && r.body.as_deref().is_some_and(|b| !b.is_empty()))
-            .map(|r| r.chat_id.clone())
+            .filter(|row| row.part == HOST)
+            .filter_map(|row| {
+                let iid = HostInstanceId::parse(row.body.as_deref()?).ok()?;
+                Some((row.chat_id.clone(), iid))
+            })
             .collect();
-        let local_rows: Vec<_> = rows
+        let (remote_rows, local_rows): (Vec<_>, Vec<_>) = rows
             .into_iter()
-            .filter(|r| !remote_chats.contains(&r.chat_id))
-            .collect();
+            .partition(|row| computers.contains_key(&row.chat_id));
+        self.restore_typed_for_computers(computers, remote_rows);
         for row in &local_rows {
             if let Some(root) = row.part.strip_prefix(COMMIT_MESSAGE)
                 && self.projects.iter().any(|it| it.id == row.chat_id)
@@ -59,6 +63,54 @@ impl WorkbenchState {
             .extend(keys.map(|key| (key, UNKNOWN)));
     }
 
+    fn restore_typed_for_computers(
+        &mut self,
+        computers: HashMap<String, HostInstanceId>,
+        mut rows: Vec<UnsentWorkRow>,
+    ) {
+        let numbers = rows.iter().flat_map(|row| row.part.split([':', '-']));
+        let last_id = numbers.filter_map(|id| id.parse::<u64>().ok()).max();
+        let free_id = last_id.map_or(0, |id| id.saturating_add(1));
+        self.next_queue_id = self.next_queue_id.max(free_id);
+        self.next_attach_id = self.next_attach_id.max(free_id);
+        self.next_chip_id = self.next_chip_id.max(free_id);
+        let in_doubt: HashSet<(String, String)> = rows
+            .iter()
+            .filter(|row| row.part == SENDING)
+            .filter_map(|row| Some((row, parse_sending_mark(row.body.as_deref()?)?.1)))
+            .flat_map(|(row, parts)| parts.into_iter().map(|part| (row.chat_id.clone(), part)))
+            .collect();
+        for (chat, iid) in computers {
+            let is_unsent = is_unsent_key(&chat);
+            let (typed, later): (Vec<_>, _) = rows.into_iter().partition(|row| {
+                let key = (row.chat_id.clone(), row.part.clone());
+                let is_text = matches!(&*row.part, TEXT | TEXT_TYPED_DURING_SEND | SEND_ERROR);
+                let is_extra = row.part.starts_with(ATTACHMENT) || row.part.starts_with(CHIP);
+                row.chat_id == chat
+                    && (is_unsent || !chat.starts_with(NEW_THREAD_KEY))
+                    && (is_text || is_extra || is_unsent && matches!(&*row.part, TARGET | HOST))
+                    && !in_doubt.contains(&key)
+            });
+            rows = later;
+            let kept = HashSet::from([chat.clone()]);
+            self.apply_restored_rows(HostId::Remote(iid), &typed, &kept, &HashSet::new());
+            let unsent = &mut self.async_refresh.unsent;
+            for row in typed {
+                let key = (row.chat_id, row.part);
+                unsent.read_at_start.insert(key.clone());
+                unsent.saved.insert(key, UNKNOWN);
+            }
+            if !is_unsent {
+                let is_text_in_doubt = in_doubt.contains(&(chat.clone(), TEXT.to_owned()));
+                let waiting = WaitingChat {
+                    iid,
+                    is_text_in_doubt,
+                };
+                unsent.waiting_for_computer.insert(chat, waiting);
+            }
+        }
+    }
+
     pub(in crate::state) fn restore_unsent_work_for_host(
         &mut self,
         iid: HostInstanceId,
@@ -79,9 +131,15 @@ impl WorkbenchState {
         if host_chats.is_empty() {
             return;
         }
+        let unsent = &self.async_refresh.unsent;
         let host_rows: Vec<_> = rows
             .into_iter()
-            .filter(|r| host_chats.contains(&r.chat_id))
+            .filter(|row| {
+                let key = (row.chat_id.clone(), row.part.clone());
+                host_chats.contains(&row.chat_id)
+                    && (row.part == HOST
+                        || !unsent.read_at_start.contains(&key) && !unsent.saved.contains_key(&key))
+            })
             .collect();
         let rail_times: HashMap<&str, i64> = bootstrap
             .projects
@@ -103,22 +161,16 @@ impl WorkbenchState {
             .collect();
         let mut kept = HashSet::new();
         for cid in &host_chats {
-            let already_present = self.composer_drafts.contains_key(cid)
-                || self.composer_attachments.contains_key(cid)
-                || self.composer_context_chips.contains_key(cid)
-                || self.queued_prompts.contains_key(cid)
-                || self.async_refresh.unsent.sending.contains_key(cid)
-                || self.pending_send_turns.contains_key(cid);
             let exists_on_host = cid.starts_with(DRAFT_CHAT_KEY)
                 || cid.starts_with(NEW_THREAD_KEY)
                 || rail_times.contains_key(cid.as_str())
                 || archived_chats.contains(cid.as_str());
-            if !already_present && exists_on_host {
+            if exists_on_host {
                 kept.insert(cid.clone());
             }
         }
         let mut sent = HashSet::new();
-        for row in host_rows.iter().filter(|r| r.part == super::SENDING) {
+        for row in host_rows.iter().filter(|r| r.part == SENDING) {
             if let Some(body) = row.body.as_deref()
                 && let Some((since, parts)) = parse_sending_mark(body)
                 && rail_times
@@ -131,22 +183,19 @@ impl WorkbenchState {
             }
         }
         self.apply_restored_rows(HostId::Remote(iid), &host_rows, &kept, &sent);
-        // Only track restored rows in `saved`; leave unknown/unseen remote chats untouched
-        // so the next save cycle does not delete drafts whose chat was not in the bootstrap list.
+        let unsent = &mut self.async_refresh.unsent;
+        (unsent.waiting_for_computer).retain(|chat, _| !kept.contains(chat));
         let keys = host_rows
             .into_iter()
             .filter(|row| kept.contains(&row.chat_id))
             .map(|row| (row.chat_id, row.part));
-        self.async_refresh
-            .unsent
-            .saved
-            .extend(keys.map(|key| (key, UNKNOWN)));
+        unsent.saved.extend(keys.map(|key| (key, UNKNOWN)));
     }
 
     fn apply_restored_rows(
         &mut self,
         host_id: HostId,
-        rows: &[sage_workbench_store::UnsentWorkRow],
+        rows: &[UnsentWorkRow],
         kept: &HashSet<String>,
         sent: &HashSet<(String, String)>,
     ) {

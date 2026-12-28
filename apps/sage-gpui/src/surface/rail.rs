@@ -175,7 +175,7 @@ impl SurfaceView {
                 }))
         });
         let device_tip = format!(
-            "{device_name} · {} (click to switch host)",
+            "{device_name} · {} (click to switch computer)",
             host_status.words
         );
 

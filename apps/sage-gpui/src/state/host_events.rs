@@ -56,6 +56,7 @@ impl WorkbenchState {
                 }
                 RuntimeEvent::ConnectionChanged => {
                     self.refresh_host_registry();
+                    self.forget_connection_errors();
                     self.ensure_thread_list(cx);
                     if let HostId::Remote(iid) = self.active_host_id()
                         && self.runtime.is_remote_host_connected(iid)
@@ -157,6 +158,7 @@ impl WorkbenchState {
                 let ws = self.hosts.workspaces.entry_mut(host_id);
                 ws.dirty_chat_pages.insert(chat_id.clone());
                 ws.rail_dirty = true;
+                self.settle_background_send(&project_id, &chat_id, cx);
                 if let HostId::Remote(iid) = host_id {
                     self.refresh_background_remote_thread(iid, project_id, chat_id, cx);
                 } else {
@@ -183,16 +185,9 @@ impl WorkbenchState {
                 let name = self.host_display_name(&host_id);
                 self.record_failed_send_draft(chat_id, prompt, format!("[{name}] {error}"));
             }
-            HostEvent::SteerAccepted { chat_id, queue_id } => {
-                self.remove_queued_prompt(&chat_id, queue_id, cx);
-            }
-            HostEvent::SteerFallback { chat_id, queue_id } => {
-                if let Some(item) = self
-                    .queued_prompts
-                    .get_mut(&chat_id)
-                    .and_then(|l| l.iter_mut().find(|q| q.id == queue_id))
-                {
-                    item.steering = false;
+            HostEvent::SteerAccepted { .. } | HostEvent::SteerFallback { .. } => {
+                if let Some(steered) = map_host_event_to_backend(event) {
+                    self.apply_backend_event(steered, cx);
                 }
             }
             HostEvent::Resync => match host_id {

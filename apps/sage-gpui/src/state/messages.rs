@@ -1,6 +1,6 @@
 mod turn_notifications;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -8,6 +8,7 @@ use gpui::Context;
 use sage_host_protocol::id::HostId;
 
 use super::{MAX_TOASTS, WorkbenchState};
+use crate::runtime::ProjectWorktree;
 
 const MAX_MESSAGES: usize = 50;
 
@@ -145,6 +146,37 @@ impl WorkbenchState {
         let id = self.add_message(words, false, false);
         self.set_message_action(id, MessageAction::OpenWorktree(host_id, folder));
         cx.notify();
+    }
+
+    pub(crate) fn forget_worktree(
+        &mut self,
+        host_id: HostId,
+        shown: &ProjectWorktree,
+        folder_stays: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let spelled = |path: &Path| path.to_string_lossy().replace('\\', "/").to_lowercase();
+        let deleted = format!("/{}", spelled(&shown.worktree.path));
+        let mut offers = self.message_list.messages.clone();
+        offers.retain(|message| match &message.action {
+            Some(MessageAction::OpenWorktree(host, folder)) => {
+                let typed = spelled(folder);
+                *host == host_id
+                    && deleted.ends_with(&format!("/{}", typed.trim_matches(['~', '/'])))
+            }
+            _ => false,
+        });
+        for offer in offers {
+            self.forget_message(offer.id, cx);
+        }
+        if !folder_stays {
+            let projects = self.projects_on(host_id).iter();
+            let gone = projects.filter(|it| it.root_count == 1 && shown.used_by.contains(&it.id));
+            let gone: Vec<_> = gone.map(|project| project.id.clone()).collect();
+            self.async_refresh.deleted_worktrees.extend(gone);
+            self.rail_revision = self.rail_revision.wrapping_add(1);
+            cx.notify();
+        }
     }
 
     pub(in crate::state) fn show_progress(

@@ -72,6 +72,7 @@ pub(super) struct FooterProps<'a> {
     pub branch_name: Option<&'a str>,
     pub access_mode: SessionAccessMode,
     pub access_label: &'a str,
+    pub is_access_known: bool,
     pub active_turn: bool,
 }
 
@@ -221,5 +222,5 @@ pub(super) fn render_composer_footer(
         .child(project)
         .children(branch)
         .child(div().flex_1().min_w_0())
-        .child(access)
+        .children(props.is_access_known.then_some(access))
 }

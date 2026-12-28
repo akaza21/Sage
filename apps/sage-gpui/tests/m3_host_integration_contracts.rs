@@ -5,8 +5,8 @@
 //!    `validate_desktop_external_url` enforces strict `http(s)` safety, and `Comparison::RemoteFile` holds `HostScoped<RemotePath>`.
 //! 2. `WorkbenchState` isolates per-host workspaces across `switch_host` and routes background `HostEventEnvelope`s
 //!    to inactive `HostWorkspaceMap` entries without mutating the active host.
-//! 3. Surface host switchers (`surface-rail-device`, `now-host-switcher`, `"Add new host…"` -> Add Host form),
-//!    `Grouping::Host` (`"By host"`), `HostFilter` (`threads-host`), and `SavedThreadView.host_filter` persistence work end-to-end.
+//! 3. Surface host switchers (`surface-rail-device`, `now-host-switcher`, `"Add a computer…"` -> its form),
+//!    `Grouping::Host` (`"By computer"`), `HostFilter` (`threads-host`), and `SavedThreadView.host_filter` persistence work end-to-end.
 
 use std::fs;
 use std::path::PathBuf;
@@ -320,7 +320,7 @@ fn surface_host_switchers_grouping_and_saved_view_contracts(cx: &mut TestAppCont
     assert!(vcx.debug_bounds("surface-rail-device").is_some());
     assert!(vcx.debug_bounds("now-host-switcher").is_some());
 
-    // Host switcher popover -> "Add new host…" opens RemoteHosts directly into Add Host form.
+    // Host switcher popover -> "Add a computer…" opens RemoteHosts directly into its form.
     click(vcx, "surface-rail-device");
     click(vcx, "surface-rail-host-add-host");
     state.read_with(vcx, |s, _| {
@@ -332,7 +332,7 @@ fn surface_host_switchers_grouping_and_saved_view_contracts(cx: &mut TestAppCont
     });
     assert!(vcx.debug_bounds("remote-form-save").is_some());
 
-    // Surface Threads: multi-host rows, HostFilter menu, and Grouping::Host ("By host") lanes.
+    // Surface Threads: multi-host rows, HostFilter menu, and Grouping::Host ("By computer") lanes.
     state.update(vcx, |s, cx| s.open_surface_page(SurfacePage::Threads, cx));
     settle(vcx);
     vcx.executor().advance_clock(Duration::from_secs(1));
@@ -369,7 +369,7 @@ fn surface_host_switchers_grouping_and_saved_view_contracts(cx: &mut TestAppCont
     click(vcx, "threads-as-board");
     assert!(vcx.debug_bounds("lane-Not loaded").is_some());
     click(vcx, "threads-grouping");
-    click(vcx, "threads-grouping-By host");
+    click(vcx, "threads-grouping-By computer");
     assert!(vcx.debug_bounds("lane-host-local").is_some());
     let remote_lane: &'static str = format!("lane-host-{remote}").leak();
     assert!(vcx.debug_bounds(remote_lane).is_some());
