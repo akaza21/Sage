@@ -40,7 +40,10 @@ impl BackendRuntime {
         let mut events = session.subscribe();
         let mut connection = session.watch_connection();
         let tx = self.inner.runtime_events.clone();
-        let look = |state: &HostConnectionState| (discriminant(state), state.is_in_long_pause());
+        let look = |state: &HostConnectionState| {
+            let route = state.active_route().cloned();
+            (discriminant(state), state.is_in_long_pause(), route)
+        };
         let mut shown = look(&connection.borrow_and_update());
         let bridge = async move {
             loop {

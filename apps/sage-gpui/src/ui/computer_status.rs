@@ -170,7 +170,7 @@ impl ComputerStatus {
 
 const fn words_in_the_way(reason: HelperInTheWay) -> &'static str {
     match reason {
-        HelperInTheWay::AppOpen => "Close Sage there to connect",
+        HelperInTheWay::AppOpen => "Share or close Sage there to connect",
         HelperInTheWay::InUse => "Sage is in use there",
         HelperInTheWay::OldInUse => "An older Sage is in use there",
         HelperInTheWay::OldNotOurs => "An older Sage runs there",

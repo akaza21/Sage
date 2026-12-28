@@ -52,6 +52,15 @@ pub trait WorkbenchStore {
     fn bootstrap_snapshot_with_catalog<C: HarnessCatalogRestore>(
         &self,
         harnesses: &C,
+    ) -> AppResult<BootstrapSnapshot> {
+        self.project_snapshot_with_catalog(None, harnesses)
+    }
+
+    /// Without a project, the snapshot is of the active one.
+    fn project_snapshot_with_catalog<C: HarnessCatalogRestore>(
+        &self,
+        project_id: Option<String>,
+        harnesses: &C,
     ) -> AppResult<BootstrapSnapshot>;
 
     fn project_layout(&self, project_id: &str) -> AppResult<ProjectLayoutRequest>;
@@ -71,11 +80,15 @@ impl WorkbenchStore for Database {
         self.bootstrap_snapshot_with_catalog(&EmptyHarnessCatalog)
     }
 
-    fn bootstrap_snapshot_with_catalog<C: HarnessCatalogRestore>(
+    fn project_snapshot_with_catalog<C: HarnessCatalogRestore>(
         &self,
+        project_id: Option<String>,
         harnesses: &C,
     ) -> AppResult<BootstrapSnapshot> {
-        let active_project_id = self.repair_active_project()?;
+        let project_id = match project_id {
+            Some(project_id) => Some(project_id),
+            None => self.repair_active_project()?,
+        };
         let projects = self.project_list()?;
         let unscoped_chats = crate::private_chat::list(self)?;
         if projects.len() > MAX_PROJECTS as usize {
@@ -83,7 +96,7 @@ impl WorkbenchStore for Database {
                 "project registry exceeds its {MAX_PROJECTS}-project limit"
             )));
         }
-        let Some(project_id) = active_project_id else {
+        let Some(project_id) = project_id else {
             return Ok(BootstrapSnapshot {
                 projects,
                 unscoped_chats,

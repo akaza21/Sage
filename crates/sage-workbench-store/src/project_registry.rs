@@ -93,7 +93,17 @@ pub trait ProjectRegistryStore {
 
     fn root_record(&self, root_id: &str) -> AppResult<RootRecord>;
 
-    fn add_project_root(&self, project_id: &str, root: &Path) -> AppResult<ProjectSummary>;
+    /// Refuses a project that is no longer the active one.
+    fn add_project_root(&self, project_id: &str, root: &Path) -> AppResult<ProjectSummary> {
+        self.add_root(project_id, root, true)
+    }
+
+    fn add_root(
+        &self,
+        project_id: &str,
+        root: &Path,
+        must_be_active: bool,
+    ) -> AppResult<ProjectSummary>;
 }
 
 impl ProjectRegistryStore for Database {
@@ -201,13 +211,18 @@ impl ProjectRegistryStore for Database {
             .ok_or_else(|| AppError::InvalidRequest("unknown project root".into()))
     }
 
-    fn add_project_root(&self, project_id: &str, root: &Path) -> AppResult<ProjectSummary> {
+    fn add_root(
+        &self,
+        project_id: &str,
+        root: &Path,
+        must_be_active: bool,
+    ) -> AppResult<ProjectSummary> {
         let canonical = canonical_folder(root)?;
         let _private_storage = crate::private_chat::lock_storage();
         crate::private_chat::require_user_root(self, &canonical)?;
         let canonical_key = conservative_overlap_key(&canonical);
         self.change(|transaction| {
-            if !is_active_project(transaction, project_id)? {
+            if must_be_active && !is_active_project(transaction, project_id)? {
                 return refuse("roots can only be added to the active project");
             }
             let count: i64 = transaction.value(

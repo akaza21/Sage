@@ -270,4 +270,6 @@ pub struct HostStatusResponse {
     pub active_ptys: u32,
     pub uptime_secs: u64,
     pub idle_exit_secs: u64,
+    #[serde(default)]
+    pub memory_bytes: u64,
 }

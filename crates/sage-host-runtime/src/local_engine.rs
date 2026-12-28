@@ -31,6 +31,7 @@ use crate::engine_state_types::{
 use crate::event_sink::OpenRequestWatch;
 use crate::local_engine_helpers::{BackgroundTokioRuntime, SentOriginals};
 use crate::pty_manager::TerminalStreamManager;
+use crate::read_changes::KeptReads;
 use crate::staged_uploads::StagedUploadRegistry;
 
 pub use crate::local_engine_helpers::{HostEngineError, Picture, map_app_error};
@@ -256,8 +257,10 @@ pub(crate) struct EngineInner {
     pub(crate) client_intents: Mutex<BoundedIntentLedger>,
     pub(crate) resolved_permissions: Mutex<BoundedPermissionLedger>,
     pub(crate) staged_uploads: Mutex<StagedUploadRegistry>,
-    pub(crate) max_access_mode: Mutex<Option<SessionAccessMode>>,
+    pub(crate) access_limits: Mutex<HashMap<String, SessionAccessMode>>,
+    pub(crate) guest_projects: Mutex<HashMap<String, String>>,
     pub(crate) remote_browser: Arc<RemoteBrowserState>,
+    pub(crate) kept_reads: KeptReads,
     pub(crate) event_log_id: Uuid,
     pub(crate) event_seq: Arc<AtomicU64>,
     pub(crate) events: broadcast::Sender<SequencedHostEvent>,
@@ -268,11 +271,12 @@ pub(crate) struct EngineInner {
 #[derive(Clone)]
 pub struct LocalHostEngine {
     pub(crate) inner: Arc<EngineInner>,
+    pub(crate) guest: Option<Arc<str>>,
 }
 
 impl LocalHostEngine {
     pub(crate) fn from_inner(inner: Arc<EngineInner>) -> Self {
-        Self { inner }
+        Self { inner, guest: None }
     }
 
     pub fn host_instance_id(&self) -> HostInstanceId {
@@ -389,12 +393,21 @@ impl LocalHostEngine {
     }
 
     pub fn disconnect_client(&self, client_id: &str) {
+        self.inner.kept_reads.forget_client(client_id);
+        self.limit_access_of(client_id, None);
+        self.forget_guest(client_id);
         sage_acp_core::visibility::remove_client_shown_chats(client_id);
         let empty = self.inner.remote_browser.disconnect_client(client_id);
         sage_acp_core::visibility::set_has_active_clients(!empty);
         if empty {
-            self.repo_state().set_window_focused(false);
+            self.follow_app_window();
         }
+    }
+
+    /// Without the window of an app, or with that window behind others, only clients count.
+    pub(crate) fn follow_app_window(&self) {
+        let is_in_front = sage_acp_core::visibility::is_app_in_front();
+        self.repo_state().set_window_focused(is_in_front);
     }
 
     pub fn subscribe_terminal(
@@ -430,14 +443,6 @@ impl LocalHostEngine {
     pub fn chat_page_load_delay(&self) -> Option<std::time::Duration> {
         let ms = self.inner.chat_page_load_delay_ms.load(Ordering::Relaxed);
         (ms > 0).then(|| std::time::Duration::from_millis(ms))
-    }
-
-    pub fn set_max_access_mode(&self, max_access_mode: Option<SessionAccessMode>) {
-        *lock_or_recover(&self.inner.max_access_mode) = max_access_mode;
-    }
-
-    pub fn max_access_mode(&self) -> Option<SessionAccessMode> {
-        *lock_or_recover(&self.inner.max_access_mode)
     }
 
     pub fn set_staged_upload_ttl(&self, ttl: std::time::Duration) {

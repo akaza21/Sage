@@ -18,9 +18,7 @@ use sage_remote_transport::askpass::{
     ASKPASS_ADDR_ENV, ASKPASS_TOKEN_ENV, AskpassAnswer, AskpassBroker,
 };
 use sage_remote_transport::host_manager::{HandshakeHostInfo, HostManager};
-use sage_remote_transport::route_manager::{
-    RouteDialFuture, RouteDialer, RouteSelector, UPGRADE_HYSTERESIS, UpgradeHysteresis,
-};
+use sage_remote_transport::route_manager::{RouteDialFuture, RouteDialer, RouteSelector};
 use sage_remote_transport::session_mux::{RemoteHostSession, SessionConfig};
 use sage_remote_transport::session_wire::{
     LengthPrefixedReader, LengthPrefixedWriter, TransportConnector, WireTransportStream,
@@ -109,13 +107,6 @@ fn host_manager_deduplicates_routes_by_instance_id_and_refuses_mismatch_or_loopb
         ),
         Err(HostConnectError::LoopbackRefused)
     );
-
-    // Upgrade hysteresis requires 5s continuous health and strictly higher rank.
-    let mut hyst = UpgradeHysteresis::default();
-    let t0 = Instant::now();
-    assert!(!hyst.observe_healthy(&ssh_route, &wss_route, t0));
-    assert!(!hyst.observe_healthy(&ssh_route, &wss_route, t0 + Duration::from_secs(4)));
-    assert!(hyst.observe_healthy(&ssh_route, &wss_route, t0 + UPGRADE_HYSTERESIS));
 }
 
 struct RacingDialer {
@@ -277,7 +268,6 @@ fn session_mux_enforces_64_in_flight_cap_askpass_token_and_config_discovery_caps
                 client_version: "0.1.0".into(),
                 expected_host_id: Some(host_id),
                 auth_proof: None,
-                ping_cohort: None,
             },
         )
         .await
@@ -480,7 +470,7 @@ impl TransportConnector for WakeBackoffConnector {
 }
 
 #[test]
-fn notify_system_wake_interrupts_handshake_backoff_and_reconnects_immediately() {
+fn check_connection_interrupts_handshake_backoff_and_reconnects_immediately() {
     let rt = Builder::new_current_thread().enable_all().build().unwrap();
     rt.block_on(async {
         let host_id = HostInstanceId::new();
@@ -495,7 +485,6 @@ fn notify_system_wake_interrupts_handshake_backoff_and_reconnects_immediately() 
                 client_version: "0.1.0".into(),
                 expected_host_id: Some(host_id),
                 auth_proof: None,
-                ping_cohort: None,
             },
         );
         let entered_backoff = Instant::now();
@@ -507,14 +496,14 @@ fn notify_system_wake_interrupts_handshake_backoff_and_reconnects_immediately() 
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         let wake_at = Instant::now();
-        sess.notify_system_wake();
+        sess.check_connection();
         while !matches!(
             sess.connection_state(),
             HostConnectionState::Connected { .. }
         ) {
             assert!(
                 wake_at.elapsed() < Duration::from_millis(500),
-                "notify_system_wake failed to interrupt >=1s backoff sleep"
+                "check_connection failed to interrupt >=1s backoff sleep"
             );
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
@@ -674,7 +663,6 @@ fn session_pins_host_id_after_first_ack_reclaims_cancelled_rpc_slots_and_bridges
                 client_version: "0.1.0".into(),
                 expected_host_id: None,
                 auth_proof: None,
-                ping_cohort: None,
             },
         )
         .await
@@ -713,7 +701,6 @@ fn session_pins_host_id_after_first_ack_reclaims_cancelled_rpc_slots_and_bridges
                 client_version: "0.1.0".into(),
                 expected_host_id: Some(host_a),
                 auth_proof: None,
-                ping_cohort: None,
             },
         )
         .await
@@ -757,7 +744,6 @@ fn session_pins_host_id_after_first_ack_reclaims_cancelled_rpc_slots_and_bridges
                 client_version: "0.1.0".into(),
                 expected_host_id: Some(host_a),
                 auth_proof: None,
-                ping_cohort: None,
             },
         )
         .await
@@ -824,7 +810,7 @@ fn slow_mid_frame_pause_survives_heartbeat_tick_and_tailscale_null_fields_parse(
     assert_eq!(status.backend_state, "Running");
     assert!(status.peers.is_empty());
 
-    // 2. A 150 ms pause inside a wire frame (longer than the 100 ms driver tick) must not
+    // 2. A 150 ms pause inside a wire frame must not
     // cancel-corrupt the frame reader.
     struct SlowConnector {
         host_id: HostInstanceId,
@@ -895,7 +881,6 @@ fn slow_mid_frame_pause_survives_heartbeat_tick_and_tailscale_null_fields_parse(
                 client_version: "0.1.0".into(),
                 expected_host_id: Some(host_id),
                 auth_proof: None,
-                ping_cohort: None,
             },
         )
         .await
@@ -905,6 +890,44 @@ fn slow_mid_frame_pause_survives_heartbeat_tick_and_tailscale_null_fields_parse(
                 .call("c-slow", HostRequest::ProbeQuota { harness_id: None })
                 .await;
             assert_eq!(reply, Ok(HostResponse::Ack));
+        }
+        sess.shutdown();
+    });
+}
+
+#[test]
+fn a_connection_that_stopped_answering_is_replaced_soon_after_a_check() {
+    let rt = Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let host_id = HostInstanceId::new();
+        let connector = Arc::new(MultiModeConnector {
+            ids: vec![host_id],
+            attempts: std::sync::atomic::AtomicUsize::new(0),
+            drop_first: None,
+            hold_probe: Arc::default(),
+            closed_tunnels: Arc::default(),
+            first_request: Arc::default(),
+        });
+        let config = SessionConfig {
+            client_id: "c-check".into(),
+            client_version: "0.1.0".into(),
+            expected_host_id: Some(host_id),
+            auth_proof: None,
+        };
+        let sess = RemoteHostSession::connect_once(connector.clone(), config);
+        let sess = sess.await.unwrap();
+        let attempts = || {
+            connector
+                .attempts
+                .load(std::sync::atomic::Ordering::Acquire)
+        };
+        sess.check_connection();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(attempts(), 1, "a slow answer must not cut the connection");
+        let checked = Instant::now();
+        while attempts() < 2 {
+            assert!(checked.elapsed() < Duration::from_secs(5));
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
         sess.shutdown();
     });

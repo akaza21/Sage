@@ -1,6 +1,7 @@
 //! Headless Sage host engine and `HostBackend` implementation shared by local `sage-gpui`
 //! and remote `sage-host`.
 
+mod access_limits;
 pub mod acp_ops;
 pub mod artifact_ops;
 pub mod backend;
@@ -42,6 +43,7 @@ mod git_wire;
 mod git_wire_pull_requests;
 mod git_wire_repository;
 mod git_worktrees;
+mod guests;
 mod harness_catalog_ops;
 mod harness_catalog_wire;
 mod harness_discovery;
@@ -51,6 +53,7 @@ mod local_engine_helpers;
 mod project_ops_extra;
 mod pty_manager;
 mod quota_ops;
+mod read_changes;
 mod remote_browser_bridge;
 mod remote_dirs;
 mod staged_uploads;

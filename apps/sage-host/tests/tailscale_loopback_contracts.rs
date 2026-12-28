@@ -3,6 +3,7 @@
 //! 2. Forged `Tailscale-User-Login` + missing/wrong paired token returns `401 Unauthorized`.
 //! 3. `capabilities.tailscale_serve == true` when enabled, and full TLS `pair_with_host` +
 //!    `upload_prompt_attachment` + `TailscaleWssTransport` + `RemoteHostSession` RPC works.
+//! 4. An open app shares its own engine: over SSH and paired, until the device is removed.
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -13,13 +14,17 @@ use std::time::{Duration, Instant};
 
 use rcgen::generate_simple_self_signed;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
-use sage_host::ipc::{connect_local, read_wire_frame, write_wire_frame};
-use sage_host::pair::create_pairing_code;
+use sage_acp_core::visibility::{is_chat_visible, is_window_minimized};
+use sage_host::ipc::{LocalStream, connect_local, read_wire_frame, write_wire_frame};
+use sage_host::pair::{create_pairing_code, forget_paired_device, paired_devices};
+use sage_host::share::SharedComputer;
 use sage_host_protocol::codec::FramePartAssembler;
-use sage_host_protocol::frame::{ClientCapabilities, PROTOCOL_VERSION, WireFrame};
+use sage_host_protocol::frame::{ClientCapabilities, PROTOCOL_VERSION, RpcLane, WireFrame};
+use sage_host_protocol::id::RemotePath;
 use sage_host_protocol::route::{HostConnectError, RouteKind};
-use sage_host_protocol::rpc::{HostRequest, HostResponse};
-use sage_host_runtime::backend::HostBackend;
+use sage_host_protocol::rpc::{HostRequest, HostResponse, TerminalOpRequest};
+use sage_host_runtime::backend::{HostBackend, HostRunMode};
+use sage_host_runtime::local_engine::LocalHostEngine;
 use sage_remote_transport::TransportError;
 use sage_remote_transport::session_mux::{RemoteHostSession, SessionConfig};
 use sage_remote_transport::session_wire::{TransportConnector, WireTransportStream};
@@ -307,7 +312,6 @@ fn tailscale_loopback_rejects_non_loopback_bind_header_spoof_and_serves_wss_rpc(
                 client_version: "0.1.0".into(),
                 expected_host_id: Some(host_id),
                 auth_proof: None,
-                ping_cohort: None,
             },
         )
         .await
@@ -341,4 +345,180 @@ fn tailscale_loopback_rejects_non_loopback_bind_header_spoof_and_serves_wss_rpc(
     assert!(stop.success());
     let exit = daemon.wait().unwrap();
     assert!(exit.success());
+}
+
+#[test]
+fn an_open_app_is_shared_until_the_device_is_removed() {
+    let dir = TempDir::new("shared");
+    let profile = dir.0.join("profile");
+    let engine = LocalHostEngine::open_in(profile.clone(), HostRunMode::InProcess).unwrap();
+    let engine = Arc::new(engine);
+    let host_id = engine.host_instance_id();
+
+    let rt = Builder::new_multi_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let shared = SharedComputer::start(Arc::clone(&engine)).await.unwrap();
+        let port = shared.local_port();
+        assert!(sage_host::control::query_status(&profile).await.is_ok());
+
+        let upstream = SocketAddr::from(([127, 0, 0, 1], port));
+        let (tls_addr, roots) = spawn_tls_bridge(upstream, "peer.tailnet.ts.net");
+        let tls = TlsClientOptions {
+            custom_roots: Some(roots),
+            connect_addr: Some(tls_addr),
+        };
+        let wss_url = format!("wss://peer.tailnet.ts.net:{}", tls_addr.port());
+        let credentials = CredentialStore::in_dir(dir.0.join("creds"));
+        let code = create_pairing_code(&profile).unwrap();
+        assert!(code.can_pair(&[]));
+        let paired = pair_with_host(&wss_url, &code.code, "laptop", &credentials, &tls)
+            .await
+            .unwrap();
+        let devices = paired_devices(&profile).unwrap();
+        assert_eq!(devices[0].label, "laptop");
+        assert!(!code.can_pair(&devices));
+
+        let connect = || {
+            RemoteHostSession::connect_once(
+                Arc::new(WssConnector {
+                    wss_url: wss_url.clone(),
+                    token: paired.token.clone(),
+                    tls: tls.clone(),
+                }),
+                SessionConfig {
+                    client_id: "laptop".into(),
+                    client_version: "0.1.0".into(),
+                    expected_host_id: Some(host_id),
+                    auth_proof: None,
+                },
+            )
+        };
+        let session = connect().await.unwrap();
+        let status = session.call("laptop", HostRequest::HostStatus).await;
+        assert!(matches!(status, Ok(HostResponse::HostStatus(_))));
+        assert!(
+            sage_host::control::request_stop(&profile, false)
+                .await
+                .is_err()
+        );
+
+        forget_paired_device(&profile, &devices[0].token_sha256).unwrap();
+        shared.devices_changed();
+        let ending = async {
+            let status = || session.call("laptop", HostRequest::HostStatus);
+            while status().await.is_ok() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), ending)
+            .await
+            .expect("the open connection ends");
+        assert!(connect().await.is_err());
+
+        shared.stop().await;
+        assert!(sage_host::control::query_status(&profile).await.is_err());
+        let again = SharedComputer::start(Arc::clone(&engine)).await.unwrap();
+        assert_eq!(again.local_port(), port);
+        again.stop().await;
+    });
+    drop(rt);
+}
+
+#[test]
+fn an_open_app_keeps_its_window_and_ends_what_other_computers_started() {
+    let dir = TempDir::new("guests");
+    let profile = dir.0.join("profile");
+    let engine = LocalHostEngine::open_in(profile.clone(), HostRunMode::InProcess).unwrap();
+    let engine = Arc::new(engine);
+    let open_project = |name: &str| {
+        let folder = dir.0.join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        engine.create_project(&folder).unwrap().project.unwrap().id
+    };
+    let (far, near) = (open_project("far"), open_project("near"));
+    let project_in_app = || engine.bootstrap().unwrap().project.unwrap().id;
+    let near_chat = engine.create_chat(&near).unwrap();
+    engine.set_shown_chats([near_chat.clone()]);
+
+    let rt = Builder::new_multi_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let shared = SharedComputer::start(Arc::clone(&engine)).await.unwrap();
+        let hello = |client: &str| WireFrame::Hello {
+            protocol_version: PROTOCOL_VERSION,
+            client_id: client.into(),
+            client_version: "0.1.0".into(),
+            client_capabilities: ClientCapabilities::default(),
+            auth_proof: None,
+            last_event_log_id: None,
+            last_event_seq: 0,
+        };
+        let ask = async |stream: &mut LocalStream, payload: HostRequest| {
+            let request = WireFrame::RpcRequest {
+                req_id: 1,
+                lane: RpcLane::Data,
+                payload,
+            };
+            let mut parts = FramePartAssembler::new(1 << 20);
+            write_wire_frame(stream, &request, true).await.unwrap();
+            loop {
+                let frame = read_wire_frame(stream, &mut parts).await.unwrap().unwrap();
+                if let WireFrame::RpcResponse { result, .. } = frame {
+                    return result.unwrap();
+                }
+            }
+        };
+        let mut guest = connect_local(&profile).await.unwrap();
+        write_wire_frame(&mut guest, &hello("guest"), true)
+            .await
+            .unwrap();
+        let switch = HostRequest::SwitchProject {
+            target_project_id: far.clone(),
+        };
+        for request in [switch, HostRequest::Bootstrap] {
+            let HostResponse::Bootstrap(seen) = ask(&mut guest, request).await else {
+                panic!("expected a bootstrap");
+            };
+            assert_eq!(seen.project.unwrap().id, far);
+        }
+        let second_folder = dir.0.join("far-too");
+        std::fs::create_dir_all(&second_folder).unwrap();
+        let add_folder = HostRequest::AddProjectRoot {
+            project_id: far.clone(),
+            folder: RemotePath::new(second_folder.to_string_lossy()).unwrap(),
+        };
+        let HostResponse::ProjectSummary(grown) = ask(&mut guest, add_folder).await else {
+            panic!("expected the project");
+        };
+        assert_eq!(grown.roots.len(), 2);
+        assert_eq!(project_in_app(), near);
+
+        let far_chat = engine.create_chat(&far).unwrap();
+        let shown = HostRequest::SetShownChats {
+            chat_ids: vec![far_chat.clone()],
+        };
+        ask(&mut guest, shown).await;
+        assert!(is_chat_visible(&near_chat) && is_chat_visible(&far_chat));
+
+        let terminal = HostRequest::TerminalOp(TerminalOpRequest::Open {
+            project_id: far.clone(),
+            cwd: None,
+            cols: 80,
+            rows: 24,
+            initial_command: None,
+        });
+        ask(&mut guest, terminal).await;
+        assert_eq!(engine.active_pty_count(), 1);
+
+        let mut silent = connect_local(&profile).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        shared.stop().await;
+        let _ = write_wire_frame(&mut silent, &hello("late"), true).await;
+        assert!(!matches!(
+            read_wire_frame(&mut silent, &mut FramePartAssembler::new(1 << 20)).await,
+            Ok(Some(_))
+        ));
+        assert_eq!(engine.active_pty_count(), 0);
+        assert!(is_chat_visible(&near_chat) && !is_chat_visible(&far_chat));
+        assert!(!is_window_minimized());
+    });
 }

@@ -85,7 +85,7 @@ impl LocalHostEngine {
     pub fn bootstrap(&self) -> AppResult<BootstrapSnapshot> {
         let mut snapshot = self
             .database()
-            .bootstrap_snapshot_with_catalog(&self.inner.harnesses)?;
+            .project_snapshot_with_catalog(self.guest_project(), &self.inner.harnesses)?;
         self.list_archived_threads(&mut snapshot)?;
         Ok(snapshot)
     }
@@ -95,15 +95,15 @@ impl LocalHostEngine {
     }
 
     pub fn add_project_root(&self, project_id: &str, folder: &Path) -> AppResult<ProjectSummary> {
-        self.database().add_project_root(project_id, folder)
+        let is_open_there = self.guest_project().as_deref() == Some(project_id);
+        self.database().add_root(project_id, folder, !is_open_there)
     }
 
     pub fn create_project(&self, folder: &Path) -> AppResult<BootstrapSnapshot> {
         if let Some(project_id) = self.project_of_folder(folder)? {
             return self.switch_project(&project_id);
         }
-        let _summary = self.database().create_project_from_root(folder)?;
-        self.sync_active_project_to_acp();
+        self.change_projects(|database| database.create_project_from_root(folder))?;
         self.bootstrap()
     }
 
@@ -114,13 +114,17 @@ impl LocalHostEngine {
     }
 
     pub fn switch_project(&self, target_project_id: &str) -> AppResult<BootstrapSnapshot> {
-        let saving = self.lock_layout();
-        self.database().switch_project(&ProjectSwitchRequest {
-            target_project_id: target_project_id.to_owned(),
-            current_layout: None,
+        if self.guest.is_some() {
+            self.database().project_summary(target_project_id)?;
+            self.remember_guest_project(target_project_id);
+            return self.bootstrap();
+        }
+        self.change_projects(|database| {
+            database.switch_project(&ProjectSwitchRequest {
+                target_project_id: target_project_id.to_owned(),
+                current_layout: None,
+            })
         })?;
-        drop(saving);
-        self.sync_active_project_to_acp();
         self.bootstrap()
     }
 
@@ -146,11 +150,10 @@ impl LocalHostEngine {
     }
 
     pub fn create_private_chat(&self) -> AppResult<String> {
-        let saving = self.lock_layout();
         let chat_id = uuid::Uuid::new_v4().to_string();
-        sage_workbench_store::create_private_chat(self.database(), &chat_id)?;
-        drop(saving);
-        self.sync_active_project_to_acp();
+        self.change_projects(|database| {
+            sage_workbench_store::create_private_chat(database, &chat_id)
+        })?;
         Ok(chat_id)
     }
 
@@ -307,20 +310,24 @@ impl LocalHostEngine {
         target_project_id: &str,
         chat_id: &str,
     ) -> AppResult<()> {
-        let saving = self.lock_layout();
-        let layout = self.database().project_layout(source_project_id)?;
-        sage_workbench_store::move_chat(
-            self.database(),
-            &MoveChatRequest {
-                project_id: source_project_id.to_owned(),
-                target_project_id: target_project_id.to_owned(),
-                chat_id: chat_id.to_owned(),
-                current_layout: layout,
-            },
-        )?;
-        sage_workbench_store::cleanup_empty_private_chats(self.database());
-        drop(saving);
-        self.sync_active_project_to_acp();
+        let follows_chat = self.guest_project().as_deref() == Some(source_project_id);
+        self.change_projects(|database| {
+            let layout = database.project_layout(source_project_id)?;
+            sage_workbench_store::move_chat(
+                database,
+                &MoveChatRequest {
+                    project_id: source_project_id.to_owned(),
+                    target_project_id: target_project_id.to_owned(),
+                    chat_id: chat_id.to_owned(),
+                    current_layout: layout,
+                },
+            )?;
+            sage_workbench_store::cleanup_empty_private_chats(database);
+            Ok(())
+        })?;
+        if follows_chat {
+            self.remember_guest_project(target_project_id);
+        }
         Ok(())
     }
 

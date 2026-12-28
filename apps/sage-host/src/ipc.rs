@@ -127,7 +127,7 @@ pub struct LocalListener {
     #[cfg(windows)]
     next_server: tokio::net::windows::named_pipe::NamedPipeServer,
     #[cfg(windows)]
-    security: windows_sec::PipeSecurity,
+    user_sid: Vec<u8>,
 }
 
 impl LocalListener {
@@ -147,13 +147,12 @@ impl LocalListener {
         #[cfg(windows)]
         {
             let pipe_name = windows_pipe_name(profile_dir);
-            let sid = windows_sec::current_user_sid()?;
-            let security = windows_sec::PipeSecurity::new(&sid)?;
-            let next_server = create_pipe_server(&pipe_name, true, &security)?;
+            let user_sid = windows_sec::current_user_sid()?;
+            let next_server = create_pipe_server(&pipe_name, true, &user_sid)?;
             Ok(Self {
                 pipe_name,
                 next_server,
-                security,
+                user_sid,
             })
         }
     }
@@ -167,7 +166,7 @@ impl LocalListener {
         #[cfg(windows)]
         {
             self.next_server.connect().await?;
-            let replacement = create_pipe_server(&self.pipe_name, false, &self.security)?;
+            let replacement = create_pipe_server(&self.pipe_name, false, &self.user_sid)?;
             let connected = std::mem::replace(&mut self.next_server, replacement);
             Ok(LocalStream::PipeServer(connected))
         }
@@ -187,9 +186,10 @@ impl Drop for LocalListener {
 fn create_pipe_server(
     pipe_name: &str,
     first: bool,
-    security: &windows_sec::PipeSecurity,
+    user_sid: &[u8],
 ) -> Result<tokio::net::windows::named_pipe::NamedPipeServer, IpcError> {
     use tokio::net::windows::named_pipe::ServerOptions;
+    let security = windows_sec::PipeSecurity::new(user_sid)?;
     let mut opts = ServerOptions::new();
     opts.first_pipe_instance(first)
         .reject_remote_clients(true)

@@ -115,8 +115,17 @@ impl WorkbenchState {
     }
 
     pub(crate) fn spawn_remote_resync(&mut self, iid: HostInstanceId, cx: &mut Context<Self>) {
-        let rt = self.runtime.clone();
         let target = HostId::Remote(iid);
+        let is_background = self.active_host_id() != target;
+        if is_background {
+            let running = &mut self.async_refresh.background_resyncs;
+            if let Some(changed_meanwhile) = running.get_mut(&iid) {
+                *changed_meanwhile = true;
+                return;
+            }
+            running.insert(iid, false);
+        }
+        let rt = self.runtime.clone();
         let switch_gen = self.project_switch_gen;
         let active_pid = if self.active_host_id() == target {
             self.active_project.as_ref().map(|p| p.id.clone())
@@ -136,6 +145,9 @@ impl WorkbenchState {
                 .resync_snapshot_for_host(target, active_pid, visible_chats)
                 .await;
             let _ = this.update(cx, |s, cx| {
+                if is_background && s.async_refresh.background_resyncs.remove(&iid) == Some(true) {
+                    s.spawn_remote_resync(iid, cx);
+                }
                 if s.active_host_id() == target {
                     if s.has_remote_project_op_in_flight(target) {
                         s.request_resync_after_remote_project_ops(target);

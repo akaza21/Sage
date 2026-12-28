@@ -3,7 +3,9 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use sage_host::daemon_queue::{ClientEventQueue, EventRingBuffer};
-use sage_host::ipc::{LocalListener, connect_local, read_wire_frame, write_wire_frame};
+use sage_host::ipc::{
+    LocalListener, LocalStream, connect_local, read_wire_frame, write_wire_frame,
+};
 use sage_host::lock::DaemonLock;
 use sage_host::pair::{PairError, approve_pairing_code, create_pairing_code, verify_paired_token};
 use sage_host_protocol::codec::{FramePartAssembler, encode_length_prefixed};
@@ -1221,6 +1223,31 @@ fn large_chat_page_unicast_seq_and_quiet_pty_detach_contract() {
         else {
             panic!("expected Bootstrap")
         };
+        let read_changes =
+            async |stream: &mut LocalStream, asm: &mut FramePartAssembler, req_id, since| {
+                let read = Box::new(HostRequest::Bootstrap);
+                let request = HostRequest::ReadChanges { read, since };
+                let reply = rpc_call(stream, asm, req_id, request).await;
+                let Ok(HostResponse::ChangedSince(read)) = reply else {
+                    panic!("expected ChangedSince, got {reply:?}")
+                };
+                read
+            };
+        let mut held = serde_json::Value::Null;
+        let mut version = None;
+        for attempt in 0.. {
+            assert!(attempt < 100, "the changes lead to the whole answer");
+            let read = read_changes(&mut s1, &mut asm1, 20 + attempt, version).await;
+            read.changes.apply(&mut held).unwrap();
+            version = Some(read.version);
+            let whole = rpc_call(&mut s1, &mut asm1, 200 + attempt, HostRequest::Bootstrap).await;
+            if attempt > 0 && held == serde_json::to_value(whole.unwrap()).unwrap() {
+                break;
+            }
+        }
+        read_changes(&mut s1, &mut asm1, 10, None).await;
+        let unknown = read_changes(&mut s1, &mut asm1, 11, version).await;
+        unknown.changes.apply(&mut serde_json::Value::Null).unwrap();
         let pid = boot
             .unscoped_chats
             .first()

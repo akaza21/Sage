@@ -8,6 +8,8 @@
 //! 3. Surface host switchers (`surface-rail-device`, `now-host-switcher`, `"Add a computer…"` -> its form),
 //!    `Grouping::Host` (`"By computer"`), `HostFilter` (`threads-host`), and `SavedThreadView.host_filter` persistence work end-to-end.
 
+mod repeated_reads;
+
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -15,6 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui::{AppContext as _, Modifiers, TestAppContext, px, size};
+use repeated_reads::{the_read, whole_answer};
 use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
 use sage_acp_protocol::contract::{
     RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageServerRequestId, SageTurnId,
@@ -374,6 +377,16 @@ fn surface_host_switchers_grouping_and_saved_view_contracts(cx: &mut TestAppCont
     assert!(vcx.debug_bounds("lane-host-local").is_some());
     let remote_lane: &'static str = format!("lane-host-{remote}").leak();
     assert!(vcx.debug_bounds(remote_lane).is_some());
+
+    // The filter on Projects shows one computer alone.
+    state.update(vcx, |s, cx| s.open_surface_page(SurfacePage::Projects, cx));
+    settle(vcx);
+    let project_row: &'static str = format!("surface-new-{}", proj.id).leak();
+    let only_remote: &'static str = format!("projects-host-{remote}").leak();
+    assert!(vcx.debug_bounds(project_row).is_some());
+    click(vcx, "projects-host");
+    click(vcx, only_remote);
+    assert!(vcx.debug_bounds(project_row).is_none());
 }
 
 fn agent(id: &str, binding_id: &str) -> HarnessDefinition {
@@ -473,6 +486,7 @@ impl TransportConnector for MockRemoteConnector {
                             req_id, payload, ..
                         } => {
                             recorded.lock().unwrap().push(payload.clone());
+                            let (is_repeated, payload) = the_read(payload);
                             let res = match payload {
                                 HostRequest::ResyncSnapshot { .. } => {
                                     let mut out = snap.clone();
@@ -522,7 +536,7 @@ impl TransportConnector for MockRemoteConnector {
                                 &mut sw,
                                 &WireFrame::RpcResponse {
                                     req_id,
-                                    result: res,
+                                    result: whole_answer(is_repeated, res),
                                 },
                                 true,
                             )
@@ -1073,7 +1087,15 @@ fn a_chat_opened_before_the_sign_in_stays_open_after_it(cx: &mut TestAppContext)
                 let_time_pass(cx);
             }
         };
-    let last_there = || far.bootstrap().unwrap().project.unwrap().id;
+    let last_there = || {
+        let asked = far
+            .engine()
+            .dispatch("this-computer", HostRequest::Bootstrap);
+        let Ok(HostResponse::Bootstrap(seen)) = far.tokio_handle().block_on(asked) else {
+            panic!("expected a bootstrap");
+        };
+        seen.project.unwrap().id
+    };
     let is_loaded = |s: &WorkbenchState, chat: &str| {
         s.active_chat_id.as_deref() == Some(chat) && s.chat_pages.contains_key(chat)
     };
@@ -1637,7 +1659,7 @@ fn a_computer_where_sage_is_open_says_so_while_sage_keeps_trying() {
         || HelperInTheWay::AppOpen.into(),
         |state| {
             let status = ComputerStatus::of(state, &SagePalette::dark());
-            status.is_connecting && status.words == "Close Sage there to connect"
+            status.is_connecting && status.words == "Share or close Sage there to connect"
         },
     );
 }

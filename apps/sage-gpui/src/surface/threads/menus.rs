@@ -5,17 +5,18 @@ use gpui::{
 use gpui_component::{scroll::ScrollableElement as _, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
+use super::super::host_filter::{HOSTS, HostFiltered as _};
 use super::super::menu_item::menu_item;
 use super::super::page_menu::{PageMenu, menu_id};
 use super::super::row_list::ListPage as _;
 use super::super::thread_menu::{MENU_W, thread_menu};
 use super::ThreadsPage;
 use super::board::Grouping;
-use super::filter::{HostFilter, ProjectFilter};
+use super::filter::ProjectFilter;
 use super::order::{EACH_ORDER, order_label};
 use crate::popover::{anchor_from_button_bounds, popover_surface};
 use crate::theme::SagePalette;
-use crate::ui::{ComputerStatus, MenuRow, host_icon_for, menu_separator, menu_width};
+use crate::ui::{MenuRow, menu_separator, menu_width};
 
 const MAX_PROJECTS_H: f32 = 300.0;
 pub(super) const MARK_ALL_DONE: &str = "Mark all as done";
@@ -24,7 +25,6 @@ pub(super) const SAVED_VIEWS: &str = "saved-views";
 pub(super) const GROUPING: &str = "grouping";
 pub(super) const ORDER: &str = "order";
 pub(super) const PROJECTS: &str = "projects";
-pub(super) const HOSTS: &str = "hosts";
 
 impl ThreadsPage {
     pub(super) fn render_open_menu(
@@ -44,7 +44,7 @@ impl ThreadsPage {
             ),
             ORDER => (self.render_order_rows(palette, cx), &self.order_button),
             PROJECTS => (self.render_project_rows(palette, cx), &self.project_button),
-            HOSTS => (self.render_host_rows(palette, cx), &self.host_button),
+            HOSTS => return self.render_host_menu(window, cx),
             _ => return self.render_thread_menu(palette, window, cx),
         };
         let menu = PageMenu {
@@ -168,41 +168,6 @@ impl ThreadsPage {
             .max_h(px(MAX_PROJECTS_H))
             .overflow_y_scrollbar()
             .children(rows)
-            .into_any_element()
-    }
-
-    fn render_host_rows(&self, palette: &SagePalette, cx: &Context<Self>) -> AnyElement {
-        let all_row =
-            MenuRow::new("threads-host-all", "All computers").checked(self.host == HostFilter::All);
-        let mut items = vec![menu_item(all_row, 0, palette, cx, |this: &mut Self, cx| {
-            this.set_host(HostFilter::All, cx);
-        })];
-        for (idx, (host_id, name, connected)) in self.table.hosts.iter().enumerate() {
-            let filter = HostFilter::Host(*host_id);
-            let label = if *connected {
-                name.to_string()
-            } else {
-                let status = ComputerStatus::of_host(self.state.read(cx), host_id, palette);
-                format!("{name} ({} · cached)", status.words)
-            };
-            let row = MenuRow::new(format!("threads-host-{host_id}"), label)
-                .icon(host_icon_for(host_id))
-                .checked(self.host == filter);
-            items.push(menu_item(
-                row,
-                idx + 1,
-                palette,
-                cx,
-                move |this: &mut Self, cx| {
-                    this.set_host(filter, cx);
-                },
-            ));
-        }
-        v_flex()
-            .id("threads-host-rows")
-            .max_h(px(MAX_PROJECTS_H))
-            .overflow_y_scrollbar()
-            .children(items)
             .into_any_element()
     }
 }

@@ -149,6 +149,7 @@ impl WorkbenchState {
             return;
         }
         self.hosts.auto_connect_started = true;
+        self.runtime.follow_sharing_preferences();
         self.refresh_host_registry();
         let auto_hosts: Vec<HostInstanceId> = self
             .hosts

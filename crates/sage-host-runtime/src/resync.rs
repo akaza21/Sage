@@ -95,6 +95,9 @@ impl LocalHostEngine {
         visible_chat_ids: Vec<String>,
     ) -> Result<ResyncSnapshot, HostRpcError> {
         let (event_log_id, event_seq) = (self.event_log_id(), self.event_seq());
+        if let Some(project_id) = &active_project_id {
+            self.remember_guest_project(project_id);
+        }
         let bootstrap = self.bootstrap().map_err(map_app_error)?;
         let open_requests = self.list_open_requests_wire()?;
         let effective_project =

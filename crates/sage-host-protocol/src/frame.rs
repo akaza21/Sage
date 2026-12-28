@@ -7,7 +7,7 @@ use crate::{
     rpc::{HostRequest, HostResponse, HostRpcError},
 };
 
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 pub const MAX_RPC_FRAME_BYTES: usize = 1_048_576;
 pub const SOCKET_FRAME_PART_BYTES: usize = 49_152;
 pub const MAX_UPLOAD_FRAME_BYTES: usize = 8_388_608;
@@ -38,7 +38,9 @@ pub enum HelperInTheWay {
     OldNotOurs,
     #[error("a newer version of Sage runs there. Update Sage here, then connect again")]
     Newer,
-    #[error("Sage is open on that computer. Close it there, then connect again")]
+    #[error(
+        "Sage is open on that computer. Turn on sharing there under Settings > Remote Hosts, or close it, then connect again"
+    )]
     AppOpen,
 }
 
@@ -194,6 +196,7 @@ impl WireFrame {
                         HostResponse::ChatPage(_)
                         | HostResponse::ResyncSnapshot(_)
                         | HostResponse::Bootstrap(_)
+                        | HostResponse::ChangedSince(_)
                         | HostResponse::WorkspaceOp(_)
                         | HostResponse::GitOp(_)
                         | HostResponse::ArtifactOp(_)

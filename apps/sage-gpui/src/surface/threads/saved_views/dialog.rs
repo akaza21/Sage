@@ -1,5 +1,5 @@
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    AnyElement, App, Context, Div, InteractiveElement as _, IntoElement as _, ParentElement as _,
     Pixels, Role, SharedString, Size, Stateful, StatefulInteractiveElement as _, Styled as _,
     Window, anchored, deferred, div, point, prelude::FluentBuilder as _, px, transparent_black,
 };
@@ -10,9 +10,10 @@ use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_fle
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_workbench_store::SavedThreadView;
 
+use super::super::super::host_filter::HostFilter;
 use super::super::ThreadsPage;
 use super::super::board::Grouping;
-use super::super::filter::{HostFilter, ProjectFilter};
+use super::super::filter::ProjectFilter;
 use super::super::menus::SAVED_VIEWS;
 use super::Rename;
 use crate::popover::{popover_surface, render_anchored_popover};
@@ -29,12 +30,12 @@ const DIALOG_TOP_PX: f32 = 182.0;
 const VIEWS_PX: f32 = 310.0;
 
 impl ThreadsPage {
-    fn describe_filters(&self, view: &SavedThreadView) -> String {
+    fn describe_filters(&self, view: &SavedThreadView, cx: &App) -> String {
         let project = ProjectFilter::from_saved(view.project.as_deref());
         let host = HostFilter::from_saved(view.host_filter.as_deref());
         let mut filters = format!("{} · {}", view.status, self.table.project_name(&project));
         if host != HostFilter::All {
-            filters.push_str(&format!(" · {}", self.table.host_filter_name(&host)));
+            filters.push_str(&format!(" · {}", host.name(self.state.read(cx))));
         }
         if view.has_pull_request {
             filters.push_str(" · Has pull request");
@@ -58,7 +59,7 @@ impl ThreadsPage {
         let left = (f32::from(page.width) - width) / 2.0;
         let top = DIALOG_TOP_PX.min(f32::from(page.height) * 0.2);
         let name = self.saved_views.name.read(cx).value();
-        let current = self.describe_filters(&self.current_view(name.to_string(), cx));
+        let current = self.describe_filters(&self.current_view(name.to_string(), cx), cx);
         let card = popover_surface(&palette)
             .id("saved-views")
             .w(px(width))
@@ -246,7 +247,7 @@ impl ThreadsPage {
                 .into_any_element();
         }
         let rows = saved.views.iter().map(|view| {
-            let filters = self.describe_filters(view);
+            let filters = self.describe_filters(view, cx);
             let icon = if Grouping::parse(&view.layout).is_some() {
                 AssetIcon::Columns2
             } else {

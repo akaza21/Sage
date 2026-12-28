@@ -131,7 +131,7 @@ impl WorkbenchState {
     }
 
     pub(crate) fn hurry_remote_connections(&mut self, cx: &mut Context<Self>) {
-        self.runtime.hurry_reconnects();
+        self.runtime.check_connections();
         let waiting = std::mem::take(&mut self.hosts.connect_retries);
         let records = self.hosts.records.iter();
         let due: Vec<_> = records

@@ -9,7 +9,7 @@ use sage_acp_store::ListedThread;
 use sage_workbench_store::{
     IdleShutdownPolicy, MAX_REMOTE_HOSTS, RemoteHostArch, RemoteHostOsKind, RemoteHostRecord,
     RemoteHostRoute, RemoteHostSshTarget, RemoteHostSummaryCache, RemoteHostsPreferences,
-    SettingsStore,
+    SettingsStore, SharingPreferences,
 };
 use uuid::Uuid;
 
@@ -129,9 +129,18 @@ fn remote_hosts_crud_bounds_and_promotion_dedupe_contract() {
         default_connect_timeout_secs: 60,
     };
     store.set_remote_hosts_preferences(prefs.clone()).unwrap();
+    assert!(!store.sharing_preferences().unwrap().is_shared);
+    let [over_ssh, sharing] = [None, Some(8443)].map(|https_port| SharingPreferences {
+        is_shared: true,
+        https_port,
+    });
+    store.set_sharing_preferences(over_ssh).unwrap();
+    assert_eq!(store.sharing_preferences().unwrap(), over_ssh);
+    store.set_sharing_preferences(sharing).unwrap();
     drop(store);
 
     let reopened = SettingsStore::open(&db).unwrap();
+    assert_eq!(reopened.sharing_preferences().unwrap(), sharing);
     let loaded = reopened.get_remote_host(&instance_id).unwrap().unwrap();
     assert_eq!(loaded.os_kind, Some(RemoteHostOsKind::Linux));
     assert_eq!(loaded.cached_summary.unwrap().project_count, 3);

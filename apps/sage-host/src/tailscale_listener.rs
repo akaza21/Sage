@@ -11,7 +11,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use sage_host_protocol::frame::MAX_UPLOAD_FRAME_BYTES;
 use sage_host_protocol::rpc::{HostRequest, HostResponse};
@@ -23,12 +23,11 @@ use uuid::Uuid;
 
 use crate::daemon_client::handle_ws_client;
 use crate::daemon_queue::{DaemonState, HandshakeGuard};
-use crate::pair::{approve_pairing_code, verify_paired_token};
+use crate::device_access::{TicketStore, WS_TICKET_TTL, until_forgotten};
+use crate::pair::{approve_pairing_code, sha256_hex, verify_paired_token};
 
 const MAX_HTTP_HEAD_BYTES: usize = 16_384;
 const MAX_PAIR_BODY_BYTES: usize = 4_096;
-const MAX_WS_TICKETS: usize = 64;
-const WS_TICKET_TTL: Duration = Duration::from_secs(30);
 const HTTP_READ_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(super) struct PrefixedStream {
@@ -70,35 +69,6 @@ impl AsyncWrite for PrefixedStream {
     }
 }
 
-#[derive(Default)]
-struct TicketStore(HashMap<String, Instant>);
-
-impl TicketStore {
-    fn mint(&mut self) -> String {
-        let now = Instant::now();
-        self.0.retain(|_, exp| *exp > now);
-        while self.0.len() >= MAX_WS_TICKETS {
-            let Some(oldest) = self.0.keys().next().cloned() else {
-                break;
-            };
-            self.0.remove(&oldest);
-        }
-        let ticket = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
-        self.0.insert(ticket.clone(), now + WS_TICKET_TTL);
-        ticket
-    }
-
-    fn check(&mut self, ticket: &str, consume: bool) -> bool {
-        let now = Instant::now();
-        self.0.retain(|_, exp| *exp > now);
-        if consume {
-            self.0.remove(ticket).is_some_and(|exp| exp > now)
-        } else {
-            self.0.get(ticket).is_some_and(|exp| *exp > now)
-        }
-    }
-}
-
 pub(crate) struct TailscaleLoopbackListener {
     listener: TcpListener,
     local_addr: SocketAddr,
@@ -130,14 +100,13 @@ impl TailscaleLoopbackListener {
         Ok(self.listener.accept().await?.0)
     }
 
-    pub(crate) fn spawn_connection(
+    pub(crate) fn serve(
         &self,
         stream: TcpStream,
         state: Arc<DaemonState>,
         guard: HandshakeGuard,
-    ) {
-        let tickets = Arc::clone(&self.tickets);
-        tokio::spawn(async move { handle_http_or_ws(stream, state, tickets, guard).await });
+    ) -> impl Future<Output = ()> + Send + use<> {
+        handle_http_or_ws(stream, state, Arc::clone(&self.tickets), guard)
     }
 }
 
@@ -167,21 +136,32 @@ async fn handle_http_or_ws(
     tickets: Arc<Mutex<TicketStore>>,
     guard: HandshakeGuard,
 ) {
-    let Ok(Ok(head)) = tokio::time::timeout(HTTP_READ_TIMEOUT, read_http_head(&mut stream)).await
-    else {
-        return;
+    let mut shutdown_rx = state.shutdown_tx.subscribe();
+    let upgrading = tokio::select! {
+        _ = shutdown_rx.wait_for(|is_ending| *is_ending) => None,
+        upgrading = answer_http(&mut stream, &state, &tickets) => upgrading,
     };
-    match (head.method.as_str(), head.path.as_str()) {
-        ("POST", "/sage/v1/pair") => handle_pair(&mut stream, &state, &head).await,
-        ("POST", "/sage/v1/ws-ticket") => {
-            handle_ws_ticket(&mut stream, &state, &tickets, &head).await
-        }
-        ("POST", "/sage/v1/attachments") => {
-            handle_attachment(&mut stream, &state, &tickets, &head).await
-        }
-        ("GET", "/sage/v1/ws") => handle_ws_upgrade(stream, state, tickets, head, guard).await,
-        _ => drop(write_err(&mut stream, 404, "not found").await),
+    if let Some(head) = upgrading {
+        handle_ws_upgrade(stream, state, tickets, head, guard).await;
     }
+}
+
+/// Answers one request. Returns the head of a request that asks for a WebSocket instead.
+async fn answer_http(
+    stream: &mut TcpStream,
+    state: &DaemonState,
+    tickets: &Arc<Mutex<TicketStore>>,
+) -> Option<ParsedRequestHead> {
+    let head = tokio::time::timeout(HTTP_READ_TIMEOUT, read_http_head(stream)).await;
+    let head = head.ok()?.ok()?;
+    match (head.method.as_str(), head.path.as_str()) {
+        ("POST", "/sage/v1/pair") => handle_pair(stream, state, &head).await,
+        ("POST", "/sage/v1/ws-ticket") => handle_ws_ticket(stream, state, tickets, &head).await,
+        ("POST", "/sage/v1/attachments") => handle_attachment(stream, state, tickets, &head).await,
+        ("GET", "/sage/v1/ws") => return Some(head),
+        _ => drop(write_err(stream, 404, "not found").await),
+    }
+    None
 }
 
 async fn read_http_head(stream: &mut TcpStream) -> std::io::Result<ParsedRequestHead> {
@@ -278,6 +258,7 @@ async fn handle_pair(stream: &mut TcpStream, state: &DaemonState, head: &ParsedR
     let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     match approve_pairing_code(state.engine.profile_dir(), code, label, &token) {
         Ok(true) => {
+            state.pairings_changed.send_replace(());
             let payload = serde_json::json!({
                 "token": token,
                 "hostId": state.engine.host_instance_id(),
@@ -298,16 +279,13 @@ async fn handle_ws_ticket(
     tickets: &Arc<Mutex<TicketStore>>,
     head: &ParsedRequestHead,
 ) {
-    if !head
-        .bearer_token()
-        .is_some_and(|t| verify_paired_token(state.engine.profile_dir(), t))
-    {
+    let Some(device) = paired_device_of(state, head) else {
         return drop(write_err(stream, 401, "Unauthorized").await);
-    }
+    };
     let ticket = tickets
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .mint();
+        .mint(device);
     let payload = serde_json::json!({ "ticket": ticket, "expiresInSecs": WS_TICKET_TTL.as_secs() });
     let _ = write_json(stream, 200, &payload).await;
 }
@@ -323,7 +301,7 @@ async fn handle_attachment(
             || tickets
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .check(tok, false)
+                .is_valid(tok)
     });
     if !authorized {
         return drop(write_err(stream, 401, "Unauthorized").await);
@@ -377,18 +355,15 @@ async fn handle_ws_upgrade(
     {
         return drop(write_err(&mut stream, 400, "websocket upgrade required").await);
     }
-    let ticket_ok = head.query.get("ticket").is_some_and(|t| {
+    let by_ticket = head.query.get("ticket").and_then(|ticket| {
         tickets
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .check(t, true)
+            .redeem(ticket)
     });
-    let bearer_ok = head
-        .bearer_token()
-        .is_some_and(|tok| verify_paired_token(state.engine.profile_dir(), tok));
-    if !ticket_ok && !bearer_ok {
+    let Some(device) = by_ticket.or_else(|| paired_device_of(&state, &head)) else {
         return drop(write_err(&mut stream, 401, "Unauthorized").await);
-    }
+    };
     let prefixed = PrefixedStream {
         prefix: Cursor::new(head.raw_head_and_extra),
         inner: stream,
@@ -396,9 +371,16 @@ async fn handle_ws_upgrade(
     let mut ws_config = WebSocketConfig::default();
     ws_config.max_message_size = Some(MAX_UPLOAD_FRAME_BYTES + 64 * 1024);
     ws_config.max_frame_size = Some(MAX_UPLOAD_FRAME_BYTES + 64 * 1024);
-    if let Ok(ws) = tokio_tungstenite::accept_async_with_config(prefixed, Some(ws_config)).await {
-        handle_ws_client(state, ws, true, guard).await;
+    let accepting = tokio_tungstenite::accept_async_with_config(prefixed, Some(ws_config));
+    if let Ok(Ok(ws)) = tokio::time::timeout(HTTP_READ_TIMEOUT, accepting).await {
+        let forgotten = until_forgotten(&state, &device);
+        handle_ws_client(Arc::clone(&state), ws, guard, forgotten).await;
     }
+}
+
+fn paired_device_of(state: &DaemonState, head: &ParsedRequestHead) -> Option<String> {
+    let token = head.bearer_token()?;
+    verify_paired_token(state.engine.profile_dir(), token).then(|| sha256_hex(token.as_bytes()))
 }
 
 async fn write_err(stream: &mut TcpStream, status: u16, msg: &str) -> std::io::Result<()> {

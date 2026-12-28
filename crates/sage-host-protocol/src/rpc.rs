@@ -16,7 +16,7 @@ pub use crate::rpc_ops::*;
 pub use crate::rpc_project::*;
 pub use crate::rpc_repository::*;
 pub use crate::rpc_session::*;
-use crate::{event::ListeningPort, id::RemotePath};
+use crate::{event::ListeningPort, id::RemotePath, json_patch::JsonPatch};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
 #[serde(tag = "code", rename_all = "camelCase")]
@@ -49,6 +49,10 @@ pub enum HostRpcError {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "method", content = "params", rename_all = "camelCase")]
 pub enum HostRequest {
+    ReadChanges {
+        read: Box<HostRequest>,
+        since: Option<u64>,
+    },
     Bootstrap,
     ResyncSnapshot {
         active_project_id: Option<String>,
@@ -249,10 +253,29 @@ impl PartialEq for HostRequest {
 
 impl Eq for HostRequest {}
 
+pub const MAX_KEPT_READS: usize = 8;
+
+impl HostRequest {
+    pub fn is_repeated_read(&self) -> bool {
+        matches!(
+            self,
+            Self::Bootstrap | Self::ResyncSnapshot { .. } | Self::LoadChatPage { cursor: None, .. }
+        )
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangedRead {
+    pub version: u64,
+    pub changes: JsonPatch,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "data", rename_all = "camelCase")]
 pub enum HostResponse {
     Ack,
+    ChangedSince(ChangedRead),
     Bootstrap(Box<BootstrapSnapshot>),
     ResyncSnapshot(Box<ResyncSnapshot>),
     ChatPage(RemoteChatPage),

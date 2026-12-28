@@ -30,11 +30,12 @@ use sage_workbench_store::ThreadOrder;
 use self::board::{Board, Grouping};
 use self::details::{ThreadDetails, refresh_details};
 pub(super) use self::filter::project_label;
-use self::filter::{HostFilter, ProjectFilter, ThreadFilter};
+use self::filter::{ProjectFilter, ThreadFilter};
 pub(super) use self::inputs::Inputs;
 use self::saved_views::SavedViews;
 use self::subagent_row::open_thread_subagent;
 use self::table::{Item, Listing, ThreadTable};
+use super::host_filter::{HostChoice, HostFilter, HostFiltered};
 use super::peek::Peek;
 use super::row_list::{ListPage, RowList};
 use super::thread_menu::{open_in_agent, toggle_done};
@@ -51,7 +52,7 @@ pub(super) struct ThreadsPage {
     search: Entity<InputState>,
     filter: ThreadFilter,
     project: ProjectFilter,
-    host: HostFilter,
+    host: HostChoice,
     list_group_by_host: bool,
     has_pull_request: bool,
     order: ThreadOrder,
@@ -64,7 +65,6 @@ pub(super) struct ThreadsPage {
     visible: Range<usize>,
     bounds: BoundsCell,
     project_button: BoundsCell,
-    host_button: BoundsCell,
     grouping_button: BoundsCell,
     order_button: BoundsCell,
     board: Board,
@@ -106,7 +106,7 @@ impl ThreadsPage {
             search,
             filter: ThreadFilter::default(),
             project: ProjectFilter::default(),
-            host: HostFilter::default(),
+            host: HostChoice::default(),
             list_group_by_host: false,
             has_pull_request: false,
             order: ThreadOrder::default(),
@@ -119,7 +119,6 @@ impl ThreadsPage {
             visible: 0..0,
             bounds: BoundsCell::default(),
             project_button: BoundsCell::default(),
-            host_button: BoundsCell::default(),
             grouping_button: BoundsCell::default(),
             order_button: BoundsCell::default(),
             board: Board::new(),
@@ -190,7 +189,7 @@ impl ThreadsPage {
             &Listing {
                 filter: self.filter,
                 project: &self.project,
-                host: self.host,
+                host: self.host.shown,
                 group_by_host: self.list_group_by_host,
                 has_pull_request: self.has_pull_request,
                 query: &query,
@@ -236,13 +235,6 @@ impl ThreadsPage {
         }
     }
 
-    fn set_host(&mut self, host: HostFilter, cx: &mut Context<Self>) {
-        if self.host != host {
-            self.host = host;
-            self.show_from_top(cx);
-        }
-    }
-
     fn set_list_group_by_host(&mut self, group: bool, cx: &mut Context<Self>) {
         if self.list_group_by_host != group {
             self.list_group_by_host = group;
@@ -273,7 +265,7 @@ impl ThreadsPage {
     ) {
         self.filter = ThreadFilter::All;
         self.project = project;
-        self.host = HostFilter::All;
+        self.host.shown = HostFilter::All;
         self.has_pull_request = false;
         self.search
             .update(cx, |search, cx| search.set_value("", window, cx));
@@ -380,6 +372,21 @@ impl ListPage for ThreadsPage {
             self.anchor_under_selected_card()
         } else {
             Some(self.list.anchor_under(index))
+        }
+    }
+}
+
+impl HostFiltered for ThreadsPage {
+    const HOST_BUTTON: &str = "threads-host";
+
+    fn host_choice(&self) -> &HostChoice {
+        &self.host
+    }
+
+    fn show_host(&mut self, shown: HostFilter, cx: &mut Context<Self>) {
+        if self.host.shown != shown {
+            self.host.shown = shown;
+            self.show_from_top(cx);
         }
     }
 }

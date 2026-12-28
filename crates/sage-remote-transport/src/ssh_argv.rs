@@ -165,6 +165,8 @@ fn base_ssh_options(options: ControlMasterOptions, no_remote_command: bool) -> V
         "ServerAliveInterval=15".into(),
         "-o".into(),
         "ServerAliveCountMax=3".into(),
+        "-o".into(),
+        "Compression=yes".into(),
     ]);
     args
 }

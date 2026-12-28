@@ -31,6 +31,7 @@ use crate::local_engine_helpers::{
 };
 use crate::pty_manager::TerminalStreamManager;
 use crate::quota_ops::usage_to_wire;
+use crate::read_changes::KeptReads;
 use crate::remote_host_host::HeadlessAcpHost;
 
 impl LocalHostEngine {
@@ -190,8 +191,10 @@ impl LocalHostEngine {
             client_intents: Mutex::default(),
             resolved_permissions: Mutex::default(),
             staged_uploads: Mutex::default(),
-            max_access_mode: Mutex::new(None),
+            access_limits: Mutex::default(),
+            guest_projects: Mutex::default(),
             remote_browser,
+            kept_reads: KeptReads::default(),
             event_log_id,
             event_seq: Arc::clone(&event_seq),
             events: events_tx,
@@ -253,7 +256,7 @@ impl LocalHostEngine {
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(idle_handle);
 
-        let engine = Self { inner };
+        let engine = Self::from_inner(inner);
         engine.forget_old_unsaved_text();
         engine.sync_active_project_to_acp();
         if matches!(mode, HostRunMode::Daemon { .. }) {

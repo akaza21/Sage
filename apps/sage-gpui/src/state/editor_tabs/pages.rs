@@ -5,6 +5,7 @@ use std::collections::HashSet;
 
 use gpui::{AppContext as _, Context};
 use sage_domain::project::ProjectListItem;
+use sage_host_protocol::id::HostId;
 use sage_workbench_store::{EditorPlace, EditorValue};
 
 use super::{EditorTab, EditorTabKind, WorkbenchState};
@@ -74,8 +75,15 @@ impl WorkbenchState {
     }
 
     pub(crate) fn listed_projects(&self) -> impl Iterator<Item = &ProjectListItem> {
+        self.listed_projects_on(self.active_host_id())
+    }
+
+    pub(crate) fn listed_projects_on(
+        &self,
+        host_id: HostId,
+    ) -> impl Iterator<Item = &ProjectListItem> {
         let deleted = &self.async_refresh.deleted_worktrees;
-        self.projects
+        self.projects_on(host_id)
             .iter()
             .filter(|project| !deleted.contains(&project.id))
     }

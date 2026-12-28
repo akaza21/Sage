@@ -100,17 +100,11 @@ pub(crate) fn os_arch_label(rec: &RemoteHostRecord) -> Option<String> {
     }
 }
 
-pub(crate) fn route_priority_and_target(
-    idx: usize,
-    r: &RemoteHostRoute,
-) -> (String, &'static str, String) {
-    let prio = format!("#{}", idx + 1);
+pub(crate) fn route_kind_and_target(r: &RemoteHostRoute) -> (&'static str, String) {
     match r {
-        RemoteHostRoute::TailscaleServeWss { url } => (prio, "Tailscale Serve", url.clone()),
-        RemoteHostRoute::TailscaleSsh { target } => {
-            (prio, "Tailscale SSH", format_ssh_target(target))
-        }
-        RemoteHostRoute::DirectSsh { target } => (prio, "Direct SSH", format_ssh_target(target)),
+        RemoteHostRoute::TailscaleServeWss { url } => ("Tailscale Serve", url.clone()),
+        RemoteHostRoute::TailscaleSsh { target } => ("Tailscale SSH", format_ssh_target(target)),
+        RemoteHostRoute::DirectSsh { target } => ("Direct SSH", format_ssh_target(target)),
     }
 }
 

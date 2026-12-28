@@ -6863,6 +6863,7 @@ dependencies = [
  "sage-editor",
  "sage-git",
  "sage-harness-catalog",
+ "sage-host",
  "sage-host-protocol",
  "sage-host-runtime",
  "sage-lsp",
