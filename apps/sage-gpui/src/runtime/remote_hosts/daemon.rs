@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use sage_acp_protocol::access_mode::SessionAccessMode;
+use sage_core::error::AppResult;
 use sage_core::time::now_millis;
 use sage_host_protocol::id::HostInstanceId;
 use sage_host_protocol::rpc::{HostRequest, HostResponse, HostStatusResponse};
@@ -11,7 +12,7 @@ use sage_host_runtime::HostBackend as _;
 use sage_remote_transport::session_mux::{RemoteHostSession, SessionConfig};
 use sage_remote_transport::session_wire::TransportConnector;
 use sage_remote_transport::tailscale_transport::{
-    CredentialStore, TlsClientOptions, cred_store_dir, pair_with_host,
+    CredentialStore, PairedHostCredential, TlsClientOptions, cred_store_dir, pair_with_host,
 };
 use sage_workbench_store::{
     IdleShutdownPolicy, RemoteHostArch, RemoteHostOsKind, RemoteHostRecord, RemoteHostRoute,
@@ -50,11 +51,30 @@ impl BackendRuntime {
                 .await
             })
             .await?;
+        self.save_paired_computer(cred).map_err(|e| e.to_string())
+    }
+
+    /// A computer that is saved already gets the address, and keeps its name, other addresses and
+    /// choices.
+    pub fn save_paired_computer(&self, cred: PairedHostCredential) -> AppResult<RemoteHostRecord> {
+        let host_id = cred.host_id.to_string();
+        let address = RemoteHostRoute::TailscaleServeWss { url: cred.wss_url };
+        if let Some(mut saved) = self.settings().get_remote_host(&host_id)? {
+            saved
+                .routes
+                .retain(|route| route.kind_name() != address.kind_name());
+            saved.routes.push(address);
+            saved.os_kind = RemoteHostOsKind::parse(cred.os.as_str()).or(saved.os_kind);
+            saved.arch = RemoteHostArch::parse(cred.arch.as_str()).or(saved.arch);
+            saved.tailnet_name = cred.tailnet_name.or(saved.tailnet_name);
+            saved.last_seen_ms = Some(now_millis());
+            return self.upsert_remote_host(saved);
+        }
         let prefs = self.remote_hosts_preferences().unwrap_or_default();
         self.upsert_remote_host(RemoteHostRecord {
-            host_id: cred.host_id.to_string(),
+            host_id,
             display_name: cred.host_name,
-            routes: vec![RemoteHostRoute::TailscaleServeWss { url: cred.wss_url }],
+            routes: vec![address],
             preferred_route_kind: Some("tailscaleServeWss".into()),
             os_kind: RemoteHostOsKind::parse(cred.os.as_str()),
             arch: RemoteHostArch::parse(cred.arch.as_str()),
@@ -67,7 +87,6 @@ impl BackendRuntime {
             last_seen_ms: Some(now_millis()),
             cached_summary: None,
         })
-        .map_err(|e| e.to_string())
     }
 
     async fn call_session_by_id(

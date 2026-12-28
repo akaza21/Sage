@@ -51,6 +51,7 @@ use sage_remote_transport::session_wire::{
     BoxFuture, LengthPrefixedReader, LengthPrefixedWriter, TransportConnector, WireTransportStream,
 };
 use sage_remote_transport::ssh_transport::{read_ssh_wire_frame, write_ssh_wire_frame};
+use sage_remote_transport::tailscale_transport::PairedHostCredential;
 use sage_repo_state::RefreshReason;
 use sage_workbench_store::{
     CleanupScope, IdleShutdownPolicy, RemoteHostOsKind, RemoteHostRecord, RemoteHostRoute,
@@ -106,6 +107,39 @@ fn sample_record(iid: HostInstanceId, name: &str) -> RemoteHostRecord {
         connect_timeout_secs: 30,
         last_seen_ms: None,
         cached_summary: None,
+    }
+}
+
+#[test]
+fn pairing_a_saved_computer_adds_only_the_address() {
+    let dir = temp_dir("pairing");
+    let rt = BackendRuntime::open_in(dir.clone()).unwrap();
+    let _guard = RuntimeGuard(rt.clone(), dir);
+    let iid = HostInstanceId::new();
+    let saved = rt
+        .upsert_remote_host(sample_record(iid, "My name for it"))
+        .unwrap();
+    for port in [443, 8443] {
+        let wss_url = format!("wss://box.example.ts.net:{port}");
+        let paired = rt
+            .save_paired_computer(PairedHostCredential {
+                host_id: iid,
+                wss_url: wss_url.clone(),
+                host_name: "box".into(),
+                os: RemoteOsKind::Linux,
+                arch: RemoteArch::X86_64,
+                token: "token".into(),
+                tailnet_name: None,
+            })
+            .unwrap();
+        let address = RemoteHostRoute::TailscaleServeWss { url: wss_url };
+        let expected = RemoteHostRecord {
+            routes: vec![address, saved.routes[0].clone()],
+            arch: paired.arch,
+            last_seen_ms: paired.last_seen_ms,
+            ..saved.clone()
+        };
+        assert_eq!(paired, expected);
     }
 }
 

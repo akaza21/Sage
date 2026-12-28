@@ -15,6 +15,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Let your other computers use an open Sage: a switch in Settings > Remote Hosts lets them connect over SSH, and a second choice sets up a Tailscale address, shows a pairing code, and lists paired devices, which can be removed at once. It says what is wrong when HTTPS is off, the port is taken, or Tailscale refuses.
 - Each saved computer shows why it is not connected, which of its addresses is in use, and how much was sent and received, and can be left out of connecting at launch. Sage returns to the better address by itself when it answers again.
 - Projects, Recents and Archived threads list every computer and can show one of them alone, as Threads does. A button on Now leaves only the threads of the chosen computer.
+- Pairing a computer over Tailscale that is saved already keeps its name, its SSH address and its settings. Removing a paired device also ends the terminals it started. The forms of Remote Hosts open in view.
 - A remote computer that runs low on memory or is overloaded is marked until it is calm again, and Sage says so.
 - A Windows computer can be the remote computer over SSH. Sage puts its helper there itself, agents keep running when the connection ends, and the folder picker shows the drives.
 - The desktop packages contain the helper for remote computers with Linux and macOS (Intel and ARM) and Windows (Intel).
