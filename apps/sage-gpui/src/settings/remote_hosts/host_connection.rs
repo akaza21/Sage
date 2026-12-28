@@ -33,11 +33,11 @@ pub(super) fn render_trouble(
             last_error,
             next_retry_ms,
         } => {
-            let secs = next_retry_ms.div_ceil(1000);
-            (
-                last_error.clone(),
-                Some(format!("Sage tries again within {secs} s.")),
-            )
+            let next = match next_retry_ms.div_ceil(1000) {
+                0 => "Sage is connecting again.".to_owned(),
+                secs => format!("Sage tries again within {secs} s."),
+            };
+            (last_error.clone(), Some(next))
         }
         HostConnectionState::Disconnected => {
             let seen = format_relative_clock(rec.last_seen_ms?);
@@ -70,10 +70,8 @@ pub(super) fn render_trouble(
                     .min_w_0()
                     .text_size(ui_px(12.0))
                     .text_color(p.text_secondary)
-                    .child(match next {
-                        Some(next) => format!("{reason} {next}"),
-                        None => reason,
-                    }),
+                    .child(reason)
+                    .children(next),
             )
             .child(copy_button(
                 format!("remote-host-copy-error-{idx}"),

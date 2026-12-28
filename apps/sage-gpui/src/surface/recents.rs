@@ -167,8 +167,10 @@ impl RecentsPage {
             .map(|row| Item::Thread(TableThread::new(state, row)))
             .collect();
         let archived = state
-            .all_chat_containers()
-            .map(|project| project.rail_archived.len())
+            .all_known_hosts()
+            .into_iter()
+            .flat_map(|host_id| state.chat_containers_on(host_id))
+            .map(|container| container.rail_archived.len())
             .sum();
         self.items.clear();
         for (heading, threads) in [("Pinned", pinned), ("Recently opened", recent)] {
