@@ -174,7 +174,10 @@ impl HarnessCatalog {
         if notice.is_none() && methods.is_empty() {
             return;
         }
-        if definition.id == "antigravity" && !sage_process::desktop::runs_on_the_desktop() {
+        if definition.id == "antigravity"
+            && definition.install_state == "available"
+            && !sage_process::desktop::runs_on_the_desktop()
+        {
             definition.install_state = "unavailable".into();
             definition.unavailable_reason = Some(HarnessUnavailableReason::SignInClosedToSsh);
             definition.sign_in = None;

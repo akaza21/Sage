@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -174,6 +175,7 @@ pub(crate) struct RemoteConnector {
     pub(crate) pinned_tailnet: Option<String>,
     pub(crate) computer: String,
     pub(crate) sign_in: Arc<SignInDesk>,
+    pub(crate) may_ask: AtomicBool,
     pub(crate) on_stage: Arc<dyn Fn(BootstrapStage) + Send + Sync>,
 }
 
@@ -220,7 +222,10 @@ async fn dial_route(
                 connect_timeout_secs: c.timeout,
                 use_askpass: false,
             };
-            let prompts = c.sign_in.prompts_for(target, &c.computer);
+            let prompts = {
+                let may_ask = c.may_ask.load(Ordering::Acquire);
+                c.sign_in.prompts_for(target, &c.computer, may_ask)
+            };
             let master = Arc::new(
                 SshControlMaster::connect(
                     target.clone(),
@@ -265,11 +270,17 @@ impl TransportConnector for RemoteConnector {
             let mut last_err = None;
             for route in ordered {
                 match dial_route(self, route).await {
-                    Ok(s) => return Ok(s),
+                    Ok(s) => {
+                        self.may_ask.store(true, Ordering::Release);
+                        return Ok(s);
+                    }
                     Err(TransportError::Connect(e)) if e.needs_a_person() => {
                         return Err(TransportError::Connect(e));
                     }
-                    Err(e @ TransportError::HelperInTheWay(_)) => return Err(e),
+                    Err(e @ TransportError::HelperInTheWay(_)) => {
+                        self.may_ask.store(false, Ordering::Release);
+                        return Err(e);
+                    }
                     Err(e) => last_err = Some(e),
                 }
             }

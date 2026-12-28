@@ -6,7 +6,7 @@ use gpui::{
 };
 use gpui_component::{ActiveTheme as _, IconName, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
-use sage_host_protocol::route::HostConnectionState;
+use sage_host_protocol::route::{HostConnectError, HostConnectionState};
 use sage_workbench_store::RemoteHostRecord;
 
 use super::format::{is_auth_expired, os_arch_label, short_fingerprint_label};
@@ -101,6 +101,14 @@ fn render_host_card(
         _ => ("Connect", AssetIcon::Cpu),
     };
     let id_connect = rec.host_id.clone();
+    let id_stop = matches!(
+        state,
+        HostConnectionState::Failed {
+            error: HostConnectError::HelperInTheWay(_)
+        }
+    )
+    .then(|| rec.host_id.clone())
+    .filter(|id| view.state.read(cx).is_connecting_by_itself(id));
     let rec_test = rec.clone();
     let rec_edit = rec.clone();
     let rec_repair = rec.clone();
@@ -201,6 +209,17 @@ fn render_host_card(
                                     )
                                     .aria_label(format!("{connect_words} {}", rec.display_name)),
                                 )
+                                .when_some(id_stop, |row, id| {
+                                    row.child(super::accessible_subtle_button(
+                                        format!("remote-host-stop-{idx}"),
+                                        "Stop Trying",
+                                        format!("Stop trying to connect to {}", rec.display_name),
+                                        p,
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.connect_or_disconnect_host(id.clone(), false, cx);
+                                        }),
+                                    ))
+                                })
                                 .child(super::accessible_subtle_button(
                                     format!("remote-host-test-{idx}"),
                                     "Test",

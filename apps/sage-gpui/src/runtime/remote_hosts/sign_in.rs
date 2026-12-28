@@ -45,6 +45,7 @@ impl SignInDesk {
         self: &Arc<Self>,
         target: &SshTarget,
         computer: &str,
+        may_ask: bool,
     ) -> Arc<SignInPrompts> {
         let known = lock(&self.answers)
             .entry(target.clone())
@@ -54,7 +55,10 @@ impl SignInDesk {
         let computer = computer.to_owned();
         let ask = Arc::new(move |words| -> AskpassAnswer {
             let (desk, computer) = (desk.clone(), computer.clone());
-            Box::pin(async move { desk.upgrade()?.ask(computer, words).await })
+            Box::pin(async move {
+                let desk = desk.upgrade().filter(|_| may_ask)?;
+                desk.ask(computer, words).await
+            })
         });
         SignInPrompts::new(ask, known)
     }

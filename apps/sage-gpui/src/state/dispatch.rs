@@ -6,6 +6,7 @@ use sage_domain::harness::{HarnessDefinition, ModelOption};
 
 use super::pending_send::DraftArrival;
 use super::{DRAFT_CHAT_KEY, PendingSendSnapshot, UnsentPrompt, WorkbenchState};
+use crate::settings::format_unavailable_reason;
 
 impl WorkbenchState {
     /// Resolves the owning project ID from authoritative SQLite rail membership first,
@@ -294,7 +295,10 @@ impl WorkbenchState {
             return Err(msg);
         };
         if harness.install_state != "available" {
-            let msg = format!("{} is currently unavailable.", harness.name);
+            let msg = match harness.unavailable_reason.map(format_unavailable_reason) {
+                Some(reason) => format!("{} is currently unavailable. {reason}", harness.name),
+                None => format!("{} is currently unavailable.", harness.name),
+            };
             self.push_toast(msg.clone(), true);
             cx.notify();
             return Err(msg);

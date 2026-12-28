@@ -193,7 +193,7 @@ impl SettingsView {
         self.reload_remote_hosts_snapshot(cx);
         self.sync_remote_hosts_to_state(cx);
         cx.spawn(async move |this, cx| {
-            let res = rt.connect_remote_host(&host_id).await;
+            let res = rt.connect_remote_host(&host_id, true).await;
             let _ = this.update(cx, |view, cx| {
                 view.remote_hosts.busy_host_ids.remove(&host_id);
                 match res {

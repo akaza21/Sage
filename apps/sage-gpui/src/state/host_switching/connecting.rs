@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use gpui::Context;
+use sage_host_protocol::frame::HelperInTheWay;
 use sage_host_protocol::id::{HostId, HostInstanceId};
 use sage_host_protocol::route::{HostConnectError, HostConnectionState};
 use sage_workbench_store::RemoteHostRecord;
@@ -48,13 +49,20 @@ impl WorkbenchState {
         cx: &mut Context<Self>,
     ) {
         self.runtime.register_transport_notice_sink();
+        let was_in_the_way = matches!(
+            self.runtime.host_connection_state(&host_key),
+            HostConnectionState::Failed {
+                error: HostConnectError::HelperInTheWay(_)
+            }
+        );
+        let may_ask = earlier_tries == 0 || !was_in_the_way;
         self.runtime.mark_host_connecting(&host_key);
         self.refresh_host_registry();
         self.hosts.hosts_revision = self.hosts.hosts_revision.wrapping_add(1);
         cx.notify();
         let rt = self.runtime.clone();
         cx.spawn(async move |this, cx| {
-            let res = rt.connect_remote_host(&host_key).await;
+            let res = rt.connect_remote_host(&host_key, may_ask).await;
             let _ = this.update(cx, |s, cx| {
                 s.refresh_host_registry();
                 let chosen = &mut s.hosts.chosen_when_ready;
@@ -83,6 +91,7 @@ impl WorkbenchState {
                     }
                     Err(_) if s.is_connected_key(&host_key) => {}
                     Err(HostConnectError::SignInCancelled) => {
+                        s.hosts.connect_retries.remove(&host_key);
                         if s.is_active_key(&host_key) {
                             s.bootstrap_error = Some(format!("Not signed in to {display_name}."));
                             s.bootstrap_loaded = true;
@@ -120,7 +129,11 @@ impl WorkbenchState {
         let Some(record) = record.filter(|_| !error.needs_a_person()).cloned() else {
             return;
         };
-        let most_doublings = if matches!(error, HostConnectError::HelperInTheWay(_)) {
+        let ends_soon = matches!(
+            error,
+            HostConnectError::HelperInTheWay(reason) if reason != HelperInTheWay::Newer
+        );
+        let most_doublings = if ends_soon {
             MAX_DOUBLINGS_IN_THE_WAY
         } else if record.auto_connect || self.is_active_key(host_id) {
             MAX_RETRY_DOUBLINGS
@@ -135,6 +148,10 @@ impl WorkbenchState {
             });
         });
         self.hosts.connect_retries.insert(host_id.to_owned(), retry);
+    }
+
+    pub(crate) fn is_connecting_by_itself(&self, host_id: &str) -> bool {
+        self.hosts.connect_retries.contains_key(host_id)
     }
 
     fn connect_again(&mut self, record: RemoteHostRecord, tries: u32, cx: &mut Context<Self>) {

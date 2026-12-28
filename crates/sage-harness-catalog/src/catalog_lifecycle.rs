@@ -58,6 +58,11 @@ impl HarnessCatalog {
     /// Refresh immediately re-probes installed CLIs instead of serving stale negative results.
     pub fn invalidate_probe_caches(&self) {
         self.registry.invalidate_all_probe_caches();
+        if !sage_process::desktop::runs_on_the_desktop()
+            && let Some(record) = self.registry.for_harness("antigravity")
+        {
+            record.clear_recorded_sign_in();
+        }
     }
 
     /// Held while one discovery runs, so a refresh and the startup discovery
