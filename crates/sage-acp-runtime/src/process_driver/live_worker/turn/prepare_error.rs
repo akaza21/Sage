@@ -11,13 +11,9 @@ pub(super) fn settle_next<H: HarnessProcess>(
     failure: PrepareTurnFailure<CompletedDriverParts<H>>,
     responder: WorkerResponder,
 ) -> FirstTurnWorkerState<H> {
-    if let Some(pause) = repository_busy(&failure) {
-        responder.respond(Err(HostError::RepositoryBusy(pause)));
-        return FirstTurnWorkerState::Reusable(Box::new(failure.parts));
-    }
-    if failure.nothing_recorded() {
+    if let Some(refusal) = passing_refusal(&failure) {
         tracing::info!(error = ?failure.error, "ACP worker refused a message before recording it");
-        responder.respond(Err(HostError::Intent));
+        responder.respond(Err(refusal));
         return FirstTurnWorkerState::Reusable(Box::new(failure.parts));
     }
     responder.respond(Err(HostError::RecoveryRequired));
@@ -40,14 +36,38 @@ pub(super) fn settle_bind<H: HarnessProcess>(
     FirstTurnWorkerState::Recovery(FirstTurnWorkerRecovery::Halted(Box::new(failure.retained)))
 }
 
-fn repository_busy<P>(failure: &PrepareTurnFailure<P>) -> Option<sage_acp_store::RepositoryPause> {
+/// The answer to a message that was refused before anything was recorded and that can be sent
+/// again to the same agent. Any other refusal needs a new start, such as after an undone turn.
+fn passing_refusal<P>(failure: &PrepareTurnFailure<P>) -> Option<HostError> {
     if failure.recovery.is_some() {
         return None;
     }
-    match failure.error {
+    match &failure.error {
+        PrepareTurnError::Prepare(CoordinatorError::Intent) => Some(HostError::Intent),
         PrepareTurnError::Prepare(CoordinatorError::Journal(JournalError::Store(
             StoreError::RepositoryBusy(pause),
-        ))) => Some(pause),
+        ))) => Some(HostError::RepositoryBusy(*pause)),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_message_that_can_be_sent_again_leaves_the_agent_running() {
+        let undone = JournalError::Store(StoreError::Conflict("sessionEpoch"));
+        for (error, answer) in [
+            (CoordinatorError::Intent, Some(HostError::Intent)),
+            (CoordinatorError::Journal(undone), None),
+        ] {
+            let failure = PrepareTurnFailure {
+                parts: (),
+                recovery: None,
+                error: PrepareTurnError::Prepare(error),
+            };
+            assert_eq!(passing_refusal(&failure), answer);
+        }
     }
 }

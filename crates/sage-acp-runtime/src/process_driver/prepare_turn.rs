@@ -1,11 +1,10 @@
 use sage_acp_core::{ActiveTurnIntent, HarnessTurnAuthority};
-use sage_acp_protocol::scheduler::SchedulerError;
-use sage_acp_store::{PrepareTurnCommand, StoreError};
+use sage_acp_store::PrepareTurnCommand;
 
 use super::DriverError;
 use crate::{
-    ActiveDispatch, CoordinatorError, JournalError, PrepareDispatch, PrepareRecovery,
-    ProjectIntentAuthority, SendCoordinator, SessionTreeLease,
+    ActiveDispatch, PrepareDispatch, PrepareRecovery, ProjectIntentAuthority, SendCoordinator,
+    SessionTreeLease,
 };
 
 pub(crate) enum TurnStart {
@@ -18,7 +17,7 @@ pub enum PrepareTurnError {
     #[error("the reusable driver no longer owns its live session tree")]
     MissingLease,
     #[error("durable Turn preparation failed")]
-    Prepare(CoordinatorError),
+    Prepare(crate::CoordinatorError),
     #[error("a duplicate Turn intent requires authoritative recovery")]
     Duplicate,
     #[error("the store-minted Turn identity is invalid")]
@@ -31,24 +30,6 @@ pub struct PrepareTurnFailure<P> {
     pub parts: P,
     pub recovery: Option<PrepareRecovery>,
     pub error: PrepareTurnError,
-}
-
-impl<P> PrepareTurnFailure<P> {
-    pub(super) fn nothing_recorded(&self) -> bool {
-        self.recovery.is_none()
-            && matches!(
-                &self.error,
-                PrepareTurnError::Prepare(
-                    CoordinatorError::Intent
-                        | CoordinatorError::Scheduler(SchedulerError::TurnCapacity)
-                        | CoordinatorError::Journal(JournalError::Store(
-                            StoreError::Capacity { .. }
-                                | StoreError::RepositoryBusy(_)
-                                | StoreError::Conflict("sessionEpoch")
-                        ))
-                )
-            )
-    }
 }
 
 pub(super) async fn prepare<Auth: ProjectIntentAuthority>(
