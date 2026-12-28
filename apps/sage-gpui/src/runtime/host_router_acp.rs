@@ -302,20 +302,14 @@ impl BackendRuntime {
         .map(|_| ())
     }
 
-    pub fn discover_harnesses_for_host(&self, host_id: HostId, refresh: bool) {
+    pub fn refresh_harnesses_on_host(&self, host_id: HostId) {
         match host_id {
-            HostId::Local => {
-                if refresh {
-                    self.inner.engine.spawn_refresh_harnesses_and_caches();
-                } else {
-                    self.inner.engine.spawn_harness_discovery();
-                }
-            }
+            HostId::Local => self.inner.engine.spawn_refresh_harnesses_and_caches(),
             HostId::Remote(_) => {
                 let rt = self.clone();
                 self.tokio_handle().spawn(async move {
                     if let Ok(HostResponse::Harnesses(_)) = rt
-                        .call_host(host_id, HostRequest::DiscoverHarnesses { refresh })
+                        .call_host(host_id, HostRequest::DiscoverHarnesses { refresh: true })
                         .await
                     {
                         rt.emit_host_event(HostEventEnvelope {

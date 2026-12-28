@@ -116,15 +116,12 @@ impl WorkbenchState {
 
     pub(crate) fn spawn_remote_resync(&mut self, iid: HostInstanceId, cx: &mut Context<Self>) {
         let target = HostId::Remote(iid);
-        let is_background = self.active_host_id() != target;
-        if is_background {
-            let running = &mut self.async_refresh.background_resyncs;
-            if let Some(changed_meanwhile) = running.get_mut(&iid) {
-                *changed_meanwhile = true;
-                return;
-            }
-            running.insert(iid, false);
+        let running = &mut self.async_refresh.resyncs;
+        if let Some(changed_meanwhile) = running.get_mut(&iid) {
+            *changed_meanwhile = true;
+            return;
         }
+        running.insert(iid, false);
         let rt = self.runtime.clone();
         let switch_gen = self.project_switch_gen;
         let active_pid = if self.active_host_id() == target {
@@ -145,7 +142,7 @@ impl WorkbenchState {
                 .resync_snapshot_for_host(target, active_pid, visible_chats)
                 .await;
             let _ = this.update(cx, |s, cx| {
-                if is_background && s.async_refresh.background_resyncs.remove(&iid) == Some(true) {
+                if s.async_refresh.resyncs.remove(&iid) == Some(true) {
                     s.spawn_remote_resync(iid, cx);
                 }
                 if s.active_host_id() == target {
@@ -204,15 +201,8 @@ impl WorkbenchState {
         }
         if self.active_host_id() == target {
             self.bootstrap_error = None;
-            let needs_harness_probe = snap
-                .harnesses
-                .iter()
-                .any(|h| h.install_state == "detecting" || h.version_checking);
             self.harnesses = snap.harnesses;
             self.apply_bootstrap_snapshot(snap.bootstrap, None);
-            if needs_harness_probe {
-                self.runtime.discover_harnesses_for_host(target, false);
-            }
             if let Some(repo) = snap.repo_state {
                 if let Some(pid) = self.active_repo_project() {
                     self.async_refresh.repo_generation =

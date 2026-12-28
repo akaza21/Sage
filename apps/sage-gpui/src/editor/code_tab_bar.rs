@@ -172,6 +172,12 @@ fn render_unreadable_banner(
     banner(&words, NoticeTone::Warning, [button], palette)
 }
 
+fn render_not_read_banner(palette: SagePalette, cx: &Context<CodeTabView>) -> AnyElement {
+    let words = "Sage could not read this file again. The text you see may be old.";
+    let again = document_button("code-read-again", "Try Again", CodeDocument::read_again, cx);
+    banner(words, NoticeTone::Warning, [again], palette)
+}
+
 pub(super) fn render_revert_confirm_banner(
     palette: SagePalette,
     cx: &Context<CodeTabView>,
@@ -277,6 +283,7 @@ pub(super) fn render_banners(
         doc.unreadable
             .as_deref()
             .map(|reason| render_unreadable_banner(reason, palette, cx)),
+        (doc.was_not_read && doc.unreadable.is_none()).then(|| render_not_read_banner(palette, cx)),
         doc.confirm_revert
             .then(|| render_revert_confirm_banner(palette, cx)),
         render_large_file_banner(view, palette, cx),

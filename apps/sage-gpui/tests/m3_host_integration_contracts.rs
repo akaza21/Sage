@@ -44,7 +44,7 @@ use sage_host_protocol::route::SshTarget;
 use sage_host_protocol::route::{HostConnectError, HostConnectionState};
 use sage_host_protocol::rpc::{
     BrowserTabSyncEvent, HostBrowserFailure, HostBrowserResultData, HostRequest, HostResponse,
-    HostRpcError, RemoteBrowserTabState, ResyncSnapshot, SessionOpRequest,
+    HostRpcError, RemoteBrowserTabState, ResyncSnapshot, SessionOpRequest, WorkspaceOpRequest,
 };
 use sage_host_runtime::LocalHostEngine;
 use sage_remote_transport::TransportError;
@@ -504,10 +504,12 @@ impl TransportConnector for MockRemoteConnector {
                                     Ok(HostResponse::ResyncSnapshot(Box::new(out)))
                                 }
                                 HostRequest::LoadThreadMembers { .. }
-                                    if (failing_reads.fetch_update(Relaxed, Relaxed, |left| {
-                                        left.checked_sub(1)
-                                    }))
-                                    .is_ok() =>
+                                | HostRequest::WorkspaceOp(WorkspaceOpRequest::EditorOpen {
+                                    ..
+                                }) if (failing_reads.fetch_update(Relaxed, Relaxed, |left| {
+                                    left.checked_sub(1)
+                                }))
+                                .is_ok() =>
                                 {
                                     Err(HostRpcError::HostBusy {
                                         message: "busy".into(),
@@ -2063,10 +2065,102 @@ fn git_changes_there_are_followed_after_disconnect_and_connect(cx: &mut TestAppC
         s.switch_host(HostId::Remote(iid), cx);
     });
     resync(cx, 1);
+    let first = rt.repo_stamps(project);
     for number in 2..5 {
         assert_eq!(shown_after(cx, number), number);
     }
     rt.disconnect_remote_host(&iid.to_string()).unwrap();
     resync(cx, 5);
+    assert_ne!(rt.repo_stamps(project), first, "stashes are read again");
     assert_eq!(shown_after(cx, 6), 6);
+}
+
+#[gpui::test]
+fn a_computer_that_still_looks_for_its_agents_is_not_loaded_over_and_over(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let looking = HarnessDefinition {
+        install_state: "detecting".into(),
+        ..agent("second", "second-acp")
+    };
+    let computers = two_computers(&[looking]);
+    let host_id = HostId::Remote(computers.iid);
+    let state = cx.new(|_| WorkbenchState::new(computers.rt.clone()));
+    state.update(cx, |s, cx| {
+        s.refresh_host_registry();
+        s.switch_host(host_id, cx);
+    });
+    wait_for(cx, &state, "the agents", |s| !s.harnesses.is_empty());
+    computers.recorded.lock().unwrap().clear();
+    for _ in 0..10 {
+        state.update(cx, |s, cx| {
+            let event = HostEvent::HarnessesUpdated;
+            s.handle_host_event_envelope(HostEventEnvelope { host_id, event }, cx);
+        });
+    }
+    wait_for(cx, &state, "the answers", |_| true);
+    let asked = computers.recorded.lock().unwrap();
+    let count = |is_it: fn(&HostRequest) -> bool| {
+        let reads = asked.iter().map(|request| the_read(request.clone()).1);
+        reads.filter(is_it).count()
+    };
+    let loads = count(|it| matches!(it, HostRequest::ResyncSnapshot { .. }));
+    assert_eq!(loads, 2, "once, and once for what changed meanwhile");
+    let searches = count(|it| matches!(it, HostRequest::DiscoverHarnesses { .. }));
+    assert_eq!(searches, 0, "that computer already looks");
+}
+
+#[gpui::test]
+fn a_file_there_that_was_not_read_never_counts_as_changed(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(gpui_component::init);
+    let computers = two_computers(&[]);
+    let file = computers.far_repo.join("a.txt");
+    fs::write(&file, "one\n").unwrap();
+    let state = cx.new(|_| WorkbenchState::new(computers.rt.clone()));
+    let (view, vcx) =
+        cx.add_window_view(|window, cx| WorkbenchView::new(state.clone(), window, cx));
+    vcx.simulate_resize(size(px(1280.0), px(800.0)));
+    state.update(vcx, |s, cx| {
+        s.refresh_host_registry();
+        s.cache_remote_bootstrap(computers.iid, &computers.snap.bootstrap);
+        s.switch_host(HostId::Remote(computers.iid), cx);
+        s.set_window_mode(WorkbenchWindowMode::Editor, cx);
+    });
+    let settle = |vcx: &mut gpui::VisualTestContext| {
+        for _ in 0..80 {
+            let_time_pass(vcx);
+            vcx.update(|w, cx| w.draw(cx).clear(cx));
+        }
+    };
+    settle(vcx);
+    state.update(vcx, |s, cx| {
+        let project = s.active_project.as_ref().unwrap();
+        let resource = ResourceRef {
+            root_id: project.roots[0].id.clone(),
+            relative_path: "a.txt".into(),
+        };
+        s.open_file_tab(resource, cx);
+    });
+    settle(vcx);
+    let text = |vcx: &mut gpui::VisualTestContext| {
+        view.read_with(vcx, |view, cx| {
+            view.editor_view().read(cx).active_code_text(cx).unwrap()
+        })
+    };
+    assert_eq!(text(vcx), "one\n");
+
+    computers.failing_reads.store(1000, Relaxed);
+    fs::write(&file, "two\n").unwrap();
+    state.update(vcx, |s, cx| {
+        s.git_revision += 1;
+        cx.notify();
+    });
+    settle(vcx);
+    assert!(vcx.debug_bounds("code-save-as").is_none());
+    let again = vcx.debug_bounds("code-read-again").unwrap();
+    computers.failing_reads.store(0, Relaxed);
+    vcx.simulate_click(again.center(), Modifiers::default());
+    settle(vcx);
+    assert_eq!(text(vcx), "two\n");
+    assert!(vcx.debug_bounds("code-read-again").is_none());
 }

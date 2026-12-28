@@ -1,6 +1,7 @@
 //! `HostId`-scoped repository state and GitHub pull-request queries on `BackendRuntime`.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use sage_core::error::{AppError, AppResult};
 use sage_domain::repository::ProjectRepositoryStatus;
@@ -31,12 +32,9 @@ impl BackendRuntime {
     ) -> u64 {
         let mut cache =
             super::remote_hosts::transport::lock(&self.inner.remote_hosts.repo_snapshots);
-        let key = (iid, project_id.to_owned());
-        let next_gen = cache
-            .get(&key)
-            .map_or(1, |s| s.generation.saturating_add(1));
+        let next_gen = (self.inner.remote_hosts.repo_generation).fetch_add(1, Ordering::Relaxed);
         cache.insert(
-            key,
+            (iid, project_id.to_owned()),
             Arc::new(ProjectRepoSnapshot::from_status(
                 project_id.to_owned(),
                 next_gen,

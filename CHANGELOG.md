@@ -19,7 +19,8 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The desktop packages contain the helper for remote computers with Linux and macOS (Intel and ARM) and Windows (Intel).
 - When the Sage app is open on the remote computer, or another version of Sage is in use there, the computer's row says so, and Sage connects by itself soon after that ends, unless the sign-in needs a new code. `Stop Trying` ends the tries.
 - On a Windows computer that is reached over SSH, Antigravity cannot use its sign-in. Sage says so instead of offering a sign-in that cannot help. The form for a remote computer warns about administrator accounts on Windows.
-- The Editor follows the files and Git changes of a remote computer again after Disconnect and Connect in Settings, and after a restart of Sage there.
+- The Editor follows the files and Git changes of a remote computer again after Disconnect and Connect in Settings, and after a restart of Sage there. When it cannot read an open file again, it says so and offers `Try Again`.
+- Connecting to a remote computer loads its projects once instead of again and again while Sage there still looks for its agents.
 - A terminal on a remote computer shows that it has ended when its shell is gone, also after Disconnect or after Sage was replaced there.
 - Ways to connect to a remote computer that need a person work: Sage asks for the password, the passphrase of a key, or a verification code in its own window, and never writes them to disk.
 - Projects on a remote computer can do what only local ones could: commit graph, file history, single changes, stashes, worktrees, merge conflicts, continue and abort, undo commit, pull requests, replace in files, copying and moving files, and comparing two files. What does not work there yet, such as language tools, says so.

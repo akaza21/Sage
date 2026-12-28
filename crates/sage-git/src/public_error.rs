@@ -19,6 +19,7 @@ struct OperationMessages {
 fn operation(error: &AppError, messages: &OperationMessages) -> String {
     let message = match error {
         AppError::InvalidRequest(message)
+        | AppError::ComputerDidNotAnswer(message)
         | AppError::ResourceLimit(message)
         | AppError::UnsafeRepositoryConfig(message) => message.as_str(),
         AppError::RepositoryOutsideRoot(layout) => layout.public_message(),

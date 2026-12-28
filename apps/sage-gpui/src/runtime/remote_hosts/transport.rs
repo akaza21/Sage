@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -87,6 +87,7 @@ pub(crate) struct RemoteHostClientState {
     pub(crate) connecting: Mutex<HashMap<String, (Uuid, oneshot::Sender<()>)>>,
     pub(crate) root_paths_cache: Mutex<RemoteRootPathsCache>,
     pub(crate) repo_snapshots: Mutex<RemoteRepoSnapshotsCache>,
+    pub(crate) repo_generation: AtomicU64,
     pub(crate) project_hosts: Mutex<HashMap<String, HostInstanceId>>,
     pub(crate) refreshing_repos: Mutex<HashSet<(HostInstanceId, String)>>,
     pub(crate) sign_in: Arc<SignInDesk>,
@@ -106,6 +107,7 @@ impl RemoteHostClientState {
             connecting: Mutex::default(),
             root_paths_cache: Mutex::new(HashMap::new()),
             repo_snapshots: Mutex::new(HashMap::new()),
+            repo_generation: AtomicU64::new(1),
             project_hosts: Mutex::new(HashMap::new()),
             refreshing_repos: Mutex::new(HashSet::new()),
             sign_in: SignInDesk::new(events),
@@ -379,7 +381,7 @@ pub(crate) const NOT_CONNECTED: &str =
     "The remote computer is not connected. Connect it, then try again.";
 
 pub(crate) fn map_rpc_err(err: HostRpcError) -> AppError {
-    AppError::InvalidRequest(match err {
+    AppError::ComputerDidNotAnswer(match err {
         HostRpcError::Disconnected { message } if message == CONNECTION_LOST => {
             "The connection was cut before the remote computer answered. Check if it did what you asked, then try again."
                 .into()
@@ -396,8 +398,10 @@ pub(crate) fn map_rpc_err(err: HostRpcError) -> AppError {
             "The remote computer runs a different version of Sage. Update Sage on both, then try again."
                 .into()
         }
-        HostRpcError::InvalidRequest { message } => message,
-        other => other.to_string(),
+        HostRpcError::InvalidRequest { message } | HostRpcError::CapacityExceeded { message } => {
+            return AppError::InvalidRequest(message);
+        }
+        other => return AppError::InvalidRequest(other.to_string()),
     })
 }
 
