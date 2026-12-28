@@ -58,7 +58,11 @@ impl WorkbenchState {
                 .workspaces
                 .iter()
                 .any(|(_, ws)| ws.editor_folders.lost_at_quit.contains(&tab.id));
-        tab.kind.is_untitled() && !lost
+        let is_in_reach = tab.kind.project_resource().is_none_or(|(project_id, _)| {
+            let host_id = self.runtime.host_for_project(project_id);
+            self.is_host_connected(&host_id)
+        });
+        tab.kind.is_untitled() && !lost && is_in_reach
     }
 
     pub fn unsaved_files(&self) -> UnsavedFiles {
