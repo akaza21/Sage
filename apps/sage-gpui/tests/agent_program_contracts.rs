@@ -265,8 +265,8 @@ fn the_models_an_own_agent_reports_can_be_picked_and_each_project_keeps_its_own_
     let own = ModelOption::launched(&remembered.unwrap(), None).map(|model| model.id.clone());
 
     assert_eq!(sent(&first, &chat, 2, Some("small")), "small");
-    assert_eq!(sent(&first, &chat, 3, own.as_deref()), "small");
-    assert_eq!(sent(&first, &chat, 4, Some("retired")), "small");
+    assert_eq!(sent(&first, &chat, 3, own.as_deref()), "large");
+    assert_eq!(sent(&first, &chat, 4, Some("retired")), "large");
     let page = runtime.load_chat_page(&first, &chat).unwrap();
     let mut notices = page.session_notices.iter().map(|it| it.text.as_str());
     assert!(notices.any(|text| text.contains("does not offer the model \"retired\"")));
