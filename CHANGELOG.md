@@ -136,6 +136,11 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Auto-accept edits accepts Codex's edits inside the project also on Windows without Codex's own sandbox, in chats and side threads. Commands, files outside the project, and files in `.git`, `.codex` and `.agents` still ask.
+- When Codex takes a message or `/compact` but does not start on it, the chat ends that turn after 30 seconds and says so. It no longer looks busy until you press Stop.
+- A chat whose model is no longer offered by its agent goes on with the model the agent has, and says so. Before, only the first message went through.
+- Closing the last list of a chat keeps its row under the pointer.
+- Words typed on after leaving a half-written refusal go into the message box, not into the refusal of a new request.
 - An unsent message keeps the keyboard when you come back to a chat that waits for a permission, also when it is only a picture. Before, `Enter` could allow the request.
 - A permission card always names the place of a file outside the project, also when the agent's title already holds the file's name.
 - A deleted file inside the project is no longer called "outside the project" on Windows when the agent writes its path in the long `\\?\` form.
@@ -454,7 +459,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A question that Codex asks while it goes on working shows as a question card with its choices, and the chat says that it needs input. Before, it was hidden in the folded steps.
 - A message typed in Plan mode reaches an agent that is already planning, instead of waiting until its turn ends.
 - After you change the model in a chat, a message typed while the agent works reaches it again, and Codex usage is counted under the model that ran.
-- Changing the agent to Codex on Windows no longer picks Workspace edits when Codex can't edit files in that mode. It picks Auto-accept edits, where Codex asks before each edit.
+- Changing the agent to Codex on Windows no longer picks Workspace edits when Codex can't edit files in that mode. It picks Auto-accept edits, where edits inside the project are accepted and Codex asks for everything else.
 - A Codex turn no longer ends with "Connection interrupted" when Codex deletes a file. The chat now names the deleted file.
 - Threads shows a finished subagent as done instead of running, also after a restart.
 - A chat counts as running while its Codex subagent still works, and Sage no longer closes an idle Codex under it.

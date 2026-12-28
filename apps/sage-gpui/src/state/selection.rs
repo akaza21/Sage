@@ -12,6 +12,7 @@ use super::{
     ChatComposerSelection, DRAFT_CHAT_KEY, MAX_CHAT_SELECTIONS, NEW_THREAD_KEY, WorkbenchState,
     composer::resolve_harness_id_for_binding, is_unsent_key,
 };
+use crate::runtime::{ModelSelection, select_model_option};
 
 pub(super) fn model_and_effort(
     config: Option<&SessionConfig>,
@@ -149,7 +150,14 @@ impl WorkbenchState {
         let unnamed = |sel: &ChatComposerSelection| {
             (sel.model_id.as_deref()).is_none_or(|model| model == ModelOption::AGENTS_OWN)
         };
-        if !self.chat_selections.get(chat_id).is_some_and(unnamed) {
+        let offers = |model: &str| {
+            let live = self.chat_pages.get(chat_id)?.page.session_config.as_ref()?;
+            Some(select_model_option(&live.config, Some(model), None) != ModelSelection::NotOffered)
+        };
+        let is_gone =
+            |sel: &ChatComposerSelection| sel.model_id.as_deref().and_then(offers) == Some(false);
+        let selection = self.chat_selections.get(chat_id);
+        if !selection.is_some_and(|sel| unnamed(sel) || is_gone(sel)) {
             return;
         }
         let reported = self

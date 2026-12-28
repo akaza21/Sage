@@ -108,6 +108,7 @@ impl HarnessAdapter for NativeRuntime {
         fn goal_state(&self) -> Option<&GoalState>;
         fn goal_pending(&self) -> bool;
         fn native_rpc_pending(&self) -> bool;
+        fn provisional_turn_pending(&self) -> bool;
         fn child_read_pending(&self) -> bool;
         fn native_read(
             &mut self,

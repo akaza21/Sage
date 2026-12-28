@@ -107,4 +107,8 @@ impl ResourceMapper for FixedMapper {
         )
         .expect("test resource"))
     }
+
+    fn admits_write(&self, absolute_path: &str) -> bool {
+        absolute_path == self.native_path
+    }
 }

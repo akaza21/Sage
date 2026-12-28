@@ -179,7 +179,7 @@ pub(crate) fn keep_text_in_place(
     TranscriptScrollOwner::apply_offset(scope, handle, kind, y, cx);
 }
 
-fn offset_at_bottom(handle: &ScrollHandle) -> Pixels {
+pub(super) fn offset_at_bottom(handle: &ScrollHandle) -> Pixels {
     -handle.max_offset().y.max(px(0.0))
 }
 
@@ -228,6 +228,7 @@ impl ChatPane {
     ) {
         TranscriptScrollOwner::note_user_scroll(self.scope(), ev, cx);
         self.cancel_width_restore(cx);
+        self.trim_room_below(cx);
         if let Some(chat_id) = self.last_chat_id.as_deref() {
             self.remember_scroll(chat_id, cx);
         }

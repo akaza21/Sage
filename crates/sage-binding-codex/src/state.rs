@@ -112,6 +112,7 @@ pub(crate) enum TurnBinding {
 pub(crate) struct FilesToApprove {
     pub(crate) names: String,
     pub(crate) shown_changes: String,
+    pub(crate) stay_in_project: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]

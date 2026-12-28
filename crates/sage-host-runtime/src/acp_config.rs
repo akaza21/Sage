@@ -55,9 +55,9 @@ pub(crate) async fn apply_session_model(
     owner: &RuntimeOwner,
     requested_model: Option<&str>,
     existing_model_id: Option<&str>,
-) -> AppResult<()> {
+) -> AppResult<bool> {
     let Some(target) = wanted_model(requested_model) else {
-        return Ok(());
+        return Ok(true);
     };
     let select =
         |config: &SessionConfig| select_model_option(config, Some(target), existing_model_id);
@@ -67,7 +67,7 @@ pub(crate) async fn apply_session_model(
             .live_config(owner)
             .is_none_or(|live| in_use(&live.config))
     {
-        return Ok(());
+        return Ok(true);
     }
     let reported = || {
         let live = inner
@@ -87,23 +87,20 @@ pub(crate) async fn apply_session_model(
         ));
     };
     let mutation = match select(&overlay.config) {
-        ModelSelection::Current => return Ok(()),
+        ModelSelection::Current => return Ok(true),
         ModelSelection::PendingUnreported => {
             return Err(invalid_request(
                 "Timed out waiting for harness model options.",
             ));
         }
-        ModelSelection::NotOffered => {
-            return Err(AppError::InvalidRequest(format!(
-                "This session does not offer model '{target}'."
-            )));
-        }
+        ModelSelection::NotOffered => return Ok(false),
         ModelSelection::Change(mutation) => mutation,
     };
     let timed_out = format!("Timed out switching session model to '{target}'.");
     inner
         .change_setting(owner, &overlay, mutation, ("model", timed_out), in_use)
-        .await
+        .await?;
+    Ok(true)
 }
 
 pub(crate) async fn apply_session_effort(
