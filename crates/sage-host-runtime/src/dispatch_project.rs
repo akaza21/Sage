@@ -138,11 +138,9 @@ impl LocalHostEngine {
     }
 
     pub fn edited_lines(&self, project_id: &str, chat_id: &str) -> AppResult<Vec<EditedLines>> {
-        let mut lines = Vec::new();
-        let add = |file: &_| lines.push(EditedLines::from(file));
-        sage_acp_store::visit_files_of_chat(self.database(), project_id, chat_id, add)
-            .map_err(invalid_request)?;
-        Ok(lines)
+        let files = sage_acp_store::edited_files_of_chat(self.database(), project_id, chat_id);
+        let files = files.map_err(invalid_request)?;
+        Ok(files.into_iter().filter_map(EditedLines::count).collect())
     }
 
     pub fn edits_in_turn(

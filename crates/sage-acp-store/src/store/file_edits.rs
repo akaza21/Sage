@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use rusqlite::{Row, params};
 use sage_db::database::Database;
 
@@ -124,33 +126,50 @@ pub struct EditedFileTexts {
 }
 
 impl EditedFileTexts {
-    fn add(&mut self, edited_at: i64, old_text: String, new_text: String) {
-        let is_once = |text: &str, part: &str| !part.is_empty() && text.matches(part).count() == 1;
-        match self.edits.last_mut() {
-            Some(last) if last.new_text == old_text => last.new_text = new_text,
-            Some(last) if is_once(&last.new_text, &old_text) => {
-                last.new_text = last.new_text.replacen(&old_text, &new_text, 1);
-            }
-            Some(last) if is_once(&old_text, &last.new_text) => {
-                last.old_text = old_text.replacen(&last.new_text, &last.old_text, 1);
-                last.new_text = new_text;
-            }
-            _ => self.edits.push(SavedEdit {
-                edited_at,
-                old_text,
-                new_text,
-            }),
+    fn add(&mut self, edited_at: i64, mut old_text: String, new_text: String) {
+        let holds = |edit: &&mut SavedEdit| {
+            edit.new_text == old_text
+                || !old_text.is_empty() && edit.new_text.matches(&old_text).count() == 1
+        };
+        let mut holders = self.edits.iter_mut().filter(holds);
+        if let (Some(edit), None) = (holders.next(), holders.next()) {
+            edit.new_text = edit.new_text.replacen(&old_text, &new_text, 1);
+            return;
         }
+        self.edits.retain(|edit| {
+            let Some(place) = place_of_lines(&old_text, &edit.new_text) else {
+                return true;
+            };
+            old_text.replace_range(place, &edit.old_text);
+            false
+        });
+        self.edits.push(SavedEdit {
+            edited_at,
+            old_text,
+            new_text,
+        });
     }
 }
 
-/// Visits each file whose edits by the chat are all saved, with edits of the same text joined.
-pub fn visit_files_of_chat(
+fn place_of_lines(text: &str, lines: &str) -> Option<Range<usize>> {
+    let mut places = text
+        .match_indices(lines)
+        .filter(|_| !lines.trim().is_empty());
+    let (Some((start, _)), None) = (places.next(), places.next()) else {
+        return None;
+    };
+    let end = start + lines.len();
+    let starts_line = start == 0 || text[..start].ends_with('\n');
+    let ends_line = end == text.len() || lines.ends_with('\n') || text[end..].starts_with('\n');
+    (starts_line && ends_line).then_some(start..end)
+}
+
+/// The files whose edits by the chat are all saved, with edits of the same text joined.
+pub fn edited_files_of_chat(
     database: &Database,
     project: &str,
     chat: &str,
-    mut visit: impl FnMut(&EditedFileTexts),
-) -> Result<(), StoreError> {
+) -> Result<Vec<EditedFileTexts>, StoreError> {
     let connection = database.read_connection();
     let mut statement = connection.prepare(concat!(
         "SELECT json_extract(i.payload_json,'$.payload.resource.resource.rootId') AS root,
@@ -167,22 +186,25 @@ pub fn visit_files_of_chat(
         " ORDER BY root, path, i.created_at, i.ordinal"
     ))?;
     let mut rows = statement.query([project, chat])?;
-    let mut file = EditedFileTexts::default();
+    let mut files: Vec<EditedFileTexts> = Vec::new();
     while let Some(row) = rows.next()? {
         let (root_id, relative_path): (String, String) = (row.get(0)?, row.get(1)?);
         let operation: Option<String> = row.get(2)?;
-        if (&root_id, &relative_path) != (&file.root_id, &file.relative_path) {
-            if file.is_whole {
-                visit(&file);
-            }
-            file = EditedFileTexts {
+        let is_same = |file: &EditedFileTexts| {
+            (&root_id, &relative_path) == (&file.root_id, &file.relative_path)
+        };
+        if !files.last().is_some_and(is_same) {
+            files.push(EditedFileTexts {
                 root_id,
                 relative_path,
                 is_created: operation.as_deref() == Some("created"),
                 is_whole: true,
                 ..EditedFileTexts::default()
-            };
+            });
         }
+        let Some(file) = files.last_mut() else {
+            continue;
+        };
         file.is_deleted = operation.as_deref() == Some("deleted");
         let texts: (Option<Vec<u8>>, Option<Vec<u8>>) = (row.get(4)?, row.get(5)?);
         let (Some(old), Some(new)) = texts else {
@@ -192,8 +214,6 @@ pub fn visit_files_of_chat(
         let text = |blob: Vec<u8>| String::from_utf8_lossy(&blob).replace("\r\n", "\n");
         file.add(row.get(3)?, text(old), text(new));
     }
-    if file.is_whole {
-        visit(&file);
-    }
-    Ok(())
+    files.retain(|file| file.is_whole);
+    Ok(files)
 }

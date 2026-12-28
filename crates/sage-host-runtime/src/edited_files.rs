@@ -1,6 +1,7 @@
 //! The files a chat edited, collected from the items of its turns.
 
 use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
 
 use sage_acp_protocol::lifecycle::{ItemLifecycle, ToolState};
 use sage_acp_store::{
@@ -10,6 +11,8 @@ use sage_domain::repository::FileChange;
 use sage_domain::resource::ResourceRef;
 use serde::{Deserialize, Serialize};
 use similar::{ChangeTag, TextDiff};
+
+const DIFF_TIME: Duration = Duration::from_millis(100);
 
 #[derive(Debug, Clone)]
 pub struct ChatEditedFile {
@@ -29,11 +32,19 @@ pub struct EditedLines {
     pub is_deleted: bool,
 }
 
-impl From<&EditedFileTexts> for EditedLines {
-    fn from(file: &EditedFileTexts) -> Self {
+impl EditedLines {
+    /// `None` when the texts take too long to compare for a right count.
+    pub fn count(file: EditedFileTexts) -> Option<Self> {
         let (mut additions, mut deletions) = (0, 0);
+        let until = Instant::now() + DIFF_TIME;
         for edit in &file.edits {
-            for line in TextDiff::from_lines(&edit.old_text, &edit.new_text).iter_all_changes() {
+            let diff = TextDiff::configure()
+                .deadline(until)
+                .diff_lines(&edit.old_text, &edit.new_text);
+            if Instant::now() >= until {
+                return None;
+            }
+            for line in diff.iter_all_changes() {
                 match line.tag() {
                     ChangeTag::Insert => additions += 1,
                     ChangeTag::Delete => deletions += 1,
@@ -41,18 +52,16 @@ impl From<&EditedFileTexts> for EditedLines {
                 }
             }
         }
-        Self {
-            root_id: file.root_id.clone(),
-            relative_path: file.relative_path.clone(),
+        Some(Self {
+            root_id: file.root_id,
+            relative_path: file.relative_path,
             additions,
             deletions,
             is_created: file.is_created,
             is_deleted: file.is_deleted,
-        }
+        })
     }
-}
 
-impl EditedLines {
     /// Shows these counts, sorted by file, on `files`, and leaves out a file the chat both made and deleted.
     pub fn show_on(lines: &[Self], files: &mut Vec<FileChange>) {
         files.retain_mut(|file| {
