@@ -20,6 +20,7 @@ use crate::ui::host_icon_for;
 use crate::ui::{ComputerStatus, Named as _, tinted_icon, words};
 
 const MIN_LANE_PX: f32 = 270.0;
+const HOST_GIVES_WAY: f32 = 1000.0;
 const EDGE_PX: f32 = 48.0;
 const EDGE_STEP_PX: f32 = 16.0;
 
@@ -30,6 +31,8 @@ pub(super) fn render_card_host_meta(
     palette: &SagePalette,
 ) -> AnyElement {
     h_flex()
+        .min_w(px(30.0))
+        .flex_shrink(HOST_GIVES_WAY)
         .gap(px(5.0))
         .items_center()
         .child(
@@ -37,13 +40,7 @@ pub(super) fn render_card_host_meta(
                 .size(px(13.0))
                 .flex_shrink_0(),
         )
-        .child(
-            div()
-                .flex_shrink_0()
-                .max_w(px(110.0))
-                .truncate()
-                .child(host_name),
-        )
+        .child(div().min_w_0().max_w(px(110.0)).truncate().child(host_name))
         .when(offline_cached, |p| {
             p.child(
                 div()

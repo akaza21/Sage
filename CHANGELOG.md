@@ -153,7 +153,8 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Long pastes reach the terminal whole. Before, a paste over 64 KB was cut off and could leave the terminal stuck.
 - The terminal keeps all lines of long output, up to its 10,000 lines. Before, thousands of lines could be missing in the middle. A command that prints without end no longer freezes Sage.
 - The terminal shows accents that are stored apart from their letter, follows slow scrolling on a touchpad, and passes on `Ctrl+/` and `Ctrl+_`. Find marks stay with their own terminal.
-- On a narrow window with large text, all filters of the board on the Threads page are visible.
+- On a narrow window, all filters of the Threads page are visible, also with large text and many threads. When they need the room, the buttons beside them move to a second line.
+- Cards on the board show the whole name of the project. A long computer name is shortened first.
 - A result that arrives while the Inbox on Now is full comes next. Before, it went behind all older ones.
 - The line that names a missing answer stands beside the buttons of a question, so they no longer move. On Now, the same notice shows once.
 - Opening or closing "Worked for", a command group or a list of files keeps the row under the pointer. Before, at the end of a chat, a second click could land on something else.

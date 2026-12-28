@@ -147,22 +147,11 @@ impl ThreadsPage {
                     .child(count.to_string()),
             )
         });
-        h_flex()
-            .mt(px(20.0))
-            .h(px(30.0))
+        let buttons = h_flex()
             .flex_shrink_0()
+            .ml_auto()
             .gap(px(3.0))
             .items_center()
-            .child(
-                h_flex()
-                    .id("threads-filters")
-                    .role(Role::TabList)
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(3.0))
-                    .overflow_x_scroll()
-                    .children(tabs),
-            )
             .children(self.finished_threads(self.state.read(cx)).next().map(|_| {
                 let keys = keys_of(&MarkAllDone, cx);
                 let (id, name) = ("threads-mark-all-done", format!("{MARK_ALL_DONE} ({keys})"));
@@ -245,7 +234,23 @@ impl ThreadsPage {
                     palette,
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.collapse_all(cx))),
+            );
+        h_flex()
+            .mt(px(20.0))
+            .flex_shrink_0()
+            .flex_wrap()
+            .gap(px(3.0))
+            .items_center()
+            .child(
+                h_flex()
+                    .id("threads-filters")
+                    .role(Role::TabList)
+                    .max_w_full()
+                    .gap(px(3.0))
+                    .overflow_x_scroll()
+                    .children(tabs),
             )
+            .child(buttons)
     }
 
     pub(super) fn render_footer(

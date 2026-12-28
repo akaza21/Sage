@@ -164,15 +164,24 @@ impl ThreadsPage {
                     &palette,
                 ))
             })
-            .child(div().flex_1())
             .child(
-                render_peek_button(id, look, cx)
-                    .size(px(24.0))
-                    .when(!look.selected, |button| {
-                        button
-                            .invisible()
-                            .group_hover(row_group(id), |style| style.visible())
-                    }),
+                div()
+                    .relative()
+                    .flex_1()
+                    .when(look.selected, |room| room.min_w(px(24.0)))
+                    .h_full()
+                    .child(
+                        render_peek_button(id, look, cx)
+                            .absolute()
+                            .right_0()
+                            .size(px(24.0))
+                            .when(!look.selected, |button| {
+                                button
+                                    .bg(palette.row_hover)
+                                    .invisible()
+                                    .group_hover(row_group(id), |style| style.visible())
+                            }),
+                    ),
             )
             .children(
                 details
