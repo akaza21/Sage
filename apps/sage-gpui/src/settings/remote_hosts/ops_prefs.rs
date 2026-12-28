@@ -142,6 +142,8 @@ impl SettingsView {
                 let name = view.remote_hosts.name_of(&host_id);
                 let (words, is_error) = match res {
                     Ok(Some(st)) => {
+                        view.state
+                            .update(cx, |s, cx| s.spawn_remote_resync(st.host_id, cx));
                         view.remote_hosts.status_panel = Some((host_id, st));
                         (format!("Sage restarted on {name}"), false)
                     }

@@ -28,7 +28,7 @@ impl BackendRuntime {
         iid: HostInstanceId,
         project_id: &str,
         status: ProjectRepositoryStatus,
-    ) {
+    ) -> u64 {
         let mut cache =
             super::remote_hosts::transport::lock(&self.inner.remote_hosts.repo_snapshots);
         let key = (iid, project_id.to_owned());
@@ -43,6 +43,7 @@ impl BackendRuntime {
                 status,
             )),
         );
+        next_gen
     }
 
     pub fn refresh_repo_state(&self, host_id: HostId, project_id: &str, reason: RefreshReason) {

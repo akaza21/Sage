@@ -203,14 +203,16 @@ impl WorkbenchState {
             }
             if let Some(repo) = snap.repo_state {
                 if let Some(pid) = self.active_repo_project() {
-                    self.runtime
-                        .store_remote_repo_snapshot(iid, &pid, repo.clone());
+                    self.async_refresh.repo_generation =
+                        self.runtime
+                            .store_remote_repo_snapshot(iid, &pid, repo.clone());
                     self.async_refresh.repo_project = Some(pid);
                 }
                 self.repositories = repo;
                 self.git_revision = self.git_revision.wrapping_add(1);
             } else if let Some(pid) = self.active_repo_project() {
                 self.async_refresh.repo_project = Some(pid.clone());
+                self.async_refresh.repo_generation = 0;
                 self.refresh_repo_state(&pid, sage_repo_state::RefreshReason::ProjectActivated);
             }
             self.sync_branch_pull_requests();

@@ -25,6 +25,7 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::editor::BufferSnapshotRequest;
 use sage_domain::harness::{HarnessDefinition, HarnessTransport};
 use sage_domain::project::{AgentRailChat, BootstrapSnapshot, ProjectListItem, ProjectSummary};
+use sage_domain::repository::ProjectRepositoryStatus;
 use sage_domain::resource::ResourceRef;
 use sage_host_protocol::codec::FramePartAssembler;
 use sage_host_protocol::event::{
@@ -56,7 +57,7 @@ use sage_workbench_store::{
 use tokio::sync::watch;
 use uuid::Uuid;
 
-use sage_gpui::runtime::BackendRuntime;
+use sage_gpui::runtime::{BackendEvent, BackendRuntime, RuntimeEvent};
 use sage_gpui::shell::{WorkbenchView, register_keybindings};
 use sage_gpui::state::{
     Comparison, EditorRailTab, MessageAction, NEW_THREAD_KEY, PendingSendTurn, PermissionTarget,
@@ -2005,4 +2006,45 @@ fn a_terminal_there_says_when_the_connection_is_lost_and_when_it_has_ended(
     wait_until("term-not-connected", true);
     rt.disconnect_remote_host(&iid.to_string()).unwrap();
     wait_until("term-process-exited", true);
+}
+
+#[gpui::test]
+fn git_changes_there_are_followed_after_disconnect_and_connect(cx: &mut TestAppContext) {
+    let computers = two_computers(&[]);
+    let (rt, iid) = (&computers.rt, computers.iid);
+    let project = &computers.far_project;
+    let status = |elapsed_ms: u64| ProjectRepositoryStatus {
+        roots: Vec::new(),
+        truncated: false,
+        elapsed_ms,
+    };
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    let resync = |cx: &mut TestAppContext, number: u64| {
+        let snap = ResyncSnapshot {
+            repo_state: Some(status(number)),
+            ..computers.snap.clone()
+        };
+        state.update(cx, |s, cx| s.apply_remote_resync_snapshot(iid, snap, cx));
+    };
+    let shown_after = |cx: &mut TestAppContext, number: u64| {
+        rt.store_remote_repo_snapshot(iid, project, status(number));
+        let changed = RuntimeEvent::Local(BackendEvent::RepoStateChanged {
+            project_id: Some(project.clone()),
+        });
+        state.update(cx, |s, cx| {
+            s.handle_runtime_events(vec![changed], cx);
+            s.repositories.elapsed_ms
+        })
+    };
+    state.update(cx, |s, cx| {
+        s.refresh_host_registry();
+        s.switch_host(HostId::Remote(iid), cx);
+    });
+    resync(cx, 1);
+    for number in 2..5 {
+        assert_eq!(shown_after(cx, number), number);
+    }
+    rt.disconnect_remote_host(&iid.to_string()).unwrap();
+    resync(cx, 5);
+    assert_eq!(shown_after(cx, 6), 6);
 }

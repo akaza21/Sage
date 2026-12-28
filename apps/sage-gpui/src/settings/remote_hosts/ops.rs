@@ -1,6 +1,7 @@
 //! Async runtime host lifecycle, discovery, and daemon actions (`M2b`).
 
 use gpui::Context;
+use sage_host_protocol::id::HostInstanceId;
 use sage_host_protocol::route::HostConnectError;
 use sage_remote_transport::ssh_config::DiscoveredSshHost;
 use sage_workbench_store::RemoteHostRecord;
@@ -199,6 +200,10 @@ impl SettingsView {
                     Ok(Some(rec)) => {
                         let words = format!("Connected to {}", rec.display_name);
                         toast(&view.state, words, false, cx);
+                        if let Ok(iid) = HostInstanceId::parse(&rec.host_id) {
+                            view.state
+                                .update(cx, |s, cx| s.spawn_remote_resync(iid, cx));
+                        }
                     }
                     Ok(None) | Err(HostConnectError::SignInCancelled) => {}
                     Err(err) => {
