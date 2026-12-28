@@ -100,12 +100,8 @@ impl LspRuntime {
         let cancel = Arc::new(AtomicBool::new(false));
         {
             let mut map = lock(&self.downloads);
-            if self
-                .snapshot()
-                .downloads
-                .get(&id)
-                .is_some_and(|s| s.downloading)
-            {
+            let shown = self.snapshot().downloads.get(&id).cloned();
+            if map.contains_key(&id) || shown.is_some_and(|s| s.downloading) {
                 return Err("Download already in progress.".into());
             }
             if self.snapshot().removing.contains(&id) {
@@ -126,7 +122,7 @@ impl LspRuntime {
         let rt = Arc::clone(self);
         self.tokio.spawn_blocking(move || {
             let custom = rt.server_override(id).0;
-            run_install_blocking(
+            let failed = run_install_blocking(
                 id,
                 &rt.paths,
                 &cancel,
@@ -136,11 +132,6 @@ impl LspRuntime {
                 custom.as_deref(),
                 work,
             );
-            let failed = rt
-                .snapshot()
-                .downloads
-                .get(&id)
-                .and_then(|d| d.error.clone());
             if let Some(reason) = failed {
                 let name = spec_for(id).display_name;
                 let _ = rt
@@ -178,7 +169,7 @@ fn run_install_blocking(
         &Arc<AtomicBool>,
         &mut dyn FnMut(LspDownloadProgress),
     ) -> sage_lsp::Result<PathBuf>,
-) {
+) -> Option<String> {
     let mut emit = |p: LspDownloadProgress| {
         update_snapshot(snapshot, |s| {
             if let Some(st) = s.downloads.get_mut(&id) {
@@ -191,16 +182,17 @@ fn run_install_blocking(
     let failure = res.as_ref().err().cloned();
     let failure = failure.filter(|_| !cancel.load(Ordering::Acquire));
     let installed = resolve_installed_pair(id, paths, custom_path);
+    lock(downloads).remove(&id);
     update_snapshot(snapshot, |s| {
         if res.is_ok() {
             s.set_installed(id, installed);
         }
         if let Some(st) = s.downloads.get_mut(&id) {
-            (st.downloading, st.error) = (false, failure);
+            (st.downloading, st.error) = (false, failure.clone());
         }
     });
-    lock(downloads).remove(&id);
     let _ = events_tx.send(LspRuntimeEvent::DownloadFinished(id, res));
+    failure
 }
 
 async fn stop_all_for_server(mgr: &LspManager, id: ServerId) {

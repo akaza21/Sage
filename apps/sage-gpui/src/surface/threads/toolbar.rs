@@ -16,8 +16,8 @@ use super::menus::{GROUPING, HOSTS, MARK_ALL_DONE, ORDER, PROJECTS};
 use super::order::order_label;
 use crate::popover::{BoundsCell, bounds_tracker};
 use crate::shell::{MarkAllDone, OpenChatSearch, keys_of};
-use crate::surface::host_popover::host_icon_for;
 use crate::theme::{SagePalette, ui_px};
+use crate::ui::host_icon_for;
 use crate::ui::{
     KeyboardStop as _, Labeled as _, Named as _, ReadAsDisabled as _, action_button, icon_button,
     segmented_bar, tinted_icon, words,
@@ -106,6 +106,20 @@ impl ThreadsPage {
         palette: SagePalette,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
+        let has_hosts =
+            !self.state.read(cx).hosts.records.is_empty() || self.host != HostFilter::All;
+        let extra_menus = usize::from(self.board.shown) + usize::from(has_hosts);
+        let is_tight = layout == Layout::Narrow || (layout == Layout::Mid && extra_menus > 0);
+        let layout = if layout == Layout::Mid && extra_menus > 1 {
+            Layout::Narrow
+        } else {
+            layout
+        };
+        let (tab_padding, count_gap) = match layout {
+            Layout::Narrow => (5.0, 4.0),
+            _ if is_tight => (7.0, 5.0),
+            _ => (10.0, 7.0),
+        };
         let tabs = ThreadFilter::EACH.into_iter().zip(self.table.counts);
         let tabs = tabs.map(|(filter, count)| {
             let active = filter == self.filter;
@@ -116,8 +130,8 @@ impl ThreadsPage {
             .role(Role::Tab)
             .aria_label(format!("{}, {count}", filter.as_str()))
             .aria_selected(active)
-            .px(px(if layout == Layout::Narrow { 7.0 } else { 10.0 }))
-            .gap(px(if layout == Layout::Narrow { 5.0 } else { 7.0 }))
+            .px(px(tab_padding))
+            .gap(px(count_gap))
             .font_weight(FontWeight::MEDIUM)
             .when(active, |tab| {
                 tab.bg(palette.row_selected)
@@ -133,27 +147,16 @@ impl ThreadsPage {
                     .child(count.to_string()),
             )
         });
-        h_flex()
-            .mt(px(20.0))
-            .h(px(30.0))
+        let buttons = h_flex()
             .flex_shrink_0()
+            .ml_auto()
             .gap(px(3.0))
             .items_center()
-            .child(
-                h_flex()
-                    .id("threads-filters")
-                    .role(Role::TabList)
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(3.0))
-                    .overflow_x_scroll()
-                    .children(tabs),
-            )
             .children(self.finished_threads(self.state.read(cx)).next().map(|_| {
                 let keys = keys_of(&MarkAllDone, cx);
                 let (id, name) = ("threads-mark-all-done", format!("{MARK_ALL_DONE} ({keys})"));
                 let run = cx.listener(|this, _, _, cx| this.mark_all_done(cx));
-                if layout == Layout::Narrow {
+                if is_tight {
                     render_icon_button(id, IconName::Check, name, palette.text_secondary, palette)
                         .on_click(run)
                         .into_any_element()
@@ -166,37 +169,34 @@ impl ThreadsPage {
             }))
             .when(self.board.shown, |filters| {
                 let name = self.board.grouping.as_str();
-                let icon = AssetIcon::Columns2;
-                let button =
-                    render_menu_button("threads-grouping", icon, name.into(), layout, palette)
-                        .aria_label(format!("Columns: {name}"));
+                let (id, icon) = ("threads-grouping", AssetIcon::Columns2);
+                let button = render_menu_button(id, icon, name.into(), layout, palette)
+                    .aria_label(format!("Columns: {name}"));
                 filters.child(opens_menu(button, GROUPING, &self.grouping_button, cx))
             })
             .child({
                 let order = order_label(self.order);
+                let is_grouped = self.list_group_by_host && !self.board.shown;
                 let (name, label) = if self.has_pull_request {
                     let label = format!("Has pull request, sorted by {}", order.to_lowercase());
                     ("Has pull request", label)
-                } else if self.list_group_by_host && !self.board.shown {
-                    let label = format!("Grouped by host, sorted by {}", order.to_lowercase());
-                    ("By host", label)
+                } else if is_grouped {
+                    let label = format!("Grouped by computer, sorted by {}", order.to_lowercase());
+                    ("By computer", label)
                 } else {
                     (order, format!("Sorted by {}", order.to_lowercase()))
                 };
-                let icon = AssetIcon::ListFilter;
-                let button =
-                    render_menu_button("threads-order", icon, name.into(), layout, palette)
-                        .when(
-                            self.has_pull_request || (self.list_group_by_host && !self.board.shown),
-                            |button| button.text_color(palette.text_primary),
-                        )
-                        .aria_label(label);
+                let (id, icon) = ("threads-order", AssetIcon::ListFilter);
+                let button = render_menu_button(id, icon, name.into(), layout, palette)
+                    .when(self.has_pull_request || is_grouped, |button| {
+                        button.text_color(palette.text_primary)
+                    })
+                    .aria_label(label);
                 opens_menu(button, ORDER, &self.order_button, cx)
             })
             .child({
                 let name = self.table.project_name(&self.project);
-                let label = format!("Project: {name}");
-                let icon = AssetIcon::Folder;
+                let (icon, label) = (AssetIcon::Folder, format!("Project: {name}"));
                 let button = render_menu_button("threads-project", icon, name, layout, palette)
                     .when(self.project != ProjectFilter::All, |button| {
                         button.text_color(palette.text_primary)
@@ -204,23 +204,20 @@ impl ThreadsPage {
                     .aria_label(label);
                 opens_menu(button, PROJECTS, &self.project_button, cx)
             })
-            .when(
-                !self.state.read(cx).hosts.records.is_empty() || self.host != HostFilter::All,
-                |filters| {
-                    let name = self.table.host_filter_name(&self.host);
-                    let label = format!("Host: {name}");
-                    let icon = match self.host {
-                        HostFilter::All => AssetIcon::Network,
-                        HostFilter::Host(ref h) => host_icon_for(h),
-                    };
-                    let button = render_menu_button("threads-host", icon, name, layout, palette)
-                        .when(self.host != HostFilter::All, |button| {
-                            button.text_color(palette.text_primary)
-                        })
-                        .aria_label(label);
-                    filters.child(opens_menu(button, HOSTS, &self.host_button, cx))
-                },
-            )
+            .when(has_hosts, |filters| {
+                let name = self.table.host_filter_name(&self.host);
+                let label = format!("Computer: {name}");
+                let icon = match self.host {
+                    HostFilter::All => AssetIcon::Network,
+                    HostFilter::Host(ref h) => host_icon_for(h),
+                };
+                let button = render_menu_button("threads-host", icon, name, layout, palette)
+                    .when(self.host != HostFilter::All, |button| {
+                        button.text_color(palette.text_primary)
+                    })
+                    .aria_label(label);
+                filters.child(opens_menu(button, HOSTS, &self.host_button, cx))
+            })
             .child(
                 render_icon_button(
                     "threads-collapse-all",
@@ -234,7 +231,23 @@ impl ThreadsPage {
                     palette,
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.collapse_all(cx))),
+            );
+        h_flex()
+            .mt(px(20.0))
+            .flex_shrink_0()
+            .flex_wrap()
+            .gap(px(3.0))
+            .items_center()
+            .child(
+                h_flex()
+                    .id("threads-filters")
+                    .role(Role::TabList)
+                    .max_w_full()
+                    .gap(px(3.0))
+                    .overflow_x_scroll()
+                    .children(tabs),
             )
+            .child(buttons)
     }
 
     pub(super) fn render_footer(
@@ -301,7 +314,7 @@ impl ThreadsPage {
         let grouped = match self.board.grouping {
             Grouping::Status => "Grouped by status",
             Grouping::Project => "Grouped by project",
-            Grouping::Host => "Grouped by host",
+            Grouping::Host => "Grouped by computer",
         };
         let keys = self.board_move_hint().unwrap_or_default();
         format!("{grouped} · Space to peek · Enter to open{keys}")

@@ -12,6 +12,8 @@ use crate::error::{LspError, Result};
 const MAX_REDIRECTS: usize = 5;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const READ_TIMEOUT: Duration = Duration::from_secs(20);
+const PIECES_AHEAD: usize = 4;
+const PIECE_BYTES: usize = 64 * 1024;
 const CANCEL_CHECK_INTERVAL: Duration = Duration::from_millis(100);
 pub(crate) const TEXT_OVERALL_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const DOWNLOAD_OVERALL_TIMEOUT: Duration = Duration::from_secs(1800);
@@ -114,6 +116,10 @@ fn answer_unless_cancelled<T: Send + 'static>(
     std::thread::Builder::new()
         .name("sage-lsp-request".to_owned())
         .spawn(move || tx.send(ask()))?;
+    receive_unless_cancelled(cancel, &rx)
+}
+
+fn receive_unless_cancelled<T>(cancel: &AtomicBool, rx: &mpsc::Receiver<T>) -> Result<T> {
     loop {
         let answer = rx.recv_timeout(CANCEL_CHECK_INTERVAL);
         if cancel.load(Ordering::Acquire) {
@@ -124,6 +130,33 @@ fn answer_unless_cancelled<T: Send + 'static>(
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return Err(dl_err("request stopped early")),
         }
+    }
+}
+
+pub(crate) struct Pieces(mpsc::Receiver<std::io::Result<Vec<u8>>>);
+
+impl Pieces {
+    pub(crate) fn of(mut body: impl Read + Send + 'static) -> Result<Self> {
+        let (tx, rx) = mpsc::sync_channel(PIECES_AHEAD);
+        std::thread::Builder::new()
+            .name("sage-lsp-download".to_owned())
+            .spawn(move || {
+                let mut buf = vec![0u8; PIECE_BYTES];
+                loop {
+                    let piece = body.read(&mut buf).map(|n| buf[..n].to_vec());
+                    let is_last = piece.as_ref().map_or(true, Vec::is_empty);
+                    if tx.send(piece).is_err() || is_last {
+                        return;
+                    }
+                }
+            })?;
+        Ok(Self(rx))
+    }
+
+    pub(crate) fn next(&self, cancel: &AtomicBool) -> Result<Option<Vec<u8>>> {
+        let piece = receive_unless_cancelled(cancel, &self.0)?
+            .map_err(|e| dl_err(format!("network read error: {e}")))?;
+        Ok((!piece.is_empty()).then_some(piece))
     }
 }
 
@@ -140,28 +173,16 @@ pub(crate) fn read_allowlisted_text_bounded(
             resp.status().as_u16()
         )));
     }
-    let mut reader = resp.into_body().into_reader();
+    let pieces = Pieces::of(resp.into_body().into_reader())?;
     let mut buf = Vec::new();
-    let mut chunk = [0u8; 16 * 1024];
-    while buf.len() < max_bytes {
-        if cancel.load(Ordering::Acquire) {
-            return Err(LspError::DownloadCancelled);
-        }
+    while buf.len() < max_bytes
+        && let Some(piece) = pieces.next(cancel)?
+    {
         if started.elapsed() > TEXT_OVERALL_TIMEOUT {
             return Err(dl_err("HTTP read timed out"));
         }
-        let want = (max_bytes - buf.len()).min(chunk.len());
-        let n = reader.read(&mut chunk[..want]).map_err(|e| {
-            if cancel.load(Ordering::Acquire) {
-                LspError::DownloadCancelled
-            } else {
-                dl_err(format!("network read error: {e}"))
-            }
-        })?;
-        if n == 0 {
-            break;
-        }
-        buf.extend_from_slice(&chunk[..n]);
+        buf.extend_from_slice(&piece);
     }
+    buf.truncate(max_bytes);
     Ok(String::from_utf8_lossy(&buf).into_owned())
 }

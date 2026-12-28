@@ -1,5 +1,7 @@
 use gpui::Context;
 use sage_core::error::AppResult;
+use sage_domain::resource::ResourceRef;
+use sage_host_protocol::id::HostId;
 use sage_workbench_store::CleanupOutcome;
 
 use super::{WorkbenchState, composer_chips::drop_chip_thumbnails};
@@ -32,14 +34,33 @@ impl WorkbenchState {
         }
     }
 
-    pub(crate) fn forget_deleted_chats(&mut self, deleted: &[String], cx: &mut Context<Self>) {
+    pub(crate) fn forget_deleted_chats(
+        &mut self,
+        host_id: HostId,
+        deleted: &[String],
+        cx: &mut Context<Self>,
+    ) {
         for chat_id in deleted {
             self.purge_chat_ephemeral_state(chat_id, cx);
             self.clear_review_if_chat(chat_id);
         }
         self.undo_archive
             .take_if(|undo| deleted.contains(&undo.chat_id));
-        self.reload_bootstrap();
+        self.reread_threads(host_id, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn refuse_to_remove(
+        &mut self,
+        name: &str,
+        unsaved: &ResourceRef,
+        cx: &mut Context<Self>,
+    ) {
+        let file = unsaved.shown_path();
+        self.push_toast(
+            format!("{name} has unsaved changes in {file}. Save or close that file first."),
+            true,
+        );
         cx.notify();
     }
 
@@ -50,8 +71,9 @@ impl WorkbenchState {
         removed: AppResult<CleanupOutcome>,
         cx: &mut Context<Self>,
     ) {
+        let host_id = self.runtime.host_for_project(project_id);
         let refusal = removed.and_then(|outcome| {
-            self.forget_deleted_chats(&outcome.deleted, cx);
+            self.forget_deleted_chats(host_id, &outcome.deleted, cx);
             outcome.refusal.map_or(Ok(()), Err)
         });
         if let Err(error) = refusal {
@@ -66,7 +88,7 @@ impl WorkbenchState {
                 self.active_chat_id = None;
                 self.split_chats = None;
             }
-            self.reload_bootstrap();
+            self.reread_threads(host_id, cx);
             self.push_toast(format!("Removed {name}"), false);
         }
         cx.notify();

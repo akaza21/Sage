@@ -91,6 +91,7 @@ use gpui_component::input::{InputEvent, InputState};
 use gpui_component::v_flex;
 
 pub use self::approval::{ApprovalOptionSpec, build_approval_options};
+pub(crate) use self::approval::{choice_replaces_text, text_replaces_choice, texts_to_send};
 pub use self::approval_ui::format_resolved_approval_summary;
 pub(crate) use self::approval_ui::render_question_url_row;
 pub(crate) use self::draft::STARTER_PROMPTS;
@@ -329,9 +330,13 @@ impl Render for ChatPane {
             .id(SharedString::from(format!("chat-pane-{slot_tag}")))
             .debug_selector(move || format!("chat-pane-{slot_tag}"))
             .size_full()
-            .on_action(cx.listener(|t, _: &crate::shell::DismissOverlay, _, cx| {
-                t.dismiss_rewind_menu_overlay(cx);
-            }))
+            .on_action(
+                cx.listener(|t, _: &crate::shell::DismissOverlay, window, cx| {
+                    if !t.dismiss_selection(window, cx) {
+                        t.dismiss_rewind_menu_overlay(cx);
+                    }
+                }),
+            )
             .on_click(move |_, w, cx| {
                 handle_pane_focus_click(&st, cid.as_deref(), slot_tag, &comp, w, cx);
             })

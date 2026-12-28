@@ -3,7 +3,7 @@ use sage_db::database::Database;
 
 use super::StoreError;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FileEdit {
     pub chat_id: String,
     pub chat_title: String,

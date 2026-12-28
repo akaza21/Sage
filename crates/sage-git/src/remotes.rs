@@ -26,10 +26,9 @@ pub(crate) fn parse_remote_names(bytes: &[u8], output_truncated: bool) -> AppRes
             truncated = true;
             break;
         }
-        if !valid_remote_name(name) {
-            return Err(AppError::Git("Git returned an invalid remote name".into()));
+        if valid_remote_name(name) {
+            names.push(name.to_owned());
         }
-        names.push(name.to_owned());
     }
     Ok(RemoteList { names, truncated })
 }

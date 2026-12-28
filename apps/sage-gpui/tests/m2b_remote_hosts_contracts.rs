@@ -30,6 +30,7 @@ use sage_gpui::settings::SettingsView;
 use sage_gpui::state::{SettingsSection, WorkbenchState};
 use sage_gpui::terminal::links::{parse_osc7_remote_path, resolve_remote_relative_path_with_cwd};
 use sage_gpui::terminal::{TerminalProjectAuthority, TerminalTabRegistry};
+use sage_gpui::ui::ComputerStatus;
 
 fn temp_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("sage-m2b-{tag}-{}", Uuid::new_v4()));
@@ -231,10 +232,13 @@ fn remote_hosts_settings_ui_store_and_file_actions_contract(cx: &mut TestAppCont
             relative_path: "src/lib.rs".into(),
         };
         assert_eq!(
+            system_file_rows(&state, HostId::Local, "p1", &res, false).len(),
+            2
+        );
+        assert_eq!(
             system_file_rows(
                 &state,
-                HostId::Local,
-                RemoteOsKind::Linux,
+                HostId::Remote(HostInstanceId::new()),
                 "p1",
                 &res,
                 false
@@ -246,19 +250,6 @@ fn remote_hosts_settings_ui_store_and_file_actions_contract(cx: &mut TestAppCont
             system_file_rows(
                 &state,
                 HostId::Remote(HostInstanceId::new()),
-                RemoteOsKind::Linux,
-                "p1",
-                &res,
-                false
-            )
-            .len(),
-            2
-        );
-        assert_eq!(
-            system_file_rows(
-                &state,
-                HostId::Remote(HostInstanceId::new()),
-                RemoteOsKind::Linux,
                 "p1",
                 &res,
                 true
@@ -276,7 +267,18 @@ fn remote_hosts_settings_ui_store_and_file_actions_contract(cx: &mut TestAppCont
     assert!(vcx.debug_bounds("remote-form-save").is_some());
     assert!(vcx.debug_bounds("remote-form-test").is_some());
 
+    runtime.mark_host_connecting(&saved.host_id);
+    state.update(vcx, |s, _| s.refresh_host_registry());
+    let shown = |vcx: &gpui::VisualTestContext| {
+        state.read_with(vcx, |s, _| {
+            ComputerStatus::of_first_connection(s, &s.palette()).map(|(_, label)| label)
+        })
+    };
+    assert_eq!(shown(vcx).as_deref(), Some("Build Box · Connecting…"));
+
     runtime.delete_remote_host(&saved.host_id).expect("delete");
+    state.update(vcx, |s, _| s.refresh_host_registry());
+    assert_eq!(shown(vcx), None);
     assert!(runtime.list_remote_hosts().expect("list empty").is_empty());
     let _ = fs::remove_dir_all(&profile);
 }

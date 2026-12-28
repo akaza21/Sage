@@ -83,6 +83,7 @@ fn build_overview_git_model(
     branch_prs: &[PullRequestRecord],
     forge: Option<&ForgeStatus>,
     refreshing: bool,
+    is_unread: bool,
 ) -> OverviewGitModel {
     let roots = &repositories.roots;
     let repos = roots.iter().filter(|root| root.state == "repository");
@@ -106,6 +107,7 @@ fn build_overview_git_model(
             None | Some("") => "Git status unavailable for this project".into(),
             Some(message) => format!("Git status unavailable: {message}"),
         },
+        None if is_unread => "Could not check Git status".into(),
         None if roots.is_empty() => "This project has no folder".into(),
         None => "No Git repository in this project".into(),
     });
@@ -156,5 +158,6 @@ pub(crate) fn overview_git_model_for(snap: &crate::state::WorkbenchState) -> Ove
         &branch_prs,
         forge.as_ref(),
         snap.is_git_auto_refreshing(),
+        snap.lacks_git_status(),
     )
 }

@@ -113,6 +113,38 @@ impl LocalHostEngine {
         Ok(worktrees)
     }
 
+    pub(crate) fn worktrees_of_every_project(
+        &self,
+        project_id: &str,
+        root_id: &str,
+    ) -> AppResult<Vec<ProjectWorktree>> {
+        self.git_worktrees(project_id, root_id, &self.every_project_id()?)
+    }
+
+    pub(crate) fn worktree_and_users_now(
+        &self,
+        project_id: &str,
+        root_id: &str,
+        mut shown: ProjectWorktree,
+        mut users: WorktreeUsers,
+    ) -> AppResult<(ProjectWorktree, WorktreeUsers)> {
+        let folder = folder_key(&shown.worktree.path);
+        let listed = self.worktrees_of_every_project(project_id, root_id)?;
+        let now = listed
+            .into_iter()
+            .find(|now| folder_key(&now.worktree.path) == folder);
+        if let Some(now) = now {
+            shown.used_by = now.used_by;
+        }
+        users.projects = self.every_project_id()?;
+        Ok((shown, users))
+    }
+
+    fn every_project_id(&self) -> AppResult<Vec<String>> {
+        let projects = self.database().project_list()?;
+        Ok(projects.into_iter().map(|project| project.id).collect())
+    }
+
     pub(crate) fn git_writer(&self) -> Arc<()> {
         self.inner.git_writers.clone()
     }
@@ -187,6 +219,11 @@ impl LocalHostEngine {
     ) -> AppResult<()> {
         let store = |error: sage_acp_store::StoreError| AppError::InvalidRequest(error.to_string());
         self.refuse_files_in_use(&shown.worktree.path, users)?;
+        let folder = folder_key(&shown.worktree.path);
+        let mut terminals = self.terminal_streams().open_folders().into_iter();
+        if terminals.any(|terminal| folder_key(&terminal).starts_with(&folder)) {
+            return refuse("A terminal is open in it. Close it first.".into());
+        }
         let threads = list_threads(self.database(), None).map_err(store)?;
         for project_id in &shown.used_by {
             let started = threads

@@ -4,19 +4,14 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use sage_acp_core::{
-    BackgroundTerminal, GoalAction, GoalCommand, NativeRpcReply, Prompt, TerminalAction,
-};
+use sage_acp_core::{GoalCommand, NativeRpcReply, Prompt};
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::contract::RuntimeEpoch;
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_protocol::session_control::SessionControl;
-use sage_acp_service::{
-    ChildTranscriptRead, ChildTranscriptReadError, PermissionDecisionIntent, SubthreadView,
-    TerminalsError,
-};
+use sage_acp_service::{PermissionDecisionIntent, SubthreadView};
 use sage_acp_store::{AcpChatPage, OpenRequest, TurnPageCursor};
-use sage_core::error::AppResult;
+use sage_core::error::{AppError, AppResult};
 use sage_domain::harness::ModelOption;
 use sage_host_protocol::id::HostId;
 use sage_host_protocol::rpc::HostRequest;
@@ -67,6 +62,7 @@ impl BackendRuntime {
 
     pub fn is_send_in_flight(&self, chat_id: &str) -> bool {
         self.inner.engine.is_send_in_flight(chat_id)
+            || self.remote_sends().iter().any(|chat| chat == chat_id)
     }
 
     pub fn send_prompt_async(&self, req: SendPromptRequest, save_first: SaveFirst) {
@@ -105,18 +101,6 @@ impl BackendRuntime {
 
     pub fn resolve_permission(&self, intent: PermissionDecisionIntent) -> AppResult<()> {
         self.inner.engine.resolve_permission(intent)
-    }
-
-    pub fn mutate_goal_async(
-        &self,
-        project_id: String,
-        chat_id: String,
-        session_id: String,
-        action: GoalAction,
-    ) {
-        self.inner
-            .engine
-            .mutate_goal_async(project_id, chat_id, session_id, action);
     }
 
     pub fn build_goal_command_prompt(goal_cmd: &GoalCommand) -> AppResult<Prompt> {
@@ -163,7 +147,10 @@ impl BackendRuntime {
         self.inner.engine.models_for_harness(harness_id)
     }
 
-    pub fn known_models_for_harness(&self, harness_id: &str) -> Vec<ModelOption> {
+    pub fn known_models_for_harness(&self, host_id: HostId, harness_id: &str) -> Vec<ModelOption> {
+        if host_id.is_remote() {
+            return Vec::new();
+        }
         self.inner.engine.known_models_for_harness(harness_id)
     }
 
@@ -310,6 +297,7 @@ impl BackendRuntime {
                 HostRequest::ApproveSubthread {
                     project_id,
                     subthread_id: child_chat_id,
+                    allow_for_chat,
                 },
             );
         }
@@ -365,21 +353,6 @@ impl BackendRuntime {
         );
     }
 
-    pub fn read_child_transcript(
-        &self,
-        owner: RuntimeOwner,
-        item_id: String,
-        child_thread_id: String,
-    ) -> Result<ChildTranscriptRead, ChildTranscriptReadError> {
-        self.inner
-            .engine
-            .read_child_transcript(owner, item_id, child_thread_id)
-    }
-
-    pub fn stop_session_activity(&self, owner: RuntimeOwner, activity_key: &str) -> AppResult<()> {
-        self.inner.engine.stop_session_activity(owner, activity_key)
-    }
-
     pub fn control_mcp_servers(
         &self,
         harness_id: &str,
@@ -388,15 +361,10 @@ impl BackendRuntime {
         self.inner
             .engine
             .control_mcp_servers(harness_id, control)
-            .map_err(|e| e.to_string())
-    }
-
-    pub fn background_terminals(
-        &self,
-        owner: RuntimeOwner,
-        action: TerminalAction,
-    ) -> Result<Vec<BackgroundTerminal>, TerminalsError> {
-        self.inner.engine.background_terminals(owner, action)
+            .map_err(|error| match error {
+                AppError::InvalidRequest(message) => message,
+                error => error.to_string(),
+            })
     }
 
     pub fn pictures_sent_with_message(

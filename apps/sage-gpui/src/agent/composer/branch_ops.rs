@@ -69,7 +69,12 @@ impl ComposerView {
         let done = format!("Switched to branch {branch}");
         let switch = move |runtime: &BackendRuntime, project: &str| {
             let switched = runtime.git_checkout_branch(project, &root_id, &branch);
-            switched.map_err(|err| format!("Checkout failed: {}", public_error::checkout(&err)))
+            switched.map_err(|err| {
+                format!(
+                    "Could not switch the branch: {}",
+                    public_error::checkout(&err)
+                )
+            })
         };
         self.change_branch(done, switch, window, cx);
     }
@@ -89,7 +94,7 @@ impl ComposerView {
             let created = runtime.git_create_branch(project, &root_id, &name, None);
             created.map_err(|err| {
                 format!(
-                    "Create branch failed: {}",
+                    "Could not create the branch: {}",
                     public_error::create_branch(&err)
                 )
             })

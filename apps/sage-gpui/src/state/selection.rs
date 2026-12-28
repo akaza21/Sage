@@ -7,6 +7,7 @@ use sage_acp_store::AcpChatPage;
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 use sage_host_protocol::id::HostId;
 
+use super::selection_access::asks_when_forgotten;
 use super::{
     ChatComposerSelection, DRAFT_CHAT_KEY, MAX_CHAT_SELECTIONS, NEW_THREAD_KEY, WorkbenchState,
     composer::resolve_harness_id_for_binding, is_unsent_key,
@@ -130,6 +131,7 @@ impl WorkbenchState {
                     .or(own.and_then(|it| it.harness_id));
             }
             self.adopt_reported_model(chat_id);
+            self.adopt_remote_access(chat_id);
             return;
         }
         let seeded = self
@@ -188,6 +190,13 @@ impl WorkbenchState {
         );
         let access_mode = read_persisted
             .then(|| {
+                if host_id.is_remote() {
+                    let known = self.runtime.remote_chat_access(page.chat_id.as_str())?;
+                    let is_used = !page.turns.as_slice().is_empty();
+                    return known.mode.or_else(|| {
+                        asks_when_forgotten(session.binding_id.as_str()).filter(|_| is_used)
+                    });
+                }
                 let meta = self.runtime.saved_chat_selection_meta(
                     host_id,
                     page.project_id.as_str(),
@@ -220,16 +229,23 @@ impl WorkbenchState {
     }
 
     fn selection_from_saved_draft(&self, chat_id: &str) -> Option<ChatComposerSelection> {
-        let saved = self.runtime.settings().chat_draft_access(chat_id);
-        let saved = saved.ok().flatten()?;
-        let harness_id = resolve_harness_id_for_binding(&self.harnesses, &saved.binding_id)?;
+        let host_id = self.host_id_for_chat(chat_id);
+        let (binding_id, mode) = if host_id.is_remote() {
+            let saved = self.runtime.remote_chat_access(chat_id)?;
+            (saved.binding_id?, saved.mode?)
+        } else {
+            let saved = self.runtime.settings().chat_draft_access(chat_id);
+            let saved = saved.ok().flatten()?;
+            (saved.binding_id, saved.mode)
+        };
+        let harness_id = resolve_harness_id_for_binding(self.harnesses_on(host_id), &binding_id)?;
         let model_id = ModelOption::launched(self.cached_models_for_harness(&harness_id), None)
             .map(|m| m.id.clone());
         Some(ChatComposerSelection {
             harness_id: Some(harness_id),
             model_id,
             effort: None,
-            access_mode: Some(saved.mode),
+            access_mode: Some(mode),
             access_before_plan: None,
         })
     }
@@ -246,45 +262,6 @@ impl WorkbenchState {
             self.chat_selections.remove(&evict);
         }
         self.chat_selections.insert(chat_key, sel);
-    }
-
-    pub(super) fn is_untouched_empty_draft(&self, chat_id: &str) -> bool {
-        !self.chat_selections.contains_key(chat_id) && self.is_empty_draft(chat_id)
-    }
-
-    pub(super) fn is_empty_draft(&self, chat_id: &str) -> bool {
-        if !self.is_unstarted_draft_chat(chat_id) {
-            return false;
-        }
-        if self.chat_pages.get(chat_id).is_some_and(|l| {
-            l.page.current_session_id.is_some() || !l.page.sessions.as_slice().is_empty()
-        }) {
-            return false;
-        }
-        self.all_chat_containers()
-            .flat_map(|p| p.rail_chats.iter())
-            .find(|c| c.id == chat_id)
-            .is_none_or(super::is_reusable_empty_rail_draft)
-    }
-
-    /// Adopts the configured Settings Default Agent (`resolve_default_agent_harness`) when
-    /// the active chat is a restored/untouched empty `"New chat"` draft with no user override.
-    pub(super) fn apply_default_agent_to_active_untouched_draft(&mut self) -> bool {
-        let untouched = match self.active_chat_id.as_deref() {
-            None => !self.chat_selections.contains_key(DRAFT_CHAT_KEY),
-            Some(cid) => self.is_untouched_empty_draft(cid),
-        };
-        if !untouched {
-            return false;
-        }
-        let Some(sel) = self.resolve_new_chat_default_selection() else {
-            return false;
-        };
-        self.selected_harness_id = sel.harness_id;
-        self.selected_model_id = sel.model_id;
-        self.selected_effort = sel.effort;
-        self.selected_access_mode = sel.access_mode;
-        true
     }
 
     /// Mirrors the focused chat's per-chat selection back onto the top-level fields.
@@ -347,9 +324,10 @@ impl WorkbenchState {
             ModelOption::launched(self.cached_models_for_harness(&harness_id), None)
                 .map(|m| m.id.clone());
         let had_mode = prev_sel.access_mode.is_some()
-            || self
-                .harness_for_chat(chat_key)
-                .is_some_and(|h| !h.access_modes.is_empty());
+            || !self.is_remote_access_unknown(chat_key)
+                && self
+                    .harness_for_chat(chat_key)
+                    .is_some_and(|h| !h.access_modes.is_empty());
         let (next_access, notice) = if same_harness {
             (prev_sel.access_mode, None)
         } else if had_mode {
@@ -367,7 +345,9 @@ impl WorkbenchState {
         };
         self.insert_chat_selection(chat_key.to_owned(), sel);
         if let Some(next_mode) = next_access {
-            self.push_live_chat_access_mode(chat_key, Some(harness_id.as_str()), next_mode, cx);
+            let before = prev_sel.access_mode;
+            let agent = Some(harness_id.as_str());
+            self.push_live_chat_access_mode(chat_key, agent, next_mode, before, cx);
         }
         if self.active_chat_id.as_deref().unwrap_or(DRAFT_CHAT_KEY) == chat_key {
             self.selected_harness_id = Some(harness_id.clone());
@@ -400,7 +380,7 @@ impl WorkbenchState {
                     .is_some_and(|m| m.lists_effort(eff))
             } else {
                 self.runtime
-                    .known_models_for_harness(hid)
+                    .known_models_for_harness(self.active_host_id(), hid)
                     .iter()
                     .find(|m| m.id == model_id)
                     .is_some_and(|m| m.lists_effort(eff))

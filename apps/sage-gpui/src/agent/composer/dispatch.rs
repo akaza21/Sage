@@ -102,14 +102,24 @@ pub(super) fn compute_composer_view_model(
         })
     {
         let host_name = s.host_display_name(&s.active_host_id());
-        vm.harness_status = "No agents".to_owned();
+        let is_connected = s.is_host_connected(&s.active_host_id());
+        vm.harness_status = if is_connected {
+            "No agents"
+        } else {
+            "Not connected"
+        }
+        .to_owned();
         vm.can_send = false;
         vm.can_queue = false;
         vm.can_steer = false;
         vm.is_transient_wait = false;
-        vm.disabled_reason = Some(format!(
-            "No agent is installed on {host_name}. Install Claude Code, Codex, or another supported agent CLI on that computer, then refresh harnesses."
-        ));
+        vm.disabled_reason = Some(if is_connected {
+            format!(
+                "No agent is installed on {host_name}. Install Claude Code, Codex, or another supported agent CLI on that computer, then refresh harnesses."
+            )
+        } else {
+            s.not_connected_words(&s.active_host_id())
+        });
     }
     vm
 }

@@ -42,7 +42,7 @@ impl NowSig {
             projects: s.projects.len(),
             selections: s.chat_selections.len(),
             bootstrap: (s.bootstrap_loaded, s.bootstrap_error.is_some()),
-            covered: s.overlay.is_some() || s.lightbox.is_some(),
+            covered: s.is_covered(),
             look: (s.theme, s.dark_preset),
             host: (
                 active_host,

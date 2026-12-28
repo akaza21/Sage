@@ -5,7 +5,25 @@ use super::inline_popovers::parse_sage_builtin_slash;
 use crate::agent::resolve_slot_chat_id;
 use crate::state::WorkbenchState;
 
-const COMMANDS_WITH_A_MENU: [&str; 5] = ["/model", "/models", "/effort", "/access", "/permissions"];
+pub(super) const ACCESS_WAITS_FOR_THE_TURN: &str =
+    "Wait for the current turn to finish before changing access mode.";
+
+pub(super) enum MenuCommand {
+    Model,
+    Effort,
+    Access,
+}
+
+impl MenuCommand {
+    pub(super) fn parse(draft: &str) -> Option<Self> {
+        match draft.to_ascii_lowercase().as_str() {
+            "/model" | "/models" => Some(Self::Model),
+            "/effort" => Some(Self::Effort),
+            "/access" | "/permissions" => Some(Self::Access),
+            _ => None,
+        }
+    }
+}
 
 impl ComposerView {
     pub(super) fn busy_send_name(
@@ -16,10 +34,10 @@ impl ComposerView {
         composed: &str,
         cx: &App,
     ) -> &'static str {
-        let opens_menu =
-            (COMMANDS_WITH_A_MENU.iter()).any(|command| command.eq_ignore_ascii_case(draft));
-        if opens_menu || parse_sage_builtin_slash(draft).is_some() {
-            return "Run: a command of Sage, at once";
+        match MenuCommand::parse(draft) {
+            Some(MenuCommand::Access) => return ACCESS_WAITS_FOR_THE_TURN,
+            None if parse_sage_builtin_slash(draft).is_none() => {}
+            _ => return "Run: a command of Sage, at once",
         }
         let pane = self.pane.upgrade().filter(|_| self.may_answer(draft, cx));
         if pane.is_some_and(|pane| pane.read(cx).answers_with(draft, cx).is_some()) {

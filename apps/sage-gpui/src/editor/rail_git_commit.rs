@@ -21,7 +21,6 @@ use super::git_rules::{
 use super::rail::EditorRail;
 use super::rail_git::GitRailState;
 use super::rail_git_questions::{Question, render_question};
-use super::rail_git_row_actions::NOT_ON_A_REMOTE;
 
 pub(super) const COMMIT_MENU: &str = "scm-commit-menu";
 const COMMIT_MENU_WIDTH: f32 = 220.0;
@@ -32,7 +31,6 @@ pub(super) fn render_commit(
     git: &GitRailState,
     root_idx: usize,
     root: &RootRepositoryStatus,
-    is_remote: bool,
     p: SagePalette,
     window: &mut Window,
     cx: &mut Context<EditorRail>,
@@ -70,8 +68,7 @@ pub(super) fn render_commit(
                                 Button::new(("scm-seq-cont", root_idx))
                                     .xsmall()
                                     .primary()
-                                    .disabled(git.busy || conflicted || is_remote)
-                                    .when(is_remote, |button| button.tooltip(NOT_ON_A_REMOTE))
+                                    .disabled(git.busy || conflicted)
                                     .label(format!("Continue {}", active_seq.label()))
                                     .on_click(first_click(cx.listener(move |this, _, _, cx| {
                                         this.continue_sequence(rid_cont.clone(), active_seq, cx);
@@ -83,8 +80,7 @@ pub(super) fn render_commit(
                                 .xsmall()
                                 .danger()
                                 .debug_selector(|| "scm-abort".to_owned())
-                                .disabled(git.busy || is_remote)
-                                .when(is_remote, |button| button.tooltip(NOT_ON_A_REMOTE))
+                                .disabled(git.busy)
                                 .label(format!("Abort {}", active_seq.label()))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     let question = Question::Abort(active_seq);

@@ -4,16 +4,29 @@ use std::sync::{Arc, PoisonError};
 
 use sage_acp_protocol::contract::SageProjectId;
 use sage_host_protocol::rpc::{
-    HostRequest, HostResponse, HostRpcError, HostStatusResponse, RemoteChatPage, WireThreadMember,
-    WireTurnStatus,
+    HostRequest, HostResponse, HostRpcError, HostStatusResponse, WireThreadMember, WireTurnStatus,
 };
 use sage_repo_state::RefreshReason;
 
-use crate::dispatch_workspace::expand_remote_path;
 use crate::git_wire::{CloneAbortGuard, handle_git_op};
+use crate::git_wire_repository::invalid;
+use crate::list_dir::expand_remote_path;
 use crate::local_engine::{LocalHostEngine, map_app_error};
 
 impl LocalHostEngine {
+    fn parent_of_subthread(
+        &self,
+        project_id: &str,
+        subthread_id: &str,
+    ) -> Result<String, HostRpcError> {
+        sage_workbench_store::get_delegated_subthread(self.database(), project_id, subthread_id)
+            .map_err(invalid)?
+            .map(|subthread| subthread.parent_chat_id)
+            .ok_or_else(|| HostRpcError::NotFound {
+                message: "delegated subthread not found".into(),
+            })
+    }
+
     pub async fn dispatch(
         self: &Arc<Self>,
         client_id: &str,
@@ -41,32 +54,19 @@ impl LocalHostEngine {
                 let page = self
                     .load_chat_page_with_cursor(&project_id, &chat_id, cursor)
                     .map_err(map_app_error)?;
-                let page_json =
-                    serde_json::to_value(&page).map_err(|e| HostRpcError::InvalidRequest {
-                        message: e.to_string(),
-                    })?;
-                Ok(HostResponse::ChatPage(RemoteChatPage {
-                    project_id,
-                    chat_id,
-                    page_json,
-                }))
+                Ok(HostResponse::ChatPage(self.chat_page_on_wire(&page)?))
             }
             HostRequest::LoadThreadMembers {
                 project_id,
                 thread_ids,
             } => {
-                let pid =
-                    SageProjectId::parse(project_id).map_err(|e| HostRpcError::InvalidRequest {
-                        message: e.to_string(),
-                    })?;
+                let pid = SageProjectId::parse(project_id).map_err(invalid)?;
                 let ids: Vec<&str> = thread_ids.iter().take(128).map(String::as_str).collect();
                 if ids.is_empty() {
                     return Ok(HostResponse::ThreadMembers(Vec::new()));
                 }
                 let members = sage_acp_store::load_thread_members(self.database(), &pid, &ids)
-                    .map_err(|e| HostRpcError::InvalidRequest {
-                        message: e.to_string(),
-                    })?;
+                    .map_err(invalid)?;
                 let wire = members
                     .into_iter()
                     .map(|m| WireThreadMember {
@@ -163,6 +163,22 @@ impl LocalHostEngine {
                     .map_err(map_app_error)?;
                 Ok(HostResponse::Ack)
             }
+            HostRequest::RemoveProject { project_id } => {
+                let engine = Arc::clone(self);
+                let removing = self
+                    .tokio_handle()
+                    .spawn_blocking(move || engine.remove_project(&project_id));
+                let outcome = removing
+                    .await
+                    .map_err(|e| HostRpcError::InvalidRequest {
+                        message: format!("removing the project failed: {e}"),
+                    })?
+                    .map_err(map_app_error)?;
+                Ok(HostResponse::ProjectRemoved {
+                    deleted_chat_ids: outcome.deleted,
+                    refusal: outcome.refusal.map(|refusal| refusal.public_message()),
+                })
+            }
             HostRequest::DeleteChat {
                 project_id,
                 chat_id,
@@ -197,51 +213,29 @@ impl LocalHostEngine {
                 let items = self
                     .load_delegated_subthreads(&project_id, &parent_chat_id)
                     .map_err(map_app_error)?;
-                let mut items_json = Vec::with_capacity(items.len());
-                for item in items {
-                    items_json.push(serde_json::to_value(item).map_err(|e| {
-                        HostRpcError::InvalidRequest {
-                            message: e.to_string(),
-                        }
-                    })?);
-                }
+                let items_json = items.into_iter().map(serde_json::to_value);
+                let items_json = items_json.collect::<Result<_, _>>().map_err(invalid)?;
                 Ok(HostResponse::Subthreads { items_json })
             }
             HostRequest::ApproveSubthread {
                 project_id,
                 subthread_id,
+                allow_for_chat,
             } => {
-                let parent_chat_id = sage_workbench_store::get_delegated_subthread(
-                    self.database(),
-                    &project_id,
-                    &subthread_id,
-                )
-                .map_err(|e| HostRpcError::InvalidRequest {
-                    message: e.to_string(),
-                })?
-                .ok_or_else(|| HostRpcError::NotFound {
-                    message: "delegated subthread not found".into(),
-                })?
-                .parent_chat_id;
-                self.approve_delegated_spawn_async(project_id, parent_chat_id, subthread_id, false);
+                let parent_chat_id = self.parent_of_subthread(&project_id, &subthread_id)?;
+                self.approve_delegated_spawn_async(
+                    project_id,
+                    parent_chat_id,
+                    subthread_id,
+                    allow_for_chat,
+                );
                 Ok(HostResponse::Ack)
             }
             HostRequest::DeclineSubthread {
                 project_id,
                 subthread_id,
             } => {
-                let parent_chat_id = sage_workbench_store::get_delegated_subthread(
-                    self.database(),
-                    &project_id,
-                    &subthread_id,
-                )
-                .map_err(|e| HostRpcError::InvalidRequest {
-                    message: e.to_string(),
-                })?
-                .ok_or_else(|| HostRpcError::NotFound {
-                    message: "delegated subthread not found".into(),
-                })?
-                .parent_chat_id;
+                let parent_chat_id = self.parent_of_subthread(&project_id, &subthread_id)?;
                 self.decline_delegated_spawn_async(project_id, parent_chat_id, subthread_id);
                 Ok(HostResponse::Ack)
             }
@@ -249,18 +243,7 @@ impl LocalHostEngine {
                 project_id,
                 subthread_id,
             } => {
-                let parent_chat_id = sage_workbench_store::get_delegated_subthread(
-                    self.database(),
-                    &project_id,
-                    &subthread_id,
-                )
-                .map_err(|e| HostRpcError::InvalidRequest {
-                    message: e.to_string(),
-                })?
-                .ok_or_else(|| HostRpcError::NotFound {
-                    message: "delegated subthread not found".into(),
-                })?
-                .parent_chat_id;
+                let parent_chat_id = self.parent_of_subthread(&project_id, &subthread_id)?;
                 self.cancel_delegated_subthread_async(project_id, parent_chat_id, subthread_id);
                 Ok(HostResponse::Ack)
             }
@@ -325,6 +308,17 @@ impl LocalHostEngine {
             }
             HostRequest::TerminalOp(op) => {
                 Ok(HostResponse::TerminalOp(self.handle_terminal_op(op).await?))
+            }
+            HostRequest::SessionOp(op) => {
+                let engine = Arc::clone(self);
+                let resp = self
+                    .tokio_handle()
+                    .spawn_blocking(move || engine.handle_session_op(op))
+                    .await
+                    .map_err(|e| HostRpcError::InvalidRequest {
+                        message: format!("session task failed: {e}"),
+                    })??;
+                Ok(HostResponse::SessionOp(resp))
             }
             HostRequest::ListDevPorts => Ok(HostResponse::DevPorts(
                 crate::port_probe::list_dev_ports().await,

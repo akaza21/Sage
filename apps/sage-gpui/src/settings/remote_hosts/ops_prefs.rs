@@ -23,7 +23,7 @@ impl SettingsView {
             }
             Err(err) => toast(
                 &self.state,
-                format!("Failed to save preferences: {err}"),
+                format!("Could not save the preferences: {err}"),
                 true,
                 cx,
             ),
@@ -75,7 +75,12 @@ impl SettingsView {
         let rt = self.state.read(cx).runtime.clone();
         let saved_id = rec.host_id.clone();
         if let Err(err) = rt.upsert_remote_host(rec) {
-            toast(&self.state, format!("Update failed: {err}"), true, cx);
+            toast(
+                &self.state,
+                format!("Could not change the computer: {err}"),
+                true,
+                cx,
+            );
         } else {
             if let Some(m) = mode {
                 cx.spawn(async move |_, _| {
@@ -103,7 +108,8 @@ impl SettingsView {
                 match res {
                     Ok(st) => view.remote_hosts.status_panel = Some((host_id, st)),
                     Err(e) => {
-                        view.remote_hosts.feedback = Some((true, format!("Status failed: {e}")))
+                        let words = format!("Could not read the status: {e}");
+                        toast(&view.state, words, true, cx);
                     }
                 }
                 cx.notify();
@@ -133,20 +139,20 @@ impl SettingsView {
             };
             let _ = this.update(cx, |view, cx| {
                 view.remote_hosts.busy_host_ids.remove(&host_id);
-                match res {
+                let name = view.remote_hosts.name_of(&host_id);
+                let (words, is_error) = match res {
                     Ok(Some(st)) => {
                         view.remote_hosts.status_panel = Some((host_id, st));
-                        view.remote_hosts.feedback = Some((false, "Daemon restarted.".into()));
+                        (format!("Sage restarted on {name}"), false)
                     }
                     Ok(None) => {
                         view.remote_hosts.status_panel = None;
-                        view.remote_hosts.feedback = Some((false, "Daemon stopped.".into()));
+                        (format!("Sage stopped on {name}"), false)
                     }
-                    Err(e) => {
-                        view.remote_hosts.feedback =
-                            Some((true, format!("Daemon action failed: {e}")))
-                    }
-                }
+                    Err(e) if restart => (format!("Could not restart Sage on {name}: {e}"), true),
+                    Err(e) => (format!("Could not stop Sage on {name}: {e}"), true),
+                };
+                toast(&view.state, words, is_error, cx);
                 view.reload_remote_hosts_snapshot(cx);
                 view.sync_remote_hosts_to_state(cx);
                 cx.notify();
@@ -201,8 +207,8 @@ impl SettingsView {
                 match res {
                     Ok(rec) => {
                         view.remote_hosts.pair_open = false;
-                        view.remote_hosts.feedback =
-                            Some((false, format!("Paired {}", rec.display_name)));
+                        let words = format!("Paired {}", rec.display_name);
+                        toast(&view.state, words, false, cx);
                         view.reload_remote_hosts_snapshot(cx);
                         view.sync_remote_hosts_to_state(cx);
                     }

@@ -3,7 +3,9 @@ use std::ops::Range;
 
 use gpui::{Context, Div, Window, prelude::*};
 use gpui_component::Rope;
-use gpui_component::input::{MoveDown, MovePageDown, MovePageUp, MoveUp, Redo, RopeExt as _, Undo};
+use gpui_component::input::{
+    Copy, Cut, MoveDown, MovePageDown, MovePageUp, MoveUp, Redo, RopeExt as _, Undo,
+};
 
 use crate::state::ActiveOverlay;
 
@@ -40,6 +42,7 @@ pub(super) enum CodeTabCommand {
     Close,
     StepChange(bool),
     MoveCursor,
+    Copy,
     History(LiveHistoryOp),
 }
 
@@ -421,5 +424,6 @@ pub(super) fn bind_code_tab_actions<V: CodeTabActions>(
         NextChange => C::StepChange(true), PreviousChange => C::StepChange(false));
     bind!(d, capture_action, MoveUp => C::MoveCursor, MoveDown => C::MoveCursor,
         MovePageUp => C::MoveCursor, MovePageDown => C::MoveCursor,
+        Copy => C::Copy, Cut => C::Copy,
         Undo => C::History(LiveHistoryOp::Undo), Redo => C::History(LiveHistoryOp::Redo))
 }

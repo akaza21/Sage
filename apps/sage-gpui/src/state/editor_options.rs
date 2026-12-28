@@ -205,7 +205,7 @@ impl WorkbenchState {
         match self.runtime.settings().admit_editor_setting(key, value) {
             Ok(admitted) => admitted,
             Err(err) => {
-                self.push_toast(format!("Editor setting failed: {err}"), true);
+                self.push_toast(format!("Could not save the Editor setting: {err}"), true);
                 cx.notify();
                 None
             }
@@ -306,7 +306,7 @@ impl WorkbenchState {
             let _ = this.update(cx, |state, cx| {
                 state.editor_setting_layers.write_in_flight = false;
                 if let Err((err, db_user, db_proj, pid, failed_key)) = result {
-                    state.push_toast(format!("Editor setting failed: {err}"), true);
+                    state.push_toast(format!("Could not save the Editor setting: {err}"), true);
                     if !lock(&PENDING_EDITOR_WRITES)
                         .iter()
                         .any(|p| p.0 == pid && p.1 == failed_key)

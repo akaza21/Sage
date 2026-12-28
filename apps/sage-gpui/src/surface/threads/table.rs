@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -213,23 +213,30 @@ impl ThreadTable {
                 )
             })
             .collect();
+        let named: BTreeMap<_, _> = rows
+            .iter()
+            .map(|row| {
+                let thread = &row.thread;
+                let id = thread.project_name.is_some().then_some(&thread.project_id);
+                ((project_label(thread), id), row.host_id)
+            })
+            .collect();
         let mut table = Self {
-            projects: rows
+            projects: named
                 .iter()
-                .map(|row| (project_label(&row.thread), &row.thread))
-                .map(|(name, thread)| {
-                    (
-                        name,
-                        thread.project_name.is_some().then_some(&thread.project_id),
-                    )
-                })
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .map(|(name, id)| {
-                    let project = id.map_or(ProjectFilter::NoProject, |id| {
-                        ProjectFilter::Project(id.clone())
+                .map(|(&(name, id), host)| {
+                    let Some(id) = id else {
+                        return (ProjectFilter::NoProject, name.to_owned().into());
+                    };
+                    let is_elsewhere = named.iter().any(|(&(other, other_id), other_host)| {
+                        other == name && other_id.is_some() && other_host != host
                     });
-                    (project, name.to_owned().into())
+                    let label = if is_elsewhere {
+                        format!("{name} · {}", state.host_display_name(host))
+                    } else {
+                        name.to_owned()
+                    };
+                    (ProjectFilter::Project(id.clone()), label.into())
                 })
                 .collect(),
             hosts,
@@ -316,7 +323,7 @@ impl ThreadTable {
 
     pub(super) fn host_filter_name(&self, host: &HostFilter) -> SharedString {
         match host {
-            HostFilter::All => "All hosts".into(),
+            HostFilter::All => "All computers".into(),
             HostFilter::Host(host_id) => self.host_display_name(host_id),
         }
     }

@@ -11,9 +11,11 @@ use crate::shell::{
     OpenCommandPalette, OpenProjectFolder, OpenQuickOpen, OpenSettings, SearchInFiles,
     SwitchToAgentMode, ToggleTerminal, keys_of,
 };
-use crate::state::{ActiveOverlay, EditorRailTab, FileOption, WorkbenchState};
+use crate::state::{ActiveOverlay, EditorRailTab, FileOption, SettingsSection, WorkbenchState};
 use crate::theme::{SagePalette, harness_mark, sage_icon, ui_px};
-use crate::ui::{Labeled as _, first_click, key_caps, words};
+use crate::ui::{
+    ComputerStatus, Labeled as _, REMOTE_COMPUTER_ICON, first_click, key_caps, tinted_icon, words,
+};
 
 use super::EditorView;
 use super::file_options::indent_label;
@@ -94,6 +96,9 @@ pub(super) fn render_status_bar(
             .collect();
         (root.root_id.clone(), icon, tip, counts.join(" "))
     });
+    let host_id = st.active_host_id();
+    let computer = host_id.is_remote();
+    let computer = computer.then(|| ComputerStatus::named(st, &host_id, &palette));
     let diag_counts = workspace_diagnostic_counts(st);
     let lsp_pill = render_lsp_status_pill(state, palette, cx);
     let is_syncing = rail.read(cx).git.busy;
@@ -141,7 +146,23 @@ pub(super) fn render_status_bar(
         .gap_3()
         .text_size(ui_px(12.0))
         .text_color(palette.text_secondary)
-        .child(h_flex().min_w_0().when(has_folder, |place| {
+        .children(computer.map(|(status, label)| {
+            item("editor-status-computer")
+                .labeled(format!("{label}. Manage computers"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.state.update(cx, |st, cx| {
+                        st.open_settings_section(SettingsSection::RemoteHosts, cx);
+                    });
+                }))
+                .child(tinted_icon(
+                    REMOTE_COMPUTER_ICON,
+                    13.0,
+                    palette.text_secondary,
+                ))
+                .child(status.mark("editor-status-computer-mark"))
+                .child(div().min_w_0().truncate().child(label))
+        }))
+        .child(h_flex().flex_1().min_w_0().when(has_folder, |place| {
             place
                 .child(
                     item("editor-status-branch")

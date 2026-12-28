@@ -3,10 +3,12 @@
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
+use sage_host::control::{make_way, query_status, request_stop};
 use sage_host::daemon::{DaemonConfig, run_daemon};
-use sage_host::pair::{create_pairing_code, query_status, request_stop};
+use sage_host::pair::create_pairing_code;
 use sage_host::resolve_profile_dir;
 use sage_host::stdio_proxy::{DEFAULT_ON_DEMAND_IDLE_EXIT_SECS, run_stdio_proxy};
+use sage_host_protocol::frame::PROTOCOL_VERSION;
 use sage_host_protocol::id::RemoteServerKind;
 
 enum Command {
@@ -30,12 +32,16 @@ enum Command {
         profile_dir: Option<PathBuf>,
         force: bool,
     },
+    MakeWay {
+        profile_dir: Option<PathBuf>,
+        new_build: bool,
+    },
     Version,
     Help,
 }
 
 fn usage_text() -> &'static str {
-    "Usage: sage-host <--daemon|--stdio-proxy|--pair|--status|--stop|--version|--help> [OPTIONS]\n\
+    "Usage: sage-host <--daemon|--stdio-proxy|--pair|--status|--stop|--make-way|--version|--help> [OPTIONS]\n\
      \n\
      Modes:\n\
        --daemon                 Run headless host daemon\n\
@@ -43,6 +49,7 @@ fn usage_text() -> &'static str {
        --pair                   Create a short-lived pairing code\n\
        --status                 Query daemon status JSON\n\
        --stop                   Request daemon shutdown\n\
+       --make-way               Stop an idle daemon of an older version that Sage started\n\
        -V, --version            Print version and exit\n\
        -h, --help               Print this help and exit\n\
      \n\
@@ -51,19 +58,24 @@ fn usage_text() -> &'static str {
        --idle-exit-secs <SECS>  Auto-exit daemon after N idle seconds (0 = stay alive)\n\
        --started-by-proxy       Mark daemon as proxy-launched\n\
        --tailscale-loopback <ADDR>  Bind extra 127.0.0.1:<port> listener\n\
-       --force                  Force stop with active clients or turns"
+       --force                  Force stop with active clients or turns\n\
+       --new-build              With --make-way: also stop one of this version"
 }
 
 fn parse_args() -> Result<Command, String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() {
-        return Err("missing mode flag (--daemon, --stdio-proxy, --pair, --status, --stop)".into());
+        return Err(
+            "missing mode flag (--daemon, --stdio-proxy, --pair, --status, --stop, --make-way)"
+                .into(),
+        );
     }
     let mut mode: Option<&str> = None;
     let mut profile_dir: Option<PathBuf> = None;
     let mut idle_exit_secs: Option<u64> = None;
     let mut started_by_us = false;
     let mut force = false;
+    let mut new_build = false;
     let mut tailscale_loopback: Option<SocketAddr> = None;
 
     let mut i = 0;
@@ -71,7 +83,7 @@ fn parse_args() -> Result<Command, String> {
         match args[i].as_str() {
             "--version" | "-V" => return Ok(Command::Version),
             "--help" | "-h" => return Ok(Command::Help),
-            "--daemon" | "--stdio-proxy" | "--pair" | "--status" | "--stop" => {
+            "--daemon" | "--stdio-proxy" | "--pair" | "--status" | "--stop" | "--make-way" => {
                 if mode.is_some() {
                     return Err("multiple mode flags provided".into());
                 }
@@ -95,6 +107,9 @@ fn parse_args() -> Result<Command, String> {
             }
             "--force" => {
                 force = true;
+            }
+            "--new-build" => {
+                new_build = true;
             }
             "--tailscale-loopback" => {
                 i += 1;
@@ -128,6 +143,10 @@ fn parse_args() -> Result<Command, String> {
         Some("--pair") => Ok(Command::Pair { profile_dir }),
         Some("--status") => Ok(Command::Status { profile_dir }),
         Some("--stop") => Ok(Command::Stop { profile_dir, force }),
+        Some("--make-way") => Ok(Command::MakeWay {
+            profile_dir,
+            new_build,
+        }),
         _ => Err("missing mode flag".into()),
     }
 }
@@ -150,7 +169,10 @@ fn main() {
 
     let cmd = match parse_args() {
         Ok(Command::Version) => {
-            println!("sage-host {}", env!("CARGO_PKG_VERSION"));
+            println!(
+                "sage-host {} (protocol {PROTOCOL_VERSION})",
+                env!("CARGO_PKG_VERSION")
+            );
             return;
         }
         Ok(Command::Help) => {
@@ -164,9 +186,11 @@ fn main() {
         }
     };
 
-    sage_acp_core::look_for_installed_harnesses();
-    // SAFETY: runs single-threaded at process startup before spawning worker threads.
-    unsafe { sage_acp_core::complete_search_path() };
+    if matches!(cmd, Command::Daemon { .. } | Command::StdioProxy { .. }) {
+        sage_acp_core::look_for_installed_harnesses();
+        // SAFETY: runs single-threaded at process startup before spawning worker threads.
+        unsafe { sage_acp_core::complete_search_path() };
+    }
 
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -290,6 +314,25 @@ fn main() {
                     Err(err) => {
                         eprintln!("sage-host: {err}");
                         1
+                    }
+                }
+            }
+            Command::MakeWay {
+                profile_dir,
+                new_build,
+            } => {
+                let dir = match resolve_profile_dir(profile_dir) {
+                    Ok(dir) => dir,
+                    Err(err) => {
+                        eprintln!("sage-host: {}", err.public_message());
+                        return 1;
+                    }
+                };
+                match make_way(&dir, new_build).await {
+                    Ok(()) => 0,
+                    Err(in_the_way) => {
+                        eprintln!("sage-host: {in_the_way}");
+                        in_the_way as i32
                     }
                 }
             }

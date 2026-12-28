@@ -12,11 +12,12 @@ use sage_domain::project::{DirectoryListing, ProjectSummary};
 use sage_domain::resource::ResourceRef;
 use sage_editor::{DiskBaseline, DiskFileStat};
 use sage_host_protocol::id::{HostId, RemotePath};
-use sage_host_protocol::rpc::WorkspaceEntryCreateKind;
+use sage_host_protocol::rpc::{GitOpRequest, WorkspaceEntryCreateKind, WorkspaceOpRequest};
 use sage_host_runtime::{DirListOutcome, dir_list_error};
+use sage_repo_state::RefreshReason;
 
 use super::BackendRuntime;
-use super::host_router_workspace::remote_unsupported;
+use super::remote_answers::remote_unsupported;
 
 impl BackendRuntime {
     pub fn project_summary(&self, project_id: &str) -> AppResult<ProjectSummary> {
@@ -304,8 +305,16 @@ impl BackendRuntime {
         from: &ResourceRef,
         to_folder: &ResourceRef,
     ) -> AppResult<ResourceRef> {
-        if self.host_for_project(project_id).is_remote() {
-            return Err(remote_unsupported("Moving files across folders"));
+        let host = self.host_for_project(project_id);
+        if host.is_remote() {
+            return self.remote_workspace_value(
+                host,
+                WorkspaceOpRequest::MoveFile {
+                    project_id: project_id.to_owned(),
+                    from: from.clone(),
+                    to_folder: to_folder.clone(),
+                },
+            );
         }
         self.inner
             .engine
@@ -318,8 +327,16 @@ impl BackendRuntime {
         from: &ResourceRef,
         to_folder: &ResourceRef,
     ) -> AppResult<ResourceRef> {
-        if self.host_for_project(project_id).is_remote() {
-            return Err(remote_unsupported("Copying files"));
+        let host = self.host_for_project(project_id);
+        if host.is_remote() {
+            return self.remote_workspace_value(
+                host,
+                WorkspaceOpRequest::CopyFile {
+                    project_id: project_id.to_owned(),
+                    from: from.clone(),
+                    to_folder: to_folder.clone(),
+                },
+            );
         }
         self.inner
             .engine
@@ -347,12 +364,28 @@ impl BackendRuntime {
         action: GitFileMutationAction,
         confirmed: bool,
     ) -> AppResult<bool> {
-        if self.host_for_project(project_id).is_remote() {
-            return Err(remote_unsupported("Resolving merge conflicts"));
+        let host = self.host_for_project(project_id);
+        if host.is_remote() {
+            let answer = self.remote_git_value(
+                host,
+                GitOpRequest::ResolveConflict {
+                    project_id: project_id.to_owned(),
+                    resource: file.clone(),
+                    action,
+                    confirmed,
+                },
+            );
+            self.refresh_repo_state(host, project_id, RefreshReason::GitMutation);
+            return answer;
         }
         self.inner
             .engine
             .git_resolve_conflict(project_id, file, action, confirmed)
+    }
+
+    pub(crate) fn is_resource_gone(&self, project_id: &str, resource: &ResourceRef) -> bool {
+        self.host_for_project(project_id).is_remote()
+            || self.inner.engine.is_resource_gone(project_id, resource)
     }
 
     pub fn trash_workspace_resource(

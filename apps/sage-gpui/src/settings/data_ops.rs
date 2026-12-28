@@ -5,6 +5,7 @@ use gpui_component::{IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_core::error::AppResult;
 use sage_domain::chat::ArchivedChatSummary;
+use sage_host_protocol::id::HostId;
 
 use super::SettingsView;
 use super::rows::{
@@ -13,6 +14,7 @@ use super::rows::{
 };
 use super::ui::{action_button, card_row};
 use crate::agent::{archived_place, confirm_delete_label, deleted_message};
+use crate::shell::display_chat_title;
 use crate::theme::SagePalette;
 use crate::ui::toast;
 
@@ -39,7 +41,7 @@ pub(super) fn render_archived_chats_card(
             project_id: id.to_owned(),
             project_name: name.to_owned(),
             chat_id: chat.id.clone(),
-            title: chat.title.clone(),
+            title: display_chat_title(&chat.title),
             other_chats: chat.other_chats,
         };
         chats.iter().map(row).collect()
@@ -188,7 +190,9 @@ impl SettingsView {
         chat_id: String,
         cx: &mut Context<Self>,
     ) {
+        let host_id = self.state.read(cx).runtime.host_for_project(&project_id);
         self.run_archived_op(
+            host_id,
             move |rt| rt.restore_chat(&project_id, &chat_id).map(|()| Vec::new()),
             |_| "Chat unarchived.".to_owned(),
             "Unarchive failed",
@@ -202,7 +206,9 @@ impl SettingsView {
         chat_id: String,
         cx: &mut Context<Self>,
     ) {
+        let host_id = self.state.read(cx).runtime.host_for_project(&project_id);
         self.run_archived_op(
+            host_id,
             move |rt| rt.delete_archived_chat(&project_id, &chat_id),
             deleted_message,
             "Delete failed",
@@ -212,6 +218,7 @@ impl SettingsView {
 
     fn run_archived_op(
         &mut self,
+        host_id: HostId,
         work: impl FnOnce(crate::runtime::BackendRuntime) -> AppResult<Vec<String>> + Send + 'static,
         done_message: fn(usize) -> String,
         err_prefix: &'static str,
@@ -225,7 +232,7 @@ impl SettingsView {
             this.archived_busy = false;
             let deleted = res.as_deref().unwrap_or_default();
             this.state
-                .update(cx, |s, cx| s.forget_deleted_chats(deleted, cx));
+                .update(cx, |s, cx| s.forget_deleted_chats(host_id, deleted, cx));
             match &res {
                 Ok(deleted) => toast(&this.state, done_message(deleted.len()), false, cx),
                 Err(err) => toast(

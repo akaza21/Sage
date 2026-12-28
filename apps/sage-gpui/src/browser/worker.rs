@@ -16,7 +16,8 @@ use super::preview_fallback::{BrowserNavError, LaunchError};
 pub(super) use super::warm_start::{
     StartMode, ViewportSpec, WorkerBatch, WorkerCommand, WorkerLaunch, WorkerOutbox,
 };
-use super::worker_dispatch::{WorkerCtx, enqueue_worker_command};
+use super::worker_dispatch::WorkerCtx;
+use super::worker_queue::enqueue_worker_command;
 use sage_core::sync::lock;
 
 type LiveBusSlot = Arc<Mutex<Option<(Arc<CdpPipeBus>, String)>>>;
@@ -262,7 +263,8 @@ fn run_worker(
     let alive = if is_adopted_popup {
         session.wait_for_ready();
         session.drain_and_process_events();
-        ctx.frame(launch.seq, session.capture_frame(), true)
+        let page = session.capture_frame();
+        ctx.arrived(&session, launch.seq, page)
     } else if let StartMode::Navigate(u) = mode {
         ctx.run(&mut session, launch.seq, WorkerCommand::Navigate(u))
     } else {
@@ -329,6 +331,7 @@ fn run_worker(
             }
         } else if session.input_frame_due.take().is_some() && !ctx.frozen {
             let frame = session.capture_frame_with_timeout(super::cdp_pipe::INPUT_TIMEOUT);
+            session.read_title_again_soon();
             ctx.frame(0, frame, false)
         } else if ctx.screencast_enabled {
             ctx.ensure_screencast(&mut session);

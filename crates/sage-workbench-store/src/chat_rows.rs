@@ -18,7 +18,7 @@ pub(crate) fn archived_chats_in(
     project_id: &str,
 ) -> AppResult<Vec<ArchivedChatSummary>> {
     connection.rows(
-        "SELECT c.id,c.title
+        "SELECT c.id,c.title,c.updated_at
          FROM chats c
          WHERE c.project_id=?1
            AND c.id NOT IN (SELECT id FROM workbench_tabs
@@ -27,7 +27,7 @@ pub(crate) fn archived_chats_in(
              SELECT 1 FROM chat_tabs a
              WHERE a.project_id=c.project_id AND a.chat_id=c.id
            )
-         ORDER BY c.ordinal,c.id
+         ORDER BY c.updated_at DESC,c.ordinal DESC
          LIMIT ?2",
         params![project_id, LIMITS.durable.chats_per_project as i64],
         |row| {
@@ -35,6 +35,7 @@ pub(crate) fn archived_chats_in(
                 id: row.get(0)?,
                 title: row.get(1)?,
                 other_chats: 0,
+                updated_at: row.get(2)?,
             })
         },
     )

@@ -93,13 +93,34 @@ fn concurrent_refreshes_coalesce_and_generations_only_grow() {
         .iter()
         .filter_map(|event| match event {
             RepoStateEvent::GitChanged { generation, .. } => Some(*generation),
-            RepoStateEvent::FilesChanged { .. } | RepoStateEvent::PullRequestsChanged => None,
+            RepoStateEvent::FilesChanged { .. }
+            | RepoStateEvent::GitUnavailable { .. }
+            | RepoStateEvent::PullRequestsChanged => None,
         })
         .collect();
     assert!(
         generations.windows(2).all(|pair| pair[0] < pair[1]),
         "{generations:?}"
     );
+    assert!(!service.is_refreshing("p"));
+}
+
+#[test]
+fn a_project_whose_folders_cannot_be_read_reports_the_end_of_its_check() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&events);
+    let service = RepoStateService::new(RepoStateConfig {
+        runtime: runtime.handle().clone(),
+        roots: Arc::new(|_| Err(std::io::Error::other("unreadable").into())),
+        settings: None,
+        gh: GhConfig::default(),
+        events: Arc::new(move |event| sink.lock().unwrap().push(event)),
+    });
+    service.refresh("p", RefreshReason::ProjectActivated);
+    let project_id = "p".to_owned();
+    let ended = RepoStateEvent::GitUnavailable { project_id };
+    test_wait::until("the check ends", || events.lock().unwrap().contains(&ended));
     assert!(!service.is_refreshing("p"));
 }
 
@@ -209,6 +230,7 @@ fn a_file_added_outside_is_noticed_in_a_folder_without_git() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let root = TestTempDir::new("repo-state-no-git");
     let (service, events) = service(&runtime, &root);
+    let mut on_disk = service.subscribe_files();
     service.watch_project(Some("no-git"));
     let noticed = (0..200).any(|round| {
         std::fs::write(root.join(format!("{round}.txt")), "").unwrap();
@@ -216,6 +238,10 @@ fn a_file_added_outside_is_noticed_in_a_folder_without_git() {
         !events.lock().unwrap().is_empty()
     });
     assert!(noticed);
+    let told = on_disk.try_recv().unwrap();
+    let (path, change) = &told.files[0];
+    assert!(path.starts_with(&told.root) && path.extension().is_some_and(|e| e == "txt"));
+    assert_eq!(*change, sage_repo_state::FileChange::Created);
 }
 
 #[test]

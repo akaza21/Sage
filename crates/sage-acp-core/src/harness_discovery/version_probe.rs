@@ -3,14 +3,14 @@ use std::{
     borrow::Cow,
     collections::HashMap,
     io::Read,
-    path::{Path, PathBuf},
+    path::Path,
     process::{Command, Stdio},
     sync::{LazyLock, Mutex, mpsc},
     thread,
     time::{Duration, Instant},
 };
 
-use super::ProbeLimits;
+use super::{ProbeLimits, binary_cache::BinaryFileIdentity, binary_cache::read_binary_identity};
 
 #[derive(Clone)]
 pub struct StreamOutput {
@@ -24,7 +24,7 @@ pub struct VersionCommandOutput {
     pub stderr: StreamOutput,
 }
 
-type ProgramIdentity = (PathBuf, u64, String);
+type ProgramIdentity = (BinaryFileIdentity, String);
 
 const VERSION_PROBE_CACHE_TTL: Duration = Duration::from_secs(5);
 const VERSION_PROBE_CACHE_MAX: usize = 32;
@@ -33,10 +33,9 @@ static RECENT_PROBES: LazyLock<Mutex<HashMap<ProgramIdentity, (Instant, VersionC
     LazyLock::new(Mutex::default);
 
 fn program_identity(path: &Path) -> Option<ProgramIdentity> {
-    let path = path.canonicalize().ok()?;
-    let length = std::fs::metadata(&path).ok()?.len();
-    let sha256 = super::claude::cached_sha256_file(&path)?;
-    Some((path, length, sha256))
+    let started = read_binary_identity(path)?;
+    let sha256 = super::claude::cached_sha256_file(path)?;
+    Some((started, sha256))
 }
 
 pub(crate) fn run_version_command(

@@ -59,7 +59,7 @@ impl LocalHostEngine {
                 })
             }
             TerminalOpRequest::Close { handle } => {
-                self.close_remote_terminal(handle).await?;
+                self.close_remote_terminal(handle)?;
                 Ok(TerminalOpResponse::Ack)
             }
         }
@@ -201,17 +201,15 @@ impl LocalHostEngine {
         let credit = Arc::new(AtomicU64::new(INITIAL_CREDIT_BYTES));
         let credit_notify = Arc::new(Notify::new());
         let closed = Arc::new(AtomicBool::new(false));
-        let resolved_cwd = cwd_override
-            .or_else(|| {
-                if pid_str == HOME_TERMINAL_PROJECT_ID {
-                    Some(resolve_home_dir(self.profile_dir()))
-                } else {
-                    self.primary_workspace(&pid_str)
-                        .ok()
-                        .map(|w| w.root().to_path_buf())
-                }
-            })
-            .and_then(|p| RemotePath::new(p.to_string_lossy().into_owned()).ok());
+        let resolved_cwd = cwd_override.or_else(|| {
+            if pid_str == HOME_TERMINAL_PROJECT_ID {
+                Some(resolve_home_dir(self.profile_dir()))
+            } else {
+                self.primary_workspace(&pid_str)
+                    .ok()
+                    .map(|w| w.root().to_path_buf())
+            }
+        });
 
         self.terminal_streams()
             .sessions
@@ -222,6 +220,7 @@ impl LocalHostEngine {
                 RemotePtyEntry {
                     scope: scope.clone(),
                     handle: created.handle,
+                    folder: resolved_cwd.clone(),
                     authority: Arc::clone(&authority),
                     credit: Arc::clone(&credit),
                     credit_notify: Arc::clone(&credit_notify),
@@ -256,7 +255,7 @@ impl LocalHostEngine {
         Ok((
             TerminalOpResponse::Opened {
                 handle: numeric_id,
-                cwd: resolved_cwd,
+                cwd: resolved_cwd.and_then(|path| RemotePath::new(path.to_string_lossy()).ok()),
             },
             returned_rx,
             attach_guard,
@@ -306,7 +305,21 @@ impl LocalHostEngine {
             .map_err(map_terminal_error)
     }
 
-    async fn close_remote_terminal(&self, handle: u64) -> Result<(), HostRpcError> {
+    pub(crate) fn close_project_terminals(&self, project_id: &str) {
+        let sessions = &self.terminal_streams().sessions;
+        let of_project: Vec<u64> = sessions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|(_, entry)| entry.scope.project.as_str() == project_id)
+            .map(|(handle, _)| *handle)
+            .collect();
+        for handle in of_project {
+            let _ = self.close_remote_terminal(handle);
+        }
+    }
+
+    fn close_remote_terminal(&self, handle: u64) -> Result<(), HostRpcError> {
         let entry = self
             .terminal_streams()
             .sessions

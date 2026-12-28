@@ -155,7 +155,7 @@ pub(crate) fn open_definition_target(
     let Ok(path) = uri_to_path_in_roots(&p.uri, &root_refs) else {
         return true;
     };
-    let line = p.selection.map(|r| r.start.line as usize + 1);
+    let position = p.selection.map(|range| range.start);
     let uri = p.uri.clone();
     let (in_ws_res, is_lib) = (
         resolve_problem_resource(&roots, &uri),
@@ -167,7 +167,7 @@ pub(crate) fn open_definition_target(
             if st.active_project.as_ref().is_some_and(|p| p.id == pid)
                 && st.open_file_tab_for_project(pid, res.clone(), cx)
             {
-                st.editor_pending_line = Some((res, line));
+                st.editor_pending_line = Some((res, position));
             }
         });
         return true;
@@ -195,7 +195,7 @@ pub(crate) fn open_definition_target(
                     .lsp()
                     .mark_read_only_resource(pid.clone(), res.clone());
                 if st.open_file_tab_for_project(pid, res.clone(), cx) {
-                    st.editor_pending_line = Some((res, line));
+                    st.editor_pending_line = Some((res, position));
                 }
                 return;
             }
@@ -228,7 +228,7 @@ pub(crate) fn open_definition_target(
                 .lsp()
                 .register_external_definition(pid.clone(), res.clone(), path);
             if st.open_file_tab_for_project(pid, res.clone(), cx) {
-                st.editor_pending_line = Some((res, line));
+                st.editor_pending_line = Some((res, position));
             }
         });
     })
@@ -337,35 +337,38 @@ pub(crate) fn normalize_definition_links(resp: GotoDefinitionResponse) -> Vec<Lo
 }
 
 pub(crate) fn edits_for_uri(edit: &WorkspaceEdit, target_uri: &lsp_types::Uri) -> Vec<TextEdit> {
-    let (want, mut out) = (canonical_uri_key(target_uri), Vec::new());
-    if let Some(changes) = &edit.changes {
-        changes
-            .iter()
-            .filter(|(u, _)| canonical_uri_key(u) == want)
-            .for_each(|(_, e)| out.extend(e.iter().cloned()));
-    }
-    let push = |u: &lsp_types::Uri,
-                edits: &[OneOf<TextEdit, lsp_types::AnnotatedTextEdit>],
-                out: &mut Vec<TextEdit>| {
-        if canonical_uri_key(u) == want {
-            out.extend(edits.iter().map(|e| match e {
-                OneOf::Left(te) => te.clone(),
-                OneOf::Right(a) => a.text_edit.clone(),
-            }));
-        }
+    let want = canonical_uri_key(target_uri);
+    let text_edits = |edits: &[OneOf<TextEdit, lsp_types::AnnotatedTextEdit>]| {
+        let edits = edits.iter().map(|edit| match edit {
+            OneOf::Left(edit) => edit.clone(),
+            OneOf::Right(annotated) => annotated.text_edit.clone(),
+        });
+        edits.collect::<Vec<_>>()
     };
-    match &edit.document_changes {
-        Some(DocumentChanges::Edits(l)) => l
+    let by_file: Option<Vec<_>> = match (&edit.document_changes, &edit.changes) {
+        (Some(DocumentChanges::Edits(files)), _) => files
             .iter()
-            .for_each(|e| push(&e.text_document.uri, &e.edits, &mut out)),
-        Some(DocumentChanges::Operations(ops)) => ops.iter().for_each(|op| {
-            if let DocumentChangeOperation::Edit(e) = op {
-                push(&e.text_document.uri, &e.edits, &mut out);
-            }
-        }),
-        None => {}
-    }
-    out
+            .map(|file| Some((&file.text_document.uri, text_edits(&file.edits))))
+            .collect(),
+        (Some(DocumentChanges::Operations(ops)), _) => ops
+            .iter()
+            .map(|op| match op {
+                DocumentChangeOperation::Edit(file) => {
+                    Some((&file.text_document.uri, text_edits(&file.edits)))
+                }
+                DocumentChangeOperation::Op(_) => None,
+            })
+            .collect(),
+        (None, Some(files)) => files
+            .iter()
+            .map(|(uri, e)| Some((uri, e.clone())))
+            .collect(),
+        (None, None) => None,
+    };
+    by_file
+        .filter(|files| files.iter().all(|(uri, _)| canonical_uri_key(uri) == want))
+        .map(|files| files.into_iter().flat_map(|(_, edits)| edits).collect())
+        .unwrap_or_default()
 }
 
 pub(crate) fn read_external_definition_text(path: &Path) -> Result<String, String> {

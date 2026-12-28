@@ -1,8 +1,10 @@
 //! Remote `sage-host` probe-first bootstrap and SHA-256 tamper-verified install.
 
 use std::future::Future;
+use std::path::PathBuf;
 use std::pin::Pin;
 
+use sage_host_protocol::frame::{HelperInTheWay, PROTOCOL_VERSION};
 use sage_host_protocol::id::{RemoteArch, RemoteOsKind};
 use sage_host_protocol::route::{BootstrapStage, HostConnectError};
 use sha2::{Digest, Sha256};
@@ -22,8 +24,9 @@ pub struct ReleaseChecksum {
 pub struct RemoteProbeResult {
     pub os: RemoteOsKind,
     pub arch: RemoteArch,
-    pub has_live_sock: bool,
+    pub in_the_way: Option<HelperInTheWay>,
     pub installed_version_matches: bool,
+    pub installed_sha256: String,
     pub binary_path: String,
 }
 
@@ -33,6 +36,23 @@ pub struct BootstrappedBinary {
     pub os: RemoteOsKind,
     pub arch: RemoteArch,
     pub used_existing: bool,
+}
+
+pub struct LocalHelper {
+    pub path: PathBuf,
+    pub sha256_hex: String,
+}
+
+impl LocalHelper {
+    async fn read(self) -> Result<Vec<u8>, TransportError> {
+        tokio::task::spawn_blocking(move || {
+            let bytes = std::fs::read(&self.path)?;
+            verify_sha256(&bytes, &self.sha256_hex)?;
+            Ok(bytes)
+        })
+        .await
+        .map_err(|_| TransportError::Closed)?
+    }
 }
 
 pub type RemoteExecFuture<'a, T> =
@@ -99,13 +119,10 @@ pub fn remote_probe_script(version: &str) -> Result<String, TransportError> {
          if [ -x \"$BIN\" ]; then \
            VER=$(\"$BIN\" --version 2>/dev/null || true); \
            echo \"VER=$VER\"; \
-           if [ -S \"$HOME/.sage/run/host.sock\" ] && \"$BIN\" --status >/dev/null 2>&1; then \
-             echo SOCK=1; \
-           else \
-             echo SOCK=0; \
-           fi; \
+           echo \"SUM=$( (sha256sum \"$BIN\" || shasum -a 256 \"$BIN\") 2>/dev/null | awk '{{print $1}}')\"; \
+           \"$BIN\" --make-way </dev/null >/dev/null 2>&1; echo \"WAY=$?\"; \
          else \
-           echo \"VER=\"; echo SOCK=0; \
+           echo \"VER=\"; \
          fi"
     ))
 }
@@ -144,30 +161,40 @@ pub fn parse_remote_probe(
             });
         }
     };
-    let mut has_live_sock = false;
+    let mut in_the_way = None;
     let mut binary_path = format!("$HOME/.sage/bin/sage-host-{expected_version}");
     let mut found_version = String::new();
+    let mut installed_sha256 = String::new();
     for line in lines {
-        if line == "SOCK=1" {
-            has_live_sock = true;
+        if let Some(code) = line.strip_prefix("WAY=") {
+            in_the_way = code.parse().ok().and_then(HelperInTheWay::from_exit_code);
         } else if let Some(b) = line.strip_prefix("BIN=") {
             binary_path = b.to_owned();
         } else if let Some(v) = line.strip_prefix("VER=") {
             found_version = v.to_owned();
+        } else if let Some(sum) = line.strip_prefix("SUM=") {
+            installed_sha256 = sum.to_owned();
         }
     }
-    let installed_version_matches = !found_version.is_empty()
-        && found_version
-            .split_whitespace()
-            .any(|tok| tok == expected_version || tok.strip_prefix('v') == Some(expected_version));
+    let installed_version_matches = found_version == host_version_line(expected_version);
     Ok(RemoteProbeResult {
         os,
         arch,
-        has_live_sock,
+        in_the_way,
         installed_version_matches,
+        installed_sha256,
         binary_path,
     })
 }
+
+pub fn host_version_line(version: &str) -> String {
+    format!("sage-host {version} (protocol {PROTOCOL_VERSION})")
+}
+
+const REPLACE_WHEN_IDLE: &str = "BIN=\"$HOME/.sage/bin/sage-host-$V\"; \
+     if [ -x \"$BIN\" ]; then NEW=--new-build; else NEW=; fi; \
+     \"$TMP\" --make-way $NEW </dev/null >/dev/null; \
+     mv -f \"$TMP\" \"$BIN\"";
 
 pub fn remote_download_install_script(
     version: &str,
@@ -196,7 +223,7 @@ pub fn remote_download_install_script(
          GOT=$( (sha256sum \"$TMP\" 2>/dev/null || shasum -a 256 \"$TMP\") | awk '{{print $1}}' | tr 'A-F' 'a-f' ); \
          if [ \"$GOT\" != '{hex}' ]; then rm -f \"$TMP\"; exit 42; fi; \
          chmod 0755 \"$TMP\"; \
-         mv -f \"$TMP\" \"$HOME/.sage/bin/sage-host-{version}\""
+         V='{version}'; {REPLACE_WHEN_IDLE}"
     ))
 }
 
@@ -215,11 +242,11 @@ pub fn remote_stdin_install_script(
          GOT=$( (sha256sum \"$TMP\" 2>/dev/null || shasum -a 256 \"$TMP\") | awk '{{print $1}}' | tr 'A-F' 'a-f' ); \
          if [ \"$GOT\" != '{hex}' ]; then rm -f \"$TMP\"; exit 42; fi; \
          chmod 0755 \"$TMP\"; \
-         mv -f \"$TMP\" \"$HOME/.sage/bin/sage-host-{version}\""
+         V='{version}'; {REPLACE_WHEN_IDLE}"
     ))
 }
 
-pub async fn ensure_remote_binary_with_provider<E, F>(
+pub async fn ensure_remote_binary<E, F>(
     executor: &E,
     version: &str,
     checksum: Option<&ReleaseChecksum>,
@@ -228,73 +255,86 @@ pub async fn ensure_remote_binary_with_provider<E, F>(
 ) -> Result<BootstrappedBinary, TransportError>
 where
     E: RemoteBootstrapExecutor,
-    F: FnOnce(RemoteOsKind, RemoteArch) -> Result<Option<(Vec<u8>, String)>, String>,
+    F: FnOnce(RemoteOsKind, RemoteArch) -> Result<LocalHelper, String> + Send + 'static,
 {
     on_stage(BootstrapStage::CheckingBinary);
     let probe_script = remote_probe_script(version)?;
     let probe_out = executor.exec_script(&probe_script).await?;
     let probe = parse_remote_probe(&probe_out, version)?;
+    let (os, arch) = (probe.os, probe.arch);
+    let binary = |used_existing| BootstrappedBinary {
+        remote_path: probe.binary_path.clone(),
+        os,
+        arch,
+        used_existing,
+    };
 
-    if probe.installed_version_matches {
-        return Ok(BootstrappedBinary {
-            remote_path: probe.binary_path,
-            os: probe.os,
-            arch: probe.arch,
-            used_existing: true,
-        });
-    }
-
-    if let Some(release) = checksum {
+    if !probe.installed_version_matches
+        && let Some(release) = checksum
+    {
         on_stage(BootstrapStage::DownloadingBinary);
         let dl_script = remote_download_install_script(version, release)?;
         match executor.exec_script(&dl_script).await {
-            Ok(_) => {
-                return Ok(BootstrappedBinary {
-                    remote_path: probe.binary_path,
-                    os: probe.os,
-                    arch: probe.arch,
-                    used_existing: false,
-                });
-            }
-            Err(err @ TransportError::Connect(HostConnectError::BinaryVerifyFailed)) => {
-                return Err(err);
-            }
+            Ok(_) => return Ok(binary(false)),
+            Err(
+                err @ (TransportError::Connect(HostConnectError::BinaryVerifyFailed)
+                | TransportError::HelperInTheWay(_)),
+            ) => return Err(err),
             Err(_) => {}
         }
     }
 
-    match resolve_local(probe.os, probe.arch) {
-        Ok(Some((bytes, expected_hex))) => {
-            on_stage(BootstrapStage::UploadingBinary);
-            verify_sha256(&bytes, &expected_hex)?;
-            let upload_script = remote_stdin_install_script(version, &expected_hex)?;
-            executor.upload_and_install(&upload_script, &bytes).await?;
-            return Ok(BootstrappedBinary {
-                remote_path: probe.binary_path,
-                os: probe.os,
-                arch: probe.arch,
-                used_existing: false,
-            });
+    let local = tokio::task::spawn_blocking(move || resolve_local(os, arch))
+        .await
+        .map_err(|_| TransportError::Closed)?;
+
+    if probe.installed_version_matches {
+        if let Some(in_the_way) = probe.in_the_way {
+            return Err(in_the_way.into());
         }
-        Err(detail) => {
-            return Err(TransportError::Bootstrap {
-                stage: BootstrapStage::UploadingBinary,
-                detail,
-            });
+        let other_build = local.ok().filter(|helper| {
+            !probe.installed_sha256.is_empty() && helper.sha256_hex != probe.installed_sha256
+        });
+        if let Some(helper) = other_build {
+            match upload(executor, version, helper, on_stage).await {
+                Ok(()) => return Ok(binary(false)),
+                Err(err) if !leaves_helper_usable(&err) => return Err(err),
+                Err(_) => {}
+            }
         }
-        Ok(None) => {}
+        return Ok(binary(true));
     }
 
-    Err(TransportError::Bootstrap {
+    let refused = |detail| TransportError::Bootstrap {
         stage: BootstrapStage::UploadingBinary,
-        detail: format!(
-            "sage-host {version} is not installed on the remote host and no matching local binary was found for {:?}/{:?}. Install sage-host-{version} under ~/.sage/bin/ on the remote host or place sage-host-{}-{} in your local Sage profile remote-bins folder.",
-            probe.os,
-            probe.arch,
-            os_slug(probe.os),
-            arch_slug(probe.arch),
-        ),
-    })
+        detail,
+    };
+    let helper = local.map_err(refused)?;
+    upload(executor, version, helper, on_stage).await?;
+    Ok(binary(false))
+}
+
+async fn upload<E: RemoteBootstrapExecutor>(
+    executor: &E,
+    version: &str,
+    helper: LocalHelper,
+    on_stage: &mut (dyn FnMut(BootstrapStage) + Send),
+) -> Result<(), TransportError> {
+    on_stage(BootstrapStage::UploadingBinary);
+    let script = remote_stdin_install_script(version, &helper.sha256_hex)?;
+    let bytes = helper.read().await?;
+    executor.upload_and_install(&script, &bytes).await
+}
+
+fn leaves_helper_usable(err: &TransportError) -> bool {
+    matches!(
+        err,
+        TransportError::Bootstrap { .. }
+            | TransportError::Timeout
+            | TransportError::Io(_)
+            | TransportError::Connect(HostConnectError::BinaryVerifyFailed)
+            | TransportError::HelperInTheWay(HelperInTheWay::InUse)
+    )
 }
 
 pub fn os_slug(os: RemoteOsKind) -> &'static str {
@@ -320,31 +360,4 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
         let _ = write!(out, "{b:02x}");
     }
     out
-}
-
-pub async fn ensure_remote_binary<E: RemoteBootstrapExecutor>(
-    executor: &E,
-    version: &str,
-    checksum: Option<&ReleaseChecksum>,
-    local_binary: Option<(&[u8], &str)>,
-    on_stage: &mut (dyn FnMut(BootstrapStage) + Send),
-) -> Result<BootstrappedBinary, TransportError> {
-    let local = local_binary.map(|(b, h)| (b.to_vec(), h.to_owned()));
-    match ensure_remote_binary_with_provider(
-        executor,
-        version,
-        checksum,
-        |_, _| Ok(local),
-        on_stage,
-    )
-    .await
-    {
-        Err(TransportError::Bootstrap {
-            stage: BootstrapStage::UploadingBinary,
-            ..
-        }) => Err(TransportError::Connect(
-            HostConnectError::BinaryVerifyFailed,
-        )),
-        other => other,
-    }
 }

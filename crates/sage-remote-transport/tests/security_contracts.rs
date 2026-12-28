@@ -7,14 +7,15 @@
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
+use sage_host_protocol::frame::HelperInTheWay;
 use sage_host_protocol::id::{HostInstanceId, RemoteArch, RemoteOsKind};
 use sage_host_protocol::route::{BootstrapStage, HostConnectError, SshTarget};
 use sage_remote_transport::bootstrap::{
-    ReleaseChecksum, RemoteBootstrapExecutor, RemoteExecFuture, ensure_remote_binary,
-    parse_remote_probe, remote_probe_script, verify_sha256,
+    LocalHelper, ReleaseChecksum, RemoteBootstrapExecutor, RemoteExecFuture, ensure_remote_binary,
+    host_version_line, remote_probe_script, verify_sha256,
 };
 use sage_remote_transport::socks_proxy::{
     BoxedTunnelStream, LocalSocks5Proxy, LoopbackTunnelDialer,
@@ -265,6 +266,13 @@ fn ssh_target_and_argv_reject_injection_table_and_enforce_safe_flags() {
             "Too many authentication failures",
             Some(HostConnectError::AuthFailed),
         ),
+        (
+            Some(255),
+            "Warning: Identity file C:/Users/me/no key not accessible: No such file or directory.\r\nme@box: Permission denied (publickey).",
+            Some(HostConnectError::KeyFileUnreadable {
+                file: "C:/Users/me/no key".into(),
+            }),
+        ),
         (Some(1), "Permission denied (publickey).", None),
         (
             Some(1),
@@ -282,11 +290,11 @@ fn ssh_target_and_argv_reject_injection_table_and_enforce_safe_flags() {
             None,
         ),
     ] {
-        assert_eq!(
-            classify_ssh_stderr(code, stderr),
-            expected,
-            "code={code:?} stderr={stderr:?}"
-        );
+        let error = classify_ssh_stderr(code, stderr);
+        assert_eq!(error, expected, "code={code:?} stderr={stderr:?}");
+        if let Some(error) = error {
+            assert!(error.is_refused_sign_in() && error.needs_a_person());
+        }
     }
 }
 
@@ -294,6 +302,7 @@ struct MockScriptExec {
     probe_stdout: String,
     fail_download_with_tamper: bool,
     downloads_attempted: AtomicUsize,
+    upload_error: Mutex<Option<TransportError>>,
 }
 
 impl RemoteBootstrapExecutor for MockScriptExec {
@@ -317,7 +326,7 @@ impl RemoteBootstrapExecutor for MockScriptExec {
         _script: &'a str,
         _payload: &'a [u8],
     ) -> RemoteExecFuture<'a, ()> {
-        Box::pin(async { Ok(()) })
+        Box::pin(async { self.upload_error.lock().unwrap().take().map_or(Ok(()), Err) })
     }
 }
 
@@ -336,18 +345,28 @@ fn bootstrap_probes_before_download_and_refuses_single_bit_sha256_tamper() {
         Err(HostConnectError::BinaryVerifyFailed)
     ));
 
+    let helper_file = std::env::temp_dir().join(format!("sage-helper-{}", Uuid::new_v4()));
+    std::fs::write(&helper_file, payload).unwrap();
+    let local = |hex: &str| {
+        let helper = LocalHelper {
+            path: helper_file.clone(),
+            sha256_hex: hex.to_owned(),
+        };
+        move |_, _| Ok(helper)
+    };
+
     let probe_script = remote_probe_script("0.1.0").unwrap();
-    assert!(probe_script.contains("\"$BIN\" --status"));
+    assert!(probe_script.contains("\"$BIN\" --make-way"));
 
     let rt = Builder::new_current_thread().enable_all().build().unwrap();
     rt.block_on(async {
         // S2-P2-4: stale socket alone (VER empty) MUST NOT skip install/upgrade.
-        let probe_stale_sock =
-            "Linux\nx86_64\nSOCK=1\nBIN=/home/u/.sage/bin/sage-host-0.1.0\nVER=\n";
+        let probe_stale_sock = "Linux\nx86_64\nBIN=/home/u/.sage/bin/sage-host-0.1.0\nVER=\n";
         let exec_stale = MockScriptExec {
             probe_stdout: probe_stale_sock.into(),
             fail_download_with_tamper: false,
             downloads_attempted: AtomicUsize::new(0),
+            upload_error: Mutex::default(),
         };
         let res_stale = ensure_remote_binary(
             &exec_stale,
@@ -357,7 +376,7 @@ fn bootstrap_probes_before_download_and_refuses_single_bit_sha256_tamper() {
                 sha256_hex: hex_static,
                 download_url: "https://example.invalid/sage-host",
             }),
-            Some((payload, &hex)),
+            local(&hex),
             &mut |_| {},
         )
         .await
@@ -366,12 +385,15 @@ fn bootstrap_probes_before_download_and_refuses_single_bit_sha256_tamper() {
         assert_eq!(exec_stale.downloads_attempted.load(Ordering::Relaxed), 1);
 
         // Version-matched binary short-circuits download.
-        let probe_matched =
-            "Linux\nx86_64\nBIN=/home/u/.sage/bin/sage-host-0.1.0\nVER=sage-host 0.1.0\nSOCK=1\n";
+        let probe_matched = format!(
+            "Linux\nx86_64\nBIN=/home/u/.sage/bin/sage-host-0.1.0\nVER={}\nSUM={hex}\nWAY=0\n",
+            host_version_line("0.1.0")
+        );
         let exec_existing = MockScriptExec {
-            probe_stdout: probe_matched.into(),
+            probe_stdout: probe_matched.clone(),
             fail_download_with_tamper: false,
             downloads_attempted: AtomicUsize::new(0),
+            upload_error: Mutex::default(),
         };
         let mut stages = Vec::new();
         let res = ensure_remote_binary(
@@ -382,7 +404,7 @@ fn bootstrap_probes_before_download_and_refuses_single_bit_sha256_tamper() {
                 sha256_hex: hex_static,
                 download_url: "https://example.invalid/sage-host",
             }),
-            Some((payload, &hex)),
+            local(&hex),
             &mut |st| stages.push(st),
         )
         .await
@@ -391,16 +413,62 @@ fn bootstrap_probes_before_download_and_refuses_single_bit_sha256_tamper() {
         assert_eq!(stages, vec![BootstrapStage::CheckingBinary]);
         assert_eq!(exec_existing.downloads_attempted.load(Ordering::Relaxed), 0);
 
-        let probe_missing = "Linux\naarch64\nSOCK=0\nBIN=/home/u/.sage/bin/sage-host-0.1.0\nVER=\n";
-        assert!(
-            !parse_remote_probe(probe_missing, "0.1.0")
-                .unwrap()
-                .has_live_sock
-        );
+        // A helper of another build is replaced, and one that speaks an older protocol counts as none.
+        let other_build = probe_matched.replace(&hex, &"0".repeat(64));
+        let old_protocol = probe_matched.replace(&host_version_line("0.1.0"), "sage-host 0.1.0");
+        for probe_stdout in [other_build.clone(), old_protocol.clone()] {
+            let exec = MockScriptExec {
+                probe_stdout,
+                fail_download_with_tamper: false,
+                downloads_attempted: AtomicUsize::new(0),
+                upload_error: Mutex::default(),
+            };
+            let replaced =
+                ensure_remote_binary(&exec, "0.1.0", None, local(&hex), &mut |_| {}).await;
+            assert!(!replaced.unwrap().used_existing);
+        }
+
+        // A working helper is used when its replacement fails, unless the connection itself is gone.
+        let disk_full = || TransportError::Bootstrap {
+            stage: BootstrapStage::CheckingBinary,
+            detail: "No space left on device".into(),
+        };
+        let lost = TransportError::Connect(HostConnectError::Transport("connection lost".into()));
+        let not_ours = HelperInTheWay::OldNotOurs;
+        let wrong_protocol = other_build.replace("WAY=0", "WAY=45");
+        for (probe_stdout, upload_error, used_existing) in [
+            (&other_build, disk_full(), Some(true)),
+            (&other_build, TransportError::Timeout, Some(true)),
+            (&other_build, HelperInTheWay::InUse.into(), Some(true)),
+            (&other_build, HelperInTheWay::OldInUse.into(), None),
+            (&other_build, lost, None),
+            (&old_protocol, disk_full(), None),
+            (&wrong_protocol, not_ours.into(), None),
+        ] {
+            let shown = upload_error.to_string();
+            let exec = MockScriptExec {
+                probe_stdout: probe_stdout.clone(),
+                fail_download_with_tamper: false,
+                downloads_attempted: AtomicUsize::new(0),
+                upload_error: Mutex::new(Some(upload_error)),
+            };
+            let got = ensure_remote_binary(&exec, "0.1.0", None, local(&hex), &mut |_| {}).await;
+            assert_eq!(
+                got.as_ref().ok().map(|b| b.used_existing),
+                used_existing,
+                "{shown}"
+            );
+            if let Err(err) = got {
+                assert_eq!(err.to_string(), shown);
+            }
+        }
+
+        let probe_missing = "Linux\naarch64\nBIN=/home/u/.sage/bin/sage-host-0.1.0\nVER=\n";
         let exec_tamper = MockScriptExec {
             probe_stdout: probe_missing.into(),
             fail_download_with_tamper: true,
             downloads_attempted: AtomicUsize::new(0),
+            upload_error: Mutex::default(),
         };
         let err = ensure_remote_binary(
             &exec_tamper,
@@ -410,7 +478,7 @@ fn bootstrap_probes_before_download_and_refuses_single_bit_sha256_tamper() {
                 sha256_hex: hex_static,
                 download_url: "https://example.invalid/sage-host",
             }),
-            Some((&tampered, &hex)),
+            local(&hex),
             &mut |_| {},
         )
         .await
@@ -677,7 +745,7 @@ fn socks_proxy_enforces_loopback_scoping_distinct_port_cap_8_and_joinset_abort()
 #[test]
 fn stdin_install_script_preserves_multimegabyte_payload_with_sh_and_dash_and_reports_oversized() {
     use sage_remote_transport::bootstrap::{
-        ensure_remote_binary_with_provider, remote_stdin_install_script, sha256_hex,
+        ensure_remote_binary, remote_stdin_install_script, sha256_hex,
     };
     use sage_remote_transport::ssh_transport::posix_single_quote;
 
@@ -688,12 +756,12 @@ fn stdin_install_script_preserves_multimegabyte_payload_with_sh_and_dash_and_rep
     let rt = Builder::new_current_thread().enable_all().build().unwrap();
     rt.block_on(async {
         let exec = MockScriptExec {
-            probe_stdout: "Linux\nx86_64\nSOCK=0\nBIN=/home/u/.sage/bin/sage-host-0.1.0\nVER=\n"
-                .into(),
+            probe_stdout: "Linux\nx86_64\nBIN=/home/u/.sage/bin/sage-host-0.1.0\nVER=\n".into(),
             fail_download_with_tamper: false,
             downloads_attempted: AtomicUsize::new(0),
+            upload_error: Mutex::default(),
         };
-        let err = ensure_remote_binary_with_provider(
+        let err = ensure_remote_binary(
             &exec,
             "0.1.0",
             None,
@@ -709,9 +777,10 @@ fn stdin_install_script_preserves_multimegabyte_payload_with_sh_and_dash_and_rep
     });
 
     // 3. Real `sh -c` (and `dash -c` when available) must preserve a 3.5 MB binary on stdin.
-    let payload: Vec<u8> = (0..3_500_000_usize)
-        .map(|i| ((i.wrapping_mul(31) ^ (i >> 7)) & 0xff) as u8)
-        .collect();
+    let helper =
+        b"#!/bin/sh\necho \"$@\" >> \"$HOME/asked\"\n[ ! -e \"$HOME/busy\" ] || exit 43\nexit 0\n";
+    let noise = (0..3_500_000_usize).map(|i| ((i.wrapping_mul(31) ^ (i >> 7)) & 0xff) as u8);
+    let payload: Vec<u8> = helper.iter().copied().chain(noise).collect();
     let expected_hex = sha256_hex(&payload);
     let script = remote_stdin_install_script("0.9.9-dash", &expected_hex).expect("install script");
 
@@ -766,6 +835,30 @@ fn stdin_install_script_preserves_multimegabyte_payload_with_sh_and_dash_and_rep
         let got = std::fs::read(&installed).expect("installed binary must exist");
         assert_eq!(got.len(), payload.len(), "{shell} truncated payload");
         assert_eq!(sha256_hex(&got), expected_hex, "{shell} sha256 mismatch");
+
+        // A helper that is in use stays in place.
+        let busy = "#!/bin/sh\nin use";
+        std::fs::write(&installed, busy).unwrap();
+        #[cfg(unix)]
+        std::fs::set_permissions(
+            &installed,
+            std::os::unix::fs::PermissionsExt::from_mode(0o755),
+        )
+        .unwrap();
+        std::fs::write(home.join("busy"), "").unwrap();
+        let mut child = std::process::Command::new(shell)
+            .args(["-c", &script])
+            .env("HOME", &home)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::io::Write::write_all(&mut child.stdin.take().unwrap(), &payload).unwrap();
+        assert_eq!(child.wait().unwrap().code(), Some(43), "{shell}");
+        assert_eq!(std::fs::read_to_string(&installed).unwrap(), busy);
+        assert_eq!(
+            std::fs::read_to_string(home.join("asked")).unwrap(),
+            "--make-way\n--make-way --new-build\n"
+        );
         let _ = std::fs::remove_dir_all(&home);
     }
 }

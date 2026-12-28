@@ -143,7 +143,7 @@ fn save_as(
         });
         let (message, failed) = match written.await {
             Ok(path) => (format!("Exported {label} to {}", path.display()), false),
-            Err(error) => (format!("Export {label} failed: {error}"), true),
+            Err(error) => (format!("Could not export {label}: {error}"), true),
         };
         cx.update(|cx| toast(&state, message, failed, cx));
     })

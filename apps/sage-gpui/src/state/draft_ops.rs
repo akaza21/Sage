@@ -18,7 +18,9 @@ impl WorkbenchState {
     pub fn new_chat_defaults_for(&self, harness_id: &str) -> NewChatDefaults {
         let existing = self.runtime.settings().new_chat_defaults().ok();
         let models = match self.cached_models_for_harness(harness_id) {
-            [] => self.runtime.known_models_for_harness(harness_id),
+            [] => self
+                .runtime
+                .known_models_for_harness(self.active_host_id(), harness_id),
             cached => cached.to_vec(),
         };
         let is_active = self.selected_harness_id.as_deref() == Some(harness_id);
@@ -58,7 +60,9 @@ impl WorkbenchState {
             && self.cached_models_for_harness(&hid).is_empty()
             && !sage_acp_core::known_harness_spec(&hid)
                 .is_some_and(|spec| spec.usage_probe_on_demand_only)
-            && self.models_auto_attempted.insert(hid.clone())
+            && self
+                .models_auto_attempted
+                .insert((self.active_host_id(), hid.clone()))
         {
             self.request_harness_models_async(hid, cx);
         }
@@ -79,10 +83,18 @@ impl WorkbenchState {
     }
 
     pub(super) fn belongs_to_a_thread(&self, project_id: &str, chat_id: &str) -> bool {
-        let main_chat = self
-            .runtime
-            .main_chat_of(self.active_host_id(), project_id, chat_id);
-        !matches!(main_chat, Ok(None))
+        let host_id = self.active_host_id();
+        if host_id.is_local() {
+            let main_chat =
+                sage_workbench_store::main_chat_of(self.runtime.database(), project_id, chat_id);
+            return !matches!(main_chat, Ok(None));
+        }
+        let rows = self.thread_list().rows().iter();
+        let mut others = rows.filter(|row| {
+            let thread = &row.thread;
+            row.host_id == host_id && thread.project_id == project_id && thread.thread_id != chat_id
+        });
+        others.any(|row| !row.ever_loaded || row.chat_ids.iter().any(|id| id == chat_id))
     }
 
     fn find_reusable_empty_private_draft(&self) -> Option<(String, String)> {
@@ -148,7 +160,14 @@ impl WorkbenchState {
                     has_content || (pid_to_open.is_none() && sel.access_mode.is_some())
                 });
             if let Some(pid) = pid_to_open {
-                self.select_chat_in_project(&pid, cid.clone(), cx);
+                let draft_tabs = if self.active_chat_id.is_none() {
+                    self.browser_tabs_of_draft()
+                } else {
+                    Vec::new()
+                };
+                if self.select_chat_in_project(&pid, cid.clone(), cx) {
+                    self.give_browser_tabs(draft_tabs, &cid, &pid);
+                }
             }
             if !has_content {
                 self.move_unsent_content_to(&cid);
@@ -179,7 +198,10 @@ impl WorkbenchState {
                 self.apply_new_chat_defaults_to_chat(&created, cx);
                 self.request_composer_focus();
             }
-            Err(err) => self.push_toast(format!("New chat failed: {err}"), true),
+            Err(err) => self.push_toast(
+                format!("Could not start a chat: {}", err.public_message()),
+                true,
+            ),
         }
         cx.notify();
     }
@@ -269,7 +291,10 @@ impl WorkbenchState {
                     return;
                 }
                 Err(err) if !is_unstarted => {
-                    self.push_toast(format!("Could not attach chat to project: {err}"), true);
+                    self.push_toast(
+                        format!("Could not attach chat to project: {}", err.public_message()),
+                        true,
+                    );
                     cx.notify();
                     return;
                 }
@@ -347,14 +372,30 @@ impl WorkbenchState {
             self.sync_active_selection_fields();
         }
         if let Some(priv_pid) = old_private_pid {
-            let _ = self
-                .runtime
-                .archive_chat_for_host(self.active_host_id(), priv_pid, old_cid);
+            self.archive_left_draft(priv_pid, old_cid, cx);
             self.purge_chat_ephemeral_state(old_cid, cx);
             self.reload_bootstrap_selecting(Some(new_cid));
         }
         self.refresh_repo_state(target_project_id, RefreshReason::ProjectActivated);
         cx.notify();
+    }
+
+    fn archive_left_draft(&self, project_id: &str, chat_id: &str, cx: &mut Context<Self>) {
+        let (runtime, host_id) = (self.runtime.clone(), self.active_host_id());
+        if host_id.is_local() {
+            let _ = runtime.archive_chat(project_id, chat_id);
+            return;
+        }
+        let (project_id, chat_id) = (project_id.to_owned(), chat_id.to_owned());
+        cx.spawn(async move |this, cx| {
+            let archived = runtime
+                .archive_chat_on_host(host_id, &project_id, &chat_id)
+                .await;
+            if archived.is_ok() {
+                let _ = this.update(cx, |state, cx| state.reread_threads(host_id, cx));
+            }
+        })
+        .detach();
     }
 
     /// Detaches from a project into a fresh projectless draft ("Don't work in a project").

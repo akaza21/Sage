@@ -77,7 +77,7 @@ pub(super) fn render_more_menu(
     let stage = |label, files: &[&sage_domain::repository::FileChange], action| {
         let files: Vec<ResourceRef> = files.iter().map(|change| change.resource.clone()).collect();
         let root_id = rid.clone();
-        let can_run = is_free && !files.is_empty();
+        let can_run = is_free && (!files.is_empty() || root.changes_overflowed);
         item(&rail, label, label, can_run, move |rail, _, cx| {
             let (root_id, files) = (root_id.clone(), files.clone());
             rail.change_all(root_id, files, action, cx);

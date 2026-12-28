@@ -1,7 +1,9 @@
 //! Workspace RPC dispatch and `StagePromptAttachment` bounded staging registry.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 
+use sage_core::error::AppResult;
 use sage_host_protocol::id::RemotePath;
 use sage_host_protocol::rpc::{
     HostRpcError, RemoteDirEntry, WireProjectRootPath, WireRankedFile, WorkspaceEntryCreateKind,
@@ -9,29 +11,16 @@ use sage_host_protocol::rpc::{
 };
 use sage_workbench_store::ProjectRegistryStore;
 use sage_workspace::path_index::query::Outcome;
+use sage_workspace::search::replace::{ReplaceSpec, ShownMatches};
 use sage_workspace::search::{SearchControl, WorkspaceSearchOptions};
 
 use crate::engine_dto_types::FileQuery;
+use crate::git_wire_repository::{read, sent};
+use crate::list_dir::expand_remote_path;
 use crate::local_engine::{LocalHostEngine, map_app_error};
 
-pub(crate) fn expand_remote_path(raw: &str) -> Result<PathBuf, HostRpcError> {
-    let trimmed = raw.trim();
-    if trimmed == "~" {
-        std::env::home_dir().ok_or_else(|| HostRpcError::NotFound {
-            message: "Could not determine the home folder on the remote computer.".into(),
-        })
-    } else if let Some(rest) = trimmed
-        .strip_prefix("~/")
-        .or_else(|| trimmed.strip_prefix("~\\"))
-    {
-        Ok(std::env::home_dir()
-            .ok_or_else(|| HostRpcError::NotFound {
-                message: "Could not determine the home folder on the remote computer.".into(),
-            })?
-            .join(rest))
-    } else {
-        Ok(PathBuf::from(trimmed))
-    }
+fn answer<T: serde::Serialize>(result: AppResult<T>) -> Result<WorkspaceOpResponse, HostRpcError> {
+    sent(result).map(|json| WorkspaceOpResponse::Value { json })
 }
 
 impl LocalHostEngine {
@@ -94,11 +83,7 @@ impl LocalHostEngine {
                 project_id,
                 resource,
                 is_directory,
-            } => {
-                self.trash_workspace_resource(&project_id, &resource, is_directory)
-                    .map_err(map_app_error)?;
-                Ok(WorkspaceOpResponse::Ack)
-            }
+            } => answer(self.trash_if_there(&project_id, &resource, is_directory)),
             WorkspaceOpRequest::ReadText {
                 project_id,
                 resource,
@@ -174,6 +159,50 @@ impl LocalHostEngine {
                     .map_err(map_app_error)?;
                 Ok(WorkspaceOpResponse::Ack)
             }
+            WorkspaceOpRequest::KeepUnsavedText {
+                project_id,
+                request,
+            } => {
+                let latest = AtomicU64::new(request.revision);
+                answer(self.keep_unsaved_text(&project_id, request, &latest))
+            }
+            WorkspaceOpRequest::MoveFile {
+                project_id,
+                from,
+                to_folder,
+            } => answer(self.move_workspace_file(&project_id, &from, &to_folder)),
+            WorkspaceOpRequest::CopyFile {
+                project_id,
+                from,
+                to_folder,
+            } => answer(self.copy_workspace_file(&project_id, &from, &to_folder)),
+            WorkspaceOpRequest::ReplaceInFile {
+                project_id,
+                spec,
+                resource,
+                matches,
+                fingerprint,
+                undo_room,
+            } => {
+                let spec: ReplaceSpec = read(spec)?;
+                let replaced = matches.into_iter();
+                let shown = ShownMatches {
+                    resource,
+                    replaced: replaced.map(|(line, at, yes)| ((line, at), yes)).collect(),
+                };
+                let files = vec![(shown, fingerprint)];
+                answer(self.replace_in_files(
+                    &project_id,
+                    &spec,
+                    files,
+                    undo_room,
+                    &AtomicBool::new(false),
+                ))
+            }
+            WorkspaceOpRequest::UndoReplace { project_id, file } => {
+                let skipped = self.undo_replace(&project_id, vec![read(file)?]);
+                answer(Ok(skipped.into_iter().next().map(|(_, why)| why)))
+            }
             WorkspaceOpRequest::CheckFolderCanBeTrashed {
                 project_id,
                 resource,
@@ -185,32 +214,9 @@ impl LocalHostEngine {
             WorkspaceOpRequest::Search {
                 project_id,
                 query,
-                case_sensitive,
-                regex,
-                include_glob,
-                exclude_glob,
-                include_globs,
-                exclude_globs,
+                options,
             } => {
-                let mut include_patterns = include_globs;
-                if include_patterns.is_empty()
-                    && let Some(raw) = include_glob
-                {
-                    include_patterns.push(raw);
-                }
-                let mut exclude_patterns = exclude_globs;
-                if exclude_patterns.is_empty()
-                    && let Some(raw) = exclude_glob
-                {
-                    exclude_patterns.push(raw);
-                }
-                let options = WorkspaceSearchOptions {
-                    case_sensitive,
-                    use_regex: regex,
-                    include_patterns,
-                    exclude_patterns,
-                    ..Default::default()
-                };
+                let options: WorkspaceSearchOptions = read(options)?;
                 let control = SearchControl::default();
                 let (hits, truncated) = self
                     .search_workspace(&project_id, &query, &options, &control)
@@ -223,6 +229,7 @@ impl LocalHostEngine {
                         column: h.column_number,
                         line_text: h.preview,
                         preview_match: Some(h.preview_match),
+                        fingerprint: h.fingerprint,
                     })
                     .collect();
                 Ok(WorkspaceOpResponse::Search { hits, truncated })

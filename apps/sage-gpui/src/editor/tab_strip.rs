@@ -1,6 +1,6 @@
 use gpui::{
     AnyElement, App, ClickEvent, Context, ElementId, MouseButton, MouseDownEvent, Role,
-    ScrollHandle, Window, canvas, div, prelude::*, px,
+    ScrollHandle, SharedString, Window, canvas, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::scroll::{Scrollbar, ScrollbarThumbStyle};
@@ -218,6 +218,7 @@ impl EditorView {
             }
             _ => tab.title.clone(),
         };
+        let title = SharedString::from(title);
         let after_inactive = index > 0 && !is_active && active_index != Some(index - 1);
         let [hovered, selected, clicked, closed, for_menu] = [(); 5].map(|()| tab.id.clone());
         let element_id = |part: &str| format!("editor-{part}-{}-{}", side_name(at), tab.id);
@@ -301,7 +302,10 @@ impl EditorView {
                     this.activate_tab(at, clicked.clone(), cx);
                 }
             }))
-            .map(|element| self.draggable_tab(element, at, index, tab, palette, cx))
+            .map(|element| {
+                let place = (at, index);
+                self.draggable_tab(element, place, tab, title.clone(), palette, cx)
+            })
             .when(after_inactive, |this| this.child(sep))
             .child(icon)
             .child(

@@ -88,6 +88,10 @@ impl ChromiumSession {
         base.min(wait.max(Duration::from_millis(5)))
     }
 
+    pub(super) fn read_title_again_soon(&mut self) {
+        (self.audio.title_dirty, self.last_title_poll) = (true, Some(Instant::now()));
+    }
+
     fn nav_meta_tuple(&self) -> (String, String, bool, bool, bool) {
         (
             self.last_title.clone(),

@@ -11,10 +11,12 @@
 //! The UI reads snapshots and never starts `git` or `gh` itself.
 
 mod branch_hint;
+mod files_on_disk;
 pub mod forge;
 mod git_state;
 mod pr_api;
 mod pr_refresh;
+mod pr_snapshot;
 mod prs;
 mod watch;
 
@@ -24,10 +26,12 @@ use sage_core::error::AppResult;
 use sage_workbench_store::{PullRequestRecord, SettingsStore};
 
 pub use branch_hint::{BranchHint, branch_hint, remote_url};
+pub use files_on_disk::{FileChange, FilesOnDisk};
 pub use forge::{
     ForgeError, ForgeStatus, GhConfig, PrKey, RemoteIdentity, parse_pr_url, parse_remote_url,
 };
 pub use git_state::{ProjectRepoSnapshot, RefreshHold, RefreshReason};
+pub use pr_snapshot::PullRequestsSnapshot;
 pub use watch::WatchDirtyDirs;
 
 /// One verified project root.
@@ -46,6 +50,9 @@ pub enum RepoStateEvent {
     GitChanged {
         project_id: String,
         generation: u64,
+    },
+    GitUnavailable {
+        project_id: String,
     },
     /// Files changed while the watch leaves Git alone.
     FilesChanged {

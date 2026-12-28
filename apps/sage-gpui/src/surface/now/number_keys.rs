@@ -1,4 +1,4 @@
-use gpui::{Context, KeyDownEvent, KeyUpEvent, Keystroke, Window};
+use gpui::{Context, KeyDownEvent, KeyUpEvent, Keystroke, Subscription, Window};
 
 use super::NowPage;
 use super::inbox_card::InboxCard;
@@ -41,14 +41,40 @@ impl NowPage {
 
     pub(super) fn set_numbers(&mut self, on: bool, cx: &mut Context<Self>) {
         self.numbers_off = !on;
+        self.sync_numbers(cx);
+    }
+
+    pub(super) const fn shows_numbers(&self) -> bool {
+        !self.numbers_off && !self.is_composing
+    }
+
+    pub(super) fn sync_numbers(&self, cx: &mut Context<Self>) {
+        let shown = self.shows_numbers();
         if let Some(card) = self.front_card() {
             card.update(cx, |card, cx| {
-                if card.shows_numbers != on {
-                    card.shows_numbers = on;
+                if card.shows_numbers != shown {
+                    card.shows_numbers = shown;
                     cx.notify();
                 }
             });
         }
+    }
+
+    pub(super) fn hide_numbers_while_composing(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> [Subscription; 2] {
+        let message = self.composer_focus(cx);
+        let entered = cx.on_focus_in(&message, window, |page, _, cx| {
+            page.is_composing = true;
+            page.sync_numbers(cx);
+        });
+        let left = cx.on_focus_out(&message, window, |page, _, _, cx| {
+            page.is_composing = false;
+            page.sync_numbers(cx);
+        });
+        [entered, left]
     }
 
     pub(super) fn take_selected(&self, cx: &mut Context<Self>) -> Option<usize> {

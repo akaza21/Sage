@@ -13,7 +13,7 @@ pub use crate::download_github::{
     GitHubReleaseApiMatch, parse_github_release_api_json, parse_sha256_for_asset,
     resolve_latest_github_release,
 };
-use crate::download_http::{DOWNLOAD_OVERALL_TIMEOUT, dl_err, open_allowlisted_stream};
+use crate::download_http::{DOWNLOAD_OVERALL_TIMEOUT, Pieces, dl_err, open_allowlisted_stream};
 pub use crate::download_http::{LspDownloadProgress, LspDownloadSpec, validate_download_url};
 use crate::error::{LspError, Result};
 
@@ -141,7 +141,6 @@ fn stream_allowlisted_download(
     cancel: &Arc<AtomicBool>,
     on_progress: &mut impl FnMut(LspDownloadProgress),
 ) -> Result<()> {
-    let started = Instant::now();
     let (response, _) = open_allowlisted_stream(&spec.url, cancel, DOWNLOAD_OVERALL_TIMEOUT)?;
     let status = response.status().as_u16();
     if status != 200 {
@@ -157,42 +156,41 @@ fn stream_allowlisted_download(
         .and_then(|s| s.parse::<u64>().ok())
         .or(spec.expected_bytes);
 
+    let body = response.into_body().into_reader();
+    save_download(body, spec, part_path, content_len, cancel, on_progress)
+}
+
+pub fn save_download(
+    body: impl Read + Send + 'static,
+    spec: &LspDownloadSpec,
+    part_path: &Path,
+    total_bytes: Option<u64>,
+    cancel: &AtomicBool,
+    on_progress: &mut impl FnMut(LspDownloadProgress),
+) -> Result<()> {
+    let started = Instant::now();
     let mut file = File::create(part_path)?;
-    let mut reader = response.into_body().into_reader();
-    let mut buf = [0u8; 64 * 1024];
+    let pieces = Pieces::of(body)?;
     let mut downloaded = 0u64;
     let mut last_emit = Instant::now() - PROGRESS_INTERVAL;
 
-    loop {
-        if cancel.load(Ordering::Acquire) {
-            return Err(LspError::DownloadCancelled);
-        }
+    while let Some(piece) = pieces.next(cancel)? {
         if started.elapsed() > DOWNLOAD_OVERALL_TIMEOUT {
             return Err(dl_err("download exceeded overall timeout"));
         }
-        let n = reader.read(&mut buf).map_err(|e| {
-            if cancel.load(Ordering::Acquire) {
-                LspError::DownloadCancelled
-            } else {
-                dl_err(format!("network read error: {e}"))
-            }
-        })?;
-        if n == 0 {
-            break;
-        }
-        downloaded = downloaded.saturating_add(n as u64);
+        downloaded = downloaded.saturating_add(piece.len() as u64);
         if downloaded > MAX_DOWNLOAD_BYTES
             || spec.expected_bytes.is_some_and(|exp| downloaded > exp)
         {
             return Err(dl_err("download exceeded expected size limit"));
         }
-        file.write_all(&buf[..n])?;
+        file.write_all(&piece)?;
         if last_emit.elapsed() >= PROGRESS_INTERVAL {
             last_emit = Instant::now();
             on_progress(LspDownloadProgress {
                 stage: "downloading".to_owned(),
                 bytes_downloaded: downloaded,
-                total_bytes: content_len,
+                total_bytes,
                 message: None,
             });
         }

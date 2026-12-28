@@ -12,6 +12,10 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Language tools in the Editor for TypeScript, JavaScript, Rust, Python, Go, JSON and CSS: suggestions, hover, definitions, outline, checks on save, and a Problems panel. Settings > Editor > Languages chooses between Off, Lint only, On demand, and Auto, and installs tools after checking the download.
 - `Ctrl+Space` (`Option+Escape` on macOS), `Trigger Suggest` in the Edit menu, and the command list open code suggestions.
 - Remote hosts via the headless `sage-host` daemon (`apps/sage-host`, `sage-host-protocol`, `sage-host-runtime`, `sage-remote-transport`): connect over SSH (ControlMaster + stdio proxy) or Tailscale Serve (loopback WSS with pairing), manage hosts in Settings > Remote Hosts, switch hosts from Surface, group/filter threads by host when remote hosts are saved, stream credit-bounded remote terminals with reconnect attach, and preview remote localhost servers through a loopback-only SOCKS5 proxy.
+- Ways to connect to a remote computer that need a person work: Sage asks for the password, the passphrase of a key, or a verification code in its own window, and never writes them to disk.
+- Projects on a remote computer can do what only local ones could: commit graph, file history, single changes, stashes, worktrees, merge conflicts, continue and abort, undo commit, pull requests, replace in files, copying and moving files, and comparing two files. What does not work there yet, such as language tools, says so.
+- Threads on a remote computer can be renamed and pinned, change their access and their goal, and stop their background work.
+- "Next Step" and the notch name the computer of a waiting thread.
 - Every row and button of Overview, and of its usage card, can be reached with `Tab`, pressed with `Enter`, and is named for screen readers. Overview scrolls to what the keyboard reaches.
 - MCP servers of Claude Code and Codex in Settings > Harnesses > Configure: each server of the running chat with its state, its tools, and why it failed. Sign in to one or connect it again from there.
 - Change, clear, or reset any shortcut in Settings > Keyboard Shortcuts. It warns when another command already uses the keys, counts at once, and stays after a restart, also when a new command of Sage would use the same keys. Keys that text fields or the system need can't be taken. Voice dictation is a command too and can get a shortcut.
@@ -115,6 +119,83 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Code actions in the Editor apply their change. Before, Sage crashed. The list shows only actions that Sage can run.
+- Accepting a Go completion adds its import. `Ctrl/Cmd`+click opens the definition while the hover card is open. Before, it only moved the cursor.
+- Go to Definition and a click on a problem put the cursor on the name. Before, it was at the start of the line.
+- Error underlines stay in place while you type. Before, they disappeared or jumped.
+- Problems update when files change outside Sage. Before, they stayed old until you opened the file.
+- `Cancel` stops the download of a language server at once and stays when you install it again right away. Before, it could take 20 seconds or disappear.
+- The filtered file list and the `@` list show new files at once. Before, they kept the list they had read first.
+- Search and Replace in files also work in UTF-16 and Western (Windows 1252) files and keep their encoding. Undo of a replace is offered only for files that can still be put back.
+- A file with unsaved text can be renamed and keeps the text. Before, Sage asked you to save first.
+- Files with very long names can be saved. Before, saving failed.
+- Rename and Delete on a folder in the Explorer no longer open or close it, and `Shift+F10` and the menu key open the Explorer's menu and the menu of a commit in the Graph.
+- Open Recent leaves out the folder that is already open and folders that are gone.
+- Sage refuses the same Windows device names in files and in Git. Before, names like `COM0` were treated differently from place to place.
+- An open file that can no longer be read as text says so and offers Save As. An image tab follows its file. Before, both showed the old content without a word.
+- Copy from a very long line gives the text as it is in the file. Before, line breaks were added.
+- Replace All in a file keeps the cursor in its place. Before, it jumped to the start.
+- In a narrow window, `Ctrl/Cmd+J` brings the panel out from behind a docked chat. Before, it closed the panel unseen.
+- Waiting tabs show their folder in projects with several folders, the button for unsaved text finds files on both sides, and a dragged changes tab shows its own name.
+- Continue keeps every commit that still has changes. Before, it could drop one whose message says “is now empty”. It also finishes a revert that has nothing left to change.
+- `Stage All Changes` and `Unstage All Changes` take little longer than Git itself, also for 20,000 files. Before, Sage looked at every file several times.
+- Adding a folder to a project keeps its terminals running. Before, it closed them without a word.
+- `Ctrl+J` puts the cursor in the terminal, also when the terminal takes the place of the chat in a narrow window.
+- `Ctrl+.` says when there are no code actions. Before, nothing happened.
+- Continue says at once when a rebase, cherry-pick or revert was started with commit signing. Before, it failed part way.
+- Source Control follows your own Git ignore file. Before, files you ignore everywhere were listed as new.
+- Commit works in very large repositories and partial clones, and repositories with SHA-256 commit IDs open. Before, both failed.
+- A renamed file that you edited again can be staged, and its later edits can be discarded. Before, both were refused.
+- Long change lists are shared between folders, with conflicts and staged files first. Before, one folder could fill the list.
+- `Ctrl/Cmd+Enter` in Source Control says why a commit did not start. Before, it did nothing.
+- Buttons beside the scrollbar in Source Control take their clicks, and `Tab` shows every action of a changed file.
+- Branches with the same name as a tag can be switched to. Before, that failed.
+- Long pastes reach the terminal whole. Before, a paste over 64 KB was cut off and could leave the terminal stuck.
+- The terminal keeps all lines of long output, up to its 10,000 lines. Before, thousands of lines could be missing in the middle. A command that prints without end no longer freezes Sage.
+- The terminal shows accents that are stored apart from their letter, follows slow scrolling on a touchpad, and passes on `Ctrl+/` and `Ctrl+_`. Find marks stay with their own terminal.
+- On a narrow window, all filters of the Threads page are visible, also with large text and many threads. When they need the room, the buttons beside them move to a second line.
+- Cards on the board show the whole name of the project. A long computer name is shortened first.
+- A result that arrives while the Inbox on Now is full comes next. Before, it went behind all older ones.
+- The line that names a missing answer stands beside the buttons of a question, so they no longer move. On Now, the same notice shows once.
+- Opening or closing "Worked for", a command group or a list of files keeps the row under the pointer. Before, at the end of a chat, a second click could land on something else.
+- `Alt+Left` and `Alt+Right` in the browser go back and forward on the page. Before, they left the chat.
+- `Ctrl/Cmd` with `+`, `-` and `0` zoom the page in the browser.
+- A web address that cannot be reached keeps Sage's error page when you zoom, and a click beside the address goes into the address bar.
+- Back returns to a chat you started from an empty Agent page.
+- A card on the board that is dropped where it cannot go disappears at once.
+- `Escape` clears the search in Settings before it closes Settings. A double click on Peek opens it instead of opening and closing it.
+- The notice after you switch an agent off names the agent and says that its chats keep it.
+- Closing a browser tab that a link opened closes it. Before, a tab with "This site can't be reached" could take its place.
+- `Ctrl+W` closes a browser tab that a link just opened, without a click in the page first.
+- A thread that you stopped is called Interrupted in Threads, Now and the sidebar, and no longer waits in the Inbox for a review.
+- A thread whose last turn ended without an answer says how it ended. Before, Threads and Now showed the answer of an older turn.
+- After saving or closing a comment, `Ask Sage`, `Escape` on a selection, and closing Find in chat, the next letters go into the message box. Before, they were lost.
+- A question with choices and a text field marks what will be sent, in a chat and on Now: your own words take the mark off a choice, and after picking a choice the words stay in the field, dimmed, and are not sent.
+- Now hides the numbers of the answers while you write in its message box, where a number is only text.
+- Archived chats in Settings > Data go by their plain names, as everywhere else.
+- Lines of a list no longer jump to heading size while an answer is written.
+- Very long answers with links, TOML, JSON or HTML in them scroll and type as fast as other long answers.
+- A comment on a very large selection no longer slows down scrolling and typing while its card is open.
+- Live command output in UTF-16 no longer gets extra spaces, and a long answer that holds a zero character appears as steadily as any other.
+- The tooltip of a changed file that Sage cannot open no longer says that the file is outside the project when it is not.
+- Archive works on the only thread of a project too. The project stays, without a thread, and Undo and Restore bring the thread back. Before, a technical message appeared.
+- Threads shows the question an agent asks. Before, some agents only got "Answer the agent's questions".
+- Archived threads are listed newest first.
+- On Now, an answer that goes on after its first line ends with "…". Up next leaves more room for the thread's name, and the agent marks stand in one line.
+- On the Threads board in a window about 1000 wide, the number beside "All" is no longer cut off. A selected row keeps its color under the pointer.
+- When a project, a folder or a thread can't be added because Sage or the project is full, the message says so in plain words and what to do.
+- A message that you write after clearing a waiting one, and taking its picture out last, goes to the end of the queue. Before, it took the place of the cleared one.
+- While an agent works, the button for `/access` and `/permissions` says that the turn must finish first. Before, it promised to run at once.
+- `Show all` stands once on a request card that does not fit, not twice.
+- An agent that is updated within a few seconds after Sage read its version shows the new version. Before, Sage could keep the old one.
+- On Linux, Sage opens under X11 when the Wayland display it was told about does not answer. When no display answers, or the window cannot open because of the graphics driver, it says so in plain words and ends.
+- On Linux and macOS, other users of the computer can no longer open Sage's profile folder and its databases. An existing profile is closed to them at the next start.
+- When Sage cannot start and could not write its log, the message no longer names a log file that is not there.
+- The MCP servers of an agent in Settings > Harnesses > Configure update by themselves when the agent reports a change.
+- Overview says that the Git status could not be checked when a project's folders cannot be read. Before, "Checking Git status…" could stay.
+- `Delete CSV file` in Settings > Passwords goes away when the imported file is no longer where it was.
+- The setup window shows that the voice model is ready as soon as its download ends, and no longer offers to download it again.
+- Trying to open more terminals than allowed shows one message, not a new one each time.
 - A command that prints a zero character, as some Windows programs do, no longer cuts off the agent. The output is shown without it.
 - Opening a chat at the moment its agent starts no longer fails now and then with "durable data is corrupt".
 - When an agent ends before it can take your message, the error quotes what the agent wrote about it, shortened and without secrets. Before, it only said that the agent could not start.
@@ -208,7 +289,13 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A second click on an answer to an agent, such as `Deny`, does nothing. Before, it said `Your answer wasn't sent` although the first click had worked.
 - A picture an agent reads from the project shows once under its turn. Before, it counted as two.
 - Under a turn in which an agent looked at many pictures, the first 16 show and the line says how many there were. Before, about half of them showed, and nothing said that more were left out.
-- A site opened beside a new chat stays there when you send the first message or choose a project for the chat.
+- A site opened beside a new chat stays there when you send the first message or choose a project for the chat, also when it opens while the chat starts, and it comes along when New Chat returns to an empty chat.
+- A web page that keeps itself busy for more than 10 seconds while it loads is shown once it is free, and no longer as a site that can't be reached. The same goes for Back, Forward, and Reload. These show Stop from the first moment, and a second Reload no longer reports a restarted browser.
+- A permission question about a file always names the file, also outside the project. Before, some agents' questions said only "Edit file?".
+- A folded message with several quotes shows a line of each quote, its comment, and what you wrote below them.
+- The Agent level says why a fifth terminal of a project does not open. Shortcuts no longer change what is behind the first setup. An agent you added has the same letter in the chat list and in its chat.
+- A list in a web page opens again when you click it right after closing it.
+- A web page that stays after Back, Forward, or Reload, because nothing new came, shows its next question at once. For 20 seconds Sage answered them unseen.
 - `Save link as…` in the browser always asks where to save, also when Sage is set to save downloads without asking. With asking on, a program you decided to keep asks too.
 - The reason why a message was not sent shows once, above the message box. The pop-up shows only when that chat is not on screen.
 - An OpenCode chat remembers its earlier messages after a restart of Sage. If the conversation was deleted in OpenCode, the chat goes on with a new one and says so.
@@ -322,7 +409,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Removing a project works right after an agent answered in it. Before, Sage asked to try again until the agent's program had ended.
 - Git commands of an agent or another program fail far less often because Sage uses the same repository at that moment ("unable to write symref for HEAD", "index.lock: File exists"). Sage lets them finish first, and Source Control still follows when they never pause.
 - A new branch is created and opened in one step, so nothing is left behind when your changes don't fit on it. Sage reads the repository only before and after its own Git work, and an error shows Git's reason.
-- A stash, branch switch, pull, abort or discard that takes long is no longer stopped half way. Source Control says beside its title that Git is still working, and Sage asks before it quits meanwhile.
+- A stash, branch switch, pull, abort or discard that takes long is no longer stopped half way. Source Control says beside its title at once that Git is working, and Sage asks before it quits meanwhile.
 - A branch picked in the status bar while other Git work runs is no longer dropped without a word. Sage says that Git is still working and to pick it again when that is done.
 - A project whose data cannot be read no longer moves its chats to the Archive when you switch projects, and no longer blocks the next start: Sage stays in the project you had open and lists the others.
 - Opening an older chat that is not in the Inbox no longer jumps to another chat when its project reloads.
@@ -371,13 +458,26 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Branches, commits, and fetches made in a terminal show up in Sage right away, also in a worktree. Before, Linux and macOS, and worktrees on Windows, waited for a file change or for Sage to get the focus.
 - While a remote computer is chosen, the threads of this computer keep their status and still show when one waits for you or finishes.
 - When the connection to a remote computer is cut, the thread list says so at once, no status is left empty, and messages about it are in plain words.
-- Source Control no longer offers Ours, Theirs and Mark as Resolved in a remote project, nor to continue or abort a merge or rebase there, where Sage cannot do it yet. The buttons are dim and say why.
 - A finished thread of a remote computer keeps its new-result dot when the connection is cut, and loses it once you open the thread.
 - Threads of a remote computer whose state could not be read are tried again by themselves, and switching to a remote computer no longer reads all threads of this one again.
 - When a remote computer is connected again, its projects and an open chat that could not load do so by themselves. The new-result dot of a remote thread goes only once its chat has loaded. While the connection is cut, the thread list keeps the last text it knows.
 - The count in the search box, its messages and its answers cover the waiting threads of all computers, whichever one is chosen.
 - An answer still reaches its thread when you choose another computer in the seconds before it is sent. Before, it was lost.
 - Threads of a remote computer are listed as cached when Sage starts without the connection, up to 500 for each computer.
+- A remote computer that could not be reached is tried again by itself, and at once when you come back to Sage. Before, one failure was the end.
+- Sage replaces its helper on a remote computer when it is from another build. While an agent works there, it waits.
+- A changed host key, a missing key file and a computer without a helper are explained in one sentence.
+- Every screen shows a remote computer with the same icon, color and words for connecting, connected, waiting, and failed.
+- Agent sign-in, usage, models, background work, goals and side chats of a remote thread are those of its own computer. Before, some of them asked this one.
+- The access limit of a remote computer is in force before the first message after every connection.
+- Quitting asks about unsaved files of remote projects too.
+- Text you typed for a remote chat is shown after a restart, also before you sign in there, and typing no longer replaces it. Queued messages come back once the computer is connected.
+- Queued messages go out one after the other, also when an answer ends at once. Before, the rest could stay "Queued".
+- The error of a message that could not be sent goes away once the computer is connected again.
+- Lists with projects of the same name also name the computer, and a deleted worktree leaves Projects and the notice about it.
+- Results in `Settings > Remote Hosts` no longer move the page.
+- A chat you open on a remote computer before you sign in stays open after it. Before, the last one used there could take its place.
+- After a wrong password, the next question takes the keyboard at once.
 
 ## [0.1.0] - Initial Architecture Milestone
 

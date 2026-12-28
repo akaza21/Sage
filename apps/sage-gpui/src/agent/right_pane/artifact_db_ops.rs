@@ -66,7 +66,7 @@ impl AgentRightPane {
                 self.focus_tracker.unread_artifacts && !(open && lens == RightPaneLens::Artifacts)
             };
         let was_open = std::mem::replace(&mut self.focus_tracker, now).last_open;
-        let app_in_view = s.overlay.is_none()
+        let app_in_view = !s.is_covered()
             && match mode {
                 WorkbenchWindowMode::Surface => true,
                 WorkbenchWindowMode::Agent => open && matches!(lens, RightPaneLens::Browser(_)),

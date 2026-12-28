@@ -23,7 +23,7 @@ pub use path_filter::search_globs;
 pub use types::{SearchLimitReason, WorkspaceSearchMatch, WorkspaceSearchOutcome};
 
 /// The Search panel's matching flags and path filters.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WorkspaceSearchOptions {
     pub case_sensitive: bool,
     pub whole_word: bool,
@@ -38,7 +38,7 @@ pub struct WorkspaceSearchOptions {
 }
 
 /// What the saved settings leave out of a search.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SearchRules {
     pub use_ignore_files: bool,
     pub files_exclude: Vec<String>,

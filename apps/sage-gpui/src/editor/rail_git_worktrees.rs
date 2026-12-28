@@ -9,7 +9,6 @@ use gpui_component::input::{InputEvent, InputState};
 use sage_git::worktrees::RemovedWorktree;
 
 use crate::runtime::{AGENT_IS_WORKING, ProjectWorktree, WorktreeUsers};
-use crate::state::WorkbenchState;
 use crate::ui::toast;
 
 use super::rail::EditorRail;
@@ -49,7 +48,9 @@ impl WorktreesState {
             };
             match event {
                 InputEvent::Change if *changed == rail.git.worktrees.branch => {
-                    rail.git.suggest_worktree_folder(&root_id, window, cx);
+                    let is_remote = rail.state.read(cx).active_host_id().is_remote();
+                    rail.git
+                        .suggest_worktree_folder(&root_id, is_remote, window, cx);
                 }
                 InputEvent::PressEnter { .. } => {
                     rail.create_worktree(root_id, cx);
@@ -73,14 +74,18 @@ impl WorktreesState {
     }
 }
 
+fn last_part(path: &str) -> &str {
+    let mut parts = path.rsplit(['/', '\\']);
+    parts.find(|part| !part.is_empty()).unwrap_or(path)
+}
+
 impl ProjectWorktree {
     pub(super) fn name(&self) -> String {
         if self.worktree.is_main {
             return "Main folder".into();
         }
         let path = &self.worktree.path;
-        let name = path.file_name().unwrap_or(path.as_os_str());
-        name.to_string_lossy().into_owned()
+        last_part(&path.to_string_lossy()).to_owned()
     }
 }
 
@@ -99,6 +104,7 @@ impl GitRailState {
         &mut self,
         root_id: String,
         branch: &str,
+        is_remote: bool,
         window: &mut Window,
         cx: &mut Context<EditorRail>,
     ) {
@@ -109,7 +115,7 @@ impl GitRailState {
         form.branch.update(cx, |input, cx| {
             input.set_value(branch.to_owned(), window, cx)
         });
-        self.suggest_worktree_folder(&root_id, window, cx);
+        self.suggest_worktree_folder(&root_id, is_remote, window, cx);
         self.repositories_open = true;
         self.ask(root_id, Question::CreateWorktree, cx);
     }
@@ -117,11 +123,12 @@ impl GitRailState {
     fn suggest_worktree_folder(
         &mut self,
         root_id: &str,
+        is_remote: bool,
         window: &mut Window,
         cx: &mut Context<EditorRail>,
     ) {
         let main = self.worktrees(root_id).first();
-        let repository = main.and_then(|main| main.worktree.path.file_name());
+        let repository = main.map(|main| main.worktree.path.to_string_lossy());
         let form = &self.worktrees;
         let branch = form
             .branch
@@ -130,16 +137,27 @@ impl GitRailState {
             .trim()
             .replace(['/', '\\'], "-");
         let typed = form.folder.read(cx).value() != form.suggested_folder;
-        let (Some(repository), Some(home), false) = (repository, std::env::home_dir(), typed)
-        else {
+        let home = if is_remote {
+            Some(PathBuf::from("~"))
+        } else {
+            std::env::home_dir()
+        };
+        let (Some(repository), Some(home), false) = (repository, home, typed) else {
             return;
         };
-        let name = format!("{}-{branch}", repository.to_string_lossy().to_lowercase());
-        let folder = home.join("worktrees").join(name);
+        let name = format!("{}-{branch}", last_part(&repository).to_lowercase());
+        let folder = if is_remote {
+            format!("~/worktrees/{name}")
+        } else {
+            home.join("worktrees")
+                .join(name)
+                .to_string_lossy()
+                .into_owned()
+        };
         self.worktrees.suggested_folder = if branch.is_empty() {
             String::new()
         } else {
-            folder.to_string_lossy().into_owned()
+            folder
         };
         let suggested = self.worktrees.suggested_folder.clone();
         self.worktrees
@@ -219,8 +237,9 @@ impl EditorRail {
             return;
         }
         let (shown_root, created) = (root_id.clone(), PathBuf::from(&folder));
+        let host_id = self.state.read(cx).active_host_id();
         self.run_git(
-            "Create worktree failed",
+            "Could not create the worktree",
             move |runtime, project_id| {
                 runtime
                     .git_add_worktree(project_id, &root_id, &branch, &folder)
@@ -232,14 +251,16 @@ impl EditorRail {
                 rail.git.open_parts.insert(part);
                 rail.load_worktrees(cx);
                 let state = &rail.state;
-                state.update(cx, |state, cx| state.offer_new_worktree(created, cx));
+                state.update(cx, |state, cx| {
+                    state.offer_new_worktree(host_id, created, cx)
+                });
             },
             cx,
         );
     }
 
     pub(super) fn open_worktree(&mut self, shown: &ProjectWorktree, cx: &mut Context<Self>) {
-        self.in_worktree(shown, cx, |_, _, _| {});
+        self.in_worktree(shown, false, cx);
     }
 
     pub(super) fn start_thread_in_worktree(
@@ -247,32 +268,24 @@ impl EditorRail {
         shown: &ProjectWorktree,
         cx: &mut Context<Self>,
     ) {
-        self.in_worktree(shown, cx, |state, project_id, cx| {
-            state.create_chat_in_project(project_id, cx);
-        });
+        self.in_worktree(shown, true, cx);
     }
 
-    fn in_worktree(
-        &mut self,
-        shown: &ProjectWorktree,
-        cx: &mut Context<Self>,
-        then: impl FnOnce(&mut WorkbenchState, &str, &mut Context<WorkbenchState>),
-    ) {
+    fn in_worktree(&mut self, shown: &ProjectWorktree, new_thread: bool, cx: &mut Context<Self>) {
         if shown.worktree.missing {
             let words = format!("The folder of “{}” is gone.", shown.name());
             toast(&self.state, words, true, cx);
             return;
         }
         let roots = self.state.update(cx, |state, cx| {
-            let project_id = match &shown.opens {
-                Some(project_id) => {
-                    state.open_project_folder(project_id, cx);
-                    Some(project_id.clone())
+            if let Some(project_id) = &shown.opens {
+                state.open_project_folder(project_id, cx);
+                if new_thread {
+                    state.create_chat_in_project(project_id, cx);
                 }
-                None => state.open_new_folder(&shown.worktree.path, cx),
-            };
-            if let Some(project_id) = project_id {
-                then(state, &project_id, cx);
+            } else {
+                let host_id = state.active_host_id();
+                state.open_folder_on(host_id, &shown.worktree.path, new_thread, cx);
             }
             let project = state.active_project.iter();
             let roots = project.flat_map(|project| &project.roots);
@@ -301,6 +314,7 @@ impl EditorRail {
             return;
         }
         let state = self.state.read(cx);
+        let host_id = state.active_host_id();
         let files = state.every_editor_tab();
         let files = files.filter_map(|tab| tab.kind.project_resource());
         let users = WorktreeUsers {
@@ -316,8 +330,11 @@ impl EditorRail {
                     let removed = runtime.git_remove_worktree(project_id, &root, &worktree, &users);
                     removed.map(Ok)
                 } else {
-                    let free = runtime.refuse_worktree_in_use(&worktree, &users);
-                    free.map(|()| Err(runtime.unsaved_work_in_worktree(&worktree)))
+                    let free = runtime.refuse_worktree_in_use(project_id, &root, &worktree, &users);
+                    free.and_then(|()| {
+                        runtime.unsaved_work_in_worktree(project_id, &root, &worktree)
+                    })
+                    .map(Err)
                 }
                 .map_err(|err| err.public_message())
             },
@@ -329,6 +346,10 @@ impl EditorRail {
                         rail.git.ask(root_id, question, cx);
                     }
                     Ok(removed) => {
+                        let folder_stays = removed == RemovedWorktree::FilesStay;
+                        rail.state.update(cx, |state, cx| {
+                            state.forget_worktree(host_id, &shown, folder_stays, cx);
+                        });
                         rail.tell_removed_worktree(root_id, shown.worktree.path, removed, cx);
                     }
                 }
@@ -367,10 +388,13 @@ impl EditorRail {
         folder: PathBuf,
         cx: &mut Context<Self>,
     ) {
-        let empty = folder.clone();
+        let (empty, root) = (folder.clone(), root_id.clone());
         self.run_git(
             "The folder can't be deleted",
-            move |runtime, _| Ok(runtime.remove_empty_folder(&empty)),
+            move |runtime, project_id| {
+                let removed = runtime.remove_empty_folder(project_id, &root, &empty);
+                removed.map_err(|error| error.public_message())
+            },
             move |rail, removed, cx| {
                 rail.git.question = None;
                 rail.tell_removed_worktree(root_id, folder, removed, cx);
@@ -392,7 +416,7 @@ impl EditorRail {
         }
         let terminals = self.terminals.read(cx);
         terminals
-            .is_in_folder(&shown.worktree.path, &shown.used_by)
+            .is_in_folder(state.active_host_id(), &shown.worktree.path, &shown.used_by)
             .then(|| "A terminal is open in it. Close it first.".into())
     }
 }

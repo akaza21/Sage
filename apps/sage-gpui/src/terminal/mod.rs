@@ -105,6 +105,7 @@ pub struct TerminalDock {
     pub(super) status: Option<TerminalStatus>,
     viewport_size: GridSize,
     viewport_geom: Rc<Cell<ViewportGeometry>>,
+    scroll_rest: f32,
     pub(super) selecting: bool,
     pub(super) drag_select_pos: Option<Point<Pixels>>,
     pub(super) autoscroll_task: Option<Task<()>>,
@@ -114,6 +115,7 @@ pub struct TerminalDock {
     pub(super) find_input: Entity<InputState>,
     pub(super) find_matches: Vec<TerminalFindMatch>,
     pub(super) find_active_idx: usize,
+    pub(super) found_in: Option<usize>,
     pub(super) find_refresh_pending: bool,
     pub(super) pending_find_focus: bool,
     pub(super) renaming_tab: Option<usize>,
@@ -231,6 +233,7 @@ impl TerminalDock {
                 bounds: Bounds::default(),
                 cell,
             })),
+            scroll_rest: 0.0,
             selecting: false,
             drag_select_pos: None,
             autoscroll_task: None,
@@ -240,6 +243,7 @@ impl TerminalDock {
             find_input,
             find_matches: Vec::new(),
             find_active_idx: 0,
+            found_in: None,
             find_refresh_pending: false,
             pending_find_focus: false,
             renaming_tab: None,
@@ -276,6 +280,7 @@ impl TerminalDock {
     fn follow_state(&mut self, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
         let visible = is_terminal_visible_in_ui(state);
+        let returns_from_chat = state.asks_for_covered_panel();
         let mode = state.window_mode;
         let active_host = state.active_host_id();
         let project = open_project(state);
@@ -298,7 +303,8 @@ impl TerminalDock {
         if let Some((id, folders)) = project {
             let key = HostScoped::new(active_host, id.clone());
             let known = self.known_project_roots.get(&key);
-            if known.is_some_and(|known| *known != folders) {
+            let has_lost_one = |known: &Vec<String>| known.iter().any(|id| !folders.contains(id));
+            if known.is_some_and(has_lost_one) {
                 self.project_authority.reload_host_project(active_host, &id);
                 self.reap_project_sessions(active_host, &id, &runtime);
             }
@@ -326,8 +332,8 @@ impl TerminalDock {
         self.last_mode = mode;
         let terminal_shown = visible && self.terminal_on_top(cx);
         let terminal_was_shown = std::mem::replace(&mut self.terminal_was_shown, terminal_shown);
-        if terminal_shown && (!terminal_was_shown || project_switched) {
-            let focus_after = !project_switched && !self.was_visible;
+        if terminal_shown && (!terminal_was_shown || project_switched || returns_from_chat) {
+            let focus_after = !project_switched && (!self.was_visible || returns_from_chat);
             if can_auto_start {
                 self.auto_start_session(focus_after, cx);
             }
@@ -387,6 +393,9 @@ impl Render for TerminalDock {
         if output_shown && self.output_feed.is_none() {
             self.follow_git_commands(window, cx);
         }
+        if self.find_open && self.found_in != self.active_tab_id() {
+            self.refresh_find_matches(true, cx);
+        }
         self.return_focus_from_closed_menu(window, cx);
         let finds = std::mem::take(&mut self.pending_find_focus);
         let renames = !finds && std::mem::take(&mut self.pending_rename_focus);
@@ -397,7 +406,7 @@ impl Render for TerminalDock {
             Some(self.rename_input.focus_handle(cx))
         } else {
             let is_ready = focuses
-                && self.state.read(cx).overlay.is_none()
+                && !self.state.read(cx).is_covered()
                 && !self.find_open
                 && self.renaming_tab.is_none()
                 && (self.active_shell_is_starting()

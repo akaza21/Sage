@@ -196,6 +196,28 @@ pub fn preprocess_chat_markdown(raw: &str) -> String {
     out
 }
 
+/// A text that is still being written, without a last line of only `-` or `=`. Until more of it
+/// arrives, such a line turns the text above it into a heading.
+pub(super) fn without_unfinished_underline(text: &str) -> &str {
+    let Some((above, last)) = text.rsplit_once('\n') else {
+        return text;
+    };
+    let last = last.trim();
+    let is_underline = !last.is_empty()
+        && ['-', '=']
+            .iter()
+            .any(|mark| last.chars().all(|c| c == *mark));
+    let has_text_above = above
+        .lines()
+        .last()
+        .is_some_and(|line| !line.trim().is_empty());
+    if is_underline && has_text_above {
+        above
+    } else {
+        text
+    }
+}
+
 fn rewrite_nonstandard_task_marker(line: &str) -> Option<String> {
     let trimmed = line.trim_start();
     let indent_len = line.len() - trimmed.len();

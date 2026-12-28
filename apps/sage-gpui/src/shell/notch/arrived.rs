@@ -17,7 +17,7 @@ use crate::ui::{Status, line_width, quiet_button, text_button, words};
 const GIVES_WAY_FIRST: f32 = 10_000.0;
 const TITLE_KEEPS_CHARS: usize = 12;
 const TITLE_KEEPS_PX: f32 = 80.0;
-const PROJECT_KEEPS_CHARS: usize = 6;
+const PROJECT_KEEPS_CHARS: usize = 12;
 const PROJECT_KEEPS_PX: f32 = 72.0;
 const DEVICE_KEEPS_CHARS: usize = 16;
 const DEVICE_MAX_WIDTH: f32 = 180.0;

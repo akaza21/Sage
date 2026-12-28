@@ -13,7 +13,9 @@ pub fn coalesce_runtime_events(mut events: Vec<RuntimeEvent>) -> Vec<RuntimeEven
     events.retain(|ev| match ev {
         RuntimeEvent::Host(env) => host_replaced_by_newer(&env.event)
             .is_none_or(|of| seen_host.insert((env.host_id, discriminant(&env.event), of))),
-        RuntimeEvent::ConnectionChanged => true,
+        RuntimeEvent::ConnectionChanged
+        | RuntimeEvent::ConnectingStep
+        | RuntimeEvent::SignInQuestionsChanged => true,
         RuntimeEvent::Local(ev) => {
             replaced_by_newer(ev).is_none_or(|of| seen_local.insert((discriminant(ev), of)))
         }
@@ -57,6 +59,7 @@ fn host_replaced_by_newer(event: &HostEvent) -> Option<[Option<String>; 2]> {
         HostEvent::Resync
         | HostEvent::HarnessesUpdated
         | HostEvent::CommandsChanged
+        | HostEvent::McpServersChanged
         | HostEvent::PinnedAppsChanged
         | HostEvent::QuotaUpdated(_)
         | HostEvent::RemotePortsChanged { .. } => Some([None, None]),
@@ -102,6 +105,7 @@ fn replaced_by_newer(event: &BackendEvent) -> Option<[Option<String>; 2]> {
         BackendEvent::Resync
         | BackendEvent::HarnessesUpdated
         | BackendEvent::CommandsChanged
+        | BackendEvent::McpServersChanged
         | BackendEvent::PinnedAppsChanged
         | BackendEvent::QuotaUpdated(_)
         | BackendEvent::VoiceProgress(_) => Some([None, None]),

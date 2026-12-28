@@ -117,7 +117,7 @@ pub(super) fn render_model_popover(
             .then(|| s.host_display_name(&s.active_host_id()));
         models_sec = models_sec.child(render_model_empty_state(
             selected_harness,
-            s.models_fetch_tasks.contains_key(hid_cur),
+            s.is_fetching_models(hid_cur),
             slot_tag,
             (!ctx.is_chosen_harness).then_some(ctx.chat_key),
             remote_host.as_deref(),

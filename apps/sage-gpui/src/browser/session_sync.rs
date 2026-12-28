@@ -314,6 +314,16 @@ impl BrowserPane {
 
     pub(super) fn apply_live_frame(&mut self, mut frame: LiveFrame, cx: &mut Context<Self>) {
         self.opening_seq = None;
+        if frame.same_document && self.nav.navigation_id != Some(self.nav_seq) {
+            self.nav.loading = false;
+        }
+        let explains_error =
+            matches!(&self.surface, EngineSurface::Error(error) if error.url == frame.url);
+        if frame.is_error_page && explains_error {
+            self.nav.loading = false;
+            cx.notify();
+            return;
+        }
         if let Some(prev) = &self.last_live_frame {
             // W50-P2-2: a top-frame navigation generation bump is always a document change even
             // when the destination runs `history.replaceState` / `#hash` before the next frame.

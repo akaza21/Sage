@@ -93,7 +93,7 @@ impl WorkbenchState {
             cx.notify();
             return Err(msg);
         };
-        self.apply_auto_pin_if_enabled(&project_id, &chat_id);
+        self.apply_auto_pin_async(&project_id, &chat_id, cx);
         let attachments = self.as_attachments(&queued.images);
         self.pending_sends.insert(
             chat_id.clone(),
@@ -188,6 +188,15 @@ impl WorkbenchState {
             .is_ok()
         {
             self.remove_queued_prompt(chat_id, front.id, cx);
+        }
+    }
+
+    pub(super) fn send_next_queued(&mut self, chat_id: &str, cx: &mut Context<Self>) {
+        if self.chat_pages.contains_key(chat_id) {
+            self.drain_queued_prompt_if_idle(chat_id, cx);
+        } else if let Some(thread) = self.thread_of_chat(chat_id) {
+            let project_id = thread.thread.project_id.clone();
+            self.drain_background_queued_chat(&project_id, chat_id, cx);
         }
     }
 

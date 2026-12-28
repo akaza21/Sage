@@ -13,7 +13,11 @@ mod host_router_acp;
 mod host_router_artifacts;
 mod host_router_chats;
 mod host_router_git;
+mod host_router_project;
+mod host_router_pull_requests;
+mod host_router_replace;
 mod host_router_repo;
+mod host_router_session;
 mod host_router_threads;
 mod host_router_turns;
 mod host_router_workspace;
@@ -22,7 +26,9 @@ mod lsp;
 mod passwords;
 mod preferences;
 mod project_switch;
+mod remote_answers;
 mod remote_hosts;
+mod unsaved_copies;
 mod voice;
 mod workspace;
 
@@ -63,9 +69,10 @@ pub use self::passwords::{
     exact_autofill_origin, probe_external_vault_clis,
 };
 pub use self::preferences::default_os_sage_profile_dir;
-pub(crate) use self::remote_hosts::transport::read_error;
+pub(crate) use self::remote_hosts::transport::{NOT_CONNECTED, read_error};
 pub use self::remote_hosts::{
-    HostTestOutcome, friendly_connect_error, to_store_arch, to_store_os, to_wire_route,
+    HostTestOutcome, SignInQuestion, friendly_connect_error, to_store_arch, to_store_os,
+    to_wire_route,
 };
 pub use self::voice::VoiceProgressDto;
 #[cfg(windows)]
@@ -75,10 +82,10 @@ pub use sage_core::artifacts::{
     CreateArtifactInput,
 };
 pub use sage_host_runtime::{
-    AGENT_IS_WORKING, ChatTurn, EffortSelection, FileQuery, HarnessSignInAction,
-    MAX_EXPLORER_ENTRIES, MAX_GIT_CHANGES, MAX_SEARCH_MATCHES, ModelSelection, Picture,
-    ReplaceReport, ReplacedFile, SaveFirst, SearchHit, SendPromptRequest, SessionReusePlan,
-    SlashCommandEntry, SteerTurnRequest, VerifiedHarnessBinary, WorktreeUsers,
+    AGENT_IS_WORKING, CHANGED_SINCE_READ, ChatTurn, EffortSelection, FileQuery,
+    HarnessSignInAction, MAX_EXPLORER_ENTRIES, MAX_GIT_CHANGES, MAX_SEARCH_MATCHES, ModelSelection,
+    Picture, ReplaceReport, ReplacedFile, SaveFirst, SearchHit, SendPromptRequest,
+    SessionReusePlan, SlashCommandEntry, SteerTurnRequest, VerifiedHarnessBinary, WorktreeUsers,
     build_command_prompt, next_file_search, plan_session_reuse, same_binding, select_effort_option,
     select_model_option, validate_safe_svg_bytes,
 };
@@ -112,6 +119,7 @@ pub enum BackendEvent {
         models: Vec<ModelOption>,
     },
     CommandsChanged,
+    McpServersChanged,
     PinnedAppsChanged,
     RepoStateChanged {
         project_id: Option<String>,
@@ -158,6 +166,8 @@ pub enum BackendEvent {
 pub enum RuntimeEvent {
     Host(HostEventEnvelope),
     ConnectionChanged,
+    ConnectingStep,
+    SignInQuestionsChanged,
     Local(BackendEvent),
 }
 
@@ -171,6 +181,8 @@ struct RuntimeInner {
     backend: Arc<InProcessHostBackend>,
     pub(super) host_manager: Arc<HostManager>,
     pub(super) remote_hosts: remote_hosts::RemoteHostClientState,
+    remote_pull_requests: host_router_pull_requests::RemotePullRequests,
+    remote_sends: Mutex<Vec<String>>,
     attachment_names: attachment_names::ProfileAttachmentNames,
     passwords: sage_browser::PasswordsState,
     browsing_history: sage_browser::BrowsingHistory,
@@ -218,6 +230,7 @@ impl BackendRuntime {
             engine.settings(),
             &engine.tokio_handle(),
             &runtime_events,
+            engine.repo_state().subscribe_files(),
         );
 
         let bridge = engine.tokio_handle().spawn({
@@ -246,7 +259,7 @@ impl BackendRuntime {
 
         let host_manager = Arc::new(HostManager::new());
         remote_hosts::hydrate_host_manager(engine.settings(), &host_manager);
-        let remote_hosts = remote_hosts::RemoteHostClientState::new();
+        let remote_hosts = remote_hosts::RemoteHostClientState::new(runtime_events.clone());
 
         Ok(Self {
             inner: Arc::new(RuntimeInner {
@@ -254,6 +267,8 @@ impl BackendRuntime {
                 backend,
                 host_manager,
                 remote_hosts,
+                remote_pull_requests: Default::default(),
+                remote_sends: Mutex::default(),
                 attachment_names,
                 passwords,
                 browsing_history,

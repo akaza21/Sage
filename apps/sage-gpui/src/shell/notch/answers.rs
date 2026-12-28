@@ -77,14 +77,15 @@ impl Notch {
     }
 
     pub(super) fn open_in_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((request, _)) = &self.layer.request else {
+        let Some((request, card)) = &self.layer.request else {
             return;
         };
+        let host = card.host_id;
         let project = request.item.project_id.as_str().to_owned();
         let chat = request.item.chat_id.as_str().to_owned();
         self.close(window, cx);
         self.state.update(cx, |state, cx| {
-            state.open_chat_in_agent(&project, chat, cx);
+            state.open_chat_of_host(host, &project, chat, cx);
         });
     }
 

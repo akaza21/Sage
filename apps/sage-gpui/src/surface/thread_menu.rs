@@ -237,7 +237,13 @@ impl ThreadMenu {
                 set_step(&step, Step::Commands, cx);
             });
         let list = v_flex().child(back).child(menu_separator(&palette));
-        if snap.projects.is_empty() {
+        let host_id = snap.host_id_for_chat(&self.thread.thread_id);
+        let list = list.children(host_id.is_remote().then(|| {
+            let computer = snap.host_display_name(&host_id);
+            menu_caption(format!("Only projects on {computer}"), &palette)
+        }));
+        let projects = snap.projects_on(host_id);
+        if projects.is_empty() {
             let (state, close) = (self.state.clone(), self.close.clone());
             return list
                 .child(menu_caption("No projects yet.", &palette))
@@ -251,7 +257,7 @@ impl ThreadMenu {
                         }),
                 );
         }
-        let projects = snap.projects.iter().take(MAX_PROJECTS).enumerate();
+        let projects = projects.iter().take(MAX_PROJECTS).enumerate();
         let projects = projects.map(|(order, project)| {
             let is_here = project.id == self.thread.project_id;
             let row = MenuRow::new(format!("threads-move-{}", project.id), project.name.clone())

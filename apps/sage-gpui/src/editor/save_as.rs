@@ -1,5 +1,5 @@
 use gpui::{AppContext as _, AsyncApp, Context, WeakEntity};
-use sage_core::error::AppResult;
+use sage_core::error::{AppError, AppResult};
 use sage_domain::editor::BufferRebaseRequest;
 use sage_domain::resource::ResourceRef;
 
@@ -46,6 +46,13 @@ impl CodeDocument {
         }) else {
             return Ok(None);
         };
+        if runtime.host_for_project(&project_id).is_remote() {
+            return Err(AppError::InvalidRequest(
+                "a file on another computer can't get a new name here yet. Create the file in \
+                 Explorer, then paste the text into it."
+                    .into(),
+            ));
+        }
         let window = cx.update(|cx| cx.active_window());
         let owner = window.and_then(|window| {
             let owner = window.update(cx, |_, window, _| extract_win32_hwnd(window));

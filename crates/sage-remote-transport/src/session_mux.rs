@@ -4,8 +4,11 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use sage_core::sync::lock;
 use sage_host_protocol::event::SequencedHostEvent;
-use sage_host_protocol::frame::{HostCapabilities, MAX_IN_FLIGHT_RPCS, RpcLane, WireFrame};
+use sage_host_protocol::frame::{
+    CONNECTION_LOST, HostCapabilities, MAX_IN_FLIGHT_RPCS, RpcLane, WireFrame,
+};
 use sage_host_protocol::id::{HostId, HostInstanceId};
 use sage_host_protocol::route::HostConnectionState;
 use sage_host_protocol::rpc::{HostRequest, HostResponse, HostRpcError};
@@ -26,10 +29,10 @@ pub use crate::session_wire::SessionConfig;
 const CONTROL_RPC_DEADLINE: Duration = Duration::from_secs(30);
 const REPLY_RPC_DEADLINE: Duration = Duration::from_secs(30);
 const DATA_RPC_DEADLINE: Duration = Duration::from_secs(60);
-const LONG_GIT_RPC_DEADLINE: Duration = Duration::from_secs(600);
+const LONG_RPC_DEADLINE: Duration = Duration::from_secs(600);
 
 fn rpc_deadline(lane: RpcLane, req: &HostRequest) -> Duration {
-    use sage_host_protocol::rpc::GitOpRequest;
+    use sage_host_protocol::rpc::{GitOpRequest, SessionOpRequest};
     if matches!(
         req,
         HostRequest::GitOp(
@@ -39,9 +42,15 @@ fn rpc_deadline(lane: RpcLane, req: &HostRequest) -> Duration {
                 | GitOpRequest::Push { .. }
                 | GitOpRequest::Sync { .. }
                 | GitOpRequest::Commit { .. }
-        )
+        ) | HostRequest::SessionOp(SessionOpRequest::StartHarnessSignIn { .. })
+            | HostRequest::RemoveProject { .. }
     ) {
-        return LONG_GIT_RPC_DEADLINE;
+        return LONG_RPC_DEADLINE;
+    }
+    if let HostRequest::GitOp(GitOpRequest::Repository { action, .. }) = req
+        && action.changes_repository()
+    {
+        return LONG_RPC_DEADLINE;
     }
     match lane {
         RpcLane::Control => CONTROL_RPC_DEADLINE,
@@ -179,6 +188,10 @@ impl RemoteHostSession {
         self.inner.daemon_owned_by_us.load(Ordering::Acquire)
     }
 
+    pub fn reconnect_now(&self) {
+        self.inner.reconnect_now.notify_waiters();
+    }
+
     pub fn notify_system_wake(&self) {
         self.inner.wake_notify.notify_one();
         self.inner.reconnect_now.notify_waiters();
@@ -225,7 +238,7 @@ impl RemoteHostSession {
         }
         self.inner
             .disconnect_and_fail_in_flight(&HostRpcError::Disconnected {
-                message: "session shut down".into(),
+                message: CONNECTION_LOST.into(),
             });
     }
 }
@@ -259,6 +272,9 @@ impl HostBackend for RemoteHostSession {
         req: HostRequest,
     ) -> HostBackendFuture<'a, Result<HostResponse, HostRpcError>> {
         Box::pin(async move {
+            if let HostRequest::SetMaxAccessMode { max_access_mode } = &req {
+                *lock(&self.inner.access_limit) = max_access_mode.is_some().then(|| req.clone());
+            }
             let senders = self
                 .inner
                 .senders

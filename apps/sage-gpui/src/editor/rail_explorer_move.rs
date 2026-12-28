@@ -2,8 +2,9 @@ use std::time::Duration;
 
 use gpui::{Context, DragMoveEvent, MouseButton, MouseMoveEvent, PlatformInput, Window, point, px};
 use sage_domain::resource::ResourceRef;
+use sage_host_protocol::id::RemotePath;
 
-use crate::file_actions::full_path;
+use crate::file_actions::{full_path, with_remote_full_path};
 use crate::state::Comparison;
 use crate::ui::toast;
 
@@ -35,10 +36,26 @@ pub(super) fn top_folder(root_id: &str) -> ResourceRef {
 
 impl EditorRail {
     pub(super) fn compare_with_selected(&mut self, file: &ResourceRef, cx: &mut Context<Self>) {
-        if let Some((project_id, _)) = project_and_runtime(&self.state, cx)
-            && let Some(original) = &self.explorer.file_to_compare
-            && let Some(original) = full_path(&self.state, &project_id, original, cx)
-        {
+        let Some((project_id, _)) = project_and_runtime(&self.state, cx) else {
+            return;
+        };
+        let Some(original) = &self.explorer.file_to_compare else {
+            return;
+        };
+        let host_id = self.state.read(cx).active_host_id();
+        if host_id.is_remote() {
+            let (state, file) = (self.state.clone(), file.clone());
+            let project = project_id.clone();
+            with_remote_full_path(&self.state, &project, original, cx, move |path, cx| {
+                state.update(cx, |state, cx| match RemotePath::new(path) {
+                    Ok(path) => {
+                        let compared = Some(Comparison::remote_file(host_id, path));
+                        state.open_changes_tab(project_id, file, compared, cx);
+                    }
+                    Err(error) => state.push_toast(error.to_string(), true),
+                });
+            });
+        } else if let Some(original) = full_path(&self.state, &project_id, original, cx) {
             let compared = Some(Comparison::File(original));
             self.state.update(cx, |state, cx| {
                 state.open_changes_tab(project_id, file.clone(), compared, cx);

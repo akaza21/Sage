@@ -1,6 +1,6 @@
 //! Stage, unstage and discard files; a discard refuses files with unsaved text.
 
-use std::io::{Error, ErrorKind};
+use std::io::ErrorKind;
 
 use gpui::Context;
 use sage_core::error::AppError;
@@ -14,7 +14,7 @@ use super::rail::EditorRail;
 use super::rail_git::{is_list_cut, repository};
 use super::rail_git_questions::Question;
 
-const CHANGE_FAILED: &str = "Git action failed";
+const CHANGE_FAILED: &str = "Could not change the files in Git";
 
 impl EditorRail {
     pub(super) fn change_files(
@@ -112,7 +112,7 @@ impl EditorRail {
         }
         let trashed = new.clone();
         self.run_git(
-            "Discard failed",
+            "Could not discard the changes",
             move |runtime, project_id| {
                 let left_out = if changed.is_empty() {
                     0
@@ -126,19 +126,13 @@ impl EditorRail {
                         )
                         .map_err(|err| err.public_message())?
                 };
-                let is_missing = |err: &Error| err.kind() == ErrorKind::NotFound;
-                let is_gone = |file: &ResourceRef| {
-                    let root = runtime.project_root_path(project_id, &file.root_id);
-                    root.is_some_and(|root| {
-                        let entry = root.join(&file.relative_path).symlink_metadata();
-                        entry.is_err_and(|err| is_missing(&err))
-                    })
-                };
                 let mut moved = Vec::new();
                 for file in new {
                     match runtime.trash_workspace_resource(project_id, &file, false) {
                         Ok(()) => moved.push(file.relative_path),
-                        Err(AppError::Io(err)) if is_missing(&err) && is_gone(&file) => {}
+                        Err(AppError::Io(err))
+                            if err.kind() == ErrorKind::NotFound
+                                && runtime.is_resource_gone(project_id, &file) => {}
                         Err(err) => return Err(err.public_message()),
                     }
                 }

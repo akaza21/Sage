@@ -4,8 +4,10 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::Duration;
 
+use sage_host_protocol::frame::HelperInTheWay;
 use sage_host_protocol::route::{BootstrapStage, HostConnectError, SshTarget};
 use sage_process::process_tree::ProcessTree;
 #[cfg(unix)]
@@ -19,6 +21,7 @@ use uuid::Uuid;
 use crate::TransportError;
 use crate::askpass::AskpassBroker;
 use crate::bootstrap::{RemoteBootstrapExecutor, RemoteExecFuture};
+use crate::sign_in::{SignInPrompts, free_while_asking, unless_cancelled, within};
 #[cfg(unix)]
 use crate::ssh_argv::build_control_exit_args;
 use crate::ssh_argv::{
@@ -27,7 +30,9 @@ use crate::ssh_argv::{
     validate_ssh_target,
 };
 use crate::ssh_control_dir::default_control_dir;
-use crate::ssh_wire::{StderrCapture, read_async_capped, wait_for_connect_ready};
+use crate::ssh_wire::{
+    StderrCapture, concise_ssh_stderr, read_async_capped, wait_for_connect_ready,
+};
 
 pub use crate::ssh_control_dir::{
     MAX_CONTROL_SOCKET_PATH_BYTES, ensure_secure_control_dir, make_control_socket_path,
@@ -56,52 +61,100 @@ pub struct SshControlMaster {
     control_path: PathBuf,
     master: Option<Child>,
     tree: Option<ProcessTree>,
+    sign_in: Option<SignIn>,
     _askpass: Option<AskpassBroker>,
+}
+
+struct SignIn {
+    prompts: Arc<SignInPrompts>,
+    helper: PathBuf,
+}
+
+impl SignIn {
+    async fn attach(&self, cmd: &mut Command) -> Result<AskpassBroker, TransportError> {
+        let broker = self.prompts.broker().await?;
+        cmd.envs(broker.child_env(&self.helper));
+        Ok(broker)
+    }
 }
 
 impl SshControlMaster {
     pub async fn connect(
         target: SshTarget,
         options: ControlMasterOptions,
-        askpass: Option<AskpassBroker>,
+        prompts: Option<Arc<SignInPrompts>>,
         current_exe: Option<&Path>,
         notice_tx: Option<tokio::sync::mpsc::Sender<String>>,
     ) -> Result<Self, TransportError> {
         validate_ssh_target(&target)?;
-        let _dial_permit = SSH_DIAL_SEMAPHORE
+        let permit = SSH_DIAL_SEMAPHORE
             .acquire()
             .await
             .map_err(|_| TransportError::Closed)?;
+        let sign_in = prompts.zip(current_exe).map(|(prompts, exe)| SignIn {
+            prompts,
+            helper: exe.to_owned(),
+        });
+        let options = ControlMasterOptions {
+            use_askpass: sign_in.is_some(),
+            ..options
+        };
+        let prompts = sign_in.as_ref().map(|sign_in| &sign_in.prompts);
+        let dial = Self::dial(&target, options, sign_in.as_ref(), notice_tx);
+        let dialed = free_while_asking(prompts, permit, dial).await;
+        let (control_path, running, askpass) = dialed
+            .map_err(|err| unless_cancelled(prompts, err))
+            .inspect_err(|err| {
+                if let TransportError::Connect(refused) = err
+                    && refused.is_refused_sign_in()
+                    && let Some(prompts) = prompts
+                {
+                    prompts.forget_answers();
+                }
+            })?;
+        let (master, tree) = running.unzip();
 
+        Ok(Self {
+            target,
+            options,
+            control_path,
+            master,
+            tree,
+            sign_in,
+            _askpass: askpass,
+        })
+    }
+
+    async fn dial(
+        target: &SshTarget,
+        options: ControlMasterOptions,
+        sign_in: Option<&SignIn>,
+        notice_tx: Option<tokio::sync::mpsc::Sender<String>>,
+    ) -> Result<(PathBuf, Option<(Child, ProcessTree)>, Option<AskpassBroker>), TransportError>
+    {
         let use_control_master = supports_control_master();
         let control_path = if use_control_master {
             let dir = default_control_dir()?;
-            make_control_socket_path(&dir, &target, Uuid::new_v4())?
+            make_control_socket_path(&dir, target, Uuid::new_v4())?
         } else {
             PathBuf::new()
         };
-        let has_askpass_env = askpass.is_some() && current_exe.is_some();
-        let connect_options = if has_askpass_env {
-            options
-        } else {
-            options.batch_only()
-        };
         let args = if use_control_master {
-            build_control_master_args(&target, &control_path, connect_options)?
+            build_control_master_args(target, &control_path, options)?
         } else {
-            build_direct_ssh_args(&target, connect_options, &["echo", "ok"])?
+            build_direct_ssh_args(target, options, &["echo", "ok"])?
         };
 
         let mut cmd = Command::new(ssh_program_name());
         cmd.args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        if let (Some(broker), Some(exe)) = (askpass.as_ref(), current_exe) {
-            for (k, v) in broker.child_env(exe) {
-                cmd.env(k, v);
-            }
-        }
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let askpass = match sign_in {
+            Some(sign_in) => Some(sign_in.attach(&mut cmd).await?),
+            None => None,
+        };
 
         let mut child = spawn_suspended_tokio(&mut cmd)?;
         let tree = ProcessTree::contain(&child)?;
@@ -120,23 +173,14 @@ impl SshControlMaster {
             &control_path,
             use_control_master,
             wait_deadline,
+            sign_in.map(|sign_in| &sign_in.prompts),
         )
         .await?;
-
-        let (master, tree) = if child_exited {
-            (None, None)
-        } else {
-            (Some(child), Some(tree))
-        };
-
-        Ok(Self {
-            target,
-            options,
+        Ok((
             control_path,
-            master,
-            tree,
-            _askpass: askpass,
-        })
+            (!child_exited).then_some((child, tree)),
+            askpass,
+        ))
     }
 
     pub fn target(&self) -> &SshTarget {
@@ -147,15 +191,33 @@ impl SshControlMaster {
         &self.control_path
     }
 
-    fn build_child_or_direct_args(
+    async fn child_command(
         &self,
         remote_args: &[&str],
-    ) -> Result<Vec<std::ffi::OsString>, TransportError> {
+    ) -> Result<(Command, Option<AskpassBroker>), TransportError> {
+        let mut cmd = Command::new(ssh_program_name());
+        cmd.stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
         if supports_control_master() {
-            build_control_child_args(&self.target, &self.control_path, remote_args)
-        } else {
-            build_direct_child_ssh_args(&self.target, self.options, false, remote_args)
+            cmd.args(build_control_child_args(
+                &self.target,
+                &self.control_path,
+                remote_args,
+            )?);
+            return Ok((cmd, None));
         }
+        let askpass = match &self.sign_in {
+            Some(sign_in) => Some(sign_in.attach(&mut cmd).await?),
+            None => None,
+        };
+        cmd.args(build_direct_child_ssh_args(
+            &self.target,
+            self.options,
+            askpass.is_some(),
+            remote_args,
+        )?);
+        Ok((cmd, askpass))
     }
 
     pub async fn spawn_stdio_proxy(
@@ -174,12 +236,7 @@ impl SshControlMaster {
             remote_args.push("--idle-exit-secs");
             remote_args.push(secs);
         }
-        let args = self.build_child_or_direct_args(&remote_args)?;
-        let mut cmd = Command::new(ssh_program_name());
-        cmd.args(&args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        let (mut cmd, askpass) = self.child_command(&remote_args).await?;
 
         let mut child = spawn_suspended_tokio(&mut cmd)?;
         let tree = ProcessTree::contain(&child)?;
@@ -194,6 +251,7 @@ impl SshControlMaster {
             tree,
             stdin,
             stdout,
+            askpass,
         })
     }
 
@@ -212,12 +270,7 @@ impl SshControlMaster {
         } else {
             vec!["sh", "-s"]
         };
-        let args = self.build_child_or_direct_args(&remote_cmd)?;
-        let mut cmd = Command::new(ssh_program_name());
-        cmd.args(&args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        let (mut cmd, _askpass) = self.child_command(&remote_cmd).await?;
         let mut child = spawn_suspended_tokio(&mut cmd)?;
         let tree = ProcessTree::contain(&child)?;
 
@@ -249,11 +302,11 @@ impl SshControlMaster {
         } else {
             SSH_EXEC_TIMEOUT
         };
-        let status = tokio::time::timeout(timeout, child.wait())
+        let prompts = self.sign_in.as_ref().map(|sign_in| &sign_in.prompts);
+        let status = within(prompts, timeout, child.wait())
             .await
-            .map_err(|_| {
+            .inspect_err(|_| {
                 let _ = tree.terminate();
-                TransportError::Timeout
             })??;
         tree.mark_root_reaped();
         if let Some(writer) = stdin_writer {
@@ -262,13 +315,19 @@ impl SshControlMaster {
         let out_bytes = out_task.await.map_err(|_| TransportError::Closed)??;
         let err_bytes = err_task.await.map_err(|_| TransportError::Closed)??;
         let err_str = String::from_utf8_lossy(&err_bytes).into_owned();
-        if let Some(auth_err) = classify_ssh_stderr(status.code(), &err_str) {
-            return Err(TransportError::Connect(auth_err));
+        if status.code() == Some(255) {
+            let err = classify_ssh_stderr(status.code(), &err_str).unwrap_or_else(|| {
+                HostConnectError::Transport(concise_ssh_stderr(&err_str, status))
+            });
+            return Err(unless_cancelled(prompts, TransportError::Connect(err)));
         }
         if status.code() == Some(42) {
             return Err(TransportError::Connect(
                 HostConnectError::BinaryVerifyFailed,
             ));
+        }
+        if let Some(in_the_way) = status.code().and_then(HelperInTheWay::from_exit_code) {
+            return Err(in_the_way.into());
         }
         if !status.success() {
             return Err(TransportError::Bootstrap {

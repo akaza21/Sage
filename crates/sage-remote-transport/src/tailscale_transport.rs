@@ -8,7 +8,8 @@ use futures_util::{
     stream::{SplitSink, SplitStream},
 };
 use sage_host_protocol::codec::{
-    CodecError, FramePartAssembler, decode_frame_bytes, split_frame_parts, validate_frame_len,
+    CodecError, FramePartAssembler, decode_frame_bytes, encode_frame, split_frame_parts,
+    validate_frame_len,
 };
 use sage_host_protocol::frame::{MAX_UPLOAD_FRAME_BYTES, SOCKET_FRAME_PART_BYTES, WireFrame};
 use sage_host_protocol::id::{HostInstanceId, RemoteArch, RemoteOsKind};
@@ -321,17 +322,7 @@ impl TailscaleWssWriter {
         frame: &WireFrame,
         allow_48k_parts: bool,
     ) -> Result<(), TransportError> {
-        let json = serde_json::to_string(frame).map_err(|e| CodecError::Serialization {
-            message: e.to_string(),
-        })?;
-        let max_bytes = frame.max_frame_bytes();
-        if json.len() > max_bytes {
-            return Err(CodecError::FrameTooLarge {
-                len: json.len(),
-                max_bytes,
-            }
-            .into());
-        }
+        let json = encode_frame(frame)?;
         if allow_48k_parts && json.len() > SOCKET_FRAME_PART_BYTES {
             for part in split_frame_parts(&json)? {
                 let text = String::from_utf8(part).map_err(|_| CodecError::InvalidUtf8)?;

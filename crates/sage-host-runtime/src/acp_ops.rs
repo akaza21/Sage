@@ -136,7 +136,7 @@ impl LocalHostEngine {
                         engine.emit(HostEvent::SendFailed {
                             chat_id: req.chat_id.clone(),
                             prompt: req.prompt_text.clone(),
-                            error: format!("Send failed: {}", err.public_message()),
+                            error: format!("Could not send: {}", err.public_message()),
                         });
                     }
                     Err(err) => tracing::warn!(%err, "send ended early"),

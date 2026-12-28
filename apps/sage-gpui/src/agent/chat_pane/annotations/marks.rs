@@ -12,7 +12,7 @@ use gpui_component::{ActiveTheme as _, v_flex};
 use sage_core::text::clip_utf8;
 
 use super::quote_places::{QuotePlace, is_free, places_in_parts, quote_places};
-use crate::state::{CitationSource, ComposerCitationMeta, WorkbenchState};
+use crate::state::{CitationSource, WorkbenchState};
 use crate::theme::ui_px;
 
 const MARK_LINK: &str = "](sage-annotation:";
@@ -54,7 +54,7 @@ fn blocks_in(span: &str) -> Vec<String> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AnnotationMark {
     pub id: String,
-    pub quote: String,
+    pub quote: Arc<String>,
     pub comment: String,
     pub footer: String,
     pub occurrence: usize,
@@ -66,13 +66,19 @@ impl AnnotationMark {
     pub fn pending(quote: String, occurrence: usize) -> Self {
         Self {
             id: PENDING_MARK.to_owned(),
-            quote,
+            quote: Arc::new(quote),
             comment: "Adding comment…".to_owned(),
             footer: "Selected text".to_owned(),
             occurrence,
             spans_parts: false,
         }
     }
+}
+
+/// The mark of a comment that is being written, and the blocks it is in.
+pub struct PendingMark {
+    pub block: String,
+    pub mark: AnnotationMark,
 }
 
 pub type AnnotationMarkClick = Arc<dyn Fn(&str, &mut Window, &mut App) + Send + Sync>;
@@ -96,7 +102,7 @@ impl ScopedAnnotationMarks {
     pub fn for_transcript(
         state: &WorkbenchState,
         chat_key: &str,
-        pending: Option<&ComposerCitationMeta>,
+        pending: Option<&PendingMark>,
         on_click: AnnotationMarkClick,
     ) -> Option<Self> {
         let mut grouped: HashMap<String, Vec<AnnotationMark>> = HashMap::new();
@@ -121,7 +127,7 @@ impl ScopedAnnotationMarks {
                 let comment = comment.filter(|c| !c.is_empty());
                 let mark = AnnotationMark {
                     id: chip.id.clone(),
-                    quote: cited.quote.clone(),
+                    quote: Arc::new(cited.quote.clone()),
                     comment: comment.unwrap_or("Quoted in composer").to_owned(),
                     footer: "Citation · Click to edit".to_owned(),
                     occurrence: cited.occurrence,
@@ -130,11 +136,8 @@ impl ScopedAnnotationMarks {
                 add(block, mark);
             }
         }
-        if let Some(pending) = pending
-            && let Some(block) = &pending.message_id
-        {
-            let mark = AnnotationMark::pending(pending.quote.clone(), pending.occurrence);
-            add(block, mark);
+        if let Some(PendingMark { block, mark }) = pending {
+            add(block, mark.clone());
         }
         let marked = |(block, marks): (String, _)| {
             let (marks, on_click) = (Arc::new(marks), Arc::clone(&on_click));

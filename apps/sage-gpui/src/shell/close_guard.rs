@@ -69,10 +69,13 @@ pub(crate) fn hide_window_to_tray(window: &Window, active_turns: usize, cx: &App
     hide_native_window(extract_window_hwnd(window));
 }
 
-fn quit(window: &Window, cx: &App) {
+fn quit(state: &Entity<WorkbenchState>, window: &Window, cx: &mut App) {
     let hwnd = extract_window_hwnd(window);
+    state.update(cx, WorkbenchState::start_quitting);
+    let state = state.clone();
     cx.spawn(async move |cx| {
         hide_native_window_at_once(hwnd);
+        WorkbenchState::finish_last_work(&state, cx).await;
         cx.update(|cx| cx.quit());
     })
     .detach();
@@ -126,8 +129,9 @@ fn close(
     ) {
         CloseAction::HideToTray => hide_window_to_tray(window, active_turns, cx),
         CloseAction::QuitNow => {
-            quit(window, cx);
-            return true;
+            let runtime = s.runtime.clone();
+            quit(state, window, cx);
+            return runtime.connected_remote_host_ids().is_empty();
         }
         CloseAction::ConfirmQuit => {
             if explicit_quit {
@@ -154,7 +158,7 @@ pub(super) fn quit_once_everything_is_saved(
         && s.unsaved_files().count == 0
     {
         state.update(cx, |s, _| s.overlay = None);
-        quit(window, cx);
+        quit(state, window, cx);
     }
 }
 
@@ -263,7 +267,7 @@ pub(crate) fn render_confirm_quit_modal(
                 s.overlay = None;
                 s.quit_without_saving();
             });
-            quit(window, cx);
+            quit(&quit_state, window, cx);
         },
     )
     .button(

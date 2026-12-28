@@ -298,7 +298,7 @@ impl AgentRightPane {
                         let msg = format!("Saved artifact to {rel_display}");
                         toast(&pane.state, msg, false, cx);
                     }
-                    Err(err) => toast(&pane.state, format!("Save failed: {err}"), true, cx),
+                    Err(err) => toast(&pane.state, format!("Could not save: {err}"), true, cx),
                 }
                 cx.notify();
             });

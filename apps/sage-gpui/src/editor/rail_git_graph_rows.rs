@@ -1,8 +1,8 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, Context, Div, FontWeight, MouseButton, MouseDownEvent, Stateful, div, prelude::*,
-    px,
+    AnyElement, Context, Div, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, Stateful, div,
+    prelude::*, px,
 };
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, h_flex};
@@ -18,7 +18,7 @@ use crate::loading::loading_line;
 use crate::state::{Comparison, committed_tab_id, git_status_badge_for_field};
 use crate::theme::{SagePalette, ui_px};
 use crate::ui::Labeled as _;
-use crate::ui::words;
+use crate::ui::{asks_for_menu, words};
 
 use super::git_rules::current_local_branch;
 use super::rail_git_graph::{CommitGraph, GraphMenu, GraphRow};
@@ -75,7 +75,8 @@ impl CommitGraph {
             commit.oid,
             refs.collect::<String>()
         );
-        let (oid, for_menu) = (commit.oid.clone(), commit.oid.clone());
+        let oid = commit.oid.clone();
+        let (for_menu, with_keys) = (oid.clone(), oid.clone());
         side_bar_row(format!("graph-commit-{oid}"), is_shown, p)
             .aria_label(commit.subject.clone())
             .aria_expanded(is_shown)
@@ -93,6 +94,12 @@ impl CommitGraph {
                     cx.notify();
                 }),
             )
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                if asks_for_menu(event) && this.open_menu_below(&with_keys) {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
             .child(listed.lanes.render(p))
             .child(
                 h_flex()
@@ -167,9 +174,6 @@ impl CommitGraph {
     fn end_row(&self, look: &Look, cx: &mut Cx) -> AnyElement {
         let p = look.palette;
         if let Some(problem) = &self.problem {
-            if problem.contains("not available for remote projects") {
-                return note_row(problem.clone(), p).px(px(8.0)).into_any_element();
-            }
             return side_bar_row("graph-try-again".into(), false, p)
                 .labeled(format!("{problem}. Retry"))
                 .px(px(8.0))

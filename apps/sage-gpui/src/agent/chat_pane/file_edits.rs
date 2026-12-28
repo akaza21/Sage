@@ -12,7 +12,9 @@ use sage_core::text::counted;
 
 use super::finished_work::TurnReview;
 use super::folds::{folds, is_open};
-use super::format::{changed_file_name, collect_turn_file_changes, file_to_open};
+use super::format::{
+    changed_file_name, collect_turn_file_changes, file_to_open, is_outside_project,
+};
 use super::items::subcard_box;
 use super::turn_ctx::TurnRenderCtx;
 use crate::agent::widgets::{file_badges, open_review_in_editor_button_for_turn};
@@ -156,7 +158,10 @@ impl RenderOnce for FileEditRow {
         let Some(file) = file else {
             let reason = match change.resource.named() {
                 Some(_) => "This file no longer exists",
-                None => "Sage opens only files inside the project",
+                None if is_outside_project(&change.resource) => {
+                    "Sage opens only files inside the project"
+                }
+                None => "Sage cannot open this file",
             };
             return row.tooltip(move |window, cx| Tooltip::new(reason).build(window, cx));
         };

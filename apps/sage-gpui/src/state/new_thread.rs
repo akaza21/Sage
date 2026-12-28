@@ -239,7 +239,9 @@ impl WorkbenchState {
         let models = if !cached.is_empty() {
             cached
         } else {
-            known_owned = self.runtime.known_models_for_harness(&hid);
+            known_owned = self
+                .runtime
+                .known_models_for_harness(self.active_host_id(), &hid);
             known_owned.as_slice()
         };
         let (model_id, effort) =

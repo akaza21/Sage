@@ -1,3 +1,4 @@
+use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::contract::{
     RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageServerRequestId, SageTurnId,
 };
@@ -215,6 +216,10 @@ pub struct RemoteChatPage {
     pub project_id: String,
     pub chat_id: String,
     pub page_json: serde_json::Value,
+    #[serde(default)]
+    pub access_mode: Option<SessionAccessMode>,
+    #[serde(default)]
+    pub access_binding_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

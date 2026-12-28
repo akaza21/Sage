@@ -1,5 +1,7 @@
 //! Per-chat `SessionAccessMode` persistence and SQLite restore (`CC3`).
 
+mod remote;
+
 use std::collections::HashMap;
 
 use gpui::Context;
@@ -9,6 +11,7 @@ use sage_acp_store::{ChatSession, StoreError};
 use sage_domain::harness::HarnessDefinition;
 use sage_host_protocol::id::HostId;
 
+use self::remote::AccessChange;
 use super::composer::{resolve_harness_access_mode, resolve_harness_switch_access_mode};
 use super::{
     ChatComposerSelection, DRAFT_CHAT_KEY, NEW_THREAD_KEY, QueuedPrompt, WorkbenchState,
@@ -16,7 +19,7 @@ use super::{
 };
 use crate::runtime::clamp_access_mode_to_host_max;
 
-fn asks_when_forgotten(binding: &str) -> Option<SessionAccessMode> {
+pub(super) fn asks_when_forgotten(binding: &str) -> Option<SessionAccessMode> {
     let binding = sage_acp_service::canonical_access_binding_key(binding);
     sage_acp_core::session_mode(binding, SessionAccessMode::Ask).map(|_| SessionAccessMode::Ask)
 }
@@ -33,6 +36,7 @@ pub(super) struct AccessMemory {
     pub(super) notice: Option<u64>,
     pub(super) step_downs: HashMap<String, AccessStepDown>,
     repeated_turns: HashMap<String, SessionAccessMode>,
+    saving: HashMap<String, Option<AccessChange>>,
 }
 
 pub(super) struct AccessStepDown {
@@ -219,10 +223,11 @@ impl WorkbenchState {
     }
 
     pub(super) fn push_live_chat_access_mode(
-        &self,
+        &mut self,
         chat_key: &str,
         harness_id: Option<&str>,
         mode: SessionAccessMode,
+        before: Option<SessionAccessMode>,
         cx: &mut Context<Self>,
     ) {
         if is_unsent_key(chat_key) {
@@ -242,6 +247,17 @@ impl WorkbenchState {
                 self.harness_for_chat(chat_key)
                     .and_then(|h| h.binding_id.clone())
             });
+        let host_id = self.host_id_for_chat(chat_key);
+        if host_id.is_remote() {
+            let change = AccessChange {
+                host_id,
+                project_id,
+                binding_id,
+                mode,
+                before,
+            };
+            return self.save_remote_access(chat_key, change, cx);
+        }
         let seq = self.runtime.begin_access_mode_update(
             &project_id,
             chat_key,
@@ -284,6 +300,7 @@ impl WorkbenchState {
         let mode = mode.map(|m| self.clamp_access_mode_for_host(host_id, m));
         let mut sel = self.selection_for_chat(chat_key);
         let harness_id = sel.harness_id.clone();
+        let before = sel.access_mode;
         let current = self.effective_access_mode_for(chat_key, false);
         if mode != Some(SessionAccessMode::Plan) {
             sel.access_before_plan = None;
@@ -302,7 +319,7 @@ impl WorkbenchState {
         }
         self.insert_chat_selection(chat_key.to_owned(), sel);
         if let Some(next_mode) = mode {
-            self.push_live_chat_access_mode(chat_key, harness_id.as_deref(), next_mode, cx);
+            self.push_live_chat_access_mode(chat_key, harness_id.as_deref(), next_mode, before, cx);
         }
         cx.notify();
     }

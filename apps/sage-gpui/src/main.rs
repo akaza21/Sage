@@ -65,15 +65,13 @@ fn main() {
         }
     };
     #[cfg(target_os = "linux")]
-    if !["WAYLAND_DISPLAY", "DISPLAY"]
-        .iter()
-        .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
-    {
-        logging::show_startup_error(
-            "Sage did not start.\n\nIt found no Wayland or X11 display. Start it from a desktop session.\n",
-        );
-        std::process::exit(1);
-    }
+    let display = match sage_gpui::linux_display::reachable(gpui::GraphicalEnvironment::detect()) {
+        Ok(display) => display,
+        Err(problem) => {
+            logging::show_startup_error(&format!("Sage did not start.\n\n{problem}\n"));
+            std::process::exit(1);
+        }
+    };
     let _instance_guard = match try_acquire_or_activate(&profile_dir) {
         SingleInstanceStatus::Acquired(guard) => guard,
         SingleInstanceStatus::ActivatedExisting => return,
@@ -91,7 +89,8 @@ fn main() {
     let runtime = match BackendRuntime::open_in(profile_dir) {
         Ok(runtime) => runtime,
         Err(err) => {
-            logging::report_startup_failure(&logs_dir, &err.to_string());
+            let problem = "Sage could not open its backend profile.";
+            logging::report_startup_failure(&logs_dir, problem, &err.to_string());
             std::process::exit(1);
         }
     };
@@ -104,8 +103,10 @@ fn main() {
         let _ = runtime.create_project(std::path::Path::new(&open_path));
     }
 
-    gpui_platform::application()
-        .with_assets(SageAssets)
+    let application = gpui_platform::application().with_assets(SageAssets);
+    #[cfg(target_os = "linux")]
+    let application = application.with_windowing(gpui::WindowingRequest::Windowed(display));
+    application
         .run(move |cx: &mut App| {
             gpui_component::init(cx);
             if !register_bundled_fonts(cx) {
@@ -213,7 +214,7 @@ fn main() {
             if cfg!(target_os = "linux") {
                 options.window_decorations = Some(WindowDecorations::Client);
             }
-            let window_handle = cx
+            let opened = cx
                 .open_window(options, |window, cx| {
                     apply_sage_theme_preset(initial_theme, initial_preset, Some(window), cx);
                     sage_acp_core::visibility::set_window_minimized(false);
@@ -224,7 +225,15 @@ fn main() {
                     let view = cx.new(|cx| WorkbenchView::new(state.clone(), window, cx));
                     cx.new(|cx| Root::new(view, window, cx))
                 })
-                .expect("open Sage GPUI window");
+                ;
+            let window_handle = match opened {
+                Ok(handle) => handle,
+                Err(err) => {
+                    let problem = "Sage could not open its window. Check that a graphics driver for this computer is installed and up to date.";
+                    logging::report_startup_failure(&logs_dir, problem, &format!("{err:#}"));
+                    std::process::exit(1);
+                }
+            };
 
             let (tray_tx, mut tray_rx) = tokio::sync::mpsc::channel(16);
             let main_hwnd = window_handle

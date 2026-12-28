@@ -78,11 +78,15 @@ impl EditorView {
             side_bar: !state.sidebar_collapsed,
             panel: state.terminal_open,
         };
+        let covers_code = open.chat && is_narrow(window);
         let search_is_shown = state.editor_rail_tab == EditorRailTab::Search;
         let before = std::mem::replace(&mut self.open_sides, open);
         let cards = EDITOR_CHAT_WIDTH + state.editor_tool_rail_width + activity_bar_width(state);
         let code = f32::from(window.viewport_size().width) - cards - CARD_GAP_PX * 4.0;
         let fits_one = is_narrow(window) || code < CODE_MIN_WIDTH_PX;
+        self.state.update(cx, |state, cx| {
+            state.set_editor_chat_covers_code(covers_code, cx);
+        });
         let chat_has_keyboard = self.review_popover.read(cx).has_keyboard(window, cx);
         let asked = self
             .state

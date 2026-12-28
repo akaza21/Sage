@@ -251,8 +251,12 @@ impl DiffTabView {
                         }
                     }
                     Err(err) => {
-                        let words = format!("Git action failed: {}", err.public_message());
+                        let words = format!(
+                            "Could not change the files in Git: {}",
+                            err.public_message()
+                        );
                         toast(&view.state, words, true, cx);
+                        view.reload(cx);
                     }
                 }
                 cx.notify();

@@ -41,14 +41,14 @@ use uuid::Uuid;
 const CAPABILITIES: &str = r#"{"schemaVersion":1,"protocolVersion":"1","newSession":true,"resumeSession":true,"loadSession":false,"closeSession":false,"prompt":true,"cancel":true,"nativeSessionFork":false,"activeTurnSteer":false,"childConversationProjection":false,"childTranscriptRead":false,"collaborationEventProjection":false,"multiRootExtensionSchemaId":null,"modelCount":0,"configCount":0}"#;
 const PERMISSION: &str = r#"{"kind":"permissionRequest","payload":{"category":"execute","summary":"npm test","offeredOptionKinds":["allow_once"],"alwaysAllowScopes":[]}}"#;
 const LASTING: &str = r#"{"kind":"permissionRequest","payload":{"category":"execute","summary":"npm test","offeredOptionKinds":["allow_once","allow_always"],"alwaysAllowScopes":[]}}"#;
-const QUESTION: &str = r#"{"kind":"permissionRequest","payload":{"category":"other","summary":"Which one?","alwaysAllowScopes":[],"userInput":{"questions":[{"id":"q1","header":"Pick","question":"Which one?","options":[{"label":"A","description":""},{"label":"B","description":""}]}]}}}"#;
+const QUESTION: &str = r#"{"kind":"permissionRequest","payload":{"category":"other","summary":"Answer the agent's questions","alwaysAllowScopes":[],"userInput":{"questions":[{"id":"q1","header":"Pick","question":"Which one?","options":[{"label":"A","description":""},{"label":"B","description":""}]}]}}}"#;
 
 const RESULT: &str = r#"{"kind":"text","payload":{"text":"All tests pass"}}"#;
 
-/// The folder holds the `profile` of Sage and the `repo` of the project.
+/// The folder holds the `profile` of Sage and the `service` folder of the project.
 fn open_project() -> (TestTempDir, BackendRuntime, String) {
     let folder = TestTempDir::new("sage-open-requests");
-    let repo = folder.join("repo");
+    let repo = folder.join("service");
     std::fs::create_dir(&repo).unwrap();
     let rt = BackendRuntime::open_in(folder.join("profile")).expect("open runtime");
     let project = rt.create_project(&repo).unwrap().project.unwrap().id;
@@ -260,6 +260,8 @@ fn open_requests_span_projects_and_answer_once(cx: &mut TestAppContext) {
         ] {
             assert_eq!(open_request_attention(&list, chat), expected, "{chat}");
         }
+        let asked = s.open_requests_question_in(HostId::Local, &[&asks_question]);
+        assert_eq!(asked, Some("Which one?"), "not the agent's general words");
 
         for chat in [&other_project, &other_project, &parent] {
             s.set_done(chat, true, cx);
@@ -560,16 +562,32 @@ fn undo_brings_back_a_form_as_it_was_filled_in(cx: &mut TestAppContext) {
     let mut now = open_now(
         cx,
         &[
-            r#"{"kind":"permissionRequest","payload":{"category":"other","summary":"Two things","alwaysAllowScopes":[],"userInput":{"questions":[{"id":"q1","header":"One","question":"Which one?","options":[{"label":"A","description":""},{"label":"B","description":""}]},{"id":"q2","header":"Two","question":"And here?","options":[{"label":"C","description":""}]}]}}}"#,
+            r#"{"kind":"permissionRequest","payload":{"category":"other","summary":"Two things","alwaysAllowScopes":[],"userInput":{"questions":[{"id":"q1","header":"One","question":"Which one?","allowsOther":true,"options":[{"label":"A","description":""},{"label":"B","description":""}]},{"id":"q2","header":"Two","question":"And here?","options":[{"label":"C","description":""}]}]}}}"#,
         ],
     );
     now.settle(350);
+    now.click("now-text-q1");
+    now.cx.simulate_input("Mine");
+    now.settle(0);
     now.click("now-option-q1-B");
     now.click("now-option-q2-C");
     now.click("now-choice-1");
     now.settle(150);
     let sent = now.held();
     assert_eq!(sent.len(), 1);
+    let of_the_first = |sent: &[(String, PermissionDecision)]| match &sent[0].1 {
+        PermissionDecision::Answer(answers) => {
+            let first = &answers.as_slice()[0];
+            let picked = first.selected_option.as_ref();
+            let text = first.text.as_ref();
+            (
+                picked.map(|label| label.as_str().to_owned()),
+                text.map(|text| text.as_str().to_owned()),
+            )
+        }
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(of_the_first(&sent), (Some("B".into()), None));
 
     now.click("now-undo");
     now.settle(350);
@@ -577,6 +595,18 @@ fn undo_brings_back_a_form_as_it_was_filled_in(cx: &mut TestAppContext) {
     now.click("now-choice-1");
     now.settle(150);
     assert_eq!(now.held(), sent);
+
+    now.click("now-undo");
+    now.settle(350);
+    now.click("now-text-q1");
+    now.cx.simulate_keystrokes("end");
+    now.cx.simulate_input("!");
+    now.settle(0);
+    now.click("now-choice-1");
+    now.settle(150);
+    let sent = now.held();
+    let own_words = Some("Mine!".to_owned());
+    assert_eq!(of_the_first(&sent), (None, own_words), "the text was kept");
 }
 
 fn install_every_agent(now: &mut NowBench) {
@@ -1413,6 +1443,35 @@ fn a_thread_that_is_not_loaded_reports_all_its_chats(cx: &mut TestAppContext) {
     assert_eq!(result(cx).as_deref(), Some("Third"));
 }
 
+#[gpui::test]
+fn a_thread_that_ended_without_an_answer_says_how_and_not_its_older_answer(
+    cx: &mut TestAppContext,
+) {
+    let (_folder, rt, project) = open_project();
+    let ends = [
+        ("failed", Status::Failed, "Could not finish the turn"),
+        ("cancelled", Status::Interrupted, "Stopped"),
+    ];
+    let chats = ends.map(|(state, ..)| {
+        let chat = rt.create_chat(&project).unwrap();
+        let ids = seed_turn(&rt, &project, &chat, state, 20);
+        seed_item(&rt, &chat, &ids, "completed", RESULT, 10);
+        chat
+    });
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    state.update(cx, |s, cx| {
+        s.ensure_threads(chats.iter().map(|chat| (&*project, &**chat)), cx);
+    });
+    cx.run_until_parked();
+    state.update(cx, |s, _| {
+        for (chat, (_, status, line)) in chats.iter().zip(ends) {
+            let result = s.thread_summary(chat).unwrap().result.as_ref().unwrap();
+            assert_eq!(s.thread_status(chat), Some(status));
+            assert_eq!(result.text, line);
+        }
+    });
+}
+
 struct NotchBench<'a> {
     rt: BackendRuntime,
     project: String,
@@ -1640,7 +1699,8 @@ fn a_long_title_never_cuts_the_computer_in_the_notch(cx: &mut TestAppContext) {
             "notch-later",
         ]
         .map(|part| bench.vcx.debug_bounds(part).unwrap());
-        assert!(title.right() <= project.left() && project.size.width > px(30.0));
+        assert!(title.right() <= project.left());
+        assert!(project.size.width > px(30.0) && project.size.width < px(70.0));
         assert!(project.right() <= device.left() && device.right() <= later.left());
     }
 }
@@ -3290,7 +3350,7 @@ fn what_a_chat_changed_is_still_shown_after_the_commit(cx: &mut TestAppContext) 
         seed_edit_texts(&rt, &item, &file, texts);
     }
 
-    let repo = now.folder.join("repo");
+    let repo = now.folder.join("service");
     let write = |lines: usize| {
         std::fs::create_dir_all(repo.join("src")).unwrap();
         let text = "two\nthree\n".to_owned() + &"later\n".repeat(lines);

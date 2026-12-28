@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use sage_acp_store::OpenRequest;
 use sage_domain::harness::HarnessBrand;
 use sage_host_protocol::id::HostId;
+use sage_host_protocol::route::HostConnectionState;
 use sage_ui_model::{HarnessMark, RailSessionStatus};
 
 pub(super) use super::recent::is_during;
@@ -46,6 +47,12 @@ pub(super) enum InboxItem {
         thread: ThreadRow,
     },
     Result(ThreadRow),
+}
+
+fn opening_line(text: &str) -> String {
+    let line = first_line(text);
+    let goes_on = text.trim().contains('\n') && !line.ends_with('…');
+    format!("{line}{}", if goes_on { " …" } else { "" })
 }
 
 impl InboxItem {
@@ -113,7 +120,6 @@ pub(super) struct NowModel {
     pub has_threads: bool,
     pub error: Option<String>,
     pub scope: String,
-    pub device: String,
     pub host_id: HostId,
     pub host_connected: bool,
     pub in_inbox: Option<usize>,
@@ -125,15 +131,20 @@ pub(super) struct NowModel {
 impl NowModel {
     pub(super) fn build(s: &WorkbenchState, read_marks: Option<&HashMap<String, i64>>) -> Self {
         let host_id = s.active_host_id();
+        let connection = s.host_connection_state(&host_id);
+        let is_tried_again = s.bootstrap_error.is_some()
+            && connection.is_some_and(HostConnectionState::is_connecting);
         let mut model = Self {
-            ready: s.bootstrap_loaded && s.open_requests.loaded && read_marks.is_some(),
+            ready: s.bootstrap_loaded
+                && !is_tried_again
+                && s.open_requests.loaded
+                && read_marks.is_some(),
             has_threads: s.has_threads(),
-            error: s.bootstrap_error.clone(),
+            error: s.bootstrap_error.clone().filter(|_| !is_tried_again),
             scope: match s.projects.as_slice() {
                 [project] => project.name.clone(),
                 _ => "All projects".to_owned(),
             },
-            device: s.host_display_name(&host_id),
             host_id,
             host_connected: s.is_host_connected(&host_id),
             in_inbox: threads_in_inbox(s),
@@ -197,7 +208,7 @@ impl NowModel {
                 ) {
                     _ if status == Status::Running && !started => "Starting…".to_owned(),
                     (Some(send_error), _) => send_error.clone(),
-                    (None, Some(result)) => first_line(&result.text),
+                    (None, Some(result)) => opening_line(&result.text),
                     _ if status == Status::Running => "Working".to_owned(),
                     _ if error.is_some() => "The latest result could not be read.".to_owned(),
                     _ => String::new(),

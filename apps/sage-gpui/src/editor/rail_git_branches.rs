@@ -33,7 +33,9 @@ impl EditorRail {
         match action {
             BranchAction::Switch(branch) => self.switch_branch(root_id, branch, cx),
             BranchAction::CreateWorktree => {
-                self.git.ask_to_create_worktree(root_id, "", window, cx);
+                let is_remote = self.state.read(cx).active_host_id().is_remote();
+                self.git
+                    .ask_to_create_worktree(root_id, "", is_remote, window, cx);
                 self.show_question(cx);
             }
             BranchAction::Create { name, from } => self.create_branch(root_id, name, from, cx),
@@ -80,7 +82,7 @@ impl EditorRail {
     ) {
         let done = format!("Switched to branch {branch}");
         self.answer_with_git(
-            "Checkout failed",
+            "Could not switch the branch",
             move |runtime, project_id| {
                 let switched = runtime.git_checkout_branch(project_id, &root_id, &branch);
                 switched.map_err(|err| public_error::checkout(&err))
@@ -99,7 +101,7 @@ impl EditorRail {
     ) {
         let done = format!("Created & switched to {name}");
         self.run_git(
-            "Create branch failed",
+            "Could not create the branch",
             move |runtime, project_id| {
                 runtime
                     .git_create_branch(project_id, &root_id, &name, from.as_deref())
@@ -113,7 +115,7 @@ impl EditorRail {
     fn delete_branch(&mut self, root_id: String, name: String, cx: &mut Context<Self>) {
         let done = format!("Deleted branch {name}");
         self.run_git(
-            "Delete branch failed",
+            "Could not delete the branch",
             move |runtime, project_id| {
                 let deleted = runtime.git_delete_merged_branch(project_id, &root_id, &name);
                 deleted.map_err(|err| err.public_message())

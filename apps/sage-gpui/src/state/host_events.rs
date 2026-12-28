@@ -56,6 +56,7 @@ impl WorkbenchState {
                 }
                 RuntimeEvent::ConnectionChanged => {
                     self.refresh_host_registry();
+                    self.forget_connection_errors();
                     self.ensure_thread_list(cx);
                     if let HostId::Remote(iid) = self.active_host_id()
                         && self.runtime.is_remote_host_connected(iid)
@@ -64,6 +65,11 @@ impl WorkbenchState {
                     }
                     redraw = true;
                 }
+                RuntimeEvent::ConnectingStep => {
+                    self.refresh_host_registry();
+                    redraw = true;
+                }
+                RuntimeEvent::SignInQuestionsChanged => self.show_sign_in_question(cx),
                 RuntimeEvent::Local(backend_ev) => {
                     if self.is_writing_in_hidden_chat(&backend_ev) {
                         continue;
@@ -79,6 +85,9 @@ impl WorkbenchState {
                         ))
                     {
                         continue;
+                    }
+                    if matches!(backend_ev, BackendEvent::Resync) {
+                        self.show_sign_in_question(cx);
                     }
                     redraw |= !matches!(backend_ev, BackendEvent::OpenRequestsChanged);
                     self.apply_backend_event(backend_ev, cx);
@@ -121,6 +130,12 @@ impl WorkbenchState {
                 }
                 return;
             }
+            if host_id.is_remote()
+                && matches!(event, HostEvent::RepoStateChanged { project_id: None })
+            {
+                self.runtime.reread_pull_requests(host_id);
+                return;
+            }
             if let Some(mapped) = map_host_event_to_backend(event) {
                 self.apply_backend_event(mapped, cx);
             }
@@ -143,6 +158,7 @@ impl WorkbenchState {
                 let ws = self.hosts.workspaces.entry_mut(host_id);
                 ws.dirty_chat_pages.insert(chat_id.clone());
                 ws.rail_dirty = true;
+                self.settle_background_send(&project_id, &chat_id, cx);
                 if let HostId::Remote(iid) = host_id {
                     self.refresh_background_remote_thread(iid, project_id, chat_id, cx);
                 } else {
@@ -152,11 +168,7 @@ impl WorkbenchState {
                 }
             }
             HostEvent::HarnessModelsReady { harness_id, models } => {
-                let entry = self.hosts.workspaces.entry_mut(host_id);
-                entry
-                    .harness_models_cache
-                    .retain(|(id, _)| id != &harness_id);
-                entry.harness_models_cache.push((harness_id, models));
+                self.keep_background_models(host_id, harness_id, models);
             }
             HostEvent::Toast { message, is_error } => {
                 let name = self.host_display_name(&host_id);
@@ -173,16 +185,9 @@ impl WorkbenchState {
                 let name = self.host_display_name(&host_id);
                 self.record_failed_send_draft(chat_id, prompt, format!("[{name}] {error}"));
             }
-            HostEvent::SteerAccepted { chat_id, queue_id } => {
-                self.remove_queued_prompt(&chat_id, queue_id, cx);
-            }
-            HostEvent::SteerFallback { chat_id, queue_id } => {
-                if let Some(item) = self
-                    .queued_prompts
-                    .get_mut(&chat_id)
-                    .and_then(|l| l.iter_mut().find(|q| q.id == queue_id))
-                {
-                    item.steering = false;
+            HostEvent::SteerAccepted { .. } | HostEvent::SteerFallback { .. } => {
+                if let Some(steered) = map_host_event_to_backend(event) {
+                    self.apply_backend_event(steered, cx);
                 }
             }
             HostEvent::Resync => match host_id {
@@ -203,12 +208,16 @@ impl WorkbenchState {
             HostEvent::HarnessRefreshFinished { error } if host_id.is_local() => {
                 self.finish_harness_refresh(error, cx);
             }
-            HostEvent::RepoStateChanged { project_id } => match host_id {
+            HostEvent::McpServersChanged if host_id.is_local() => {
+                self.async_refresh.mcp_servers_rev += 1;
+            }
+            HostEvent::RepoStateChanged { project_id: None } => {}
+            HostEvent::RepoStateChanged {
+                project_id: Some(pid),
+            } => match host_id {
                 HostId::Remote(iid) => self.spawn_remote_resync(iid, cx),
                 HostId::Local => {
-                    if let Some(pid) = project_id
-                        && let Some(snap) = self.runtime.repo_state_snapshot(HostId::Local, &pid)
-                    {
+                    if let Some(snap) = self.runtime.repo_state_snapshot(HostId::Local, &pid) {
                         let entry = self.hosts.workspaces.entry_mut(HostId::Local);
                         if entry.active_project.as_ref().is_some_and(|p| p.id == pid) {
                             entry.repositories = snap.status.clone();

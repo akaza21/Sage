@@ -89,7 +89,7 @@ impl AgentRightPane {
             self.state.update(cx, |state, _| {
                 let in_agent = state.window_mode == WorkbenchWindowMode::Agent
                     && state.right_pane_open
-                    && state.overlay.is_none();
+                    && !state.is_covered();
                 let active = match state.right_pane_lens {
                     RightPaneLens::Browser(id) if in_agent => Some(id),
                     _ => None,

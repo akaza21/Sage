@@ -4,7 +4,9 @@
 //! in-flight RPC finishes (skipping intermediates) and drop stale UI answers.
 
 use gpui::Context;
+use sage_domain::project::BootstrapSnapshot;
 use sage_host_protocol::id::{HostId, RemotePath};
+use sage_host_protocol::route::HostConnectionState;
 use sage_repo_state::RefreshReason;
 
 use crate::state::{ArchivedUndo, WorkbenchState};
@@ -14,6 +16,7 @@ pub(in crate::state) enum PendingRemoteProjectOp {
         remote_folder: RemotePath,
         display: String,
         from_surface: bool,
+        new_thread: bool,
     },
     SwitchProject {
         pid: String,
@@ -26,6 +29,7 @@ pub(in crate::state) struct RemoteProjectOpQueue {
     in_flight: bool,
     pending: Option<PendingRemoteProjectOp>,
     resync_after_queue: bool,
+    missed_project: Option<String>,
 }
 
 enum QueueStep {
@@ -55,6 +59,7 @@ impl WorkbenchState {
         remote_folder: RemotePath,
         display: String,
         from_surface: bool,
+        new_thread: bool,
         cx: &mut Context<Self>,
     ) {
         self.project_switch_gen = self.project_switch_gen.wrapping_add(1);
@@ -64,6 +69,7 @@ impl WorkbenchState {
                 remote_folder,
                 display,
                 from_surface,
+                new_thread,
             },
             cx,
         );
@@ -87,6 +93,30 @@ impl WorkbenchState {
         );
     }
 
+    /// Keeps the project that was opened while the computer could not be asked for it.
+    pub(in crate::state) fn keep_missed_project(
+        &self,
+        host_id: HostId,
+        snap: &mut BootstrapSnapshot,
+    ) -> Option<String> {
+        let queue = self.async_refresh.remote_project_ops.get(&host_id)?;
+        let missed = queue.missed_project.as_ref()?;
+        let shown = if self.active_host_id() == host_id {
+            self.active_project.as_ref()
+        } else {
+            self.hosts.workspaces.get(&host_id)?.active_project.as_ref()
+        };
+        let shown = shown.filter(|project| project.id == *missed)?;
+        let mut listed = snap.projects.iter().chain(&snap.unscoped_chats);
+        if !listed.any(|project| project.id == *missed) {
+            return None;
+        }
+        snap.project = Some(shown.clone());
+        (snap.active_tab_id, snap.session_id) = (None, None);
+        (snap.selected_harness_id, snap.selected_model_id) = (None, None);
+        Some(missed.clone())
+    }
+
     fn enqueue_remote_project_op(
         &mut self,
         host_id: HostId,
@@ -98,6 +128,7 @@ impl WorkbenchState {
             .remote_project_ops
             .entry(host_id)
             .or_default();
+        queue.missed_project = None;
         if queue.in_flight {
             queue.pending = Some(op);
             return;
@@ -118,6 +149,7 @@ impl WorkbenchState {
                 remote_folder,
                 display,
                 from_surface,
+                new_thread,
             } => {
                 let res = rt.create_project_on_host(host_id, remote_folder).await;
                 let _ = this.update(cx, |s, cx| {
@@ -147,8 +179,11 @@ impl WorkbenchState {
                                 s.refresh_repo_state(pid, RefreshReason::ProjectActivated);
                             }
                             s.push_toast(format!("Opened {display}"), false);
+                            if new_thread && let Some(pid) = &new_pid {
+                                s.create_chat_in_project(pid, cx);
+                            }
                         }
-                        Err(err) => s.push_toast(format!("Open folder failed: {err}"), true),
+                        Err(err) => s.push_toast(format!("Could not open the folder: {err}"), true),
                     }
                     if want_resync && let HostId::Remote(iid) = host_id {
                         s.spawn_remote_resync(iid, cx);
@@ -167,6 +202,10 @@ impl WorkbenchState {
                     else {
                         return;
                     };
+                    if res.is_err() && !s.is_host_connected(&host_id) {
+                        let queue = s.async_refresh.remote_project_ops.entry(host_id);
+                        queue.or_default().missed_project = Some(pid.clone());
+                    }
                     if s.active_host_id() != host_id {
                         if let Ok(snap) = res {
                             s.store_background_bootstrap_snapshot(host_id, snap);
@@ -186,7 +225,16 @@ impl WorkbenchState {
                                 s.refresh_repo_state(&pid, RefreshReason::ProjectActivated);
                             }
                         }
-                        Err(err) => s.push_toast(format!("Switch project failed: {err}"), true),
+                        Err(_) if !s.is_host_connected(&host_id) => {
+                            let state = s.host_connection_state(&host_id);
+                            if !state.is_some_and(HostConnectionState::is_connecting) {
+                                let words = s.not_connected_words(&host_id);
+                                s.push_toast(words, true);
+                            }
+                        }
+                        Err(err) => {
+                            s.push_toast(format!("Could not open the project: {err}"), true)
+                        }
                     }
                     if want_resync && let HostId::Remote(iid) = host_id {
                         s.spawn_remote_resync(iid, cx);
@@ -226,11 +274,11 @@ impl WorkbenchState {
 
     pub(in crate::state) fn spawn_remote_restore_archived(
         &self,
-        host_id: HostId,
         undo: ArchivedUndo,
         cx: &mut Context<Self>,
     ) {
         let rt = self.runtime.clone();
+        let host_id = undo.host_id;
         cx.spawn(async move |this, cx| {
             let res = rt
                 .restore_chat_on_host(host_id, &undo.project_id, &undo.chat_id)
@@ -238,12 +286,13 @@ impl WorkbenchState {
             let _ = this.update(cx, |s, cx| {
                 match res {
                     Ok(()) => {
-                        if let HostId::Remote(iid) = host_id {
-                            s.spawn_remote_resync(iid, cx);
-                        }
+                        s.reread_threads(host_id, cx);
                         s.push_toast(format!("Restored {}", undo.title), false);
                     }
-                    Err(err) => s.push_toast(format!("Restore failed: {err}"), true),
+                    Err(err) => s.push_toast(
+                        format!("Could not restore the thread: {}", err.public_message()),
+                        true,
+                    ),
                 }
                 cx.notify();
             });

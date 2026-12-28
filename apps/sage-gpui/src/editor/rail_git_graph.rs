@@ -186,7 +186,8 @@ impl CommitGraph {
         });
         let ref_stamp = repository
             .as_ref()
-            .and_then(|repo| state.runtime.repo_state().ref_stamp(&repo.project_id));
+            .and_then(|repo| state.runtime.repo_stamps(&repo.project_id))
+            .map(|(refs, _)| refs);
         if repository != self.repository {
             self.ref_stamp = ref_stamp;
             self.show_repository(repository, cx);
@@ -313,6 +314,19 @@ impl CommitGraph {
             let moved = px((new as f32 - old as f32) * ROW_HEIGHT);
             handle.set_offset(point(offset.x, offset.y - moved));
         }
+    }
+
+    pub(super) fn open_menu_below(&mut self, oid: &str) -> bool {
+        let Some(row) = self.row_of(oid) else {
+            return false;
+        };
+        let list = self.scroll.0.borrow().base_handle.clone();
+        let below = list.offset() + point(px(0.0), px((row + 1) as f32 * ROW_HEIGHT));
+        self.menu = Some((
+            GraphMenu::Commit(oid.to_owned()),
+            list.bounds().origin + below,
+        ));
+        true
     }
 
     pub(super) fn toggle_commit(&mut self, oid: &str, cx: &mut Context<Self>) {

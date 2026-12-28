@@ -4,17 +4,20 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
+use sage_acp_protocol::access_mode::SessionAccessMode;
+use sage_acp_store::ListedThread;
 use sage_core::error::AppError;
+pub(crate) use sage_core::sync::lock;
 use sage_host_protocol::event::{HostEvent, HostEventEnvelope};
+use sage_host_protocol::frame::CONNECTION_LOST;
 use sage_host_protocol::id::{HostId, HostInstanceId, RemoteArch, RemoteOsKind, RemotePath};
-use sage_host_protocol::route::{HostConnectError, HostConnectionState, RouteKind};
+use sage_host_protocol::route::{BootstrapStage, HostConnectError, HostConnectionState, RouteKind};
 use sage_host_protocol::rpc::{HostRpcError, HostStatusResponse};
 use sage_remote_transport::TransportError;
-use sage_remote_transport::bootstrap::{
-    MAX_HOST_BINARY_BYTES, arch_slug, ensure_remote_binary_with_provider, os_slug, sha256_hex,
-};
+use sage_remote_transport::bootstrap::ensure_remote_binary;
 use sage_remote_transport::host_manager::HostManager;
 use sage_remote_transport::route_manager::RouteSelector;
 use sage_remote_transport::session_mux::RemoteHostSession;
@@ -30,11 +33,14 @@ use sage_remote_transport::tailscale_transport::{
     CredentialStore, TailscaleWssTransport, TlsClientOptions, cred_store_dir,
 };
 use sage_workbench_store::{RemoteHostArch, RemoteHostOsKind, RemoteHostRoute, SettingsStore};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, oneshot};
 use tokio::task::AbortHandle;
 use uuid::Uuid;
 
+use super::local_helper::find_local_helper;
+use super::sign_in::SignInDesk;
 use crate::runtime::RuntimeEvent;
+use crate::runtime::unsaved_copies::RemoteCopies;
 
 #[derive(Debug, Clone)]
 pub struct HostTestOutcome {
@@ -66,28 +72,46 @@ pub(crate) type RemoteRootPathsCache = HashMap<(HostInstanceId, String), Vec<(St
 pub(crate) type RemoteRepoSnapshotsCache =
     HashMap<(HostInstanceId, String), Arc<sage_repo_state::ProjectRepoSnapshot>>;
 
+#[derive(Clone)]
+pub(crate) struct RemoteChatAccess {
+    pub(crate) mode: Option<SessionAccessMode>,
+    pub(crate) binding_id: Option<String>,
+}
+
 pub(crate) struct RemoteHostClientState {
     pub(crate) client_id: String,
     pub(crate) sessions: Mutex<HashMap<String, Arc<ActiveRemoteSession>>>,
     pub(crate) by_instance: Mutex<HashMap<HostInstanceId, Arc<ActiveRemoteSession>>>,
     pub(crate) transient: Mutex<HashMap<String, HostConnectionState>>,
+    pub(crate) connecting: Mutex<HashMap<String, (Uuid, oneshot::Sender<()>)>>,
     pub(crate) root_paths_cache: Mutex<RemoteRootPathsCache>,
     pub(crate) repo_snapshots: Mutex<RemoteRepoSnapshotsCache>,
     pub(crate) project_hosts: Mutex<HashMap<String, HostInstanceId>>,
     pub(crate) refreshing_repos: Mutex<HashSet<(HostInstanceId, String)>>,
+    pub(crate) sign_in: Arc<SignInDesk>,
+    pub(crate) chat_access: Mutex<HashMap<String, RemoteChatAccess>>,
+    pub(crate) threads_to_keep: Mutex<HashMap<HostInstanceId, Vec<ListedThread>>>,
+    pub(crate) threads_kept_at: Mutex<HashMap<HostInstanceId, Instant>>,
+    pub(crate) unsaved_copies: RemoteCopies,
 }
 
 impl RemoteHostClientState {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(events: broadcast::Sender<RuntimeEvent>) -> Self {
         Self {
             client_id: format!("gpui-{}", Uuid::new_v4()),
             sessions: Mutex::new(HashMap::new()),
             by_instance: Mutex::new(HashMap::new()),
             transient: Mutex::new(HashMap::new()),
+            connecting: Mutex::default(),
             root_paths_cache: Mutex::new(HashMap::new()),
             repo_snapshots: Mutex::new(HashMap::new()),
             project_hosts: Mutex::new(HashMap::new()),
             refreshing_repos: Mutex::new(HashSet::new()),
+            sign_in: SignInDesk::new(events),
+            chat_access: Mutex::new(HashMap::new()),
+            threads_to_keep: Mutex::new(HashMap::new()),
+            threads_kept_at: Mutex::default(),
+            unsaved_copies: RemoteCopies::default(),
         }
     }
 
@@ -104,76 +128,10 @@ impl RemoteHostClientState {
     }
 }
 
-pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 static TRANSPORT_NOTICES: Mutex<Option<broadcast::Sender<RuntimeEvent>>> = Mutex::new(None);
 
 pub(crate) fn register_transport_notice_sink(tx: broadcast::Sender<RuntimeEvent>) {
     *lock(&TRANSPORT_NOTICES) = Some(tx);
-}
-
-fn find_local_host_binary(
-    profile_dir: &std::path::Path,
-    current_exe: Option<&std::path::Path>,
-    os: RemoteOsKind,
-    arch: RemoteArch,
-) -> Result<Option<(Vec<u8>, String)>, String> {
-    let tag = format!("{}-{}", os_slug(os), arch_slug(arch));
-    let mut candidates = Vec::new();
-    if let Ok(explicit) = std::env::var(format!(
-        "SAGE_HOST_BIN_{}_{}",
-        os_slug(os).to_ascii_uppercase(),
-        arch_slug(arch).to_ascii_uppercase()
-    )) {
-        candidates.push(PathBuf::from(explicit));
-    }
-    candidates.push(
-        profile_dir
-            .join("remote-bins")
-            .join(format!("sage-host-{tag}")),
-    );
-    if let Some(dir) = current_exe.and_then(|p| p.parent()) {
-        candidates.push(dir.join(format!("sage-host-{tag}")));
-        let same_target =
-            os == sage_host_runtime::current_os_kind() && arch == sage_host_runtime::current_arch();
-        if same_target {
-            let local_name = if cfg!(windows) {
-                "sage-host.exe"
-            } else {
-                "sage-host"
-            };
-            candidates.push(dir.join(local_name));
-        }
-    }
-    let mut oversized_note: Option<String> = None;
-    for path in candidates {
-        let Ok(meta) = std::fs::metadata(&path) else {
-            continue;
-        };
-        if !meta.is_file() || meta.len() == 0 {
-            continue;
-        }
-        if meta.len() as usize > MAX_HOST_BINARY_BYTES {
-            let size_mb = (meta.len() as f64) / (1024.0 * 1024.0);
-            let limit_mb = MAX_HOST_BINARY_BYTES / (1024 * 1024);
-            oversized_note = Some(format!(
-                "Found sage-host binary at {}, but it is {:.1} MB (exceeds the {limit_mb} MB upload limit). Build a release binary or install it on the remote computer manually.",
-                path.display(),
-                size_mb
-            ));
-            continue;
-        }
-        if let Ok(bytes) = std::fs::read(&path) {
-            let hex = sha256_hex(&bytes);
-            return Ok(Some((bytes, hex)));
-        }
-    }
-    if let Some(err) = oversized_note {
-        return Err(err);
-    }
-    Ok(None)
 }
 
 fn emit_transport_notice(host_id: HostId, notice: String) {
@@ -214,6 +172,9 @@ pub(crate) struct RemoteConnector {
     pub(crate) profile: PathBuf,
     pub(crate) idle_exit_secs: Option<u64>,
     pub(crate) pinned_tailnet: Option<String>,
+    pub(crate) computer: String,
+    pub(crate) sign_in: Arc<SignInDesk>,
+    pub(crate) on_stage: Arc<dyn Fn(BootstrapStage) + Send + Sync>,
 }
 
 async fn dial_route(
@@ -241,26 +202,30 @@ async fn dial_route(
                 writer,
                 route,
                 guard: None,
+                sign_in: None,
             })
         }
         RouteKind::TailscaleSsh { target } | RouteKind::DirectSsh { target } => {
             let current_exe = std::env::current_exe().ok();
             let (notice_tx, mut notice_rx) = tokio::sync::mpsc::channel::<String>(8);
             let notice_host = c.expected.map_or(HostId::Local, HostId::Remote);
+            let computer = c.computer.clone();
             tokio::spawn(async move {
-                while let Some(msg) = notice_rx.recv().await {
-                    emit_transport_notice(notice_host, msg);
+                while let Some(url) = notice_rx.recv().await {
+                    let notice = format!("Open {url} to sign in to {computer}.");
+                    emit_transport_notice(notice_host, notice);
                 }
             });
             let opts = ControlMasterOptions {
                 connect_timeout_secs: c.timeout,
                 use_askpass: false,
             };
+            let prompts = c.sign_in.prompts_for(target, &c.computer);
             let master = Arc::new(
                 SshControlMaster::connect(
                     target.clone(),
                     opts,
-                    None,
+                    Some(Arc::clone(&prompts)),
                     current_exe.as_deref(),
                     Some(notice_tx),
                 )
@@ -268,12 +233,12 @@ async fn dial_route(
             );
             let profile_dir = c.profile.clone();
             let exe_ref = current_exe.clone();
-            let bin = ensure_remote_binary_with_provider(
+            let bin = ensure_remote_binary(
                 master.as_ref(),
                 env!("CARGO_PKG_VERSION"),
                 None,
-                move |os, arch| find_local_host_binary(&profile_dir, exe_ref.as_deref(), os, arch),
-                &mut |_| {},
+                move |os, arch| find_local_helper(&profile_dir, exe_ref.as_deref(), os, arch),
+                &mut |stage| (c.on_stage)(stage),
             )
             .await?;
             let (stdout, stdin, guard) = master
@@ -285,6 +250,7 @@ async fn dial_route(
                 writer: Box::new(LengthPrefixedWriter(stdin)),
                 route,
                 guard: Some(Box::new((master, guard))),
+                sign_in: Some(prompts),
             })
         }
     }
@@ -300,13 +266,9 @@ impl TransportConnector for RemoteConnector {
             for route in ordered {
                 match dial_route(self, route).await {
                     Ok(s) => return Ok(s),
-                    Err(
-                        e @ TransportError::Connect(
-                            HostConnectError::AuthFailed
-                            | HostConnectError::AuthExpired
-                            | HostConnectError::HostIdentityMismatch,
-                        ),
-                    ) => return Err(e),
+                    Err(TransportError::Connect(e)) if e.needs_a_person() => {
+                        return Err(TransportError::Connect(e));
+                    }
                     Err(e) => last_err = Some(e),
                 }
             }
@@ -326,6 +288,8 @@ pub fn friendly_connect_error(host_name: &str, raw_err: &str) -> String {
         || lower.contains("name or service not known")
         || lower.contains("temporary failure in name resolution")
         || lower.contains("connection closed")
+        || lower.contains("connection reset")
+        || lower.contains("kex_exchange_identification")
         || lower.contains("transport closed")
     {
         return format!(
@@ -381,6 +345,10 @@ pub(crate) const NOT_CONNECTED: &str =
 
 pub(crate) fn map_rpc_err(err: HostRpcError) -> AppError {
     AppError::InvalidRequest(match err {
+        HostRpcError::Disconnected { message } if message == CONNECTION_LOST => {
+            "The connection was cut before the remote computer answered. Check if it did what you asked, then try again."
+                .into()
+        }
         HostRpcError::Disconnected { .. } => NOT_CONNECTED.into(),
         HostRpcError::Timeout { .. } => {
             "The remote computer did not answer in time. Check if it did what you asked, then try again."

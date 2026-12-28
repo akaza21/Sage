@@ -85,8 +85,7 @@ impl ProjectsPage {
             }
         }
         self.projects = state
-            .projects
-            .iter()
+            .listed_projects()
             .map(|project| Project {
                 counts: counts.get(&*project.id).copied().unwrap_or_default(),
                 id: project.id.clone(),
@@ -263,12 +262,13 @@ impl Render for ProjectsPage {
         self.take_focus(window, cx);
         let state = self.state.read(cx);
         let (palette, loaded) = (state.palette(), state.bootstrap_loaded);
+        let computer = state.host_display_name(&state.active_host_id());
         let (new_state, retry_state) = (self.state.clone(), self.state.clone());
         let error = state.bootstrap_error.as_ref().map(|error| {
             let message = format!("Could not load workspace: {error}");
             page_error("surface-projects-error", message, palette, move |cx| {
                 retry_state.update(cx, |state, cx| {
-                    state.reload_bootstrap();
+                    state.retry_bootstrap_for_active_host(cx);
                     cx.notify();
                 });
             })
@@ -295,7 +295,9 @@ impl Render for ProjectsPage {
                 if self.projects.is_empty() && loaded && error.is_none() {
                     page.child(page_column(
                         page_note(
-                            "No projects yet. Open a folder and it shows up here.",
+                            format!(
+                                "No projects on {computer} yet. Open a folder and it shows up here."
+                            ),
                             palette,
                         )
                         .track_focus(&self.list.focus),

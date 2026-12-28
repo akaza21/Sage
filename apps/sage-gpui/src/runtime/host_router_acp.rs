@@ -17,9 +17,10 @@ use sage_host_protocol::rpc::{
 
 use super::BackendRuntime;
 
-fn decode_chat_page(resp: HostResponse) -> AppResult<AcpChatPage> {
+fn decode_chat_page(runtime: &BackendRuntime, resp: HostResponse) -> AppResult<AcpChatPage> {
     match resp {
-        HostResponse::ChatPage(page) => serde_json::from_value(page.page_json)
+        HostResponse::ChatPage(page) => runtime
+            .chat_page_from_wire(page)
             .map_err(|e| AppError::InvalidRequest(e.to_string())),
         _ => Err(AppError::InvalidRequest(
             "unexpected LoadChatPage response".into(),
@@ -87,14 +88,17 @@ impl BackendRuntime {
                 .inner
                 .engine
                 .load_chat_page_with_cursor(project_id, chat_id, cursor),
-            HostId::Remote(_) => decode_chat_page(self.call_host_blocking(
-                host_id,
-                HostRequest::LoadChatPage {
-                    project_id: project_id.to_owned(),
-                    chat_id: chat_id.to_owned(),
-                    cursor,
-                },
-            )?),
+            HostId::Remote(_) => decode_chat_page(
+                self,
+                self.call_host_blocking(
+                    host_id,
+                    HostRequest::LoadChatPage {
+                        project_id: project_id.to_owned(),
+                        chat_id: chat_id.to_owned(),
+                        cursor,
+                    },
+                )?,
+            ),
         }
     }
 
@@ -111,6 +115,7 @@ impl BackendRuntime {
                 .engine
                 .load_chat_page_with_cursor(project_id, chat_id, cursor),
             HostId::Remote(_) => decode_chat_page(
+                self,
                 self.call_host(
                     host_id,
                     HostRequest::LoadChatPage {

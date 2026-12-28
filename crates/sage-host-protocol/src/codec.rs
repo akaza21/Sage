@@ -81,23 +81,14 @@ pub fn decode_length_prefixed_header(
 }
 
 pub fn encode_length_prefixed(frame: &WireFrame) -> Result<Vec<u8>, CodecError> {
-    let json = serde_json::to_vec(frame).map_err(|err| CodecError::Serialization {
-        message: err.to_string(),
-    })?;
-    let max_bytes = frame.max_frame_bytes();
-    if json.len() > max_bytes {
-        return Err(CodecError::FrameTooLarge {
-            len: json.len(),
-            max_bytes,
-        });
-    }
+    let json = encode_frame(frame)?;
     let len = u32::try_from(json.len()).map_err(|_| CodecError::FrameTooLarge {
         len: json.len(),
-        max_bytes,
+        max_bytes: frame.max_frame_bytes(),
     })?;
     let mut out = Vec::with_capacity(4 + json.len());
     out.extend_from_slice(&len.to_be_bytes());
-    out.extend_from_slice(&json);
+    out.extend_from_slice(json.as_bytes());
     Ok(out)
 }
 
@@ -106,6 +97,20 @@ pub fn decode_frame_bytes(bytes: &[u8], max_bytes: usize) -> Result<WireFrame, C
     serde_json::from_slice(bytes).map_err(|err| CodecError::Deserialization {
         message: err.to_string(),
     })
+}
+
+pub fn encode_frame(frame: &WireFrame) -> Result<String, CodecError> {
+    let json = serde_json::to_string(frame).map_err(|err| CodecError::Serialization {
+        message: err.to_string(),
+    })?;
+    let max_bytes = frame.max_frame_bytes();
+    let len = json.len();
+    match validate_json_structure(json.as_bytes(), max_bytes) {
+        Err(CodecError::NodeLimitExceeded { .. } | CodecError::DepthExceeded { .. }) => {
+            Err(CodecError::FrameTooLarge { len, max_bytes })
+        }
+        checked => checked.map(|()| json),
+    }
 }
 
 pub fn split_frame_parts(json: &str) -> Result<Vec<Vec<u8>>, CodecError> {

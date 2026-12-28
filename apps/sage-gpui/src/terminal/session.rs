@@ -9,6 +9,7 @@ use gpui::{Context, Task};
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::resource::ResourceRef;
 use sage_host_protocol::id::{HostId, RemoteOsKind, RemotePath};
+use sage_terminal::OUTPUT_PAGE_BYTES;
 use sage_workbench_store::EditorValue;
 
 use super::ansi::SCROLLBACK_HISTORY;
@@ -22,8 +23,9 @@ use super::links::RemoteOsc7Scanner;
 use super::pty::{PtyClient, ShellAccess, SpawnedShell, spawn_shell};
 use super::registry::{TerminalCapacityError, TerminalSlot};
 use super::{TerminalDock, TerminalStatus, is_terminal_visible_in_ui};
-use crate::ui::{copy_and_toast, toast};
+use crate::ui::copy_and_toast;
 
+const PAUSE_FOR_DRAWING: Duration = Duration::from_millis(4);
 const SHELL_READY_PAUSE: Duration = Duration::from_millis(350);
 
 pub(super) struct TerminalTab {
@@ -146,6 +148,16 @@ impl TerminalDock {
         self.status = Some(TerminalStatus::Error(limit.message().to_owned()));
     }
 
+    pub(super) fn say_limit_once(&self, limit: TerminalCapacityError, cx: &mut Context<Self>) {
+        self.state.update(cx, |state, cx| {
+            let mut said = state.message_list.messages.iter();
+            if let Some(id) = said.find_map(|it| (it.message == limit.message()).then_some(it.id)) {
+                state.forget_message(id, cx);
+            }
+            state.push_toast(limit.message(), false);
+        });
+    }
+
     pub(super) fn spawn_shell(
         &mut self,
         chosen_shell: Option<String>,
@@ -170,7 +182,7 @@ impl TerminalDock {
             Ok(tab_id) => tab_id,
             Err(limit) => {
                 self.refuse(limit, true);
-                return toast(&self.state, limit.message(), false, cx);
+                return self.say_limit_once(limit, cx);
             }
         };
         let state = self.state.read(cx);
@@ -251,6 +263,9 @@ impl TerminalDock {
                 let shown = dock.update(cx, |dock, cx| dock.take_output(tab_id, &bytes, cx));
                 if shown.is_err() {
                     return;
+                }
+                if bytes.len() == OUTPUT_PAGE_BYTES {
+                    cx.background_executor().timer(PAUSE_FOR_DRAWING).await;
                 }
             }
             dock.update(cx, |dock, cx| {

@@ -24,8 +24,8 @@ impl WorkbenchState {
         let (project_id, thread_id) = (project_id.to_owned(), thread_id.to_owned());
         self.change_thread(
             move |runtime| runtime.rename_chat_for_host(host_id, &project_id, &thread_id, &title),
-            |state, renamed, _| match renamed {
-                Ok(()) => state.reload_bootstrap(),
+            move |state, renamed, cx| match renamed {
+                Ok(()) => state.reread_threads(host_id, cx),
                 Err(error) => {
                     let message = error.public_message();
                     state.push_toast(format!("Could not rename this thread: {message}"), true);
@@ -33,6 +33,41 @@ impl WorkbenchState {
             },
             cx,
         );
+    }
+
+    pub(crate) fn toggle_remote_pin(
+        &self,
+        host_id: HostId,
+        project_id: &str,
+        thread_id: &str,
+        cx: &Context<Self>,
+    ) {
+        let (project_id, thread_id) = (project_id.to_owned(), thread_id.to_owned());
+        let shown_id = thread_id.clone();
+        self.change_thread(
+            move |runtime| runtime.toggle_pin_for_host(host_id, &project_id, &thread_id),
+            move |state, pinned, cx| match pinned {
+                Ok(()) => {
+                    state.flip_listed_pin(&shown_id);
+                    state.reread_threads(host_id, cx);
+                }
+                Err(error) => {
+                    let message = error.public_message();
+                    state.push_toast(format!("Couldn't pin this thread: {message}"), true);
+                }
+            },
+            cx,
+        );
+    }
+
+    pub(crate) fn reread_threads(&mut self, host_id: HostId, cx: &mut Context<Self>) {
+        match host_id {
+            HostId::Local => self.reload_bootstrap(),
+            HostId::Remote(iid) => {
+                self.async_refresh.threads.host_changed(host_id);
+                self.spawn_remote_resync(iid, cx);
+            }
+        }
     }
 
     pub fn move_thread(

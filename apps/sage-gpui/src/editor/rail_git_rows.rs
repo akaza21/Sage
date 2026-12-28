@@ -50,8 +50,8 @@ pub(super) struct ChangeRows<'a> {
     pub(super) view_mode: ScmViewMode,
     pub(super) filter_active: bool,
     pub(super) active_res: Option<&'a ResourceRef>,
+    pub(super) row_with_keyboard: Option<&'a str>,
     pub(super) trash_name: &'static str,
-    pub(super) is_remote: bool,
     pub(super) palette: SagePalette,
 }
 
@@ -265,9 +265,13 @@ impl ChangeRows<'_> {
             .pl(px(4.0))
             .gap(px(2.0))
             .map(|actions| {
-                if selected {
+                if selected || self.row_with_keyboard == Some(id) {
                     actions
-                        .bg(p.row_selected)
+                        .bg(if selected {
+                            p.row_selected
+                        } else {
+                            p.row_hover
+                        })
                         .children(buttons.map(IntoElement::into_any_element))
                 } else {
                     actions

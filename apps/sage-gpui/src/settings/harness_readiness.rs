@@ -23,7 +23,7 @@ impl HarnessSummaryCounts {
     pub fn format_summary(&self) -> String {
         let mut parts = Vec::new();
         if self.ready > 0 {
-            parts.push(format!("{} ready locally", self.ready));
+            parts.push(format!("{} ready", self.ready));
         }
         if self.detecting > 0 {
             parts.push(format!("{} checking", self.detecting));
@@ -40,7 +40,7 @@ impl HarnessSummaryCounts {
             parts.push(format!("{} not installed", self.not_installed));
         }
         if parts.is_empty() {
-            "No local agents detected yet".to_owned()
+            "No agents found yet".to_owned()
         } else {
             parts.join(" · ")
         }

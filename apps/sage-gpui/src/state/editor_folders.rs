@@ -48,6 +48,7 @@ pub(super) struct EditorFolders {
     pub branch_repository: Option<String>,
     lost_at_quit: HashSet<String>,
     park_unsaved_gen: u64,
+    asked_for_unsaved: bool,
 }
 
 impl Default for EditorFolders {
@@ -68,6 +69,7 @@ impl Default for EditorFolders {
             save_task: None,
             lost_at_quit: HashSet::new(),
             park_unsaved_gen: 0,
+            asked_for_unsaved: false,
         }
     }
 }
@@ -140,11 +142,46 @@ impl FolderTabs {
 }
 
 impl WorkbenchState {
+    pub(super) fn shows_folder_of(&self, project_id: Option<&str>) -> bool {
+        self.editor_folders.shown.as_deref() == project_id
+    }
+
     pub(super) fn show_active_folder_tabs(&mut self) {
         let next = self.active_project.as_ref().map(|p| p.id.clone());
-        if self.editor_folders.shown == next {
-            return;
+        if self.editor_folders.shown != next {
+            self.switch_folder_tabs(next);
         }
+        self.name_tabs_after_folders();
+    }
+
+    fn name_tabs_after_folders(&mut self) {
+        let title = |tab: &EditorTab| match &tab.kind {
+            EditorTabKind::File { resource, .. } => self.disambiguated_tab_title(resource, false),
+            EditorTabKind::Diff {
+                project_id,
+                resource,
+                compared,
+            } => {
+                self.changes_tab(project_id.clone(), resource.clone(), compared.clone())
+                    .title
+            }
+            _ => tab.title.clone(),
+        };
+        let titles = |tabs: &[EditorTab]| tabs.iter().map(title).collect::<Vec<_>>();
+        let shown = titles(&self.editor_tabs);
+        let other = &self.editor_folders.other_side;
+        let other = other.as_ref().map(|side| titles(&side.tabs));
+        let other_tabs = self.editor_folders.other_side.iter_mut();
+        let tabs = self
+            .editor_tabs
+            .iter_mut()
+            .chain(other_tabs.flat_map(|side| &mut side.tabs));
+        for (tab, title) in tabs.zip(shown.into_iter().chain(other.into_iter().flatten())) {
+            tab.title = title;
+        }
+    }
+
+    fn switch_folder_tabs(&mut self, next: Option<String>) {
         let incoming = self.take_folder_tabs(next.as_deref());
         let folders = &mut self.editor_folders;
         let outgoing = FolderTabs {

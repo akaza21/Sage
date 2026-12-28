@@ -1,6 +1,6 @@
 use std::{io::Read, ops::Range};
 
-use crate::{Workspace, content_fingerprint, without_bom};
+use crate::{Workspace, content_fingerprint, decode_text, text_encoding::is_utf16, without_bom};
 use sage_domain::resource::ResourceRef;
 
 use super::{
@@ -41,7 +41,7 @@ pub(super) enum FileBody {
 
 pub(super) enum TextScan {
     Binary,
-    NotUtf8,
+    NotDecoded,
     Text(Vec<WorkspaceSearchMatch>),
 }
 
@@ -60,7 +60,7 @@ impl FileBody {
         match self {
             Self::Read {
                 len,
-                text: TextScan::Text(_) | TextScan::NotUtf8,
+                text: TextScan::Text(_) | TextScan::NotDecoded,
             } => *len,
             _ => 0,
         }
@@ -108,7 +108,8 @@ impl SearchEngine {
         }
         // Sniff the head before allocating `Vec::with_capacity(byte_len)`, and
         // never charge binary files against the text search budget.
-        if head_buf[..head_len].contains(&0) {
+        let head = &head_buf[..head_len];
+        if head.contains(&0) && !is_utf16(head) {
             return FileScan::Opened(FileBody::Read {
                 len: 0,
                 text: TextScan::Binary,
@@ -119,9 +120,15 @@ impl SearchEngine {
         if (head_len as u64) < byte_len && file.read_to_end(&mut bytes).is_err() {
             return FileScan::Opened(FileBody::Unreadable);
         }
+        let matches_in =
+            |content: &str| TextScan::Text(self.collect_matches(resource, content, &bytes, query));
         let text = match std::str::from_utf8(&bytes) {
-            Ok(content) => TextScan::Text(self.collect_matches(resource, content, query)),
-            Err(_) => TextScan::NotUtf8,
+            Ok(content) => matches_in(content),
+            Err(_) => match decode_text(bytes.clone()) {
+                Ok((content, _)) => matches_in(&content),
+                Err(_) if is_utf16(&bytes) => TextScan::Binary,
+                Err(_) => TextScan::NotDecoded,
+            },
         };
         FileScan::Opened(FileBody::Read {
             len: bytes.len() as u64,
@@ -164,7 +171,7 @@ impl SearchEngine {
         budget.bytes_scanned += len;
         match text {
             TextScan::Binary => {}
-            TextScan::NotUtf8 => budget.truncated = true,
+            TextScan::NotDecoded => budget.truncated = true,
             TextScan::Text(found) => {
                 let room = self.limits.max_results - matches.len();
                 matches.extend(found.into_iter().take(room));
@@ -179,6 +186,7 @@ impl SearchEngine {
         &self,
         resource: ResourceRef,
         content: &str,
+        bytes: &[u8],
         query: ScanQuery<'_>,
     ) -> Vec<WorkspaceSearchMatch> {
         let mut matches = Vec::new();
@@ -199,16 +207,16 @@ impl SearchEngine {
                 break;
             }
         }
-        stamp_fingerprint(&mut matches, content);
+        stamp_fingerprint(&mut matches, bytes);
         matches
     }
 }
 
-fn stamp_fingerprint(matches: &mut [WorkspaceSearchMatch], content: &str) {
+fn stamp_fingerprint(matches: &mut [WorkspaceSearchMatch], bytes: &[u8]) {
     if matches.is_empty() {
         return;
     }
-    let fingerprint = content_fingerprint(content.as_bytes());
+    let fingerprint = content_fingerprint(bytes);
     for found in matches {
         found.fingerprint.clone_from(&fingerprint);
     }

@@ -7,6 +7,7 @@ use gpui::{Context, Div, ParentElement, Styled, px};
 use gpui_component::{ActiveTheme as _, IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_core::error::AppResult;
+use sage_host_protocol::id::HostId;
 use sage_workbench_store::{CleanupScope, stale_scope};
 
 use super::SettingsView;
@@ -219,14 +220,15 @@ impl SettingsView {
                 this.stale_preview_count = None;
                 match deleted {
                     Ok(deleted) => {
-                        this.state
-                            .update(cx, |s, cx| s.forget_deleted_chats(&deleted, cx));
+                        this.state.update(cx, |s, cx| {
+                            s.forget_deleted_chats(HostId::Local, &deleted, cx)
+                        });
                         let count = deleted.len();
                         let plural = if count == 1 { "" } else { "s" };
                         let msg = format!("Deleted {count} old chat{plural}.");
                         toast(&this.state, msg, false, cx);
                     }
-                    Err(err) => toast(&this.state, format!("Cleanup failed: {err}"), true, cx),
+                    Err(err) => toast(&this.state, format!("Could not clean up: {err}"), true, cx),
                 }
             },
         );

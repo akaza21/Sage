@@ -307,7 +307,7 @@ impl BrowserPane {
                 }
             }
         }
-        if let Some(loading) = batch.main_frame_loading
+        if let Some(loading) = batch.main_frame_loading.filter(|_| !self.is_opening())
             && self.nav.loading != loading
         {
             self.nav.loading = loading;

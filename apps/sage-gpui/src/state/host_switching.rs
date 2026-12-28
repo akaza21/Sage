@@ -1,5 +1,6 @@
 //! `HostId` workspace switching, remote resync application, and auto-connect startup.
 
+mod connecting;
 #[path = "host_switching_tabs.rs"]
 mod tabs;
 
@@ -9,6 +10,7 @@ use std::collections::HashSet;
 
 use gpui::Context;
 use sage_acp_store::OpenRequest;
+use sage_domain::project::BootstrapSnapshot;
 use sage_host_protocol::id::{HostId, HostInstanceId};
 use sage_host_protocol::rpc::{RemoteBrowserTabState, ResyncSnapshot};
 
@@ -18,6 +20,7 @@ use crate::runtime::read_error;
 
 impl WorkbenchState {
     pub fn switch_host(&mut self, target: HostId, cx: &mut Context<Self>) {
+        self.hosts.chosen_when_ready = None;
         self.refresh_host_registry();
         if self.hosts.active_host_id == target {
             if let HostId::Remote(iid) = target
@@ -96,7 +99,7 @@ impl WorkbenchState {
     pub(in crate::state) fn store_background_bootstrap_snapshot(
         &mut self,
         host_id: HostId,
-        snap: sage_domain::project::BootstrapSnapshot,
+        snap: BootstrapSnapshot,
     ) {
         if let HostId::Remote(iid) = host_id {
             self.cache_remote_bootstrap(iid, &snap);
@@ -109,79 +112,6 @@ impl WorkbenchState {
         entry.bootstrap_error = None;
         entry.rail_dirty = true;
         self.async_refresh.threads.host_changed(host_id);
-    }
-
-    pub fn select_or_connect_saved_host(&mut self, host_id: String, cx: &mut Context<Self>) {
-        if let Ok(iid) = HostInstanceId::parse(&host_id) {
-            return self.switch_host(HostId::Remote(iid), cx);
-        }
-        let name = self
-            .hosts
-            .records
-            .iter()
-            .find(|r| r.host_id == host_id)
-            .map_or_else(|| host_id.clone(), |r| r.display_name.clone());
-        self.connect_host_key(host_id, name, true, cx);
-    }
-
-    pub(crate) fn connect_and_sync_remote_host(
-        &mut self,
-        iid: HostInstanceId,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(rec) = self.hosts.record_for(iid).cloned() else {
-            return;
-        };
-        self.connect_host_key(rec.host_id, rec.display_name, false, cx);
-    }
-
-    fn connect_host_key(
-        &mut self,
-        host_key: String,
-        display_name: String,
-        switch_on_connect: bool,
-        cx: &mut Context<Self>,
-    ) {
-        self.runtime.register_transport_notice_sink();
-        self.runtime.mark_host_connecting(&host_key);
-        self.refresh_host_registry();
-        self.hosts.hosts_revision = self.hosts.hosts_revision.wrapping_add(1);
-        cx.notify();
-        let rt = self.runtime.clone();
-        cx.spawn(async move |this, cx| {
-            let res = rt.connect_remote_host(&host_key).await;
-            let _ = this.update(cx, |s, cx| {
-                s.refresh_host_registry();
-                match res {
-                    Ok(rec) => {
-                        if let Ok(iid) = HostInstanceId::parse(&rec.host_id) {
-                            if switch_on_connect {
-                                s.switch_host(HostId::Remote(iid), cx);
-                            } else {
-                                s.spawn_remote_resync(iid, cx);
-                            }
-                        }
-                    }
-                    Err(_) if s.is_connected_key(&host_key) => {}
-                    Err(err) => {
-                        let friendly = crate::runtime::friendly_connect_error(&display_name, &err);
-                        if let Ok(iid) = HostInstanceId::parse(&host_key)
-                            && s.active_host_id() == HostId::Remote(iid)
-                        {
-                            s.bootstrap_error = Some(friendly.clone());
-                            s.bootstrap_loaded = true;
-                        }
-                        s.push_toast(friendly, true);
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    fn is_connected_key(&self, host_key: &str) -> bool {
-        HostInstanceId::parse(host_key).is_ok_and(|iid| self.runtime.is_remote_host_connected(iid))
     }
 
     pub(crate) fn spawn_remote_resync(&mut self, iid: HostInstanceId, cx: &mut Context<Self>) {
@@ -217,7 +147,14 @@ impl WorkbenchState {
                     }
                 }
                 match res {
-                    Ok(snap) => s.apply_remote_resync_snapshot(iid, snap, cx),
+                    Ok(mut snap) => {
+                        let missed = s.keep_missed_project(target, &mut snap.bootstrap);
+                        s.apply_remote_resync_snapshot(iid, snap, cx);
+                        if let Some(pid) = missed.filter(|_| s.active_host_id() == target) {
+                            s.sync_active_selection_fields();
+                            s.spawn_remote_switch_project(target, pid, None, cx);
+                        }
+                    }
                     Err(err) => {
                         if s.active_host_id() == target {
                             s.bootstrap_error = Some(read_error(err));
@@ -239,6 +176,7 @@ impl WorkbenchState {
     ) {
         self.cache_remote_bootstrap(iid, &snap.bootstrap);
         self.restore_unsent_work_for_host(iid, &snap.bootstrap);
+        self.forget_connection_errors();
         let target = HostId::Remote(iid);
         let mut open_reqs: Vec<OpenRequest> = Vec::with_capacity(snap.open_requests.len());
         for remote in snap.open_requests {
@@ -275,20 +213,17 @@ impl WorkbenchState {
                 self.async_refresh.repo_project = Some(pid.clone());
                 self.refresh_repo_state(&pid, sage_repo_state::RefreshReason::ProjectActivated);
             }
+            self.sync_branch_pull_requests();
+            self.load_unsaved_remote_files(cx);
             for page_wire in snap.visible_pages {
-                if let Ok(page) =
-                    serde_json::from_value::<sage_acp_store::AcpChatPage>(page_wire.page_json)
-                {
-                    self.apply_chat_page_update(
-                        &page_wire.project_id,
-                        &page_wire.chat_id,
-                        page,
-                        false,
-                        cx,
-                    );
+                let (project_id, chat_id) =
+                    (page_wire.project_id.clone(), page_wire.chat_id.clone());
+                if let Ok(page) = self.runtime.chat_page_from_wire(page_wire) {
+                    self.apply_chat_page_update(&project_id, &chat_id, page, false, cx);
                 }
             }
             self.open_requests.replace_list(open_reqs.into());
+            self.drop_withdrawn_answers(cx);
             self.reconcile_remote_browser_tabs(iid, &snap.active_browser_tabs, cx);
             self.async_refresh.threads.host_changed(target);
             self.ensure_thread_list(cx);
@@ -313,6 +248,7 @@ impl WorkbenchState {
             let next_reqs: std::sync::Arc<[OpenRequest]> = open_reqs.into();
             let reqs_changed = *entry.open_requests.list() != next_reqs;
             entry.open_requests.replace_list(next_reqs);
+            self.drop_withdrawn_answers(cx);
             if reqs_changed {
                 self.hosts.open_requests_revision =
                     self.hosts.open_requests_revision.wrapping_add(1);

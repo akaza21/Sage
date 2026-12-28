@@ -163,7 +163,7 @@ fn one_window_holds_a_profile_and_its_crash_log_hides_secrets() {
         fs::write(&decoy, "safe").unwrap();
         let (sl, sld, si) = (dir.join("logs/s"), dir.join("sl"), dir.join("si"));
         symlink(&decoy, &sl).unwrap();
-        append_panic_log(&sl, "nope\n");
+        assert!(!append_panic_log(&sl, "nope\n"));
         symlink(dir.join("logs"), &sld).unwrap();
         append_panic_log(&sld.join("v.log"), "ok\n");
         fs::create_dir_all(&si).unwrap();

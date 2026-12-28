@@ -19,6 +19,7 @@ use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
 use uuid::Uuid;
 
 use crate::session_tunnel_entry::TunnelEntry;
+use crate::sign_in::SignInPrompts;
 
 pub(crate) const EVENT_BROADCAST_CAP: usize = 512;
 pub(crate) const TERMINAL_BROADCAST_CAP: usize = 256;
@@ -58,6 +59,7 @@ pub(crate) struct MuxInner {
     pub(crate) wake_notify: Notify,
     pub(crate) reconnect_now: Notify,
     pub(crate) closed: AtomicBool,
+    pub(crate) access_limit: Mutex<Option<HostRequest>>,
 }
 
 impl MuxInner {
@@ -85,6 +87,7 @@ impl MuxInner {
             wake_notify: Notify::new(),
             reconnect_now: Notify::new(),
             closed: AtomicBool::new(false),
+            access_limit: Mutex::new(None),
         })
     }
 
@@ -167,6 +170,7 @@ pub struct WireTransportStream {
     pub writer: Box<dyn FrameWriter>,
     pub route: RouteKind,
     pub guard: Option<Box<dyn Send + Sync>>,
+    pub sign_in: Option<Arc<SignInPrompts>>,
 }
 
 pub trait TransportConnector: Send + Sync {
@@ -238,6 +242,7 @@ pub(crate) fn lane_for_request(req: &HostRequest) -> sage_host_protocol::frame::
         | HostRequest::MoveChat { .. }
         | HostRequest::ArchiveChat { .. }
         | HostRequest::RestoreChat { .. }
+        | HostRequest::RemoveProject { .. }
         | HostRequest::DeleteChat { .. }
         | HostRequest::SendPrompt { .. }
         | HostRequest::ForkChat { .. }
@@ -247,6 +252,7 @@ pub(crate) fn lane_for_request(req: &HostRequest) -> sage_host_protocol::frame::
         | HostRequest::ApproveSubthread { .. }
         | HostRequest::DeclineSubthread { .. }
         | HostRequest::CancelSubthread { .. }
+        | HostRequest::SessionOp(_)
         | HostRequest::TerminalOp(_) => RpcLane::Reply,
         HostRequest::GitOp(sage_host_protocol::rpc::GitOpRequest::CancelClone { .. }) => {
             RpcLane::Control

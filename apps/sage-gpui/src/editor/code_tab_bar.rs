@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use gpui::{AnyElement, Context, Window, div, prelude::*, px, relative};
+use gpui::{AnyElement, Context, MouseMoveEvent, Window, div, prelude::*, px, relative};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Editor;
 use gpui_component::{Disableable as _, Sizable as _, h_flex};
@@ -17,6 +17,7 @@ use super::code_options::{CodeOptions, MAX_SAFE_SINGLE_LINE_BYTES};
 use super::code_tab::CodeTabView;
 use super::marks_lane::{LANE_WIDTH_PX, marks_lane};
 use super::own_numbers::{hidden_numbers, own_numbers};
+use super::symbols::lsp_bridge::answer_without_code_actions;
 
 pub(super) fn render_code_body(
     view: &CodeTabView,
@@ -58,6 +59,7 @@ pub(super) fn render_code_body(
         let readonly = document.read_only || view.large_file.chunked_single_line;
         div()
             .debug_selector(|| "code-tab-editor-body".into())
+            .capture_action(answer_without_code_actions(&view.editor, &view.state))
             .relative()
             .flex_1()
             .min_h_0()
@@ -68,6 +70,12 @@ pub(super) fn render_code_body(
             .font_family(options.font_family.clone())
             .text_size(px(options.font_size))
             .line_height(options.line_height)
+            .on_mouse_move(cx.listener(|view, event: &MouseMoveEvent, _, cx| {
+                if event.modifiers.secondary(cx) && view.editor.read(cx).hover_popover().is_some() {
+                    view.editor
+                        .update(cx, |editor, cx| editor.clear_hover_state(cx));
+                }
+            }))
             .child(
                 Editor::new(&view.editor)
                     .bordered(false)
@@ -147,6 +155,21 @@ pub(super) fn render_deleted_banner(palette: SagePalette, cx: &Context<CodeTabVi
     };
     let button = document_button("code-write-again", "Write File Again", write, cx);
     banner(words, NoticeTone::Warning, [button], palette)
+}
+
+fn render_unreadable_banner(
+    reason: &str,
+    palette: SagePalette,
+    cx: &Context<CodeTabView>,
+) -> AnyElement {
+    let end = if reason.ends_with('.') { "" } else { "." };
+    let words =
+        format!("This file changed outside Sage. {reason}{end} The text you see is the old one.");
+    let save_as = |document: &mut CodeDocument, cx: &mut Context<CodeDocument>| {
+        document.save_as(SaveReason::Asked, cx);
+    };
+    let button = document_button("code-save-as", "Save As…", save_as, cx);
+    banner(&words, NoticeTone::Warning, [button], palette)
 }
 
 pub(super) fn render_revert_confirm_banner(
@@ -251,6 +274,9 @@ pub(super) fn render_banners(
             )
         }),
         (doc.is_deleted && doc.conflict.is_none()).then(|| render_deleted_banner(palette, cx)),
+        doc.unreadable
+            .as_deref()
+            .map(|reason| render_unreadable_banner(reason, palette, cx)),
         doc.confirm_revert
             .then(|| render_revert_confirm_banner(palette, cx)),
         render_large_file_banner(view, palette, cx),
@@ -316,15 +342,15 @@ pub(super) fn sync_editor_settings_and_line(
         (document.loading, document.resource.clone())
     };
     if !loading
-        && let Some(line) = view.state.update(cx, |s, _| {
+        && let Some(position) = view.state.update(cx, |s, _| {
             let is_active = s.active_editor_side() == view.side;
             s.editor_pending_line
                 .take_if(|(r, _)| is_active && *r == resource)
-                .map(|(_, l)| l)
+                .map(|(_, position)| position)
         })
     {
-        match line {
-            Some(line) => view.go_to_line(line, window, cx),
+        match position {
+            Some(position) => view.go_to_match(position.into(), window, cx),
             None => view
                 .editor
                 .update(cx, |editor, cx| editor.focus(window, cx)),

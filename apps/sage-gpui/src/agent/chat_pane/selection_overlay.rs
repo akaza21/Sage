@@ -10,7 +10,7 @@ use gpui::{
 use super::super::composer::ComposerView;
 use super::super::resolve_slot_chat_id;
 use super::ChatPane;
-use super::annotations::marks::PENDING_MARK;
+use super::annotations::marks::{AnnotationMark, PENDING_MARK, PendingMark};
 use super::annotations::{
     AnnotationComposerCallbacks, AnnotationComposerView, ScopedAnnotationMarks, SelectionSource,
     TextSelectionAnchor, comment_card, pane_size, point_in_pane, render_selection_popover,
@@ -29,7 +29,7 @@ pub(super) struct ChatSelectionState {
     body_bounds: Rc<Cell<Bounds<Pixels>>>,
     pub(super) transcript_focus: gpui::FocusHandle,
     pub(super) composer: Option<Entity<AnnotationComposerView>>,
-    pub(super) pending: Option<ComposerCitationMeta>,
+    pub(super) pending: Option<PendingMark>,
     opened_scroll_y: Option<f32>,
 }
 
@@ -97,7 +97,7 @@ pub(super) fn wire_composer_citation_edit(
 pub(super) fn transcript_citation_marks(
     state: &WorkbenchState,
     chat_key: &str,
-    pending: Option<&ComposerCitationMeta>,
+    pending: Option<&PendingMark>,
     pane: &Entity<ChatPane>,
 ) -> Option<ScopedAnnotationMarks> {
     let weak = pane.downgrade();
@@ -138,6 +138,24 @@ impl ChatPane {
         cx.notify();
     }
 
+    fn leave_comment_card(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_comment_card(cx);
+        window.focus(&self.composer_focus(cx), cx);
+    }
+
+    pub(super) fn dismiss_selection(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let is_open = self.selection.active_selection.is_some();
+        if is_open {
+            self.clear_selection(cx);
+            window.focus(&self.composer_focus(cx), cx);
+        }
+        is_open
+    }
+
     fn clear_selection(&mut self, cx: &mut Context<Self>) {
         self.selection.active_selection = None;
         ActiveSelectionScope::clear_scope(self.scope(), cx);
@@ -152,8 +170,10 @@ impl ChatPane {
     ) {
         self.clear_selection(cx);
         let cited = self.selection.citation(capture, self.scroll_y());
-        let marked = cited.message_id.is_some().then(|| cited.clone());
-        self.selection.pending = marked;
+        self.selection.pending = cited.message_id.clone().map(|block| PendingMark {
+            block,
+            mark: AnnotationMark::pending(cited.quote.clone(), cited.occurrence),
+        });
         self.selection.opened_scroll_y = cited.anchor_scroll_y;
         self.open_comment_card(cited, None, window, cx);
     }
@@ -217,7 +237,7 @@ impl ChatPane {
         let (saving, closing) = (pane.clone(), pane.clone());
         let deleted = edited_chip.clone().map(|chip| (chat_key.clone(), chip));
         let callbacks = AnnotationComposerCallbacks {
-            on_save: Rc::new(move |_, comment, _, cx| {
+            on_save: Rc::new(move |_, comment, window, cx| {
                 let comment = (!comment.trim().is_empty()).then_some(comment);
                 let saved = saving.update(cx, |pane, cx| {
                     let saved = pane.state.update(cx, |s, cx| match &edited_chip {
@@ -232,21 +252,21 @@ impl ChatPane {
                         }
                     });
                     if saved {
-                        pane.close_comment_card(cx);
+                        pane.leave_comment_card(window, cx);
                     }
                     saved
                 });
                 saved.unwrap_or(false)
             }),
-            on_cancel: Rc::new(move |_, cx| {
-                let _ = closing.update(cx, |pane, cx| pane.close_comment_card(cx));
+            on_cancel: Rc::new(move |window, cx| {
+                let _ = closing.update(cx, |pane, cx| pane.leave_comment_card(window, cx));
             }),
             on_delete: deleted.map(|(chat_key, chip)| -> CloseCard {
-                Rc::new(move |_, cx| {
+                Rc::new(move |window, cx| {
                     let _ = pane.update(cx, |pane, cx| {
                         pane.state
                             .update(cx, |s, cx| s.remove_context_chip(&chat_key, &chip, cx));
-                        pane.close_comment_card(cx);
+                        pane.leave_comment_card(window, cx);
                     });
                 })
             }),
@@ -258,8 +278,9 @@ impl ChatPane {
         cx.notify();
     }
 
-    fn cite(&mut self, capture: &SelectionCapture, cx: &mut Context<Self>) {
+    fn cite(&mut self, capture: &SelectionCapture, window: &mut Window, cx: &mut Context<Self>) {
         self.clear_selection(cx);
+        window.focus(&self.composer_focus(cx), cx);
         let cited = self.selection.citation(capture, self.scroll_y());
         let chat_key = self.citation_chat(cx);
         add_citation(&self.state, &chat_key, cited, cx);
@@ -280,7 +301,7 @@ impl ChatPane {
             pane_size(pane),
             p,
             cx.listener(move |this, _, window, cx| this.comment_on(&commented, window, cx)),
-            cx.listener(move |this, _, _, cx| this.cite(&cited, cx)),
+            cx.listener(move |this, _, window, cx| this.cite(&cited, window, cx)),
             cx.listener(move |this, _, _, cx| {
                 this.clear_selection(cx);
                 copy_and_toast(&this.state, copied.clone(), "Copied selection.", cx);

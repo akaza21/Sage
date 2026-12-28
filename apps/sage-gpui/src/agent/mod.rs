@@ -35,7 +35,9 @@ pub(crate) use self::chat_actions::{
     open_chat_to_side_in_project, remove_project_with_cleanup, restore_archived_chat,
     toggle_pin_chat,
 };
-pub(crate) use self::chat_brand::{binding_brand, chat_brands, resolve_chat_brand};
+pub(crate) use self::chat_brand::{
+    binding_brand, binding_mark, chat_brands, harness_of_binding, resolve_chat_brand,
+};
 pub use self::chat_pane::{
     ApprovalOptionSpec, CODE_BLOCK_BOTTOM_PADDING_PX, CODE_BLOCK_HEADER_CLEARANCE_PX,
     CODE_BLOCK_HORIZONTAL_PADDING_PX, CodeBlockCornerColors, EarlierPageEntry, EarlierTurnsState,
@@ -51,6 +53,7 @@ pub use self::chat_pane::{
 };
 pub(crate) use self::chat_pane::{ChatPane, message_marks::GoToMessage};
 pub(crate) use self::chat_pane::{STARTER_PROMPTS, Summary, SummaryBox, render_question_url_row};
+pub(crate) use self::chat_pane::{choice_replaces_text, text_replaces_choice, texts_to_send};
 pub(crate) use self::composer::ComposerView;
 pub(crate) use self::composer::context_popover::{chat_context_usage, render_context_ring};
 pub use self::composer::dispatch::resolve_composer_slash_commands;

@@ -108,7 +108,7 @@ impl LocalHostEngine {
             match res {
                 Ok(Ok(())) => {}
                 Ok(Err(err)) => tracing::warn!(%err, "cancel_turn_async returned error"),
-                Err(err) => emit_engine.report_failure(format!("Stop failed: {err}")),
+                Err(err) => emit_engine.report_failure(format!("Could not stop the agent: {err}")),
             }
         });
     }

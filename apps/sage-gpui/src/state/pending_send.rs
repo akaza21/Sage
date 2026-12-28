@@ -37,7 +37,6 @@ impl WorkbenchState {
         if !self.sidebar_auto_pin {
             return;
         }
-        let mut changed_local = false;
         if let Some(chat) = self
             .projects
             .iter_mut()
@@ -47,9 +46,6 @@ impl WorkbenchState {
             && !chat.pinned
         {
             chat.pinned = true;
-            changed_local = true;
-        }
-        if changed_local {
             self.rail_revision = self.rail_revision.wrapping_add(1);
         }
         let rt = self.runtime.clone();
@@ -226,7 +222,7 @@ impl WorkbenchState {
         let target_project_id = req.target_project_id.clone();
         let stays_active = !matches!(req.arrival, DraftArrival::ActiveDraft);
         let auto_pin = req.auto_pin;
-        let draft_tabs = if stays_active {
+        let mut draft_tabs = if stays_active {
             Vec::new()
         } else {
             self.browser_tabs_of_draft()
@@ -260,6 +256,12 @@ impl WorkbenchState {
                         .await?;
                     let snap = rt.bootstrap_on_host(host_id).await?;
                     let resolved_pid = WorkbenchState::resolve_draft_project(&snap, &chat_id)?;
+                    if auto_pin {
+                        let (rt, pid, cid) = (rt.clone(), resolved_pid.clone(), chat_id.clone());
+                        rt.tokio_handle().spawn_blocking(move || {
+                            let _ = rt.ensure_chat_pinned_for_host(host_id, &pid, &cid);
+                        });
+                    }
                     let page = rt
                         .load_chat_page_with_cursor_on_host(host_id, &resolved_pid, &chat_id, None)
                         .await
@@ -325,9 +327,11 @@ impl WorkbenchState {
                                 state.carry_access_step_down(DRAFT_CHAT_KEY, &chat_id);
                             }
                             if shows_draft {
+                                draft_tabs.extend(state.browser_tabs_of_draft());
                                 state.active_project = snap.project;
                                 state.show_active_folder_tabs();
                                 state.active_chat_id = Some(chat_id.clone());
+                                state.record_current_nav_entry();
                             }
                             state.give_browser_tabs(draft_tabs, &chat_id, &project_id);
                             state
@@ -360,7 +364,8 @@ impl WorkbenchState {
                         }
                         state.sync_shown_chats();
                         let chosen = state.effective_access_mode_for(&chat_id, false);
-                        state.push_live_chat_access_mode(&chat_id, None, chosen, cx);
+                        let before = state.selection_for_chat(&chat_id).access_mode;
+                        state.push_live_chat_access_mode(&chat_id, None, chosen, before, cx);
                         if let (Some(snap), Some(turn)) = (pending_snap, pending_turn) {
                             state.insert_pending_send(chat_id.clone(), snap, turn);
                             state.mark_sending(&chat_id, None);

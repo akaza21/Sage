@@ -288,15 +288,12 @@ impl WorkbenchState {
             return;
         }
         let SentPrompt { message_id, text } = prompt;
+        let host_id = self.host_id_for_chat(&chat_id);
         let rt = self.runtime.clone();
         cx.spawn(async move |this, cx| {
             let sent = cx
                 .background_executor()
-                .spawn(async move {
-                    let pictures = rt.pictures_sent_with_message(&session_id, &message_id)?;
-                    rt.turn_access(&session_id, &turn_id)
-                        .map(|ran_as| (ran_as, pictures))
-                })
+                .spawn(async move { rt.sent_turn(host_id, &session_id, &turn_id, &message_id) })
                 .await;
             let _ = this.update(cx, |s, cx| {
                 s.fork_rewind_in_flight.remove(&chat_id);

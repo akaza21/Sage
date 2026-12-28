@@ -2,8 +2,8 @@
 //!
 //! Contracts locked in:
 //! 1. `RemoteHostSession::call` succeeds from GPUI `cx.spawn` (non-Tokio executor) without panic.
-//! 2. Remote project browse, list, open, save, search, diff, stage, and commit run on the remote daemon;
-//!    unsupported remote Git ops return a plain-language error instead of local engine errors.
+//! 2. Remote project browse, list, open, save, search, replace, diff, stage, commit, history, stashes,
+//!    and worktrees run on the remote daemon.
 //! 3. `apply_remote_resync_snapshot` marks `open_requests.loaded`, refreshes missing Git status,
 //!    triggers daemon harness discovery, `prompt_open_project_folder` opens `RemoteFolderPicker`,
 //!    and `mark_host_connecting` + `friendly_connect_error` provide immediate plain-language UX.
@@ -12,7 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use gpui::{AppContext as _, TestAppContext};
@@ -20,6 +20,7 @@ use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_domain::editor::{BufferSnapshotRequest, TextEncoding};
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::resource::ResourceRef;
+use sage_git::diff::GitDiffScope;
 use sage_host_protocol::codec::FramePartAssembler;
 use sage_host_protocol::event::{HostEvent, HostEventEnvelope};
 use sage_host_protocol::frame::{HostCapabilities, PROTOCOL_VERSION, WireFrame};
@@ -27,7 +28,9 @@ use sage_host_protocol::id::{
     HostId, HostInstanceId, RemoteArch, RemoteOsKind, RemotePath, RemoteServerKind,
 };
 use sage_host_protocol::route::{HostConnectionState, RouteKind, SshTarget};
-use sage_host_protocol::rpc::{HostRequest, HostResponse, ResyncSnapshot};
+use sage_host_protocol::rpc::{
+    HostRequest, HostResponse, ResyncSnapshot, TerminalOpRequest, TerminalOpResponse,
+};
 use sage_host_runtime::{HostBackend as _, HostRunMode, LocalHostEngine};
 use sage_remote_transport::TransportError;
 use sage_remote_transport::session_mux::{RemoteHostSession, SessionConfig};
@@ -38,10 +41,11 @@ use sage_remote_transport::ssh_transport::{read_ssh_wire_frame, write_ssh_wire_f
 use sage_workbench_store::{
     IdleShutdownPolicy, RemoteHostOsKind, RemoteHostRecord, RemoteHostRoute, RemoteHostSshTarget,
 };
+use sage_workspace::search::replace::{ReplaceSpec, ShownMatches};
 use sage_workspace::search::{SearchControl, WorkspaceSearchOptions};
 use uuid::Uuid;
 
-use sage_gpui::runtime::{BackendRuntime, FileQuery, friendly_connect_error};
+use sage_gpui::runtime::{BackendRuntime, FileQuery, WorktreeUsers, friendly_connect_error};
 use sage_gpui::state::{ActiveOverlay, WorkbenchState, prompt_open_project_folder};
 
 fn temp_dir(tag: &str) -> PathBuf {
@@ -182,6 +186,7 @@ impl TransportConnector for RealEngineConnector {
                         .unwrap(),
                 },
                 guard: None,
+                sign_in: None,
             })
         })
     }
@@ -272,6 +277,136 @@ fn gpui_cx_spawn_session_call_does_not_panic_without_tokio_reactor(cx: &mut Test
     session.shutdown();
 }
 
+fn repository_and_file_actions_of_a_remote_project(
+    rt: &BackendRuntime,
+    pid: &str,
+    hello: &ResourceRef,
+    repo: &Path,
+) {
+    let root = &hello.root_id;
+    let head = run_git(repo, &["rev-parse", "HEAD"]);
+    let graph = rt.commit_graph(pid, root, None).unwrap();
+    assert_eq!(graph.commits.len(), 2);
+    assert!(graph.commits[0].is_head && graph.commits[0].oid == head);
+    let refs = rt.graph_refs(pid, root).unwrap();
+    let again = rt.commit_graph_with_refs(pid, root, &refs, 1).unwrap();
+    assert_eq!(again.commits[0].oid, head);
+    assert!(rt.commit_graph(pid, root, again.next).is_ok());
+    assert_eq!(rt.commit_files(pid, root, &head).unwrap().0.len(), 1);
+    assert_eq!(rt.file_commits(pid, hello, 10).unwrap().len(), 2);
+
+    let read = |name: &str| fs::read_to_string(repo.join(name)).unwrap();
+    let committed = read("hello.txt");
+    fs::write(repo.join("hello.txt"), "put away, awayish\n").unwrap();
+    let stamps = rt.repo_stamps(pid);
+    rt.git_save_stash(pid, root, Some("later")).unwrap();
+    let moved = (0..500).any(|_| {
+        std::thread::sleep(Duration::from_millis(10));
+        rt.repo_stamps(pid) != stamps
+    });
+    assert!(moved, "the graph and the stashes follow the other computer");
+    assert_eq!(read("hello.txt"), committed);
+    let stashes = rt.git_stashes(pid, root).unwrap().stashes;
+    assert!(stashes[0].message.contains("later"));
+    rt.git_restore_stash(pid, root, &stashes[0].oid, false)
+        .unwrap();
+    assert_eq!(read("hello.txt"), "put away, awayish\n");
+    assert!(rt.git_stashes(pid, root).unwrap().stashes.is_empty());
+
+    let folder = repo.with_file_name("beside");
+    let path = folder.to_string_lossy();
+    rt.git_add_worktree(pid, root, "beside", &path).unwrap();
+    let listed = rt.git_worktrees(pid, root, &[]).unwrap();
+    assert!(
+        listed
+            .iter()
+            .any(|w| w.worktree.is_open_here && w.worktree.is_main)
+    );
+    let side = listed.iter().find(|w| !w.worktree.is_main).unwrap();
+    let users = WorktreeUsers {
+        projects: Vec::new(),
+        open_files: Vec::new(),
+        done_threads: [].into(),
+    };
+    assert!(side.opens.is_none());
+    let host = rt.host_for_project(pid);
+    let ask = |request| rt.call_host_blocking(host, request).unwrap();
+    let remote_folder = RemotePath::new(path.clone()).unwrap();
+    let opened = rt.create_project_on_host(host, remote_folder);
+    let opened = rt.tokio_handle().block_on(opened).unwrap();
+    let other = opened.project.unwrap().id;
+    let listed = rt.git_worktrees(pid, root, &[]).unwrap();
+    let now = listed.iter().find(|w| !w.worktree.is_main).unwrap();
+    assert_eq!(now.opens.as_ref(), Some(&other));
+    let shell = ask(HostRequest::TerminalOp(TerminalOpRequest::Open {
+        project_id: other,
+        cwd: None,
+        cols: 80,
+        rows: 24,
+        initial_command: None,
+    }));
+    let HostResponse::TerminalOp(TerminalOpResponse::Opened { handle, .. }) = shell else {
+        panic!("no terminal: {shell:?}");
+    };
+    let refused = rt.git_remove_worktree(pid, root, side, &users);
+    let refused = refused.unwrap_err().public_message();
+    assert!(refused.contains("terminal is open"), "{refused}");
+    ask(HostRequest::TerminalOp(TerminalOpRequest::Close { handle }));
+    rt.git_remove_worktree(pid, root, side, &users).unwrap();
+    assert!(!folder.exists());
+
+    let copy = rt
+        .copy_workspace_file(
+            pid,
+            hello,
+            &ResourceRef {
+                root_id: root.clone(),
+                relative_path: String::new(),
+            },
+        )
+        .unwrap();
+    assert_eq!(read(&copy.relative_path), "put away, awayish\n");
+    let spec = ReplaceSpec {
+        query: "away".into(),
+        replacement: "back".into(),
+        case_sensitive: false,
+        whole_word: true,
+        use_regex: false,
+        preserve_case: false,
+    };
+    let (hits, _) = rt
+        .search_workspace(
+            pid,
+            "away",
+            &WorkspaceSearchOptions {
+                whole_word: true,
+                ..Default::default()
+            },
+            &SearchControl::default(),
+        )
+        .unwrap();
+    let hit = hits.iter().find(|hit| hit.resource == copy).unwrap();
+    let shown = ShownMatches {
+        resource: copy.clone(),
+        replaced: [((hit.line_number, hit.column_number), true)].into(),
+    };
+    let files = vec![(shown, hit.fingerprint.clone())];
+    let report = rt
+        .replace_in_files(pid, &spec, files, &AtomicBool::new(false))
+        .unwrap();
+    assert!(report.skipped.is_empty(), "{:?}", report.skipped);
+    assert_eq!(read(&copy.relative_path), "put back, awayish\n");
+    let beside = |path| rt.git_scoped_file_diff(pid, &copy, Some(GitDiffScope::File(path)));
+    let compared = beside(repo.join("hello.txt")).unwrap();
+    let mut lines = compared.hunks.iter().flat_map(|hunk| &hunk.lines);
+    assert!(lines.any(|line| line.text.contains("away")));
+    assert!(beside(repo.with_file_name("elsewhere.txt")).is_err());
+    assert!(rt.undo_replace(pid, report.replaced).is_empty());
+    assert_eq!(read(&copy.relative_path), "put away, awayish\n");
+    fs::remove_file(repo.join(&copy.relative_path)).unwrap();
+    fs::write(repo.join("hello.txt"), committed).unwrap();
+}
+
 #[test]
 fn remote_daemon_folder_browse_workspace_crud_search_diff_and_commit_contract() {
     let local_dir = temp_dir("e2e-local");
@@ -284,6 +419,7 @@ fn remote_daemon_folder_browse_workspace_crud_search_diff_and_commit_contract() 
     run_git(&repo_dir, &["checkout", "-B", "main"]);
     run_git(&repo_dir, &["config", "user.email", "sage@example.com"]);
     run_git(&repo_dir, &["config", "user.name", "Sage Test"]);
+    run_git(&repo_dir, &["config", "core.autocrlf", "false"]);
     run_git(&repo_dir, &["add", "hello.txt"]);
     run_git(&repo_dir, &["commit", "-m", "initial commit"]);
 
@@ -419,15 +555,7 @@ fn remote_daemon_folder_browse_workspace_crud_search_diff_and_commit_contract() 
         "remote commit test"
     );
 
-    // 7. Unsupported remote Git op returns a plain-language message, never "root does not belong to project".
-    let err = local_rt
-        .commit_graph(&pid, &root_id, None)
-        .unwrap_err()
-        .to_string();
-    assert!(
-        err.contains("not available for remote projects"),
-        "unexpected error: {err}"
-    );
+    repository_and_file_actions_of_a_remote_project(&local_rt, &pid, &res, &repo_dir);
 
     // 8. Daemon harness discovery runs automatically on startup (no harness stuck in "detecting").
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
@@ -451,7 +579,7 @@ fn remote_daemon_folder_browse_workspace_crud_search_diff_and_commit_contract() 
 
     // 9. Round-5 contracts: UTF-8/indent/long-line/regex search `preview_match` (`5063053297`),
     //    multi-pattern include globs (`5063053320`), remote `find_files` (`5063053322`),
-    //    `keep_unsaved_text` error (`5063053303`), `DiscardShown` stale-diff refusal (`5063053307`),
+    //    `keep_unsaved_text` (`5063053303`), `DiscardShown` stale-diff refusal (`5063053307`),
     //    amend without new message (`5063053317`), non-origin push + create_branch `from` (`5063053308`),
     //    `git_change_all` with conflict (`5063053314`), and bounded `RepoStateChanged` -> `Status` (`5063053301`).
     let first_oid = run_git(&repo_dir, &["rev-parse", "HEAD~1"]);
@@ -516,24 +644,25 @@ fn remote_daemon_folder_browse_workspace_crud_search_diff_and_commit_contract() 
         }
     }
 
-    let unsaved_err = local_rt.keep_unsaved_text(
-        &pid,
-        BufferSnapshotRequest {
-            resource: res.clone(),
-            base: local_rt
-                .editor_file_on_disk(&pid, &res)
-                .expect("remote editor_file_on_disk"),
-            line_ending: "lf".into(),
-            encoding: TextEncoding::default(),
-            content: "draft".into(),
-            revision: 1,
-        },
-        &AtomicU64::new(1),
-    );
-    assert!(
-        unsaved_err.is_err(),
-        "remote keep_unsaved_text must return Err instead of silently claiming kept"
-    );
+    let latest = AtomicU64::new(1);
+    let typed = BufferSnapshotRequest {
+        resource: res.clone(),
+        base: local_rt
+            .editor_file_on_disk(&pid, &res)
+            .expect("remote editor_file_on_disk"),
+        line_ending: "lf".into(),
+        encoding: TextEncoding::default(),
+        content: "draft".into(),
+        revision: 1,
+    };
+    let shown = || local_rt.open_editor_document(&pid, &res).unwrap();
+    local_rt.keep_unsaved_text(&pid, typed, &latest).unwrap();
+    assert_eq!(shown().buffer.content, "draft", "typed text is kept there");
+    latest.store(2, Ordering::Release);
+    local_rt
+        .forget_unsaved_text(&pid, &res, 2, &latest)
+        .unwrap();
+    assert_ne!(shown().buffer.content, "draft");
 
     // DiscardShown refuses when file changed after diff was shown.
     fs::write(
@@ -608,13 +737,13 @@ fn remote_daemon_folder_browse_workspace_crud_search_diff_and_commit_contract() 
         .expect("checkout main");
 
     // Stage all stages clean untracked file while leaving a conflicted file alone (`5063053314`).
-    run_git(&repo_dir, &["checkout", "-b", "side", &first_oid]);
+    run_git(&repo_dir, &["checkout", "-b", "clash", &first_oid]);
     fs::write(repo_dir.join("hello.txt"), "side branch content\n").unwrap();
     run_git(&repo_dir, &["add", "hello.txt"]);
-    run_git(&repo_dir, &["commit", "-m", "side"]);
+    run_git(&repo_dir, &["commit", "-m", "clash"]);
     run_git(&repo_dir, &["checkout", "main"]);
     let merge = Command::new("git")
-        .args(["merge", "side"])
+        .args(["merge", "clash"])
         .current_dir(&repo_dir)
         .output()
         .expect("git merge conflict");
@@ -703,6 +832,7 @@ fn remote_daemon_folder_browse_workspace_crud_search_diff_and_commit_contract() 
     run_git(&repo_b, &["checkout", "-B", "main"]);
     run_git(&repo_b, &["config", "user.email", "sage@example.com"]);
     run_git(&repo_b, &["config", "user.name", "Sage Test"]);
+    run_git(&repo_b, &["config", "core.autocrlf", "false"]);
     run_git(&repo_b, &["add", "init.txt"]);
     run_git(&repo_b, &["commit", "-m", "init b"]);
     let repo_b_rp = RemotePath::new(repo_b.to_string_lossy().into_owned()).unwrap();
@@ -829,12 +959,7 @@ fn remote_daemon_folder_browse_workspace_crud_search_diff_and_commit_contract() 
                     HostRequest::WorkspaceOp(sage_host_protocol::rpc::WorkspaceOpRequest::Search {
                         project_id: pid_c,
                         query: "needle".into(),
-                        case_sensitive: false,
-                        regex: false,
-                        include_glob: None,
-                        exclude_glob: None,
-                        include_globs: Vec::new(),
-                        exclude_globs: Vec::new(),
+                        options: serde_json::to_value(WorkspaceSearchOptions::default()).unwrap(),
                     }),
                 )
                 .await
@@ -1400,6 +1525,7 @@ impl TransportConnector for DelayedEngineConnector {
                         .unwrap(),
                 },
                 guard: None,
+                sign_in: None,
             })
         })
     }
@@ -1513,7 +1639,7 @@ fn round11_delayed_resync_open_folder_and_host_switch_contracts(cx: &mut TestApp
                 && !s.harnesses.is_empty()
                 && s.toasts
                     .iter()
-                    .any(|t| t.is_error && t.message.contains("Open folder failed"))
+                    .any(|t| t.is_error && t.message.contains("Could not open the folder"))
         }),
         "failed folder open during slow resync must still complete resync and load projects/harnesses"
     );

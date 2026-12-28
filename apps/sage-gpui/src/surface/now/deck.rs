@@ -4,6 +4,7 @@ use gpui::{
     Animation, AnimationExt as _, AppContext as _, Context, Div, Entity, InteractiveElement as _,
     IntoElement as _, ParentElement as _, Point, Role, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    relative,
 };
 use gpui_component::{StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -11,6 +12,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 use super::NowPage;
 use super::inbox_card::InboxCard;
 use super::model::{InboxItem, InboxOrder, NowModel};
+use super::thread_rows::title_and_place;
 use crate::loading::{SpinnerSize, render_spinner};
 use crate::state::SurfacePage;
 use crate::theme::{SagePalette, ui_px};
@@ -68,11 +70,12 @@ impl NowPage {
             let stays = keeps_front && front_key.as_ref() == Some(key);
             now.is_some() && (stays || now == place(before, key))
         });
-        for item in &self.model.inbox {
+        let rank = |key: &str| self.model.inbox.iter().position(|item| item.key() == key);
+        for (index, item) in self.model.inbox.iter().enumerate() {
             if self.order.iter().any(|key| key == item.key()) {
                 continue;
             }
-            let after = |key: &String| place(&self.model, key) > Some(item.order());
+            let after = |key: &String| rank(key) > Some(index);
             let at = self.order.iter().position(after);
             let first = usize::from(
                 self.order_settled
@@ -145,7 +148,7 @@ impl NowPage {
             return;
         }
         if let Some(front) = &front {
-            let shows_numbers = !self.numbers_off;
+            let shows_numbers = self.shows_numbers();
             front.update(cx, |card, cx| card.came_to_front(shows_numbers, cx));
         }
         if before
@@ -367,14 +370,11 @@ impl NowPage {
                                 page.bring_to_front(&key, window, cx);
                             }))
                             .child(item.thread().status.icon(palette))
-                            .child(div().flex_1().min_w_0().truncate().child(headline))
+                            .child(div().min_w_0().truncate().child(headline))
                             .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .max_w(px(200.0))
-                                    .truncate()
-                                    .text_color(palette.text_muted)
-                                    .child(item.thread().title.clone()),
+                                title_and_place(item.thread(), palette)
+                                    .ml_auto()
+                                    .max_w(relative(0.5)),
                             )
                     }))
                     .with_animation(

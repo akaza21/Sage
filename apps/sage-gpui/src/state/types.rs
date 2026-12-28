@@ -234,6 +234,7 @@ pub struct QueuedPrompt {
 /// Undo state for a recently archived chat (`S06`).
 #[derive(Debug, Clone)]
 pub struct ArchivedUndo {
+    pub host_id: sage_host_protocol::id::HostId,
     pub project_id: String,
     pub chat_id: String,
     pub title: String,

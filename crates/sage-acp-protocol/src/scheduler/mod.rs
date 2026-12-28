@@ -6,7 +6,8 @@ use std::{
 
 use crate::contract::{RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RuntimeOwner {
     pub project_id: SageProjectId,
     pub chat_id: SageChatId,

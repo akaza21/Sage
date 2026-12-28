@@ -26,6 +26,8 @@ pub fn handle_window_blur(state: &Entity<WorkbenchState>, cx: &mut App) {
 pub fn handle_window_focus(state: &Entity<WorkbenchState>, cx: &mut App) {
     state.update(cx, |state, cx| {
         state.repo_window_focus(true);
+        state.hurry_remote_connections(cx);
+        state.find_missing_folders(cx);
         for chat_id in state.chats_on_screen() {
             state.drop_turn_notice(&chat_id);
         }
@@ -132,16 +134,16 @@ impl WorkbenchView {
             return;
         }
         let snap = self.state.read(cx);
-        let covered = snap.overlay.is_some() || snap.lightbox.is_some();
+        let covered = snap.is_covered();
         let in_settings = snap.settings_page_open();
         if !covered && self.notch.update(cx, |notch, cx| notch.dismiss(window, cx)) {
             return;
         }
         if !covered
             && in_settings
-            && self
-                .surface_view
-                .update(cx, |surface, cx| surface.close_open_settings_part(cx))
+            && self.surface_view.update(cx, |surface, cx| {
+                surface.close_open_settings_part(window, cx)
+            })
         {
             window.focus(&self.focus_handle, cx);
             return;
@@ -207,7 +209,7 @@ impl WorkbenchView {
     ) {
         cx.defer_in(window, |this, window, cx| {
             let s = this.state.read(cx);
-            if s.overlay.is_some() || s.lightbox.is_some() {
+            if s.is_covered() {
                 return;
             }
             if let Some(composer) = this.shown_composer(cx) {
@@ -268,8 +270,7 @@ impl WorkbenchView {
                 let to_composer = {
                     let s = state.read(cx);
                     s.window_mode == WorkbenchWindowMode::Agent
-                        && s.overlay.is_none()
-                        && s.lightbox.is_none()
+                        && !s.is_covered()
                         && !s.chat_find_open
                         && !s.right_pane_covers_chat()
                         && !subagent_active
@@ -329,6 +330,9 @@ impl WorkbenchView {
         if mode_changed {
             self.notch.update(cx, |notch, cx| notch.dismiss(window, cx));
         }
+        if self.state.read(cx).hosts.sign_in_question.is_some() {
+            return;
+        }
         if mode_changed || settings_toggled {
             let before = self.saved_focus.take();
             let restored = if settings_open {
@@ -359,12 +363,12 @@ impl WorkbenchView {
                 self.restore_focus_before_terminal(window, cx);
             }
         } else if find_closed && overlay.is_none() {
-            window.focus(&self.focus_handle, cx);
+            let place = self.usual_place(cx);
+            window.focus(&place.unwrap_or_else(|| self.focus_handle.clone()), cx);
         }
         if composer_focus_seq != last.composer_focus_seq
             && mode != WorkbenchWindowMode::Surface
-            && overlay.is_none()
-            && !lightbox_open
+            && !self.state.read(cx).is_covered()
         {
             self.schedule_focus_active_composer(window, cx);
         }

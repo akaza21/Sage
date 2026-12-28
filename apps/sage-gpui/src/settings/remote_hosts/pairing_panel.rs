@@ -6,6 +6,7 @@ use gpui::{
 use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
 
 use super::host_form::labeled_input;
+use crate::loading::busy_button;
 use crate::settings::{SettingsView, ui};
 use crate::theme::{SagePalette, ui_px};
 
@@ -18,7 +19,7 @@ pub(super) fn render_pairing_panel(
     let subtitle = if pf.peer_name.is_empty() {
         "Enter the Tailscale Serve URL and 10-minute pairing code from sage-host pair."
     } else {
-        "Pairing codes expire after 10 minutes. Run `sage-host pair` on the remote machine."
+        "Pairing codes expire after 10 minutes. Run `sage-host pair` on the remote computer."
     };
 
     ui::linear_card(p)
@@ -72,7 +73,7 @@ pub(super) fn render_pairing_panel(
                         .flex_wrap()
                         .gap(px(10.0))
                         .child(div().flex_1().min_w(px(160.0)).child(labeled_input(
-                            "Pairing Code (10m TTL)",
+                            "Pairing Code (works for 10 minutes)",
                             &pf.pairing_code,
                             p,
                         )))
@@ -108,18 +109,18 @@ pub(super) fn render_pairing_panel(
                                 cx.notify();
                             }),
                         ))
-                        .child(ui::action_button(
-                            "remote-pair-submit",
-                            if pf.submitting {
-                                "Pairing…"
-                            } else {
-                                "Pair Host"
-                            },
-                            IconName::Check,
-                            pf.submitting,
-                            p,
-                            cx.listener(|this, _, _, cx| this.submit_tailscale_pairing(cx)),
-                        )),
+                        .child(if pf.submitting {
+                            busy_button("remote-pair-submit", "Pairing…", p)
+                        } else {
+                            ui::action_button(
+                                "remote-pair-submit",
+                                "Pair Computer",
+                                IconName::Check,
+                                false,
+                                p,
+                                cx.listener(|this, _, _, cx| this.submit_tailscale_pairing(cx)),
+                            )
+                        }),
                 ),
         )
         .into_any_element()

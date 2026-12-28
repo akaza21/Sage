@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, Task, Window, div, prelude::*, px};
-use gpui_component::scroll::ScrollableElement as _;
+use gpui_component::scroll::Scrollbar;
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{h_flex, v_flex};
 use sage_domain::repository::{FileChange, RootRepositoryStatus};
@@ -24,7 +24,6 @@ use super::rail_git_chrome::{
     render_changes_header, render_more_button, render_truncated_cap_strip,
 };
 use super::rail_git_commit::render_commit;
-use super::rail_git_graph_rows::small;
 use super::rail_git_repositories::RepositoryPart;
 use super::rail_git_rows::{ChangeGroup, ChangeRows};
 use super::rail_git_sections::render_group;
@@ -33,7 +32,9 @@ use super::rail_git_tree::{
 };
 use super::rail_rows::{pane_header, side_bar_title};
 
-const LONG_WORK: Duration = Duration::from_secs(5);
+const SCROLLBAR_WIDTH: f32 = 8.0;
+
+const LONG_WORK: Duration = Duration::from_millis(300);
 const FAILED_RETRY_BACKOFF: Duration = Duration::from_secs(10);
 
 struct RootLook<'a> {
@@ -42,7 +43,6 @@ struct RootLook<'a> {
     filter: &'a str,
     active_res: Option<&'a ResourceRef>,
     trash_name: &'static str,
-    is_remote: bool,
     palette: SagePalette,
 }
 
@@ -94,7 +94,6 @@ impl GitRailState {
                 filter: &filter,
                 active_res: active_res.as_ref(),
                 trash_name: rail.state.read(cx).trash_name(),
-                is_remote: rail.state.read(cx).active_host_id().is_remote(),
                 palette,
             };
             body = body.child(self.render_root(root_idx, root, &look, window, cx));
@@ -109,9 +108,9 @@ impl GitRailState {
             .min_h_0()
             .child(
                 side_bar_title("Source Control").when(self.takes_long, |title| {
-                    let tip = "Git is still working. Keep Sage open until it is done.";
+                    let tip = "Keep Sage open until Git is done.";
                     title.child(
-                        small("Git is still working".into(), palette)
+                        loading_line("scm-working", "Git is working…", &palette)
                             .id("scm-takes-long")
                             .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx)),
                     )
@@ -163,7 +162,9 @@ impl GitRailState {
                                 .track_scroll(&self.list.scroll)
                                 .overflow_y_scroll(),
                         )
-                        .vertical_scrollbar(&self.list.scroll),
+                        .child(Scrollbar::vertical(&self.list.scroll).styles(|styles| {
+                            styles.track(|track| track.width(px(SCROLLBAR_WIDTH)))
+                        })),
                 )
             })
             .child(self.graph.clone())
@@ -184,7 +185,7 @@ impl GitRailState {
             h_flex()
                 .h(px(26.0))
                 .pl(px(12.0))
-                .pr(px(4.0))
+                .pr(px(SCROLLBAR_WIDTH))
                 .justify_between()
                 .child(
                     words(12.0, p.text_secondary, name.to_owned())
@@ -204,18 +205,10 @@ impl GitRailState {
             ));
         }
         self.list.show_repository(&root.root_id);
-        section = section.child(render_commit(
-            self,
-            root_idx,
-            root,
-            look.is_remote,
-            p,
-            window,
-            cx,
-        ));
+        section = section.child(render_commit(self, root_idx, root, p, window, cx));
         let is_cut = is_root_truncated(root);
         if is_cut && !root.changes.is_empty() {
-            section = section.child(render_truncated_cap_strip(p));
+            section = section.child(render_truncated_cap_strip(root.changes.len(), p));
         }
 
         let parts = partition_root_changes(&root.changes);
@@ -245,8 +238,8 @@ impl GitRailState {
                 view_mode: look.view_mode,
                 filter_active,
                 active_res: look.active_res,
+                row_with_keyboard: self.list.row_with_keyboard(window, cx),
                 trash_name: look.trash_name,
-                is_remote: look.is_remote,
                 palette: p,
             };
             section = section.child(render_group(&rows, title, &shown, count, cx));
@@ -313,11 +306,7 @@ impl EditorRail {
         {
             return;
         }
-        let rs = st.runtime.repo_state();
-        let (ref_stamp, stash_stamp) = (
-            rs.ref_stamp(pid).unwrap_or(0),
-            rs.stash_stamp(pid).unwrap_or(0),
-        );
+        let (ref_stamp, stash_stamp) = st.runtime.repo_stamps(pid).unwrap_or_default();
         let open = self.git.repositories_open;
         let stashes_needed = open
             || self

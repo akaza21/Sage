@@ -118,12 +118,8 @@ impl EditorView {
                 .only_if(is_changed),
             ]
         };
-        let (host_id, host_os) = {
-            let s = state.read(cx);
-            (s.active_host_id(), s.active_host_os())
-        };
-        let mut in_system =
-            system_file_rows(state, host_id, host_os, &project_id, resource, is_dir);
+        let host_id = state.read(cx).active_host_id();
+        let mut in_system = system_file_rows(state, host_id, &project_id, resource, is_dir);
         if host_id.is_local() {
             let reveal = in_system.pop();
             in_system.extend(reveal.map(|reveal| reveal.keys(keys_of(&RevealFile, cx))));
@@ -314,14 +310,10 @@ impl EditorView {
                 |view, at, id, cx| view.reveal_in_explorer(at, id, cx),
             ));
             groups.push(paths);
-            let (host_id, host_os) = {
-                let s = self.state.read(cx);
-                (s.active_host_id(), s.active_host_os())
-            };
+            let host_id = self.state.read(cx).active_host_id();
             groups.push(system_file_rows(
                 &self.state,
                 host_id,
-                host_os,
                 project_id,
                 file,
                 false,

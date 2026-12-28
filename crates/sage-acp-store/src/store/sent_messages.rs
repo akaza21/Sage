@@ -18,7 +18,7 @@ const MAX_SENT_MESSAGES: i64 = 2_000;
 const MAX_MESSAGE_BYTES: usize = 1_024;
 
 /// One message the user sent in a Chat, with the start of its text.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SentMessage {
     pub item_id: String,
     pub turn_id: String,

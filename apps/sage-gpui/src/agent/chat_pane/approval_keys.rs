@@ -59,7 +59,7 @@ impl ChatPane {
             }
             if has_new
                 && may_take_keyboard
-                && self.state.read(cx).overlay.is_none()
+                && !self.state.read(cx).is_covered()
                 && self.question_inputs.is_empty()
             {
                 cx.defer_in(window, move |pane, window, cx| {

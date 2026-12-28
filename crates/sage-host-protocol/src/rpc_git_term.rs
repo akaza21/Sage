@@ -1,10 +1,14 @@
 use sage_domain::{
-    editor::FileDiff, file_operations::GitFileMutationAction, repository::ProjectRepositoryStatus,
+    editor::{DiffLine, FileDiff},
+    file_operations::GitFileMutationAction,
+    repository::ProjectRepositoryStatus,
     resource::ResourceRef,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::id::RemotePath;
+use crate::rpc_project::PullRequestAction;
+use crate::rpc_repository::RepositoryOp;
 
 fn default_origin() -> String {
     "origin".to_owned()
@@ -21,6 +25,7 @@ pub enum WireGitDiffScope {
     Unstaged,
     Commit { oid: String },
     SinceBase { base: String, head: String },
+    File { path: RemotePath },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -129,6 +134,39 @@ pub enum GitOpRequest {
     CancelClone {
         clone_id: String,
     },
+    FileHistory {
+        project_id: String,
+        resource: ResourceRef,
+        count: usize,
+    },
+    ChangeBlock {
+        project_id: String,
+        resource: ResourceRef,
+        lines: Vec<DiffLine>,
+        action: WireBlockAction,
+    },
+    ResolveConflict {
+        project_id: String,
+        resource: ResourceRef,
+        action: GitFileMutationAction,
+        confirmed: bool,
+    },
+    PullRequests {
+        actions: Vec<PullRequestAction>,
+    },
+    Repository {
+        project_id: String,
+        root_id: String,
+        action: RepositoryOp,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WireBlockAction {
+    Stage,
+    Unstage,
+    Undo,
 }
 
 impl PartialEq for GitOpRequest {
@@ -157,6 +195,13 @@ pub enum GitOpResponse {
     },
     Clone {
         cloned_path: RemotePath,
+    },
+    Value {
+        json: serde_json::Value,
+    },
+    Bytes {
+        #[serde(with = "crate::b64_bytes")]
+        bytes: Vec<u8>,
     },
 }
 

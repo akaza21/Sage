@@ -5,8 +5,8 @@
 //!    `validate_desktop_external_url` enforces strict `http(s)` safety, and `Comparison::RemoteFile` holds `HostScoped<RemotePath>`.
 //! 2. `WorkbenchState` isolates per-host workspaces across `switch_host` and routes background `HostEventEnvelope`s
 //!    to inactive `HostWorkspaceMap` entries without mutating the active host.
-//! 3. Surface host switchers (`surface-rail-device`, `now-host-switcher`, `"Add new host…"` -> Add Host form),
-//!    `Grouping::Host` (`"By host"`), `HostFilter` (`threads-host`), and `SavedThreadView.host_filter` persistence work end-to-end.
+//! 3. Surface host switchers (`surface-rail-device`, `now-host-switcher`, `"Add a computer…"` -> its form),
+//!    `Grouping::Host` (`"By computer"`), `HostFilter` (`threads-host`), and `SavedThreadView.host_filter` persistence work end-to-end.
 
 use std::fs;
 use std::path::PathBuf;
@@ -15,15 +15,17 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui::{AppContext as _, Modifiers, TestAppContext, px, size};
-use sage_acp_protocol::access_mode::SessionAccessMode;
+use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
 use sage_acp_protocol::contract::{
     RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageServerRequestId, SageTurnId,
 };
 use sage_acp_protocol::permissions::PermissionDecision;
 use sage_acp_store::PENDING_CAPABILITIES_JSON;
 use sage_domain::chat::WorkbenchWindowMode;
+use sage_domain::editor::BufferSnapshotRequest;
 use sage_domain::harness::{HarnessDefinition, HarnessTransport};
 use sage_domain::project::{AgentRailChat, BootstrapSnapshot, ProjectListItem, ProjectSummary};
+use sage_domain::resource::ResourceRef;
 use sage_host_protocol::codec::FramePartAssembler;
 use sage_host_protocol::event::{
     BrowserCommandOwner, BrowserTabLifecycleAction, HostBrowserCommand, HostBrowserRequest,
@@ -35,9 +37,10 @@ use sage_host_protocol::id::{
 };
 use sage_host_protocol::route::RouteKind;
 use sage_host_protocol::route::SshTarget;
+use sage_host_protocol::route::{HostConnectError, HostConnectionState};
 use sage_host_protocol::rpc::{
     BrowserTabSyncEvent, HostBrowserFailure, HostBrowserResultData, HostRequest, HostResponse,
-    HostRpcError, RemoteBrowserTabState, ResyncSnapshot,
+    HostRpcError, RemoteBrowserTabState, ResyncSnapshot, SessionOpRequest,
 };
 use sage_host_runtime::LocalHostEngine;
 use sage_remote_transport::TransportError;
@@ -54,10 +57,10 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use sage_gpui::runtime::BackendRuntime;
-use sage_gpui::shell::WorkbenchView;
+use sage_gpui::shell::{WorkbenchView, register_keybindings};
 use sage_gpui::state::{
-    Comparison, EditorRailTab, NEW_THREAD_KEY, PendingSendTurn, PermissionTarget, RightPaneLens,
-    SettingsSection, SurfacePage, WorkbenchState, validate_desktop_external_url,
+    Comparison, EditorRailTab, MessageAction, NEW_THREAD_KEY, PendingSendTurn, PermissionTarget,
+    RightPaneLens, SettingsSection, SurfacePage, WorkbenchState, validate_desktop_external_url,
 };
 use sage_gpui::ui::Status;
 
@@ -317,7 +320,7 @@ fn surface_host_switchers_grouping_and_saved_view_contracts(cx: &mut TestAppCont
     assert!(vcx.debug_bounds("surface-rail-device").is_some());
     assert!(vcx.debug_bounds("now-host-switcher").is_some());
 
-    // Host switcher popover -> "Add new host…" opens RemoteHosts directly into Add Host form.
+    // Host switcher popover -> "Add a computer…" opens RemoteHosts directly into its form.
     click(vcx, "surface-rail-device");
     click(vcx, "surface-rail-host-add-host");
     state.read_with(vcx, |s, _| {
@@ -329,7 +332,7 @@ fn surface_host_switchers_grouping_and_saved_view_contracts(cx: &mut TestAppCont
     });
     assert!(vcx.debug_bounds("remote-form-save").is_some());
 
-    // Surface Threads: multi-host rows, HostFilter menu, and Grouping::Host ("By host") lanes.
+    // Surface Threads: multi-host rows, HostFilter menu, and Grouping::Host ("By computer") lanes.
     state.update(vcx, |s, cx| s.open_surface_page(SurfacePage::Threads, cx));
     settle(vcx);
     vcx.executor().advance_clock(Duration::from_secs(1));
@@ -366,7 +369,7 @@ fn surface_host_switchers_grouping_and_saved_view_contracts(cx: &mut TestAppCont
     click(vcx, "threads-as-board");
     assert!(vcx.debug_bounds("lane-Not loaded").is_some());
     click(vcx, "threads-grouping");
-    click(vcx, "threads-grouping-By host");
+    click(vcx, "threads-grouping-By computer");
     assert!(vcx.debug_bounds("lane-host-local").is_some());
     let remote_lane: &'static str = format!("lane-host-{remote}").leak();
     assert!(vcx.debug_bounds(remote_lane).is_some());
@@ -536,6 +539,7 @@ impl TransportConnector for MockRemoteConnector {
                     target: SshTarget::new(None, "build.internal", None, None, None).unwrap(),
                 },
                 guard: None,
+                sign_in: None,
             })
         })
     }
@@ -641,6 +645,7 @@ fn connected_remote_prompt_permission_and_browser_mcp_contracts(cx: &mut TestApp
     state.update(cx, |s, cx| {
         assert_eq!(s.active_host_id(), remote);
         assert_eq!(s.harnesses.len(), 1);
+        s.select_access_mode_for_chat("rem-c1", Some(SessionAccessMode::Ask), cx);
         s.dispatch_prompt_to_chat(Some("rem-c1".into()), "hello remote".into(), false, cx)
             .expect("remote dispatch");
 
@@ -1046,6 +1051,65 @@ fn replies_and_new_threads_keep_the_agents_of_each_computer(cx: &mut TestAppCont
 }
 
 #[gpui::test]
+fn a_chat_opened_before_the_sign_in_stays_open_after_it(cx: &mut TestAppContext) {
+    cx.background_executor.allow_parking();
+    let computers = two_computers(&[]);
+    let (rt, far, iid) = (&computers.rt, &computers.far, computers.iid);
+    let other_repo = computers.far_repo.with_file_name("used-last");
+    fs::create_dir_all(&other_repo).unwrap();
+    let used_last = far.create_project(&other_repo).unwrap().project.unwrap().id;
+    far.create_chat(&used_last).unwrap();
+    let mut events = rt.subscribe_runtime_events();
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    let mut wait =
+        |cx: &mut TestAppContext, what: &str, is_so: &dyn Fn(&WorkbenchState) -> bool| {
+            let started = std::time::Instant::now();
+            while !state.read_with(cx, |s, _| is_so(s)) {
+                assert!(started.elapsed() < Duration::from_secs(60), "never: {what}");
+                while let Ok(event) = events.try_recv() {
+                    state.update(cx, |s, cx| s.handle_runtime_events(vec![event], cx));
+                }
+                let_time_pass(cx);
+            }
+        };
+    let last_there = || far.bootstrap().unwrap().project.unwrap().id;
+    let is_loaded = |s: &WorkbenchState, chat: &str| {
+        s.active_chat_id.as_deref() == Some(chat) && s.chat_pages.contains_key(chat)
+    };
+
+    computers.online.send_replace(false);
+    wait(cx, "the connection is cut", &|_| {
+        !rt.is_remote_host_connected(iid)
+    });
+    state.update(cx, |s, cx| {
+        s.refresh_host_registry();
+        s.cache_remote_bootstrap(iid, &computers.snap.bootstrap);
+        s.switch_host(HostId::Remote(iid), cx);
+        s.select_chat_in_project(&computers.far_project, computers.chat.clone(), cx);
+    });
+    wait(cx, "the chat can't load", &|s| {
+        s.chat_load_errors.contains_key(&computers.chat)
+    });
+    assert_eq!(last_there(), used_last);
+
+    computers.online.send_replace(true);
+    wait(cx, "the computer goes to the project of the chat", &|_| {
+        last_there() == computers.far_project
+    });
+    wait(cx, "the chat loads", &|s| is_loaded(s, &computers.chat));
+
+    state.update(cx, |s, cx| s.create_private_chat(cx));
+    wait(cx, "a new chat without a project loads", &|s| {
+        let chat = s.active_chat_id.clone().unwrap_or_default();
+        chat != computers.chat && is_loaded(s, &chat)
+    });
+    state.read_with(cx, |s, _| {
+        assert_eq!(s.active_project.as_ref().unwrap().id, last_there());
+        assert!(s.is_active_project_private());
+    });
+}
+
+#[gpui::test]
 fn threads_of_this_computer_keep_their_state_beside_a_remote_one(cx: &mut TestAppContext) {
     cx.background_executor.allow_parking();
     let computers = two_computers(&[]);
@@ -1195,7 +1259,7 @@ fn a_cut_connection_shows_at_once_and_in_plain_words(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_conflict_on_a_remote_computer_offers_no_side(cx: &mut TestAppContext) {
+fn a_conflict_on_a_remote_computer_is_resolved_and_aborted_there(cx: &mut TestAppContext) {
     cx.background_executor.allow_parking();
     cx.update(gpui_component::init);
     let computers = two_computers(&[]);
@@ -1208,7 +1272,12 @@ fn a_conflict_on_a_remote_computer_offers_no_side(cx: &mut TestAppContext) {
     };
     let write = |text: &str| fs::write(repo.join("a.txt"), text).unwrap();
     write("one\n");
-    assert!(git("init -q -b main") && git("add a.txt") && git("commit -qm one"));
+    assert!(
+        git("init -q -b main")
+            && git("config core.autocrlf false")
+            && git("add a.txt")
+            && git("commit -qm one")
+    );
     write("theirs\n");
     assert!(git("checkout -qb other") && git("commit -qam theirs"));
     assert!(git("checkout -q main"));
@@ -1260,18 +1329,38 @@ fn a_conflict_on_a_remote_computer_offers_no_side(cx: &mut TestAppContext) {
     let over = vcx.debug_bounds(row).unwrap().center();
     vcx.simulate_mouse_move(over, None, Modifiers::default());
     vcx.update(|w, cx| w.draw(cx).clear(cx));
+    write("settled\n");
     let resolved = vcx.debug_bounds(format!("{row}-resolved").leak()).unwrap();
     vcx.simulate_click(resolved.center(), Modifiers::default());
+    let far_says = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(repo)
+            .output();
+        String::from_utf8(out.unwrap().stdout).unwrap()
+    };
+    let wait_there = |vcx: &mut gpui::VisualTestContext, what: &str, done: &dyn Fn() -> bool| {
+        let asked = std::time::Instant::now();
+        while !done() {
+            assert!(asked.elapsed() < Duration::from_secs(60), "never {what}");
+            let_time_pass(vcx);
+        }
+        for _ in 0..40 {
+            let_time_pass(vcx);
+        }
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+    };
+    wait_there(vcx, "resolved", &|| {
+        far_says(&["ls-files", "-u"]).is_empty()
+    });
     let abort = vcx.debug_bounds("scm-abort").unwrap();
     vcx.simulate_click(abort.center(), Modifiers::default());
-    for _ in 0..40 {
-        let_time_pass(vcx);
-        vcx.update(|w, cx| w.draw(cx).clear(cx));
-        assert!(vcx.debug_bounds("scm-question-ok").is_none());
-    }
-    state.read_with(vcx, |s, _| {
-        assert!(s.toasts.is_empty(), "nothing is refused")
-    });
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    let sure = vcx.debug_bounds("scm-question-ok").unwrap();
+    vcx.simulate_click(sure.center(), Modifiers::default());
+    let has_merge = || repo.join(".git/MERGE_HEAD").exists();
+    wait_there(vcx, "aborted", &|| !has_merge());
+    assert_eq!(fs::read_to_string(repo.join("a.txt")).unwrap(), "ours\n");
 }
 
 #[gpui::test]
@@ -1444,4 +1533,416 @@ fn remote_threads_are_listed_as_cached_when_sage_starts_without_the_connection(
     wait_for(cx, &state, "the thread is listed as cached", |s| {
         s.thread_of_chat(chat).is_some_and(|row| row.offline_cached)
     });
+}
+
+#[gpui::test]
+fn a_password_goes_to_the_computer_that_asks_and_never_into_a_chat(cx: &mut TestAppContext) {
+    cx.background_executor.allow_parking();
+    cx.update(gpui_component::init);
+    cx.update(register_keybindings);
+    let computers = two_computers(&[]);
+    let (rt, chat) = (&computers.rt, computers.rt.create_chat(&computers.project));
+    let mut events = rt.subscribe_runtime_events();
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    let (view, vcx) =
+        cx.add_window_view(|window, cx| WorkbenchView::new(state.clone(), window, cx));
+    state.update(vcx, |s, cx| {
+        s.complete_onboarding(cx);
+        s.set_window_mode(WorkbenchWindowMode::Agent, cx);
+        s.select_chat_in_project(&computers.project, chat.unwrap(), cx);
+    });
+    let accepted = ("enter", Some("open sesame"));
+    for (keys, sent) in [accepted, accepted, ("escape", None)] {
+        let runtime = rt.clone();
+        let answer = rt.tokio_handle().spawn(async move {
+            let words = "Password for me@linux-box:".into();
+            runtime.ask_to_sign_in("Linux box".into(), words).await
+        });
+        let mut hear = |vcx: &mut gpui::VisualTestContext, asks: bool| {
+            wait_for(vcx, &state, "the question changes", |_| {
+                rt.sign_in_question().is_some() == asks
+            });
+            while let Ok(event) = events.try_recv() {
+                state.update(vcx, |s, cx| s.handle_runtime_events(vec![event], cx));
+            }
+            vcx.run_until_parked();
+        };
+        hear(vcx, true);
+        vcx.simulate_input("open sesame");
+        vcx.simulate_keystrokes(keys);
+        hear(vcx, false);
+        let answer = rt.tokio_handle().block_on(answer).unwrap();
+        assert_eq!(answer.as_ref().map(|typed| typed.as_str()), sent);
+        assert!(vcx.debug_bounds("sign-in-dialog").is_none());
+        let typed = view.read_with(vcx, |view, cx| view.composer_snapshot(false, cx).1);
+        assert_eq!(typed, "", "the password is not in the chat");
+    }
+}
+
+struct CancelledSignIn(MockRemoteConnector, AtomicUsize);
+
+impl TransportConnector for CancelledSignIn {
+    fn connect(&self) -> BoxFuture<'_, Result<WireTransportStream, TransportError>> {
+        if self.1.fetch_add(1, Relaxed) == 0 {
+            return self.0.connect();
+        }
+        Box::pin(async { Err(HostConnectError::SignInCancelled.into()) })
+    }
+}
+
+#[test]
+fn a_new_try_replaces_the_failure_of_the_connection_before() {
+    let computers = two_computers(&[]);
+    let (rt, iid) = (&computers.rt, computers.iid);
+    let connector = MockRemoteConnector {
+        host_id: iid,
+        recorded: Arc::default(),
+        snap: computers.snap.clone(),
+        active_tabs: Arc::default(),
+        engine: None,
+        failing_reads: Arc::default(),
+        online: computers.online.clone(),
+    };
+    let connector = Arc::new(CancelledSignIn(connector, AtomicUsize::new(0)));
+    let saved = sample_record(iid, "Linux box");
+    let id = saved.host_id.clone();
+    rt.tokio_handle()
+        .block_on(rt.connect_test_remote_session(saved, connector))
+        .unwrap();
+    computers.online.send_replace(false);
+    let give_up = std::time::Instant::now() + Duration::from_secs(30);
+    while !matches!(
+        rt.host_connection_state(&id),
+        HostConnectionState::Failed { .. }
+    ) {
+        assert!(std::time::Instant::now() < give_up);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    rt.mark_host_connecting(&id);
+    assert!(rt.host_connection_state(&id).is_connecting());
+}
+
+#[gpui::test]
+fn projects_of_a_disconnected_computer_never_run_here(cx: &mut TestAppContext) {
+    cx.background_executor.allow_parking();
+    let plain = "The remote computer is not connected. Connect it, then try again.";
+    let computers = two_computers(&[]);
+    let (rt, iid, far_project) = (&computers.rt, computers.iid, &computers.far_project);
+    let is_refused = |rt: &BackendRuntime| {
+        assert_eq!(rt.host_for_project(far_project), HostId::Remote(iid));
+        let refused = rt.archive_chat(far_project, &computers.chat).unwrap_err();
+        assert_eq!(refused.public_message(), plain);
+    };
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    state.update(cx, |s, _| {
+        s.refresh_host_registry();
+        s.cache_remote_bootstrap(iid, &computers.snap.bootstrap);
+    });
+    let settings = rt.settings();
+    wait_for(cx, &state, "the threads are kept", |_| {
+        !settings
+            .remote_host_threads(&iid.to_string())
+            .unwrap()
+            .is_empty()
+    });
+    rt.disconnect_remote_host(&iid.to_string()).unwrap();
+    is_refused(rt);
+
+    let dir = temp_dir("started again");
+    let again = BackendRuntime::open_in(dir.clone()).unwrap();
+    let _guard = RuntimeGuard(again.clone(), dir);
+    let kept = settings.remote_host_threads(&iid.to_string()).unwrap();
+    again
+        .upsert_remote_host(sample_record(iid, "Linux box"))
+        .unwrap();
+    (again.settings())
+        .save_remote_host_threads(&iid.to_string(), kept)
+        .unwrap();
+    let _started = cx.new(|_| WorkbenchState::new(again.clone()));
+    is_refused(&again);
+    again.delete_remote_host(&iid.to_string()).unwrap();
+    assert_eq!(again.host_for_project(far_project), HostId::Local);
+}
+
+#[gpui::test]
+fn the_shown_access_is_the_access_the_other_computer_has(cx: &mut TestAppContext) {
+    use SessionAccessMode::{Ask, ReadOnly, WorkspaceWrite};
+    cx.background_executor.allow_parking();
+    let modes = [Ask, ReadOnly, WorkspaceWrite].map(|id| AccessModeCapability {
+        id,
+        label: id.label().into(),
+        description: String::new(),
+        fallback: false,
+        session_mode_id: None,
+    });
+    let second = HarnessDefinition {
+        access_modes: modes.to_vec(),
+        ..agent("second", "second-acp")
+    };
+    let computers = two_computers(&[second]);
+    let (rt, iid, chat) = (&computers.rt, computers.iid, &computers.chat);
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    state.update(cx, |s, cx| {
+        s.refresh_host_registry();
+        s.switch_host(HostId::Remote(iid), cx);
+        s.apply_remote_resync_snapshot(iid, computers.snap.clone(), cx);
+        s.select_chat_in_project(&computers.far_project, chat.clone(), cx);
+    });
+    wait_for(cx, &state, "the chat opens", |s| {
+        s.chat_pages.contains_key(chat) && s.thread_of_chat(chat).is_some()
+    });
+    let asked = || -> Vec<_> {
+        (computers.recorded.lock().unwrap().iter())
+            .filter_map(|request| match request {
+                HostRequest::SessionOp(SessionOpRequest::SetAccessMode { access_mode, .. }) => {
+                    Some(*access_mode)
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    state.update(cx, |s, cx| {
+        s.select_access_mode_for_chat(chat, Some(ReadOnly), cx);
+        s.select_access_mode_for_chat(chat, Some(Ask), cx);
+        s.select_access_mode_for_chat(chat, Some(WorkspaceWrite), cx);
+    });
+    wait_for(cx, &state, "both changes are sent", |_| asked().len() == 2);
+    let_time_pass(cx);
+    assert_eq!(
+        asked(),
+        [ReadOnly, WorkspaceWrite],
+        "in order, the last one wins"
+    );
+
+    computers.online.send_replace(false);
+    wait_for(cx, &state, "the connection is cut", |_| {
+        !rt.is_remote_host_connected(iid)
+    });
+    state.update(cx, |s, cx| {
+        s.select_access_mode_for_chat(chat, Some(ReadOnly), cx);
+        assert_eq!(s.effective_access_mode_for(chat, false), ReadOnly);
+    });
+    wait_for(cx, &state, "the refused change is told", |s| {
+        !s.toasts.is_empty()
+    });
+    state.read_with(cx, |s, _| {
+        assert_eq!(s.effective_access_mode_for(chat, false), WorkspaceWrite);
+    });
+}
+
+#[gpui::test]
+fn the_saved_access_of_a_remote_chat_never_widens(cx: &mut TestAppContext) {
+    use SessionAccessMode::{Ask, Auto, ReadOnly};
+    cx.background_executor.allow_parking();
+    let mode = |id: SessionAccessMode| AccessModeCapability {
+        id,
+        label: id.label().into(),
+        description: String::new(),
+        fallback: id == Auto,
+        session_mode_id: None,
+    };
+    let second = HarnessDefinition {
+        access_modes: [ReadOnly, Ask, Auto].map(mode).to_vec(),
+        ..agent("second", "second-acp")
+    };
+    let computers = two_computers(&[second]);
+    let (rt, far, project) = (&computers.rt, &computers.far, &computers.far_project);
+    let used = &computers.chat;
+    let [draft, plain] = [0, 1].map(|_| far.create_chat(project).unwrap());
+    for (chat, mode) in [(used, Ask), (&draft, ReadOnly)] {
+        let binding = Some("second-acp");
+        let engine = far.engine();
+        engine
+            .set_chat_access_mode(project, chat, binding, mode)
+            .unwrap();
+    }
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    let mut snap = computers.snap.clone();
+    snap.bootstrap = far.bootstrap().unwrap();
+    state.update(cx, |s, cx| {
+        s.refresh_host_registry();
+        s.switch_host(HostId::Remote(computers.iid), cx);
+        s.apply_remote_resync_snapshot(computers.iid, snap, cx);
+    });
+    for (chat, saved) in [(used, Ask), (&draft, ReadOnly), (&plain, Ask)] {
+        state.update(cx, |s, cx| {
+            s.select_chat_in_project(project, chat.clone(), cx);
+            assert!(!s.chat_pages.contains_key(chat));
+            let early = s.dispatch_prompt_to_chat(Some(chat.clone()), "Go".into(), false, cx);
+            assert!(early.is_err(), "not before the {saved:?} is known");
+        });
+        wait_for(cx, &state, "the chat opens", |s| {
+            s.chat_pages.contains_key(chat)
+        });
+        state.read_with(cx, |s, _| {
+            assert_eq!(s.effective_access_mode_for(chat, false), saved);
+        });
+    }
+    computers.online.send_replace(false);
+    wait_for(cx, &state, "the connection is cut", |_| {
+        !rt.is_remote_host_connected(computers.iid)
+    });
+    for (chat, chosen, kept) in [(&draft, Auto, ReadOnly), (&plain, ReadOnly, Ask)] {
+        state.update(cx, |s, cx| {
+            s.toasts.clear();
+            s.select_access_mode_for_chat(chat, Some(chosen), cx);
+        });
+        wait_for(cx, &state, "the refused change is told", |s| {
+            !s.toasts.is_empty()
+        });
+        state.read_with(cx, |s, _| {
+            assert_eq!(s.effective_access_mode_for(chat, false), kept);
+        });
+    }
+}
+
+#[gpui::test]
+fn a_remote_project_brings_what_its_computer_knows(cx: &mut TestAppContext) {
+    cx.background_executor.allow_parking();
+    cx.update(gpui_component::init);
+    let computers = two_computers(&[]);
+    let (rt, far) = (&computers.rt, &computers.far);
+    let (project, chat) = (&computers.far_project, &computers.chat);
+    let host = HostId::Remote(computers.iid);
+    let root_id = far.bootstrap().unwrap().project.unwrap().roots[0]
+        .id
+        .clone();
+    let file = ResourceRef {
+        root_id,
+        relative_path: "a.txt".into(),
+    };
+    fs::write(computers.far_repo.join("a.txt"), "new\n").unwrap();
+    let prompt = r#"{"kind":"text","payload":{"text":"Find the marmalade"}}"#;
+    let conn = far.engine().database().write_connection().unwrap();
+    conn.execute_batch(&format!(
+        "PRAGMA foreign_keys=OFF;
+         INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,
+           origin,kind,lifecycle,external_item_id,payload_json,payload_bytes,payload_digest,
+           revision,created_at,updated_at,terminal_at)
+         VALUES('i','{project}','{chat}','s-{chat}','t-{chat}',1,1,'primary','text','completed',
+           'i','{prompt}',length('{prompt}'),printf('%064d',0),0,5,5,5);
+         INSERT INTO acp_file_change_snapshots(item_id,project_id,chat_id,session_id,turn_id,
+           runtime_epoch,diff_ordinal,snapshot_revision,root_id,relative_path,old_blob,new_blob,
+           old_bytes,new_bytes,content_digest,created_at)
+         VALUES('i','{project}','{chat}','s-{chat}','t-{chat}',1,0,1,'{}','a.txt',
+           CAST('old' AS BLOB),CAST('new' AS BLOB),3,3,printf('%064d',0),5);
+         PRAGMA foreign_keys=ON;",
+        file.root_id
+    ))
+    .unwrap();
+    drop(conn);
+    rt.bootstrap_for_host(host).unwrap();
+
+    let edits = rt.file_edits(project, &file, 10).unwrap();
+    assert_eq!(edits.len(), 1, "the timeline lists the agent's edit");
+    let nothing = Err(sage_core::error::AppError::InvalidRequest("no Git".into()));
+    let (diff, is_saved) = rt.chat_diff(project, &(chat.clone(), None), &file, nothing);
+    assert!(is_saved && !diff.unwrap().hunks.is_empty());
+
+    let find = || rt.search_chat_texts(host, vec![project.clone()], "marmalade");
+    let started = std::time::Instant::now();
+    while find().unwrap()[0].1.0.is_empty() {
+        assert!(started.elapsed() < Duration::from_secs(30), "never found");
+    }
+
+    let is_pinned = || {
+        let projects = far.bootstrap().unwrap().projects;
+        let mut chats = projects.iter().flat_map(|project| &project.rail_chats);
+        chats.any(|listed| listed.id == *chat && listed.pinned)
+    };
+    assert!(!is_pinned());
+    rt.ensure_chat_pinned_for_host(host, project, chat).unwrap();
+    assert!(is_pinned());
+
+    let urls = ["https://github.invalid/acme/app/pull/7".to_owned()];
+    rt.link_chat_pull_requests(host, chat, &urls);
+    let started = std::time::Instant::now();
+    while !rt.linked_pull_requests(host).contains_key(chat) {
+        assert!(started.elapsed() < Duration::from_secs(30), "never linked");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    let opened = far.open_editor_document(project, &file).unwrap();
+    let kept = BufferSnapshotRequest {
+        resource: file.clone(),
+        base: opened.base,
+        line_ending: opened.line_ending,
+        encoding: opened.encoding,
+        content: "not saved\n".into(),
+        revision: 1,
+    };
+    let latest = std::sync::atomic::AtomicU64::new(1);
+    far.engine()
+        .keep_unsaved_text(project, kept, &latest)
+        .unwrap();
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    state.update(cx, |s, cx| {
+        s.refresh_host_registry();
+        s.cache_remote_bootstrap(computers.iid, &computers.snap.bootstrap);
+        s.switch_host(host, cx);
+    });
+    wait_for(cx, &state, "the file is marked unsaved", |s| {
+        s.has_dirty_editor_tab(project, &file)
+    });
+}
+
+#[gpui::test]
+fn a_ready_worktree_opens_on_the_computer_that_has_it(cx: &mut TestAppContext) {
+    cx.background_executor.allow_parking();
+    cx.update(gpui_component::init);
+    let computers = two_computers(&[]);
+    let (rt, iid) = (&computers.rt, computers.iid);
+    let folder = computers.far_repo.with_file_name("beside");
+    fs::create_dir_all(&folder).unwrap();
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    state.update(cx, |s, cx| {
+        s.refresh_host_registry();
+        s.cache_remote_bootstrap(iid, &computers.snap.bootstrap);
+        assert!(s.active_host_id().is_local());
+        let start = MessageAction::StartThreadIn(HostId::Remote(iid), folder.clone());
+        s.run_message_action(0, &start, cx);
+    });
+    let is_there = |s: &WorkbenchState| {
+        let project = s.active_project.as_ref();
+        project.is_some_and(|project| project.name == "beside") && s.active_chat_id.is_some()
+    };
+    wait_for(cx, &state, "the new thread is there", is_there);
+    let project = state.read_with(cx, |s, _| {
+        assert_eq!(s.active_host_id(), HostId::Remote(iid));
+        s.active_project.as_ref().unwrap().id.clone()
+    });
+    let started = |rt: &BackendRuntime| {
+        let projects = rt.bootstrap().unwrap().projects;
+        let project = projects.into_iter().find(|listed| listed.id == project);
+        project.map(|project| project.rail_chats.len())
+    };
+    assert_eq!(started(&computers.far), Some(1));
+    assert_eq!(started(rt), None);
+
+    state.update(cx, |s, cx| {
+        let root_id = s.active_project.as_ref().unwrap().roots[0].id.clone();
+        let relative_path = "a.txt".into();
+        s.open_file_tab(
+            ResourceRef {
+                root_id,
+                relative_path,
+            },
+            cx,
+        );
+        assert_eq!(s.editor_tabs.len(), 1);
+        s.select_chat_in_project(&computers.far_project, computers.chat.clone(), cx);
+    });
+    wait_for(cx, &state, "the Editor follows the thread", |s| {
+        s.editor_tabs.is_empty()
+    });
+
+    let here = computers.rt.bootstrap().unwrap().projects.len();
+    let own_folder = folder.with_file_name("own");
+    fs::create_dir_all(&own_folder).unwrap();
+    state.update(cx, |s, cx| {
+        let open = MessageAction::OpenWorktree(HostId::Local, own_folder);
+        s.run_message_action(0, &open, cx);
+        assert!(s.active_host_id().is_local());
+    });
+    assert_eq!(rt.bootstrap().unwrap().projects.len(), here + 1);
 }

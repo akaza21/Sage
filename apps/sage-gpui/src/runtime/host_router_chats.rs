@@ -242,6 +242,7 @@ impl BackendRuntime {
                     HostRequest::ApproveSubthread {
                         project_id,
                         subthread_id: child_chat_id,
+                        allow_for_chat,
                     },
                 )
                 .await;

@@ -1,123 +1,28 @@
 //! Per-host registry state and isolated `HostWorkspaceMap` scoping `WorkbenchState` by `HostId`.
 
+#[path = "host_workspace.rs"]
+mod host_workspace;
 #[path = "initial_prefs.rs"]
 mod initial_prefs;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+pub use self::host_workspace::*;
 pub(super) use self::initial_prefs::InitialPrefs;
 
 use gpui::{Context, Task};
-use sage_acp_protocol::access_mode::SessionAccessMode;
-use sage_domain::chat::AgentChatSplit;
-use sage_domain::harness::{HarnessDefinition, ModelOption};
-use sage_domain::project::{BootstrapSnapshot, ProjectListItem, ProjectSummary};
-use sage_domain::repository::ProjectRepositoryStatus;
+use sage_domain::harness::HarnessDefinition;
+use sage_domain::project::{BootstrapSnapshot, ProjectListItem};
 use sage_host_protocol::event::ListeningPort;
 use sage_host_protocol::id::{HostId, HostInstanceId, RemoteOsKind};
-use sage_host_protocol::route::HostConnectionState;
+use sage_host_protocol::route::{HostConnectError, HostConnectionState};
 use sage_workbench_store::{RemoteHostOsKind, RemoteHostRecord, RemoteHostSummaryCache};
 
-use super::browser_tabs::ChatRightPaneTabs;
-use super::editor_folders::EditorFolders;
-use super::new_thread::HostNewThread;
-use super::repo_state_ops::empty_repo_status;
-use super::{
-    BrowserTabMeta, EditorTab, LoadedChat, OpenRequests, ThreadRow, WorkbenchState, is_unsent_key,
+use super::{ThreadRow, WorkbenchState, is_unsent_key};
+use crate::runtime::{
+    BackendRuntime, NOT_CONNECTED, SignInQuestion, listed_threads_from_bootstrap,
 };
-use crate::runtime::{BackendRuntime, listed_threads_from_bootstrap};
-
-pub struct HostWorkspaceSnapshot {
-    pub projects: Vec<ProjectListItem>,
-    pub bootstrap_loaded: bool,
-    pub bootstrap_error: Option<String>,
-    pub unscoped_chats: Vec<ProjectListItem>,
-    pub active_project: Option<ProjectSummary>,
-    pub active_chat_id: Option<String>,
-    pub split_chats: Option<AgentChatSplit>,
-    pub harnesses: Vec<HarnessDefinition>,
-    pub(in crate::state) new_thread: HostNewThread,
-    pub selected_harness_id: Option<String>,
-    pub selected_model_id: Option<String>,
-    pub selected_effort: Option<String>,
-    pub selected_access_mode: Option<SessionAccessMode>,
-    pub harness_models_cache: Vec<(String, Vec<ModelOption>)>,
-    pub chat_pages: HashMap<String, LoadedChat>,
-    pub chat_load_errors: HashMap<String, String>,
-    pub repositories: ProjectRepositoryStatus,
-    pub open_requests: OpenRequests,
-    pub editor_tabs: Vec<EditorTab>,
-    pub active_editor_tab_id: Option<String>,
-    pub(in crate::state) editor_folders: EditorFolders,
-    pub browser_tabs: Vec<BrowserTabMeta>,
-    pub(crate) chat_right_pane_tabs: ChatRightPaneTabs,
-    pub dirty_chat_pages: HashSet<String>,
-    pub rail_dirty: bool,
-}
-
-impl Default for HostWorkspaceSnapshot {
-    fn default() -> Self {
-        Self {
-            projects: Vec::new(),
-            bootstrap_loaded: false,
-            bootstrap_error: None,
-            unscoped_chats: Vec::new(),
-            active_project: None,
-            active_chat_id: None,
-            split_chats: None,
-            harnesses: Vec::new(),
-            new_thread: HostNewThread::default(),
-            selected_harness_id: None,
-            selected_model_id: None,
-            selected_effort: None,
-            selected_access_mode: None,
-            harness_models_cache: Vec::new(),
-            chat_pages: HashMap::new(),
-            chat_load_errors: HashMap::new(),
-            repositories: empty_repo_status(),
-            open_requests: OpenRequests::default(),
-            editor_tabs: Vec::new(),
-            active_editor_tab_id: None,
-            editor_folders: EditorFolders::default(),
-            browser_tabs: Vec::new(),
-            chat_right_pane_tabs: ChatRightPaneTabs::default(),
-            dirty_chat_pages: HashSet::new(),
-            rail_dirty: false,
-        }
-    }
-}
-
-#[derive(Default)]
-pub struct HostWorkspaceMap {
-    entries: HashMap<HostId, HostWorkspaceSnapshot>,
-}
-
-impl HostWorkspaceMap {
-    pub fn get(&self, host_id: &HostId) -> Option<&HostWorkspaceSnapshot> {
-        self.entries.get(host_id)
-    }
-
-    pub fn entry_mut(&mut self, host_id: HostId) -> &mut HostWorkspaceSnapshot {
-        self.entries.entry(host_id).or_default()
-    }
-
-    pub fn take(&mut self, host_id: &HostId) -> Option<HostWorkspaceSnapshot> {
-        self.entries.remove(host_id)
-    }
-
-    pub fn insert(&mut self, host_id: HostId, snap: HostWorkspaceSnapshot) {
-        self.entries.insert(host_id, snap);
-    }
-
-    pub fn iter(&self) -> impl Iterator<Item = (&HostId, &HostWorkspaceSnapshot)> {
-        self.entries.iter()
-    }
-
-    pub fn iter_mut(&mut self) -> impl Iterator<Item = (&HostId, &mut HostWorkspaceSnapshot)> {
-        self.entries.iter_mut()
-    }
-}
 
 #[derive(Default)]
 pub struct HostRegistryState {
@@ -132,6 +37,10 @@ pub struct HostRegistryState {
     pub(in crate::state) thread_reads: HashMap<HostInstanceId, Task<()>>,
     pub open_add_host_form: bool,
     pub auto_connect_started: bool,
+    pub sign_in_question: Option<SignInQuestion>,
+    pub first_connection: Option<(String, HostConnectionState)>,
+    pub(in crate::state) chosen_when_ready: Option<String>,
+    pub(in crate::state) connect_retries: HashMap<String, Task<()>>,
     pub remote_folder_picker: Option<super::RemoteFolderPickerRequest>,
     pub remote_clone_toasts: HashMap<String, (u64, String)>,
     pub workspaces: HostWorkspaceMap,
@@ -170,6 +79,10 @@ impl HostRegistryState {
             thread_reads: HashMap::new(),
             open_add_host_form: false,
             auto_connect_started: false,
+            sign_in_question: runtime.sign_in_question(),
+            first_connection: None,
+            chosen_when_ready: None,
+            connect_retries: HashMap::new(),
             remote_folder_picker: None,
             remote_clone_toasts: HashMap::new(),
             workspaces: HostWorkspaceMap::default(),
@@ -281,7 +194,19 @@ impl WorkbenchState {
             self.hosts.workspaces.take(&hid);
         }
         let raw_states = self.runtime.host_connection_states();
-        let mut status_changed = false;
+        self.hosts.connect_retries.retain(|host_id, _| {
+            matches!(
+                raw_states.get(host_id),
+                Some(HostConnectionState::Failed { .. })
+            )
+        });
+        let first_connection = self.hosts.records.iter().find_map(|rec| {
+            let state = raw_states.get(&rec.host_id)?;
+            let is_first = HostInstanceId::parse(&rec.host_id).is_err() && state.is_connecting();
+            is_first.then(|| (rec.display_name.clone(), state.clone()))
+        });
+        let mut status_changed = self.hosts.first_connection != first_connection;
+        self.hosts.first_connection = first_connection;
         for rec in &self.hosts.records {
             if let Ok(iid) = HostInstanceId::parse(&rec.host_id) {
                 let next_status = raw_states
@@ -305,6 +230,17 @@ impl WorkbenchState {
             self.hosts.hosts_revision = self.hosts.hosts_revision.wrapping_add(1);
             self.async_refresh.threads.all_changed();
         }
+    }
+
+    pub(super) fn forget_connection_errors(&mut self) {
+        let mut errors = std::mem::take(&mut self.last_send_errors);
+        errors.retain(|chat_id, error| {
+            let host_id = self.host_id_for_chat(chat_id);
+            host_id.is_local()
+                || !self.is_host_connected(&host_id)
+                || !error.contains(NOT_CONNECTED)
+        });
+        self.last_send_errors = errors;
     }
 
     pub fn remove_deleted_host_state(&mut self, host_id: &str, cx: &mut Context<Self>) {
@@ -391,6 +327,16 @@ impl WorkbenchState {
         match host_id {
             HostId::Local => true,
             HostId::Remote(iid) => self.runtime.is_remote_host_connected(*iid),
+        }
+    }
+
+    pub(crate) fn not_connected_words(&self, host_id: &HostId) -> String {
+        let computer = self.host_display_name(host_id);
+        match self.host_connection_state(host_id) {
+            Some(HostConnectionState::Failed {
+                error: HostConnectError::SignInCancelled | HostConnectError::AuthExpired,
+            }) => format!("You are not signed in to {computer}."),
+            _ => format!("{computer} is not connected."),
         }
     }
 

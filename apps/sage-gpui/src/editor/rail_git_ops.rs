@@ -93,7 +93,7 @@ impl GitRailState {
 impl EditorRail {
     pub(super) fn pull_root(&mut self, root_id: String, cx: &mut Context<Self>) {
         let started = self.run_git(
-            "Pull failed",
+            "Could not pull",
             move |runtime, project_id| {
                 let pulled = runtime.git_pull(project_id, &root_id);
                 pulled.map_err(|err| public_error::pull(&err))
@@ -129,9 +129,9 @@ impl EditorRail {
         cx: &mut Context<Self>,
     ) {
         let (done, failed) = match transport {
-            Transport::Fetch => ("Fetched", "Fetch failed"),
-            Transport::Push => ("Pushed to", "Push failed"),
-            Transport::Sync => ("Synced with", "Sync failed"),
+            Transport::Fetch => ("Fetched", "Could not fetch"),
+            Transport::Push => ("Pushed to", "Could not push"),
+            Transport::Sync => ("Synced with", "Could not sync"),
         };
         let done = format!("{done} {remote}");
         let started = self.run_git(
@@ -174,7 +174,7 @@ impl EditorRail {
         cx: &mut Context<Self>,
     ) {
         self.run_git(
-            "Sequence continue failed",
+            "Continue stopped",
             move |runtime, project_id| match seq {
                 ExclusiveSequence::Rebase => runtime
                     .git_continue_rebase(project_id, &root_id)
@@ -223,7 +223,7 @@ impl EditorRail {
 
     pub(super) fn amend(&mut self, root_id: String, sha: String, cx: &mut Context<Self>) {
         let message = self.git.message(&root_id, cx);
-        let done_root = root_id.clone();
+        let (done_root, used) = (root_id.clone(), message.clone());
         self.answer_with_git(
             "Amend failed",
             move |runtime, project_id| {
@@ -232,7 +232,7 @@ impl EditorRail {
                 amended.map_err(|err| public_error::commit(&err))
             },
             move |rail, (), cx| {
-                rail.set_commit_message(&done_root, String::new(), cx);
+                rail.clear_used_message(&done_root, &used, cx);
                 rail.say("Amended the last commit", cx);
             },
             cx,
@@ -247,7 +247,7 @@ impl EditorRail {
     ) {
         let done_root = root_id.clone();
         let started = self.run_git(
-            "Undo failed",
+            "Could not undo the commit",
             move |runtime, project_id| {
                 let undone = runtime.git_undo_last_commit(project_id, &root_id, &sha);
                 undone.map_err(|err| public_error::commit(&err))

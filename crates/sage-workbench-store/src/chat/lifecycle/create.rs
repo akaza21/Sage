@@ -218,7 +218,8 @@ pub(crate) fn count_new_chat(connection: &Connection, project_id: &str) -> AppRe
     )?;
     if store == 0 {
         return Err(AppError::ResourceLimit(format!(
-            "Sage has reached its {}-Chat limit",
+            "Sage is full. It can hold {} threads, archived ones included. \
+             Delete a thread you no longer need, then try again.",
             durable.chats_global
         )));
     }

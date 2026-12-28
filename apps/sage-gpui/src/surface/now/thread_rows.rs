@@ -83,6 +83,23 @@ pub(super) fn thread_list(
         }))
 }
 
+pub(super) fn title_and_place(thread: &ThreadRow, palette: &SagePalette) -> gpui::Div {
+    let title = div().min_w_0().flex_shrink(10.0).truncate();
+    h_flex()
+        .min_w_0()
+        .gap(px(8.0))
+        .text_color(palette.text_muted)
+        .child(title.child(thread.title.clone()))
+        .children(thread.host_id.is_remote().then(|| {
+            let place = format!("{} · {}", thread.project, thread.host_name);
+            div()
+                .min_w_0()
+                .truncate()
+                .text_color(palette.text_dim)
+                .child(place)
+        }))
+}
+
 fn thread_row(
     state: &Entity<WorkbenchState>,
     thread: &ThreadRow,
@@ -135,6 +152,8 @@ fn thread_row(
         .child(
             div()
                 .flex_shrink_0()
+                .min_w(ui_px(28.0))
+                .text_right()
                 .text_size(ui_px(12.0))
                 .text_color(palette.text_muted)
                 .child(format_relative_age(thread.at, now_ms)),

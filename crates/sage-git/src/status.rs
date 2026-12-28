@@ -7,7 +7,7 @@ use crate::{
     change_stamp::{RepoStamps, repo_stamps},
     diff::untracked_line_counts,
     ensure_success,
-    parse::{MAX_CHANGES, NumstatByPath, ParsedStatus, is_conflicted, parse_status},
+    parse::{MAX_CHANGES, Need, NumstatByPath, ParsedStatus, change_need, parse_status},
     repository_boundary, repository_diff_base, run_git,
     status_cache::{self, CachedRefMetadata},
     status_numstat::{is_unreadable, numstat_for_paths, tracked_numstat_paths},
@@ -37,7 +37,7 @@ pub(crate) async fn status_without_index_refresh(
     status_inner(workspace, false).await
 }
 
-fn name_as_on_disk(workspace: &Workspace, changes: &mut [FileChange]) {
+pub(crate) fn name_as_on_disk(workspace: &Workspace, changes: &mut [FileChange]) {
     for change in changes {
         for resource in std::iter::once(&mut change.resource).chain(&mut change.original_resource) {
             if let Ok(identity) = workspace.git_resource_identity(resource) {
@@ -48,7 +48,15 @@ fn name_as_on_disk(workspace: &Workspace, changes: &mut [FileChange]) {
 }
 
 /// Every change, also those that [`status`] leaves out of its capped list.
-pub(crate) async fn all_changes(workspace: &Workspace) -> AppResult<Vec<FileChange>> {
+pub(crate) async fn all_changes(workspace: &Workspace) -> AppResult<ParsedStatus> {
+    let mut parsed = all_changes_as_git_names_them(workspace).await?;
+    name_as_on_disk(workspace, &mut parsed.changes);
+    Ok(parsed)
+}
+
+pub(crate) async fn all_changes_as_git_names_them(
+    workspace: &Workspace,
+) -> AppResult<ParsedStatus> {
     let root = workspace.root();
     if !matches!(repository_boundary(root).await?, RepositoryBoundary::Exact) {
         return Err(AppError::InvalidRequest(
@@ -58,14 +66,13 @@ pub(crate) async fn all_changes(workspace: &Workspace) -> AppResult<Vec<FileChan
     let output = run_git(root, &STATUS_ARGUMENTS, MAX_ALL_CHANGES_BYTES).await?;
     ensure_success(&output)?;
     let (root_id, is_cut) = (workspace.root_id(), output.stdout_truncated);
-    let mut parsed = parse_status(root_id, &output.stdout, is_cut, usize::MAX)?;
+    let parsed = parse_status(root_id, &output.stdout, is_cut, usize::MAX)?;
     if parsed.truncated {
         return Err(AppError::ResourceLimit(
             "There are too many changed files to change them all at once. Use Git itself.".into(),
         ));
     }
-    name_as_on_disk(workspace, &mut parsed.changes);
-    Ok(parsed.changes)
+    Ok(parsed)
 }
 
 async fn status_inner(
@@ -122,6 +129,7 @@ async fn status_inner(
         mut changes,
         truncated: parser_truncated,
         overflowed: changes_overflowed,
+        names_all: _,
     } = parse_status(
         workspace.root_id(),
         &status_output.stdout,
@@ -301,21 +309,35 @@ pub async fn project_status(
         });
     }
     let mut roots = results.into_iter().flatten().collect::<Vec<_>>();
-    // One change budget for the whole project: later roots get what earlier roots left, and a
-    // root cut by the budget reports truncation so the UI shows its cap notice. Conflicts of
-    // every root come before other changes, because a person has to resolve them.
-    let changes = roots.iter().flat_map(|root| &root.changes);
-    let conflicts = changes.filter(|change| is_conflicted(change)).count();
-    let mut conflicts_left = conflicts.min(MAX_CHANGES);
-    let mut others_left = MAX_CHANGES - conflicts_left;
-    for root in &mut roots {
+    share_change_budget(&mut roots);
+    ProjectRepositoryStatus {
+        truncated: roots.iter().any(|root| root.truncated),
+        roots,
+        elapsed_ms: started.elapsed().as_millis() as u64,
+    }
+}
+
+fn share_change_budget(roots: &mut [RootRepositoryStatus]) {
+    let count = |root: &RootRepositoryStatus, wanted: fn(Need) -> bool| {
+        let needs = root.changes.iter().map(change_need);
+        needs.filter(|need| wanted(*need)).count()
+    };
+    let conflicts: Vec<_> = roots
+        .iter()
+        .map(|root| count(root, |need| need == Need::Conflict))
+        .collect();
+    let others: Vec<_> = roots
+        .iter()
+        .map(|root| count(root, |need| need != Need::Conflict))
+        .collect();
+    let conflicts = fair_shares(&conflicts, MAX_CHANGES);
+    let others = fair_shares(&others, MAX_CHANGES - conflicts.iter().sum::<usize>());
+    for ((root, conflicts), others) in roots.iter_mut().zip(conflicts).zip(others) {
+        let staged = count(root, |need| need == Need::Staged).min(others);
+        let mut left = [conflicts, staged, others - staged];
         let before = root.changes.len();
         root.changes.retain(|change| {
-            let left = if is_conflicted(change) {
-                &mut conflicts_left
-            } else {
-                &mut others_left
-            };
+            let left = &mut left[change_need(change) as usize];
             let is_kept = *left > 0;
             *left -= usize::from(is_kept);
             is_kept
@@ -325,11 +347,17 @@ pub async fn project_status(
             root.changes_overflowed = true;
         }
     }
-    ProjectRepositoryStatus {
-        truncated: roots.iter().any(|root| root.truncated),
-        roots,
-        elapsed_ms: started.elapsed().as_millis() as u64,
+}
+
+fn fair_shares(wanted: &[usize], mut budget: usize) -> Vec<usize> {
+    let mut order: Vec<_> = (0..wanted.len()).collect();
+    order.sort_by_key(|place| wanted[*place]);
+    let mut shares = vec![0; wanted.len()];
+    for (done, place) in order.into_iter().enumerate() {
+        shares[place] = wanted[place].min(budget.div_ceil(wanted.len() - done));
+        budget -= shares[place];
     }
+    shares
 }
 
 #[cfg(test)]

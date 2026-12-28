@@ -1,23 +1,21 @@
 //! Remote `GitOpRequest` routing for `BackendRuntime`.
 
-use std::path::PathBuf;
-
 use sage_core::error::{AppError, AppResult};
 use sage_domain::editor::FileDiff;
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::resource::ResourceRef;
 use sage_git::diff::GitDiffScope;
-use sage_git::worktrees::Worktree;
 use sage_git::{BranchDetail, LocalBranchList};
 use sage_host_protocol::id::{HostId, RemotePath};
 use sage_host_protocol::rpc::{
-    GitOpRequest, GitOpResponse, HostRequest, HostResponse, WireGitDiffScope,
+    GitOpRequest, GitOpResponse, HostRequest, HostResponse, RepositoryOp, WireGitDiffScope,
 };
 use sage_repo_state::RefreshReason;
+use serde::de::DeserializeOwned;
 
 use super::BackendRuntime;
 use super::git::ProjectWorktree;
-use super::host_router_workspace::remote_unsupported;
+use super::remote_answers::unreadable;
 
 fn map_wire_scope(scope: Option<GitDiffScope>) -> AppResult<Option<WireGitDiffScope>> {
     match scope {
@@ -28,7 +26,11 @@ fn map_wire_scope(scope: Option<GitDiffScope>) -> AppResult<Option<WireGitDiffSc
         Some(GitDiffScope::SinceBase { base, head }) => {
             Ok(Some(WireGitDiffScope::SinceBase { base, head }))
         }
-        Some(GitDiffScope::File(_)) => Err(remote_unsupported("Comparing against a local file")),
+        Some(GitDiffScope::File(path)) => {
+            let path = RemotePath::new(path.to_string_lossy());
+            let path = path.map_err(|error| AppError::InvalidRequest(error.to_string()))?;
+            Ok(Some(WireGitDiffScope::File { path }))
+        }
     }
 }
 
@@ -40,6 +42,56 @@ impl BackendRuntime {
     ) -> AppResult<GitOpResponse> {
         match self.call_host_blocking(host_id, HostRequest::GitOp(op))? {
             HostResponse::GitOp(resp) => Ok(resp),
+            _ => Err(AppError::InvalidRequest("unexpected GitOp response".into())),
+        }
+    }
+
+    pub(super) fn remote_git_value<T: DeserializeOwned>(
+        &self,
+        host_id: HostId,
+        op: GitOpRequest,
+    ) -> AppResult<T> {
+        match self.remote_git_op(host_id, op)? {
+            GitOpResponse::Value { json } => serde_json::from_value(json).map_err(unreadable),
+            _ => Err(AppError::InvalidRequest("unexpected GitOp response".into())),
+        }
+    }
+
+    pub(super) fn remote_repository<T: DeserializeOwned>(
+        &self,
+        host_id: HostId,
+        project_id: &str,
+        root_id: &str,
+        op: RepositoryOp,
+    ) -> AppResult<T> {
+        let changes = op.changes_repository();
+        let answer = self.remote_git_value(
+            host_id,
+            GitOpRequest::Repository {
+                project_id: project_id.to_owned(),
+                root_id: root_id.to_owned(),
+                action: op,
+            },
+        );
+        if changes {
+            self.refresh_repo_state(host_id, project_id, RefreshReason::GitMutation);
+        }
+        answer
+    }
+
+    pub(super) fn remote_graph_refs(
+        &self,
+        host_id: HostId,
+        project_id: &str,
+        root_id: &str,
+    ) -> AppResult<Vec<u8>> {
+        let op = GitOpRequest::Repository {
+            project_id: project_id.to_owned(),
+            root_id: root_id.to_owned(),
+            action: RepositoryOp::GraphRefs,
+        };
+        match self.remote_git_op(host_id, op)? {
+            GitOpResponse::Bytes { bytes } => Ok(bytes),
             _ => Err(AppError::InvalidRequest("unexpected GitOp response".into())),
         }
     }
@@ -93,20 +145,12 @@ impl BackendRuntime {
             GitFileMutationAction::KeepOurs
             | GitFileMutationAction::KeepTheirs
             | GitFileMutationAction::MarkResolved => {
-                return Err(remote_unsupported("Resolving merge conflicts"));
-            }
-        };
-        let left_out = match self.remote_git_op(host_id, op)? {
-            GitOpResponse::Count { count } => count,
-            GitOpResponse::Ack => 0,
-            _ => {
                 return Err(AppError::InvalidRequest(
-                    "unexpected GitOp mutation response".into(),
+                    "A merge conflict is resolved one file at a time.".into(),
                 ));
             }
         };
-        self.refresh_repo_state(host_id, project_id, RefreshReason::GitMutation);
-        Ok(left_out)
+        self.remote_git_count(host_id, project_id, op)
     }
 
     pub(super) fn remote_git_discard_shown_file(
@@ -117,16 +161,15 @@ impl BackendRuntime {
         scope: Option<GitDiffScope>,
     ) -> AppResult<()> {
         let scope = map_wire_scope(scope)?;
-        let _ = self.remote_git_op(
+        self.remote_git_simple(
             host_id,
+            project_id,
             GitOpRequest::DiscardShown {
                 project_id: project_id.to_owned(),
                 shown: shown.clone(),
                 scope,
             },
-        )?;
-        self.refresh_repo_state(host_id, project_id, RefreshReason::GitMutation);
-        Ok(())
+        )
     }
 
     pub(super) fn remote_git_change_all(
@@ -136,24 +179,15 @@ impl BackendRuntime {
         root_id: &str,
         action: GitFileMutationAction,
     ) -> AppResult<usize> {
-        let count = match self.remote_git_op(
+        self.remote_git_count(
             host_id,
+            project_id,
             GitOpRequest::ChangeAll {
                 project_id: project_id.to_owned(),
                 root_id: root_id.to_owned(),
                 action,
             },
-        )? {
-            GitOpResponse::Count { count } => count,
-            GitOpResponse::Ack => 0,
-            _ => {
-                return Err(AppError::InvalidRequest(
-                    "unexpected GitOp::ChangeAll".into(),
-                ));
-            }
-        };
-        self.refresh_repo_state(host_id, project_id, RefreshReason::GitMutation);
-        Ok(count)
+        )
     }
 
     pub(super) fn remote_git_stage_all_to_commit(
@@ -162,23 +196,14 @@ impl BackendRuntime {
         project_id: &str,
         root_id: &str,
     ) -> AppResult<usize> {
-        let count = match self.remote_git_op(
+        self.remote_git_count(
             host_id,
+            project_id,
             GitOpRequest::StageAllToCommit {
                 project_id: project_id.to_owned(),
                 root_id: root_id.to_owned(),
             },
-        )? {
-            GitOpResponse::Count { count } => count,
-            GitOpResponse::Ack => 0,
-            _ => {
-                return Err(AppError::InvalidRequest(
-                    "unexpected GitOp::StageAllToCommit".into(),
-                ));
-            }
-        };
-        self.refresh_repo_state(host_id, project_id, RefreshReason::GitMutation);
-        Ok(count)
+        )
     }
 
     pub(super) fn remote_git_commit(
@@ -189,17 +214,16 @@ impl BackendRuntime {
         message: Option<&str>,
         amend_sha: Option<String>,
     ) -> AppResult<()> {
-        let _ = self.remote_git_op(
+        self.remote_git_simple(
             host_id,
+            project_id,
             GitOpRequest::Commit {
                 project_id: project_id.to_owned(),
                 root_id: root_id.to_owned(),
                 message: message.map(str::to_owned),
                 amend_sha,
             },
-        )?;
-        self.refresh_repo_state(host_id, project_id, RefreshReason::GitMutation);
-        Ok(())
+        )
     }
 
     pub(super) fn remote_git_branches(
@@ -257,8 +281,9 @@ impl BackendRuntime {
         name: &str,
         from: Option<&str>,
     ) -> AppResult<()> {
-        let _ = self.remote_git_op(
+        self.remote_git_simple(
             host_id,
+            project_id,
             GitOpRequest::CreateBranch {
                 project_id: project_id.to_owned(),
                 root_id: root_id.to_owned(),
@@ -266,9 +291,7 @@ impl BackendRuntime {
                 checkout: true,
                 from: from.map(str::to_owned),
             },
-        )?;
-        self.refresh_repo_state(host_id, project_id, RefreshReason::GitMutation);
-        Ok(())
+        )
     }
 
     pub(super) fn remote_git_checkout_branch(
@@ -278,16 +301,30 @@ impl BackendRuntime {
         root_id: &str,
         branch: &str,
     ) -> AppResult<()> {
-        let _ = self.remote_git_op(
+        self.remote_git_simple(
             host_id,
+            project_id,
             GitOpRequest::CheckoutBranch {
                 project_id: project_id.to_owned(),
                 root_id: root_id.to_owned(),
                 branch: branch.to_owned(),
             },
-        )?;
+        )
+    }
+
+    fn remote_git_count(
+        &self,
+        host_id: HostId,
+        project_id: &str,
+        op: GitOpRequest,
+    ) -> AppResult<usize> {
+        let count = match self.remote_git_op(host_id, op)? {
+            GitOpResponse::Count { count } => count,
+            GitOpResponse::Ack => 0,
+            _ => return Err(AppError::InvalidRequest("unexpected GitOp response".into())),
+        };
         self.refresh_repo_state(host_id, project_id, RefreshReason::GitMutation);
-        Ok(())
+        Ok(count)
     }
 
     pub(super) fn remote_git_simple(
@@ -314,38 +351,13 @@ impl BackendRuntime {
                 root_id: root_id.to_owned(),
             },
         )? {
-            GitOpResponse::Worktrees { worktrees_json } => Ok(worktrees_json
+            GitOpResponse::Worktrees { worktrees_json } => worktrees_json
                 .into_iter()
-                .filter_map(|v| {
-                    let path = PathBuf::from(v.get("path")?.as_str()?);
-                    let branch = v.get("branch").and_then(|b| b.as_str()).map(str::to_owned);
-                    let is_main = v.get("isMain").and_then(|b| b.as_bool()).unwrap_or(false);
-                    let missing = v.get("missing").and_then(|b| b.as_bool()).unwrap_or(false);
-                    let opens = v.get("opens").and_then(|s| s.as_str()).map(str::to_owned);
-                    let used_by = v
-                        .get("usedBy")
-                        .and_then(|a| a.as_array())
-                        .map(|arr| {
-                            arr.iter()
-                                .filter_map(|s| s.as_str().map(str::to_owned))
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    Some(ProjectWorktree {
-                        worktree: Worktree {
-                            path,
-                            is_main,
-                            is_open_here: false,
-                            head: None,
-                            branch,
-                            locked: false,
-                            missing,
-                        },
-                        opens,
-                        used_by,
-                    })
+                .map(|worktree| {
+                    let worktree = serde_json::from_value(worktree).map_err(unreadable)?;
+                    Ok(ProjectWorktree::from_engine(worktree))
                 })
-                .collect()),
+                .collect(),
             _ => Err(AppError::InvalidRequest(
                 "unexpected GitOp::Worktrees".into(),
             )),

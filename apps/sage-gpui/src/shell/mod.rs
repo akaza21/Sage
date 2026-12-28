@@ -32,6 +32,7 @@ mod overview_tasks;
 mod remote_folder_picker;
 mod shell_sig;
 mod shortcuts;
+mod sign_in_dialog;
 pub mod single_instance;
 pub(crate) mod splitter;
 mod titlebar;
@@ -250,12 +251,17 @@ impl WorkbenchView {
         });
         crate::browser::remove_legacy_profile(&state, cx);
         let quit_persist_sub = cx.on_app_quit(|this, cx| {
-            this.state.update(cx, |s, _| {
+            let unfinished = this.state.update(cx, |s, _| {
                 s.send_held_answers_before_quit();
                 s.flush_browser_tab_persistence();
                 s.flush_editor_tabs();
+                s.keep_unfinished_texts()
             });
-            async {}
+            async move {
+                for work in unfinished {
+                    let _ = work.await;
+                }
+            }
         });
 
         Self {
@@ -308,8 +314,7 @@ impl Render for WorkbenchView {
         let palette = snap.palette();
         let mode = snap.window_mode;
         let shows_editor_file = snap.shows_editor_file();
-        let show_overlay_layer = snap.overlay.is_some()
-            || snap.lightbox.is_some()
+        let show_overlay_layer = snap.is_covered()
             || !snap.toasts.is_empty()
             || snap.message_list.is_open
             || snap.undo_archive.is_some()
@@ -366,7 +371,16 @@ impl Render for WorkbenchView {
             .map(|root| {
                 STATE_COMMANDS.iter().fold(root, |root, (action, change)| {
                     let state = self.state.clone();
-                    root.on_boxed_action(*action, move |_, _, cx| state.update(cx, *change))
+                    root.on_boxed_action(*action, move |_, _, cx| {
+                        state.update(cx, |state, cx| {
+                            if state
+                                .overlay
+                                .is_none_or(crate::state::ActiveOverlay::is_in_notch)
+                            {
+                                change(state, cx);
+                            }
+                        });
+                    })
                 })
             })
             .child(titlebar::render_titlebar(

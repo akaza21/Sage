@@ -47,6 +47,10 @@ pub fn without_bom(text: &str) -> &str {
     text.strip_prefix(BOM).unwrap_or(text)
 }
 
+pub(crate) fn is_utf16(bytes: &[u8]) -> bool {
+    bytes.starts_with(UTF16_LE_BOM)
+}
+
 pub fn decode_text(mut bytes: Vec<u8>) -> AppResult<(String, TextEncoding)> {
     if let Some(units) = bytes.strip_prefix(UTF16_LE_BOM) {
         let (pairs, rest) = units.as_chunks::<2>();
@@ -144,12 +148,14 @@ fn windows_1252_byte(character: char) -> Option<u8> {
 fn reject_binary(bytes: &[u8]) -> AppResult<()> {
     if bytes.iter().take(BINARY_SNIFF_BYTES).any(|byte| *byte == 0) {
         return Err(AppError::InvalidRequest(
-            "binary files cannot be opened in the editor".into(),
+            "Binary files cannot be opened in the editor.".into(),
         ));
     }
     Ok(())
 }
 
 fn unreadable() -> AppError {
-    AppError::InvalidRequest("file is not valid UTF-8 or other text Sage can read".into())
+    AppError::InvalidRequest(
+        "This file is not valid UTF-8 or other text that Sage can read.".into(),
+    )
 }

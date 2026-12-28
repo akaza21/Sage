@@ -251,9 +251,20 @@ pub enum BootstrapStage {
 pub enum HostConnectError {
     #[error("SSH or host authentication failed")]
     AuthFailed,
+    #[error("the key file {file} could not be read. Choose another one in Settings > Remote Hosts")]
+    KeyFileUnreadable { file: String },
     #[error("host pairing credential expired; re-pair required")]
     AuthExpired,
-    #[error("remote host identity did not match expected HostInstanceId")]
+    #[error("the sign-in was cancelled")]
+    SignInCancelled,
+    #[error(
+        "its SSH key has changed since you last connected. If you expected that, run `ssh-keygen -R \"{known_as}\"` in a terminal, then try again"
+    )]
+    #[serde(rename_all = "camelCase")]
+    HostKeyChanged { known_as: String },
+    #[error(
+        "another Sage installation answers at this address. If you expected that, remove the computer here and add it again"
+    )]
     HostIdentityMismatch,
     #[error("refused loopback fallback for remote host")]
     LoopbackRefused,
@@ -261,6 +272,23 @@ pub enum HostConnectError {
     BinaryVerifyFailed,
     #[error("transport error: {0}")]
     Transport(String),
+}
+
+impl HostConnectError {
+    pub const fn is_refused_sign_in(&self) -> bool {
+        matches!(self, Self::AuthFailed | Self::KeyFileUnreadable { .. })
+    }
+
+    pub const fn needs_a_person(&self) -> bool {
+        self.is_refused_sign_in()
+            || matches!(
+                self,
+                Self::HostIdentityMismatch
+                    | Self::AuthExpired
+                    | Self::SignInCancelled
+                    | Self::HostKeyChanged { .. }
+            )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -287,4 +315,22 @@ pub enum HostConnectionState {
     Failed {
         error: HostConnectError,
     },
+}
+
+const LONG_PAUSE_MS: u64 = 5_000;
+
+impl HostConnectionState {
+    pub const fn is_connecting(&self) -> bool {
+        matches!(
+            self,
+            Self::Connecting { .. }
+                | Self::Bootstrapping { .. }
+                | Self::Authenticating
+                | Self::Reconnecting { .. }
+        )
+    }
+
+    pub const fn is_in_long_pause(&self) -> bool {
+        matches!(self, Self::Reconnecting { next_retry_ms, .. } if *next_retry_ms >= LONG_PAUSE_MS)
+    }
 }

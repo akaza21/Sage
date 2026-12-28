@@ -98,7 +98,7 @@ fn insert_in(
         || private > MAX_PRIVATE_PROJECTS
     {
         return Err(AppError::ResourceLimit(
-            "private Chat storage capacity reached".into(),
+            "Sage is full. Delete a thread you no longer need, then try again.".into(),
         ));
     }
     let now = now_millis();
@@ -326,6 +326,7 @@ pub(crate) fn list(database: &Database) -> AppResult<Vec<ProjectListItem>> {
                         id: chat_id,
                         title,
                         other_chats: 0,
+                        updated_at: row.get(7)?,
                     }]
                 },
             })

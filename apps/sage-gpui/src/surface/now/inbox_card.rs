@@ -16,7 +16,7 @@ use sage_acp_protocol::permissions::PermissionDecision;
 use self::helpers::{Action, Choice, choice, choices, form, question};
 use super::model::InboxItem;
 use super::thread_rows::open_thread;
-use crate::agent::{SummaryBox, build_user_input_answers};
+use crate::agent::{SummaryBox, build_user_input_answers, text_replaces_choice, texts_to_send};
 use crate::requests::{IGNORE_ANSWERS, allows, answer_tick, lasts, typed_answer};
 use crate::state::WorkbenchState;
 use crate::ui::toast;
@@ -93,13 +93,20 @@ impl InboxCard {
                 }
                 input
             });
+            let (id, replaces) = (
+                question.id.as_str().to_owned(),
+                text_replaces_choice(question),
+            );
             input_subs.push(cx.subscribe_in(
                 &input,
                 window,
-                |this, _, event: &InputEvent, _, cx| {
-                    if matches!(event, InputEvent::PressEnter { .. }) {
-                        this.choose(0, false, cx);
+                move |this, typed, event: &InputEvent, _, cx| match event {
+                    InputEvent::PressEnter { .. } => this.choose(0, false, cx),
+                    InputEvent::Change if replaces && !typed.read(cx).value().trim().is_empty() => {
+                        this.picked.remove(&id);
+                        cx.notify();
                     }
+                    _ => {}
                 },
             ));
             inputs.insert(question.id.as_str().to_owned(), input);
@@ -270,7 +277,12 @@ impl InboxCard {
         };
         match decision {
             Ok(decision) => self.send(decision, None, Some(index), by_number, cx),
-            Err(message) => toast(&self.state, message, true, cx),
+            Err(message) => {
+                let shown = &self.state.read(cx).toasts;
+                if !shown.iter().any(|toast| toast.message == message) {
+                    toast(&self.state, message, true, cx);
+                }
+            }
         }
     }
 
@@ -280,8 +292,8 @@ impl InboxCard {
         };
         let texts = self.inputs.iter();
         let texts = texts.map(|(id, input)| (id.clone(), input.read(cx).value().to_string()));
-        build_user_input_answers(form, &self.picked, &texts.collect())
-            .map(PermissionDecision::Answer)
+        let texts = texts_to_send(form, &self.picked, texts.collect());
+        build_user_input_answers(form, &self.picked, &texts).map(PermissionDecision::Answer)
     }
 
     fn send(

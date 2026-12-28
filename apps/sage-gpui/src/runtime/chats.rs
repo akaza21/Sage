@@ -9,20 +9,19 @@ use sage_acp_protocol::contract::SageChatId;
 use sage_core::artifacts::{
     ArtifactAnnotation, ArtifactRecord, ArtifactSummary, CreateAnnotationInput, CreateArtifactInput,
 };
-use sage_core::error::AppResult;
-use sage_domain::chat::{PinChatRequest, RenameChatRequest};
+use sage_core::error::{AppError, AppResult};
 use sage_domain::project::BootstrapSnapshot;
 use sage_domain::resource::ResourceRef;
 use sage_host_protocol::id::HostId;
-use sage_host_protocol::rpc::{ArtifactOpRequest, HostRequest};
+use sage_host_protocol::rpc::{ArtifactOpRequest, HostRequest, HostResponse};
 use sage_ui_model::ChatRailStatusViewModel;
 use sage_workbench_store::{
-    CustomAcpAgentDraft, EditorBufferStore as _, HarnessOverride, ProjectRegistryStore as _,
-    SavedEditorTabs,
+    CleanupOutcome, CustomAcpAgentDraft, EditorBufferStore as _, HarnessOverride,
+    ProjectRegistryStore as _, SavedEditorTabs,
 };
 
-use super::host_router_workspace::remote_unsupported;
-use super::{BackendRuntime, HarnessSignInAction, VerifiedHarnessBinary};
+use super::remote_answers::remote_unsupported;
+use super::{BackendRuntime, VerifiedHarnessBinary};
 
 impl BackendRuntime {
     pub(crate) fn load_rail_statuses(
@@ -87,23 +86,30 @@ impl BackendRuntime {
         )
     }
 
-    pub fn rename_chat_request(&self, req: &RenameChatRequest) -> AppResult<()> {
-        self.rename_chat(&req.project_id, &req.chat_id, &req.title)
-    }
-
-    pub fn toggle_pin_chat(&self, project_id: &str, chat_id: &str) -> AppResult<()> {
-        if self.host_for_project(project_id).is_remote() {
-            return Err(remote_unsupported("Pinning threads"));
-        }
-        self.inner.engine.toggle_pin_chat(project_id, chat_id)
-    }
-
-    pub fn toggle_pin_chat_request(&self, req: &PinChatRequest) -> AppResult<()> {
-        self.toggle_pin_chat(&req.project_id, &req.chat_id)
-    }
-
     pub fn ensure_chat_pinned(&self, project_id: &str, chat_id: &str) -> AppResult<bool> {
         self.ensure_chat_pinned_for_host(self.host_for_project(project_id), project_id, chat_id)
+    }
+
+    pub fn remove_project(&self, project_id: &str) -> AppResult<CleanupOutcome> {
+        let host = self.host_for_project(project_id);
+        if host.is_remote() {
+            let op = HostRequest::RemoveProject {
+                project_id: project_id.to_owned(),
+            };
+            return match self.call_host_blocking(host, op)? {
+                HostResponse::ProjectRemoved {
+                    deleted_chat_ids,
+                    refusal,
+                } => Ok(CleanupOutcome {
+                    deleted: deleted_chat_ids,
+                    refusal: refusal.map(AppError::InvalidRequest),
+                }),
+                _ => Err(AppError::InvalidRequest(
+                    "unexpected RemoveProject response".into(),
+                )),
+            };
+        }
+        self.inner.engine.remove_project(project_id)
     }
 
     pub fn archive_chat(&self, project_id: &str, chat_id: &str) -> AppResult<Vec<String>> {
@@ -300,13 +306,6 @@ impl BackendRuntime {
 
     pub fn spawn_prewarm_available_harnesses(&self) {
         self.inner.engine.spawn_prewarm_available_harnesses();
-    }
-
-    pub fn start_harness_sign_in(&self, harness_id: &str) -> Result<HarnessSignInAction, String> {
-        self.inner
-            .engine
-            .start_harness_sign_in(harness_id)
-            .map_err(|err| err.public_message())
     }
 
     pub fn verify_harness_binary_path(

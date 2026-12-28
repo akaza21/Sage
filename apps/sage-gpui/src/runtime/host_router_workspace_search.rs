@@ -1,13 +1,10 @@
 //! Remote workspace search, quick-open, directory browsing, and unsaved-buffer helpers.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::time::Duration;
 
 use sage_core::error::{AppError, AppResult};
-use sage_domain::editor::{
-    BufferRebaseRequest, BufferSnapshotRequest, EditorDocument, EditorSaveResult,
-};
+use sage_domain::editor::{BufferRebaseRequest, EditorDocument, EditorSaveResult};
 use sage_domain::project::WorkspaceEntry;
 use sage_domain::resource::ResourceRef;
 use sage_host_protocol::id::{HostId, RemotePath};
@@ -18,13 +15,12 @@ use sage_workspace::path_index::{
     Readied,
     query::{Outcome, Ranked},
 };
-use sage_workspace::search::replace::{ReplaceSpec, ShownMatches};
 use sage_workspace::search::{
     SearchControl, WorkspaceSearchMatch, WorkspaceSearchOptions, WorkspaceSearchOutcome,
 };
 
-use super::host_router_workspace::remote_unsupported;
-use super::{BackendRuntime, FileQuery, ReplaceReport, ReplacedFile};
+use super::remote_answers::{on_wire, remote_unsupported};
+use super::{BackendRuntime, FileQuery};
 
 fn validated_preview_match(
     preview: &str,
@@ -83,12 +79,7 @@ impl BackendRuntime {
             WorkspaceOpRequest::Search {
                 project_id: project_id.to_owned(),
                 query: query.to_owned(),
-                case_sensitive: options.case_sensitive,
-                regex: options.use_regex,
-                include_glob: None,
-                exclude_glob: None,
-                include_globs: options.include_patterns.clone(),
-                exclude_globs: options.exclude_patterns.clone(),
+                options: on_wire(options)?,
             },
         )? {
             WorkspaceOpResponse::Search { hits, truncated } => {
@@ -102,7 +93,7 @@ impl BackendRuntime {
                             column_number: h.column,
                             preview: h.line_text,
                             preview_match,
-                            fingerprint: String::new(),
+                            fingerprint: h.fingerprint,
                         }
                     })
                     .collect();
@@ -195,46 +186,6 @@ impl BackendRuntime {
         }
     }
 
-    pub fn keep_unsaved_text(
-        &self,
-        project_id: &str,
-        request: BufferSnapshotRequest,
-        latest_revision: &AtomicU64,
-    ) -> AppResult<()> {
-        if self.host_for_project(project_id).is_remote() {
-            return Err(remote_unsupported("Keeping an unsaved recovery copy"));
-        }
-        self.inner
-            .engine
-            .keep_unsaved_text(project_id, request, latest_revision)
-    }
-
-    pub fn forget_unsaved_text(
-        &self,
-        project_id: &str,
-        resource: &ResourceRef,
-        revision: u64,
-        latest_revision: &AtomicU64,
-    ) -> AppResult<()> {
-        if self.host_for_project(project_id).is_remote() {
-            return Ok(());
-        }
-        self.inner
-            .engine
-            .forget_unsaved_text(project_id, resource, revision, latest_revision)
-    }
-
-    pub fn quit_without_saving(&self, files: &[(String, ResourceRef)]) {
-        let local: Vec<_> = files
-            .iter()
-            .filter(|(pid, _)| self.host_for_project(pid).is_local())
-            .cloned()
-            .collect();
-        if !local.is_empty() {
-            self.inner.engine.quit_without_saving(&local);
-        }
-    }
-
     pub fn finish_interrupted_saves(&self) {
         self.inner.engine.finish_interrupted_saves();
     }
@@ -278,43 +229,9 @@ impl BackendRuntime {
         }
     }
 
-    pub fn replace_in_files(
-        &self,
-        project_id: &str,
-        spec: &ReplaceSpec,
-        files: Vec<(ShownMatches, String)>,
-        cancel: &AtomicBool,
-    ) -> AppResult<ReplaceReport> {
-        if self.host_for_project(project_id).is_remote() {
-            return Err(remote_unsupported("Search and replace across files"));
-        }
-        self.inner
-            .engine
-            .replace_in_files(project_id, spec, files, cancel)
-    }
-
-    pub fn undo_replace(
-        &self,
-        project_id: &str,
-        files: Vec<ReplacedFile>,
-    ) -> Vec<(ReplacedFile, String)> {
-        if self.host_for_project(project_id).is_remote() {
-            return files
-                .into_iter()
-                .map(|f| {
-                    (
-                        f,
-                        "Undoing replace is not available for remote projects yet.".into(),
-                    )
-                })
-                .collect();
-        }
-        self.inner.engine.undo_replace(project_id, files)
-    }
-
     pub fn file_in_project(&self, project_id: &str, path: &Path) -> AppResult<ResourceRef> {
         if self.host_for_project(project_id).is_remote() {
-            return Err(remote_unsupported("Resolving local paths"));
+            return Err(remote_unsupported("Choosing a file on this computer"));
         }
         self.inner.engine.file_in_project(project_id, path)
     }

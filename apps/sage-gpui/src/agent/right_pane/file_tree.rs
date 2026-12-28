@@ -170,6 +170,7 @@ impl RightPaneFileTree {
         if self.tree.project_id() == next_pid.as_deref() {
             if files_changed {
                 self.tree.load_roots(state, &[], pane_tree, cx);
+                self.read_flat_index_again(state, cx);
             }
             return;
         }
@@ -203,14 +204,24 @@ impl RightPaneFileTree {
         state: &Entity<WorkbenchState>,
         cx: &mut Context<AgentRightPane>,
     ) {
-        self.index_error = None;
         self.flat_index.clear();
-        self.flat_index_project = None;
         self.tree.load_roots(state, &[], pane_tree, cx);
+        self.read_flat_index_again(state, cx);
+        cx.notify();
+    }
+
+    fn read_flat_index_again(
+        &mut self,
+        state: &Entity<WorkbenchState>,
+        cx: &mut Context<AgentRightPane>,
+    ) {
+        self.index_error = None;
+        self.index_task = None;
+        self.index_loading = false;
+        self.flat_index_project = None;
         if !self.query(cx).is_empty() {
             self.ensure_flat_index(state, cx);
         }
-        cx.notify();
     }
 
     pub(super) fn ensure_flat_index(
@@ -263,9 +274,7 @@ impl RightPaneFileTree {
         state: &Entity<WorkbenchState>,
         cx: &mut Context<AgentRightPane>,
     ) {
-        self.index_error = None;
-        self.flat_index_project = None;
-        self.ensure_flat_index(state, cx);
+        self.read_flat_index_again(state, cx);
         cx.notify();
     }
 

@@ -5,7 +5,6 @@ use crate::{RepositoryBoundary, budget};
 use sage_workspace::Workspace;
 
 pub(crate) const MAX_GIT_COMMIT_MESSAGE_BYTES: usize = 8 * 1024;
-const MAX_GIT_CONNECTIVITY_BYTES: usize = 4 * 1024 * 1024;
 const MAX_GIT_REF_BYTES: usize = 4 * 1024;
 pub const CONFLICTS_LEFT: &str =
     "Some files still have conflicts. Resolve them first, then commit.";
@@ -162,33 +161,6 @@ async fn prepare_index(
     .await?;
     crate::ensure_success(&tree)?;
     let tree_oid = bounded_oid(&tree, "tree")?;
-    let connectivity = crate::workspace::run_git(
-        workspace,
-        &[
-            "rev-list",
-            "--objects",
-            "--missing=print",
-            tree_oid.as_str(),
-        ],
-        MAX_GIT_CONNECTIVITY_BYTES,
-    )
-    .await?;
-    crate::ensure_success(&connectivity)?;
-    if connectivity.stdout_truncated {
-        return Err(AppError::ResourceLimit(
-            "Git staged-index connectivity exceeds its bounded contract".into(),
-        ));
-    }
-    if connectivity
-        .stdout
-        .split(|byte| *byte == b'\n')
-        .any(|line| line.starts_with(b"?"))
-    {
-        return Err(AppError::InvalidRequest(
-            "Git staged index references a missing object".into(),
-        ));
-    }
-
     let parent = crate::workspace::run_git(
         workspace,
         &["rev-parse", "--verify", "--quiet", head_ref.as_str()],
@@ -202,11 +174,13 @@ async fn prepare_index(
         Some(bounded_oid(&parent, "parent")?)
     };
 
-    if let Some(parent_oid) = parent_oid.as_deref() {
-        let parent_tree_expression = format!("{parent_oid}^{{tree}}");
+    let known_tree = parent_oid.as_ref().map(|oid| format!("{oid}^{{tree}}"));
+    refuse_missing_objects(workspace, &tree_oid, known_tree.as_deref()).await?;
+
+    if let Some(known_tree) = known_tree.as_deref() {
         let parent_tree = crate::workspace::run_git(
             workspace,
-            &["rev-parse", "--verify", parent_tree_expression.as_str()],
+            &["rev-parse", "--verify", known_tree],
             MAX_GIT_OID_BYTES,
         )
         .await?;
@@ -236,6 +210,23 @@ async fn prepare_index(
         parent_oid,
         tree_oid,
     })
+}
+
+async fn refuse_missing_objects(
+    workspace: &Workspace,
+    tree_oid: &str,
+    known_tree: Option<&str>,
+) -> AppResult<()> {
+    let mut arguments = vec!["rev-list", "--objects", "--quiet", tree_oid];
+    arguments.extend(known_tree.into_iter().flat_map(|known| ["--not", known]));
+    let policy = crate::GitProcessPolicy::read(budget::MUTATION);
+    let checked = crate::workspace::run_git_with_policy(workspace, &arguments, 1, policy).await?;
+    if String::from_utf8_lossy(&checked.stderr).contains("missing ") {
+        return Err(AppError::InvalidRequest(
+            "Git staged index references a missing object".into(),
+        ));
+    }
+    crate::ensure_success(&checked)
 }
 
 pub fn normalize_message(message: &str) -> AppResult<String> {

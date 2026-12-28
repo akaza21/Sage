@@ -14,14 +14,16 @@ use sage_host_protocol::id::HostId;
 use sage_ui_model::HarnessMark;
 use sage_workbench_store::UiTheme;
 
-use super::binding_brand;
+use super::{binding_mark, harness_of_binding};
 use crate::loading::{
     DelayedLoadTracker, RetryCallback, render_delayed_loading_box, render_load_error_box,
 };
 use crate::popover::PopoverAnchor;
-use crate::state::{SideChat, WorkbenchState, resolve_harness_id_for_binding};
+use crate::state::{SideChat, WorkbenchState};
 use crate::theme::{DarkThemePreset, SagePalette, ui_px};
-use crate::ui::{KeyboardStop as _, Named as _, Status, fold_icon, quiet_button, unread_dot};
+use crate::ui::{
+    ComputerStatus, KeyboardStop as _, Named as _, Status, fold_icon, quiet_button, unread_dot,
+};
 
 mod heading;
 mod hover_overview;
@@ -47,7 +49,7 @@ struct Shown {
     words_without_status: &'static str,
     computer: SharedString,
     host_id: HostId,
-    host_connected: bool,
+    connection: ComputerStatus,
     mark: Option<HarnessMark>,
     main_chat: ChatRow,
     side_chats: Vec<ChatRow>,
@@ -81,18 +83,20 @@ fn side_thread(state: &WorkbenchState, main_chat: &ListedThread, side: &SideChat
 }
 
 pub(crate) fn thread_mark(state: &WorkbenchState, thread: &ListedThread) -> Option<HarnessMark> {
+    let host_id = state.host_id_for_chat(&thread.thread_id);
     let binding = thread.binding_id.as_deref()?;
-    let brand = binding_brand(binding, &state.harnesses);
-    Some(HarnessMark::from_harness(brand, binding, Some(binding)))
+    Some(binding_mark(binding, state.harnesses_on(host_id)))
 }
 
 pub(crate) fn thread_agent(state: &WorkbenchState, thread: &ListedThread) -> Option<SharedString> {
-    agent_name(state, thread.binding_id.as_deref()?)
+    let host_id = state.host_id_for_chat(&thread.thread_id);
+    let harnesses = state.harnesses_on(host_id);
+    let harness = harness_of_binding(thread.binding_id.as_deref()?, harnesses)?;
+    Some(harness.name.clone().into())
 }
 
 pub(crate) fn agent_name(state: &WorkbenchState, binding: &str) -> Option<SharedString> {
-    let id = resolve_harness_id_for_binding(&state.harnesses, binding)?;
-    let harness = state.harnesses.iter().find(|harness| harness.id == id)?;
+    let harness = harness_of_binding(binding, &state.harnesses)?;
     Some(harness.name.clone().into())
 }
 
@@ -112,14 +116,13 @@ impl Shown {
         };
         let main_chat_id = row.map(|row| row.thread.thread_id.as_str()).or(active);
         let host_id = row.map_or_else(|| state.active_host_id(), |r| r.host_id);
-        let host_connected = state.is_host_connected(&host_id);
         Self {
             look: (state.theme, state.dark_preset),
             status: row.and_then(|row| state.listed_thread_status(row)),
             words_without_status: row.map_or("Not started", |row| state.words_without_status(row)),
             computer: state.host_display_name(&host_id).into(),
+            connection: ComputerStatus::of_host(state, &host_id, &state.palette()),
             host_id,
-            host_connected,
             mark: row.and_then(|row| thread_mark(state, &row.thread)),
             main_chat: ChatRow {
                 thread: row.map(|row| row.thread.clone()),

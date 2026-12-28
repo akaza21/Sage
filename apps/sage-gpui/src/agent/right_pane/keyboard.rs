@@ -19,6 +19,10 @@ impl AgentRightPane {
         } else if self.state.read(cx).right_pane_lens == RightPaneLens::NewTab {
             self.new_tab_url_input
                 .update(cx, |input, cx| input.focus(window, cx));
+        } else if let RightPaneLens::Browser(id) = self.state.read(cx).right_pane_lens
+            && let Some(browser) = self.browsers.get(&id)
+        {
+            browser.update(cx, |browser, cx| browser.take_keyboard(window, cx));
         } else {
             window.focus(&self.active_tab_focus, cx);
         }

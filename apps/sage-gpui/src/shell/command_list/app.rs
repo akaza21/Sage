@@ -7,8 +7,8 @@ use super::{
 };
 use crate::agent::GoToMessage;
 use crate::browser::keys::{
-    BrowserCloseTab, BrowserFindInPage, BrowserFocusAddressBar, BrowserNewTab,
-    BrowserToggleCommentMode, BrowserToggleConsole,
+    BrowserCloseTab, BrowserFindInPage, BrowserFocusAddressBar, BrowserNewTab, BrowserResetZoom,
+    BrowserToggleCommentMode, BrowserToggleConsole, BrowserZoomIn, BrowserZoomOut,
 };
 use crate::shell::keybindings::*;
 
@@ -21,10 +21,16 @@ commands! {
         both("f6", BROWSER), other("alt-d", BROWSER), keys("cmd-l", "ctrl-l", BROWSER);
     "browser-new-tab", "Browser: New Tab", BrowserNewTab, EVERYWHERE,
         keys("cmd-t", "ctrl-t", BROWSER);
+    "browser-reset-zoom", "Browser: Reset Zoom", BrowserResetZoom, EVERYWHERE,
+        keys("cmd-0", "ctrl-0", BROWSER);
     "browser-toggle-comments", "Browser: Toggle Comments", BrowserToggleCommentMode, EVERYWHERE,
         keys("cmd-shift-.", "ctrl-shift-.", BROWSER);
     "browser-toggle-console", "Browser: Toggle Console", BrowserToggleConsole, EVERYWHERE,
         both("f12", BROWSER), keys("cmd-shift-j", "ctrl-shift-j", BROWSER);
+    "browser-zoom-in", "Browser: Zoom In", BrowserZoomIn, EVERYWHERE,
+        keys("cmd-+", "ctrl-+", BROWSER), keys("cmd-=", "ctrl-=", BROWSER);
+    "browser-zoom-out", "Browser: Zoom Out", BrowserZoomOut, EVERYWHERE,
+        keys("cmd--", "ctrl--", BROWSER);
     "chat-find-in-chat", "Chat: Find in Chat", FindInChat, &[Agent],
         mac("cmd-f", "Workbench > (Input && !BrowserPage && !CodeEditor)"),
         keys("cmd-f", "ctrl-f", OUTSIDE_PAGE);

@@ -59,6 +59,7 @@ pub mod viewport_hygiene;
 mod warm_start;
 mod worker;
 mod worker_dispatch;
+mod worker_queue;
 
 pub(crate) use self::profile::remove_legacy_profile;
 pub use cdp_wire::extract_top_level_cdp_id;
@@ -327,7 +328,8 @@ impl Render for BrowserPane {
             .bg(palette.card)
             .text_color(palette.text_primary)
             .when(!sandbox, |el| {
-                el.track_focus(&self.pane_focus)
+                keys::with_page_commands(el, cx)
+                    .track_focus(&self.pane_focus)
                     .key_context(keys::BROWSER_TAB_KEY_CONTEXT)
                     .on_action(cx.listener(|this, _: &keys::BrowserNewTab, _, cx| {
                         this.state

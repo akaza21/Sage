@@ -738,6 +738,7 @@ fn closing_a_notice_does_not_close_the_dialog_under_it(cx: &mut TestAppContext) 
         s.overlay = Some(ActiveOverlay::QuickOpen);
         s.push_toast("Saved", false);
         s.undo_archive = Some(ArchivedUndo {
+            host_id: sage_host_protocol::id::HostId::Local,
             project_id: bench.project_id.clone(),
             chat_id: bench.chat.clone(),
             title: "Archived chat".into(),
@@ -769,6 +770,7 @@ fn the_archived_notice_goes_away_after_its_full_time(cx: &mut TestAppContext) {
     let archive = |vcx: &mut VisualTestContext, chat: &str| {
         bench.state.update(vcx, |s, cx| {
             s.undo_archive = Some(ArchivedUndo {
+                host_id: sage_host_protocol::id::HostId::Local,
                 project_id: bench.project_id.clone(),
                 chat_id: chat.into(),
                 title: chat.into(),

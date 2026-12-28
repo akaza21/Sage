@@ -3,7 +3,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use lsp_types::{Diagnostic, DiagnosticSeverity, Position, Range};
+use lsp_types::{Diagnostic, DiagnosticSeverity, FileChangeType, Position, Range};
 use sage_lsp::catalog::{archive_format_for_url, curated_release_asset_for};
 use sage_lsp::download::parse_sha256_for_asset;
 use sage_lsp::transport::{MAX_FRAME_BYTES, read_lsp_frame, write_lsp_frame};
@@ -124,6 +124,7 @@ fn main() {
             contract_live_server_overrides_and_download_resolution, contract_crash_mid_request_clears_diags_and_allows_restart,
             contract_transport_frame_caps_and_uri_security, contract_stop_restart_race_and_hung_channel_reap,
             contract_project_code_needs_permission, contract_failed_start_tells_the_reason,
+            contract_server_learns_of_files_on_disk_and_of_a_second_open,
         );
         report(&format!("\ntest result: ok. {n} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"));
     });
@@ -529,6 +530,45 @@ async fn contract_failed_start_tells_the_reason() {
     c.finish().await;
 }
 
+async fn contract_server_learns_of_files_on_disk_and_of_a_second_open() {
+    let c = Ctx::new("files_on_disk", None);
+    let (ws, f) = (&c.1, c.file("src/main.rs", "fn main() {}\n"));
+    let store = c.0.diagnostics();
+    let messages = async |path: &Path, want: &str| {
+        let (uri, deadline) = (
+            path_to_uri(path).unwrap(),
+            Instant::now() + Duration::from_secs(5),
+        );
+        loop {
+            let stored = store.file_diagnostics(ws, &uri);
+            let told: Vec<_> = stored
+                .iter()
+                .map(|d| d.diagnostic.message.as_str())
+                .collect();
+            if told == [want] {
+                break;
+            }
+            assert!(Instant::now() < deadline, "{told:?} is not {want}");
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+    };
+    c.open(ws, &f, Mode::OnDemand, true).await;
+    let gone = ws.join("src/gone.py");
+    let lint = Diagnostic::new_simple(Range::default(), "lint-diag".into());
+    let gone_uri = path_to_uri(&gone).unwrap();
+    store.replace_file_diagnostics(ws, &gone_uri, DiagnosticSource::Lint(Srv::Ruff), vec![lint]);
+    let deleted = [(gone.clone(), FileChangeType::DELETED)];
+    c.0.files_changed(ws, &deleted).await;
+    messages(&gone, "told:3").await;
+
+    let newer = "DIAG_TRIGGER".to_owned();
+    c.0.open_document(ws, RA, Mode::OnDemand, true, &f, "rust", newer)
+        .await
+        .unwrap();
+    messages(&f, "fixture-diag").await;
+    c.finish().await;
+}
+
 fn is_pid_alive(pid: u32) -> bool {
     let (t, mut sys) = (Pid::from_u32(pid), System::new());
     sys.refresh_processes_specifics(
@@ -614,6 +654,14 @@ fn run_fixture_lsp_server() {
                     );
                     send_frame(&mut w, s.as_bytes());
                 }
+            }
+            "workspace/didChangeWatchedFiles" => {
+                let change = &msg["params"]["changes"][0];
+                let (uri, how) = (&change["uri"], &change["type"]);
+                let s = format!(
+                    r#"{{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{{"uri":{uri},"diagnostics":[{{"range":{{"start":{{"line":0,"character":0}},"end":{{"line":0,"character":5}}}},"message":"told:{how}"}}]}}}}"#
+                );
+                send_frame(&mut w, s.as_bytes());
             }
             "textDocument/hover" => match line {
                 99 => {

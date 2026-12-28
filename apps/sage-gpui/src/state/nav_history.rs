@@ -3,6 +3,7 @@
 use gpui::Context;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::resource::ResourceRef;
+use sage_host_protocol::id::HostId;
 use sage_workbench_store::SurfacePreferences;
 
 use super::{NavHistoryEntry, SurfacePage, WorkbenchState};
@@ -49,10 +50,16 @@ impl WorkbenchState {
         if self.nav_replaying || self.nav_history.get(self.nav_cursor) == Some(&entry) {
             return;
         }
-        if self.nav_cursor + 1 < self.nav_history.len() {
-            self.nav_history.truncate(self.nav_cursor + 1);
+        let opens_first_chat = matches!(
+            (self.nav_history.get(self.nav_cursor), &entry),
+            (Some(NavHistoryEntry::Agent { host_id: blank }), NavHistoryEntry::AgentChat { host_id, .. })
+                if blank == host_id
+        );
+        self.nav_history
+            .truncate(self.nav_cursor + usize::from(!opens_first_chat));
+        if self.nav_history.last() != Some(&entry) {
+            self.nav_history.push(entry);
         }
-        self.nav_history.push(entry);
         if self.nav_history.len() > MAX_NAV_HISTORY {
             self.nav_history.remove(0);
         }
@@ -89,8 +96,18 @@ impl WorkbenchState {
         chat_id: String,
         cx: &mut Context<Self>,
     ) -> bool {
+        let host = self.host_id_for_chat(&chat_id);
+        self.open_chat_of_host(host, project_id, chat_id, cx)
+    }
+
+    pub fn open_chat_of_host(
+        &mut self,
+        target_host: HostId,
+        project_id: &str,
+        chat_id: String,
+        cx: &mut Context<Self>,
+    ) -> bool {
         self.record_one_nav_step(|s| {
-            let target_host = s.host_id_for_chat(&chat_id);
             if target_host != s.active_host_id() {
                 s.switch_host(target_host, cx);
             }

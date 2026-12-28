@@ -130,8 +130,9 @@ impl GitRailState {
             .labeled("Create Worktree…")
             .text_color(p.accent_text)
             .on_click(first_click(cx.listener(move |rail, _, window, cx| {
+                let is_remote = rail.state.read(cx).active_host_id().is_remote();
                 rail.git
-                    .ask_to_create_worktree(root_id.clone(), "", window, cx);
+                    .ask_to_create_worktree(root_id.clone(), "", is_remote, window, cx);
             })))
             .child(Icon::new(IconName::Plus).size(px(14.0)).flex_shrink_0())
             .child("Create Worktree…")

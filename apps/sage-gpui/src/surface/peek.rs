@@ -264,7 +264,7 @@ impl Peek {
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
         let in_surface = state.window_mode == WorkbenchWindowMode::Surface;
-        let is_covered = state.overlay.is_some() || state.lightbox.is_some();
+        let is_covered = state.is_covered();
         if !in_surface || state.surface_page != SurfacePage::Threads || is_covered {
             self.take_selected(cx);
         }

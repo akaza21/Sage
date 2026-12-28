@@ -210,6 +210,7 @@ impl WorkbenchState {
                 true
             }
         }) {
+            self.give_up_place_when_empty(chat_key);
             cx.notify();
         }
     }
@@ -384,6 +385,7 @@ impl WorkbenchState {
                 true
             }
         }) {
+            self.give_up_place_when_empty(chat_key);
             cx.notify();
         }
     }

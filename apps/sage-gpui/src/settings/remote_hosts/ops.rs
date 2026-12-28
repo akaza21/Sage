@@ -1,12 +1,14 @@
 //! Async runtime host lifecycle, discovery, and daemon actions (`M2b`).
 
 use gpui::Context;
+use sage_host_protocol::route::HostConnectError;
 use sage_remote_transport::ssh_config::DiscoveredSshHost;
 use sage_workbench_store::RemoteHostRecord;
 
 use super::format::ssh_host_to_record;
+use crate::runtime::{friendly_connect_error, to_store_os};
 use crate::settings::SettingsView;
-use crate::ui::toast;
+use crate::ui::{system_name, toast};
 
 impl SettingsView {
     pub(crate) fn reload_remote_hosts_snapshot(&mut self, cx: &mut Context<Self>) {
@@ -104,7 +106,8 @@ impl SettingsView {
                 .detach();
                 self.remote_hosts.form_open = false;
                 self.remote_hosts.form.form_error = None;
-                self.remote_hosts.feedback = Some((false, format!("Saved {}", saved.display_name)));
+                let words = format!("Saved {}", saved.display_name);
+                toast(&self.state, words, false, cx);
                 self.reload_remote_hosts_snapshot(cx);
                 self.sync_remote_hosts_to_state(cx);
             }
@@ -132,9 +135,9 @@ impl SettingsView {
                 view.remote_hosts.form.testing = false;
                 view.remote_hosts.form.test_result = Some(match res {
                     Ok(out) => Ok(format!(
-                        "{} · {} ({} ms)",
+                        "{} · {} · answers in {} ms",
                         out.host_name,
-                        out.os.as_str(),
+                        system_name(to_store_os(out.os)),
                         out.rtt_ms
                     )),
                     Err(e) => Err(e),
@@ -151,12 +154,17 @@ impl SettingsView {
         let rt = self.state.read(cx).runtime.clone();
         match rt.upsert_remote_host(rec) {
             Ok(saved) => {
-                self.remote_hosts.feedback =
-                    Some((false, format!("Imported {}", saved.display_name)));
+                let words = format!("Imported {}", saved.display_name);
+                toast(&self.state, words, false, cx);
                 self.reload_remote_hosts_snapshot(cx);
                 self.sync_remote_hosts_to_state(cx);
             }
-            Err(err) => toast(&self.state, format!("Import failed: {err}"), true, cx),
+            Err(err) => toast(
+                &self.state,
+                format!("Could not import the computer: {err}"),
+                true,
+                cx,
+            ),
         }
         cx.notify();
     }
@@ -171,7 +179,6 @@ impl SettingsView {
         if !connect {
             let _ = rt.disconnect_remote_host(&host_id);
             self.remote_hosts.status_panel = None;
-            self.remote_hosts.feedback = None;
             self.reload_remote_hosts_snapshot(cx);
             self.sync_remote_hosts_to_state(cx);
             cx.notify();
@@ -180,13 +187,7 @@ impl SettingsView {
         if !self.remote_hosts.busy_host_ids.insert(host_id.clone()) {
             return;
         }
-        let display_name = self
-            .remote_hosts
-            .hosts
-            .iter()
-            .find(|h| h.host_id == host_id)
-            .map_or_else(|| host_id.clone(), |h| h.display_name.clone());
-        self.remote_hosts.feedback = None;
+        let display_name = self.remote_hosts.name_of(&host_id);
         rt.mark_host_connecting(&host_id);
         self.reload_remote_hosts_snapshot(cx);
         self.sync_remote_hosts_to_state(cx);
@@ -194,15 +195,21 @@ impl SettingsView {
             let res = rt.connect_remote_host(&host_id).await;
             let _ = this.update(cx, |view, cx| {
                 view.remote_hosts.busy_host_ids.remove(&host_id);
-                view.remote_hosts.feedback = Some(match res {
-                    Ok(rec) => (false, format!("Connected to {}", rec.display_name)),
-                    Err(err) => (
-                        true,
-                        crate::runtime::friendly_connect_error(&display_name, &err),
-                    ),
-                });
+                match res {
+                    Ok(Some(rec)) => {
+                        let words = format!("Connected to {}", rec.display_name);
+                        toast(&view.state, words, false, cx);
+                    }
+                    Ok(None) | Err(HostConnectError::SignInCancelled) => {}
+                    Err(err) => {
+                        let words = friendly_connect_error(&display_name, &err.to_string());
+                        toast(&view.state, words, true, cx);
+                    }
+                }
                 view.reload_remote_hosts_snapshot(cx);
                 view.sync_remote_hosts_to_state(cx);
+                view.state
+                    .update(cx, |s, cx| s.connect_later(&host_id, 0, cx));
                 cx.notify();
             });
         })
@@ -216,7 +223,6 @@ impl SettingsView {
         if !self.remote_hosts.busy_host_ids.insert(host_id.clone()) {
             return;
         }
-        self.remote_hosts.feedback = None;
         let rt = self.state.read(cx).runtime.clone();
         cx.spawn(async move |this, cx| {
             let res = rt.test_remote_host(rec).await;
@@ -226,16 +232,18 @@ impl SettingsView {
             let _ = this.update(cx, |view, cx| {
                 view.remote_hosts.busy_host_ids.remove(&host_id);
                 let ok = res.is_ok();
-                view.remote_hosts.feedback = Some(match res {
-                    Ok(out) => (
-                        false,
-                        format!("Test OK: {} ({} ms)", out.host_name, out.rtt_ms),
-                    ),
-                    Err(e) => (
-                        true,
-                        crate::runtime::friendly_connect_error(&display_name, &e),
-                    ),
-                });
+                match res {
+                    Ok(out) => {
+                        let words =
+                            format!("Test OK: {} answers in {} ms", out.host_name, out.rtt_ms);
+                        toast(&view.state, words, false, cx);
+                    }
+                    Err(e) if e == HostConnectError::SignInCancelled.to_string() => {}
+                    Err(e) => {
+                        let words = friendly_connect_error(&display_name, &e);
+                        toast(&view.state, words, true, cx);
+                    }
+                }
                 view.reload_remote_hosts_snapshot(cx);
                 if ok {
                     view.sync_remote_hosts_to_state(cx);
@@ -253,14 +261,20 @@ impl SettingsView {
             Ok(()) => {
                 self.remote_hosts.confirm_remove_id = None;
                 self.remote_hosts.status_panel = None;
-                self.remote_hosts.feedback = Some((false, "Removed remote host.".into()));
+                let words = format!("Removed {}", self.remote_hosts.name_of(&host_id));
+                toast(&self.state, words, false, cx);
                 self.reload_remote_hosts_snapshot(cx);
                 self.state.update(cx, |s, cx| {
                     s.remove_deleted_host_state(&host_id, cx);
                     cx.notify();
                 });
             }
-            Err(err) => toast(&self.state, format!("Remove failed: {err}"), true, cx),
+            Err(err) => toast(
+                &self.state,
+                format!("Could not remove the computer: {err}"),
+                true,
+                cx,
+            ),
         }
         cx.notify();
     }

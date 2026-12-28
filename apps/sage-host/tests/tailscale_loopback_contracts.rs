@@ -163,6 +163,7 @@ impl TransportConnector for WssConnector {
                 writer: Box::new(writer),
                 route: RouteKind::TailscaleServeWss { url: wss_url },
                 guard: None,
+                sign_in: None,
             })
         })
     }
@@ -323,7 +324,7 @@ fn tailscale_loopback_rejects_non_loopback_bind_header_spoof_and_serves_wss_rpc(
 
         let disconnect_deadline = Instant::now() + Duration::from_secs(3);
         while Instant::now() < disconnect_deadline {
-            if let Ok(status) = sage_host::pair::query_status(&profile).await
+            if let Ok(status) = sage_host::control::query_status(&profile).await
                 && status.connected_clients == 0
             {
                 break;

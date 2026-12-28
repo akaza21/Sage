@@ -124,7 +124,7 @@ impl WorkbenchState {
                     }
                     Ok(None) => return,
                     Err(err) => {
-                        state.push_toast(format!("Switch project failed: {err}"), true);
+                        state.push_toast(format!("Could not open the project: {err}"), true);
                     }
                 }
                 cx.notify();
@@ -239,7 +239,7 @@ impl WorkbenchState {
             }
             Ok(None) => false,
             Err(err) => {
-                self.push_toast(format!("Switch project failed: {err}"), true);
+                self.push_toast(format!("Could not open the project: {err}"), true);
                 cx.notify();
                 false
             }
@@ -358,7 +358,10 @@ impl WorkbenchState {
         let (snap, new_pid) = match result {
             Ok(res) => res,
             Err(err) => {
-                self.push_toast(format!("Open folder failed: {err}"), true);
+                self.push_toast(
+                    format!("Could not open the folder: {}", err.public_message()),
+                    true,
+                );
                 return None;
             }
         };
@@ -377,6 +380,15 @@ impl WorkbenchState {
         new_pid
     }
 
+    fn kept_project_name(&self, project_id: &str) -> String {
+        let mut kept = self.hosts.cached_threads.values().flatten();
+        let named = kept.find_map(|row| {
+            let thread = &row.thread;
+            (thread.project_id == project_id).then(|| thread.project_name.clone())?
+        });
+        named.unwrap_or_else(|| "Project".into())
+    }
+
     fn remote_placeholder_project(&self, project_id: &str) -> ProjectSummary {
         self.all_chat_containers()
             .find(|p| p.id == project_id)
@@ -389,7 +401,7 @@ impl WorkbenchState {
             .unwrap_or_else(|| ProjectSummary {
                 is_internal: false,
                 id: project_id.to_owned(),
-                name: project_id.to_owned(),
+                name: self.kept_project_name(project_id),
                 roots: Vec::new(),
             })
     }

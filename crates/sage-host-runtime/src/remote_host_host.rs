@@ -13,7 +13,7 @@ use sage_host_protocol::event::{BrowserTabLifecycleAction as TabAction, HostEven
 use crate::local_engine::RemoteBrowserState;
 use crate::remote_browser_bridge::{HeadlessHostHandle, RemoteBrowserBridge};
 
-pub use crate::resync::validate_external_url;
+pub use crate::external_url::validate_external_url;
 
 pub struct HeadlessAcpHost {
     service: OnceLock<Arc<AcpService>>,

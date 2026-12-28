@@ -87,6 +87,7 @@ struct SurfaceRenderSig {
     device_name: String,
     active_host_id: HostId,
     host_connected: bool,
+    hosts_revision: u64,
     host_records_len: usize,
     harnesses: Vec<(Option<HarnessBrand>, String, bool, bool)>,
     provider_usage: Option<ProviderUsageSummary>,
@@ -112,6 +113,7 @@ impl SurfaceRenderSig {
             device_name: s.host_display_name(&s.active_host_id()),
             active_host_id: s.active_host_id(),
             host_connected: s.is_host_connected(&s.active_host_id()),
+            hosts_revision: s.hosts.hosts_revision,
             host_records_len: s.hosts.records.len(),
             harnesses: s
                 .harnesses
@@ -234,9 +236,10 @@ impl SurfaceView {
         }
     }
 
-    pub(crate) fn close_open_settings_part(&self, cx: &mut App) -> bool {
-        self.settings
-            .update(cx, |settings, cx| settings.close_innermost_open_part(cx))
+    pub(crate) fn close_open_settings_part(&self, window: &mut Window, cx: &mut App) -> bool {
+        self.settings.update(cx, |settings, cx| {
+            settings.close_innermost_open_part(window, cx)
+        })
     }
 }
 

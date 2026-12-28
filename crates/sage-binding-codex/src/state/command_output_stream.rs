@@ -184,7 +184,10 @@ impl CommandOutputStream {
             return Ok(());
         }
         let pending = std::mem::take(&mut self.pending);
-        for part in without_zeros(&pending).split_inclusive(' ') {
+        for part in without_zeros(&pending)
+            .trim_matches(' ')
+            .split_inclusive(' ')
+        {
             let token = part.trim_end_matches(' ');
             if !token.is_empty() {
                 let (shown, redact_next) = command_output_token(token, self.redact_next);

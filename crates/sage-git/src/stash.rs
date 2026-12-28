@@ -1,6 +1,7 @@
 //! Stashes are named by their commit, never by position, because another
 //! program can add or drop one at any time.
 
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 use sage_core::error::{AppError, AppResult};
@@ -20,20 +21,20 @@ const MAX_STASH_LIST_BYTES: usize = 1024 * 1024;
 const MAX_PATH_LIST_BYTES: usize = 4 * 1024 * 1024;
 const MAX_OUTPUT_BYTES: usize = 64 * 1024;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stash {
     pub oid: String,
     pub message: String,
     pub created_at: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StashList {
     pub stashes: Vec<Stash>,
     pub truncated: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StashApplied {
     Complete,
     /// The files came back, but not which of the changes were staged.

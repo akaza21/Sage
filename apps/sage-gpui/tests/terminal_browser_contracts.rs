@@ -277,6 +277,29 @@ fn text_typed_while_a_shell_starts_reaches_only_that_shell(cx: &mut TestAppConte
     assert!(!made("first", "for-second") && !made("second", "for-first"));
 }
 
+#[cfg(not(windows))]
+#[gpui::test]
+fn a_long_text_reaches_a_program_whole(cx: &mut TestAppContext) {
+    let (shells, vcx) = &mut Shells::open(cx);
+    shells.change(vcx, |s| s.window_mode = WorkbenchWindowMode::Editor);
+    shells.open_project(vcx, "long");
+    shells.reopen(vcx);
+    wait_until(vcx, "the shell", |vcx| {
+        shells.running() == 1 && vcx.debug_bounds("term-starting-state").is_none()
+    });
+    commit_text(vcx, "cat > got.txt\n");
+    let got = shells.folder.join("long").join("got.txt");
+    wait_until(vcx, "the program", |_| got.exists());
+    let long: String = (0..9000)
+        .map(|line| format!("line {line} \u{e9}\n"))
+        .collect();
+    commit_text(vcx, &long);
+    vcx.simulate_keystrokes("ctrl-d");
+    wait_until(vcx, "the whole text", |_| {
+        std::fs::read_to_string(&got).is_ok_and(|text| text == long)
+    });
+}
+
 #[cfg(not(target_os = "macos"))]
 #[gpui::test]
 fn ctrl_w_closes_a_tab_only_outside_the_terminal(cx: &mut TestAppContext) {

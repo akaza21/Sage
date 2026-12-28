@@ -1,5 +1,5 @@
 //! Client-side remote transport for Sage: OpenSSH `ControlMaster`, built-in
-//! `--ssh-askpass`, SHA-256 binary bootstrap, Tailscale discovery and WSS,
+//! `SSH_ASKPASS` helper, SHA-256 binary bootstrap, Tailscale discovery and WSS,
 //! local-user-verified SOCKS5 proxy, multiplexed session, and route management.
 
 pub mod askpass;
@@ -12,6 +12,7 @@ mod session_reattach;
 mod session_tunnel;
 mod session_tunnel_entry;
 pub mod session_wire;
+pub mod sign_in;
 mod socket_owner;
 pub mod socks_proxy;
 pub mod ssh_argv;
@@ -25,15 +26,21 @@ mod tailscale_http;
 pub mod tailscale_transport;
 
 use sage_host_protocol::codec::CodecError;
+use sage_host_protocol::frame::HelperInTheWay;
 use sage_host_protocol::route::{BootstrapStage, HostConnectError, RouteError};
 use sage_host_protocol::rpc::HostRpcError;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum TailscaleCliError {
+    #[error("Tailscale is not running.")]
     NotRunning,
+    #[error("You are not signed in to Tailscale.")]
     NotLoggedIn,
+    #[error("Tailscale did not allow it.")]
     PermissionDenied,
+    #[error("Tailscale cannot reach this kind of address.")]
     UnsupportedTarget,
+    #[error("Tailscale did not answer.")]
     Unknown,
 }
 
@@ -51,12 +58,14 @@ pub enum TransportError {
     Io(#[from] std::io::Error),
     #[error("SSH process failed ({stage:?}): {detail}")]
     Ssh { stage: &'static str, detail: String },
-    #[error("bootstrap failed during {stage:?}: {detail}")]
+    #[error("could not set up Sage there: {detail}")]
     Bootstrap {
         stage: BootstrapStage,
         detail: String,
     },
-    #[error("tailscale error: {kind:?}")]
+    #[error("{0}")]
+    HelperInTheWay(#[from] HelperInTheWay),
+    #[error("{kind}")]
     Tailscale { kind: TailscaleCliError },
     #[error("invalid URL: {reason}")]
     InvalidUrl { reason: String },
@@ -84,6 +93,12 @@ impl From<TransportError> for HostConnectError {
                 HostConnectError::Transport("refused insecure ws:// or http:// scheme".into())
             }
             TransportError::HttpStatus { status: 401, .. } => HostConnectError::AuthExpired,
+            TransportError::Rpc(HostRpcError::VersionMismatch { .. }) => {
+                HostConnectError::Transport(
+                    "it runs a different version of Sage. Update Sage on both, then try again"
+                        .into(),
+                )
+            }
             other => HostConnectError::Transport(other.to_string()),
         }
     }

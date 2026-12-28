@@ -80,7 +80,7 @@ impl WorkbenchState {
             Ok(folder) => {
                 let ask = format!("“{name}” is cloned. Would you like to open it?");
                 let toast = self.finish_progress_toast(toast, ask, false, cx);
-                self.set_message_action(toast, MessageAction::OpenFolder(folder));
+                self.set_message_action(toast, MessageAction::OpenFolder(HostId::Local, folder));
             }
             Err(error) => {
                 let error = match error {
@@ -148,7 +148,7 @@ impl WorkbenchState {
                         let toast = state.finish_progress_toast(toast, ask, false, cx);
                         state.set_message_action(
                             toast,
-                            MessageAction::OpenRemoteFolder(host_id, folder),
+                            MessageAction::OpenFolder(host_id, PathBuf::from(folder.as_str())),
                         );
                     }
                     Err(error) => {

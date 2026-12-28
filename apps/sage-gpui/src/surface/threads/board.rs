@@ -27,7 +27,7 @@ text_enum! {
         #[default]
         Status => "By status",
         Project => "By project",
-        Host => "By host",
+        Host => "By computer" | "By host",
     }
 }
 

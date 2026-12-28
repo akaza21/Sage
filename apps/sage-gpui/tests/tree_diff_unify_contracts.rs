@@ -568,7 +568,9 @@ fn an_unsent_comment_goes_with_a_new_chat_when_its_first_message_is_sent(cx: &mu
     let vcx = mount_sized(&fx, cx, (1400.0, 1000.0));
     refresh_repo(&fx, vcx);
     fx.state.update(vcx, |s, cx| {
+        s.open_surface_page(sage_gpui::state::SurfacePage::Now, cx);
         s.active_chat_id = None;
+        s.set_window_mode(WorkbenchWindowMode::Agent, cx);
         s.sync_right_pane_tabs();
         let harness = s.harnesses.first_mut().unwrap();
         harness.install_state = "available".into();
@@ -594,6 +596,13 @@ fn an_unsent_comment_goes_with_a_new_chat_when_its_first_message_is_sent(cx: &mu
         s.context_chips_for(&chat).last().unwrap().payload.clone()
     });
     assert_eq!(sent, "src/lib.rs:1\nno");
+    fx.state.update(vcx, |s, cx| {
+        s.create_projectless_new_chat(cx);
+        s.navigate_back(cx);
+        assert_eq!(s.active_chat_id.as_ref(), Some(&chat));
+        s.navigate_back(cx);
+        assert_eq!(s.window_mode, WorkbenchWindowMode::Surface);
+    });
 }
 
 #[gpui::test]
@@ -645,4 +654,25 @@ fn the_keyboard_opens_folders_and_files_in_the_right_pane(cx: &mut TestAppContex
         let titles: Vec<_> = s.editor_tabs.iter().map(|tab| &tab.title).collect();
         assert_eq!(titles, ["lib.rs"]);
     });
+}
+
+#[gpui::test]
+fn a_filtered_file_list_shows_a_new_file_without_a_press_on_refresh(cx: &mut TestAppContext) {
+    let fx = fixture(cx, WorkbenchWindowMode::Agent);
+    let vcx = mount(&fx, cx);
+    fx.state.update(vcx, |s, cx| {
+        s.open_right_pane_lens(RightPaneLens::Files, cx)
+    });
+    draw_settle(vcx);
+    let refresh = vcx.debug_bounds("rp-tree-refresh").unwrap();
+    let filter = refresh.center() - point(px(60.0), px(0.0));
+    vcx.simulate_click(filter, Modifiers::default());
+    vcx.simulate_input("fresh");
+    draw_settle(vcx);
+    let fresh = "rp-tree-entry-src/fresh.rs";
+    assert!(vcx.debug_bounds(fresh).is_none());
+    fs::write(fx.repo_a.join("src/fresh.rs"), "").unwrap();
+    sage_workspace::path_index::invalidate_project(&fx.proj_a.id);
+    refresh_repo(&fx, vcx);
+    assert!(vcx.debug_bounds(fresh).is_some());
 }

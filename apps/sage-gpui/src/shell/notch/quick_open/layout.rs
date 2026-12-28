@@ -34,7 +34,7 @@ impl LayoutPart {
     pub(super) fn is_on(self, state: &WorkbenchState) -> bool {
         match self {
             Self::SideBar => state.sidebar_open(),
-            Self::Panel => state.terminal_open,
+            Self::Panel => state.shows_editor_panel(),
             Self::Chat => state.shows_editor_chat(),
             Self::Option(key) => state.is_editor_option_on(key),
             Self::SideBarOnRight(right) => state.is_editor_side_bar_right() == right,

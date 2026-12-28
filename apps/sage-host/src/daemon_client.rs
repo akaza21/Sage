@@ -8,7 +8,7 @@ use futures_util::StreamExt;
 use sage_host_protocol::codec::FramePartAssembler;
 use sage_host_protocol::event::HostEvent;
 use sage_host_protocol::frame::{
-    HostCapabilities, MAX_UPLOAD_FRAME_BYTES, PROTOCOL_VERSION, WireFrame,
+    HostCapabilities, MAX_UPLOAD_FRAME_BYTES, PROTOCOL_VERSION, WireFrame, too_large_to_send,
 };
 use sage_host_protocol::rpc::HostRpcError;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -87,6 +87,8 @@ async fn serve_client<S>(
         return;
     };
     if protocol_version != PROTOCOL_VERSION {
+        let ack = hello_ack(&state, tailscale_serve, 0, false);
+        let _ = writer.write_frame(&ack, false).await;
         return;
     }
 
@@ -127,29 +129,7 @@ async fn serve_client<S>(
     };
     drop(handshake_guard);
 
-    let ack = WireFrame::HelloAck {
-        protocol_version: PROTOCOL_VERSION,
-        host_id: state.engine.host_instance_id(),
-        event_log_id,
-        host_name: state.engine.host_name(),
-        os: sage_host_runtime::current_os_kind(),
-        arch: sage_host_runtime::current_arch(),
-        always_on: state.engine.idle_exit_secs() == 0,
-        daemon_owned_by_us: state.engine.daemon_owned_by_us(),
-        host_version: env!("CARGO_PKG_VERSION").to_owned(),
-        daemon_pid: std::process::id(),
-        remote_server_kind: state.engine.server_kind(),
-        capabilities: HostCapabilities {
-            worktrees: true,
-            port_forward_tunnel: true,
-            tailscale_serve,
-            frame_parts_48k: true,
-            browser_mcp: true,
-            prompt_attachment_upload: true,
-        },
-        resume_event_seq,
-        replay_available,
-    };
+    let ack = hello_ack(&state, tailscale_serve, resume_event_seq, replay_available);
     let allow_48k = client_capabilities.frame_parts_48k;
     if writer.write_frame(&ack, allow_48k).await.is_err() {
         remove_client(&state, &client_id, conn_id, &event_notify);
@@ -198,9 +178,7 @@ async fn serve_client<S>(
                         WireFrame::RpcResponse { req_id, .. } => Some(WireFrame::RpcResponse {
                             req_id,
                             result: Err(HostRpcError::InvalidRequest {
-                                message: format!(
-                                    "response ({len} bytes) exceeds maximum wire frame size ({max_bytes} bytes)"
-                                ),
+                                message: too_large_to_send(max_bytes),
                             }),
                         }),
                         WireFrame::Event {
@@ -280,6 +258,37 @@ async fn serve_client<S>(
     cancel_all_rpcs(&in_flight);
     writer_task.abort();
     remove_client(&state, &client_id, conn_id, &event_notify);
+}
+
+fn hello_ack(
+    state: &DaemonState,
+    tailscale_serve: bool,
+    resume_event_seq: u64,
+    replay_available: bool,
+) -> WireFrame {
+    WireFrame::HelloAck {
+        protocol_version: PROTOCOL_VERSION,
+        host_id: state.engine.host_instance_id(),
+        event_log_id: state.engine.event_log_id(),
+        host_name: state.engine.host_name(),
+        os: sage_host_runtime::current_os_kind(),
+        arch: sage_host_runtime::current_arch(),
+        always_on: state.engine.idle_exit_secs() == 0,
+        daemon_owned_by_us: state.engine.daemon_owned_by_us(),
+        host_version: env!("CARGO_PKG_VERSION").to_owned(),
+        daemon_pid: std::process::id(),
+        remote_server_kind: state.engine.server_kind(),
+        capabilities: HostCapabilities {
+            worktrees: true,
+            port_forward_tunnel: true,
+            tailscale_serve,
+            frame_parts_48k: true,
+            browser_mcp: true,
+            prompt_attachment_upload: true,
+        },
+        resume_event_seq,
+        replay_available,
+    }
 }
 
 fn remove_client(state: &DaemonState, client_id: &str, conn_id: u64, event_notify: &Arc<Notify>) {

@@ -167,9 +167,11 @@ impl EditorBufferStore for Database {
         self.write_connection()?.run(
             "UPDATE OR IGNORE editor_buffers
                  SET relative_path = ?4 || substr(relative_path, length(?3) + 1),
-                     pending_temp_path = ?4 || substr(pending_temp_path, length(?3) + 1)
+                     pending_temp_path = CASE WHEN relative_path = ?3 THEN NULL
+                         ELSE ?4 || substr(pending_temp_path, length(?3) + 1) END
                  WHERE project_id = ?1 AND root_id = ?2
-                   AND substr(relative_path, 1, length(?3) + 1) = ?3 || '/'",
+                   AND (relative_path = ?3
+                        OR substr(relative_path, 1, length(?3) + 1) = ?3 || '/')",
             params![
                 project_id,
                 from.root_id,

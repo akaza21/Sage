@@ -5,6 +5,7 @@
 
 mod cached_view;
 mod can_disable;
+mod computer_status;
 mod context_menu;
 mod controls;
 mod dialog;
@@ -21,6 +22,10 @@ mod toast;
 
 pub use cached_view::cached_unless_screen_reader;
 pub use can_disable::{CanDisable, ReadAsDisabled};
+pub use computer_status::{
+    ComputerStatus, REMOTE_COMPUTER_ICON, SavedComputer, host_icon_for, saved_computers,
+    system_name,
+};
 pub use context_menu::{ContextMenu, ContextMenuItem};
 pub use controls::{
     SegmentSize, action_button, change_counts, check_mark, confirm_buttons, divider, first_click,
@@ -29,6 +34,7 @@ pub use controls::{
 };
 pub(crate) use controls::{line_width, marked_button};
 pub use dialog::{ButtonTone, Dialog, DialogButton, dialog_over_window, modal_card, over_window};
+pub(crate) use icon_button::icon_square;
 pub use icon_button::{
     Labeled, ghost_icon_button, icon_button, marked_icon_button, panel_icon_button, quiet_button,
 };

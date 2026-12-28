@@ -24,12 +24,12 @@ pub(super) fn render_global_prefs(
         None,
         ui::linear_card(p)
             .child(ui::setting_row(
-                "Auto-connect saved hosts on launch",
-                "Automatically connect saved remote hosts when Sage starts.",
+                "Auto-connect saved computers on launch",
+                "Automatically connect saved remote computers when Sage starts.",
                 p,
                 ui::switch_control(
                     "remote-pref-autoconnect",
-                    "Auto-connect saved hosts on launch",
+                    "Auto-connect saved computers on launch",
                     all_auto,
                     p,
                     cx.listener(move |this, _, _, cx| this.toggle_all_auto_connect(!all_auto, cx)),
@@ -37,12 +37,12 @@ pub(super) fn render_global_prefs(
             ))
             .child(ui::divider(p))
             .child(ui::setting_row(
-                "Discover ~/.ssh/config aliases",
-                "Scan local SSH configuration blocks for one-click import.",
+                "Find computers in your SSH settings",
+                "Lists the names in ~/.ssh/config, ready to import.",
                 p,
                 ui::switch_control(
                     "remote-pref-ssh-discover",
-                    "Discover ~/.ssh/config aliases",
+                    "Find computers in your SSH settings",
                     prefs.auto_import_ssh_config,
                     p,
                     cx.listener(move |this, _, _, cx| {
@@ -55,7 +55,7 @@ pub(super) fn render_global_prefs(
             .child(ui::divider(p))
             .child(ui::setting_row(
                 "Discover Tailscale peers",
-                "Probe tailscale status --json for online tailnet peers.",
+                "Lists the computers that are online in your tailnet.",
                 p,
                 ui::switch_control(
                     "remote-pref-ts-discover",
@@ -71,13 +71,13 @@ pub(super) fn render_global_prefs(
             ))
             .child(ui::divider(p))
             .child(ui::setting_row(
-                "Default idle daemon policy",
-                "Whether new remote daemons exit after 30 minutes idle or stay running.",
+                "When nothing runs there",
+                "Whether Sage on a new remote computer stops after 30 minutes idle or keeps running.",
                 p,
                 ui::segmented_bar(p).children(
                     [
-                        (IdleShutdownPolicy::Exit30m, "30m idle exit"),
-                        (IdleShutdownPolicy::KeepAlive, "Keep alive"),
+                        (IdleShutdownPolicy::Exit30m, "Stop after 30 min"),
+                        (IdleShutdownPolicy::KeepAlive, "Keep running"),
                     ]
                     .into_iter()
                     .map(|(policy, lbl)| {
@@ -101,10 +101,10 @@ pub(super) fn render_global_prefs(
             .child(ui::divider(p))
             .child(ui::setting_row(
                 "Default SSH timeout",
-                "Connection handshake timeout used for new hosts (use 60s for SSO prompts).",
+                "How long to wait for a new computer to answer. Use 60 seconds when it signs you in through a browser.",
                 p,
                 ui::segmented_bar(p).children(
-                    [(15u16, "15s"), (60u16, "60s SSO")]
+                    [(15u16, "15s"), (60u16, "60s")]
                         .into_iter()
                         .map(|(secs, lbl)| {
                             let next_prefs = p_to.clone();

@@ -1,5 +1,6 @@
 use sage_core::artifacts::{MAX_ARTIFACT_ID_BYTES, MAX_CONTENT_BYTES};
 use sage_core::error::{AppError, AppResult};
+use sage_core::win32_path::windows_reserved_device_name;
 
 pub(crate) fn validate_path_segment(label: &str, value: &str, max_bytes: usize) -> AppResult<()> {
     if value.is_empty() || value.len() > max_bytes {
@@ -18,7 +19,7 @@ pub(crate) fn validate_path_segment(label: &str, value: &str, max_bytes: usize) 
         )));
     }
     let stem = value.split('.').next().unwrap_or(value);
-    if is_windows_reserved_stem(stem) {
+    if windows_reserved_device_name(stem) {
         return Err(AppError::InvalidRequest(format!(
             "{label} uses a reserved device name"
         )));
@@ -35,7 +36,7 @@ pub(crate) fn validate_artifact_id(value: &str) -> AppResult<()> {
     if !value
         .bytes()
         .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-        || is_windows_reserved_stem(value)
+        || windows_reserved_device_name(value)
     {
         return Err(AppError::InvalidRequest(
             "artifact id may contain only ASCII letters, digits, '-' or '_'".into(),
@@ -116,32 +117,4 @@ pub(crate) fn validate_bounded_text(
         )));
     }
     Ok(trimmed.to_owned())
-}
-
-fn is_windows_reserved_stem(stem: &str) -> bool {
-    matches!(
-        stem.to_ascii_lowercase().as_str(),
-        "con"
-            | "prn"
-            | "aux"
-            | "nul"
-            | "com1"
-            | "com2"
-            | "com3"
-            | "com4"
-            | "com5"
-            | "com6"
-            | "com7"
-            | "com8"
-            | "com9"
-            | "lpt1"
-            | "lpt2"
-            | "lpt3"
-            | "lpt4"
-            | "lpt5"
-            | "lpt6"
-            | "lpt7"
-            | "lpt8"
-            | "lpt9"
-    )
 }

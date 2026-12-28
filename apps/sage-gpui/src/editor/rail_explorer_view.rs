@@ -31,7 +31,7 @@ use super::rail_rows::{
 use crate::file_actions::{
     FileMenu, MenuTarget, copy_full_path, hand_to_system, reveal_path_in_folder,
 };
-use crate::ui::{panel_icon_button, words};
+use crate::ui::{asks_for_menu, panel_icon_button, words};
 
 fn line_of_text(text: String, palette: SagePalette) -> Div {
     words(10.5, palette.text_muted, text)
@@ -300,11 +300,15 @@ impl ExplorerState {
                 }
             }))
             .on_key_down(cx.listener(|this, event, window, cx| {
-                if this.explorer.focus.is_focused(window)
-                    && this.explorer.press_key(&this.state, event, cx)
-                {
-                    cx.stop_propagation();
+                if !this.explorer.focus.is_focused(window) {
+                    return;
                 }
+                if asks_for_menu(event) {
+                    this.open_menu_of_selected(cx);
+                } else if !this.explorer.press_key(&this.state, event, cx) {
+                    return;
+                }
+                cx.stop_propagation();
             }))
             .flex_1()
             .min_h_0()

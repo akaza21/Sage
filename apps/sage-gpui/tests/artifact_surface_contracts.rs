@@ -431,7 +431,7 @@ fn an_html_page_runs_only_while_it_is_in_view(cx: &mut TestAppContext) {
 fn mark(id: &str, quote: &str, occurrence: usize) -> AnnotationMark {
     AnnotationMark {
         id: id.into(),
-        quote: quote.into(),
+        quote: Arc::new(quote.into()),
         comment: "comment".into(),
         footer: "You".into(),
         occurrence,

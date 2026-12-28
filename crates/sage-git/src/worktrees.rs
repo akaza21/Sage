@@ -1,3 +1,4 @@
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use std::{fs, io};
@@ -16,7 +17,7 @@ const MAX_FILE_LIST_BYTES: usize = 16 * 1024 * 1024;
 const FOLDER_WAIT: Duration = Duration::from_secs(3);
 const FOLDER_RETRY: Duration = Duration::from_millis(50);
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Worktree {
     pub path: PathBuf,
     pub is_main: bool,
@@ -122,7 +123,7 @@ pub async fn add_worktree(workspace: &Workspace, branch: &str, folder: &str) -> 
     added
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RemovedWorktree {
     WithFolder,
     /// Another program still uses the folder.

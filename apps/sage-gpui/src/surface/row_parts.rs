@@ -43,9 +43,10 @@ pub(super) fn selectable_row(
         .h(px(height))
         .items_center()
         .cursor_pointer()
-        .hover(move |style| style.bg(palette.row_hover).rounded(px(8.0)))
-        .when(selected, |row| {
-            row.bg(palette.row_selected).rounded(px(8.0))
+        .rounded(px(8.0))
+        .when(selected, |row| row.bg(palette.row_selected))
+        .when(!selected, |row| {
+            row.hover(move |style| style.bg(palette.row_hover))
         })
         .when(focused, |row| {
             let ring = div().absolute().inset_0().rounded(px(8.0));
@@ -61,7 +62,16 @@ pub(super) fn row_action(
     tab_stop: bool,
     palette: SagePalette,
 ) -> Stateful<Div> {
-    icon_button(SharedString::from(id), icon.into().size(px(15.0)), label)
+    let button = icon_button(SharedString::from(id), icon.into().size(px(15.0)), label);
+    row_action_look(button, tab_stop, palette)
+}
+
+pub(super) fn row_action_look(
+    button: Stateful<Div>,
+    tab_stop: bool,
+    palette: SagePalette,
+) -> Stateful<Div> {
+    button
         .text_color(palette.text_secondary)
         .keyboard_outline(&palette)
         .hover(move |style| style.bg(palette.fill_soft))

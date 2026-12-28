@@ -14,9 +14,8 @@ use super::board::Grouping;
 use super::filter::{HostFilter, ProjectFilter};
 use super::order::{EACH_ORDER, order_label};
 use crate::popover::{anchor_from_button_bounds, popover_surface};
-use crate::surface::host_popover::host_icon_for;
 use crate::theme::SagePalette;
-use crate::ui::{MenuRow, menu_separator, menu_width};
+use crate::ui::{ComputerStatus, MenuRow, host_icon_for, menu_separator, menu_width};
 
 const MAX_PROJECTS_H: f32 = 300.0;
 pub(super) const MARK_ALL_DONE: &str = "Mark all as done";
@@ -118,7 +117,8 @@ impl ThreadsPage {
         });
         let only_linked = self.has_pull_request;
         let group_host = self.list_group_by_host;
-        let by_host = MenuRow::new("threads-group-by-host", "Group by host").checked(group_host);
+        let by_host =
+            MenuRow::new("threads-group-by-host", "Group by computer").checked(group_host);
         let linked =
             MenuRow::new("threads-has-pull-request", "Has pull request").checked(only_linked);
         v_flex()
@@ -173,7 +173,7 @@ impl ThreadsPage {
 
     fn render_host_rows(&self, palette: &SagePalette, cx: &Context<Self>) -> AnyElement {
         let all_row =
-            MenuRow::new("threads-host-all", "All hosts").checked(self.host == HostFilter::All);
+            MenuRow::new("threads-host-all", "All computers").checked(self.host == HostFilter::All);
         let mut items = vec![menu_item(all_row, 0, palette, cx, |this: &mut Self, cx| {
             this.set_host(HostFilter::All, cx);
         })];
@@ -182,7 +182,8 @@ impl ThreadsPage {
             let label = if *connected {
                 name.to_string()
             } else {
-                format!("{name} (offline · cached)")
+                let status = ComputerStatus::of_host(self.state.read(cx), host_id, palette);
+                format!("{name} ({} · cached)", status.words)
             };
             let row = MenuRow::new(format!("threads-host-{host_id}"), label)
                 .icon(host_icon_for(host_id))

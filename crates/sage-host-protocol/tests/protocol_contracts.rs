@@ -2,7 +2,7 @@
 //!
 //! Contracts locked in:
 //! 1. Length-prefix validation rejects empty and oversized frames before allocation while admitting bounded upload frames.
-//! 2. Adversarial JSON frames (depth 33, >16,384 nodes, duplicate keys, NUL bytes, truncated EOF, non-object root) fail closed.
+//! 2. Adversarial JSON frames (depth 33, >1,048,576 nodes, duplicate keys, NUL bytes, truncated EOF, non-object root) fail closed.
 //! 3. Frames >48 KiB split on UTF-8 boundaries into `\x1e`-prefixed parts and reassemble within `max_bytes`.
 //! 4. `SshTarget` and `RouteKind` reject option prefixes, shell metacharacters, loopback WSS, and plaintext ws://.
 
@@ -18,7 +18,10 @@ use sage_host_protocol::{
     },
     id::{HostId, HostInstanceId, RemoteOsKind, RemotePath},
     route::{RouteKind, SshTarget},
-    rpc::HostRequest,
+    rpc::{
+        GitOpResponse, HostRequest, HostResponse, SessionOpResponse, WireRewoundPicture,
+        WorkspaceOpRequest,
+    },
 };
 use uuid::Uuid;
 
@@ -65,6 +68,45 @@ fn length_prefix_and_upload_limit_contract() {
             > MAX_RPC_FRAME_BYTES
     );
     assert_eq!(upload.max_frame_bytes(), MAX_UPLOAD_FRAME_BYTES);
+
+    let answer = |json| WireFrame::RpcResponse {
+        req_id: 1,
+        result: Ok(HostResponse::GitOp(GitOpResponse::Value { json })),
+    };
+    let row = serde_json::json!({"oid": "a", "parents": ["b"], "refs": [], "time": 1});
+    let long_graph = answer(vec![row; 10_000].into());
+    let sent = encode_length_prefixed(&long_graph).unwrap();
+    let read = decode_frame_bytes(&sent[4..], MAX_UPLOAD_FRAME_BYTES).unwrap();
+    assert_eq!(read, long_graph);
+    let too_many = answer(vec![1; MAX_JSON_NODES].into());
+    assert!(matches!(
+        encode_length_prefixed(&too_many),
+        Err(CodecError::FrameTooLarge { .. })
+    ));
+
+    let four_mib = 4 * 1024 * 1024;
+    for frame in [
+        WireFrame::RpcRequest {
+            req_id: 1,
+            lane: RpcLane::Data,
+            payload: HostRequest::WorkspaceOp(WorkspaceOpRequest::UndoReplace {
+                project_id: "p".into(),
+                file: serde_json::json!({ "before": "\"text\"\n".repeat(four_mib / 7) }),
+            }),
+        },
+        WireFrame::RpcResponse {
+            req_id: 1,
+            result: Ok(HostResponse::SessionOp(SessionOpResponse::SentTurn {
+                access_mode: None,
+                pictures: vec![WireRewoundPicture {
+                    media_type: "image/png".into(),
+                    bytes: vec![7; four_mib],
+                }],
+            })),
+        },
+    ] {
+        encode_length_prefixed(&frame).expect("4 MiB of text or picture fits");
+    }
 }
 
 #[test]
@@ -116,7 +158,7 @@ fn adversarial_json_frames_fail_closed() {
         ),
     ];
     for (name, bytes, expected) in cases {
-        let actual = decode_frame_bytes(bytes, MAX_RPC_FRAME_BYTES).unwrap_err();
+        let actual = decode_frame_bytes(bytes, MAX_UPLOAD_FRAME_BYTES).unwrap_err();
         assert_eq!(&actual, expected, "case {name} failed");
     }
 

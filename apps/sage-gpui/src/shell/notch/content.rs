@@ -154,7 +154,7 @@ impl Notch {
                     .px(px(18.0))
                     .text_size(ui_px(13.0))
                     .text_color(palette.text_secondary)
-                    .child("Nothing needs you right now."),
+                    .child("No questions or permission requests."),
             ],
         }
     }

@@ -18,7 +18,7 @@ use super::pill::render_composer_pill;
 use super::pill_props::PillProps;
 use super::popover_router::render_active_popover;
 use super::popovers::ActivePopoverCtx;
-use super::queued::{above_message, footer_menu_edge, opens_from_footer, render_popover_anchor};
+use super::queued::{above_message, opens_from_footer, render_popover_anchor};
 use super::target::{slot_project, slot_repositories};
 use super::voice_bar::redraw_while_dictating;
 use super::waiting_messages::render_waiting_messages;
@@ -210,6 +210,8 @@ impl Render for ComposerView {
                 branch_name: branch_name.as_deref(),
                 access_mode: s.effective_access_mode_for(&chat_key, self.plan_mode),
                 access_label: &access_label,
+                is_access_known: sel.access_mode.is_some()
+                    || s.is_host_connected(&s.host_id_for_chat(&chat_key)),
                 active_turn,
             },
             &this_ent,
@@ -218,11 +220,7 @@ impl Render for ComposerView {
         );
 
         let from_footer = opens_from_footer(pop_kind);
-        let edge = if from_footer {
-            footer_menu_edge(pop_kind, self.slot, s, window)
-        } else {
-            above_message(6.0)
-        };
+        let edge = above_message(if from_footer { 4.0 } else { 6.0 });
         let keeps_typing = matches!(
             pop_kind,
             Some(ComposerPopover::Slash | ComposerPopover::Mention)

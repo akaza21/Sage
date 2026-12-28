@@ -30,7 +30,7 @@ pub(super) fn load(
     connection: &rusqlite::Connection,
     turn: &TurnRow,
 ) -> Result<(Vec<BrowserOperationProjection>, u64), StoreError> {
-    let mut statement = connection.prepare(TURN_OPERATIONS_SQL)?;
+    let mut statement = connection.prepare_cached(TURN_OPERATIONS_SQL)?;
     let values = statement
         .query_map(
             params![turn.project_id, turn.chat_id, turn.session_id, turn.id],

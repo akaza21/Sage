@@ -1,5 +1,6 @@
 //! `HostId`-scoped workspace, dev-port, SOCKS5, and terminal operations on `BackendRuntime`.
 
+use std::mem::discriminant;
 use std::sync::Arc;
 
 use sage_core::error::{AppError, AppResult};
@@ -39,21 +40,28 @@ impl BackendRuntime {
         let mut events = session.subscribe();
         let mut connection = session.watch_connection();
         let tx = self.inner.runtime_events.clone();
-        let is_connected =
-            |state: &HostConnectionState| matches!(state, HostConnectionState::Connected { .. });
-        let mut was_connected = is_connected(&connection.borrow_and_update());
+        let look = |state: &HostConnectionState| (discriminant(state), state.is_in_long_pause());
+        let mut shown = look(&connection.borrow_and_update());
         let bridge = async move {
             loop {
-                let before = was_connected;
                 let event = tokio::select! {
                     event = events.recv() => match event {
                         Ok(sequenced) => sequenced.event,
                         Err(RecvError::Lagged(_)) => HostEvent::Resync,
                         Err(RecvError::Closed) => break,
                     },
-                    Ok(state) = connection.wait_for(|now| is_connected(now) != before) => {
-                        was_connected = is_connected(&state);
-                        let _ = tx.send(RuntimeEvent::ConnectionChanged);
+                    Ok(()) = connection.changed() => {
+                        let state = look(&connection.borrow_and_update());
+                        if shown == state {
+                            continue;
+                        }
+                        let event = if shown.0 == state.0 {
+                            RuntimeEvent::ConnectingStep
+                        } else {
+                            RuntimeEvent::ConnectionChanged
+                        };
+                        shown = state;
+                        let _ = tx.send(event);
                         continue;
                     }
                 };

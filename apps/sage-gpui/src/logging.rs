@@ -190,10 +190,10 @@ pub fn install_logging_and_panic_hook(logs_dir: &Path) {
     }));
 }
 
-pub fn append_panic_log(path: &Path, entry: &str) {
+pub fn append_panic_log(path: &Path, entry: &str) -> bool {
     if is_symlink_path(path) {
         let _ = io::stderr().write_all(b"Sage warning: refusing symlinked log file.\n");
-        return;
+        return false;
     }
     let rotated_path = rotated(path, 1);
     if fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() >= PANIC_LOG_MAX_BYTES)
@@ -201,26 +201,26 @@ pub fn append_panic_log(path: &Path, entry: &str) {
     {
         let _ = fs::rename(path, &rotated_path);
     }
-    if let Ok(mut f) = open_log_file(path, false) {
-        let _ = f.write_all(entry.as_bytes());
-    }
+    open_log_file(path, false).is_ok_and(|mut file| file.write_all(entry.as_bytes()).is_ok())
 }
 
-pub fn report_startup_failure(logs_dir: &Path, detail: &str) {
+pub fn report_startup_failure(logs_dir: &Path, problem: &str, detail: &str) {
     let path = logs_dir.join("sage-panic.log");
     let redacted = redact_panic_payload(detail);
     tracing::error!(error = %redacted, "Sage failed to start");
-    append_panic_log(
+    let is_logged = append_panic_log(
         &path,
         &format!(
             "=== STARTUP FAILURE ts_ms={} ===\n{redacted}\n",
             sage_core::time::now_millis()
         ),
     );
-    show_startup_error(&format!(
-        "Sage could not open its backend profile.\n\n{detail}\n\nDetails were logged to:\n{}",
-        path.display()
-    ));
+    let log = if is_logged {
+        format!("\n\nDetails were logged to:\n{}", path.display())
+    } else {
+        String::new()
+    };
+    show_startup_error(&format!("{problem}\n\n{detail}{log}\n"));
 }
 
 pub fn show_startup_error(msg: &str) {

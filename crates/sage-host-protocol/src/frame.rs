@@ -7,14 +7,45 @@ use crate::{
     rpc::{HostRequest, HostResponse, HostRpcError},
 };
 
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 pub const MAX_RPC_FRAME_BYTES: usize = 1_048_576;
 pub const SOCKET_FRAME_PART_BYTES: usize = 49_152;
-pub const MAX_UPLOAD_FRAME_BYTES: usize = 4_194_304;
+pub const MAX_UPLOAD_FRAME_BYTES: usize = 8_388_608;
 pub const MAX_IN_FLIGHT_RPCS: usize = 64;
 pub const IDLE_PING_INTERVAL_MS: u64 = 5_000;
 pub const PING_TIMEOUT_MS: u64 = 15_000;
 pub const FRAME_PART_PREFIX: u8 = 0x1e;
+
+pub const CONNECTION_LOST: &str = "the connection was cut before an answer came";
+
+pub fn too_large_to_send(max_bytes: usize) -> String {
+    let limit = max_bytes / (1024 * 1024);
+    format!("This is too large to send between the two computers. The limit is {limit} MB.")
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum HelperInTheWay {
+    #[error("Sage is still in use there")]
+    InUse = 43,
+    #[error(
+        "an older version of Sage is still in use there. Wait until its agents are done, then connect again"
+    )]
+    OldInUse,
+    #[error(
+        "an older version of Sage runs there that was not started from here. Stop it there with `sage-host --stop`, then connect again"
+    )]
+    OldNotOurs,
+    #[error("a newer version of Sage runs there. Update Sage here, then connect again")]
+    Newer,
+}
+
+impl HelperInTheWay {
+    pub fn from_exit_code(code: i32) -> Option<Self> {
+        [Self::InUse, Self::OldInUse, Self::OldNotOurs, Self::Newer]
+            .into_iter()
+            .find(|known| *known as i32 == code)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -141,7 +172,11 @@ impl WireFrame {
     pub fn max_frame_bytes(&self) -> usize {
         match self {
             Self::RpcRequest {
-                payload: HostRequest::StagePromptAttachment { .. },
+                payload:
+                    HostRequest::StagePromptAttachment { .. }
+                    | HostRequest::WorkspaceOp(_)
+                    | HostRequest::GitOp(_)
+                    | HostRequest::BrowserMcpReply { .. },
                 ..
             }
             | Self::RpcResponse {
@@ -153,6 +188,7 @@ impl WireFrame {
                         | HostResponse::WorkspaceOp(_)
                         | HostResponse::GitOp(_)
                         | HostResponse::ArtifactOp(_)
+                        | HostResponse::SessionOp(_)
                         | HostResponse::ChatRewound { .. },
                     ),
                 ..

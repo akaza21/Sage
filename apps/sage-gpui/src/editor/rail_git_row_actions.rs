@@ -18,9 +18,6 @@ use super::rail_git_rows::{ChangeGroup, ChangeRows};
 
 type Cx<'a> = Context<'a, EditorRail>;
 
-pub(super) const NOT_ON_A_REMOTE: &str =
-    "Not available for remote projects yet. Use Git in a terminal there.";
-
 impl ChangeRows<'_> {
     pub(super) fn actions(
         &self,
@@ -65,14 +62,9 @@ impl ChangeRows<'_> {
                         version,
                         trash_name: self.trash_name,
                     };
-                    let button = self.on_row_click(button, id, cx, move |rail, cx| {
+                    self.on_row_click(button, id, cx, move |rail, cx| {
                         rail.resolve_conflict(resolution.clone(), false, cx);
-                    });
-                    if self.is_remote {
-                        button.disabled(true).tooltip(NOT_ON_A_REMOTE)
-                    } else {
-                        button
-                    }
+                    })
                 };
                 let sides = conflict_sides(self.sequence);
                 for ((label, version), action) in sides.into_iter().zip([KeepOurs, KeepTheirs]) {

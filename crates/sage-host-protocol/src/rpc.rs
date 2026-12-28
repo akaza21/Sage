@@ -13,12 +13,15 @@ use sage_domain::{
 use serde::{Deserialize, Serialize};
 
 pub use crate::rpc_ops::*;
+pub use crate::rpc_project::*;
+pub use crate::rpc_repository::*;
+pub use crate::rpc_session::*;
 use crate::{event::ListeningPort, id::RemotePath};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
 #[serde(tag = "code", rename_all = "camelCase")]
 pub enum HostRpcError {
-    #[error("invalid request: {message}")]
+    #[error("{message}")]
     InvalidRequest { message: String },
     #[error("not found: {message}")]
     NotFound { message: String },
@@ -89,6 +92,9 @@ pub enum HostRequest {
     RestoreChat {
         project_id: String,
         chat_id: String,
+    },
+    RemoveProject {
+        project_id: String,
     },
     DeleteChat {
         project_id: String,
@@ -181,6 +187,8 @@ pub enum HostRequest {
     ApproveSubthread {
         project_id: String,
         subthread_id: String,
+        #[serde(default)]
+        allow_for_chat: bool,
     },
     DeclineSubthread {
         project_id: String,
@@ -210,6 +218,7 @@ pub enum HostRequest {
     WorkspaceOp(WorkspaceOpRequest),
     GitOp(GitOpRequest),
     TerminalOp(TerminalOpRequest),
+    SessionOp(SessionOpRequest),
     ListDevPorts,
     OpenTunnel {
         target_host: String,
@@ -255,6 +264,10 @@ pub enum HostResponse {
     ChatIds {
         chat_ids: Vec<String>,
     },
+    ProjectRemoved {
+        deleted_chat_ids: Vec<String>,
+        refusal: Option<String>,
+    },
     TurnDispatched {
         client_intent_id: ClientIntentId,
         already_recorded: bool,
@@ -274,6 +287,7 @@ pub enum HostResponse {
     WorkspaceOp(WorkspaceOpResponse),
     GitOp(GitOpResponse),
     TerminalOp(TerminalOpResponse),
+    SessionOp(SessionOpResponse),
     DevPorts(Vec<ListeningPort>),
     TunnelOpened {
         tunnel_id: u64,
@@ -288,14 +302,6 @@ pub enum HostResponse {
         pictures: Vec<WireRewoundPicture>,
     },
     HostStatus(HostStatusResponse),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WireRewoundPicture {
-    pub media_type: String,
-    #[serde(with = "crate::b64_bytes")]
-    pub bytes: Vec<u8>,
 }
 
 impl PartialEq for HostResponse {

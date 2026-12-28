@@ -64,7 +64,7 @@ pub fn prompt_add_project_root(state: Entity<WorkbenchState>, cx: &mut App) {
                     state.refresh_repo_state(&project_id, RefreshReason::ProjectActivated);
                     state.push_toast(format!("Added {}", folder.display()), false);
                 }
-                Err(err) => state.push_toast(format!("Add folder failed: {err}"), true),
+                Err(err) => state.push_toast(format!("Could not add the folder: {err}"), true),
             }
             cx.notify();
         },
@@ -89,6 +89,7 @@ impl WorkbenchState {
         &mut self,
         host_id: HostId,
         remote_folder: RemotePath,
+        new_thread: bool,
         cx: &mut Context<Self>,
     ) {
         if self.active_host_id() != host_id {
@@ -96,7 +97,14 @@ impl WorkbenchState {
         }
         let from_surface = self.window_mode == WorkbenchWindowMode::Surface;
         let display = remote_folder.as_str().to_owned();
-        self.spawn_remote_open_folder(host_id, remote_folder, display, from_surface, cx);
+        self.spawn_remote_open_folder(
+            host_id,
+            remote_folder,
+            display,
+            from_surface,
+            new_thread,
+            cx,
+        );
     }
 
     pub fn add_remote_project_root(
@@ -129,7 +137,7 @@ impl WorkbenchState {
                         }
                         s.push_toast(format!("Added {display}"), false);
                     }
-                    Err(err) => s.push_toast(format!("Add folder failed: {err}"), true),
+                    Err(err) => s.push_toast(format!("Could not add the folder: {err}"), true),
                 }
                 cx.notify();
             });

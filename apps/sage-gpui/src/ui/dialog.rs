@@ -189,19 +189,20 @@ pub fn dialog_over_window(
     cx: &mut App,
 ) -> AnyElement {
     let (focus, palette) = (dialog.focus.clone(), dialog.palette);
-    over_window(dialog, &focus, palette, on_cancel, window, cx)
+    over_window(dialog, &focus, &focus, palette, on_cancel, window, cx)
 }
 
 pub fn over_window(
     card: impl IntoElement,
     focus: &FocusHandle,
+    first: &FocusHandle,
     palette: SagePalette,
     on_cancel: impl Fn(&mut Window, &mut App) + 'static,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    if !focus.contains_focused(window, cx) {
-        focus.focus(window, cx);
+    if !first.is_focused(window) && !focus.contains_focused(window, cx) {
+        first.focus(window, cx);
     }
     let size = window.viewport_size();
     let cancel: DialogAction = Rc::new(on_cancel);

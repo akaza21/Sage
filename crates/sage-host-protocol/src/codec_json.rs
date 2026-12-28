@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use sage_core::limits::LIMITS;
 
 pub const MAX_JSON_DEPTH: usize = LIMITS.wire.json_depth as usize;
-pub const MAX_JSON_NODES: usize = LIMITS.wire.json_nodes as usize;
+pub const MAX_JSON_NODES: usize = 1_048_576;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum JsonValidationError {

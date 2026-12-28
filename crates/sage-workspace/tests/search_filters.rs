@@ -137,3 +137,40 @@ fn a_shortened_line_never_previews_a_replacement_that_would_not_be_written() {
     });
     assert_eq!(previews.collect::<Vec<_>>(), [Some("[12]".into()), None]);
 }
+
+#[test]
+fn utf16_and_western_files_are_searched_and_binary_ones_are_not() {
+    let dir = TempDir::new("sage-search-encodings");
+    let utf16 = |text: &str| -> Vec<u8> {
+        let units = text.encode_utf16().flat_map(u16::to_le_bytes);
+        [0xff, 0xfe].into_iter().chain(units).collect()
+    };
+    fs::write(
+        dir.path().join("utf16.txt"),
+        utf16("one\r\n\u{e9}t\u{e9} needle\r\n"),
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("western.txt"),
+        b"one\r\n\xe9t\xe9 needle\r\n",
+    )
+    .unwrap();
+    fs::write(dir.path().join("binary.bin"), b"needle\0\xff").unwrap();
+    fs::write(dir.path().join("utf16.bin"), b"\xff\xfe\0\0needle").unwrap();
+
+    let options = WorkspaceSearchOptions::default();
+    let (found, truncated) = search(&dir, "needle", &options, &SearchControl::default()).unwrap();
+    assert!(!truncated);
+    let places = found.iter().map(|found| {
+        let path = &*found.resource.relative_path;
+        assert_eq!(found.preview, "\u{e9}t\u{e9} needle");
+        let bytes = fs::read(dir.path().join(path)).unwrap();
+        assert_eq!(
+            found.fingerprint,
+            sage_workspace::content_fingerprint(&bytes)
+        );
+        (path, found.line_number, found.column_number)
+    });
+    let expected = [("utf16.txt", 2, 5), ("western.txt", 2, 5)];
+    assert_eq!(places.collect::<Vec<_>>(), expected);
+}

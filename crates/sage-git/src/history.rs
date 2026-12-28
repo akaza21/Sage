@@ -7,7 +7,6 @@ use sage_workspace::Workspace;
 pub(crate) const MAX_RECENT_COMMITS: usize = 64;
 const MAX_COMMIT_SUBJECT_BYTES: usize = 255;
 const MAX_COMMIT_LIST_BYTES: usize = 32 * 1024;
-const GIT_SHA_BYTES: usize = 40;
 const LOG_COUNT: &str = "65";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,16 +79,9 @@ fn admit_sha(value: &[u8]) -> AppResult<String> {
     let value = std::str::from_utf8(value)
         .map_err(|_| AppError::Git("Git returned an invalid commit identity".into()))?;
     let sha = value.trim().to_ascii_lowercase();
-    if sha.len() == GIT_SHA_BYTES
-        && sha
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-    {
-        return Ok(sha);
-    }
-    Err(AppError::Git(
-        "Git returned an invalid commit identity".into(),
-    ))
+    crate::oid::admit_oid(&sha)
+        .map_err(|_| AppError::Git("Git returned an invalid commit identity".into()))?;
+    Ok(sha)
 }
 
 pub(crate) fn admit_subject(value: &[u8]) -> String {

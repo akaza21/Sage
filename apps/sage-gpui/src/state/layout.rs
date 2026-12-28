@@ -264,6 +264,10 @@ impl WorkbenchState {
         self.right_pane_open && self.right_pane_expanded
     }
 
+    pub fn is_covered(&self) -> bool {
+        self.overlay.is_some() || self.lightbox.is_some() || self.hosts.sign_in_question.is_some()
+    }
+
     pub(super) fn message_box_is_covered(&self) -> bool {
         self.window_mode == WorkbenchWindowMode::Agent && self.right_pane_covers_chat()
     }
@@ -383,8 +387,11 @@ impl WorkbenchState {
             WorkbenchWindowMode::Surface | WorkbenchWindowMode::Agent => {
                 self.open_terminal_surface(cx);
             }
+            WorkbenchWindowMode::Editor if !self.shows_editor_panel() => {
+                self.show_editor_panel(cx);
+            }
             WorkbenchWindowMode::Editor => {
-                self.terminal_open = !self.terminal_open;
+                self.terminal_open = false;
                 cx.notify();
             }
         }

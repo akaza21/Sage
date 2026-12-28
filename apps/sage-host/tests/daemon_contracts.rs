@@ -3,7 +3,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use sage_host::daemon_queue::{ClientEventQueue, EventRingBuffer};
-use sage_host::ipc::{connect_local, read_wire_frame, write_wire_frame};
+use sage_host::ipc::{LocalListener, connect_local, read_wire_frame, write_wire_frame};
 use sage_host::lock::DaemonLock;
 use sage_host::pair::{PairError, approve_pairing_code, create_pairing_code, verify_paired_token};
 use sage_host_protocol::codec::{FramePartAssembler, encode_length_prefixed};
@@ -269,7 +269,7 @@ fn idle_exit_only_applies_to_on_demand_daemon_not_external_daemon() {
         }
         if Instant::now() >= deadline {
             let rt = Builder::new_current_thread().enable_all().build().unwrap();
-            let status = rt.block_on(sage_host::pair::query_status(&on_demand_profile));
+            let status = rt.block_on(sage_host::control::query_status(&on_demand_profile));
             let _ = on_demand.kill();
             let out = on_demand.wait_with_output().ok();
             let stderr = out.map(|o| String::from_utf8_lossy(&o.stderr).into_owned());
@@ -535,6 +535,157 @@ fn reconnect_survival_in_flight_cap_and_rpc_cancel_contract() {
         }
     });
     assert!(daemon.wait().expect("wait daemon").success());
+}
+
+async fn answer_like_the_first_protocol(listener: &mut LocalListener, turns: u32) -> bool {
+    loop {
+        let mut stream = listener.accept().await.unwrap();
+        let mut asm = FramePartAssembler::default();
+        while let Ok(Some(frame)) = read_wire_frame(&mut stream, &mut asm).await {
+            let (req_id, result) = match frame {
+                WireFrame::Hello {
+                    protocol_version, ..
+                } if protocol_version != 1 => break,
+                WireFrame::Hello { .. } => {
+                    let ack = serde_json::json!({
+                        "type": "helloAck", "protocol_version": 1, "host_id": Uuid::new_v4(),
+                        "event_log_id": Uuid::new_v4(), "host_name": "old", "os": "linux",
+                        "arch": "x86_64", "always_on": false, "daemon_owned_by_us": true,
+                        "host_version": "0.0.9", "daemon_pid": 1, "capabilities": {},
+                        "remote_server_kind": "stdioProxy", "resume_event_seq": 0,
+                        "replay_available": false
+                    });
+                    let ack = serde_json::from_value(ack).unwrap();
+                    write_wire_frame(&mut stream, &ack, true).await.unwrap();
+                    continue;
+                }
+                WireFrame::RpcRequest {
+                    req_id,
+                    payload: HostRequest::HostStatus,
+                    ..
+                } => {
+                    let status = serde_json::json!({
+                        "hostId": Uuid::new_v4(), "hostName": "old", "os": "linux",
+                        "arch": "x86_64", "hostVersion": "0.0.9", "daemonPid": 1,
+                        "serverKind": "stdioProxy", "connectedClients": 1, "activeTurns": turns,
+                        "activePtys": 0, "uptimeSecs": 9, "idleExitSecs": 1800
+                    });
+                    let status = serde_json::from_value(status).unwrap();
+                    (req_id, Ok(HostResponse::HostStatus(status)))
+                }
+                WireFrame::RpcRequest { req_id, .. } if turns > 0 => {
+                    let message = "busy".into();
+                    (req_id, Err(HostRpcError::Conflict { message }))
+                }
+                WireFrame::RpcRequest { req_id, .. } => (req_id, Ok(HostResponse::Ack)),
+                other => panic!("unexpected frame {other:?}"),
+            };
+            let stopped = result == Ok(HostResponse::Ack);
+            let refused = result.is_err();
+            let response = WireFrame::RpcResponse { req_id, result };
+            write_wire_frame(&mut stream, &response, true)
+                .await
+                .unwrap();
+            if stopped || refused {
+                return stopped;
+            }
+        }
+    }
+}
+
+/// Contracts locked in:
+/// 1. A new helper stops an idle daemon of an older protocol and leaves a busy one, with its own exit code.
+/// 2. A daemon that was started by hand is never stopped, and one that Sage started is, when a new build replaces it.
+/// 3. A daemon tells a client of another protocol which protocol it speaks.
+#[test]
+fn a_new_helper_replaces_only_an_idle_daemon_that_sage_started() {
+    use sage_host_protocol::frame::HelperInTheWay;
+
+    let dir = TempDir::new("make-way");
+    let make_way = |profile: PathBuf, new_build: bool| {
+        let mut command = Command::new(host_bin());
+        command
+            .args(["--make-way", "--profile-dir"])
+            .arg(profile)
+            .args(new_build.then_some("--new-build"))
+            .stderr(Stdio::null());
+        command.status().unwrap().code()
+    };
+    let rt = Builder::new_multi_thread().enable_all().build().unwrap();
+
+    assert_eq!(make_way(dir.0.join("nobody"), true), Some(0));
+
+    for (turns, code) in [(0, 0), (1, HelperInTheWay::OldInUse as i32)] {
+        let old = dir.0.join(format!("old-{turns}"));
+        let (is_ready, ready) = std::sync::mpsc::channel();
+        let served = std::thread::spawn({
+            let (handle, old) = (rt.handle().clone(), old.clone());
+            move || {
+                handle.block_on(async {
+                    let mut listener = LocalListener::bind(&old).unwrap();
+                    is_ready.send(()).unwrap();
+                    answer_like_the_first_protocol(&mut listener, turns).await
+                })
+            }
+        });
+        ready.recv().unwrap();
+        assert_eq!(make_way(old, false), Some(code), "{turns} turns");
+        assert_eq!(served.join().unwrap(), turns == 0);
+    }
+
+    for (extra, code) in [
+        (
+            &["--tailscale-loopback", "127.0.0.1:0"][..],
+            HelperInTheWay::InUse as i32,
+        ),
+        (&["--started-by-proxy"], 0),
+    ] {
+        let profile = dir.0.join(extra[0]);
+        let mut daemon = Command::new(host_bin())
+            .args(["--daemon", "--profile-dir"])
+            .arg(&profile)
+            .args(extra)
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        rt.block_on(async {
+            drop(connect_ready(&profile, "c1").await);
+            let mut other = connect_local(&profile).await.unwrap();
+            let hello = WireFrame::Hello {
+                protocol_version: PROTOCOL_VERSION + 1,
+                client_id: "newer".into(),
+                client_version: "9.0.0".into(),
+                client_capabilities: ClientCapabilities::default(),
+                last_event_log_id: None,
+                last_event_seq: 0,
+                auth_proof: None,
+            };
+            write_wire_frame(&mut other, &hello, true).await.unwrap();
+            let ack = read_wire_frame(&mut other, &mut FramePartAssembler::default()).await;
+            assert!(matches!(
+                ack.unwrap(),
+                Some(WireFrame::HelloAck {
+                    protocol_version: PROTOCOL_VERSION,
+                    ..
+                })
+            ));
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(make_way(profile.clone(), false), Some(0));
+        assert!(
+            daemon.try_wait().unwrap().is_none(),
+            "{extra:?} was stopped"
+        );
+        assert_eq!(make_way(profile, true), Some(code), "{extra:?}");
+        if code != 0 {
+            assert!(
+                daemon.try_wait().unwrap().is_none(),
+                "{extra:?} was stopped"
+            );
+            daemon.kill().unwrap();
+        }
+        daemon.wait().unwrap();
+    }
 }
 
 #[test]
@@ -1099,6 +1250,8 @@ fn large_chat_page_unicast_seq_and_quiet_pty_detach_contract() {
                     project_id: pid.clone(),
                     chat_id: chat_id.clone(),
                     page_json: serde_json::json!({ "bigText": big_text }),
+                    access_mode: None,
+                    access_binding_id: None,
                 },
             )),
         };

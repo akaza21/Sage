@@ -64,8 +64,8 @@ pub(super) fn render_voice(
     };
 
     let ort_text = match supported {
-        true => "Ready on this device",
-        false if view.voice_loading => "Checking device support…",
+        true => "Ready on this computer",
+        false if view.voice_loading => "Checking this computer…",
         false => "Offline speech is not available on this platform",
     };
     let files_text = match probe {

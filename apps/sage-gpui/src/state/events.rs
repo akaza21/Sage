@@ -59,6 +59,9 @@ impl WorkbenchState {
         self.bootstrap_loaded = true;
         self.unscoped_chats = snap.unscoped_chats;
         self.active_project = snap.project;
+        if let Some(project) = &self.active_project {
+            self.async_refresh.deleted_worktrees.remove(&project.id);
+        }
         self.chat_load_errors.retain(|cid, _| {
             self.projects
                 .iter()
@@ -87,7 +90,7 @@ impl WorkbenchState {
         self.sync_selected_harness_and_model(preferred);
         let next_project_id = self.active_project.as_ref().map(|p| p.id.clone());
         let same_project = prev_project.is_some() && prev_project == next_project_id;
-        if !same_project {
+        if !same_project || !self.shows_folder_of(next_project_id.as_deref()) {
             if is_local {
                 self.runtime.sync_active_project_to_acp();
             }
@@ -286,6 +289,9 @@ impl WorkbenchState {
             BackendEvent::CommandsChanged => {
                 self.draft_commands_rev = self.draft_commands_rev.wrapping_add(1);
             }
+            BackendEvent::McpServersChanged => {
+                self.async_refresh.mcp_servers_rev += 1;
+            }
             BackendEvent::PinnedAppsChanged => {
                 self.pinned_apps_rev = self.pinned_apps_rev.wrapping_add(1);
             }
@@ -338,6 +344,7 @@ impl WorkbenchState {
                 {
                     self.try_steer_queued_entry(&chat_id, next_id);
                 }
+                self.send_next_queued(&chat_id, cx);
             }
             BackendEvent::SteerFallback { chat_id, queue_id } => {
                 if let Some(item) = self
@@ -347,7 +354,7 @@ impl WorkbenchState {
                 {
                     item.steering = false;
                 }
-                self.drain_queued_prompt_if_idle(&chat_id, cx);
+                self.send_next_queued(&chat_id, cx);
             }
             BackendEvent::SendFailed {
                 chat_id,

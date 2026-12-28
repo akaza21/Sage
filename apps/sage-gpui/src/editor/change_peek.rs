@@ -254,7 +254,10 @@ impl CodeTabView {
                 view.close_peek(window, cx);
                 let name = file_basename(&view.document.read(cx).resource.relative_path);
                 let words = match (&result, action) {
-                    (Err(err), _) => format!("Git action failed: {}", err.public_message()),
+                    (Err(err), _) => format!(
+                        "Could not change the files in Git: {}",
+                        err.public_message()
+                    ),
                     (Ok(()), BlockAction::Undo) => format!("Undid one change in {name}"),
                     (Ok(()), _) => format!("Staged one change in {name}"),
                 };

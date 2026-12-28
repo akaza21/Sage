@@ -56,7 +56,6 @@ pub(crate) struct RemoteHostsSettingsState {
     pub(crate) loaded: bool,
     pub(crate) busy_host_ids: HashSet<String>,
     pub(crate) confirm_remove_id: Option<String>,
-    pub(crate) feedback: Option<(bool, String)>,
     pub(crate) status_panel: Option<(String, HostStatusResponse)>,
     pub(crate) form_open: bool,
     pub(crate) form: HostFormState,
@@ -81,7 +80,6 @@ impl RemoteHostsSettingsState {
             loaded: false,
             busy_host_ids: HashSet::new(),
             confirm_remove_id: None,
-            feedback: None,
             status_panel: None,
             form_open: false,
             form: HostFormState {
@@ -110,6 +108,11 @@ impl RemoteHostsSettingsState {
                 error: None,
             },
         }
+    }
+
+    pub(crate) fn name_of(&self, host_id: &str) -> String {
+        let saved = self.hosts.iter().find(|host| host.host_id == host_id);
+        saved.map_or_else(|| host_id.to_owned(), |host| host.display_name.clone())
     }
 
     pub(crate) fn open_add_form(&mut self, window: &mut Window, cx: &mut App) {

@@ -260,6 +260,7 @@ impl CodeTabView {
             target,
             &generation,
             plain,
+            (self.shown_load, self.synced_doc_revision),
             &self.state,
             cx,
         );
@@ -337,6 +338,7 @@ impl CodeTabActions for CodeTabView {
             C::Close => cx.propagate(),
             C::StepChange(fwd) => self.step_change(fwd, w, cx),
             C::MoveCursor => self.show_cursor_before(&(), w, cx),
+            C::Copy => self.copy_unbroken(cx),
             C::History(op) => self.handle_history_action(op, w, cx),
         }
     }
@@ -346,10 +348,10 @@ impl Render for CodeTabView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.enforce_large_file_mode(window, cx);
         sync_editor_settings_and_line(self, window, cx);
-        self.sync_lsp_and_diagnostics(cx);
         self.document
             .update(cx, |d, cx| d.sync_from_disk_on_git_change(cx));
         self.show_loaded_text(window, cx);
+        self.sync_lsp_and_diagnostics(cx);
         sync_readonly(self, cx);
         let ready = {
             let d = self.document.read(cx);

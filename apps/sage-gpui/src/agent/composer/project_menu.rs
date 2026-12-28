@@ -36,7 +36,8 @@ pub(super) fn render_project_popover(
     let chosen = slot_project(s, view.slot);
     let filter_input = &view.project_filter_input;
     let needle = filter_input.read(cx).value().trim().to_lowercase();
-    let rows: Vec<_> = (s.projects.iter())
+    let rows: Vec<_> = s
+        .listed_projects()
         .enumerate()
         .filter(|(_, project)| project_matches_query(project, &needle))
         .map(|(idx, project)| {
@@ -67,10 +68,11 @@ pub(super) fn render_project_popover(
         })
         .collect();
     let hint = rows.is_empty().then(|| {
-        let text = if s.projects.is_empty() {
-            "No projects configured yet"
+        let text = if s.listed_projects().next().is_none() {
+            let computer = s.host_display_name(&s.active_host_id());
+            format!("No projects on {computer} yet")
         } else {
-            "No matching projects"
+            "No matching projects".to_owned()
         };
         empty_hint(text, palette).text_color(palette.text_dim)
     });

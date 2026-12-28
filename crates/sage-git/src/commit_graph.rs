@@ -5,6 +5,7 @@
 //! but can put a parent above its child when both have the same time, as after
 //! a rebase. So each page is read a little ahead and put in order here.
 
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeSet, HashMap},
     sync::Arc,
@@ -33,7 +34,7 @@ const MAX_REFS_BYTES: usize = 4 * 1024 * 1024;
 const FORMAT: &str = "--format=%H%x00%P%x00%an%x00%at%x00%D%x00%s";
 const FIELDS: usize = 6;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GraphCommit {
     pub oid: String,
     pub parents: Vec<String>,
@@ -46,7 +47,7 @@ pub struct GraphCommit {
     pub subject: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GraphPage {
     pub commits: Vec<GraphCommit>,
     pub next: Option<GraphCursor>,
@@ -54,8 +55,9 @@ pub struct GraphPage {
 
 /// Keeps the branch tips of the first page, so commits made while scrolling
 /// neither repeat nor hide a row. Load the first page again to see them.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GraphCursor {
+    #[serde(with = "tips_as_text")]
     tips: Arc<[u8]>,
     skip: usize,
     read_ahead: Vec<GraphCommit>,
@@ -280,6 +282,20 @@ pub async fn graph_refs(workspace: &Workspace) -> AppResult<Vec<u8>> {
             .map_or(0, |end| end + 1),
     );
     Ok(listed)
+}
+
+mod tips_as_text {
+    use std::sync::Arc;
+
+    use serde::{Deserialize as _, Deserializer, Serializer, ser::Error as _};
+
+    pub(super) fn serialize<S: Serializer>(tips: &[u8], to: S) -> Result<S::Ok, S::Error> {
+        to.serialize_str(std::str::from_utf8(tips).map_err(S::Error::custom)?)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Arc<[u8]>, D::Error> {
+        String::deserialize(from).map(|tips| tips.into_bytes().into())
+    }
 }
 
 fn tips(refs: &[u8]) -> Arc<[u8]> {

@@ -667,7 +667,7 @@ fn a_sandboxed_page_reaches_no_other_server_and_still_gets_typing(cx: &mut TestA
     let target = format!("http://{}/", outside.local_addr().unwrap());
     let port = serve(move |_, _| {
         html(&format!(
-            "<title>Sandbox</title><input autofocus oninput=\"document.title='typed:'+this.value\" style='position:fixed;inset:40px 0 0;width:100vw;height:90vh'><select onchange='document.title=this.value' style='position:fixed;left:0;top:0;width:200px;height:30px'><option>One<option>Two</select><script>\
+            "<title>Sandbox</title><input autofocus oninput=\"setTimeout(()=>document.title='typed:'+this.value,20)\" style='position:fixed;inset:40px 0 0;width:100vw;height:90vh'><select onchange='document.title=this.value' style='position:fixed;left:0;top:0;width:200px;height:30px'><option>One<option>Two</select><script>\
             try{{fetch('{target}')}}catch(_){{}}\
             try{{location.href='{target}'}}catch(_){{}}\
             try{{window.open('{target}','_blank','noopener')}}catch(_){{}}</script>"
@@ -704,7 +704,6 @@ fn a_sandboxed_page_reaches_no_other_server_and_still_gets_typing(cx: &mut TestA
     wait_for(vcx, "the list", |vcx| shown(vcx, "browser-page-picker"));
     vcx.simulate_keystrokes("down escape");
     assert!(!shown(vcx, "browser-page-picker"));
-    std::thread::sleep(Duration::from_millis(300));
     click_at(vcx, page.origin + point(px(60.0), px(15.0)));
     wait_for(vcx, "the list", |vcx| shown(vcx, "browser-page-picker"));
     click(vcx, "browser-picker-1");
@@ -860,7 +859,12 @@ fn the_address_follows_the_page_and_a_download_keeps_the_page(cx: &mut TestAppCo
         address(vcx) == url("page")
     });
     assert_eq!(title(vcx, &pane), "/page");
-    vcx.simulate_keystrokes("alt-left");
+    vcx.update(|_, cx| register_keybindings(cx));
+    vcx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-["
+    } else {
+        "alt-left"
+    });
     wait_for_title(vcx, &pane, "/before");
 
     load(vcx, &pane, &url("dl.exe"));
@@ -1066,6 +1070,19 @@ fn a_page_its_workers_and_its_popups_show_one_identity(cx: &mut TestAppContext) 
     let frame = vcx.debug_bounds("browser-live-frame").unwrap();
     click_at(vcx, frame.origin + point(px(80.), px(40.)));
     wait_for(vcx, "popup", |_| has("/popup"));
+    let tabs = |vcx: &mut VisualTestContext| {
+        state.read_with(vcx, |s, _| {
+            s.browser_tabs.iter().map(|tab| tab.id).collect::<Vec<_>>()
+        })
+    };
+    wait_for(vcx, "the popup's tab", |vcx| !tabs(vcx).is_empty());
+    let popup = RightPaneLens::Browser(tabs(vcx)[0]);
+    state.update(vcx, |s, cx| s.close_right_pane_tab(popup, cx));
+    let closed = Instant::now();
+    wait_for(vcx, "a late word from the closed tab", |_| {
+        closed.elapsed() > Duration::from_secs(1)
+    });
+    assert_eq!(tabs(vcx), Vec::<u64>::new(), "a closed tab stays closed");
     let desktop = {
         let seen = seen.lock().unwrap();
         for name in [
@@ -1301,9 +1318,14 @@ fn a_page_that_asks_a_question_goes_on_with_the_answer(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
-fn a_page_that_stays_because_the_address_was_a_download_can_ask_again(cx: &mut TestAppContext) {
+fn a_page_that_stays_after_a_download_or_a_reload_can_ask_again(cx: &mut TestAppContext) {
     let _chromium = claim_shared_chromium(cx);
-    let port = serve(|path, _| match path {
+    let is_empty = Arc::new(AtomicBool::new(false));
+    let answers_empty = Arc::clone(&is_empty);
+    let port = serve(move |path, _| match path {
+        _ if answers_empty.load(Ordering::Relaxed) => {
+            "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".into()
+        }
         "/file" => response(
             "Content-Disposition: attachment; filename=\"a.txt\"",
             "hello",
@@ -1331,6 +1353,60 @@ fn a_page_that_stays_because_the_address_was_a_download_can_ask_again(cx: &mut T
         pane.read_with(vcx, |pane, _| pane.current_url() == Some(page.as_str()))
     });
     asked(vcx);
+    is_empty.store(true, Ordering::Relaxed);
+    click(vcx, "browser-reload");
+    wait_for(vcx, "the end of the question", |vcx| {
+        !shown(vcx, "browser-page-dialog")
+    });
+    std::thread::sleep(Duration::from_secs(1));
+    asked(vcx);
+}
+
+#[gpui::test]
+fn a_page_that_is_busy_while_it_loads_is_shown_when_it_is_free(cx: &mut TestAppContext) {
+    let _chromium = claim_shared_chromium(cx);
+    let port = serve(|_, _| {
+        html(
+            "<title>Free</title><script>const end=performance.now()+11500;while(performance.now()<end){}</script>",
+        )
+    });
+    let folder = TestTempDir::new("sage-busy-page");
+    let state =
+        cx.new(|_| WorkbenchState::new(BackendRuntime::open_in(folder.to_owned()).unwrap()));
+    let (pane, mut vcx) = open_pane(cx, &state, 1);
+    let vcx = &mut vcx;
+    load(vcx, &pane, &format!("http://127.0.0.1:{port}/"));
+    wait_for(vcx, "the page", |vcx| {
+        assert!(!shown(vcx, "browser-error-page"));
+        shown(vcx, "browser-live-frame") && title(vcx, &pane) == "Free"
+    });
+}
+
+#[gpui::test]
+fn a_busy_page_can_be_stopped_and_reloaded_again(cx: &mut TestAppContext) {
+    let _chromium = claim_shared_chromium(cx);
+    let port = serve(|_, _| {
+        html(
+            "<title>Free</title><script>if(performance.getEntriesByType('navigation')[0].type==='reload'){const end=performance.now()+6000;while(performance.now()<end){}}</script>",
+        )
+    });
+    let folder = TestTempDir::new("sage-busy-reload");
+    let state =
+        cx.new(|_| WorkbenchState::new(BackendRuntime::open_in(folder.to_owned()).unwrap()));
+    let (pane, mut vcx) = open_pane(cx, &state, 1);
+    let vcx = &mut vcx;
+    load(vcx, &pane, &format!("http://127.0.0.1:{port}/"));
+    wait_for(vcx, "the page", |vcx| {
+        shown(vcx, "browser-live-frame") && shown(vcx, "browser-reload")
+    });
+    click(vcx, "browser-reload");
+    std::thread::sleep(Duration::from_secs(1));
+    click(vcx, "browser-stop");
+    click(vcx, "browser-reload");
+    assert!(shown(vcx, "browser-stop"));
+    wait_for(vcx, "the page again", |vcx| shown(vcx, "browser-reload"));
+    assert!(state.read_with(vcx, |state, _| state.toasts.is_empty()));
+    assert_eq!(title(vcx, &pane), "Free");
 }
 
 const CHOICES_PAGE: &str = "<title>ready</title><body style='margin:0'><style>select,input{position:absolute;left:20px;width:200px;height:24px}</style><div style='width:600px;height:400px'><select style='top:20px'><option>One<option disabled>Two<optgroup label=More><option>Three<option>Four</optgroup></select><input type=date style='top:60px' value=2026-03-04 min=2026-03-02><input type=file multiple style='top:100px'></div><script>addEventListener('cancel',()=>document.title='cancelled');onchange=e=>{const t=e.target;document.title=t.files?[...t.files].map(f=>f.name).join():t.value}</script>";

@@ -9,8 +9,10 @@ use sage_host_protocol::id::HostId;
 use sage_workbench_store::NotificationPreference;
 
 use super::WorkbenchState;
+use crate::runtime::listed_threads_from_bootstrap;
 
 mod older_artifacts;
+mod quitting;
 
 use older_artifacts::MAX_OLDER_ARTIFACTS;
 
@@ -49,7 +51,10 @@ pub(super) struct AsyncRefreshState {
     /// The active project and generation of the Git snapshot held in `repositories`.
     pub repo_project: Option<String>,
     pub repo_generation: u64,
+    pub mcp_servers_rev: u64,
     pub threads: super::threads::Threads,
+    pub missing_folders: std::collections::HashSet<String>,
+    pub deleted_worktrees: std::collections::HashSet<String>,
     pub last_chat_page_refresh: std::collections::HashMap<String, std::time::Instant>,
     pub earlier_edits: std::collections::HashMap<String, EarlierEdits>,
     pub chat_page_load_gen: std::collections::HashMap<String, u64>,
@@ -63,6 +68,7 @@ pub(super) struct AsyncRefreshState {
     pub browser_tab_writer: Option<super::browser_tab_writer::BrowserTabWriter>,
     pub pending_browser_unloads: Vec<u64>,
     pub pending_browser_popups: std::collections::HashMap<u64, crate::browser::AdoptedPopupHandle>,
+    pub quitting: quitting::Quitting,
     pub unsent: super::unsent_work::UnsentWork,
     pub failed_send_intents: std::collections::HashMap<String, (String, String)>,
     pub chat_of_draft: Option<String>,
@@ -156,6 +162,10 @@ impl WorkbenchState {
                 if let Some((snap, notifies)) = snap.filter(|_| usable) {
                     if notifies {
                         state.notify_finished_turns(&snap, cx);
+                    }
+                    if let HostId::Remote(iid) = host_id {
+                        let threads = listed_threads_from_bootstrap(&snap, None);
+                        state.runtime.keep_remote_threads(iid, threads);
                     }
                     state.projects = snap.projects;
                     state.unscoped_chats = snap.unscoped_chats;
@@ -405,5 +415,11 @@ impl EarlierEdits {
 
     pub(super) fn fits(&self, turns: &[sage_acp_store::TurnProjection]) -> bool {
         turns.last().is_some_and(|turn| turn.id == self.oldest_turn)
+    }
+}
+
+impl super::WorkbenchState {
+    pub(crate) fn mcp_servers_rev(&self) -> u64 {
+        self.async_refresh.mcp_servers_rev
     }
 }

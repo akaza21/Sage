@@ -1,9 +1,10 @@
 use std::time::Duration;
 
 use gpui::{AppContext as _, Context};
-use sage_core::error::AppResult;
+use sage_core::error::{AppError, AppResult};
 use sage_domain::editor::BufferSnapshotRequest;
 use sage_domain::resource::ResourceRef;
+use tokio::task::JoinHandle;
 
 use super::code_document::CodeDocument;
 use super::code_tab_bar::file_basename;
@@ -85,14 +86,41 @@ impl CodeDocument {
             .detach();
     }
 
-    pub(super) fn keep_untitled_at_quit(&mut self, cx: &mut Context<Self>) {
-        if self.resource.is_untitled()
-            && self.copy.task.is_some()
-            && let Some(keep) = self.next_copy(cx)
-            && let Err(err) = keep()
-        {
-            tracing::warn!(%err, "failed to keep the text of an untitled file while quitting");
+    pub(super) fn finish_at_quit(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> impl Future<Output = ()> + use<> {
+        let kept = self.keep_untitled_at_quit(cx);
+        async move {
+            if let Some(kept) = kept {
+                let _ = kept.await;
+            }
         }
+    }
+
+    pub(super) fn keep_before_quit(&mut self, cx: &mut Context<Self>) {
+        if let Some(kept) = self.keep_untitled_at_quit(cx) {
+            (self.state).update(cx, |state, _| state.wait_before_quit(kept, None));
+        }
+    }
+
+    fn keep_untitled_at_quit(&mut self, cx: &mut Context<Self>) -> Option<JoinHandle<bool>> {
+        if !self.resource.is_untitled() || self.copy.task.take().is_none() {
+            return None;
+        }
+        let keep = self.next_copy(cx)?;
+        let (project_id, runtime) = self.project_and_runtime(cx);
+        if runtime.host_for_project(&project_id).is_local() {
+            if let Err(err) = keep() {
+                tracing::warn!(%err, "failed to keep the text of an untitled file while quitting");
+            }
+            return None;
+        }
+        let keep = runtime.tokio_handle().spawn_blocking(keep);
+        Some(runtime.finish_before_quit(async move {
+            keep.await
+                .map_err(|error| AppError::InvalidRequest(error.to_string()))?
+        }))
     }
 
     fn next_copy(

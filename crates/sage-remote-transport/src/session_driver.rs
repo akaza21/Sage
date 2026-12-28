@@ -4,10 +4,12 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
+use sage_core::sync::lock;
 use sage_host_protocol::codec::{CodecError, FramePartAssembler};
 use sage_host_protocol::event::HostEvent;
 use sage_host_protocol::frame::{
-    ClientCapabilities, MAX_UPLOAD_FRAME_BYTES, PING_TIMEOUT_MS, PROTOCOL_VERSION, WireFrame,
+    CONNECTION_LOST, ClientCapabilities, MAX_UPLOAD_FRAME_BYTES, PING_TIMEOUT_MS, PROTOCOL_VERSION,
+    RpcLane, WireFrame, too_large_to_send,
 };
 use sage_host_protocol::route::{HostConnectError, HostConnectionState};
 use sage_host_protocol::rpc::HostRpcError;
@@ -19,6 +21,7 @@ use crate::session_wire::{
     ActiveSenders, MuxInner, PingCohort, SessionConfig, TransportConnector, WireTransportStream,
     handle_inbound_frame, init_jitter_seed, jittered_backoff, next_jitter_seed,
 };
+use crate::sign_in::{unless_cancelled, within};
 
 const CONTROL_CAP: usize = 64;
 const REPLY_CAP: usize = 64;
@@ -26,6 +29,7 @@ const DATA_CAP: usize = 256;
 const HEALTHY_RESET_SECS: u64 = 30;
 const UNANSWERED_PROBE_MS: u64 = 1_000;
 const WAKE_RACE_MS: u64 = 150;
+const FIRST_ACK_LIMIT: Duration = Duration::from_secs(30);
 
 pub(crate) struct HandshakenConn {
     pub(crate) stream: WireTransportStream,
@@ -58,10 +62,12 @@ pub(crate) async fn perform_handshake(
     };
     stream.writer.write_frame(&hello, false).await?;
     let mut asm = FramePartAssembler::new(MAX_UPLOAD_FRAME_BYTES);
-    let ack = tokio::time::timeout(Duration::from_secs(10), stream.reader.read_frame(&mut asm))
+    let sign_in = stream.sign_in.as_ref();
+    let ack = within(sign_in, FIRST_ACK_LIMIT, stream.reader.read_frame(&mut asm))
         .await
-        .map_err(|_| TransportError::Timeout)??
-        .ok_or(TransportError::Closed)?;
+        .flatten()
+        .and_then(|ack| ack.ok_or(TransportError::Closed))
+        .map_err(|err| unless_cancelled(sign_in, err))?;
 
     let WireFrame::HelloAck {
         protocol_version,
@@ -155,6 +161,14 @@ pub(crate) fn activate_connection_channels(
     let (reply_tx, reply_rx) = mpsc::channel::<WireFrame>(REPLY_CAP);
     let (data_tx, data_rx) = mpsc::channel::<WireFrame>(DATA_CAP);
 
+    if let Some(payload) = lock(&inner.access_limit).clone() {
+        let _ = control_tx.try_send(WireFrame::RpcRequest {
+            req_id: 0,
+            lane: RpcLane::Control,
+            payload,
+        });
+    }
+
     {
         let mut senders = inner.senders.lock().unwrap_or_else(PoisonError::into_inner);
         let conn_gen = inner
@@ -205,7 +219,7 @@ pub(crate) async fn run_session_loop(
                     Ok(s) => s,
                     Err(err) => {
                         let connect_err = HostConnectError::from(err);
-                        if is_terminal_connect_error(&connect_err) {
+                        if connect_err.needs_a_person() {
                             inner
                                 .state
                                 .send_replace(HostConnectionState::Failed { error: connect_err });
@@ -229,7 +243,7 @@ pub(crate) async fn run_session_loop(
                         let ch = activate_connection_channels(&inner, &c);
                         (c, ch)
                     }
-                    Err(TransportError::Connect(err)) if is_terminal_connect_error(&err) => {
+                    Err(TransportError::Connect(err)) if err.needs_a_person() => {
                         inner
                             .state
                             .send_replace(HostConnectionState::Failed { error: err });
@@ -258,15 +272,6 @@ pub(crate) async fn run_session_loop(
             attempt = 0;
         }
     }
-}
-
-fn is_terminal_connect_error(err: &HostConnectError) -> bool {
-    matches!(
-        err,
-        HostConnectError::HostIdentityMismatch
-            | HostConnectError::AuthFailed
-            | HostConnectError::AuthExpired
-    )
 }
 
 async fn drive_active_connection(
@@ -300,7 +305,7 @@ async fn drive_active_connection(
             };
             match writer.write_frame(&frame, allow_48k).await {
                 Ok(()) => {}
-                Err(TransportError::Codec(CodecError::FrameTooLarge { len, max_bytes })) => {
+                Err(TransportError::Codec(CodecError::FrameTooLarge { max_bytes, .. })) => {
                     if let WireFrame::RpcRequest { req_id, .. } = frame
                         && let Some(tx) = inner_writer
                             .in_flight
@@ -309,9 +314,7 @@ async fn drive_active_connection(
                             .remove(&req_id)
                     {
                         let _ = tx.send(Err(HostRpcError::InvalidRequest {
-                            message: format!(
-                                "request frame ({len} bytes) exceeds wire limit ({max_bytes} bytes)"
-                            ),
+                            message: too_large_to_send(max_bytes),
                         }));
                     }
                 }
@@ -389,7 +392,7 @@ async fn drive_active_connection(
         next_retry_ms: 0,
     });
     inner.disconnect_and_fail_in_flight(&HostRpcError::Disconnected {
-        message: "remote host connection lost".into(),
+        message: CONNECTION_LOST.into(),
     });
 }
 

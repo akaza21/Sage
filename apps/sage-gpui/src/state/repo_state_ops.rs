@@ -60,6 +60,15 @@ impl WorkbenchState {
             .is_some_and(|pid| self.runtime.is_repo_refreshing(host_id, &pid))
     }
 
+    pub(crate) fn lacks_git_status(&self) -> bool {
+        let host_id = self.active_host_id();
+        self.active_repo_project().is_some_and(|project| {
+            self.runtime
+                .repo_state_snapshot(host_id, &project)
+                .is_none()
+        })
+    }
+
     /// Asks the shared service for a fresh snapshot of `project_id`.
     pub(crate) fn refresh_repo_state(&self, project_id: &str, reason: RefreshReason) {
         if !self.is_project_private(project_id) {
@@ -157,15 +166,13 @@ impl WorkbenchState {
         self.repositories = snapshot.status.clone();
         self.git_revision = self.git_revision.wrapping_add(1);
         self.explorer_revision += u64::from(dirty_explorer);
-        if host_id.is_local() {
-            let desired_project = self
-                .active_repo_project()
-                .filter(|_| self.shows_branch_pull_requests());
-            let subscription_differs =
-                self.runtime.repo_state().subscribed_branch_project() != desired_project;
-            if subscription_differs || (branches_changed && desired_project.is_some()) {
-                self.sync_branch_pull_requests();
-            }
+        let desired_project = self
+            .active_repo_project()
+            .filter(|_| self.shows_branch_pull_requests());
+        let subscription_differs = host_id.is_local()
+            && self.runtime.repo_state().subscribed_branch_project() != desired_project;
+        if subscription_differs || (branches_changed && desired_project.is_some()) {
+            self.sync_branch_pull_requests();
         }
         true
     }

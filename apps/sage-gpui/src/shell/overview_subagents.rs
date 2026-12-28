@@ -7,7 +7,6 @@ use gpui::{
 };
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{IconName, h_flex, v_flex};
-use sage_host_protocol::id::HostId;
 use sage_ui_model::{SubagentOrigin, SubagentUiState};
 
 use super::super::overview_parts::{beside_name, counted_section, row_label, small_button};
@@ -16,7 +15,8 @@ use crate::agent::chat_pane::subagent_tooltip;
 use crate::state::{SubagentTranscriptRequest, WorkbenchState};
 use crate::theme::{SagePalette, ui_px};
 use crate::ui::{
-    KeyboardStop as _, Status, picks, status_mark, subagent_status_text, tinted_icon, words,
+    ComputerStatus, KeyboardStop as _, Status, picks, status_mark, subagent_status_text,
+    tinted_icon, words,
 };
 
 type Child = (String, String);
@@ -26,40 +26,25 @@ pub(in super::super) fn render_subagents_section(
     parent_chat_id: Option<&str>,
     subagents: &[OverviewSubagent],
     computer: &str,
-    host_id: HostId,
-    host_connected: bool,
+    connection: Option<&ComputerStatus>,
     palette: SagePalette,
 ) -> Option<impl IntoElement + use<>> {
     let rows = subagents.iter().take(6).enumerate().map(|(idx, sub)| {
         let child = parent_chat_id
             .map(str::to_owned)
             .zip(sub.child_thread_id.clone());
-        render_subagent(
-            state,
-            idx,
-            sub,
-            child,
-            computer,
-            host_id,
-            host_connected,
-            palette,
-        )
+        render_subagent(state, idx, sub, child, computer, connection, palette)
     });
     counted_section("Subagents", subagents.len(), rows, palette)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "subagent overview row renders host, child, and theme state"
-)]
 fn render_subagent(
     state: &Entity<WorkbenchState>,
     idx: usize,
     sub: &OverviewSubagent,
     child: Option<Child>,
     computer: &str,
-    host_id: HostId,
-    host_connected: bool,
+    connection: Option<&ComputerStatus>,
     palette: SagePalette,
 ) -> Div {
     let from_sage = child
@@ -122,19 +107,22 @@ fn render_subagent(
         .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
         .child(status_mark(Status::of_subagent(sub.ui_state), &palette))
         .child(row_label(sub.role_label.clone(), palette).flex_auto())
-        .when(host_id.is_remote() && !is_stalled, |r| {
-            let dot = if host_connected {
-                palette.success
-            } else {
-                palette.text_dim
-            };
-            r.child(div().size(px(5.0)).rounded(px(2.5)).flex_shrink_0().bg(dot))
-        })
-        .child(
-            beside_name(words(11.0, place_color, place.to_owned()), place)
-                .max_w(px(110.0))
-                .truncate(),
+        .when(
+            connection.is_none_or(|it| it.is_connected || is_stalled),
+            |row| {
+                row.child(
+                    beside_name(words(11.0, place_color, place.to_owned()), place)
+                        .max_w(px(110.0))
+                        .truncate(),
+                )
+            },
         )
+        .children(connection.filter(|_| !is_stalled).map(|connection| {
+            let id = format!("ov-sub-computer-{}", sub.item_id);
+            connection
+                .mark_with_words(SharedString::from(id), 11.0, &palette)
+                .max_w(ui_px(110.0))
+        }))
         .children(stop)
         .when_some(child, |row, (parent_chat_id, child_thread_id)| {
             let request = SubagentTranscriptRequest {

@@ -4,7 +4,6 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, StyledExt as _, h_flex};
-use gpui_kit_assets::IconName as AssetIcon;
 
 use super::ThreadSidebar;
 use crate::popover::{
@@ -12,7 +11,9 @@ use crate::popover::{
 };
 use crate::surface::{MENU_W, PageMenu, thread_menu};
 use crate::theme::{SagePalette, harness_mark, ui_px};
-use crate::ui::{KeyboardStop as _, menu_width, quiet_button, status_label, unread_dot, words};
+use crate::ui::{
+    KeyboardStop as _, host_icon_for, menu_width, quiet_button, status_label, unread_dot, words,
+};
 
 fn menu_id(chat_id: &str) -> String {
     format!("thread-sidebar-menu-{chat_id}")
@@ -140,8 +141,23 @@ impl ThreadSidebar {
             let group = "row-thread-heading".into();
             self.render_more_button("thread-more".into(), &thread.thread_id, group, palette, cx)
         });
-        let show_host =
-            !self.state.read(cx).hosts.records.is_empty() || self.shown.host_id.is_remote();
+        let is_remote = self.shown.host_id.is_remote();
+        let show_host = is_remote || !self.state.read(cx).hosts.records.is_empty();
+        let computer = || {
+            let icon = Icon::new(host_icon_for(&self.shown.host_id)).size(px(12.0));
+            let status = &self.shown.connection;
+            let status = status.mark_with_words("open-thread-computer", 12.0, palette);
+            h_flex()
+                .min_w_0()
+                .gap(px(7.0))
+                .children(show_host.then(|| icon.flex_shrink_0()))
+                .child(
+                    words(12.0, palette.text_muted, self.shown.computer.clone())
+                        .min_w_0()
+                        .truncate(),
+                )
+                .children(show_host.then_some(status))
+        };
         self.chat_row(chat, "thread-heading".to_owned(), palette, cx)
             .mt(px(8.0))
             .py(px(8.0))
@@ -172,34 +188,10 @@ impl ThreadSidebar {
                         Some(status) => row.child(status_label(status, palette)),
                         None => row.child(self.shown.words_without_status),
                     })
-                    .child("·")
-                    .when(show_host, |row| {
-                        row.child(
-                            Icon::new(if self.shown.host_id.is_local() {
-                                AssetIcon::Laptop
-                            } else {
-                                AssetIcon::Cpu
-                            })
-                            .size(px(12.0))
-                            .flex_shrink_0(),
-                        )
-                        .child(
-                            div().size(px(5.0)).rounded(px(2.5)).flex_shrink_0().bg(
-                                if self.shown.host_connected {
-                                    palette.success
-                                } else {
-                                    palette.text_dim
-                                },
-                            ),
-                        )
+                    .map(|row| match is_remote {
+                        true => row.child(div().flex_1()),
+                        false => row.child("·").child(computer().flex_1()),
                     })
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(self.shown.computer.clone()),
-                    )
                     .children(
                         self.shown
                             .mark
@@ -207,5 +199,6 @@ impl ThreadSidebar {
                             .map(|mark| harness_mark(mark, 14.0, palette)),
                     ),
             )
+            .when(is_remote, |heading| heading.child(computer()))
     }
 }

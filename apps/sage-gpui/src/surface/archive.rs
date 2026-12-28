@@ -1,3 +1,5 @@
+use std::cmp::Reverse;
+
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _,
     IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render, SharedString, Styled as _,
@@ -6,6 +8,7 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{Icon, IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
+use sage_host_protocol::id::HostId;
 
 use super::page::{page_column, page_frame, page_note, row_text, search_field};
 use super::page_keyboard::keep_keyboard;
@@ -30,11 +33,13 @@ pub(super) struct ArchivePage {
 }
 
 struct ArchivedChat {
+    host_id: HostId,
     project_id: String,
     place: SharedString,
     delete_label: SharedString,
     id: String,
     title: SharedString,
+    updated_at: Option<i64>,
 }
 
 impl ArchivePage {
@@ -82,6 +87,7 @@ impl ArchivePage {
         self.drawn_from = Some(state.rail_revision);
         let query = self.search.read(cx).value().trim().to_lowercase();
         self.chats.clear();
+        let host_id = state.active_host_id();
         for project in state.all_chat_containers() {
             let name = if project.name.is_empty() {
                 "No project"
@@ -93,15 +99,18 @@ impl ArchivePage {
                 let title = display_chat_title(&chat.title);
                 if in_project || title.to_lowercase().contains(&query) {
                     self.chats.push(ArchivedChat {
+                        host_id,
                         project_id: project.id.clone(),
                         place: archived_place(name, chat.other_chats).into(),
                         delete_label: confirm_delete_label(chat.other_chats).into(),
                         id: chat.id.clone(),
                         title: title.into(),
+                        updated_at: chat.updated_at,
                     });
                 }
             }
         }
+        self.chats.sort_by_key(|chat| Reverse(chat.updated_at));
         let keys: Vec<_> = self.chats.iter().map(|chat| chat.id.clone()).collect();
         self.set_rows(keys.into_iter().map(|key| (Some(key), ROW_PX)), cx);
     }
@@ -154,6 +163,7 @@ impl ListPage for ArchivePage {
         let palette = self.state.read(cx).palette();
         let chat = &self.chats[index];
         let (id, project_id) = (chat.id.clone(), chat.project_id.clone());
+        let host_id = chat.host_id;
         let row = self
             .row(&chat.id, chat.title.clone(), ROW_PX, window, cx)
             .child(row_text(chat.title.clone(), chat.place.clone(), &palette));
@@ -169,7 +179,7 @@ impl ListPage for ArchivePage {
                         let _ = cancel.update(cx, |this, cx| this.set_deleting(None, cx));
                     },
                     move |_, cx| {
-                        delete_archived_chat_confirmed(&state, &project_id, &id, cx);
+                        delete_archived_chat_confirmed(&state, host_id, &project_id, &id, cx);
                         let _ = page.update(cx, |this, cx| this.set_deleting(None, cx));
                     },
                 ))
@@ -182,7 +192,7 @@ impl ListPage for ArchivePage {
             AssetIcon::ArchiveRestore,
             "Restore chat",
             cx,
-            move |this, cx| restore_archived_chat(&this.state, &project_id, &id, cx),
+            move |this, cx| restore_archived_chat(&this.state, host_id, &project_id, &id, cx),
         ))
         .child(
             self.row_button(

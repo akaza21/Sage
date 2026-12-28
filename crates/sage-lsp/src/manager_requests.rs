@@ -91,7 +91,7 @@ impl LspManager {
         let uri_key = canonical_uri_key(&uri);
         let client = self.get_or_spawn_client(&key, mode, user_initiated).await?;
 
-        let should_send_open = {
+        let (is_first, version) = {
             let mut st = self.state.lock().await;
             let seq = self.next_seq();
             let entry = st.servers.get_mut(&key).ok_or(LspError::ServerNotRunning {
@@ -108,32 +108,40 @@ impl LspManager {
                     version: 1,
                 });
             doc.ref_count = doc.ref_count.saturating_add(1);
-            doc.ref_count == 1
+            let is_first = doc.ref_count == 1;
+            doc.version = doc.version.saturating_add(i32::from(!is_first));
+            (is_first, doc.version)
         };
 
-        if should_send_open {
+        let sent = if is_first {
             self.diagnostics.set_file_open(workspace_root, &uri, true);
-            if let Err(err) = client
-                .did_open(uri.clone(), language_id.to_owned(), 1, text)
+            client
+                .did_open(uri.clone(), language_id.to_owned(), version, text)
                 .await
+        } else {
+            let whole = TextDocumentContentChangeEvent {
+                range: None,
+                range_length: None,
+                text,
+            };
+            client.did_change(uri.clone(), version, vec![whole]).await
+        };
+        if sent.is_err() {
+            let mut st = self.state.lock().await;
+            if let Some(entry) = st.servers.get_mut(&key)
+                && let Some(doc) = entry.open_docs.get_mut(&uri_key)
             {
-                let mut st = self.state.lock().await;
-                if let Some(entry) = st.servers.get_mut(&key)
-                    && let Some(doc) = entry.open_docs.get_mut(&uri_key)
-                {
-                    doc.ref_count = doc.ref_count.saturating_sub(1);
-                    if doc.ref_count == 0 {
-                        entry.open_docs.remove(&uri_key);
-                        self.diagnostics.set_file_open(workspace_root, &uri, false);
-                        if entry.open_docs.is_empty() {
-                            entry.last_tab_closed_at = Some(Instant::now());
-                        }
+                doc.ref_count = doc.ref_count.saturating_sub(1);
+                if doc.ref_count == 0 {
+                    entry.open_docs.remove(&uri_key);
+                    self.diagnostics.set_file_open(workspace_root, &uri, false);
+                    if entry.open_docs.is_empty() {
+                        entry.last_tab_closed_at = Some(Instant::now());
                     }
                 }
-                return Err(err);
             }
         }
-        Ok(())
+        sent
     }
 
     pub async fn change_document(

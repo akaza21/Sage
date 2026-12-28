@@ -111,6 +111,10 @@ fn streaming_work_stays_linear_and_the_view_moves_once_a_construct_closes() {
             "{opening}: the view waited {longest} bytes"
         );
     }
+    let plain = filler.repeat(256 * 1024 / filler.len());
+    let (_, wait) = work_and_longest_wait(&plain, 256);
+    let (_, wait_after_zero) = work_and_longest_wait(&format!("a\0b\n{plain}"), 256);
+    assert_eq!(wait_after_zero, wait, "one zero character slows the view");
     for opening in [
         "--password 'hunter2 rejected; it isn't valid ",
         "token=\"open ",
@@ -173,7 +177,7 @@ fn every_view_of_a_randomly_split_reply_hides_what_the_whole_reply_hides() {
     let home = home.to_str().expect("UTF-8 home folder").to_owned();
     for seed in 1..=12u64 {
         let mut cases = Cases(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
-        let mut text = String::new();
+        let mut text = "a\0b\n".to_owned();
         let mut secrets = Vec::new();
         while text.len() < 3 * LOOKAHEAD {
             let secret = cases.secret();

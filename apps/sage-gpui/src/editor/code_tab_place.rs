@@ -1,7 +1,7 @@
 use std::ops::Range;
 use std::time::Duration;
 
-use gpui::{App, Context, Entity, Focusable as _, Task, Window};
+use gpui::{App, ClipboardItem, Context, Entity, Focusable as _, Task, Window};
 use gpui_component::Rope;
 use gpui_component::input::{
     EditorState, Position, RangeDecoration, RangeDecorationStyle, RopeExt as _,
@@ -14,6 +14,7 @@ use crate::state::{EditorSideAt, WorkbenchState};
 use super::code_document::CodeDocument;
 use super::code_tab::{CodeTabEvent, CodeTabView};
 use super::rail_search_model::{SearchJumpTarget, resolve_jump_in_document};
+use super::symbols::lsp_bridge::definitions::utf16_position_to_char_position;
 use super::symbols::symbol_at;
 
 const RECORD_DELAY: Duration = Duration::from_millis(300);
@@ -130,9 +131,16 @@ impl CodeTabView {
     ) {
         if let Some(locked) = &self.document.read(cx).display_override {
             target.line = locked.row_of_line(target.line) + 1;
+            target.utf16_column = 0;
         }
-        let (line_idx, col, highlight_range) =
-            resolve_jump_in_rope(self.editor.read(cx).text(), &target);
+        let text = self.editor.read(cx).text();
+        let (line_idx, mut col, highlight_range) = resolve_jump_in_rope(text, &target);
+        if target.found.is_none() {
+            let wanted = Position::new(line_idx as u32, target.utf16_column);
+            if wanted.character > 0 && line_idx < text.lines_len() {
+                col = utf16_position_to_char_position(text, &wanted).character as usize;
+            }
+        }
         let pos = Position::new(line_idx as u32, col as u32);
         let keyboard = window.focused(cx).filter(|_| target.leaves_keyboard);
         self.editor.update(cx, |ed, cx| {
@@ -171,6 +179,18 @@ impl CodeTabView {
         match &self.document.read(cx).display_override {
             Some(locked) => locked.line_and_column(self.editor.read(cx).text(), row, column),
             None => (row + 1, column + 1),
+        }
+    }
+
+    pub(super) fn copy_unbroken(&self, cx: &mut Context<Self>) {
+        let editor = self.editor.read(cx);
+        let range = editor.selected_range();
+        if let Some(locked) = &self.document.read(cx).display_override
+            && !range.is_empty()
+        {
+            let text = locked.original_text(editor.text(), range);
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            cx.stop_propagation();
         }
     }
 
@@ -222,12 +242,12 @@ impl CodeTabView {
         }
         let pos = shown.cursor_position();
         self.place.caret = caret;
+        self.mark_around_cursor_soon(cx);
         let next = self.line_and_column(pos.line as usize, pos.character as usize, cx);
         if next == self.last_cursor {
             return;
         }
         self.last_cursor = next;
-        self.mark_around_cursor_soon(cx);
         self.show_symbol(cx);
         cx.emit(CodeTabEvent::CursorChanged);
     }
@@ -261,7 +281,7 @@ fn resolve_jump_in_rope(
     let shifted = SearchJumpTarget {
         line: target.line.saturating_sub(start_line),
         found: target.found.clone(),
-        leaves_keyboard: target.leaves_keyboard,
+        ..Default::default()
     };
     let (local_line, col, local_range) = resolve_jump_in_document(&window_text, &shifted);
     (

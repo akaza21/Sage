@@ -1,25 +1,23 @@
 use sage_core::sync::lock;
 use std::borrow::Cow;
-use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
-use std::hash::{Hash as _, Hasher as _};
 use std::time::Duration;
 
 use gpui::{AppContext as _, Context};
 use sage_core::time::now_millis;
+use sage_host_protocol::id::{HostId, HostInstanceId};
 
 mod body;
 mod commit_message;
+mod part;
 mod restore;
 mod target;
 mod writer;
 
+use self::part::{Part, add_extras, add_queued, is_part_of, queued_part};
 use self::writer::{Change, NotKept, Writer};
 
-use super::{
-    ComposerAttachment, ComposerContextChip, NEW_THREAD_KEY, QueuedPrompt, WorkbenchState,
-    is_unsent_key,
-};
+use super::{NEW_THREAD_KEY, QueuedPrompt, WorkbenchState, is_unsent_key};
 use crate::runtime::{SaveFirst, SendPromptRequest};
 
 const SAVE_DELAY: Duration = Duration::from_secs(1);
@@ -44,7 +42,9 @@ type Body = Box<dyn FnOnce() -> String + Send>;
 #[derive(Default)]
 pub(super) struct UnsentWork {
     saved: HashMap<Key, u64>,
-    restored_remote_hosts: HashSet<sage_host_protocol::id::HostInstanceId>,
+    restored_remote_hosts: HashSet<HostInstanceId>,
+    read_at_start: HashSet<Key>,
+    waiting_for_computer: HashMap<String, WaitingChat>,
     commit_messages: HashMap<String, (String, String)>,
     merge_messages: HashMap<String, String>,
     sending: HashMap<String, Sending>,
@@ -55,88 +55,14 @@ pub(super) struct UnsentWork {
     pub(super) edited_places: HashMap<String, u64>,
 }
 
+struct WaitingChat {
+    iid: HostInstanceId,
+    is_text_in_doubt: bool,
+}
+
 struct Sending {
     since: i64,
     queued: Option<QueuedPrompt>,
-}
-
-enum Part<'a> {
-    Text(Cow<'a, str>),
-    Attachment(&'a ComposerAttachment),
-    Chip(&'a ComposerContextChip),
-    Queued(&'a QueuedPrompt),
-    QueuedImage(&'a body::RawImage),
-    Sending(i64, Vec<String>),
-}
-
-impl Part<'_> {
-    fn signature(&self) -> u64 {
-        let mut hasher = DefaultHasher::new();
-        match self {
-            Self::Text(text) => text.hash(&mut hasher),
-            Self::Chip(chip) => chip.payload.hash(&mut hasher),
-            Self::Sending(since, _) => since.hash(&mut hasher),
-            Self::Attachment(_) | Self::Queued(_) | Self::QueuedImage(_) => {}
-        }
-        hasher.finish()
-    }
-
-    fn body(self) -> Body {
-        match self {
-            Self::Text(text) => {
-                let text = text.into_owned();
-                Box::new(move || text)
-            }
-            Self::Attachment(attachment) => {
-                let attachment = attachment.clone();
-                Box::new(move || body::attachment(&attachment))
-            }
-            Self::Chip(chip) => {
-                let chip = chip.clone();
-                Box::new(move || body::chip(&chip))
-            }
-            Self::Queued(queued) => {
-                let text = body::queued(queued);
-                Box::new(move || text)
-            }
-            Self::QueuedImage(image) => {
-                let image = image.clone();
-                Box::new(move || body::queued_image(&image))
-            }
-            Self::Sending(since, parts) => Box::new(move || body::sending(since, &parts)),
-        }
-    }
-}
-
-fn queued_part(queue_id: u64) -> String {
-    format!("{QUEUED}{queue_id}")
-}
-
-fn is_part_of(part: &str, queued: &str) -> bool {
-    let rest = part.strip_prefix(queued);
-    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
-}
-
-fn add_queued<'a>(queued: &'a QueuedPrompt, add: &mut impl FnMut(String, Part<'a>)) {
-    let name = queued_part(queued.id);
-    for (index, image) in queued.images.iter().enumerate() {
-        add(format!("{name}:{index}"), Part::QueuedImage(image));
-    }
-    add(name, Part::Queued(queued));
-}
-
-fn add_extras<'a>(
-    attachments: impl IntoIterator<Item = &'a ComposerAttachment>,
-    chips: impl IntoIterator<Item = &'a ComposerContextChip>,
-    add: &mut impl FnMut(String, Part<'a>),
-) {
-    for attachment in attachments {
-        let part = format!("{ATTACHMENT}{}", attachment.id);
-        add(part, Part::Attachment(attachment));
-    }
-    for chip in chips {
-        add(format!("{CHIP}{}", chip.id), Part::Chip(chip));
-    }
 }
 
 impl WorkbenchState {
@@ -212,7 +138,7 @@ impl WorkbenchState {
 
     pub(super) fn send_when_marked_on_host(
         &mut self,
-        host_id: sage_host_protocol::id::HostId,
+        host_id: HostId,
         request: SendPromptRequest,
         explicit_intent: Option<sage_acp_protocol::contract::ClientIntentId>,
     ) {
@@ -327,6 +253,7 @@ impl WorkbenchState {
 
     fn unsent_parts(&self) -> Vec<(Key, Part<'_>)> {
         let sends = &self.async_refresh.unsent.sending;
+        let waiting = &self.async_refresh.unsent.waiting_for_computer;
         let chats: HashSet<&String> = self
             .composer_drafts
             .keys()
@@ -364,7 +291,8 @@ impl WorkbenchState {
             let sending = sends.get(chat).map(|sending| sending.queued.as_ref());
             let typed = self.typed_text(chat);
             if !typed.is_empty() {
-                let is_next = matches!(sending, Some(None));
+                let is_next = matches!(sending, Some(None))
+                    || waiting.get(chat).is_some_and(|it| it.is_text_in_doubt);
                 let part = if is_next {
                     TEXT_TYPED_DURING_SEND
                 } else {
@@ -405,7 +333,8 @@ impl WorkbenchState {
                 parts.push((part, Part::Text(error.into())));
             }
             if parts.len() > first
-                && let sage_host_protocol::id::HostId::Remote(iid) = self.host_id_for_chat(chat)
+                && !waiting.contains_key(chat)
+                && let HostId::Remote(iid) = self.host_id_for_chat(chat)
             {
                 parts.push((
                     (saved_chat, HOST.to_owned()),
@@ -413,10 +342,14 @@ impl WorkbenchState {
                 ));
             }
         }
+        parts.extend(waiting.iter().map(|(chat, waiting)| {
+            let part = (chat.clone(), HOST.to_owned());
+            (part, Part::Text(waiting.iid.to_string().into()))
+        }));
         parts
     }
 
-    pub(crate) fn typed_text(&self, chat_key: &str) -> Cow<'_, str> {
+    pub fn typed_text(&self, chat_key: &str) -> Cow<'_, str> {
         let draft = self.composer_drafts.get(chat_key).map(String::as_str);
         let restored = self.restored_drafts.get(chat_key).map(String::as_str);
         match (restored, draft.filter(|draft| !draft.trim().is_empty())) {

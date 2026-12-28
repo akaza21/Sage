@@ -13,7 +13,7 @@ use sage_workspace::path_index::query::Ranked;
 
 use super::branches::BranchStep;
 use super::layout::{LayoutPart, PLACED, SHOWN};
-use crate::agent::{binding_brand, format_relative_age};
+use crate::agent::{binding_mark, format_relative_age};
 use crate::editor::rail_search_model::{SearchJumpTarget, SearchQueryOptions};
 use crate::editor::rail_search_results::group_search_hits;
 use crate::editor::symbols::DocumentSymbol;
@@ -139,20 +139,24 @@ impl Entry {
         let requests = state.open_requests.list();
         let done = state.settled_chat_ids();
         let now = now_millis();
+        let rail_of = |chat_id: &str| {
+            rails
+                .get(chat_id)
+                .copied()
+                .flatten()
+                .or_else(|| state.listed_rail(chat_id))
+        };
         let entry = |hit: &ChatSearchHitRow| Self {
-            icon: Some(EntryIcon::Status(
-                rails.get(&hit.chat_id).copied().flatten().map(|rail| {
-                    let rail =
-                        rail.with_open_request(open_request_attention(requests, &hit.chat_id));
-                    Status::of_chat(Some(rail), done.contains(&hit.chat_id))
-                }),
-            )),
+            icon: Some(EntryIcon::Status(rail_of(&hit.chat_id).map(|rail| {
+                let rail = rail.with_open_request(open_request_attention(requests, &hit.chat_id));
+                Status::of_chat(Some(rail), done.contains(&hit.chat_id))
+            }))),
             label: hit.title.clone(),
             matches: find_case_insensitive_match_ranges(&hit.title, query),
             detail: hit.project_name.clone(),
             mark: bindings.get(hit.chat_id.as_str()).map(|binding| {
-                let brand = binding_brand(binding, &state.harnesses);
-                HarnessMark::from_harness(brand, binding, Some(binding))
+                let host_id = state.host_id_for_chat(&hit.chat_id);
+                binding_mark(binding, state.harnesses_on(host_id))
             }),
             run: Some(Run::OpenThread {
                 project: hit.project_id.clone(),

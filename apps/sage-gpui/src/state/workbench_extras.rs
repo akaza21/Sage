@@ -43,10 +43,10 @@ impl WorkbenchState {
                 appearance.theme = theme;
                 appearance.dark_theme.preset = preset.as_preset_str().to_owned();
                 if let Err(err) = self.runtime.settings().set_ui_appearance(appearance) {
-                    self.push_toast(format!("Save theme failed: {err}"), true);
+                    self.push_toast(format!("Could not save the theme: {err}"), true);
                 }
             }
-            Err(err) => self.push_toast(format!("Load theme settings failed: {err}"), true),
+            Err(err) => self.push_toast(format!("Could not load the theme settings: {err}"), true),
         }
         apply_sage_theme_preset(theme, preset, window, cx);
         cx.notify();
@@ -61,11 +61,11 @@ impl WorkbenchState {
             Ok(updated) => {
                 let label = updated.local_device_name.clone();
                 self.device_prefs = updated;
-                self.push_toast(format!("Device name set to {label}"), false);
+                self.push_toast(format!("This computer is now called {label}"), false);
                 true
             }
             Err(err) => {
-                self.push_toast(format!("Rename device failed: {err}"), true);
+                self.push_toast(format!("Could not rename this computer: {err}"), true);
                 false
             }
         };
@@ -76,7 +76,7 @@ impl WorkbenchState {
     pub fn set_sidebar_enrichment(&mut self, next: SidebarEnrichment, cx: &mut Context<Self>) {
         self.sidebar_enrichment = next;
         if let Err(err) = self.runtime.set_sidebar_enrichment(next) {
-            self.push_toast(format!("Save sidebar enrichment failed: {err}"), true);
+            self.push_toast(format!("Could not save this setting: {err}"), true);
         }
         cx.notify();
     }
@@ -192,12 +192,13 @@ impl WorkbenchState {
 
     /// Initiates interactive sign-in for `harness_id` (native ACP auth or integrated terminal login).
     pub fn start_harness_sign_in_async(&mut self, harness_id: String, cx: &mut Context<Self>) {
+        let host_id = self.active_host_id();
         let rt = self.runtime.clone();
         let signed_in_hid = harness_id.clone();
         cx.spawn(async move |this, cx| {
             let outcome = cx
                 .background_executor()
-                .spawn(async move { rt.start_harness_sign_in(&harness_id) })
+                .spawn(async move { rt.start_harness_sign_in(host_id, &harness_id) })
                 .await;
             let _ = this.update(cx, |s, cx| match outcome {
                 Ok(crate::runtime::HarnessSignInAction::Authenticated) => {
@@ -206,11 +207,21 @@ impl WorkbenchState {
                     s.push_toast("Signed in successfully.", false);
                     cx.notify();
                 }
+                Ok(crate::runtime::HarnessSignInAction::RunInTerminal { command, .. })
+                    if s.active_host_id() != host_id =>
+                {
+                    let computer = s.host_display_name(&host_id);
+                    s.push_toast(
+                        format!("Switch to {computer} and run `{command}` in its terminal to sign in there."),
+                        false,
+                    );
+                    cx.notify();
+                }
                 Ok(crate::runtime::HarnessSignInAction::RunInTerminal { command, hint }) => {
                     s.run_command_in_terminal(command, hint, cx);
                 }
                 Err(err) => {
-                    s.push_toast(err, true);
+                    s.push_toast(err.public_message(), true);
                     cx.notify();
                 }
             });
@@ -273,7 +284,7 @@ impl WorkbenchState {
                 self.mark_remote_chat(chat_id, true);
                 self.async_refresh.threads.list.chat_changed(chat_id);
             }
-            Err(err) => self.push_toast(format!("Mark unread failed: {err}"), true),
+            Err(err) => self.push_toast(format!("Could not mark the thread unread: {err}"), true),
         }
         cx.notify();
     }

@@ -9,11 +9,10 @@ use sage_git::BranchDetail;
 use sage_git::stash::{StashApplied, StashList};
 use sage_git::worktrees::RemovedWorktree;
 use sage_host_protocol::id::HostId;
-use sage_host_protocol::rpc::GitOpRequest;
-use sage_workbench_store::CleanupOutcome;
+use sage_host_protocol::rpc::{GitOpRequest, RepositoryOp};
 
 use super::git::ProjectWorktree;
-use super::host_router_workspace::remote_unsupported;
+use super::remote_answers::on_wire;
 use super::{BackendRuntime, WorktreeUsers};
 
 impl BackendRuntime {
@@ -29,15 +28,17 @@ impl BackendRuntime {
     }
 
     pub fn git_merge_message(&self, project_id: &str, root_id: &str) -> AppResult<String> {
-        if self.host_for_project(project_id).is_remote() {
-            return Ok(String::new());
+        let host = self.host_for_project(project_id);
+        if host.is_remote() {
+            return self.remote_repository(host, project_id, root_id, RepositoryOp::MergeMessage);
         }
         self.inner.engine.git_merge_message(project_id, root_id)
     }
 
     pub fn git_stashes(&self, project_id: &str, root_id: &str) -> AppResult<StashList> {
-        if self.host_for_project(project_id).is_remote() {
-            return Err(remote_unsupported("Git stashes"));
+        let host = self.host_for_project(project_id);
+        if host.is_remote() {
+            return self.remote_repository(host, project_id, root_id, RepositoryOp::Stashes);
         }
         self.inner.engine.git_stashes(project_id, root_id)
     }
@@ -48,8 +49,15 @@ impl BackendRuntime {
         root_id: &str,
         message: Option<&str>,
     ) -> AppResult<()> {
-        if self.host_for_project(project_id).is_remote() {
-            return Err(remote_unsupported("Git stashes"));
+        let host = self.host_for_project(project_id);
+        if host.is_remote() {
+            let message = message.map(str::to_owned);
+            return self.remote_repository(
+                host,
+                project_id,
+                root_id,
+                RepositoryOp::SaveStash { message },
+            );
         }
         self.inner
             .engine
@@ -61,19 +69,36 @@ impl BackendRuntime {
         project_id: &str,
         root_id: &str,
         oid: &str,
-        drop_after: bool,
+        keep: bool,
     ) -> AppResult<StashApplied> {
-        if self.host_for_project(project_id).is_remote() {
-            return Err(remote_unsupported("Git stashes"));
+        let host = self.host_for_project(project_id);
+        if host.is_remote() {
+            return self.remote_repository(
+                host,
+                project_id,
+                root_id,
+                RepositoryOp::RestoreStash {
+                    oid: oid.to_owned(),
+                    keep,
+                },
+            );
         }
         self.inner
             .engine
-            .git_restore_stash(project_id, root_id, oid, drop_after)
+            .git_restore_stash(project_id, root_id, oid, keep)
     }
 
     pub fn git_drop_stash(&self, project_id: &str, root_id: &str, oid: &str) -> AppResult<()> {
-        if self.host_for_project(project_id).is_remote() {
-            return Err(remote_unsupported("Git stashes"));
+        let host = self.host_for_project(project_id);
+        if host.is_remote() {
+            return self.remote_repository(
+                host,
+                project_id,
+                root_id,
+                RepositoryOp::DropStash {
+                    oid: oid.to_owned(),
+                },
+            );
         }
         self.inner.engine.git_drop_stash(project_id, root_id, oid)
     }
@@ -110,8 +135,16 @@ impl BackendRuntime {
         root_id: &str,
         branch: &str,
     ) -> AppResult<()> {
-        if self.host_for_project(project_id).is_remote() {
-            return Err(remote_unsupported("Deleting branches"));
+        let host = self.host_for_project(project_id);
+        if host.is_remote() {
+            return self.remote_repository(
+                host,
+                project_id,
+                root_id,
+                RepositoryOp::DeleteMergedBranch {
+                    branch: branch.to_owned(),
+                },
+            );
         }
         self.inner
             .engine
@@ -203,15 +236,22 @@ impl BackendRuntime {
     }
 
     pub fn git_continue_rebase(&self, project_id: &str, root_id: &str) -> AppResult<()> {
-        if self.host_for_project(project_id).is_remote() {
-            return Err(remote_unsupported("Continuing a rebase"));
+        let host = self.host_for_project(project_id);
+        if host.is_remote() {
+            return self.remote_repository(host, project_id, root_id, RepositoryOp::ContinueRebase);
         }
         self.inner.engine.git_continue_rebase(project_id, root_id)
     }
 
     pub fn git_continue_cherry_pick(&self, project_id: &str, root_id: &str) -> AppResult<()> {
-        if self.host_for_project(project_id).is_remote() {
-            return Err(remote_unsupported("Continuing a cherry-pick"));
+        let host = self.host_for_project(project_id);
+        if host.is_remote() {
+            return self.remote_repository(
+                host,
+                project_id,
+                root_id,
+                RepositoryOp::ContinueCherryPick,
+            );
         }
         self.inner
             .engine
@@ -219,15 +259,17 @@ impl BackendRuntime {
     }
 
     pub fn git_continue_revert(&self, project_id: &str, root_id: &str) -> AppResult<()> {
-        if self.host_for_project(project_id).is_remote() {
-            return Err(remote_unsupported("Continuing a revert"));
+        let host = self.host_for_project(project_id);
+        if host.is_remote() {
+            return self.remote_repository(host, project_id, root_id, RepositoryOp::ContinueRevert);
         }
         self.inner.engine.git_continue_revert(project_id, root_id)
     }
 
     pub fn git_abort_sequence(&self, project_id: &str, root_id: &str) -> AppResult<()> {
-        if self.host_for_project(project_id).is_remote() {
-            return Err(remote_unsupported("Aborting a Git sequence"));
+        let host = self.host_for_project(project_id);
+        if host.is_remote() {
+            return self.remote_repository(host, project_id, root_id, RepositoryOp::AbortSequence);
         }
         self.inner.engine.git_abort_sequence(project_id, root_id)
     }
@@ -273,8 +315,17 @@ impl BackendRuntime {
         branch: &str,
         folder: &str,
     ) -> AppResult<()> {
-        if self.host_for_project(project_id).is_remote() {
-            return Err(remote_unsupported("Creating worktrees"));
+        let host = self.host_for_project(project_id);
+        if host.is_remote() {
+            return self.remote_repository(
+                host,
+                project_id,
+                root_id,
+                RepositoryOp::AddWorktree {
+                    branch: branch.to_owned(),
+                    folder: folder.to_owned(),
+                },
+            );
         }
         self.inner
             .engine
@@ -288,38 +339,78 @@ impl BackendRuntime {
         shown: &ProjectWorktree,
         users: &WorktreeUsers,
     ) -> AppResult<RemovedWorktree> {
-        if self.host_for_project(project_id).is_remote() {
-            return Err(remote_unsupported("Removing worktrees"));
+        let host = self.host_for_project(project_id);
+        if host.is_remote() {
+            let (shown, users) = (on_wire(&shown.to_engine())?, on_wire(users)?);
+            return self.remote_repository(
+                host,
+                project_id,
+                root_id,
+                RepositoryOp::RemoveWorktree { shown, users },
+            );
         }
         self.inner
             .engine
             .git_remove_worktree(project_id, root_id, &shown.to_engine(), users)
     }
 
-    pub fn unsaved_work_in_worktree(&self, shown: &ProjectWorktree) -> Option<String> {
-        self.inner
-            .engine
-            .unsaved_work_in_worktree(&shown.to_engine())
-    }
-
-    pub fn remove_empty_folder(&self, folder: &Path) -> RemovedWorktree {
-        self.inner.engine.remove_empty_folder(folder)
-    }
-
-    pub fn remove_project(&self, project_id: &str) -> AppResult<CleanupOutcome> {
-        if self.host_for_project(project_id).is_remote() {
-            return Err(remote_unsupported("Removing a project"));
+    pub fn unsaved_work_in_worktree(
+        &self,
+        project_id: &str,
+        root_id: &str,
+        shown: &ProjectWorktree,
+    ) -> AppResult<Option<String>> {
+        let host = self.host_for_project(project_id);
+        let shown = shown.to_engine();
+        if host.is_remote() {
+            let shown = on_wire(&shown)?;
+            return self.remote_repository(
+                host,
+                project_id,
+                root_id,
+                RepositoryOp::UnsavedWorktreeWork { shown },
+            );
         }
-        self.inner.engine.remove_project(project_id)
+        Ok(self.inner.engine.unsaved_work_in_worktree(&shown))
+    }
+
+    pub fn remove_empty_folder(
+        &self,
+        project_id: &str,
+        root_id: &str,
+        folder: &Path,
+    ) -> AppResult<RemovedWorktree> {
+        let host = self.host_for_project(project_id);
+        if host.is_remote() {
+            let folder = folder.to_string_lossy().into_owned();
+            return self.remote_repository(
+                host,
+                project_id,
+                root_id,
+                RepositoryOp::RemoveEmptyFolder { folder },
+            );
+        }
+        Ok(self.inner.engine.remove_empty_folder(folder))
     }
 
     pub fn refuse_worktree_in_use(
         &self,
+        project_id: &str,
+        root_id: &str,
         shown: &ProjectWorktree,
         users: &WorktreeUsers,
     ) -> AppResult<()> {
-        self.inner
-            .engine
-            .refuse_worktree_in_use(&shown.to_engine(), users)
+        let host = self.host_for_project(project_id);
+        let shown = shown.to_engine();
+        if host.is_remote() {
+            let (shown, users) = (on_wire(&shown)?, on_wire(users)?);
+            return self.remote_repository(
+                host,
+                project_id,
+                root_id,
+                RepositoryOp::CheckWorktreeIsFree { shown, users },
+            );
+        }
+        self.inner.engine.refuse_worktree_in_use(&shown, users)
     }
 }
