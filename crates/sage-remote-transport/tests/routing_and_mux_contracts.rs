@@ -424,6 +424,7 @@ impl TransportConnector for WakeBackoffConnector {
                 // Drop server immediately to trigger handshake backoff sleep before retry.
                 drop(server_io);
             } else {
+                tokio::time::sleep(Duration::from_millis(50)).await;
                 let (mut sr, mut sw) = tokio::io::split(server_io);
                 tokio::spawn(async move {
                     let mut asm = FramePartAssembler::default();
@@ -487,12 +488,13 @@ fn check_connection_interrupts_handshake_backoff_and_reconnects_immediately() {
         let entered_backoff = Instant::now();
         while !matches!(
             sess.connection_state(),
-            HostConnectionState::Reconnecting { .. }
+            HostConnectionState::Reconnecting { next_retry_ms, .. } if next_retry_ms > 0
         ) {
             assert!(entered_backoff.elapsed() < Duration::from_secs(2));
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         let wake_at = Instant::now();
+        let mut is_trying = false;
         sess.check_connection();
         while !matches!(
             sess.connection_state(),
@@ -502,8 +504,16 @@ fn check_connection_interrupts_handshake_backoff_and_reconnects_immediately() {
                 wake_at.elapsed() < Duration::from_millis(500),
                 "check_connection failed to interrupt >=1s backoff sleep"
             );
+            is_trying |= matches!(
+                sess.connection_state(),
+                HostConnectionState::Reconnecting {
+                    next_retry_ms: 0,
+                    ..
+                }
+            );
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
+        assert!(is_trying, "no pause is named while it is trying");
         sess.shutdown();
     });
 }

@@ -31,6 +31,7 @@ use crate::state::WorkbenchState;
 use crate::ui::toast;
 
 const NO_CODE_ACTIONS: &str = "No code actions here.";
+const NO_LANGUAGE_SERVER: &str = "No code actions: no language server is ready for this file.";
 const CODE_ACTIONS_FAILED: &str = "Code actions didn't load. Try again.";
 
 pub(crate) fn attach_lsp_providers(
@@ -291,14 +292,17 @@ impl CodeActionProvider for SageLspProvider {
         _: &mut Window,
         cx: &mut App,
     ) -> Task<Result<Vec<CodeAction>>> {
-        let state = self.1.clone();
+        let (state, tab) = (self.1.clone(), self.0.clone());
+        let is_too_large = st.read(cx).text().len() > LSP_MAX_FILE_BYTES;
         let found = self.find_code_actions(&st, r, cx);
         cx.spawn(async move |cx| {
             let found = found.await;
             let answer = match &found {
-                Ok(Some(actions)) if actions.is_empty() => Some((NO_CODE_ACTIONS, false)),
-                Ok(Some(_)) => None,
-                Ok(None) | Err(_) => Some((CODE_ACTIONS_FAILED, true)),
+                _ if !tab.ok() => None,
+                Ok(Some(actions)) if !actions.is_empty() => None,
+                Ok(None) if !is_too_large => Some((NO_LANGUAGE_SERVER, false)),
+                Ok(_) => Some((NO_CODE_ACTIONS, false)),
+                Err(_) => Some((CODE_ACTIONS_FAILED, true)),
             };
             if let Some(((words, is_error), state)) = answer.zip(state.upgrade()) {
                 cx.update(|cx| toast(&state, words, is_error, cx));
