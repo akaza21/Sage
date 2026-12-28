@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::Context;
-use sage_host_protocol::id::{HostId, RemotePath};
+use sage_host_protocol::id::HostId;
 
 use super::{MAX_TOASTS, WorkbenchState};
 
@@ -14,10 +14,9 @@ const MAX_MESSAGES: usize = 50;
 #[derive(Debug, Clone)]
 pub enum MessageAction {
     Cancel(Arc<AtomicBool>),
-    OpenFolder(PathBuf),
-    OpenRemoteFolder(HostId, RemotePath),
-    OpenWorktree(PathBuf),
-    StartThreadIn(PathBuf),
+    OpenFolder(HostId, PathBuf),
+    OpenWorktree(HostId, PathBuf),
+    StartThreadIn(HostId, PathBuf),
     OpenChat { project_id: String, chat_id: String },
 }
 
@@ -135,11 +134,16 @@ impl WorkbenchState {
         self.change_message(id, |message| message.action = Some(action.clone()));
     }
 
-    pub(crate) fn offer_new_worktree(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+    pub(crate) fn offer_new_worktree(
+        &mut self,
+        host_id: HostId,
+        folder: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
         let name = folder.file_name().unwrap_or(folder.as_os_str());
         let words = format!("Worktree “{}” is ready.", name.to_string_lossy());
         let id = self.add_message(words, false, false);
-        self.set_message_action(id, MessageAction::OpenWorktree(folder));
+        self.set_message_action(id, MessageAction::OpenWorktree(host_id, folder));
         cx.notify();
     }
 
@@ -167,19 +171,14 @@ impl WorkbenchState {
                 });
                 cx.notify();
             }
-            MessageAction::OpenFolder(folder) | MessageAction::OpenWorktree(folder) => {
+            MessageAction::OpenFolder(host_id, folder)
+            | MessageAction::OpenWorktree(host_id, folder) => {
                 self.forget_message(id, cx);
-                self.open_new_folder(folder, cx);
+                self.open_folder_on(*host_id, folder, false, cx);
             }
-            MessageAction::OpenRemoteFolder(host_id, folder) => {
+            MessageAction::StartThreadIn(host_id, folder) => {
                 self.forget_message(id, cx);
-                self.open_remote_folder_path(*host_id, folder.clone(), cx);
-            }
-            MessageAction::StartThreadIn(folder) => {
-                self.forget_message(id, cx);
-                if let Some(project_id) = self.open_new_folder(folder, cx) {
-                    self.create_chat_in_project(&project_id, cx);
-                }
+                self.open_folder_on(*host_id, folder, true, cx);
             }
             MessageAction::OpenChat {
                 project_id,

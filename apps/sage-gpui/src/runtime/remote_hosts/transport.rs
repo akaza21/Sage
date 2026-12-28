@@ -11,6 +11,7 @@ use sage_acp_store::ListedThread;
 use sage_core::error::AppError;
 pub(crate) use sage_core::sync::lock;
 use sage_host_protocol::event::{HostEvent, HostEventEnvelope};
+use sage_host_protocol::frame::CONNECTION_LOST;
 use sage_host_protocol::id::{HostId, HostInstanceId, RemoteArch, RemoteOsKind, RemotePath};
 use sage_host_protocol::route::{BootstrapStage, HostConnectError, HostConnectionState, RouteKind};
 use sage_host_protocol::rpc::{HostRpcError, HostStatusResponse};
@@ -31,7 +32,7 @@ use sage_remote_transport::tailscale_transport::{
     CredentialStore, TailscaleWssTransport, TlsClientOptions, cred_store_dir,
 };
 use sage_workbench_store::{RemoteHostArch, RemoteHostOsKind, RemoteHostRoute, SettingsStore};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, oneshot};
 use tokio::task::AbortHandle;
 use uuid::Uuid;
 
@@ -70,17 +71,24 @@ pub(crate) type RemoteRootPathsCache = HashMap<(HostInstanceId, String), Vec<(St
 pub(crate) type RemoteRepoSnapshotsCache =
     HashMap<(HostInstanceId, String), Arc<sage_repo_state::ProjectRepoSnapshot>>;
 
+#[derive(Clone)]
+pub(crate) struct RemoteChatAccess {
+    pub(crate) mode: Option<SessionAccessMode>,
+    pub(crate) binding_id: Option<String>,
+}
+
 pub(crate) struct RemoteHostClientState {
     pub(crate) client_id: String,
     pub(crate) sessions: Mutex<HashMap<String, Arc<ActiveRemoteSession>>>,
     pub(crate) by_instance: Mutex<HashMap<HostInstanceId, Arc<ActiveRemoteSession>>>,
     pub(crate) transient: Mutex<HashMap<String, HostConnectionState>>,
+    pub(crate) connecting: Mutex<HashMap<String, (Uuid, oneshot::Sender<()>)>>,
     pub(crate) root_paths_cache: Mutex<RemoteRootPathsCache>,
     pub(crate) repo_snapshots: Mutex<RemoteRepoSnapshotsCache>,
     pub(crate) project_hosts: Mutex<HashMap<String, HostInstanceId>>,
     pub(crate) refreshing_repos: Mutex<HashSet<(HostInstanceId, String)>>,
     pub(crate) sign_in: Arc<SignInDesk>,
-    pub(crate) access_modes: Mutex<HashMap<String, SessionAccessMode>>,
+    pub(crate) chat_access: Mutex<HashMap<String, RemoteChatAccess>>,
     pub(crate) threads_to_keep: Mutex<HashMap<HostInstanceId, Vec<ListedThread>>>,
     pub(crate) keeping_threads: Mutex<()>,
     pub(crate) unsaved_copies: RemoteCopies,
@@ -93,12 +101,13 @@ impl RemoteHostClientState {
             sessions: Mutex::new(HashMap::new()),
             by_instance: Mutex::new(HashMap::new()),
             transient: Mutex::new(HashMap::new()),
+            connecting: Mutex::default(),
             root_paths_cache: Mutex::new(HashMap::new()),
             repo_snapshots: Mutex::new(HashMap::new()),
             project_hosts: Mutex::new(HashMap::new()),
             refreshing_repos: Mutex::new(HashSet::new()),
             sign_in: SignInDesk::new(events),
-            access_modes: Mutex::new(HashMap::new()),
+            chat_access: Mutex::new(HashMap::new()),
             threads_to_keep: Mutex::new(HashMap::new()),
             keeping_threads: Mutex::new(()),
             unsaved_copies: RemoteCopies::default(),
@@ -333,6 +342,10 @@ pub(crate) const NOT_CONNECTED: &str =
 
 pub(crate) fn map_rpc_err(err: HostRpcError) -> AppError {
     AppError::InvalidRequest(match err {
+        HostRpcError::Disconnected { message } if message == CONNECTION_LOST => {
+            "The connection was cut before the remote computer answered. Check if it did what you asked, then try again."
+                .into()
+        }
         HostRpcError::Disconnected { .. } => NOT_CONNECTED.into(),
         HostRpcError::Timeout { .. } => {
             "The remote computer did not answer in time. Check if it did what you asked, then try again."

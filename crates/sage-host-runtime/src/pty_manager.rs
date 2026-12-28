@@ -1,6 +1,7 @@
 //! Credit-bounded remote PTY session registry, replay ring buffer, and orphan reaping.
 
 use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -108,6 +109,7 @@ impl Drop for PtyAttachmentGuard {
 pub(crate) struct RemotePtyEntry {
     pub(crate) scope: TerminalScope,
     pub(crate) handle: TerminalHandle,
+    pub(crate) folder: Option<PathBuf>,
     pub(crate) authority: Arc<dyn TerminalAuthority + Send + Sync>,
     pub(crate) credit: Arc<AtomicU64>,
     pub(crate) credit_notify: Arc<Notify>,
@@ -248,6 +250,14 @@ impl TerminalStreamManager {
         }
         entry.credit_notify.notify_one();
         Ok(())
+    }
+
+    pub(crate) fn open_folders(&self) -> Vec<PathBuf> {
+        let guard = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        let open = guard
+            .values()
+            .filter(|entry| !entry.closed.load(Ordering::Acquire));
+        open.filter_map(|entry| entry.folder.clone()).collect()
     }
 
     pub(crate) fn active_count(&self) -> u32 {

@@ -87,7 +87,7 @@ impl WorkbenchState {
         self.sync_selected_harness_and_model(preferred);
         let next_project_id = self.active_project.as_ref().map(|p| p.id.clone());
         let same_project = prev_project.is_some() && prev_project == next_project_id;
-        if !same_project {
+        if !same_project || !self.shows_folder_of(next_project_id.as_deref()) {
             if is_local {
                 self.runtime.sync_active_project_to_acp();
             }

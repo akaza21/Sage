@@ -56,8 +56,10 @@ impl SignInDialog {
             self.focus_before = window.focused(cx);
         }
         self.question = next;
-        self.answer
-            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.answer.update(cx, |input, cx| {
+            input.set_value("", window, cx);
+            input.set_masked(true, window, cx);
+        });
         if self.is_open() {
             window.focus(&self.answer.focus_handle(cx), cx);
         } else if let Some(before) = self.focus_before.take() {
@@ -94,7 +96,12 @@ impl SignInDialog {
         };
         let field = div()
             .mt(px(4.0))
-            .child(Input::new(&self.answer).small().mask_toggle())
+            .child(
+                Input::new(&self.answer)
+                    .aria_label(question.words.clone())
+                    .small()
+                    .mask_toggle(),
+            )
             .into_any_element();
         let card = Dialog {
             id: "sign-in-dialog",

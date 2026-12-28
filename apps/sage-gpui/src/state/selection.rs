@@ -130,6 +130,7 @@ impl WorkbenchState {
                     .or(own.and_then(|it| it.harness_id));
             }
             self.adopt_reported_model(chat_id);
+            self.adopt_remote_access(chat_id);
             return;
         }
         let seeded = self
@@ -228,16 +229,23 @@ impl WorkbenchState {
     }
 
     fn selection_from_saved_draft(&self, chat_id: &str) -> Option<ChatComposerSelection> {
-        let saved = self.runtime.settings().chat_draft_access(chat_id);
-        let saved = saved.ok().flatten()?;
-        let harness_id = resolve_harness_id_for_binding(&self.harnesses, &saved.binding_id)?;
+        let host_id = self.host_id_for_chat(chat_id);
+        let (binding_id, mode) = if host_id.is_remote() {
+            let saved = self.runtime.remote_chat_access(chat_id)?;
+            (saved.binding_id?, saved.mode?)
+        } else {
+            let saved = self.runtime.settings().chat_draft_access(chat_id);
+            let saved = saved.ok().flatten()?;
+            (saved.binding_id, saved.mode)
+        };
+        let harness_id = resolve_harness_id_for_binding(self.harnesses_on(host_id), &binding_id)?;
         let model_id = ModelOption::launched(self.cached_models_for_harness(&harness_id), None)
             .map(|m| m.id.clone());
         Some(ChatComposerSelection {
             harness_id: Some(harness_id),
             model_id,
             effort: None,
-            access_mode: Some(saved.mode),
+            access_mode: Some(mode),
             access_before_plan: None,
         })
     }
@@ -316,9 +324,10 @@ impl WorkbenchState {
             ModelOption::launched(self.cached_models_for_harness(&harness_id), None)
                 .map(|m| m.id.clone());
         let had_mode = prev_sel.access_mode.is_some()
-            || self
-                .harness_for_chat(chat_key)
-                .is_some_and(|h| !h.access_modes.is_empty());
+            || !self.is_remote_access_unknown(chat_key)
+                && self
+                    .harness_for_chat(chat_key)
+                    .is_some_and(|h| !h.access_modes.is_empty());
         let (next_access, notice) = if same_harness {
             (prev_sel.access_mode, None)
         } else if had_mode {
@@ -336,7 +345,9 @@ impl WorkbenchState {
         };
         self.insert_chat_selection(chat_key.to_owned(), sel);
         if let Some(next_mode) = next_access {
-            self.push_live_chat_access_mode(chat_key, Some(harness_id.as_str()), next_mode, cx);
+            let before = prev_sel.access_mode;
+            let agent = Some(harness_id.as_str());
+            self.push_live_chat_access_mode(chat_key, agent, next_mode, before, cx);
         }
         if self.active_chat_id.as_deref().unwrap_or(DRAFT_CHAT_KEY) == chat_key {
             self.selected_harness_id = Some(harness_id.clone());

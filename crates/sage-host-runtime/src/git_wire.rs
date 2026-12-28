@@ -265,7 +265,7 @@ pub(crate) fn handle_git_op(
             root_id,
         } => {
             let worktrees = engine
-                .git_worktrees(&project_id, &root_id, std::slice::from_ref(&project_id))
+                .worktrees_of_every_project(&project_id, &root_id)
                 .map_err(map_app_error)?;
             let worktrees_json = worktrees.iter().map(serde_json::to_value);
             let worktrees_json = worktrees_json.collect::<Result<_, _>>().map_err(|error| {

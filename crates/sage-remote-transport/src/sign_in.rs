@@ -14,30 +14,28 @@ use crate::TransportError;
 use crate::askpass::{AskpassBroker, AskpassPromptHandler};
 
 pub type Secret = Zeroizing<String>;
+/// Answers that outlive one try, so that a reconnect does not ask again.
+pub type KnownAnswers = Arc<Mutex<HashMap<String, Secret>>>;
 
 const QUESTION_LIMIT: Duration = Duration::from_secs(120);
 
 pub struct SignInPrompts {
     ask: AskpassPromptHandler,
-    answers: Mutex<HashMap<String, Zeroizing<String>>>,
+    answers: KnownAnswers,
     open: watch::Sender<usize>,
     took_time: AtomicBool,
     cancelled: AtomicBool,
 }
 
 impl SignInPrompts {
-    pub fn new(ask: AskpassPromptHandler) -> Arc<Self> {
+    pub fn new(ask: AskpassPromptHandler, answers: KnownAnswers) -> Arc<Self> {
         Arc::new(Self {
             ask,
-            answers: Mutex::default(),
+            answers,
             open: watch::Sender::new(0),
             took_time: AtomicBool::new(false),
             cancelled: AtomicBool::new(false),
         })
-    }
-
-    pub(crate) fn start_over(&self) {
-        self.cancelled.store(false, Ordering::Release);
     }
 
     fn is_cancelled(&self) -> bool {
@@ -48,7 +46,7 @@ impl SignInPrompts {
         self.known().clear();
     }
 
-    pub(crate) async fn broker(self: &Arc<Self>) -> Result<AskpassBroker, TransportError> {
+    pub async fn broker(self: &Arc<Self>) -> Result<AskpassBroker, TransportError> {
         let prompts = Arc::clone(self);
         let answered = Arc::new(Mutex::new(HashSet::new()));
         AskpassBroker::bind(Arc::new(move |prompt| {
@@ -78,9 +76,10 @@ impl SignInPrompts {
         let answer = answer.ok().flatten();
         drop(open);
         match &answer {
-            Some(secret) => {
+            Some(secret) if stays_the_same(&prompt) => {
                 self.known().insert(prompt, secret.clone());
             }
+            Some(_) => {}
             None => self.cancelled.store(true, Ordering::Release),
         }
         answer
@@ -93,6 +92,15 @@ impl SignInPrompts {
     fn known(&self) -> MutexGuard<'_, HashMap<String, Zeroizing<String>>> {
         lock(&self.answers)
     }
+}
+
+fn stays_the_same(prompt: &str) -> bool {
+    let prompt = prompt.to_ascii_lowercase();
+    let is_used_once = ["one-time", "one time", "otp", "code"];
+    ["password", "passphrase", "pin for"]
+        .iter()
+        .any(|word| prompt.contains(word))
+        && !is_used_once.iter().any(|word| prompt.contains(word))
 }
 
 struct OpenPrompt<'a>(&'a SignInPrompts);

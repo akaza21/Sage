@@ -1127,7 +1127,7 @@ fn a_repository_is_cloned_from_the_welcome_page_and_opened(cx: &mut TestAppConte
     wait_until(&mut vcx, "asked to open the clone", |vcx| {
         state.read_with(vcx, |s, _| {
             let mut asked = s.toasts.iter();
-            asked.any(|toast| matches!(toast.action, Some(MessageAction::OpenFolder(_))))
+            asked.any(|toast| matches!(toast.action, Some(MessageAction::OpenFolder(..))))
         })
     });
     assert!(into.join("api/.git").is_dir());

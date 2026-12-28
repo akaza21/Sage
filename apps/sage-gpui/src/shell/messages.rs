@@ -63,14 +63,12 @@ pub(super) fn message_card(
     let buttons = message.action.map(|action| {
         let (run, other) = match &action {
             MessageAction::Cancel(_) => ("Cancel", None),
-            MessageAction::OpenFolder(_) | MessageAction::OpenRemoteFolder(_, _) => {
-                ("Open", Some(("Not Now", None)))
-            }
-            MessageAction::OpenWorktree(folder) => {
-                let start = MessageAction::StartThreadIn(folder.clone());
+            MessageAction::OpenFolder(..) => ("Open", Some(("Not Now", None))),
+            MessageAction::OpenWorktree(host_id, folder) => {
+                let start = MessageAction::StartThreadIn(*host_id, folder.clone());
                 ("Open Worktree", Some(("New Thread There", Some(start))))
             }
-            MessageAction::StartThreadIn(_) => ("New Thread There", None),
+            MessageAction::StartThreadIn(..) => ("New Thread There", None),
             MessageAction::OpenChat { .. } => ("Open", None),
         };
         let is_main = other.is_some();

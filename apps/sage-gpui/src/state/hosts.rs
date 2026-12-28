@@ -36,6 +36,7 @@ pub struct HostRegistryState {
     pub open_add_host_form: bool,
     pub auto_connect_started: bool,
     pub sign_in_question: Option<SignInQuestion>,
+    pub first_connection: Option<(String, HostConnectionState)>,
     pub(in crate::state) connect_retries: HashMap<String, Task<()>>,
     pub remote_folder_picker: Option<super::RemoteFolderPickerRequest>,
     pub remote_clone_toasts: HashMap<String, (u64, String)>,
@@ -76,6 +77,7 @@ impl HostRegistryState {
             open_add_host_form: false,
             auto_connect_started: false,
             sign_in_question: runtime.sign_in_question(),
+            first_connection: None,
             connect_retries: HashMap::new(),
             remote_folder_picker: None,
             remote_clone_toasts: HashMap::new(),
@@ -194,7 +196,13 @@ impl WorkbenchState {
                 Some(HostConnectionState::Failed { .. })
             )
         });
-        let mut status_changed = false;
+        let first_connection = self.hosts.records.iter().find_map(|rec| {
+            let state = raw_states.get(&rec.host_id)?;
+            let is_first = HostInstanceId::parse(&rec.host_id).is_err() && state.is_connecting();
+            is_first.then(|| (rec.display_name.clone(), state.clone()))
+        });
+        let mut status_changed = self.hosts.first_connection != first_connection;
+        self.hosts.first_connection = first_connection;
         for rec in &self.hosts.records {
             if let Ok(iid) = HostInstanceId::parse(&rec.host_id) {
                 let next_status = raw_states

@@ -13,7 +13,7 @@ use std::time::Duration;
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::task::JoinHandle;
+use tokio::task::{JoinHandle, JoinSet};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -28,9 +28,8 @@ const MAX_ASKPASS_PROMPT_BYTES: u64 = 16 * 1024;
 const ASKPASS_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const ASKPASS_ANSWER_TIMEOUT: Duration = Duration::from_secs(130);
 
-pub type AskpassPromptHandler = Arc<
-    dyn Fn(String) -> Pin<Box<dyn Future<Output = Option<Zeroizing<String>>> + Send>> + Send + Sync,
->;
+pub type AskpassAnswer = Pin<Box<dyn Future<Output = Option<Zeroizing<String>>> + Send>>;
+pub type AskpassPromptHandler = Arc<dyn Fn(String) -> AskpassAnswer + Send + Sync>;
 
 pub struct AskpassBroker {
     addr: SocketAddr,
@@ -50,10 +49,12 @@ impl AskpassBroker {
         let token_digest: [u8; 32] = Sha256::digest(token.as_bytes()).into();
         let prompts = Arc::new(AtomicUsize::new(0));
         let task = tokio::spawn(async move {
+            let mut questions = JoinSet::new();
             while let Ok((stream, _)) = listener.accept().await {
+                while questions.try_join_next().is_some() {}
                 let handler_c = Arc::clone(&handler);
                 let prompts = Arc::clone(&prompts);
-                tokio::spawn(async move {
+                questions.spawn(async move {
                     let _ = handle_askpass_conn(stream, token_digest, &prompts, handler_c).await;
                 });
             }

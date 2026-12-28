@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use sage_core::sync::lock;
 use sage_host_protocol::event::SequencedHostEvent;
-use sage_host_protocol::frame::{HostCapabilities, MAX_IN_FLIGHT_RPCS, RpcLane, WireFrame};
+use sage_host_protocol::frame::{
+    CONNECTION_LOST, HostCapabilities, MAX_IN_FLIGHT_RPCS, RpcLane, WireFrame,
+};
 use sage_host_protocol::id::{HostId, HostInstanceId};
 use sage_host_protocol::route::HostConnectionState;
 use sage_host_protocol::rpc::{HostRequest, HostResponse, HostRpcError};
@@ -236,7 +238,7 @@ impl RemoteHostSession {
         }
         self.inner
             .disconnect_and_fail_in_flight(&HostRpcError::Disconnected {
-                message: "session shut down".into(),
+                message: CONNECTION_LOST.into(),
             });
     }
 }

@@ -310,3 +310,15 @@ pub enum HostConnectionState {
         error: HostConnectError,
     },
 }
+
+impl HostConnectionState {
+    pub const fn is_connecting(&self) -> bool {
+        matches!(
+            self,
+            Self::Connecting { .. }
+                | Self::Bootstrapping { .. }
+                | Self::Authenticating
+                | Self::Reconnecting { .. }
+        )
+    }
+}

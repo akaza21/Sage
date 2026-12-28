@@ -165,6 +165,7 @@ pub enum BackendEvent {
 pub enum RuntimeEvent {
     Host(HostEventEnvelope),
     ConnectionChanged,
+    ConnectingStep,
     SignInQuestionsChanged,
     Local(BackendEvent),
 }

@@ -268,7 +268,7 @@ impl Render for ProjectsPage {
             let message = format!("Could not load workspace: {error}");
             page_error("surface-projects-error", message, palette, move |cx| {
                 retry_state.update(cx, |state, cx| {
-                    state.reload_bootstrap();
+                    state.retry_bootstrap_for_active_host(cx);
                     cx.notify();
                 });
             })

@@ -5,8 +5,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use sage_core::sync::lock;
-use sage_host_protocol::route::{HostConnectError, HostConnectionState, SshTarget};
-use sage_remote_transport::sign_in::{Secret, SignInPrompts};
+use sage_host_protocol::route::SshTarget;
+use sage_remote_transport::askpass::AskpassAnswer;
+use sage_remote_transport::sign_in::{KnownAnswers, Secret, SignInPrompts};
 use tokio::sync::{broadcast, oneshot};
 
 use crate::runtime::{BackendRuntime, RuntimeEvent};
@@ -27,7 +28,7 @@ pub(crate) struct SignInDesk {
     open: Mutex<Vec<OpenQuestion>>,
     next_id: AtomicU64,
     events: broadcast::Sender<RuntimeEvent>,
-    prompts: Mutex<HashMap<SshTarget, Arc<SignInPrompts>>>,
+    answers: Mutex<HashMap<SshTarget, KnownAnswers>>,
 }
 
 impl SignInDesk {
@@ -36,7 +37,7 @@ impl SignInDesk {
             open: Mutex::default(),
             next_id: AtomicU64::new(1),
             events,
-            prompts: Mutex::default(),
+            answers: Mutex::default(),
         })
     }
 
@@ -45,20 +46,21 @@ impl SignInDesk {
         target: &SshTarget,
         computer: &str,
     ) -> Arc<SignInPrompts> {
-        let mut prompts = lock(&self.prompts);
-        let known = prompts.entry(target.clone()).or_insert_with(|| {
-            let desk = Arc::downgrade(self);
-            let computer = computer.to_owned();
-            SignInPrompts::new(Arc::new(move |words| {
-                let (desk, computer) = (desk.clone(), computer.clone());
-                Box::pin(async move { desk.upgrade()?.ask(computer, words).await })
-            }))
+        let known = lock(&self.answers)
+            .entry(target.clone())
+            .or_default()
+            .clone();
+        let desk = Arc::downgrade(self);
+        let computer = computer.to_owned();
+        let ask = Arc::new(move |words| -> AskpassAnswer {
+            let (desk, computer) = (desk.clone(), computer.clone());
+            Box::pin(async move { desk.upgrade()?.ask(computer, words).await })
         });
-        Arc::clone(known)
+        SignInPrompts::new(ask, known)
     }
 
     pub(crate) fn forget(&self, target: &SshTarget) {
-        lock(&self.prompts).remove(target);
+        lock(&self.answers).remove(target);
     }
 
     async fn ask(self: Arc<Self>, computer: String, words: String) -> Option<Secret> {
@@ -94,15 +96,6 @@ impl Drop for ShownQuestion<'_> {
 }
 
 impl BackendRuntime {
-    pub(crate) fn is_sign_in_cancelled(&self, host_id: &str) -> bool {
-        matches!(
-            self.host_connection_state(host_id),
-            HostConnectionState::Failed {
-                error: HostConnectError::SignInCancelled
-            }
-        )
-    }
-
     pub async fn ask_to_sign_in(&self, computer: String, words: String) -> Option<Secret> {
         let desk = Arc::clone(&self.inner.remote_hosts.sign_in);
         desk.ask(computer, words).await

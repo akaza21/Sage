@@ -64,6 +64,10 @@ impl WorkbenchState {
                     }
                     redraw = true;
                 }
+                RuntimeEvent::ConnectingStep => {
+                    self.refresh_host_registry();
+                    redraw = true;
+                }
                 RuntimeEvent::SignInQuestionsChanged => self.show_sign_in_question(cx),
                 RuntimeEvent::Local(backend_ev) => {
                     if self.is_writing_in_hidden_chat(&backend_ev) {
@@ -80,6 +84,9 @@ impl WorkbenchState {
                         ))
                     {
                         continue;
+                    }
+                    if matches!(backend_ev, BackendEvent::Resync) {
+                        self.show_sign_in_question(cx);
                     }
                     redraw |= !matches!(backend_ev, BackendEvent::OpenRequestsChanged);
                     self.apply_backend_event(backend_ev, cx);

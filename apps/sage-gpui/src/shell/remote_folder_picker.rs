@@ -162,7 +162,7 @@ impl RemoteFolderPickerView {
             s.close_overlay(cx);
             match req.purpose {
                 RemoteFolderPickerPurpose::OpenProject => {
-                    s.open_remote_folder_path(req.host_id, chosen, cx);
+                    s.open_remote_folder_path(req.host_id, chosen, false, cx);
                 }
                 RemoteFolderPickerPurpose::AddProjectRoot { project_id } => {
                     s.add_remote_project_root(req.host_id, project_id, chosen, cx);

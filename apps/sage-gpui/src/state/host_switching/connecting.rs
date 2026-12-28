@@ -4,9 +4,10 @@ use std::time::Duration;
 
 use gpui::Context;
 use sage_host_protocol::id::{HostId, HostInstanceId};
-use sage_host_protocol::route::HostConnectionState;
+use sage_host_protocol::route::{HostConnectError, HostConnectionState};
 use sage_workbench_store::RemoteHostRecord;
 
+use crate::runtime::friendly_connect_error;
 use crate::state::WorkbenchState;
 
 const FIRST_RETRY_PAUSE: Duration = Duration::from_secs(5);
@@ -56,7 +57,8 @@ impl WorkbenchState {
             let _ = this.update(cx, |s, cx| {
                 s.refresh_host_registry();
                 match res {
-                    Ok(rec) => {
+                    Ok(None) => {}
+                    Ok(Some(rec)) => {
                         if let Ok(iid) = HostInstanceId::parse(&rec.host_id) {
                             if switch_on_connect {
                                 s.switch_host(HostId::Remote(iid), cx);
@@ -66,14 +68,14 @@ impl WorkbenchState {
                         }
                     }
                     Err(_) if s.is_connected_key(&host_key) => {}
-                    Err(_) if s.runtime.is_sign_in_cancelled(&host_key) => {
+                    Err(HostConnectError::SignInCancelled) => {
                         if s.is_active_key(&host_key) {
                             s.bootstrap_error = Some(format!("Not signed in to {display_name}."));
                             s.bootstrap_loaded = true;
                         }
                     }
-                    Err(err) => {
-                        let friendly = crate::runtime::friendly_connect_error(&display_name, &err);
+                    Err(error) => {
+                        let friendly = friendly_connect_error(&display_name, &error.to_string());
                         if s.is_active_key(&host_key) {
                             s.bootstrap_error = Some(friendly.clone());
                             s.bootstrap_loaded = true;

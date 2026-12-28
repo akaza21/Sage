@@ -2,7 +2,7 @@
 //! discovery contracts (Section 8.3 #11-#13 + mux/discovery invariants).
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use sage_host_protocol::codec::FramePartAssembler;
@@ -14,7 +14,9 @@ use sage_host_protocol::route::{HostConnectError, HostConnectionState, RouteKind
 use sage_host_protocol::rpc::{HostRequest, HostResponse, HostRpcError};
 use sage_host_runtime::backend::HostBackend;
 use sage_remote_transport::TransportError;
-use sage_remote_transport::askpass::{ASKPASS_ADDR_ENV, ASKPASS_TOKEN_ENV, AskpassBroker};
+use sage_remote_transport::askpass::{
+    ASKPASS_ADDR_ENV, ASKPASS_TOKEN_ENV, AskpassAnswer, AskpassBroker,
+};
 use sage_remote_transport::host_manager::{HandshakeHostInfo, HostManager};
 use sage_remote_transport::route_manager::{
     RouteDialFuture, RouteDialer, RouteSelector, UPGRADE_HYSTERESIS, UpgradeHysteresis,
@@ -23,6 +25,7 @@ use sage_remote_transport::session_mux::{RemoteHostSession, SessionConfig};
 use sage_remote_transport::session_wire::{
     LengthPrefixedReader, LengthPrefixedWriter, TransportConnector, WireTransportStream,
 };
+use sage_remote_transport::sign_in::{KnownAnswers, SignInPrompts};
 use sage_remote_transport::ssh_config::parse_ssh_config_hosts;
 use sage_remote_transport::ssh_transport::{read_ssh_wire_frame, write_ssh_wire_frame};
 use sage_remote_transport::tailscale_discovery::{
@@ -324,6 +327,56 @@ fn session_mux_enforces_64_in_flight_cap_askpass_token_and_config_discovery_caps
             let mut resp = String::new();
             let _ = stream.read_to_string(&mut resp).await;
             assert_eq!(resp.trim(), answer);
+        }
+
+        // A question ends with its `ssh`, spoils no later try, and only lasting answers are kept.
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let answers = KnownAnswers::default();
+        let sign_in = |answer: Option<&'static str>| {
+            let asked = Arc::clone(&asked);
+            let ask = Arc::new(move |words| -> AskpassAnswer {
+                asked.lock().unwrap().push(words);
+                Box::pin(async move {
+                    match answer {
+                        Some(answer) => Some(Zeroizing::new(answer.to_owned())),
+                        None => std::future::pending().await,
+                    }
+                })
+            });
+            SignInPrompts::new(ask, KnownAnswers::clone(&answers))
+        };
+        let question = |addr, token: &str, words: &str| {
+            let sent = format!("{token}\n{words}");
+            async move {
+                let mut stream = TcpStream::connect(addr).await.unwrap();
+                stream.write_all(sent.as_bytes()).await.unwrap();
+                stream.shutdown().await.unwrap();
+                let mut answer = String::new();
+                let _ = stream.read_to_string(&mut answer).await;
+                answer.trim().to_owned()
+            }
+        };
+        let waiting = sign_in(None).broker().await.unwrap();
+        let unanswered = question(waiting.addr(), waiting.token(), "me@box's password:");
+        let unanswered = tokio::spawn(unanswered);
+        while asked.lock().unwrap().is_empty() {
+            tokio::task::yield_now().await;
+        }
+        drop(waiting);
+        assert_eq!(
+            unanswered.await.unwrap(),
+            "",
+            "the question ends with its ssh"
+        );
+        for (words, times) in [("me@box's password:", 2), ("Verification code:", 2)] {
+            for _ in 0..2 {
+                let prompts = sign_in(Some("typed"));
+                let broker = prompts.broker().await.unwrap();
+                let answer = question(broker.addr(), broker.token(), words).await;
+                assert_eq!(answer, "typed");
+            }
+            let asked = asked.lock().unwrap();
+            assert_eq!(asked.iter().filter(|q| *q == words).count(), times);
         }
     });
 

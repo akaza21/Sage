@@ -7,7 +7,8 @@ use futures_util::{
     stream::{SplitSink, SplitStream},
 };
 use sage_host_protocol::codec::{
-    FramePartAssembler, decode_frame_bytes, split_frame_parts, validate_frame_len,
+    CodecError, FramePartAssembler, decode_frame_bytes, encode_frame, split_frame_parts,
+    validate_frame_len,
 };
 use sage_host_protocol::frame::{
     MAX_UPLOAD_FRAME_BYTES, PING_TIMEOUT_MS, SOCKET_FRAME_PART_BYTES, WireFrame,
@@ -15,7 +16,7 @@ use sage_host_protocol::frame::{
 use tokio::io::{AsyncRead, AsyncWrite, ReadHalf, WriteHalf};
 use tokio_tungstenite::{WebSocketStream, tungstenite::Message};
 
-use crate::ipc::{LocalStream, read_wire_frame, write_wire_frame};
+use crate::ipc::{LocalStream, read_wire_frame, write_encoded};
 
 const CLIENT_READ_TIMEOUT: Duration = Duration::from_millis(PING_TIMEOUT_MS * 2);
 const CLIENT_WRITE_TIMEOUT: Duration = Duration::from_secs(15);
@@ -58,22 +59,18 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> ClientWriter<S> {
         frame: &WireFrame,
         allow_48k: bool,
     ) -> Result<(), WriteFrameError> {
-        let serialized_len = serde_json::to_vec(frame)
-            .map_err(|_| WriteFrameError::Transport)?
-            .len();
-        let max_bytes = frame.max_frame_bytes();
-        if serialized_len > max_bytes {
-            return Err(WriteFrameError::FrameTooLarge {
-                len: serialized_len,
-                max_bytes,
-            });
-        }
+        let json = encode_frame(frame).map_err(|error| match error {
+            CodecError::FrameTooLarge { len, max_bytes } => {
+                WriteFrameError::FrameTooLarge { len, max_bytes }
+            }
+            _ => WriteFrameError::Transport,
+        })?;
         let fut = async {
             match self {
-                Self::Local(w) => write_wire_frame(w, frame, allow_48k)
+                Self::Local(w) => write_encoded(w, &json, allow_48k)
                     .await
                     .map_err(|_| WriteFrameError::Transport),
-                Self::Ws(ws) => write_ws_frame(ws, frame, allow_48k)
+                Self::Ws(ws) => write_ws_frame(ws, json, allow_48k)
                     .await
                     .map_err(|_| WriteFrameError::Transport),
             }
@@ -120,13 +117,9 @@ async fn read_ws_frame<
 
 async fn write_ws_frame<S: futures_util::Sink<Message> + Unpin>(
     ws: &mut S,
-    frame: &WireFrame,
+    json: String,
     allow_48k_parts: bool,
 ) -> Result<(), ()> {
-    let json = serde_json::to_string(frame).map_err(|_| ())?;
-    if json.len() > frame.max_frame_bytes() {
-        return Err(());
-    }
     if allow_48k_parts && json.len() > SOCKET_FRAME_PART_BYTES {
         let parts = split_frame_parts(&json).map_err(|_| ())?;
         for part in parts {

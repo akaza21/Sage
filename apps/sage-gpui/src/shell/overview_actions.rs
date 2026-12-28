@@ -32,7 +32,9 @@ pub(crate) fn refresh_overview_terminals(state: &Entity<WorkbenchState>, cx: &mu
             let list = cx.background_spawn(async move { runtime.list_background_terminals(owner) });
             let list = list.await;
             this.update(cx, |state, cx| {
-                if state.active_chat_id.as_ref() == Some(&chat_id) {
+                if state.active_chat_id.as_ref() == Some(&chat_id)
+                    && let Some(list) = list
+                {
                     state.overview_terminals = list;
                     state.overview_terminals_chat_id = Some(chat_id);
                     cx.notify();

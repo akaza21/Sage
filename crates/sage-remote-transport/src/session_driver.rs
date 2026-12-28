@@ -8,8 +8,8 @@ use sage_core::sync::lock;
 use sage_host_protocol::codec::{CodecError, FramePartAssembler};
 use sage_host_protocol::event::HostEvent;
 use sage_host_protocol::frame::{
-    ClientCapabilities, MAX_UPLOAD_FRAME_BYTES, PING_TIMEOUT_MS, PROTOCOL_VERSION, RpcLane,
-    WireFrame, too_large_to_send,
+    CONNECTION_LOST, ClientCapabilities, MAX_UPLOAD_FRAME_BYTES, PING_TIMEOUT_MS, PROTOCOL_VERSION,
+    RpcLane, WireFrame, too_large_to_send,
 };
 use sage_host_protocol::route::{HostConnectError, HostConnectionState};
 use sage_host_protocol::rpc::HostRpcError;
@@ -392,7 +392,7 @@ async fn drive_active_connection(
         next_retry_ms: 0,
     });
     inner.disconnect_and_fail_in_flight(&HostRpcError::Disconnected {
-        message: "remote host connection lost".into(),
+        message: CONNECTION_LOST.into(),
     });
 }
 

@@ -2,6 +2,7 @@
 
 use gpui::{AppContext as _, Context};
 use sage_acp_protocol::access_mode::SessionAccessMode;
+use sage_acp_service::access_rank;
 use sage_core::error::AppResult;
 use sage_host_protocol::id::HostId;
 
@@ -13,9 +14,45 @@ pub(super) struct AccessChange {
     pub(super) project_id: String,
     pub(super) binding_id: Option<String>,
     pub(super) mode: SessionAccessMode,
+    pub(super) before: Option<SessionAccessMode>,
 }
 
 impl WorkbenchState {
+    pub(in crate::state) fn is_remote_access_unknown(&self, chat_id: &str) -> bool {
+        self.host_id_for_chat(chat_id).is_remote()
+            && (self.chat_selections.get(chat_id)).is_none_or(|it| it.access_mode.is_none())
+            && self.runtime.remote_chat_access(chat_id).is_none()
+            && !self.chat_pages.contains_key(chat_id)
+    }
+
+    pub(in crate::state) fn refuse_unknown_access(
+        &mut self,
+        chat_id: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        if !self.is_remote_access_unknown(chat_id) {
+            return Ok(());
+        }
+        let message = "This chat is still loading. Send again in a moment.";
+        self.reject_draft_toast(message, cx);
+        Err(message.to_owned())
+    }
+
+    pub(in crate::state) fn adopt_remote_access(&mut self, chat_id: &str) {
+        let known = self.runtime.remote_chat_access(chat_id);
+        if let Some(mode) = known.and_then(|access| access.mode)
+            && self.host_id_for_chat(chat_id).is_remote()
+            && !self.access_memory.saving.contains_key(chat_id)
+            && let Some(selection) = self.chat_selections.get_mut(chat_id)
+            && selection.access_mode.is_none()
+        {
+            selection.access_mode = Some(mode);
+            if self.active_chat_id.as_deref() == Some(chat_id) {
+                self.selected_access_mode = Some(mode);
+            }
+        }
+    }
+
     pub(super) fn save_remote_access(
         &mut self,
         chat_id: &str,
@@ -57,7 +94,11 @@ impl WorkbenchState {
         saved: AppResult<()>,
         cx: &mut Context<Self>,
     ) -> Option<AccessChange> {
-        if let Some(next) = self.access_memory.saving.remove(chat_id).flatten() {
+        if let Some(mut next) = self.access_memory.saving.remove(chat_id).flatten() {
+            next.before = match saved {
+                Ok(()) => Some(change.mode),
+                Err(_) => change.before,
+            };
             self.access_memory.saving.insert(chat_id.to_owned(), None);
             return Some(next);
         }
@@ -68,11 +109,18 @@ impl WorkbenchState {
             chat_id,
             change.binding_id.as_deref().unwrap_or_default(),
         );
-        if let Some(selection) = self.chat_selections.get_mut(chat_id)
-            && selection.access_mode == Some(change.mode)
-        {
-            selection.access_mode = confirmed;
+        let selection = self.chat_selections.get_mut(chat_id);
+        if let Some(selection) = selection.filter(|it| it.access_mode == Some(change.mode)) {
+            selection.access_mode = confirmed.or(change.before);
             selection.access_before_plan = None;
+            let is_default = selection.access_mode.is_none();
+            let default = self.effective_access_mode_for(chat_id, false);
+            if is_default
+                && access_rank(change.mode) < access_rank(default)
+                && let Some(selection) = self.chat_selections.get_mut(chat_id)
+            {
+                selection.access_mode = Some(change.mode);
+            }
             self.sync_active_selection_fields();
         }
         self.push_toast(

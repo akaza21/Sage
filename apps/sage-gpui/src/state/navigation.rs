@@ -175,6 +175,7 @@ impl WorkbenchState {
                 remote_folder,
                 folder.display().to_string(),
                 from_surface,
+                false,
                 cx,
             );
             return;
@@ -232,28 +233,33 @@ impl WorkbenchState {
         .detach();
     }
 
-    pub(crate) fn open_new_folder(
+    pub(crate) fn open_folder_on(
         &mut self,
+        host_id: HostId,
         folder: &Path,
+        new_thread: bool,
         cx: &mut Context<Self>,
-    ) -> Option<String> {
-        let (from_surface, attach_private, shown) = self.open_folder_context();
-        let host_id = self.active_host_id();
+    ) {
         if host_id.is_remote() {
-            let Ok(remote_folder) = RemotePath::new(folder.to_string_lossy().into_owned()) else {
-                self.push_toast("Open folder failed: invalid folder path.", true);
-                cx.notify();
-                return None;
-            };
-            self.spawn_remote_open_folder(
-                host_id,
-                remote_folder,
-                folder.display().to_string(),
-                from_surface,
-                cx,
-            );
-            return None;
+            match RemotePath::new(folder.to_string_lossy()) {
+                Ok(folder) => self.open_remote_folder_path(host_id, folder, new_thread, cx),
+                Err(error) => self.push_toast(format!("Open folder failed: {error}"), true),
+            }
+            cx.notify();
+            return;
         }
+        if self.active_host_id() != host_id {
+            self.switch_host(host_id, cx);
+        }
+        if let Some(project_id) = self.open_new_folder(folder, cx)
+            && new_thread
+        {
+            self.create_chat_in_project(&project_id, cx);
+        }
+    }
+
+    fn open_new_folder(&mut self, folder: &Path, cx: &mut Context<Self>) -> Option<String> {
+        let (from_surface, attach_private, shown) = self.open_folder_context();
         self.project_switch_gen = self.project_switch_gen.wrapping_add(1);
         self.async_refresh.local_project_switch_gen =
             self.async_refresh.local_project_switch_gen.wrapping_add(1);

@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use gpui::{AppContext as _, Context};
 use sage_core::error::AppError;
 use sage_domain::resource::ResourceRef;
-use sage_workbench_store::{EditorPlace, SavedEditorTabs};
+use sage_workbench_store::{EditorPlace, SavedEditorTab, SavedEditorTabs};
 
 use crate::state::{EditorTab, EditorTabKind, WorkbenchState};
 
@@ -119,7 +119,14 @@ impl WorkbenchState {
 
     fn mark_unsaved(&mut self, project_id: &str, saved: SavedEditorTabs, files: Vec<ResourceRef>) {
         if self.needs_unsaved_park(project_id) {
-            let root_ids = files.iter().map(|file| file.root_id.clone()).collect();
+            let sides = std::iter::once(&saved.active_side).chain(&saved.other_side);
+            let opened = sides.flat_map(|side| &side.tabs).map(|tab| match tab {
+                SavedEditorTab::File { resource, .. } | SavedEditorTab::Diff { resource, .. } => {
+                    resource
+                }
+            });
+            let root_ids = opened.chain(&files);
+            let root_ids = root_ids.map(|file| file.root_id.clone()).collect();
             let tabs = self.build_folder_tabs(project_id, saved, files, &root_ids);
             let parked = &mut self.editor_folders.parked;
             parked.insert(0, (Some(project_id.to_owned()), tabs));

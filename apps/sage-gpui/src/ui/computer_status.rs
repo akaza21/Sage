@@ -57,13 +57,7 @@ impl ComputerStatus {
         Self {
             words: words.to_owned(),
             color,
-            is_connecting: matches!(
-                state,
-                S::Connecting { .. }
-                    | S::Bootstrapping { .. }
-                    | S::Authenticating
-                    | S::Reconnecting { .. }
-            ),
+            is_connecting: state.is_connecting(),
         }
     }
 
@@ -96,6 +90,17 @@ impl ComputerStatus {
             format!("{name} · {}", status.words)
         };
         (status, label)
+    }
+
+    /// A computer that connects for the first time, which no screen can show as chosen yet.
+    pub fn of_first_connection(
+        state: &WorkbenchState,
+        palette: &SagePalette,
+    ) -> Option<(Self, String)> {
+        let (name, connection) = state.hosts.first_connection.as_ref()?;
+        let status = Self::of(connection, palette);
+        let label = format!("{name} · {}", status.words);
+        Some((status, label))
     }
 
     pub fn mark(&self, id: impl Into<ElementId>) -> AnyElement {

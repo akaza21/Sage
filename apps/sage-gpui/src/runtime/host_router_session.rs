@@ -14,6 +14,7 @@ use sage_host_protocol::rpc::{
 };
 use sage_host_runtime::HarnessSignInAction;
 
+use super::remote_hosts::RemoteChatAccess;
 use super::{BackendRuntime, Picture};
 
 const MAX_KEPT_ACCESS_MODES: usize = 512;
@@ -79,7 +80,11 @@ impl BackendRuntime {
             access_mode,
         };
         self.session_op(host_id, op)?;
-        self.keep_remote_access_mode(chat_id, Some(access_mode));
+        let access = RemoteChatAccess {
+            mode: Some(access_mode),
+            binding_id: binding_id.map(str::to_owned),
+        };
+        self.keep_remote_chat_access(chat_id, access);
         Ok(())
     }
 
@@ -87,23 +92,29 @@ impl BackendRuntime {
         &self,
         page: RemoteChatPage,
     ) -> serde_json::Result<sage_acp_store::AcpChatPage> {
-        self.keep_remote_access_mode(&page.chat_id, page.access_mode);
+        let access = RemoteChatAccess {
+            mode: page.access_mode,
+            binding_id: page.access_binding_id,
+        };
+        self.keep_remote_chat_access(&page.chat_id, access);
         serde_json::from_value(page.page_json)
     }
 
-    fn keep_remote_access_mode(&self, chat_id: &str, access_mode: Option<SessionAccessMode>) {
-        let mut kept = lock(&self.inner.remote_hosts.access_modes);
-        let Some(mode) = access_mode else {
-            kept.remove(chat_id);
-            return;
-        };
+    fn keep_remote_chat_access(&self, chat_id: &str, access: RemoteChatAccess) {
+        let mut kept = lock(&self.inner.remote_hosts.chat_access);
         if kept.len() >= MAX_KEPT_ACCESS_MODES
             && !kept.contains_key(chat_id)
             && let Some(other) = kept.keys().next().cloned()
         {
             kept.remove(&other);
         }
-        kept.insert(chat_id.to_owned(), mode);
+        kept.insert(chat_id.to_owned(), access);
+    }
+
+    pub(crate) fn remote_chat_access(&self, chat_id: &str) -> Option<RemoteChatAccess> {
+        lock(&self.inner.remote_hosts.chat_access)
+            .get(chat_id)
+            .cloned()
     }
 
     pub(crate) fn saved_access_mode_for_host(
@@ -117,8 +128,7 @@ impl BackendRuntime {
             let engine = &self.inner.engine;
             return engine.saved_access_mode(project_id, chat_id, binding);
         }
-        let kept = lock(&self.inner.remote_hosts.access_modes);
-        kept.get(chat_id).copied()
+        self.remote_chat_access(chat_id)?.mode
     }
 
     pub fn change_goal(
@@ -160,24 +170,29 @@ impl BackendRuntime {
         self.session_op(host_id, op).map(drop)
     }
 
-    pub fn list_background_terminals(&self, owner: RuntimeOwner) -> Vec<BackgroundTerminal> {
+    pub fn list_background_terminals(
+        &self,
+        owner: RuntimeOwner,
+    ) -> Option<Vec<BackgroundTerminal>> {
         let host_id = self.host_for_project(owner.project_id.as_str());
         if host_id.is_local() {
             let engine = &self.inner.engine;
             return engine
                 .background_terminals(owner, TerminalAction::List)
-                .unwrap_or_default();
+                .ok();
         }
         match self.session_op(host_id, Op::ListBackgroundTerminals { owner }) {
-            Ok(Reply::BackgroundTerminals(listed)) => listed
-                .into_iter()
-                .map(|terminal| BackgroundTerminal {
-                    handle: terminal.handle,
-                    command: terminal.command,
-                    cwd: terminal.cwd,
-                })
-                .collect(),
-            _ => Vec::new(),
+            Ok(Reply::BackgroundTerminals(listed)) => Some(
+                listed
+                    .into_iter()
+                    .map(|terminal| BackgroundTerminal {
+                        handle: terminal.handle,
+                        command: terminal.command,
+                        cwd: terminal.cwd,
+                    })
+                    .collect(),
+            ),
+            _ => None,
         }
     }
 

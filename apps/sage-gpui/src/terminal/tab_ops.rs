@@ -202,17 +202,22 @@ impl TerminalDock {
         runtime.close_terminal_project(host_id, project_id);
     }
 
-    pub(crate) fn is_in_folder(&self, folder: &Path, project_ids: &[String]) -> bool {
+    pub(crate) fn is_in_folder(
+        &self,
+        host_id: HostId,
+        folder: &Path,
+        project_ids: &[String],
+    ) -> bool {
         let folder = simplified(folder);
         let mut tabs = self.sessions.values();
         project_ids
             .iter()
-            .any(|id| self.registry.project_count_for_host(HostId::Local, id) > 0)
+            .any(|id| self.registry.project_count_for_host(host_id, id) > 0)
             || tabs.any(|tab| {
                 let shell_folder = tab
                     .cwd
                     .as_ref()
-                    .filter(|_| !tab.ended && tab.host_id.is_local());
+                    .filter(|_| !tab.ended && tab.host_id == host_id);
                 shell_folder
                     .is_some_and(|shell| simplified(Path::new(shell.as_str())).starts_with(&folder))
             })

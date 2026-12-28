@@ -14,6 +14,7 @@ pub(in crate::state) enum PendingRemoteProjectOp {
         remote_folder: RemotePath,
         display: String,
         from_surface: bool,
+        new_thread: bool,
     },
     SwitchProject {
         pid: String,
@@ -55,6 +56,7 @@ impl WorkbenchState {
         remote_folder: RemotePath,
         display: String,
         from_surface: bool,
+        new_thread: bool,
         cx: &mut Context<Self>,
     ) {
         self.project_switch_gen = self.project_switch_gen.wrapping_add(1);
@@ -64,6 +66,7 @@ impl WorkbenchState {
                 remote_folder,
                 display,
                 from_surface,
+                new_thread,
             },
             cx,
         );
@@ -118,6 +121,7 @@ impl WorkbenchState {
                 remote_folder,
                 display,
                 from_surface,
+                new_thread,
             } => {
                 let res = rt.create_project_on_host(host_id, remote_folder).await;
                 let _ = this.update(cx, |s, cx| {
@@ -147,6 +151,9 @@ impl WorkbenchState {
                                 s.refresh_repo_state(pid, RefreshReason::ProjectActivated);
                             }
                             s.push_toast(format!("Opened {display}"), false);
+                            if new_thread && let Some(pid) = &new_pid {
+                                s.create_chat_in_project(pid, cx);
+                            }
                         }
                         Err(err) => s.push_toast(format!("Open folder failed: {err}"), true),
                     }

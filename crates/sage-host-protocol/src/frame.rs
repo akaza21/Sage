@@ -16,6 +16,8 @@ pub const IDLE_PING_INTERVAL_MS: u64 = 5_000;
 pub const PING_TIMEOUT_MS: u64 = 15_000;
 pub const FRAME_PART_PREFIX: u8 = 0x1e;
 
+pub const CONNECTION_LOST: &str = "the connection was cut before an answer came";
+
 pub fn too_large_to_send(max_bytes: usize) -> String {
     let limit = max_bytes / (1024 * 1024);
     format!("This is too large to send between the two computers. The limit is {limit} MB.")

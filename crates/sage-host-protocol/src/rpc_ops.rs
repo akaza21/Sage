@@ -218,6 +218,8 @@ pub struct RemoteChatPage {
     pub page_json: serde_json::Value,
     #[serde(default)]
     pub access_mode: Option<SessionAccessMode>,
+    #[serde(default)]
+    pub access_binding_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

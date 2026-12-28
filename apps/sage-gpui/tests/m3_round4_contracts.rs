@@ -28,7 +28,9 @@ use sage_host_protocol::id::{
     HostId, HostInstanceId, RemoteArch, RemoteOsKind, RemotePath, RemoteServerKind,
 };
 use sage_host_protocol::route::{HostConnectionState, RouteKind, SshTarget};
-use sage_host_protocol::rpc::{HostRequest, HostResponse, ResyncSnapshot};
+use sage_host_protocol::rpc::{
+    HostRequest, HostResponse, ResyncSnapshot, TerminalOpRequest, TerminalOpResponse,
+};
 use sage_host_runtime::{HostBackend as _, HostRunMode, LocalHostEngine};
 use sage_remote_transport::TransportError;
 use sage_remote_transport::session_mux::{RemoteHostSession, SessionConfig};
@@ -326,6 +328,30 @@ fn repository_and_file_actions_of_a_remote_project(
         open_files: Vec::new(),
         done_threads: [].into(),
     };
+    assert!(side.opens.is_none());
+    let host = rt.host_for_project(pid);
+    let ask = |request| rt.call_host_blocking(host, request).unwrap();
+    let remote_folder = RemotePath::new(path.clone()).unwrap();
+    let opened = rt.create_project_on_host(host, remote_folder);
+    let opened = rt.tokio_handle().block_on(opened).unwrap();
+    let other = opened.project.unwrap().id;
+    let listed = rt.git_worktrees(pid, root, &[]).unwrap();
+    let now = listed.iter().find(|w| !w.worktree.is_main).unwrap();
+    assert_eq!(now.opens.as_ref(), Some(&other));
+    let shell = ask(HostRequest::TerminalOp(TerminalOpRequest::Open {
+        project_id: other,
+        cwd: None,
+        cols: 80,
+        rows: 24,
+        initial_command: None,
+    }));
+    let HostResponse::TerminalOp(TerminalOpResponse::Opened { handle, .. }) = shell else {
+        panic!("no terminal: {shell:?}");
+    };
+    let refused = rt.git_remove_worktree(pid, root, side, &users);
+    let refused = refused.unwrap_err().public_message();
+    assert!(refused.contains("terminal is open"), "{refused}");
+    ask(HostRequest::TerminalOp(TerminalOpRequest::Close { handle }));
     rt.git_remove_worktree(pid, root, side, &users).unwrap();
     assert!(!folder.exists());
 

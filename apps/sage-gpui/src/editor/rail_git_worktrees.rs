@@ -9,7 +9,6 @@ use gpui_component::input::{InputEvent, InputState};
 use sage_git::worktrees::RemovedWorktree;
 
 use crate::runtime::{AGENT_IS_WORKING, ProjectWorktree, WorktreeUsers};
-use crate::state::WorkbenchState;
 use crate::ui::toast;
 
 use super::rail::EditorRail;
@@ -238,6 +237,7 @@ impl EditorRail {
             return;
         }
         let (shown_root, created) = (root_id.clone(), PathBuf::from(&folder));
+        let host_id = self.state.read(cx).active_host_id();
         self.run_git(
             "Create worktree failed",
             move |runtime, project_id| {
@@ -251,14 +251,16 @@ impl EditorRail {
                 rail.git.open_parts.insert(part);
                 rail.load_worktrees(cx);
                 let state = &rail.state;
-                state.update(cx, |state, cx| state.offer_new_worktree(created, cx));
+                state.update(cx, |state, cx| {
+                    state.offer_new_worktree(host_id, created, cx)
+                });
             },
             cx,
         );
     }
 
     pub(super) fn open_worktree(&mut self, shown: &ProjectWorktree, cx: &mut Context<Self>) {
-        self.in_worktree(shown, cx, |_, _, _| {});
+        self.in_worktree(shown, false, cx);
     }
 
     pub(super) fn start_thread_in_worktree(
@@ -266,32 +268,24 @@ impl EditorRail {
         shown: &ProjectWorktree,
         cx: &mut Context<Self>,
     ) {
-        self.in_worktree(shown, cx, |state, project_id, cx| {
-            state.create_chat_in_project(project_id, cx);
-        });
+        self.in_worktree(shown, true, cx);
     }
 
-    fn in_worktree(
-        &mut self,
-        shown: &ProjectWorktree,
-        cx: &mut Context<Self>,
-        then: impl FnOnce(&mut WorkbenchState, &str, &mut Context<WorkbenchState>),
-    ) {
+    fn in_worktree(&mut self, shown: &ProjectWorktree, new_thread: bool, cx: &mut Context<Self>) {
         if shown.worktree.missing {
             let words = format!("The folder of “{}” is gone.", shown.name());
             toast(&self.state, words, true, cx);
             return;
         }
         let roots = self.state.update(cx, |state, cx| {
-            let project_id = match &shown.opens {
-                Some(project_id) => {
-                    state.open_project_folder(project_id, cx);
-                    Some(project_id.clone())
+            if let Some(project_id) = &shown.opens {
+                state.open_project_folder(project_id, cx);
+                if new_thread {
+                    state.create_chat_in_project(project_id, cx);
                 }
-                None => state.open_new_folder(&shown.worktree.path, cx),
-            };
-            if let Some(project_id) = project_id {
-                then(state, &project_id, cx);
+            } else {
+                let host_id = state.active_host_id();
+                state.open_folder_on(host_id, &shown.worktree.path, new_thread, cx);
             }
             let project = state.active_project.iter();
             let roots = project.flat_map(|project| &project.roots);
@@ -417,7 +411,7 @@ impl EditorRail {
         }
         let terminals = self.terminals.read(cx);
         terminals
-            .is_in_folder(&shown.worktree.path, &shown.used_by)
+            .is_in_folder(state.active_host_id(), &shown.worktree.path, &shown.used_by)
             .then(|| "A terminal is open in it. Close it first.".into())
     }
 }

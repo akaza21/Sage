@@ -33,7 +33,9 @@ pub(in crate::surface) fn render_now_host_pill<V: 'static>(
     on_toggle: impl Fn(&mut V, bool, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
 ) -> impl IntoElement {
-    let (status, label) = ComputerStatus::named(state.read(cx), &host_id, palette);
+    let snap = state.read(cx);
+    let (status, label) = ComputerStatus::of_first_connection(snap, palette)
+        .unwrap_or_else(|| ComputerStatus::named(snap, &host_id, palette));
     let host_icon = host_icon_for(&host_id);
     h_flex()
         .id("now-host-switcher")
@@ -161,7 +163,7 @@ pub(in crate::surface) fn render_host_switcher_card(
             .text_size(ui_px(11.0))
             .font_weight(FontWeight::MEDIUM)
             .text_color(palette.text_muted)
-            .child("Active host"),
+            .child("Local host"),
     );
 
     let (st_local, close_local) = (state.clone(), on_close.clone());

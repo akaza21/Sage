@@ -72,13 +72,14 @@ impl LocalHostEngine {
             } => done(self.stop_session_activity(owner, &activity_key)),
             Op::ListBackgroundTerminals { owner } => {
                 let listed = self.background_terminals(owner, TerminalAction::List);
+                let listed = listed.map_err(|_| refused("The agent did not list its tasks."))?;
                 let on_wire =
                     |terminal: sage_acp_core::BackgroundTerminal| WireBackgroundTerminal {
                         handle: terminal.handle,
                         command: terminal.command,
                         cwd: terminal.cwd,
                     };
-                let listed = listed.unwrap_or_default().into_iter().map(on_wire);
+                let listed = listed.into_iter().map(on_wire);
                 Ok(SessionOpResponse::BackgroundTerminals(listed.collect()))
             }
             Op::StopBackgroundTerminal { owner, handle } => self

@@ -201,13 +201,12 @@ impl SettingsView {
             let res = rt.connect_remote_host(&host_id).await;
             let _ = this.update(cx, |view, cx| {
                 view.remote_hosts.busy_host_ids.remove(&host_id);
-                let runtime = &view.state.read(cx).runtime;
                 view.remote_hosts.feedback = match res {
-                    Ok(rec) => Some((false, format!("Connected to {}", rec.display_name))),
-                    Err(_) if runtime.is_sign_in_cancelled(&host_id) => None,
+                    Ok(Some(rec)) => Some((false, format!("Connected to {}", rec.display_name))),
+                    Ok(None) | Err(HostConnectError::SignInCancelled) => None,
                     Err(err) => Some((
                         true,
-                        crate::runtime::friendly_connect_error(&display_name, &err),
+                        crate::runtime::friendly_connect_error(&display_name, &err.to_string()),
                     )),
                 };
                 view.reload_remote_hosts_snapshot(cx);

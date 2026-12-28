@@ -105,6 +105,7 @@ impl WorkbenchState {
             self.reject_draft_toast("Message queue is full (max 16 per chat).", cx);
             return None;
         }
+        self.refuse_unknown_access(chat_id, cx).ok()?;
         let mut queued = self.queued_prompt(chat_id, text, plan_mode, images);
         let id = place.unwrap_or(queued.id);
         queued.id = id;

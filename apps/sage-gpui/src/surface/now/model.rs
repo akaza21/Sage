@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use sage_acp_store::OpenRequest;
 use sage_domain::harness::HarnessBrand;
 use sage_host_protocol::id::HostId;
+use sage_host_protocol::route::HostConnectionState;
 use sage_ui_model::{HarnessMark, RailSessionStatus};
 
 pub(super) use super::recent::is_during;
@@ -124,10 +125,16 @@ pub(super) struct NowModel {
 impl NowModel {
     pub(super) fn build(s: &WorkbenchState, read_marks: Option<&HashMap<String, i64>>) -> Self {
         let host_id = s.active_host_id();
+        let connection = s.host_connection_state(&host_id);
+        let is_tried_again = s.bootstrap_error.is_some()
+            && connection.is_some_and(HostConnectionState::is_connecting);
         let mut model = Self {
-            ready: s.bootstrap_loaded && s.open_requests.loaded && read_marks.is_some(),
+            ready: s.bootstrap_loaded
+                && !is_tried_again
+                && s.open_requests.loaded
+                && read_marks.is_some(),
             has_threads: s.has_threads(),
-            error: s.bootstrap_error.clone(),
+            error: s.bootstrap_error.clone().filter(|_| !is_tried_again),
             scope: match s.projects.as_slice() {
                 [project] => project.name.clone(),
                 _ => "All projects".to_owned(),

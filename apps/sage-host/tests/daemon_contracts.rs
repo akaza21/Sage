@@ -1245,6 +1245,7 @@ fn large_chat_page_unicast_seq_and_quiet_pty_detach_contract() {
                     chat_id: chat_id.clone(),
                     page_json: serde_json::json!({ "bigText": big_text }),
                     access_mode: None,
+                    access_binding_id: None,
                 },
             )),
         };

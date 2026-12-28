@@ -13,7 +13,9 @@ pub fn coalesce_runtime_events(mut events: Vec<RuntimeEvent>) -> Vec<RuntimeEven
     events.retain(|ev| match ev {
         RuntimeEvent::Host(env) => host_replaced_by_newer(&env.event)
             .is_none_or(|of| seen_host.insert((env.host_id, discriminant(&env.event), of))),
-        RuntimeEvent::ConnectionChanged | RuntimeEvent::SignInQuestionsChanged => true,
+        RuntimeEvent::ConnectionChanged
+        | RuntimeEvent::ConnectingStep
+        | RuntimeEvent::SignInQuestionsChanged => true,
         RuntimeEvent::Local(ev) => {
             replaced_by_newer(ev).is_none_or(|of| seen_local.insert((discriminant(ev), of)))
         }

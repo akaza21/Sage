@@ -99,9 +99,6 @@ impl SshControlMaster {
             use_askpass: sign_in.is_some(),
             ..options
         };
-        if let Some(sign_in) = &sign_in {
-            sign_in.prompts.start_over();
-        }
         let prompts = sign_in.as_ref().map(|sign_in| &sign_in.prompts);
         let dial = Self::dial(&target, options, sign_in.as_ref(), notice_tx);
         let dialed = free_while_asking(prompts, permit, dial).await;
@@ -151,7 +148,8 @@ impl SshControlMaster {
         cmd.args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
         let askpass = match sign_in {
             Some(sign_in) => Some(sign_in.attach(&mut cmd).await?),
             None => None,

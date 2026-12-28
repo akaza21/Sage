@@ -227,6 +227,7 @@ impl WorkbenchState {
         chat_key: &str,
         harness_id: Option<&str>,
         mode: SessionAccessMode,
+        before: Option<SessionAccessMode>,
         cx: &mut Context<Self>,
     ) {
         if is_unsent_key(chat_key) {
@@ -253,6 +254,7 @@ impl WorkbenchState {
                 project_id,
                 binding_id,
                 mode,
+                before,
             };
             return self.save_remote_access(chat_key, change, cx);
         }
@@ -298,6 +300,7 @@ impl WorkbenchState {
         let mode = mode.map(|m| self.clamp_access_mode_for_host(host_id, m));
         let mut sel = self.selection_for_chat(chat_key);
         let harness_id = sel.harness_id.clone();
+        let before = sel.access_mode;
         let current = self.effective_access_mode_for(chat_key, false);
         if mode != Some(SessionAccessMode::Plan) {
             sel.access_before_plan = None;
@@ -316,7 +319,7 @@ impl WorkbenchState {
         }
         self.insert_chat_selection(chat_key.to_owned(), sel);
         if let Some(next_mode) = mode {
-            self.push_live_chat_access_mode(chat_key, harness_id.as_deref(), next_mode, cx);
+            self.push_live_chat_access_mode(chat_key, harness_id.as_deref(), next_mode, before, cx);
         }
         cx.notify();
     }

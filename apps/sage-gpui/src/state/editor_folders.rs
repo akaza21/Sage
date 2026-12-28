@@ -142,6 +142,10 @@ impl FolderTabs {
 }
 
 impl WorkbenchState {
+    pub(super) fn shows_folder_of(&self, project_id: Option<&str>) -> bool {
+        self.editor_folders.shown.as_deref() == project_id
+    }
+
     pub(super) fn show_active_folder_tabs(&mut self) {
         let next = self.active_project.as_ref().map(|p| p.id.clone());
         if self.editor_folders.shown == next {

@@ -201,17 +201,15 @@ impl LocalHostEngine {
         let credit = Arc::new(AtomicU64::new(INITIAL_CREDIT_BYTES));
         let credit_notify = Arc::new(Notify::new());
         let closed = Arc::new(AtomicBool::new(false));
-        let resolved_cwd = cwd_override
-            .or_else(|| {
-                if pid_str == HOME_TERMINAL_PROJECT_ID {
-                    Some(resolve_home_dir(self.profile_dir()))
-                } else {
-                    self.primary_workspace(&pid_str)
-                        .ok()
-                        .map(|w| w.root().to_path_buf())
-                }
-            })
-            .and_then(|p| RemotePath::new(p.to_string_lossy().into_owned()).ok());
+        let resolved_cwd = cwd_override.or_else(|| {
+            if pid_str == HOME_TERMINAL_PROJECT_ID {
+                Some(resolve_home_dir(self.profile_dir()))
+            } else {
+                self.primary_workspace(&pid_str)
+                    .ok()
+                    .map(|w| w.root().to_path_buf())
+            }
+        });
 
         self.terminal_streams()
             .sessions
@@ -222,6 +220,7 @@ impl LocalHostEngine {
                 RemotePtyEntry {
                     scope: scope.clone(),
                     handle: created.handle,
+                    folder: resolved_cwd.clone(),
                     authority: Arc::clone(&authority),
                     credit: Arc::clone(&credit),
                     credit_notify: Arc::clone(&credit_notify),
@@ -256,7 +255,7 @@ impl LocalHostEngine {
         Ok((
             TerminalOpResponse::Opened {
                 handle: numeric_id,
-                cwd: resolved_cwd,
+                cwd: resolved_cwd.and_then(|path| RemotePath::new(path.to_string_lossy()).ok()),
             },
             returned_rx,
             attach_guard,

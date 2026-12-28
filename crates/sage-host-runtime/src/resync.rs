@@ -69,10 +69,15 @@ impl LocalHostEngine {
         page: &AcpChatPage,
     ) -> Result<RemoteChatPage, HostRpcError> {
         let (project_id, chat_id) = (page.project_id.as_str(), page.chat_id.as_str());
-        let session = page.current_or_last_session();
-        let access_mode = session.and_then(|session| {
-            self.saved_access_mode(project_id, chat_id, session.binding_id.as_str())
-        });
+        let access_binding_id = match page.current_or_last_session() {
+            Some(session) => Some(session.binding_id.as_str().to_owned()),
+            None => (self.settings().chat_draft_access(chat_id))
+                .map_err(map_app_error)?
+                .map(|draft| draft.binding_id),
+        };
+        let access_mode = access_binding_id
+            .as_deref()
+            .and_then(|binding| self.saved_access_mode(project_id, chat_id, binding));
         Ok(RemoteChatPage {
             project_id: project_id.to_owned(),
             chat_id: chat_id.to_owned(),
@@ -80,6 +85,7 @@ impl LocalHostEngine {
                 message: e.to_string(),
             })?,
             access_mode,
+            access_binding_id,
         })
     }
 

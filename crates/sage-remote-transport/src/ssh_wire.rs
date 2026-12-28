@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use sage_host_protocol::codec::{
     CodecError, FramePartAssembler, decode_frame_bytes, decode_length_prefixed_header,
-    split_frame_parts, validate_frame_len,
+    encode_frame, split_frame_parts, validate_frame_len,
 };
 use sage_host_protocol::frame::{MAX_UPLOAD_FRAME_BYTES, SOCKET_FRAME_PART_BYTES, WireFrame};
 use sage_host_protocol::route::HostConnectError;
@@ -56,17 +56,7 @@ pub async fn write_ssh_wire_frame<W: AsyncWrite + Unpin>(
     frame: &WireFrame,
     allow_48k_parts: bool,
 ) -> Result<(), TransportError> {
-    let json = serde_json::to_string(frame).map_err(|err| CodecError::Serialization {
-        message: err.to_string(),
-    })?;
-    let max_bytes = frame.max_frame_bytes();
-    if json.len() > max_bytes {
-        return Err(CodecError::FrameTooLarge {
-            len: json.len(),
-            max_bytes,
-        }
-        .into());
-    }
+    let json = encode_frame(frame)?;
     if allow_48k_parts && json.len() > SOCKET_FRAME_PART_BYTES {
         for part in split_frame_parts(&json)? {
             write_raw_packet(writer, &part).await?;

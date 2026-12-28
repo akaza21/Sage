@@ -376,6 +376,7 @@ impl WorkbenchState {
             }
             return sent;
         };
+        self.refuse_unknown_access(&chat_id, cx)?;
         self.seed_chat_selection_from_page(&chat_id);
         let sel = self.selection_for_chat(&chat_id);
         let binding_id = self.resolve_dispatch_binding(&chat_id, sel.harness_id.as_deref(), cx)?;

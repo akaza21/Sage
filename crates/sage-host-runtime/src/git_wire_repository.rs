@@ -72,13 +72,17 @@ pub(crate) fn handle_repository_op(
             answer(engine.git_add_worktree(project, root, &branch, &folder.to_string_lossy()))
         }
         RepositoryOp::CheckWorktreeIsFree { shown, users } => {
-            answer(engine.refuse_worktree_in_use(&read(shown)?, &read(users)?))
+            let now = engine.worktree_and_users_now(project, root, read(shown)?, read(users)?);
+            answer(now.and_then(|(shown, users)| engine.refuse_worktree_in_use(&shown, &users)))
         }
         RepositoryOp::UnsavedWorktreeWork { shown } => {
             answer(Ok(engine.unsaved_work_in_worktree(&read(shown)?)))
         }
         RepositoryOp::RemoveWorktree { shown, users } => {
-            answer(engine.git_remove_worktree(project, root, &read(shown)?, &read(users)?))
+            let now = engine.worktree_and_users_now(project, root, read(shown)?, read(users)?);
+            answer(now.and_then(|(shown, users)| {
+                engine.git_remove_worktree(project, root, &shown, &users)
+            }))
         }
         RepositoryOp::RemoveEmptyFolder { folder } => {
             answer(Ok(engine.remove_empty_folder(&expand_remote_path(&folder)?)))

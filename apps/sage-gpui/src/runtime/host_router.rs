@@ -261,8 +261,17 @@ impl BackendRuntime {
                 }
             };
         }
+        let roots = self.fetch_project_root_paths_for_host(host_id, project_id);
+        let roots = self
+            .tokio_handle()
+            .block_on(roots)
+            .map_err(|error| error.to_string())?;
         let resource = ResourceRef {
-            root_id: "root-0".to_owned(),
+            root_id: roots
+                .into_iter()
+                .next()
+                .ok_or("This project has no folder.")?
+                .0,
             relative_path: rel_path.to_owned(),
         };
         if !overwrite
