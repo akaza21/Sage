@@ -3,7 +3,6 @@
 use std::sync::PoisonError;
 use std::sync::atomic::AtomicBool;
 
-use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_runtime::HostError;
 use sage_acp_service::BrowserPermissionOwner;
 use sage_browser::BrowserPermissionChoice;
