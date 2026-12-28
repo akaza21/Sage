@@ -65,6 +65,10 @@ jobs:
       - name: Build the helper
         shell: bash
         run: cargo build --release -p sage-host --bin sage-host --locked
+      - name: Start it once
+        if: ${{ !matrix.triple }}
+        shell: bash
+        run: '"target/release/sage-host${{ matrix.ending }}" --version'
       - name: Name it after its kind of computer
         shell: bash
         run: |

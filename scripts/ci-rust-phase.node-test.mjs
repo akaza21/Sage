@@ -193,9 +193,10 @@ test("pull requests run pure-Rust GPUI CI on Linux + Windows check with zero sta
 
   const ciRust = jobBlock(workflow, "rust");
   assert.match(ciRust, /uses: \.\/\.github\/workflows\/rust\.yml/);
-  assert.deepEqual(JSON.parse(ciRust.match(/runners: '(\[[^']*\])'/)[1]), [
-    "ubuntu-latest",
-  ]);
+  assert.deepEqual(
+    JSON.parse(ciRust.match(/runners: '(\[[^']*\])'/)[1]),
+    ["ubuntu-latest"],
+  );
   assert.match(
     ciRust,
     /check_release: \$\{\{ github\.event_name == 'push' \}\}/,
@@ -266,22 +267,16 @@ test("only the Rust lanes pull requests restore save caches on main", async () =
 
 test("after merge and desktop packages build pure-Rust GPUI binaries cleanly", async () => {
   const main = await afterMergeWorkflow();
-  assert.doesNotMatch(
-    main,
-    /src-tauri|playwright|tauri|custom-protocol|webview2/i,
-  );
+  assert.doesNotMatch(main, /src-tauri|playwright|tauri|custom-protocol|webview2/i);
   const mainRust = jobBlock(main, "rust");
-  assert.deepEqual(JSON.parse(mainRust.match(/runners: '(\[[^']*\])'/)[1]), [
-    "windows-latest",
-    "macos-latest",
-  ]);
+  assert.deepEqual(
+    JSON.parse(mainRust.match(/runners: '(\[[^']*\])'/)[1]),
+    ["windows-latest", "macos-latest"],
+  );
   assert.match(mainRust, /check_release: true/);
 
   const packages = jobBlock(main, "packages");
-  assert.match(
-    packages,
-    /uses: \.\/\.github\/workflows\/desktop-packages\.yml/,
-  );
+  assert.match(packages, /uses: \.\/\.github\/workflows\/desktop-packages\.yml/);
 
   const report = jobBlock(main, "report");
   const needs = report
