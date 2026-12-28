@@ -138,7 +138,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - When another program holds a changed file, the Editor says that it could not be read and offers `Try Again`. Once the file is free, the new text comes in by itself. Before, it kept the old text without a word, also after the file was free.
 - A very short lock on a file no longer shows a notice in the Editor.
-- Remote hosts on Windows: a one-time code is asked once per connection, no longer for each step. Only the first connection to a host that also runs Windows can still ask more than once.
+- Remote hosts on Windows: a one-time code is asked once per connection, no longer for each step. A host that also runs Windows can still ask two or three times.
 - Remote hosts: terminals go on after `Disconnect` when you connect again within five minutes. Before, they showed as ended although their shells still ran.
 - Remote hosts: the project you chose for an unsent new thread is kept after a restart, also before you sign in.
 - Remote hosts: an open side thread stays under its thread in the lists. Before, it stood alone as "New chat".

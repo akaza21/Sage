@@ -22,7 +22,6 @@ use crate::session_tunnel::attach_loopback_tunnel;
 use crate::session_wire::{MuxInner, TERMINAL_BROADCAST_CAP, TransportConnector, lane_for_request};
 use crate::socks_proxy::BoxedTunnelStream;
 
-pub use crate::session_reattach::OpenTerminals;
 pub use crate::session_tunnel_entry::TUNNEL_CREDIT_WINDOW;
 pub use crate::session_wire::SessionConfig;
 

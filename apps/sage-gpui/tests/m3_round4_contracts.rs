@@ -338,7 +338,7 @@ fn repository_and_file_actions_of_a_remote_project(
     let now = listed.iter().find(|w| !w.worktree.is_main).unwrap();
     assert_eq!(now.opens.as_ref(), Some(&other));
     let shell = ask(HostRequest::TerminalOp(TerminalOpRequest::Open {
-        project_id: other,
+        project_id: other.clone(),
         cwd: None,
         cols: 80,
         rows: 24,
@@ -351,8 +351,18 @@ fn repository_and_file_actions_of_a_remote_project(
     let refused = refused.unwrap_err().public_message();
     assert!(refused.contains("terminal is open"), "{refused}");
     ask(HostRequest::TerminalOp(TerminalOpRequest::Close { handle }));
-    rt.git_remove_worktree(pid, root, side, &users).unwrap();
+    rt.git_remove_worktree(pid, root, now, &users).unwrap();
     assert!(!folder.exists());
+    let is_hidden = |projects: &[sage_domain::project::ProjectListItem]| {
+        let mut projects = projects.iter();
+        projects.any(|project| project.id == other && project.worktree_deleted)
+    };
+    assert!(is_hidden(&rt.bootstrap_for_host(host).unwrap().projects));
+    fs::create_dir(&folder).unwrap();
+    let remote_folder = RemotePath::new(folder.to_string_lossy()).unwrap();
+    let opened = rt.create_project_on_host(host, remote_folder);
+    let opened = rt.tokio_handle().block_on(opened).unwrap();
+    assert!(!is_hidden(&opened.projects));
 
     let copy = rt
         .copy_workspace_file(

@@ -19,7 +19,8 @@ use sage_remote_transport::TransportError;
 use sage_remote_transport::bootstrap::ensure_remote_binary;
 use sage_remote_transport::host_manager::HostManager;
 use sage_remote_transport::route_manager::RouteSelector;
-use sage_remote_transport::session_mux::{OpenTerminals, RemoteHostSession};
+use sage_remote_transport::session_mux::RemoteHostSession;
+use sage_remote_transport::session_terminals::OpenTerminals;
 use sage_remote_transport::session_wire::{
     BoxFuture, LengthPrefixedReader, LengthPrefixedWriter, TransportConnector, WireTransportStream,
 };

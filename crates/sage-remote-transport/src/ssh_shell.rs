@@ -72,6 +72,7 @@ impl SshShell {
         })
         .await??;
         let Some(status) = opened else {
+            errors.stop_notices();
             let line = Mutex::new(Some(line));
             return Ok(OpenedShell::Ready(Box::new(Self { line })));
         };

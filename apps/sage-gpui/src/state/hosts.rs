@@ -268,6 +268,7 @@ impl WorkbenchState {
             self.hosts.dev_ports.remove(&iid);
             self.hosts.load_warning_said_at.remove(&iid);
             self.hosts.workspaces.take(&target);
+            self.forget_new_thread_host(target);
             self.remote_browser_leases
                 .retain(|_, lease| lease.host_id != target);
             crate::browser::clear_remote_host_proxy_ports(iid);

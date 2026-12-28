@@ -1,43 +1,14 @@
-//! Remote PTY streams that go on after a transport reconnect or in the next session.
+//! Automatic remote PTY stream re-attach after a transport reconnect.
 
-use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
 
-use sage_core::sync::lock;
 use sage_host_protocol::frame::{RpcLane, WireFrame};
 use sage_host_protocol::rpc::{HostRequest, HostRpcError, TerminalOpRequest};
 use sage_host_runtime::backend::TerminalStreamEvent;
-use tokio::sync::{broadcast, oneshot};
+use tokio::sync::oneshot;
 
-use crate::session_mux::RemoteHostSession;
 use crate::session_wire::MuxInner;
-
-/// The open terminals of a session, by handle, with the last output each one has had.
-pub type OpenTerminals = HashMap<u64, (broadcast::Sender<TerminalStreamEvent>, u64)>;
-
-impl RemoteHostSession {
-    pub fn release_terminals(&self) -> OpenTerminals {
-        let seqs = std::mem::take(&mut *lock(&self.inner.terminal_seqs));
-        let terminals = std::mem::take(&mut *lock(&self.inner.terminals));
-        let with_seq = |(handle, tx)| (handle, (tx, seqs.get(&handle).copied().unwrap_or(0)));
-        terminals.into_iter().map(with_seq).collect()
-    }
-
-    pub fn take_over_terminals(&self, terminals: OpenTerminals) {
-        for (handle, (tx, seq)) in terminals {
-            lock(&self.inner.terminal_seqs).insert(handle, seq);
-            lock(&self.inner.terminals).insert(handle, tx);
-        }
-        let _in_runtime = self.tokio_handle.enter();
-        spawn_reattach_active_terminals(&self.inner);
-    }
-
-    pub fn forget_terminal(&self, handle: u64) {
-        lock(&self.inner.terminals).remove(&handle);
-        lock(&self.inner.terminal_seqs).remove(&handle);
-    }
-}
 
 pub(crate) fn spawn_reattach_active_terminals(inner: &Arc<MuxInner>) {
     let handles: Vec<(u64, u64)> = {

@@ -69,7 +69,7 @@ pub struct SshControlMaster {
 enum Dialed {
     Shared {
         control_path: PathBuf,
-        running: Option<(Child, ProcessTree)>,
+        running: Option<Box<(Child, ProcessTree)>>,
         askpass: Option<AskpassBroker>,
     },
     OneShell(OpenedShell),
@@ -139,7 +139,7 @@ impl SshControlMaster {
                 askpass,
             } => {
                 connected.control_path = control_path;
-                (connected.master, connected.tree) = running.unzip();
+                (connected.master, connected.tree) = running.map(|running| *running).unzip();
                 connected._askpass = askpass;
             }
             Dialed::OneShell(shell) => connected.shell = Some(shell),
@@ -186,7 +186,7 @@ impl SshControlMaster {
                 .await?;
         Ok(Dialed::Shared {
             control_path,
-            running: (!child_exited).then_some((child, tree)),
+            running: (!child_exited).then(|| Box::new((child, tree))),
             askpass,
         })
     }

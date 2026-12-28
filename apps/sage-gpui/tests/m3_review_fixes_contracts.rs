@@ -493,6 +493,15 @@ fn a_remote_draft_is_shown_and_kept_before_the_sign_in(cx: &mut TestAppContext) 
         assert_eq!(s.queued_prompts_for("far-1")[0].text, "queued there");
         assert!(s.typed_text("far-2").contains("newer"));
     });
+
+    let restarted = cx.new(|_| WorkbenchState::new(rt.clone()));
+    restarted.update(cx, |s, cx| {
+        s.remove_deleted_host_state(&iid.to_string(), cx);
+        s.save_unsent_work_now();
+    });
+    let rows = rt.settings().unsent_work().unwrap();
+    let mut kept = rows.iter().filter(|r| r.chat_id == "__new_thread__");
+    assert!(kept.all(|row| row.part != "host"), "its host is gone");
 }
 
 #[gpui::test]

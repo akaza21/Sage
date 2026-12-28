@@ -33,6 +33,11 @@ impl WorkbenchState {
         (!is_open && self.new_thread.chosen_project.is_none()).then_some(host_id)
     }
 
+    pub(in crate::state) fn forget_new_thread_host(&mut self, host_id: HostId) {
+        let waiting = &mut self.async_refresh.unsent.new_thread_host;
+        waiting.take_if(|waiting| *waiting == host_id);
+    }
+
     pub(super) fn unsent_agent_body(&self, chat_id: &str) -> Option<String> {
         let agent = self.unsent_agent(chat_id)?;
         self.is_unstarted_draft_chat(chat_id)

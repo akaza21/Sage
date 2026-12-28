@@ -963,17 +963,18 @@ async fn one_sign_in_checks_installs_and_becomes_the_helper() {
     let home = std::env::temp_dir().join(format!("sage-one-shell-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&home).unwrap();
     let limit = std::time::Duration::from_secs(20);
+    let (notice_tx, mut notices) = tokio::sync::mpsc::channel(4);
     let open = async |script: &str| {
         let mut ssh = tokio::process::Command::new("sh");
         ssh.args(["-c", script]).env("HOME", &home);
-        SshShell::open(ssh, None, None, None, limit).await
+        SshShell::open(ssh, None, Some(notice_tx.clone()), None, limit).await
     };
-    let helper = b"#!/bin/sh\n[ \"$1\" = --make-way ] && exit 0\necho \"$1\"; exec cat\n";
+    let helper = b"#!/bin/sh\n[ \"$1\" = --make-way ] && exit 0\necho https://login.tailscale.com/a/later >&2; sleep 0.2\necho \"$1\"; exec cat\n";
     let bytes = [&helper[..], b"exit\n", &[0, 255, b'\n'].repeat(500_000)].concat();
     let file = home.join("helper");
     std::fs::write(&file, &bytes).unwrap();
 
-    let signs_in = "echo Welcome; echo in >> \"$HOME/signed\"; exec sh -s";
+    let signs_in = "echo https://login.tailscale.com/a/now >&2; sleep 0.2; echo Welcome; echo in >> \"$HOME/signed\"; exec sh -s";
     let Ok(OpenedShell::Ready(shell)) = open(signs_in).await else {
         panic!("a shell answers");
     };
@@ -994,6 +995,9 @@ async fn one_sign_in_checks_installs_and_becomes_the_helper() {
     let mut said = [0; 20];
     stdout.read_exact(&mut said).await.unwrap();
     assert_eq!(&said, b"--stdio-proxy\n\0ping\n");
+    let link = notices.try_recv().unwrap();
+    assert_eq!(link, "https://login.tailscale.com/a/now");
+    notices.try_recv().unwrap_err();
     assert!(shell.become_proxy("true").await.unwrap().is_none());
     assert_eq!(std::fs::read(home.join("signed")).unwrap(), b"in\n");
 

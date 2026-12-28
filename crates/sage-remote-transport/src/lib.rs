@@ -13,6 +13,7 @@ mod session_driver;
 pub mod session_mux;
 mod session_reads;
 mod session_reattach;
+pub mod session_terminals;
 mod session_tunnel;
 mod session_tunnel_entry;
 pub mod session_wire;
