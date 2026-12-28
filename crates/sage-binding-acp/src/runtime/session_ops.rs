@@ -226,6 +226,12 @@ impl StandardAcpRuntime {
         let config = parse_session_config(result, None);
         self.config_hydrating =
             config.config_options.as_slice().is_empty() && config.modes.is_none();
+        if expected_id.is_none() {
+            let default = config.confirmed_model.as_ref();
+            self.default_model = default.and_then(|model| {
+                sage_acp_protocol::session_config::ConfigId::new("value", model.id.as_str()).ok()
+            });
+        }
         self.install_session_config(config);
 
         let translator = StandardAcpTranslator::new(self.profile, external_id.as_str())

@@ -146,6 +146,14 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - When Git refuses the name of a new branch, the menu of the chat box stays open with the name and the reason. Before, it closed, and what you typed next could start a thread.
 - Search in Settings finds the settings by the names on the pages, such as "Reduce motion" and "Conversation width".
 - A chat whose folder was deleted says so, and what you can do. The refusal to delete a worktree names the chat as the lists do.
+- "This chat" in Changes and Overview counts what the chat left in each file, also after a commit and after several edits of one file. A file it made is marked as added, one it deleted or renamed as deleted, and one it made and deleted again is not listed.
+- A subagent of Antigravity counts as working until the turn ends, and its tab shows its commands. Before, it was shown as done as soon as it started.
+- The last word before Antigravity waits for a subagent is shown at once.
+- Changes shows line numbers for a chat's edit when another chat wrote next to it.
+- Choosing "Default model" in a running chat goes back to the model the agent started with. A chat that no longer knows it says so and keeps its model, instead of showing one model and using another.
+- A picture in an answer is shown when its file is in the project. Its name stands beside it as a link. A picture from the web is not loaded, only linked.
+- When an agent stops because Read-only allowed nothing it tried, the chat says so.
+- A diagram and a changed file name the right turn.
 - When another program holds a changed file, the Editor says that it could not be read and offers `Try Again`. Once the file is free, the new text comes in by itself. Before, it kept the old text without a word, also after the file was free.
 - A very short lock on a file no longer shows a notice in the Editor.
 - Remote hosts on Windows: a one-time code is asked once per connection, no longer for each step. A host that also runs Windows can still ask two or three times.

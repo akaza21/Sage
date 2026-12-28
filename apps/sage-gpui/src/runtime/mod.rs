@@ -91,7 +91,7 @@ pub use sage_host_runtime::{
     build_command_prompt, next_file_search, plan_session_reuse, same_binding, select_effort_option,
     select_model_option, validate_safe_svg_bytes,
 };
-pub(crate) use sage_host_runtime::{FORGETS_EARLIER_MESSAGES, diff_line};
+pub(crate) use sage_host_runtime::{DEFAULT_MODEL_UNKNOWN, FORGETS_EARLIER_MESSAGES, diff_line};
 
 const EVENT_CHANNEL_CAPACITY: usize = 256;
 

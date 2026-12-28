@@ -5,14 +5,17 @@ use sage_acp_protocol::contract::{
 };
 use sage_acp_protocol::intent::BindingId;
 use sage_acp_protocol::lifecycle::{Residency, SessionState};
-use sage_acp_protocol::session_config::{ConfigId, ConfigMutation, ConfigValue, SessionConfig};
+use sage_acp_protocol::session_config::{
+    ConfigId, ConfigMutation, ConfigOption, ConfigValue, SessionConfig,
+};
 use sage_acp_service::{AdmittedBindingRecord, BindingProjectRoot};
 use sage_acp_store::{AcpChatPage, SessionProjection};
 use sage_core::error::{AppError, AppResult};
+use sage_domain::harness::ModelOption;
 use sage_host_protocol::event::HostEvent;
 use sage_project::ProjectRootAcquisitionError;
 
-use crate::live_config::{Choice, Offer, choose, offer, wanted, wanted_model};
+use crate::live_config::{Choice, Offer, choose, offer, wanted};
 use crate::local_engine::LocalHostEngine;
 
 pub use crate::engine_dto_types::SaveFirst;
@@ -114,6 +117,7 @@ pub enum ModelSelection {
     Current,
     PendingUnreported,
     NotOffered,
+    DefaultUnknown,
     Change(ConfigMutation),
 }
 
@@ -126,19 +130,29 @@ pub enum EffortSelection {
     Change(ConfigMutation),
 }
 
+pub const DEFAULT_MODEL_UNKNOWN: &str = "This chat can't go back to the agent's default model. Choose a model by name, or start a new thread.";
+
 pub fn select_model_option(
     config: &SessionConfig,
     requested_model: Option<&str>,
     existing_model_id: Option<&str>,
 ) -> ModelSelection {
-    let Some(target) = wanted_model(requested_model) else {
+    let Some(requested) = wanted(requested_model) else {
         return ModelSelection::Current;
     };
+    let agents_own = requested == ModelOption::AGENTS_OWN;
     let option = match offer(config, |key| key == "model") {
         Offer::Option(option) => option,
         Offer::Unreported => return ModelSelection::PendingUnreported,
-        Offer::Missing if existing_model_id == Some(target) => return ModelSelection::Current,
+        Offer::Missing if agents_own || existing_model_id == Some(requested) => {
+            return ModelSelection::Current;
+        }
         Offer::Missing => return ModelSelection::NotOffered,
+    };
+    let target = match default_choice(config, option) {
+        _ if !agents_own => requested,
+        Some(default) => default,
+        None => return ModelSelection::DefaultUnknown,
     };
     match choose(config, option, target) {
         Choice::Current => ModelSelection::Current,
@@ -159,13 +173,7 @@ pub fn select_effort_option(config: &SessionConfig, effort: Option<&str>) -> Eff
         Offer::Missing if explicit.is_some() => return EffortSelection::NoLevels,
         Offer::Missing => return EffortSelection::Current,
     };
-    let default = option.default_value.as_ref().map(|value| value.as_str());
-    let Some(target) = explicit.or(default).or_else(|| {
-        let value = ConfigId::new("value", "default").ok()?;
-        let value = ConfigValue::Select { value };
-        let offered = config.validate_value(option.id.as_str(), &value).is_ok();
-        offered.then_some("default")
-    }) else {
+    let Some(target) = explicit.or_else(|| default_choice(config, option)) else {
         return EffortSelection::Current;
     };
     match choose(config, option, target) {
@@ -177,6 +185,16 @@ pub fn select_effort_option(config: &SessionConfig, effort: Option<&str>) -> Eff
 
 pub(crate) fn invalid_request(err: impl std::fmt::Display) -> AppError {
     AppError::InvalidRequest(err.to_string())
+}
+
+fn default_choice<'a>(config: &SessionConfig, option: &'a ConfigOption) -> Option<&'a str> {
+    let default = option.default_value.as_ref().map(|value| value.as_str());
+    default.or_else(|| {
+        let value = ConfigId::new("value", "default").ok()?;
+        let value = ConfigValue::Select { value };
+        let offered = config.validate_value(option.id.as_str(), &value).is_ok();
+        offered.then_some("default")
+    })
 }
 
 pub(crate) fn format_activation_error(

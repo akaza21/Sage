@@ -3383,6 +3383,84 @@ fn a_new_branch_waits_until_no_agent_works_in_the_folder() {
 }
 
 #[gpui::test]
+fn a_file_edited_many_times_counts_what_the_chat_left_in_it(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    let (chat, ids) = finished_chat(&mut now, "Fixed");
+    let rt = now.state.read_with(now.cx, |s, _| s.runtime.clone());
+    let root_id: String = rt
+        .engine()
+        .database()
+        .connection()
+        .query_row("SELECT id FROM project_roots", [], |row| row.get(0))
+        .unwrap();
+    let edits = [
+        ("voucher.js", "created", ["", "a\nb\nc\nd\n"]),
+        ("voucher.js", "updated", ["b\n", "B\nB2\n"]),
+        ("voucher.js", "updated", ["B2\nc\n", "B2\nC\n"]),
+        ("draft.js", "created", ["", "a\n"]),
+        ("draft.js", "deleted", ["a\n", ""]),
+        ("before.js", "updated", ["a\n", "b\n"]),
+        ("before.js", "deleted", ["b\n", ""]),
+        ("after.js", "created", ["", "b\n"]),
+    ];
+    for (at, (path, operation, texts)) in (now_millis()..).zip(edits) {
+        let file = ResourceRef {
+            root_id: root_id.clone(),
+            relative_path: path.into(),
+        };
+        let payload = format!(
+            r#"{{"kind":"fileChangeDiff","payload":{{"resource":{{"kind":"resource","resource":{{"rootId":"{root_id}","relativePath":"{path}"}}}},"summary":"edit","additions":2,"deletions":1,"operation":"{operation}","truncated":false}}}}"#
+        );
+        let item = seed_item(&rt, &chat, &ids, "completed", &payload, at);
+        seed_edit_texts(&rt, &item, &file, texts);
+    }
+    now.state.update(now.cx, |s, cx| {
+        s.chat_pages.clear();
+        s.reload_visible_chats(cx);
+    });
+    for _ in 0..3 {
+        now.settle(1_000);
+    }
+    let listed = now.state.read_with(now.cx, |s, _| {
+        let files = s.active_chat_edited_files(false).into_iter();
+        let of_file = files.map(|it| {
+            let path = it.resource.relative_path;
+            (path, it.worktree_status, it.additions, it.deletions)
+        });
+        of_file.collect::<Vec<_>>()
+    });
+    let count = |path: &str, status: &str, added, removed| {
+        (
+            path.to_owned(),
+            status.to_owned(),
+            Some(added),
+            Some(removed),
+        )
+    };
+    assert!(
+        listed.contains(&count("voucher.js", "added", 5, 0)),
+        "{listed:?}"
+    );
+    assert!(
+        listed.contains(&count("src/login.rs", "modified", 1, 1)),
+        "{listed:?}"
+    );
+    assert!(
+        listed.contains(&count("before.js", "deleted", 0, 1)),
+        "{listed:?}"
+    );
+    assert!(
+        listed.contains(&count("after.js", "added", 1, 0)),
+        "{listed:?}"
+    );
+    assert_eq!(
+        listed.len(),
+        4,
+        "a file made and deleted again is not listed"
+    );
+}
+
+#[gpui::test]
 fn what_a_chat_changed_is_still_shown_after_the_commit(cx: &mut TestAppContext) {
     let mut now = open_now(cx, &[]);
     let (chat, ids) = finished_chat(&mut now, "Fixed");
@@ -3471,6 +3549,19 @@ fn what_a_chat_changed_is_still_shown_after_the_commit(cx: &mut TestAppContext) 
     };
     assert_eq!(new_lines("top\ntwo\nthree\n")[2..], [Some(2), Some(3)]);
     assert_eq!(new_lines(&"two\nthree\n".repeat(2)), [None; 3]);
+    let item = seed_item(&rt, &chat, &ids, "completed", &payload, started + 2);
+    let prices = ResourceRef {
+        relative_path: "src/prices.rs".into(),
+        ..file.clone()
+    };
+    seed_edit_texts(&rt, &item, &prices, ["a\nb\nc\n", "a\nB\nc\n"]);
+    std::fs::write(repo.join("src/prices.rs"), "a\nB\nof another chat\nc\n").unwrap();
+    let no_git = Err(sage_core::error::AppError::InvalidRequest("no Git".into()));
+    let (diff, _) = rt.chat_diff(&project, &(chat.clone(), None), &prices, no_git);
+    let lines = diff.unwrap().hunks.remove(0).lines;
+    let numbers = lines.iter().map(|line| (line.old_line, line.new_line));
+    let beside_a_new_line = [(Some(2), None), (None, Some(2))];
+    assert_eq!(numbers.collect::<Vec<_>>(), beside_a_new_line);
     write(9);
 
     now.state.update(now.cx, |s, cx| {

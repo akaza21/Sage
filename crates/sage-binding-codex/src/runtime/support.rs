@@ -229,10 +229,14 @@ pub(super) fn model_option(
                 .map(|model| choice(model.id.as_str(), model.name.as_str())),
         )
         .collect();
-    serde_json::json!({
+    let mut option = serde_json::json!({
         "id":"model", "name":"Model", "category":"model", "type":"select",
         "currentValue":current.as_str(), "options":options
-    })
+    });
+    if let Some(default) = catalog.iter().find(|model| model.is_default) {
+        option["defaultValue"] = default.id.as_str().into();
+    }
+    option
 }
 
 pub(super) fn thread_config(
