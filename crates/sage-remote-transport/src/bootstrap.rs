@@ -10,6 +10,7 @@ use sage_host_protocol::route::{BootstrapStage, HostConnectError};
 use sha2::{Digest, Sha256};
 
 use crate::TransportError;
+pub use crate::bootstrap_checks::{validate_sha256_hex, validate_version_token};
 use crate::bootstrap_windows::{reported_error, windows_install_script, windows_probe_script};
 
 pub const MAX_HOST_BINARY_BYTES: usize = 64 * 1024 * 1024;
@@ -77,33 +78,6 @@ pub trait RemoteBootstrapExecutor: Send + Sync {
         script: &'a str,
         payload: &'a [u8],
     ) -> RemoteExecFuture<'a, ()>;
-}
-
-pub fn validate_version_token(version: &str) -> Result<(), TransportError> {
-    if version.is_empty()
-        || version.len() > 64
-        || !version
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
-    {
-        return Err(TransportError::Bootstrap {
-            stage: BootstrapStage::CheckingBinary,
-            detail: "invalid sage-host version token".into(),
-        });
-    }
-    Ok(())
-}
-
-pub fn validate_sha256_hex(hex: &str) -> Result<[u8; 32], HostConnectError> {
-    if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(HostConnectError::BinaryVerifyFailed);
-    }
-    let mut out = [0_u8; 32];
-    for (idx, chunk) in hex.as_bytes().chunks_exact(2).enumerate() {
-        let s = std::str::from_utf8(chunk).map_err(|_| HostConnectError::BinaryVerifyFailed)?;
-        out[idx] = u8::from_str_radix(s, 16).map_err(|_| HostConnectError::BinaryVerifyFailed)?;
-    }
-    Ok(out)
 }
 
 pub fn verify_sha256(bytes: &[u8], expected_hex: &str) -> Result<(), HostConnectError> {

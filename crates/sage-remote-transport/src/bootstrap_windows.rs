@@ -4,7 +4,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 
 use crate::TransportError;
-use crate::bootstrap::{validate_sha256_hex, validate_version_token};
+use crate::bootstrap_checks::{validate_sha256_hex, validate_version_token};
 
 const UPLOAD_LINE_BYTES: usize = 48 * 1024;
 const EXIT_MARK: &str = "SAGE_EXIT=";

@@ -4,6 +4,7 @@
 
 pub mod askpass;
 pub mod bootstrap;
+mod bootstrap_checks;
 pub mod bootstrap_windows;
 mod heartbeat;
 pub mod host_manager;

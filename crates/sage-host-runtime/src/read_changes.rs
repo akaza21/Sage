@@ -1,50 +1,14 @@
-//! Repeated reads by a remote client: remembers each client's last answers and replies with the difference.
+//! Repeated reads by a remote client, answered with what changed since its last answer.
 
-use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-use sage_core::sync::lock;
 use sage_host_protocol::json_patch::JsonPatch;
-use sage_host_protocol::rpc::{
-    ChangedRead, HostRequest, HostResponse, HostRpcError, MAX_KEPT_READS,
-};
-use serde_json::Value;
+use sage_host_protocol::rpc::{ChangedRead, HostRequest, HostResponse, HostRpcError};
 use uuid::Uuid;
 
 use crate::git_wire_repository::invalid;
+use crate::kept_reads::KeptRead;
 use crate::local_engine::LocalHostEngine;
-
-struct KeptRead {
-    read: HostRequest,
-    version: u64,
-    answer: Value,
-}
-
-#[derive(Default)]
-pub(crate) struct KeptReads(Mutex<HashMap<String, VecDeque<KeptRead>>>);
-
-impl KeptReads {
-    pub(crate) fn forget_client(&self, client_id: &str) {
-        lock(&self.0).remove(client_id);
-    }
-
-    fn take(&self, client_id: &str, read: &HostRequest) -> Option<KeptRead> {
-        let mut clients = lock(&self.0);
-        let kept = clients.get_mut(client_id)?;
-        let at = kept.iter().position(|kept| kept.read == *read)?;
-        kept.remove(at)
-    }
-
-    fn keep(&self, client_id: &str, read: KeptRead) {
-        let mut clients = lock(&self.0);
-        let kept = clients.entry(client_id.to_owned()).or_default();
-        kept.retain(|other| other.read != read.read);
-        kept.push_back(read);
-        if kept.len() > MAX_KEPT_READS {
-            kept.pop_front();
-        }
-    }
-}
 
 impl LocalHostEngine {
     pub(crate) async fn read_changes(

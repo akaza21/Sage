@@ -8,7 +8,7 @@ use gpui_component::{IconName, h_flex, v_flex};
 use sage_acp_core::{McpActions, McpAuth, McpConnection, McpInventory, McpServer, NativeRpcReply};
 use sage_acp_protocol::{contract::RequiredText, session_control::SessionControl};
 
-use super::harness_drawer::drawer_title;
+use super::rows::drawer_title;
 use super::rows::muted_text;
 use super::ui::{action_button, divider};
 use crate::loading::busy_button;
