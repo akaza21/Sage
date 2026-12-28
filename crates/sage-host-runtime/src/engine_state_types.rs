@@ -9,6 +9,8 @@ use sage_host_protocol::id::RemoteServerKind;
 use sage_host_protocol::rpc::{HostRpcError, WirePermissionDecision};
 use tokio::task::{AbortHandle, JoinHandle};
 
+pub(crate) use crate::harness_login::RunningLogins;
+
 pub(crate) const MAX_TRACKED_SENDS: usize = 32;
 pub(crate) const MAX_LEDGER_ENTRIES: usize = 512;
 pub(crate) const INITIAL_CREDIT_BYTES: u64 = 262_144;

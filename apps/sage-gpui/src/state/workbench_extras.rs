@@ -202,10 +202,7 @@ impl WorkbenchState {
                 .await;
             let _ = this.update(cx, |s, cx| match outcome {
                 Ok(crate::runtime::HarnessSignInAction::Authenticated) => {
-                    s.harness_signed_in_at
-                        .insert(signed_in_hid, sage_core::time::now_millis());
-                    s.push_toast("Signed in successfully.", false);
-                    cx.notify();
+                    s.note_signed_in(signed_in_hid, cx);
                 }
                 Ok(crate::runtime::HarnessSignInAction::RunInTerminal { command, .. })
                     if s.active_host_id() != host_id =>

@@ -330,7 +330,7 @@ impl WorkbenchView {
         if mode_changed {
             self.notch.update(cx, |notch, cx| notch.dismiss(window, cx));
         }
-        if self.state.read(cx).hosts.sign_in_question.is_some() {
+        if self.state.read(cx).is_signing_in() {
             return;
         }
         if mode_changed || settings_toggled {

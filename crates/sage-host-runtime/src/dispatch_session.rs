@@ -122,6 +122,19 @@ impl LocalHostEngine {
                 })
             }
             Op::Project { project } => self.handle_project_op(project),
+            Op::StartHarnessLogin { harness_id } => match self.start_harness_login(&harness_id) {
+                Ok(Some(login)) => Ok(SessionOpResponse::HarnessLogin(login)),
+                Ok(None) => Ok(SessionOpResponse::HarnessSignedIn),
+                Err(error) => Err(map_app_error(error)),
+            },
+            Op::FinishHarnessLogin { login_id, code } => self
+                .finish_harness_login(&login_id, code.as_ref())
+                .map(|()| SessionOpResponse::HarnessSignedIn)
+                .map_err(map_app_error),
+            Op::CancelHarnessLogin { login_id } => {
+                self.cancel_harness_login(&login_id);
+                Ok(SessionOpResponse::Done)
+            }
             Op::StartHarnessSignIn { harness_id } => {
                 match self.start_harness_sign_in(&harness_id) {
                     Ok(HarnessSignInAction::Authenticated) => {

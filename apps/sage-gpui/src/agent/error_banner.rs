@@ -98,7 +98,7 @@ pub(super) fn render_sign_in_button(
         move |s, _, cx| {
             let harness = s.harness_for_chat(&chat_key);
             match harness.or_else(|| s.selected_harness()) {
-                Some(harness) => s.start_harness_sign_in_async(harness.id.clone(), cx),
+                Some(harness) => s.sign_in_to_harness(harness.id.clone(), cx),
                 None => s.open_settings_section(SettingsSection::Harnesses, cx),
             }
         },

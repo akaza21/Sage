@@ -182,6 +182,7 @@ impl LocalHostEngine {
             is_quitting: AtomicBool::new(false),
             git_writers: Arc::default(),
             clones: Default::default(),
+            logins: Default::default(),
             chats_holding_sends: tokio::sync::watch::Sender::default(),
             open_request_watch,
             pending_active_chat: Arc::new(Mutex::new(None)),
@@ -280,6 +281,7 @@ impl LocalHostEngine {
             abort.abort();
         }
         self.cancel_clones();
+        self.inner.logins.end_all();
         self.inner.remote_browser.clear_all();
         self.inner.terminal_streams.clear_all();
         let _ = self.inner.terminals.shutdown();

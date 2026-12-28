@@ -49,7 +49,7 @@ impl ShellRenderSig {
             terminal_open: s.shows_editor_panel(),
             overlay: s.overlay,
             lightbox_open: s.lightbox.is_some(),
-            signing_in: s.hosts.sign_in_question.is_some(),
+            signing_in: s.is_signing_in(),
             messages_open: s.message_list.is_open,
             toast_count: s.toasts.len(),
             last_toast_id: s.toasts.last().map(|t| t.id),

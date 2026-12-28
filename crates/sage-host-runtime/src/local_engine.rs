@@ -26,7 +26,7 @@ use uuid::Uuid;
 
 use crate::engine_state_types::{
     ActiveSends, BoundedIntentLedger, BoundedPermissionLedger, HostRunMode, QuotaProbeQueue,
-    RunningClones, TerminalStreamEvent,
+    RunningClones, RunningLogins, TerminalStreamEvent,
 };
 use crate::event_sink::OpenRequestWatch;
 use crate::local_engine_helpers::{BackgroundTokioRuntime, SentOriginals};
@@ -36,7 +36,6 @@ use crate::staged_uploads::StagedUploadRegistry;
 
 pub use crate::local_engine_helpers::{HostEngineError, Picture, map_app_error};
 
-pub(crate) const MAX_IN_FLIGHT_BROWSER_CALLS: usize = 16;
 const MAX_TURN_CLIENT_OWNERS: usize = 256;
 
 pub(crate) type BrowserReplyOutcome =
@@ -248,6 +247,7 @@ pub(crate) struct EngineInner {
     pub(crate) is_quitting: AtomicBool,
     pub(crate) git_writers: Arc<()>,
     pub(crate) clones: RunningClones,
+    pub(crate) logins: Arc<RunningLogins>,
     pub(crate) chats_holding_sends: tokio::sync::watch::Sender<Vec<String>>,
     pub(crate) open_request_watch: Arc<OpenRequestWatch>,
     pub(crate) pending_active_chat: Arc<Mutex<Option<(String, String)>>>,

@@ -170,7 +170,11 @@ pub(super) fn render_harness_drawer(
                                 palette,
                                 cx.listener(move |this, _, _, cx| {
                                     this.state.update(cx, |s, cx| {
-                                        s.start_harness_sign_in_async(sign_hid.clone(), cx);
+                                        if signed_in {
+                                            s.sign_in_to_harness(sign_hid.clone(), cx);
+                                        } else {
+                                            s.start_harness_sign_in_async(sign_hid.clone(), cx);
+                                        }
                                     });
                                 }),
                             ),

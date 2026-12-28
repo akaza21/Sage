@@ -24,6 +24,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The desktop packages contain the helper for remote hosts with Linux and macOS (Intel and ARM) and Windows (Intel).
 - When the Sage app is open on the remote host, or another version of Sage is in use there, the host's row says so, and Sage connects by itself soon after that ends, unless the sign-in needs a new code. `Stop Trying` ends the tries.
 - Antigravity can be used on a Windows host that is reached over SSH. Sign in to it there once: Windows keeps its password store closed to SSH, so this sign-in is kept in a file of the user. The form for a remote host warns about administrator accounts on Windows.
+- Claude, Codex and Antigravity on a remote host can be signed in from this computer: the sign-in page opens in the browser here, and Sage takes the code to the host, or shows the one to enter. The terminal stays available for it.
 - The Editor follows the files and Git changes of a remote host again after Disconnect and Connect in Settings, and after a restart of Sage there. When it cannot read an open file again, it says so and offers `Try Again`.
 - Connecting to a remote host loads its projects once instead of again and again while Sage there still looks for its agents.
 - A terminal on a remote host shows that it has ended when its shell is gone, also after Disconnect or after Sage was replaced there.

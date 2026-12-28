@@ -9,10 +9,10 @@ use sage_core::error::{AppError, AppResult};
 use sage_core::sync::lock;
 use sage_host_protocol::id::HostId;
 use sage_host_protocol::rpc::{
-    HostRequest, HostResponse, RemoteChatPage, SessionOpRequest as Op, SessionOpResponse as Reply,
-    WireGoalChange,
+    HarnessLogin, HostRequest, HostResponse, LoginCode, RemoteChatPage, SessionOpRequest as Op,
+    SessionOpResponse as Reply, WireGoalChange,
 };
-use sage_host_runtime::HarnessSignInAction;
+use sage_host_runtime::{HarnessSignInAction, is_login_link, is_one_time_code};
 
 use super::remote_hosts::RemoteChatAccess;
 use super::{BackendRuntime, Picture};
@@ -25,7 +25,12 @@ pub(super) fn unexpected() -> AppError {
 
 impl BackendRuntime {
     pub(super) fn session_op(&self, host_id: HostId, op: Op) -> AppResult<Reply> {
-        match self.call_host_blocking(host_id, HostRequest::SessionOp(op))? {
+        self.tokio_handle()
+            .block_on(self.session_op_async(host_id, op))
+    }
+
+    async fn session_op_async(&self, host_id: HostId, op: Op) -> AppResult<Reply> {
+        match self.call_host(host_id, HostRequest::SessionOp(op)).await? {
             HostResponse::SessionOp(reply) => Ok(reply),
             _ => Err(unexpected()),
         }
@@ -283,5 +288,44 @@ impl BackendRuntime {
             }
             _ => Err(unexpected()),
         }
+    }
+
+    /// `None` when the agent was signed in already.
+    pub async fn start_harness_login(
+        &self,
+        host_id: HostId,
+        harness_id: &str,
+    ) -> AppResult<Option<HarnessLogin>> {
+        let asked = harness_id.to_owned();
+        match self
+            .session_op_async(host_id, Op::StartHarnessLogin { harness_id: asked })
+            .await?
+        {
+            Reply::HarnessSignedIn => Ok(None),
+            Reply::HarnessLogin(login)
+                if is_login_link(harness_id, &login.link)
+                    && login.one_time_code.as_deref().is_none_or(is_one_time_code) =>
+            {
+                Ok(Some(login))
+            }
+            _ => Err(unexpected()),
+        }
+    }
+
+    pub async fn finish_harness_login(
+        &self,
+        host_id: HostId,
+        login_id: String,
+        code: Option<LoginCode>,
+    ) -> AppResult<()> {
+        self.session_op_async(host_id, Op::FinishHarnessLogin { login_id, code })
+            .await
+            .map(drop)
+    }
+
+    pub async fn cancel_harness_login(&self, host_id: HostId, login_id: String) -> AppResult<()> {
+        self.session_op_async(host_id, Op::CancelHarnessLogin { login_id })
+            .await
+            .map(drop)
     }
 }

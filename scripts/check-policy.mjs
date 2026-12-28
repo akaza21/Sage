@@ -66,6 +66,10 @@ const REVIEWED_SPAWN_MODULES = new Map([
   ],
   ["crates/sage-git/src/process.rs", "Git CLI execution boundary"],
   [
+    "crates/sage-host-runtime/src/harness_login.rs",
+    "Contained sign-in command of a curated agent CLI: fixed arguments, 9 min limit, 64 KiB output cap, ended on cancel and shutdown",
+  ],
+  [
     "crates/sage-lsp/src/spawn.rs",
     "Contained LSP server and CLI linter launch via sage-process JobBoundary / ProcessGroup",
   ],

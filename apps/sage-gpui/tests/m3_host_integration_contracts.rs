@@ -570,7 +570,8 @@ impl TransportConnector for MockRemoteConnector {
         Box::pin(async move {
             let _ = online.wait_for(|online| *online).await;
             let (client_io, server_io) = tokio::io::duplex(256 * 1024);
-            let (mut sr, mut sw) = tokio::io::split(server_io);
+            let (mut sr, sw) = tokio::io::split(server_io);
+            let sw = Arc::new(tokio::sync::Mutex::new(sw));
             tokio::spawn(async move {
                 let mut asm = FramePartAssembler::default();
                 let Some(WireFrame::Hello { .. }) =
@@ -597,7 +598,7 @@ impl TransportConnector for MockRemoteConnector {
                     resume_event_seq: 0,
                     replay_available: true,
                 };
-                let _ = write_ssh_wire_frame(&mut sw, &ack, true).await;
+                let _ = write_ssh_wire_frame(&mut *sw.lock().await, &ack, true).await;
                 loop {
                     let frame = tokio::select! {
                         frame = read_ssh_wire_frame(&mut sr, &mut asm) => frame,
@@ -608,14 +609,32 @@ impl TransportConnector for MockRemoteConnector {
                     };
                     match frame {
                         WireFrame::Ping { nonce } => {
-                            let _ = write_ssh_wire_frame(&mut sw, &WireFrame::Pong { nonce }, true)
-                                .await;
+                            let _ = write_ssh_wire_frame(
+                                &mut *sw.lock().await,
+                                &WireFrame::Pong { nonce },
+                                true,
+                            )
+                            .await;
                         }
                         WireFrame::RpcRequest {
                             req_id, payload, ..
                         } => {
                             recorded.lock().unwrap().push(payload.clone());
                             let (is_repeated, payload) = the_read(payload);
+                            if let Some(engine) = engine.clone()
+                                && let HostRequest::SessionOp(
+                                    SessionOpRequest::FinishHarnessLogin { .. },
+                                ) = &payload
+                            {
+                                let sw = Arc::clone(&sw);
+                                tokio::spawn(async move {
+                                    let result = engine.dispatch("this-computer", payload).await;
+                                    let answer = WireFrame::RpcResponse { req_id, result };
+                                    let mut sw = sw.lock().await;
+                                    let _ = write_ssh_wire_frame(&mut *sw, &answer, true).await;
+                                });
+                                continue;
+                            }
                             let res = match payload {
                                 HostRequest::ResyncSnapshot { .. } => {
                                     let mut out = snap.clone();
@@ -665,7 +684,7 @@ impl TransportConnector for MockRemoteConnector {
                                 },
                             };
                             let _ = write_ssh_wire_frame(
-                                &mut sw,
+                                &mut *sw.lock().await,
                                 &WireFrame::RpcResponse {
                                     req_id,
                                     result: whole_answer(is_repeated, res),
@@ -1732,6 +1751,110 @@ fn a_password_goes_to_the_computer_that_asks_and_never_into_a_chat(cx: &mut Test
         let typed = view.read_with(vcx, |view, cx| view.composer_snapshot(false, cx).1);
         assert_eq!(typed, "", "the password is not in the chat");
     }
+}
+
+#[cfg(unix)]
+fn pretend_agent(
+    far: &BackendRuntime,
+    dir: &std::path::Path,
+    id: &str,
+    version: &str,
+    login: &str,
+) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let program = dir.join(id);
+    let script = format!(
+        "#!/bin/sh\ncase \"$1\" in\n--version) echo {version};;\nlogin) {login};;\n*) exit 1;;\nesac\n"
+    );
+    fs::write(&program, script).unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = program.canonicalize().unwrap().display().to_string();
+    (far.engine().save_harness_override(id, Some(&path), None)).unwrap();
+    let give_up = std::time::Instant::now() + Duration::from_secs(30);
+    let is_found = || {
+        let harnesses = far.engine().harness_definitions();
+        let mut found = harnesses.iter().filter(|harness| harness.id == id);
+        found.any(|harness| harness.resolved_path.as_ref() == Some(&path))
+    };
+    while !is_found() {
+        assert!(std::time::Instant::now() < give_up, "{id} is found");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn an_agent_there_is_signed_in_with_the_browser_here(cx: &mut TestAppContext) {
+    use sage_gpui::state::AgentSignInStep;
+    const LINK: &str = "https://accounts.google.com/o/oauth2/auth?state=1";
+    const DEVICE_LINK: &str = "https://auth.openai.com/codex/device";
+    cx.background_executor.allow_parking();
+    cx.update(gpui_component::init);
+    cx.update(register_keybindings);
+    let agents = ["antigravity", "codex"].map(|id| agent(id, id));
+    let computers = two_computers(&agents);
+    let (far, dir) = (&computers.far, &computers.far_repo);
+    let asks_for_code = format!(
+        "echo 'Open this URL:'; echo '  {LINK}'; echo 'Paste the code:'; read -r code; \
+         [ \"$code\" = 4/right ] || {{ echo 'Error: token exchange failed' >&2; exit 1; }}"
+    );
+    pretend_agent(far, dir, "antigravity", "1.6.2", &asks_for_code);
+    let shows_code = format!(
+        "printf '1. Open\\n   \\033[94m{DEVICE_LINK}\\033[0m\\n2. Enter\\n   \\033[94mABCD-12345\\033[0m\\n'; \
+         while [ ! -e \"$0.done\" ]; do sleep 0.05; done"
+    );
+    pretend_agent(far, dir, "codex", "codex-cli 0.180.0", &shows_code);
+
+    let state = cx.new(|_| WorkbenchState::new(computers.rt.clone()));
+    let (_view, vcx) =
+        cx.add_window_view(|window, cx| WorkbenchView::new(state.clone(), window, cx));
+    state.update(vcx, |s, cx| {
+        s.complete_onboarding(cx);
+        s.refresh_host_registry();
+        s.switch_host(HostId::Remote(computers.iid), cx);
+        s.apply_remote_resync_snapshot(computers.iid, computers.snap.clone(), cx);
+    });
+    let is_waiting = |s: &WorkbenchState| {
+        let sign_in = s.hosts.agent_sign_in.as_ref();
+        sign_in.is_some_and(|sign_in| matches!(sign_in.step, AgentSignInStep::Waiting { .. }))
+    };
+    let start = |vcx: &mut gpui::VisualTestContext, id: &str| {
+        state.update(vcx, |s, cx| s.sign_in_to_harness(id.into(), cx));
+        wait_for(vcx, &state, "the link is there", is_waiting);
+        vcx.run_until_parked();
+    };
+
+    start(vcx, "antigravity");
+    assert_eq!(vcx.opened_url().as_deref(), Some(LINK));
+    vcx.simulate_input("4/wrong");
+    vcx.simulate_keystrokes("enter");
+    wait_for(vcx, &state, "the refusal is told", |s| {
+        let sign_in = s.hosts.agent_sign_in.as_ref();
+        sign_in.is_some_and(|sign_in| {
+            matches!(&sign_in.step, AgentSignInStep::Failed(why) if why.contains("did not accept the code"))
+        })
+    });
+    state.update(vcx, |s, cx| s.try_agent_sign_in_again(cx));
+    wait_for(vcx, &state, "there is a new link", is_waiting);
+    vcx.run_until_parked();
+    vcx.simulate_input("4/right");
+    vcx.simulate_keystrokes("enter");
+    let is_closed = |s: &WorkbenchState| s.hosts.agent_sign_in.is_none();
+    wait_for(vcx, &state, "the window closes", is_closed);
+    let sent = format!("{:?}", computers.recorded.lock().unwrap());
+    assert!(sent.contains("FinishHarnessLogin") && !sent.contains("4/right"));
+
+    start(vcx, "codex");
+    assert!(vcx.debug_bounds("agent-sign-in-code").is_some());
+    vcx.simulate_keystrokes("escape");
+    wait_for(vcx, &state, "Escape closes it", is_closed);
+    start(vcx, "codex");
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(vcx.opened_url().as_deref(), Some(DEVICE_LINK));
+    let copied = vcx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("ABCD-12345"));
+    fs::write(dir.join("codex.done"), "").unwrap();
+    wait_for(vcx, &state, "it closes by itself", is_closed);
 }
 
 struct FailsLater(MockRemoteConnector, AtomicUsize, fn() -> TransportError);
