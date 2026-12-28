@@ -21,7 +21,7 @@ use sage_remote_transport::TransportError;
 use sage_remote_transport::bootstrap::ensure_remote_binary;
 use sage_remote_transport::host_manager::HostManager;
 use sage_remote_transport::route_manager::RouteSelector;
-use sage_remote_transport::session_mux::RemoteHostSession;
+use sage_remote_transport::session_mux::{OpenTerminals, RemoteHostSession};
 use sage_remote_transport::session_wire::{
     BoxFuture, LengthPrefixedReader, LengthPrefixedWriter, TransportConnector, WireTransportStream,
 };
@@ -96,6 +96,7 @@ pub(crate) struct RemoteHostClientState {
     pub(crate) threads_to_keep: Mutex<HashMap<HostInstanceId, Vec<ListedThread>>>,
     pub(crate) threads_kept_at: Mutex<HashMap<HostInstanceId, Instant>>,
     pub(crate) unsaved_copies: RemoteCopies,
+    pub(crate) open_terminals: Mutex<HashMap<HostInstanceId, OpenTerminals>>,
 }
 
 impl RemoteHostClientState {
@@ -116,6 +117,7 @@ impl RemoteHostClientState {
             threads_to_keep: Mutex::new(HashMap::new()),
             threads_kept_at: Mutex::default(),
             unsaved_copies: RemoteCopies::default(),
+            open_terminals: Mutex::default(),
         }
     }
 

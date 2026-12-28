@@ -199,8 +199,6 @@ impl SettingsView {
                 view.remote_hosts.busy_host_ids.remove(&host_id);
                 match res {
                     Ok(Some(rec)) => {
-                        let words = format!("Connected to {}", rec.display_name);
-                        toast(&view.state, words, false, cx);
                         if let Ok(iid) = HostInstanceId::parse(&rec.host_id) {
                             view.state
                                 .update(cx, |s, cx| s.spawn_remote_resync(iid, cx));

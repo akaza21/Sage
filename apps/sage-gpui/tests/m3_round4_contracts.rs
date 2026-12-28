@@ -1136,6 +1136,7 @@ fn round8_switch_during_thread_refresh_and_background_remote_turn_notification_c
             parent_path: None,
             root_count: 1,
             last_opened_at: 2_000,
+            worktree_deleted: false,
             rail_chats: vec![sage_domain::project::AgentRailChat {
                 id: "rem-c1".into(),
                 title: "Remote Turn".into(),
@@ -1146,6 +1147,7 @@ fn round8_switch_during_thread_refresh_and_background_remote_turn_notification_c
                 finished_at,
                 last_binding_id: None,
                 active_subagent_count: 0,
+                parent_chat_id: None,
             }],
             rail_archived: Vec::new(),
         }],

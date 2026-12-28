@@ -160,7 +160,12 @@ fn changed_host_key_name(stderr: &str) -> Option<String> {
     Some(name.to_owned())
 }
 
-pub(crate) fn concise_ssh_stderr(stderr: &str, status: ExitStatus) -> String {
+pub(crate) fn refused_connection(status: ExitStatus, stderr: &str) -> HostConnectError {
+    classify_ssh_stderr(status.code(), stderr)
+        .unwrap_or_else(|| HostConnectError::Transport(concise_ssh_stderr(stderr, status)))
+}
+
+fn concise_ssh_stderr(stderr: &str, status: ExitStatus) -> String {
     let condensed: String = stderr
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -224,7 +229,7 @@ impl StderrCapture {
     }
 }
 
-const STDERR_DRAIN_BUDGET: Duration = Duration::from_millis(250);
+pub(crate) const STDERR_DRAIN_BUDGET: Duration = Duration::from_millis(250);
 
 pub type StdioProxyStream = SshStdioStream;
 
@@ -268,7 +273,6 @@ pub(crate) async fn wait_for_connect_ready(
     tree: &ProcessTree,
     capture: Option<StderrCapture>,
     control_path: &Path,
-    use_control_master: bool,
     wait_deadline: Duration,
     prompts: Option<&Arc<SignInPrompts>>,
 ) -> Result<bool, TransportError> {
@@ -283,15 +287,12 @@ pub(crate) async fn wait_for_connect_ready(
                     Some(cap) => cap.finish(STDERR_DRAIN_BUDGET).await,
                     None => String::new(),
                 };
-                let err = classify_ssh_stderr(status.code(), &stderr).unwrap_or_else(|| {
-                    HostConnectError::Transport(concise_ssh_stderr(&stderr, status))
-                });
-                return Err(TransportError::Connect(err));
+                return Err(refused_connection(status, &stderr).into());
             }
             tree.mark_root_reaped();
             return Ok(true);
         }
-        if use_control_master && control_path.exists() {
+        if control_path.exists() {
             return Ok(false);
         }
         tokio::time::sleep(Duration::from_millis(50)).await;

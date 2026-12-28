@@ -954,6 +954,57 @@ fn stdin_install_script_preserves_multimegabyte_payload_with_sh_and_dash_and_rep
     }
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn one_sign_in_checks_installs_and_becomes_the_helper() {
+    use sage_remote_transport::bootstrap::sha256_hex;
+    use sage_remote_transport::ssh_shell::{OpenedShell, SshShell};
+
+    let home = std::env::temp_dir().join(format!("sage-one-shell-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&home).unwrap();
+    let limit = std::time::Duration::from_secs(20);
+    let open = async |script: &str| {
+        let mut ssh = tokio::process::Command::new("sh");
+        ssh.args(["-c", script]).env("HOME", &home);
+        SshShell::open(ssh, None, None, None, limit).await
+    };
+    let helper = b"#!/bin/sh\n[ \"$1\" = --make-way ] && exit 0\necho \"$1\"; exec cat\n";
+    let bytes = [&helper[..], b"exit\n", &[0, 255, b'\n'].repeat(500_000)].concat();
+    let file = home.join("helper");
+    std::fs::write(&file, &bytes).unwrap();
+
+    let signs_in = "echo Welcome; echo in >> \"$HOME/signed\"; exec sh -s";
+    let Ok(OpenedShell::Ready(shell)) = open(signs_in).await else {
+        panic!("a shell answers");
+    };
+    let sha256_hex = sha256_hex(&bytes);
+    let find = move |_, _| {
+        Ok(LocalHelper {
+            path: file,
+            sha256_hex,
+        })
+    };
+    let installed = ensure_remote_binary(&shell, "0.1.0", None, find, &mut |_| {}).await;
+    let path = installed.unwrap().remote_path;
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    let proxy = shell.become_proxy(&format!("'{path}' --stdio-proxy")).await;
+    let proxy = proxy.unwrap().unwrap();
+    let (mut stdout, mut stdin, guard) = proxy.split();
+    stdin.write_all(b"\0ping\n").await.unwrap();
+    let mut said = [0; 20];
+    stdout.read_exact(&mut said).await.unwrap();
+    assert_eq!(&said, b"--stdio-proxy\n\0ping\n");
+    assert!(shell.become_proxy("true").await.unwrap().is_none());
+    assert_eq!(std::fs::read(home.join("signed")).unwrap(), b"in\n");
+
+    let no_shell = open("echo \"'sh' is not recognized\" >&2; exit 1").await;
+    assert!(matches!(no_shell, Ok(OpenedShell::NotFound(_))));
+    let refused = open("echo 'Permission denied (publickey).' >&2; exit 255").await;
+    assert!(refused.is_err());
+    drop(guard);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 #[test]
 fn a_tailnet_port_of_another_app_is_never_taken_over() {
     let web = |port: u16, handlers: &str| {

@@ -87,6 +87,7 @@ impl LocalHostEngine {
             .database()
             .project_snapshot_with_catalog(self.guest_project(), &self.inner.harnesses)?;
         self.list_archived_threads(&mut snapshot)?;
+        self.mark_deleted_worktrees(&mut snapshot.projects)?;
         Ok(snapshot)
     }
 

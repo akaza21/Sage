@@ -59,6 +59,7 @@ pub(crate) use self::event_batch::wire_to_artifacts_notice;
 pub use self::event_batch::{coalesce_backend_events, coalesce_runtime_events};
 pub use self::git::ProjectWorktree;
 pub use self::host_router_chats::{RewindChatArgs, RewindChatOutcome};
+pub(crate) use self::host_router_threads::split_side_threads;
 pub use self::host_router_threads::{
     CarriedSummaryInputs, ChatSelectionMeta, ThreadSummaryInputs, ThreadSummarySource,
     listed_threads_from_bootstrap,

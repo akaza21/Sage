@@ -107,7 +107,7 @@ impl WorkbenchState {
                         .statuses
                         .insert(iid, HostConnectionState::Disconnected);
                     crate::browser::clear_remote_host_proxy_ports(iid);
-                    let _ = self.runtime.disconnect_remote_host(&iid.to_string());
+                    let _ = self.runtime.disconnect_and_end_terminals(&iid.to_string());
                     if self.active_host_id() == host_id {
                         let name = self.host_display_name(&host_id);
                         self.push_toast(format!("{name} shut down: {reason}"), false);

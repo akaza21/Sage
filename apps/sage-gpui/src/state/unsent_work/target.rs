@@ -2,19 +2,35 @@ use sage_host_protocol::id::HostId;
 use serde_json::{Value, json};
 
 use super::body::text;
+use crate::state::new_thread::HostNewThread;
 use crate::state::selection_access::unsent_agent::UnsentAgent;
 use crate::state::{ChatComposerSelection, NEW_THREAD_KEY, WorkbenchState};
 
 impl WorkbenchState {
-    pub(super) fn new_thread_target(&self) -> String {
-        let agent = self.unsent_agent(NEW_THREAD_KEY);
-        let own_agent = self.new_thread.own_agent.as_ref();
-        json!({
-            "project": self.new_thread_choice().map(|id| json!({ "id": id })),
-            "agent": agent.as_ref().map(write_agent),
-            "own_agent": own_agent.map(write_agent),
-        })
-        .to_string()
+    pub(super) fn new_thread_target(&self, waiting_host: Option<HostId>) -> String {
+        let waiting = waiting_host.and_then(|host_id| self.hosts.workspaces.get(&host_id));
+        let Some(HostNewThread {
+            chosen_project,
+            own_agent,
+            agents,
+            ..
+        }) = waiting.map(|workspace| &workspace.new_thread)
+        else {
+            let agent = self.unsent_agent(NEW_THREAD_KEY);
+            let own_agent = self.new_thread.own_agent.as_ref();
+            return write_target(self.new_thread_choice(), agent.as_ref(), own_agent);
+        };
+        let agent = agents.iter().find(|(key, _)| *key == NEW_THREAD_KEY);
+        let agent = agent.map(|(_, agent)| agent);
+        write_target(chosen_project.clone(), agent, own_agent.as_ref())
+    }
+
+    /// The computer a thread typed before the restart was meant for, while Sage shows another one
+    /// and nothing else was chosen.
+    pub(super) fn waiting_new_thread_host(&self) -> Option<HostId> {
+        let host_id = self.async_refresh.unsent.new_thread_host?;
+        let is_open = host_id == self.active_host_id();
+        (!is_open && self.new_thread.chosen_project.is_none()).then_some(host_id)
     }
 
     pub(super) fn unsent_agent_body(&self, chat_id: &str) -> Option<String> {
@@ -37,6 +53,9 @@ impl WorkbenchState {
     }
 
     pub(in crate::state) fn keep_new_thread_project(&mut self) {
+        if self.waiting_new_thread_host().is_some() {
+            return;
+        }
         if !self.typed_text(NEW_THREAD_KEY).trim().is_empty()
             || !self.attachments_for(NEW_THREAD_KEY).is_empty()
             || !self.context_chips_for(NEW_THREAD_KEY).is_empty()
@@ -67,8 +86,22 @@ impl WorkbenchState {
             self.restore_new_thread(target);
         } else {
             self.hosts.workspaces.entry_mut(host_id).new_thread = target;
+            self.async_refresh.unsent.new_thread_host = Some(host_id);
         }
     }
+}
+
+fn write_target(
+    project: Option<Option<String>>,
+    agent: Option<&UnsentAgent>,
+    own_agent: Option<&UnsentAgent>,
+) -> String {
+    json!({
+        "project": project.map(|id| json!({ "id": id })),
+        "agent": agent.map(write_agent),
+        "own_agent": own_agent.map(write_agent),
+    })
+    .to_string()
 }
 
 fn write_agent(agent: &UnsentAgent) -> Value {

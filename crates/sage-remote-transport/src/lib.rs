@@ -22,6 +22,7 @@ pub mod socks_proxy;
 pub mod ssh_argv;
 pub mod ssh_config;
 mod ssh_control_dir;
+pub mod ssh_shell;
 pub mod ssh_transport;
 mod ssh_wire;
 mod tailscale_cli;

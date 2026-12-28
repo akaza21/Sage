@@ -2241,6 +2241,25 @@ fn a_worktree_is_created_opened_and_deleted_from_source_control(cx: &mut TestApp
         vcx.debug_bounds(row).is_some()
     };
     assert!(lists(&pid) && !lists(&opened.id));
+    let mut shows_after_restart = || {
+        let restarted = vcx.new(|_| WorkbenchState::new(rt.clone()));
+        restarted.update(vcx, |s, cx| s.open_surface_page(SurfacePage::Projects, cx));
+        let page = vcx.update(|window, cx| {
+            window.replace_root(cx, |window, cx| {
+                WorkbenchView::new(restarted.clone(), window, cx)
+            })
+        });
+        settle(vcx);
+        drop(page);
+        let row: &'static str = format!("surface-row-{}", opened.id).leak();
+        vcx.debug_bounds(row).is_some()
+    };
+    assert!(!shows_after_restart());
+    git(
+        &repo,
+        &["worktree", "add", folder.to_str().unwrap(), "agent/work"],
+    );
+    assert!(shows_after_restart(), "it was made again");
     let connection = rt.engine().database().write_connection().unwrap();
     let count = "SELECT count(*) FROM chats WHERE id=?1";
     let kept: i64 = connection

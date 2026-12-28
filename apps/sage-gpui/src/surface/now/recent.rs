@@ -83,6 +83,7 @@ pub(super) fn recent_threads(
             finished_at: Some(row.settled_at),
             last_binding_id: thread.binding_id.clone(),
             active_subagent_count: 0,
+            parent_chat_id: None,
         };
         (rank, thread.project_id.as_str(), Cow::Owned(chat))
     }));

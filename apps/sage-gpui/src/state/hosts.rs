@@ -15,6 +15,7 @@ pub use self::host_workspace::*;
 pub(super) use self::initial_prefs::InitialPrefs;
 
 use gpui::{Context, Task};
+use sage_acp_store::ListedThread;
 use sage_domain::harness::HarnessDefinition;
 use sage_domain::project::{BootstrapSnapshot, ProjectListItem};
 use sage_host_protocol::event::ListeningPort;
@@ -25,6 +26,7 @@ use sage_workbench_store::{RemoteHostOsKind, RemoteHostRecord, RemoteHostSummary
 use super::{ThreadRow, WorkbenchState, is_unsent_key};
 use crate::runtime::{
     BackendRuntime, NOT_CONNECTED, SignInQuestion, listed_threads_from_bootstrap,
+    split_side_threads,
 };
 
 #[derive(Default)]
@@ -47,6 +49,7 @@ pub struct HostRegistryState {
     pub(crate) load_warnings: HashMap<HostInstanceId, &'static str>,
     pub(in crate::state) load_warning_said_at: HashMap<HostInstanceId, std::time::Instant>,
     pub(in crate::state) connect_retries: HashMap<String, Task<()>>,
+    pub(in crate::state) asked_to_connect: HashSet<String>,
     pub remote_folder_picker: Option<super::RemoteFolderPickerRequest>,
     pub remote_clone_toasts: HashMap<String, (u64, String)>,
     pub workspaces: HostWorkspaceMap,
@@ -64,10 +67,8 @@ impl HostRegistryState {
                 if let Some(summary) = &rec.cached_summary {
                     cached_summaries.insert(iid, summary.clone());
                 }
-                let threads = runtime.kept_remote_threads(iid).into_iter();
-                let unloaded =
-                    |thread| Arc::new(ThreadRow::unloaded_for_host(HostId::Remote(iid), thread));
-                cached_threads.insert(iid, threads.map(unloaded).collect());
+                let threads = runtime.kept_remote_threads(iid);
+                cached_threads.insert(iid, thread_rows(iid, threads, &HashMap::new()));
                 if let Some(st) = raw_states.get(&rec.host_id) {
                     statuses.insert(iid, st.clone());
                 }
@@ -92,6 +93,7 @@ impl HostRegistryState {
             first_connection: None,
             chosen_when_ready: None,
             connect_retries: HashMap::new(),
+            asked_to_connect: HashSet::new(),
             remote_folder_picker: None,
             remote_clone_toasts: HashMap::new(),
             workspaces: HostWorkspaceMap::default(),
@@ -119,16 +121,7 @@ impl HostRegistryState {
             .flatten()
             .map(|row| (row.thread.thread_id.clone(), Arc::clone(row)))
             .collect();
-        let rows: Vec<Arc<ThreadRow>> = listed_threads_from_bootstrap(snap, None)
-            .into_iter()
-            .map(|thread| {
-                if let Some(prev) = prev_by_thread.get(&thread.thread_id) {
-                    Arc::new(prev.relisted(thread))
-                } else {
-                    Arc::new(ThreadRow::unloaded_for_host(HostId::Remote(iid), thread))
-                }
-            })
-            .collect();
+        let rows = thread_rows(iid, listed_threads_from_bootstrap(snap), &prev_by_thread);
         let has_loaded_state = rows.iter().any(|r| r.rail.is_some()) || rows.is_empty();
         let active_turns = if has_loaded_state {
             rows.iter()
@@ -149,9 +142,13 @@ impl HostRegistryState {
             .map(|ws| ws.open_requests.list.len() as u32)
             .or_else(|| self.cached_summaries.get(&iid).map(|s| s.open_requests))
             .unwrap_or(0);
-        let threads = rows.iter().map(|row| &row.thread);
+        let listed = |row: &Arc<ThreadRow>| {
+            let side_chats = row.side_chats.iter();
+            let titles = side_chats.map(|side| (side.chat_id.clone(), side.title.clone()));
+            (row.thread.clone(), titles.collect::<Vec<_>>())
+        };
         let known = self.cached_threads.get(&iid).into_iter().flatten();
-        let changed = !threads.eq(known.map(|row| &row.thread));
+        let changed = !rows.iter().map(listed).eq(known.map(listed));
         self.cached_threads.insert(iid, rows);
         let thread_count = snap
             .projects
@@ -285,9 +282,8 @@ impl WorkbenchState {
     pub fn cache_remote_bootstrap(&mut self, iid: HostInstanceId, snap: &BootstrapSnapshot) {
         self.runtime.register_remote_projects(iid, snap);
         if self.hosts.cache_bootstrap_threads(iid, snap) {
-            let rows = self.hosts.cached_threads[&iid].iter();
-            let threads = rows.map(|row| row.thread.clone()).collect();
-            self.runtime.keep_remote_threads(iid, threads);
+            self.runtime
+                .keep_remote_threads(iid, listed_threads_from_bootstrap(snap));
         }
         let host_id = HostId::Remote(iid);
         self.async_refresh.threads.host_changed(host_id);
@@ -373,6 +369,13 @@ impl WorkbenchState {
         workspace.map_or(&[], |workspace| &workspace.projects)
     }
 
+    pub(super) fn projects_on_mut(&mut self, host_id: HostId) -> &mut [ProjectListItem] {
+        if host_id == self.active_host_id() {
+            return &mut self.projects;
+        }
+        &mut self.hosts.workspaces.entry_mut(host_id).projects
+    }
+
     pub(crate) fn chat_containers_on(
         &self,
         host_id: HostId,
@@ -405,4 +408,29 @@ impl WorkbenchState {
         self.thread_of_chat(chat_id)
             .map_or_else(|| self.active_host_id(), |row| row.host_id)
     }
+}
+
+fn thread_rows(
+    iid: HostInstanceId,
+    listed: Vec<ListedThread>,
+    before: &HashMap<String, Arc<ThreadRow>>,
+) -> Vec<Arc<ThreadRow>> {
+    let (threads, mut side_threads) = split_side_threads(listed);
+    let threads = threads
+        .into_iter()
+        .map(|thread| match before.get(&thread.thread_id) {
+            Some(row) => row.relisted(thread),
+            None => ThreadRow::unloaded_for_host(HostId::Remote(iid), thread),
+        });
+    let mut rows: Vec<_> = threads.collect();
+    side_threads.sort_by_key(|side| side.created_at);
+    for side in side_threads {
+        let parent = side.parent_chat_id.as_ref();
+        let mut holding = rows.iter_mut();
+        let row = holding.find(|row| parent.is_some_and(|id| row.chat_ids.contains(id)));
+        if let Some(row) = row {
+            row.add_side_chat(side.thread_id, side.title);
+        }
+    }
+    rows.into_iter().map(Arc::new).collect()
 }

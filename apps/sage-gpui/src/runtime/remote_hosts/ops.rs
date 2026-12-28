@@ -328,6 +328,14 @@ impl BackendRuntime {
         host_id: HostId,
         handle: u64,
     ) -> Result<(), String> {
+        if let HostId::Remote(iid) = host_id {
+            if let Some(kept) = lock(&self.inner.remote_hosts.open_terminals).get_mut(&iid) {
+                kept.remove(&handle);
+            }
+            if let Ok(entry) = self.active_remote_by_instance(iid) {
+                entry.session.forget_terminal(handle);
+            }
+        }
         self.call_host(
             host_id,
             HostRequest::TerminalOp(TerminalOpRequest::Close { handle }),

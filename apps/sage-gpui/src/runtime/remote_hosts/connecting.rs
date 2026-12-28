@@ -140,7 +140,7 @@ impl BackendRuntime {
         });
         if failed && let Some(entry) = sessions.remove(host_id) {
             lock(&self.inner.remote_hosts.by_instance).remove(&entry.instance_id);
-            entry.session.shutdown();
+            self.end_session(&entry);
         }
     }
 
@@ -246,22 +246,10 @@ impl BackendRuntime {
             session.shutdown();
             return Ok(None);
         }
-        let event_bridge = self.bridge_session_events(iid, &session);
-        let entry = Arc::new(ActiveRemoteSession {
-            instance_id: iid,
-            session,
-            socks_proxy: tokio::sync::Mutex::new(None),
-            event_bridge: Mutex::new(Some(event_bridge)),
-        });
         if let Some(old) = lock(&self.inner.remote_hosts.sessions).remove(&rec.host_id) {
-            old.session.shutdown();
+            self.end_session(&old);
         }
-        if let Some(old) = lock(&self.inner.remote_hosts.sessions)
-            .insert(promoted.host_id.clone(), Arc::clone(&entry))
-        {
-            old.session.shutdown();
-        }
-        lock(&self.inner.remote_hosts.by_instance).insert(iid, entry);
+        self.start_session(promoted.host_id.clone(), session);
         lock(&self.inner.remote_hosts.transient).remove(&rec.host_id);
         let saved = self.settings().get_remote_host(&promoted.host_id);
         Ok(Some(saved.ok().flatten().unwrap_or(promoted)))
@@ -281,10 +269,47 @@ impl BackendRuntime {
             if let Some(abort) = lock(&entry.event_bridge).take() {
                 abort.abort();
             }
-            entry.session.shutdown();
+            self.end_session(&entry);
         }
         lock(&self.inner.remote_hosts.transient).remove(host_id);
         Ok(())
+    }
+
+    pub fn disconnect_and_end_terminals(&self, host_id: &str) -> Result<(), String> {
+        self.disconnect_remote_host(host_id)?;
+        if let Ok(iid) = HostInstanceId::parse(host_id) {
+            lock(&self.inner.remote_hosts.open_terminals).remove(&iid);
+        }
+        Ok(())
+    }
+
+    pub(super) fn start_session(&self, host_id: String, session: Arc<RemoteHostSession>) {
+        let iid = session.host_instance_id();
+        let event_bridge = self.bridge_session_events(iid, &session);
+        let entry = Arc::new(ActiveRemoteSession {
+            instance_id: iid,
+            session,
+            socks_proxy: tokio::sync::Mutex::new(None),
+            event_bridge: Mutex::new(Some(event_bridge)),
+        });
+        let old = lock(&self.inner.remote_hosts.sessions).insert(host_id, Arc::clone(&entry));
+        if let Some(old) = old {
+            self.end_session(&old);
+        }
+        lock(&self.inner.remote_hosts.by_instance).insert(iid, Arc::clone(&entry));
+        let terminals = lock(&self.inner.remote_hosts.open_terminals).remove(&iid);
+        if let Some(terminals) = terminals {
+            entry.session.take_over_terminals(terminals);
+        }
+    }
+
+    fn end_session(&self, entry: &ActiveRemoteSession) {
+        entry.session.shutdown();
+        let terminals = entry.session.release_terminals();
+        lock(&self.inner.remote_hosts.open_terminals)
+            .entry(entry.instance_id)
+            .or_default()
+            .extend(terminals);
     }
 
     pub async fn test_remote_host(
