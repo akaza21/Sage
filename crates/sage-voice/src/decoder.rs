@@ -3,11 +3,13 @@ use std::path::Path;
 use ndarray::{Array1, Array2, Array3, ArrayD, IxDyn};
 use ort::environment::Environment;
 use ort::session::Session;
-use ort::session::builder::GraphOptimizationLevel;
 use ort::value::Tensor;
 
 use crate::error::VoiceError;
-use crate::manifest::PARAKEET_TDT_V3_MODEL_ID;
+use crate::onnx::{
+    MelFeatures, argmax, build_session, extract_scalar_i64, inference_err, inference_threads,
+    open_onnx_runtime,
+};
 
 const TDT_DURATIONS: [usize; 5] = [0, 1, 2, 3, 4];
 const MAX_SYMBOLS_PER_STEP: usize = 10;
@@ -16,7 +18,7 @@ const PRED_LSTM_HIDDEN: usize = 640;
 
 pub(crate) struct ParakeetEngine {
     _env: Environment,
-    preprocessor: Session,
+    mel: MelFeatures,
     encoder: Session,
     decoder_joint: Session,
     vocab: Vec<String>,
@@ -25,22 +27,12 @@ pub(crate) struct ParakeetEngine {
 
 impl ParakeetEngine {
     pub(crate) fn load(model_dir: &Path, ort_lib_path: &Path) -> Result<Self, VoiceError> {
-        let env = ort::init_from(ort_lib_path)
-            .map_err(|err| VoiceError::LoadOrtLibrary(err.to_string()))?
-            .with_name("sage-voice")
-            .with_telemetry(false)
-            .build()
-            .map_err(|err| VoiceError::InitOrtEnvironment(err.to_string()))?;
-
-        let intra_threads = std::thread::available_parallelism()
-            .map(|n| n.get().clamp(2, 4))
-            .unwrap_or(2);
-
-        let preprocessor = build_session(&env, &model_dir.join("nemo128.onnx"), 1)?;
+        let env = open_onnx_runtime(ort_lib_path)?;
+        let mel = MelFeatures::load(&env, ort_lib_path)?;
         let encoder = build_session(
             &env,
             &model_dir.join("encoder-model.int8.onnx"),
-            intra_threads,
+            inference_threads(),
         )?;
         let decoder_joint =
             build_session(&env, &model_dir.join("decoder_joint-model.int8.onnx"), 1)?;
@@ -51,7 +43,7 @@ impl ParakeetEngine {
 
         Ok(Self {
             _env: env,
-            preprocessor,
+            mel,
             encoder,
             decoder_joint,
             vocab,
@@ -59,16 +51,8 @@ impl ParakeetEngine {
         })
     }
 
-    pub(crate) fn model_id(&self) -> &'static str {
-        PARAKEET_TDT_V3_MODEL_ID
-    }
-
     pub(crate) fn transcribe(&mut self, samples: &[f32]) -> Result<String, VoiceError> {
-        if samples.len() < 400 {
-            return Ok(String::new());
-        }
-
-        let (features, feature_len) = self.run_preprocessor(samples)?;
+        let (features, feature_len) = self.mel.of(samples)?;
         if feature_len == 0 {
             return Ok(String::new());
         }
@@ -78,29 +62,6 @@ impl ParakeetEngine {
         }
         let token_ids = self.decode_tdt(&encoded, encoded_len)?;
         Ok(detokenize(&token_ids, &self.vocab, self.blank_id))
-    }
-
-    fn run_preprocessor(&mut self, samples: &[f32]) -> Result<(ArrayD<f32>, i64), VoiceError> {
-        let n = samples.len();
-        let waveforms = Array2::from_shape_vec((1, n), samples.to_vec())
-            .map_err(|err| inference_err("waveform shape", err))?;
-        let lengths = Array1::from_vec(vec![n as i64]);
-        let w_tensor =
-            Tensor::from_array(waveforms).map_err(|err| inference_err("waveform tensor", err))?;
-        let l_tensor =
-            Tensor::from_array(lengths).map_err(|err| inference_err("length tensor", err))?;
-
-        let outputs = self
-            .preprocessor
-            .run(ort::inputs![w_tensor, l_tensor])
-            .map_err(|err| inference_err("preprocessor inference", err))?;
-
-        let features = outputs[0]
-            .try_extract_array::<f32>()
-            .map_err(|err| inference_err("extract features", err))?
-            .to_owned();
-        let feat_len = extract_scalar_i64(&outputs[1])?;
-        Ok((features, feat_len))
     }
 
     fn run_encoder(
@@ -224,60 +185,6 @@ impl ParakeetEngine {
         }
         Ok(tokens)
     }
-}
-
-fn inference_err(stage: &'static str, err: impl std::fmt::Display) -> VoiceError {
-    VoiceError::Inference {
-        stage,
-        detail: err.to_string(),
-    }
-}
-
-fn build_session(
-    env: &Environment,
-    model_path: &Path,
-    intra_threads: usize,
-) -> Result<Session, VoiceError> {
-    let mut builder = Session::builder(env)
-        .map_err(|err| VoiceError::CreateSessionBuilder(err.to_string()))?
-        .with_optimization_level(GraphOptimizationLevel::Level3)
-        .map_err(|err| VoiceError::SetOrtOptLevel(err.to_string()))?
-        .with_intra_threads(intra_threads)
-        .map_err(|err| VoiceError::SetOrtIntraThreads(err.to_string()))?
-        .with_inter_threads(1)
-        .map_err(|err| VoiceError::SetOrtInterThreads(err.to_string()))?;
-    builder
-        .commit_from_file(model_path)
-        .map_err(|err| VoiceError::LoadModel {
-            path: model_path.display().to_string(),
-            detail: err.to_string(),
-        })
-}
-
-fn extract_scalar_i64(value: &ort::value::Value) -> Result<i64, VoiceError> {
-    if let Ok((_, slice)) = value.try_extract_tensor::<i64>()
-        && let Some(&first) = slice.first()
-    {
-        return Ok(first);
-    }
-    if let Ok((_, slice)) = value.try_extract_tensor::<i32>()
-        && let Some(&first) = slice.first()
-    {
-        return Ok(i64::from(first));
-    }
-    Err(VoiceError::InvalidScalarLengthTensor)
-}
-
-fn argmax(slice: &[f32]) -> usize {
-    let mut best_idx = 0usize;
-    let mut best_val = f32::NEG_INFINITY;
-    for (idx, &val) in slice.iter().enumerate() {
-        if val > best_val {
-            best_val = val;
-            best_idx = idx;
-        }
-    }
-    best_idx
 }
 
 pub(crate) fn parse_vocab(vocab_text: &str) -> Result<(Vec<String>, usize), VoiceError> {

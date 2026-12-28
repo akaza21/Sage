@@ -164,7 +164,7 @@ impl SettingsView {
             cx,
             |runtime| {
                 let prefs = runtime.settings().voice_preferences().unwrap_or_default();
-                let probe = VoiceRuntimeStatus::probe(runtime.profile_dir());
+                let probe = VoiceRuntimeStatus::probe(&runtime.voice_paths(&prefs));
                 (prefs, probe, runtime.voice_input_devices())
             },
             |this, (prefs, probe, devices), _| {

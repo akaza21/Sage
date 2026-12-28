@@ -9,11 +9,18 @@ pub(crate) struct ProfileWithVoiceModels(TestTempDir);
 impl ProfileWithVoiceModels {
     pub(crate) fn new() -> Self {
         let profile = Self(TestTempDir::new("sage-voice-models"));
-        let voice = sage_voice::VoicePaths::new(profile.path().join("voice"));
+        let voice = sage_voice::VoicePaths::new(profile.path().join("voice"), None);
         let ort = sage_voice::current_ort_runtime_spec().expect("voice runs on this platform");
-        let models = sage_voice::PARAKEET_V3_FILES
-            .iter()
-            .map(|spec| (voice.model_file(spec.filename), spec.expected_bytes));
+        let model = sage_voice::PARAKEET_V3;
+        let engine_file = voice.runtime_dir().join("nemo128.onnx");
+        let models = (model.files.iter())
+            .map(|spec| {
+                (
+                    voice.model_dir(&model).join(spec.filename),
+                    spec.expected_bytes,
+                )
+            })
+            .chain([(engine_file, 138_778)]);
         for (path, bytes) in models.chain([(voice.ort_library_path(ort), ort.expected_bytes)]) {
             std::fs::create_dir_all(path.parent().expect("folder")).expect("create folder");
             let file = std::fs::File::create(path).expect("create file");

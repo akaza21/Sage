@@ -1,13 +1,15 @@
+use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout};
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
-use sage_voice::{OrtRuntimeSpec, VoicePaths, WorkerCommand, write_frame};
+use sage_voice::{OrtRuntimeSpec, VoiceModel, VoicePaths, WorkerCommand, write_frame};
 
 use super::{VoiceManager, launch_worker_process, lock_or_recover};
 
 pub(super) struct Worker {
     child: Child,
+    loaded_from: Option<PathBuf>,
     pub(super) stdin: ChildStdin,
 }
 
@@ -35,16 +37,27 @@ impl Worker {
             .stdout
             .take()
             .ok_or_else(|| "sage-voice worker stdout unavailable.".to_owned())?;
-        Ok((Self { child, stdin }, stdout))
+        let worker = Self {
+            child,
+            loaded_from: None,
+            stdin,
+        };
+        Ok((worker, stdout))
     }
 
     fn start_session(
         &mut self,
         paths: &VoicePaths,
         ort: OrtRuntimeSpec,
+        model: VoiceModel,
         session_id: &str,
         device_id: Option<String>,
     ) -> Result<(), String> {
+        let model_dir = (paths.installed_dir(&model))
+            .ok_or_else(|| format!("The files of {} are gone.", model.name))?;
+        if (self.loaded_from.as_ref()).is_some_and(|loaded| *loaded != model_dir) {
+            return Err("The worker holds another voice model.".to_owned());
+        }
         let start = WorkerCommand::StartSession {
             session_id: session_id.to_owned(),
             device_id,
@@ -52,11 +65,14 @@ impl Worker {
         write_frame(&mut self.stdin, &start)
             .map_err(|err| format!("Could not start voice capture: {err}"))?;
         let load = WorkerCommand::Load {
-            model_dir: paths.model_dir(),
+            model_id: model.id.to_owned(),
+            model_dir: model_dir.clone(),
             ort_lib_path: paths.ort_library_path(ort),
         };
         write_frame(&mut self.stdin, &load)
-            .map_err(|err| format!("Could not load voice model: {err}"))
+            .map_err(|err| format!("Could not load voice model: {err}"))?;
+        self.loaded_from = Some(model_dir);
+        Ok(())
     }
 
     pub(super) fn kill(&mut self) {
@@ -70,6 +86,7 @@ impl VoiceManager {
         &self,
         paths: &VoicePaths,
         ort: OrtRuntimeSpec,
+        model: VoiceModel,
         session_id: &str,
         device_id: Option<String>,
     ) -> Result<(Worker, ChildStdout), String> {
@@ -81,7 +98,7 @@ impl VoiceManager {
             let device_id = device_id.clone();
             if still_runs
                 && worker
-                    .start_session(paths, ort, session_id, device_id)
+                    .start_session(paths, ort, model, session_id, device_id)
                     .is_ok()
             {
                 return Ok((worker, stdout));
@@ -89,7 +106,7 @@ impl VoiceManager {
             worker.kill();
         }
         let (mut worker, stdout) = Worker::launch()?;
-        if let Err(error) = worker.start_session(paths, ort, session_id, device_id) {
+        if let Err(error) = worker.start_session(paths, ort, model, session_id, device_id) {
             worker.kill();
             return Err(error);
         }

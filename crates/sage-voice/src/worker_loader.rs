@@ -1,6 +1,6 @@
 //! Background ONNX model loader for `--voice-worker`.
 //!
-//! Keeps `ParakeetEngine::load` completely off the worker's main audio loop so microphone
+//! Keeps `VoiceEngine::load` completely off the worker's main audio loop so microphone
 //! capture starts at 0 ms while ONNX sessions initialize asynchronously.
 
 use std::io;
@@ -8,18 +8,18 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
 use std::time::Duration;
 
-use crate::decoder::ParakeetEngine;
+use crate::engine::VoiceEngine;
 use crate::error::VoiceError;
 use crate::protocol::{WorkerEvent, write_frame};
 
 pub(crate) enum LoaderState {
     Idle,
-    Loading(Receiver<Result<ParakeetEngine, VoiceError>>),
-    Ready(ParakeetEngine),
+    Loading(Receiver<Result<VoiceEngine, VoiceError>>),
+    Ready(Box<VoiceEngine>),
 }
 
 impl LoaderState {
-    pub(crate) fn engine_mut(&mut self) -> Option<&mut ParakeetEngine> {
+    pub(crate) fn engine_mut(&mut self) -> Option<&mut VoiceEngine> {
         match self {
             Self::Ready(eng) => Some(eng),
             Self::Idle | Self::Loading(_) => None,
@@ -32,6 +32,7 @@ impl LoaderState {
 
     pub(crate) fn start_load(
         &mut self,
+        model_id: String,
         model_dir: PathBuf,
         ort_lib_path: PathBuf,
     ) -> Result<(), VoiceError> {
@@ -45,7 +46,7 @@ impl LoaderState {
                 std::thread::Builder::new()
                     .name("sage-voice-load".into())
                     .spawn(move || {
-                        let _ = tx.send(ParakeetEngine::load(&model_dir, &ort_lib_path));
+                        let _ = tx.send(VoiceEngine::load(&model_id, &model_dir, &ort_lib_path));
                     })
                     .map_err(VoiceError::StartStdinThread)?;
                 *self = Self::Loading(rx);
@@ -54,14 +55,11 @@ impl LoaderState {
         }
     }
 
-    fn finish_load(
-        &mut self,
-        result: Result<ParakeetEngine, VoiceError>,
-    ) -> Result<bool, VoiceError> {
+    fn finish_load(&mut self, result: Result<VoiceEngine, VoiceError>) -> Result<bool, VoiceError> {
         match result {
             Ok(loaded) => {
                 let model_id = loaded.model_id().to_owned();
-                *self = Self::Ready(loaded);
+                *self = Self::Ready(Box::new(loaded));
                 emit_event(&WorkerEvent::Loaded { model_id })?;
                 Ok(true)
             }

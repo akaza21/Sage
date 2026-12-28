@@ -270,7 +270,9 @@ fn cancelled_voice_download_arrives_through_runtime_events() {
     let dir = TestTempDir::new("sage-voice-cancel-runtime-event");
     let runtime = BackendRuntime::open_in(dir.to_path_buf()).unwrap();
     let mut events = runtime.subscribe_runtime_events();
-    runtime.start_voice_download().unwrap();
+    runtime
+        .start_voice_download(sage_voice::RECOMMENDED_VOICE_MODEL)
+        .unwrap();
     runtime.cancel_voice_download();
     let deadline = Instant::now() + Duration::from_secs(10);
     while Instant::now() < deadline {
