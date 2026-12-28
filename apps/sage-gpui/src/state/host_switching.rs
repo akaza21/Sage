@@ -19,6 +19,7 @@ use crate::runtime::read_error;
 
 impl WorkbenchState {
     pub fn switch_host(&mut self, target: HostId, cx: &mut Context<Self>) {
+        self.hosts.chosen_when_ready = None;
         self.refresh_host_registry();
         if self.hosts.active_host_id == target {
             if let HostId::Remote(iid) = target

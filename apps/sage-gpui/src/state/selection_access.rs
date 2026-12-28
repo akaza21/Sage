@@ -19,7 +19,7 @@ use super::{
 };
 use crate::runtime::clamp_access_mode_to_host_max;
 
-fn asks_when_forgotten(binding: &str) -> Option<SessionAccessMode> {
+pub(super) fn asks_when_forgotten(binding: &str) -> Option<SessionAccessMode> {
     let binding = sage_acp_service::canonical_access_binding_key(binding);
     sage_acp_core::session_mode(binding, SessionAccessMode::Ask).map(|_| SessionAccessMode::Ask)
 }

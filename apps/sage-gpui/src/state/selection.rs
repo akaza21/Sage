@@ -7,6 +7,7 @@ use sage_acp_store::AcpChatPage;
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 use sage_host_protocol::id::HostId;
 
+use super::selection_access::asks_when_forgotten;
 use super::{
     ChatComposerSelection, DRAFT_CHAT_KEY, MAX_CHAT_SELECTIONS, NEW_THREAD_KEY, WorkbenchState,
     composer::resolve_harness_id_for_binding, is_unsent_key,
@@ -190,12 +191,11 @@ impl WorkbenchState {
         let access_mode = read_persisted
             .then(|| {
                 if host_id.is_remote() {
-                    return self.runtime.saved_access_mode_for_host(
-                        host_id,
-                        page.project_id.as_str(),
-                        page.chat_id.as_str(),
-                        session.binding_id.as_str(),
-                    );
+                    let known = self.runtime.remote_chat_access(page.chat_id.as_str())?;
+                    let is_used = !page.turns.as_slice().is_empty();
+                    return known.mode.or_else(|| {
+                        asks_when_forgotten(session.binding_id.as_str()).filter(|_| is_used)
+                    });
                 }
                 let meta = self.runtime.saved_chat_selection_meta(
                     host_id,
