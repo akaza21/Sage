@@ -66,6 +66,9 @@ pub enum HarnessExecutable {
 }
 
 pub const ANTIGRAVITY_LAUNCH_ENV: &[(&str, &str)] = &[("AGY_CLI_DISABLE_AUTO_UPDATE", "true")];
+pub const ANTIGRAVITY_SIGN_IN_AS_FILE: (&str, &str) = ("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1");
+pub const ANTIGRAVITY_SIGN_IN_AS_FILE_MIN_VERSION: &str = "1.5.28";
+pub const ANTIGRAVITY_SIGN_IN_WITHOUT_BROWSER: &str = "agy login --no-browser";
 pub const CLAUDE_MIN_VERSION: &str = "2.1.300";
 pub const ANTIGRAVITY_MIN_VERSION: &str = "1.5.1";
 

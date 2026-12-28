@@ -229,7 +229,10 @@ impl LocalHostEngine {
             .find(|h| h.id == harness_id)
             .ok_or_else(|| AppError::InvalidRequest(format!("Unknown harness '{harness_id}'.")))?;
 
-        if let (Some(binding_id), Some(sign_in)) = (def.binding_id.as_deref(), def.sign_in.as_ref())
+        let needs_a_desktop = def.id == "antigravity";
+        if (!needs_a_desktop || sage_process::desktop::runs_on_the_desktop())
+            && let (Some(binding_id), Some(sign_in)) =
+                (def.binding_id.as_deref(), def.sign_in.as_ref())
             && let Some(method) = sign_in.offered_methods.as_ref().and_then(|m| m.first())
         {
             match execute_standard_auth(
