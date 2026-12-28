@@ -3,7 +3,7 @@
 use gpui::{AnyElement, ElementId, Hsla, IntoElement as _, Styled as _, div, px};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_host_protocol::id::{HostId, HostInstanceId};
-use sage_host_protocol::route::{BootstrapStage, HostConnectError, HostConnectionState};
+use sage_host_protocol::route::{BootstrapStage, HostConnectError, HostConnectionState, RouteKind};
 use sage_workbench_store::RemoteHostOsKind;
 
 use crate::loading::{SpinnerSize, render_spinner};
@@ -30,10 +30,18 @@ impl ComputerStatus {
     pub fn of(state: &HostConnectionState, palette: &SagePalette) -> Self {
         use HostConnectionState as S;
         let (words, color) = match state {
-            S::Connected { rtt_ms, .. } => {
+            S::Connected {
+                active_route,
+                rtt_ms,
+            } => {
+                let route = match active_route {
+                    RouteKind::TailscaleServeWss { .. } => "Tailscale Serve",
+                    RouteKind::TailscaleSsh { .. } => "Tailscale SSH",
+                    RouteKind::DirectSsh { .. } => "SSH",
+                };
                 let speed = rtt_ms.map(|ms| format!(" · {ms} ms")).unwrap_or_default();
                 return Self {
-                    words: format!("Connected{speed}"),
+                    words: format!("Connected · {route}{speed}"),
                     color: palette.success,
                     is_connecting: false,
                 };
