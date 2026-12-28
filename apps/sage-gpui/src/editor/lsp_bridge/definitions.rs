@@ -18,6 +18,8 @@ use sage_domain::editor::TextEncoding;
 use sage_domain::resource::ResourceRef;
 use sage_lsp::{LSP_MAX_FILE_BYTES, canonical_uri_key, uri_to_path_in_roots};
 
+use crate::editor::found_indent::FoundIndent;
+
 pub(in crate::editor) struct MovedFile {
     pub(in crate::editor) project_id: String,
     pub(in crate::editor) from: ResourceRef,
@@ -44,6 +46,7 @@ pub(crate) enum FileChange {
 #[derive(Default)]
 pub(in crate::editor) struct ChosenForFile {
     pub(in crate::editor) indent: Option<(usize, bool)>,
+    pub(in crate::editor) found_indent: Option<FoundIndent>,
     pub(in crate::editor) language: Option<&'static str>,
     pub(in crate::editor) revision: u64,
 }

@@ -15,6 +15,7 @@ use crate::ui::NoticeTone;
 use super::code_document::{CodeDocument, SaveReason};
 use super::code_options::{CodeOptions, MAX_SAFE_SINGLE_LINE_BYTES};
 use super::code_tab::CodeTabView;
+use super::found_indent::FoundIndent;
 use super::marks_lane::{LANE_WIDTH_PX, marks_lane};
 use super::own_numbers::{hidden_numbers, own_numbers};
 use super::symbols::lsp_bridge::answer_without_code_actions;
@@ -382,21 +383,29 @@ pub(super) fn sync_editor_settings_and_line(
     } else {
         document.language()
     };
-    let indent = document.chosen.indent;
+    let (indent, found_indent) = (document.chosen.indent, document.chosen.found_indent);
     let wraps_long_lines = document.long_lines_editable;
-    view.language = language;
+    let changes_language = std::mem::replace(&mut view.language, language) != language;
     view.options = CodeOptions::read(&view.state.read(cx).editor_settings, cx);
     if large_plain {
         view.options.folding = false;
     }
     view.options.word_wrap |= wraps_long_lines;
-    if let Some((size, spaces)) = indent {
-        (view.options.tab_size, view.options.insert_spaces) = (size, spaces);
+    let options = &mut view.options;
+    match (indent, found_indent) {
+        (Some(chosen), _) => (options.tab_size, options.insert_spaces) = chosen,
+        (None, Some(FoundIndent::Spaces(size))) => {
+            (options.tab_size, options.insert_spaces) = (size, true);
+        }
+        (None, Some(FoundIndent::Tabs)) => options.insert_spaces = false,
+        (None, None) => {}
     }
     let options = view.options.clone();
     view.editor.update(cx, |editor, cx| {
         options.apply(editor, window, cx);
-        editor.set_highlighter(language, cx);
+        if changes_language {
+            editor.set_highlighter(language, cx);
+        }
     });
     view.apply_gutter_decorations(cx);
     view.mark_around_cursor_soon(cx);

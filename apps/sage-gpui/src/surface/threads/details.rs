@@ -91,5 +91,13 @@ fn state_reason(agent: &SubthreadView) -> Option<&str> {
 }
 
 pub(super) fn one_line(text: &str) -> SharedString {
-    clean_search_snippet_markdown(clip_utf8(text.trim(), MAX_LINE_BYTES)).into()
+    let mut in_diagram = false;
+    let is_read = |line: &&str| {
+        if line.trim_start().starts_with("```") {
+            in_diagram = !in_diagram && line.contains("mermaid");
+        }
+        !in_diagram
+    };
+    let text: Vec<_> = text.trim().lines().filter(is_read).collect();
+    clean_search_snippet_markdown(clip_utf8(&text.join("\n"), MAX_LINE_BYTES)).into()
 }

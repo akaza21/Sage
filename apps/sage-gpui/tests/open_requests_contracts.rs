@@ -487,6 +487,30 @@ fn now_allows_a_long_command_only_after_showing_all_of_it(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn now_allows_a_long_command_that_was_scrolled_to_its_end(cx: &mut TestAppContext) {
+    let steps: String = (1..40).map(|step| format!("step {step} &&\\n")).collect();
+    let mut now = open_now(cx, &[&PERMISSION.replace("npm test", &steps)]);
+    now.settle(350);
+    let scroll = |now: &mut NowBench<'_>, distance: f32| {
+        let text = now.cx.debug_bounds("perm-summary").unwrap();
+        now.cx.simulate_event(gpui::ScrollEvent {
+            position: text.center(),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(distance))),
+            ..Default::default()
+        });
+        now.settle(50);
+    };
+    scroll(&mut now, -60.0);
+    assert!(now.shows("perm-summary-cut"));
+    scroll(&mut now, -2_000.0);
+    scroll(&mut now, 60.0);
+    assert!(!now.shows("perm-summary-cut"));
+    now.press("1");
+    now.settle(300);
+    assert_eq!(now.held()[0].1, PermissionDecision::AllowOnce);
+}
+
+#[gpui::test]
 fn a_request_that_ends_under_a_typed_reply_keeps_the_text(cx: &mut TestAppContext) {
     let mut now = open_now(cx, &[PERMISSION, PERMISSION]);
     now.settle(350);

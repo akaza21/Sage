@@ -145,6 +145,18 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Remote hosts: a click on a project of a host that is not connected, and `Stop`, show one notice instead of two. `Connect` shows its result in the row alone, so no notice covers `Stop`.
 - Removing a paired device also ends a terminal that was opened just as its connection broke.
 - A worktree deleted in Sage stays out of the project lists after a restart. When you make it again in the same folder, it is listed again.
+- `Tab` and new lines in the Editor use the indentation that the file already has. The setting counts for files without any.
+- A long plan or command whose end you have read once can be answered also after the card changes its size.
+- When an agent fails, the chat says why in the agent's own words, without a code in front of them.
+- The time in Threads is the last activity of the thread, the same that the list is sorted by.
+- Find in a chat goes to the first match while you type.
+- A side thread that works or needs input shows it in its own row.
+- A command that still runs stays in view when you send a message meanwhile.
+- `=>`, `<=` and `->` are shown as they are written in permission cards, answers and your messages.
+- Removed lines in a `diff` code block are red.
+- Two plans with the same title can be told apart in Overview: the older one says `(earlier)`.
+- "Latest update" of a thread no longer shows the code of a diagram.
+- The message that starts a plan reads without `##` and `**`, a chat without a project says `No project chosen`, and the card over a side bar row ends long text with `…`.
 - A question that Codex asks right before it ends its answer stays open, also after a restart, and the thread needs input until you answer, dismiss it, or write something else. Before, the card disappeared after a moment.
 - A Codex chat that is moved into a project goes on with the next message. Before, Codex said that the chat was in use until Sage was restarted.
 - The final answer of Codex stays in view when a subagent ends after it. Before, it was folded away with the steps.

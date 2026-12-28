@@ -20,7 +20,7 @@ use sage_gpui::shell::tray::{SystemTray, TrayCommand, TrayController, extract_wi
 use sage_gpui::shell::window_placement::load_startup_window_options;
 use sage_gpui::shell::{WorkbenchView, load_shortcuts, register_keybindings};
 use sage_gpui::state::WorkbenchState;
-use sage_gpui::theme::{apply_sage_theme_preset, register_bundled_fonts};
+use sage_gpui::theme::{apply_sage_theme_preset, color_removed_diff_lines, register_bundled_fonts};
 use sage_gpui::theme_icons::SageAssets;
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 
@@ -112,6 +112,7 @@ fn main() {
             if !register_bundled_fonts(cx) {
                 tracing::warn!("failed to register bundled Google Sans Flex UI font");
             }
+            color_removed_diff_lines();
             load_shortcuts(runtime.settings(), cx);
             register_keybindings(cx);
 

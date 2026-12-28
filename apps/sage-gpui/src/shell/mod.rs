@@ -60,7 +60,7 @@ use crate::theme::UI_FONT_FAMILY;
 
 pub(crate) use self::chat_search_text::{MAX_LINE_BYTES, first_line};
 pub use self::chat_search_text::{
-    clean_search_snippet_markdown, find_case_insensitive_match_ranges,
+    clean_search_snippet_markdown, find_case_insensitive_match_ranges, without_line_markdown,
 };
 pub(crate) use self::command_list::{Command, all_commands};
 pub(crate) use self::commands::side_commands;

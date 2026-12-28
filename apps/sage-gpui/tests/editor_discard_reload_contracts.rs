@@ -2074,6 +2074,28 @@ fn saving_cleans_up_only_when_asked_and_auto_save_never_overwrites(cx: &mut Test
 }
 
 #[gpui::test]
+fn tab_indents_like_the_rest_of_the_file(cx: &mut TestAppContext) {
+    let four = "def a():\n    if b:\n        c()\n    d()\n";
+    let tabs = "all:\n\tone\n\ttwo\n";
+    let two = "a:\n  b:\n    c: 1\n  d: 2\n";
+    let files = [("four.py", four), ("Makefile", tabs), ("two.yml", two)];
+    let (_base, repo, _, _, root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "file-indent", &files);
+    for ((name, before), indent) in files.into_iter().zip(["    ", "\t", "  "]) {
+        let file = ResourceRef {
+            root_id: root_id.clone(),
+            relative_path: name.into(),
+        };
+        state.update(&mut vcx, |s, cx| s.open_file_tab(file, cx));
+        focus_code_editor(&mut vcx);
+        vcx.simulate_keystrokes("secondary-a pagedown tab x secondary-s");
+        wait_until(&mut vcx, "saved with its own indent", |_| {
+            fs::read_to_string(repo.join(name)).unwrap() == format!("{before}{indent}x")
+        });
+    }
+}
+
+#[gpui::test]
 fn the_status_bar_changes_line_ending_indentation_encoding_and_language(cx: &mut TestAppContext) {
     let (_base, repo, _, project_id, root_id, state, mut vcx) = setup_repo_workbench(
         cx,

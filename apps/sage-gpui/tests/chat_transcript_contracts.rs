@@ -48,7 +48,8 @@ use sage_gpui::agent::transcript_format::{
     should_show_plan_proceed,
 };
 use sage_gpui::agent::{
-    RenderedFindRegistry, TurnActionInput, TurnMessageActions, resolve_turn_message_actions,
+    RenderedFindRegistry, TurnActionInput, TurnMessageActions, UserBubbleSegment,
+    parse_user_bubble_segments, resolve_turn_message_actions,
 };
 use sage_gpui::runtime::{BackendEvent, BackendRuntime, RuntimeEvent, SendPromptRequest};
 use sage_gpui::shell::WorkbenchView;
@@ -340,7 +341,10 @@ fn find_goes_to_a_match_on_enter_and_never_moves_the_chat_later(cx: &mut TestApp
         cx.notify();
     });
     settle(vcx);
-    find(vcx, "xylophone");
+    vcx.simulate_input("xylophone");
+    settle(vcx);
+    vcx.executor().advance_clock(Duration::from_millis(150));
+    settle(vcx);
     let at_the_match = text_top(vcx);
     assert!(at_the_match > at_the_end + 400.0);
     vcx.simulate_keystrokes(&["backspace"; 9].join(" "));
@@ -3109,6 +3113,48 @@ fn a_message_sent_during_an_answer_stays_visible_between_the_folded_work(cx: &mu
             shown_above = top;
         }
     }
+}
+
+#[gpui::test]
+fn a_command_that_still_runs_is_shown_under_a_message_sent_meanwhile(cx: &mut TestAppContext) {
+    let (_folder, rt, mut page) = empty_chat();
+    let tool = |name: &str| ItemContent::ToolCall {
+        presentation: ToolPresentation::Other {
+            label: words(name),
+            raw_kind: None,
+        },
+        input_summary: None,
+        output_summary: None,
+    };
+    let contents = vec![
+        (None, says(TextRole::User, "first request")),
+        (Some(ToolState::Completed), tool("done")),
+        (Some(ToolState::InProgress), tool("still running")),
+        (
+            None,
+            ItemContent::UserPrompt {
+                text: words("sent meanwhile"),
+            },
+        ),
+    ];
+    let shown = turn(&page, 1, TurnState::Running, contents);
+    page.turns = BoundedVec::new("turns", vec![shown]).unwrap();
+    let (_, vcx) = show_chat(cx, rt, page);
+    let done = "turn-work-hdr:closed:Worked · 1 action";
+    assert!(vcx.debug_bounds(done).is_some());
+    let message = vcx.debug_bounds("user-prompt-primary-item-1-3").unwrap();
+    let running = vcx.debug_bounds("turn-work-preview-turn-1").unwrap();
+    assert!(running.top() > message.top());
+}
+
+#[test]
+fn an_accepted_plan_reads_without_marks_in_the_message_that_starts_it() {
+    let text = "Implement this plan:\n\n## Voucher\n\n- **Add** `a.js`";
+    let shown = |text: &str| parse_user_bubble_segments(text);
+    let read = "Implement this plan:\n\nVoucher\n\n- Add a.js".to_owned();
+    assert_eq!(shown(text), [UserBubbleSegment::Prose(read)]);
+    let typed = "## My own **text**";
+    assert_eq!(shown(typed), [UserBubbleSegment::Prose(typed.into())]);
 }
 
 #[gpui::test]

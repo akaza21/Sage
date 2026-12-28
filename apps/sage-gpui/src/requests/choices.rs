@@ -1,5 +1,5 @@
 use gpui::{
-    Div, Hsla, InteractiveElement as _, ParentElement as _, Role, Stateful,
+    Div, FontFeatures, Hsla, InteractiveElement as _, ParentElement as _, Role, Stateful,
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
@@ -39,6 +39,7 @@ pub(crate) fn change_lines(text: &str, palette: &SagePalette) -> Div {
 pub(crate) fn request_text(card: &RequestCard, question_px: f32, palette: &SagePalette) -> Div {
     v_flex()
         .gap(px(4.0))
+        .font_features(FontFeatures::disable_ligatures())
         .child(
             div()
                 .text_size(ui_px(question_px))

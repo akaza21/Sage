@@ -146,6 +146,7 @@ impl ChatPane {
             let _ = pane.update(cx, |pane, cx| {
                 pane.find.debounce = None;
                 pane.take_typed_query(cx);
+                pane.find.waiting_step = Some(1);
                 cx.notify();
             });
         }));
