@@ -13,10 +13,11 @@ const NO_CURRENT_DIRECTORY_COMMAND_SEARCH: (&str, &str) =
 
 /// The standard user variables `cmd.exe` receives when Sage has them, since
 /// `cmd.exe` reads no profile to rebuild them. The list is closed: credentials,
-/// tool settings and Sage's own variables stay out. It leaves out the variable
+/// tool settings and Sage's own variables stay out, except where Antigravity keeps
+/// its sign-in, so that a login typed there is the one its chats use. It leaves out the variable
 /// above, so a host value can never override that one.
 #[rustfmt::skip]
-const PASSED_VARIABLES: [&str; 29] = [
+const PASSED_VARIABLES: [&str; 30] = [
     "ComSpec", "PATH", "PATHEXT", "PSModulePath", "TEMP", "TMP",
     "SystemDrive", "SystemRoot", "windir", "OS", "COMPUTERNAME",
     "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS",
@@ -24,6 +25,7 @@ const PASSED_VARIABLES: [&str; 29] = [
     "APPDATA", "LOCALAPPDATA", "ProgramData", "ALLUSERSPROFILE", "PUBLIC",
     "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432",
     "CommonProgramFiles", "CommonProgramFiles(x86)", "CommonProgramW6432",
+    "AGY_CLI_FORCE_FILE_TOKEN_STORAGE",
 ];
 
 /// Windows's limit for one variable's value, in UTF-16 units.

@@ -198,6 +198,11 @@ fn main() {
         // SAFETY: runs single-threaded at process startup before spawning worker threads.
         unsafe { sage_acp_core::complete_search_path() };
     }
+    if matches!(cmd, Command::Daemon { .. }) && !sage_process::desktop::runs_on_the_desktop() {
+        let (name, value) = sage_acp_core::ANTIGRAVITY_SIGN_IN_AS_FILE;
+        // SAFETY: runs single-threaded at process startup before spawning worker threads.
+        unsafe { std::env::set_var(name, value) };
+    }
 
     #[cfg(windows)]
     if matches!(cmd, Command::Daemon { .. }) {

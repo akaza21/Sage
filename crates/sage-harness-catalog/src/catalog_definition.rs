@@ -2,13 +2,16 @@ use sage_acp_core::ReleaseVersion;
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_domain::harness::{HarnessDefinition, HarnessTransport, HarnessUnavailableReason};
 
+pub(crate) fn is_below(version: Option<&str>, minimum: &str) -> bool {
+    version
+        .and_then(ReleaseVersion::parse)
+        .zip(ReleaseVersion::parse(minimum))
+        .is_some_and(|(found, floor)| found < floor)
+}
+
 fn apply_below_floor_notice(definition: &mut HarnessDefinition, reported: &str) {
     if let Some(minimum) = sage_acp_core::minimum_harness_version(&definition.id)
-        && let (Some(found), Some(floor)) = (
-            ReleaseVersion::parse(reported),
-            ReleaseVersion::parse(minimum),
-        )
-        && found < floor
+        && is_below(Some(reported), minimum)
     {
         definition.minimum_version = Some(minimum.to_owned());
         definition.unavailable_reason = Some(HarnessUnavailableReason::VersionTooOld);
