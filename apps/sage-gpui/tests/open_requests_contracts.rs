@@ -3447,6 +3447,19 @@ fn what_a_chat_changed_is_still_shown_after_the_commit(cx: &mut TestAppContext) 
     };
     assert_eq!(new_lines("top\ntwo\nthree\n")[2..], [Some(2), Some(3)]);
     assert_eq!(new_lines(&"two\nthree\n".repeat(2)), [None; 3]);
+    let item = seed_item(&rt, &chat, &ids, "completed", &payload, started + 2);
+    let prices = ResourceRef {
+        relative_path: "src/prices.rs".into(),
+        ..file.clone()
+    };
+    seed_edit_texts(&rt, &item, &prices, ["a\nb\nc\n", "a\nB\nc\n"]);
+    std::fs::write(repo.join("src/prices.rs"), "a\nB\nof another chat\nc\n").unwrap();
+    let no_git = Err(sage_core::error::AppError::InvalidRequest("no Git".into()));
+    let (diff, _) = rt.chat_diff(&project, &(chat.clone(), None), &prices, no_git);
+    let lines = diff.unwrap().hunks.remove(0).lines;
+    let numbers = lines.iter().map(|line| (line.old_line, line.new_line));
+    let beside_a_new_line = [(Some(2), None), (None, Some(2))];
+    assert_eq!(numbers.collect::<Vec<_>>(), beside_a_new_line);
     write(9);
 
     now.state.update(now.cx, |s, cx| {
