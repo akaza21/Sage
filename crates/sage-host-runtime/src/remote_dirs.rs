@@ -32,6 +32,19 @@ fn list_drives() -> Result<WorkspaceOpResponse, HostRpcError> {
     })
 }
 
+#[cfg(windows)]
+fn is_part_of_windows(item: &std::fs::DirEntry) -> bool {
+    use std::os::windows::fs::MetadataExt as _;
+    const HIDDEN_AND_SYSTEM: u32 = 0x2 | 0x4;
+    item.metadata()
+        .is_ok_and(|meta| meta.file_attributes() & HIDDEN_AND_SYSTEM == HIDDEN_AND_SYSTEM)
+}
+
+#[cfg(not(windows))]
+fn is_part_of_windows(_: &std::fs::DirEntry) -> bool {
+    false
+}
+
 pub(crate) fn list_remote_dirs(
     path: Option<RemotePath>,
 ) -> Result<WorkspaceOpResponse, HostRpcError> {
@@ -54,7 +67,7 @@ pub(crate) fn list_remote_dirs(
     let canonical =
         sage_core::win32_path::simplified(&std::fs::canonicalize(&target).unwrap_or(target));
     if !canonical.is_dir() {
-        return Err(HostRpcError::NotFound {
+        return Err(HostRpcError::InvalidRequest {
             message: format!("Folder does not exist: {}", canonical.display()),
         });
     }
@@ -67,7 +80,7 @@ pub(crate) fn list_remote_dirs(
             continue;
         };
         let is_dir = ft.is_dir() || (ft.is_symlink() && item.path().is_dir());
-        if !is_dir {
+        if !is_dir || is_part_of_windows(&item) {
             continue;
         }
         let name = item.file_name().to_string_lossy().into_owned();

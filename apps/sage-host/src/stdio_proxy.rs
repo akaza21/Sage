@@ -175,9 +175,7 @@ fn spawn_outside_the_connection(cmd: &mut Command) -> std::io::Result<()> {
     use windows_sys::Win32::Foundation::{
         ERROR_ACCESS_DENIED, HANDLE_FLAG_INHERIT, SetHandleInformation,
     };
-    use windows_sys::Win32::System::Threading::{
-        CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, DETACHED_PROCESS,
-    };
+    use windows_sys::Win32::System::Threading::{CREATE_BREAKAWAY_FROM_JOB, DETACHED_PROCESS};
 
     for handle in [
         std::io::stdin().as_raw_handle(),
@@ -187,14 +185,13 @@ fn spawn_outside_the_connection(cmd: &mut Command) -> std::io::Result<()> {
         // SAFETY: the handle belongs to this process, and a missing or invalid one only fails.
         unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) };
     }
-    let detached = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
     match cmd
-        .creation_flags(detached | CREATE_BREAKAWAY_FROM_JOB)
+        .creation_flags(DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB)
         .spawn()
     {
         Err(err) if err.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => {
             tracing::warn!("the helper cannot leave this connection, so it ends with it");
-            cmd.creation_flags(detached).spawn().map(drop)
+            cmd.creation_flags(DETACHED_PROCESS).spawn().map(drop)
         }
         spawned => spawned.map(drop),
     }

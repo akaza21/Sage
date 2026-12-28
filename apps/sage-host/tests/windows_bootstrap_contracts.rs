@@ -3,11 +3,14 @@
 
 use std::io::Write as _;
 use std::os::windows::process::CommandExt as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use sage_host::ipc::connect_local;
+use sage_host::ipc::{connect_local, read_wire_frame, write_wire_frame};
+use sage_host_protocol::codec::FramePartAssembler;
+use sage_host_protocol::frame::{ClientCapabilities, PROTOCOL_VERSION, RpcLane, WireFrame};
+use sage_host_protocol::rpc::{HostRequest, HostResponse, TerminalOpRequest, TerminalOpResponse};
 use sage_remote_transport::bootstrap::{parse_remote_probe, sha256_hex};
 use sage_remote_transport::bootstrap_windows::{
     as_powershell_input, powershell_command, reported_exit_code, windows_install_script,
@@ -42,6 +45,71 @@ impl Computer {
         assert_eq!(reported_exit_code(&stdout), output.status.code());
         (output.status.code(), format!("{stdout}{stderr}"))
     }
+}
+
+async fn ctrl_c_ends_the_program_in_a_terminal(profile: &Path) {
+    let mut stream = connect_local(profile).await.unwrap();
+    let mut parts = FramePartAssembler::default();
+    let hello = WireFrame::Hello {
+        protocol_version: PROTOCOL_VERSION,
+        client_id: "terminal".into(),
+        client_version: VERSION.into(),
+        client_capabilities: ClientCapabilities::default(),
+        last_event_log_id: None,
+        last_event_seq: 0,
+        auth_proof: None,
+    };
+    write_wire_frame(&mut stream, &hello, false).await.unwrap();
+    let ask = |req_id, request| WireFrame::RpcRequest {
+        req_id,
+        lane: RpcLane::Control,
+        payload: HostRequest::TerminalOp(request),
+    };
+    let open = TerminalOpRequest::Open {
+        project_id: String::new(),
+        cwd: None,
+        cols: 80,
+        rows: 24,
+        initial_command: None,
+    };
+    write_wire_frame(&mut stream, &ask(1, open), false)
+        .await
+        .unwrap();
+    let mut keys = vec![(">", "\x03"), ("TTL=", "ping -n 60 127.0.0.1\r")];
+    let mut waits_for = ">";
+    let mut terminal = 0;
+    let mut shown = String::new();
+    let watch = async {
+        while let Some(frame) = read_wire_frame(&mut stream, &mut parts).await.unwrap() {
+            match frame {
+                WireFrame::RpcResponse {
+                    result: Ok(HostResponse::TerminalOp(TerminalOpResponse::Opened { handle, .. })),
+                    ..
+                } => terminal = handle,
+                WireFrame::TerminalData { chunk, .. } => {
+                    shown.push_str(&String::from_utf8_lossy(&chunk));
+                }
+                _ => {}
+            }
+            if terminal == 0 || !shown.contains(waits_for) {
+                continue;
+            }
+            let Some((next, typed)) = keys.pop() else {
+                return;
+            };
+            let write = TerminalOpRequest::Write {
+                handle: terminal,
+                data: typed.as_bytes().to_vec(),
+            };
+            write_wire_frame(&mut stream, &ask(2, write), false)
+                .await
+                .unwrap();
+            (waits_for, shown) = (next, String::new());
+        }
+        panic!("the connection ended");
+    };
+    let in_time = tokio::time::timeout(Duration::from_secs(40), watch).await;
+    assert!(in_time.is_ok(), "no {waits_for} in {shown}");
 }
 
 #[test]
@@ -80,7 +148,7 @@ fn the_helper_is_installed_started_and_kept_on_a_windows_computer() {
     drop(proxy.stdin.take());
     let ended = proxy.wait_with_output().unwrap();
     assert!(ended.status.success(), "{:?}", ended.stderr);
-    runtime.block_on(connect_local(&profile)).unwrap();
+    runtime.block_on(ctrl_c_ends_the_program_in_a_terminal(&profile));
     let mut stop = Command::new(env!("CARGO_BIN_EXE_sage-host"));
     stop.args(["--stop", "--profile-dir"]).arg(&profile);
     assert!(stop.status().unwrap().success());
