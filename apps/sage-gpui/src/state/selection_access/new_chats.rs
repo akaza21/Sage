@@ -4,7 +4,9 @@ use sage_core::error::AppResult;
 
 use crate::state::composer::resolve_harness_access_mode;
 use crate::state::new_thread::UnsentAgent;
-use crate::state::{ChatComposerSelection, NEW_THREAD_KEY, WorkbenchState, is_unsent_key};
+use crate::state::{
+    ChatComposerSelection, DRAFT_CHAT_KEY, NEW_THREAD_KEY, WorkbenchState, is_unsent_key,
+};
 
 impl WorkbenchState {
     pub(in crate::state) fn new_chat_access(&self, harness_id: &str) -> Option<SessionAccessMode> {
@@ -61,6 +63,16 @@ impl WorkbenchState {
     pub(in crate::state) fn unsent_agent(&self, chat_key: &str) -> Option<UnsentAgent> {
         let is_kept = self.chat_selections.contains_key(chat_key);
         is_kept.then(|| self.shown_agent(chat_key))
+    }
+
+    pub(in crate::state) fn move_draft_agent_to(&mut self, chat_id: &str) -> bool {
+        let Some(agent) = self.unsent_agent(DRAFT_CHAT_KEY) else {
+            return false;
+        };
+        self.chat_selections.remove(DRAFT_CHAT_KEY);
+        self.carry_access_step_down(DRAFT_CHAT_KEY, chat_id);
+        self.restore_unsent_agent(chat_id, agent);
+        true
     }
 
     pub(in crate::state) fn restore_unsent_agent(&mut self, chat_key: &str, agent: UnsentAgent) {

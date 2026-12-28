@@ -322,10 +322,7 @@ impl WorkbenchState {
                                 state.set_plan_mode(DRAFT_CHAT_KEY, false);
                                 state.set_plan_mode(&chat_id, true);
                             }
-                            if let Some(sel) = state.chat_selections.remove(DRAFT_CHAT_KEY) {
-                                state.insert_chat_selection(chat_id.clone(), sel);
-                                state.carry_access_step_down(DRAFT_CHAT_KEY, &chat_id);
-                            }
+                            state.move_draft_agent_to(&chat_id);
                             if shows_draft {
                                 draft_tabs.extend(state.browser_tabs_of_draft());
                                 state.active_project = snap.project;

@@ -185,12 +185,7 @@ impl WorkbenchState {
         if let Some(chips) = self.composer_context_chips.remove(DRAFT_CHAT_KEY) {
             self.composer_context_chips.insert(chat(), chips);
         }
-        let Some(selection) = self.chat_selections.remove(DRAFT_CHAT_KEY) else {
-            return false;
-        };
-        self.insert_chat_selection(chat(), selection);
-        self.carry_access_step_down(DRAFT_CHAT_KEY, &chat());
-        true
+        self.move_draft_agent_to(chat_id)
     }
 
     pub(crate) fn take_chat_of_draft(&mut self) -> Option<String> {

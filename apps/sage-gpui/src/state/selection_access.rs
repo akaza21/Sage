@@ -153,7 +153,9 @@ impl WorkbenchState {
             .map_or_else(
                 || match self.harness_for_chat(chat_key) {
                     Some(harness) if has_saved_default => {
-                        resolve_harness_access_mode(&harness.access_modes, None, false)
+                        let default =
+                            resolve_harness_access_mode(&harness.access_modes, None, false);
+                        self.clamp_access_mode_for_host(self.host_id_for_chat(chat_key), default)
                     }
                     _ => self.effective_access_mode_for(chat_key, false),
                 },
@@ -201,10 +203,6 @@ impl WorkbenchState {
     pub(super) fn carry_access_step_down(&mut self, from: &str, to: &str) {
         if let Some(step) = self.access_memory.step_downs.remove(from) {
             self.access_memory.step_downs.insert(to.to_owned(), step);
-        }
-        self.access_memory.unpicked.remove(to);
-        if let Some(mode) = self.access_memory.unpicked.remove(from) {
-            self.access_memory.unpicked.insert(to.to_owned(), mode);
         }
     }
 
