@@ -16,6 +16,7 @@ use crate::agent::{chat_brands, resolve_chat_brand};
 use crate::requests::RequestCard;
 use crate::shell::{display_chat_title, first_line};
 use crate::state::{WorkbenchState, is_unsent_key};
+use crate::surface::host_filter::HostFilter;
 use crate::ui::Status;
 
 const MAX_SUBAGENTS: usize = 6;
@@ -129,7 +130,11 @@ pub(super) struct NowModel {
 }
 
 impl NowModel {
-    pub(super) fn build(s: &WorkbenchState, read_marks: Option<&HashMap<String, i64>>) -> Self {
+    pub(super) fn build(
+        s: &WorkbenchState,
+        shown: HostFilter,
+        read_marks: Option<&HashMap<String, i64>>,
+    ) -> Self {
         let host_id = s.active_host_id();
         let connection = s.host_connection_state(&host_id);
         let is_tried_again = s.bootstrap_error.is_some()
@@ -139,7 +144,7 @@ impl NowModel {
                 && !is_tried_again
                 && s.open_requests.loaded
                 && read_marks.is_some(),
-            has_threads: s.has_threads(),
+            has_threads: shown != HostFilter::All || s.has_threads(),
             error: s.bootstrap_error.clone().filter(|_| !is_tried_again),
             scope: match s.projects.as_slice() {
                 [project] => project.name.clone(),
@@ -147,11 +152,11 @@ impl NowModel {
             },
             host_id,
             host_connected: s.is_host_connected(&host_id),
-            in_inbox: threads_in_inbox(s),
+            in_inbox: threads_in_inbox(s, shown),
             ..Self::default()
         };
         let brands = chat_brands(s);
-        for (project, chat) in recent_threads(s) {
+        for (project, chat) in recent_threads(s, shown) {
             let summary = s.thread_summary(&chat.id);
             let error = s.thread_load_error(&chat.id);
             model.ready &= summary.is_some() || error.is_some();
@@ -271,6 +276,9 @@ impl NowModel {
                 Some((hid, pid, name)) => (hid, Some(pid), name),
                 None => (host_id, None, "New thread".to_owned()),
             };
+            if !shown.shows(row_host) {
+                continue;
+            }
             model.running.push(ThreadRow {
                 id: key.clone(),
                 opens: key.clone(),
@@ -292,34 +300,35 @@ impl NowModel {
         model
             .inbox
             .sort_by_key(|item| (item.order(), Reverse(item.at())));
-        let waiting =
-            s.all_waiting_open_requests()
-                .into_iter()
-                .filter_map(|(req_host, request)| {
-                    let card = RequestCard::new_for_host(s, req_host, request)?;
-                    let thread_id = request.thread_chat_id.as_str();
-                    let thread = ThreadRow {
-                        id: thread_id.to_owned(),
-                        opens: s.chat_to_open(thread_id, Some(request)),
-                        project_id: Some(request.item.project_id.as_str().to_owned()),
-                        project: card.project.clone().unwrap_or_else(no_project),
-                        host_id: req_host,
-                        host_name: s.host_display_name(&req_host),
-                        title: card.title.clone(),
-                        line: String::new(),
-                        brand: None,
-                        status: Status::NeedsInput,
-                        unread: true,
-                        at: Some(request.item.created_at),
-                        subagents: Vec::new(),
-                    };
-                    Some(InboxItem::Request {
-                        host_id: req_host,
-                        request: Box::new(request.clone()),
-                        card: Box::new(card),
-                        thread,
-                    })
-                });
+        let waiting = s
+            .all_waiting_open_requests()
+            .into_iter()
+            .filter(|(req_host, _)| shown.shows(*req_host))
+            .filter_map(|(req_host, request)| {
+                let card = RequestCard::new_for_host(s, req_host, request)?;
+                let thread_id = request.thread_chat_id.as_str();
+                let thread = ThreadRow {
+                    id: thread_id.to_owned(),
+                    opens: s.chat_to_open(thread_id, Some(request)),
+                    project_id: Some(request.item.project_id.as_str().to_owned()),
+                    project: card.project.clone().unwrap_or_else(no_project),
+                    host_id: req_host,
+                    host_name: s.host_display_name(&req_host),
+                    title: card.title.clone(),
+                    line: String::new(),
+                    brand: None,
+                    status: Status::NeedsInput,
+                    unread: true,
+                    at: Some(request.item.created_at),
+                    subagents: Vec::new(),
+                };
+                Some(InboxItem::Request {
+                    host_id: req_host,
+                    request: Box::new(request.clone()),
+                    card: Box::new(card),
+                    thread,
+                })
+            });
         let mut waiting: Vec<_> = waiting.collect();
         waiting.sort_by_key(InboxItem::at);
         waiting.append(&mut model.inbox);

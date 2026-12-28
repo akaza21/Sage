@@ -9,6 +9,7 @@ mod daemon_tunnels;
 mod daemon_wire;
 mod device_access;
 pub mod ipc;
+mod load_watch;
 pub mod lock;
 pub mod pair;
 pub mod share;

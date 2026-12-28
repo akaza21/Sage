@@ -1,10 +1,12 @@
 mod classify;
 mod groups;
 mod history;
+mod load;
 mod sampler;
 mod types;
 
 pub use groups::normalize_cpu_percent;
+pub use load::{ComputerLoad, LoadMeter, LoadReading, SteadyLoad};
 pub use sampler::ResourceMonitor;
 pub use types::{
     IoSemantics, ProcessCategory, ResourceAggregate, ResourceHistoryBucket,

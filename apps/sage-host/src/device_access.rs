@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use tokio::sync::watch;
 use uuid::Uuid;
 
 use crate::daemon_queue::DaemonState;
@@ -48,8 +49,20 @@ impl TicketStore {
     }
 }
 
-/// Waits until `device`, the hash of its token, is no longer paired.
-pub(crate) async fn until_forgotten(state: &DaemonState, device: &str) {
+/// Waits until `device`, the hash of its token, may no longer stay connected: it is not paired any
+/// more, or this computer left the address it came through.
+pub(crate) async fn until_cut_off(
+    state: &DaemonState,
+    device: &str,
+    mut withdrawn: watch::Receiver<()>,
+) {
+    tokio::select! {
+        () = until_forgotten(state, device) => {}
+        _ = withdrawn.changed() => {}
+    }
+}
+
+async fn until_forgotten(state: &DaemonState, device: &str) {
     let mut changes = state.pairings_changed.subscribe();
     loop {
         let paired = paired_devices(state.engine.profile_dir());
@@ -57,5 +70,21 @@ pub(crate) async fn until_forgotten(state: &DaemonState, device: &str) {
             return;
         }
         let _ = tokio::time::timeout(PAIRING_CHECK_INTERVAL, changes.changed()).await;
+    }
+}
+
+/// Ends the terminals that a device opened before its pairing was removed.
+pub(crate) fn end_terminals_of_forgotten(state: &DaemonState) {
+    let devices = state.engine.devices_with_terminals();
+    if devices.is_empty() {
+        return;
+    }
+    let Ok(paired) = paired_devices(state.engine.profile_dir()) else {
+        return;
+    };
+    for device in devices {
+        if paired.iter().all(|entry| entry.token_sha256 != device) {
+            state.engine.close_terminals_of_device(&device);
+        }
     }
 }

@@ -48,7 +48,7 @@ pub(super) fn render_remote_hosts(
             p,
             cx.listener(|this, _, window, cx| {
                 this.remote_hosts.open_add_form(window, cx);
-                cx.notify();
+                this.show_remote_form(cx);
             }),
         ));
 

@@ -52,6 +52,7 @@ use sage_remote_transport::session_wire::{
     BoxFuture, LengthPrefixedReader, LengthPrefixedWriter, TransportConnector, WireTransportStream,
 };
 use sage_remote_transport::ssh_transport::{read_ssh_wire_frame, write_ssh_wire_frame};
+use sage_remote_transport::tailscale_transport::PairedHostCredential;
 use sage_repo_state::RefreshReason;
 use sage_workbench_store::{
     CleanupScope, IdleShutdownPolicy, RemoteHostOsKind, RemoteHostRecord, RemoteHostRoute,
@@ -107,6 +108,39 @@ fn sample_record(iid: HostInstanceId, name: &str) -> RemoteHostRecord {
         connect_timeout_secs: 30,
         last_seen_ms: None,
         cached_summary: None,
+    }
+}
+
+#[test]
+fn pairing_a_saved_computer_adds_only_the_address() {
+    let dir = temp_dir("pairing");
+    let rt = BackendRuntime::open_in(dir.clone()).unwrap();
+    let _guard = RuntimeGuard(rt.clone(), dir);
+    let iid = HostInstanceId::new();
+    let saved = rt
+        .upsert_remote_host(sample_record(iid, "My name for it"))
+        .unwrap();
+    for port in [443, 8443] {
+        let wss_url = format!("wss://box.example.ts.net:{port}");
+        let paired = rt
+            .save_paired_computer(PairedHostCredential {
+                host_id: iid,
+                wss_url: wss_url.clone(),
+                host_name: "box".into(),
+                os: RemoteOsKind::Linux,
+                arch: RemoteArch::X86_64,
+                token: "token".into(),
+                tailnet_name: None,
+            })
+            .unwrap();
+        let address = RemoteHostRoute::TailscaleServeWss { url: wss_url };
+        let expected = RemoteHostRecord {
+            routes: vec![address, saved.routes[0].clone()],
+            arch: paired.arch,
+            last_seen_ms: paired.last_seen_ms,
+            ..saved.clone()
+        };
+        assert_eq!(paired, expected);
     }
 }
 
@@ -388,6 +422,100 @@ fn surface_host_switchers_grouping_and_saved_view_contracts(cx: &mut TestAppCont
     click(vcx, "projects-host");
     click(vcx, only_remote);
     assert!(vcx.debug_bounds(project_row).is_none());
+
+    // Recents can show one computer alone too.
+    state.update(vcx, |s, cx| s.open_surface_page(SurfacePage::Recents, cx));
+    settle(vcx);
+    let local_row: &'static str = format!("surface-pin-{local_cid}").leak();
+    assert!(vcx.debug_bounds(local_row).is_some());
+    click(vcx, "recents-host");
+    click(vcx, format!("recents-host-{remote}").leak());
+    assert!(vcx.debug_bounds(local_row).is_none());
+    assert!(vcx.debug_bounds("surface-pin-rem-chat-1").is_some());
+}
+
+#[gpui::test]
+fn now_can_leave_out_the_other_computers(cx: &mut TestAppContext) {
+    cx.background_executor.allow_parking();
+    cx.update(gpui_component::init);
+    let computers = two_computers(&[]);
+    let rt = &computers.rt;
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    let (_view, vcx) =
+        cx.add_window_view(|window, cx| WorkbenchView::new(state.clone(), window, cx));
+    vcx.simulate_resize(size(px(1280.0), px(800.0)));
+    state.update(vcx, |s, cx| {
+        s.refresh_host_registry();
+        s.apply_remote_resync_snapshot(computers.iid, computers.snap.clone(), cx);
+        s.set_window_mode(WorkbenchWindowMode::Surface, cx);
+        s.open_surface_page(SurfacePage::Now, cx);
+    });
+    let settle = |vcx: &mut gpui::VisualTestContext| {
+        for _ in 0..40 {
+            let_time_pass(vcx);
+            vcx.update(|w, cx| w.draw(cx).clear(cx));
+        }
+    };
+    let toggle = |vcx: &mut gpui::VisualTestContext| {
+        let button = vcx.debug_bounds("now-only-computer").unwrap().center();
+        vcx.simulate_click(button, Modifiers::default());
+        settle(vcx);
+    };
+    settle(vcx);
+    toggle(vcx);
+    toggle(vcx);
+
+    let here = rt.create_chat(&computers.project).unwrap();
+    seed_turn(rt, &computers.project, &here, "second-acp", "running");
+    state.update(vcx, |s, cx| {
+        s.retry_bootstrap_for_active_host(cx);
+        s.ensure_thread_list(cx);
+    });
+    settle(vcx);
+    for shows_only_the_one_here in [false, true, false] {
+        let only = vcx.debug_bounds("now-only-thread").is_some();
+        assert_eq!(only, shows_only_the_one_here);
+        toggle(vcx);
+    }
+}
+
+#[gpui::test]
+fn an_overloaded_computer_says_so_until_it_is_calm(cx: &mut TestAppContext) {
+    let computers = two_computers(&[]);
+    let far = HostId::Remote(computers.iid);
+    let state = cx.new(|_| WorkbenchState::new(computers.rt.clone()));
+    let label_after = |cx: &mut TestAppContext, is_low_on_memory, is_overloaded| {
+        state.update(cx, |s, cx| {
+            s.refresh_host_registry();
+            let event = HostEvent::ComputerLoad {
+                is_low_on_memory,
+                is_overloaded,
+            };
+            s.handle_host_event_envelope(
+                HostEventEnvelope {
+                    host_id: far,
+                    event,
+                },
+                cx,
+            );
+            let label = ComputerStatus::named(s, &far, &SagePalette::dark()).1;
+            (label, s.toasts.len())
+        })
+    };
+    let (name, _) = label_after(cx, false, false);
+    assert_eq!(
+        label_after(cx, true, true),
+        (format!("{name} · Low on memory"), 1)
+    );
+    assert_eq!(label_after(cx, true, false).1, 1);
+    let seen = state.read_with(cx, |s, _| s.hosts.hosts_revision);
+    assert_eq!(
+        label_after(cx, false, true),
+        (format!("{name} · Overloaded"), 1)
+    );
+    assert_ne!(state.read_with(cx, |s, _| s.hosts.hosts_revision), seen);
+    assert_eq!(label_after(cx, false, false).0, name);
+    assert_eq!(label_after(cx, true, false).1, 1, "it is said once");
 }
 
 fn agent(id: &str, binding_id: &str) -> HarnessDefinition {

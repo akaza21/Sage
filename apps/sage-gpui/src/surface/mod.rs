@@ -129,7 +129,7 @@ impl SurfaceRenderSig {
                 })
                 .collect(),
             provider_usage: s.provider_usage.clone(),
-            in_inbox: now::threads_in_inbox(s).unwrap_or_default(),
+            in_inbox: now::threads_in_inbox(s, host_filter::HostFilter::All).unwrap_or_default(),
             pins: s
                 .thread_list()
                 .rows()

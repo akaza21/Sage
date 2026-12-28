@@ -4,6 +4,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use sage_core::sync::lock;
 use sage_host_protocol::event::{HostEvent, SequencedHostEvent};
 use sage_host_runtime::local_engine::LocalHostEngine;
 use tokio::sync::{Notify, watch};
@@ -16,6 +17,8 @@ pub(crate) const DATA_CHANNEL_CAP: usize = 256;
 pub(crate) struct ClientHandle {
     pub(crate) events: Arc<Mutex<ClientEventQueue>>,
     pub(crate) event_notify: Arc<Notify>,
+    /// The hash of its token when it is a paired device.
+    pub(crate) device: Option<String>,
 }
 
 #[derive(Default)]
@@ -48,6 +51,7 @@ pub(crate) struct DaemonState {
     pub(crate) shutdown_tx: watch::Sender<bool>,
     pub(crate) runs_in_app: bool,
     pub(crate) pairings_changed: watch::Sender<()>,
+    pub(crate) address_withdrawn: watch::Sender<()>,
 }
 
 impl DaemonState {
@@ -62,7 +66,12 @@ impl DaemonState {
             shutdown_tx: watch::Sender::new(false),
             runs_in_app,
             pairings_changed: watch::Sender::new(()),
+            address_withdrawn: watch::Sender::new(()),
         })
+    }
+
+    pub(crate) fn device_of(&self, client_id: &str) -> Option<String> {
+        lock(&self.clients).get(client_id)?.device.clone()
     }
 
     pub(crate) fn connected_client_count(&self) -> u32 {
@@ -286,6 +295,7 @@ fn is_coalescable(event: &HostEvent) -> bool {
             | HostEvent::RepoStateChanged { .. }
             | HostEvent::QuotaUpdated(_)
             | HostEvent::RemotePortsChanged { .. }
+            | HostEvent::ComputerLoad { .. }
             | HostEvent::Resync
     )
 }

@@ -165,6 +165,12 @@ impl SettingsView {
             .unwrap_or_default();
         self.remote_hosts
             .open_pairing_modal(rec.display_name.clone(), wss, window, cx);
+        self.show_remote_form(cx);
+    }
+
+    /// The form opens at the top of the page, away from the button of a computer further down.
+    pub(super) fn show_remote_form(&self, cx: &mut Context<Self>) {
+        self.section_scroll.set_offset(gpui::Point::default());
         cx.notify();
     }
 

@@ -23,7 +23,7 @@ use uuid::Uuid;
 
 use crate::daemon_client::handle_ws_client;
 use crate::daemon_queue::{DaemonState, HandshakeGuard};
-use crate::device_access::{TicketStore, WS_TICKET_TTL, until_forgotten};
+use crate::device_access::{TicketStore, WS_TICKET_TTL, end_terminals_of_forgotten, until_cut_off};
 use crate::pair::{approve_pairing_code, sha256_hex, verify_paired_token};
 
 const MAX_HTTP_HEAD_BYTES: usize = 16_384;
@@ -355,6 +355,7 @@ async fn handle_ws_upgrade(
     {
         return drop(write_err(&mut stream, 400, "websocket upgrade required").await);
     }
+    let withdrawn = state.address_withdrawn.subscribe();
     let by_ticket = head.query.get("ticket").and_then(|ticket| {
         tickets
             .lock()
@@ -373,8 +374,9 @@ async fn handle_ws_upgrade(
     ws_config.max_frame_size = Some(MAX_UPLOAD_FRAME_BYTES + 64 * 1024);
     let accepting = tokio_tungstenite::accept_async_with_config(prefixed, Some(ws_config));
     if let Ok(Ok(ws)) = tokio::time::timeout(HTTP_READ_TIMEOUT, accepting).await {
-        let forgotten = until_forgotten(&state, &device);
-        handle_ws_client(Arc::clone(&state), ws, guard, forgotten).await;
+        let forgotten = until_cut_off(&state, &device, withdrawn);
+        handle_ws_client(Arc::clone(&state), ws, guard, forgotten, device.clone()).await;
+        end_terminals_of_forgotten(&state);
     }
 }
 

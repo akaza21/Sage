@@ -1,6 +1,9 @@
 //! Host event handlers for `OpenExternalUrl`, `RemotePortsChanged`, `TerminalEnded`,
 //! `BrowserMcpCommand`, `BrowserTabLifecycle`, `HostShuttingDown`, and `BrowserTabSync`.
 
+#[path = "load_warnings.rs"]
+mod load_warnings;
+
 use std::collections::HashMap;
 
 use super::{BrowserTabMetaPatch, RightPaneLens, WorkbenchState};
@@ -85,6 +88,10 @@ impl WorkbenchState {
                     self.hosts.dev_ports.insert(iid, ports);
                 }
             }
+            HostEvent::ComputerLoad {
+                is_low_on_memory,
+                is_overloaded,
+            } => self.warn_of_load(host_id, is_low_on_memory, is_overloaded),
             HostEvent::TerminalEnded { .. } => {
                 self.projection_revision = self.projection_revision.wrapping_add(1);
             }

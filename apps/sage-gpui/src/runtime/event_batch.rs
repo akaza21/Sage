@@ -62,6 +62,7 @@ fn host_replaced_by_newer(event: &HostEvent) -> Option<[Option<String>; 2]> {
         | HostEvent::McpServersChanged
         | HostEvent::PinnedAppsChanged
         | HostEvent::QuotaUpdated(_)
+        | HostEvent::ComputerLoad { .. }
         | HostEvent::RemotePortsChanged { .. } => Some([None, None]),
         HostEvent::CloneProgress { clone_id, .. } => Some([Some(clone_id.clone()), None]),
         HostEvent::OpenRequestsChanged

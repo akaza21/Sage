@@ -40,6 +40,8 @@ pub struct HostRegistryState {
     pub sign_in_question: Option<SignInQuestion>,
     pub first_connection: Option<(String, HostConnectionState)>,
     pub(in crate::state) chosen_when_ready: Option<String>,
+    pub(crate) load_warnings: HashMap<HostInstanceId, &'static str>,
+    pub(in crate::state) load_warning_said_at: HashMap<HostInstanceId, std::time::Instant>,
     pub(in crate::state) connect_retries: HashMap<String, Task<()>>,
     pub remote_folder_picker: Option<super::RemoteFolderPickerRequest>,
     pub remote_clone_toasts: HashMap<String, (u64, String)>,
@@ -75,6 +77,8 @@ impl HostRegistryState {
             statuses,
             cached_summaries,
             dev_ports: HashMap::new(),
+            load_warnings: HashMap::new(),
+            load_warning_said_at: HashMap::new(),
             cached_threads,
             thread_reads: HashMap::new(),
             open_add_host_form: false,
@@ -185,6 +189,10 @@ impl WorkbenchState {
         self.hosts
             .dev_ports
             .retain(|iid, _| known_ids.contains(iid));
+        let runtime = &self.runtime;
+        self.hosts
+            .load_warnings
+            .retain(|iid, _| runtime.is_remote_host_connected(*iid));
         let stale_ws: Vec<HostId> = self
             .hosts
             .workspaces
@@ -257,6 +265,7 @@ impl WorkbenchState {
             self.hosts.cached_summaries.remove(&iid);
             self.hosts.cached_threads.remove(&iid);
             self.hosts.dev_ports.remove(&iid);
+            self.hosts.load_warning_said_at.remove(&iid);
             self.hosts.workspaces.take(&target);
             self.remote_browser_leases
                 .retain(|_, lease| lease.host_id != target);

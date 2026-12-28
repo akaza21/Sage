@@ -1,10 +1,12 @@
 //! Credit-bounded remote PTY lifecycle and streaming over `TerminalSessionPort`.
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId};
+use sage_core::sync::lock;
 use sage_host_protocol::id::RemotePath;
 use sage_host_protocol::rpc::{HostRpcError, TerminalOpRequest, TerminalOpResponse};
 use sage_terminal::{
@@ -218,6 +220,7 @@ impl LocalHostEngine {
             .insert(
                 numeric_id,
                 RemotePtyEntry {
+                    device: None,
                     scope: scope.clone(),
                     handle: created.handle,
                     folder: resolved_cwd.clone(),
@@ -309,20 +312,36 @@ impl LocalHostEngine {
     }
 
     pub(crate) fn close_project_terminals(&self, project_id: &str) {
-        self.close_remote_terminals(|scope| scope.project.as_str() == project_id);
+        self.close_remote_terminals(|entry| entry.scope.project.as_str() == project_id);
+    }
+
+    pub fn set_terminal_device(&self, handle: u64, device: String) {
+        if let Some(entry) = lock(&self.terminal_streams().sessions).get_mut(&handle) {
+            entry.device = Some(device);
+        }
+    }
+
+    pub fn devices_with_terminals(&self) -> HashSet<String> {
+        let sessions = lock(&self.terminal_streams().sessions);
+        let devices = sessions.values().filter_map(|entry| entry.device.clone());
+        devices.collect()
+    }
+
+    pub fn close_terminals_of_device(&self, device: &str) {
+        self.close_remote_terminals(|entry| entry.device.as_deref() == Some(device));
     }
 
     pub fn close_all_remote_terminals(&self) {
         self.close_remote_terminals(|_| true);
     }
 
-    fn close_remote_terminals(&self, is_ending: impl Fn(&TerminalScope) -> bool) {
+    fn close_remote_terminals(&self, is_ending: impl Fn(&RemotePtyEntry) -> bool) {
         let sessions = &self.terminal_streams().sessions;
         let ending: Vec<u64> = sessions
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
-            .filter(|(_, entry)| is_ending(&entry.scope))
+            .filter(|(_, entry)| is_ending(entry))
             .map(|(handle, _)| *handle)
             .collect();
         for handle in ending {

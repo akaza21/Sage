@@ -10,14 +10,18 @@ use sage_domain::project::AgentRailChat;
 use sage_host_protocol::id::HostId;
 use sage_ui_model::SubagentUiState;
 
+use super::super::host_filter::HostFilter;
 use super::super::threads::filter::ThreadFilter;
 use super::model::SHORT_LIST;
 use crate::state::{MAX_THREADS_PER_CALL, ThreadSummary, WorkbenchState};
 
-pub(in crate::surface) fn threads_in_inbox(s: &WorkbenchState) -> Option<usize> {
+pub(in crate::surface) fn threads_in_inbox(s: &WorkbenchState, shown: HostFilter) -> Option<usize> {
     let threads = s.thread_list();
     let waiting = |row: &&Arc<_>| ThreadFilter::Inbox.shows(s.listed_thread_status(row));
-    let count = threads.rows().iter().filter(waiting).count();
+    let count = (threads.rows().iter())
+        .filter(|row| shown.shows(row.host_id))
+        .filter(waiting)
+        .count();
     threads.loaded().then_some(count)
 }
 
@@ -25,11 +29,15 @@ pub(super) fn is_during(at: i64, (left_at, back_at): (i64, i64)) -> bool {
     left_at < at && at <= back_at
 }
 
-pub(super) fn recent_threads(s: &WorkbenchState) -> Vec<(&str, Cow<'_, AgentRailChat>)> {
+pub(super) fn recent_threads(
+    s: &WorkbenchState,
+    shown: HostFilter,
+) -> Vec<(&str, Cow<'_, AgentRailChat>)> {
     let mut listed: HashMap<&str, _> = s
         .thread_list()
         .rows()
         .iter()
+        .filter(|row| shown.shows(row.host_id))
         .map(|row| (row.thread.thread_id.as_str(), row))
         .collect();
     let rank = |row: &Arc<_>| match s.listed_thread_status(row) {

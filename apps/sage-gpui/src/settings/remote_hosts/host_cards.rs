@@ -6,6 +6,7 @@ use gpui::{
 };
 use gpui_component::{ActiveTheme as _, IconName, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
+use sage_host_protocol::id::{HostId, HostInstanceId};
 use sage_host_protocol::route::{HostConnectError, HostConnectionState};
 use sage_workbench_store::RemoteHostRecord;
 
@@ -64,7 +65,7 @@ pub(super) fn render_configured_hosts(
                 p,
                 cx.listener(|this, _, window, cx| {
                     this.remote_hosts.open_add_form(window, cx);
-                    cx.notify();
+                    this.show_remote_form(cx);
                 }),
             ),
             p,
@@ -89,7 +90,14 @@ fn render_host_card(
         .unwrap_or(HostConnectionState::Disconnected);
     let is_connected = matches!(state, HostConnectionState::Connected { .. });
     let has_session = is_connected || matches!(state, HostConnectionState::Reconnecting { .. });
-    let status = ComputerStatus::of(&state, &p);
+    let mut status = ComputerStatus::of(&state, &p);
+    if let Ok(iid) = HostInstanceId::parse(&rec.host_id) {
+        let connection = status.words.clone();
+        status = status.warning_of_load(view.state.read(cx), HostId::Remote(iid), &p);
+        if status.has_warning {
+            status.words = format!("{connection} · {}", status.words);
+        }
+    }
     let busy = view.remote_hosts.busy_host_ids.contains(&rec.host_id)
         || (status.is_connecting && !has_session);
     let confirming = view.remote_hosts.confirm_remove_id.as_deref() == Some(&rec.host_id);
@@ -241,7 +249,7 @@ fn render_host_card(
                                     p,
                                     cx.listener(move |this, _, window, cx| {
                                         this.remote_hosts.open_edit_form(&rec_edit, window, cx);
-                                        cx.notify();
+                                        this.show_remote_form(cx);
                                     }),
                                 ))
                                 .child(if confirming {

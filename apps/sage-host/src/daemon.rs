@@ -14,7 +14,9 @@ use tokio::task::{JoinHandle, JoinSet};
 
 use crate::daemon_client::handle_client;
 use crate::daemon_queue::DaemonState;
+use crate::device_access::end_terminals_of_forgotten;
 use crate::ipc::{LocalListener, cleanup_listener_endpoint};
+use crate::load_watch::watch_load;
 use crate::lock::{DaemonLock, LockError};
 use crate::tailscale_listener::TailscaleLoopbackListener;
 
@@ -65,6 +67,7 @@ pub async fn run_daemon(config: DaemonConfig) -> Result<(), DaemonError> {
 
     let state = DaemonState::new(Arc::clone(&engine), false);
     let event_pump = spawn_event_pump(&state);
+    let load_watch = tokio::spawn(watch_load(Arc::clone(&state)));
 
     let supervisor = tokio::spawn({
         let state = Arc::clone(&state);
@@ -80,6 +83,7 @@ pub async fn run_daemon(config: DaemonConfig) -> Result<(), DaemonError> {
             let mut idle_since: Option<Instant> = None;
             loop {
                 tick.tick().await;
+                end_terminals_of_forgotten(&state);
                 let reaped = state.engine.reap_orphaned_terminals(ORPHAN_PTY_GRACE);
                 if reaped > 0 {
                     tracing::info!(reaped, "closed orphaned remote terminal session(s)");
@@ -113,6 +117,7 @@ pub async fn run_daemon(config: DaemonConfig) -> Result<(), DaemonError> {
 
     supervisor.abort();
     event_pump.abort();
+    load_watch.abort();
     drop(listener);
     drop(ts_listener);
     cleanup_tailscale_addr_file(&config.profile_dir);

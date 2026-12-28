@@ -107,6 +107,8 @@ impl Drop for PtyAttachmentGuard {
 }
 
 pub(crate) struct RemotePtyEntry {
+    /// The paired device that opened it, when one did.
+    pub(crate) device: Option<String>,
     pub(crate) scope: TerminalScope,
     pub(crate) handle: TerminalHandle,
     pub(crate) folder: Option<PathBuf>,

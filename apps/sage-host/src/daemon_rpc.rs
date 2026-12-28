@@ -307,6 +307,9 @@ async fn execute_daemon_rpc(
             Ok((resp, rx, guard)) => {
                 let initial = match &resp {
                     TerminalOpResponse::Opened { handle, .. } => {
+                        if let Some(device) = state.device_of(client_id) {
+                            state.engine.set_terminal_device(*handle, device);
+                        }
                         Some(PostResponseStream::Terminal(PendingTerminalForward {
                             handle: *handle,
                             missed: Vec::new(),

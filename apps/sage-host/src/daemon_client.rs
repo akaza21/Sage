@@ -44,6 +44,7 @@ pub(crate) async fn handle_client(
         tailscale_serve,
         handshake_guard,
         std::future::pending(),
+        None,
     )
     .await;
 }
@@ -53,6 +54,7 @@ pub(crate) async fn handle_ws_client<S>(
     ws: WebSocketStream<S>,
     handshake_guard: HandshakeGuard,
     until: impl Future<Output = ()>,
+    device: String,
 ) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -64,6 +66,7 @@ pub(crate) async fn handle_ws_client<S>(
         true,
         handshake_guard,
         until,
+        Some(device),
     )
     .await;
 }
@@ -75,6 +78,7 @@ async fn serve_client<S>(
     tailscale_serve: bool,
     handshake_guard: HandshakeGuard,
     until: impl Future<Output = ()>,
+    device: Option<String>,
 ) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -139,6 +143,7 @@ async fn serve_client<S>(
             ClientHandle {
                 events: Arc::clone(&event_queue),
                 event_notify: Arc::clone(&event_notify),
+                device,
             },
         );
         state.engine.connect_client(&client_id);

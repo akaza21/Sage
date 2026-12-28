@@ -292,7 +292,7 @@ pub(super) fn render_tailscale_discovery(
                                             cx.listener(move |this, _, window, cx| {
                                                 this.remote_hosts
                                                     .open_tailscale_ssh_form(&peer_ssh, window, cx);
-                                                cx.notify();
+                                                this.show_remote_form(cx);
                                             }),
                                         ))
                                         .child(
@@ -309,7 +309,7 @@ pub(super) fn render_tailscale_discovery(
                                                         window,
                                                         cx,
                                                     );
-                                                    cx.notify();
+                                                    this.show_remote_form(cx);
                                                 }),
                                             )
                                             .aria_label(format!(
