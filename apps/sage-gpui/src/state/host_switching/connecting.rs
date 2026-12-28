@@ -115,12 +115,7 @@ impl WorkbenchState {
         .detach();
     }
 
-    pub(crate) fn connect_later(
-        &mut self,
-        host_id: &str,
-        earlier_tries: u32,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn connect_later(&mut self, host_id: &str, earlier_tries: u32, cx: &mut Context<Self>) {
         let HostConnectionState::Failed { error } = self.runtime.host_connection_state(host_id)
         else {
             return;

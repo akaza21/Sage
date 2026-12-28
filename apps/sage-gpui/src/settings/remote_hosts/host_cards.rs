@@ -216,7 +216,7 @@ fn render_host_card(
                                 )
                                 .when_some(id_stop, |row, id| {
                                     row.child(super::accessible_subtle_button(
-                                        format!("remote-host-stop-{idx}"),
+                                        format!("remote-host-stop-trying-{idx}"),
                                         "Stop Trying",
                                         format!("Stop trying to connect to {}", rec.display_name),
                                         p,
