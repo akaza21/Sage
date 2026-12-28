@@ -2,7 +2,10 @@ name: Desktop packages
 
 # Builds the pure-Rust GPUI desktop binaries for macOS, Windows, and Linux.
 # After merge calls this every night and on request; run After merge on a
-# branch to package that branch.
+# branch to package that branch. Every package also holds the helper that Sage
+# puts on a remote computer, for each kind of computer it can be built for.
+# The Linux helpers are built on an older Ubuntu, so that they start on older
+# servers too. ONNX Runtime has no ready library for Intel Macs, so they have none.
 #
 # No Cargo cache: a release cache per platform would push the Linux caches
 # that pull requests restore out of the repository's cache quota.
@@ -14,8 +17,62 @@ permissions:
   contents: read
 
 jobs:
+  helpers:
+    name: Remote helper (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        include:
+          - target: linux-x86_64
+            runner: ubuntu-22.04
+          - target: linux-aarch64
+            runner: ubuntu-22.04-arm
+          - target: macos-aarch64
+            runner: macos-latest
+          - target: windows-x86_64
+            runner: windows-latest
+            ending: .exe
+            rustflags: -Ctarget-feature=+crt-static
+    env:
+      CARGO_INCREMENTAL: "0"
+      RUSTFLAGS: ${{ matrix.rustflags }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install Linux system libraries
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake pkg-config libasound2-dev
+      - name: Install pinned Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install
+          rustup show active-toolchain
+      - name: Build the helper
+        shell: bash
+        run: cargo build --release -p sage-host --bin sage-host --locked
+      - name: Name it after its kind of computer
+        shell: bash
+        run: |
+          set -euo pipefail
+          "target/release/sage-host${{ matrix.ending }}" --version
+          mkdir -p work/helper
+          cp "target/release/sage-host${{ matrix.ending }}" \
+            "work/helper/sage-host-${{ matrix.target }}${{ matrix.ending }}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sage-host-${{ matrix.target }}
+          path: work/helper/
+          if-no-files-found: error
+          retention-days: 1
+
   macos:
     name: macOS release binary
+    needs: helpers
     runs-on: macos-latest
     timeout-minutes: 60
     env:
@@ -32,6 +89,11 @@ jobs:
       - name: Build pure-Rust GPUI binary
         shell: bash
         run: cargo build --release -p sage-gpui --bin sage-gpui --locked
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: sage-host-*
+          merge-multiple: true
+          path: work/helpers
       - name: Package native binary and checksums
         shell: bash
         run: |
@@ -39,7 +101,9 @@ jobs:
           bin="target/release/sage-gpui"
           test -x "$bin"
           mkdir -p work/macos-package
-          tar -czf work/macos-package/sage-gpui-macos.tar.gz -C target/release sage-gpui
+          chmod 0755 work/helpers/sage-host-*
+          cp "$bin" work/helpers/
+          tar -czf work/macos-package/sage-gpui-macos.tar.gz -C work/helpers .
           cd work/macos-package
           printf '%s\n' "$GITHUB_SHA" > source.txt
           shasum -a 256 sage-gpui-macos.tar.gz > SHA256SUMS.txt
@@ -52,6 +116,7 @@ jobs:
 
   windows:
     name: Windows release binary
+    needs: helpers
     runs-on: windows-latest
     timeout-minutes: 60
     env:
@@ -68,6 +133,11 @@ jobs:
       - name: Build pure-Rust GPUI binary
         shell: pwsh
         run: cargo build --release -p sage-gpui --bin sage-gpui --locked
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: sage-host-*
+          merge-multiple: true
+          path: work/helpers
       - name: Package native binary and checksums
         shell: pwsh
         run: |
@@ -78,7 +148,8 @@ jobs:
           }
           New-Item -ItemType Directory -Force -Path work/windows-package | Out-Null
           $archive = "work/windows-package/sage-gpui-windows-x86_64.zip"
-          Compress-Archive -LiteralPath $bin -DestinationPath $archive -Force
+          Copy-Item -LiteralPath $bin -Destination work/helpers
+          Compress-Archive -Path work/helpers/* -DestinationPath $archive -Force
           Set-Content -Encoding utf8NoBOM work/windows-package/source.txt $env:GITHUB_SHA
           $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
           Set-Content -Encoding utf8NoBOM work/windows-package/SHA256SUMS.txt "$hash  sage-gpui-windows-x86_64.zip"
@@ -91,6 +162,7 @@ jobs:
 
   linux:
     name: Linux release binary
+    needs: helpers
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -128,6 +200,11 @@ jobs:
       - name: Build pure-Rust GPUI binary
         shell: bash
         run: cargo build --release -p sage-gpui --bin sage-gpui --locked
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: sage-host-*
+          merge-multiple: true
+          path: work/helpers
       - name: Package native binary and checksums
         shell: bash
         run: |
@@ -135,7 +212,9 @@ jobs:
           bin="target/release/sage-gpui"
           test -x "$bin"
           mkdir -p work/linux-package
-          tar -czf work/linux-package/sage-gpui-linux-x86_64.tar.gz -C target/release sage-gpui
+          chmod 0755 work/helpers/sage-host-*
+          cp "$bin" work/helpers/
+          tar -czf work/linux-package/sage-gpui-linux-x86_64.tar.gz -C work/helpers .
           cd work/linux-package
           printf '%s\n' "$GITHUB_SHA" > source.txt
           sha256sum sage-gpui-linux-x86_64.tar.gz > SHA256SUMS.txt

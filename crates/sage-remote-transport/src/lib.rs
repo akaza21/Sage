@@ -4,6 +4,7 @@
 
 pub mod askpass;
 pub mod bootstrap;
+pub mod bootstrap_windows;
 pub mod host_manager;
 pub mod route_manager;
 mod session_driver;

@@ -12,6 +12,7 @@ use sage_host_protocol::id::RemoteServerKind;
 use sage_host_protocol::rpc::{HostRequest, HostResponse, HostRpcError, HostStatusResponse};
 
 use crate::ipc::{IpcError, LocalStream, connect_local, read_wire_frame, write_wire_frame};
+use crate::lock::is_held;
 
 const ANSWER_LIMIT: Duration = Duration::from_secs(4);
 const EXIT_CHECKS: usize = 50;
@@ -41,6 +42,9 @@ pub async fn request_stop(profile_dir: &Path, force: bool) -> Result<(), Control
 pub async fn make_way(profile_dir: &Path, new_build: bool) -> Result<(), HelperInTheWay> {
     let mut daemon = match Daemon::greet(profile_dir).await {
         Ok(daemon) => daemon,
+        Err(ControlError::NotRunning(_)) if is_held(profile_dir) => {
+            return Err(HelperInTheWay::AppOpen);
+        }
         Err(ControlError::NotRunning(_)) => return Ok(()),
         Err(ControlError::Newer) => return Err(HelperInTheWay::Newer),
         Err(_) => return Err(HelperInTheWay::OldNotOurs),

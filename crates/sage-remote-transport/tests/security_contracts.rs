@@ -14,8 +14,8 @@ use sage_host_protocol::frame::HelperInTheWay;
 use sage_host_protocol::id::{HostInstanceId, RemoteArch, RemoteOsKind};
 use sage_host_protocol::route::{BootstrapStage, HostConnectError, SshTarget};
 use sage_remote_transport::bootstrap::{
-    LocalHelper, ReleaseChecksum, RemoteBootstrapExecutor, RemoteExecFuture, ensure_remote_binary,
-    host_version_line, remote_probe_script, verify_sha256,
+    LocalHelper, ReleaseChecksum, RemoteBootstrapExecutor, RemoteExecFuture, RemoteShell,
+    ensure_remote_binary, host_version_line, remote_probe_script, verify_sha256,
 };
 use sage_remote_transport::socks_proxy::{
     BoxedTunnelStream, LocalSocks5Proxy, LoopbackTunnelDialer,
@@ -306,7 +306,11 @@ struct MockScriptExec {
 }
 
 impl RemoteBootstrapExecutor for MockScriptExec {
-    fn exec_script<'a>(&'a self, script: &'a str) -> RemoteExecFuture<'a, String> {
+    fn exec_script<'a>(
+        &'a self,
+        _shell: RemoteShell,
+        script: &'a str,
+    ) -> RemoteExecFuture<'a, String> {
         Box::pin(async move {
             if script.contains("uname -s") {
                 return Ok(self.probe_stdout.clone());
@@ -323,11 +327,80 @@ impl RemoteBootstrapExecutor for MockScriptExec {
 
     fn upload_and_install<'a>(
         &'a self,
+        _shell: RemoteShell,
         _script: &'a str,
         _payload: &'a [u8],
     ) -> RemoteExecFuture<'a, ()> {
         Box::pin(async { self.upload_error.lock().unwrap().take().map_or(Ok(()), Err) })
     }
+}
+
+struct NoPosixShell {
+    powershell_answer: Option<&'static str>,
+    uploads: Mutex<Vec<RemoteShell>>,
+}
+
+impl RemoteBootstrapExecutor for NoPosixShell {
+    fn exec_script<'a>(
+        &'a self,
+        shell: RemoteShell,
+        _script: &'a str,
+    ) -> RemoteExecFuture<'a, String> {
+        Box::pin(async move {
+            let answer = self.powershell_answer.map(str::to_owned);
+            answer
+                .filter(|_| shell == RemoteShell::PowerShell)
+                .ok_or_else(|| TransportError::Bootstrap {
+                    stage: BootstrapStage::CheckingBinary,
+                    detail: format!("{shell:?} not found"),
+                })
+        })
+    }
+
+    fn upload_and_install<'a>(
+        &'a self,
+        shell: RemoteShell,
+        _script: &'a str,
+        _payload: &'a [u8],
+    ) -> RemoteExecFuture<'a, ()> {
+        self.uploads.lock().unwrap().push(shell);
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[tokio::test]
+async fn a_computer_without_a_posix_shell_is_asked_in_powershell() {
+    let helper_file = std::env::temp_dir().join(format!("sage-helper-{}", Uuid::new_v4()));
+    std::fs::write(&helper_file, b"helper").unwrap();
+    let sha256_hex: String = Sha256::digest(b"helper")
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let path = helper_file.clone();
+    let find = move |os, arch| {
+        assert_eq!((os, arch), (RemoteOsKind::Windows, RemoteArch::X86_64));
+        Ok(LocalHelper { path, sha256_hex })
+    };
+    let windows = NoPosixShell {
+        powershell_answer: Some(
+            "\r\nWindows_NT\r\nAMD64\r\nBIN=\"C:\\Users\\A B\\h.exe\"\r\nVER=\r\n\r\nSAGE_EXIT=0\r\n",
+        ),
+        uploads: Mutex::default(),
+    };
+    let installed = ensure_remote_binary(&windows, "0.1.0", None, find, &mut |_| {})
+        .await
+        .unwrap();
+    assert_eq!(installed.remote_path, "\"C:\\Users\\A B\\h.exe\"");
+    assert_eq!(*windows.uploads.lock().unwrap(), [RemoteShell::PowerShell]);
+    std::fs::remove_file(helper_file).unwrap();
+
+    let neither = NoPosixShell {
+        powershell_answer: None,
+        uploads: Mutex::default(),
+    };
+    let find = |_, _| Err(String::new());
+    let refused = ensure_remote_binary(&neither, "0.1.0", None, find, &mut |_| {}).await;
+    assert!(refused.unwrap_err().to_string().contains("Posix not found"));
 }
 
 #[test]

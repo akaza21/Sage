@@ -30,6 +30,8 @@ pub(crate) fn expand_remote_path(raw: &str) -> Result<PathBuf, HostRpcError> {
                 message: "Could not determine the home folder on the remote computer.".into(),
             })?
             .join(rest))
+    } else if cfg!(windows) && trimmed.len() == 2 && trimmed.ends_with(':') {
+        Ok(PathBuf::from(format!("{trimmed}\\")))
     } else {
         Ok(PathBuf::from(trimmed))
     }

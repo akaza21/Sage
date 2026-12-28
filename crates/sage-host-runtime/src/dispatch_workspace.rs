@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64};
 use sage_core::error::AppResult;
 use sage_host_protocol::id::RemotePath;
 use sage_host_protocol::rpc::{
-    HostRpcError, RemoteDirEntry, WireProjectRootPath, WireRankedFile, WorkspaceEntryCreateKind,
+    HostRpcError, WireProjectRootPath, WireRankedFile, WorkspaceEntryCreateKind,
     WorkspaceOpRequest, WorkspaceOpResponse, WorkspaceSearchHitWire,
 };
 use sage_workbench_store::ProjectRegistryStore;
@@ -16,7 +16,6 @@ use sage_workspace::search::{SearchControl, WorkspaceSearchOptions};
 
 use crate::engine_dto_types::FileQuery;
 use crate::git_wire_repository::{read, sent};
-use crate::list_dir::expand_remote_path;
 use crate::local_engine::{LocalHostEngine, map_app_error};
 
 fn answer<T: serde::Serialize>(result: AppResult<T>) -> Result<WorkspaceOpResponse, HostRpcError> {
@@ -309,78 +308,9 @@ impl LocalHostEngine {
                 }
                 Ok(WorkspaceOpResponse::RootPaths { roots })
             }
-            WorkspaceOpRequest::ListRemoteDirs { path } => list_remote_dirs(path),
+            WorkspaceOpRequest::ListRemoteDirs { path } => {
+                crate::remote_dirs::list_remote_dirs(path)
+            }
         }
     }
-}
-
-fn list_remote_dirs(path: Option<RemotePath>) -> Result<WorkspaceOpResponse, HostRpcError> {
-    const MAX_REMOTE_DIRS: usize = 500;
-    let target = match path {
-        Some(raw) if !raw.as_str().trim().is_empty() => expand_remote_path(raw.as_str())?,
-        _ => std::env::home_dir()
-            .or_else(|| std::env::current_dir().ok())
-            .ok_or_else(|| HostRpcError::NotFound {
-                message: "Could not determine a starting folder on the remote computer.".into(),
-            })?,
-    };
-    let canonical =
-        sage_core::win32_path::simplified(&std::fs::canonicalize(&target).unwrap_or(target));
-    if !canonical.is_dir() {
-        return Err(HostRpcError::NotFound {
-            message: format!("Folder does not exist: {}", canonical.display()),
-        });
-    }
-    let read_dir = std::fs::read_dir(&canonical).map_err(|err| HostRpcError::InvalidRequest {
-        message: format!("Could not read folder {}: {err}", canonical.display()),
-    })?;
-    let mut entries = Vec::new();
-    for item in read_dir.flatten() {
-        let Ok(ft) = item.file_type() else {
-            continue;
-        };
-        let is_dir = ft.is_dir() || (ft.is_symlink() && item.path().is_dir());
-        if !is_dir {
-            continue;
-        }
-        let name = item.file_name().to_string_lossy().into_owned();
-        if name.is_empty() {
-            continue;
-        }
-        let clean_path = sage_core::win32_path::simplified(&item.path());
-        let Ok(entry_path) = RemotePath::new(clean_path.to_string_lossy().into_owned()) else {
-            continue;
-        };
-        entries.push(RemoteDirEntry {
-            name,
-            path: entry_path,
-        });
-    }
-    entries.sort_by(|a, b| {
-        let a_dot = a.name.starts_with('.');
-        let b_dot = b.name.starts_with('.');
-        a_dot
-            .cmp(&b_dot)
-            .then_with(|| {
-                a.name
-                    .to_ascii_lowercase()
-                    .cmp(&b.name.to_ascii_lowercase())
-            })
-            .then_with(|| a.name.cmp(&b.name))
-    });
-    entries.truncate(MAX_REMOTE_DIRS);
-    let current = RemotePath::new(canonical.to_string_lossy().into_owned()).map_err(|err| {
-        HostRpcError::InvalidRequest {
-            message: err.to_string(),
-        }
-    })?;
-    let parent = canonical
-        .parent()
-        .filter(|p| *p != canonical.as_path())
-        .and_then(|p| RemotePath::new(p.to_string_lossy().into_owned()).ok());
-    Ok(WorkspaceOpResponse::RemoteDirs {
-        current,
-        parent,
-        entries,
-    })
 }

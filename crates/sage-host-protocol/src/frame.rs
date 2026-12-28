@@ -37,13 +37,21 @@ pub enum HelperInTheWay {
     OldNotOurs,
     #[error("a newer version of Sage runs there. Update Sage here, then connect again")]
     Newer,
+    #[error("Sage is open on that computer. Close it there, then connect again")]
+    AppOpen,
 }
 
 impl HelperInTheWay {
     pub fn from_exit_code(code: i32) -> Option<Self> {
-        [Self::InUse, Self::OldInUse, Self::OldNotOurs, Self::Newer]
-            .into_iter()
-            .find(|known| *known as i32 == code)
+        [
+            Self::InUse,
+            Self::OldInUse,
+            Self::OldNotOurs,
+            Self::Newer,
+            Self::AppOpen,
+        ]
+        .into_iter()
+        .find(|known| *known as i32 == code)
     }
 }
 
