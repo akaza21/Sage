@@ -145,12 +145,12 @@ impl RouteSelector {
                 }
                 Err(err) => {
                     let cerr = HostConnectError::from(err);
-                    if matches!(
-                        cerr,
-                        HostConnectError::HostIdentityMismatch
-                            | HostConnectError::AuthFailed
-                            | HostConnectError::AuthExpired
-                    ) {
+                    if cerr.is_refused_sign_in()
+                        || matches!(
+                            cerr,
+                            HostConnectError::HostIdentityMismatch | HostConnectError::AuthExpired
+                        )
+                    {
                         join_set.abort_all();
                         return Err(cerr);
                     }

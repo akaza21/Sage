@@ -617,14 +617,20 @@ fn a_new_helper_replaces_only_an_idle_daemon_that_sage_started() {
 
     for (turns, code) in [(0, 0), (1, HelperInTheWay::OldInUse as i32)] {
         let old = dir.0.join(format!("old-{turns}"));
-        let mut listener = {
-            let _in_runtime = rt.enter();
-            LocalListener::bind(&old).unwrap()
-        };
-        let served =
-            rt.spawn(async move { answer_like_the_first_protocol(&mut listener, turns).await });
+        let (is_ready, ready) = std::sync::mpsc::channel();
+        let served = std::thread::spawn({
+            let (handle, old) = (rt.handle().clone(), old.clone());
+            move || {
+                handle.block_on(async {
+                    let mut listener = LocalListener::bind(&old).unwrap();
+                    is_ready.send(()).unwrap();
+                    answer_like_the_first_protocol(&mut listener, turns).await
+                })
+            }
+        });
+        ready.recv().unwrap();
         assert_eq!(make_way(old, false), Some(code), "{turns} turns");
-        assert_eq!(rt.block_on(served).unwrap(), turns == 0);
+        assert_eq!(served.join().unwrap(), turns == 0);
     }
 
     for (extra, code) in [

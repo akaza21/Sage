@@ -133,9 +133,7 @@ pub fn classify_ssh_stderr(exit_code: Option<i32>, stderr: &str) -> Option<HostC
     {
         return Some(
             missing_key_file(stderr).map_or(HostConnectError::AuthFailed, |file| {
-                HostConnectError::Transport(format!(
-                    "the key file {file} could not be read. Choose another one in Settings > Remote Hosts"
-                ))
+                HostConnectError::KeyFileUnreadable { file: file.into() }
             }),
         );
     }

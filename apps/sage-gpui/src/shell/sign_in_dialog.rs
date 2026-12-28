@@ -91,6 +91,7 @@ impl SignInDialog {
         if send && typed.is_empty() {
             return;
         }
+        self.last_key.set(None);
         let answer = send.then_some(typed);
         let id = question.id;
         self.state.update(cx, |state, cx| {

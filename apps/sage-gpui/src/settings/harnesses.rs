@@ -6,6 +6,7 @@
 use gpui::{AnyElement, Context, Div, IntoElement, ParentElement, Styled, px};
 use gpui_component::{ActiveTheme as _, Icon, IconName, h_flex, v_flex};
 use sage_domain::harness::HarnessDefinition;
+use sage_host_protocol::id::HostId;
 
 use super::SettingsView;
 use super::custom_acp::render_custom_acp_section;
@@ -37,7 +38,7 @@ pub(super) fn render_harnesses(
     let groups = [
         (
             "Installed Agents",
-            "Ready locally for new Agent chats and background runs.",
+            "Ready for new Agent chats and background runs.",
             ready,
         ),
         (
@@ -97,6 +98,11 @@ fn render_local_agents_card(
     let summary = summarize_harnesses(harnesses, disabled).format_summary();
     let usable = default_selector_harnesses(harnesses, disabled);
     let update_check_on = view.harness_update_check;
+    let state = view.state.read(cx);
+    let heading = match state.active_host_id() {
+        HostId::Local => "Local Agents".to_owned(),
+        remote => format!("Agents on {}", state.host_display_name(&remote)),
+    };
 
     let wizard = action_button(
         "open-setup-wizard",
@@ -137,7 +143,7 @@ fn render_local_agents_card(
         .gap(px(12.0))
         .child(icon)
         .child(title_and_detail(
-            "Local Agents",
+            heading,
             muted_text(px(12.0), summary, palette),
             palette,
         ));

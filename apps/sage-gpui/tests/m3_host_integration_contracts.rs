@@ -1213,7 +1213,12 @@ fn a_conflict_on_a_remote_computer_is_resolved_and_aborted_there(cx: &mut TestAp
     };
     let write = |text: &str| fs::write(repo.join("a.txt"), text).unwrap();
     write("one\n");
-    assert!(git("init -q -b main") && git("add a.txt") && git("commit -qm one"));
+    assert!(
+        git("init -q -b main")
+            && git("config core.autocrlf false")
+            && git("add a.txt")
+            && git("commit -qm one")
+    );
     write("theirs\n");
     assert!(git("checkout -qb other") && git("commit -qam theirs"));
     assert!(git("checkout -q main"));
@@ -1487,7 +1492,8 @@ fn a_password_goes_to_the_computer_that_asks_and_never_into_a_chat(cx: &mut Test
         s.set_window_mode(WorkbenchWindowMode::Agent, cx);
         s.select_chat_in_project(&computers.project, chat.unwrap(), cx);
     });
-    for (keys, sent) in [("enter", Some("open sesame")), ("escape", None)] {
+    let accepted = ("enter", Some("open sesame"));
+    for (keys, sent) in [accepted, accepted, ("escape", None)] {
         let runtime = rt.clone();
         let answer = rt.tokio_handle().spawn(async move {
             let words = "Password for me@linux-box:".into();

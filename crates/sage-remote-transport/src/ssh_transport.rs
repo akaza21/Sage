@@ -105,7 +105,8 @@ impl SshControlMaster {
         let (control_path, running, askpass) = dialed
             .map_err(|err| unless_cancelled(prompts, err))
             .inspect_err(|err| {
-                if let TransportError::Connect(HostConnectError::AuthFailed) = err
+                if let TransportError::Connect(refused) = err
+                    && refused.is_refused_sign_in()
                     && let Some(prompts) = prompts
                 {
                     prompts.forget_answers();

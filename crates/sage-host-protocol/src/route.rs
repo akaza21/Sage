@@ -251,6 +251,8 @@ pub enum BootstrapStage {
 pub enum HostConnectError {
     #[error("SSH or host authentication failed")]
     AuthFailed,
+    #[error("the key file {file} could not be read. Choose another one in Settings > Remote Hosts")]
+    KeyFileUnreadable { file: String },
     #[error("host pairing credential expired; re-pair required")]
     AuthExpired,
     #[error("the sign-in was cancelled")]
@@ -273,15 +275,19 @@ pub enum HostConnectError {
 }
 
 impl HostConnectError {
+    pub const fn is_refused_sign_in(&self) -> bool {
+        matches!(self, Self::AuthFailed | Self::KeyFileUnreadable { .. })
+    }
+
     pub const fn needs_a_person(&self) -> bool {
-        matches!(
-            self,
-            Self::HostIdentityMismatch
-                | Self::AuthFailed
-                | Self::AuthExpired
-                | Self::SignInCancelled
-                | Self::HostKeyChanged { .. }
-        )
+        self.is_refused_sign_in()
+            || matches!(
+                self,
+                Self::HostIdentityMismatch
+                    | Self::AuthExpired
+                    | Self::SignInCancelled
+                    | Self::HostKeyChanged { .. }
+            )
     }
 }
 

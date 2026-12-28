@@ -5,6 +5,7 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_store::ListedThread;
@@ -90,7 +91,7 @@ pub(crate) struct RemoteHostClientState {
     pub(crate) sign_in: Arc<SignInDesk>,
     pub(crate) chat_access: Mutex<HashMap<String, RemoteChatAccess>>,
     pub(crate) threads_to_keep: Mutex<HashMap<HostInstanceId, Vec<ListedThread>>>,
-    pub(crate) keeping_threads: Mutex<()>,
+    pub(crate) threads_kept_at: Mutex<HashMap<HostInstanceId, Instant>>,
     pub(crate) unsaved_copies: RemoteCopies,
 }
 
@@ -109,7 +110,7 @@ impl RemoteHostClientState {
             sign_in: SignInDesk::new(events),
             chat_access: Mutex::new(HashMap::new()),
             threads_to_keep: Mutex::new(HashMap::new()),
-            keeping_threads: Mutex::new(()),
+            threads_kept_at: Mutex::default(),
             unsaved_copies: RemoteCopies::default(),
         }
     }

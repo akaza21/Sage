@@ -269,9 +269,9 @@ fn ssh_target_and_argv_reject_injection_table_and_enforce_safe_flags() {
         (
             Some(255),
             "Warning: Identity file C:/Users/me/no key not accessible: No such file or directory.\r\nme@box: Permission denied (publickey).",
-            Some(HostConnectError::Transport(
-                "the key file C:/Users/me/no key could not be read. Choose another one in Settings > Remote Hosts".into(),
-            )),
+            Some(HostConnectError::KeyFileUnreadable {
+                file: "C:/Users/me/no key".into(),
+            }),
         ),
         (Some(1), "Permission denied (publickey).", None),
         (
@@ -290,11 +290,11 @@ fn ssh_target_and_argv_reject_injection_table_and_enforce_safe_flags() {
             None,
         ),
     ] {
-        assert_eq!(
-            classify_ssh_stderr(code, stderr),
-            expected,
-            "code={code:?} stderr={stderr:?}"
-        );
+        let error = classify_ssh_stderr(code, stderr);
+        assert_eq!(error, expected, "code={code:?} stderr={stderr:?}");
+        if let Some(error) = error {
+            assert!(error.is_refused_sign_in() && error.needs_a_person());
+        }
     }
 }
 
@@ -837,7 +837,7 @@ fn stdin_install_script_preserves_multimegabyte_payload_with_sh_and_dash_and_rep
         assert_eq!(sha256_hex(&got), expected_hex, "{shell} sha256 mismatch");
 
         // A helper that is in use stays in place.
-        let busy = "in use";
+        let busy = "#!/bin/sh\nin use";
         std::fs::write(&installed, busy).unwrap();
         #[cfg(unix)]
         std::fs::set_permissions(

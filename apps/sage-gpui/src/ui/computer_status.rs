@@ -60,7 +60,7 @@ impl ComputerStatus {
                 let (words, needs_you) = match error {
                     HostConnectError::AuthExpired => ("Sign-in expired", true),
                     HostConnectError::SignInCancelled => ("Not signed in", true),
-                    HostConnectError::AuthFailed => ("Sign-in failed", false),
+                    refused if refused.is_refused_sign_in() => ("Sign-in failed", false),
                     HostConnectError::HostKeyChanged { .. } => ("SSH key changed", false),
                     HostConnectError::HostIdentityMismatch => ("Another computer answered", false),
                     _ => ("Could not reach", false),

@@ -10,6 +10,7 @@ pub(super) mod transport;
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use sage_acp_store::ListedThread;
 use sage_core::error::AppResult;
@@ -29,6 +30,8 @@ pub use self::transport::{
 pub(super) use self::transport::{RemoteChatAccess, RemoteHostClientState, hydrate_host_manager};
 use super::BackendRuntime;
 
+const PAUSE_BETWEEN_THREAD_LISTS: Duration = Duration::from_secs(5);
+
 impl BackendRuntime {
     pub fn host_manager(&self) -> &Arc<HostManager> {
         &self.inner.host_manager
@@ -39,18 +42,28 @@ impl BackendRuntime {
     }
 
     pub(crate) fn keep_remote_threads(&self, iid: HostInstanceId, threads: Vec<ListedThread>) {
+        let hosts = &self.inner.remote_hosts;
+        let is_planned = lock(&hosts.threads_to_keep).insert(iid, threads).is_some();
+        if is_planned {
+            return;
+        }
+        let kept_at = lock(&hosts.threads_kept_at).get(&iid).copied();
+        let pause = kept_at.map_or(Duration::ZERO, |at| {
+            PAUSE_BETWEEN_THREAD_LISTS.saturating_sub(at.elapsed())
+        });
         let rt = self.clone();
-        lock(&self.inner.remote_hosts.threads_to_keep).insert(iid, threads);
-        self.tokio_handle().spawn_blocking(move || {
-            let hosts = &rt.inner.remote_hosts;
-            let _one_at_a_time = lock(&hosts.keeping_threads);
-            let Some(threads) = lock(&hosts.threads_to_keep).remove(&iid) else {
-                return;
-            };
-            let kept = rt
-                .settings()
-                .save_remote_host_threads(&iid.to_string(), threads);
-            if let Err(error) = kept {
+        self.tokio_handle().spawn(async move {
+            tokio::time::sleep(pause).await;
+            let kept = tokio::task::spawn_blocking(move || {
+                let hosts = &rt.inner.remote_hosts;
+                lock(&hosts.threads_kept_at).insert(iid, Instant::now());
+                let Some(threads) = lock(&hosts.threads_to_keep).remove(&iid) else {
+                    return Ok(());
+                };
+                rt.settings()
+                    .save_remote_host_threads(&iid.to_string(), threads)
+            });
+            if let Ok(Err(error)) = kept.await {
                 tracing::warn!(%error, "the threads of a remote computer were not kept");
             }
         });

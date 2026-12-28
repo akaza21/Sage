@@ -419,6 +419,7 @@ fn remote_daemon_folder_browse_workspace_crud_search_diff_and_commit_contract() 
     run_git(&repo_dir, &["checkout", "-B", "main"]);
     run_git(&repo_dir, &["config", "user.email", "sage@example.com"]);
     run_git(&repo_dir, &["config", "user.name", "Sage Test"]);
+    run_git(&repo_dir, &["config", "core.autocrlf", "false"]);
     run_git(&repo_dir, &["add", "hello.txt"]);
     run_git(&repo_dir, &["commit", "-m", "initial commit"]);
 
@@ -831,6 +832,7 @@ fn remote_daemon_folder_browse_workspace_crud_search_diff_and_commit_contract() 
     run_git(&repo_b, &["checkout", "-B", "main"]);
     run_git(&repo_b, &["config", "user.email", "sage@example.com"]);
     run_git(&repo_b, &["config", "user.name", "Sage Test"]);
+    run_git(&repo_b, &["config", "core.autocrlf", "false"]);
     run_git(&repo_b, &["add", "init.txt"]);
     run_git(&repo_b, &["commit", "-m", "init b"]);
     let repo_b_rp = RemotePath::new(repo_b.to_string_lossy().into_owned()).unwrap();
