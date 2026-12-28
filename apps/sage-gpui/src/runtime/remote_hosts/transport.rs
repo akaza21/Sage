@@ -96,6 +96,7 @@ pub(crate) struct RemoteHostClientState {
     pub(crate) threads_kept_at: Mutex<HashMap<HostInstanceId, Instant>>,
     pub(crate) unsaved_copies: RemoteCopies,
     pub(crate) open_terminals: Mutex<HashMap<HostInstanceId, OpenTerminals>>,
+    pub(crate) closed_while_away: Mutex<HashMap<HostInstanceId, Vec<u64>>>,
 }
 
 impl RemoteHostClientState {
@@ -117,6 +118,7 @@ impl RemoteHostClientState {
             threads_kept_at: Mutex::default(),
             unsaved_copies: RemoteCopies::default(),
             open_terminals: Mutex::default(),
+            closed_while_away: Mutex::default(),
         }
     }
 

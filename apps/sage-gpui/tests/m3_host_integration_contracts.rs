@@ -2526,6 +2526,44 @@ fn a_terminal_there_says_when_the_connection_is_lost_and_when_it_has_ended(
 }
 
 #[gpui::test]
+fn a_terminal_closed_while_its_computer_is_away_ends_there(cx: &mut TestAppContext) {
+    let computers = two_computers(&[]);
+    let (rt, iid) = (&computers.rt, computers.iid);
+    let host_id = HostId::Remote(iid);
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    let wait_until = |what: &str, is_so: &dyn Fn() -> bool| {
+        let started = std::time::Instant::now();
+        while !is_so() {
+            assert!(started.elapsed() < Duration::from_secs(60), "{what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    for disconnects in [true, false] {
+        let project = computers.far_project.clone();
+        let open = rt.open_terminal_for_host(host_id, project, None, 80, 24, None);
+        let (handle, ..) = rt.tokio_handle().block_on(open).unwrap();
+        computers.online.send_replace(false);
+        if disconnects {
+            rt.disconnect_remote_host(&iid.to_string()).unwrap();
+        }
+        wait_until("cut", &|| !rt.is_remote_host_connected(iid));
+        (rt.tokio_handle()).block_on(rt.close_terminal_for_host(host_id, handle));
+        assert_eq!(computers.far.engine().active_pty_count(), 1);
+        if disconnects {
+            computers.connect_again();
+        } else {
+            computers.online.send_replace(true);
+            wait_until("back", &|| rt.is_remote_host_connected(iid));
+            state.update(cx, |s, cx| {
+                s.handle_runtime_events(vec![RuntimeEvent::ConnectionChanged], cx);
+            });
+        }
+        let engine = computers.far.engine();
+        wait_until("the shell ends", &|| engine.active_pty_count() == 0);
+    }
+}
+
+#[gpui::test]
 fn git_changes_there_are_followed_after_disconnect_and_connect(cx: &mut TestAppContext) {
     let computers = two_computers(&[]);
     let (rt, iid) = (&computers.rt, computers.iid);

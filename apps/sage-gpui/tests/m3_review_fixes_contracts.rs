@@ -454,6 +454,8 @@ fn a_remote_draft_is_shown_and_kept_before_the_sign_in(cx: &mut TestAppContext) 
     state.update(cx, |s, cx| {
         assert_eq!(s.typed_text("far-1"), "typed there");
         assert_eq!(s.typed_text("far-2"), "", "it may have arrived");
+        let refusal = s.new_thread_target_gone().unwrap();
+        assert!(refusal.contains("meant for Far"), "{refusal}");
         s.set_composer_draft("far-1", "typed there and more".into(), cx);
         s.set_composer_draft("far-2", "newer".into(), cx);
         s.save_unsent_work_now();
@@ -492,6 +494,8 @@ fn a_remote_draft_is_shown_and_kept_before_the_sign_in(cx: &mut TestAppContext) 
         assert_eq!(s.typed_text("far-1"), "typed there and more");
         assert_eq!(s.queued_prompts_for("far-1")[0].text, "queued there");
         assert!(s.typed_text("far-2").contains("newer"));
+        let refusal = s.new_thread_target_gone().unwrap();
+        assert!(refusal.starts_with("The project chosen"), "{refusal}");
     });
 
     let restarted = cx.new(|_| WorkbenchState::new(rt.clone()));

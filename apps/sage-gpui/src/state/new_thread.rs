@@ -155,7 +155,7 @@ impl WorkbenchState {
 
     pub fn composer_notices(&self, chat_key: &str, starts_thread: bool) -> Vec<String> {
         let about_agent = if starts_thread {
-            self.new_thread_target_gone().map(str::to_owned)
+            self.new_thread_target_gone()
         } else {
             self.notice_of_new_agent(chat_key)
         };
@@ -194,17 +194,27 @@ impl WorkbenchState {
         })
     }
 
-    pub fn new_thread_target_gone(&self) -> Option<&'static str> {
+    pub fn new_thread_target_gone(&self) -> Option<String> {
+        if let Some(host_id) = self.waiting_new_thread_host() {
+            let name = self.host_display_name(&host_id);
+            return Some(format!(
+                "This text was meant for {name}. Go to {name} to start it there, or choose a project here."
+            ));
+        }
         let agent = self.chat_selections.get(NEW_THREAD_KEY);
         let agent = agent.and_then(|chosen| chosen.harness_id.as_ref());
         let chose_project = matches!(self.new_thread.chosen_project, Some(Some(_)));
-        if chose_project && self.bootstrap_error.is_none() && self.new_thread_project().is_none() {
+        let gone = if chose_project
+            && self.bootstrap_error.is_none()
+            && self.new_thread_project().is_none()
+        {
             Some("The project chosen for this thread is no longer in Sage. Choose where it goes.")
         } else if agent.is_some_and(|id| self.harnesses.iter().all(|agent| agent.id != *id)) {
             Some("The agent chosen for this thread is no longer in Sage. Choose another one.")
         } else {
             None
-        }
+        };
+        gone.map(str::to_owned)
     }
 
     pub fn choose_new_thread_project(&mut self, project_id: Option<&str>, cx: &mut Context<Self>) {
@@ -268,14 +278,13 @@ impl WorkbenchState {
     ) -> Result<String, String> {
         self.last_send_errors.remove(NEW_THREAD_KEY);
         let refusal = if self.pending_send_turns.len() >= MAX_PENDING_SENDS {
-            Some("Too many threads are starting. Wait a moment and send again.")
+            Some("Too many threads are starting. Wait a moment and send again.".to_owned())
         } else if self.carried_load().is_some_and(CarriedLoad::is_loading) {
-            Some("The summary is still being put together. Send again in a moment.")
+            Some("The summary is still being put together. Send again in a moment.".to_owned())
         } else {
             self.new_thread_target_gone()
         };
         if let Some(message) = refusal {
-            let message = message.to_owned();
             self.push_toast(message.clone(), true);
             cx.notify();
             return Err(message);

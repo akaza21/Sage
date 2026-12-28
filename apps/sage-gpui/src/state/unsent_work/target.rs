@@ -27,7 +27,7 @@ impl WorkbenchState {
 
     /// The computer a thread typed before the restart was meant for, while Sage shows another one
     /// and nothing else was chosen.
-    pub(super) fn waiting_new_thread_host(&self) -> Option<HostId> {
+    pub(in crate::state) fn waiting_new_thread_host(&self) -> Option<HostId> {
         let host_id = self.async_refresh.unsent.new_thread_host?;
         let is_open = host_id == self.active_host_id();
         (!is_open && self.new_thread.chosen_project.is_none()).then_some(host_id)
