@@ -140,6 +140,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - When Codex takes a message or `/compact` but does not start on it, the chat ends that turn after 30 seconds and says so. It no longer looks busy until you press Stop.
 - A chat whose model is no longer offered by its agent goes on with the model the agent has, and says so. Before, only the first message went through.
 - Closing the last list of a chat keeps its row under the pointer.
+- Messages in the Editor no longer cover the message box and Stop of a chat that is open there.
 - Words typed on after leaving a half-written refusal go into the message box, not into the refusal of a new request.
 - An unsent message keeps the keyboard when you come back to a chat that waits for a permission, also when it is only a picture. Before, `Enter` could allow the request.
 - A permission card always names the place of a file outside the project, also when the agent's title already holds the file's name.
