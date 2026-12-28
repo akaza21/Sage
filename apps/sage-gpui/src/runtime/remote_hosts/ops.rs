@@ -91,7 +91,7 @@ impl BackendRuntime {
             HostId::Remote(iid) => {
                 let entry = self
                     .active_remote_by_instance(iid)
-                    .map_err(AppError::InvalidRequest)?;
+                    .map_err(AppError::ComputerDidNotAnswer)?;
                 self.tokio_handle()
                     .spawn(async move { entry.session.call(&client_id, req).await })
                     .await

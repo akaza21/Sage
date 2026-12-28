@@ -320,5 +320,6 @@ pub(super) struct DiskSyncOutcome {
     pub(super) display_override: Option<LockedText>,
     pub(super) is_deleted: bool,
     pub(super) unreadable: Option<String>,
+    pub(super) was_not_read: bool,
     pub(super) diff: Option<FileDiff>,
 }

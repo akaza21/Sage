@@ -233,9 +233,15 @@ fn render_grid(
             .cursor_pointer()
             .on_click(cx.listener(|dock, _, _, cx| dock.scroll_to_bottom(cx)))
     });
-    let ended = tab.ended.then(|| {
-        pill("[process exited]".to_owned(), palette.warning)
-            .debug_selector(|| "term-process-exited".to_owned())
+    let is_cut_off = !tab.ended && !dock.state.read(cx).is_host_connected(&tab.host_id);
+    let notice = if tab.ended {
+        Some(("[process exited]", "term-process-exited"))
+    } else {
+        is_cut_off.then_some(("[not connected, waiting]", "term-not-connected"))
+    };
+    let notice = notice.map(|(text, selector)| {
+        pill(text.to_owned(), palette.warning)
+            .debug_selector(|| selector.to_owned())
             .left(px(10.0))
             .rounded(px(6.0))
             .bg(palette.subcard)
@@ -249,7 +255,7 @@ fn render_grid(
         .child(render_cell_grid_canvas(snapshot, palette, focused, cell))
         .children(marked)
         .children(to_bottom)
-        .children(ended)
+        .children(notice)
 }
 
 fn render_status(

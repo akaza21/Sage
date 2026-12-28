@@ -12,8 +12,9 @@ use std::path::PathBuf;
 use gpui::{AppContext as _, TestAppContext};
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_domain::resource::ResourceRef;
+use sage_host_protocol::frame::HelperInTheWay;
 use sage_host_protocol::id::{HostId, HostInstanceId, RemoteOsKind, RemotePath};
-use sage_host_protocol::route::HostConnectionState;
+use sage_host_protocol::route::{HostConnectError, HostConnectionState};
 use sage_workbench_store::{
     IdleShutdownPolicy, RemoteHostRecord, RemoteHostRoute, RemoteHostSshTarget,
     RemoteHostsPreferences,
@@ -62,6 +63,15 @@ fn sample_remote_record(host_id: &str, name: &str) -> RemoteHostRecord {
         connect_timeout_secs: 60,
         last_seen_ms: None,
         cached_summary: None,
+    }
+}
+
+fn quiet_preferences() -> RemoteHostsPreferences {
+    RemoteHostsPreferences {
+        auto_discover_tailscale: false,
+        auto_import_ssh_config: false,
+        default_idle_policy: IdleShutdownPolicy::KeepAlive,
+        default_connect_timeout_secs: 60,
     }
 }
 
@@ -209,12 +219,7 @@ fn remote_hosts_settings_ui_store_and_file_actions_contract(cx: &mut TestAppCont
     );
 
     let prefs = runtime
-        .set_remote_hosts_preferences(RemoteHostsPreferences {
-            auto_discover_tailscale: false,
-            auto_import_ssh_config: false,
-            default_idle_policy: IdleShutdownPolicy::KeepAlive,
-            default_connect_timeout_secs: 60,
-        })
+        .set_remote_hosts_preferences(quiet_preferences())
         .expect("save prefs");
     assert_eq!(prefs.default_connect_timeout_secs, 60);
 
@@ -280,5 +285,47 @@ fn remote_hosts_settings_ui_store_and_file_actions_contract(cx: &mut TestAppCont
     state.update(vcx, |s, _| s.refresh_host_registry());
     assert_eq!(shown(vcx), None);
     assert!(runtime.list_remote_hosts().expect("list empty").is_empty());
+    let _ = fs::remove_dir_all(&profile);
+}
+
+#[gpui::test]
+fn a_computer_in_use_shows_stop_trying_beside_stop(cx: &mut TestAppContext) {
+    cx.update(gpui_component::init);
+    let profile = temp_dir("stop-trying");
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    runtime
+        .set_remote_hosts_preferences(quiet_preferences())
+        .expect("save prefs");
+    let mut record = sample_remote_record("pending:one", "Build Box");
+    record.auto_connect = false;
+    let id = runtime.upsert_remote_host(record).expect("save").host_id;
+    let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
+    let (view, vcx) = cx.add_window_view(|window, cx| SettingsView::new(state.clone(), window, cx));
+    runtime.fail_test_host(
+        &id,
+        HostConnectError::HelperInTheWay(HelperInTheWay::AppOpen),
+    );
+    state.update(vcx, |s, cx| {
+        s.refresh_host_registry();
+        s.connect_later(&id, 0, cx);
+    });
+    view.update(vcx, |v, cx| {
+        v.select_section_for_test(SettingsSection::RemoteHosts, cx)
+    });
+    vcx.run_until_parked();
+
+    let stop = vcx.debug_bounds("remote-host-stop-0").expect("Stop");
+    let stop_trying = vcx
+        .debug_bounds("remote-host-stop-trying-0")
+        .expect("Stop Trying has an id of its own");
+    assert_ne!(stop, stop_trying);
+
+    vcx.simulate_click(stop_trying.center(), gpui::Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(
+        runtime.host_connection_state(&id),
+        HostConnectionState::Disconnected
+    );
+    assert!(vcx.debug_bounds("remote-host-stop-trying-0").is_none());
     let _ = fs::remove_dir_all(&profile);
 }

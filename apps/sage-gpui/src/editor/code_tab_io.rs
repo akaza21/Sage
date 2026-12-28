@@ -108,8 +108,13 @@ impl CodeDocument {
         self.copy.loaded(self.doc_revision, document.dirty);
         self.dirty = document.dirty;
         self.unreadable = None;
+        self.was_not_read = false;
         self.replace_text(text, cx);
         self.sync_tab_dirty(self.dirty, cx);
+    }
+
+    pub(super) const fn is_display_locked(&self) -> bool {
+        self.large_file.chunked_single_line || self.display_override.is_some()
     }
 
     pub(super) fn refresh_git_gutter(&mut self, cx: &mut Context<Self>) {
@@ -265,6 +270,7 @@ impl CodeDocument {
         reason: SaveReason,
         cx: &mut Context<Self>,
     ) {
+        self.was_not_read &= outcome.is_err();
         match outcome {
             Ok(saved) if saved.outcome == "conflict" => {
                 let is_still_gone = self.show_conflict(saved.document.disk);

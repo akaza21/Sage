@@ -7,6 +7,7 @@ use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_core::error::AppResult;
 use sage_core::time::now_millis;
 use sage_host_protocol::id::HostInstanceId;
+use sage_host_protocol::route::{HostConnectError, HostConnectionState};
 use sage_host_protocol::rpc::{HostRequest, HostResponse, HostStatusResponse};
 use sage_host_runtime::HostBackend as _;
 use sage_remote_transport::session_mux::{RemoteHostSession, SessionConfig};
@@ -132,10 +133,16 @@ impl BackendRuntime {
                 .spawn(async { tokio::time::sleep(Duration::from_millis(250)).await })
                 .await;
         }
-        let rec = self.connect_remote_host(host_id).await;
+        let rec = self.connect_remote_host(host_id, true).await;
         let rec = rec.map_err(|error| error.to_string())?;
         let rec = rec.ok_or_else(|| NOT_CONNECTED.to_owned())?;
         self.remote_host_status(&rec.host_id).await
+    }
+
+    #[doc(hidden)]
+    pub fn fail_test_host(&self, host_id: &str, error: HostConnectError) {
+        let failed = HostConnectionState::Failed { error };
+        lock(&self.inner.remote_hosts.transient).insert(host_id.to_owned(), failed);
     }
 
     #[doc(hidden)]

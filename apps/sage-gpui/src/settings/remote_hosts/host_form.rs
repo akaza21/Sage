@@ -95,6 +95,12 @@ pub(super) fn render_host_form(
                         .child("Signs in with your SSH keys. If the computer wants a password or passphrase, Sage asks for it when you connect."),
                 )
                 .child(
+                    div()
+                        .text_size(ui_px(11.5))
+                        .text_color(p.text_muted)
+                        .child("On a Windows computer, choose a user who is not an administrator. Otherwise agents there run with administrator rights, and Windows does not ask."),
+                )
+                .child(
                     h_flex()
                         .w_full()
                         .min_w_0()

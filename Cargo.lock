@@ -6902,6 +6902,7 @@ dependencies = [
  "sage-binding-codex",
  "sage-core",
  "sage-domain",
+ "sage-process",
  "sage-test-support",
  "sage-workbench-store",
  "serde_json",

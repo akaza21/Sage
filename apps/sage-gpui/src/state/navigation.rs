@@ -369,7 +369,7 @@ impl WorkbenchState {
         cx: &mut Context<Self>,
     ) {
         self.runtime
-            .discover_harnesses_for_host(self.active_host_id(), true);
+            .refresh_harnesses_on_host(self.active_host_id());
         self.show_harness_refresh(message, cx);
     }
 

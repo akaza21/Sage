@@ -2,6 +2,7 @@
 
 use std::collections::hash_map::Entry;
 use std::future::Future;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -28,6 +29,7 @@ impl BackendRuntime {
         &self,
         rec: &RemoteHostRecord,
         client_id: String,
+        may_ask: bool,
         stopped: impl Future<Output = ()> + Send + 'static,
     ) -> Result<Arc<RemoteHostSession>, HostConnectError> {
         let routes = rec
@@ -48,6 +50,7 @@ impl BackendRuntime {
             pinned_tailnet: rec.tailnet_name.clone(),
             computer: rec.display_name.clone(),
             sign_in: Arc::clone(&self.inner.remote_hosts.sign_in),
+            may_ask_person: AtomicBool::new(may_ask),
             on_stage: self.stage_notes(&rec.host_id),
             last_route: std::sync::Mutex::default(),
         });
@@ -139,6 +142,7 @@ impl BackendRuntime {
     pub async fn connect_remote_host(
         &self,
         host_id: &str,
+        may_ask: bool,
     ) -> Result<Option<RemoteHostRecord>, HostConnectError> {
         let rec = self
             .settings()
@@ -164,11 +168,12 @@ impl BackendRuntime {
             let _ = stopped.await;
         };
         let opened = self
-            .open_session(&rec, hosts.client_id.clone(), stopped)
+            .open_session(&rec, hosts.client_id.clone(), may_ask, stopped)
             .await;
         let session = match opened {
             Ok(session) => session,
             Err(_) if !finish_try() => return Ok(None),
+            Err(error @ HostConnectError::SignInCancelled) if !may_ask => return Err(error),
             Err(error) => {
                 lock(&hosts.transient).insert(
                     rec.host_id.clone(),
@@ -273,6 +278,7 @@ impl BackendRuntime {
             .open_session(
                 &record,
                 format!("test-{}", Uuid::new_v4()),
+                true,
                 std::future::pending(),
             )
             .await

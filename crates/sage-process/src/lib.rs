@@ -10,6 +10,7 @@
 
 #[cfg(windows)]
 pub mod console;
+pub mod desktop;
 pub mod error;
 #[cfg(windows)]
 pub mod handle;

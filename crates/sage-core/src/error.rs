@@ -93,6 +93,9 @@ pub enum AppError {
     #[error("{0}")]
     InvalidRequest(String),
 
+    #[error("{0}")]
+    ComputerDidNotAnswer(String),
+
     #[error("unsupported operation: {0}")]
     Unsupported(String),
 
