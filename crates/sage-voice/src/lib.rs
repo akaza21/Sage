@@ -2,14 +2,19 @@ mod capture;
 mod decoder;
 mod download;
 mod download_http;
+mod engine;
 mod error;
 mod manifest;
+mod models;
+mod nano;
+mod onnx;
 mod permission;
 mod pipeline;
 mod protocol;
 mod resample;
 mod ring_buffer;
 mod segmenter;
+mod shared_folder;
 mod stabilizer;
 mod worker;
 mod worker_loader;
@@ -17,12 +22,14 @@ mod worker_loader;
 pub use capture::{
     CaptureFeed, OpenSoundSource, SoundSource, capture_stream_error, list_input_devices,
 };
-pub use download::{VoiceDownloadProgress, delete_all_artifacts, download_all_artifacts};
+pub use download::{VoiceDownloadProgress, delete_model, delete_unused_engine, download_model};
 pub use error::VoiceError;
 pub use manifest::{
-    ModelFileSpec, OrtRuntimeSpec, PARAKEET_TDT_V3_MODEL_ID, PARAKEET_V3_FILES, VoicePaths,
-    current_ort_runtime_spec, file_matches_size, hex_lower, is_allowed_download_host,
-    total_disk_bytes, total_download_bytes, verify_file_digest,
+    OrtRuntimeSpec, VoicePaths, current_ort_runtime_spec, file_matches_size, hex_lower,
+    is_allowed_download_host, verify_file_digest,
+};
+pub use models::{
+    COHERE_NANO, ModelFileSpec, PARAKEET_V3, RECOMMENDED_VOICE_MODEL, VOICE_MODELS, VoiceModel,
 };
 pub use permission::{
     MicrophonePermissionStatus, ensure_microphone_permission_for_capture,
@@ -42,5 +49,6 @@ pub use segmenter::{
     MIN_SPEECH_SAMPLES, PARTIAL_CADENCE_SAMPLES, PRE_ROLL_SAMPLES, SAMPLE_RATE, SegmentAction,
     SpeechSegmenter, VAD_FRAME_SAMPLES,
 };
+pub use shared_folder::check_shared_folder;
 pub use stabilizer::{LocalAgreementStabilizer, StabilizedPartial};
 pub use worker::{run_stdio_worker_if_requested, run_stdio_worker_with_source_if_requested};

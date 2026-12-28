@@ -1,6 +1,6 @@
 [package]
 name = "sage-voice"
-description = "Sage's offline local Parakeet TDT voice dictation worker, audio capture, VAD, and model manifest."
+description = "Sage's offline voice dictation worker, audio capture, VAD, and voice models."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -30,6 +30,9 @@ thiserror.workspace = true
 tracing.workspace = true
 ureq.workspace = true
 url.workspace = true
+
+[dev-dependencies]
+sage-test-support.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2.workspace = true
