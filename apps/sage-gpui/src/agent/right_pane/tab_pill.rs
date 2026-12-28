@@ -10,6 +10,9 @@ use gpui_component::{Icon, IconName, h_flex};
 use crate::theme::SagePalette;
 use crate::ui::{KeyboardStop as _, Labeled as _, tinted_icon};
 
+const EDGE: f32 = 7.0;
+pub(super) const BESIDE_CLOSE: f32 = EDGE + 16.0;
+
 pub(super) fn tab_pill_shell(
     tag: &str,
     label: &str,
@@ -21,13 +24,14 @@ pub(super) fn tab_pill_shell(
         .id(SharedString::from(tag.to_owned()))
         .debug_selector(move || selector.clone())
         .group(group_of(tag))
+        .relative()
         .h(px(28.0))
         .flex_1()
         .min_w(px(56.0))
         .max_w(px(164.0))
         .overflow_hidden()
         .rounded(px(7.0))
-        .px(px(7.0))
+        .px(px(EDGE))
         .gap(px(5.0))
         .cursor_pointer()
         .role(Role::Tab)
@@ -44,13 +48,13 @@ fn group_of(tag: &str) -> SharedString {
     format!("grp-{tag}").into()
 }
 
-/// A small button in the tab `tag`. With `is_shown` off, it appears while the pointer is over
-/// the tab.
+/// A small button in the tab `tag`. With `hidden_at`, it appears that far from the right edge,
+/// over the title, while the pointer is over the tab.
 pub(super) fn tab_button(
     tag: &str,
     part: &str,
     tip: &'static str,
-    is_shown: bool,
+    hidden_at: Option<f32>,
     icon: Icon,
     p: &SagePalette,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -65,10 +69,15 @@ pub(super) fn tab_button(
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .when(!is_shown, |d| {
-            d.invisible().group_hover(group_of(tag), |s| s.visible())
+        .flex_shrink_0()
+        .hover(|h| h.bg(p.card.blend(p.fill_soft)))
+        .when_some(hidden_at, |d, right| {
+            d.absolute()
+                .right(px(right))
+                .bg(p.card.blend(p.row_selected))
+                .invisible()
+                .group_hover(group_of(tag), |s| s.visible())
         })
-        .hover(|h| h.bg(p.fill_soft))
         .labeled(tip)
         .keyboard_stop(p)
         .on_click(move |event, window, cx| {
@@ -85,5 +94,6 @@ pub(super) fn tab_close_button(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let icon = tinted_icon(IconName::Close, 10.0, p.text_muted);
-    tab_button(tag, "x", "Close tab", is_shown, icon, p, on_click)
+    let hidden_at = (!is_shown).then_some(EDGE);
+    tab_button(tag, "x", "Close tab", hidden_at, icon, p, on_click)
 }

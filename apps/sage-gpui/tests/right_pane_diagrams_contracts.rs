@@ -115,19 +115,34 @@ fn the_history_shows_a_page_once_a_day(cx: &mut TestAppContext) {
 
     let state =
         cx.new(|_| WorkbenchState::new(BackendRuntime::open_in(folder.to_owned()).unwrap()));
+    let history = state.read_with(cx, |state, _| state.runtime.browsing_history());
     state.update(cx, |state, cx| {
         state.open_browser_settings(BrowserSettingsTarget::History, cx);
     });
+    let shown_state = state.clone();
     let window = cx.add_window(|window, cx| {
-        let settings = cx.new(|cx| SettingsView::new(state, window, cx));
+        let settings = cx.new(|cx| SettingsView::new(shown_state, window, cx));
         Root::new(settings, window, cx)
     });
     let vcx = &mut VisualTestContext::from_window(window.into(), cx);
     draw(vcx);
     draw(vcx);
-    let rows = [1, 2, 3, 4].map(|row| {
+    let mut shown = |row| {
         let row = format!("browser-history-row-{row}").leak();
         vcx.debug_bounds(row).is_some()
+    };
+    assert_eq!([1, 2, 3, 4].map(&mut shown), [false, true, true, true]);
+
+    state.update(vcx, |state, cx| {
+        state.overlay = None;
+        cx.notify();
     });
-    assert_eq!(rows, [false, true, true, true]);
+    draw(vcx);
+    assert!(history.record_visit("later", "https://later.example/", None));
+    state.update(vcx, |state, cx| {
+        state.open_browser_settings(BrowserSettingsTarget::History, cx);
+    });
+    draw(vcx);
+    draw(vcx);
+    assert!(vcx.debug_bounds("browser-history-row-5").is_some());
 }

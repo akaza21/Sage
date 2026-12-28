@@ -170,8 +170,6 @@ pub(super) fn render_surfaces(
     let note = |text| words(11.0, palette.text_muted, text);
     let changed = model.changed_count;
     let (added, removed) = (model.total_add, model.total_del);
-    let by_command = (model.command_count > 0)
-        .then(|| note(format!("{} by command", model.command_count)).truncate());
     let counts = if added > 0 || removed > 0 {
         let counts = change_counts(added, removed, &palette)
             .debug_selector(|| "ov-surf-changes-diff".into())
@@ -194,12 +192,18 @@ pub(super) fn render_surfaces(
     }))
     .child(tinted_icon(AssetIcon::FileDiff, 14.0, palette.text_primary))
     .child(words(12.5, palette.text_primary, "Changes").font_weight(FontWeight::MEDIUM))
-    .children(by_command)
     .child(div().flex_1())
     .children(counts)
     .child(tinted_icon(IconName::ChevronRight, 12.0, palette.text_dim));
     let (files_note, files_lens) = if changed > 0 {
-        (format!("{changed} changed"), RightPaneLens::Changes)
+        let by_command = match model.command_count {
+            0 => String::new(),
+            count => format!(", {count} by command"),
+        };
+        (
+            format!("{changed} changed{by_command}"),
+            RightPaneLens::Changes,
+        )
     } else {
         ("Browse".to_owned(), RightPaneLens::Files)
     };

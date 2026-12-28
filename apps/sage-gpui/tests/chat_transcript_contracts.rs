@@ -3689,6 +3689,24 @@ fn a_message_reaches_the_turn_after_the_chat_changed_its_model(cx: &mut TestAppC
 }
 
 #[test]
+fn a_message_that_meets_a_turn_begun_meanwhile_goes_into_that_turn() {
+    let codex = FakeCodex::install();
+    let rt = codex.open_runtime();
+    let (project, chat) = codex.chat_with_one_turn(&rt);
+    let begun = codex_prompt(&project, &chat, Some("high"), "look around");
+    codex.half_answered(&rt, &project, &chat, begun);
+    send(&rt, &project, &chat, "tests too");
+    wait_while("the message was delivered", || rt.is_send_in_flight(&chat));
+    assert_eq!(codex.count_rpc("turn/steer"), 1);
+    let items = latest_turn(&rt, &project, &chat).items;
+    let mut texts = items
+        .as_slice()
+        .iter()
+        .map(|item| format!("{:?}", item.content));
+    assert!(texts.any(|text| text.contains("tests too")));
+}
+
+#[test]
 fn a_codex_chat_goes_on_after_it_moves_into_a_project() {
     let codex = FakeCodex::install();
     let rt = codex.open_runtime();
