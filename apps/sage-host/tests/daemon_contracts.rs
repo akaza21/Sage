@@ -594,7 +594,7 @@ async fn answer_like_the_first_protocol(listener: &mut LocalListener, turns: u32
 }
 
 /// Contracts locked in:
-/// 1. A new helper stops an idle daemon of an older protocol and leaves a busy one, with its own exit code.
+/// 1. A new helper stops an idle daemon of an older protocol and leaves a busy one, with its own exit code. It also names the app that holds the profile.
 /// 2. A daemon that was started by hand is never stopped, and one that Sage started is, when a new build replaces it.
 /// 3. A daemon tells a client of another protocol which protocol it speaks.
 #[test]
@@ -614,6 +614,12 @@ fn a_new_helper_replaces_only_an_idle_daemon_that_sage_started() {
     let rt = Builder::new_multi_thread().enable_all().build().unwrap();
 
     assert_eq!(make_way(dir.0.join("nobody"), true), Some(0));
+    let held_by_the_app = dir.0.join("app");
+    let app = sage_host::lock::DaemonLock::acquire(&held_by_the_app).unwrap();
+    let code = make_way(held_by_the_app.clone(), true);
+    assert_eq!(code, Some(HelperInTheWay::AppOpen as i32));
+    drop(app);
+    assert_eq!(make_way(held_by_the_app, true), Some(0));
 
     for (turns, code) in [(0, 0), (1, HelperInTheWay::OldInUse as i32)] {
         let old = dir.0.join(format!("old-{turns}"));

@@ -32,7 +32,12 @@ pub(super) fn find_local_helper(
     os: RemoteOsKind,
     arch: RemoteArch,
 ) -> Result<LocalHelper, String> {
-    let tag = format!("{}-{}", os_slug(os), arch_slug(arch));
+    let ending = if os == RemoteOsKind::Windows {
+        ".exe"
+    } else {
+        ""
+    };
+    let file_name = format!("sage-host-{}-{}{ending}", os_slug(os), arch_slug(arch));
     let mut candidates = Vec::new();
     if let Ok(explicit) = std::env::var(format!(
         "SAGE_HOST_BIN_{}_{}",
@@ -41,21 +46,14 @@ pub(super) fn find_local_helper(
     )) {
         candidates.push(PathBuf::from(explicit));
     }
-    let in_profile = profile_dir
-        .join("remote-bins")
-        .join(format!("sage-host-{tag}"));
+    let in_profile = profile_dir.join("remote-bins").join(&file_name);
     candidates.push(in_profile.clone());
     if let Some(dir) = current_exe.and_then(|p| p.parent()) {
-        candidates.push(dir.join(format!("sage-host-{tag}")));
+        candidates.push(dir.join(&file_name));
         let same_target =
             os == sage_host_runtime::current_os_kind() && arch == sage_host_runtime::current_arch();
         if same_target {
-            let local_name = if cfg!(windows) {
-                "sage-host.exe"
-            } else {
-                "sage-host"
-            };
-            candidates.push(dir.join(local_name));
+            candidates.push(dir.join(format!("sage-host{ending}")));
         }
     }
     let mut oversized_note: Option<String> = None;

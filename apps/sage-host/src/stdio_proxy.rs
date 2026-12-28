@@ -1,5 +1,5 @@
 //! `--stdio-proxy`: connects to the running `--daemon` (or spawns it detached with
-//! `--idle-exit-secs 1800` and stripped `SSH_AUTH_SOCK`) and relays length-prefixed frames.
+//! `--idle-exit-secs 1800` and without the `SSH_*` variables of the connection) and relays length-prefixed frames.
 
 use std::io::{Read, Write};
 use std::path::Path;
@@ -15,6 +15,13 @@ use crate::ipc::{IpcError, LocalStream, connect_local, read_raw_packet, write_ra
 pub const DEFAULT_ON_DEMAND_IDLE_EXIT_SECS: u64 = 1800;
 const DAEMON_START_TIMEOUT: Duration = Duration::from_secs(8);
 const DAEMON_RESPAWN_AFTER: Duration = Duration::from_secs(1);
+const OF_THIS_CONNECTION_ONLY: [&str; 5] = [
+    "SSH_AUTH_SOCK",
+    "SSH_CLIENT",
+    "SSH_CONNECTION",
+    "SSH_ORIGINAL_COMMAND",
+    "SSH_TTY",
+];
 const STDIO_CHANNEL_CAP: usize = 64;
 
 #[derive(Debug, thiserror::Error)]
@@ -143,10 +150,12 @@ pub fn spawn_detached_daemon(profile_dir: &Path, idle_exit_secs: u64) -> std::io
         .arg("--idle-exit-secs")
         .arg(idle_exit_secs.to_string())
         .arg("--started-by-proxy")
-        .env_remove("SSH_AUTH_SOCK")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    for variable in OF_THIS_CONNECTION_ONLY {
+        cmd.env_remove(variable);
+    }
 
     #[cfg(unix)]
     {
@@ -163,14 +172,36 @@ pub fn spawn_detached_daemon(profile_dir: &Path, idle_exit_secs: u64) -> std::io
     }
 
     #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
-    }
+    return spawn_outside_the_connection(&mut cmd);
+    #[cfg(not(windows))]
+    cmd.spawn().map(drop)
+}
 
-    let _child = cmd.spawn()?;
-    Ok(())
+#[cfg(windows)]
+fn spawn_outside_the_connection(cmd: &mut Command) -> std::io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::Foundation::{
+        ERROR_ACCESS_DENIED, HANDLE_FLAG_INHERIT, SetHandleInformation,
+    };
+    use windows_sys::Win32::System::Threading::{CREATE_BREAKAWAY_FROM_JOB, DETACHED_PROCESS};
+
+    for handle in [
+        std::io::stdin().as_raw_handle(),
+        std::io::stdout().as_raw_handle(),
+        std::io::stderr().as_raw_handle(),
+    ] {
+        // SAFETY: the handle belongs to this process, and a missing or invalid one only fails.
+        unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) };
+    }
+    match cmd
+        .creation_flags(DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB)
+        .spawn()
+    {
+        Err(err) if err.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => {
+            tracing::warn!("the helper cannot leave this connection, so it ends with it");
+            cmd.creation_flags(DETACHED_PROCESS).spawn().map(drop)
+        }
+        spawned => spawned.map(drop),
+    }
 }

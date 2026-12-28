@@ -4,6 +4,7 @@
 
 pub mod askpass;
 pub mod bootstrap;
+pub mod bootstrap_windows;
 pub mod host_manager;
 pub mod route_manager;
 mod session_driver;
@@ -89,6 +90,7 @@ impl From<TransportError> for HostConnectError {
     fn from(err: TransportError) -> Self {
         match err {
             TransportError::Connect(c) => c,
+            TransportError::HelperInTheWay(reason) => HostConnectError::HelperInTheWay(reason),
             TransportError::InsecureSchemeRefused => {
                 HostConnectError::Transport("refused insecure ws:// or http:// scheme".into())
             }

@@ -6,6 +6,7 @@ use gpui::{
 };
 use gpui_component::h_flex;
 use gpui_kit_assets::IconName as AssetIcon;
+use sage_host_protocol::frame::HelperInTheWay;
 use sage_host_protocol::id::{HostId, HostInstanceId};
 use sage_host_protocol::route::{BootstrapStage, HostConnectError, HostConnectionState, RouteKind};
 use sage_workbench_store::RemoteHostOsKind;
@@ -52,6 +53,17 @@ impl ComputerStatus {
             S::Connecting { .. } => ("Connecting…", palette.accent, None),
             S::Bootstrapping { stage } => (setup_words(*stage), palette.accent, None),
             S::Authenticating => ("Signing in…", palette.accent, None),
+            S::Failed {
+                error: HostConnectError::HelperInTheWay(reason),
+            }
+            | S::Reconnecting {
+                last_error: HostConnectError::HelperInTheWay(reason),
+                ..
+            } => (
+                words_in_the_way(*reason),
+                palette.warning,
+                Some(AssetIcon::TriangleAlert),
+            ),
             S::Reconnecting { .. } => {
                 let icon = state.is_in_long_pause().then_some(AssetIcon::Clock3);
                 ("Reconnecting…", palette.accent, icon)
@@ -153,6 +165,16 @@ impl ComputerStatus {
                 let words = words(size, palette.text_secondary, self.words.clone());
                 row.child(words.min_w_0().truncate())
             })
+    }
+}
+
+const fn words_in_the_way(reason: HelperInTheWay) -> &'static str {
+    match reason {
+        HelperInTheWay::AppOpen => "Close Sage there to connect",
+        HelperInTheWay::InUse => "Sage is in use there",
+        HelperInTheWay::OldInUse => "An older Sage is in use there",
+        HelperInTheWay::OldNotOurs => "An older Sage runs there",
+        HelperInTheWay::Newer => "A newer Sage runs there",
     }
 }
 

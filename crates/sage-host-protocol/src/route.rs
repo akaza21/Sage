@@ -1,5 +1,7 @@
 use serde::{Deserialize, Deserializer, Serialize, de};
 
+use crate::frame::HelperInTheWay;
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RouteError {
     #[error(
@@ -270,6 +272,8 @@ pub enum HostConnectError {
     LoopbackRefused,
     #[error("remote sage-host binary SHA-256 verification failed")]
     BinaryVerifyFailed,
+    #[error("{0}")]
+    HelperInTheWay(HelperInTheWay),
     #[error("transport error: {0}")]
     Transport(String),
 }
@@ -309,7 +313,7 @@ pub enum HostConnectionState {
         rtt_ms: Option<u32>,
     },
     Reconnecting {
-        last_error: String,
+        last_error: HostConnectError,
         next_retry_ms: u64,
     },
     Failed {

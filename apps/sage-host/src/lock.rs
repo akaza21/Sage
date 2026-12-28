@@ -78,6 +78,11 @@ impl DaemonLock {
     }
 }
 
+pub fn is_held(profile_dir: &Path) -> bool {
+    File::open(profile_dir.join("sage-instance.lock"))
+        .is_ok_and(|file| matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock)))
+}
+
 impl Drop for DaemonLock {
     fn drop(&mut self) {
         if let Some(file) = self.lock_file.take() {
