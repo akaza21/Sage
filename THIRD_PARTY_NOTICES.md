@@ -26,6 +26,15 @@ under `public/third-party/`.
 - Its forward DCT is based in part on the work of the Independent JPEG Group;
   the IJG notice is in `public/third-party/jpeg-encoder-IJG-NOTICE.txt`
 
+## Voice model
+
+Sage doesn't contain the voice model. It downloads it when the user asks.
+
+- Parakeet TDT 0.6B v3 by NVIDIA, licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/):
+  [nvidia/parakeet-tdt-0.6b-v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3)
+- Converted to ONNX and quantized to INT8 by istupakov, under the same license:
+  [istupakov/parakeet-tdt-0.6b-v3-onnx](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx)
+
 ## Harness logos
 
 `public/harness-*.svg` identify each harness in the harness picker. They are
