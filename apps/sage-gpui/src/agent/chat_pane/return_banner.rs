@@ -1,7 +1,7 @@
 //! Return-to-origin-thread pill banner and turn-scroll helper for `ChatPane`.
 
 use super::ChatPane;
-use super::approval::latest_pending_permission_item;
+use super::approval::shown_request;
 use super::approval_card::render_request_card;
 use super::approval_ui::pending_permission_count;
 use super::earlier_turns::should_reattach_live_for_activity;
@@ -265,7 +265,7 @@ pub(super) fn render_loaded_chat_body(
     if chat.is_none() && !state_snap.pending_send_turns.contains_key(&chat_key) {
         return div().into_any_element();
     }
-    let pending_approval = chat.and_then(latest_pending_permission_item);
+    let pending_approval = shown_request(state_snap, &chat_key);
     let pending_count = chat
         .filter(|_| pending_approval.is_some())
         .map_or(0, pending_permission_count);

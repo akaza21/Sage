@@ -37,7 +37,7 @@ impl ChatPane {
             return;
         }
         let target = self.drawn_request(cx);
-        if let Some(target) = target.and_then(PermissionTarget::from_item) {
+        if let Some(target) = target.and_then(PermissionTarget::of_listed) {
             deny_and_send_alternative(&self.state, &target, &self.approval_input, win, cx);
         }
     }

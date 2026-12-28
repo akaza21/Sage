@@ -17,8 +17,9 @@ use crate::local_engine::{LocalHostEngine, map_app_error};
 impl LocalHostEngine {
     pub fn open_requests(&self) -> AppResult<Arc<[OpenRequest]>> {
         let _loading = self.open_request_watch().begin_load();
-        let requests = sage_acp_store::load_open_requests(self.database())
+        let mut requests = sage_acp_store::load_open_requests(self.database())
             .map_err(|err| AppError::InvalidRequest(format!("open requests: {err}")))?;
+        self.leave_out_skipped_questions(&mut requests)?;
         let chat_ids = requests
             .iter()
             .map(|request| request.item.chat_id.as_str().to_owned())

@@ -8,6 +8,7 @@ use std::sync::Arc;
 use gpui::Context;
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::contract::{SageServerRequestId, SageTurnId};
+use sage_acp_protocol::intent::user_input::UserInputRequest;
 use sage_acp_protocol::lifecycle::ServerRequestState;
 use sage_acp_protocol::permissions::PermissionDecision;
 use sage_acp_protocol::scheduler::RuntimeOwner;
@@ -99,6 +100,14 @@ impl OpenRequests {
             || self.held.iter().any(|h| h.request_id() == request_id)
     }
 
+    fn finish_answer(&mut self, request_id: String) {
+        self.answering.remove(&request_id);
+        self.answered.push_back(request_id);
+        if self.answered.len() > MAX_ANSWERED {
+            self.answered.pop_front();
+        }
+    }
+
     fn was_answered(&self, request_id: &str) -> bool {
         self.answered.iter().any(|id| id == request_id)
             && !(self.list.iter()).any(|open| open.request_id.as_str() == request_id)
@@ -146,26 +155,41 @@ pub struct PermissionTarget {
     pub request_id: SageServerRequestId,
     pub accepts_deny_reason: bool,
     pub is_plan_approval: bool,
+    pub left_open: Option<Box<UserInputRequest>>,
 }
 
 impl PermissionTarget {
     pub fn from_item(item: &ItemProjection) -> Option<Self> {
         let ItemContent::PermissionRequest {
-            request_id,
             state: ServerRequestState::Received | ServerRequestState::Asked,
-            accepts_deny_reason,
-            is_plan_approval,
             ..
         } = &item.content
         else {
             return None;
         };
+        Self::of_listed(item)
+    }
+
+    /// The target of a listed request, which can be a question left open by an ended turn.
+    pub(crate) fn of_listed(item: &ItemProjection) -> Option<Self> {
+        let ItemContent::PermissionRequest {
+            request_id,
+            accepts_deny_reason,
+            is_plan_approval,
+            user_input,
+            ..
+        } = &item.content
+        else {
+            return None;
+        };
+        let left_open = user_input.clone().filter(|_| item.is_question_left_open());
         Some(Self {
             owner: item.owner(),
             turn_id: item.turn_id.clone(),
             request_id: request_id.clone(),
             accepts_deny_reason: *accepts_deny_reason,
             is_plan_approval: *is_plan_approval,
+            left_open,
         })
     }
 
@@ -275,6 +299,20 @@ impl WorkbenchState {
         }
         self.open_requests.take_held(&request_id);
         cx.notify();
+        if let Some(answer) = target.answer_as_message(&decision) {
+            let (accepted, sent) = tokio::sync::oneshot::channel();
+            let _ = accepted.send(true);
+            self.open_requests.finish_answer(request_id.clone());
+            self.remove_resolved_open_request(host_id, &request_id, cx);
+            let owner = &target.owner;
+            self.reply_to_thread(
+                owner.project_id.as_str(),
+                owner.chat_id.as_str(),
+                answer,
+                cx,
+            );
+            return Some(sent);
+        }
         let started_in = match &decision {
             PermissionDecision::AllowOnce => Some(SessionAccessMode::Ask),
             PermissionDecision::AllowAlways(_) => Some(SessionAccessMode::AcceptEdits),
@@ -301,11 +339,7 @@ impl WorkbenchState {
                     tracing::warn!(%error, "an answer was refused");
                     state.push_toast("Your answer wasn't sent. Try again or open the chat.", true);
                 } else {
-                    let answered = &mut state.open_requests.answered;
-                    answered.push_back(request_id.clone());
-                    if answered.len() > MAX_ANSWERED {
-                        answered.pop_front();
-                    }
+                    state.open_requests.finish_answer(request_id.clone());
                     if let Some(mode) = started_in
                         && state.active_host_id() == host_id
                     {

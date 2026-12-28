@@ -59,6 +59,7 @@ use sage_gpui::state::{
 use sage_gpui::theme::SagePalette;
 use sage_host_protocol::event::HostEvent;
 use sage_test_support::TestTempDir;
+use sage_workbench_store::ProjectRegistryStore as _;
 
 #[test]
 fn line_breaks_are_kept_and_code_and_tables_stay_as_written() {
@@ -1253,6 +1254,7 @@ rl.on('line', (line) => {{
   }} else if (msg.method === 'thread/start' && mode === 'signed_out') {{
     send({{ id: msg.id, error: {{ code: -32000, message: 'authentication required: sign-in required' }} }});
   }} else if (msg.method === 'thread/start') {{
+    if (mode === 'one_writer') fs.writeFileSync(writerPath('thr-parent'), String(process.pid));
     send({{ id: msg.id, result: {{ thread: {{ id: mode === 'gone' ? 'thr-new' : 'thr-parent' }}, model: runs() }} }});
   }} else if (msg.method === 'thread/fork') {{
     const n = nextSeq();
@@ -1311,10 +1313,11 @@ rl.on('line', (line) => {{
       send({{ id: 900, method: 'item/commandExecution/requestApproval', params: {{ ...asked, command: 'ls', cwd: process.cwd() }} }});
       return;
     }}
-    if (mode === 'asks_while_working') {{
+    if (mode === 'asks_while_working' || mode === 'asks_and_ends') {{
       const questions = [{{ title: 'Which database?', options: ['Postgres', 'SQLite'] }}];
       const item = {{ id: 'ask', type: 'agentMessage', text: 'Which database?', phase: 'final_answer', delivery: 'async', questions }};
       for (const method of ['item/started', 'item/completed']) send({{ method, params: {{ threadId: tid, turnId, item }} }});
+      if (mode === 'asks_and_ends') send({{ method: 'turn/completed', params: {{ threadId: tid, turn: {{ id: turnId, status: 'completed' }} }} }});
       return;
     }}
     if (mode.startsWith('asks_')) {{
@@ -3609,6 +3612,91 @@ fn a_message_reaches_the_turn_after_the_chat_changed_its_model(cx: &mut TestAppC
         assert!(s.queue_prompt(&chat, "tests too".into(), cx));
     });
     wait_while("the agent got it", || codex.count_rpc("turn/steer") == 0);
+}
+
+#[test]
+fn a_codex_chat_goes_on_after_it_moves_into_a_project() {
+    let codex = FakeCodex::install();
+    let rt = codex.open_runtime();
+    codex.set_mode("one_writer");
+    let folder = codex.base.join("repo");
+    std::fs::create_dir_all(&folder).unwrap();
+    let project = rt.create_project(&folder).unwrap().project.unwrap().id;
+    for from_the_composer in [true, false] {
+        let chat = rt.create_private_chat().unwrap();
+        let private = rt.engine().database().active_project_id().unwrap().unwrap();
+        send(&rt, &private, &chat, "first");
+        codex.wait_turn_complete(&rt, &private, &chat, 1);
+        if from_the_composer {
+            rt.set_private_chat_project(&chat, Some(&project)).unwrap();
+        } else {
+            rt.move_chat(&private, &project, &chat).unwrap();
+        }
+        send(&rt, &project, &chat, "second");
+        codex.wait_turn_complete(&rt, &project, &chat, 2);
+        codex.stop_agent(&rt, &project, &chat);
+        codex.set_mode("one_writer");
+    }
+}
+
+#[gpui::test]
+fn a_question_codex_ends_its_turn_with_stays_open_until_it_is_answered(cx: &mut TestAppContext) {
+    let sent = |codex: &FakeCodex| {
+        let input = codex.sent_turns().last().unwrap()["input"].clone();
+        input[0]["text"].as_str().unwrap().to_owned()
+    };
+    for reply in ["card", "message", "skip"] {
+        let codex = FakeCodex::install();
+        let (project, chat) = {
+            let rt = codex.open_runtime();
+            let (project, chat) = codex.chat_with_one_turn(&rt);
+            codex.set_mode("asks_and_ends");
+            send(&rt, &project, &chat, "which database?");
+            codex.wait_turn_complete(&rt, &project, &chat, 2);
+            assert_eq!(rt.open_requests().unwrap().len(), 1);
+            (project, chat)
+        };
+        let rt = codex.open_runtime();
+        codex.set_mode("ok");
+        assert_eq!(rt.open_requests().unwrap().len(), 1, "after a restart");
+        let page = rt.load_chat_page(&project, &chat).unwrap();
+        let (state, vcx) = show_chat(cx, rt.clone(), page);
+        wait_while("the card is shown", || {
+            settle(vcx);
+            vcx.debug_bounds("q-reply").is_none()
+        });
+        vcx.executor().advance_clock(Duration::from_secs(1));
+        settle(vcx);
+        match reply {
+            "card" => {
+                click(vcx, "q-reply");
+                vcx.simulate_input("DuckDB");
+                settle(vcx);
+                click(vcx, "q-submit-primary");
+            }
+            "message" => {
+                state.update(vcx, |s, cx| s.select_chat(chat.clone(), cx));
+                settle(vcx);
+                vcx.simulate_input("stop asking");
+                vcx.simulate_keystrokes("enter");
+            }
+            _ => click(vcx, "q-deny-primary"),
+        }
+        settle_while(vcx, "the question closed", || {
+            !rt.open_requests().unwrap().is_empty()
+        });
+        assert!(vcx.debug_bounds("q-reply").is_none(), "{reply}");
+        if reply == "skip" {
+            assert_eq!(codex.sent_turns().len(), 2);
+            continue;
+        }
+        settle_while(vcx, "the agent got it", || codex.sent_turns().len() < 3);
+        let expected = match reply {
+            "card" => "Which database?\nDuckDB",
+            _ => "stop asking",
+        };
+        assert_eq!(sent(&codex), expected);
+    }
 }
 
 #[gpui::test]

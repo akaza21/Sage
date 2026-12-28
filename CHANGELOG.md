@@ -145,6 +145,9 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Remote hosts: a click on a project of a host that is not connected, and `Stop`, show one notice instead of two. `Connect` shows its result in the row alone, so no notice covers `Stop`.
 - Removing a paired device also ends a terminal that was opened just as its connection broke.
 - A worktree deleted in Sage stays out of the project lists after a restart. When you make it again in the same folder, it is listed again.
+- A question that Codex asks right before it ends its answer stays open, also after a restart, and the thread needs input until you answer, dismiss it, or write something else. Before, the card disappeared after a moment.
+- A Codex chat that is moved into a project goes on with the next message. Before, Codex said that the chat was in use until Sage was restarted.
+- The final answer of Codex stays in view when a subagent ends after it. Before, it was folded away with the steps.
 - Auto-accept edits accepts Codex's edits inside the project also on Windows without Codex's own sandbox, in chats and side threads. Commands, files outside the project, and files in `.git`, `.codex` and `.agents` still ask.
 - When Codex takes a message or `/compact` but does not start on it, the chat ends that turn after 30 seconds and says so. It no longer looks busy until you press Stop.
 - A chat whose model is no longer offered by its agent goes on with the model the agent has, and says so. Before, only the first message went through.

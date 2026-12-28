@@ -1,16 +1,14 @@
 use std::collections::HashSet;
 
 use sage_acp_protocol::{
-    contract::SageItemId,
-    declared_test::CommandActivity,
-    intent::{ImageSource, TextPhase},
-    lifecycle::TurnState,
+    contract::SageItemId, declared_test::CommandActivity, intent::ImageSource, lifecycle::TurnState,
 };
 use sage_acp_store::{
     AcpChatPage, ItemContent, ItemOrigin, ItemProjection, TextRole, ToolPresentation,
     TurnProjection,
 };
 
+use crate::chat_turn::final_answer::final_answer;
 use crate::chat_turn::{
     MAX_TOOL_ROLLUP_ITEMS, ToolRollupFamily, ToolRollupView, TurnViewModel,
     mid_turn_messages_and_answers,
@@ -190,7 +188,7 @@ pub(crate) fn project_turn(
         .collect();
     chrono.sort_by_key(|item| item.ordinal);
 
-    let (mut tail_item, mut plan_item, mut live_thought) = (None, None, None);
+    let (mut plan_item, mut live_thought) = (None, None);
     for &item in chrono.iter().rev() {
         if terminal
             && plan_item.is_none()
@@ -202,35 +200,18 @@ pub(crate) fn project_turn(
         {
             plan_item = Some(item);
         }
-        if terminal
-            && tail_item.is_none()
-            && !matches!(
-                item.content,
-                ItemContent::Plan { .. }
-                    | ItemContent::ThoughtSummary { .. }
-                    | ItemContent::Error { .. }
-                    | ItemContent::UserPrompt { .. }
-            )
-        {
-            tail_item = Some(item);
-        }
         if live_thought.is_none()
             && matches!(item.content, ItemContent::ThoughtSummary { .. })
             && !item.lifecycle.is_terminal()
         {
             live_thought = Some(item);
         }
-        if (!terminal || (tail_item.is_some() && plan_item.is_some())) && live_thought.is_some() {
+        if (!terminal || plan_item.is_some()) && live_thought.is_some() {
             break;
         }
     }
 
-    let is_answer = |item: &&ItemProjection| {
-        matches!(&item.content, ItemContent::Text { role: TextRole::Assistant, phase, .. }
-            if terminal || *phase != Some(TextPhase::Commentary))
-    };
-    let last_item = tail_item.or(chrono.last().copied().filter(|_| !terminal));
-    let final_answer = last_item.filter(is_answer);
+    let final_answer = final_answer(&chrono, terminal);
     let failure_item = items
         .iter()
         .rfind(|i| failed && matches!(i.content, ItemContent::Error { kind: None, .. }));
