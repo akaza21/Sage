@@ -316,6 +316,8 @@ fn a_new_chat_starts_with_the_access_saved_for_its_agent(cx: &mut TestAppContext
         assert_eq!(access(s, &chat), FullAccess);
         s.select_harness_for_chat(&chat, "pi".into(), cx);
         assert_eq!(access(s, &chat), ReadOnly, "Full access was for Codex only");
+        let notice = s.select_harness_for_chat_with_notice(&chat, "claude-code".into(), cx);
+        assert_eq!((access(s, &chat), notice), (Auto, None), "its own default");
         s.select_harness_for_chat(&chat, "codex".into(), cx);
         assert_eq!(access(s, &chat), FullAccess);
         s.select_access_mode_for_chat(&chat, Some(Ask), cx);

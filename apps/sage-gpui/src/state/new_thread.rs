@@ -18,6 +18,7 @@ use super::{
     ChatComposerSelection, DRAFT_CHAT_KEY, NEW_THREAD_KEY, PendingSendSnapshot, SurfacePage,
     WorkbenchState,
 };
+use crate::state::selection_access::unsent_agent::UnsentAgent;
 
 pub use carried_summary::CarriedLoad;
 pub(super) use carried_summary::without_carried_summary;
@@ -30,12 +31,6 @@ pub(super) struct NewThreadDraft {
     pub(super) own_agent: Option<UnsentAgent>,
     pub(super) carrying: Option<CarriedLoad>,
     pub(super) wants_focus: bool,
-}
-
-#[derive(Clone)]
-pub(super) struct UnsentAgent {
-    pub(super) selection: ChatComposerSelection,
-    pub(super) is_access_unpicked: bool,
 }
 
 #[derive(Default)]

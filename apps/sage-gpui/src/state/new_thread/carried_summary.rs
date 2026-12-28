@@ -12,7 +12,7 @@ use crate::state::citation_format::{
     CONTEXT_START, MAX_CITATION_LABEL_BYTES, sanitize_single_line_bounded,
 };
 use crate::state::draft_ops::is_default_harness_eligible;
-use crate::state::new_thread::UnsentAgent;
+use crate::state::selection_access::unsent_agent::UnsentAgent;
 use crate::state::threads::{latest_result_text, latest_result_text_in_page};
 use crate::state::{
     ChatComposerSelection, ComposerContextChip, NEW_THREAD_KEY, SurfacePage, WorkbenchState,

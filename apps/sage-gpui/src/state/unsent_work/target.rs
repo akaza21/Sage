@@ -2,7 +2,7 @@ use sage_host_protocol::id::HostId;
 use serde_json::{Value, json};
 
 use super::body::text;
-use crate::state::new_thread::UnsentAgent;
+use crate::state::selection_access::unsent_agent::UnsentAgent;
 use crate::state::{ChatComposerSelection, NEW_THREAD_KEY, WorkbenchState};
 
 impl WorkbenchState {

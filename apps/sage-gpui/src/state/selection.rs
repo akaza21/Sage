@@ -331,8 +331,9 @@ impl WorkbenchState {
         let (next_access, notice) = if same_harness {
             self.remember_shown_default(chat_key);
             (prev_sel.access_mode, None)
-        } else if let Some(mode) = self.access_of_next_agent(chat_key, &prev_sel, &harness_id) {
-            (Some(mode), None)
+        } else if self.is_access_unpicked(chat_key, &prev_sel) {
+            let mode = self.unpicked_access_of_next_agent(chat_key, &harness_id, had_mode);
+            (mode, None)
         } else if had_mode {
             let (mode, notice) = self.access_for_next_agent(chat_key, &prev_sel, &harness_id);
             (Some(mode), notice)

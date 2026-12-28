@@ -2,6 +2,7 @@
 
 mod new_chats;
 mod remote;
+pub(super) mod unsent_agent;
 
 use std::collections::HashMap;
 
@@ -143,22 +144,13 @@ impl WorkbenchState {
         current: &ChatComposerSelection,
         agent: &str,
     ) -> (SessionAccessMode, Option<String>) {
-        let is_unpicked = self.is_access_unpicked(chat_key, current);
-        let has_saved_default = is_unpicked && self.default_access_of(current).is_some();
         let chosen = self
             .access_memory
             .step_downs
             .remove(chat_key)
             .filter(|step| current.access_mode == Some(step.used))
             .map_or_else(
-                || match self.harness_for_chat(chat_key) {
-                    Some(harness) if has_saved_default => {
-                        let default =
-                            resolve_harness_access_mode(&harness.access_modes, None, false);
-                        self.clamp_access_mode_for_host(self.host_id_for_chat(chat_key), default)
-                    }
-                    _ => self.effective_access_mode_for(chat_key, false),
-                },
+                || self.effective_access_mode_for(chat_key, false),
                 |step| step.chosen,
             );
         let agent = self.harnesses.iter().find(|listed| listed.id == agent);
@@ -176,9 +168,6 @@ impl WorkbenchState {
             self.access_memory
                 .step_downs
                 .insert(chat_key.to_owned(), step);
-        }
-        if is_unpicked {
-            self.remember_unpicked(chat_key, next.resolved_mode);
         }
         (next.resolved_mode, next.notice)
     }
