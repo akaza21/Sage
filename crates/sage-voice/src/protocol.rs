@@ -20,6 +20,7 @@ pub struct VoiceInputDevice {
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum WorkerCommand {
     Load {
+        model_id: String,
         model_dir: PathBuf,
         ort_lib_path: PathBuf,
     },

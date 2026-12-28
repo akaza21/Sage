@@ -9,6 +9,8 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Cohere Nano is the recommended model for voice dictation: a smaller download that uses less memory and also covers languages such as Arabic, Chinese, Japanese and Korean. Parakeet stays available. Settings > Voice lists both.
+- Settings > Voice can use a voice model that is already on your computer: choose its folder. Sage checks the files first and never changes or deletes them.
 - Language tools in the Editor for TypeScript, JavaScript, Rust, Python, Go, JSON and CSS: suggestions, hover, definitions, outline, checks on save, and a Problems panel. Settings > Editor > Languages chooses between Off, Lint only, On demand, and Auto, and installs tools after checking the download.
 - `Ctrl+Space` (`Option+Escape` on macOS), `Trigger Suggest` in the Edit menu, and the command list open code suggestions.
 - Remote hosts via the headless `sage-host` daemon (`apps/sage-host`, `sage-host-protocol`, `sage-host-runtime`, `sage-remote-transport`): connect over SSH (ControlMaster + stdio proxy) or Tailscale Serve (loopback WSS with pairing), manage hosts in Settings > Remote Hosts, switch hosts from Surface, group/filter threads by host when remote hosts are saved, stream credit-bounded remote terminals with reconnect attach, and preview remote localhost servers through a loopback-only SOCKS5 proxy.

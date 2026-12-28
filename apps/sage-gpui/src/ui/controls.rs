@@ -138,6 +138,8 @@ pub fn segment_pill(
         .aria_label(label.clone())
         .keyboard_stop(&palette)
         .h(px(h))
+        .max_w_full()
+        .flex_shrink_0()
         .px(px(pad))
         .gap(px(5.0))
         .items_center()
@@ -158,7 +160,7 @@ pub fn segment_pill(
         .when_some(icon, |el, icon_name| {
             el.child(Icon::new(icon_name).size(px(13.0)))
         })
-        .child(label)
+        .child(div().min_w_0().truncate().child(label))
 }
 
 /// Calm neutral Linear pill button (`bg(row_selected)` + `hairline_strong` border).

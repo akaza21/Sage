@@ -90,7 +90,7 @@ const fn section_keywords(section: SettingsSection) -> &'static str {
              tool calls turns collapse grouped expanded thinking reasoning outline"
         }
         SettingsSection::Voice => {
-            "voice parakeet dictation microphone speech offline onnx download delete idle unload"
+            "voice cohere nano parakeet nvidia languages model folder dictation microphone speech offline onnx download delete idle unload"
         }
         SettingsSection::Browser => "browser preview pinned web apps url chromium cdp idle",
         SettingsSection::Passwords => {

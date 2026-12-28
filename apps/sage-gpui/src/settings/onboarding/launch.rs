@@ -2,13 +2,14 @@ use gpui::{AppContext as _, Context, Div, ParentElement as _, Styled as _, px};
 use gpui_component::input::Input;
 use gpui_component::{IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
+use sage_voice::RECOMMENDED_VOICE_MODEL;
 
 use super::{OnboardingView, icon_title};
 use crate::settings::appearance_actions::reset_device_name;
 use crate::settings::rows::{buttons, input_well, muted_text, split_row};
 use crate::settings::ui::{action_button, card_row, linear_card, status_badge, utilization_bar};
 use crate::settings::voice::{
-    VoiceRuntimeStatus, cancel_download, download_label, download_progress, expected_size,
+    VoiceRuntimeStatus, cancel_download, download_label, download_progress, recommended_size,
     start_download,
 };
 use crate::state::prompt_open_project_folder;
@@ -24,8 +25,11 @@ impl OnboardingView {
     }
 
     pub(super) fn probe_voice(&mut self, cx: &mut Context<Self>) {
-        let profile = self.state.read(cx).runtime.profile_dir().to_path_buf();
-        let probe = cx.background_spawn(async move { VoiceRuntimeStatus::probe(&profile) });
+        let runtime = self.state.read(cx).runtime.clone();
+        let probe = cx.background_spawn(async move {
+            let prefs = runtime.settings().voice_preferences().unwrap_or_default();
+            VoiceRuntimeStatus::probe(&runtime.voice_paths(&prefs))
+        });
         self.voice_task = Some(cx.spawn(async move |this, cx| {
             let probe = probe.await;
             let _ = this.update(cx, |this, cx| {
@@ -39,8 +43,8 @@ impl OnboardingView {
         let voice = &self.state.read(cx).voice_state;
         let probe = self.voice_probe.as_ref();
         let supported = probe.is_some_and(VoiceRuntimeStatus::is_supported);
-        let ready = probe.is_some_and(|probe| probe.ready);
-        let size = expected_size(probe);
+        let ready = probe.is_some_and(VoiceRuntimeStatus::is_ready);
+        let size = recommended_size(probe);
         let (badge, bg, fg) = if let Some(label) = download_label(voice) {
             (label, palette.row_selected, palette.text_secondary)
         } else if ready {
@@ -50,11 +54,11 @@ impl OnboardingView {
         } else {
             ("Optional", palette.row_selected, palette.text_secondary)
         };
-        let bar = voice.downloading.then(|| {
+        let bar = voice.downloading.map(|_| {
             let (ratio, _) = download_progress(voice);
             utilization_bar(ratio, palette.text_muted, palette)
         });
-        let button = if voice.downloading {
+        let button = if voice.downloading.is_some() {
             let cancel = cx.listener(|this, _, _, cx| cancel_download(&this.state, cx));
             let icon = IconName::Close;
             Some(action_button(
@@ -73,14 +77,19 @@ impl OnboardingView {
                     IconName::ArrowDown,
                     false,
                     palette,
-                    cx.listener(|this, _, _, cx| start_download(&this.state, cx)),
+                    cx.listener(|this, _, _, cx| {
+                        start_download(&this.state, RECOMMENDED_VOICE_MODEL, cx);
+                    }),
                 )
             })
         };
         let title = icon_title(IconName::Mic, "Offline Voice Dictation", palette)
             .child(status_badge(badge, bg, fg).py(px(1.5)));
         let detail = format!(
-            "Offline speech model ({size}). Dictate directly into the composer with zero cloud audio; you can download later in Settings, Voice."
+            "{} by {} ({size}), for {} languages. Dictate directly into the composer with zero cloud audio; you can download later in Settings, Voice.",
+            RECOMMENDED_VOICE_MODEL.name,
+            RECOMMENDED_VOICE_MODEL.maker,
+            RECOMMENDED_VOICE_MODEL.languages.len()
         );
         linear_card(palette).child(
             card_row()

@@ -74,7 +74,7 @@ pub struct PendingSendSnapshot {
 /// Reactive offline voice download and live dictation status projected into Settings and Composer.
 #[derive(Debug, Clone, Default)]
 pub struct VoiceUiState {
-    pub downloading: bool,
+    pub downloading: Option<sage_voice::VoiceModel>,
     pub progress: Option<VoiceProgressDto>,
     pub error: Option<String>,
     pub dictating_chat_id: Option<String>,

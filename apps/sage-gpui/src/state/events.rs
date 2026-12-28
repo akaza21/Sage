@@ -310,17 +310,18 @@ impl WorkbenchState {
                 self.finish_tracked_refresh_toast(id, "Provider usage updated.", error, cx);
             }
             BackendEvent::VoiceProgress(progress) => {
-                self.voice_state.downloading = progress.stage != "ready";
                 self.voice_state.progress = Some(progress);
                 self.voice_state.error = None;
             }
             BackendEvent::VoiceDownloadFinished(result) => {
-                self.voice_state.downloading = false;
+                let model = self.voice_state.downloading.take();
+                self.voice_state.progress = None;
                 self.voice_state.status_rev = self.voice_state.status_rev.wrapping_add(1);
                 match result {
                     Ok(()) => {
                         self.voice_state.error = None;
-                        self.push_toast("Offline voice models ready.", false);
+                        let name = model.map_or("The voice model", |model| model.name);
+                        self.push_toast(format!("{name} is ready for dictation."), false);
                     }
                     Err(err) => {
                         let cancelled = err.to_ascii_lowercase().contains("cancel");

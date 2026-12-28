@@ -26,10 +26,14 @@ under `public/third-party/`.
 - Its forward DCT is based in part on the work of the Independent JPEG Group;
   the IJG notice is in `public/third-party/jpeg-encoder-IJG-NOTICE.txt`
 
-## Voice model
+## Voice models
 
-Sage doesn't contain the voice model. It downloads it when the user asks.
+Sage doesn't contain the voice models. It downloads them when the user asks.
 
+- Cohere Transcribe 2.0 Nano by Cohere Labs, licensed [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0):
+  [CohereLabs/cohere-transcribe-2.0-nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano)
+- Converted to ONNX and quantized to INT8 by investguy, under the same license:
+  [investguy/cohere-transcribe-2.0-nano-int8-onnx](https://huggingface.co/investguy/cohere-transcribe-2.0-nano-int8-onnx)
 - Parakeet TDT 0.6B v3 by NVIDIA, licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/):
   [nvidia/parakeet-tdt-0.6b-v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3)
 - Converted to ONNX and quantized to INT8 by istupakov, under the same license:

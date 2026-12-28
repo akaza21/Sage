@@ -1,12 +1,10 @@
 //! Voice runtime status probe and Settings -> Voice microphone permission row.
 
-use std::path::Path;
-
 use gpui::{Context, Div, ParentElement, Styled, prelude::FluentBuilder, px};
 use gpui_component::{IconName, h_flex};
 use sage_voice::{
-    MicrophonePermissionStatus as MicPerm, VoicePaths, current_ort_runtime_spec,
-    query_microphone_permission, request_microphone_permission, total_disk_bytes,
+    MicrophonePermissionStatus as MicPerm, OrtRuntimeSpec, VOICE_MODELS, VoiceModel, VoicePaths,
+    current_ort_runtime_spec, query_microphone_permission, request_microphone_permission,
 };
 
 use super::super::SettingsView;
@@ -17,10 +15,34 @@ use crate::ui::toast;
 #[derive(Debug, Clone)]
 pub(in crate::settings) struct VoiceRuntimeStatus {
     is_supported: bool,
-    pub(in crate::settings) ready: bool,
-    pub(super) installed_bytes: u64,
-    pub(super) expected_bytes: u64,
+    pub(super) models: Vec<VoiceModelStatus>,
+    pub(super) in_folder: Vec<VoiceModel>,
     pub(super) mic_permission: MicPerm,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct VoiceModelStatus {
+    pub(super) model: VoiceModel,
+    pub(super) is_ready: bool,
+    pub(super) has_all_files: bool,
+    pub(super) has_own_files: bool,
+    pub(super) is_from_folder: bool,
+    pub(super) download_bytes: u64,
+}
+
+impl VoiceModelStatus {
+    fn probe(paths: &VoicePaths, ort: OrtRuntimeSpec, model: VoiceModel) -> Self {
+        let own = paths.model_dir(&model);
+        let used = paths.installed_dir(&model);
+        Self {
+            model,
+            is_ready: paths.is_ready_fast(ort, &model),
+            has_all_files: used.is_some(),
+            has_own_files: own.exists(),
+            is_from_folder: used.is_some_and(|used| used != own),
+            download_bytes: paths.missing_download_bytes(ort, &model),
+        }
+    }
 }
 
 impl VoiceRuntimeStatus {
@@ -28,17 +50,31 @@ impl VoiceRuntimeStatus {
         self.is_supported
     }
 
-    pub(in crate::settings) fn probe(profile_dir: &Path) -> Self {
+    pub(in crate::settings) fn is_ready(&self) -> bool {
+        self.models.iter().any(|status| status.is_ready)
+    }
+
+    pub(super) fn of(&self, model: &VoiceModel) -> Option<&VoiceModelStatus> {
+        self.models.iter().find(|status| status.model == *model)
+    }
+
+    pub(super) fn in_use(&self, chosen: &str) -> Option<VoiceModel> {
+        VoiceModel::to_use(chosen, |model| {
+            self.of(model).is_some_and(|status| status.is_ready)
+        })
+    }
+
+    pub(in crate::settings) fn probe(paths: &VoicePaths) -> Self {
         let ort = current_ort_runtime_spec();
-        let paths = VoicePaths::new(profile_dir.join("voice"));
-        let (ready, installed_bytes) = ort.map_or((false, 0), |s| {
-            (paths.is_ready_fast(s), paths.installed_bytes(s))
-        });
+        let models = VOICE_MODELS.iter().copied();
         Self {
             is_supported: ort.is_some(),
-            ready,
-            installed_bytes,
-            expected_bytes: total_disk_bytes(ort),
+            models: ort.map_or_else(Vec::new, |ort| {
+                models
+                    .map(|model| VoiceModelStatus::probe(paths, ort, model))
+                    .collect()
+            }),
+            in_folder: paths.models_in_shared_folder(),
             mic_permission: query_microphone_permission(),
         }
     }
