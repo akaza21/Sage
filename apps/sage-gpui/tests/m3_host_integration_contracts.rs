@@ -1989,6 +1989,7 @@ fn what_you_do_in_a_chat_connects_its_computer_at_once(cx: &mut TestAppContext) 
         request_id: SageServerRequestId::parse("req-cut").unwrap(),
         accepts_deny_reason: false,
         is_plan_approval: false,
+        left_open: None,
     };
     for is_answer in [true, false] {
         let before = pause(&rt.host_connection_state(&id));

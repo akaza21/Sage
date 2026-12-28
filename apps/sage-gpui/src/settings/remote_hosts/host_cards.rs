@@ -136,7 +136,8 @@ fn render_host_card(
             render_status_drawer(st, traffic, p, &mono)
         });
     let tested = view.remote_hosts.tested.as_ref();
-    let tested = tested.filter(|(id, _)| *id == rec.host_id);
+    let tested =
+        tested.filter(|(id, result)| *id == rec.host_id && (result.is_ok() || !is_connected));
     let tries_again = app_state.hosts.keeps_trying(&rec.host_id);
     let trouble = render_trouble(idx, rec, &state, tries_again, p, cx);
 
