@@ -209,6 +209,7 @@ fn an_edit_permission_shows_the_lines_that_change() {
         ("a.txt", "File a.txt"),
         ("/other/a.txt", "File a.txt\n/other/a.txt"),
         ("/w/../a.txt", "File a.txt\n[redacted]"),
+        ("~/a.txt", "File a.txt\n[redacted]"),
     ] {
         let (mut translator, _) = started(json!({"title": "File a.txt", "kind": "edit"}));
         let asked = translator.translate_permission_request_value_with_roots(

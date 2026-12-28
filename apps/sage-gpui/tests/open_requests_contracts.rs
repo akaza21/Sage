@@ -3139,11 +3139,9 @@ fn a_request_has_the_keyboard_again_after_a_visit_to_the_editor(cx: &mut TestApp
     vcx.simulate_click(composer, Modifiers::none());
     vcx.simulate_input("next");
     for (asked_meanwhile, draft) in [(false, "next!"), (true, "next!!")] {
-        if !asked_meanwhile {
-            let card = vcx.debug_bounds("perm-opt-allow-selected").expect("card");
-            let beside_the_answers = gpui::point(card.left() + px(4.0), card.top() - px(8.0));
-            vcx.simulate_click(beside_the_answers, Modifiers::none());
-        }
+        let card = vcx.debug_bounds("perm-opt-allow-selected").expect("card");
+        let beside_the_answers = gpui::point(card.left() + px(4.0), card.top() - px(8.0));
+        vcx.simulate_click(beside_the_answers, Modifiers::none());
         vcx.simulate_keystrokes(label("cmd-3", "ctrl-3"));
         settle(vcx);
         if asked_meanwhile {
@@ -3164,6 +3162,20 @@ fn a_request_has_the_keyboard_again_after_a_visit_to_the_editor(cx: &mut TestApp
             "the draft keeps the keyboard"
         );
     }
+
+    let card = vcx.debug_bounds("perm-opt-allow-selected").expect("card");
+    let beside_the_answers = gpui::point(card.left() + px(4.0), card.top() - px(8.0));
+    vcx.simulate_click(beside_the_answers, Modifiers::none());
+    vcx.simulate_input("no");
+    for keys in [label("cmd-3", "ctrl-3"), label("cmd-2", "ctrl-2")] {
+        vcx.simulate_keystrokes(keys);
+        settle(vcx);
+    }
+    vcx.simulate_input("!");
+    settle(vcx);
+    let shown = state.read_with(vcx, |s, _| s.composer_drafts.get(&chat).cloned());
+    assert_eq!(shown.as_deref(), Some("next!!"), "the refusal is typed on");
+    assert!(vcx.debug_bounds("perm-writein-selected").is_some());
 }
 
 #[gpui::test]

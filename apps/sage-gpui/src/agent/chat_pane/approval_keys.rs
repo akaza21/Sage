@@ -79,10 +79,15 @@ impl ChatPane {
         self.composer.read(cx).textarea_focus_handle(cx)
     }
 
-    pub(crate) fn request_focus(&mut self, cx: &App) -> Option<FocusHandle> {
+    pub(crate) fn request_focus(
+        &mut self,
+        left: Option<&FocusHandle>,
+        cx: &App,
+    ) -> Option<FocusHandle> {
         self.drawn_request(cx)?;
         if self.has_draft(cx) {
-            return Some(self.composer_focus(cx));
+            let left_the_card = left == Some(&self.approval_focus);
+            return left_the_card.then(|| self.composer_focus(cx));
         }
         self.approval_shown_at = cx.background_executor().now();
         (self.question_inputs.is_empty()).then(|| self.approval_focus.clone())

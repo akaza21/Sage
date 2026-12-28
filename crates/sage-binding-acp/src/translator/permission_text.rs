@@ -1,3 +1,5 @@
+use std::path::Component;
+
 use serde_json::{Map, Value};
 
 use sage_acp_protocol::{contract::SafeText, intent::ToolCategory};
@@ -76,9 +78,10 @@ fn naming_file(
         return format!("{action} {}?", shown(path));
     }
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
-    let is_below_project = is_admitted_workspace_path(path, workspace_roots)
-        || std::path::Path::new(path).is_relative()
-            && !path.split(['/', '\\']).any(|part| part == "..");
+    let mut parts = std::path::Path::new(path).components();
+    let is_plain = !path.starts_with('~')
+        && parts.all(|part| matches!(part, Component::Normal(_) | Component::CurDir));
+    let is_below_project = is_plain || is_admitted_workspace_path(path, workspace_roots);
     if is_below_project && heading.contains(name) {
         return heading;
     }

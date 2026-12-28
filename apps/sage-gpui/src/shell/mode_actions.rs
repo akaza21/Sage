@@ -56,9 +56,13 @@ impl WorkbenchView {
         shows_chat.then(|| self.agent_view.read(cx).active_pane(cx).clone())
     }
 
-    pub(super) fn request_to_focus(&self, cx: &mut Context<Self>) -> Option<FocusHandle> {
+    pub(super) fn request_to_focus(
+        &self,
+        left: Option<&FocusHandle>,
+        cx: &mut Context<Self>,
+    ) -> Option<FocusHandle> {
         let pane = self.visible_agent_chat(cx)?;
-        pane.update(cx, |pane, cx| pane.request_focus(cx))
+        pane.update(cx, |pane, cx| pane.request_focus(left, cx))
     }
 
     pub(super) fn focus_saved_or_root(
