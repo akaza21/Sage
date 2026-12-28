@@ -144,6 +144,9 @@ pub enum BackendEvent {
         session_id: String,
         error: Option<String>,
     },
+    VoiceModelMissing {
+        session_id: String,
+    },
     SteerAccepted {
         chat_id: String,
         queue_id: u64,

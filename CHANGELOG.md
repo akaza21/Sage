@@ -129,6 +129,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Pressing the microphone no longer freezes Sage while a voice model folder on a network drive does not answer.
 - Voice dictation can be downloaded again: the version Sage asked for no longer exists on Hugging Face. The new Parakeet v3 files are also more accurate and answer faster. If you already have the voice models, download them once more in Settings > Voice.
 - Code actions in the Editor apply their change. Before, Sage crashed. The list shows only actions that Sage can run.
 - Accepting a Go completion adds its import. `Ctrl/Cmd`+click opens the definition while the hover card is open. Before, it only moved the cursor.

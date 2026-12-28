@@ -333,6 +333,9 @@ impl WorkbenchState {
             spoken @ BackendEvent::VoiceDictationEvent { .. } => {
                 self.record_voice_dictation_event(spoken);
             }
+            BackendEvent::VoiceModelMissing { session_id } => {
+                self.end_dictation_without_model(&session_id, cx);
+            }
             BackendEvent::VoiceDictationEnded { session_id, error } => {
                 self.finish_voice_dictation_session(&session_id, error, cx);
             }
