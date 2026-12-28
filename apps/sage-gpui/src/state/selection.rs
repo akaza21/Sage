@@ -20,10 +20,8 @@ pub(super) fn model_and_effort(
 ) -> (Option<String>, Option<String>) {
     let current = |keys: &[&str]| {
         config?.config_options.as_slice().iter().find_map(|opt| {
-            let matches = opt
-                .category
-                .as_ref()
-                .is_some_and(|c| keys.contains(&c.as_str()))
+            let category = opt.category.as_ref();
+            let matches = category.is_some_and(|c| keys.contains(&c.as_str()))
                 || keys.contains(&opt.id.as_str());
             match &opt.kind {
                 ConfigKind::Select { current_value, .. } if matches => {
