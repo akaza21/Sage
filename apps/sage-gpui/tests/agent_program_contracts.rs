@@ -275,11 +275,15 @@ fn the_models_an_own_agent_reports_can_be_picked_and_each_project_keeps_its_own_
 
     runtime.switch_project(&second).unwrap();
     let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
-    for chosen in [own, Some("retired".to_owned())] {
+    for (chosen, effort) in [
+        (own, None),
+        (Some("retired".to_owned()), Some("persistent")),
+    ] {
         state.update(cx, |state, cx| {
             let chosen = ChatComposerSelection {
                 harness_id: Some(harness.clone()),
                 model_id: chosen,
+                effort: effort.map(str::to_owned),
                 ..Default::default()
             };
             state.chat_selections.insert(chat.clone(), chosen);
@@ -287,8 +291,9 @@ fn the_models_an_own_agent_reports_can_be_picked_and_each_project_keeps_its_own_
             state.reload_chat_page(&second, &chat, cx);
         });
         cx.run_until_parked();
-        let shown = state.read_with(cx, |state, _| state.selection_for_chat(&chat).model_id);
-        assert_eq!(shown.as_deref(), Some("small"));
+        let shown = state.read_with(cx, |state, _| state.selection_for_chat(&chat));
+        assert_eq!(shown.model_id.as_deref(), Some("small"));
+        assert_eq!(shown.effort, None);
     }
     runtime.shutdown_background_workers();
 }

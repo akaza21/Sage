@@ -651,6 +651,20 @@ fn auto_accept_edits_accepts_only_edits_inside_the_project() {
             approval_card(&mut adapter, "edit", FILES, extra);
         }
     }
+
+    let mut adapter = adapter();
+    ready(&mut adapter);
+    adapter.refuse_edits_for_test();
+    run_turn(&mut adapter, accept_edits);
+    let changes =
+        |path| json!([{"path":path,"kind":{"type":"update"},"diff":"@@ -1 +1 @@\n-a\n+b\n"}]);
+    let started = json!({"item":{"id":"item-1","type":"fileChange","status":"inProgress",
+        "changes":changes(inside)}});
+    ingest(&mut adapter, &turn_frame("item/started", started));
+    let patched = json!({"itemId":"item-1","changes":changes(outside)});
+    let patched = turn_frame("item/fileChange/patchUpdated", patched);
+    feed(&mut adapter, &patched).unwrap();
+    approval_card(&mut adapter, "edit", FILES, json!({}));
 }
 
 #[test]

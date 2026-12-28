@@ -1,3 +1,4 @@
+use std::io::ErrorKind;
 use std::path::Path;
 
 use super::{NativeResourceMapper, canonical_spelling_matches, strip_windows_leading_slash};
@@ -18,7 +19,10 @@ impl NativeResourceMapper {
         if is_protected || (cfg!(windows) && relative.contains(':')) {
             return false;
         }
-        let nearest = (Path::new(path).ancestors()).find(|part| part.symlink_metadata().is_ok());
+        let is_missing = |part: &Path| {
+            (part.symlink_metadata()).is_err_and(|error| error.kind() == ErrorKind::NotFound)
+        };
+        let nearest = (Path::new(path).ancestors()).find(|part| !is_missing(part));
         nearest
             .and_then(|part| part.to_str().zip(part.canonicalize().ok()))
             .is_some_and(|(spelling, actual)| canonical_spelling_matches(spelling, &actual))

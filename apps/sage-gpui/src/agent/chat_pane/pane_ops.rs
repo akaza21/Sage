@@ -103,6 +103,7 @@ impl ChatPane {
         self.last_approval_request_id = None;
         self.selection.clear();
         self.follow_bottom.reset();
+        self.room_below = Default::default();
         let scope = self.scope();
         TranscriptScrollOwner::clear_scope(scope, cx);
         RenderedFindRegistry::clear_scope(scope, cx);
