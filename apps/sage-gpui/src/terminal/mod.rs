@@ -18,7 +18,6 @@ mod remote_pty;
 mod render;
 pub mod selection;
 mod session;
-mod shell_access;
 mod sleep;
 mod tab_list;
 mod tab_ops;

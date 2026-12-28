@@ -19,7 +19,7 @@ use sage_project::ProjectRootAuthority;
 use crate::{
     backend::{TerminalFactory, TerminalProcess, TerminalSpawnFailure},
     output::TerminalOutputBuffer,
-    types::{CTRL_C, TerminalError},
+    types::TerminalError,
 };
 
 use shell::{LoginShell, environment, login_shell};
@@ -102,7 +102,6 @@ fn launch(
     drop(slave);
     let (input, queued) = sync_channel(INPUT_QUEUE);
     let stop = Arc::new(AtomicBool::new(false));
-    let interrupted = Arc::new(AtomicBool::new(false));
     let mut running = UnixPtyProcess {
         shell_path: shell.declared.to_string_lossy().into_owned(),
         session: child.id() as libc::pid_t,
@@ -110,7 +109,6 @@ fn launch(
         control: Some(master),
         input: Some(input),
         stop: Arc::clone(&stop),
-        interrupted: Arc::clone(&interrupted),
         threads: Vec::new(),
         empty_scans: 0,
         finished: false,
@@ -124,7 +122,7 @@ fn launch(
         .and_then(|()| {
             std::thread::Builder::new()
                 .name("sage-terminal-input".into())
-                .spawn(move || io::feed(writer, &queued, &stop, &interrupted))
+                .spawn(move || io::feed(writer, &queued, &stop))
         })
         .map(|thread| running.threads.push(thread));
     if started.is_err() {
@@ -145,7 +143,6 @@ struct UnixPtyProcess {
     control: Option<OwnedFd>,
     input: Option<SyncSender<Vec<u8>>>,
     stop: Arc<AtomicBool>,
-    interrupted: Arc<AtomicBool>,
     threads: Vec<JoinHandle<()>>,
     empty_scans: u8,
     /// The session was proven empty and the shell reaped. Its pid may now be
@@ -272,9 +269,6 @@ impl TerminalProcess for UnixPtyProcess {
             return Err(TerminalError::Ended);
         }
         let input = self.input.as_ref().ok_or(TerminalError::UnknownSession)?;
-        if bytes == CTRL_C {
-            self.interrupted.store(true, Ordering::Release);
-        }
         match input.try_send(bytes.to_vec()) {
             Ok(()) => Ok(()),
             // Nothing was queued, so the whole write can be sent again.

@@ -300,30 +300,6 @@ fn a_long_text_reaches_a_program_whole(cx: &mut TestAppContext) {
     });
 }
 
-#[cfg(unix)]
-#[gpui::test]
-fn ctrl_c_stops_a_program_that_leaves_a_long_text_unread(cx: &mut TestAppContext) {
-    let (shells, vcx) = &mut Shells::open(cx);
-    shells.change(vcx, |s| s.window_mode = WorkbenchWindowMode::Editor);
-    shells.open_project(vcx, "unread");
-    shells.reopen(vcx);
-    wait_until(vcx, "the shell", |vcx| {
-        shells.running() == 1 && vcx.debug_bounds("term-starting-state").is_none()
-    });
-    let folder = shells.folder.join("unread");
-    commit_text(vcx, "touch started.txt; sleep 300\n");
-    wait_until(vcx, "the program", |_| folder.join("started.txt").exists());
-    commit_text(vcx, &"touch pasted.txt\n".repeat(20_000));
-    commit_text(vcx, "touch typed.txt\n");
-    vcx.simulate_keystrokes("ctrl-c");
-    commit_text(vcx, "touch after.txt\n");
-    wait_until(vcx, "the next command", |_| {
-        folder.join("after.txt").exists()
-    });
-    assert!(!folder.join("pasted.txt").exists());
-    assert!(!folder.join("typed.txt").exists());
-}
-
 #[cfg(not(target_os = "macos"))]
 #[gpui::test]
 fn ctrl_w_closes_a_tab_only_outside_the_terminal(cx: &mut TestAppContext) {

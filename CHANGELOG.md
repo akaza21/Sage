@@ -143,7 +143,6 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Ctrl/Cmd+Enter` in Source Control says why a commit did not start. Before, it did nothing.
 - Buttons beside the scrollbar in Source Control take their clicks, and `Tab` shows every action of a changed file.
 - Branches with the same name as a tag can be switched to. Before, that failed.
-- `Ctrl+C` stops a program in the terminal (macOS and Linux) that does not read a long paste, and drops the rest of the paste.
 - Long pastes reach the terminal whole. Before, a paste over 64 KB was cut off and could leave the terminal stuck.
 - The terminal keeps all lines of long output, up to its 10,000 lines. Before, thousands of lines could be missing in the middle. A command that prints without end no longer freezes Sage.
 - The terminal shows accents that are stored apart from their letter, follows slow scrolling on a touchpad, and passes on `Ctrl+/` and `Ctrl+_`. Find marks stay with their own terminal.

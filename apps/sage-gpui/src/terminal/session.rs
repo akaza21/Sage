@@ -20,9 +20,8 @@ use super::events::{
 };
 use super::header_menu::HeaderMenu;
 use super::links::RemoteOsc7Scanner;
-use super::pty::{PtyClient, SpawnedShell, spawn_shell};
+use super::pty::{PtyClient, ShellAccess, SpawnedShell, spawn_shell};
 use super::registry::{TerminalCapacityError, TerminalSlot};
-use super::shell_access::ShellAccess;
 use super::{TerminalDock, TerminalStatus, is_terminal_visible_in_ui};
 use crate::ui::{copy_and_toast, toast};
 
