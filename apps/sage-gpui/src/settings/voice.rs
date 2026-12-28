@@ -17,7 +17,6 @@ use super::rows::{
 use super::ui::{card_row, format_mb, icon_action_button, status_badge};
 use crate::state::{VoiceUiState, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::toast;
 
 const IDLE_UNLOAD_OPTIONS: [(&str, &str, Option<u32>); 5] = [
     ("voice-idle-0", "Immediate", Some(0)),
@@ -187,8 +186,13 @@ pub(super) fn start_download(state: &Entity<WorkbenchState>, model: VoiceModel, 
 }
 
 pub(super) fn cancel_download(state: &Entity<WorkbenchState>, cx: &mut App) {
-    state.read(cx).runtime.cancel_voice_download();
-    toast(state, "Cancelling voice model download…", false, cx);
+    state.update(cx, |state, cx| {
+        state.runtime.cancel_voice_download();
+        if let Some(progress) = &mut state.voice_state.progress {
+            progress.message = Some("Cancelling…".to_owned());
+            cx.notify();
+        }
+    });
 }
 
 impl SettingsView {

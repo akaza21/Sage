@@ -109,9 +109,7 @@ fn download_ort_runtime(
     transfer: &Transfer<'_>,
     on_progress: &mut impl FnMut(VoiceDownloadProgress),
 ) -> Result<(), String> {
-    let deflate_part = paths
-        .temp_dir()
-        .join(format!("{}.deflate.part", ort.library_filename));
+    let deflate_part = paths.ort_part_path(ort);
     let name = ort.library_filename;
     let part = RemotePart {
         name,
@@ -187,8 +185,7 @@ fn download_model_file(
     transfer: &Transfer<'_>,
     on_progress: &mut impl FnMut(VoiceDownloadProgress),
 ) -> Result<(), String> {
-    let version = &spec.sha256[..12];
-    let part_path = (paths.temp_dir()).join(format!("{}.{version}.part", spec.filename));
+    let part_path = paths.part_path(&spec);
     let part = RemotePart {
         name: spec.filename,
         url: spec.url,
