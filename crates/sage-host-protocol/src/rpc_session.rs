@@ -62,9 +62,38 @@ pub enum SessionOpRequest {
     StartHarnessSignIn {
         harness_id: String,
     },
+    StartHarnessLogin {
+        harness_id: String,
+    },
+    FinishHarnessLogin {
+        login_id: String,
+        code: Option<LoginCode>,
+    },
+    CancelHarnessLogin {
+        login_id: String,
+    },
     Project {
         project: ProjectOp,
     },
+}
+
+/// The code a person pastes to finish a sign-in. It never appears in debug output.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct LoginCode(pub String);
+
+impl std::fmt::Debug for LoginCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LoginCode(..)")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HarnessLogin {
+    pub login_id: String,
+    pub link: String,
+    pub one_time_code: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -99,6 +128,7 @@ pub enum SessionOpResponse {
         pictures: Vec<WireRewoundPicture>,
     },
     HarnessSignedIn,
+    HarnessLogin(HarnessLogin),
     RunInTerminal {
         command: String,
         hint: String,

@@ -241,12 +241,7 @@ impl LocalHostEngine {
                 &method.id,
             ) {
                 Ok(StandardAcpAuthOutcome::Authenticated) => {
-                    self.inner.harnesses.invalidate_probe_caches();
-                    self.spawn_prewarm_available_harnesses();
-                    self.spawn_quota_probe_with_trigger(QuotaProbeTrigger::OnDemand {
-                        harness_id: harness_id.to_owned(),
-                    });
-                    self.emit(HostEvent::HarnessesUpdated);
+                    self.harness_signed_in(harness_id);
                     return Ok(HarnessSignInAction::Authenticated);
                 }
                 Ok(StandardAcpAuthOutcome::TerminalLaunch(launch)) => {

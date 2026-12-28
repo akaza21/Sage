@@ -265,7 +265,7 @@ impl WorkbenchState {
     }
 
     pub fn is_covered(&self) -> bool {
-        self.overlay.is_some() || self.lightbox.is_some() || self.hosts.sign_in_question.is_some()
+        self.overlay.is_some() || self.lightbox.is_some() || self.is_signing_in()
     }
 
     pub(super) fn message_box_is_covered(&self) -> bool {

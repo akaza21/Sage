@@ -2,6 +2,7 @@
 
 mod new_chats;
 mod remote;
+pub(super) mod unsent_agent;
 
 use std::collections::HashMap;
 
@@ -143,20 +144,13 @@ impl WorkbenchState {
         current: &ChatComposerSelection,
         agent: &str,
     ) -> (SessionAccessMode, Option<String>) {
-        let is_unpicked = self.is_access_unpicked(chat_key, current);
-        let has_saved_default = is_unpicked && self.default_access_of(current).is_some();
         let chosen = self
             .access_memory
             .step_downs
             .remove(chat_key)
             .filter(|step| current.access_mode == Some(step.used))
             .map_or_else(
-                || match self.harness_for_chat(chat_key) {
-                    Some(harness) if has_saved_default => {
-                        resolve_harness_access_mode(&harness.access_modes, None, false)
-                    }
-                    _ => self.effective_access_mode_for(chat_key, false),
-                },
+                || self.effective_access_mode_for(chat_key, false),
                 |step| step.chosen,
             );
         let agent = self.harnesses.iter().find(|listed| listed.id == agent);
@@ -174,9 +168,6 @@ impl WorkbenchState {
             self.access_memory
                 .step_downs
                 .insert(chat_key.to_owned(), step);
-        }
-        if is_unpicked {
-            self.remember_unpicked(chat_key, next.resolved_mode);
         }
         (next.resolved_mode, next.notice)
     }
@@ -201,9 +192,6 @@ impl WorkbenchState {
     pub(super) fn carry_access_step_down(&mut self, from: &str, to: &str) {
         if let Some(step) = self.access_memory.step_downs.remove(from) {
             self.access_memory.step_downs.insert(to.to_owned(), step);
-        }
-        if let Some(mode) = self.access_memory.unpicked.remove(from) {
-            self.access_memory.unpicked.insert(to.to_owned(), mode);
         }
     }
 
@@ -330,10 +318,11 @@ impl WorkbenchState {
             self.selected_access_mode = mode;
         }
         if chat_key == NEW_THREAD_KEY
-            && let Some(own) = &mut self.new_thread.own_selection
+            && let Some(own) = &mut self.new_thread.own_agent
         {
-            own.access_mode = mode;
-            own.access_before_plan = sel.access_before_plan;
+            own.selection.access_mode = mode;
+            own.selection.access_before_plan = sel.access_before_plan;
+            own.is_access_unpicked = false;
         }
         self.insert_chat_selection(chat_key.to_owned(), sel);
         if let Some(next_mode) = mode {

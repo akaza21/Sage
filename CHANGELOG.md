@@ -9,7 +9,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- Settings > Harnesses > Configure sets the access that new chats of each harness start with, from the levels it offers in the chat. Full access asks for confirmation once there. Chats you already have keep their access, and a remote host's `Max access` still applies.
+- Settings > Harnesses > Configure sets the access that new chats of each harness start with, from the levels it offers in the chat. Full access asks for confirmation once there. Choosing another harness for a new chat starts it with the access of that harness, unless you picked one for the chat, also after a restart. Chats you already have keep their access, and a remote host's `Max access` still applies.
 - Cohere Nano is the recommended model for voice dictation: a smaller download that uses less memory and also covers languages such as Arabic, Chinese, Japanese and Korean. Parakeet stays available. Settings > Voice lists both.
 - Settings > Voice can use a voice model that is already on your device: choose its folder. Sage checks the files first and never changes or deletes them.
 - Language tools in the Editor for TypeScript, JavaScript, Rust, Python, Go, JSON and CSS: suggestions, hover, definitions, outline, checks on save, and a Problems panel. Settings > Editor > Languages chooses between Off, Lint only, On demand, and Auto, and installs tools after checking the download.
@@ -24,6 +24,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The desktop packages contain the helper for remote hosts with Linux and macOS (Intel and ARM) and Windows (Intel).
 - When the Sage app is open on the remote host, or another version of Sage is in use there, the host's row says so, and Sage connects by itself soon after that ends, unless the sign-in needs a new code. `Stop Trying` ends the tries.
 - Antigravity can be used on a Windows host that is reached over SSH. Sign in to it there once: Windows keeps its password store closed to SSH, so this sign-in is kept in a file of the user. The form for a remote host warns about administrator accounts on Windows.
+- Claude, Codex and Antigravity on a remote host can be signed in from this computer: the sign-in page opens in the browser here, and Sage takes the code to the host, or shows the one to enter. The terminal stays available for it.
 - The Editor follows the files and Git changes of a remote host again after Disconnect and Connect in Settings, and after a restart of Sage there. When it cannot read an open file again, it says so and offers `Try Again`.
 - Connecting to a remote host loads its projects once instead of again and again while Sage there still looks for its agents.
 - A terminal on a remote host shows that it has ended when its shell is gone, also after Disconnect or after Sage was replaced there.

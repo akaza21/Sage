@@ -100,6 +100,8 @@ pub struct HostCapabilities {
     pub browser_mcp: bool,
     #[serde(default)]
     pub prompt_attachment_upload: bool,
+    #[serde(default)]
+    pub agent_login: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -301,8 +301,8 @@ impl WorkbenchState {
                                     project_id: String::new(),
                                     chat_id: String::new(),
                                     binding_id: req.binding_id,
-                                    model_id: req.selection.model_id,
-                                    effort: req.selection.effort,
+                                    model_id: req.agent.selection.model_id,
+                                    effort: req.agent.selection.effort,
                                     access_mode: req.access_mode,
                                     prompt_text: req.prompt,
                                     images: req.images,
@@ -322,10 +322,7 @@ impl WorkbenchState {
                                 state.set_plan_mode(DRAFT_CHAT_KEY, false);
                                 state.set_plan_mode(&chat_id, true);
                             }
-                            if let Some(sel) = state.chat_selections.remove(DRAFT_CHAT_KEY) {
-                                state.insert_chat_selection(chat_id.clone(), sel);
-                                state.carry_access_step_down(DRAFT_CHAT_KEY, &chat_id);
-                            }
+                            state.move_draft_agent_to(&chat_id);
                             if shows_draft {
                                 draft_tabs.extend(state.browser_tabs_of_draft());
                                 state.active_project = snap.project;
@@ -339,7 +336,7 @@ impl WorkbenchState {
                                 .chat_of_draft
                                 .get_or_insert_with(|| chat_id.clone());
                         } else {
-                            state.insert_chat_selection(chat_id.clone(), req.selection.clone());
+                            state.restore_unsent_agent(&chat_id, req.agent.clone());
                             if req.plan_mode {
                                 state.set_plan_mode(&chat_id, true);
                             }
@@ -379,8 +376,8 @@ impl WorkbenchState {
                                 project_id,
                                 chat_id,
                                 binding_id: req.binding_id,
-                                model_id: req.selection.model_id,
-                                effort: req.selection.effort,
+                                model_id: req.agent.selection.model_id,
+                                effort: req.agent.selection.effort,
                                 access_mode: req.access_mode,
                                 prompt_text: req.prompt,
                                 images: req.images,
@@ -396,11 +393,11 @@ impl WorkbenchState {
                             if state.active_host_id() == host_id
                                 && snap.chips.iter().any(|chip| chip.is_carried())
                             {
-                                state.continue_again(&req.selection, req.target_project_id);
+                                state.continue_again(&req.agent.selection, req.target_project_id);
                             }
                             state.pending_sends.insert(draft_key.to_owned(), snap);
                         }
-                        state.return_agent_choice(host_id, draft_key, req.selection);
+                        state.return_agent_choice(host_id, draft_key, req.agent);
                         let error = format!("Could not create chat. {}", err.public_message());
                         let box_is_shown = state.shows_composer()
                             && !state.message_box_is_covered()

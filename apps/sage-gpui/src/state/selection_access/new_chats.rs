@@ -9,10 +9,18 @@ impl WorkbenchState {
     pub(in crate::state) fn new_chat_access(&self, harness_id: &str) -> Option<SessionAccessMode> {
         let saved = self.runtime.settings().new_chat_access(harness_id);
         let saved = saved.ok().flatten()?;
+        Some(self.access_offered_by(harness_id, Some(saved)))
+    }
+
+    fn access_offered_by(
+        &self,
+        harness_id: &str,
+        wanted: Option<SessionAccessMode>,
+    ) -> SessionAccessMode {
         let harness = self.harnesses.iter().find(|h| h.id == harness_id);
         let admitted = harness.map_or(&[][..], |h| &h.access_modes);
-        let mode = resolve_harness_access_mode(admitted, Some(saved), false);
-        Some(self.clamp_access_mode_for_host(self.active_host_id(), mode))
+        let mode = resolve_harness_access_mode(admitted, wanted, false);
+        self.clamp_access_mode_for_host(self.active_host_id(), mode)
     }
 
     pub(super) fn default_access_of(
@@ -49,19 +57,20 @@ impl WorkbenchState {
         unpicked.insert(chat_key.to_owned(), mode);
     }
 
-    pub(in crate::state) fn access_of_next_agent(
+    pub(in crate::state) fn unpicked_access_of_next_agent(
         &mut self,
         chat_key: &str,
-        current: &ChatComposerSelection,
         agent: &str,
+        is_access_known: bool,
     ) -> Option<SessionAccessMode> {
-        let mode = self.new_chat_access(agent)?;
-        if !self.is_access_unpicked(chat_key, current) {
-            return None;
-        }
+        let own = || is_access_known.then(|| self.access_offered_by(agent, None));
+        let mode = self.new_chat_access(agent).or_else(own);
         self.access_memory.step_downs.remove(chat_key);
-        self.remember_unpicked(chat_key, mode);
-        Some(mode)
+        self.access_memory.unpicked.remove(chat_key);
+        if let Some(mode) = mode {
+            self.remember_unpicked(chat_key, mode);
+        }
+        mode
     }
 
     pub fn change_new_chat_access(
@@ -82,12 +91,19 @@ impl WorkbenchState {
             .settings()
             .set_new_chat_access(harness_id, mode)?;
         let access = self.new_chat_access(harness_id);
+        let own_agent = self.new_thread.own_agent.clone();
         for key in following {
             self.select_access_mode_for_chat(&key, access, cx);
             if let Some(mode) = access {
                 self.remember_unpicked(&key, mode);
             }
         }
+        self.new_thread.own_agent = own_agent.map(|mut own| {
+            if own.is_access_unpicked && own.selection.harness_id.as_deref() == Some(harness_id) {
+                own.selection.access_mode = access;
+            }
+            own
+        });
         self.apply_default_agent_to_active_untouched_draft();
         self.refresh_new_thread_defaults();
         cx.notify();

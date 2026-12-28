@@ -12,6 +12,7 @@ use crate::state::citation_format::{
     CONTEXT_START, MAX_CITATION_LABEL_BYTES, sanitize_single_line_bounded,
 };
 use crate::state::draft_ops::is_default_harness_eligible;
+use crate::state::selection_access::unsent_agent::UnsentAgent;
 use crate::state::threads::{latest_result_text, latest_result_text_in_page};
 use crate::state::{
     ChatComposerSelection, ComposerContextChip, NEW_THREAD_KEY, SurfacePage, WorkbenchState,
@@ -156,8 +157,8 @@ impl WorkbenchState {
         else {
             return;
         };
-        let own = self.selection_for_chat(NEW_THREAD_KEY);
-        self.new_thread.own_selection.get_or_insert(own);
+        let own = self.shown_agent(NEW_THREAD_KEY);
+        self.new_thread.own_agent.get_or_insert(own);
         self.select_harness_for_chat(NEW_THREAD_KEY, agent, cx);
         if let Some(selection) = self.chat_selections.get_mut(NEW_THREAD_KEY) {
             selection.model_id = old.model_id.or(selection.model_id.take());
@@ -174,17 +175,23 @@ impl WorkbenchState {
             let own = self.new_thread.chosen_project.replace(project_id);
             self.new_thread.own_project = Some(own);
         }
-        if self.new_thread.own_selection.is_some() {
+        if self.new_thread.own_agent.is_some() {
             return;
         }
-        let own = self.selection_for_chat(NEW_THREAD_KEY);
-        let picked = !self.is_access_unpicked(NEW_THREAD_KEY, &own);
-        let again = ChatComposerSelection {
-            access_mode: own.access_mode.filter(|_| picked).or(sent.access_mode),
-            ..sent.clone()
+        let own = self.shown_agent(NEW_THREAD_KEY);
+        let picked = own
+            .selection
+            .access_mode
+            .filter(|_| !own.is_access_unpicked);
+        let again = UnsentAgent {
+            selection: ChatComposerSelection {
+                access_mode: picked.or(sent.access_mode),
+                ..sent.clone()
+            },
+            is_access_unpicked: own.is_access_unpicked,
         };
-        self.new_thread.own_selection = Some(own);
-        self.insert_chat_selection(NEW_THREAD_KEY.to_owned(), again);
+        self.new_thread.own_agent = Some(own);
+        self.restore_unsent_agent(NEW_THREAD_KEY, again);
         self.access_memory.step_downs.remove(NEW_THREAD_KEY);
     }
 

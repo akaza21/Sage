@@ -1,5 +1,7 @@
 //! Per-host registry state and isolated `HostWorkspaceMap` scoping `WorkbenchState` by `HostId`.
 
+#[path = "agent_sign_in.rs"]
+mod agent_sign_in;
 #[path = "host_workspace.rs"]
 mod host_workspace;
 #[path = "initial_prefs.rs"]
@@ -8,6 +10,7 @@ mod initial_prefs;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+pub use self::agent_sign_in::{AgentSignIn, AgentSignInStep};
 pub use self::host_workspace::*;
 pub(super) use self::initial_prefs::InitialPrefs;
 
@@ -38,6 +41,7 @@ pub struct HostRegistryState {
     pub open_add_host_form: bool,
     pub auto_connect_started: bool,
     pub sign_in_question: Option<SignInQuestion>,
+    pub agent_sign_in: Option<AgentSignIn>,
     pub first_connection: Option<(String, HostConnectionState)>,
     pub(in crate::state) chosen_when_ready: Option<String>,
     pub(crate) load_warnings: HashMap<HostInstanceId, &'static str>,
@@ -84,6 +88,7 @@ impl HostRegistryState {
             open_add_host_form: false,
             auto_connect_started: false,
             sign_in_question: runtime.sign_in_question(),
+            agent_sign_in: None,
             first_connection: None,
             chosen_when_ready: None,
             connect_retries: HashMap::new(),

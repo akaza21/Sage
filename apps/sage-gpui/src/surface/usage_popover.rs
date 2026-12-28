@@ -90,7 +90,7 @@ pub(super) fn render_usage_popover(
             .on_click(move |_, _, cx| {
                 close(cx);
                 state.update(cx, |state, cx| {
-                    state.start_harness_sign_in_async(harness_id.clone(), cx);
+                    state.sign_in_to_harness(harness_id.clone(), cx);
                 });
             })
     });

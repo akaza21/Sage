@@ -93,7 +93,7 @@ pub(super) fn render_inline_strip(
                 palette,
                 cx.listener(move |this, _, _, cx| {
                     this.state.update(cx, |s, cx| {
-                        s.start_harness_sign_in_async(run_hid.clone(), cx);
+                        s.start_harness_sign_in_async(s.active_host_id(), run_hid.clone(), cx);
                     });
                 }),
             );

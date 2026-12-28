@@ -26,8 +26,8 @@ use sage_gpui::agent::{build_approval_options, build_user_input_answers};
 use sage_gpui::runtime::{BackendEvent, BackendRuntime, SessionReusePlan, plan_session_reuse};
 use sage_gpui::state::selection_access::repeated_access_mode;
 use sage_gpui::state::{
-    WorkbenchState, resolve_default_agent_harness, resolve_harness_access_mode,
-    resolve_harness_id_for_binding,
+    NEW_THREAD_KEY, PendingSendSnapshot, UnsentPrompt, WorkbenchState,
+    resolve_default_agent_harness, resolve_harness_access_mode, resolve_harness_id_for_binding,
 };
 use sage_test_support::TestTempDir;
 use sage_workbench_store::NewChatDefaults;
@@ -304,7 +304,7 @@ fn a_new_chat_starts_with_the_access_saved_for_its_agent(cx: &mut TestAppContext
         chat
     };
     let access = |s: &WorkbenchState, chat: &str| s.effective_access_mode_for(chat, false);
-    state.update(cx, |s, cx| {
+    let unlisted = state.update(cx, |s, cx| {
         let before = new_chat(s, cx);
         assert_eq!(access(s, &before), Auto, "nothing is saved");
         s.select_harness_for_chat(&picked, "codex".into(), cx);
@@ -316,6 +316,8 @@ fn a_new_chat_starts_with_the_access_saved_for_its_agent(cx: &mut TestAppContext
         assert_eq!(access(s, &chat), FullAccess);
         s.select_harness_for_chat(&chat, "pi".into(), cx);
         assert_eq!(access(s, &chat), ReadOnly, "Full access was for Codex only");
+        let notice = s.select_harness_for_chat_with_notice(&chat, "claude-code".into(), cx);
+        assert_eq!((access(s, &chat), notice), (Auto, None), "its own default");
         s.select_harness_for_chat(&chat, "codex".into(), cx);
         assert_eq!(access(s, &chat), FullAccess);
         s.select_access_mode_for_chat(&chat, Some(Ask), cx);
@@ -361,14 +363,143 @@ fn a_new_chat_starts_with_the_access_saved_for_its_agent(cx: &mut TestAppContext
         assert_eq!(access(s, &limited), Auto);
         s.harnesses = agents(rt);
         assert_eq!(access(s, &limited), Auto, "an update does not raise it");
+
+        let unlisted = new_chat(s, cx);
+        s.select_harness_for_chat(&unlisted, "codex".into(), cx);
+        let mut listed = s.harnesses.iter_mut();
+        listed.find(|h| h.id == "pi").unwrap().access_modes.clear();
+        s.select_harness_for_chat(&unlisted, "pi".into(), cx);
+        assert_eq!(access(s, &unlisted), ReadOnly);
+        unlisted
     });
     cx.run_until_parked();
     let reopened = workbench(rt, cx);
     reopened.update(cx, |s, cx| {
         s.select_chat(picked.clone(), cx);
         assert_eq!(access(s, &picked), WorkspaceWrite);
+        s.select_chat(unlisted.clone(), cx);
+        assert_eq!(access(s, &unlisted), ReadOnly);
         let chat = new_chat(s, cx);
         assert_eq!(access(s, &chat), FullAccess);
+    });
+}
+
+#[gpui::test]
+fn full_access_of_one_agent_stays_with_it_after_a_restart_or_a_move(cx: &mut TestAppContext) {
+    let at = ProjectWithChat::new();
+    let (rt, pid) = (&at.runtime, &at.project.id);
+    let settings = rt.settings();
+    let defaults = NewChatDefaults {
+        harness_id: Some("codex".into()),
+        ..Default::default()
+    };
+    settings.set_new_chat_defaults(defaults).unwrap();
+    settings.set_new_chat_access("codex", FullAccess).unwrap();
+    let access = |s: &WorkbenchState, chat: &str| s.effective_access_mode_for(chat, false);
+    let state = workbench(rt, cx);
+    let [unpicked, picked] = state.update(cx, |s, cx| {
+        let chats = [(); 2].map(|()| {
+            let chat = s.create_chat_in_project(pid, cx).unwrap();
+            s.set_composer_draft(&chat, "unsent".into(), cx);
+            chat
+        });
+        s.harnesses = agents(rt);
+        s.select_harness_for_chat(NEW_THREAD_KEY, "codex".into(), cx);
+        s.set_composer_draft(NEW_THREAD_KEY, "unsent".into(), cx);
+        s.select_access_mode_for_chat(&chats[1], Some(FullAccess), cx);
+        s.save_unsent_work_now();
+        chats
+    });
+    cx.run_until_parked();
+    let reopened = workbench(rt, cx);
+    reopened.update(cx, |s, cx| {
+        for (chat, on_pi) in [
+            (unpicked.as_str(), ReadOnly),
+            (NEW_THREAD_KEY, ReadOnly),
+            (picked.as_str(), FullAccess),
+        ] {
+            assert_eq!(access(s, chat), FullAccess);
+            s.select_harness_for_chat(chat, "pi".into(), cx);
+            assert_eq!(access(s, chat), on_pi, "{chat}");
+        }
+
+        let leave_chat = |s: &mut WorkbenchState, name: &str| {
+            let folder = at.folder.join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            rt.create_project(&folder).unwrap();
+            s.active_chat_id = None;
+            s.reload_bootstrap();
+            s.harnesses = agents(rt);
+            s.active_chat_key()
+        };
+        let draft = leave_chat(s, "second");
+        s.select_harness_for_chat(&draft, "codex".into(), cx);
+        s.attach_active_chat_to_project(pid, cx);
+        let moved = s.active_chat_key();
+        s.harnesses = agents(rt);
+        assert_eq!(access(s, &moved), FullAccess);
+        s.select_harness_for_chat(&moved, "pi".into(), cx);
+        assert_eq!(access(s, &moved), ReadOnly);
+
+        let mut attach_with_a_file = |s: &mut WorkbenchState, picked| {
+            s.create_projectless_new_chat(cx);
+            s.harnesses = agents(rt);
+            let left = s.active_chat_key();
+            if picked {
+                s.select_access_mode_for_chat(&left, Some(Ask), cx);
+            }
+            let private = s.active_project.clone().unwrap().id;
+            let its_folder = at.folder.join("profile/chat-workspaces").join(private);
+            std::fs::write(its_folder.join("notes.md"), "kept").unwrap();
+            s.attach_active_chat_to_project(pid, cx);
+            s.harnesses = agents(rt);
+            let moved = s.active_chat_key();
+            assert_ne!(moved, left);
+            s.select_harness_for_chat(&moved, "pi".into(), cx);
+            access(s, &moved)
+        };
+        assert_eq!(attach_with_a_file(s, false), ReadOnly);
+        settings.set_new_chat_access("codex", Ask).unwrap();
+        settings.set_new_chat_access("pi", FullAccess).unwrap();
+        let kept = attach_with_a_file(s, true);
+        assert_eq!(kept, Ask, "picked, though it was the default");
+    });
+}
+
+#[gpui::test]
+fn full_access_stays_with_its_agent_when_the_chat_could_not_be_created(cx: &mut TestAppContext) {
+    let at = ProjectWithChat::new();
+    let (rt, pid) = (&at.runtime, &at.project.id);
+    let settings = rt.settings();
+    let defaults = NewChatDefaults {
+        harness_id: Some("codex".into()),
+        ..Default::default()
+    };
+    settings.set_new_chat_defaults(defaults).unwrap();
+    settings.set_new_chat_access("codex", FullAccess).unwrap();
+    let state = workbench(rt, cx);
+    state.update(cx, |s, cx| {
+        s.choose_new_thread_project(Some(pid), cx);
+        rt.remove_project(pid).unwrap();
+        let unsent = UnsentPrompt {
+            prompt: "an idea".into(),
+            plan_mode: false,
+            images: Vec::new(),
+            snapshot: PendingSendSnapshot {
+                raw_draft: "an idea".into(),
+                attachments: Vec::new(),
+                chips: Vec::new(),
+            },
+        };
+        s.start_thread(unsent, false, cx).unwrap();
+    });
+    cx.run_until_parked();
+    state.update(cx, |s, cx| {
+        let access = |s: &WorkbenchState| s.effective_access_mode_for(NEW_THREAD_KEY, false);
+        assert_eq!(s.typed_text(NEW_THREAD_KEY), "an idea");
+        assert_eq!(access(s), FullAccess);
+        s.select_harness_for_chat(NEW_THREAD_KEY, "pi".into(), cx);
+        assert_eq!(access(s), ReadOnly);
     });
 }
 

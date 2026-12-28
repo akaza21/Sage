@@ -2,30 +2,31 @@ use sage_host_protocol::id::HostId;
 use serde_json::{Value, json};
 
 use super::body::text;
+use crate::state::selection_access::unsent_agent::UnsentAgent;
 use crate::state::{ChatComposerSelection, NEW_THREAD_KEY, WorkbenchState};
 
 impl WorkbenchState {
     pub(super) fn new_thread_target(&self) -> String {
-        let agent = self.chat_selections.get(NEW_THREAD_KEY);
-        let own_agent = self.new_thread.own_selection.as_ref();
+        let agent = self.unsent_agent(NEW_THREAD_KEY);
+        let own_agent = self.new_thread.own_agent.as_ref();
         json!({
             "project": self.new_thread_choice().map(|id| json!({ "id": id })),
-            "agent": agent.map(write_agent),
+            "agent": agent.as_ref().map(write_agent),
             "own_agent": own_agent.map(write_agent),
         })
         .to_string()
     }
 
-    pub(super) fn unsent_agent(&self, chat_id: &str) -> Option<String> {
-        let chosen = self.chat_selections.get(chat_id)?;
+    pub(super) fn unsent_agent_body(&self, chat_id: &str) -> Option<String> {
+        let agent = self.unsent_agent(chat_id)?;
         self.is_unstarted_draft_chat(chat_id)
-            .then(|| write_agent(chosen).to_string())
+            .then(|| write_agent(&agent).to_string())
     }
 
-    pub(super) fn restore_unsent_agent(&mut self, chat_id: String, body: &str) {
+    pub(super) fn read_unsent_agent(&mut self, chat_id: &str, body: &str) {
         let saved = serde_json::from_str(body).ok();
         if let Some(agent) = saved.and_then(|saved| read_agent(&saved)) {
-            self.insert_chat_selection(chat_id, agent);
+            self.restore_unsent_agent(chat_id, agent);
         }
     }
 
@@ -58,10 +59,10 @@ impl WorkbenchState {
             target.chosen_project = Some(project.get("id").and_then(text));
         }
         if let Some(agent) = read_agent(&saved["agent"]) {
-            target.selections.retain(|(key, _)| *key != NEW_THREAD_KEY);
-            target.selections.push((NEW_THREAD_KEY, agent));
+            target.agents.retain(|(key, _)| *key != NEW_THREAD_KEY);
+            target.agents.push((NEW_THREAD_KEY, agent));
         }
-        target.own_selection = read_agent(&saved["own_agent"]);
+        target.own_agent = read_agent(&saved["own_agent"]);
         if is_active {
             self.restore_new_thread(target);
         } else {
@@ -70,21 +71,26 @@ impl WorkbenchState {
     }
 }
 
-fn write_agent(chosen: &ChatComposerSelection) -> Value {
+fn write_agent(agent: &UnsentAgent) -> Value {
+    let chosen = &agent.selection;
     json!({
         "harness": chosen.harness_id,
         "model": chosen.model_id,
         "effort": chosen.effort,
         "access": chosen.access_mode,
+        "access_unpicked": agent.is_access_unpicked,
     })
 }
 
-fn read_agent(saved: &Value) -> Option<ChatComposerSelection> {
-    saved.is_object().then(|| ChatComposerSelection {
-        harness_id: text(&saved["harness"]),
-        model_id: text(&saved["model"]),
-        effort: text(&saved["effort"]),
-        access_mode: serde_json::from_value(saved["access"].clone()).unwrap_or_default(),
-        access_before_plan: None,
+fn read_agent(saved: &Value) -> Option<UnsentAgent> {
+    saved.is_object().then(|| UnsentAgent {
+        selection: ChatComposerSelection {
+            harness_id: text(&saved["harness"]),
+            model_id: text(&saved["model"]),
+            effort: text(&saved["effort"]),
+            access_mode: serde_json::from_value(saved["access"].clone()).unwrap_or_default(),
+            access_before_plan: None,
+        },
+        is_access_unpicked: saved["access_unpicked"] == true,
     })
 }

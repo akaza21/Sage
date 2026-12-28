@@ -4,6 +4,7 @@
 //! All global shortcuts are registered as idiomatic GPUI `actions!` bound to the
 //! `"Workbench"` key context so focused inputs/editors/terminals handle keys first.
 
+mod agent_sign_in_dialog;
 mod chat_search;
 pub mod chat_search_text;
 pub mod close_guard;

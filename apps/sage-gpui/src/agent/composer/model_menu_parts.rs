@@ -127,7 +127,7 @@ pub(super) fn render_model_empty_state(
         box_el = box_el.child(button.on_click(picks(composer, move |c, _, cx| {
             c.close_popover_silent(cx);
             c.state
-                .update(cx, |s, cx| s.start_harness_sign_in_async(id.clone(), cx));
+                .update(cx, |s, cx| s.sign_in_to_harness(id.clone(), cx));
         })));
     } else if empty_state == ModelMenuEmptyState::DefaultModel
         && let Some(chat_key) = can_pick_for_chat

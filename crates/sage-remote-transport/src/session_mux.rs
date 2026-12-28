@@ -41,8 +41,11 @@ fn rpc_deadline(lane: RpcLane, req: &HostRequest) -> Duration {
                 | GitOpRequest::Push { .. }
                 | GitOpRequest::Sync { .. }
                 | GitOpRequest::Commit { .. }
-        ) | HostRequest::SessionOp(SessionOpRequest::StartHarnessSignIn { .. })
-            | HostRequest::RemoveProject { .. }
+        ) | HostRequest::SessionOp(
+            SessionOpRequest::StartHarnessSignIn { .. }
+                | SessionOpRequest::StartHarnessLogin { .. }
+                | SessionOpRequest::FinishHarnessLogin { .. },
+        ) | HostRequest::RemoveProject { .. }
     ) {
         return LONG_RPC_DEADLINE;
     }

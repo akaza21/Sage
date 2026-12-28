@@ -235,10 +235,7 @@ pub(super) fn render_harness_row(
                                         palette,
                                         cx.listener(move |this, _, _, cx| {
                                             this.state.update(cx, |s, cx| {
-                                                s.start_harness_sign_in_async(
-                                                    sign_in_hid.clone(),
-                                                    cx,
-                                                );
+                                                s.sign_in_to_harness(sign_in_hid.clone(), cx);
                                             });
                                         }),
                                     ))

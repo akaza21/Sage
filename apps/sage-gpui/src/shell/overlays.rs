@@ -13,6 +13,7 @@ use crate::settings::OnboardingView;
 use crate::state::{ActiveOverlay, WorkbenchState};
 use crate::theme::SagePalette;
 
+use super::agent_sign_in_dialog::AgentSignInDialog;
 use super::lightbox::render_image_lightbox;
 use super::messages::{message_corner, render_message_list, shown_toasts};
 use super::overlay_parts::{render_toasts, sync_toast_timers};
@@ -25,6 +26,7 @@ pub(crate) struct OverlayHost {
     onboarding_view: Entity<OnboardingView>,
     remote_folder_picker_view: Entity<RemoteFolderPickerView>,
     sign_in_dialog: Entity<SignInDialog>,
+    agent_sign_in_dialog: Entity<AgentSignInDialog>,
     dialog_focus: FocusHandle,
     last_overlay: Option<ActiveOverlay>,
     toast_timers: HashMap<u64, Task<()>>,
@@ -44,6 +46,7 @@ impl OverlayHost {
         let remote_folder_picker_view =
             cx.new(|cx| RemoteFolderPickerView::new(state.clone(), window, cx));
         let sign_in_dialog = cx.new(|cx| SignInDialog::new(state.clone(), window, cx));
+        let agent_sign_in_dialog = cx.new(|cx| AgentSignInDialog::new(state.clone(), window, cx));
         let state_sub = cx.observe_in(&state, window, |this, _, window, cx| {
             this.sync_overlay(window, cx);
         });
@@ -74,6 +77,7 @@ impl OverlayHost {
             onboarding_view,
             remote_folder_picker_view,
             sign_in_dialog,
+            agent_sign_in_dialog,
             dialog_focus,
             last_overlay: None,
             toast_timers: HashMap::new(),
@@ -101,6 +105,8 @@ impl OverlayHost {
                 _ => {}
             }
         }
+        self.agent_sign_in_dialog
+            .update(cx, |dialog, cx| dialog.sync(window, cx));
         self.sign_in_dialog
             .update(cx, |dialog, cx| dialog.sync(window, cx));
         sync_toast_timers(&mut self.toast_timers, &self.state, cx);
@@ -183,7 +189,11 @@ impl Render for OverlayHost {
         let has_toasts = !toasts.is_empty() || !undo_notices.is_empty();
         let sign_in = self
             .sign_in_dialog
-            .update(cx, |dialog, cx| dialog.render(window, cx));
+            .update(cx, |dialog, cx| dialog.render(window, cx))
+            .or_else(|| {
+                self.agent_sign_in_dialog
+                    .update(cx, |dialog, cx| dialog.render(window, cx))
+            });
         if overlay.is_none()
             && lightbox.is_none()
             && !has_toasts

@@ -181,7 +181,7 @@ impl OnboardingView {
                     cx.listener(move |this, _, _, cx| {
                         this.state.update(cx, |state, cx| {
                             state.complete_onboarding(cx);
-                            state.start_harness_sign_in_async(id.clone(), cx);
+                            state.sign_in_to_harness(id.clone(), cx);
                         });
                     }),
                 )
