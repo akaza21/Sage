@@ -70,7 +70,7 @@ impl WorkbenchState {
         });
         let is_local = self.active_host_id().is_local();
         if is_local {
-            self.harnesses = self.runtime.harness_definitions();
+            self.set_harnesses(self.runtime.harness_definitions());
         }
         let defaults = self.runtime.settings().new_chat_defaults().ok();
         let preferred = snap
@@ -278,7 +278,7 @@ impl WorkbenchState {
             BackendEvent::HarnessesUpdated => self.on_harnesses_updated(cx),
             BackendEvent::HarnessRefreshFinished { error } => {
                 match self.active_host_id() {
-                    HostId::Local => self.harnesses = self.runtime.harness_definitions(),
+                    HostId::Local => self.set_harnesses(self.runtime.harness_definitions()),
                     HostId::Remote(iid) => self.spawn_remote_resync(iid, cx),
                 }
                 self.finish_harness_refresh(error, cx);

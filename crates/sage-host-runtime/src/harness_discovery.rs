@@ -5,11 +5,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use sage_acp_core::ANTIGRAVITY_SIGN_IN_AS_FILE_MIN_VERSION;
 use sage_acp_service::{QuotaProbeTrigger, StandardAcpAuthOutcome, execute_standard_auth};
 use sage_core::error::{AppError, AppResult};
 use sage_core::sync::lock;
 use sage_domain::harness::{HarnessDefinition, HarnessInstallState};
-use sage_harness_catalog::{UpdateSource, published_releases, update_sources};
+use sage_harness_catalog::{UpdateSource, is_below, published_releases, update_sources};
 use sage_host_protocol::event::HostEvent;
 
 use crate::local_engine::{EngineInner, LocalHostEngine};
@@ -229,8 +230,20 @@ impl LocalHostEngine {
             .find(|h| h.id == harness_id)
             .ok_or_else(|| AppError::InvalidRequest(format!("Unknown harness '{harness_id}'.")))?;
 
-        let needs_a_desktop = def.id == "antigravity";
-        if (!needs_a_desktop || sage_process::desktop::runs_on_the_desktop())
+        let signs_in_as_file =
+            def.id == "antigravity" && !sage_process::desktop::runs_on_the_desktop();
+        if signs_in_as_file
+            && is_below(
+                def.version.as_deref(),
+                ANTIGRAVITY_SIGN_IN_AS_FILE_MIN_VERSION,
+            )
+        {
+            return Err(AppError::InvalidRequest(format!(
+                "This version of {} can't sign in over SSH. Update it to {ANTIGRAVITY_SIGN_IN_AS_FILE_MIN_VERSION} or newer on that host, then sign in.",
+                def.name
+            )));
+        }
+        if !signs_in_as_file
             && let (Some(binding_id), Some(sign_in)) =
                 (def.binding_id.as_deref(), def.sign_in.as_ref())
             && let Some(method) = sign_in.offered_methods.as_ref().and_then(|m| m.first())

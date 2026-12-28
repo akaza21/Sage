@@ -185,7 +185,7 @@ fn daemon_control_preemption_graceful_stop_conflict_and_lock_fail_closed() {
             }
         }
 
-        // GracefulStop(force = false) refuses with Conflict while s2 is connected.
+        // GracefulStop(force = false) refuses with HostBusy while s2 is connected.
         write_wire_frame(
             &mut s1,
             &WireFrame::RpcRequest {
@@ -197,7 +197,7 @@ fn daemon_control_preemption_graceful_stop_conflict_and_lock_fail_closed() {
         )
         .await
         .unwrap();
-        let conflict = loop {
+        let refused = loop {
             if let WireFrame::RpcResponse {
                 req_id: 900,
                 result,
@@ -206,7 +206,7 @@ fn daemon_control_preemption_graceful_stop_conflict_and_lock_fail_closed() {
                 break result;
             }
         };
-        assert!(matches!(conflict, Err(HostRpcError::Conflict { .. })));
+        assert!(matches!(refused, Err(HostRpcError::HostBusy { .. })));
 
         // Force stop exits cleanly.
         drop(s2);
@@ -315,7 +315,7 @@ fn idle_exit_only_applies_to_on_demand_daemon_not_external_daemon() {
 
 /// Contracts locked in:
 /// 1. Dropping a superseded connection with the same `client_id` does not evict the active connection.
-/// 2. Per-connection `MAX_IN_FLIGHT_RPCS` (64) rejects excess RPCs with `CapacityExceeded`, and `RpcCancel` aborts & frees slots.
+/// 2. Per-connection `MAX_IN_FLIGHT_RPCS` (64) rejects excess RPCs with `HostBusy`, and `RpcCancel` aborts & frees slots.
 #[test]
 fn reconnect_survival_in_flight_cap_and_rpc_cancel_contract() {
     let dir = TempDir::new("gate2");
@@ -356,12 +356,12 @@ fn reconnect_survival_in_flight_cap_and_rpc_cancel_contract() {
                 break result;
             }
         };
-        assert!(matches!(stop_res, Err(HostRpcError::Conflict { .. })));
+        assert!(matches!(stop_res, Err(HostRpcError::HostBusy { .. })));
 
         // Create a real local Git repo whose origin points at a test HTTP listener that holds
         // `GitOpRequest::Pull` open until the test releases it. Because none of the first
         // `MAX_IN_FLIGHT_RPCS` pulls can complete before the listener releases its sockets,
-        // excess requests above 64 deterministically receive `CapacityExceeded` on Linux,
+        // excess requests above 64 deterministically receive `HostBusy` on Linux,
         // macOS, and Windows alike.
         let http_listener = TcpListener::bind("127.0.0.1:0").await.expect("bind git http");
         let http_port = http_listener.local_addr().unwrap().port();
@@ -469,17 +469,17 @@ fn reconnect_survival_in_flight_cap_and_rpc_cancel_contract() {
             let frame = read_wire_frame(&mut s_new, &mut asm_new)
                 .await
                 .unwrap()
-                .expect("expected CapacityExceeded response before EOF");
+                .expect("expected HostBusy response before EOF");
             if let WireFrame::RpcResponse { result, .. } = frame {
                 match result {
-                    Err(HostRpcError::CapacityExceeded { .. }) => cap_errors += 1,
-                    other => panic!("expected CapacityExceeded while 64 pulls are held, got {other:?}"),
+                    Err(HostRpcError::HostBusy { .. }) => cap_errors += 1,
+                    other => panic!("expected HostBusy while 64 pulls are held, got {other:?}"),
                 }
             }
         }
         assert_eq!(
             cap_errors, overflow,
-            "expected all {overflow} requests above {MAX_IN_FLIGHT_RPCS} to return CapacityExceeded"
+            "expected all {overflow} requests above {MAX_IN_FLIGHT_RPCS} to return HostBusy"
         );
 
         let cancel_held: Vec<u8> = (1..=(MAX_IN_FLIGHT_RPCS as u64))

@@ -77,7 +77,7 @@ impl WorkbenchState {
             return;
         }
         if self.active_host_id().is_local() {
-            self.harnesses = self.runtime.harness_definitions();
+            self.set_harnesses(self.runtime.harness_definitions());
         }
         self.cache_harness_models(harness_id.clone(), models.clone());
         self.refresh_new_thread_defaults();
@@ -234,7 +234,7 @@ impl WorkbenchState {
         if let HostId::Remote(iid) = self.active_host_id() {
             return self.spawn_remote_resync(iid, cx);
         }
-        self.harnesses = self.runtime.harness_definitions();
+        self.set_harnesses(self.runtime.harness_definitions());
         self.refresh_new_thread_defaults();
         if !self.apply_default_agent_to_active_untouched_draft() {
             let preferred = self

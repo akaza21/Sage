@@ -46,7 +46,18 @@ impl MessageList {
 
 impl WorkbenchState {
     pub fn push_toast(&mut self, message: impl Into<String>, is_error: bool) {
-        self.add_message(message.into(), is_error, false);
+        let message = message.into();
+        let shown = self.toasts.iter().position(|toast| {
+            toast.message == message
+                && toast.is_error == is_error
+                && toast.action.is_none()
+                && !toast.in_progress
+        });
+        if let Some(index) = shown {
+            let earlier = self.toasts.remove(index);
+            (self.message_list.messages).retain(|kept| kept.id != earlier.id);
+        }
+        self.add_message(message, is_error, false);
     }
 
     pub(crate) fn add_message(

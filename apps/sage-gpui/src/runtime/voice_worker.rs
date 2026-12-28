@@ -113,6 +113,11 @@ impl VoiceManager {
         Ok((worker, stdout))
     }
 
+    pub(super) fn is_dictating_in(&self, session_id: &str) -> bool {
+        let dictation = lock_or_recover(&self.dictation);
+        (dictation.as_ref()).is_some_and(|active| active.session_id == session_id)
+    }
+
     pub(super) fn take_worker_of(&self, session_id: &str) -> Option<Worker> {
         let mut dictation = lock_or_recover(&self.dictation);
         if dictation

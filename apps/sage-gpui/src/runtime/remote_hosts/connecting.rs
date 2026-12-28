@@ -20,7 +20,7 @@ use tokio::sync::oneshot;
 use uuid::Uuid;
 
 use super::transport::{
-    ActiveRemoteSession, HostTestOutcome, RemoteConnector, lock, to_wire_route,
+    ActiveRemoteSession, ConnectionTry, HostTestOutcome, RemoteConnector, lock, to_wire_route,
 };
 use crate::runtime::{BackendRuntime, RuntimeEvent};
 
@@ -78,14 +78,18 @@ impl BackendRuntime {
             let Some(inner) = hosts.upgrade() else {
                 return;
             };
-            if let Some(state) = lock(&inner.remote_hosts.transient).get_mut(&host_id)
-                && matches!(
-                    state,
+            if let Some(state) = lock(&inner.remote_hosts.transient).get_mut(&host_id) {
+                let shows_steps = match state {
                     HostConnectionState::Connecting { .. }
-                        | HostConnectionState::Bootstrapping { .. }
-                )
-            {
-                *state = HostConnectionState::Bootstrapping { stage };
+                    | HostConnectionState::Bootstrapping { .. } => true,
+                    HostConnectionState::Failed {
+                        error: HostConnectError::HelperInTheWay(_),
+                    } => stage != BootstrapStage::CheckingBinary,
+                    _ => false,
+                };
+                if shows_steps {
+                    *state = HostConnectionState::Bootstrapping { stage };
+                }
             }
             let _ = inner.runtime_events.send(RuntimeEvent::ConnectingStep);
         })
@@ -153,12 +157,22 @@ impl BackendRuntime {
         let hosts = &self.inner.remote_hosts;
         let try_id = Uuid::new_v4();
         let (stop, stopped) = oneshot::channel::<()>();
-        match lock(&hosts.connecting).entry(rec.host_id.clone()) {
-            Entry::Occupied(_) => return Ok(None),
-            Entry::Vacant(entry) => entry.insert((try_id, stop)),
+        let own_try = ConnectionTry {
+            id: try_id,
+            may_ask,
+            _stop: stop,
         };
+        match lock(&hosts.connecting).entry(rec.host_id.clone()) {
+            Entry::Occupied(mut running) if may_ask && !running.get().may_ask => {
+                running.insert(own_try);
+            }
+            Entry::Occupied(_) => return Ok(None),
+            Entry::Vacant(entry) => {
+                entry.insert(own_try);
+            }
+        }
         let finish_try = || match lock(&hosts.connecting).entry(rec.host_id.clone()) {
-            Entry::Occupied(entry) if entry.get().0 == try_id => {
+            Entry::Occupied(entry) if entry.get().id == try_id => {
                 entry.remove();
                 true
             }

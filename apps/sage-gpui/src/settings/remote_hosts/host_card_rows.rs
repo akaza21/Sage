@@ -10,10 +10,11 @@ use sage_remote_transport::session_mux::SessionTraffic;
 use sage_workbench_store::{IdleShutdownPolicy, RemoteHostRecord};
 
 use super::format::ACCESS_MODE_CHOICES;
+use super::ops_prefs::DaemonControl;
 use crate::editor::image_tab::format_byte_size;
 use crate::settings::{SettingsView, ui};
 use crate::theme::{SagePalette, ui_px};
-use crate::ui::words;
+use crate::ui::{confirm_buttons, words};
 
 pub(super) fn render_policies_row(
     idx: usize,
@@ -110,6 +111,7 @@ fn render_switch(
 }
 
 pub(super) fn render_daemon_controls_row(
+    view: &SettingsView,
     idx: usize,
     host_id: &str,
     is_connected: bool,
@@ -119,6 +121,10 @@ pub(super) fn render_daemon_controls_row(
 ) -> AnyElement {
     let (id_status, id_restart, id_stop) =
         (host_id.to_owned(), host_id.to_owned(), host_id.to_owned());
+    let asked = view.remote_hosts.confirm_stop.as_ref();
+    let question = asked
+        .filter(|(id, _)| is_connected && id == host_id)
+        .map(|(_, question)| question.clone());
     h_flex()
         .w_full()
         .min_w_0()
@@ -130,7 +136,7 @@ pub(super) fn render_daemon_controls_row(
             div()
                 .text_size(ui_px(11.5))
                 .text_color(p.text_muted)
-                .child("Sage there"),
+                .child(question.clone().unwrap_or_else(|| "Sage there".into())),
         )
         .child(
             h_flex()
@@ -153,19 +159,39 @@ pub(super) fn render_daemon_controls_row(
                     busy,
                     p,
                     cx.listener(move |this, _, _, cx| {
-                        this.control_host_daemon(id_restart.clone(), true, cx);
+                        this.control_host_daemon(id_restart.clone(), DaemonControl::Restart, cx);
                     }),
                 ))
-                .child(ui::action_button(
-                    format!("remote-host-stop-{idx}"),
-                    "Stop",
-                    IconName::Close,
-                    busy || !is_connected,
-                    p,
-                    cx.listener(move |this, _, _, cx| {
-                        this.control_host_daemon(id_stop.clone(), false, cx);
-                    }),
-                )),
+                .child(if question.is_some() {
+                    let answer = |stops: bool| {
+                        let (view, host_id) = (cx.weak_entity(), id_stop.clone());
+                        move |_: &mut Window, cx: &mut App| {
+                            let _ = view.update(cx, |view, cx| {
+                                view.remote_hosts.confirm_stop = None;
+                                if stops {
+                                    let stop = DaemonControl::StopAnyway;
+                                    view.control_host_daemon(host_id.clone(), stop, cx);
+                                }
+                                cx.notify();
+                            });
+                        }
+                    };
+                    let id = format!("remote-host-stop-anyway-{idx}");
+                    confirm_buttons(&id, "Stop Anyway", p, None, answer(false), answer(true))
+                        .into_any_element()
+                } else {
+                    ui::action_button(
+                        format!("remote-host-stop-{idx}"),
+                        "Stop",
+                        IconName::Close,
+                        busy || !is_connected,
+                        p,
+                        cx.listener(move |this, _, _, cx| {
+                            this.control_host_daemon(id_stop.clone(), DaemonControl::Stop, cx);
+                        }),
+                    )
+                    .into_any_element()
+                }),
         )
         .into_any_element()
 }

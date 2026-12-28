@@ -79,12 +79,18 @@ pub(crate) struct RemoteChatAccess {
     pub(crate) binding_id: Option<String>,
 }
 
+pub(crate) struct ConnectionTry {
+    pub(super) id: Uuid,
+    pub(super) may_ask: bool,
+    pub(super) _stop: oneshot::Sender<()>,
+}
+
 pub(crate) struct RemoteHostClientState {
     pub(crate) client_id: String,
     pub(crate) sessions: Mutex<HashMap<String, Arc<ActiveRemoteSession>>>,
     pub(crate) by_instance: Mutex<HashMap<HostInstanceId, Arc<ActiveRemoteSession>>>,
     pub(crate) transient: Mutex<HashMap<String, HostConnectionState>>,
-    pub(crate) connecting: Mutex<HashMap<String, (Uuid, oneshot::Sender<()>)>>,
+    pub(crate) connecting: Mutex<HashMap<String, ConnectionTry>>,
     pub(crate) root_paths_cache: Mutex<RemoteRootPathsCache>,
     pub(crate) repo_snapshots: Mutex<RemoteRepoSnapshotsCache>,
     pub(crate) repo_generation: AtomicU64,
@@ -274,13 +280,16 @@ impl TransportConnector for RemoteConnector {
             let ordered = RouteSelector
                 .order_routes(&self.routes, last_route.as_ref())
                 .map_err(TransportError::Connect)?;
-            let mut last_err = None;
+            let (mut last_err, mut expired) = (None, None);
             for route in ordered {
                 match dial_route(self, route, true).await {
                     Ok(s) => {
                         self.may_ask_person.store(true, Ordering::Release);
                         *lock(&self.last_route) = Some(s.route.clone());
                         return Ok(s);
+                    }
+                    Err(e @ TransportError::Connect(HostConnectError::AuthExpired)) => {
+                        expired = Some(e);
                     }
                     Err(TransportError::Connect(e)) if e.needs_a_person() => {
                         return Err(TransportError::Connect(e));
@@ -292,7 +301,7 @@ impl TransportConnector for RemoteConnector {
                     Err(e) => last_err = Some(e),
                 }
             }
-            Err(last_err.unwrap_or(TransportError::Closed))
+            Err(expired.or(last_err).unwrap_or(TransportError::Closed))
         })
     }
 

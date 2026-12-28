@@ -1,6 +1,7 @@
 use gpui::Context;
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_core::error::AppResult;
+use sage_domain::harness::HarnessDefinition;
 
 use crate::state::composer::resolve_harness_access_mode;
 use crate::state::{ChatComposerSelection, NEW_THREAD_KEY, WorkbenchState, is_unsent_key};
@@ -71,6 +72,35 @@ impl WorkbenchState {
             self.remember_unpicked(chat_key, mode);
         }
         mode
+    }
+
+    pub fn set_harnesses(&mut self, harnesses: Vec<HarnessDefinition>) {
+        self.harnesses = harnesses;
+        let unpicked = self.access_memory.unpicked.iter();
+        let listed_since: Vec<_> = unpicked
+            .filter_map(|(key, assumed)| {
+                let current = self.chat_selections.get(key)?;
+                let agent = current.harness_id.as_deref()?;
+                let mut harnesses = self.harnesses.iter();
+                let is_listed = harnesses.any(|h| h.id == agent && !h.access_modes.is_empty());
+                let own = self.access_offered_by(agent, None);
+                let is_outdated = is_listed
+                    && own != *assumed
+                    && self.host_id_for_chat(key) == self.active_host_id()
+                    && self.is_access_unpicked(key, current)
+                    && self.new_chat_access(agent).is_none();
+                is_outdated.then(|| (key.clone(), own))
+            })
+            .collect();
+        for (key, own) in listed_since {
+            if let Some(selection) = self.chat_selections.get_mut(&key) {
+                selection.access_mode = Some(own);
+            }
+            if self.active_chat_key() == key {
+                self.selected_access_mode = Some(own);
+            }
+            self.remember_unpicked(&key, own);
+        }
     }
 
     pub fn change_new_chat_access(

@@ -222,7 +222,7 @@ impl CodeDocument {
         }
         if self.is_clean_for_disk_reload() {
             self.disk_stale = false;
-            self.last_disk_stat = outcome.stat;
+            self.last_disk_stat = outcome.stat.filter(|_| self.unreadable.is_none());
             if outcome.fast_unchanged {
                 cx.emit(DocumentEvent::GutterChanged);
                 cx.notify();

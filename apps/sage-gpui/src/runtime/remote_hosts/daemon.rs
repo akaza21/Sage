@@ -8,7 +8,7 @@ use sage_core::error::AppResult;
 use sage_core::time::now_millis;
 use sage_host_protocol::id::HostInstanceId;
 use sage_host_protocol::route::{HostConnectError, HostConnectionState};
-use sage_host_protocol::rpc::{HostRequest, HostResponse, HostStatusResponse};
+use sage_host_protocol::rpc::{HostRequest, HostResponse, HostRpcError, HostStatusResponse};
 use sage_host_runtime::HostBackend as _;
 use sage_remote_transport::session_mux::{RemoteHostSession, SessionConfig};
 use sage_remote_transport::session_wire::TransportConnector;
@@ -95,15 +95,23 @@ impl BackendRuntime {
         host_id: &str,
         req: HostRequest,
     ) -> Result<HostResponse, String> {
+        let answer = self.ask_session(host_id, req).await;
+        answer.map_err(|e| map_rpc_err(e).public_message())
+    }
+
+    async fn ask_session(
+        &self,
+        host_id: &str,
+        req: HostRequest,
+    ) -> Result<HostResponse, HostRpcError> {
         let entry = lock(&self.inner.remote_hosts.sessions)
             .get(host_id)
-            .cloned()
-            .ok_or_else(|| NOT_CONNECTED.to_owned())?;
-        entry
-            .session
-            .call(&self.inner.remote_hosts.client_id, req)
-            .await
-            .map_err(|e| map_rpc_err(e).public_message())
+            .cloned();
+        let entry = entry.ok_or_else(|| HostRpcError::Disconnected {
+            message: NOT_CONNECTED.to_owned(),
+        })?;
+        let client_id = &self.inner.remote_hosts.client_id;
+        entry.session.call(client_id, req).await
     }
 
     pub async fn remote_host_status(&self, host_id: &str) -> Result<HostStatusResponse, String> {
@@ -116,10 +124,19 @@ impl BackendRuntime {
         }
     }
 
-    pub async fn stop_remote_host_daemon(&self, host_id: &str, force: bool) -> Result<(), String> {
-        self.call_session_by_id(host_id, HostRequest::GracefulStop { force })
-            .await?;
-        self.disconnect_remote_host(host_id)
+    /// Answers `false` when Sage there is still in use and was not told to stop anyway.
+    pub async fn stop_remote_host_daemon(
+        &self,
+        host_id: &str,
+        force: bool,
+    ) -> Result<bool, String> {
+        let stop = HostRequest::GracefulStop { force };
+        match self.ask_session(host_id, stop).await {
+            Ok(_) => self.disconnect_remote_host(host_id).map(|()| true),
+            Err(HostRpcError::HostBusy { .. }) if !force => Ok(false),
+            Err(HostRpcError::Conflict { message }) => Err(message),
+            Err(error) => Err(map_rpc_err(error).public_message()),
+        }
     }
 
     pub async fn restart_remote_host_daemon(

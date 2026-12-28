@@ -142,9 +142,7 @@ impl WorkbenchState {
                 .resync_snapshot_for_host(target, active_pid, visible_chats)
                 .await;
             let _ = this.update(cx, |s, cx| {
-                if s.async_refresh.resyncs.remove(&iid) == Some(true) {
-                    s.spawn_remote_resync(iid, cx);
-                }
+                let changed_meanwhile = s.async_refresh.resyncs.remove(&iid) == Some(true);
                 if s.active_host_id() == target {
                     if s.has_remote_project_op_in_flight(target) {
                         s.request_resync_after_remote_project_ops(target);
@@ -170,6 +168,9 @@ impl WorkbenchState {
                             s.bootstrap_loaded = true;
                         }
                     }
+                }
+                if changed_meanwhile {
+                    s.spawn_remote_resync(iid, cx);
                 }
                 cx.notify();
             });
@@ -201,7 +202,7 @@ impl WorkbenchState {
         }
         if self.active_host_id() == target {
             self.bootstrap_error = None;
-            self.harnesses = snap.harnesses;
+            self.set_harnesses(snap.harnesses);
             self.apply_bootstrap_snapshot(snap.bootstrap, None);
             if let Some(repo) = snap.repo_state {
                 if let Some(pid) = self.active_repo_project() {

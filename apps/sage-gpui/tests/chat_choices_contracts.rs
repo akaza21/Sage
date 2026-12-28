@@ -397,7 +397,7 @@ fn full_access_of_one_agent_stays_with_it_after_a_restart_or_a_move(cx: &mut Tes
     settings.set_new_chat_access("codex", FullAccess).unwrap();
     let access = |s: &WorkbenchState, chat: &str| s.effective_access_mode_for(chat, false);
     let state = workbench(rt, cx);
-    let [unpicked, picked] = state.update(cx, |s, cx| {
+    let [unpicked, picked, empty] = state.update(cx, |s, cx| {
         let chats = [(); 2].map(|()| {
             let chat = s.create_chat_in_project(pid, cx).unwrap();
             s.set_composer_draft(&chat, "unsent".into(), cx);
@@ -407,14 +407,21 @@ fn full_access_of_one_agent_stays_with_it_after_a_restart_or_a_move(cx: &mut Tes
         s.select_harness_for_chat(NEW_THREAD_KEY, "codex".into(), cx);
         s.set_composer_draft(NEW_THREAD_KEY, "unsent".into(), cx);
         s.select_access_mode_for_chat(&chats[1], Some(FullAccess), cx);
+        let empty = s.create_chat_in_project(pid, cx).unwrap();
+        s.harnesses = agents(rt);
+        for agent in ["pi", "codex"] {
+            s.select_harness_for_chat(&empty, agent.into(), cx);
+        }
         s.save_unsent_work_now();
-        chats
+        let [unpicked, picked] = chats;
+        [unpicked, picked, empty]
     });
     cx.run_until_parked();
     let reopened = workbench(rt, cx);
     reopened.update(cx, |s, cx| {
         for (chat, on_pi) in [
             (unpicked.as_str(), ReadOnly),
+            (empty.as_str(), ReadOnly),
             (NEW_THREAD_KEY, ReadOnly),
             (picked.as_str(), FullAccess),
         ] {
@@ -463,6 +470,32 @@ fn full_access_of_one_agent_stays_with_it_after_a_restart_or_a_move(cx: &mut Tes
         settings.set_new_chat_access("pi", FullAccess).unwrap();
         let kept = attach_with_a_file(s, true);
         assert_eq!(kept, Ask, "picked, though it was the default");
+    });
+}
+
+#[gpui::test]
+fn an_agent_that_lists_its_levels_late_starts_with_its_own_default(cx: &mut TestAppContext) {
+    let at = ProjectWithChat::new();
+    let (rt, pid) = (&at.runtime, &at.project.id);
+    let state = workbench(rt, cx);
+    state.update(cx, |s, cx| {
+        let chats = [(); 2].map(|()| s.create_chat_in_project(pid, cx).unwrap());
+        let access = |s: &WorkbenchState| {
+            (chats.each_ref()).map(|chat| s.effective_access_mode_for(chat, false))
+        };
+        s.harnesses = agents(rt);
+        let mut listed = s.harnesses.iter_mut();
+        let claude = listed.find(|h| h.id == "claude-code").unwrap();
+        claude.access_modes.clear();
+        for chat in &chats {
+            s.select_harness_for_chat(chat, "codex".into(), cx);
+            s.select_harness_for_chat(chat, "claude-code".into(), cx);
+        }
+        s.select_access_mode_for_chat(&chats[1], Some(Plan), cx);
+        assert_eq!(access(s), [ReadOnly, Plan]);
+
+        s.set_harnesses(agents(rt));
+        assert_eq!(access(s), [Auto, Plan], "only a picked level stays");
     });
 }
 

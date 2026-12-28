@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use gpui::{AppContext as _, Modifiers, TestAppContext, px, size};
+use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, px, size};
 use repeated_reads::{the_read, whole_answer};
 use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
 use sage_acp_protocol::contract::{
@@ -62,6 +62,7 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use sage_gpui::runtime::{BackendEvent, BackendRuntime, RuntimeEvent};
+use sage_gpui::settings::SettingsView;
 use sage_gpui::shell::{WorkbenchView, register_keybindings};
 use sage_gpui::state::{
     Comparison, EditorRailTab, MessageAction, NEW_THREAD_KEY, PendingSendTurn, PermissionTarget,
@@ -679,6 +680,12 @@ impl TransportConnector for MockRemoteConnector {
                                 HostRequest::ListOpenRequests => {
                                     Ok(HostResponse::OpenRequests(vec![]))
                                 }
+                                HostRequest::GracefulStop { force: false } => {
+                                    Err(HostRpcError::HostBusy {
+                                        message: "in use".into(),
+                                    })
+                                }
+                                HostRequest::GracefulStop { force: true } => Ok(HostResponse::Ack),
                                 other => match &engine {
                                     Some(engine) => engine.dispatch("this-computer", other).await,
                                     None => Ok(HostResponse::Ack),
@@ -1857,6 +1864,34 @@ fn an_agent_there_is_signed_in_with_the_browser_here(cx: &mut TestAppContext) {
     assert_eq!(copied.as_deref(), Some("ABCD-12345"));
     fs::write(dir.join("codex.done"), "").unwrap();
     wait_for(vcx, &state, "it closes by itself", is_closed);
+}
+
+#[gpui::test]
+fn stopping_a_host_in_use_asks_first(cx: &mut TestAppContext) {
+    cx.background_executor.allow_parking();
+    cx.update(gpui_component::init);
+    let computers = two_computers(&[]);
+    let host = HostId::Remote(computers.iid);
+    let state = cx.new(|_| WorkbenchState::new(computers.rt.clone()));
+    let (view, vcx) = cx.add_window_view(|window, cx| SettingsView::new(state.clone(), window, cx));
+    view.update(vcx, |view, cx| {
+        view.select_section_for_test(SettingsSection::RemoteHosts, cx);
+    });
+    vcx.run_until_parked();
+    let click = |vcx: &mut VisualTestContext, selector: &'static str| {
+        let button = vcx.debug_bounds(selector).expect(selector);
+        vcx.simulate_click(button.center(), gpui::Modifiers::none());
+    };
+    click(vcx, "remote-host-stop-0");
+    let give_up = std::time::Instant::now() + Duration::from_secs(30);
+    while vcx.debug_bounds("remote-host-stop-anyway-0-ok").is_none() {
+        assert!(std::time::Instant::now() < give_up);
+        let_time_pass(vcx);
+    }
+    assert!(state.read_with(vcx, |s, _| s.is_host_connected(&host)));
+    click(vcx, "remote-host-stop-anyway-0-ok");
+    let is_stopped = |s: &WorkbenchState| !s.is_host_connected(&host);
+    wait_for(vcx, &state, "Sage there stops", is_stopped);
 }
 
 struct FailsLater(MockRemoteConnector, AtomicUsize, fn() -> TransportError);

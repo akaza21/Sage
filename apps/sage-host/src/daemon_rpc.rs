@@ -85,7 +85,7 @@ pub(crate) async fn dispatch_rpc_request(
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if map.len() >= MAX_IN_FLIGHT_RPCS {
-            Some(HostRpcError::CapacityExceeded {
+            Some(HostRpcError::HostBusy {
                 message: format!("max {MAX_IN_FLIGHT_RPCS} in-flight RPCs exceeded"),
             })
         } else if map.contains_key(&req_id) {
@@ -373,10 +373,9 @@ async fn execute_daemon_rpc(
         HostRequest::GracefulStop { force } => {
             if !state.try_begin_shutdown(force, 1) {
                 return (
-                    Err(HostRpcError::Conflict {
-                        message:
-                            "active clients, turns, or terminals remain; pass force=true to stop"
-                                .into(),
+                    Err(HostRpcError::HostBusy {
+                        message: "an app is connected, an agent is working or a terminal is open"
+                            .into(),
                     }),
                     None,
                 );

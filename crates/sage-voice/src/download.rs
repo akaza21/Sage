@@ -71,7 +71,7 @@ fn download_artifacts(
         transfer.completed += spec.expected_bytes;
     }
 
-    let _ = fs::remove_dir_all(paths.temp_dir());
+    let _ = remove_parts(paths, model);
     on_progress(VoiceDownloadProgress {
         stage: "ready".into(),
         bytes_downloaded: total_bytes,
@@ -84,13 +84,32 @@ fn download_artifacts(
 
 pub fn delete_model(paths: &VoicePaths, model: &VoiceModel) -> io::Result<()> {
     remove_folder(&paths.model_dir(model))?;
-    remove_folder(&paths.temp_dir())?;
+    remove_parts(paths, model)?;
     delete_unused_engine(paths)
+}
+
+fn remove_parts(paths: &VoicePaths, model: &VoiceModel) -> io::Result<()> {
+    let others = VOICE_MODELS.iter().filter(|other| *other != model);
+    let kept: Vec<_> = others
+        .flat_map(|other| other.files)
+        .map(|file| paths.part_path(file))
+        .filter(|part| part.exists())
+        .collect();
+    if kept.is_empty() {
+        return remove_folder(&paths.temp_dir());
+    }
+    for entry in fs::read_dir(paths.temp_dir())? {
+        let part = entry?.path();
+        if !kept.contains(&part) {
+            fs::remove_file(part)?;
+        }
+    }
+    Ok(())
 }
 
 pub fn delete_unused_engine(paths: &VoicePaths) -> io::Result<()> {
     let mut models = VOICE_MODELS.iter();
-    if paths.has_shared_folder() || models.any(|model| paths.model_dir(model).exists()) {
+    if paths.has_shared_folder() || models.any(|model| paths.has_model_files(model)) {
         return Ok(());
     }
     remove_folder(&paths.runtime_dir())

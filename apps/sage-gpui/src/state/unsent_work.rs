@@ -254,6 +254,7 @@ impl WorkbenchState {
     fn unsent_parts(&self) -> Vec<(Key, Part<'_>)> {
         let sends = &self.async_refresh.unsent.sending;
         let waiting = &self.async_refresh.unsent.waiting_for_computer;
+        let unpicked = &self.access_memory.unpicked;
         let chats: HashSet<&String> = self
             .composer_drafts
             .keys()
@@ -262,6 +263,7 @@ impl WorkbenchState {
             .chain(self.composer_context_chips.keys())
             .chain(self.queued_prompts.keys())
             .chain(sends.keys())
+            .chain(unpicked.keys().filter(|chat| !is_unsent_key(chat)))
             .collect();
         let mut parts = self.typed_commit_messages();
         let mut sent_ids = HashSet::new();
@@ -318,7 +320,8 @@ impl WorkbenchState {
             } else {
                 self.unsent_agent_body(chat)
             };
-            if parts.len() > first
+            let is_written = parts.len() > first;
+            if (is_written || !is_unsent_key(chat) && unpicked.contains_key(chat))
                 && let Some(target) = target
             {
                 parts.push((
@@ -326,9 +329,7 @@ impl WorkbenchState {
                     Part::Text(target.into()),
                 ));
             }
-            if parts.len() > first
-                && let Some(error) = self.last_send_errors.get(chat)
-            {
+            if is_written && let Some(error) = self.last_send_errors.get(chat) {
                 let part = (saved_chat.clone(), SEND_ERROR.to_owned());
                 parts.push((part, Part::Text(error.into())));
             }
