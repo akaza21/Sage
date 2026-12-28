@@ -15,6 +15,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A Windows computer can be the remote computer over SSH. Sage puts its helper there itself, agents keep running when the connection ends, and the folder picker shows the drives.
 - The desktop packages contain the helper for remote computers with Linux and macOS (Intel and ARM) and Windows (Intel).
 - When the Sage app is open on the remote computer, or another version of Sage is in use there, the computer's row says so, and Sage connects by itself soon after that ends.
+- For a Windows computer over SSH, Sage says that Antigravity cannot use its sign-in there, instead of offering a sign-in that cannot help. The form for a remote computer warns about administrator accounts on Windows.
 - The Editor follows the files and Git changes of a remote computer again after Disconnect and Connect in Settings, and after a restart of Sage there.
 - A terminal on a remote computer shows that it has ended when its shell is gone, also after Disconnect or after Sage was replaced there.
 - Ways to connect to a remote computer that need a person work: Sage asks for the password, the passphrase of a key, or a verification code in its own window, and never writes them to disk.

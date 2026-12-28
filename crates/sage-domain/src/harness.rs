@@ -131,6 +131,7 @@ pub enum HarnessUnavailableReason {
     /// speaks; updating it fixes this.
     VersionTooOld,
     CandidateInvalid,
+    SignInClosedToSsh,
     CapabilityProjectionUnavailable,
     NoNativeAcpEndpoint,
     AcpProbeUncharacterised,
@@ -138,6 +139,8 @@ pub enum HarnessUnavailableReason {
     /// entry keeps that Chat's display identity and is not a harness here.
     BindingMissing,
 }
+
+pub const SIGN_IN_CLOSED_TO_SSH: &str = "Windows does not open this agent's sign-in over SSH, and signing in again does not change that. Use another agent on this computer.";
 
 /// Brand identity is curated install metadata, never inferred from a name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
