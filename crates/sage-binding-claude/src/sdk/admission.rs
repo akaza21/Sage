@@ -11,7 +11,7 @@ use sage_acp_core::InstalledHarness;
 use sage_acp_core::{
     AdapterRuntimeError, Admission, ArtifactExpectation, BoundedEnvironment, BoundedOsArgs,
     LaunchSpec, ReleaseVersion, contained_launch_spec, digest_from_hex, digest_identity, hex,
-    inherited_environment, set_variable,
+    inherited_environment, runs_as_root, set_variable,
 };
 use sage_domain::harness::{HarnessCharacterisation, HarnessUnavailableReason};
 
@@ -22,7 +22,7 @@ pub const CLAUDE_SDK_BINDING_ID: &str = "claude-code-sdk";
 pub(crate) const CLAUDE_CODE_VERSION: &str = "2.1.319";
 const BINDING_DIGEST_DOMAIN: &[u8] = b"sage:claude-code-sdk:v1:";
 
-pub(super) const SDK_ARGS: [&str; 13] = [
+const SDK_ARGS: [&str; 12] = [
     "--output-format",
     "stream-json",
     "--input-format",
@@ -33,10 +33,26 @@ pub(super) const SDK_ARGS: [&str; 13] = [
     "stdio",
     "--permission-mode",
     "default",
-    "--allow-dangerously-skip-permissions",
     "--setting-sources",
     "user,project,local",
 ];
+const FULL_ACCESS_ARG: &str = "--allow-dangerously-skip-permissions";
+#[cfg(unix)]
+const NPM_PROGRAM: &str = "@anthropic-ai/claude-code/bin/claude.exe";
+
+pub(super) fn sdk_args(full_access: bool) -> impl Iterator<Item = &'static str> {
+    SDK_ARGS
+        .into_iter()
+        .chain(full_access.then_some(FULL_ACCESS_ARG))
+}
+
+/// Claude Code exits at once when root passes `FULL_ACCESS_ARG` outside a sandbox it knows.
+pub(super) fn allows_full_access(root: bool, environment: &[(OsString, OsString)]) -> bool {
+    !root
+        || environment.iter().any(|(name, value)| {
+            (name == "IS_SANDBOX" || name == "CLAUDE_CODE_BUBBLEWRAP") && value == "1"
+        })
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ClaudeSdkAdmissionUnavailable {
@@ -113,6 +129,7 @@ impl AdmittedClaudeSdkBinding {
         #[cfg(unix)]
         if executable.file_name() != installed.executable.file_name()
             && executable.file_name().and_then(std::ffi::OsStr::to_str) != Some(version.as_str())
+            && !executable.ends_with(NPM_PROGRAM)
         {
             return Err(ClaudeSdkAdmissionUnavailable::Drift);
         }
@@ -210,7 +227,10 @@ impl AdmittedClaudeSdkBinding {
         );
         let mut environment = self.session_launch_environment();
         let config = super::fork::config_directory(&environment);
-        let mut args = session.args(config.as_deref())?;
+        let mut args: Vec<OsString> = sdk_args(allows_full_access(runs_as_root(), &environment))
+            .map(OsString::from)
+            .collect();
+        args.extend(session.args(config.as_deref())?);
         if let Some(mcp_json) = mcp.claude_config().map_err(unavailable)? {
             args.extend(["--mcp-config".into(), OsString::from(mcp_json)]);
             if let Some(allowed) = mcp.claude_artifact_allowed_tools() {
@@ -357,6 +377,58 @@ mod tests {
             assert_eq!(found, expected, "{version}");
             let runs = expected != Uncharacterised;
             assert_eq!(found.runs_tested_features(), runs, "{version}");
+        }
+    }
+
+    #[test]
+    fn root_gets_no_full_access_outside_a_sandbox() {
+        let set = |name: &str, value: &str| vec![(name.into(), value.into())];
+        for (root, environment, offered) in [
+            (false, vec![], true),
+            (true, vec![], false),
+            (true, set("IS_SANDBOX", "1"), true),
+            (true, set("IS_SANDBOX", "0"), false),
+            (true, set("CLAUDE_CODE_BUBBLEWRAP", "1"), true),
+        ] {
+            let full_access = allows_full_access(root, &environment);
+            assert_eq!(full_access, offered, "{root} {environment:?}");
+            assert_eq!(
+                sdk_args(full_access).any(|arg| arg == FULL_ACCESS_ARG),
+                offered
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_npm_program_is_admitted_and_a_foreign_target_is_not() {
+        for (target, unavailable) in [
+            (
+                "lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe",
+                None,
+            ),
+            (
+                "lib/node_modules/@anthropic-ai/claude-code/bin/other",
+                Some(ClaudeSdkAdmissionUnavailable::Drift),
+            ),
+            (
+                "lib/node_modules/other/bin/claude.exe",
+                Some(ClaudeSdkAdmissionUnavailable::Drift),
+            ),
+        ] {
+            let home = sage_test_support::temp_dir::TestTempDir::new("claude-npm");
+            let program = home.path().join(target);
+            std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+            std::fs::write(&program, "program").unwrap();
+            let launcher = home.path().join("claude");
+            std::os::unix::fs::symlink(&program, &launcher).unwrap();
+            let registration = ClaudeSdkBindingRegistration::startup();
+            registration.apply_discovery(Some(&InstalledHarness {
+                id: "claude-code",
+                executable: launcher,
+                version: Some(CLAUDE_CODE_VERSION.into()),
+            }));
+            assert_eq!(registration.unavailable(), unavailable, "{target}");
         }
     }
 

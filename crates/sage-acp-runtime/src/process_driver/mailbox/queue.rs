@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use sage_acp_core::{QueueError, ReservedQueue};
 
 use super::{ControlMessage, MailboxError};
@@ -48,6 +50,19 @@ impl super::DriverMailbox {
                 _ => false,
             })
             .then_some(chunks)
+    }
+
+    pub(in crate::process_driver) fn wait_for_handoff_stdout(&self, patience: Duration) -> bool {
+        let (state, _) = self
+            .ready
+            .wait_timeout_while(self.lock(), patience, |state| {
+                !state.terminal_queued && !state.closed && state.queue.all_items_match(|_| false)
+            })
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        matches!(
+            state.queue.data_front(),
+            Some(ControlMessage::StdoutChunk(_))
+        )
     }
 
     pub(in crate::process_driver) fn pop_handoff_stdout(&self) -> Option<Vec<u8>> {
