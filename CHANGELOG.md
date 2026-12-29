@@ -154,6 +154,11 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A subagent of Antigravity counts as working until the turn ends, and its tab shows the commands that it asks permission for. Before, it was shown as done as soon as it started.
 - The last word before Antigravity waits for a subagent is shown at once.
 - Changes shows line numbers for a chat's edit when another chat wrote next to it.
+- A command's card counts only the lines that the command changed, also when another chat edits the same file while it runs. Before, that chat's lines could count for both.
+- The old line numbers of a chat's second edit in a file count from before all its edits.
+- The Overview and Changes of a long chat keep what its earlier turns did after you switch to another computer and back, and when a remote host connects.
+- A subagent that finished after its turn stays "Completed" when Sage reads the earlier turns of a long chat again. Before, it could show as "Unknown".
+- The notice that the agent stopped because of Read-only goes by the access of that turn. Before, changing the access afterwards could show or hide it wrongly.
 - Choosing "Default model" in a running chat goes back to the model the agent started with. A chat that no longer knows it says so and keeps its model, instead of showing one model and using another.
 - A picture in an answer is shown when its file is in the project. Its name stands beside it as a link. A picture from the web is not loaded, only linked.
 - When an agent stops because Read-only allowed nothing it tried, the chat says so.
@@ -171,7 +176,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A long plan or command whose end you have read once can be answered also after the card changes its size.
 - A message sent just as the agent starts by itself goes into the turn that began. Before, it could be refused.
 - The browsing history in Settings is up to date each time you open it, and lists pages that a link opened in a new tab.
-- Browser tabs in a narrow side pane show their titles. `Pin web app` and `Close tab` appear over the title while the pointer is on the tab. The speaker and `Unpin web app` stand before the title, so each button can be clicked.
+- Browser tabs in a narrow side pane show their titles. `Pin web app` and `Close tab` appear over the title while the pointer is on the tab. The speaker and `Unpin web app` stand before the title, so each button can be clicked. The tab in use stays in view when it gets wider.
 - `Open browser` on the Apps page opens a browser tab.
 - Shortcuts such as `Ctrl+Q` work while the keyboard is in a terminal whose shell has ended. Before, that terminal kept them and nothing happened.
 - Overview shows how many files were changed by commands in full, in the `Files` row.
@@ -339,6 +344,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A large file in the Editor uses less of the processor while nobody types.
 - The caret stops blinking, and stays visible, after five seconds without typing or moving it. So a large file no longer keeps the processor busy at rest while a screen reader or a similar tool is on.
 - The suggestion list shows no empty box beside it when a suggestion has no description, and its selected row is clear in dark and light.
+- In Auto, a language server that you stop right after it started stays stopped. Before, an open file could start it again.
 - Removing a language server in Settings > Editor > Languages no longer freezes the window while the server stops.
 - After a language server failed to start, the Editor offers to start it again. It offers to install it only when the program is missing or unusable. A project whose Rust toolchain has no rust-analyzer is told so when a Rust file opens, not only at the start.
 - Installing a language server from the Editor's status bar shows how far it is, can be cancelled, and says why when it fails. `Cancel Install` no longer waits for GitHub's first answer.

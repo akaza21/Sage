@@ -120,6 +120,7 @@ fn page(state: T, items: Vec<ItemProjection>) -> AcpChatPage {
         attached_context: vec![],
         session_action: None,
         command: None,
+        access_mode: None,
         id: SageTurnId::parse("t1").unwrap(),
         session_id: sid.clone(),
         runtime_epoch: ep1(),

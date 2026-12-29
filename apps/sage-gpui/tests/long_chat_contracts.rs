@@ -35,6 +35,7 @@ fn turn(number: usize) -> TurnProjection {
         attached_context: Vec::new(),
         session_action: None,
         command: None,
+        access_mode: None,
         id: SageTurnId::parse(format!("turn-{number}")).unwrap(),
         session_id: SageAgentSessionId::parse("session").unwrap(),
         runtime_epoch: RuntimeEpoch::new(1).unwrap(),

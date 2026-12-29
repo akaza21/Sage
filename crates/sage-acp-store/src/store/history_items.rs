@@ -270,6 +270,7 @@ fn project_turn(
         attached_context: prompt.attached_context,
         session_action: prompt.session_action,
         command: prompt.command,
+        access_mode: None,
         id: parse(row.id.clone(), SageTurnId::parse, "turn id")?,
         session_id: parse(
             row.session_id.clone(),

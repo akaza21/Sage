@@ -12,9 +12,8 @@ use crate::ui::{KeyboardStop as _, Labeled as _, tinted_icon};
 
 const EDGE: f32 = 7.0;
 pub(super) const BESIDE_CLOSE: f32 = EDGE + 16.0;
-const MIN_WIDTH: f32 = 56.0;
+const MIN_WIDTH: f32 = 84.0;
 const ROOM_FOR_A_BUTTON: f32 = 24.0;
-const ROOM_BESIDE_BUTTONS: f32 = 28.0;
 
 pub(super) fn tab_pill_shell(
     tag: &str,
@@ -24,10 +23,7 @@ pub(super) fn tab_pill_shell(
     p: &SagePalette,
 ) -> Stateful<Div> {
     let selector = tag.to_owned();
-    let min_width = match standing_buttons {
-        0 => MIN_WIDTH,
-        count => MIN_WIDTH + ROOM_BESIDE_BUTTONS + ROOM_FOR_A_BUTTON * count as f32,
-    };
+    let min_width = MIN_WIDTH + ROOM_FOR_A_BUTTON * standing_buttons as f32;
     h_flex()
         .id(SharedString::from(tag.to_owned()))
         .debug_selector(move || selector.clone())

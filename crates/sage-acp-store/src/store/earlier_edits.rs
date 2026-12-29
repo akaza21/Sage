@@ -5,6 +5,7 @@ use sage_db::database::Database;
 use super::{
     StoreError,
     chat_fork::{forked_from, history_boundary},
+    child_transcript::project_settled_children,
     history::{load_project_roots, load_turn_rows},
     history_cursor::Boundary,
     projection_decode::file_change_enrich::enrich_file_change_presentations,
@@ -86,6 +87,9 @@ fn turn_edits(
 ) -> Result<Vec<ItemProjection>, StoreError> {
     let mut items = connection.prepare_cached(&turn_items_sql(WORK_ITEMS))?;
     let mut items = readable_items(items.query(turn)?, roots, |_| true, usize::MAX)?;
+    for item in &mut items {
+        project_settled_children(connection, item)?;
+    }
     enrich_file_change_presentations(&mut items, &[]);
     Ok(items)
 }
