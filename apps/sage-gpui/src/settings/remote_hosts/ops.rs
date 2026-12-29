@@ -2,7 +2,7 @@
 
 use gpui::Context;
 use sage_host_protocol::id::HostInstanceId;
-use sage_host_protocol::route::HostConnectError;
+use sage_host_protocol::route::{HostConnectError, HostConnectionState};
 use sage_remote_transport::ssh_config::DiscoveredSshHost;
 use sage_workbench_store::RemoteHostRecord;
 
@@ -202,8 +202,11 @@ impl SettingsView {
                     }
                     Ok(None) | Err(HostConnectError::SignInCancelled) => {}
                     Err(err) => {
-                        let words = friendly_connect_error(&display_name, &err.to_string());
-                        toast(&view.state, words, true, cx);
+                        let state = rt.host_connection_state(&host_id);
+                        if !matches!(state, HostConnectionState::Failed { .. }) {
+                            let words = friendly_connect_error(&display_name, &err.to_string());
+                            toast(&view.state, words, true, cx);
+                        }
                     }
                 }
                 view.reload_remote_hosts_snapshot(cx);

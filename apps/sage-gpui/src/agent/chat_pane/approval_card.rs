@@ -110,7 +110,7 @@ pub(super) fn render_request_card(
     let skip = deny_button(
         format!("perm-skip-{slot_tag}"),
         "Skip",
-        state,
+        pane,
         &offer,
         palette,
     );

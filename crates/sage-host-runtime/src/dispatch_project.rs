@@ -5,20 +5,20 @@ use std::time::{Duration, Instant};
 
 use sage_acp_protocol::contract::{SageChatId, SageProjectId, SageTurnId};
 use sage_core::error::{AppError, AppResult};
-use sage_domain::repository::FileChange;
 use sage_host_protocol::rpc::{HostRpcError, ProjectOp, SessionOpResponse};
 use sage_workbench_store::{
     EditorBufferStore as _, ProjectChatSearchRequest, SearchedTexts, search_project_chats,
 };
 
 use crate::acp_session::invalid_request;
-use crate::edited_files::{EditedFiles, EditedLines};
+use crate::edited_files::{EarlierWork, EditedFiles, EditedLines, edited_files_in_turns};
 use crate::git_wire_repository::sent;
 use crate::local_engine::{LocalHostEngine, map_app_error};
 
 const MAX_CHAT_SEARCH: Duration = Duration::from_secs(2);
 const MAX_EDITS: usize = 200;
 const MAX_EARLIER_FILES: usize = 2000;
+const MAX_EARLIER_SUBAGENTS: usize = 500;
 
 fn chat_ids(project_id: &str, chat_id: &str) -> AppResult<(SageProjectId, SageChatId)> {
     let project = SageProjectId::parse(project_id).map_err(invalid_request)?;
@@ -71,10 +71,10 @@ impl LocalHostEngine {
                 chat_id,
                 turn_id,
                 resource,
-                has_git_diff,
+                git,
             } => {
                 let turn = (chat_id, turn_id);
-                answer(self.saved_chat_diff(&project_id, &turn, &resource, has_git_diff))
+                answer(self.saved_chat_diff(&project_id, &turn, &resource, git))
             }
             ProjectOp::UncommittedAgentEdits {
                 project_id,
@@ -94,9 +94,10 @@ impl LocalHostEngine {
                     let oldest = SageTurnId::parse(&oldest_turn).map_err(invalid_request)?;
                     let in_oldest = self.edits_in_turn(&project, &oldest)?;
                     let before = self.edits_before(&project, &chat, &oldest)?;
-                    let bounded = |mut files: Vec<FileChange>| {
-                        files.truncate(MAX_EARLIER_FILES);
-                        files
+                    let bounded = |mut work: EarlierWork| {
+                        work.files.truncate(MAX_EARLIER_FILES);
+                        work.subagents.truncate(MAX_EARLIER_SUBAGENTS);
+                        work
                     };
                     Ok((bounded(in_oldest), bounded(before)))
                 };
@@ -147,11 +148,13 @@ impl LocalHostEngine {
         &self,
         project: &SageProjectId,
         turn: &SageTurnId,
-    ) -> AppResult<Vec<FileChange>> {
+    ) -> AppResult<EarlierWork> {
         let items = sage_acp_store::load_oldest_turn_edits(self.database(), project, turn);
-        let mut edited = EditedFiles::default();
-        edited.add_turn(&items.map_err(invalid_request)?);
-        Ok(edited.into_changes())
+        let items = items.map_err(invalid_request)?;
+        let mut work = EarlierWork::default();
+        work.add_subagents(&items);
+        work.files = edited_files_in_turns([items.as_slice()]);
+        Ok(work)
     }
 
     pub fn edits_before(
@@ -159,11 +162,15 @@ impl LocalHostEngine {
         project: &SageProjectId,
         chat: &SageChatId,
         turn: &SageTurnId,
-    ) -> AppResult<Vec<FileChange>> {
-        let mut edited = EditedFiles::default();
-        let add = |items: &[_]| edited.add_turn(items);
+    ) -> AppResult<EarlierWork> {
+        let (mut edited, mut work) = (EditedFiles::default(), EarlierWork::default());
+        let add = |items: &[_]| {
+            edited.add_turn(items);
+            work.add_subagents(items);
+        };
         sage_acp_store::visit_edits_before(self.database(), (project, chat), turn, add)
             .map_err(invalid_request)?;
-        Ok(edited.into_changes())
+        work.files = edited.into_changes();
+        Ok(work)
     }
 }

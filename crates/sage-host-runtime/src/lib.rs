@@ -65,7 +65,7 @@ mod workspace_extra;
 mod workspace_replace;
 mod workspace_unsaved;
 
-pub use acp_edits::has_changes;
+pub use acp_edits::git_shows;
 pub use acp_ops::{ChatTurn, SendPromptRequest, SteerTurnRequest, diff_line};
 pub use acp_prompts::{build_command_prompt, build_goal_command_prompt};
 pub use acp_session::{

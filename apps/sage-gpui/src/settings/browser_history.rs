@@ -189,7 +189,6 @@ impl SettingsView {
                 crate::browser::flush_dropped_favicons(cx);
                 this.browser_data.history_loading = false;
                 this.browser_data.history_delay.reset();
-                this.browser_data.history_loaded = true;
                 match page {
                     Ok(page) => {
                         this.browser_data.history_groups = group_same_day_visits(&page.visits);

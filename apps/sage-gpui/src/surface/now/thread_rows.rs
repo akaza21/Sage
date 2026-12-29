@@ -53,7 +53,7 @@ fn status_tile(thread: &ThreadRow, size: f32, palette: &SagePalette) -> impl Int
     let tint = match thread.status {
         Status::Running => palette.accent,
         Status::Failed => palette.danger,
-        Status::Interrupted => palette.text_muted,
+        Status::Interrupted | Status::Waiting => palette.text_muted,
         _ => palette.success,
     };
     h_flex()
@@ -118,8 +118,10 @@ fn thread_row(
         format!("{meta} · {}", thread.line)
     };
     let (hover, focus) = (palette.row_hover, palette.accent);
+    let id = SharedString::from(format!("now-row-{}", thread.id));
     let row = h_flex()
-        .id(SharedString::from(format!("now-row-{}", thread.id)))
+        .id(id.clone())
+        .debug_selector(move || id.to_string())
         .h(px(63.0))
         .flex_shrink_0()
         .pl(px(6.0))

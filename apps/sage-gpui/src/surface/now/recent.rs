@@ -29,6 +29,11 @@ pub(super) fn is_during(at: i64, (left_at, back_at): (i64, i64)) -> bool {
     left_at < at && at <= back_at
 }
 
+pub(super) fn is_out_of_reach(s: &WorkbenchState, thread_id: &str) -> bool {
+    let row = s.thread_of_chat(thread_id);
+    row.is_some_and(|row| s.is_out_of_reach(row))
+}
+
 pub(super) fn recent_threads(
     s: &WorkbenchState,
     shown: HostFilter,
@@ -70,7 +75,7 @@ pub(super) fn recent_threads(
         })
         .collect();
     let older = listed.into_values().map(|row| (rank(row), row));
-    let older = older.filter(|(rank, _)| *rank < 2);
+    let older = older.filter(|(rank, row)| *rank < 2 || s.is_out_of_reach(row));
     threads.extend(older.map(|(rank, row)| {
         let thread = &row.thread;
         let chat = AgentRailChat {

@@ -43,7 +43,9 @@ impl Shown {
             words_without_status: (state.thread_of_chat(chat_id))
                 .map_or("Not started", |row| state.words_without_status(row)),
             agent: thread_agent(state, thread),
-            result: result.map(|result| first_line(&result.text).into()),
+            result: result
+                .map(|result| first_line(&result.text).into())
+                .filter(|line: &SharedString| !line.is_empty()),
             failed: result.is_some_and(|result| result.failed),
         }
     }

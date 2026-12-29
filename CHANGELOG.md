@@ -139,15 +139,19 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Remote hosts: after a second short cut of the connection Sage tries again at once. Sending, answering a question and `Stop` also try at once. Before, it could wait for over a minute.
 - Remote hosts: `Retry` in a chat connects its host, and asks for the password when one is needed. Before, it did nothing.
 - Remote hosts: the password question of `Test Connection` takes what you type without a click first.
-- Remote hosts: a running thread no longer shows as "Not started" while its host reconnects, and Now names the project of a thread whose host is not connected.
+- Remote hosts: a running thread no longer shows as "Not started" while its host reconnects, and after a restart Now lists the threads of a host that is not connected, with their project.
+- Remote hosts: when the chosen host can't be reached, Now still shows your threads below the message. A host without threads no longer hides the search field and dims Agent and Editor.
+- "Move to project" in the menu of a thread no longer lists a project whose worktree was deleted.
 - Remote hosts: text for a new thread on a host is not started on this computer after a restart. The message box says which host it was meant for.
 - Remote hosts: a terminal that you close while its host is not connected ends there once the host is back.
-- Settings > Remote Hosts: `Test` shows its result on the host's card, and notices in Settings sit at the bottom of the window. Before, they covered the buttons of the host.
+- Settings > Remote Hosts: `Test` shows its result on the host's card, and notices in Settings sit at the bottom of the window. Before, they covered the buttons of the host. A failed `Connect` shows its reason only on the card.
 - When Git refuses the name of a new branch, the menu of the chat box stays open with the name and the reason. Before, it closed, and what you typed next could start a thread.
 - Search in Settings finds the settings by the names on the pages, such as "Reduce motion" and "Conversation width".
 - A chat whose folder was deleted says so, and what you can do. The refusal to delete a worktree names the chat as the lists do.
+- `This turn` shows only the lines that the turn changed when an earlier turn made the file and it isn't committed yet. Before, it showed the whole file as new.
+- "Subagents" in the Overview also counts those of a long chat's earlier turns. Before, the number went down as the chat went on.
 - "This chat" in Changes and Overview counts what the chat left in each file, also after a commit and after several edits of one file. A file it made is marked as added, one it deleted or renamed as deleted, and one it made and deleted again is not listed.
-- A subagent of Antigravity counts as working until the turn ends, and its tab shows its commands. Before, it was shown as done as soon as it started.
+- A subagent of Antigravity counts as working until the turn ends, and its tab shows the commands that it asks permission for. Before, it was shown as done as soon as it started.
 - The last word before Antigravity waits for a subagent is shown at once.
 - Changes shows line numbers for a chat's edit when another chat wrote next to it.
 - Choosing "Default model" in a running chat goes back to the model the agent started with. A chat that no longer knows it says so and keeps its model, instead of showing one model and using another.
@@ -165,6 +169,12 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A worktree deleted in Sage stays out of the project lists after a restart. When you make it again in the same folder, it is listed again.
 - `Tab` and new lines in the Editor use the indentation that the file already has. The setting counts for files without any.
 - A long plan or command whose end you have read once can be answered also after the card changes its size.
+- A message sent just as the agent starts by itself goes into the turn that began. Before, it could be refused.
+- The browsing history in Settings is up to date each time you open it, and lists pages that a link opened in a new tab.
+- Browser tabs in a narrow side pane show their titles. `Pin web app` and `Close tab` appear over the title while the pointer is on the tab. The speaker and `Unpin web app` stand before the title, so each button can be clicked.
+- `Open browser` on the Apps page opens a browser tab.
+- Shortcuts such as `Ctrl+Q` work while the keyboard is in a terminal whose shell has ended. Before, that terminal kept them and nothing happened.
+- Overview shows how many files were changed by commands in full, in the `Files` row.
 - When an agent fails, the chat says why in the agent's own words, without a code in front of them.
 - The time in Threads is the last activity of the thread, the same that the list is sorted by.
 - Find in a chat goes to the first match while you type.
@@ -569,6 +579,9 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Results in `Settings > Remote Hosts` no longer move the page.
 - A chat you open on a remote host before you sign in stays open after it. Before, the last one used there could take its place.
 - After a wrong password, the next question takes the keyboard at once.
+- A command in a permission card on Now and in the notch shows `=>` and `<=` as they are written, not as one sign.
+- Text typed on a permission or plan card is not lost when you press a button instead of Send. `Deny` and `Keep planning` send it along. With any other answer it waits in the text box of the chat.
+- Find in chat closes when you open another chat, and the hover card of a chat whose last answer starts with a diagram shows the text after it instead of an empty line.
 
 ## [0.1.0] - Initial Architecture Milestone
 

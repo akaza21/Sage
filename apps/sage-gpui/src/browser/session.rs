@@ -40,7 +40,7 @@ impl BrowserPane {
             self.set_url_input_value(super::omnibox::format_display_url(&url, full), window, cx);
             self.current_url = Some(url);
         }
-        self.nav.loading = true;
+        self.nav.start(seq);
         self.replace_surface(EngineSurface::BlankPage, cx);
         self.start_worker(
             seq,

@@ -480,6 +480,15 @@ fn now_can_leave_out_the_other_computers(cx: &mut TestAppContext) {
         assert_eq!(only, shows_only_the_one_here);
         toggle(vcx);
     }
+
+    state.update(vcx, |s, cx| {
+        let mut nothing_there = computers.snap.clone();
+        nothing_there.bootstrap.projects.clear();
+        nothing_there.bootstrap.unscoped_chats.clear();
+        s.switch_host(HostId::Remote(computers.iid), cx);
+        s.apply_remote_resync_snapshot(computers.iid, nothing_there, cx);
+        assert!(s.bootstrap_loaded && s.has_threads());
+    });
 }
 
 #[gpui::test]
@@ -1729,6 +1738,24 @@ fn remote_threads_are_listed_as_cached_when_sage_starts_without_the_connection(
     wait_for(cx, &state, "the thread is listed as cached", |s| {
         s.thread_of_chat(chat).is_some_and(|row| row.offline_cached)
     });
+    cx.update(gpui_component::init);
+    let (_view, vcx) =
+        cx.add_window_view(|window, cx| WorkbenchView::new(state.clone(), window, cx));
+    vcx.simulate_resize(size(px(1280.0), px(800.0)));
+    let row: &'static str = format!("now-row-{chat}").leak();
+    for chosen in [HostId::Local, HostId::Remote(iid)] {
+        state.update(vcx, |s, cx| {
+            s.complete_onboarding(cx);
+            s.set_window_mode(WorkbenchWindowMode::Surface, cx);
+            s.open_surface_page(SurfacePage::Now, cx);
+            s.switch_host(chosen, cx);
+        });
+        wait_for(vcx, &state, "the start is over", |s| s.bootstrap_loaded);
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        let has_error = state.read_with(vcx, |s, _| s.bootstrap_error.is_some());
+        assert_eq!(has_error, chosen.is_remote());
+        assert!(vcx.debug_bounds(row).is_some(), "Now on {chosen:?}");
+    }
 }
 
 #[gpui::test]

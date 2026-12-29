@@ -1,9 +1,9 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt as _, Context, Div, Font, FontWeight, InteractiveElement as _,
-    ParentElement as _, Role, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
-    font, prelude::FluentBuilder as _, px, relative,
+    Animation, AnimationExt as _, Context, Div, Font, FontFeatures, FontWeight,
+    InteractiveElement as _, ParentElement as _, Role, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Window, div, font, prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -186,6 +186,7 @@ impl Notch {
                 .child(context)
         });
         let rows = v_flex().mt(px(3.0)).pl(px(18.0)).pr(px(14.0)).pb(px(13.0));
+        let rows = rows.font_features(FontFeatures::disable_ligatures());
         if narrow {
             return rows
                 .child(question)

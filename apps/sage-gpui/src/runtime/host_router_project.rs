@@ -6,12 +6,12 @@ use sage_acp_protocol::contract::{SageChatId, SageProjectId, SageTurnId};
 use sage_acp_store::{FileEdit, SentMessage, load_sent_messages};
 use sage_core::error::{AppError, AppResult};
 use sage_domain::editor::FileDiff;
-use sage_domain::repository::FileChange;
 use sage_domain::resource::ResourceRef;
 use sage_host_protocol::id::HostId;
 use sage_host_protocol::rpc::{
     HostRequest, ProjectOp, SessionOpRequest, SessionOpResponse as Reply,
 };
+use sage_host_runtime::edited_files::{EarlierWork, EditedLines};
 use sage_workbench_store::{
     EditorBufferStore as _, ProjectChatSearchRequest, ProjectChatSearchResult, SearchedTexts,
     search_project_chats,
@@ -24,7 +24,7 @@ use super::{BackendRuntime, ChatTurn};
 
 pub(crate) type ChatTextMatches = (Vec<ProjectChatSearchResult>, SearchedTexts);
 
-pub(crate) type EarlierFiles = (Vec<FileChange>, Vec<FileChange>);
+pub(crate) type EarlierWorks = (EarlierWork, EarlierWork);
 
 fn invalid(error: impl std::fmt::Display) -> AppError {
     AppError::InvalidRequest(error.to_string())
@@ -119,7 +119,7 @@ impl BackendRuntime {
             chat_id,
             turn_id,
             resource: resource.clone(),
-            has_git_diff: sage_host_runtime::has_changes(&git),
+            git: sage_host_runtime::git_shows(&git),
         };
         match self.project_op::<Option<FileDiff>>(host_id, op) {
             Ok(Some(diff)) => (Ok(diff), true),
@@ -155,7 +155,7 @@ impl BackendRuntime {
         host_id: HostId,
         project_id: &str,
         chat_id: &str,
-    ) -> AppResult<Vec<sage_host_runtime::edited_files::EditedLines>> {
+    ) -> AppResult<Vec<EditedLines>> {
         if host_id.is_local() {
             return self.inner.engine.edited_lines(project_id, chat_id);
         }
@@ -172,7 +172,7 @@ impl BackendRuntime {
         project: &SageProjectId,
         chat: &SageChatId,
         oldest_turn: &SageTurnId,
-    ) -> AppResult<EarlierFiles> {
+    ) -> AppResult<EarlierWorks> {
         let op = ProjectOp::EarlierEdits {
             project_id: project.as_str().to_owned(),
             chat_id: chat.as_str().to_owned(),
