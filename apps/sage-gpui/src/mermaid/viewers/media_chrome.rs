@@ -212,6 +212,7 @@ pub(super) fn render_media_toolbar(
         .gap(px(6.0))
         .px(px(10.0))
         .py(px(6.0))
+        .rounded_t(px(8.0))
         .bg(p.subcard)
         .border_b_1()
         .border_color(p.hairline)

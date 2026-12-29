@@ -169,6 +169,8 @@ impl RenderOnce for ImageViewer {
             let wrap = v_flex()
                 .id(SharedString::from(format!("{id}-stage-wrap")))
                 .relative()
+                .overflow_hidden()
+                .rounded_b(px(8.0))
                 .w_full()
                 .h(px(STAGE.1));
             let wrap = wrap.track_focus(&focus).on_hover(move |e, _, cx| {
@@ -227,7 +229,7 @@ impl RenderOnce for ImageViewer {
             let bar = render_floating_action_bar(file, loaded.as_ref(), &ui, annotate, p);
             wrap.child(stage_el).children(bar).into_any_element()
         };
-        let card = file.card().relative().overflow_hidden().child(top_bar);
+        let card = file.card().relative().child(top_bar);
         card.child(div().relative().w_full().child(body).children(menu))
     }
 }
