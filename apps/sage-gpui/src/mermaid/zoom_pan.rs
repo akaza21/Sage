@@ -51,8 +51,11 @@ fn open_view(w: f32, h: f32, stage_w: f32, stage_h: f32, min_fit: f32) -> ZoomPa
 }
 
 pub(super) fn artifact_stage_height(display_h: f32, max_stage_h: f32) -> f32 {
-    let max_h = max_stage_h.max(260.0);
-    (display_h + STAGE_PAD_PX * 2.0).clamp((max_h * 0.72).clamp(260.0, max_h), max_h)
+    (display_h + STAGE_PAD_PX * 2.0).clamp(120.0, max_stage_h.max(120.0))
+}
+
+pub(super) fn right_pane_stage_height(display_h: f32, max_stage_h: f32) -> f32 {
+    (display_h + STAGE_PAD_PX * 2.0).clamp(180.0, max_stage_h.max(180.0))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

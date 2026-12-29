@@ -1,6 +1,8 @@
 use std::rc::Rc;
 
-use gpui::{AnyElement, Context, Entity, IntoElement, ParentElement, Styled, div, prelude::*, px};
+use gpui::{
+    AnyElement, Context, Div, Entity, IntoElement, ParentElement, Styled, div, prelude::*, px,
+};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
 use gpui_component::{Disableable as _, IconName, Sizable as _, h_flex, v_flex};
@@ -11,7 +13,8 @@ use crate::agent::chat_pane::selectable_md::{
 };
 use crate::mermaid::viewers::{ArtifactFile, ArtifactViewerKind};
 use crate::mermaid::{
-    MarkdownSegment, needs_segments, render_diagram_canvas, split_mermaid_blocks,
+    DiagramCanvasOptions, MarkdownSegment, needs_segments, render_diagram_canvas,
+    render_diagram_canvas_with_options, split_mermaid_blocks,
 };
 use crate::state::WorkbenchState;
 use crate::theme::{SagePalette, ui_px};
@@ -21,9 +24,16 @@ use super::artifacts::ChatArtifact;
 use crate::ui::{ghost_icon_button, outlined_button, words};
 
 pub(super) fn resolve_viewer_kind(kind: &str, lang: &str) -> ArtifactViewerKind {
-    match ArtifactViewerKind::from_kind_str(kind) {
-        ArtifactViewerKind::Markdown => ArtifactViewerKind::from_kind_str(lang),
-        other => other,
+    match kind {
+        "Mermaid" => ArtifactViewerKind::Mermaid,
+        "SVG" => ArtifactViewerKind::Svg,
+        "CSV" => ArtifactViewerKind::Csv,
+        "HTML" => ArtifactViewerKind::Html,
+        "Code" => ArtifactViewerKind::Code,
+        "Image" => ArtifactViewerKind::Image,
+        "Audio" => ArtifactViewerKind::Audio,
+        "Video" => ArtifactViewerKind::Video,
+        _ => ArtifactViewerKind::from_kind_str(lang),
     }
 }
 
@@ -40,6 +50,18 @@ pub(super) fn render_artifact_body(
     let viewer_kind = resolve_viewer_kind(sel.kind, sel.lang.as_str());
     let content = if is_widget {
         crate::widgets::render_widget_artifact(&sel.id, current, state, p)
+    } else if matches!(
+        viewer_kind,
+        ArtifactViewerKind::Mermaid | ArtifactViewerKind::Svg
+    ) {
+        let opts = DiagramCanvasOptions::artifact_pane(
+            format!("rp-art-v-{}", sel.id),
+            current,
+            viewer_kind == ArtifactViewerKind::Svg,
+            &sel.title,
+        )
+        .with_fill_pane_height();
+        render_diagram_canvas_with_options(opts, state, p)
     } else if viewer_kind != ArtifactViewerKind::Markdown {
         let file = ArtifactFile {
             id: format!("rp-art-v-{}", sel.id),
@@ -148,23 +170,19 @@ pub(super) fn render_save_bar(
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
     let saving = pane.artifact_editor.save_task.is_some();
-    let save_btn = |id, label, overwrite, danger| {
-        let b = Button::new(id).xsmall().disabled(saving).label(label);
-        let b = if danger {
-            b.danger()
-        } else {
-            b.primary().icon(IconName::Check)
-        };
-        b.on_click(cx.listener(move |t, _, _, cx| {
-            t.save_artifact_to_workspace_with_overwrite(overwrite, cx)
-        }))
-    };
+    let confirm = Button::new("rp-art-save-confirm")
+        .xsmall()
+        .primary()
+        .disabled(saving)
+        .icon(IconName::Check)
+        .label(if saving { "Saving…" } else { "Save file" })
+        .on_click(cx.listener(|t, _, _, cx| {
+            t.save_artifact_to_workspace_with_overwrite(false, cx);
+        }));
     let close = ghost_icon_button("rp-art-save-close", IconName::Close, "Close save bar").on_click(
         cx.listener(|t, _, _, cx| {
-            (
-                t.artifact_editor.save_form_open,
-                t.artifact_editor.pending_overwrite_path,
-            ) = (false, None);
+            t.artifact_editor.save_form_open = false;
+            t.artifact_editor.pending_overwrite_path = None;
             cx.notify();
         }),
     );
@@ -178,55 +196,9 @@ pub(super) fn render_save_bar(
                 .min_w_0()
                 .child(Input::new(&pane.artifact_editor.save_path_input).xsmall()),
         )
-        .child(save_btn(
-            "rp-art-save-confirm",
-            if saving { "Saving…" } else { "Save file" },
-            false,
-            false,
-        ))
+        .child(confirm)
         .child(close);
-    let overwrite = pane
-        .artifact_editor
-        .pending_overwrite_path
-        .as_deref()
-        .map(|path| {
-            let cancel = Button::new("rp-art-overwrite-cancel")
-                .xsmall()
-                .ghost()
-                .label("Cancel")
-                .on_click(cx.listener(|t, _, _, cx| {
-                    t.artifact_editor.pending_overwrite_path = None;
-                    cx.notify();
-                }));
-            h_flex()
-                .w_full()
-                .justify_between()
-                .gap(px(6.0))
-                .px(px(8.0))
-                .py(px(4.0))
-                .rounded(px(6.0))
-                .bg(p.subcard)
-                .border_1()
-                .border_color(p.danger)
-                .child(
-                    words(11.0, p.danger, format!("File already exists: {path}"))
-                        .flex_1()
-                        .min_w_0()
-                        .truncate(),
-                )
-                .child(
-                    h_flex()
-                        .flex_shrink_0()
-                        .gap(px(4.0))
-                        .child(save_btn(
-                            "rp-art-overwrite-confirm",
-                            "Overwrite",
-                            true,
-                            true,
-                        ))
-                        .child(cancel),
-                )
-        });
+    let existing = pane.artifact_editor.pending_overwrite_path.as_deref();
     v_flex()
         .w_full()
         .flex_shrink_0()
@@ -237,6 +209,53 @@ pub(super) fn render_save_bar(
         .border_b_1()
         .border_color(p.hairline)
         .child(path_row)
-        .children(overwrite)
+        .children(existing.map(|path| render_overwrite_banner(path, saving, p, cx)))
         .into_any_element()
+}
+
+fn render_overwrite_banner(
+    path: &str,
+    saving: bool,
+    p: &SagePalette,
+    cx: &Context<AgentRightPane>,
+) -> Div {
+    let overwrite = Button::new("rp-art-overwrite-confirm")
+        .xsmall()
+        .danger()
+        .disabled(saving)
+        .label("Overwrite")
+        .on_click(cx.listener(|t, _, _, cx| {
+            t.save_artifact_to_workspace_with_overwrite(true, cx);
+        }));
+    let cancel = Button::new("rp-art-overwrite-cancel")
+        .xsmall()
+        .ghost()
+        .label("Cancel")
+        .on_click(cx.listener(|t, _, _, cx| {
+            t.artifact_editor.pending_overwrite_path = None;
+            cx.notify();
+        }));
+    h_flex()
+        .w_full()
+        .justify_between()
+        .gap(px(6.0))
+        .px(px(8.0))
+        .py(px(4.0))
+        .rounded(px(6.0))
+        .bg(p.subcard)
+        .border_1()
+        .border_color(p.danger)
+        .child(
+            words(11.0, p.danger, format!("File already exists: {path}"))
+                .flex_1()
+                .min_w_0()
+                .truncate(),
+        )
+        .child(
+            h_flex()
+                .flex_shrink_0()
+                .gap(px(4.0))
+                .child(overwrite)
+                .child(cancel),
+        )
 }

@@ -385,3 +385,42 @@ assert.equal(await next, undefined);
 "#,
     );
 }
+
+#[test]
+fn pi_bridge_registers_canonical_artifact_tools_from_env_schema() {
+    let canonical = serde_json::to_string(&sage_acp_core::artifact_mcp_tools()).unwrap();
+    let escaped = serde_json::to_string(&canonical).unwrap();
+    let script = format!(
+        r#"
+import assert from "node:assert/strict";
+import {{ pathToFileURL }} from "node:url";
+
+const canonicalJson = {escaped};
+const canonical = JSON.parse(canonicalJson);
+const mod = await import(pathToFileURL(process.argv[2]).href);
+process.env.SAGE_ARTIFACT_TOOLS = "1";
+process.env.SAGE_ARTIFACT_TOOLS_SCHEMA = canonicalJson;
+const handlers = {{}};
+const registered = [];
+const pi = {{
+  registerTool(t) {{ registered.push(t); }},
+  registerCommand() {{}},
+  on(name, fn) {{ handlers[name] = fn; }},
+  getAllTools() {{ return []; }},
+  getActiveTools() {{ return []; }},
+  setActiveTools() {{}},
+}};
+mod.default(pi);
+handlers.session_start({{}}, {{ ui: {{ setStatus() {{}} }} }});
+const artifacts = registered.filter((t) => canonical.some((c) => c.name === t.name));
+assert.equal(artifacts.length, canonical.length);
+for (const c of canonical) {{
+  const got = artifacts.find((t) => t.name === c.name);
+  assert.ok(got, `missing ${{c.name}}`);
+  assert.equal(got.description, c.description);
+  assert.deepEqual(got.parameters, c.inputSchema);
+}}
+"#
+    );
+    run_probe(&script);
+}

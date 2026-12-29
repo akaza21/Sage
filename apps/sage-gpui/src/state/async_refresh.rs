@@ -1,6 +1,5 @@
 //! Coalesced background refresh tasks for sidebar snapshots and streaming chat projections.
 
-use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use gpui::Context;
@@ -9,10 +8,6 @@ use sage_host_protocol::id::{HostId, HostInstanceId};
 use sage_workbench_store::NotificationPreference;
 
 use super::WorkbenchState;
-use crate::agent::artifact_surface::{
-    ChatArtifact, load_db_artifacts_and_annotations, merge_chat_artifacts,
-    scan_older_page_artifacts, show_unsaved,
-};
 use crate::runtime::listed_threads_from_bootstrap;
 
 mod older_artifacts;
@@ -37,7 +32,7 @@ struct OlderArtifactScan {
 
 #[derive(Default)]
 pub(super) struct BgRailRefresh {
-    pub last: Option<Instant>,
+    pub last: Option<std::time::Instant>,
     pub in_flight: bool,
     pub changed_during_read: bool,
     pub task: Option<gpui::Task<()>>,
@@ -46,37 +41,37 @@ pub(super) struct BgRailRefresh {
 #[derive(Default)]
 pub(super) struct AsyncRefreshState {
     pub(super) marked_done: super::marked_done::MarkedDone,
-    pub last_rail_refresh: Option<Instant>,
+    pub last_rail_refresh: Option<std::time::Instant>,
     pub rail_refresh_task: Option<gpui::Task<()>>,
     pub rail_refresh_gen: u64,
     pub rail_refresh_in_flight: bool,
     pub rail_changed_during_read: bool,
-    pub bg_rail_refresh: HashMap<HostId, BgRailRefresh>,
+    pub bg_rail_refresh: std::collections::HashMap<sage_host_protocol::id::HostId, BgRailRefresh>,
     /// The active project and generation of the Git snapshot held in `repositories`.
     pub repo_project: Option<String>,
     pub repo_generation: u64,
     pub mcp_servers_rev: u64,
     pub threads: super::threads::Threads,
-    pub missing_folders: HashSet<String>,
-    pub last_chat_page_refresh: HashMap<String, Instant>,
-    pub earlier_edits: HashMap<String, super::changes::EarlierEdits>,
-    pub chat_lines: HashMap<String, super::changes::ChatLines>,
-    pub chat_page_load_gen: HashMap<String, u64>,
+    pub missing_folders: std::collections::HashSet<String>,
+    pub last_chat_page_refresh: std::collections::HashMap<String, std::time::Instant>,
+    pub earlier_edits: std::collections::HashMap<String, super::changes::EarlierEdits>,
+    pub chat_lines: std::collections::HashMap<String, super::changes::ChatLines>,
+    pub chat_page_load_gen: std::collections::HashMap<String, u64>,
     pub pending_visible_chat_loads: Vec<(String, String)>,
-    pub pending_chat_page_reloads: HashMap<String, String>,
+    pub pending_chat_page_reloads: std::collections::HashMap<String, String>,
     pub chat_page_reload_task: Option<gpui::Task<()>>,
-    pub remote_page_reads: HashMap<String, usize>,
-    pub resyncs: HashMap<HostInstanceId, bool>,
-    pub dirty_browser_tab_ids: HashSet<u64>,
-    pub pending_browser_tab_ops: VecDeque<super::browser_tab_writer::PersistOp>,
-    pub browser_tab_persist_first_dirty: Option<Instant>,
+    pub remote_page_reads: std::collections::HashMap<String, usize>,
+    pub resyncs: std::collections::HashMap<HostInstanceId, bool>,
+    pub dirty_browser_tab_ids: std::collections::HashSet<u64>,
+    pub pending_browser_tab_ops: std::collections::VecDeque<super::browser_tab_writer::PersistOp>,
+    pub browser_tab_persist_first_dirty: Option<std::time::Instant>,
     pub browser_tab_persist_task: Option<gpui::Task<()>>,
     pub browser_tab_writer: Option<super::browser_tab_writer::BrowserTabWriter>,
     pub pending_browser_unloads: Vec<u64>,
-    pub pending_browser_popups: HashMap<u64, crate::browser::AdoptedPopupHandle>,
+    pub pending_browser_popups: std::collections::HashMap<u64, crate::browser::AdoptedPopupHandle>,
     pub quitting: quitting::Quitting,
     pub unsent: super::unsent_work::UnsentWork,
-    pub failed_send_intents: HashMap<String, (String, String)>,
+    pub failed_send_intents: std::collections::HashMap<String, (String, String)>,
     pub chat_of_draft: Option<String>,
     pub notified_chat: Option<(String, String)>,
     pub harness_toast_id: Option<u64>,
@@ -84,8 +79,10 @@ pub(super) struct AsyncRefreshState {
     pub quota_toast_id: Option<u64>,
     pub(super) archive_restore_gen: u64,
     pub(in crate::state) local_project_switch_gen: u64,
-    pub(in crate::state) remote_project_ops:
-        HashMap<HostId, super::navigation::RemoteProjectOpQueue>,
+    pub(in crate::state) remote_project_ops: std::collections::HashMap<
+        sage_host_protocol::id::HostId,
+        super::navigation::RemoteProjectOpQueue,
+    >,
 }
 
 impl AsyncRefreshState {
@@ -216,12 +213,14 @@ impl WorkbenchState {
             let (runtime, pid_bg, cid_bg) =
                 (self.runtime.clone(), project_id.clone(), chat_id.clone());
             self.overview_artifacts.task = Some(cx.spawn(async move |this, cx| {
-                let loaded =
-                    cx.background_executor()
-                        .spawn(async move {
-                            load_db_artifacts_and_annotations(&runtime, &pid_bg, &cid_bg)
-                        })
-                        .await;
+                let loaded = cx
+                    .background_executor()
+                    .spawn(async move {
+                        crate::agent::artifact_surface::load_db_artifacts_and_annotations(
+                            &runtime, &pid_bg, &cid_bg,
+                        )
+                    })
+                    .await;
                 let _ = this.update(cx, |s, cx| {
                     s.overview_artifacts.task = None;
                     if s.overview_artifacts.requested.as_ref() == Some(&key) {
@@ -243,14 +242,6 @@ impl WorkbenchState {
         };
         let next_cursor = loaded.page.next_cursor.clone();
         let chat_key = (project_id.clone(), chat_id.clone());
-        let scan = |start_cursor, stop_cursor, max_pages, prepend_gap| OlderArtifactScan {
-            project_id: project_id.clone(),
-            chat_id: chat_id.clone(),
-            start_cursor,
-            stop_cursor,
-            max_pages,
-            prepend_gap,
-        };
         if self.overview_artifacts.older_loaded_chat.as_ref() != Some(&chat_key) {
             let oa = &mut self.overview_artifacts;
             (oa.older, oa.older_head_cursor, oa.next_older_cursor) =
@@ -261,17 +252,33 @@ impl WorkbenchState {
                 oa.older_task,
                 oa.loading_older,
             ) = (Some(chat_key), None, None, false);
-            if let Some(start) = next_cursor {
+            if let Some(start_cursor) = next_cursor {
                 self.spawn_older_artifacts_scan(
-                    scan(start, None, MAX_INITIAL_OLDER_ARTIFACT_PAGES, false),
+                    OlderArtifactScan {
+                        project_id,
+                        chat_id,
+                        start_cursor,
+                        stop_cursor: None,
+                        max_pages: MAX_INITIAL_OLDER_ARTIFACT_PAGES,
+                        prepend_gap: false,
+                    },
                     cx,
                 );
             }
-        } else if let Some(start) = next_cursor.filter(|_| !self.overview_artifacts.loading_older) {
-            let stop = self.overview_artifacts.older_head_cursor.clone();
-            if stop.as_ref().map(PageCursor::as_str) != Some(start.as_str()) {
+        } else if let Some(start_cursor) =
+            next_cursor.filter(|_| !self.overview_artifacts.loading_older)
+        {
+            let stop_cursor = self.overview_artifacts.older_head_cursor.clone();
+            if stop_cursor.as_ref().map(PageCursor::as_str) != Some(start_cursor.as_str()) {
                 self.spawn_older_artifacts_scan(
-                    scan(start, stop, MAX_GAP_OLDER_ARTIFACT_PAGES, true),
+                    OlderArtifactScan {
+                        project_id,
+                        chat_id,
+                        start_cursor,
+                        stop_cursor,
+                        max_pages: MAX_GAP_OLDER_ARTIFACT_PAGES,
+                        prepend_gap: true,
+                    },
                     cx,
                 );
             }
@@ -323,7 +330,7 @@ impl WorkbenchState {
             let (extra, next_cur) = cx
                 .background_executor()
                 .spawn(async move {
-                    scan_older_page_artifacts(
+                    crate::agent::artifact_surface::scan_older_page_artifacts(
                         &runtime,
                         (&pid_bg, &cid_bg),
                         Some(cur_bg),
@@ -364,39 +371,51 @@ impl WorkbenchState {
         }));
     }
 
+    /// Single source of truth for the active chat's artifact catalog (`R5`/`X8`), shared by
+    /// Overview and the right-pane Artifacts lens.
     pub(crate) fn active_chat_artifact_catalog_keeping(
         &self,
         keeps_saved: impl Fn(&str) -> bool,
-    ) -> Vec<ChatArtifact> {
+    ) -> Vec<crate::agent::artifact_surface::ChatArtifact> {
         let Some(cid) = self.active_chat_id.as_deref() else {
             return Vec::new();
         };
         let pid = self.active_project.as_ref().map(|p| p.id.as_str());
-        let same = |p: &str, c: &str| pid == Some(p) && c == cid;
+        let loaded = self.chat_pages.get(cid);
         let db = self
             .overview_artifacts
             .db
             .as_ref()
-            .filter(|x| same(&x.0, &x.1));
+            .filter(|(p, c, _, _, _)| pid == Some(p.as_str()) && c == cid)
+            .map_or(&[][..], |(_, _, _, items, _)| items.as_slice());
         let older = self
             .overview_artifacts
             .older
             .as_ref()
-            .filter(|x| same(&x.0, &x.1));
-        let mut catalog = merge_chat_artifacts(
-            db.map_or(&[], |x| &x.3),
-            self.chat_pages.get(cid),
+            .filter(|(p, c, _)| pid == Some(p.as_str()) && c == cid)
+            .map_or(&[][..], |(_, _, items)| items.as_slice());
+        let mut catalog = crate::agent::artifact_surface::merge_chat_artifacts(
+            db,
+            loaded,
             &self.flattened_repo_changes(),
-            older.map_or(&[], |x| &x.2),
+            older,
         );
-        show_unsaved(&mut catalog, self.unsaved_artifacts(), keeps_saved);
+        crate::agent::artifact_surface::show_unsaved(
+            &mut catalog,
+            self.unsaved_artifacts(),
+            keeps_saved,
+        );
         catalog
     }
 
-    pub fn active_chat_artifact_catalog(&self) -> Vec<ChatArtifact> {
+    pub fn active_chat_artifact_catalog(
+        &self,
+    ) -> Vec<crate::agent::artifact_surface::ChatArtifact> {
         self.active_chat_artifact_catalog_keeping(|_| false)
     }
+}
 
+impl super::WorkbenchState {
     pub(crate) fn mcp_servers_rev(&self) -> u64 {
         self.async_refresh.mcp_servers_rev
     }

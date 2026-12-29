@@ -479,6 +479,40 @@ fn the_catalog_lists_documents_once_in_order_and_no_source_code() {
         3,
         "saved + 2 unrelated unnamed flowcharts must all remain"
     );
+
+    let page4 = empty_page(&saved);
+    let sg1 = finished_turn(
+        &page4,
+        1,
+        vec![answer(
+            "```mermaid\nflowchart LR\nsubgraph Backend\nLogin --> Token\nend\n```",
+        )],
+    );
+    let sg2 = finished_turn(
+        &page4,
+        2,
+        vec![answer(
+            "```mermaid\nflowchart LR\nsubgraph Backend\nInvoice --> Ledger\nend\n```",
+        )],
+    );
+    let ext = |body: &str| ItemContent::ExtensionMessage {
+        label: SafeText::new("review").unwrap(),
+        text: SafeText::new(body).unwrap(),
+        details: None,
+    };
+    let ex1 = finished_turn(&page4, 3, vec![ext("First review note")]);
+    let ex2 = finished_turn(&page4, 4, vec![ext("Second review note")]);
+    let non_explicit = merge_chat_artifacts(
+        &[],
+        Some(&chat_turns::loaded(page4, vec![ex2, ex1, sg2, sg1])),
+        &[],
+        &[],
+    );
+    assert_eq!(
+        non_explicit.len(),
+        4,
+        "shared subgraph names and extension labels must not coalesce"
+    );
 }
 
 #[gpui::test]
@@ -882,7 +916,8 @@ struct RightPaneArtifactDiagram(Entity<WorkbenchState>, String);
 impl Render for RightPaneArtifactDiagram {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = self.0.read(cx).palette();
-        let opts = DiagramCanvasOptions::artifact_pane("rp-art-v-wide", &self.1, false, "Wide");
+        let opts = DiagramCanvasOptions::artifact_pane("rp-art-v-wide", &self.1, false, "Wide")
+            .with_fill_pane_height();
         div()
             .w(px(620.))
             .h(px(900.))
@@ -901,10 +936,12 @@ fn right_pane_wide_diagram_fills_stage_at_readable_scale(cx: &mut TestAppContext
     let folder = TestTempDir::new("sage-rp-diagram-autofit");
     let runtime = BackendRuntime::open_in(folder.join("profile")).unwrap();
     let state = cx.new(|_| WorkbenchState::new(runtime));
+    let small = "flowchart LR\nN0[Service 0] --> N1[Service 1]\n".to_owned();
     let wide = (0..10).fold("flowchart LR\n".to_owned(), |s, n| {
         format!("{s}N{n}[Service {n}] --> N{}[Service {}]\n", n + 1, n + 1)
     });
-    let (view, vcx) = cx.add_window_view(move |_, _| RightPaneArtifactDiagram(state, wide.clone()));
+    let (view, vcx) =
+        cx.add_window_view(move |_, _| RightPaneArtifactDiagram(state, small.clone()));
     let pump = |vcx: &mut VisualTestContext, count: usize| {
         for _ in 0..count {
             vcx.run_until_parked();
@@ -915,16 +952,22 @@ fn right_pane_wide_diagram_fills_stage_at_readable_scale(cx: &mut TestAppContext
             });
         }
     };
+    // Stream starts small (fitted) without user zoom, then grows wide: must recompute legible 100% open view.
+    pump(vcx, 6);
+    view.update(vcx, |v, cx| {
+        v.1 = wide;
+        cx.notify();
+    });
     pump(vcx, 8);
     let stage = vcx.debug_bounds("rp-art-v-wide-stage").unwrap();
     let img = vcx.debug_bounds("rp-art-v-wide-stage-img").unwrap();
     assert!(
-        f32::from(stage.size.height) >= 360.0,
+        f32::from(stage.size.height) >= 180.0,
         "stage squashed: {stage:?}"
     );
     assert!(
         f32::from(img.size.width) >= f32::from(stage.size.width) * 0.9,
-        "not legible: {img:?}"
+        "grew squashed instead of recomputing open view: {img:?}"
     );
     let fit = vcx.debug_bounds("rp-art-v-wide-zfit").unwrap().center();
     vcx.simulate_click(fit, Modifiers::none());

@@ -361,15 +361,12 @@ fn every_harness_is_offered_the_artifact_tools_with_one_widget_grammar() {
         read["inputSchema"]["properties"]["version"]["maximum"],
         sage_core::artifacts::MAX_VERSIONS_PER_ARTIFACT
     );
-    let extension =
-        include_str!("../../sage-binding-pi/src/bridge/extension.mjs").replace("\\'", "'");
+    let extension = include_str!("../../sage-binding-pi/src/bridge/extension.mjs");
     assert!(
-        extension.contains("\"widget\"")
-            && extension.contains(grammar)
-            && extension.contains(instructions)
-            && extension.contains("\"artifact_id\"")
-            && extension.contains("edits:")
+        extension.contains("SAGE_ARTIFACT_TOOLS_SCHEMA")
+            && !extension.contains("resolvedAnnotationIds")
     );
+    assert!(!grammar.is_empty() && !instructions.is_empty());
 }
 
 #[test]
@@ -385,7 +382,7 @@ fn omitted_id_upserts_by_slug_multi_hunk_patches_and_turn_id_and_v200_context_wo
     let v1 = direct_call(
         &server,
         "sage_create_artifact",
-        json!({ "title": "Auth Flow!", "kind": "mermaid", "content": "flowchart LR\nA --> B" }),
+        json!({ "title": "Auth Flow", "kind": "mermaid", "content": "flowchart LR\nA --> B" }),
     );
     assert_eq!(v1["structuredContent"]["artifact_id"], "auth-flow");
     assert_eq!(v1["structuredContent"]["version"], 1);
@@ -393,22 +390,35 @@ fn omitted_id_upserts_by_slug_multi_hunk_patches_and_turn_id_and_v200_context_wo
     let v2 = direct_call(
         &server,
         "sage_create_artifact",
-        json!({ "title": "Auth Flow!", "kind": "mermaid", "content": "flowchart LR\nA --> B --> C" }),
+        json!({ "title": "Auth Flow", "kind": "mermaid", "content": "flowchart LR\nA --> B --> C" }),
     );
     assert_eq!(v2["structuredContent"]["artifact_id"], "auth-flow");
     assert_eq!(v2["structuredContent"]["version"], 2);
     let other_kind = direct_call(
         &server,
         "sage_create_artifact",
-        json!({ "title": "Auth Flow!", "kind": "markdown", "content": "# Auth Flow" }),
+        json!({ "title": "Auth Flow", "kind": "markdown", "content": "# Auth Flow" }),
     );
     assert_eq!(
         other_kind["structuredContent"]["artifact_id"],
         "auth-flow-markdown"
     );
-    // Non-Latin titles without explicit artifact_id stay distinct; same title upserts v2.
-    let mut non_latin_ids = Vec::new();
-    for title in ["設計書", "買い物リスト", "План 1", "Отчёт 1"] {
+    // Non-Latin, punctuation-differing (C/C++/C#), and >64B titles stay distinct; repeats upsert v2.
+    let long_a = format!("{} alpha", "a".repeat(65));
+    let long_b = format!("{} beta", "a".repeat(65));
+    let distinct_titles = [
+        "設計書",
+        "買い物リスト",
+        "План 1",
+        "Отчёт 1",
+        "C notes",
+        "C++ notes",
+        "C# notes",
+        long_a.as_str(),
+        long_b.as_str(),
+    ];
+    let mut derived_ids = Vec::new();
+    for title in distinct_titles {
         let res = direct_call(
             &server,
             "sage_create_artifact",
@@ -419,22 +429,18 @@ fn omitted_id_upserts_by_slug_multi_hunk_patches_and_turn_id_and_v200_context_wo
             .as_str()
             .unwrap()
             .to_owned();
-        assert!(
-            !non_latin_ids.contains(&id),
-            "duplicate id {id} for {title}"
-        );
-        non_latin_ids.push(id);
+        assert!(!derived_ids.contains(&id), "duplicate id {id} for {title}");
+        derived_ids.push(id);
     }
-    let design_v2 = direct_call(
-        &server,
-        "sage_create_artifact",
-        json!({ "title": "設計書", "kind": "markdown", "content": "# 設計書 v2" }),
-    );
-    assert_eq!(
-        design_v2["structuredContent"]["artifact_id"],
-        non_latin_ids[0]
-    );
-    assert_eq!(design_v2["structuredContent"]["version"], 2);
+    for (idx, title) in [(0, "設計書"), (5, "C++ notes"), (7, long_a.as_str())] {
+        let repeat = direct_call(
+            &server,
+            "sage_create_artifact",
+            json!({ "title": title, "kind": "markdown", "content": format!("# {title} v2") }),
+        );
+        assert_eq!(repeat["structuredContent"]["artifact_id"], derived_ids[idx]);
+        assert_eq!(repeat["structuredContent"]["version"], 2);
+    }
 
     let v3 = direct_call(
         &server,

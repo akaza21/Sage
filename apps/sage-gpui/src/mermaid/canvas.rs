@@ -21,7 +21,7 @@ use super::viewport_pool::{
     ViewportRasterRequest, compute_artifact_stage_plan, release_viewport_raster,
     viewport_raster_for_stage,
 };
-use super::zoom_pan::artifact_stage_height;
+use super::zoom_pan::{artifact_stage_height, right_pane_stage_height};
 use super::zoom_stage::{ZoomStageOptions, ZoomStageState, render_zoom_stage};
 use crate::agent::chat_pane::keep_text_in_place;
 use crate::loading::loading_line;
@@ -41,18 +41,23 @@ fn is_diagram_bounds_visible(bounds: Bounds<Pixels>, viewport: Size<Pixels>) -> 
         && shows(at.x, size.width, viewport.width, VIEWPORT_PREFETCH_X_PX)
 }
 
+const RIGHT_PANE_CHROME_H: f32 = 270.0;
+const RIGHT_PANE_MAX_STAGE_H: f32 = 760.0;
+
 fn stage_max_height(opts: &DiagramCanvasOptions, viewport_h: f32) -> f32 {
     let base = opts.max_height();
-    if opts.frameless || !opts.id.starts_with("rp-art-") {
+    if opts.frameless || !opts.fill_pane_height {
         base
     } else {
-        (viewport_h - 270.0).clamp(base, 820.0)
+        (viewport_h - RIGHT_PANE_CHROME_H).clamp(base, RIGHT_PANE_MAX_STAGE_H)
     }
 }
 
 fn shown_height(opts: &DiagramCanvasOptions, w: f32, h: f32, viewport_h: f32) -> f32 {
     if opts.frameless {
         compute_inline_display_size(w, h).1 + HOVER_GUTTER_H
+    } else if opts.fill_pane_height {
+        right_pane_stage_height(h, stage_max_height(opts, viewport_h))
     } else {
         artifact_stage_height(h, stage_max_height(opts, viewport_h))
     }
@@ -302,6 +307,7 @@ impl DiagramCard<'_> {
             max_height,
             size,
             self.spec.scale_factor,
+            opts.fill_pane_height,
         );
         let redrawn = stage.downgrade();
         let shown = viewport_raster_for_stage(

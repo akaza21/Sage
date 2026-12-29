@@ -43,6 +43,7 @@ pub struct ZoomStageState {
     just_focused: bool,
     hover: Option<StageHover>,
     shown: Option<DiagramId>,
+    user_moved: bool,
 }
 
 impl ZoomStageState {
@@ -63,13 +64,11 @@ impl ZoomStageState {
     }
 
     pub(super) fn show(&mut self, diagram: DiagramId, content: (f32, f32), stage: (f32, f32)) {
-        match self.shown.replace(diagram) {
-            None => {
+        if self.shown.replace(diagram) != Some(diagram) {
+            if !self.user_moved {
                 self.viewport = compute_artifact_open_view(content.0, content.1, stage.0, stage.1);
-                self.forget_pointer();
             }
-            Some(prev) if prev != diagram => self.forget_pointer(),
-            Some(_) => {}
+            self.forget_pointer();
         }
     }
 
@@ -86,6 +85,7 @@ impl ZoomStageState {
     }
 
     fn step(&mut self, change: impl FnOnce(&mut ZoomPanState), cx: &mut Context<Self>) {
+        self.user_moved = true;
         change(&mut self.viewport);
         let StageRoom {
             content,
@@ -134,6 +134,7 @@ impl ZoomStageState {
         let content = self.room.get().content;
         self.viewport.update_drag(pointer, content, stage);
         if self.viewport.has_drag_moved() {
+            self.user_moved = true;
             let hovered = self.hover.take().is_some();
             if !self.viewport.fit_mode || !had_moved || hovered {
                 cx.notify();
@@ -331,6 +332,7 @@ pub fn render_zoom_stage(
                 let (content, max_height) = (room.content, room.max_height);
                 let view = &mut stage.viewport;
                 if view.apply_stage_scroll(event, bounds, content, size, shown_scale, max_height) {
+                    stage.user_moved = true;
                     stage.forget_pointer();
                     cx.notify();
                     cx.stop_propagation();

@@ -243,11 +243,8 @@ fn render_grouped_list(
     });
     let footer = || h_flex().w_full().justify_center().pt(px(4.0));
     let more = (page.remaining > 0).then(|| {
-        let label = format!(
-            "Load {} more ({} remaining)",
-            page.remaining.min(ARTIFACT_PAGE_SIZE),
-            page.remaining
-        );
+        let next = page.remaining.min(ARTIFACT_PAGE_SIZE);
+        let label = format!("Load {next} more ({} remaining)", page.remaining);
         footer().child(
             small_button("rp-art-load-more", label).on_click(cx.listener(|t, _, _, cx| {
                 t.artifact_explorer.page_limit += ARTIFACT_PAGE_SIZE;
@@ -257,7 +254,7 @@ fn render_grouped_list(
     });
     let older = &state.overview_artifacts;
     let older = older.next_older_cursor.is_some().then(|| {
-        let btn = if older.loading_older {
+        footer().child(if older.loading_older {
             loading_line("rp-art-load-older-spinner", "Loading older artifacts…", p)
                 .debug_selector(|| "rp-art-load-older".into())
                 .h(px(24.0))
@@ -267,11 +264,10 @@ fn render_grouped_list(
             small_button("rp-art-load-older", "Load older artifacts")
                 .on_click(cx.listener(|t, _, _, cx| {
                     t.state
-                        .update(cx, |s, cx| s.load_more_older_artifacts_async(cx))
+                        .update(cx, |s, cx| s.load_more_older_artifacts_async(cx));
                 }))
                 .into_any_element()
-        };
-        footer().child(btn)
+        })
     });
     body.children(sections)
         .children(more)
@@ -292,10 +288,10 @@ fn render_catalog_row(
         ArtifactOrigin::WorkspaceFile {
             resource, turn_num, ..
         } => {
-            let p = &resource.relative_path;
+            let path = &resource.relative_path;
             (
-                format!("rp-art-row-file-{p}"),
-                Some(format!("Edited in turn {turn_num} · {p}")),
+                format!("rp-art-row-file-{path}"),
+                Some(format!("Edited in turn {turn_num} · {path}")),
             )
         }
         _ => (id.clone(), art.summary.clone()),
@@ -303,17 +299,13 @@ fn render_catalog_row(
     let is_file = matches!(art.origin, ArtifactOrigin::WorkspaceFile { .. });
     let notes = pane.open_comments_on(chat_id, &art.id);
     let jump = turn.filter(|_| !is_file).map(|(turn_id, _)| {
-        let (chat, turn, anchor, state) = (
-            chat_id.to_owned(),
-            turn_id.clone(),
-            art.origin_anchor.clone(),
-            pane.state.clone(),
-        );
+        let (chat, turn) = (chat_id.to_owned(), turn_id.clone());
+        let (anchor, state) = (art.origin_anchor.clone(), pane.state.clone());
         small_button(format!("rp-art-jump-{}", art.id), "Jump to message").on_click(
             move |_, _, cx| {
                 cx.stop_propagation();
                 state.update(cx, |s, cx| {
-                    s.jump_to_chat_turn(chat.clone(), turn.clone(), anchor.clone(), cx)
+                    s.jump_to_chat_turn(chat.clone(), turn.clone(), anchor.clone(), cx);
                 });
             },
         )
@@ -325,14 +317,6 @@ fn render_catalog_row(
         .py(px(6.0))
         .w_full()
         .when(selected, |d| d.bg(p.row_selected));
-    let title = div()
-        .min_w_0()
-        .truncate()
-        .text_xs()
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(p.text_primary)
-        .child(art.title.clone());
-    let sub = subtitle.map(|it| words(10.5, p.text_muted, it).min_w_0().truncate());
     opens_artifact(row, pane, art, cx)
         .child(artifact_row_icon(art, 13.0, true, p))
         .child(
@@ -340,8 +324,16 @@ fn render_catalog_row(
                 .flex_1()
                 .min_w_0()
                 .gap(px(1.0))
-                .child(title)
-                .children(sub),
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.text_primary)
+                        .child(art.title.clone()),
+                )
+                .children(subtitle.map(|it| words(10.5, p.text_muted, it).min_w_0().truncate())),
         )
         .children(artifact_badge(art, p))
         .when(notes > 0, |row| row.child(pill_badge(notes.to_string(), p)))

@@ -359,8 +359,11 @@ pub(super) fn mermaid_artifact_title(src: &str, heading: Option<&str>) -> (Strin
             subgraph = clean_title(rest.split_once('[').map_or(rest, |(_, b)| b));
         }
     }
-    if let Some(t) = heading.and_then(clean_title).or(subgraph) {
+    if let Some(t) = heading.and_then(clean_title) {
         return (t, true);
+    }
+    if let Some(t) = subgraph {
+        return (t, false);
     }
     let fallback = match detect_mermaid_kind(src) {
         Some(k @ ("Sequence" | "Class" | "State" | "ER")) => format!("{k} diagram"),

@@ -11,10 +11,24 @@ use crate::ui::{KeyboardStop as _, Named as _, tinted_icon, words};
 
 use super::AgentRightPane;
 use super::artifact_model::{ArtifactOrigin, artifact_kind_icon};
+use super::artifact_toolbar::artifact_pane_width;
 use super::artifacts::ChatArtifact;
 use super::popovers::pill_badge;
 
 const MAX_LISTED: usize = 12;
+const BROWSE_RESERVE_PX: f32 = 104.0;
+const DEFAULT_PANE_WIDTH_PX: f32 = 560.0;
+const TAB_GAP_PX: f32 = 4.0;
+const MAX_TAB_WIDTH_PX: f32 = 216.0;
+
+fn estimated_tab_width(art: &ChatArtifact, notes: usize) -> f32 {
+    let chars = art.title.chars().count().min(20) as f32;
+    let badge = art.badge_label().map_or(0.0, |(label, _)| {
+        16.0 + (label.chars().count() as f32) * 6.5
+    });
+    let notes_w = if notes > 0 { 24.0 } else { 0.0 };
+    (42.0 + chars * 7.2 + badge + notes_w).min(MAX_TAB_WIDTH_PX)
+}
 
 pub(super) fn artifact_row_icon(
     art: &ChatArtifact,
@@ -55,42 +69,71 @@ pub(super) fn render_artifact_list(
         return None;
     }
     let count = artifacts.len();
-    let tabs = artifacts
+    let pane_w = artifact_pane_width(pane);
+    let avail_w = ((if pane_w > 0.0 {
+        pane_w
+    } else {
+        DEFAULT_PANE_WIDTH_PX
+    }) - BROWSE_RESERVE_PX)
+        .max(120.0);
+    let selected = artifacts.iter().find(|a| a.id == selected_id);
+    let siblings = artifacts
         .iter()
-        .enumerate()
-        .filter(|(at, a)| *at < MAX_LISTED || a.id == selected_id)
-        .map(|(_, art)| {
-            let selected = art.id == selected_id;
-            let dirty = pane
-                .artifact_editor
-                .draft_for(chat_id, &art.id)
-                .is_some_and(|d| d.is_dirty());
-            let notes = pane.open_comments_on(chat_id, &art.id);
-            let tab = tab_shell(
-                format!("rp-art-pick-{}", art.id),
-                art.title.clone(),
-                selected,
-                p,
-            );
-            opens_artifact(tab, pane, art, cx)
-                .child(artifact_row_icon(art, 13.0, selected, p))
-                .child(
-                    div()
-                        .max_w(px(164.0))
-                        .min_w_0()
-                        .truncate()
-                        .child(art.title.clone()),
-                )
-                .children(artifact_badge(art, p))
-                .children(dirty.then(|| {
-                    div()
-                        .size(px(5.0))
-                        .flex_shrink_0()
-                        .rounded_full()
-                        .bg(p.accent)
-                }))
-                .children((notes > 0).then(|| pill_badge(notes.to_string(), p)))
-        });
+        .filter(|a| a.id != selected_id)
+        .take(MAX_LISTED);
+    let mut visible = Vec::new();
+    let mut used_w = 0.0;
+    for art in selected.into_iter().chain(siblings) {
+        let notes = pane.open_comments_on(chat_id, &art.id);
+        let est_w = estimated_tab_width(art, notes);
+        let is_selected = art.id == selected_id;
+        let next_w = if visible.is_empty() {
+            est_w
+        } else {
+            used_w + TAB_GAP_PX + est_w
+        };
+        if !visible.is_empty() && next_w > avail_w {
+            if is_selected {
+                visible.push((art, notes));
+            }
+            continue;
+        }
+        used_w = next_w;
+        visible.push((art, notes));
+    }
+    let single_max = avail_w.min(MAX_TAB_WIDTH_PX);
+    let tabs = visible.into_iter().map(|(art, notes)| {
+        let is_selected = art.id == selected_id;
+        let dirty = pane
+            .artifact_editor
+            .draft_for(chat_id, &art.id)
+            .is_some_and(|d| d.is_dirty());
+        let tab = tab_shell(
+            format!("rp-art-pick-{}", art.id),
+            art.title.clone(),
+            is_selected,
+            p,
+        )
+        .when(is_selected, |t| t.min_w_0().max_w(px(single_max)));
+        opens_artifact(tab, pane, art, cx)
+            .child(artifact_row_icon(art, 13.0, is_selected, p))
+            .child(
+                div()
+                    .max_w(px(156.0))
+                    .min_w_0()
+                    .truncate()
+                    .child(art.title.clone()),
+            )
+            .children(artifact_badge(art, p))
+            .children(dirty.then(|| {
+                div()
+                    .size(px(5.0))
+                    .flex_shrink_0()
+                    .rounded_full()
+                    .bg(p.accent)
+            }))
+            .children((notes > 0).then(|| pill_badge(notes.to_string(), p)))
+    });
     let browse = tab_shell("rp-art-browse", format!("Browse all {count}"), false, p)
         .on_click(cx.listener(|t, _, _, cx| {
             t.artifact_explorer.open = true;
@@ -105,18 +148,17 @@ pub(super) fn render_artifact_list(
             .h(px(36.0))
             .flex_shrink_0()
             .px(px(8.0))
-            .gap(px(4.0))
+            .gap(px(6.0))
             .bg(p.subcard)
             .border_b_1()
             .border_color(p.hairline)
             .child(
                 h_flex()
-                    .id("rp-art-tabs-scroll")
+                    .id("rp-art-tabs-strip")
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .gap(px(4.0))
-                    .overflow_x_scroll()
+                    .gap(px(TAB_GAP_PX))
                     .children(tabs),
             )
             .child(browse),

@@ -361,7 +361,10 @@ export default function sageBridge(pi) {
         cmdCtx?.ui?.notify?.(text, "info");
       },
     });
-    if (process.env.SAGE_ARTIFACT_TOOLS === "1") {
+    if (
+      process.env.SAGE_ARTIFACT_TOOLS === "1" &&
+      process.env.SAGE_ARTIFACT_TOOLS_SCHEMA
+    ) {
       const invokeArtifact = async (tool, args, toolCallId, signal, ctx) => {
         if (signal?.aborted) throw new Error("Cancelled");
         const request = JSON.stringify({
@@ -382,141 +385,15 @@ export default function sageBridge(pi) {
           throw new Error(parsed.error || "Sage artifact operation failed");
         return { content: [{ type: "text", text: parsed.text }], details: {} };
       };
-      const ARTIFACT_INSTRUCTIONS =
-        "Sage local Artifact tools. Prefer kind 'widget' (native GPUI JSON, <= 128 KiB) for KPI dashboards, charts, sortable tables, tabs, checklists, and composer actions. Use 'mermaid' or 'svg' for architecture, flow, sequence, ER, state, or UI diagrams instead of ASCII/Unicode boxes, and 'markdown', 'csv', 'code', 'image', 'audio', or 'video' for structured deliverables; reserve 'html' for bespoke offline JS/Canvas prototypes using --sage-* CSS tokens (--sage-bg, --sage-surface, --sage-fg, --sage-muted, --sage-border, --sage-accent, --sage-success, --sage-warning, --sage-danger, --sage-chart-1..6, --sage-radius, --sage-font-sans, --sage-font-mono). Always supply a stable kebab-case artifact_id (e.g. 'auth-flow', 'q4-dashboard') and update existing artifacts in place with sage_patch_artifact (prefer edits: [{find, replace}]) or sage_update_artifact (passing resolved_annotation_ids). Call sage_list_artifacts / sage_read_artifact to inspect IDs and user annotations.";
-      const specs = [
-        [
-          "sage_create_artifact",
-          ARTIFACT_INSTRUCTIONS,
-          {
-            type: "object",
-            properties: {
-              artifact_id: {
-                type: "string",
-                description:
-                  "Stable kebab-case slug id (1..=64 alnum/'-'/'_', e.g. 'auth-flow'); reusing same id + kind creates vN+1.",
-              },
-              id: { type: "string", description: "Alias for artifact_id." },
-              title: { type: "string" },
-              kind: {
-                type: "string",
-                enum: [
-                  "markdown",
-                  "mermaid",
-                  "svg",
-                  "html",
-                  "csv",
-                  "code",
-                  "image",
-                  "audio",
-                  "video",
-                  "widget",
-                ],
-              },
-              language: { type: "string" },
-              content: {
-                type: "string",
-                description:
-                  'UTF-8 artifact payload. For kind=\'widget\', pass strict JSON (<=128 KiB, deny_unknown_fields): {"title"?,"subtitle"?,"root":Node}. Nodes by "type": stack{direction?:"vertical"|"horizontal",gap?,children:[Node]}; grid{columns?:1..4,gap?,children:[Node]}; card{title?,subtitle?,children:[Node]}; tabs{default_tab?:0,tabs:[{id?,label,children:[Node]}]}; divider{}; kpi{label,value,delta?,tone?:"neutral"|"positive"|"negative"|"warning"|"accent"}; progress{label,value:0..1,tone?,detail?}; badge{label,tone?}; text{content,style?:"heading"|"body"|"muted"|"mono"}; table{columns:[str],rows:[[str]],sortable?,caption?}; chart{chart_type:"bar"|"line"|"area"|"pie",title?,height?:120..480,show_legend?,series:[{name,tone?,data:[{label,value:num}]}]} (pie<=1 series); checklist{title?,items:[{id,label,checked?,note?}]}; action_button{label,variant?:"primary"|"secondary"|"ghost",prompt}. Example: {"title":"Build","root":{"type":"stack","children":[{"type":"kpi","label":"Pass","value":"99%","tone":"positive"},{"type":"chart","chart_type":"bar","series":[{"name":"ms","data":[{"label":"Core","value":12},{"label":"UI","value":18}]}]}]}}',
-              },
-              summary: { type: "string" },
-              actionable: { type: "boolean" },
-              open: { type: "boolean" },
-            },
-            required: ["artifact_id", "title", "kind", "content"],
-            additionalProperties: false,
-          },
-        ],
-        [
-          "sage_update_artifact",
-          "Publish the next immutable version (vN+1) of an existing Sage artifact in this chat.",
-          {
-            type: "object",
-            properties: {
-              artifact_id: { type: "string" },
-              id: { type: "string", description: "Alias for artifact_id." },
-              content: { type: "string" },
-              summary: { type: "string" },
-              title: { type: "string" },
-              resolved_annotation_ids: {
-                type: "array",
-                items: { type: "string" },
-              },
-              resolvedAnnotationIds: {
-                type: "array",
-                items: { type: "string" },
-              },
-            },
-            required: ["artifact_id", "content"],
-            additionalProperties: false,
-          },
-        ],
-        [
-          "sage_patch_artifact",
-          "Incrementally patch an existing Sage artifact via edits ([{find, replace}]), find+replace, and/or append to produce vN+1.",
-          {
-            type: "object",
-            properties: {
-              artifact_id: { type: "string" },
-              id: { type: "string", description: "Alias for artifact_id." },
-              edits: {
-                type: "array",
-                items: {
-                  type: "object",
-                  properties: {
-                    find: { type: "string" },
-                    replace: { type: "string" },
-                  },
-                  required: ["find", "replace"],
-                  additionalProperties: false,
-                },
-              },
-              find: { type: "string" },
-              replace: { type: "string" },
-              append: { type: "string" },
-              summary: { type: "string" },
-              title: { type: "string" },
-              resolved_annotation_ids: {
-                type: "array",
-                items: { type: "string" },
-              },
-              resolvedAnnotationIds: {
-                type: "array",
-                items: { type: "string" },
-              },
-            },
-            required: ["artifact_id"],
-            additionalProperties: false,
-          },
-        ],
-        [
-          "sage_read_artifact",
-          "Read an artifact content, version history, and unresolved user highlight annotations.",
-          {
-            type: "object",
-            properties: {
-              artifact_id: { type: "string" },
-              id: { type: "string", description: "Alias for artifact_id." },
-              version: { type: "integer", minimum: 1, maximum: 200 },
-            },
-            required: ["artifact_id"],
-            additionalProperties: false,
-          },
-        ],
-        [
-          "sage_list_artifacts",
-          "List all artifacts in the current chat with ids, version numbers, and unresolved annotation counts.",
-          { type: "object", properties: {}, additionalProperties: false },
-        ],
-      ];
-      for (const [name, description, parameters] of specs) {
+      const specs = JSON.parse(process.env.SAGE_ARTIFACT_TOOLS_SCHEMA);
+      for (const spec of specs) {
         register({
-          name,
-          label: name,
-          description,
-          parameters,
+          name: spec.name,
+          label: spec.name,
+          description: spec.description,
+          parameters: spec.inputSchema,
           execute: (toolCallId, args, signal, _u, ctx) =>
-            invokeArtifact(name, args, toolCallId, signal, ctx),
+            invokeArtifact(spec.name, args, toolCallId, signal, ctx),
         });
       }
     }

@@ -157,7 +157,7 @@ pub(super) fn collect_artifacts_from_turns(turns: &[TurnProjection]) -> Vec<Chat
                         ("Note", "markdown")
                     };
                     let title = label.as_str().to_owned();
-                    add(id.to_owned(), title, true, kind, lang, raw.to_owned());
+                    add(id.to_owned(), title, false, kind, lang, raw.to_owned());
                 }
                 _ => {}
             }

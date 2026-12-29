@@ -66,12 +66,15 @@ impl StoreArtifactsPort {
     ) -> Result<String, ArtifactToolError> {
         let target = normalize_artifact_title(title);
         let slug = artifact_slug(title, MAX_ARTIFACT_ID_BYTES);
-        let ascii_exact =
-            !slug.is_empty() && !target.chars().any(|c| !c.is_ascii() && c.is_alphanumeric());
+        let slug_lossless = !slug.is_empty()
+            && target.len() <= MAX_ARTIFACT_ID_BYTES
+            && target.chars().all(|c| {
+                c.is_ascii_alphanumeric() || c.is_ascii_whitespace() || matches!(c, '-' | '_')
+            });
         let existing = self.list_artifacts()?;
         if let Some(hit) = existing.iter().find(|a| {
             a.kind == kind
-                && (normalize_artifact_title(&a.title) == target || (ascii_exact && a.id == slug))
+                && (normalize_artifact_title(&a.title) == target || (slug_lossless && a.id == slug))
         }) {
             return Ok(hit.id.clone());
         }
@@ -82,7 +85,7 @@ impl StoreArtifactsPort {
                 root[..root.len().min(cap)].trim_end_matches('-')
             )
         };
-        let base = if ascii_exact {
+        let base = if slug_lossless {
             slug
         } else {
             let pfx = if slug.is_empty() {
