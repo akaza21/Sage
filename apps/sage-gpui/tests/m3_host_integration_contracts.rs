@@ -2867,16 +2867,19 @@ fn multi_host_side_threads_stay_coherent_across_filters_restart_and_open(cx: &mu
         "interrupted",
     );
 
+    let click_el = |vcx: &mut VisualTestContext, selector: &'static str| {
+        let bounds = vcx.debug_bounds(selector).expect(selector);
+        vcx.simulate_click(bounds.center(), Modifiers::default());
+        settle_view(vcx);
+    };
     // Persisted link survives restart and re-folds remote side thread under local parent.
     let restarted = cx.new(|_| WorkbenchState::new(rt.clone()));
     let (_view2, vcx2) =
         cx.add_window_view(|window, cx| WorkbenchView::new(restarted.clone(), window, cx));
     vcx2.simulate_resize(size(px(1280.0), px(800.0)));
-    let far_snap = computers.far.bootstrap().unwrap();
     restarted.update(vcx2, |s, cx| {
         s.refresh_host_registry();
-        s.cache_remote_bootstrap(iid, &far_snap);
-        s.load_unread_remote_threads(iid, cx);
+        s.switch_host(remote, cx);
         s.open_surface_page(SurfacePage::Threads, cx);
     });
     settle_view(vcx2);
@@ -2892,21 +2895,28 @@ fn multi_host_side_threads_stay_coherent_across_filters_restart_and_open(cx: &mu
         assert_eq!(s.host_id_for_chat(&remote_side), remote);
     });
 
+    // Switch active host back to Local so clicking the remote side thread proves real cross-host switch.
+    restarted.update(vcx2, |s, cx| {
+        s.switch_host(HostId::Local, cx);
+        s.open_surface_page(SurfacePage::Threads, cx);
+    });
+    settle_view(vcx2);
+
     // Host filter for remote keeps parent visible; Interrupted tab surfaces parent via interrupted side thread.
     let expand_btn: &'static str = format!("thread-expand-{parent}").leak();
     let side_row: &'static str = format!("thread-row-{remote_side}").leak();
     let side_host: &'static str = format!("side-thread-host-{remote_side}").leak();
-    click(vcx2, "threads-host");
-    click(vcx2, format!("threads-host-{remote}").leak());
+    click_el(vcx2, "threads-host");
+    click_el(vcx2, format!("threads-host-{remote}").leak());
     assert!(vcx2.debug_bounds(expand_btn).is_some());
-    click(vcx2, "threads-filter-interrupted");
+    click_el(vcx2, "threads-filter-interrupted");
     assert!(vcx2.debug_bounds(expand_btn).is_some());
-    click(vcx2, expand_btn);
+    click_el(vcx2, expand_btn);
     assert!(vcx2.debug_bounds(side_row).is_some());
     assert!(vcx2.debug_bounds(side_host).is_some());
 
     // Clicking the cross-host side-thread row switches to remote host and opens that chat in Agent.
-    click(vcx2, side_row);
+    click_el(vcx2, side_row);
     restarted.read_with(vcx2, |s, _| {
         assert_eq!(s.window_mode, WorkbenchWindowMode::Agent);
         assert_eq!(s.active_host_id(), remote);

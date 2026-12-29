@@ -254,6 +254,26 @@ impl WorkbenchState {
                 }
             })
             .or_else(|| projects.iter().find(|p| !p.worktree_deleted));
-        chosen.map_or((None, None), |p| (Some(p.id.clone()), Some(p.name.clone())))
+        if let Some(p) = chosen {
+            return (Some(p.id.clone()), Some(p.name.clone()));
+        }
+        if let HostId::Remote(iid) = host_id
+            && let Some(rows) = self.hosts.cached_threads.get(&iid)
+        {
+            let matched = preferred_name
+                .and_then(|name| {
+                    rows.iter()
+                        .find(|r| r.thread.project_name.as_deref() == Some(name))
+                })
+                .or_else(|| rows.iter().find(|r| r.thread.project_name.is_some()))
+                .or_else(|| rows.first());
+            if let Some(r) = matched {
+                return (
+                    Some(r.thread.project_id.clone()),
+                    r.thread.project_name.clone(),
+                );
+            }
+        }
+        (None, None)
     }
 }
