@@ -261,7 +261,7 @@ impl LspDocStream {
             (st.target.clone(), st.opened, st.opening)
         };
         if let (Some(t), false, false) = (target, opened, opening) {
-            self.open_target(t, mode, false, text.clone());
+            self.open_target(t, LspActivationMode::OnDemand, false, text.clone());
         }
     }
 
