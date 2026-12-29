@@ -14,7 +14,7 @@ use super::hit_index::{DiagramHitIndex, should_show_hover_callout};
 use super::normalize::STAGE_PAD_PX;
 use super::stage_callout::render_hover_callout;
 use super::stage_overlay::render_stage_overlay;
-pub use super::zoom_controls::render_stage_zoom_controls;
+use super::zoom_controls::render_zoom_controls;
 use super::zoom_pan::{ZoomPanState, compute_artifact_open_view, stage_height};
 use crate::popover::{BoundsCell, bounds_tracker};
 use crate::theme::SagePalette;
@@ -107,7 +107,7 @@ impl ZoomStageState {
         })
     }
 
-    pub(super) fn step(&mut self, change: impl FnOnce(&mut ZoomPanState), cx: &mut Context<Self>) {
+    fn step(&mut self, change: impl FnOnce(&mut ZoomPanState), cx: &mut Context<Self>) {
         change(&mut self.viewport);
         let StageRoom {
             content, heights, ..
@@ -197,6 +197,21 @@ pub struct ZoomStageOptions {
     pub shown_scale: f32,
     pub hit_index: Option<Arc<DiagramHitIndex>>,
     pub backdrop: Option<AnyElement>,
+}
+
+pub fn render_stage_zoom_controls(
+    id: &str,
+    stage: &Entity<ZoomStageState>,
+    shown_scale: f32,
+    p: SagePalette,
+    cx: &App,
+) -> AnyElement {
+    let (view, stage) = (stage.read(cx).viewport, stage.clone());
+    render_zoom_controls(id, view, shown_scale, p, move |change, cx| {
+        stage.update(cx, |stage, cx| {
+            stage.step(|view| change(view, shown_scale), cx);
+        });
+    })
 }
 
 pub fn render_zoom_stage(

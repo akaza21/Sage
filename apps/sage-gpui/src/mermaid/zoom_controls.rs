@@ -1,27 +1,27 @@
 use gpui::{
-    AnyElement, App, Entity, FontWeight, InteractiveElement as _, IntoElement as _, MouseButton,
+    AnyElement, App, FontWeight, InteractiveElement as _, IntoElement as _, MouseButton,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::h_flex;
 
 use super::zoom_pan::{ZOOM_STEP, ZoomPanState};
-use super::zoom_stage::ZoomStageState;
 use crate::theme::{SagePalette, ui_px};
-use crate::ui::picks;
 
-pub fn render_stage_zoom_controls(
+pub(super) type ZoomChange = fn(&mut ZoomPanState, f32);
+
+pub(super) fn render_zoom_controls(
     id: &str,
-    stage: &Entity<ZoomStageState>,
+    view: ZoomPanState,
     shown_scale: f32,
     p: SagePalette,
-    cx: &App,
+    on_change: impl Fn(ZoomChange, &mut App) + Clone + 'static,
 ) -> AnyElement {
-    let view = stage.read(cx).viewport;
     let percent = (view.scale(shown_scale) * 100.0).round().clamp(1.0, 400.0);
     let is_natural = !view.fit_mode && percent == 100.0;
-    let pill = |name, label: SharedString, active, change: fn(&mut ZoomPanState, f32)| {
+    let pill = |name, label: SharedString, active, change: ZoomChange| {
         let id = format!("{id}-{name}");
+        let on_change = on_change.clone();
         h_flex()
             .id(SharedString::from(id.clone()))
             .debug_selector(|| id)
@@ -42,9 +42,7 @@ pub fn render_stage_zoom_controls(
                     pill.hover(|pill| pill.bg(p.row_hover))
                 }
             })
-            .on_click(picks(stage, move |stage, _, cx| {
-                stage.step(|view| change(view, shown_scale), cx);
-            }))
+            .on_click(move |_, _, cx| on_change(change, cx))
             .child(label)
     };
     h_flex()
