@@ -258,13 +258,14 @@ fn render_card(item_id: &str, model: &ArtifactCardModel, ctx: &TurnRenderCtx<'_>
                 content: String::new(),
                 image: None,
             };
+            let drag_palette = *palette;
             let open = words(11.5, palette.text_muted, "Open");
             let arrow = Icon::new(IconName::ChevronRight).size(px(13.0));
             card.labeled(format!("Open artifact {}", model.title))
                 .cursor_pointer()
                 .hover(move |card| card.bg(hover).border_color(hover_border))
                 .on_drag(drag, move |payload, _, _, cx| {
-                    new_artifact_drag_ghost(payload, *palette, cx)
+                    new_artifact_drag_ghost(payload, drag_palette, cx)
                 })
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
