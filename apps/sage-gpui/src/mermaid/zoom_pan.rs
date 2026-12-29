@@ -35,17 +35,17 @@ pub(super) fn compute_artifact_open_view(
 fn open_view(w: f32, h: f32, stage_w: f32, stage_h: f32, min_fit: f32) -> ZoomPanState {
     let (size, room) = (at_least_one(w, h), stage_room(stage_w, stage_h));
     let fit_mode = fitted_scale(size, room) >= min_fit;
-    let corner = |side: f32, room: f32| {
+    let pan = |s: f32, r: f32| {
         if fit_mode {
             0.0
         } else {
-            (side - room).max(0.0) * 0.5
+            (s - r).max(0.0) * 0.5
         }
     };
     ZoomPanState {
         fit_mode,
-        pan_x: corner(size.0, room.0),
-        pan_y: corner(size.1, room.1),
+        pan_x: pan(size.0, room.0),
+        pan_y: pan(size.1, room.1),
         ..ZoomPanState::natural_100()
     }
 }

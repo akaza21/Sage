@@ -11,14 +11,15 @@ use sage_acp_protocol::intent::session_event::SessionActivityState;
 use sage_acp_store::{ItemContent, PlanEntry, PlanEntryState};
 use sage_domain::harness::HarnessBrand;
 use sage_ui_model::{
-    HarnessMark, IdentitySource, SubagentIdentity, SubagentOrigin, SubagentUiState, is_user_prompt,
-    transcript_subagents,
+    HarnessMark, IdentitySource, SubagentIdentity, SubagentOrigin, SubagentUiState,
+    TranscriptSubagent, add_older_subagents, is_user_prompt, transcript_subagents,
 };
 
 use super::overview_git::OverviewArtifactRow;
 use super::overview_git_model::{OverviewGitModel, overview_git_model_for};
 use super::overview_goal::{OverviewGoalView, extract_overview_goal};
 use super::overview_sections::{OverviewBgTask, OverviewSubagent, collect_bg_tasks};
+use crate::agent::artifact_surface::{ArtifactOrigin, artifact_kind_icon};
 use crate::agent::transcript_format::{
     PlanProceedGate, build_plan_proceed_prompt, should_show_plan_proceed, work_time,
 };
@@ -101,12 +102,21 @@ impl OverviewModel {
         model.artifact_rows = catalog
             .into_iter()
             .take(MAX_ARTIFACT_ROWS)
-            .map(|a| {
-                let open = notes
+            .map(|a| OverviewArtifactRow {
+                icon: artifact_kind_icon(a.kind, &a.lang),
+                workspace_path: match &a.origin {
+                    ArtifactOrigin::WorkspaceFile { resource, .. } => {
+                        Some(resource.relative_path.clone())
+                    }
+                    _ => None,
+                },
+                badge: a.badge_label(),
+                unresolved: notes
                     .iter()
                     .filter(|n| !n.resolved && n.artifact_id == a.id)
-                    .count();
-                OverviewArtifactRow::from_artifact(&a, open)
+                    .count(),
+                artifact_id: a.id,
+                title: a.title,
             })
             .collect();
         model.collect_usage(snap);
@@ -264,7 +274,14 @@ fn collect_subagents(snap: &WorkbenchState, chat: &LoadedChat) -> Vec<OverviewSu
     }
 
     let turns = chat.page.turns.as_slice().iter();
-    for native in transcript_subagents(turns.map(|turn| turn.items.as_slice()), seen) {
+    let is_new = |older: &TranscriptSubagent| {
+        (older.child_thread_id.as_ref()).is_none_or(|child| !seen.contains(child))
+    };
+    let earlier = snap.earlier_subagents(parent_cid).filter(is_new);
+    let items = turns.map(|turn| turn.items.as_slice());
+    let mut natives = transcript_subagents(items, seen.clone());
+    add_older_subagents(&mut natives, earlier);
+    for native in natives {
         let identity = match native.origin {
             SubagentOrigin::SageRun => SubagentIdentity {
                 harness_id: None,

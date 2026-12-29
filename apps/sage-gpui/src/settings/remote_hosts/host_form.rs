@@ -1,8 +1,8 @@
 //! Add / Edit Host form UI (`M2b`).
 
 use gpui::{
-    AnyElement, Context, Entity, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder,
-    px,
+    AnyElement, Context, Div, Entity, IntoElement, ParentElement, Styled, div,
+    prelude::FluentBuilder, px,
 };
 use gpui_component::input::{Input, InputState};
 use gpui_component::{IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
@@ -205,26 +205,7 @@ pub(super) fn render_host_form(
                     let words = "Signing in and starting Sage there…";
                     col.child(loading_line("remote-form-testing", words, &p))
                 })
-                .when_some(f.test_result.clone(), |col, res| {
-                    let (bg, fg, msg) = match res {
-                        Ok(ok) => (
-                            p.success.opacity(0.14),
-                            p.success,
-                            format!("Connection OK: {ok}"),
-                        ),
-                        Err(err) => (p.danger_surface, p.danger, format!("Could not connect: {err}")),
-                    };
-                    col.child(
-                        div()
-                            .px(px(10.0))
-                            .py(px(6.0))
-                            .rounded(px(6.0))
-                            .bg(bg)
-                            .text_size(ui_px(12.0))
-                            .text_color(fg)
-                            .child(msg),
-                    )
-                })
+                .children(f.test_result.as_ref().map(|result| test_result_line(result, p)))
                 .child(
                     h_flex()
                         .w_full()
@@ -288,4 +269,19 @@ pub(super) fn labeled_input(
                 .child(Input::new(entity).small().appearance(false).bordered(false)),
         )
         .into_any_element()
+}
+
+pub(super) fn test_result_line(result: &Result<String, String>, p: SagePalette) -> Div {
+    let (bg, fg, words) = match result {
+        Ok(answer) => (p.success.opacity(0.14), p.success, answer.clone()),
+        Err(error) => (p.danger_surface, p.danger, error.clone()),
+    };
+    div()
+        .px(px(10.0))
+        .py(px(6.0))
+        .rounded(px(6.0))
+        .bg(bg)
+        .text_size(ui_px(12.0))
+        .text_color(fg)
+        .child(words)
 }

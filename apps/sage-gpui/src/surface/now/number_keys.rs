@@ -111,7 +111,7 @@ impl NowPage {
         };
         let composing = self.composer.read(cx).contains_focus(window, cx);
         let covered = self.sig.as_ref().is_none_or(|sig| sig.covered);
-        if composing || covered || self.numbers_off || self.model.error.is_some() {
+        if composing || covered || self.numbers_off {
             return;
         }
         let (index, by_number) = match (number, selected) {

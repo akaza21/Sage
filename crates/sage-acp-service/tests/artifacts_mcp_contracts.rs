@@ -406,6 +406,35 @@ fn omitted_id_upserts_by_slug_multi_hunk_patches_and_turn_id_and_v200_context_wo
         other_kind["structuredContent"]["artifact_id"],
         "auth-flow-markdown"
     );
+    // Non-Latin titles without explicit artifact_id stay distinct; same title upserts v2.
+    let mut non_latin_ids = Vec::new();
+    for title in ["設計書", "買い物リスト", "План 1", "Отчёт 1"] {
+        let res = direct_call(
+            &server,
+            "sage_create_artifact",
+            json!({ "title": title, "kind": "markdown", "content": format!("# {title}") }),
+        );
+        assert_eq!(res["structuredContent"]["version"], 1, "{title}: {res}");
+        let id = res["structuredContent"]["artifact_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(
+            !non_latin_ids.contains(&id),
+            "duplicate id {id} for {title}"
+        );
+        non_latin_ids.push(id);
+    }
+    let design_v2 = direct_call(
+        &server,
+        "sage_create_artifact",
+        json!({ "title": "設計書", "kind": "markdown", "content": "# 設計書 v2" }),
+    );
+    assert_eq!(
+        design_v2["structuredContent"]["artifact_id"],
+        non_latin_ids[0]
+    );
+    assert_eq!(design_v2["structuredContent"]["version"], 2);
 
     let v3 = direct_call(
         &server,

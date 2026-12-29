@@ -58,6 +58,10 @@ impl SignInDialog {
         self.question.is_some()
     }
 
+    pub(super) fn end_typing_elsewhere(&self) {
+        self.last_key.set(None);
+    }
+
     pub(super) fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let next = self.state.read(cx).hosts.sign_in_question.clone();
         if next == self.question {
@@ -91,7 +95,7 @@ impl SignInDialog {
         if send && typed.is_empty() {
             return;
         }
-        self.last_key.set(None);
+        self.end_typing_elsewhere();
         let answer = send.then_some(typed);
         let id = question.id;
         self.state.update(cx, |state, cx| {

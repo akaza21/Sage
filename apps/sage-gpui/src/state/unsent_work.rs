@@ -45,6 +45,7 @@ pub(super) struct UnsentWork {
     restored_remote_hosts: HashSet<HostInstanceId>,
     read_at_start: HashSet<Key>,
     waiting_for_computer: HashMap<String, WaitingChat>,
+    new_thread_host: Option<HostId>,
     commit_messages: HashMap<String, (String, String)>,
     merge_messages: HashMap<String, String>,
     sending: HashMap<String, Sending>,
@@ -143,6 +144,7 @@ impl WorkbenchState {
         explicit_intent: Option<sage_acp_protocol::contract::ClientIntentId>,
     ) {
         self.queue_unsent_changes();
+        self.runtime.check_connections();
         let intent = explicit_intent.or_else(|| {
             self.pending_send_turns.get(&request.chat_id).and_then(|t| {
                 sage_acp_protocol::contract::ClientIntentId::parse(&t.client_intent_id).ok()
@@ -198,6 +200,9 @@ impl WorkbenchState {
     fn queue_unsent_changes(&mut self) -> Option<SaveFirst> {
         self.note_not_kept();
         self.forget_ended_sends();
+        if !self.holds_unsent_content(NEW_THREAD_KEY) {
+            self.async_refresh.unsent.new_thread_host = None;
+        }
         let parts = self.unsent_parts();
         let now: HashMap<_, _> = parts
             .iter()
@@ -315,8 +320,11 @@ impl WorkbenchState {
                     add_queued(queued, &mut add);
                 }
             }
+            let new_thread_host = self
+                .waiting_new_thread_host()
+                .filter(|_| chat == NEW_THREAD_KEY);
             let target = if chat == NEW_THREAD_KEY {
-                Some(self.new_thread_target())
+                Some(self.new_thread_target(new_thread_host))
             } else {
                 self.unsent_agent_body(chat)
             };
@@ -335,7 +343,8 @@ impl WorkbenchState {
             }
             if parts.len() > first
                 && !waiting.contains_key(chat)
-                && let HostId::Remote(iid) = self.host_id_for_chat(chat)
+                && let HostId::Remote(iid) =
+                    new_thread_host.unwrap_or_else(|| self.host_id_for_chat(chat))
             {
                 parts.push((
                     (saved_chat, HOST.to_owned()),

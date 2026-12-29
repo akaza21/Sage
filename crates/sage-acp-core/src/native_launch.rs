@@ -63,6 +63,15 @@ pub fn agent_environment(
     environment
 }
 
+pub fn runs_as_root() -> bool {
+    #[cfg(unix)]
+    // SAFETY: `libc::getuid()` is a standard POSIX query with no pointer invariants.
+    let root = unsafe { libc::getuid() } == 0;
+    #[cfg(not(unix))]
+    let root = false;
+    root
+}
+
 /// Sets one variable, in place of any inherited value.
 pub fn set_variable(
     environment: &mut Vec<(OsString, OsString)>,

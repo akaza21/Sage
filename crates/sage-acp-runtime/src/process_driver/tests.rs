@@ -548,6 +548,31 @@ fn a_rejection_read_with_the_turns_end_and_the_harness_next_run_leaves_that_run_
 }
 
 #[test]
+fn a_finished_turn_is_handed_over_while_the_harness_is_still_writing() {
+    for (read, still_to_come) in [("{}\n{}\n", ""), ("{}\n{", "}\n")] {
+        runtime().block_on(async {
+            let end = owned(vec![terminal(identity_one("end"), TurnState::Completed)]);
+            let (mut driver, shared, _, _) = build_driver([end, text("late")], []);
+            let mailbox = Arc::new(mailbox(read.as_bytes()));
+            driver.run_next(&mailbox).await.expect("the turn's end");
+            let harness = Arc::clone(&mailbox);
+            let writing = std::thread::spawn(move || {
+                let _ = harness.push_chunk_blocking(still_to_come.into());
+            });
+            let patience = std::time::Duration::from_secs(5);
+            while driver
+                .read_handoff_stdout(&mailbox, patience)
+                .await
+                .expect("readable")
+            {}
+            writing.join().expect("harness");
+            assert!(shared.lock().batches.is_empty());
+            assert!(driver.try_complete_turn(&mailbox).is_ok());
+        });
+    }
+}
+
+#[test]
 fn a_full_mailbox_still_hands_over_a_worker_command_ahead_of_a_process_exit() {
     let mailbox = mailbox(b"");
     for _ in 0..LIMITS.queues.driver_data_messages {

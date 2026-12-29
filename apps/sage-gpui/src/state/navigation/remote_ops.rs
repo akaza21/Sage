@@ -144,6 +144,9 @@ impl WorkbenchState {
         cx: &mut Context<Self>,
     ) {
         let rt = self.runtime.clone();
+        let asked_to_connect = &self.hosts.asked_to_connect;
+        let connecting_answers =
+            matches!(host_id, HostId::Remote(iid) if asked_to_connect.contains(&iid.to_string()));
         cx.spawn(async move |this, cx| match op {
             PendingRemoteProjectOp::OpenFolder {
                 remote_folder,
@@ -227,7 +230,9 @@ impl WorkbenchState {
                         }
                         Err(_) if !s.is_host_connected(&host_id) => {
                             let state = s.host_connection_state(&host_id);
-                            if !state.is_some_and(HostConnectionState::is_connecting) {
+                            if !connecting_answers
+                                && !state.is_some_and(HostConnectionState::is_connecting)
+                            {
                                 let words = s.not_connected_words(&host_id);
                                 s.push_toast(words, true);
                             }

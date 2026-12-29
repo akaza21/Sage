@@ -43,7 +43,9 @@ impl Shown {
             words_without_status: (state.thread_of_chat(chat_id))
                 .map_or("Not started", |row| state.words_without_status(row)),
             agent: thread_agent(state, thread),
-            result: result.map(|result| first_line(&result.text).into()),
+            result: result
+                .map(|result| first_line(&result.text).into())
+                .filter(|line: &SharedString| !line.is_empty()),
             failed: result.is_some_and(|result| result.failed),
         }
     }
@@ -105,6 +107,7 @@ impl Render for HoverOverview {
                     .text_size(ui_px(13.0))
                     .font_weight(FontWeight::MEDIUM)
                     .line_clamp(2)
+                    .text_ellipsis()
                     .child(shown.title.clone()),
             )
             .child(
@@ -120,6 +123,7 @@ impl Render for HoverOverview {
             .children(shown.result.clone().map(|result| {
                 div()
                     .line_clamp(3)
+                    .text_ellipsis()
                     .text_color(if shown.failed {
                         palette.danger
                     } else {

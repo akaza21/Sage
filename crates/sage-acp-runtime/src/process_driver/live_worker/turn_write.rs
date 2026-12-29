@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use sage_acp_protocol::{contract::SageTurnId, scheduler::RuntimeOwner};
 use sage_acp_store::{AdapterTurnCursor, SendObservation};
 
@@ -9,7 +11,7 @@ use super::super::{
 use super::{FirstTurnWorkerContext, FirstTurnWorkerRecovery, FirstTurnWorkerState};
 use crate::{CoordinatorError, HostCancelIntent, HostError, JournalError};
 
-const HANDOFF_STDOUT_READS: usize = 4;
+const HANDOFF_PATIENCE: Duration = Duration::from_secs(5);
 
 /// A step of the running turn that can be asked for again when it is cut off.
 #[derive(PartialEq)]
@@ -142,7 +144,7 @@ pub(super) async fn accept_terminal_once<H: HarnessProcess, Auth>(
     let error = match active.accept_terminal(&cursor) {
         Ok(()) => {
             active.settle_steer();
-            let mut reads = 0;
+            let give_up_at = Instant::now() + HANDOFF_PATIENCE;
             loop {
                 let mut error = match active.try_into_completed(mailbox) {
                     Ok(completed) => {
@@ -155,14 +157,16 @@ pub(super) async fn accept_terminal_once<H: HarnessProcess, Auth>(
                         error
                     }
                 };
-                if reads < HANDOFF_STDOUT_READS && error == DriverError::NotReusable {
-                    reads += 1;
-                    match active.turn.driver.read_handoff_stdout(mailbox).await {
+                let patience = give_up_at.saturating_duration_since(Instant::now());
+                if !patience.is_zero() && error == DriverError::NotReusable {
+                    let driver = &mut active.turn.driver;
+                    match driver.read_handoff_stdout(mailbox, patience).await {
                         Ok(true) => continue,
                         Ok(false) => {}
                         Err(unread) => error = unread,
                     }
                 }
+                tracing::warn!(?error, "ACP worker could not hand over a finished Turn");
                 break PreparedWriteError::Driver(error);
             }
         }

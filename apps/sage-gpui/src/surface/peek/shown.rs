@@ -114,7 +114,7 @@ impl Shown {
             place: details.place(project_label(&row.thread), &host_name),
             mark: details.mark(thread_mark(state, &row.thread)),
             agent: details.agent(thread_agent(state, &row.thread)),
-            updated_at: row.thread.updated_at,
+            updated_at: row.settled_at,
             status,
             words_without_status: state.words_without_status(row),
             chat_ids: chat_ids.clone(),

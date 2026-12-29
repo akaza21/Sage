@@ -11,9 +11,10 @@ use sage_acp_store::{
     ChildTranscriptScope, FileEdit, SavedEdit, chat_file_edits, last_edit_of_each_file,
 };
 use sage_core::error::{AppError, AppResult};
-use sage_domain::editor::{DiffHunk, FileDiff};
+use sage_domain::editor::{DiffHunk, DiffLine, FileDiff};
 use sage_domain::resource::ResourceRef;
 use sage_git::file_history::files_committed_since;
+use sage_host_protocol::rpc::GitShows;
 use similar::TextDiff;
 
 use crate::acp_ops::{ChatTurn, diff_line};
@@ -31,20 +32,124 @@ fn hunks_of(edit: &SavedEdit, file: &str) -> Vec<DiffHunk> {
         new = file.to_owned();
     }
     let diff = TextDiff::from_lines(&old, &new);
-    let mut hunks = Vec::new();
-    for hunk in diff.unified_diff().iter_hunks() {
-        let header = is_placed.then(|| hunk.header().to_string());
-        let lines = hunk.iter_changes().map(|line| diff_line(line, is_placed));
-        hunks.push(DiffHunk {
-            header: header.unwrap_or_else(|| "Line numbers unknown".into()),
-            lines: lines.collect(),
-        });
+    let hunks = |around: usize, is_numbered: bool| {
+        let mut hunks = Vec::new();
+        for hunk in diff.unified_diff().context_radius(around).iter_hunks() {
+            let header = is_numbered.then(|| hunk.header().to_string());
+            let lines = hunk.iter_changes().map(|line| diff_line(line, is_numbered));
+            hunks.push(DiffHunk {
+                header: header.unwrap_or_else(|| "Line numbers unknown".into()),
+                lines: lines.collect(),
+            });
+        }
+        hunks
+    };
+    if is_placed {
+        return hunks(3, true);
     }
-    hunks
+    let file: Vec<&str> = file.lines().collect();
+    let found = |around| -> Option<Vec<_>> {
+        let hunks = hunks(around, true).into_iter();
+        hunks.map(|hunk| found_in(&file, hunk)).collect()
+    };
+    let found = (0..=3).rev().find_map(found);
+    found.unwrap_or_else(|| hunks(3, false))
 }
 
-pub fn has_changes(git: &AppResult<FileDiff>) -> bool {
-    matches!(git, Ok(diff) if diff.binary || !diff.hunks.is_empty())
+fn found_in(file: &[&str], mut hunk: DiffHunk) -> Option<DiffHunk> {
+    let kept = |line: &&DiffLine| line.new_line.is_some();
+    let written: Vec<&str> = hunk
+        .lines
+        .iter()
+        .filter(kept)
+        .map(|line| &*line.text)
+        .collect();
+    let first = hunk.lines.iter().find_map(|line| line.new_line)?;
+    let mut places = (1..).zip(file.windows(written.len()));
+    let (at, _) = places.find(|(_, part)| **part == *written)?;
+    if places.any(|(_, part)| *part == *written) {
+        return None;
+    }
+    hunk.header = format!("@@ +{at},{} @@", written.len());
+    for line in &mut hunk.lines {
+        for number in [&mut line.old_line, &mut line.new_line]
+            .into_iter()
+            .flatten()
+        {
+            *number = (*number + at).saturating_sub(first);
+        }
+    }
+    Some(hunk)
+}
+
+fn places(hunk: &DiffHunk) -> Vec<u32> {
+    let first = hunk.lines.iter().find_map(|line| line.new_line);
+    let Some(mut at) = first.map(|first| first.saturating_sub(1)) else {
+        return Vec::new();
+    };
+    let place = |line: &DiffLine| {
+        at = line.new_line.unwrap_or(at);
+        at
+    };
+    hunk.lines.iter().map(place).collect()
+}
+
+fn lines_gained<'a>(hunks: impl Iterator<Item = &'a DiffHunk>) -> Vec<(u32, i64)> {
+    let mut gained = Vec::new();
+    for hunk in hunks {
+        for (line, at) in hunk.lines.iter().zip(places(hunk)) {
+            match (line.old_line, line.new_line) {
+                (None, Some(_)) => gained.push((at, 1)),
+                (Some(_), None) => gained.push((at, -1)),
+                _ => {}
+            }
+        }
+    }
+    gained.sort_unstable();
+    let mut total = 0;
+    for (_, lines) in &mut gained {
+        total += *lines;
+        *lines = total;
+    }
+    gained
+}
+
+fn count_from_before_all_edits(edits: &mut [Vec<DiffHunk>]) {
+    let gained_above = |gained: &[(u32, i64)], at: u32| {
+        let above = gained.partition_point(|(place, _)| *place < at);
+        above.checked_sub(1).map_or(0, |last| gained[last].1)
+    };
+    let by_all = lines_gained(edits.iter().flatten());
+    for hunks in edits {
+        let by_this = lines_gained(hunks.iter());
+        for hunk in hunks {
+            let places = places(hunk);
+            let mut is_moved = false;
+            for (line, at) in hunk.lines.iter_mut().zip(places) {
+                let at = line.new_line.unwrap_or(at + 1);
+                let by_others = gained_above(&by_all, at) - gained_above(&by_this, at);
+                if let Some(number) = line.old_line.as_mut().filter(|_| by_others != 0) {
+                    *number = u32::try_from(i64::from(*number) - by_others).unwrap_or(1);
+                    is_moved = true;
+                }
+            }
+            let mut written = hunk.lines.iter().filter_map(|line| line.new_line);
+            if let Some(first) = written.next().filter(|_| is_moved) {
+                hunk.header = format!("@@ +{first},{} @@", written.count() + 1);
+            }
+        }
+    }
+}
+
+pub fn git_shows(git: &AppResult<FileDiff>) -> GitShows {
+    let is_added = |hunk: &DiffHunk| hunk.lines.iter().all(|line| line.old_line.is_none());
+    match git {
+        Ok(diff) if diff.binary => GitShows::Changes,
+        Ok(diff) if diff.hunks.is_empty() => GitShows::Nothing,
+        Ok(diff) if diff.hunks.iter().all(is_added) => GitShows::NewFile,
+        Ok(_) => GitShows::Changes,
+        Err(_) => GitShows::Nothing,
+    }
 }
 
 impl LocalHostEngine {
@@ -69,7 +174,7 @@ impl LocalHostEngine {
         resource: &ResourceRef,
         git: AppResult<FileDiff>,
     ) -> (AppResult<FileDiff>, bool) {
-        match self.saved_chat_diff(project_id, turn, resource, has_changes(&git)) {
+        match self.saved_chat_diff(project_id, turn, resource, git_shows(&git)) {
             Ok(Some(diff)) => (Ok(diff), true),
             Ok(None) => (git, false),
             Err(error) => {
@@ -84,7 +189,7 @@ impl LocalHostEngine {
         project_id: &str,
         (chat_id, turn_id): &ChatTurn,
         resource: &ResourceRef,
-        has_git_diff: bool,
+        git: GitShows,
     ) -> AppResult<Option<FileDiff>> {
         let read = || -> AppResult<Vec<SavedEdit>> {
             let (root_id, path) = (&resource.root_id, &resource.relative_path);
@@ -97,7 +202,12 @@ impl LocalHostEngine {
                 turn_id.as_deref(),
             )
             .map_err(|err| AppError::InvalidRequest(format!("file edits: {err}")))?;
-            if let Some(first) = edits.first().filter(|_| has_git_diff) {
+            let is_git_right = |first: &&SavedEdit| match git {
+                GitShows::Nothing => false,
+                GitShows::Changes => true,
+                GitShows::NewFile => turn_id.is_none() || first.old_text.is_empty(),
+            };
+            if let Some(first) = edits.first().filter(is_git_right) {
                 let workspace = self.workspace_for_root(project_id, root_id)?;
                 let since = first.edited_at / 1000;
                 let on_any_branch = ["HEAD", "--branches", "--", path];
@@ -114,10 +224,11 @@ impl LocalHostEngine {
         }
         let file = self.read_text_file(project_id, resource);
         let file = file.map_or_else(|_| String::new(), |file| file.content.replace("\r\n", "\n"));
-        let hunks = edits.iter().flat_map(|edit| hunks_of(edit, &file));
+        let mut hunks: Vec<_> = edits.iter().map(|edit| hunks_of(edit, &file)).collect();
+        count_from_before_all_edits(&mut hunks);
         let diff = FileDiff {
             resource: resource.clone(),
-            hunks: hunks.collect(),
+            hunks: hunks.concat(),
             binary: false,
             truncated: false,
         };

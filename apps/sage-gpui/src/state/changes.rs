@@ -1,16 +1,23 @@
 //! Strictly chat-scoped edited-file extraction from ACP turn projections
 //! plus shared `sage-git` status classifiers (handling word & single-char codes).
 
-use gpui::Hsla;
+mod edited_lines;
+
+use gpui::{Hsla, Task};
+use sage_acp_protocol::contract::SageTurnId;
 use sage_domain::repository::FileChange;
+use sage_host_runtime::edited_files::EarlierWork;
 pub(crate) use sage_host_runtime::edited_files::{
     ChatEditedFile, EditedFiles, edited_files_in_turns, is_edit_made,
 };
 
+use sage_ui_model::{SubagentUiState, TranscriptSubagent};
+
+pub(crate) use edited_lines::ChatLines;
+
 use crate::theme::SagePalette;
 
 use super::LoadedChat;
-use super::async_refresh::EarlierEdits;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GitStatusTone {
@@ -120,6 +127,40 @@ pub enum ChatTurnFilter<'a> {
     LatestEditingTurn,
 }
 
+pub(crate) struct EarlierEdits {
+    pub(super) oldest_turn: SageTurnId,
+    pub(super) in_oldest_turn: EarlierWork,
+    pub(super) before_page: EarlierWork,
+    pub(super) count: Option<Task<()>>,
+}
+
+impl EarlierEdits {
+    pub(super) fn files(&self) -> impl Iterator<Item = &FileChange> {
+        let before = &self.before_page.files;
+        self.in_oldest_turn.files.iter().chain(before)
+    }
+
+    /// The subagents of these turns. Whether one from before the page still works is not known.
+    pub(super) fn subagents(&self) -> impl Iterator<Item = TranscriptSubagent> {
+        let before = self.before_page.subagents.iter().cloned();
+        let before = before.map(|mut subagent| {
+            if subagent.state.is_active() {
+                subagent.state = SubagentUiState::Unknown;
+            }
+            subagent
+        });
+        (self.in_oldest_turn.subagents.iter().cloned()).chain(before)
+    }
+
+    pub(super) fn has_failed(&self) -> bool {
+        self.count.as_ref().is_some_and(Task::is_ready)
+    }
+
+    pub(super) fn fits(&self, turns: &[sage_acp_store::TurnProjection]) -> bool {
+        turns.last().is_some_and(|turn| turn.id == self.oldest_turn)
+    }
+}
+
 /// Extracts completed edited files for `filter`, returning `(resolved_turn_id, files)`.
 /// Never falls back to repo-wide changes when the selected turn has no edits.
 pub(crate) fn chat_edited_files_for_filter(
@@ -128,10 +169,9 @@ pub(crate) fn chat_edited_files_for_filter(
     repo_changes: &[FileChange],
     earlier: Option<&EarlierEdits>,
 ) -> (Option<String>, Vec<ChatEditedFile>) {
-    let total_turns = turns.len();
     match filter {
         ChatTurnFilter::AllTurns => {
-            let files = collect_edits_from_turns(turns, total_turns, repo_changes, earlier);
+            let files = collect_edits_from_turns(turns, repo_changes, earlier);
             let latest_id = files
                 .first()
                 .map(|f| f.turn_id.clone())
@@ -139,20 +179,15 @@ pub(crate) fn chat_edited_files_for_filter(
             (latest_id, files)
         }
         ChatTurnFilter::TurnId(target_id) => {
-            let Some((idx, turn)) = turns
-                .iter()
-                .enumerate()
-                .find(|(_, t)| t.id.as_str() == target_id)
-            else {
+            let Some(turn) = turns.iter().find(|t| t.id.as_str() == target_id) else {
                 return (Some(target_id.to_owned()), Vec::new());
             };
-            let files = collect_edits_from_turn_with_offset(turn, idx, total_turns, repo_changes);
+            let files = collect_edits_from_turn(turn, repo_changes);
             (Some(target_id.to_owned()), files)
         }
         ChatTurnFilter::LatestEditingTurn => {
-            for (idx, turn) in turns.iter().enumerate() {
-                let files =
-                    collect_edits_from_turn_with_offset(turn, idx, total_turns, repo_changes);
+            for turn in turns {
+                let files = collect_edits_from_turn(turn, repo_changes);
                 if !files.is_empty() {
                     return (Some(turn.id.as_str().to_owned()), files);
                 }
@@ -162,20 +197,17 @@ pub(crate) fn chat_edited_files_for_filter(
     }
 }
 
-fn collect_edits_from_turn_with_offset(
+fn collect_edits_from_turn(
     turn: &sage_acp_store::TurnProjection,
-    t_idx: usize,
-    total_turns: usize,
     repo_changes: &[FileChange],
 ) -> Vec<ChatEditedFile> {
     let mut edited = EditedFiles::default();
-    collect_edits_for_single_turn(turn, t_idx, total_turns, repo_changes, &mut edited);
+    collect_edits_for_single_turn(turn, repo_changes, &mut edited);
     edited.files
 }
 
 fn collect_edits_from_turns(
     turns: &[sage_acp_store::TurnProjection],
-    total_turns: usize,
     repo_changes: &[FileChange],
     earlier: Option<&EarlierEdits>,
 ) -> Vec<ChatEditedFile> {
@@ -185,8 +217,8 @@ fn collect_edits_from_turns(
         Some(_) => turns.len().saturating_sub(1),
         None => turns.len(),
     };
-    for (t_idx, turn) in turns[..newer_turns].iter().enumerate() {
-        collect_edits_for_single_turn(turn, t_idx, total_turns, repo_changes, &mut edited);
+    for turn in &turns[..newer_turns] {
+        collect_edits_for_single_turn(turn, repo_changes, &mut edited);
     }
     let earlier_files = earlier.into_iter().flat_map(EarlierEdits::files);
     edited.add_files(earlier_files, repo_changes);
@@ -195,16 +227,10 @@ fn collect_edits_from_turns(
 
 fn collect_edits_for_single_turn(
     turn: &sage_acp_store::TurnProjection,
-    t_idx: usize,
-    total_turns: usize,
     repo_changes: &[FileChange],
     edited: &mut EditedFiles,
 ) {
-    let turn_num = if turn.ordinal > 0 {
-        turn.ordinal as usize
-    } else {
-        total_turns.saturating_sub(t_idx).max(1)
-    };
+    let turn_num = turn.ordinal as usize + 1;
     let items = turn.items.as_slice();
     edited.add_items(items, turn_num, turn.id.as_str(), repo_changes);
 }

@@ -127,32 +127,37 @@ fn title_or_artifact(title: &str) -> &str {
     }
 }
 
-pub fn compose_annotations_feedback(title: &str, notes: &[ArtifactAnnotation]) -> Option<String> {
+pub fn compose_annotations_feedback(
+    title: &str,
+    artifact_id: Option<&str>,
+    notes: &[ArtifactAnnotation],
+) -> Option<String> {
     let open: Vec<_> = notes.iter().filter(|note| !note.resolved).collect();
     if open.is_empty() {
         return None;
     }
-    let artifact_id = open[0].artifact_id.as_str();
-    let max_version = open.iter().map(|n| n.version).max().unwrap_or(1).max(1);
+    let title = title_or_artifact(title);
+    let count = counted(open.len(), "open annotation");
+    let max_ver = open.iter().map(|n| n.version).max().unwrap_or(1).max(1);
     let ids = open
         .iter()
         .map(|n| format!("\"{}\"", n.id))
         .collect::<Vec<_>>()
         .join(", ");
-    let mut out = format!(
-        "Review feedback on \"{}\" (artifact_id=\"{artifact_id}\", v{max_version}, {}):\n",
-        title_or_artifact(title),
-        counted(open.len(), "open annotation")
-    );
+    let mut out = if let Some(id) = artifact_id {
+        format!("Review feedback on \"{title}\" (artifact_id=\"{id}\", v{max_ver}, {count}):\n")
+    } else {
+        format!("Review feedback on \"{title}\" ({count}):\n")
+    };
     for (idx, note) in open.into_iter().enumerate() {
         let (anchor, version) = (note.anchor.trim(), format!("v{}", note.version));
         let names_version = anchor
             .split(|c: char| !c.is_ascii_alphanumeric())
-            .any(|word| word == version);
+            .any(|w| w == version);
         let place = [
             (!names_version).then_some(version),
             (!anchor.is_empty()).then(|| anchor.to_owned()),
-            Some(format!("id={}", note.id)),
+            artifact_id.map(|_| format!("id={}", note.id)),
         ];
         let place = place.into_iter().flatten().collect::<Vec<_>>().join(" · ");
         out.push_str(&format!("\n{}. [{place}]\n", idx + 1));
@@ -161,9 +166,14 @@ pub fn compose_annotations_feedback(title: &str, notes: &[ArtifactAnnotation]) -
         }
         out.push_str(&format!("Comment: {}\n", note.comment.trim()));
     }
-    out.push_str(&format!(
-        "\nUpdate existing artifact artifact_id=\"{artifact_id}\" in place using sage_patch_artifact or sage_update_artifact and pass resolved_annotation_ids=[{ids}]. Do NOT create a new artifact."
-    ));
+    let tail = if let Some(id) = artifact_id {
+        format!(
+            "\nUpdate existing artifact artifact_id=\"{id}\" in place using sage_patch_artifact or sage_update_artifact and pass resolved_annotation_ids=[{ids}]. Do NOT create a new artifact."
+        )
+    } else {
+        format!("\nPlease revise \"{title}\" to address these notes.")
+    };
+    out.push_str(&tail);
     Some(out)
 }
 

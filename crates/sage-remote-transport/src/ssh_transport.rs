@@ -7,8 +7,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
-use sage_host_protocol::frame::HelperInTheWay;
-use sage_host_protocol::route::{BootstrapStage, HostConnectError, SshTarget};
+use sage_host_protocol::route::{BootstrapStage, SshTarget};
 use sage_process::process_tree::ProcessTree;
 #[cfg(unix)]
 use sage_process::spawn::spawn_suspended_std;
@@ -31,8 +30,11 @@ use crate::ssh_argv::{
     validate_ssh_target,
 };
 use crate::ssh_control_dir::default_control_dir;
+use crate::ssh_shell::{
+    MAX_PROBE_OUTPUT_BYTES, OpenedShell, SHELL_COMMAND, SshShell, checked_answer, step_limit,
+};
 use crate::ssh_wire::{
-    StderrCapture, concise_ssh_stderr, read_async_capped, wait_for_connect_ready,
+    StderrCapture, read_async_capped, refused_connection, wait_for_connect_ready,
 };
 
 pub use crate::ssh_control_dir::{
@@ -44,9 +46,6 @@ pub use crate::ssh_wire::{
 };
 
 pub const MAX_CONCURRENT_SSH_DIALS: usize = 2;
-const MAX_PROBE_OUTPUT_BYTES: usize = 512 * 1024;
-const SSH_EXEC_TIMEOUT: Duration = Duration::from_secs(30);
-const SSH_UPLOAD_TIMEOUT: Duration = Duration::from_secs(300);
 #[cfg(unix)]
 const CONTROL_EXIT_TIMEOUT: Duration = Duration::from_millis(100);
 
@@ -63,7 +62,17 @@ pub struct SshControlMaster {
     master: Option<Child>,
     tree: Option<ProcessTree>,
     sign_in: Option<SignIn>,
+    shell: Option<OpenedShell>,
     _askpass: Option<AskpassBroker>,
+}
+
+enum Dialed {
+    Shared {
+        control_path: PathBuf,
+        running: Option<Box<(Child, ProcessTree)>>,
+        askpass: Option<AskpassBroker>,
+    },
+    OneShell(OpenedShell),
 }
 
 struct SignIn {
@@ -103,7 +112,7 @@ impl SshControlMaster {
         let prompts = sign_in.as_ref().map(|sign_in| &sign_in.prompts);
         let dial = Self::dial(&target, options, sign_in.as_ref(), notice_tx);
         let dialed = free_while_asking(prompts, permit, dial).await;
-        let (control_path, running, askpass) = dialed
+        let dialed = dialed
             .map_err(|err| unless_cancelled(prompts, err))
             .inspect_err(|err| {
                 if let TransportError::Connect(refused) = err
@@ -113,17 +122,29 @@ impl SshControlMaster {
                     prompts.forget_answers();
                 }
             })?;
-        let (master, tree) = running.unzip();
-
-        Ok(Self {
+        let mut connected = Self {
             target,
             options,
-            control_path,
-            master,
-            tree,
+            control_path: PathBuf::new(),
+            master: None,
+            tree: None,
             sign_in,
-            _askpass: askpass,
-        })
+            shell: None,
+            _askpass: None,
+        };
+        match dialed {
+            Dialed::Shared {
+                control_path,
+                running,
+                askpass,
+            } => {
+                connected.control_path = control_path;
+                (connected.master, connected.tree) = running.map(|running| *running).unzip();
+                connected._askpass = askpass;
+            }
+            Dialed::OneShell(shell) => connected.shell = Some(shell),
+        }
+        Ok(connected)
     }
 
     async fn dial(
@@ -131,31 +152,26 @@ impl SshControlMaster {
         options: ControlMasterOptions,
         sign_in: Option<&SignIn>,
         notice_tx: Option<tokio::sync::mpsc::Sender<String>>,
-    ) -> Result<(PathBuf, Option<(Child, ProcessTree)>, Option<AskpassBroker>), TransportError>
-    {
-        let use_control_master = supports_control_master();
-        let control_path = if use_control_master {
-            let dir = default_control_dir()?;
-            make_control_socket_path(&dir, target, Uuid::new_v4())?
-        } else {
-            PathBuf::new()
-        };
-        let args = if use_control_master {
-            build_control_master_args(target, &control_path, options)?
-        } else {
-            build_direct_ssh_args(target, options, &["echo", "ok"])?
-        };
-
+    ) -> Result<Dialed, TransportError> {
+        let prompts = sign_in.map(|sign_in| &sign_in.prompts);
+        let limit = Duration::from_secs(u64::from(options.connect_timeout_secs).clamp(5, 65));
         let mut cmd = Command::new(ssh_program_name());
-        cmd.args(&args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
         let askpass = match sign_in {
             Some(sign_in) => Some(sign_in.attach(&mut cmd).await?),
             None => None,
         };
+        if !supports_control_master() {
+            cmd.args(build_direct_ssh_args(target, options, &SHELL_COMMAND)?);
+            let opened = SshShell::open(cmd, askpass, notice_tx, prompts, limit).await?;
+            return Ok(Dialed::OneShell(opened));
+        }
+        let control_path =
+            make_control_socket_path(&default_control_dir()?, target, Uuid::new_v4())?;
+        cmd.args(build_control_master_args(target, &control_path, options)?)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
 
         let mut child = spawn_suspended_tokio(&mut cmd)?;
         let tree = ProcessTree::contain(&child)?;
@@ -165,23 +181,14 @@ impl SshControlMaster {
             .take()
             .map(|stderr| StderrCapture::spawn(stderr, notice_tx));
 
-        let wait_deadline =
-            Duration::from_secs(u64::from(options.connect_timeout_secs).clamp(5, 65));
-        let child_exited = wait_for_connect_ready(
-            &mut child,
-            &tree,
-            capture,
-            &control_path,
-            use_control_master,
-            wait_deadline,
-            sign_in.map(|sign_in| &sign_in.prompts),
-        )
-        .await?;
-        Ok((
+        let child_exited =
+            wait_for_connect_ready(&mut child, &tree, capture, &control_path, limit, prompts)
+                .await?;
+        Ok(Dialed::Shared {
             control_path,
-            (!child_exited).then_some((child, tree)),
+            running: (!child_exited).then(|| Box::new((child, tree))),
             askpass,
-        ))
+        })
     }
 
     pub fn target(&self) -> &SshTarget {
@@ -237,6 +244,11 @@ impl SshControlMaster {
             remote_args.push("--idle-exit-secs");
             remote_args.push(secs);
         }
+        if let Some(OpenedShell::Ready(shell)) = &self.shell
+            && let Some(stream) = shell.become_proxy(&remote_args.join(" ")).await?
+        {
+            return Ok(stream);
+        }
         let (mut cmd, askpass) = self.child_command(&remote_args).await?;
 
         let mut child = spawn_suspended_tokio(&mut cmd)?;
@@ -262,6 +274,18 @@ impl SshControlMaster {
         script: &str,
         payload: Option<&[u8]>,
     ) -> Result<String, TransportError> {
+        match (&self.shell, shell) {
+            (Some(OpenedShell::Ready(line)), RemoteShell::Posix) => {
+                return line.run(script, payload).await;
+            }
+            (Some(OpenedShell::NotFound(detail)), RemoteShell::Posix) => {
+                return Err(TransportError::Bootstrap {
+                    stage: BootstrapStage::CheckingBinary,
+                    detail: detail.clone(),
+                });
+            }
+            _ => {}
+        }
         let command = match (shell, payload) {
             (RemoteShell::PowerShell, _) => powershell_command(script),
             // Pass the upload script via `sh -c '...'` so stdin carries ONLY raw binary bytes.
@@ -293,13 +317,8 @@ impl SshControlMaster {
             );
         let err_task = tokio::spawn(async move { read_async_capped(stderr_pipe, 65_536).await });
 
-        let timeout = if payload.is_some() {
-            SSH_UPLOAD_TIMEOUT
-        } else {
-            SSH_EXEC_TIMEOUT
-        };
         let prompts = self.sign_in.as_ref().map(|sign_in| &sign_in.prompts);
-        let status = within(prompts, timeout, child.wait())
+        let status = within(prompts, step_limit(payload), child.wait())
             .await
             .inspect_err(|_| {
                 let _ = tree.terminate();
@@ -312,28 +331,12 @@ impl SshControlMaster {
         let err_bytes = err_task.await.map_err(|_| TransportError::Closed)??;
         let err_str = String::from_utf8_lossy(&err_bytes).into_owned();
         if status.code() == Some(255) {
-            let err = classify_ssh_stderr(status.code(), &err_str).unwrap_or_else(|| {
-                HostConnectError::Transport(concise_ssh_stderr(&err_str, status))
-            });
-            return Err(unless_cancelled(prompts, TransportError::Connect(err)));
+            let refused = refused_connection(status, &err_str);
+            return Err(unless_cancelled(prompts, refused.into()));
         }
         let stdout = String::from_utf8_lossy(&out_bytes).into_owned();
         let code = reported_exit_code(&stdout).or(status.code());
-        if code == Some(42) {
-            return Err(TransportError::Connect(
-                HostConnectError::BinaryVerifyFailed,
-            ));
-        }
-        if let Some(in_the_way) = code.and_then(HelperInTheWay::from_exit_code) {
-            return Err(in_the_way.into());
-        }
-        if code != Some(0) {
-            return Err(TransportError::Bootstrap {
-                stage: BootstrapStage::CheckingBinary,
-                detail: err_str,
-            });
-        }
-        Ok(stdout)
+        checked_answer(code, stdout, err_str)
     }
 }
 

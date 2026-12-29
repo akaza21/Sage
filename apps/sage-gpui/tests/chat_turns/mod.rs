@@ -40,6 +40,7 @@ pub(crate) fn turn(
         attached_context: Vec::new(),
         session_action: None,
         command: None,
+        access_mode: None,
         id,
         session_id,
         runtime_epoch,

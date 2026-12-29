@@ -229,6 +229,7 @@ fn a_request_to_start_another_agent_shows_in_folded_work(cx: &mut TestAppContext
             attached_context: Vec::new(),
             session_action: None,
             command: None,
+            access_mode: None,
             id: turn,
             session_id: session,
             runtime_epoch: RuntimeEpoch::new(1).unwrap(),

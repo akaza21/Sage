@@ -152,6 +152,10 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         !self.next_turn_started && self.decoder.has_pending_input()
     }
 
+    pub(crate) fn awaits_rest_of_frame(&self) -> bool {
+        !self.next_turn_started && !self.decoder.is_frame_aligned()
+    }
+
     pub(crate) async fn flush_deferred_if_needed(
         &mut self,
         now_millis: i64,

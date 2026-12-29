@@ -487,6 +487,30 @@ fn now_allows_a_long_command_only_after_showing_all_of_it(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn now_allows_a_long_command_that_was_scrolled_to_its_end(cx: &mut TestAppContext) {
+    let steps: String = (1..40).map(|step| format!("step {step} &&\\n")).collect();
+    let mut now = open_now(cx, &[&PERMISSION.replace("npm test", &steps)]);
+    now.settle(350);
+    let scroll = |now: &mut NowBench<'_>, distance: f32| {
+        let text = now.cx.debug_bounds("perm-summary").unwrap();
+        now.cx.simulate_event(gpui::ScrollEvent {
+            position: text.center(),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(distance))),
+            ..Default::default()
+        });
+        now.settle(50);
+    };
+    scroll(&mut now, -60.0);
+    assert!(now.shows("perm-summary-cut"));
+    scroll(&mut now, -2_000.0);
+    scroll(&mut now, 60.0);
+    assert!(!now.shows("perm-summary-cut"));
+    now.press("1");
+    now.settle(300);
+    assert_eq!(now.held()[0].1, PermissionDecision::AllowOnce);
+}
+
+#[gpui::test]
 fn a_request_that_ends_under_a_typed_reply_keeps_the_text(cx: &mut TestAppContext) {
     let mut now = open_now(cx, &[PERMISSION, PERMISSION]);
     now.settle(350);
@@ -514,7 +538,47 @@ fn a_request_that_ends_under_a_typed_reply_keeps_the_text(cx: &mut TestAppContex
 }
 
 #[gpui::test]
-fn a_reply_cut_short_by_a_failed_load_does_not_answer(cx: &mut TestAppContext) {
+fn a_typed_reply_goes_with_deny_and_stays_in_the_chat_otherwise(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[QUESTION, PERMISSION, PERMISSION]);
+    let returned = |now: &mut NowBench, chat: usize| {
+        now.end_request_of(chat);
+        now.settle(400);
+        let chat = now.chats[chat].clone();
+        now.state
+            .read_with(now.cx, |s, _| s.restored_drafts.get(&chat).cloned())
+    };
+    now.settle(350);
+    now.click("now-reply");
+    now.cx.simulate_input("neither");
+    now.press("enter");
+    now.settle(400);
+    now.click("now-undo");
+    now.settle(400);
+    now.click("now-dismiss");
+    now.settle(400);
+    assert_eq!(now.held()[0].1, PermissionDecision::DENY);
+    assert_eq!(returned(&mut now, 0).as_deref(), Some("neither"));
+
+    for (choice, typed) in [("now-choice-2", "use yarn"), ("now-choice-1", "be quick")] {
+        now.settle(350);
+        now.click("now-reply");
+        now.cx.simulate_input(typed);
+        now.settle(0);
+        now.click(choice);
+        now.settle(400);
+    }
+    let sent: Vec<_> = now.state.read_with(now.cx, |s, _| {
+        let held = s.open_requests.held().iter();
+        held.map(|held| held.typed_text().map(str::to_owned))
+            .collect()
+    });
+    assert_eq!(sent, [Some("use yarn".into()), None]);
+
+    assert_eq!(returned(&mut now, 2).as_deref(), Some("be quick"));
+}
+
+#[gpui::test]
+fn a_failed_load_leaves_a_typed_reply_open(cx: &mut TestAppContext) {
     let mut now = open_now(cx, &[PERMISSION]);
     now.settle(350);
     now.click("now-reply");
@@ -525,17 +589,17 @@ fn a_reply_cut_short_by_a_failed_load_does_not_answer(cx: &mut TestAppContext) {
             cx.notify();
         });
         now.settle(400);
+        now.cx.simulate_input("1");
     }
-    assert!(now.shows("now-card"));
-    now.press("1");
     now.settle(300);
-    assert!(now.held().is_empty(), "the key was meant for the reply");
-
-    now.press("tab");
-    now.settle(350);
-    now.press("1");
-    now.settle(300);
-    assert_eq!(now.held().len(), 1);
+    assert!(now.held().is_empty(), "the keys were meant for the reply");
+    now.end_request_of(0);
+    now.settle(400);
+    let first = now.chats[0].clone();
+    let kept = now
+        .state
+        .read_with(now.cx, |s, _| s.restored_drafts.get(&first).cloned());
+    assert_eq!(kept.as_deref(), Some("use version 11"));
 }
 
 #[gpui::test]
@@ -2969,6 +3033,31 @@ fn a_request_asked_again_keeps_the_typed_refusal_and_a_new_one_leaves_the_compos
 }
 
 #[gpui::test]
+fn no_answer_in_a_chat_loses_the_typed_reply(cx: &mut TestAppContext) {
+    let (_folder, state, chat, vcx) = open_chat_with_a_request(cx, PERMISSION);
+    for (answer, goes_with_it) in [
+        ("perm-opt-deny-idle", true),
+        ("perm-opt-allow-idle", false),
+        ("perm-skip-primary", false),
+    ] {
+        vcx.executor().advance_clock(Duration::from_secs(1));
+        if let Some(field) = vcx.debug_bounds("perm-writein-idle") {
+            vcx.simulate_click(field.center(), Modifiers::none());
+            vcx.simulate_input("use pnpm");
+            settle(vcx);
+        }
+        let button = vcx.debug_bounds(answer).expect(answer);
+        vcx.simulate_click(button.center(), Modifiers::none());
+        settle(vcx);
+        let kept = vcx.debug_bounds("perm-writein-selected").is_some();
+        assert_eq!(kept, goes_with_it, "{answer}: a refused answer stays");
+        let draft = state.update(vcx, |s, _| s.composer_drafts.remove(&chat));
+        let returned = (!goes_with_it).then(|| "use pnpm".to_owned());
+        assert_eq!(draft, returned, "{answer}");
+    }
+}
+
+#[gpui::test]
 fn a_click_never_answers_a_request_that_was_not_drawn_yet(cx: &mut TestAppContext) {
     let (_folder, state, chat, vcx) = open_chat_with_a_request(cx, PERMISSION);
     vcx.executor().advance_clock(Duration::from_millis(350));
@@ -3176,6 +3265,24 @@ fn a_request_has_the_keyboard_again_after_a_visit_to_the_editor(cx: &mut TestApp
     let shown = state.read_with(vcx, |s, _| s.composer_drafts.get(&chat).cloned());
     assert_eq!(shown.as_deref(), Some("next!!"), "the refusal is typed on");
     assert!(vcx.debug_bounds("perm-writein-selected").is_some());
+
+    vcx.simulate_keystrokes(label("cmd-3", "ctrl-3"));
+    settle(vcx);
+    change_turns(&state, &chat, vcx, |turns| {
+        close_request(turns, ServerRequestState::Cancelled);
+        ask_in_a_new_turn(turns, "npm test");
+    });
+    vcx.simulate_keystrokes(label("cmd-2", "ctrl-2"));
+    settle(vcx);
+    vcx.simulate_input("?");
+    settle(vcx);
+    let shown = state.read_with(vcx, |s, _| s.composer_drafts.get(&chat).cloned());
+    assert_eq!(
+        shown.as_deref(),
+        Some("next!!?"),
+        "not into the new refusal"
+    );
+    assert!(vcx.debug_bounds("perm-writein-idle").is_some());
 }
 
 #[gpui::test]
@@ -3341,6 +3448,97 @@ fn a_new_branch_waits_until_no_agent_works_in_the_folder() {
 }
 
 #[gpui::test]
+fn a_file_edited_many_times_counts_what_the_chat_left_in_it(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[]);
+    let (chat, ids) = finished_chat(&mut now, "Fixed");
+    let rt = now.state.read_with(now.cx, |s, _| s.runtime.clone());
+    let root_id: String = rt
+        .engine()
+        .database()
+        .connection()
+        .query_row("SELECT id FROM project_roots", [], |row| row.get(0))
+        .unwrap();
+    let edits = [
+        ("voucher.js", "created", ["", "a\nb\nc\nd\n"]),
+        ("voucher.js", "updated", ["b\n", "B\nB2\n"]),
+        ("voucher.js", "updated", ["B2\nc\n", "B2\nC\n"]),
+        ("draft.js", "created", ["", "a\n"]),
+        ("draft.js", "deleted", ["a\n", ""]),
+        ("before.js", "updated", ["a\n", "b\n"]),
+        ("before.js", "deleted", ["b\n", ""]),
+        ("after.js", "created", ["", "b\n"]),
+        ("apart.js", "updated", ["a\n", "b\n"]),
+        ("apart.js", "updated", ["x\n", "y\n"]),
+        ("apart.js", "updated", ["b\n", "c\n"]),
+        ("word.js", "updated", ["false", "true"]),
+        ("word.js", "updated", ["const z = true;", "const z = null;"]),
+        ("around.js", "updated", ["b\n", "B\n"]),
+        ("around.js", "updated", ["a\nB\nc\n", "a\nB\nC\n"]),
+    ];
+    for (at, (path, operation, texts)) in (now_millis()..).zip(edits) {
+        let file = ResourceRef {
+            root_id: root_id.clone(),
+            relative_path: path.into(),
+        };
+        let payload = format!(
+            r#"{{"kind":"fileChangeDiff","payload":{{"resource":{{"kind":"resource","resource":{{"rootId":"{root_id}","relativePath":"{path}"}}}},"summary":"edit","additions":2,"deletions":1,"operation":"{operation}","truncated":false}}}}"#
+        );
+        let item = seed_item(&rt, &chat, &ids, "completed", &payload, at);
+        seed_edit_texts(&rt, &item, &file, texts);
+    }
+    now.state.update(now.cx, |s, cx| {
+        s.chat_pages.clear();
+        s.reload_visible_chats(cx);
+    });
+    for _ in 0..3 {
+        now.settle(1_000);
+    }
+    let listed = now.state.read_with(now.cx, |s, _| {
+        let files = s.active_chat_edited_files(false).into_iter();
+        let of_file = files.map(|it| {
+            let path = it.resource.relative_path;
+            (path, it.worktree_status, it.additions, it.deletions)
+        });
+        of_file.collect::<Vec<_>>()
+    });
+    let count = |path: &str, status: &str, added, removed| {
+        (
+            path.to_owned(),
+            status.to_owned(),
+            Some(added),
+            Some(removed),
+        )
+    };
+    assert!(
+        listed.contains(&count("voucher.js", "added", 5, 0)),
+        "{listed:?}"
+    );
+    assert!(
+        listed.contains(&count("src/login.rs", "modified", 1, 1)),
+        "{listed:?}"
+    );
+    assert!(
+        listed.contains(&count("before.js", "deleted", 0, 1)),
+        "{listed:?}"
+    );
+    assert!(
+        listed.contains(&count("after.js", "added", 1, 0)),
+        "{listed:?}"
+    );
+    for file in ["apart.js", "word.js", "around.js"] {
+        assert!(
+            listed.contains(&count(file, "modified", 2, 2)),
+            "{file}: {listed:?}"
+        );
+    }
+    assert_eq!(
+        listed.len(),
+        7,
+        "a file made and deleted again is not listed"
+    );
+}
+
+#[gpui::test]
 fn what_a_chat_changed_is_still_shown_after_the_commit(cx: &mut TestAppContext) {
     let mut now = open_now(cx, &[]);
     let (chat, ids) = finished_chat(&mut now, "Fixed");
@@ -3397,9 +3595,14 @@ fn what_a_chat_changed_is_still_shown_after_the_commit(cx: &mut TestAppContext) 
     };
     assert_eq!(
         shown_lines(&mut now),
-        5,
-        "Git shows all that is not committed"
+        6,
+        "a turn that changed a new file shows its own lines"
     );
+    let project = now.state.read_with(now.cx, |s, _| s.projects[0].id.clone());
+    let git = rt.git_file_diff(&project, &file);
+    let (diff, _) = rt.chat_diff(&project, &(chat.clone(), None), &file, git);
+    let lines = diff.unwrap().hunks.remove(0).lines.len();
+    assert_eq!(lines, 5, "Git shows all that is not committed");
     git_in(&repo, &["add", "."]);
     git_in(&repo, &["commit", "-q", "-m", "Fix the login"]);
     assert_eq!(
@@ -3419,7 +3622,6 @@ fn what_a_chat_changed_is_still_shown_after_the_commit(cx: &mut TestAppContext) 
     write(9);
     assert_eq!(shown_lines(&mut now), 6);
 
-    let project = now.state.read_with(now.cx, |s, _| s.projects[0].id.clone());
     let new_lines = |text: &str| {
         std::fs::write(repo.join("src/login.rs"), text).unwrap();
         let git = rt.git_file_diff(&project, &file);
@@ -3429,6 +3631,32 @@ fn what_a_chat_changed_is_still_shown_after_the_commit(cx: &mut TestAppContext) 
     };
     assert_eq!(new_lines("top\ntwo\nthree\n")[2..], [Some(2), Some(3)]);
     assert_eq!(new_lines(&"two\nthree\n".repeat(2)), [None; 3]);
+    let item = seed_item(&rt, &chat, &ids, "completed", &payload, started + 2);
+    let prices = ResourceRef {
+        relative_path: "src/prices.rs".into(),
+        ..file.clone()
+    };
+    seed_edit_texts(&rt, &item, &prices, ["a\nb\nc\n", "a\nB\nc\n"]);
+    std::fs::write(repo.join("src/prices.rs"), "a\nB\nof another chat\nc\n").unwrap();
+    let no_git = Err(sage_core::error::AppError::InvalidRequest("no Git".into()));
+    let (diff, _) = rt.chat_diff(&project, &(chat.clone(), None), &prices, no_git);
+    let lines = diff.unwrap().hunks.remove(0).lines;
+    let numbers = lines.iter().map(|line| (line.old_line, line.new_line));
+    let beside_a_new_line = [(Some(2), None), (None, Some(2))];
+    assert_eq!(numbers.collect::<Vec<_>>(), beside_a_new_line);
+    let item = seed_item(&rt, &chat, &ids, "completed", &payload, started + 3);
+    seed_edit_texts(&rt, &item, &prices, ["y\n", "Y\n"]);
+    let item = seed_item(&rt, &chat, &ids, "completed", &payload, started + 4);
+    seed_edit_texts(&rt, &item, &prices, ["start\n", "start\nadded\n"]);
+    let text = "start\nadded\na\nB\nc\ny is not it\nY\n";
+    std::fs::write(repo.join("src/prices.rs"), text).unwrap();
+    let no_git = Err(sage_core::error::AppError::InvalidRequest("no Git".into()));
+    let (diff, _) = rt.chat_diff(&project, &(chat.clone(), None), &prices, no_git);
+    let hunks = diff.unwrap().hunks;
+    let lines = hunks.iter().flat_map(|hunk| &hunk.lines);
+    let deleted = lines.filter(|line| line.new_line.is_none());
+    let deleted: Vec<_> = deleted.map(|line| line.old_line).collect();
+    assert_eq!(deleted, [Some(3), Some(6)], "a line added above moves them");
     write(9);
 
     now.state.update(now.cx, |s, cx| {

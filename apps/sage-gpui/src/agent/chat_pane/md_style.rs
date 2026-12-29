@@ -7,9 +7,9 @@ mod table_footer;
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClipboardItem, Context, ElementId, Entity,
-    FontFallbacks, Hsla, InteractiveElement as _, IntoElement as _, Overflow, ParentElement as _,
-    Pixels, ScrollHandle, SharedString, StatefulInteractiveElement as _, StyleRefinement,
-    Styled as _, Subscription, Window, div, hsla, prelude::FluentBuilder as _, px,
+    FontFallbacks, FontFeatures, Hsla, InteractiveElement as _, IntoElement as _, Overflow,
+    ParentElement as _, Pixels, ScrollHandle, SharedString, StatefulInteractiveElement as _,
+    StyleRefinement, Styled as _, Subscription, Window, div, hsla, prelude::FluentBuilder as _, px,
     transparent_black,
 };
 use gpui_component::text::{RangeHighlight, RenderedText, TextView, TextViewState, TextViewStyle};
@@ -108,6 +108,7 @@ pub(super) fn table_columns(text: &str) -> usize {
 /// until the table fits its box, unless it has many columns or an equal share of the pane's `width`
 /// would split long words.
 pub(super) fn chat_text_view(view: TextView, columns: usize, width: Option<Pixels>) -> TextView {
+    let view = view.font_features(FontFeatures::disable_ligatures());
     const MAX_FITTED_COLUMNS: usize = 4;
     const LONG_WORD_COLUMN_PX: f32 = 135.0;
     const PANE_PADDING_PX: f32 = 32.0;

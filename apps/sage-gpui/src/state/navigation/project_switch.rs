@@ -5,7 +5,6 @@ use gpui::Context;
 use sage_domain::project::ProjectSummary;
 use sage_host_protocol::id::HostId;
 use sage_repo_state::RefreshReason;
-use sage_workbench_store::ProjectRegistryStore as _;
 
 use crate::state::{WorkbenchState, WorkbenchWindowMode};
 
@@ -319,7 +318,7 @@ impl WorkbenchState {
         self.bootstrap_error = Some(err.to_string());
         self.bootstrap_loaded = true;
         if self.active_host_id().is_local()
-            && let Ok(projects) = self.runtime.database().project_list()
+            && let Ok(projects) = self.runtime.engine().project_list()
         {
             self.projects = projects;
             self.rail_revision = self.rail_revision.wrapping_add(1);

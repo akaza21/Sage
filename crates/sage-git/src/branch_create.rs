@@ -36,9 +36,9 @@ pub async fn switch_to_new_branch(
         ));
     }
     if !valid_branch_name(requested) {
-        return Err(AppError::InvalidRequest(
-            "Git create branch identity exceeds its bounded contract".into(),
-        ));
+        return Err(AppError::InvalidRequest(format!(
+            "“{requested}” can't be a branch name. Leave out spaces, “..” and signs such as ~ ^ : ? * [ \\"
+        )));
     }
     if has_local_branch(workspace, requested).await? {
         return Err(AppError::InvalidRequest(format!(

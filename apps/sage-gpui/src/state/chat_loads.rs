@@ -9,6 +9,8 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_repo_state::RefreshReason;
 
 use super::WorkbenchState;
+use sage_host_runtime::edited_files::EarlierWork;
+
 use super::earlier_edits::edits_in_oldest_turn;
 use crate::runtime::read_error;
 
@@ -64,6 +66,7 @@ impl WorkbenchState {
         let Some(project_id) = self.active_project.as_ref().map(|p| p.id.clone()) else {
             self.chat_pages.clear();
             self.async_refresh.earlier_edits.clear();
+            self.async_refresh.chat_lines.clear();
             self.async_refresh.pending_visible_chat_loads.clear();
             self.runtime
                 .set_shown_chats_for_host(self.active_host_id(), Vec::new());
@@ -74,6 +77,9 @@ impl WorkbenchState {
         self.chat_pages.retain(|id, _| visible.contains(id));
         self.async_refresh
             .earlier_edits
+            .retain(|id, _| visible.contains(id));
+        self.async_refresh
+            .chat_lines
             .retain(|id, _| visible.contains(id));
         self.async_refresh
             .last_chat_page_refresh
@@ -104,6 +110,17 @@ impl WorkbenchState {
         }
     }
 
+    pub(super) fn refresh_kept_chat_pages(&mut self, cx: &mut Context<Self>) {
+        let Some(project_id) = self.active_project.as_ref().map(|p| p.id.clone()) else {
+            return;
+        };
+        for chat_id in self.visible_chat_ids() {
+            if self.chat_pages.contains_key(&chat_id) {
+                self.reload_chat_page(&project_id, &chat_id, cx);
+            }
+        }
+    }
+
     pub(super) fn reload_failed_chats(&mut self, cx: &mut Context<Self>) {
         let Some(project_id) = self.active_project.as_ref().map(|p| p.id.clone()) else {
             return;
@@ -112,6 +129,19 @@ impl WorkbenchState {
         failed.retain(|id| self.chat_load_errors.contains_key(id));
         for chat_id in failed {
             self.reload_chat_page(&project_id, &chat_id, cx);
+        }
+    }
+
+    pub(crate) fn retry_chat_page(
+        &mut self,
+        project_id: &str,
+        chat_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_host_connected(&self.active_host_id()) {
+            self.reload_chat_page(project_id, chat_id, cx);
+        } else {
+            self.retry_bootstrap_for_active_host(cx);
         }
     }
 
@@ -243,7 +273,7 @@ impl WorkbenchState {
             } else {
                 rt.load_chat_page_with_cursor_on_host(host_id, &bg_pid, &bg_cid, None)
                     .await
-                    .map(|page| (page, Ok(Vec::new())))
+                    .map(|page| (page, Ok(EarlierWork::default())))
             };
             let _ = this.update(cx, |s, cx| {
                 if host_id.is_remote() {
@@ -263,7 +293,7 @@ impl WorkbenchState {
                 match res {
                     Ok((page, in_oldest_turn)) => {
                         match in_oldest_turn {
-                            Ok(files) => s.keep_earlier_edits(&cid, &page, files, cx),
+                            Ok(work) => s.keep_earlier_edits(&cid, &page, work, cx),
                             Err(error) => {
                                 tracing::warn!(%error, "edits of the oldest turn were not read");
                                 s.async_refresh.earlier_edits.remove(&cid);
@@ -271,6 +301,7 @@ impl WorkbenchState {
                         }
                         let shows_send = shows_send && s.pending_sends.contains_key(&cid);
                         s.apply_chat_page_update(&pid, &cid, page, from_projection, cx);
+                        s.keep_edited_lines(&cid, cx);
                         if shows_send {
                             s.drain_queued_prompt_if_idle(&cid, cx);
                         }

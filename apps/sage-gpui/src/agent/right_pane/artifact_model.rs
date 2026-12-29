@@ -123,7 +123,7 @@ pub(super) fn markdown_fence_for(body: &str) -> String {
 
 /// Builds a crisp, harness-agnostic revision request containing edits and/or inline review notes.
 pub fn compose_revision_prompt(
-    artifact_id: &str,
+    artifact_id: Option<&str>,
     title: &str,
     kind: &str,
     version: u32,
@@ -136,16 +136,18 @@ pub fn compose_revision_prompt(
         return None;
     }
     let version = version.max(1);
-    let mut out = format!(
-        "Revision feedback for {kind} \"{title}\" (artifact_id=\"{artifact_id}\", v{version}):\n"
-    );
+    let mut out = if let Some(id) = artifact_id {
+        format!("Revision feedback for {kind} \"{title}\" (artifact_id=\"{id}\", v{version}):\n")
+    } else {
+        format!("Revision feedback for {kind} \"{title}\":\n")
+    };
     if has_edits {
-        let raw_udiff = TextDiff::from_lines(original, edited)
+        let raw = TextDiff::from_lines(original, edited)
             .unified_diff()
             .context_radius(2)
             .header("original", "edited")
             .to_string();
-        let mut lines: Vec<&str> = raw_udiff.lines().collect();
+        let mut lines: Vec<&str> = raw.lines().collect();
         let truncated = lines.len() > MAX_DIFF_DISPLAY_LINES;
         lines.truncate(MAX_DIFF_DISPLAY_LINES);
         let mut diff_body = lines.join("\n");
@@ -179,9 +181,14 @@ pub fn compose_revision_prompt(
             ));
         }
     }
-    out.push_str(&format!(
-        "\nUpdate existing artifact artifact_id=\"{artifact_id}\" (currently v{version}) in place using sage_patch_artifact or sage_update_artifact. Do NOT create a new artifact."
-    ));
+    let tail = if let Some(id) = artifact_id {
+        format!(
+            "\nUpdate existing artifact artifact_id=\"{id}\" (currently v{version}) in place using sage_patch_artifact or sage_update_artifact. Do NOT create a new artifact."
+        )
+    } else {
+        format!("\nPlease update the {kind} to incorporate these edits and comments.")
+    };
+    out.push_str(&tail);
     Some(out)
 }
 
@@ -289,8 +296,10 @@ pub(super) fn is_media(kind: &str) -> bool {
 
 /// Maps an artifact kind/language to an embedded Lucide icon for headers and inline chat cards.
 pub fn artifact_kind_icon(kind: &str, lang: &str) -> AssetIcon {
-    let k = kind.trim().to_ascii_lowercase();
-    let l = lang.trim().to_ascii_lowercase();
+    let (k, l) = (
+        kind.trim().to_ascii_lowercase(),
+        lang.trim().to_ascii_lowercase(),
+    );
     match (k.as_str(), l.as_str()) {
         ("mermaid" | "svg" | "diagram", _) | (_, "mermaid" | "svg") => AssetIcon::Layers,
         ("plan", _) => AssetIcon::ListChecks,
@@ -319,55 +328,57 @@ fn clean_title(raw: &str) -> Option<String> {
     (!out.is_empty()).then_some(out)
 }
 
-pub(super) fn plan_title(plan: &str) -> String {
+pub(super) fn plan_title(plan: &str) -> (String, bool) {
     plan.lines()
         .find(|l| l.starts_with('#'))
         .map(first_line)
         .filter(|t| !t.is_empty())
-        .unwrap_or_else(|| "Plan".to_owned())
+        .map_or_else(|| ("Plan".to_owned(), false), |t| (t, true))
 }
 
-pub(super) fn mermaid_artifact_title(src: &str, heading: Option<&str>) -> String {
+pub(super) fn mermaid_artifact_title(src: &str, heading: Option<&str>) -> (String, bool) {
     let mut subgraph = None;
+    let prefixes = [
+        "title:",
+        "title ",
+        "acctitle:",
+        "pie title ",
+        "pie showdata title ",
+    ];
     for line in src.lines().map(str::trim) {
         let low = line.to_ascii_lowercase();
-        for pfx in [
-            "title:",
-            "title ",
-            "acctitle:",
-            "pie title ",
-            "pie showdata title ",
-        ] {
-            if low.starts_with(pfx)
-                && let Some(t) = clean_title(&line[pfx.len()..])
-            {
-                return t;
-            }
+        if let Some(t) = prefixes.iter().find_map(|p| {
+            low.starts_with(p)
+                .then(|| clean_title(&line[p.len()..]))
+                .flatten()
+        }) {
+            return (t, true);
         }
         if subgraph.is_none() && low.starts_with("subgraph ") {
             let rest = line[9..].trim();
             subgraph = clean_title(rest.split_once('[').map_or(rest, |(_, b)| b));
         }
     }
-    heading
-        .and_then(clean_title)
-        .or(subgraph)
-        .unwrap_or_else(|| match detect_mermaid_kind(src) {
-            Some(k @ ("Sequence" | "Class" | "State" | "ER")) => format!("{k} diagram"),
-            Some(other) => other.to_owned(),
-            None => "Mermaid Diagram".to_owned(),
-        })
+    if let Some(t) = heading.and_then(clean_title).or(subgraph) {
+        return (t, true);
+    }
+    let fallback = match detect_mermaid_kind(src) {
+        Some(k @ ("Sequence" | "Class" | "State" | "ER")) => format!("{k} diagram"),
+        Some(other) => other.to_owned(),
+        None => "Mermaid Diagram".to_owned(),
+    };
+    (fallback, false)
 }
 
-pub(super) fn svg_artifact_title(src: &str, preceding_heading: Option<&str>) -> String {
+pub(super) fn svg_artifact_title(src: &str, heading: Option<&str>) -> (String, bool) {
     let lower = src.to_ascii_lowercase();
     let tag = lower.find("<title").and_then(|s| {
         let open = lower[s..].find('>')?;
         let end = lower[s + open + 1..].find("</title>")?;
         clean_title(&src[s + open + 1..s + open + 1 + end])
     });
-    tag.or_else(|| preceding_heading.and_then(clean_title))
-        .unwrap_or_else(|| "SVG Diagram".to_owned())
+    tag.or_else(|| heading.and_then(clean_title))
+        .map_or_else(|| ("SVG Diagram".to_owned(), false), |t| (t, true))
 }
 
 pub(crate) fn suggest_artifact_path_for(title: &str, lang: &str) -> String {

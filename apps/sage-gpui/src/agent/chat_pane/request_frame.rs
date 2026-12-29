@@ -1,5 +1,5 @@
 use gpui::{
-    AnyElement, Div, Entity, InteractiveElement as _, IntoElement as _, MouseButton,
+    AnyElement, Div, Entity, FontFeatures, InteractiveElement as _, IntoElement as _, MouseButton,
     ParentElement as _, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
     div, prelude::FluentBuilder as _, px,
 };
@@ -14,7 +14,6 @@ use super::finished_work::centered_turn_slot;
 use super::request_answers::Offer;
 use crate::loading::render_sending_pill;
 use crate::requests::{choice_surface, confirm_badge, offered, tick};
-use crate::state::WorkbenchState;
 use crate::theme::{SagePalette, ui_px};
 use crate::ui::{Named as _, Status, status_label, words};
 
@@ -50,6 +49,7 @@ impl RequestFrame<'_> {
             .debug_selector(move || selector.into())
             .role(Role::Group)
             .aria_label(question.clone())
+            .font_features(FontFeatures::disable_ligatures())
             .min_h_0()
             .overflow_y_scroll()
             .p(px(14.0))
@@ -135,14 +135,17 @@ pub(super) fn answer_button(
 pub(super) fn deny_button(
     id: String,
     label: &str,
-    state: &Entity<WorkbenchState>,
+    pane: &Entity<ChatPane>,
     offer: &Offer,
     palette: &SagePalette,
 ) -> Stateful<Div> {
-    let (state, target) = (state.clone(), offer.target.clone());
-    answer_button(id, label, "", false, palette).on_click(move |_, _, cx| {
+    let (pane, target) = (pane.clone(), offer.target.clone());
+    answer_button(id, label, "", false, palette).on_click(move |_, window, cx| {
         cx.stop_propagation();
-        resolve_permission(&state, &target, PermissionDecision::DENY, cx);
+        pane.update(cx, |pane, cx| {
+            pane.return_reply(window, cx);
+            resolve_permission(&pane.state, &target, PermissionDecision::DENY, cx);
+        });
     })
 }
 

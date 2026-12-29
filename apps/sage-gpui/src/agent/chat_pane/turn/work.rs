@@ -101,9 +101,12 @@ impl<'a> TurnWork<'a> {
                 fold.items.push((idx, item));
                 continue;
             }
+            let still_runs = |(_, item): &mut (usize, &ItemProjection)| {
+                vm.running && item.tool_state.is_some_and(|state| !state.is_terminal())
+            };
             let next = WorkFold {
                 key: format!("{turn_key}-{}", item.id.as_str()),
-                items: Vec::new(),
+                items: fold.items.extract_if(.., still_runs).collect(),
                 started_at: item.created_at,
             };
             let before = std::mem::replace(&mut fold, next);
@@ -249,7 +252,7 @@ impl<'a> TurnWork<'a> {
                 None => nodes.push(self.render_item(idx, item)),
                 Some(&rollup) if last_rollup.replace(rollup) != Some(rollup) => {
                     nodes.extend(
-                        self.render_rollup(rollup)
+                        self.render_rollup(rollup, items)
                             .map(|rows| rows.into_any_element()),
                     );
                 }
@@ -259,11 +262,11 @@ impl<'a> TurnWork<'a> {
         nodes
     }
 
-    fn render_rollup(&self, idx: usize) -> Option<Div> {
+    fn render_rollup(&self, idx: usize, shown: &[(usize, &ItemProjection)]) -> Option<Div> {
         let (ctx, rollup) = (self.ctx, &self.vm.tool_rollups[idx]);
         let (folds, turn_id) = (self.folds_work(), self.ctx.turn.id.as_str());
-        let items = rollup.item_ids.iter();
-        let items = items.filter_map(|id| self.by_id.get(id.as_str()).map(|&(_, item)| item));
+        let items = shown.iter().map(|&(_, item)| item);
+        let items = items.filter(|item| rollup.item_ids.contains(&item.id));
         let items = items
             .filter(|item| !(folds && is_hoisted_artifact_card_item(item)))
             .filter(|item| ctx.read_only || !is_grouped_subagent_item(item));

@@ -135,6 +135,7 @@ impl StandardAcpTranslator {
             MAX_EVENTS_PER_FRAME.saturating_sub(1),
             &mut events,
         )?;
+        self.settle_silent_subagents(terminal, &mut events)?;
         events.push(AdapterEvent::TurnTerminal(terminal));
         self.clear_turn_items();
         Ok(events)

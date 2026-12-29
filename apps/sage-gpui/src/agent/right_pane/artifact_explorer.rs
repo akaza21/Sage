@@ -243,8 +243,11 @@ fn render_grouped_list(
     });
     let footer = || h_flex().w_full().justify_center().pt(px(4.0));
     let more = (page.remaining > 0).then(|| {
-        let next = page.remaining.min(ARTIFACT_PAGE_SIZE);
-        let label = format!("Load {next} more ({} remaining)", page.remaining);
+        let label = format!(
+            "Load {} more ({} remaining)",
+            page.remaining.min(ARTIFACT_PAGE_SIZE),
+            page.remaining
+        );
         footer().child(
             small_button("rp-art-load-more", label).on_click(cx.listener(|t, _, _, cx| {
                 t.artifact_explorer.page_limit += ARTIFACT_PAGE_SIZE;
@@ -254,7 +257,7 @@ fn render_grouped_list(
     });
     let older = &state.overview_artifacts;
     let older = older.next_older_cursor.is_some().then(|| {
-        footer().child(if older.loading_older {
+        let btn = if older.loading_older {
             loading_line("rp-art-load-older-spinner", "Loading older artifacts…", p)
                 .debug_selector(|| "rp-art-load-older".into())
                 .h(px(24.0))
@@ -264,10 +267,11 @@ fn render_grouped_list(
             small_button("rp-art-load-older", "Load older artifacts")
                 .on_click(cx.listener(|t, _, _, cx| {
                     t.state
-                        .update(cx, |s, cx| s.load_more_older_artifacts_async(cx));
+                        .update(cx, |s, cx| s.load_more_older_artifacts_async(cx))
                 }))
                 .into_any_element()
-        })
+        };
+        footer().child(btn)
     });
     body.children(sections)
         .children(more)

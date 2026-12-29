@@ -47,6 +47,10 @@ impl AsyncActivityState {
         self.focus_order.clear();
     }
 
+    pub(super) fn subagent_track(&self, alias: &str) -> Option<String> {
+        self.subagent_aliases.get(alias).cloned()
+    }
+
     pub(super) fn remember_subagent_alias(&mut self, alias: String, track_id: String) {
         insert_fifo(
             &mut self.subagent_aliases,
@@ -58,6 +62,16 @@ impl AsyncActivityState {
 }
 
 impl StandardAcpTranslator {
+    pub(super) fn sole_unclaimed_track(&self) -> Option<String> {
+        let aliases = &self.async_activity.subagent_aliases;
+        let tracks = self.structural.collaborations.tracks.iter();
+        let mut unclaimed = tracks.filter(|(id, track)| {
+            track.async_launched && !aliases.values().any(|mapped| mapped == *id)
+        });
+        let (first, _) = unclaimed.next()?;
+        unclaimed.next().is_none().then(|| first.clone())
+    }
+
     pub(super) fn translate_async_update(
         &mut self,
         kind: SessionUpdateKind,
@@ -184,24 +198,7 @@ impl StandardAcpTranslator {
                     .contains_key(raw_id)
                     .then(|| raw_id.to_owned())
             })
-            .or_else(|| {
-                let mut unclaimed = self
-                    .structural
-                    .collaborations
-                    .tracks
-                    .iter()
-                    .filter(|(id, track)| {
-                        track.async_launched
-                            && !self
-                                .async_activity
-                                .subagent_aliases
-                                .values()
-                                .any(|mapped| mapped == *id)
-                    })
-                    .map(|(id, _)| id.clone());
-                let first = unclaimed.next()?;
-                unclaimed.next().is_none().then_some(first)
-            })
+            .or_else(|| self.sole_unclaimed_track())
             .unwrap_or_else(|| raw_id.to_owned());
         if track_key == self.external_session_id.as_str() {
             tracing::warn!("Ignoring subagent update matching parent session id");

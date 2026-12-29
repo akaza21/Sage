@@ -1,6 +1,6 @@
 //! Remote host daemon control, Tailscale pairing, and test-session hook on `BackendRuntime`.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use sage_acp_protocol::access_mode::SessionAccessMode;
@@ -19,7 +19,7 @@ use sage_workbench_store::{
     IdleShutdownPolicy, RemoteHostArch, RemoteHostOsKind, RemoteHostRecord, RemoteHostRoute,
 };
 
-use super::transport::{ActiveRemoteSession, NOT_CONNECTED, lock, map_rpc_err};
+use super::transport::{NOT_CONNECTED, lock, map_rpc_err};
 use crate::runtime::BackendRuntime;
 
 impl BackendRuntime {
@@ -132,7 +132,7 @@ impl BackendRuntime {
     ) -> Result<bool, String> {
         let stop = HostRequest::GracefulStop { force };
         match self.ask_session(host_id, stop).await {
-            Ok(_) => self.disconnect_remote_host(host_id).map(|()| true),
+            Ok(_) => self.disconnect_and_end_terminals(host_id).map(|()| true),
             Err(HostRpcError::HostBusy { .. }) if !force => Ok(false),
             Err(HostRpcError::Conflict { message }) => Err(message),
             Err(error) => Err(map_rpc_err(error).public_message()),
@@ -182,15 +182,7 @@ impl BackendRuntime {
             .map_err(|e| e.to_string())?
             .map_err(|e| e.to_string())?;
         let iid = session.host_instance_id();
-        let event_bridge = self.bridge_session_events(iid, &session);
-        let entry = Arc::new(ActiveRemoteSession {
-            instance_id: iid,
-            session,
-            socks_proxy: tokio::sync::Mutex::new(None),
-            event_bridge: Mutex::new(Some(event_bridge)),
-        });
-        lock(&self.inner.remote_hosts.sessions).insert(rec.host_id, Arc::clone(&entry));
-        lock(&self.inner.remote_hosts.by_instance).insert(iid, entry);
+        self.start_session(rec.host_id, session);
         Ok(iid)
     }
 }

@@ -38,7 +38,15 @@ impl LocalHostEngine {
                 initial_command,
             } => {
                 let (resp, _, _) = self
-                    .open_remote_terminal_inner(project_id, cwd, cols, rows, initial_command, true)
+                    .open_remote_terminal_inner(
+                        project_id,
+                        cwd,
+                        cols,
+                        rows,
+                        initial_command,
+                        None,
+                        true,
+                    )
                     .await?;
                 Ok(resp)
             }
@@ -74,6 +82,7 @@ impl LocalHostEngine {
         cols: u16,
         rows: u16,
         initial_command: Option<String>,
+        device: Option<String>,
     ) -> Result<
         (
             TerminalOpResponse,
@@ -83,7 +92,7 @@ impl LocalHostEngine {
         HostRpcError,
     > {
         let (resp, rx, guard) = self
-            .open_remote_terminal_inner(project_id, cwd, cols, rows, initial_command, false)
+            .open_remote_terminal_inner(project_id, cwd, cols, rows, initial_command, device, false)
             .await?;
         let rx = rx.ok_or_else(|| HostRpcError::InvalidRequest {
             message: "missing initial terminal receiver".into(),
@@ -135,6 +144,7 @@ impl LocalHostEngine {
         count
     }
 
+    #[expect(clippy::too_many_arguments, reason = "internal PTY open wiring")]
     async fn open_remote_terminal_inner(
         self: &Arc<Self>,
         project_id: String,
@@ -142,6 +152,7 @@ impl LocalHostEngine {
         cols: u16,
         rows: u16,
         initial_command: Option<String>,
+        device: Option<String>,
         keep_initial_rx_in_entry: bool,
     ) -> Result<
         (
@@ -220,7 +231,7 @@ impl LocalHostEngine {
             .insert(
                 numeric_id,
                 RemotePtyEntry {
-                    device: None,
+                    device,
                     scope: scope.clone(),
                     handle: created.handle,
                     folder: resolved_cwd.clone(),
@@ -313,12 +324,6 @@ impl LocalHostEngine {
 
     pub(crate) fn close_project_terminals(&self, project_id: &str) {
         self.close_remote_terminals(|entry| entry.scope.project.as_str() == project_id);
-    }
-
-    pub fn set_terminal_device(&self, handle: u64, device: String) {
-        if let Some(entry) = lock(&self.terminal_streams().sessions).get_mut(&handle) {
-            entry.device = Some(device);
-        }
     }
 
     pub fn devices_with_terminals(&self) -> HashSet<String> {

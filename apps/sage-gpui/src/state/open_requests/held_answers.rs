@@ -101,11 +101,22 @@ impl WorkbenchState {
         }
     }
 
+    /// The turn of the request can have ended since it was answered.
+    fn target_now(&self, held: &HeldAnswer) -> Option<PermissionTarget> {
+        let listed = self.open_requests_for_host(held.host_id)?.list().iter();
+        let listed = listed.map(|open| (&open.request_id, &open.item));
+        let answered = (&held.request.request_id, &held.request.item);
+        let mut known = listed.chain([answered]);
+        known
+            .find(|(id, _)| **id == held.request.request_id)
+            .and_then(|(_, item)| PermissionTarget::of_listed(item))
+    }
+
     fn send_held_answer(&mut self, request_id: &str, cx: &mut Context<Self>) {
         let Some(held) = self.open_requests.take_held(request_id) else {
             return;
         };
-        let Some(target) = PermissionTarget::from_item(&held.request.item) else {
+        let Some(target) = self.target_now(&held) else {
             return;
         };
         let text = held.typed_text().map(str::to_owned);
@@ -146,9 +157,13 @@ impl WorkbenchState {
 
     pub fn send_held_answers_before_quit(&mut self) {
         for held in std::mem::take(&mut self.open_requests.held) {
-            let Some(target) = PermissionTarget::from_item(&held.request.item) else {
+            let Some(target) = self.target_now(&held) else {
                 continue;
             };
+            if let Some(answer) = target.answer_as_message(&held.decision) {
+                self.merge_restored_draft(target.owner.chat_id.as_str().to_owned(), answer);
+                continue;
+            }
             let typed = held.typed_text().map(str::to_owned);
             let answer = target.intent(held.decision);
             let host_id = held.host_id;

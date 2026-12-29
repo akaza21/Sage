@@ -88,6 +88,19 @@ impl ThreadRow {
         }
     }
 
+    pub(in crate::state) fn add_side_chat(&mut self, chat_id: String, title: String) {
+        if let Some(known) = self.side_chats.iter_mut().find(|it| it.chat_id == chat_id) {
+            known.title = title;
+            return;
+        }
+        self.chat_ids.push(chat_id.clone());
+        self.side_chats.push(SideChat {
+            chat_id,
+            title,
+            work: ChatWork::default(),
+        });
+    }
+
     pub(in crate::state) fn relisted(&self, listed: ListedThread) -> Self {
         let settled_at = match self.rail {
             Some(_) => self.settled_at,

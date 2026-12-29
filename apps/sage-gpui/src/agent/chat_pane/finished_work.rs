@@ -6,9 +6,10 @@ use gpui::{
 };
 use gpui_component::{Icon, StyledExt as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
+use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::intent::session_event::{SessionNotice, SessionNoticeLevel};
-use sage_acp_protocol::lifecycle::TurnState;
-use sage_acp_store::FileChangeProjection;
+use sage_acp_protocol::lifecycle::{ToolState, TurnState};
+use sage_acp_store::{FileChangeProjection, TurnProjection};
 use sage_domain::resource::ResourceRef;
 use sage_ui_model::transcript_subagents;
 
@@ -94,11 +95,40 @@ pub(super) fn render_finished_work(
     if subagents.iter().any(|subagent| subagent.state.is_active()) {
         return None;
     }
+    let access = (latest.access_mode).or_else(|| s.selection_for_chat(chat_id).access_mode);
+    if access == Some(SessionAccessMode::ReadOnly) && ends_with_refusal(latest) {
+        let harness = s.harness_for_chat(chat_id);
+        let agent = harness.map_or("The agent", |harness| harness.name.as_str());
+        let text = format!(
+            "{agent} stopped because Read-only allows no commands and no changes. \
+             Choose another access and send your message again."
+        );
+        return Some(notice_row(NoticeTone::Warning, text, palette));
+    }
     let (changes, _) = collect_turn_file_changes(latest.items.as_slice());
     (!changes.is_empty()).then(|| {
         let review = TurnReview::new(Some(chat_id), latest.id.as_str(), &changes);
         render_review(review, slot_tag, state, palette)
     })
+}
+
+fn ends_with_refusal(turn: &TurnProjection) -> bool {
+    let last = turn.items.as_slice().iter().max_by_key(|item| item.ordinal);
+    last.is_some_and(|item| item.tool_state == Some(ToolState::Declined))
+}
+
+fn notice_row(tone: NoticeTone, text: String, palette: &SagePalette) -> Div {
+    let text = words(11.5, palette.text_secondary, text);
+    h_flex()
+        .px(px(10.0))
+        .py(px(5.0))
+        .gap(px(7.0))
+        .rounded(px(8.0))
+        .bg(palette.subcard)
+        .border_1()
+        .border_color(palette.hairline)
+        .child(tone.icon(12.5, palette))
+        .child(text.flex_1().min_w_0().whitespace_normal())
 }
 
 fn render_review(
@@ -236,21 +266,7 @@ pub(super) fn render_session_notices(
             SessionNoticeLevel::Warning => NoticeTone::Warning,
             SessionNoticeLevel::Info => NoticeTone::Info,
         };
-        let text = words(
-            11.5,
-            palette.text_secondary,
-            notice.text.as_str().to_owned(),
-        );
-        h_flex()
-            .px(px(10.0))
-            .py(px(5.0))
-            .gap(px(7.0))
-            .rounded(px(8.0))
-            .bg(palette.subcard)
-            .border_1()
-            .border_color(palette.hairline)
-            .child(tone.icon(12.5, palette))
-            .child(text.flex_1().min_w_0().whitespace_normal())
+        notice_row(tone, notice.text.as_str().to_owned(), palette)
     });
     let strip = conversation_column()
         .flex()

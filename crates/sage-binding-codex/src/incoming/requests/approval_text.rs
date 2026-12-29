@@ -3,10 +3,10 @@ use std::{borrow::Cow, path::Path};
 use serde_json::{Map, Value};
 
 use sage_acp_core::{
-    CommandSummaryError, MessageFields, command_with_note, push_pending_change, push_pending_patch,
-    sanitize_permission_command_with_roots, sanitize_permission_cwd,
+    CommandSummaryError, MessageFields, ResourceMapper, command_with_note, push_pending_change,
+    push_pending_patch, sanitize_permission_command_with_roots, sanitize_permission_cwd,
 };
-use sage_acp_protocol::contract::SafeText;
+use sage_acp_protocol::{access_mode::SessionAccessMode, contract::SafeText};
 use sage_core::text::clip_utf8;
 
 use super::super::super::state::{
@@ -108,20 +108,41 @@ fn file_change(
     Some(format!("{}\nWrite anywhere in {root}", files.shown_changes))
 }
 
-pub(in crate::incoming) fn files(
+pub(super) fn accepts_itself(
+    adapter: &CodexAdapter,
+    method: &str,
+    params: &Map<String, Value>,
+) -> bool {
+    let id = |key| present(params, key)?.as_str();
+    adapter.runs_without_sandbox()
+        && adapter.turn_access() == SessionAccessMode::AcceptEdits
+        && method == "item/fileChange/requestApproval"
+        && present(params, "grantRoot").is_none()
+        && id("threadId")
+            .zip(id("itemId"))
+            .and_then(|(thread, item)| adapter.files_awaiting_approval(thread, item))
+            .is_some_and(|files| files.stay_in_project)
+}
+
+pub(in crate::incoming) fn files<M: ResourceMapper + ?Sized>(
     item: &Map<String, Value>,
-    workspace_roots: &[&Path],
+    mapper: &M,
 ) -> Option<FilesToApprove> {
     let changes = item.get("changes")?.as_array()?;
     if changes.is_empty() {
         return None;
     }
-    let shown = |path: &Value| sanitize_permission_cwd(path.as_str()?, workspace_roots);
-    let (mut names, mut shown_changes) = (Vec::new(), String::new());
+    let workspace_roots = mapper.lexical_roots();
+    let shown = |path: &Value| sanitize_permission_cwd(path.as_str()?, &workspace_roots);
+    let (mut names, mut shown_changes, mut stay_in_project) = (Vec::new(), String::new(), true);
     for change in changes {
         let raw_path = change.get("path")?;
         let path = shown(raw_path)?;
         let moved = change.pointer("/kind/move_path").filter(|to| !to.is_null());
+        stay_in_project &= [Some(raw_path), moved]
+            .into_iter()
+            .flatten()
+            .all(|path| path.as_str().is_some_and(|path| mapper.admits_write(path)));
         let kind = change.pointer("/kind/type")?.as_str()?;
         let name = match (moved, kind) {
             (Some(to), _) => format!("Move {path} to {}", shown(to)?),
@@ -145,6 +166,7 @@ pub(in crate::incoming) fn files(
     Some(FilesToApprove {
         names: names.join(", "),
         shown_changes,
+        stay_in_project,
     })
 }
 

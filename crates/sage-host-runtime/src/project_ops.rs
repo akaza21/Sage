@@ -5,8 +5,9 @@ use std::path::Path;
 use std::sync::MutexGuard;
 
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
+use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_store::load_chat_statuses;
-use sage_core::error::{AppError, AppResult};
+use sage_core::error::{AppError, AppResult, refuse};
 use sage_domain::chat::{ChatLifecycleRequest, MoveChatRequest, PinChatRequest, RenameChatRequest};
 use sage_domain::project::{BootstrapSnapshot, ProjectSummary, ProjectSwitchRequest};
 use sage_ui_model::{ChatRailStatusViewModel, project_chat_status};
@@ -15,6 +16,7 @@ use sage_workbench_store::{
     ProjectCreateStore, ProjectRegistryStore, WorkbenchStore, is_archived_chat,
 };
 
+use crate::acp_fork::HeldSends;
 use crate::git_worktrees::folder_key;
 use crate::local_engine::LocalHostEngine;
 
@@ -87,6 +89,7 @@ impl LocalHostEngine {
             .database()
             .project_snapshot_with_catalog(self.guest_project(), &self.inner.harnesses)?;
         self.list_archived_threads(&mut snapshot)?;
+        self.mark_deleted_worktrees(&mut snapshot.projects)?;
         Ok(snapshot)
     }
 
@@ -101,6 +104,7 @@ impl LocalHostEngine {
 
     pub fn create_project(&self, folder: &Path) -> AppResult<BootstrapSnapshot> {
         if let Some(project_id) = self.project_of_folder(folder)? {
+            self.settings().forget_deleted_worktree(&project_id)?;
             return self.switch_project(&project_id);
         }
         self.change_projects(|database| database.create_project_from_root(folder))?;
@@ -162,8 +166,9 @@ impl LocalHostEngine {
         chat_id: &str,
         target_project_id: Option<&str>,
     ) -> AppResult<()> {
-        let saving = self.lock_layout();
         let active_pid = self.database().active_project_id()?.unwrap_or_default();
+        let _held = self.end_agents_before_move(&active_pid, chat_id)?;
+        let saving = self.lock_layout();
         let current = self.database().project_layout(&active_pid)?;
         sage_workbench_store::set_private_chat_project(
             self.database(),
@@ -310,6 +315,7 @@ impl LocalHostEngine {
         target_project_id: &str,
         chat_id: &str,
     ) -> AppResult<()> {
+        let _held = self.end_agents_before_move(source_project_id, chat_id)?;
         let follows_chat = self.guest_project().as_deref() == Some(source_project_id);
         self.change_projects(|database| {
             let layout = database.project_layout(source_project_id)?;
@@ -329,6 +335,29 @@ impl LocalHostEngine {
             self.remember_guest_project(target_project_id);
         }
         Ok(())
+    }
+
+    fn end_agents_before_move(&self, project_id: &str, chat_id: &str) -> AppResult<Vec<HeldSends>> {
+        let thread = self.database().open_thread(project_id, chat_id)?;
+        if thread
+            .iter()
+            .any(|chat| self.is_send_in_flight(&chat.chat_id))
+        {
+            return refuse("Wait until the message in this thread is sent before moving it");
+        }
+        let held = thread
+            .iter()
+            .map(|chat| self.hold_sends(&chat.chat_id))
+            .collect();
+        let moves = |owner: &RuntimeOwner| {
+            owner.project_id.as_str() == project_id
+                && thread
+                    .iter()
+                    .any(|chat| chat.chat_id == owner.chat_id.as_str())
+        };
+        self.block_on_tokio(self.inner.acp.release_unless_working(moves))
+            .or_else(|release| refuse(release.message("moving")))?;
+        Ok(held)
     }
 
     pub fn delete_archived_chat(&self, project_id: &str, chat_id: &str) -> AppResult<Vec<String>> {

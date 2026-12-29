@@ -13,6 +13,7 @@ use sage_acp_store::OpenRequest;
 use sage_domain::project::BootstrapSnapshot;
 use sage_host_protocol::id::{HostId, HostInstanceId};
 use sage_host_protocol::rpc::{RemoteBrowserTabState, ResyncSnapshot};
+use sage_host_runtime::edited_files::EarlierWork;
 
 use super::remote_browser_mcp::RemoteBrowserLease;
 use super::{RightPaneLens, WorkbenchState};
@@ -82,6 +83,7 @@ impl WorkbenchState {
                     self.queue_visible_chat_loads();
                 }
                 self.activate_repo_state();
+                self.refresh_kept_chat_pages(cx);
             }
             HostId::Remote(iid) => {
                 self.runtime.engine().repo_state().watch_project(None);
@@ -220,11 +222,15 @@ impl WorkbenchState {
             }
             self.sync_branch_pull_requests();
             self.load_unsaved_remote_files(cx);
+            let earlier = &mut self.async_refresh.earlier_edits;
+            earlier.retain(|_, earlier| !earlier.has_failed());
             for page_wire in snap.visible_pages {
                 let (project_id, chat_id) =
                     (page_wire.project_id.clone(), page_wire.chat_id.clone());
                 if let Ok(page) = self.runtime.chat_page_from_wire(page_wire) {
+                    self.keep_earlier_edits(&chat_id, &page, EarlierWork::default(), cx);
                     self.apply_chat_page_update(&project_id, &chat_id, page, false, cx);
+                    self.keep_edited_lines(&chat_id, cx);
                 }
             }
             self.open_requests.replace_list(open_reqs.into());

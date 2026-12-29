@@ -71,7 +71,7 @@ impl TeardownReason {
             Self::DeferredFlushFailed => "deferred adapter batch could not be flushed",
             Self::CancelFailed => "pending permission cancellation failed",
             Self::PermissionStateMismatch => "pending permission state was inconsistent",
-            Self::ProvisionalTurnExpired => "provisional turn handoff timed out",
+            Self::ProvisionalTurnExpired => "the agent took the message but did not start on it",
             Self::CompletionNotReady => "completed turn handoff was not ready",
             Self::ReplyUndeliverable => "harness reply could not be delivered",
             Self::AlreadyTearingDown => "adapter runtime is tearing down fail closed",

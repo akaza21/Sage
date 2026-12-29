@@ -128,6 +128,8 @@ impl StandardAcpRuntime {
         self.observe_artifact_tool_update(&value);
         attach_completed_created_file(&mut value, &self.permissions, turn_request_id);
         let named_paths = self.paths_named_by_tool(&value);
+        let is_launch_done = self.profile.silent_subagents
+            && value["params"]["update"]["status"].as_str() == Some("completed");
         let active = self.active.as_mut().or_frame()?;
         let events = active
             .translator
@@ -172,6 +174,9 @@ impl StandardAcpRuntime {
                     .iter()
                     .any(|(_, state)| state.as_str() == "completed") =>
                 {
+                    (external_key, ToolCategory::Subagent, false)
+                }
+                StandardEvent::ChildThreadItem { external_key, .. } if is_launch_done => {
                     (external_key, ToolCategory::Subagent, false)
                 }
                 _ => return false,

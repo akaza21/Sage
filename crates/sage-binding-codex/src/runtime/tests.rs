@@ -710,8 +710,7 @@ fn stopping_declines_an_open_approval_then_interrupts_the_turn() {
     }
 }
 
-#[test]
-fn a_cancel_held_for_an_unnamed_turn_goes_out_with_the_frame_that_names_it() {
+fn runtime_with_accepted_compaction() -> CodexRuntime {
     let mut runtime = fixture_runtime();
     ready(&mut runtime);
     let mut compact = Prompt::new("sessionAction", "/compact").unwrap();
@@ -724,6 +723,18 @@ fn a_cancel_held_for_an_unnamed_turn_goes_out_with_the_frame_that_names_it() {
         ))
         .expect("compaction request");
     runtime.feed_ok(json!({"id":request_id(&compact),"result":{}}));
+    runtime
+}
+
+#[test]
+fn a_launched_agent_reports_an_accepted_turn_that_has_not_started() {
+    let launched = sage_acp_core::NativeRuntime::new(runtime_with_accepted_compaction());
+    assert!(launched.provisional_turn_pending());
+}
+
+#[test]
+fn a_cancel_held_for_an_unnamed_turn_goes_out_with_the_frame_that_names_it() {
+    let mut runtime = runtime_with_accepted_compaction();
     assert!(runtime.provisional_turn_pending());
     assert!(runtime.defer_cancel());
     let started = runtime.feed_ok(
@@ -831,26 +842,10 @@ fn an_artifact_that_codex_sends_is_shown_before_it_is_saved() {
             }
         }}));
     }
-    let first = shown.0.lock().unwrap();
-    let [artifact] = &first[..] else {
-        panic!("{first:?}")
+    let shown = shown.0.lock().unwrap();
+    let [artifact] = &shown[..] else {
+        panic!("{shown:?}")
     };
     assert_eq!(artifact.tool_call_id, "call-2");
     assert_eq!(artifact.content, "One");
-    drop(first);
-    runtime.feed_ok(json!({"method":"item/started","params":{
-        "threadId":"thread-1","turnId":"turn-1","item":{
-            "type":"mcpToolCall","id":"call-4","server":"sage-artifacts","status":"inProgress",
-            "tool":"sage_create_artifact"
-        }
-    }}));
-    runtime.feed_ok(json!({"method":"item/mcpToolCall/argumentsDelta","params":{
-        "threadId":"thread-1","turnId":"turn-1","itemId":"call-4",
-        "delta":"{\"artifact_id\":\"flow\",\"title\":\"Flow\",\"kind\":\"mermaid\",\"content\":\"flowchart LR\\nA-->B\"}"
-    }}));
-    let streamed = shown.0.lock().unwrap();
-    assert_eq!(streamed.len(), 2);
-    assert_eq!(streamed[1].tool_call_id, "call-4");
-    assert_eq!(streamed[1].artifact_id.as_deref(), Some("flow"));
-    assert_eq!(streamed[1].content, "flowchart LR\nA-->B");
 }

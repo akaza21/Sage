@@ -634,7 +634,7 @@ fn right_pane_wide_diagram_fills_stage_at_readable_scale(cx: &mut TestAppContext
     let wide = (0..10).fold("flowchart LR\n".to_owned(), |s, n| {
         format!("{s}N{n}[Service {n}] --> N{}[Service {}]\n", n + 1, n + 1)
     });
-    let (_, vcx) = cx.add_window_view(move |_, _| RightPaneArtifactDiagram(state, wide));
+    let (view, vcx) = cx.add_window_view(move |_, _| RightPaneArtifactDiagram(state, wide.clone()));
     frames(vcx, 8);
     let stage = vcx.debug_bounds("rp-art-v-wide-stage").unwrap();
     let img = vcx.debug_bounds("rp-art-v-wide-stage-img").unwrap();
@@ -645,6 +645,30 @@ fn right_pane_wide_diagram_fills_stage_at_readable_scale(cx: &mut TestAppContext
     assert!(
         f32::from(img.size.width) >= f32::from(stage.size.width) * 0.9,
         "not legible: {img:?}"
+    );
+    let fit = vcx.debug_bounds("rp-art-v-wide-zfit").unwrap().center();
+    vcx.simulate_click(fit, Modifiers::none());
+    frames(vcx, 3);
+    let fitted_w = f32::from(
+        vcx.debug_bounds("rp-art-v-wide-stage-img")
+            .unwrap()
+            .size
+            .width,
+    );
+    view.update(vcx, |v, cx| {
+        v.1.push_str("N10 --> N11[Audit]\n");
+        cx.notify();
+    });
+    frames(vcx, 6);
+    let after_w = f32::from(
+        vcx.debug_bounds("rp-art-v-wide-stage-img")
+            .unwrap()
+            .size
+            .width,
+    );
+    assert!(
+        (after_w - fitted_w).abs() < 40.0,
+        "zoom reset after version update: {fitted_w} -> {after_w}"
     );
     vcx.update(|window, _| window.remove_window());
 }

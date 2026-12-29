@@ -1,7 +1,7 @@
 //! Return-to-origin-thread pill banner and turn-scroll helper for `ChatPane`.
 
 use super::ChatPane;
-use super::approval::latest_pending_permission_item;
+use super::approval::shown_request;
 use super::approval_card::render_request_card;
 use super::approval_ui::pending_permission_count;
 use super::earlier_turns::should_reattach_live_for_activity;
@@ -50,7 +50,13 @@ pub(super) fn sync_render_lifecycle(
             .update(cx, |s, cx| s.flush_pending_chat_loads(cx));
     }
     if pane_ref.last_chat_id.as_deref() != sync.chat_id {
-        pane_ref.last_chat_id = sync.chat_id.map(str::to_owned);
+        let left = std::mem::replace(&mut pane_ref.last_chat_id, sync.chat_id.map(str::to_owned));
+        if sync.show_find && left.is_some() {
+            pane_ref.state.update(cx, |s, cx| {
+                s.chat_find_open = false;
+                cx.notify();
+            });
+        }
         pane_ref.clear_transient_state(cx);
         pane_ref
             .approval_input
@@ -125,6 +131,7 @@ pub(super) fn render_transcript(
             cx,
         );
     }
+    let room_below = pane_ref.draw_room_below(window, cx);
     let state_snap = pane_ref.state.read(cx);
     let chat = chat_id.and_then(|id| state_snap.chat_pages.get(id));
     let pending_send = state_snap.pending_send_turns.get(chat_key);
@@ -139,7 +146,8 @@ pub(super) fn render_transcript(
         .overflow_y_scroll()
         .track_scroll(&pane_ref.scroll_handle)
         .on_scroll(cx.listener(|pane, ev, window, cx| pane.on_user_scroll(ev, window, cx)))
-        .py(px(20.0))
+        .pt(px(20.0))
+        .pb(px(20.0) + room_below)
         .gap(px(TURN_GAP_PX));
     scroll = on_reached(scroll, &pane_ref.scroll_handle, scrolls_by_key(pane));
     let mut scroll_child_count = 0usize;
@@ -263,7 +271,7 @@ pub(super) fn render_loaded_chat_body(
     if chat.is_none() && !state_snap.pending_send_turns.contains_key(&chat_key) {
         return div().into_any_element();
     }
-    let pending_approval = chat.and_then(latest_pending_permission_item);
+    let pending_approval = shown_request(state_snap, &chat_key);
     let pending_count = chat
         .filter(|_| pending_approval.is_some())
         .map_or(0, pending_permission_count);

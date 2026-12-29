@@ -8,7 +8,7 @@ use std::{
 
 use serde_json::{Value, json};
 
-use super::admission::{AdmittedClaudeSdkBinding, SDK_ARGS};
+use super::admission::{AdmittedClaudeSdkBinding, allows_full_access, sdk_args};
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::usage::{UsageProbeOutcome, UsageSnapshot};
 use sage_core::limits::LIMITS;
@@ -17,6 +17,7 @@ use sage_domain::harness::ModelOption;
 use sage_acp_core::MAX_COMMANDS;
 use sage_acp_core::{
     AvailableCommand, LineProbe, ProbeCache, exchange_lines, known_or_probe, place_commands,
+    runs_as_root,
 };
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
@@ -132,10 +133,14 @@ pub fn known_start_mode(binding: &AdmittedClaudeSdkBinding) -> Option<&'static s
 }
 
 pub fn known_forbidden_modes(binding: &AdmittedClaudeSdkBinding) -> Vec<SessionAccessMode> {
-    listed(binding, |listing| {
+    let mut forbidden = listed(binding, |listing| {
         listing.settings.as_ref().map(modes_forbidden_by)
     })
-    .unwrap_or_default()
+    .unwrap_or_default();
+    if !allows_full_access(runs_as_root(), &binding.effective_launch_environment()) {
+        forbidden.push(SessionAccessMode::FullAccess);
+    }
+    forbidden
 }
 
 pub fn known_commands(binding: &AdmittedClaudeSdkBinding) -> Option<Vec<AvailableCommand>> {
@@ -190,7 +195,9 @@ type ProbeReplies = (Value, Option<Value>, Option<Value>);
 
 fn run(executable: &Path, environment: &[(OsString, OsString)]) -> Option<Option<ProbeReplies>> {
     let mut command = Command::new(executable);
-    command.args(SDK_ARGS).args(PROBE_ARGS);
+    command
+        .args(sdk_args(allows_full_access(runs_as_root(), environment)))
+        .args(PROBE_ARGS);
     let request = |id: &str, body: Value| json!({"type": "control_request", "request_id": id, "request": body});
     let requests = [
         request(REQUEST_ID, json!({"subtype": "initialize"})),

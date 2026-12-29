@@ -72,7 +72,7 @@ pub struct AgentRightPane {
     focus: FocusHandle,
     active_tab_focus: FocusHandle,
     pub(super) tab_strip_scroll: gpui::ScrollHandle,
-    pub(super) last_scrolled_lens: Option<(RightPaneLens, usize)>,
+    pub(super) last_revealed_tab: Option<(RightPaneLens, usize, usize)>,
     pub(super) browsers: HashMap<u64, Entity<BrowserPane>>,
     browser_hover: browser_tab_hover::BrowserHoverState,
     pub(super) browser_lifecycle: crate::browser::BrowserTabLifecycle,
@@ -236,7 +236,7 @@ impl AgentRightPane {
             focus: cx.focus_handle(),
             active_tab_focus: cx.focus_handle().tab_stop(true),
             tab_strip_scroll: gpui::ScrollHandle::new(),
-            last_scrolled_lens: None,
+            last_revealed_tab: None,
             browsers: HashMap::new(),
             browser_hover: Default::default(),
             browser_lifecycle: Default::default(),
@@ -301,21 +301,15 @@ impl Render for AgentRightPane {
         }
         let s = self.state.read(cx);
         let (lens, expanded, palette) = (s.right_pane_lens, s.right_pane_expanded, s.palette());
-        let tabs_len = s.right_pane_tabs.len();
-        let active_tab_ix = s.right_pane_tabs.iter().position(|tab| *tab == lens);
-        if self.last_scrolled_lens != Some((lens, tabs_len)) {
-            self.last_scrolled_lens = Some((lens, tabs_len));
-            if let Some(ix) = active_tab_ix
-                && tabs_len > 1
-            {
-                let max_x = f32::from(self.tab_strip_scroll.max_offset().x);
-                if max_x > 0.0 {
-                    let frac = ix as f32 / (tabs_len - 1) as f32;
-                    self.tab_strip_scroll
-                        .set_offset(gpui::point(px(-(max_x * frac)), px(0.0)));
-                }
-            }
-        }
+        let buttons = match lens {
+            RightPaneLens::Browser(id) => s.browser_tab_meta(id).map_or(0, |meta| {
+                let is_pinned = tab_strip::pinned_app_of(self, meta).is_some();
+                usize::from(is_pinned) + usize::from(meta.audible || meta.muted)
+            }),
+            _ => 0,
+        };
+        let shown = Some((lens, s.right_pane_tabs.len(), buttons));
+        let reveals_active_tab = std::mem::replace(&mut self.last_revealed_tab, shown) != shown;
         let mut changes = Rc::default();
         match lens {
             RightPaneLens::Browser(id) if !self.browsers.contains_key(&id) => {
@@ -339,7 +333,7 @@ impl Render for AgentRightPane {
             self.subagent_pane = None;
         }
 
-        let tab_strip = tab_strip::render_tab_strip(self, &palette, cx);
+        let tab_strip = tab_strip::render_tab_strip(self, reveals_active_tab, &palette, cx);
         let popover = (lens == RightPaneLens::Changes)
             .then_some(self.open_popover)
             .flatten()

@@ -618,6 +618,56 @@ fn a_chat_says_once_that_codex_refuses_edits_when_workspace_edits_starts() {
 }
 
 #[test]
+fn auto_accept_edits_accepts_only_edits_inside_the_project() {
+    let inside = MAPPER.native_path;
+    let outside = r"C:\elsewhere\x.rs";
+    let accept_edits = SessionAccessMode::AcceptEdits;
+    for (access, path, moved, extra, accepted) in [
+        (accept_edits, inside, None, json!({}), true),
+        (accept_edits, outside, None, json!({}), false),
+        (accept_edits, inside, Some(outside), json!({}), false),
+        (
+            accept_edits,
+            inside,
+            None,
+            json!({"grantRoot":r"C:\repo"}),
+            false,
+        ),
+        (SessionAccessMode::Ask, inside, None, json!({}), false),
+    ] {
+        let mut adapter = adapter();
+        ready(&mut adapter);
+        adapter.refuse_edits_for_test();
+        run_turn(&mut adapter, access);
+        let started = json!({"item":{"id":"item-1","type":"fileChange","status":"inProgress","changes":[
+            {"path":path,"kind":{"type":"update","move_path":moved},"diff":"@@ -1 +1 @@\n-a\n+b\n"}
+        ]}});
+        ingest(&mut adapter, &turn_frame("item/started", started));
+        if accepted {
+            let asks = server_request(json!("edit"), FILES, json!({"itemId":"item-1"}));
+            let reply = answered_at_once(&mut adapter, &asks);
+            assert_eq!(reply["result"], json!({"decision":"accept"}));
+        } else {
+            approval_card(&mut adapter, "edit", FILES, extra);
+        }
+    }
+
+    let mut adapter = adapter();
+    ready(&mut adapter);
+    adapter.refuse_edits_for_test();
+    run_turn(&mut adapter, accept_edits);
+    let changes =
+        |path| json!([{"path":path,"kind":{"type":"update"},"diff":"@@ -1 +1 @@\n-a\n+b\n"}]);
+    let started = json!({"item":{"id":"item-1","type":"fileChange","status":"inProgress",
+        "changes":changes(inside)}});
+    ingest(&mut adapter, &turn_frame("item/started", started));
+    let patched = json!({"itemId":"item-1","changes":changes(outside)});
+    let patched = turn_frame("item/fileChange/patchUpdated", patched);
+    feed(&mut adapter, &patched).unwrap();
+    approval_card(&mut adapter, "edit", FILES, json!({}));
+}
+
+#[test]
 fn a_browse_tool_under_another_name_fails_closed() {
     for tool in ["_sage/browse", "sage.browse"] {
         let arguments = json!({"url":"http://127.0.0.1:43124/proof"});

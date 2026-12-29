@@ -63,9 +63,13 @@ impl ZoomStageState {
     }
 
     pub(super) fn show(&mut self, diagram: DiagramId, content: (f32, f32), stage: (f32, f32)) {
-        if self.shown.replace(diagram) != Some(diagram) {
-            self.viewport = compute_artifact_open_view(content.0, content.1, stage.0, stage.1);
-            self.forget_pointer();
+        match self.shown.replace(diagram) {
+            None => {
+                self.viewport = compute_artifact_open_view(content.0, content.1, stage.0, stage.1);
+                self.forget_pointer();
+            }
+            Some(prev) if prev != diagram => self.forget_pointer(),
+            Some(_) => {}
         }
     }
 

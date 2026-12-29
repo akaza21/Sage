@@ -30,6 +30,7 @@ pub struct ChatArtifact {
     pub origin: ArtifactOrigin,
     pub origin_turn: Option<(String, usize)>,
     pub origin_anchor: Option<String>,
+    pub has_explicit_title: bool,
     pub history: Vec<String>,
 }
 
@@ -43,31 +44,29 @@ impl ChatArtifact {
     pub(crate) fn badge_label(&self) -> Option<(String, bool)> {
         if matches!(self.origin, ArtifactOrigin::Writing { .. }) {
             let v = self.version.max(self.version_count);
-            let label = if v >= 2 {
-                format!("v{v}…")
-            } else {
-                "Live".into()
-            };
-            return Some((label, true));
+            return Some((
+                if v >= 2 {
+                    format!("v{v}…")
+                } else {
+                    "Live".into()
+                },
+                true,
+            ));
         }
-        let ver =
-            (self.from_db || self.version_count >= 2).then(|| format!("v{}", self.version.max(1)));
-        ver.map(|v| (v, false))
+        (self.from_db || self.version_count >= 2)
+            .then(|| (format!("v{}", self.version.max(1)), false))
     }
 }
 
 pub(super) fn collect_artifacts_from_turns(turns: &[TurnProjection]) -> Vec<ChatArtifact> {
     use TurnState::{Cancelled, Cancelling, Failed, Interrupted};
     let mut out = Vec::new();
-    for (idx, turn) in turns.iter().enumerate() {
+    for turn in turns {
         let aborted = matches!(turn.state, Cancelled | Failed | Cancelling | Interrupted)
             || turn.terminal_reason.is_some();
-        let turn_num = match turn.ordinal {
-            0 => turns.len() - idx,
-            ordinal => ordinal as usize,
-        };
+        let turn_num = turn.ordinal as usize + 1;
         let turn_id = turn.id.as_str();
-        let mut add = |id: String, title, kind, lang: &str, markdown| {
+        let mut add = |id: String, title, has_explicit_title, kind, lang: &str, markdown| {
             out.push(ChatArtifact {
                 origin_anchor: Some(id.clone()),
                 id,
@@ -84,6 +83,7 @@ pub(super) fn collect_artifacts_from_turns(turns: &[TurnProjection]) -> Vec<Chat
                     turn_num,
                 },
                 origin_turn: Some((turn_id.to_owned(), turn_num)),
+                has_explicit_title,
                 history: Vec::new(),
             });
         };
@@ -92,8 +92,15 @@ pub(super) fn collect_artifacts_from_turns(turns: &[TurnProjection]) -> Vec<Chat
             if let Some(plan) =
                 plan_markdown(item).filter(|_| item.lifecycle == ItemLifecycle::Completed)
             {
-                let title = plan_title(plan);
-                add(id.to_owned(), title, "Plan", "markdown", plan.to_owned());
+                let (title, explicit) = plan_title(plan);
+                add(
+                    id.to_owned(),
+                    title,
+                    explicit,
+                    "Plan",
+                    "markdown",
+                    plan.to_owned(),
+                );
                 continue;
             }
             match &item.content {
@@ -115,18 +122,27 @@ pub(super) fn collect_artifacts_from_turns(turns: &[TurnProjection]) -> Vec<Chat
                                 }
                             }
                             MarkdownSegment::Mermaid(s) if !s.trim().is_empty() => {
-                                let t = mermaid_artifact_title(&s, heading.as_deref());
-                                drawings.push(("mmd", "mermaid", t, s));
+                                let (t, explicit) = mermaid_artifact_title(&s, heading.as_deref());
+                                drawings.push(("mmd", "mermaid", t, explicit, s));
                             }
                             MarkdownSegment::Svg(s) if looks_like_svg(&s) => {
-                                let t = svg_artifact_title(&s, heading.as_deref());
-                                drawings.push(("svg", "svg", t, s));
+                                let (t, explicit) = svg_artifact_title(&s, heading.as_deref());
+                                drawings.push(("svg", "svg", t, explicit, s));
                             }
                             _ => {}
                         }
                     }
-                    for (idx, (tag, lang, title, src)) in drawings.into_iter().enumerate().rev() {
-                        add(format!("{id}-{tag}-{idx}"), title, "Diagram", lang, src);
+                    for (idx, (tag, lang, title, explicit, src)) in
+                        drawings.into_iter().enumerate().rev()
+                    {
+                        add(
+                            format!("{id}-{tag}-{idx}"),
+                            title,
+                            explicit,
+                            "Diagram",
+                            lang,
+                            src,
+                        );
                     }
                 }
                 ItemContent::ExtensionMessage { label, text, .. } => {
@@ -141,7 +157,7 @@ pub(super) fn collect_artifacts_from_turns(turns: &[TurnProjection]) -> Vec<Chat
                         ("Note", "markdown")
                     };
                     let title = label.as_str().to_owned();
-                    add(id.to_owned(), title, kind, lang, raw.to_owned());
+                    add(id.to_owned(), title, true, kind, lang, raw.to_owned());
                 }
                 _ => {}
             }
@@ -190,10 +206,11 @@ impl AgentRightPane {
             .selected_version
             .unwrap_or(art.version)
             .max(1);
-        let note_feedback = compose_annotations_feedback(&art.title, &open_notes);
+        let db_id = art.from_db.then_some(art.id.as_str());
+        let note_feedback = compose_annotations_feedback(&art.title, db_id, &open_notes);
         let draft_feedback = self.artifact_editor.drafts.get(&key).and_then(|d| {
             compose_revision_prompt(
-                &art.id,
+                db_id,
                 &art.title,
                 art.kind,
                 active_version,
@@ -249,8 +266,7 @@ impl AgentRightPane {
             let store = &mut self.artifact_annotations.store;
             let resolved: Vec<_> = open_notes
                 .into_iter()
-                .filter_map(|note| Some((store.toggle_resolved(&note.id)?, note.id)))
-                .map(|(resolved, id)| (id, resolved))
+                .filter_map(|n| Some((n.id.clone(), store.toggle_resolved(&n.id)?)))
                 .collect();
             if art.from_db && !resolved.is_empty() {
                 self.enqueue_annotation_db_op(art.id, AnnotationDbOp::Resolve(resolved), cx);
@@ -308,14 +324,14 @@ impl AgentRightPane {
         self.artifact_editor.save_task = Some(cx.spawn(async move |this, cx| {
             let outcome = cx
                 .background_spawn(async move {
-                    let written = runtime.save_artifact_file_for_host(
+                    let ok = runtime.save_artifact_file_for_host(
                         host_id,
                         &project_id,
                         &rel_path,
                         &content,
                         overwrite,
                     )?;
-                    Ok::<_, String>(if written {
+                    Ok::<_, String>(if ok {
                         SaveOutcome::Written
                     } else {
                         SaveOutcome::AlreadyExists
@@ -331,10 +347,13 @@ impl AgentRightPane {
                     }
                     Ok(SaveOutcome::AlreadyExists) => {}
                     Ok(SaveOutcome::Written) => {
-                        editor.save_form_open = false;
-                        editor.pending_overwrite_path = None;
-                        let msg = format!("Saved artifact to {rel_display}");
-                        toast(&pane.state, msg, false, cx);
+                        (editor.save_form_open, editor.pending_overwrite_path) = (false, None);
+                        toast(
+                            &pane.state,
+                            format!("Saved artifact to {rel_display}"),
+                            false,
+                            cx,
+                        );
                     }
                     Err(err) => toast(&pane.state, format!("Could not save: {err}"), true, cx),
                 }

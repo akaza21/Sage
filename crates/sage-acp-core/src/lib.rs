@@ -86,6 +86,7 @@ pub use admission::Admission;
 pub use artifacts::{
     ARTIFACT_MCP_FRAME_BYTES, ARTIFACT_SERVER_INSTRUCTIONS, ArtifactStreamTracker,
     artifact_mcp_tools, artifact_slug, canonical_artifact_tool_name, is_artifact_tool,
+    normalize_artifact_title,
 };
 pub use attached_files::{
     AttachedFile, attached_file_part, split_attached_files, without_attached_content,
@@ -187,7 +188,7 @@ pub use mcp::{
 pub use message_fields::MessageFields;
 pub use native_launch::{
     MAX_ADDITIONAL_DIRS, agent_environment, contained_launch_spec, digest_identity,
-    inherited_environment, set_variable,
+    inherited_environment, runs_as_root, set_variable,
 };
 pub use native_probe::{LineProbe, exchange_lines, profile_directory};
 pub use node_engine::{parse_node_version, satisfies};

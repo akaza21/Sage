@@ -5,7 +5,6 @@ use std::time::{Duration, Instant};
 
 use gpui::Context;
 use sage_acp_protocol::intent::PageCursor;
-use sage_domain::repository::FileChange;
 use sage_host_protocol::id::{HostId, HostInstanceId};
 use sage_workbench_store::NotificationPreference;
 
@@ -59,9 +58,9 @@ pub(super) struct AsyncRefreshState {
     pub mcp_servers_rev: u64,
     pub threads: super::threads::Threads,
     pub missing_folders: HashSet<String>,
-    pub deleted_worktrees: HashSet<String>,
     pub last_chat_page_refresh: HashMap<String, Instant>,
-    pub earlier_edits: HashMap<String, EarlierEdits>,
+    pub earlier_edits: HashMap<String, super::changes::EarlierEdits>,
+    pub chat_lines: HashMap<String, super::changes::ChatLines>,
     pub chat_page_load_gen: HashMap<String, u64>,
     pub pending_visible_chat_loads: Vec<(String, String)>,
     pub pending_chat_page_reloads: HashMap<String, String>,
@@ -169,7 +168,7 @@ impl WorkbenchState {
                         state.notify_finished_turns(&snap, cx);
                     }
                     if let HostId::Remote(iid) = host_id {
-                        let threads = listed_threads_from_bootstrap(&snap, None);
+                        let threads = listed_threads_from_bootstrap(&snap);
                         state.runtime.keep_remote_threads(iid, threads);
                     }
                     state.projects = snap.projects;
@@ -400,22 +399,5 @@ impl WorkbenchState {
 
     pub(crate) fn mcp_servers_rev(&self) -> u64 {
         self.async_refresh.mcp_servers_rev
-    }
-}
-
-pub(crate) struct EarlierEdits {
-    pub(super) oldest_turn: sage_acp_protocol::contract::SageTurnId,
-    pub(super) in_oldest_turn: Vec<FileChange>,
-    pub(super) before_page: Vec<FileChange>,
-    pub(super) count: Option<gpui::Task<()>>,
-}
-
-impl EarlierEdits {
-    pub(super) fn files(&self) -> impl Iterator<Item = &FileChange> {
-        self.in_oldest_turn.iter().chain(&self.before_page)
-    }
-
-    pub(super) fn fits(&self, turns: &[sage_acp_store::TurnProjection]) -> bool {
-        turns.last().is_some_and(|turn| turn.id == self.oldest_turn)
     }
 }

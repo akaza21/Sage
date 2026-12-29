@@ -25,8 +25,7 @@ pub(super) fn artifact_row_icon(
     if let ArtifactOrigin::WorkspaceFile { resource, .. } = &art.origin {
         return render_file_icon(&resource.relative_path, size, p);
     }
-    let live = matches!(art.origin, ArtifactOrigin::Writing { .. });
-    let color = if active || live {
+    let color = if active || matches!(art.origin, ArtifactOrigin::Writing { .. }) {
         p.accent_text
     } else {
         p.text_muted
@@ -60,7 +59,38 @@ pub(super) fn render_artifact_list(
         .iter()
         .enumerate()
         .filter(|(at, a)| *at < MAX_LISTED || a.id == selected_id)
-        .map(|(_, a)| artifact_tab(pane, a, a.id == selected_id, chat_id, p, cx));
+        .map(|(_, art)| {
+            let selected = art.id == selected_id;
+            let dirty = pane
+                .artifact_editor
+                .draft_for(chat_id, &art.id)
+                .is_some_and(|d| d.is_dirty());
+            let notes = pane.open_comments_on(chat_id, &art.id);
+            let tab = tab_shell(
+                format!("rp-art-pick-{}", art.id),
+                art.title.clone(),
+                selected,
+                p,
+            );
+            opens_artifact(tab, pane, art, cx)
+                .child(artifact_row_icon(art, 13.0, selected, p))
+                .child(
+                    div()
+                        .max_w(px(164.0))
+                        .min_w_0()
+                        .truncate()
+                        .child(art.title.clone()),
+                )
+                .children(artifact_badge(art, p))
+                .children(dirty.then(|| {
+                    div()
+                        .size(px(5.0))
+                        .flex_shrink_0()
+                        .rounded_full()
+                        .bg(p.accent)
+                }))
+                .children((notes > 0).then(|| pill_badge(notes.to_string(), p)))
+        });
     let browse = tab_shell("rp-art-browse", format!("Browse all {count}"), false, p)
         .on_click(cx.listener(|t, _, _, cx| {
             t.artifact_explorer.open = true;
@@ -68,24 +98,27 @@ pub(super) fn render_artifact_list(
         }))
         .child(tinted_icon(AssetIcon::LayoutDashboard, 12.5, p.text_muted))
         .child(words(11.5, p.text_secondary, format!("All ({count})")));
-    let strip = h_flex()
-        .id("rp-art-tabs-scroll")
-        .flex_1()
-        .min_w_0()
-        .h_full()
-        .gap(px(4.0));
-    let bar = h_flex()
-        .named("rp-art-list")
-        .w_full()
-        .h(px(36.0))
-        .flex_shrink_0()
-        .px(px(8.0));
     Some(
-        bar.gap(px(4.0))
+        h_flex()
+            .named("rp-art-list")
+            .w_full()
+            .h(px(36.0))
+            .flex_shrink_0()
+            .px(px(8.0))
+            .gap(px(4.0))
             .bg(p.subcard)
             .border_b_1()
             .border_color(p.hairline)
-            .child(strip.overflow_x_scroll().children(tabs))
+            .child(
+                h_flex()
+                    .id("rp-art-tabs-scroll")
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .gap(px(4.0))
+                    .overflow_x_scroll()
+                    .children(tabs),
+            )
             .child(browse),
     )
 }
@@ -140,45 +173,4 @@ pub(super) fn opens_artifact(
         t.artifact_explorer.open = false;
         t.select_artifact(id.clone(), cx);
     }))
-}
-
-fn artifact_tab(
-    pane: &AgentRightPane,
-    art: &ChatArtifact,
-    selected: bool,
-    chat_id: &str,
-    p: &SagePalette,
-    cx: &Context<AgentRightPane>,
-) -> AnyElement {
-    let dirty = pane
-        .artifact_editor
-        .draft_for(chat_id, &art.id)
-        .is_some_and(|d| d.is_dirty());
-    let notes = pane.open_comments_on(chat_id, &art.id);
-    let tab = tab_shell(
-        format!("rp-art-pick-{}", art.id),
-        art.title.clone(),
-        selected,
-        p,
-    );
-    let dot = dirty.then(|| {
-        div()
-            .size(px(5.0))
-            .flex_shrink_0()
-            .rounded_full()
-            .bg(p.accent)
-    });
-    let notes = (notes > 0).then(|| pill_badge(notes.to_string(), p));
-    let label = div()
-        .max_w(px(164.0))
-        .min_w_0()
-        .truncate()
-        .child(art.title.clone());
-    opens_artifact(tab, pane, art, cx)
-        .child(artifact_row_icon(art, 13.0, selected, p))
-        .child(label)
-        .children(artifact_badge(art, p))
-        .children(dot)
-        .children(notes)
-        .into_any_element()
 }

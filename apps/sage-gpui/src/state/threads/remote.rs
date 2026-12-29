@@ -2,12 +2,12 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use gpui::{AsyncApp, Context, WeakEntity};
-use sage_acp_store::ThreadMember;
+use sage_acp_store::{ListedThread, ThreadMember};
 use sage_host_protocol::id::{HostId, HostInstanceId};
 
 use super::list::{retry_wait, unread_chats};
 use super::{MAX_THREADS_PER_CALL, ThreadRow};
-use crate::runtime::BackendRuntime;
+use crate::runtime::{BackendRuntime, split_side_threads};
 use crate::state::WorkbenchState;
 
 impl WorkbenchState {
@@ -160,4 +160,29 @@ async fn read_remote_threads(
         changed
     });
     Ok(updated.unwrap_or(false))
+}
+
+pub(in crate::state) fn thread_rows(
+    iid: HostInstanceId,
+    listed: Vec<ListedThread>,
+    before: &HashMap<String, Arc<ThreadRow>>,
+) -> Vec<Arc<ThreadRow>> {
+    let (threads, mut side_threads) = split_side_threads(listed);
+    let threads = threads
+        .into_iter()
+        .map(|thread| match before.get(&thread.thread_id) {
+            Some(row) => row.relisted(thread),
+            None => ThreadRow::unloaded_for_host(HostId::Remote(iid), thread),
+        });
+    let mut rows: Vec<_> = threads.collect();
+    side_threads.sort_by_key(|side| side.created_at);
+    for side in side_threads {
+        let parent = side.parent_chat_id.as_ref();
+        let mut holding = rows.iter_mut();
+        let row = holding.find(|row| parent.is_some_and(|id| row.chat_ids.contains(id)));
+        if let Some(row) = row {
+            row.add_side_chat(side.thread_id, side.title);
+        }
+    }
+    rows.into_iter().map(Arc::new).collect()
 }

@@ -7,6 +7,7 @@ use sage_acp_service::SubthreadView;
 use sage_core::text::clip_utf8;
 use sage_ui_model::SubagentUiState;
 
+use crate::shell::chat_search_text::lines_without_diagrams;
 use crate::shell::clean_search_snippet_markdown;
 use crate::state::{ThreadRow, ThreadSummary, WorkbenchState};
 use crate::ui::Status;
@@ -91,5 +92,6 @@ fn state_reason(agent: &SubthreadView) -> Option<&str> {
 }
 
 pub(super) fn one_line(text: &str) -> SharedString {
-    clean_search_snippet_markdown(clip_utf8(text.trim(), MAX_LINE_BYTES)).into()
+    let text: Vec<_> = lines_without_diagrams(text.trim()).collect();
+    clean_search_snippet_markdown(clip_utf8(&text.join("\n"), MAX_LINE_BYTES)).into()
 }

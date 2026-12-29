@@ -6,6 +6,13 @@ pub fn is_artifact_tool(name: &str) -> bool {
     ARTIFACT_TOOL_NAMES.contains(&name)
 }
 
+pub fn normalize_artifact_title(raw: &str) -> String {
+    raw.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
 pub fn artifact_slug(raw: &str, max_len: usize) -> String {
     let mut slug = String::new();
     for ch in raw.chars() {

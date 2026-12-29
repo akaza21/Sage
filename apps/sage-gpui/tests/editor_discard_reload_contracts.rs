@@ -1257,6 +1257,35 @@ fn the_branch_in_the_status_bar_creates_switches_and_deletes(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn a_refused_branch_name_stays_in_its_field(cx: &mut TestAppContext) {
+    const PROBLEM: &str = "br-create-problem-primary";
+    let files = [("app.txt", "one\n")];
+    let (_base, repo, rt, pid, _, state, mut vcx) = setup_repo_workbench(cx, "named", &files);
+    let vcx = &mut vcx;
+    refresh_git_state(&rt, &pid, &state, vcx);
+    state.update(vcx, |s, cx| s.set_window_mode(Agent, cx));
+    settle(vcx);
+    click(vcx, "comp-foot-branch-primary");
+    click(vcx, "br-new-primary");
+    vcx.simulate_input("bad name..");
+    vcx.simulate_keystrokes("enter");
+    wait_until(vcx, "the reason", |vcx| vcx.debug_bounds(PROBLEM).is_some());
+    vcx.simulate_keystrokes("backspace backspace");
+    settle(vcx);
+    assert!(vcx.debug_bounds(PROBLEM).is_none());
+    vcx.simulate_keystrokes("left left left left left delete enter");
+    wait_until(vcx, "the corrected name", |_| {
+        repo.join(".git/refs/heads/badname").exists()
+    });
+    wait_until(vcx, "the menu closes", |vcx| {
+        vcx.debug_bounds("br-popover-primary").is_none()
+    });
+    state.read_with(vcx, |s, _| {
+        assert!(s.pending_send_turns.is_empty() && s.composer_drafts.is_empty());
+    });
+}
+
+#[gpui::test]
 fn a_branch_picked_while_git_works_is_not_dropped_without_a_word(cx: &mut TestAppContext) {
     let files = [("app.txt", "one\n")];
     let (_base, repo, _rt, _, _, state, mut vcx) = setup_repo_workbench(cx, "busy", &files);
@@ -1982,7 +2011,11 @@ fn a_changed_file_that_is_held_says_so_and_is_read_when_free(cx: &mut TestAppCon
         wait_until(&mut vcx, "a notice", |vcx| is_shown(vcx, "code-read-again"));
         assert_eq!(read_active_editor_text(&mut vcx), before);
         let_go();
-        click(&mut vcx, "code-read-again");
+        if was_binary {
+            click(&mut vcx, "code-read-again");
+        } else {
+            vcx.executor().advance_clock(Duration::from_secs(5));
+        }
         wait_until(&mut vcx, "the new text", |vcx| {
             read_active_editor_text(vcx) == text
         });
@@ -2067,6 +2100,28 @@ fn saving_cleans_up_only_when_asked_and_auto_save_never_overwrites(cx: &mut Test
     typed(&mut vcx, "?");
     assert_eq!(on_disk(), "written elsewhere");
     assert!(read_active_editor_text(&mut vcx).contains("two  !ab??"));
+}
+
+#[gpui::test]
+fn tab_indents_like_the_rest_of_the_file(cx: &mut TestAppContext) {
+    let four = "def a():\n    if b:\n        c()\n    d()\n";
+    let tabs = "all:\n\tone\n\ttwo\n";
+    let two = "a:\n  b:\n    c: 1\n  d: 2\n";
+    let files = [("four.py", four), ("Makefile", tabs), ("two.yml", two)];
+    let (_base, repo, _, _, root_id, state, mut vcx) =
+        setup_repo_workbench(cx, "file-indent", &files);
+    for ((name, before), indent) in files.into_iter().zip(["    ", "\t", "  "]) {
+        let file = ResourceRef {
+            root_id: root_id.clone(),
+            relative_path: name.into(),
+        };
+        state.update(&mut vcx, |s, cx| s.open_file_tab(file, cx));
+        focus_code_editor(&mut vcx);
+        vcx.simulate_keystrokes("secondary-a pagedown tab x secondary-s");
+        wait_until(&mut vcx, "saved with its own indent", |_| {
+            fs::read_to_string(repo.join(name)).unwrap() == format!("{before}{indent}x")
+        });
+    }
 }
 
 #[gpui::test]
@@ -2279,7 +2334,7 @@ fn a_worktree_is_created_opened_and_deleted_from_source_control(cx: &mut TestApp
         .unwrap();
     drop(connection);
     ask(vcx);
-    refused(vcx, "Mark it as done");
+    refused(vcx, "The chat “New chat” works in it. Mark it as done");
     assert!(vcx.debug_bounds("scm-question-ok").is_none());
     state.update(vcx, |s, cx| s.set_done(&chat, true, cx));
 
@@ -2313,6 +2368,25 @@ fn a_worktree_is_created_opened_and_deleted_from_source_control(cx: &mut TestApp
         vcx.debug_bounds(row).is_some()
     };
     assert!(lists(&pid) && !lists(&opened.id));
+    let mut shows_after_restart = || {
+        let restarted = vcx.new(|_| WorkbenchState::new(rt.clone()));
+        restarted.update(vcx, |s, cx| s.open_surface_page(SurfacePage::Projects, cx));
+        let page = vcx.update(|window, cx| {
+            window.replace_root(cx, |window, cx| {
+                WorkbenchView::new(restarted.clone(), window, cx)
+            })
+        });
+        settle(vcx);
+        drop(page);
+        let row: &'static str = format!("surface-row-{}", opened.id).leak();
+        vcx.debug_bounds(row).is_some()
+    };
+    assert!(!shows_after_restart());
+    git(
+        &repo,
+        &["worktree", "add", folder.to_str().unwrap(), "agent/work"],
+    );
+    assert!(shows_after_restart(), "it was made again");
     let connection = rt.engine().database().write_connection().unwrap();
     let count = "SELECT count(*) FROM chats WHERE id=?1";
     let kept: i64 = connection

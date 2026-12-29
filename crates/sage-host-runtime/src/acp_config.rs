@@ -12,10 +12,10 @@ use sage_core::error::{AppError, AppResult};
 use sage_domain::harness::ModelOption;
 
 use crate::acp_session::{
-    DirectProjectRoots, EffortSelection, ModelSelection, invalid_request, select_effort_option,
-    select_model_option,
+    DEFAULT_MODEL_UNKNOWN, DirectProjectRoots, EffortSelection, ModelSelection, invalid_request,
+    select_effort_option, select_model_option,
 };
-use crate::live_config::{SETTING_POLLS, poll, wanted, wanted_model};
+use crate::live_config::{SETTING_POLLS, poll, wanted};
 use crate::local_engine::EngineInner;
 
 const MODEL_OPTIONS_POLLS: usize = 1_200;
@@ -55,9 +55,9 @@ pub(crate) async fn apply_session_model(
     owner: &RuntimeOwner,
     requested_model: Option<&str>,
     existing_model_id: Option<&str>,
-) -> AppResult<()> {
-    let Some(target) = wanted_model(requested_model) else {
-        return Ok(());
+) -> AppResult<bool> {
+    let Some(target) = wanted(requested_model) else {
+        return Ok(true);
     };
     let select =
         |config: &SessionConfig| select_model_option(config, Some(target), existing_model_id);
@@ -67,7 +67,7 @@ pub(crate) async fn apply_session_model(
             .live_config(owner)
             .is_none_or(|live| in_use(&live.config))
     {
-        return Ok(());
+        return Ok(true);
     }
     let reported = || {
         let live = inner
@@ -76,7 +76,16 @@ pub(crate) async fn apply_session_model(
         live.map(Some)
             .or_else(|| (!inner.acp.session_is_live(owner)).then_some(None))
     };
-    let Some(overlay) = poll(MODEL_OPTIONS_POLLS, reported).await else {
+    let keeps_own_model = target == ModelOption::AGENTS_OWN && existing_model_id.is_none();
+    let polls = if keeps_own_model {
+        SETTING_POLLS
+    } else {
+        MODEL_OPTIONS_POLLS
+    };
+    let Some(overlay) = poll(polls, reported).await else {
+        if keeps_own_model && inner.live_config(owner).is_none() {
+            return Ok(true);
+        }
         return Err(invalid_request(
             "Timed out waiting for harness model options.",
         ));
@@ -87,23 +96,23 @@ pub(crate) async fn apply_session_model(
         ));
     };
     let mutation = match select(&overlay.config) {
-        ModelSelection::Current => return Ok(()),
+        ModelSelection::Current => return Ok(true),
         ModelSelection::PendingUnreported => {
             return Err(invalid_request(
                 "Timed out waiting for harness model options.",
             ));
         }
-        ModelSelection::NotOffered => {
-            return Err(AppError::InvalidRequest(format!(
-                "This session does not offer model '{target}'."
-            )));
+        ModelSelection::NotOffered => return Ok(false),
+        ModelSelection::DefaultUnknown => {
+            return Err(invalid_request(DEFAULT_MODEL_UNKNOWN));
         }
         ModelSelection::Change(mutation) => mutation,
     };
     let timed_out = format!("Timed out switching session model to '{target}'.");
     inner
         .change_setting(owner, &overlay, mutation, ("model", timed_out), in_use)
-        .await
+        .await?;
+    Ok(true)
 }
 
 pub(crate) async fn apply_session_effort(

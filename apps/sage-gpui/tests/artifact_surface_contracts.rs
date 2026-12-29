@@ -109,7 +109,7 @@ fn text_is_selected_in_the_chat_or_in_the_artifact_never_in_both(cx: &mut TestAp
 
 #[test]
 fn a_revision_request_carries_the_edit_and_the_comments() {
-    assert!(compose_revision_prompt("doc-1", "Doc", "Doc", 2, "same", "same", &[]).is_none());
+    assert!(compose_revision_prompt(Some("doc-1"), "Doc", "Doc", 2, "same", "same", &[]).is_none());
     let comment = |id, side, line, quote: &str| ArtifactComment {
         id,
         side,
@@ -122,15 +122,15 @@ fn a_revision_request_carries_the_edit_and_the_comments() {
         comment(2, CommentSide::Old, 2, "old line"),
     ];
     let prompt = compose_revision_prompt(
-        "doc-1",
+        Some("doc-1"),
         "Doc",
         "Doc",
         2,
         "a\nold line\n",
         "a\nnew\n",
         &comments,
-    );
-    let prompt = prompt.unwrap();
+    )
+    .unwrap();
     for part in [
         "artifact_id=\"doc-1\"",
         "v2",
@@ -142,6 +142,10 @@ fn a_revision_request_carries_the_edit_and_the_comments() {
     ] {
         assert!(prompt.contains(part), "{part} in {prompt}");
     }
+    let unsaved =
+        compose_revision_prompt(None, "Flowchart", "Diagram", 1, "a\n", "b\n", &[]).unwrap();
+    assert!(!unsaved.contains("artifact_id="), "{unsaved}");
+    assert!(!unsaved.contains("sage_patch_artifact"), "{unsaved}");
 }
 
 #[test]
@@ -392,6 +396,7 @@ fn the_catalog_lists_documents_once_in_order_and_no_source_code() {
         origin: ArtifactOrigin::Db,
         origin_turn: None,
         origin_anchor: None,
+        has_explicit_title: true,
         history: Vec::new(),
     };
     let older = extract_older_turn_artifacts(&[older], &[], 256);
@@ -399,12 +404,13 @@ fn the_catalog_lists_documents_once_in_order_and_no_source_code() {
     let [diagram, readme] = &merged[..] else {
         panic!("a diagram and a document, not {}", merged.len());
     };
-    assert_eq!(diagram.origin_turn, Some(("turn-1".into(), 1)));
+    assert_eq!(diagram.origin_turn, Some(("turn-1".into(), 2)));
     assert_eq!(diagram.origin_anchor.as_deref(), Some("item-1-0-mmd-0"));
     assert_eq!(readme.title, "README.md");
-    assert_eq!(readme.origin_turn, Some(("turn-2".into(), 2)));
+    assert_eq!(readme.origin_turn, Some(("turn-2".into(), 3)));
 
-    // Follow-up transcript diagrams share semantic identity -> v1..v2 with zero "Turn N" titles.
+    // Explicit same-title diagrams coalesce across turns; unnamed fallback titles stay separate;
+    // saved DB artifacts never drop a chat diagram with different content.
     let page2 = empty_page(&saved);
     let t1 = finished_turn(
         &page2,
@@ -431,6 +437,45 @@ fn the_catalog_lists_documents_once_in_order_and_no_source_code() {
     assert!(!coalesced[0].title.contains("Turn "));
     assert_eq!((coalesced[0].version, coalesced[0].version_count), (2, 2));
     assert_eq!(coalesced[0].history.len(), 2);
+
+    let page3 = empty_page(&saved);
+    let u1 = finished_turn(
+        &page3,
+        1,
+        vec![answer("```mermaid\nflowchart LR\nLogin --> Session\n```")],
+    );
+    let u2 = finished_turn(
+        &page3,
+        2,
+        vec![answer("```mermaid\nflowchart LR\nCart --> Invoice\n```")],
+    );
+    let saved_flow = ChatArtifact {
+        id: "saved-flow".into(),
+        title: "Flowchart".into(),
+        kind: "Mermaid",
+        lang: "mermaid".into(),
+        markdown: "flowchart LR\nSaved --> Only".into(),
+        version: 1,
+        version_count: 1,
+        summary: None,
+        from_db: true,
+        origin: ArtifactOrigin::Db,
+        origin_turn: None,
+        origin_anchor: None,
+        has_explicit_title: true,
+        history: Vec::new(),
+    };
+    let unheaded = merge_chat_artifacts(
+        &[saved_flow],
+        Some(&chat_turns::loaded(page3, vec![u2, u1])),
+        &[],
+        &[],
+    );
+    assert_eq!(
+        unheaded.len(),
+        3,
+        "saved + 2 unrelated unnamed flowcharts must all remain"
+    );
 }
 
 #[gpui::test]

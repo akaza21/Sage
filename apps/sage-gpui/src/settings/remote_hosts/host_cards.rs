@@ -15,6 +15,7 @@ use super::host_card_rows::{
     render_daemon_controls_row, render_policies_row, render_status_drawer,
 };
 use super::host_connection::{render_routes_row, render_trouble};
+use super::host_form::test_result_line;
 use crate::settings::{SettingsView, ui};
 use crate::theme::{SagePalette, ui_px};
 use crate::ui::ComputerStatus;
@@ -134,6 +135,8 @@ fn render_host_card(
             let traffic = app_state.runtime.remote_host_traffic(&rec.host_id);
             render_status_drawer(st, traffic, p, &mono)
         });
+    let tested = view.remote_hosts.tested.as_ref();
+    let tested = tested.filter(|(id, _)| *id == rec.host_id);
     let tries_again = app_state.hosts.keeps_trying(&rec.host_id);
     let trouble = render_trouble(idx, rec, &state, tries_again, p, cx);
 
@@ -302,6 +305,7 @@ fn render_host_card(
                         ),
                 )
                 .children(trouble)
+                .children(tested.map(|(_, result)| test_result_line(result, p)))
                 .child(render_routes_row(idx, rec, &state, p, &mono, cx))
                 .child(render_policies_row(idx, rec, p, cx))
                 .child(render_daemon_controls_row(

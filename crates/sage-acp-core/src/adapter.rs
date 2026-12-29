@@ -82,6 +82,12 @@ pub trait ResourceMapper {
         None
     }
 
+    /// Whether a write to this path lands inside the project, follows no link
+    /// and stays out of the folders that hold Git's and the agents' settings.
+    fn admits_write(&self, _absolute_path: &str) -> bool {
+        false
+    }
+
     /// Callers must validate the patch against it before retaining a snapshot.
     fn read_diff_context(&self, _resource: &SafeResourceRef) -> Option<String> {
         None
@@ -317,7 +323,7 @@ pub use held::{HeldOutput, MAX_HELD_ITEMS};
 mod refusal_detail;
 pub use refusal_detail::RefusalDetail;
 
-pub const PROVISIONAL_TURN_HANDOFF_MILLIS: u64 = 10_000;
+pub const PROVISIONAL_TURN_HANDOFF_MILLIS: u64 = 30_000;
 
 mod byte_count;
 use byte_count::event_bytes;

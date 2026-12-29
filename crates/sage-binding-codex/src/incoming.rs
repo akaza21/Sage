@@ -343,6 +343,12 @@ fn ingest_inner<M: ResourceMapper + ?Sized>(
     declarations: &sage_acp_protocol::declared_test::DeclaredTestCommands,
 ) -> Result<IngressDisposition, IngressError> {
     let mut value: Value = serde_json::from_slice(bytes).map_err(|_| IngressError::Malformed)?;
+    if value["method"] == "item/fileChange/patchUpdated"
+        && let Some(params) = value["params"].as_object()
+        && let Some((thread, item)) = params.text("threadId").zip(params.text("itemId"))
+    {
+        adapter.note_files_awaiting_approval(thread, item, None);
+    }
     if let Err(err) = validate_shape(&value).or_else(|_| {
         support::validate_shape_with_catalog(&value, adapter.command_catalog_path(bytes))
     }) {

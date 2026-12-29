@@ -26,8 +26,8 @@ use crate::surface::host_popover::{render_now_host_pill, render_now_host_popover
 use self::away::Away;
 use self::inbox_card::InboxCard;
 use self::model::NowModel;
-use self::recent::recent_threads;
 pub(super) use self::recent::threads_in_inbox;
+use self::recent::{is_out_of_reach, recent_threads};
 use self::sig::NowSig;
 use crate::agent::{ChatSlot, ComposerView};
 use crate::loading::render_load_error_box;
@@ -152,6 +152,7 @@ impl NowPage {
             }
             let threads: Vec<_> = recent_threads(s, shown)
                 .into_iter()
+                .filter(|(_, chat)| !is_out_of_reach(s, &chat.id))
                 .map(|(project, chat)| (project.to_owned(), chat.id.clone()))
                 .collect();
             let threads = threads.iter();
@@ -210,11 +211,6 @@ impl NowPage {
             return;
         }
         let was_welcome = self.model.ready && !self.model.has_threads;
-        let front = self.front_card();
-        let typing = front.is_some_and(|card| card.read(cx).has_focus(window, cx));
-        if model.error.is_some() && typing {
-            self.set_numbers(false, cx);
-        }
         let before = std::mem::replace(&mut self.model, model);
         self.sync_deck(&before, window, cx);
         if self.focus.is_focused(window) {
@@ -383,11 +379,14 @@ impl Render for NowPage {
                         .pt(px(36.0))
                         .pb(px(36.0))
                         .child(self.render_title(&palette, cx))
-                        .map(|column| match self.render_error(palette) {
-                            Some(error) => column.child(div().mt(px(24.0)).child(error)),
-                            None => column
+                        .children(
+                            self.render_error(palette)
+                                .map(|error| div().mt(px(24.0)).child(error)),
+                        )
+                        .when(self.model.shows_columns(), |column| {
+                            column
                                 .children(self.render_away(&palette, cx))
-                                .child(self.render_columns(stacked, &palette, cx)),
+                                .child(self.render_columns(stacked, &palette, cx))
                         }),
                 ),
         )

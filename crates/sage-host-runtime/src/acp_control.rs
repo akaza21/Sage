@@ -3,13 +3,16 @@
 use sage_acp_core::GoalAction;
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::contract::{
-    ClientIntentId, RequiredText, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId,
+    ClientIntentId, RequiredText, SageAgentSessionId, SageChatId, SageProjectId,
+    SageServerRequestId, SageTurnId,
 };
 use sage_acp_protocol::intent::BindingId;
+use sage_acp_protocol::permissions::PermissionDecision;
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_runtime::{HostCancelIntent, HostSteerIntent};
 use sage_acp_service::PermissionDecisionIntent;
 use sage_acp_store::AcpChatPage;
+use sage_acp_store::OpenRequest;
 use sage_core::error::{AppError, AppResult};
 use sage_host_protocol::event::HostEvent;
 
@@ -114,11 +117,42 @@ impl LocalHostEngine {
     }
 
     pub fn resolve_permission(&self, intent: PermissionDecisionIntent) -> AppResult<()> {
+        if matches!(intent.decision, PermissionDecision::Deny(_))
+            && self.skip_ended_question(&intent.request_id)?
+        {
+            return Ok(());
+        }
         self.inner
             .acp
             .resolve_permission_decision(intent)
             .map(|_| ())
             .map_err(|e| AppError::InvalidRequest(format!("permission failed: {e:?}")))
+    }
+
+    /// Closes a question that is still open after its turn. False for any other request.
+    pub(crate) fn skip_ended_question(&self, request_id: &SageServerRequestId) -> AppResult<bool> {
+        let open = self.open_requests()?;
+        let mut ended = open.iter().filter(|request| request.outlives_its_turn());
+        let is_ended = ended.any(|request| request.request_id == *request_id);
+        if is_ended {
+            self.settings().skip_question(request_id.as_str())?;
+            self.emit(HostEvent::OpenRequestsChanged);
+        }
+        Ok(is_ended)
+    }
+
+    pub(crate) fn leave_out_skipped_questions(
+        &self,
+        requests: &mut Vec<OpenRequest>,
+    ) -> AppResult<()> {
+        if requests.iter().any(OpenRequest::outlives_its_turn) {
+            let skipped = self.settings().skipped_questions()?;
+            let is_skipped = |id: &str| skipped.iter().any(|skipped| skipped == id);
+            requests.retain(|request| {
+                !request.outlives_its_turn() || !is_skipped(request.request_id.as_str())
+            });
+        }
+        Ok(())
     }
 
     pub fn mutate_goal_async(

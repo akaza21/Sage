@@ -188,7 +188,7 @@ pub(super) fn render_question_card(
             .when(typed, |field| field.border_color(palette.accent))
     });
     let id = format!("q-deny-{slot_tag}");
-    let dismiss = deny_button(id, "Dismiss", &pane_ref.state, offer, palette);
+    let dismiss = deny_button(id, "Dismiss", pane, offer, palette);
     let submit = (typed || offer.choices.is_empty()).then(|| {
         let label = if request.url.is_some() && request.questions.as_slice().is_empty() {
             "Open link"

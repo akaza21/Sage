@@ -24,6 +24,7 @@ pub(crate) mod chat_access_draft;
 pub(crate) mod chat_read_marks;
 mod codex_asking_modes;
 pub(crate) mod custom_acp_agents;
+mod deleted_worktrees;
 pub(crate) mod device_preferences;
 mod draft_commands;
 pub(crate) mod editor_open_tabs;
@@ -47,6 +48,7 @@ pub(crate) mod right_pane_tabs;
 pub(crate) mod saved_thread_views;
 pub(crate) mod sidebar_enrichment;
 mod single_row;
+mod skipped_questions;
 mod starred_models;
 pub(crate) mod surface_preferences;
 mod terminal_dock;
@@ -142,6 +144,8 @@ impl SettingsStore {
             tray_preferences::migrate(&migration)?;
             keyboard_shortcuts::migrate(&migration)?;
             last_seen::migrate(&migration)?;
+            deleted_worktrees::migrate(&migration)?;
+            skipped_questions::migrate(&migration)?;
             onboarding::migrate(&migration)?;
             if user_version < SETTINGS_SCHEMA_VERSION {
                 // P3-6 / PR-04b: drop retired tables and dead editor.multiCursorModifier key once.

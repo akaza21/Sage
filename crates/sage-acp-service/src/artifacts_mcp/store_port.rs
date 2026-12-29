@@ -1,6 +1,8 @@
 use std::sync::{Arc, Mutex};
 
-use sage_acp_core::{ArtifactCapability, ArtifactToolError, UnsavedArtifact, artifact_slug};
+use sage_acp_core::{
+    ArtifactCapability, ArtifactToolError, UnsavedArtifact, artifact_slug, normalize_artifact_title,
+};
 use sage_core::artifacts::{
     ArtifactKind, ArtifactRecord, ArtifactSummary, CreateArtifactInput,
     MAX_ANNOTATIONS_PER_ARTIFACT, MAX_ARTIFACT_ID_BYTES, MAX_CONTENT_BYTES, UpdateArtifactInput,
@@ -62,29 +64,47 @@ impl StoreArtifactsPort {
         kind: ArtifactKind,
         title: &str,
     ) -> Result<String, ArtifactToolError> {
+        let target = normalize_artifact_title(title);
         let slug = artifact_slug(title, MAX_ARTIFACT_ID_BYTES);
-        let base = if slug.is_empty() {
-            kind.as_str().to_owned()
-        } else {
-            slug
-        };
+        let ascii_exact =
+            !slug.is_empty() && !target.chars().any(|c| !c.is_ascii() && c.is_alphanumeric());
         let existing = self.list_artifacts()?;
-        let found = existing.iter().find(|a| {
+        if let Some(hit) = existing.iter().find(|a| {
             a.kind == kind
-                && (a.id == base || artifact_slug(&a.title, MAX_ARTIFACT_ID_BYTES) == base)
-        });
-        if let Some(hit) = found {
+                && (normalize_artifact_title(&a.title) == target || (ascii_exact && a.id == slug))
+        }) {
             return Ok(hit.id.clone());
         }
-        if !existing.iter().any(|a| a.id == base) {
-            return Ok(base);
+        let with_tail = |root: &str, tail: &str| {
+            let cap = MAX_ARTIFACT_ID_BYTES.saturating_sub(tail.len());
+            format!(
+                "{}{tail}",
+                root[..root.len().min(cap)].trim_end_matches('-')
+            )
+        };
+        let base = if ascii_exact {
+            slug
+        } else {
+            let pfx = if slug.is_empty() {
+                kind.as_str()
+            } else {
+                slug.as_str()
+            };
+            let hash = target.bytes().fold(0x811c_9dc5u32, |h, b| {
+                (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+            });
+            with_tail(pfx, &format!("-{hash:08x}"))
+        };
+        let mut candidate = base.clone();
+        for tail in
+            std::iter::once(format!("-{}", kind.as_str())).chain((2..=256).map(|n| format!("-{n}")))
+        {
+            if !existing.iter().any(|a| a.id == candidate) {
+                return Ok(candidate);
+            }
+            candidate = with_tail(&base, &tail);
         }
-        let suffix = format!("-{}", kind.as_str());
-        let cap = MAX_ARTIFACT_ID_BYTES.saturating_sub(suffix.len());
-        Ok(format!(
-            "{}{suffix}",
-            base[..base.len().min(cap)].trim_end_matches('-')
-        ))
+        Ok(candidate)
     }
 
     fn notify(&self, change: ArtifactChange) {

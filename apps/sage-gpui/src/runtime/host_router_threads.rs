@@ -17,6 +17,7 @@ use sage_host_protocol::rpc::HostRequest;
 use sage_workbench_store::{ChatReadMark, UnsentWorkRow, chat_tab_exists};
 
 pub use self::wire::listed_threads_from_bootstrap;
+pub(crate) use self::wire::split_side_threads;
 use self::wire::{decode_subthreads, decode_thread_members, parse_sending_mark};
 use super::BackendRuntime;
 use super::read_error;
@@ -159,7 +160,9 @@ impl BackendRuntime {
             }
             HostId::Remote(_) => {
                 let snap = self.bootstrap_for_host(host_id).map_err(read_error)?;
-                Ok(listed_threads_from_bootstrap(&snap, ids))
+                let (mut threads, _) = split_side_threads(listed_threads_from_bootstrap(&snap));
+                threads.retain(|thread| ids.is_none_or(|ids| ids.contains(&thread.thread_id)));
+                Ok(threads)
             }
         }
     }

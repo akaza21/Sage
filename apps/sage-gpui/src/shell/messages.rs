@@ -19,14 +19,20 @@ pub(crate) const MESSAGE_LIST_ID: &str = "message-list";
 const LISTED: &str = "message";
 const EDITOR_WIDTH: f32 = 450.0;
 const EDITOR_BOTTOM: f32 = 36.0;
+const SETTINGS_BOTTOM: f32 = 12.0;
 const LIST_MAX_HEIGHT: f32 = 400.0;
 const MAX_IN_EDITOR: usize = 3;
 const AGENT_WIDTH: f32 = 320.0;
 const ABOVE_COMPOSER: f32 = 148.0;
+const ABOVE_EDITOR_COMPOSER: f32 = 192.0;
 
-pub(super) fn message_corner(mode: WorkbenchWindowMode) -> Div {
-    let (width, bottom) = match mode {
+pub(super) fn message_corner(state: &WorkbenchState) -> Div {
+    let (width, bottom) = match state.window_mode {
+        WorkbenchWindowMode::Editor if state.shows_editor_chat() => {
+            (EDITOR_WIDTH, ABOVE_EDITOR_COMPOSER)
+        }
         WorkbenchWindowMode::Editor => (EDITOR_WIDTH, EDITOR_BOTTOM),
+        _ if state.settings_page_open() => (AGENT_WIDTH, SETTINGS_BOTTOM),
         _ => (AGENT_WIDTH, ABOVE_COMPOSER),
     };
     div()
@@ -158,7 +164,7 @@ pub(super) fn render_message_list(
                 .border_color(palette.hairline)
         })
         .collect();
-    let corner = message_corner(snapshot.window_mode);
+    let corner = message_corner(snapshot);
     let dismissing = state.clone();
     let card = popover_surface(&palette)
         .w_full()

@@ -1,11 +1,11 @@
 mod choices;
 mod number_keys;
+mod read_mark;
 mod text_box;
 
 use std::collections::HashMap;
 use std::time::Duration;
 
-use gpui::{ScrollHandle, px};
 use sage_acp_protocol::intent::ToolCategory;
 use sage_acp_protocol::intent::user_input::{UserInputQuestion, UserInputRequest};
 use sage_acp_protocol::permissions::PermissionDecision;
@@ -26,6 +26,7 @@ pub(crate) use self::choices::{
     is_file_change, line_sign, request_text, tick,
 };
 pub(crate) use self::number_keys::{NumberKeys, answer_tick};
+pub(crate) use self::read_mark::ReadMark;
 pub(crate) use self::text_box::RequestTextBox;
 
 pub(crate) const IGNORE_ANSWERS: Duration = Duration::from_millis(350);
@@ -276,10 +277,6 @@ pub(crate) fn offered(
     show_all
         .into_iter()
         .chain(choices.iter().filter(seen).map(Some))
-}
-
-pub(crate) fn is_cut(text_box: &ScrollHandle) -> bool {
-    text_box.max_offset().y > px(1.0)
 }
 
 pub(crate) fn allows(decision: &PermissionDecision) -> bool {

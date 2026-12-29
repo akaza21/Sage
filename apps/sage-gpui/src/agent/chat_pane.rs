@@ -2,6 +2,7 @@
 
 pub mod annotations;
 pub(crate) mod answer_parts;
+mod answer_pictures;
 pub(crate) mod approval;
 mod approval_card;
 mod approval_keys;
@@ -38,6 +39,7 @@ mod message_buttons;
 pub(crate) mod message_marks;
 mod pane_ops;
 mod pending_turn;
+mod picture_links;
 mod pinned_request;
 pub(crate) mod plan_card;
 mod proposed_plan;
@@ -145,6 +147,7 @@ pub(crate) struct ChatPane {
     approval_shown_at: std::time::Instant,
     last_chat_id: Option<String>,
     pub(super) follow_bottom: FollowBottomState,
+    room_below: folds::RoomBelow,
     pub(super) thought_overrides: HashMap<String, bool>,
     pub(super) expanded_prompts: HashSet<String>,
     pub(super) shell_overrides: HashMap<String, bool>,
@@ -225,6 +228,7 @@ impl ChatPane {
             approval_shown_at: cx.background_executor().now(),
             last_chat_id: None,
             follow_bottom: FollowBottomState::new(),
+            room_below: Default::default(),
             thought_overrides: HashMap::new(),
             expanded_prompts: HashSet::new(),
             shell_overrides: HashMap::new(),

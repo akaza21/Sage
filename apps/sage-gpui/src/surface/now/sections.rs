@@ -170,6 +170,7 @@ impl NowPage {
         let expanded = self.running_expanded && self.model.running.len() > SHORT_LIST;
         let shows_results =
             !self.model.results.is_empty() && self.state.read(cx).surface_prefs.recent_results;
+        let shows_inbox = self.model.error.is_none() || !self.model.inbox.is_empty();
         let activity = v_flex()
             .gap(px(18.0))
             .when(!self.model.running.is_empty(), |column| {
@@ -192,8 +193,10 @@ impl NowPage {
                     columns.flex_row().items_start().gap(px(65.0))
                 }
             })
-            .child(self.render_inbox(palette, cx).flex_1().min_w_0())
-            .child(if stacked {
+            .when(shows_inbox, |columns| {
+                columns.child(self.render_inbox(palette, cx).flex_1().min_w_0())
+            })
+            .child(if stacked || !shows_inbox {
                 activity.w_full()
             } else {
                 activity.w(px(382.0)).flex_shrink_0()

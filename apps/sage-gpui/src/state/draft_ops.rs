@@ -262,6 +262,12 @@ impl WorkbenchState {
             return;
         }
 
+        if let Some(priv_pid) = private_container_pid.as_deref().filter(|_| !is_unstarted) {
+            let name = self.projects.iter().find(|p| p.id == target_project_id);
+            let name = name.map_or_else(String::new, |project| project.name.clone());
+            return self.move_thread(priv_pid, target_project_id, &name, &cid, cx);
+        }
+
         if let Some(priv_pid) = private_container_pid.as_deref() {
             if self.active_project.as_ref().map(|p| p.id.as_str()) != Some(priv_pid) {
                 let _ = self.runtime.switch_project_for_host(host_id, priv_pid);

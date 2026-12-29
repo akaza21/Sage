@@ -114,6 +114,45 @@ fn deleted_display_path_is_root_scoped_without_requiring_the_leaf_to_exist() {
 }
 
 #[test]
+fn writes_are_admitted_only_inside_the_project_and_outside_protected_folders() {
+    let tree = TempTree::new();
+    let project = tree.path().join("project");
+    fs::create_dir_all(project.join(".git")).unwrap();
+    fs::write(project.join("known.rs"), "content").unwrap();
+    fs::write(tree.path().join("outside.rs"), "outside").unwrap();
+    let project = project.canonicalize().unwrap();
+    let mapper = NativeResourceMapper::new([root("root-one", project.clone())]).unwrap();
+    for inside in ["known.rs", "new/folder/new.rs", ".github/ci.yml"] {
+        assert!(
+            mapper.admits_write(&native(&project.join(inside))),
+            "{inside}"
+        );
+    }
+    for refused in [
+        ".git/config",
+        ".GIT/hooks/new",
+        "nested/.git./config",
+        ".codex/config.toml",
+        ".agents/new.md",
+        "../outside.rs",
+    ] {
+        assert!(
+            !mapper.admits_write(&native(&project.join(refused))),
+            "{refused}"
+        );
+    }
+    assert!(!mapper.admits_write(&native(&tree.path().join("outside.rs"))));
+
+    #[cfg(unix)]
+    for (link, target) in [("folder", ".."), ("gone", "../missing.rs"), ("git", ".git")] {
+        std::os::unix::fs::symlink(target, project.join(link)).unwrap();
+        for path in [project.join(link), project.join(link).join("new.rs")] {
+            assert!(!mapper.admits_write(&native(&path)), "{}", path.display());
+        }
+    }
+}
+
+#[test]
 fn shared_mapper_preserves_each_typed_unavailable_reason() {
     let tree = TempTree::new();
     let outer = tree.path().join("outer");

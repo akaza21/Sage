@@ -1,6 +1,15 @@
 use sage_domain::resource::ResourceRef;
 use serde::{Deserialize, Serialize};
 
+/// What Git's own diff of a file shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GitShows {
+    Nothing,
+    Changes,
+    NewFile,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum ProjectOp {
@@ -22,7 +31,7 @@ pub enum ProjectOp {
         chat_id: String,
         turn_id: Option<String>,
         resource: ResourceRef,
-        has_git_diff: bool,
+        git: GitShows,
     },
     UncommittedAgentEdits {
         project_id: String,
@@ -33,6 +42,10 @@ pub enum ProjectOp {
         project_id: String,
         chat_id: String,
         oldest_turn: String,
+    },
+    EditedLines {
+        project_id: String,
+        chat_id: String,
     },
     SentMessages {
         project_id: String,

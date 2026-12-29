@@ -29,6 +29,11 @@ pub(super) fn is_during(at: i64, (left_at, back_at): (i64, i64)) -> bool {
     left_at < at && at <= back_at
 }
 
+pub(super) fn is_out_of_reach(s: &WorkbenchState, thread_id: &str) -> bool {
+    let row = s.thread_of_chat(thread_id);
+    row.is_some_and(|row| s.is_out_of_reach(row))
+}
+
 pub(super) fn recent_threads(
     s: &WorkbenchState,
     shown: HostFilter,
@@ -70,7 +75,7 @@ pub(super) fn recent_threads(
         })
         .collect();
     let older = listed.into_values().map(|row| (rank(row), row));
-    let older = older.filter(|(rank, _)| *rank < 2);
+    let older = older.filter(|(rank, row)| *rank < 2 || s.is_out_of_reach(row));
     threads.extend(older.map(|(rank, row)| {
         let thread = &row.thread;
         let chat = AgentRailChat {
@@ -83,6 +88,7 @@ pub(super) fn recent_threads(
             finished_at: Some(row.settled_at),
             last_binding_id: thread.binding_id.clone(),
             active_subagent_count: 0,
+            parent_chat_id: None,
         };
         (rank, thread.project_id.as_str(), Cow::Owned(chat))
     }));
@@ -96,10 +102,15 @@ pub(super) fn recent_threads(
 }
 
 pub(super) fn project_name(s: &WorkbenchState, host_id: HostId, project_id: &str) -> String {
-    s.projects_on(host_id)
-        .iter()
-        .find(|project| project.id == project_id)
-        .map_or_else(no_project, |project| project.name.clone())
+    let mut projects = s.projects_on(host_id).iter();
+    if let Some(project) = projects.find(|project| project.id == project_id) {
+        return project.name.clone();
+    }
+    let mut listed = s.thread_list().rows().iter();
+    listed
+        .find(|row| row.host_id == host_id && row.thread.project_id == project_id)
+        .and_then(|row| row.thread.project_name.clone())
+        .unwrap_or_else(no_project)
 }
 
 pub(super) fn no_project() -> String {

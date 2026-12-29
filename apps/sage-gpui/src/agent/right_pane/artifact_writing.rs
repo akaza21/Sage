@@ -114,6 +114,7 @@ pub(crate) fn show_unsaved(
             origin,
             origin_turn: None,
             origin_anchor: None,
+            has_explicit_title: artifact.title.is_some(),
             history: Vec::new(),
         };
         catalog.insert(0, new);

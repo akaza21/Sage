@@ -294,12 +294,51 @@ fn a_pinned_app_keeps_one_tab_through_sign_in_and_a_restart(cx: &mut TestAppCont
     let vcx = &mut VisualTestContext::from_window(window.into(), cx);
     draw(vcx);
     draw(vcx);
-    click(vcx, format!("rp-tab-browser-{tab}-pin").leak());
+    let part = |tab: u64, part: &str| &*format!("rp-tab-browser-{tab}{part}").leak();
+    let sounds = |url: Option<&str>| BrowserTabMetaPatch {
+        url: url.map(Into::into),
+        audible: Some(true),
+        ..BrowserTabMetaPatch::default()
+    };
+    restarted.update(vcx, |s, cx| {
+        s.apply_browser_tab_patch(tab, sounds(None), cx)
+    });
+    let buttons_are_apart = |vcx: &mut VisualTestContext, tab: u64| {
+        draw(vcx);
+        let pill = vcx.debug_bounds(part(tab, "")).unwrap();
+        let [mute, pin, close] =
+            ["-audio", "-pin", "-x"].map(|name| vcx.debug_bounds(part(tab, name)).expect(name));
+        assert!(!mute.intersects(&pin) && !pin.intersects(&close) && !mute.intersects(&close));
+        assert!(close.right() <= pill.right());
+    };
+    buttons_are_apart(vcx, tab);
+    click(vcx, part(tab, "-audio"));
+    restarted.read_with(vcx, |s, _| {
+        assert!(s.browser_tab_meta(tab).is_some_and(|tab| tab.muted));
+    });
+    click(vcx, part(tab, "-pin"));
     assert!(!shared_host_is_alive_or_launching());
     assert!(runtime.pinned_apps(None).unwrap().1.is_empty());
     restarted.read_with(vcx, |s, _| {
         assert_eq!(s.browser_tab_meta(tab).unwrap().pinned_app_id, None);
     });
+    buttons_are_apart(vcx, tab);
+
+    let blank = restarted.update(vcx, |s, cx| {
+        for _ in 0..10 {
+            s.open_new_browser_tab(None, cx);
+        }
+        s.open_new_browser_tab(None, cx).unwrap()
+    });
+    draw(vcx);
+    restarted.update(vcx, |s, cx| {
+        s.apply_browser_tab_patch(blank, sounds(Some("https://sound.example/")), cx);
+    });
+    draw(vcx);
+    buttons_are_apart(vcx, blank);
+    let strip = vcx.debug_bounds("rp-tab-strip-scroll").unwrap();
+    let close = vcx.debug_bounds(part(blank, "-x")).unwrap();
+    assert!(close.right() <= strip.right(), "the active tab is in view");
 }
 
 #[gpui::test]

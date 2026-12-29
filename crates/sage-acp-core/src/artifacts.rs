@@ -5,6 +5,6 @@ pub(crate) mod stream;
 
 pub use mcp_tools::{
     ARTIFACT_MCP_FRAME_BYTES, ARTIFACT_SERVER_INSTRUCTIONS, artifact_mcp_tools, artifact_slug,
-    is_artifact_tool,
+    is_artifact_tool, normalize_artifact_title,
 };
 pub use stream::{ArtifactStreamTracker, canonical_artifact_tool_name};

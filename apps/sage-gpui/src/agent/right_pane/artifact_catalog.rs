@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use gpui_kit_assets::IconName as AssetIcon;
-use sage_acp_core::artifact_slug;
+use sage_acp_core::normalize_artifact_title;
 use sage_core::artifacts::{ArtifactKind, ArtifactRecord};
 use sage_core::text::clip_utf8;
 use sage_domain::repository::FileChange;
@@ -41,7 +41,7 @@ impl ArtifactGroup {
             Self::Documents => ("documents", "Docs", AssetIcon::FileText),
             Self::Diagrams => ("diagrams", "Diagrams", AssetIcon::Layers),
             Self::Plans => ("plans", "Plans", AssetIcon::ListChecks),
-            Self::PagesHtml => ("pages", "Dashboards", AssetIcon::Globe),
+            Self::PagesHtml => ("pages", "Pages & Widgets", AssetIcon::Globe),
             Self::Data => ("data", "Data & CSV", AssetIcon::LayoutGrid),
             Self::Images => ("images", "Media", AssetIcon::Images),
         }
@@ -49,21 +49,24 @@ impl ArtifactGroup {
 }
 
 pub(super) fn kind_and_lang(kind: ArtifactKind, language: Option<&str>) -> (&'static str, &str) {
+    use ArtifactKind as K;
     let name = match kind {
-        ArtifactKind::Markdown => "Markdown",
-        ArtifactKind::Mermaid => "Mermaid",
-        ArtifactKind::Svg => "SVG",
-        ArtifactKind::Html => "HTML",
-        ArtifactKind::Csv => "CSV",
-        ArtifactKind::Code => "Code",
-        ArtifactKind::Image => "Image",
-        ArtifactKind::Audio => "Audio",
-        ArtifactKind::Video => "Video",
-        ArtifactKind::Widget => "Widget",
+        K::Markdown => "Markdown",
+        K::Mermaid => "Mermaid",
+        K::Svg => "SVG",
+        K::Html => "HTML",
+        K::Csv => "CSV",
+        K::Code => "Code",
+        K::Image => "Image",
+        K::Audio => "Audio",
+        K::Video => "Video",
+        K::Widget => "Widget",
     };
-    let lang = if kind == ArtifactKind::Code {
-        let lang = language.map(str::trim);
-        lang.filter(|s| !s.is_empty()).unwrap_or("text")
+    let lang = if kind == K::Code {
+        language
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("text")
     } else {
         kind.as_str()
     };
@@ -93,6 +96,7 @@ pub(super) fn record_to_chat_artifact(record: &ArtifactRecord) -> ChatArtifact {
         origin: ArtifactOrigin::Db,
         origin_turn: summary.turn_id.as_ref().map(|turn_id| (turn_id.clone(), 0)),
         origin_anchor: None,
+        has_explicit_title: true,
         history: Vec::new(),
     }
 }
@@ -191,6 +195,7 @@ pub(super) fn push_edited_file_artifacts(
             },
             origin_turn: Some((edited.turn_id, edited.turn_num)),
             origin_anchor: None,
+            has_explicit_title: true,
             history: Vec::new(),
         });
     }
@@ -211,50 +216,57 @@ pub fn merge_chat_artifacts(
         .partition(|art| matches!(art.origin, ArtifactOrigin::WorkspaceFile { .. }));
     transcript.extend(older_drawings);
     let mut out = db.to_vec();
-    if let Some(turns) = loaded.map(|l| l.page.turns.as_slice()) {
-        for art in &mut out {
-            if let Some((turn_id, num @ 0)) = &mut art.origin_turn
-                && let Some(t) = turns.iter().find(|t| t.id.as_str() == turn_id)
-            {
-                *num = t.ordinal as usize;
-            }
+    for art in &mut out {
+        if let Some((tid, num @ 0)) = &mut art.origin_turn
+            && let Some(t) = loaded
+                .into_iter()
+                .flat_map(|l| l.page.turns.as_slice())
+                .find(|t| t.id.as_str() == tid)
+        {
+            *num = t.ordinal as usize + 1;
         }
     }
     let mut seen_ids: HashSet<String> = out.iter().map(|a| a.id.clone()).collect();
-    for art in transcript {
-        let body = art.markdown.trim();
-        let drawing = group_of(&art) == ArtifactGroup::Diagrams && !body.is_empty();
-        let slug = artifact_slug(&art.title, 48);
-        let exact = out.iter().position(|k| {
-            drawing && group_of(k) == ArtifactGroup::Diagrams && k.markdown.trim() == body
+    for mut art in transcript {
+        let (body, group, turn) = (
+            art.markdown.trim(),
+            group_of(&art),
+            art.origin_turn.as_ref().map(|(id, _)| id),
+        );
+        if group == ArtifactGroup::Diagrams
+            && !body.is_empty()
+            && let Some(at) = out
+                .iter()
+                .position(|k| group_of(k) == ArtifactGroup::Diagrams && k.markdown.trim() == body)
+        {
+            out[at].origin_turn = out[at].origin_turn.take().or(art.origin_turn);
+            out[at].origin_anchor = out[at].origin_anchor.take().or(art.origin_anchor);
+            continue;
+        }
+        let key = normalize_artifact_title(&art.title);
+        let hit = (art.has_explicit_title && !key.is_empty()).then(|| {
+            out.iter().position(|k| {
+                !k.from_db
+                    && k.has_explicit_title
+                    && group_of(k) == group
+                    && k.lang == art.lang
+                    && !matches!(k.origin, ArtifactOrigin::WorkspaceFile { .. })
+                    && normalize_artifact_title(&k.title) == key
+                    && k.origin_turn.as_ref().map(|(id, _)| id) != turn
+            })
         });
-        let hit = exact.or_else(|| {
-            let group = group_of(&art);
-            let turn = art.origin_turn.as_ref().map(|(id, _)| id);
-            (!slug.is_empty()).then(|| {
-                out.iter().position(|k| {
-                    !matches!(k.origin, ArtifactOrigin::WorkspaceFile { .. })
-                        && group_of(k) == group
-                        && (k.from_db || k.lang == art.lang)
-                        && artifact_slug(&k.title, 48) == slug
-                        && k.origin_turn.as_ref().map(|(id, _)| id) != turn
-                })
-            })?
-        });
-        if let Some(at) = hit {
+        if let Some(Some(at)) = hit {
             let kept = &mut out[at];
-            if exact.is_some() || kept.from_db {
-                kept.origin_turn = kept.origin_turn.take().or(art.origin_turn);
-                kept.origin_anchor = kept.origin_anchor.take().or(art.origin_anchor);
-            } else {
-                if kept.history.is_empty() {
-                    kept.history.push(kept.markdown.clone());
-                }
-                kept.history.insert(0, art.markdown);
-                let count = u32::try_from(kept.history.len()).unwrap_or(u32::MAX);
-                (kept.version, kept.version_count) = (count, count);
+            if kept.history.is_empty() {
+                kept.history.push(kept.markdown.clone());
             }
+            kept.history.insert(0, art.markdown);
+            let n = u32::try_from(kept.history.len()).unwrap_or(u32::MAX);
+            (kept.version, kept.version_count) = (n, n);
         } else if seen_ids.insert(art.id.clone()) {
+            if art.kind == "Plan" && out.iter().any(|k| k.kind == "Plan" && k.title == art.title) {
+                art.title.push_str(" (earlier)");
+            }
             out.push(art);
         }
     }

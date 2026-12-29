@@ -251,6 +251,7 @@ fn project_child_turn_slices(
             attached_context: Vec::new(),
             session_action: None,
             command: None,
+            access_mode: None,
             items: bounded_items,
             activities: BoundedVec::default(),
             browser_operations: BoundedVec::default(),

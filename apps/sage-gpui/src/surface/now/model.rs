@@ -9,7 +9,7 @@ use sage_ui_model::{HarnessMark, RailSessionStatus};
 
 pub(super) use super::recent::is_during;
 use super::recent::{
-    no_project, project_name, recent_threads, subagent_state, threads_in_inbox,
+    is_out_of_reach, no_project, project_name, recent_threads, subagent_state, threads_in_inbox,
     waits_to_start_subagent,
 };
 use crate::agent::{chat_brands, resolve_chat_brand};
@@ -159,7 +159,8 @@ impl NowModel {
         for (project, chat) in recent_threads(s, shown) {
             let summary = s.thread_summary(&chat.id);
             let error = s.thread_load_error(&chat.id);
-            model.ready &= summary.is_some() || error.is_some();
+            let is_out_of_reach = is_out_of_reach(s, &chat.id);
+            model.ready &= summary.is_some() || error.is_some() || is_out_of_reach;
             let send_error = s
                 .last_send_errors
                 .get(&chat.id)
@@ -174,6 +175,8 @@ impl NowModel {
                 Status::Failed
             } else if let Some(status) = s.thread_status(&chat.id) {
                 status
+            } else if is_out_of_reach {
+                Status::Waiting
             } else if error.is_some() {
                 Status::Review
             } else {
@@ -214,6 +217,7 @@ impl NowModel {
                     _ if status == Status::Running && !started => "Starting…".to_owned(),
                     (Some(send_error), _) => send_error.clone(),
                     (None, Some(result)) => opening_line(&result.text),
+                    _ if is_out_of_reach => "Not loaded".to_owned(),
                     _ if status == Status::Running => "Working".to_owned(),
                     _ if error.is_some() => "The latest result could not be read.".to_owned(),
                     _ => String::new(),
@@ -242,7 +246,7 @@ impl NowModel {
                         .collect()
                 }),
             };
-            let listed = started || error.is_some();
+            let listed = started || error.is_some() || is_out_of_reach;
             match status {
                 Status::Running => model.running.push(row),
                 Status::NeedsInput if waits_to_start_subagent(summary) => {
@@ -335,6 +339,11 @@ impl NowModel {
         model.inbox = waiting;
         model.has_threads |= !model.running.is_empty() || !model.inbox.is_empty();
         model
+    }
+
+    pub(super) const fn shows_columns(&self) -> bool {
+        self.error.is_none()
+            || !(self.inbox.is_empty() && self.running.is_empty() && self.results.is_empty())
     }
 
     pub(super) fn only_running(&self) -> Option<&ThreadRow> {

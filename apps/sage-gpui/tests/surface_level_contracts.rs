@@ -400,8 +400,22 @@ fn every_settings_page_opens(cx: &mut TestAppContext) {
         bench.click(page);
         assert!(bench.read(|s| s.settings_page_open()), "{page}");
     }
-    bench.click("settings-search");
-    bench.vcx.simulate_input("voice");
+    for (typed, page) in [
+        ("reduce motion", "settings-nav-appearance"),
+        ("conversation width", "settings-nav-appearance"),
+        ("clear browsing", "settings-nav-browser"),
+        ("stale", "settings-nav-data"),
+        ("archived", "settings-nav-data"),
+        ("setup wizard", "settings-nav-harnesses"),
+        ("reading", "settings-nav-appearance"),
+        ("voice", "settings-nav-voice"),
+    ] {
+        bench.click("settings-search");
+        bench.press("secondary-a");
+        bench.vcx.simulate_input(typed);
+        bench.settle();
+        assert!(bench.shows(page), "{typed}");
+    }
     bench.press("escape");
     assert!(bench.read(|s| s.settings_page_open()));
     assert!(
@@ -602,10 +616,22 @@ fn the_thread_menu_renames_and_moves_a_thread(cx: &mut TestAppContext) {
         assert_eq!(bench.listed("t-2").0, title);
     }
     bench.click_on_thread("t-2", "surface-more");
-    bench.click("threads-menu-move");
+    let to_other: &'static str = format!("threads-move-{other}").leak();
+    for deleted in [true, false] {
+        bench.state.update(bench.vcx, |s, cx| {
+            let project = s.projects.iter_mut().find(|project| project.id == other);
+            project.unwrap().worktree_deleted = deleted;
+            cx.notify();
+        });
+        bench.settle();
+        if deleted {
+            bench.click("threads-menu-move");
+        }
+        assert_eq!(bench.shows(to_other), !deleted);
+    }
     let side_thread = bench.rt.create_side_thread(&project_id, "t-2").unwrap();
     bench.chat_changed(&project_id, "t-2");
-    bench.click(format!("threads-move-{other}").leak());
+    bench.click(to_other);
     assert!(!bench.shows("surface-pop-t-2"));
     assert_eq!(bench.listed("t-2").1, other);
     let thread_of_side = |s: &WorkbenchState| {

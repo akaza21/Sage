@@ -7,7 +7,6 @@ use gpui_component::IconName;
 use gpui_kit_assets::IconName as AssetIcon;
 
 use super::overview_parts::{count_pill, counted_section, link_row, row_label};
-use crate::agent::artifact_surface::{ArtifactOrigin, ChatArtifact, artifact_kind_icon};
 use crate::file_icons::render_file_icon;
 use crate::state::{PendingArtifactFocus, WorkbenchState};
 use crate::theme::SagePalette;
@@ -24,24 +23,6 @@ pub(super) struct OverviewArtifactRow {
     pub unresolved: usize,
 }
 
-impl OverviewArtifactRow {
-    pub(super) fn from_artifact(art: &ChatArtifact, unresolved: usize) -> Self {
-        let workspace_path = if let ArtifactOrigin::WorkspaceFile { resource, .. } = &art.origin {
-            Some(resource.relative_path.clone())
-        } else {
-            None
-        };
-        Self {
-            artifact_id: art.id.clone(),
-            title: art.title.clone(),
-            icon: artifact_kind_icon(art.kind, &art.lang),
-            workspace_path,
-            badge: art.badge_label(),
-            unresolved,
-        }
-    }
-}
-
 pub(super) fn render_artifacts_section(
     state: &Entity<WorkbenchState>,
     artifacts: &[OverviewArtifactRow],
@@ -56,8 +37,12 @@ pub(super) fn render_artifacts_section(
             p
         }
     };
+    let open = |focus: PendingArtifactFocus| {
+        picks(state, move |s, _, cx| {
+            s.open_artifact_in_right_pane(Some(focus.clone()), cx)
+        })
+    };
     let rows = artifacts.iter().enumerate().map(|(idx, row)| {
-        let artifact_id = row.artifact_id.clone();
         let live = row.badge.as_ref().is_some_and(|(_, l)| *l);
         let tint = if live {
             palette.accent_text
@@ -68,26 +53,22 @@ pub(super) fn render_artifacts_section(
             || tinted_icon(row.icon, 12.5, tint).into_any_element(),
             |path| render_file_icon(path, 12.5, &palette),
         );
-        let notes = (row.unresolved > 0).then(|| pill(row.unresolved.to_string(), true));
-        let ver = row.badge.as_ref().map(|(t, a)| pill(t.clone(), *a));
-        let click = picks(state, move |s, _, cx| {
-            s.open_artifact_in_right_pane(Some(PendingArtifactFocus::Id(artifact_id.clone())), cx);
-        });
         link_row(format!("ov-art-{idx}"), row.title.clone(), 25.0, palette)
-            .on_click(click)
+            .on_click(open(PendingArtifactFocus::Id(row.artifact_id.clone())))
             .child(icon)
             .child(row_label(row.title.clone(), palette))
-            .children(notes)
-            .children(ver)
+            .children((row.unresolved > 0).then(|| pill(row.unresolved.to_string(), true)))
+            .children(row.badge.as_ref().map(|(t, a)| pill(t.clone(), *a)))
     });
     let all = (total_count > artifacts.len()).then(|| {
         let label = format!("Browse all {total_count}");
-        let icon = tinted_icon(AssetIcon::LayoutDashboard, 12.5, palette.text_muted);
         link_row("ov-art-all", label.clone(), 25.0, palette)
-            .on_click(picks(state, |s, _, cx| {
-                s.open_artifact_in_right_pane(Some(PendingArtifactFocus::All), cx)
-            }))
-            .child(icon)
+            .on_click(open(PendingArtifactFocus::All))
+            .child(tinted_icon(
+                AssetIcon::LayoutDashboard,
+                12.5,
+                palette.text_muted,
+            ))
             .child(row_label(label, palette))
     });
     counted_section("Artifacts", total_count, rows.chain(all), palette)

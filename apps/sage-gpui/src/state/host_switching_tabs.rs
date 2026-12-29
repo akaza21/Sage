@@ -140,6 +140,7 @@ impl WorkbenchState {
             HostId::Remote(iid) if self.runtime.is_remote_host_connected(iid) => {
                 self.spawn_remote_resync(iid, cx);
             }
+            host_id if self.is_host_reconnecting(&host_id) => self.runtime.check_connections(),
             HostId::Remote(iid) => self.connect_and_sync_remote_host(iid, cx),
         }
     }
