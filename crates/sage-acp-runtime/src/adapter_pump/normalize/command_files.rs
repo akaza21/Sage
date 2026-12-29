@@ -13,7 +13,7 @@ use sage_acp_protocol::{
     file_diff::{PairAdmission, admit_pair, line_change_counts},
     intent::{
         ExternalId, FileChangeFacts, FileChangeOperation, NormalizedPayload, SafeResourceLocation,
-        ToolCategory,
+        SafeResourceRef, ToolCategory,
     },
     lifecycle::{ItemLifecycle, TurnState},
 };
@@ -164,7 +164,8 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                 trees
             }));
         }
-        for path in events.iter().filter_map(reported_edit) {
+        for resource in events.iter().filter_map(reported_edit) {
+            let path = resource.relative_path.as_str();
             for root in self.resources.lexical_roots() {
                 let text = FileText::read_now(root, path);
                 match &mut self.command_files.trees {
@@ -235,10 +236,14 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             let mut items = events.iter().filter(|event| {
                 matches!(event, AdapterEvent::Item { id, .. } if id.external_id == *external_item_id)
             });
-            let Some(path) = items.find_map(reported_edit) else {
+            let Some(resource) = items.find_map(reported_edit) else {
                 continue;
             };
+            let path = resource.relative_path.as_str();
             for root in self.resources.lexical_roots() {
+                if self.resources.resource_in_root(root, path).as_ref() != Some(resource) {
+                    continue;
+                }
                 remember(ReportedEdit {
                     session: self.intent.owner.session_id.as_str().to_owned(),
                     root: root.to_path_buf(),
@@ -342,7 +347,7 @@ fn writing_command(event: &AdapterEvent) -> Option<(&AdapterIdentity, ItemLifecy
     shell_command_may_mutate(command).then_some((id, *lifecycle))
 }
 
-fn reported_edit(event: &AdapterEvent) -> Option<&str> {
+fn reported_edit(event: &AdapterEvent) -> Option<&SafeResourceRef> {
     let AdapterEvent::Item {
         lifecycle: ItemLifecycle::Completed,
         payload:
@@ -356,7 +361,7 @@ fn reported_edit(event: &AdapterEvent) -> Option<&str> {
     else {
         return None;
     };
-    Some(resource.relative_path.as_str())
+    Some(resource)
 }
 
 fn ends_turn(event: &AdapterEvent) -> bool {

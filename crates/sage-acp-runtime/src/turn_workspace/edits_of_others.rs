@@ -12,6 +12,7 @@ const KEPT_BYTES: usize = 4 * 1024 * 1024;
 
 static REPORTED: Mutex<VecDeque<ReportedEdit>> = Mutex::new(VecDeque::new());
 
+#[derive(Clone)]
 pub(crate) struct ReportedEdit {
     pub(crate) session: String,
     pub(crate) root: PathBuf,
@@ -80,13 +81,16 @@ pub(super) fn with_edits_of_others(
     since: SystemTime,
     (before, after): (&str, &str),
 ) -> Option<String> {
+    let is_by_others = |edit: &&ReportedEdit| {
+        edit.session != session && edit.at >= since && edit.root == root && edit.path == path
+    };
     let reported = REPORTED.lock().unwrap_or_else(PoisonError::into_inner);
+    let edits: Vec<_> = reported.iter().filter(is_by_others).cloned().collect();
+    drop(reported);
     let changed_lines =
         |before: &str| line_change_counts(before, after).map(|(added, removed)| added + removed);
     let mut found = None;
-    for edit in reported.iter().filter(|edit| {
-        edit.session != session && edit.at >= since && edit.root == root && edit.path == path
-    }) {
+    for edit in edits {
         let known = found.as_deref().unwrap_or(before);
         if let Some(with_edit) = edit.applied_to(known)
             && let (Some(fewer), Some(lines)) = (changed_lines(&with_edit), changed_lines(known))

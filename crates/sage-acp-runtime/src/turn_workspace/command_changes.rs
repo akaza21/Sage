@@ -222,15 +222,25 @@ impl TreeBeforeCommand {
             }
         })
         .await;
-        for change in &mut changes {
-            let file = (self.root.as_path(), change.path.as_str());
-            let texts = change.before.as_str().zip(change.after.as_str());
-            let before =
-                texts.and_then(|texts| with_edits_of_others(session, file, self.taken, texts));
-            if let Some(before) = before {
-                change.before = FileText::Text(before);
+        let (session, root, since) = (session.to_owned(), self.root.clone(), self.taken);
+        let mut changes = spawn_blocking(move || {
+            for change in &mut changes {
+                let file = (root.as_path(), change.path.as_str());
+                let texts = change.before.as_str().zip(change.after.as_str());
+                let before =
+                    texts.and_then(|texts| with_edits_of_others(&session, file, since, texts));
+                if let Some(before) = before {
+                    change.before = if change.after.as_str() == Some(&before) {
+                        change.after.clone()
+                    } else {
+                        FileText::Text(before)
+                    };
+                }
             }
-        }
+            changes
+        })
+        .await
+        .ok()?;
         changes.retain(|change| {
             started >= self.reports_commands_from
                 && (change.before != change.after || change.before == FileText::Unreadable)
