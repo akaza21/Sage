@@ -86,6 +86,16 @@ pub(super) struct AsyncRefreshState {
 }
 
 impl AsyncRefreshState {
+    pub(super) fn for_runtime(runtime: &crate::runtime::BackendRuntime) -> Self {
+        let mut state = Self::default();
+        let links = runtime
+            .settings()
+            .cross_host_side_threads()
+            .unwrap_or_default();
+        state.threads.list.set_cross_host_links(links);
+        state
+    }
+
     pub(super) fn snapshot_replaced(&mut self, host_id: HostId) {
         self.rail_refresh_gen = self.rail_refresh_gen.wrapping_add(1);
         self.rail_refresh_in_flight = false;

@@ -1,7 +1,6 @@
 mod board;
 pub(super) mod details;
 pub(super) mod filter;
-mod graph;
 pub(super) mod inputs;
 mod keys;
 mod layout;
@@ -11,7 +10,7 @@ mod order;
 mod peeked;
 mod rows;
 mod saved_views;
-mod subagent_row;
+mod side_thread_row;
 pub(super) mod table;
 mod toolbar;
 mod view;
@@ -33,7 +32,7 @@ pub(super) use self::filter::project_label;
 use self::filter::{ProjectFilter, ThreadFilter};
 pub(super) use self::inputs::Inputs;
 use self::saved_views::SavedViews;
-use self::subagent_row::open_thread_subagent;
+use self::side_thread_row::open_side_thread;
 use self::table::{Item, Listing, ThreadTable};
 use super::host_filter::{HostChoice, HostFilter, HostFiltered};
 use super::peek::Peek;
@@ -147,11 +146,25 @@ impl ThreadsPage {
         };
         self.state.update(cx, |state, cx| {
             state.ensure_thread_list(cx);
-            state.ensure_threads(
-                near.iter()
-                    .map(|row| (&*row.thread.project_id, &*row.thread.thread_id)),
-                cx,
-            );
+            let mut wanted: Vec<(&str, &str)> = near
+                .iter()
+                .map(|row| {
+                    (
+                        row.thread.project_id.as_str(),
+                        row.thread.thread_id.as_str(),
+                    )
+                })
+                .collect();
+            for row in &near {
+                if self.expanded.contains(&row.thread.thread_id) {
+                    for side in &row.side_chats {
+                        if side.host_id != row.host_id {
+                            wanted.push((side.project_id.as_str(), side.chat_id.as_str()));
+                        }
+                    }
+                }
+            }
+            state.ensure_threads(wanted, cx);
         });
 
         let state = self.state.read(cx);
@@ -196,7 +209,6 @@ impl ThreadsPage {
                 order: self.order,
             },
             listed_below_rows,
-            &self.details,
         );
         let kept = self.peeked(cx).and(self.list.selected.clone());
         let rows = self.table.items.iter().enumerate();
@@ -319,17 +331,12 @@ impl ListPage for ThreadsPage {
         };
         match &self.table.items[index] {
             Item::HostHeader { .. } => {}
-            Item::Thread(thread) => {
+            Item::Thread { thread, .. } => {
                 open_in_agent(&self.state, &self.table.threads[*thread].row.thread, cx);
             }
-            Item::Subagent {
-                thread,
-                details,
-                line,
-            } => {
-                let thread = &self.table.threads[*thread].row.thread;
-                let line = &details.subagents[*line];
-                open_thread_subagent(self, &thread.project_id, &thread.thread_id, line, cx);
+            Item::SideThread { thread, side, .. } => {
+                let side = &self.table.threads[*thread].row.side_chats[*side];
+                open_side_thread(self, side, cx);
             }
         }
     }
@@ -359,7 +366,7 @@ impl ListPage for ThreadsPage {
 
     fn has_menu(&self, key: &str) -> bool {
         let index = self.list.index_of(key);
-        index.is_some_and(|index| matches!(self.table.items[index], Item::Thread(_)))
+        index.is_some_and(|index| matches!(self.table.items[index], Item::Thread { .. }))
     }
 
     fn is_typing(&self, window: &Window, cx: &Context<Self>) -> bool {

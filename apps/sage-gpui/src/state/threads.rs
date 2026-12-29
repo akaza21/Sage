@@ -11,6 +11,7 @@ use sage_ui_model::{ChatRailStatusViewModel, TranscriptSubagent};
 use super::WorkbenchState;
 use crate::ui::Status;
 
+mod cross_host;
 mod list;
 mod names;
 mod remote;
@@ -38,6 +39,7 @@ pub struct ThreadSummary {
     pub rail: Option<ChatRailStatusViewModel>,
     pub started_at: Option<i64>,
     pub result: Option<ThreadResult>,
+    pub chat_results: HashMap<String, ThreadResult>,
     pub changed_file_count: usize,
     pub additions: u64,
     pub deletions: u64,
@@ -46,7 +48,7 @@ pub struct ThreadSummary {
     pub native_subagents: Vec<TranscriptSubagent>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadResult {
     pub chat_id: String,
     pub text: String,
@@ -251,9 +253,12 @@ impl WorkbenchState {
             return (done.then_some(Status::Done))
                 .or_else(|| failed_to_send().then_some(Status::Failed));
         };
-        let attention = chat_ids
-            .iter()
-            .find_map(|chat_id| self.open_request_attention_for_host(host_id, chat_id));
+        let attention = chat_ids.iter().find_map(|chat_id| {
+            let chat_host = self
+                .thread_of_chat(chat_id)
+                .map_or(host_id, |row| row.host_id_for_chat(chat_id));
+            self.open_request_attention_for_host(chat_host, chat_id)
+        });
         Some(Status::of_chat(
             Some(rail.with_open_request(attention)),
             done,
@@ -272,7 +277,7 @@ impl WorkbenchState {
         let host_id = threads
             .list
             .row_of_chat(&thread_id)
-            .map_or(active_host_id, |r| r.host_id);
+            .map_or(active_host_id, |r| r.host_id_for_chat(&thread_id));
         let Some(entry) = threads.entries.get_mut(&thread_id) else {
             return;
         };

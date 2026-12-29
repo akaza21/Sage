@@ -56,7 +56,10 @@ pub(super) async fn load_threads(
             let list = &state.async_refresh.threads.list;
             let on_host = |host_id: HostId| {
                 let elsewhere = |id: &&String| {
-                    let mut rows = list.rows.iter().filter(|row| row.thread.thread_id == **id);
+                    let mut rows = list
+                        .raw_rows()
+                        .iter()
+                        .filter(|row| row.thread.thread_id == **id);
                     rows.clone().next().is_some() && rows.all(|row| row.host_id != host_id)
                 };
                 let ids = stale.threads.iter().filter(|id| !elsewhere(id));
@@ -114,6 +117,8 @@ impl WorkbenchState {
         !is_untouched_draft(thread)
             || self.holds_unsent_content(&thread.thread_id)
             || self.uses_side_thread_of(&thread.thread_id)
+            || self.thread_list().is_linked_side_thread(&thread.thread_id)
+            || self.thread_list().has_linked_side_thread(&thread.thread_id)
     }
 
     fn uses_side_thread_of(&self, thread_id: &str) -> bool {

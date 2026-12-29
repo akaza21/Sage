@@ -7,18 +7,18 @@ use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use super::super::ThreadsPage;
-use super::super::details::SubagentLine;
 use super::super::layout::Layout;
-use super::super::rows::{RowLook, branch_line, render_peek_button, row_group};
-use super::super::subagent_row::open_thread_subagent;
+use super::super::rows::{RowLook, render_peek_button, row_group};
+use super::super::side_thread_row::{open_side_thread, tree_connector};
 use super::super::table::TableThread;
 use super::Grouping;
 use super::lanes::{DraggedCard, render_card_host_meta};
+use crate::state::SideChat;
 use crate::surface::row_list::ListPage as _;
 use crate::theme::{harness_mark, ui_px};
 use crate::ui::{
-    KeyboardStop as _, Named as _, Status, fold_icon, inline_pill, project_mark, status_label,
-    status_mark, tinted_icon, unread_dot, words,
+    KeyboardStop as _, Named as _, Status, fold_icon, host_icon_for, inline_pill, project_mark,
+    status_label, status_mark, tinted_icon, unread_dot, words,
 };
 
 impl ThreadsPage {
@@ -48,8 +48,8 @@ impl ThreadsPage {
         let details = self.details.get(id);
         let update = thread.latest_update(self.state.read(cx), details);
         let expanded = self.expanded.contains(id);
-        let subagents = details.map_or(&[][..], |details| &details.subagents);
-        let shown = if expanded { subagents } else { &[] };
+        let sides = &thread.row.side_chats;
+        let shown = if expanded { sides.as_slice() } else { &[] };
         div()
             .pb(px(12.0))
             .child(
@@ -104,16 +104,9 @@ impl ThreadsPage {
                                 .line_height(ui_px(19.0)),
                         )
                     })
-                    .children(self.render_card_actions(thread, subagents.len(), &look, cx))
-                    .children(shown.iter().enumerate().map(|(line, subagent)| {
-                        render_card_subagent(
-                            id,
-                            &thread.host_name,
-                            subagent,
-                            line + 1 == shown.len(),
-                            &look,
-                            cx,
-                        )
+                    .children(self.render_card_actions(thread, sides.len(), &look, cx))
+                    .children(shown.iter().enumerate().map(|(line, side)| {
+                        self.render_card_side_thread(id, side, line + 1 == shown.len(), &look, cx)
                     })),
             )
             .into_any_element()
@@ -205,7 +198,7 @@ impl ThreadsPage {
     fn render_card_actions(
         &self,
         thread: &TableThread,
-        subagents: usize,
+        side_count: usize,
         look: &RowLook,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
@@ -225,7 +218,7 @@ impl ThreadsPage {
         };
         let failed = thread.status == Some(Status::Failed) && action.is_none();
         let failed = failed && self.board.grouping == Grouping::Status;
-        if action.is_none() && subagents == 0 && !failed {
+        if action.is_none() && side_count == 0 && !failed {
             return None;
         }
         let asks = thread.status == Some(Status::NeedsInput);
@@ -234,7 +227,7 @@ impl ThreadsPage {
             .h(px(26.0))
             .items_center()
             .justify_between()
-            .child(self.render_subagent_count(id, subagents, look, cx))
+            .child(self.render_side_count(id, side_count, look, cx))
             .when(failed, |row| {
                 row.child(status_label(Status::Failed, &palette))
             })
@@ -259,7 +252,7 @@ impl ThreadsPage {
         Some(row.into_any_element())
     }
 
-    fn render_subagent_count(
+    fn render_side_count(
         &self,
         thread_id: &str,
         count: usize,
@@ -273,8 +266,8 @@ impl ThreadsPage {
         let expanded = self.expanded.contains(thread_id);
         let id = thread_id.to_owned();
         let label = match count {
-            1 => "1 subagent".to_owned(),
-            count => format!("{count} subagents"),
+            1 => "1 side thread".to_owned(),
+            count => format!("{count} side threads"),
         };
         card_button(&format!("thread-expand-{thread_id}"), look)
             .aria_label(label.clone())
@@ -294,16 +287,76 @@ impl ThreadsPage {
             .into_any_element()
     }
 
-    fn open_card_subagent(&self, thread_id: &str, line_id: &str, cx: &mut Context<Self>) {
-        let threads = &self.table.threads;
-        let thread = threads
+    fn render_card_side_thread(
+        &self,
+        thread_id: &str,
+        side: &SideChat,
+        last: bool,
+        look: &RowLook,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let state = self.state.read(cx);
+        let palette = look.palette;
+        let title: SharedString = state.shown_chat_title(&side.chat_id).into();
+        let host_name: SharedString = state.host_display_name(&side.host_id).into();
+        let status = state.side_chat_status(side.host_id, side);
+        let (thread_id, chat_id) = (thread_id.to_owned(), side.chat_id.clone());
+        h_flex()
+            .named(format!("card-side-thread-{chat_id}"))
+            .role(Role::Button)
+            .aria_label(title.clone())
+            .relative()
+            .h(px(32.0))
+            .pl(px(23.0))
+            .pr(px(6.0))
+            .gap(px(8.0))
+            .items_center()
+            .rounded(px(6.0))
+            .keyboard_outline(&palette)
+            .when(look.selected, |row| row.tab_index(0))
+            .hover(move |style| style.bg(palette.fill_soft))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.open_card_side_thread(&thread_id, &chat_id, cx);
+            }))
+            .child(tree_connector(5.5, 16.0, 6.0, 17.0, last, palette))
+            .children(status.map(|status| status_mark(status, &palette)))
+            .child(
+                words(12.5, palette.text_body, title)
+                    .flex_1()
+                    .min_w_0()
+                    .truncate(),
+            )
+            .when(look.details.computer, |row| {
+                row.child(
+                    h_flex()
+                        .flex_shrink_0()
+                        .gap(px(4.0))
+                        .items_center()
+                        .text_size(ui_px(11.5))
+                        .text_color(palette.text_muted)
+                        .child(Icon::new(host_icon_for(&side.host_id)).size(px(12.0)))
+                        .child(div().max_w(px(110.0)).truncate().child(host_name)),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn open_card_side_thread(&self, thread_id: &str, chat_id: &str, cx: &mut Context<Self>) {
+        let side = self
+            .table
+            .threads
             .iter()
-            .map(|thread| &thread.row.thread)
-            .find(|thread| thread.thread_id == thread_id);
-        let details = self.details.get(thread_id);
-        let line = details.and_then(|details| details.subagents.iter().find(|l| l.id == line_id));
-        if let (Some(thread), Some(line)) = (thread, line) {
-            open_thread_subagent(self, &thread.project_id, thread_id, line, cx);
+            .find(|thread| thread.row.thread.thread_id == thread_id)
+            .and_then(|thread| {
+                thread
+                    .row
+                    .side_chats
+                    .iter()
+                    .find(|side| side.chat_id == chat_id)
+            });
+        if let Some(side) = side {
+            open_side_thread(self, side, cx);
         }
     }
 }
@@ -314,49 +367,4 @@ fn card_button(id: &str, look: &RowLook) -> Stateful<Div> {
         .role(Role::Button)
         .keyboard_outline(&look.palette)
         .when(look.selected, |button| button.tab_index(0))
-}
-
-fn render_card_subagent(
-    thread_id: &str,
-    host_name: &SharedString,
-    subagent: &SubagentLine,
-    last: bool,
-    look: &RowLook,
-    cx: &Context<ThreadsPage>,
-) -> AnyElement {
-    let palette = look.palette;
-    let (thread_id, line_id) = (thread_id.to_owned(), subagent.id.clone());
-    h_flex()
-        .named(format!("card-subagent-{line_id}"))
-        .role(Role::Button)
-        .aria_label(subagent.name.clone())
-        .relative()
-        .h(px(32.0))
-        .pl(px(23.0))
-        .pr(px(6.0))
-        .gap(px(8.0))
-        .items_center()
-        .rounded(px(6.0))
-        .keyboard_outline(&palette)
-        .when(look.selected, |row| row.tab_index(0))
-        .hover(move |style| style.bg(palette.fill_soft))
-        .on_click(cx.listener(move |this, _, _, cx| {
-            cx.stop_propagation();
-            this.open_card_subagent(&thread_id, &line_id, cx);
-        }))
-        .children(branch_line(5.0, (11.0, 16.0), last, palette))
-        .child(status_mark(subagent.status, &palette))
-        .child(
-            words(12.5, palette.text_body, subagent.name.clone())
-                .flex_1()
-                .min_w_0()
-                .truncate(),
-        )
-        .child(
-            words(12.0, palette.text_muted, host_name.clone())
-                .flex_shrink_0()
-                .max_w(px(120.0))
-                .truncate(),
-        )
-        .into_any_element()
 }

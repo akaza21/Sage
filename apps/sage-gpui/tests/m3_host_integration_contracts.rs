@@ -2810,3 +2810,106 @@ fn a_file_there_that_was_not_read_never_counts_as_changed(cx: &mut TestAppContex
     assert_eq!(fs::read_to_string(&file).unwrap(), "xtwo\n");
     assert!(vcx.debug_bounds("code-read-again").is_none());
 }
+
+#[gpui::test]
+fn multi_host_side_threads_stay_coherent_across_filters_restart_and_open(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(gpui_component::init);
+    cx.update(register_keybindings);
+    let computers = two_computers(&[]);
+    let (rt, iid) = (&computers.rt, computers.iid);
+    let remote = HostId::Remote(iid);
+    let parent = rt.create_chat(&computers.project).unwrap();
+    rt.rename_chat(&computers.project, &parent, "Parent on Local")
+        .unwrap();
+    seed_turn(rt, &computers.project, &parent, "first-acp", "completed");
+
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    let (_view, vcx) =
+        cx.add_window_view(|window, cx| WorkbenchView::new(state.clone(), window, cx));
+    vcx.simulate_resize(size(px(1280.0), px(800.0)));
+    let settle_view = |vcx: &mut VisualTestContext| {
+        for _ in 0..40 {
+            let_time_pass(vcx);
+            vcx.update(|w, cx| w.draw(cx).clear(cx));
+        }
+    };
+    state.update(vcx, |s, cx| {
+        s.refresh_host_registry();
+        s.cache_remote_bootstrap(iid, &computers.snap.bootstrap);
+        s.open_chat_of_host(HostId::Local, &computers.project, parent.clone(), cx);
+    });
+    settle_view(vcx);
+    state.update(vcx, |s, cx| {
+        s.start_side_thread_on_host(remote, cx);
+    });
+    settle_view(vcx);
+
+    let remote_side = state.read_with(vcx, |s, _| {
+        let row = s.thread_of_chat(&parent).expect("parent row");
+        let side = row
+            .side_chats
+            .iter()
+            .find(|side| side.host_id == remote)
+            .expect("cross-host side thread attached");
+        assert_eq!(s.host_id_for_chat(&side.chat_id), remote);
+        side.chat_id.clone()
+    });
+    computers
+        .far
+        .rename_chat(&computers.far_project, &remote_side, "Side on Remote")
+        .unwrap();
+    seed_turn(
+        &computers.far,
+        &computers.far_project,
+        &remote_side,
+        "side-acp",
+        "interrupted",
+    );
+
+    // Persisted link survives restart and re-folds remote side thread under local parent.
+    let restarted = cx.new(|_| WorkbenchState::new(rt.clone()));
+    let (_view2, vcx2) =
+        cx.add_window_view(|window, cx| WorkbenchView::new(restarted.clone(), window, cx));
+    vcx2.simulate_resize(size(px(1280.0), px(800.0)));
+    let far_snap = computers.far.bootstrap().unwrap();
+    restarted.update(vcx2, |s, cx| {
+        s.refresh_host_registry();
+        s.cache_remote_bootstrap(iid, &far_snap);
+        s.load_unread_remote_threads(iid, cx);
+        s.open_surface_page(SurfacePage::Threads, cx);
+    });
+    settle_view(vcx2);
+
+    restarted.read_with(vcx2, |s, _| {
+        let row = s.thread_of_chat(&parent).expect("parent after restart");
+        assert_eq!(row.host_id, HostId::Local);
+        assert!(
+            row.side_chats
+                .iter()
+                .any(|side| side.chat_id == remote_side && side.host_id == remote)
+        );
+        assert_eq!(s.host_id_for_chat(&remote_side), remote);
+    });
+
+    // Host filter for remote keeps parent visible; Interrupted tab surfaces parent via interrupted side thread.
+    let expand_btn: &'static str = format!("thread-expand-{parent}").leak();
+    let side_row: &'static str = format!("thread-row-{remote_side}").leak();
+    let side_host: &'static str = format!("side-thread-host-{remote_side}").leak();
+    click(vcx2, "threads-host");
+    click(vcx2, format!("threads-host-{remote}").leak());
+    assert!(vcx2.debug_bounds(expand_btn).is_some());
+    click(vcx2, "threads-filter-interrupted");
+    assert!(vcx2.debug_bounds(expand_btn).is_some());
+    click(vcx2, expand_btn);
+    assert!(vcx2.debug_bounds(side_row).is_some());
+    assert!(vcx2.debug_bounds(side_host).is_some());
+
+    // Clicking the cross-host side-thread row switches to remote host and opens that chat in Agent.
+    click(vcx2, side_row);
+    restarted.read_with(vcx2, |s, _| {
+        assert_eq!(s.window_mode, WorkbenchWindowMode::Agent);
+        assert_eq!(s.active_host_id(), remote);
+        assert_eq!(s.active_chat_id.as_deref(), Some(remote_side.as_str()));
+    });
+}

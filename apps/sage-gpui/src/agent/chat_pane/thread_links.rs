@@ -18,9 +18,18 @@ pub(super) fn render_thread_links(
     palette: &SagePalette,
 ) -> Option<AnyElement> {
     let row = state.thread_of_chat(chat_id)?;
-    let project_id = row.thread.project_id.as_str();
     let link = |icon: Icon, chat_id: &str, title: String| {
-        thread_link(icon, project_id, chat_id, title.into(), entity, palette)
+        let host_id = row.host_id_for_chat(chat_id);
+        let project_id = row.project_id_for_chat(chat_id);
+        thread_link(
+            icon,
+            host_id,
+            project_id,
+            chat_id,
+            title.into(),
+            entity,
+            palette,
+        )
     };
     let main_chat_id = row.thread.thread_id.as_str();
     let returns_there = state
@@ -52,6 +61,7 @@ pub(super) fn render_thread_links(
 
 fn thread_link(
     icon: Icon,
+    host_id: sage_host_protocol::id::HostId,
     project_id: &str,
     chat_id: &str,
     title: SharedString,
@@ -82,7 +92,7 @@ fn thread_link(
         .labeled(title.clone())
         .on_click(move |_, _, cx| {
             state.update(cx, |state, cx| {
-                state.select_chat_in_project(&project_id, chat_id.clone(), cx);
+                state.open_chat_of_host(host_id, &project_id, chat_id.clone(), cx);
             });
         })
         .child(icon.size(px(13.0)).flex_shrink_0())

@@ -98,6 +98,16 @@ impl WorkbenchState {
         self.open_requests_for_host(host_id)?.question_in(chat_ids)
     }
 
+    pub fn open_requests_question_in_row(&self, row: &crate::state::ThreadRow) -> Option<&str> {
+        self.open_requests_question_in(row.host_id, &row.main_chat.chat_ids)
+            .or_else(|| {
+                row.side_chats.iter().find_map(|side| {
+                    self.open_requests_question_in(side.host_id, &side.work.chat_ids)
+                })
+            })
+            .or_else(|| self.open_requests_question_in(row.host_id, &row.chat_ids))
+    }
+
     pub fn open_request_attention_for_host(
         &self,
         host_id: HostId,

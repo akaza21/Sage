@@ -137,7 +137,7 @@ impl ThreadsPage {
             .thread
             .thread_id
             .clone();
-        if !expand && matches!(item, Item::Subagent { .. }) {
+        if !expand && matches!(item, Item::SideThread { .. }) {
             self.list.selected = Some(thread_id.clone());
         }
         self.set_expanded(&thread_id, expand, cx);
