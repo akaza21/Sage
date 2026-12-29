@@ -149,7 +149,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `This turn` shows only the lines that the turn changed when an earlier turn made the file and it isn't committed yet. Before, it showed the whole file as new.
 - "Subagents" in the Overview also counts those of a long chat's earlier turns. Before, the number went down as the chat went on.
 - "This chat" in Changes and Overview counts what the chat left in each file, also after a commit and after several edits of one file. A file it made is marked as added, one it deleted or renamed as deleted, and one it made and deleted again is not listed.
-- A subagent of Antigravity counts as working until the turn ends, and its tab shows its commands. Before, it was shown as done as soon as it started.
+- A subagent of Antigravity counts as working until the turn ends, and its tab shows the commands that it asks permission for. Before, it was shown as done as soon as it started.
 - The last word before Antigravity waits for a subagent is shown at once.
 - Changes shows line numbers for a chat's edit when another chat wrote next to it.
 - Choosing "Default model" in a running chat goes back to the model the agent started with. A chat that no longer knows it says so and keeps its model, instead of showing one model and using another.

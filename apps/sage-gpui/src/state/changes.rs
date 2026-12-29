@@ -14,7 +14,7 @@ pub(crate) use edited_lines::ChatLines;
 use crate::theme::SagePalette;
 
 use super::LoadedChat;
-use super::async_refresh::EarlierEdits;
+use super::earlier_edits::EarlierEdits;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GitStatusTone {
