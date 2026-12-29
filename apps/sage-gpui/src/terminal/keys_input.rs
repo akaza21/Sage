@@ -86,7 +86,7 @@ impl TerminalDock {
     }
 
     pub(super) fn takes_text(&self) -> bool {
-        self.active_tab().is_some() || self.active_shell_is_starting()
+        self.active_tab().is_some_and(|tab| !tab.ended) || self.active_shell_is_starting()
     }
 
     pub(super) fn on_key_down(

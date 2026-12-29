@@ -971,6 +971,34 @@ fn this_chat_counts_the_edits_of_turns_that_are_not_loaded(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn overview_counts_the_subagents_of_turns_that_are_not_loaded(cx: &mut TestAppContext) {
+    let bench = open_workbench(cx, 1280.0);
+    add_session(&bench);
+    for (turn, name) in [(1, "first"), (2, "second")] {
+        let agent = format!(
+            r#"{{"kind":"collaboration","payload":{{"label":"{name}","message":null,"receiverLabels":[],"operation":"completed","agentKey":"{name}"}}}}"#
+        );
+        add_items(&bench, turn, "collaboration", &agent, 1);
+    }
+    let mut last_turn = 2;
+    for (newest_turn, case) in [(20, "all loaded"), (21, "one left"), (45, "read again")] {
+        for turn in last_turn + 1..=newest_turn {
+            add_turn(&bench, turn, "a.rs", 1);
+        }
+        last_turn = newest_turn;
+        bench.state.update(bench.vcx, |s, cx| {
+            s.show_overview(cx);
+            s.select_chat(bench.chat.clone(), cx);
+            s.reload_chat_page(&bench.project_id, &bench.chat, cx);
+        });
+        settle(bench.vcx);
+        for row in ["ov-sub-i-1-1-Completed", "ov-sub-i-2-1-Completed"] {
+            assert!(bench.vcx.debug_bounds(row).is_some(), "{case}: {row}");
+        }
+    }
+}
+
+#[gpui::test]
 fn only_a_turn_with_more_than_32_files_says_that_some_are_missing(cx: &mut TestAppContext) {
     let bench = open_workbench(cx, 1280.0);
     add_session(&bench);

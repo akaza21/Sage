@@ -394,6 +394,13 @@ fn find_goes_to_a_match_on_enter_and_never_moves_the_chat_later(cx: &mut TestApp
         input.left() >= bar.left() + magnifier_and_gaps,
         "{input:?} in {bar:?}"
     );
+
+    state.update(vcx, |s, cx| {
+        s.active_chat_id = Some("another-chat".into());
+        cx.notify();
+    });
+    settle(vcx);
+    assert!(vcx.debug_bounds("chat-find-bar").is_none());
 }
 
 #[gpui::test]
@@ -3686,6 +3693,24 @@ fn a_message_reaches_the_turn_after_the_chat_changed_its_model(cx: &mut TestAppC
         assert!(s.queue_prompt(&chat, "tests too".into(), cx));
     });
     wait_while("the agent got it", || codex.count_rpc("turn/steer") == 0);
+}
+
+#[test]
+fn a_message_that_meets_a_turn_begun_meanwhile_goes_into_that_turn() {
+    let codex = FakeCodex::install();
+    let rt = codex.open_runtime();
+    let (project, chat) = codex.chat_with_one_turn(&rt);
+    let begun = codex_prompt(&project, &chat, Some("high"), "look around");
+    codex.half_answered(&rt, &project, &chat, begun);
+    send(&rt, &project, &chat, "tests too");
+    wait_while("the message was delivered", || rt.is_send_in_flight(&chat));
+    assert_eq!(codex.count_rpc("turn/steer"), 1);
+    let items = latest_turn(&rt, &project, &chat).items;
+    let mut texts = items
+        .as_slice()
+        .iter()
+        .map(|item| format!("{:?}", item.content));
+    assert!(texts.any(|text| text.contains("tests too")));
 }
 
 #[test]

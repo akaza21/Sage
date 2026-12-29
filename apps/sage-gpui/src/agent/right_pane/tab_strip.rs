@@ -17,7 +17,7 @@ use sage_ui_model::HarnessMark;
 
 use super::AgentRightPane;
 use super::header_model::shown_tabs;
-use super::tab_pill::{tab_button, tab_close_button, tab_pill_shell};
+use super::tab_pill::{BESIDE_CLOSE, tab_button, tab_close_button, tab_pill_shell};
 use super::terminal_tabs::render_terminal_tab_pill;
 use crate::browser::{match_pinned_app, render_browser_tab_icon};
 use crate::popover::bounds_tracker;
@@ -192,7 +192,7 @@ fn mute_button(
     };
     let mute = cx.listener(move |pane, _, _, cx| pane.toggle_browser_tab_mute(id, cx));
     let icon = tinted_icon(icon, 11.0, color);
-    Some(tab_button(tag, "audio", tip, true, icon, p, mute))
+    Some(tab_button(tag, "audio", tip, None, icon, p, mute))
 }
 
 fn pin_button(
@@ -201,7 +201,7 @@ fn pin_button(
     meta: &BrowserTabMeta,
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
-) -> Option<Stateful<Div>> {
+) -> Option<(bool, Stateful<Div>)> {
     let is_page = |url: &&str| url.starts_with("http://") || url.starts_with("https://");
     let url = meta.url.as_deref().filter(is_page)?.to_owned();
     let app = match_pinned_app(&pane.pinned_apps_cache, meta.pinned_app_id.as_deref(), &url);
@@ -217,7 +217,9 @@ fn pin_button(
         pane.toggle_browser_tab_pin(id, url.clone(), app_id.clone(), cx);
     });
     let icon = tinted_icon(icon, 10.5, color);
-    Some(tab_button(tag, "pin", tip, is_pinned, icon, p, pin))
+    let hidden_at = (!is_pinned).then_some(BESIDE_CLOSE);
+    let button = tab_button(tag, "pin", tip, hidden_at, icon, p, pin);
+    Some((is_pinned, button))
 }
 
 fn render_tab_pill(
@@ -284,9 +286,15 @@ fn render_tab_pill(
     });
     let tip = subagent.map(|view| view.identity.tooltip_for_state(view.ui_state));
     let focus = active.then_some(&pane.active_tab_focus);
-    tab_pill_shell(&tag, &label, focus, p)
+    let mute = browser.and_then(|meta| mute_button(&tag, meta, p, cx));
+    let pin = browser.and_then(|meta| pin_button(pane, &tag, meta, p, cx));
+    let (unpin, pin): (Vec<_>, Vec<_>) = pin.into_iter().partition(|(is_pinned, _)| *is_pinned);
+    let standing: Vec<_> = mute
+        .into_iter()
+        .chain(unpin.into_iter().map(|(_, unpin)| unpin))
+        .collect();
+    tab_pill_shell(&tag, &label, focus, standing.len(), p)
         .when_some(tip, |pill, tip| pill.labeled(tip))
-        .relative()
         .when_some(browser, |pill, meta| {
             let id = meta.id;
             let bounds = pane.browser_hover.tab_bounds.get(&id).cloned();
@@ -306,10 +314,10 @@ fn render_tab_pill(
             cx.notify();
         }))
         .child(icon)
+        .children(standing)
         .child(words(12.0, fg, label).flex_1().min_w_0().truncate())
         .children(subagent.and_then(|view| subagent_dot(view, p)).map(dot))
-        .children(browser.and_then(|meta| mute_button(&tag, meta, p, cx)))
         .children(unread)
-        .children(browser.and_then(|meta| pin_button(pane, &tag, meta, p, cx)))
+        .children(pin.into_iter().map(|(_, pin)| pin))
         .children(close)
 }

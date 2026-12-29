@@ -9,6 +9,8 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_repo_state::RefreshReason;
 
 use super::WorkbenchState;
+use sage_host_runtime::edited_files::EarlierWork;
+
 use super::earlier_edits::edits_in_oldest_turn;
 use crate::runtime::read_error;
 
@@ -260,7 +262,7 @@ impl WorkbenchState {
             } else {
                 rt.load_chat_page_with_cursor_on_host(host_id, &bg_pid, &bg_cid, None)
                     .await
-                    .map(|page| (page, Ok(Vec::new())))
+                    .map(|page| (page, Ok(EarlierWork::default())))
             };
             let _ = this.update(cx, |s, cx| {
                 if host_id.is_remote() {
@@ -280,7 +282,7 @@ impl WorkbenchState {
                 match res {
                     Ok((page, in_oldest_turn)) => {
                         match in_oldest_turn {
-                            Ok(files) => s.keep_earlier_edits(&cid, &page, files, cx),
+                            Ok(work) => s.keep_earlier_edits(&cid, &page, work, cx),
                             Err(error) => {
                                 tracing::warn!(%error, "edits of the oldest turn were not read");
                                 s.async_refresh.earlier_edits.remove(&cid);

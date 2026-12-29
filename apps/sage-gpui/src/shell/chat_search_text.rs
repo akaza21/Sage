@@ -22,12 +22,25 @@ pub struct ChatSearchHitRow {
 }
 
 pub(crate) fn first_line(text: &str) -> String {
-    let line = text.trim_start().lines().next().unwrap_or_default();
-    let start = clip_utf8(line, MAX_LINE_BYTES * 4);
-    let clean = clean_search_snippet_markdown(start);
+    let read = lines_without_diagrams(text).find_map(|line| {
+        let start = clip_utf8(line, MAX_LINE_BYTES * 4);
+        let clean = clean_search_snippet_markdown(start);
+        (!clean.is_empty()).then_some((clean, start.len() < line.len()))
+    });
+    let (clean, is_cut) = read.unwrap_or_default();
     let shown = clip_utf8(&clean, MAX_LINE_BYTES);
-    let is_cut = shown.len() < clean.len() || start.len() < line.len();
+    let is_cut = is_cut || shown.len() < clean.len();
     format!("{}{}", shown.trim_end(), if is_cut { "…" } else { "" })
+}
+
+pub(crate) fn lines_without_diagrams(text: &str) -> impl Iterator<Item = &str> {
+    let mut in_diagram = false;
+    text.lines().filter(move |line| {
+        if line.trim_start().starts_with("```") {
+            in_diagram = !in_diagram && line.contains("mermaid");
+        }
+        !in_diagram
+    })
 }
 
 /// Strips raw markdown syntax (fenced code headers like ```` ```rust ````, ATX `# ` headings,

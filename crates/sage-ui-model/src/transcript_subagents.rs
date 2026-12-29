@@ -7,7 +7,7 @@ use crate::{SubagentOrigin, SubagentUiState};
 
 const UNNAMED: &str = "Subagent";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TranscriptSubagent {
     pub item_id: String,
     pub child_thread_id: Option<String>,
@@ -93,6 +93,24 @@ pub fn transcript_subagents<'a>(
         }
     }
     subagents
+}
+
+/// Adds the subagents of older turns to `known`, each one once.
+pub fn add_older_subagents(
+    known: &mut Vec<TranscriptSubagent>,
+    older: impl IntoIterator<Item = TranscriptSubagent>,
+) {
+    for older in older {
+        let is_same = |it: &&mut TranscriptSubagent| {
+            it.item_id == older.item_id
+                || it.child_thread_id.is_some() && it.child_thread_id == older.child_thread_id
+        };
+        match known.iter_mut().find(is_same) {
+            Some(known) if known.label == UNNAMED => known.label = older.label,
+            Some(_) => {}
+            None => known.push(older),
+        }
+    }
 }
 
 type ReportAge = (bool, i64, u64);
