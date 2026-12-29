@@ -63,6 +63,7 @@ fn turn(
         attached_context: vec![],
         session_action: None,
         command: None,
+        access_mode: None,
         id,
         session_id,
         runtime_epoch,

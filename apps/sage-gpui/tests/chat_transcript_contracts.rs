@@ -2437,6 +2437,8 @@ fn a_send_keeps_the_newer_access_choice_and_says_when_a_thinking_level_did_not_a
     let session = page.current_session_id.as_ref().unwrap();
     let saved = rt.settings().chat_access(session.as_str()).unwrap();
     assert_eq!(saved, Some(M::ReadOnly));
+    let latest = page.turns.as_slice().first().unwrap();
+    assert_eq!(latest.access_mode, Some(M::WorkspaceWrite));
     let [notice] = page.session_notices.as_slice() else {
         panic!("one notice");
     };

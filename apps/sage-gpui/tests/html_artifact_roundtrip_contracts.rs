@@ -262,9 +262,8 @@ fn a_live_html_artifact_works_and_keeps_its_comments_after_a_restart(cx: &mut Te
             let at = on_page(vcx, spot);
             vcx.simulate_mouse_move(at, None, Modifiers::none());
         }
-        vcx.executor().advance_clock(Duration::from_millis(50));
-        std::thread::sleep(Duration::from_millis(90));
-        settle(vcx);
+        let pause = Duration::from_millis(HOVER_MOVE_INTERVAL_MS as u64);
+        vcx.executor().advance_clock(pause);
         copy_from_page(vcx, (120., 255.)) == "hovered"
     });
 

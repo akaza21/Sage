@@ -975,12 +975,25 @@ fn this_chat_counts_the_edits_of_turns_that_are_not_loaded(cx: &mut TestAppConte
 fn overview_counts_the_subagents_of_turns_that_are_not_loaded(cx: &mut TestAppContext) {
     let bench = open_workbench(cx, 1280.0);
     add_session(&bench);
-    for (turn, name) in [(1, "first"), (2, "second")] {
+    for (turn, name, operation) in [(1, "first", "started"), (2, "second", "completed")] {
         let agent = format!(
-            r#"{{"kind":"collaboration","payload":{{"label":"{name}","message":null,"receiverLabels":[],"operation":"completed","agentKey":"{name}"}}}}"#
+            r#"{{"kind":"collaboration","payload":{{"label":"{name}","message":null,"receiverLabels":[],"operation":"{operation}","agentKey":"{name}"}}}}"#
         );
         add_items(&bench, turn, "collaboration", &agent, 1);
     }
+    run_sql(
+        &bench,
+        "INSERT INTO acp_child_thread_owners(native_child_thread_id,project_id,chat_id,session_id,
+           runtime_epoch,parent_thread_id,source,created_at)
+         SELECT 'first',project_id,chat_id,'s',1,'parent','codexSubAgentActivity',1 FROM items WHERE id='i-1-1';
+         INSERT INTO acp_child_thread_bindings(native_child_thread_id,project_id,chat_id,session_id,
+           turn_id,runtime_epoch,item_id,created_at)
+         SELECT 'first',project_id,chat_id,'s',turn_id,1,id,1 FROM items WHERE id='i-1-1';
+         INSERT INTO acp_child_thread_states(native_child_thread_id,project_id,chat_id,session_id,
+           runtime_epoch,turn_id,turn_ordinal,state,spawn_ended,ended_at,ended_turns)
+         SELECT 'first',project_id,chat_id,'s',1,'child',0,'completed',1,2,'[]' FROM items
+         WHERE id='i-1-1';",
+    );
     let mut last_turn = 2;
     for (newest_turn, case) in [(20, "all loaded"), (21, "one left"), (45, "read again")] {
         for turn in last_turn + 1..=newest_turn {

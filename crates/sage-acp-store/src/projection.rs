@@ -13,6 +13,7 @@ pub(crate) use session_activity::TurnSessionActivityProjection;
 pub use tool_presentation::{SubagentPresentationOrigin, ToolPresentation};
 
 use sage_acp_protocol::{
+    access_mode::SessionAccessMode,
     contract::*,
     intent::{
         BindingId, CapabilitySnapshotV1, ImageSource, ModelId, PageCursor, PermissionOptionKind,
@@ -272,6 +273,8 @@ pub struct TurnProjection {
     pub runtime_epoch: RuntimeEpoch,
     pub ordinal: u64,
     pub state: TurnState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access_mode: Option<SessionAccessMode>,
     pub revision: EntityRevision,
     pub created_at: i64,
     pub updated_at: i64,

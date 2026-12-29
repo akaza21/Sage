@@ -95,9 +95,8 @@ pub(super) fn render_finished_work(
     if subagents.iter().any(|subagent| subagent.state.is_active()) {
         return None;
     }
-    if s.selection_for_chat(chat_id).access_mode == Some(SessionAccessMode::ReadOnly)
-        && ends_with_refusal(latest)
-    {
+    let access = (latest.access_mode).or_else(|| s.selection_for_chat(chat_id).access_mode);
+    if access == Some(SessionAccessMode::ReadOnly) && ends_with_refusal(latest) {
         let harness = s.harness_for_chat(chat_id);
         let agent = harness.map_or("The agent", |harness| harness.name.as_str());
         let text = format!(

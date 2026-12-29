@@ -918,6 +918,15 @@ async fn files_a_codex_command_changes_are_reported_and_other_edits_are_not() {
     let (handle, runner) = JournalHandle::new(DatabaseAcpStore::new(db.clone()));
     let runner_task = std::thread::spawn(move || runner.run_blocking());
     let mut pump = prompted_codex(&handle, &intent, "root-1", &root).await;
+    let (other_db, other_intent, ..) = setup_running_turn();
+    {
+        let mut connection = other_db.write_connection().unwrap();
+        let transaction = connection.transaction().unwrap();
+        insert_root(&transaction, "p1", "root-1", &root, 0).unwrap();
+        transaction.commit().unwrap();
+    }
+    let (other_handle, other_runner) = start_journal(&other_db);
+    let mut other_pump = prompted_codex(&other_handle, &other_intent, "root-1", &root).await;
     let frame = |method: &str, item: Value| {
         json!({"method":method,"params":{"threadId":"parent-session-1","turnId":"turn-1",
             "turn":{"id":"turn-1","status":"inProgress"},"item":item}})
@@ -926,11 +935,11 @@ async fn files_a_codex_command_changes_are_reported_and_other_edits_are_not() {
         json!({"type":"commandExecution","id":id,"status":status,"command":"pwsh -c 'tidy'",
             "commandActions":[{"type":"unknown","command":"tidy"}]})
     };
-    let path = root.join("readme.txt").to_str().unwrap().to_owned();
-    let patch = |status: &str| {
+    let patch = |name: &str, diff: &str, status: &str| {
+        let path = root.join(name).to_str().unwrap().to_owned();
         json!({"type":"fileChange","id":"patch","status":status,"changes":[{
             "path":path.trim_start_matches(r"\\?\"),"kind":{"type":"update","move_path":null},
-            "diff":"@@ -1 +1 @@\n-again\n+patched\n"}]})
+            "diff":diff}]})
     };
     let index = std::cell::RefCell::default();
     let break_git = || {
@@ -952,7 +961,10 @@ async fn files_a_codex_command_changes_are_reported_and_other_edits_are_not() {
             write("mixed.txt", "one\ntwo\nthree\nfour\r\n");
             std::fs::remove_file(root.join("gone.txt")).unwrap();
         }),
-        ("two", &|| write("readme.txt", "patched\nand more\n")),
+        ("two", &|| {
+            write("readme.txt", "patched\nand more\n");
+            write("unix.txt", "one by command\n2\nthree\n");
+        }),
         ("breaks", &|| {
             write("missed too.txt", "text\n");
             break_git();
@@ -968,6 +980,11 @@ async fn files_a_codex_command_changes_are_reported_and_other_edits_are_not() {
         let line = format!("{frame}\n");
         pump.push_stdout_chunk(line.as_bytes(), now).await.unwrap();
     };
+    let mut in_other_chat = async |frame: Value| {
+        let line = format!("{frame}\n");
+        let pushed = other_pump.push_stdout_chunk(line.as_bytes(), now).await;
+        pushed.unwrap();
+    };
     let tasks = tokio::runtime::Handle::current().metrics();
     let folder_is_read = async || {
         while tasks.num_alive_tasks() > 0 {
@@ -976,13 +993,22 @@ async fn files_a_codex_command_changes_are_reported_and_other_edits_are_not() {
     };
     break_git();
     push(frame("turn/started", Value::Null)).await;
+    in_other_chat(frame("turn/started", Value::Null)).await;
     folder_is_read().await;
     for (id, change) in by_command {
         push(frame("item/started", command(id, "inProgress"))).await;
         change();
+        if id == "two" {
+            let diff = "@@ -3 +3 @@\n-three\n+three by another chat\n";
+            let patch = |status| patch("unix.txt", diff, status);
+            in_other_chat(frame("item/started", patch("inProgress"))).await;
+            write("unix.txt", "one by command\n2\nthree by another chat\n");
+            in_other_chat(frame("item/completed", patch("completed"))).await;
+        }
         push(frame("item/completed", command(id, "completed"))).await;
         folder_is_read().await;
         if id == "one" {
+            let patch = |status| patch("readme.txt", "@@ -1 +1 @@\n-again\n+patched\n", status);
             push(frame("item/started", patch("inProgress"))).await;
             write("readme.txt", "patched\n");
             push(frame("item/completed", patch("completed"))).await;
@@ -995,9 +1021,11 @@ async fn files_a_codex_command_changes_are_reported_and_other_edits_are_not() {
         "turn":{"id":"turn-1","status":"completed"}}}),
     )
     .await;
-    drop(pump);
+    drop((pump, other_pump));
     handle.shutdown();
+    other_handle.shutdown();
     runner_task.join().unwrap();
+    other_runner.join().unwrap();
     let (project, chat) = (owner.project_id.clone(), owner.chat_id.clone());
     let page = load_chat_page(&db.connection(), project, chat, None).unwrap();
     let files: Vec<_> = page
@@ -1026,6 +1054,7 @@ async fn files_a_codex_command_changes_are_reported_and_other_edits_are_not() {
         ("Edited windows.txt by command", 1, 1),
         ("Edited readme.txt by tool", 1, 1),
         ("Edited readme.txt by command", 1, 0),
+        ("Edited unix.txt by command", 1, 1),
         ("Created late.txt by command", 1, 0),
     ];
     assert_eq!(

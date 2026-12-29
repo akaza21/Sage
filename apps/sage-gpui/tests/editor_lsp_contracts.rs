@@ -904,6 +904,10 @@ fn contract_redraws_leave_the_server_alone_until_the_project_returns() {
     let lsp = u.2.lsp().clone();
     lsp.stop_server_async(u.1.clone(), Srv::Vtsls);
     u.wait("stopped", |_| lsp.live_servers_sync().is_empty());
+    lsp.start_server_async(u.1.clone(), Srv::Vtsls, Mode::Auto, true, false);
+    wait_until("started unseen", || has_live(&u.2, Srv::Vtsls, None));
+    lsp.stop_server_async(u.1.clone(), Srv::Vtsls);
+    wait_until("stopped unseen", || lsp.live_servers_sync().is_empty());
     for _ in 0..10 {
         u.4.update(&mut u.5, |_, cx| cx.notify());
         u.settle();

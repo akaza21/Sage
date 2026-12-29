@@ -152,6 +152,10 @@ impl EarlierEdits {
         (self.in_oldest_turn.subagents.iter().cloned()).chain(before)
     }
 
+    pub(super) fn has_failed(&self) -> bool {
+        self.count.as_ref().is_some_and(Task::is_ready)
+    }
+
     pub(super) fn fits(&self, turns: &[sage_acp_store::TurnProjection]) -> bool {
         turns.last().is_some_and(|turn| turn.id == self.oldest_turn)
     }

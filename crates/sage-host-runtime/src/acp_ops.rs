@@ -61,6 +61,10 @@ impl LocalHostEngine {
             .acp
             .load_chat_page(project.clone(), chat, cursor)
             .map_err(invalid)?;
+        if let Some(latest) = page.turns.as_mut_slice().first_mut() {
+            let access = self.turn_access(latest.session_id.as_str(), latest.id.as_str());
+            latest.access_mode = access.unwrap_or_default();
+        }
         if page.next_cursor.is_none() {
             self.append_inherited_fork_turns(&project, &mut page);
         }
