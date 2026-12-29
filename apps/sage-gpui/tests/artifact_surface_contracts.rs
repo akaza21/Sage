@@ -8,9 +8,9 @@ use std::sync::Arc;
 use artifact_pane::*;
 use chat_turns::{loaded, turn};
 use gpui::{
-    AppContext as _, Context, IntoElement, Modifiers, MouseButton, ParentElement as _, Pixels,
-    Point, Render, ScrollDelta, ScrollEvent, Styled as _, TestAppContext, VisualTestContext,
-    Window, point, px,
+    AppContext as _, Context, Entity, IntoElement, Modifiers, MouseButton, ParentElement as _,
+    Pixels, Point, Render, ScrollDelta, ScrollEvent, Styled as _, TestAppContext,
+    VisualTestContext, Window, div, point, px,
 };
 use gpui_component::text::TextViewState;
 use gpui_component::{Root, h_flex};
@@ -37,6 +37,9 @@ use sage_gpui::agent::selectable_md::{
     scope_container,
 };
 use sage_gpui::mermaid::viewers::EphemeralHtmlServer;
+use sage_gpui::mermaid::{
+    DiagramCanvasOptions, release_all_viewport_rasters, render_diagram_canvas_with_options,
+};
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::state::{EditorTabKind, LoadedChat, RightPaneLens, WorkbenchState};
 use sage_test_support::TestTempDir;
@@ -872,4 +875,83 @@ fn the_reader_keeps_the_place_when_the_artifact_is_saved(cx: &mut TestAppContext
     open_artifact(vcx, &state, "plan");
     open_artifact(vcx, &state, "guide");
     assert!(below_end(vcx) > scrolled, "opened again from its start");
+}
+
+struct RightPaneArtifactDiagram(Entity<WorkbenchState>, String);
+
+impl Render for RightPaneArtifactDiagram {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = self.0.read(cx).palette();
+        let opts = DiagramCanvasOptions::artifact_pane("rp-art-v-wide", &self.1, false, "Wide");
+        div()
+            .w(px(620.))
+            .h(px(900.))
+            .child(render_diagram_canvas_with_options(
+                opts,
+                self.0.clone(),
+                &palette,
+            ))
+    }
+}
+
+#[gpui::test]
+fn right_pane_wide_diagram_fills_stage_at_readable_scale(cx: &mut TestAppContext) {
+    cx.background_executor.allow_parking();
+    cx.update(gpui_component::init);
+    let folder = TestTempDir::new("sage-rp-diagram-autofit");
+    let runtime = BackendRuntime::open_in(folder.join("profile")).unwrap();
+    let state = cx.new(|_| WorkbenchState::new(runtime));
+    let wide = (0..10).fold("flowchart LR\n".to_owned(), |s, n| {
+        format!("{s}N{n}[Service {n}] --> N{}[Service {}]\n", n + 1, n + 1)
+    });
+    let (view, vcx) = cx.add_window_view(move |_, _| RightPaneArtifactDiagram(state, wide.clone()));
+    let pump = |vcx: &mut VisualTestContext, count: usize| {
+        for _ in 0..count {
+            vcx.run_until_parked();
+            vcx.update(|window, cx| {
+                window.refresh();
+                window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+            });
+        }
+    };
+    pump(vcx, 8);
+    let stage = vcx.debug_bounds("rp-art-v-wide-stage").unwrap();
+    let img = vcx.debug_bounds("rp-art-v-wide-stage-img").unwrap();
+    assert!(
+        f32::from(stage.size.height) >= 360.0,
+        "stage squashed: {stage:?}"
+    );
+    assert!(
+        f32::from(img.size.width) >= f32::from(stage.size.width) * 0.9,
+        "not legible: {img:?}"
+    );
+    let fit = vcx.debug_bounds("rp-art-v-wide-zfit").unwrap().center();
+    vcx.simulate_click(fit, Modifiers::none());
+    pump(vcx, 3);
+    let fitted_w = f32::from(
+        vcx.debug_bounds("rp-art-v-wide-stage-img")
+            .unwrap()
+            .size
+            .width,
+    );
+    view.update(vcx, |v, cx| {
+        v.1.push_str("N10 --> N11[Audit]\n");
+        cx.notify();
+    });
+    pump(vcx, 6);
+    let after_w = f32::from(
+        vcx.debug_bounds("rp-art-v-wide-stage-img")
+            .unwrap()
+            .size
+            .width,
+    );
+    assert!(
+        (after_w - fitted_w).abs() < 40.0,
+        "zoom reset after version update: {fitted_w} -> {after_w}"
+    );
+    vcx.update(|window, cx| {
+        release_all_viewport_rasters(cx);
+        window.remove_window();
+    });
 }
