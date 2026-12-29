@@ -51,6 +51,7 @@ impl WorkbenchState {
         if host_id.is_remote() {
             let summary = self.remote_placeholder_project(project_id);
             self.active_project = Some(summary);
+            self.clear_remote_repos(project_id);
             if window_mode == Some(WorkbenchWindowMode::Agent) {
                 self.active_chat_id = None;
             } else if let Some(pref) = preferred_chat_id.clone() {
@@ -216,6 +217,7 @@ impl WorkbenchState {
         let host_id = self.active_host_id();
         if host_id.is_remote() {
             self.active_project = Some(self.remote_placeholder_project(project_id));
+            self.clear_remote_repos(project_id);
             if let Some(pref) = preferred_chat_id.clone() {
                 self.active_chat_id = Some(pref);
             }

@@ -1,5 +1,7 @@
 //! The pull request of the open branch in the side bar. Sage only reads it.
 
+use std::collections::HashMap;
+
 use gpui::{AnyElement, Div, Entity, SharedString, div, prelude::*, px};
 use gpui_component::{h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -27,7 +29,10 @@ pub(super) fn render_pull_request_view(
     let found = project.map_or_else(Vec::new, |id| {
         state.runtime.branch_pull_requests(host_id, id)
     });
-    let shown = pull_request_of_branch(&found);
+    let pr_roots = project.map_or_else(HashMap::new, |id| {
+        state.runtime.branch_pull_request_roots(host_id, id)
+    });
+    let shown = pull_request_of_branch(&found, &pr_roots, state.selected_pr_url());
     let hint = project
         .and_then(|id| state.runtime.branch_forge(host_id, id))
         .and_then(|(_, forge)| forge_hint(&forge, shown.is_some(), now_millis()));
@@ -129,7 +134,13 @@ fn render_details(
                 .text_size(ui_px(13.0))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .child(tinted_icon(icon, 14.0, color).mt(px(2.0)).flex_shrink_0())
-                .child(div().min_w_0().child(format!("#{} {title}", record.number))),
+                .child({
+                    let num = record.number;
+                    div()
+                        .debug_selector(move || format!("pull-request-heading-{num}"))
+                        .min_w_0()
+                        .child(format!("#{} {title}", record.number))
+                }),
         )
         .child(
             words(12.0, muted, branches)
@@ -254,9 +265,7 @@ pub(super) fn thread_of_pull_request(
     let rows = state.thread_list().rows().iter();
     let here = rows.filter(|row| row.thread.project_id == project_id);
     let known = here.flat_map(|row| state.thread_pull_requests(&row.chat_ids));
-    let mut records = pull_request_of_branch(&of_open_branch)
-        .into_iter()
-        .chain(known);
+    let mut records = of_open_branch.iter().chain(known);
     let record = records
         .find(|record| record.number == number && record.head_ref.as_deref() == Some(branch))?;
     thread_that_wrote(record, Some(project_id), state)

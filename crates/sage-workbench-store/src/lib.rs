@@ -127,7 +127,7 @@ pub use settings_store::harness_overrides::HarnessOverride;
 pub use settings_store::new_chat_defaults::NewChatDefaults;
 pub use settings_store::notifications::NotificationPreference;
 pub use settings_store::pull_requests::{
-    PullRequestChecks, PullRequestRecord, PullRequestReview, PullRequestState,
+    PullRequestChecks, PullRequestMergeable, PullRequestRecord, PullRequestReview, PullRequestState,
 };
 pub use settings_store::remote_hosts::{
     IdleShutdownPolicy, MAX_REMOTE_HOSTS, RemoteHostArch, RemoteHostOsKind, RemoteHostRecord,

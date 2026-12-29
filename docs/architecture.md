@@ -15,6 +15,7 @@ The title bar owns a three-level **Surface / Agent / Editor** window switch. The
   - Left: the open thread, whose heading opens its own chat, and its side threads. Projects and all threads are in Surface.
   - Center: one or two concurrent side-by-side Chat panes (bounded max 2).
   - Right pane: chat-scoped files, transient `Changes` multi-file diff lens, artifacts (Markdown, Mermaid, sandboxed HTML; shown as text while the agent is still writing them), subagent transcripts, and in-app browser Preview.
+  - Overview (shown when the right pane is closed): project Source Control (top-level `roots` and depth-1 `child_repos`, expandable changed files with line counts, and branch hover cards) and read-only Associated Pull Requests with metadata hover cards, browser links, and Editor handoff with Back to chat.
   - Explorer, Search, Git, Problems, Outline, and Timeline chrome never appear in Agent mode.
 - **Editor Mode**
   - Left bar and side bar: Explorer (files, with the Outline and the Timeline of the open file below), Search & Replace (results as a list or a folder tree), and Source Control (repositories with branches, stashes and worktrees, changes, and the Graph of all commits). A click on the open view hides the side bar. A right-click on the left bar makes it compact or moves both to the right; the same is in View > Appearance and in the settings.
@@ -114,6 +115,8 @@ docs/                     Architecture notes, render contracts, engineering spec
   - Sage runs no Git filter. Staging a whole Git LFS file, or a file with a filter the person has set up, is refused, and so is committing a whole file where an LFS pointer belongs.
 - **Stashes:** A stash is named by its commit. A pop checks the index and every file before it writes, and drops the stash only after everything in it came back.
 - **Commit Graph:** The graph is read in pages that keep the first page's branch tips.
+- **Overview Child Repositories:** When a project root has no `.git` entry of its own, `sage-git` scans at most 1024 direct children (skipping hidden folders, `node_modules`, and symlinks) and records up to **16** one-level child repositories in `ProjectRepositoryStatus::child_repos` alongside top-level `roots`, sharing the project-wide **300**-change cap. `child_repos` is shown only in Agent Mode's Overview; composer branch actions, right-pane Changes, Explorer, and Editor Source Control stay scoped to top-level `roots`.
+- **Pull Request Root Ownership:** `sage-repo-state` discovers branch pull requests across top-level `roots` and `child_repos` (up to 4 unique `(remote, branch)` targets, walking top-level roots first) and records `branch_pull_request_roots` (`PullRequestsSnapshot::branch_roots`, mapping each top-level branch PR URL to its owning `root_id`, excluding `child_repos`). Overview's "View PR files" action and the Editor Pull Request rail match a pull request strictly against its owning top-level root rather than by branch name alone, so shared branch names across roots never collide and child-repo pull requests never open top-level Editor diffs.
 - **Hard Resource Caps:**
   - Workspace and Git file walks admit at most **200,000** files, skip `.git` and `node_modules`, stream natively, and fail closed.
   - Lists are strictly capped: Explorer (**500**), Search matches (**500**), Git changes (**300**).

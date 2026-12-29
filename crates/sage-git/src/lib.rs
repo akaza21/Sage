@@ -9,6 +9,7 @@ mod branches;
 pub mod budget;
 pub mod change_stamp;
 pub mod checkout;
+mod child_repos;
 mod cli;
 pub mod clone;
 pub mod command_log;
@@ -52,6 +53,9 @@ pub mod worktrees;
 pub use crate::branches::{
     BranchDetail, LocalBranchList, delete_merged_branch, list_branches_by_last_commit,
     list_local_branches,
+};
+pub use crate::child_repos::{
+    CHILD_REPOSITORY_STATE, MAX_CHILD_REPOS, discover_child_dirs, parse_child_root_id,
 };
 #[cfg(feature = "test-support")]
 pub use crate::cli::run_git_with_policy;

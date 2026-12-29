@@ -31,6 +31,12 @@ tracing.workspace = true
 sage-git = { workspace = true, features = ["test-support"] }
 sage-test-support.workspace = true
 
+[features]
+default = []
+# Test-only hooks the app's tests use. Enabled only from
+# `[dev-dependencies]`, never from `[dependencies]`.
+test-support = []
+
 [[test]]
 name = "forge_contracts"
 harness = false

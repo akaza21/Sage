@@ -2,6 +2,7 @@
 //! `Settings -> Chats`): goal, tasks, quick surfaces, subagents, background tasks, artifacts,
 //! referenced threads and source control scroll above the usage that is left.
 
+use std::collections::HashSet;
 use std::time::Duration;
 
 use gpui::{
@@ -67,6 +68,7 @@ pub(crate) struct OverviewPanel {
     state: Entity<WorkbenchState>,
     shown: Shown,
     open_usage: Option<HarnessBrand>,
+    expanded_repos: HashSet<String>,
     thread_chats: Vec<String>,
     focus: FocusHandle,
     card_focus: FocusHandle,
@@ -81,6 +83,7 @@ impl OverviewPanel {
         Self {
             shown: Shown::new(state.read(cx)),
             open_usage: None,
+            expanded_repos: HashSet::new(),
             thread_chats: Vec::new(),
             focus: cx.focus_handle(),
             card_focus: cx.focus_handle(),
@@ -108,6 +111,18 @@ impl OverviewPanel {
         let shown = Shown::new(state);
         if shown == self.shown {
             return;
+        }
+        let prev = self
+            .shown
+            .model
+            .as_ref()
+            .and_then(|m| m.git.project_id.as_deref());
+        let next = shown
+            .model
+            .as_ref()
+            .and_then(|m| m.git.project_id.as_deref());
+        if prev != next {
+            self.expanded_repos.clear();
         }
         self.shown = shown;
         if self.shown.model.is_none()
@@ -142,6 +157,13 @@ impl OverviewPanel {
         if is_loaded && state.overview_visible() {
             (self.state).update(cx, WorkbenchState::sync_overview_db_artifacts_async);
         }
+    }
+
+    fn toggle_repo(&mut self, root_id: String, cx: &mut Context<Self>) {
+        if !self.expanded_repos.remove(&root_id) {
+            self.expanded_repos.insert(root_id);
+        }
+        cx.notify();
     }
 
     pub(crate) fn give_up_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -283,7 +305,18 @@ impl OverviewPanel {
                 &model.referenced_threads,
                 palette,
             ))
-            .child(render_git_section(state, &model.git, palette));
+            .child({
+                let panel = cx.entity().downgrade();
+                render_git_section(
+                    state,
+                    &model.git,
+                    &self.expanded_repos,
+                    palette,
+                    move |root_id, cx| {
+                        let _ = panel.update(cx, |p, cx| p.toggle_repo(root_id, cx));
+                    },
+                )
+            });
         div()
             .relative()
             .flex_1()

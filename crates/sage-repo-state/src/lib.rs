@@ -20,6 +20,8 @@ mod pr_snapshot;
 mod prs;
 mod watch;
 
+#[cfg(feature = "test-support")]
+use std::sync::Mutex;
 use std::{path::PathBuf, sync::Arc};
 
 use sage_core::error::AppResult;
@@ -82,6 +84,9 @@ pub(crate) struct Inner {
     pub(crate) runtime: tokio::runtime::Handle,
     pub(crate) roots: RootsResolver,
     pub(crate) settings: Option<SettingsStore>,
+    #[cfg(feature = "test-support")]
+    pub(crate) gh: Mutex<GhConfig>,
+    #[cfg(not(feature = "test-support"))]
     pub(crate) gh: GhConfig,
     pub(crate) events: RepoStateSink,
     pub(crate) git: git_state::GitStates,
@@ -89,6 +94,19 @@ pub(crate) struct Inner {
     pub(crate) link_writer: Option<tokio::sync::mpsc::Sender<(String, Vec<PullRequestRecord>)>>,
     pub(crate) forge: forge::ForgeHosts,
     pub(crate) watch: watch::WatchState,
+}
+
+impl Inner {
+    pub(crate) fn gh(&self) -> GhConfig {
+        #[cfg(feature = "test-support")]
+        {
+            sage_core::sync::lock(&self.gh).clone()
+        }
+        #[cfg(not(feature = "test-support"))]
+        {
+            self.gh.clone()
+        }
+    }
 }
 
 impl Drop for Inner {
@@ -109,6 +127,9 @@ impl RepoStateService {
             runtime: config.runtime,
             roots: config.roots,
             settings: config.settings,
+            #[cfg(feature = "test-support")]
+            gh: Mutex::new(config.gh),
+            #[cfg(not(feature = "test-support"))]
             gh: config.gh,
             events: config.events,
             git: git_state::GitStates::default(),
@@ -135,6 +156,11 @@ impl RepoStateService {
 
     pub(crate) fn inner(&self) -> &Arc<Inner> {
         &self.inner
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn set_gh_config(&self, gh: GhConfig) {
+        *sage_core::sync::lock(&self.inner.gh) = gh;
     }
 }
 

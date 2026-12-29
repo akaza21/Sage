@@ -7,12 +7,13 @@
 use sage_core::sync::lock;
 use std::{
     collections::{HashMap, hash_map::DefaultHasher},
-    hash::{Hash, Hasher},
+    hash::Hasher,
+    path::PathBuf,
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
     },
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use sage_domain::repository::ProjectRepositoryStatus;
@@ -20,7 +21,10 @@ use sage_git::change_stamp::{change_stamp, repo_stamps};
 use sage_workspace::Workspace;
 use tokio::{sync::watch, time::Instant};
 
-use crate::{BranchHint, Inner, RepoStateEvent, RepoStateService, branch_hint};
+use crate::{
+    BranchHint, Inner, RepoStateEvent, RepoStateService, branch_hint,
+    branch_hint::{collect_pre_status_child_stamps, dir_mtime, fold_repo_stamps},
+};
 
 /// Matches `sage-git`'s status cache (`MAX_CACHED_REPOS`).
 const MAX_PROJECTS: usize = 32;
@@ -39,6 +43,10 @@ pub struct ProjectRepoSnapshot {
     pub status: ProjectRepositoryStatus,
     /// `change_stamp` of each root, taken just before the status run.
     stamps: Vec<(String, u64)>,
+    /// `change_stamp` of each discovered depth-1 child repo.
+    child_stamps: Vec<(PathBuf, u64)>,
+    /// Directory mtime of `notRepository` roots so added/removed child repos revalidate.
+    parent_mtimes: Vec<(PathBuf, Option<SystemTime>)>,
     ref_stamp: u64,
     stash_stamp: u64,
 }
@@ -54,6 +62,8 @@ impl ProjectRepoSnapshot {
             generation,
             status,
             stamps: Vec::new(),
+            child_stamps: Vec::new(),
+            parent_mtimes: Vec::new(),
             ref_stamp: 0,
             stash_stamp: 0,
         }
@@ -234,6 +244,14 @@ impl RepoStateService {
                     let held = snapshot.stamps.iter().find(|(rid, _)| *rid == root.root_id);
                     held.map(|(_, stamp)| *stamp) != Some(change_stamp(&root.path))
                 })
+                || snapshot
+                    .child_stamps
+                    .iter()
+                    .any(|(path, stamp)| change_stamp(path) != *stamp)
+                || snapshot
+                    .parent_mtimes
+                    .iter()
+                    .any(|(path, mtime)| dir_mtime(path) != *mtime)
         })
         .await
         .unwrap_or(false);
@@ -334,18 +352,22 @@ async fn run(inner: Arc<Inner>, project_id: String) {
         let Some(entry) = entries.get_mut(&project_id) else {
             return;
         };
-        let generation = computed.map(|(status, stamps, ref_stamp, stash_stamp)| {
-            let generation = inner.git.generation.fetch_add(1, Ordering::AcqRel) + 1;
-            entry.snapshot = Some(Arc::new(ProjectRepoSnapshot {
-                project_id: project_id.clone(),
-                generation,
-                status,
-                stamps,
-                ref_stamp,
-                stash_stamp,
-            }));
-            generation
-        });
+        let generation = computed.map(
+            |(status, stamps, (child_stamps, parent_mtimes), ref_stamp, stash_stamp)| {
+                let generation = inner.git.generation.fetch_add(1, Ordering::AcqRel) + 1;
+                entry.snapshot = Some(Arc::new(ProjectRepoSnapshot {
+                    project_id: project_id.clone(),
+                    generation,
+                    status,
+                    stamps,
+                    child_stamps,
+                    parent_mtimes,
+                    ref_stamp,
+                    stash_stamp,
+                }));
+                generation
+            },
+        );
         entry.runs.send_modify(|done| *done += 1);
         let rerun = match entry.phase {
             Phase::Running { rerun } => rerun,
@@ -368,42 +390,67 @@ async fn run(inner: Arc<Inner>, project_id: String) {
 }
 
 type RootPairs = Vec<(String, Result<Workspace, String>)>;
+type ExtraStamps = (Vec<(PathBuf, u64)>, Vec<(PathBuf, Option<SystemTime>)>);
+type ComputedGit = (
+    ProjectRepositoryStatus,
+    Vec<(String, u64)>,
+    ExtraStamps,
+    u64,
+    u64,
+);
 
-async fn compute(
-    inner: &Arc<Inner>,
-    project_id: &str,
-) -> Option<(ProjectRepositoryStatus, Vec<(String, u64)>, u64, u64)> {
-    let resolver = Arc::clone(&inner.roots);
-    let id = project_id.to_owned();
-    let (pairs, stamps, ref_stamp, stash_stamp): (RootPairs, Vec<(String, u64)>, u64, u64) =
+async fn compute(inner: &Arc<Inner>, project_id: &str) -> Option<ComputedGit> {
+    let (resolver, id) = (Arc::clone(&inner.roots), project_id.to_owned());
+    let (pairs, stamps, child_stamps, raw_parent_mtimes, ref_stamp, stash_stamp) =
         tokio::task::spawn_blocking(move || {
             let roots = resolver(&id).ok()?;
-            let mut ref_hasher = DefaultHasher::new();
-            let mut stash_hasher = DefaultHasher::new();
+            let (mut ref_h, mut stash_h) = (DefaultHasher::new(), DefaultHasher::new());
             let mut stamps = Vec::with_capacity(roots.len());
-            for root in &roots {
+            let mut child_stamps = Vec::new();
+            let mut raw_parent_mtimes = Vec::new();
+            let mut pairs: RootPairs = Vec::with_capacity(roots.len());
+            for root in roots {
                 let s = repo_stamps(&root.path);
                 stamps.push((root.root_id.clone(), s.change));
-                root.root_id.hash(&mut ref_hasher);
-                s.refs.hash(&mut ref_hasher);
-                root.root_id.hash(&mut stash_hasher);
-                s.stash.hash(&mut stash_hasher);
+                fold_repo_stamps(&root.root_id, s, &mut ref_h, &mut stash_h);
+                collect_pre_status_child_stamps(
+                    &root.root_id,
+                    &root.path,
+                    &mut ref_h,
+                    &mut stash_h,
+                    &mut child_stamps,
+                    &mut raw_parent_mtimes,
+                );
+                let ws = Workspace::open(&id, &root.root_id, &root.path)
+                    .map_err(|error| error.public_message());
+                pairs.push((root.root_id, ws));
             }
-            let pairs = roots
-                .into_iter()
-                .map(|root| {
-                    let workspace = Workspace::open(&id, &root.root_id, &root.path)
-                        .map_err(|error| error.public_message());
-                    (root.root_id, workspace)
-                })
-                .collect();
-            Some((pairs, stamps, ref_hasher.finish(), stash_hasher.finish()))
+            Some((
+                pairs,
+                stamps,
+                child_stamps,
+                raw_parent_mtimes,
+                ref_h.finish(),
+                stash_h.finish(),
+            ))
         })
         .await
         .ok()??;
+    let status = sage_git::project_status(pairs).await;
+    let parent_mtimes = raw_parent_mtimes
+        .into_iter()
+        .filter(|(rid, _, _)| {
+            status
+                .roots
+                .iter()
+                .any(|r| r.root_id == *rid && r.state == "notRepository" && r.message.is_none())
+        })
+        .map(|(_, path, mtime)| (path, mtime))
+        .collect();
     Some((
-        sage_git::project_status(pairs).await,
+        status,
         stamps,
+        (child_stamps, parent_mtimes),
         ref_stamp,
         stash_stamp,
     ))
