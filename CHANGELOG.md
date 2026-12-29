@@ -575,6 +575,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Results in `Settings > Remote Hosts` no longer move the page.
 - A chat you open on a remote host before you sign in stays open after it. Before, the last one used there could take its place.
 - After a wrong password, the next question takes the keyboard at once.
+- A command in a permission card on Now and in the notch shows `=>` and `<=` as they are written, not as one sign.
 
 ## [0.1.0] - Initial Architecture Milestone
 

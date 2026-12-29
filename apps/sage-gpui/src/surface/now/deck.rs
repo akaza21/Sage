@@ -1,10 +1,10 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt as _, AppContext as _, Context, Div, Entity, InteractiveElement as _,
-    IntoElement as _, ParentElement as _, Point, Role, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
-    relative,
+    Animation, AnimationExt as _, AppContext as _, Context, Div, Entity, FontFeatures,
+    InteractiveElement as _, IntoElement as _, ParentElement as _, Point, Role, SharedString,
+    Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -222,6 +222,7 @@ impl NowPage {
     pub(super) fn render_inbox(&self, palette: &SagePalette, cx: &Context<Self>) -> Div {
         let count = self.order.len();
         v_flex()
+            .font_features(FontFeatures::disable_ligatures())
             .child(self.section_head(
                 "Inbox",
                 "now-inbox-all",
