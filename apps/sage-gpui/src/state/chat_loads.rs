@@ -110,6 +110,17 @@ impl WorkbenchState {
         }
     }
 
+    pub(super) fn refresh_kept_chat_pages(&mut self, cx: &mut Context<Self>) {
+        let Some(project_id) = self.active_project.as_ref().map(|p| p.id.clone()) else {
+            return;
+        };
+        for chat_id in self.visible_chat_ids() {
+            if self.chat_pages.contains_key(&chat_id) {
+                self.reload_chat_page(&project_id, &chat_id, cx);
+            }
+        }
+    }
+
     pub(super) fn reload_failed_chats(&mut self, cx: &mut Context<Self>) {
         let Some(project_id) = self.active_project.as_ref().map(|p| p.id.clone()) else {
             return;

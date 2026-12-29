@@ -25,8 +25,7 @@ impl WorkbenchState {
         let shown = self.chat_pages.get(chat_id).map(|chat| &chat.page);
         let newest = |page: &AcpChatPage| page.turns.as_slice().first().map(|turn| turn.id.clone());
         let has_new_turn = shown.and_then(newest) != newest(page);
-        let has_failed = |known: &EarlierEdits| known.count.as_ref().is_some_and(Task::is_ready);
-        let known = known.filter(|known| !(has_new_turn && has_failed(known)));
+        let known = known.filter(|known| !(has_new_turn && known.has_failed()));
         let is_remote = self.active_host_id().is_remote();
         let mut in_oldest_turn = in_oldest_turn;
         let (before_page, count) = match known {

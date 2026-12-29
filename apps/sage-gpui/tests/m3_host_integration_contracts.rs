@@ -1314,6 +1314,77 @@ fn a_chat_opened_before_the_sign_in_stays_open_after_it(cx: &mut TestAppContext)
     });
 }
 
+fn seed_edit_and_24_later_turns(rt: &BackendRuntime, project: &str, chat: &str) {
+    seed_turn(rt, project, chat, "second-acp", "completed");
+    let root = &rt.bootstrap().unwrap().project.unwrap().roots[0].id;
+    let edit = format!(
+        r#"{{"kind":"fileChangeDiff","payload":{{"resource":{{"kind":"resource","resource":{{"rootId":"{root}","relativePath":"early.rs"}}}},"summary":"Updated","additions":1,"deletions":0,"operation":"updated","truncated":false}}}}"#
+    );
+    let digest = sage_acp_store::hex_digest(edit.as_bytes());
+    let conn = rt.engine().database().write_connection().unwrap();
+    conn.execute_batch(&format!(
+        "PRAGMA foreign_keys=OFF;
+         INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,origin,
+           kind,lifecycle,payload_json,payload_bytes,payload_digest,created_at,updated_at,terminal_at)
+         VALUES('i-{chat}','{project}','{chat}','s-{chat}','t-{chat}',1,1,'primary',
+           'fileChangeDiff','completed','{edit}',{},'{digest}',1,1,1);
+         WITH RECURSIVE later(n) AS (SELECT 2 UNION ALL SELECT n+1 FROM later WHERE n<25)
+         INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,
+           client_intent_id,state,delivery_state,revision,created_at,updated_at,terminal_at)
+         SELECT 't-{chat}-'||n,'{project}','{chat}','s-{chat}',1,n,'t-{chat}-'||n,'completed',
+           'correlated',1,5,5,5 FROM later;
+         PRAGMA foreign_keys=ON;",
+        edit.len()
+    ))
+    .unwrap();
+}
+
+#[gpui::test]
+fn a_long_chat_keeps_its_early_edits_when_the_computer_changes(cx: &mut TestAppContext) {
+    cx.background_executor.allow_parking();
+    let computers = two_computers(&[]);
+    let (rt, far, iid) = (&computers.rt, &computers.far, computers.iid);
+    let [here, there] =
+        [(rt, &computers.project), (far, &computers.far_project)].map(|(rt, project)| {
+            let chat = rt.create_chat(project).unwrap();
+            seed_edit_and_24_later_turns(rt, project, &chat);
+            chat
+        });
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    let is_counted = |chat: &str| {
+        let chat = chat.to_owned();
+        move |s: &WorkbenchState| {
+            s.active_chat_id.as_ref() == Some(&chat) && s.active_chat_edited_files(false).len() == 1
+        }
+    };
+    state.update(cx, |s, cx| {
+        s.refresh_host_registry();
+        s.reload_bootstrap();
+        s.select_chat(here.clone(), cx);
+        s.reload_visible_chats(cx);
+    });
+    wait_for(cx, &state, "opened here", is_counted(&here));
+
+    let resync = HostRequest::ResyncSnapshot {
+        active_project_id: Some(computers.far_project.clone()),
+        visible_chat_ids: vec![there.clone()],
+    };
+    let resync = far.engine().dispatch("this-computer", resync);
+    let Ok(HostResponse::ResyncSnapshot(snap)) = rt.tokio_handle().block_on(resync) else {
+        panic!("the remote lists its chats");
+    };
+    state.update(cx, |s, cx| {
+        s.switch_host(HostId::Remote(iid), cx);
+        s.apply_remote_resync_snapshot(iid, *snap, cx);
+    });
+    wait_for(cx, &state, "opened there", is_counted(&there));
+
+    state.update(cx, |s, cx| {
+        s.switch_host(HostId::Local, cx);
+    });
+    wait_for(cx, &state, "back here", is_counted(&here));
+}
+
 #[gpui::test]
 fn threads_of_this_computer_keep_their_state_beside_a_remote_one(cx: &mut TestAppContext) {
     cx.background_executor.allow_parking();
