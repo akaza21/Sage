@@ -972,7 +972,7 @@ fn this_chat_counts_the_edits_of_turns_that_are_not_loaded(cx: &mut TestAppConte
 
 #[gpui::test]
 fn overview_counts_the_subagents_of_turns_that_are_not_loaded(cx: &mut TestAppContext) {
-    let mut bench = open_workbench(cx, 1280.0);
+    let bench = open_workbench(cx, 1280.0);
     add_session(&bench);
     for (turn, name) in [(1, "first"), (2, "second")] {
         let agent = format!(

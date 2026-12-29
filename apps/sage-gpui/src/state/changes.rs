@@ -3,18 +3,21 @@
 
 mod edited_lines;
 
-use gpui::Hsla;
+use gpui::{Hsla, Task};
+use sage_acp_protocol::contract::SageTurnId;
 use sage_domain::repository::FileChange;
+use sage_host_runtime::edited_files::EarlierWork;
 pub(crate) use sage_host_runtime::edited_files::{
     ChatEditedFile, EditedFiles, edited_files_in_turns, is_edit_made,
 };
+
+use sage_ui_model::{SubagentUiState, TranscriptSubagent};
 
 pub(crate) use edited_lines::ChatLines;
 
 use crate::theme::SagePalette;
 
 use super::LoadedChat;
-use super::earlier_edits::EarlierEdits;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GitStatusTone {
@@ -122,6 +125,36 @@ pub enum ChatTurnFilter<'a> {
     AllTurns,
     TurnId(&'a str),
     LatestEditingTurn,
+}
+
+pub(crate) struct EarlierEdits {
+    pub(super) oldest_turn: SageTurnId,
+    pub(super) in_oldest_turn: EarlierWork,
+    pub(super) before_page: EarlierWork,
+    pub(super) count: Option<Task<()>>,
+}
+
+impl EarlierEdits {
+    pub(super) fn files(&self) -> impl Iterator<Item = &FileChange> {
+        let before = &self.before_page.files;
+        self.in_oldest_turn.files.iter().chain(before)
+    }
+
+    /// The subagents of these turns. Whether one from before the page still works is not known.
+    pub(super) fn subagents(&self) -> impl Iterator<Item = TranscriptSubagent> {
+        let before = self.before_page.subagents.iter().cloned();
+        let before = before.map(|mut subagent| {
+            if subagent.state.is_active() {
+                subagent.state = SubagentUiState::Unknown;
+            }
+            subagent
+        });
+        (self.in_oldest_turn.subagents.iter().cloned()).chain(before)
+    }
+
+    pub(super) fn fits(&self, turns: &[sage_acp_store::TurnProjection]) -> bool {
+        turns.last().is_some_and(|turn| turn.id == self.oldest_turn)
+    }
 }
 
 /// Extracts completed edited files for `filter`, returning `(resolved_turn_id, files)`.
