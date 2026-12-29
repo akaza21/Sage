@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use sage_core::sync::lock;
 use sage_host_protocol::id::{HostId, HostInstanceId};
 use sage_host_protocol::rpc::{GitOpRequest, PullRequestAction};
-use sage_repo_state::{ForgeStatus, PullRequestsSnapshot};
+use sage_repo_state::{BranchPullRequestTotal, ForgeStatus, PullRequestsSnapshot};
 use sage_workbench_store::PullRequestRecord;
 
 use super::remote_answers::unreadable;
@@ -203,6 +203,23 @@ impl BackendRuntime {
                 .branch_pull_request_roots(project_id),
             HostId::Remote(iid) => self
                 .known_branch(iid, project_id, |found| found.branch_roots.clone())
+                .unwrap_or_default(),
+        }
+    }
+
+    pub fn branch_pull_request_totals(
+        &self,
+        host_id: HostId,
+        project_id: &str,
+    ) -> Vec<BranchPullRequestTotal> {
+        match host_id {
+            HostId::Local => self
+                .inner
+                .engine
+                .repo_state()
+                .branch_pull_request_totals(project_id),
+            HostId::Remote(iid) => self
+                .known_branch(iid, project_id, |found| found.branch_totals.clone())
                 .unwrap_or_default(),
         }
     }

@@ -1393,7 +1393,7 @@ fn overview_orders_open_prs_first_and_labels_multi_repo_rows(cx: &mut TestAppCon
     let r1 = bench._folder.join("r1");
     let r2 = bench._folder.join("r2");
     make_repo(&r1, "octo/alpha", "feat/a", "alpha-only.rs");
-    make_repo(&r2, "octo/beta", "feat/b", "beta-only.rs");
+    make_repo(&r2, "Octo/beta", "feat/b", "beta-only.rs");
 
     let gh_src = bench._folder.join("fake_gh_order.rs");
     let gh_bin = bench._folder.join(if cfg!(windows) {
@@ -1412,14 +1412,15 @@ fn overview_orders_open_prs_first_and_labels_multi_repo_rows(cx: &mut TestAppCon
             let repo = args.iter().find_map(|a| a.strip_prefix("r=")).unwrap_or("");
             match repo {
                 "alpha" => println!(
-                    r#"{{"data":{{"repository":{{"branchPulls":{{"nodes":[
+                    r#"{{"data":{{"repository":{{"branchPulls":{{"totalCount":18,"nodes":[
                         {{"number":1,"url":"https://github.com/octo/alpha/pull/1","title":"Merged one","state":"MERGED","isDraft":false,"headRefName":"feat/a","baseRefName":"main","updatedAt":"2026-12-29T00:00:00Z","author":{{"login":"octo"}}}},
                         {{"number":2,"url":"https://github.com/octo/alpha/pull/2","title":"Merged two","state":"MERGED","isDraft":false,"headRefName":"feat/a","baseRefName":"main","updatedAt":"2026-12-29T00:00:00Z","author":{{"login":"octo"}}}},
                         {{"number":3,"url":"https://github.com/octo/alpha/pull/3","title":"Merged three","state":"MERGED","isDraft":false,"headRefName":"feat/a","baseRefName":"main","updatedAt":"2026-12-29T00:00:00Z","author":{{"login":"octo"}}}}
                     ]}}}}}}}}"#
                 ),
                 "beta" => println!(
-                    r#"{{"data":{{"repository":{{"branchPulls":{{"nodes":[
+                    r#"{{"data":{{"repository":{{"p1":{{"number":1,"url":"https://github.com/octo/beta/pull/1","title":"Active beta PR","state":"OPEN","isDraft":false,"headRefName":"feat/b","baseRefName":"main"}},
+                    "branchPulls":{{"totalCount":1,"nodes":[
                         {{"number":1,"url":"https://github.com/octo/beta/pull/1","title":"Active beta PR","state":"OPEN","isDraft":false,"headRefName":"feat/b","baseRefName":"main","updatedAt":"2026-12-29T00:00:00Z","author":{{"login":"octo"}}}}
                     ]}}}}}}}}"#
                 ),
@@ -1448,6 +1449,10 @@ fn overview_orders_open_prs_first_and_labels_multi_repo_rows(cx: &mut TestAppCon
     let project = bench.rt.add_project_root(&project.id, &r2).unwrap();
     let pid = project.id.clone();
     let chat = bench.rt.create_chat(&pid).unwrap();
+    let repo_state = bench.rt.repo_state();
+    let linked = "https://github.com/octo/beta/pull/1".to_owned();
+    repo_state.link_chat_pull_requests(&chat, &[linked]);
+    let linking_chat = chat.clone();
     let status = bench
         .rt
         .tokio_handle()
@@ -1471,25 +1476,37 @@ fn overview_orders_open_prs_first_and_labels_multi_repo_rows(cx: &mut TestAppCon
         cx.notify();
     });
     let deadline = Instant::now() + Duration::from_secs(15);
-    while bench
-        .rt
-        .branch_pull_requests(sage_host_protocol::id::HostId::Local, &pid)
-        .len()
-        < 4
+    let host = sage_host_protocol::id::HostId::Local;
+    while bench.rt.branch_pull_requests(host, &pid).len() < 4
+        || bench.rt.linked_pull_requests(host)[&linking_chat][0]
+            .head_ref
+            .is_none()
     {
         assert!(Instant::now() < deadline, "timed out waiting for 4 PRs");
         settle(bench.vcx);
         std::thread::sleep(Duration::from_millis(20));
     }
-    bench.state.update(bench.vcx, |_, cx| cx.notify());
+    bench.state.update(bench.vcx, |s, cx| {
+        s.chat_pull_requests = s.runtime.linked_pull_requests(host);
+        cx.notify();
+    });
     settle(bench.vcx);
 
     // Folder 2's OPEN PR #1 sorts ahead of folder 1's 3 MERGED PRs, rows carry repo labels,
-    // and the 4th (hidden merged) PR is signalled via "1 more pull request".
+    // and one row opens the 4th (merged) PR, then the 15 that Sage only counts.
     assert!(is_shown(bench.vcx, "ov-pr-repo-0-r2"));
     assert!(is_shown(bench.vcx, "ov-pr-repo-1-r1"));
     assert!(is_shown(bench.vcx, "ov-pr-repo-2-r1"));
-    assert!(is_shown(bench.vcx, "ov-pr-more-1"));
+    assert!(!is_shown(bench.vcx, "ov-pr-3") && !is_shown(bench.vcx, "ov-pr-unlisted-0"));
+    click(bench.vcx, "ov-pr-more");
+    assert!(is_shown(bench.vcx, "ov-pr-3"));
+    click(bench.vcx, "ov-pr-more");
+    assert!(!is_shown(bench.vcx, "ov-pr-3"));
+    click(bench.vcx, "ov-pr-more");
+    assert!(!is_shown(bench.vcx, "ov-pr-unlisted-1"));
+    click(bench.vcx, "ov-pr-unlisted-0");
+    let list = "https://github.com/octo/alpha/pulls?q=is%3Apr+head%3Afeat%2Fa";
+    assert_eq!(bench.vcx.opened_url().as_deref(), Some(list));
 
     let pr0 = bench.vcx.debug_bounds("ov-pr-0").unwrap().center();
     bench

@@ -5,6 +5,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::{ForgeStatus, RepoStateService};
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchPullRequestTotal {
+    pub host: String,
+    pub repo: String,
+    pub branch: String,
+    pub total: usize,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PullRequestsSnapshot {
@@ -15,6 +23,8 @@ pub struct PullRequestsSnapshot {
     pub branch: Vec<PullRequestRecord>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub branch_roots: HashMap<String, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub branch_totals: Vec<BranchPullRequestTotal>,
     pub branch_forge: Option<(String, ForgeStatus)>,
     pub is_finding: bool,
     pub branch_error: Option<String>,
@@ -61,6 +71,7 @@ impl RepoStateService {
         PullRequestsSnapshot {
             branch: self.branch_pull_requests(shown),
             branch_roots: self.branch_pull_request_roots(shown),
+            branch_totals: self.branch_pull_request_totals(shown),
             branch_forge: self.branch_forge(shown),
             is_finding: self.is_finding_branch_pull_requests(shown),
             branch_error: self.branch_pull_requests_error(shown),

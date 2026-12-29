@@ -54,6 +54,7 @@ pub(crate) struct BranchTarget {
 pub(crate) struct BranchSlot {
     pub(crate) target: BranchTarget,
     pub(crate) keys: Vec<PrKey>,
+    pub(crate) total: usize,
     pub(crate) due: Option<Instant>,
     pub(crate) error: Option<String>,
     pub(crate) in_flight: bool,
@@ -64,6 +65,7 @@ impl BranchSlot {
         Self {
             target,
             keys: Vec::new(),
+            total: 0,
             due: None,
             error: None,
             in_flight: false,
