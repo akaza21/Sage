@@ -394,6 +394,13 @@ fn find_goes_to_a_match_on_enter_and_never_moves_the_chat_later(cx: &mut TestApp
         input.left() >= bar.left() + magnifier_and_gaps,
         "{input:?} in {bar:?}"
     );
+
+    state.update(vcx, |s, cx| {
+        s.active_chat_id = Some("another-chat".into());
+        cx.notify();
+    });
+    settle(vcx);
+    assert!(vcx.debug_bounds("chat-find-bar").is_none());
 }
 
 #[gpui::test]

@@ -50,7 +50,13 @@ pub(super) fn sync_render_lifecycle(
             .update(cx, |s, cx| s.flush_pending_chat_loads(cx));
     }
     if pane_ref.last_chat_id.as_deref() != sync.chat_id {
-        pane_ref.last_chat_id = sync.chat_id.map(str::to_owned);
+        let left = std::mem::replace(&mut pane_ref.last_chat_id, sync.chat_id.map(str::to_owned));
+        if sync.show_find && left.is_some() {
+            pane_ref.state.update(cx, |s, cx| {
+                s.chat_find_open = false;
+                cx.notify();
+            });
+        }
         pane_ref.clear_transient_state(cx);
         pane_ref
             .approval_input

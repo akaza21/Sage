@@ -577,6 +577,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - After a wrong password, the next question takes the keyboard at once.
 - A command in a permission card on Now and in the notch shows `=>` and `<=` as they are written, not as one sign.
 - Text typed on a permission or plan card is not lost when you press a button instead of Send. `Deny` and `Keep planning` send it along. With any other answer it waits in the text box of the chat.
+- Find in chat closes when you open another chat, and the hover card of a chat whose last answer starts with a diagram shows the text after it instead of an empty line.
 
 ## [0.1.0] - Initial Architecture Milestone
 
