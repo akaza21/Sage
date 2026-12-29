@@ -106,7 +106,7 @@ impl SavedPicture {
                             png_of(&drawn)
                         })
                         .await;
-                    let _ = cx.update(|cx| match encoded {
+                    cx.update(|cx| match encoded {
                         Ok(bytes) => {
                             let img = Image::from_bytes(ImageFormat::Png, bytes);
                             cx.write_to_clipboard(ClipboardItem::new_image(&img));

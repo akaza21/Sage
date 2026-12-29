@@ -145,9 +145,8 @@ impl ZoomStageState {
         &mut self,
         event: &MouseUpEvent,
         hits: Option<&DiagramHitIndex>,
-        shown_scale: f32,
+        (shown_scale, annotate_mode): (f32, bool),
         node_hooks: Option<&DiagramNodeHooks>,
-        annotate_mode: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -391,9 +390,8 @@ pub(super) fn render_zoom_stage_full(
                 s.release(
                     ev,
                     hits_rel.as_deref(),
-                    scale,
+                    (scale, annotate_mode),
                     hooks_rel.as_ref(),
-                    annotate_mode,
                     w,
                     cx,
                 );

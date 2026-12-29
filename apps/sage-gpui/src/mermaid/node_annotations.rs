@@ -61,11 +61,15 @@ pub struct AnnotatedDiagramNode {
     pub comment: String,
 }
 
+pub type OnDiagramNodeAnnotate = Rc<dyn Fn(DiagramNodeAnnotate, &mut Window, &mut App)>;
+pub type OnDiagramNodeFocus = Rc<dyn Fn(String, &mut Window, &mut App)>;
+pub(super) type OnZoomStep = Rc<dyn Fn(fn(&mut ZoomPanState, f32), &mut App)>;
+
 #[derive(Clone)]
 pub struct DiagramNodeHooks {
     pub annotated: Arc<Vec<AnnotatedDiagramNode>>,
-    pub on_annotate: Rc<dyn Fn(DiagramNodeAnnotate, &mut Window, &mut App)>,
-    pub on_focus: Rc<dyn Fn(String, &mut Window, &mut App)>,
+    pub on_annotate: OnDiagramNodeAnnotate,
+    pub on_focus: OnDiagramNodeFocus,
 }
 
 impl std::fmt::Debug for DiagramNodeHooks {
@@ -227,7 +231,7 @@ pub(super) fn render_stage_zoom_controls_view(
     view: ZoomPanState,
     shown_scale: f32,
     p: SagePalette,
-    on_step: Rc<dyn Fn(fn(&mut ZoomPanState, f32), &mut App)>,
+    on_step: OnZoomStep,
 ) -> AnyElement {
     let percent = (view.scale(shown_scale) * 100.0).round().clamp(1.0, 400.0);
     let is_natural = !view.fit_mode && percent == 100.0;

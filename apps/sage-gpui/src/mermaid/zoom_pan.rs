@@ -205,6 +205,10 @@ impl ZoomPanState {
         (limit(w, stage_w), max_y)
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "stage scroll zoom computes clamp against bounds, content, stage, scale, and height floor"
+    )]
     pub(super) fn apply_stage_scroll(
         &mut self,
         event: &ScrollEvent,

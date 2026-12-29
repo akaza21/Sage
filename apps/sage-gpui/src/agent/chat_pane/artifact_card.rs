@@ -284,7 +284,7 @@ fn render_card(item_id: &str, model: &ArtifactCardModel, ctx: &TurnRenderCtx<'_>
         });
     let visual_body = html_thumb.or_else(|| {
         (model.status != ArtifactCardStatus::Failed)
-            .then(|| model.preview.as_ref())
+            .then_some(model.preview.as_ref())
             .flatten()
             .map(|preview| render_card_preview(item_id, preview, ctx))
     });

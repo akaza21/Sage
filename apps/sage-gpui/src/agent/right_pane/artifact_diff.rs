@@ -67,6 +67,10 @@ pub(super) fn new_artifact_editor(
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "diff view renderer takes artifact, before/after text, comments, and palette"
+)]
 pub(super) fn render_diff_mode(
     pane: &AgentRightPane,
     sel: &ChatArtifact,
