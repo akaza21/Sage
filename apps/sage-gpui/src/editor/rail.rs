@@ -49,7 +49,7 @@ pub(super) struct EditorRail {
     live_width: Option<f32>,
     last_mode: WorkbenchWindowMode,
     shown_roots: Vec<String>,
-    pub(super) project_visits: u64,
+    pub(super) visits: u64,
     shows_branch_pr: bool,
     pull_request_files: Entity<PullRequestFiles>,
     last_git_rev: u64,
@@ -135,7 +135,7 @@ impl EditorRail {
             live_width: None,
             last_mode: mode,
             shown_roots: Vec::new(),
-            project_visits: 0,
+            visits: 0,
             shows_branch_pr: branch_pr,
             pull_request_files,
             last_git_rev: git_rev,
@@ -229,7 +229,7 @@ impl EditorRail {
                 .filter_map(|root| st.runtime.project_root_path(&project?.id, root))
                 .collect();
             self.shown_roots = roots;
-            self.project_visits += 1;
+            self.visits += 1;
             st.runtime.lsp().set_shown_workspaces(&paths);
         }
     }
@@ -245,6 +245,7 @@ impl EditorRail {
             let prev_mode = std::mem::replace(&mut self.last_mode, st.window_mode);
             if st.window_mode != prev_mode {
                 st.runtime.lsp().set_editor_active(in_editor);
+                self.visits += u64::from(in_editor);
             }
             if std::mem::replace(&mut self.shows_branch_pr, st.shows_branch_pull_requests())
                 != self.shows_branch_pr

@@ -7,10 +7,10 @@ use gpui::{
     AppContext as _, Context, Entity, EventEmitter, SharedString, Subscription, Task, WeakEntity,
 };
 use gpui_component::Rope;
-use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::editor::{DocumentVersion, FileDiff, TextEncoding};
 use sage_domain::resource::ResourceRef;
 use sage_editor::{DiskFileStat, LargeFileProfile};
+use sage_lsp::LspActivationMode;
 
 use crate::runtime::LspRuntime;
 use crate::state::{ActiveOverlay, WorkbenchState};
@@ -91,7 +91,7 @@ pub(super) struct CodeDocument {
     pub(super) read_only: bool,
     pub(super) undo_history: TabUndoHistory,
     auto_save_rules: (u64, bool),
-    lsp_sync_sig: (u64, bool),
+    synced_lsp_mode: LspActivationMode,
     _subscriptions: [Subscription; 2],
 }
 
@@ -106,14 +106,14 @@ impl CodeDocument {
         undo_history: TabUndoHistory,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (last_git_rev, last_save_rev, rules, lsp_sig, rt) = {
+        let (last_git_rev, last_save_rev, rules, lsp_mode, rt) = {
             let st = state.read(cx);
             let rev = st.editor_settings_revision;
             (
                 st.git_revision,
                 st.editor_save_revision,
                 (rev, st.overlay == Some(ActiveOverlay::ConfirmQuit)),
-                (rev, st.window_mode == WorkbenchWindowMode::Editor),
+                LspRuntime::mode_from_editor_settings(&st.editor_settings),
                 st.runtime.clone(),
             )
         };
@@ -186,7 +186,7 @@ impl CodeDocument {
             read_only,
             undo_history,
             auto_save_rules: rules,
-            lsp_sync_sig: lsp_sig,
+            synced_lsp_mode: lsp_mode,
             _subscriptions: [state_sub, quit_sub],
         };
         if let Some(path) = ext_path {
@@ -199,19 +199,19 @@ impl CodeDocument {
     }
 
     fn on_state_changed(&mut self, state: Entity<WorkbenchState>, cx: &mut Context<Self>) {
-        let (rules, lsp_sig, reopened) = {
+        let (rules, lsp_mode, reopened) = {
             let st = state.read(cx);
             let rev = st.editor_settings_revision;
             (
                 (rev, st.overlay == Some(ActiveOverlay::ConfirmQuit)),
-                (rev, st.window_mode == WorkbenchWindowMode::Editor),
+                LspRuntime::mode_from_editor_settings(&st.editor_settings),
                 st.is_tab_opened_again(&self.tab_id),
             )
         };
         if std::mem::replace(&mut self.auto_save_rules, rules) != rules {
             self.auto_save_soon(cx);
         }
-        if std::mem::replace(&mut self.lsp_sync_sig, lsp_sig) != lsp_sig {
+        if std::mem::replace(&mut self.synced_lsp_mode, lsp_mode) != lsp_mode {
             self.sync_lsp_loaded(false, cx);
         }
         if self.load_error.is_some() && reopened {

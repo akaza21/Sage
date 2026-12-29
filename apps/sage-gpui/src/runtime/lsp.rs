@@ -346,6 +346,7 @@ impl LspRuntime {
         update_snapshot(&self.snapshot, |s| {
             s.starting.remove(&key);
         });
+        self.manager.keep_stopped(key);
         let mgr = Arc::clone(&self.manager);
         self.tokio
             .spawn(async move { drop(mgr.stop_server(&ws, id).await) });
