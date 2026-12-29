@@ -82,6 +82,65 @@ fn found_in(file: &[&str], mut hunk: DiffHunk) -> Option<DiffHunk> {
     Some(hunk)
 }
 
+fn places(hunk: &DiffHunk) -> Vec<u32> {
+    let first = hunk.lines.iter().find_map(|line| line.new_line);
+    let Some(mut at) = first.map(|first| first.saturating_sub(1)) else {
+        return Vec::new();
+    };
+    let place = |line: &DiffLine| {
+        at = line.new_line.unwrap_or(at);
+        at
+    };
+    hunk.lines.iter().map(place).collect()
+}
+
+fn lines_gained<'a>(hunks: impl Iterator<Item = &'a DiffHunk>) -> Vec<(u32, i64)> {
+    let mut gained = Vec::new();
+    for hunk in hunks {
+        for (line, at) in hunk.lines.iter().zip(places(hunk)) {
+            match (line.old_line, line.new_line) {
+                (None, Some(_)) => gained.push((at, 1)),
+                (Some(_), None) => gained.push((at, -1)),
+                _ => {}
+            }
+        }
+    }
+    gained.sort_unstable();
+    let mut total = 0;
+    for (_, lines) in &mut gained {
+        total += *lines;
+        *lines = total;
+    }
+    gained
+}
+
+fn count_from_before_all_edits(edits: &mut [Vec<DiffHunk>]) {
+    let gained_above = |gained: &[(u32, i64)], at: u32| {
+        let above = gained.partition_point(|(place, _)| *place < at);
+        above.checked_sub(1).map_or(0, |last| gained[last].1)
+    };
+    let by_all = lines_gained(edits.iter().flatten());
+    for hunks in edits {
+        let by_this = lines_gained(hunks.iter());
+        for hunk in hunks {
+            let places = places(hunk);
+            let mut is_moved = false;
+            for (line, at) in hunk.lines.iter_mut().zip(places) {
+                let at = line.new_line.unwrap_or(at + 1);
+                let by_others = gained_above(&by_all, at) - gained_above(&by_this, at);
+                if let Some(number) = line.old_line.as_mut().filter(|_| by_others != 0) {
+                    *number = u32::try_from(i64::from(*number) - by_others).unwrap_or(1);
+                    is_moved = true;
+                }
+            }
+            let mut written = hunk.lines.iter().filter_map(|line| line.new_line);
+            if let Some(first) = written.next().filter(|_| is_moved) {
+                hunk.header = format!("@@ +{first},{} @@", written.count() + 1);
+            }
+        }
+    }
+}
+
 pub fn git_shows(git: &AppResult<FileDiff>) -> GitShows {
     let is_added = |hunk: &DiffHunk| hunk.lines.iter().all(|line| line.old_line.is_none());
     match git {
@@ -165,10 +224,11 @@ impl LocalHostEngine {
         }
         let file = self.read_text_file(project_id, resource);
         let file = file.map_or_else(|_| String::new(), |file| file.content.replace("\r\n", "\n"));
-        let hunks = edits.iter().flat_map(|edit| hunks_of(edit, &file));
+        let mut hunks: Vec<_> = edits.iter().map(|edit| hunks_of(edit, &file)).collect();
+        count_from_before_all_edits(&mut hunks);
         let diff = FileDiff {
             resource: resource.clone(),
-            hunks: hunks.collect(),
+            hunks: hunks.concat(),
             binary: false,
             truncated: false,
         };

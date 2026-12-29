@@ -24,7 +24,9 @@ use tokio::{
 };
 
 use super::super::{AdapterPump, batch_journal::AdapterBatchJournal};
-use crate::turn_workspace::{CAPTURE_DEADLINE, CommandFileChange, FileText, FolderBeforeCommand};
+use crate::turn_workspace::{
+    CAPTURE_DEADLINE, CommandFileChange, FileText, FolderBeforeCommand, ReportedEdit, remember,
+};
 
 const RUNNING_COMMANDS: usize = 64;
 const RETRIES_IN_A_ROW: usize = 3;
@@ -84,7 +86,7 @@ impl CommandFiles {
         self.waiting = Some((id.clone(), started));
     }
 
-    fn compare_waiting(&mut self) {
+    fn compare_waiting(&mut self, session: &str) {
         let Trees::Ready(_) = &self.trees else {
             return;
         };
@@ -99,13 +101,14 @@ impl CommandFiles {
                 return;
             }
             self.comparing = is_any_read.then_some(id);
+            let session = session.to_owned();
             self.trees = Trees::Working(tokio::spawn(async move {
                 let mut compared = Vec::new();
                 for tree in trees {
                     if is_any_read && !tree.is_read() {
                         compared.push((tree, Vec::new()));
                     } else {
-                        compared.extend(tree.changes_since(started).await);
+                        compared.extend(tree.changes_since(started, &session).await);
                     }
                 }
                 compared
@@ -144,6 +147,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         &mut self,
         events: &[AdapterEvent],
     ) -> Vec<AdapterBatch> {
+        self.remember_reported_edits(events);
         let mut batches = Vec::new();
         if self.terminal.is_some() || matches!(self.command_files.trees, Trees::Stopped) {
             return batches;
@@ -188,7 +192,8 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             .any(ends_turn)
             .then(|| Instant::now() + CAPTURE_DEADLINE * 2);
         loop {
-            self.command_files.compare_waiting();
+            self.command_files
+                .compare_waiting(self.intent.owner.session_id.as_str());
             let files = &self.command_files;
             let wait = deadline.filter(|_| {
                 files.comparing.is_some() || files.waiting.is_some() && files.retries == 0
@@ -213,6 +218,36 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                 return batches;
             }
             self.command_files.trees = Trees::Ready(trees);
+        }
+    }
+
+    fn remember_reported_edits(&self, events: &[AdapterEvent]) {
+        for event in events {
+            let AdapterEvent::FilePair {
+                external_item_id,
+                old_text,
+                new_text,
+                ..
+            } = event
+            else {
+                continue;
+            };
+            let mut items = events.iter().filter(|event| {
+                matches!(event, AdapterEvent::Item { id, .. } if id.external_id == *external_item_id)
+            });
+            let Some(path) = items.find_map(reported_edit) else {
+                continue;
+            };
+            for root in self.resources.lexical_roots() {
+                remember(ReportedEdit {
+                    session: self.intent.owner.session_id.as_str().to_owned(),
+                    root: root.to_path_buf(),
+                    path: path.to_owned(),
+                    old_text: old_text.clone(),
+                    new_text: new_text.clone(),
+                    at: SystemTime::now(),
+                });
+            }
         }
     }
 

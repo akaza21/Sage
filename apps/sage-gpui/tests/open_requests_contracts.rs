@@ -3644,6 +3644,19 @@ fn what_a_chat_changed_is_still_shown_after_the_commit(cx: &mut TestAppContext) 
     let numbers = lines.iter().map(|line| (line.old_line, line.new_line));
     let beside_a_new_line = [(Some(2), None), (None, Some(2))];
     assert_eq!(numbers.collect::<Vec<_>>(), beside_a_new_line);
+    let item = seed_item(&rt, &chat, &ids, "completed", &payload, started + 3);
+    seed_edit_texts(&rt, &item, &prices, ["y\n", "Y\n"]);
+    let item = seed_item(&rt, &chat, &ids, "completed", &payload, started + 4);
+    seed_edit_texts(&rt, &item, &prices, ["start\n", "start\nadded\n"]);
+    let text = "start\nadded\na\nB\nc\ny is not it\nY\n";
+    std::fs::write(repo.join("src/prices.rs"), text).unwrap();
+    let no_git = Err(sage_core::error::AppError::InvalidRequest("no Git".into()));
+    let (diff, _) = rt.chat_diff(&project, &(chat.clone(), None), &prices, no_git);
+    let hunks = diff.unwrap().hunks;
+    let lines = hunks.iter().flat_map(|hunk| &hunk.lines);
+    let deleted = lines.filter(|line| line.new_line.is_none());
+    let deleted: Vec<_> = deleted.map(|line| line.old_line).collect();
+    assert_eq!(deleted, [Some(3), Some(6)], "a line added above moves them");
     write(9);
 
     now.state.update(now.cx, |s, cx| {

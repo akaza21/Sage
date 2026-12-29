@@ -13,7 +13,8 @@ use tokio::task::{JoinSet, spawn_blocking};
 
 use super::{
     BaselineCapture, WorkspaceMark, capture::CAPTURE_DEADLINE, capture_after,
-    capture_uncached_baseline, diff_marks, history::HeadMark,
+    capture_uncached_baseline, diff_marks, edits_of_others::with_edits_of_others,
+    history::HeadMark,
 };
 
 const KEPT_TEXT_BYTES: usize = 16 * 1024 * 1024;
@@ -103,11 +104,12 @@ impl FolderBeforeCommand {
     pub(crate) async fn changes_since(
         self,
         started: SystemTime,
+        session: &str,
     ) -> Option<(Self, Vec<CommandFileChange>)> {
         match self {
             Self::Read(tree) => {
                 let root = tree.root.clone();
-                Some(match tree.changes_since(started).await {
+                Some(match tree.changes_since(started, session).await {
                     Some((tree, changes)) => (Self::Read(Box::new(tree)), changes),
                     None => (Self::failed(root), Vec::new()),
                 })
@@ -152,6 +154,7 @@ impl TreeBeforeCommand {
     async fn changes_since(
         mut self,
         started: SystemTime,
+        session: &str,
     ) -> Option<(Self, Vec<CommandFileChange>)> {
         let taken = SystemTime::now();
         let after = capture_after(&self.root, &self.mark).await?;
@@ -219,6 +222,15 @@ impl TreeBeforeCommand {
             }
         })
         .await;
+        for change in &mut changes {
+            let file = (self.root.as_path(), change.path.as_str());
+            let texts = change.before.as_str().zip(change.after.as_str());
+            let before =
+                texts.and_then(|texts| with_edits_of_others(session, file, self.taken, texts));
+            if let Some(before) = before {
+                change.before = FileText::Text(before);
+            }
+        }
         changes.retain(|change| {
             started >= self.reports_commands_from
                 && (change.before != change.after || change.before == FileText::Unreadable)

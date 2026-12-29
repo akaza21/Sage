@@ -154,6 +154,9 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A subagent of Antigravity counts as working until the turn ends, and its tab shows the commands that it asks permission for. Before, it was shown as done as soon as it started.
 - The last word before Antigravity waits for a subagent is shown at once.
 - Changes shows line numbers for a chat's edit when another chat wrote next to it.
+- A command's card counts only the lines that the command changed, also when another chat edits the same file while it runs. Before, that chat's lines could count for both.
+- The old line numbers of a chat's second edit in a file count from before all its edits.
+- The notice that the agent stopped because of Read-only goes by the access of that turn. Before, changing the access afterwards could show or hide it wrongly.
 - Choosing "Default model" in a running chat goes back to the model the agent started with. A chat that no longer knows it says so and keeps its model, instead of showing one model and using another.
 - A picture in an answer is shown when its file is in the project. Its name stands beside it as a link. A picture from the web is not loaded, only linked.
 - When an agent stops because Read-only allowed nothing it tried, the chat says so.
