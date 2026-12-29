@@ -1,13 +1,14 @@
+use std::cell::RefCell;
+
 use gpui::{
     AnyElement, AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, SharedString, Styled, Window, div, prelude::*, px,
+    ParentElement, ScrollHandle, SharedString, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputState};
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 
-use crate::file_icons::render_file_icon;
 use crate::loading::loading_line;
 use crate::popover::{filter_chip, popover_menu_row_shell};
 use crate::theme::SagePalette;
@@ -16,8 +17,8 @@ use crate::ui::{ghost_icon_button, tinted_icon, words};
 use super::artifact_catalog::{
     ARTIFACT_PAGE_SIZE, ArtifactCatalogPage, ArtifactGroup, build_artifact_catalog_page,
 };
-use super::artifact_list::opens_artifact;
-use super::artifact_model::{ARTIFACT_HEADER_HEIGHT_PX, ArtifactOrigin, artifact_kind_icon};
+use super::artifact_list::{artifact_badge, artifact_row_icon, opens_artifact};
+use super::artifact_model::{ARTIFACT_HEADER_HEIGHT_PX, ArtifactOrigin};
 use super::artifacts::ChatArtifact;
 use super::popovers::pill_badge;
 use super::{AgentRightPane, empty_state};
@@ -27,6 +28,8 @@ pub(super) struct ArtifactExplorerState {
     pub(super) search_input: Entity<InputState>,
     pub(super) group_filter: Option<ArtifactGroup>,
     pub(super) page_limit: usize,
+    pub(super) tab_scroll: ScrollHandle,
+    pub(super) last_revealed_tab: RefCell<Option<(String, usize, i32)>>,
     pending_clear_search: bool,
 }
 
@@ -39,6 +42,8 @@ impl ArtifactExplorerState {
             search_input,
             group_filter: None,
             page_limit: ARTIFACT_PAGE_SIZE,
+            tab_scroll: ScrollHandle::new(),
+            last_revealed_tab: RefCell::new(None),
             pending_clear_search: false,
         }
     }
@@ -46,6 +51,7 @@ impl ArtifactExplorerState {
     pub(super) fn reset(&mut self) {
         self.open = false;
         self.show_group(None);
+        self.last_revealed_tab.borrow_mut().take();
         self.pending_clear_search = true;
     }
 
@@ -285,26 +291,20 @@ fn render_catalog_row(
 ) -> impl IntoElement + use<> {
     let id = format!("rp-art-row-{}", art.id);
     let turn = art.origin_turn.as_ref();
-    let (selector, icon, subtitle) = match &art.origin {
+    let (selector, subtitle) = match &art.origin {
         ArtifactOrigin::WorkspaceFile {
             resource, turn_num, ..
         } => {
             let path = &resource.relative_path;
             (
                 format!("rp-art-row-file-{path}"),
-                render_file_icon(path, 13.0, p),
                 Some(format!("Edited in turn {turn_num} · {path}")),
             )
         }
-        _ => (
-            id.clone(),
-            tinted_icon(artifact_kind_icon(art.kind, &art.lang), 13.0, p.accent_text)
-                .flex_shrink_0()
-                .into_any_element(),
-            (art.summary.clone()).or_else(|| turn.map(|(_, number)| format!("Turn {number}"))),
-        ),
+        _ => (id.clone(), art.summary.clone()),
     };
     let is_file = matches!(art.origin, ArtifactOrigin::WorkspaceFile { .. });
+    let notes = pane.open_comments_on(chat_id, &art.id);
     let jump = turn.filter(|_| !is_file).map(|(turn_id, _)| {
         let (chat, turn) = (chat_id.to_owned(), turn_id.clone());
         let (anchor, state) = (art.origin_anchor.clone(), pane.state.clone());
@@ -325,7 +325,7 @@ fn render_catalog_row(
         .w_full()
         .when(selected, |d| d.bg(p.row_selected));
     opens_artifact(row, pane, art, cx)
-        .child(icon)
+        .child(artifact_row_icon(art, 13.0, true, p))
         .child(
             v_flex()
                 .flex_1()
@@ -342,8 +342,7 @@ fn render_catalog_row(
                 )
                 .children(subtitle.map(|it| words(10.5, p.text_muted, it).min_w_0().truncate())),
         )
-        .when(art.version_count >= 2, |row| {
-            row.child(pill_badge(format!("v{}", art.version.max(1)), p))
-        })
+        .children(artifact_badge(art, p))
+        .when(notes > 0, |row| row.child(pill_badge(notes.to_string(), p)))
         .children(jump)
 }

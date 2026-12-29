@@ -78,7 +78,12 @@ pub(super) fn render_artifact_header(
         .child(render_title(pane, sel, header, p, cx))
         .child(match sel.origin {
             ArtifactOrigin::Writing { .. } => {
-                loading_line("rp-art-writing", "Writing…", p).into_any_element()
+                let label = if sel.version_count >= 2 || sel.version >= 2 {
+                    format!("v{} Updating…", sel.version.max(2))
+                } else {
+                    "Creating…".to_owned()
+                };
+                loading_line("rp-art-writing", label, p).into_any_element()
             }
             _ => render_header_controls(pane, sel, header, p, cx),
         })

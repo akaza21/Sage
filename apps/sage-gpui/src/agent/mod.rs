@@ -72,6 +72,7 @@ pub mod artifact_surface {
     pub(crate) use super::right_pane::artifact_sync::{
         load_db_artifacts_and_annotations, scan_older_page_artifacts,
     };
+    pub(crate) use super::right_pane::artifact_writing::show_unsaved;
 }
 use self::thread_sidebar::ThreadSidebar;
 pub(crate) use self::thread_sidebar::{agent_name, focusable_row, thread_agent, thread_mark};

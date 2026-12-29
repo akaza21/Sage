@@ -55,7 +55,9 @@ impl<'de> Deserialize<'de> for ArtifactAnnotationContext {
         if !valid_id(&wire.artifact_id) || !valid_id(&wire.annotation_id) {
             return Err(de::Error::custom("invalid artifact annotation identifier"));
         }
-        if wire.version == 0 || wire.version > 20 {
+        if wire.version == 0
+            || wire.version > sage_core::artifacts::MAX_VERSIONS_PER_ARTIFACT as u64
+        {
             return Err(de::Error::custom("invalid artifact version"));
         }
         if wire.title.is_empty()

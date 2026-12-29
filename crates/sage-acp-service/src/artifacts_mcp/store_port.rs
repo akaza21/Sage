@@ -1,9 +1,11 @@
 use std::sync::{Arc, Mutex};
 
-use sage_acp_core::{ArtifactCapability, ArtifactToolError, UnsavedArtifact};
+use sage_acp_core::{
+    ArtifactCapability, ArtifactToolError, UnsavedArtifact, artifact_slug, normalize_artifact_title,
+};
 use sage_core::artifacts::{
     ArtifactKind, ArtifactRecord, ArtifactSummary, CreateArtifactInput,
-    MAX_ANNOTATIONS_PER_ARTIFACT, MAX_CONTENT_BYTES, UpdateArtifactInput,
+    MAX_ANNOTATIONS_PER_ARTIFACT, MAX_ARTIFACT_ID_BYTES, MAX_CONTENT_BYTES, UpdateArtifactInput,
 };
 use sage_core::error::AppError;
 use sage_core::sync::lock;
@@ -18,11 +20,16 @@ use super::mcp::{
 use super::sanitize::validate_artifact_payload;
 use super::{ArtifactChange, ArtifactsNotice, ArtifactsNoticeSink};
 
+const MAX_PATCH_EDITS: usize = 64;
+
+pub type ActiveTurnResolver = Arc<dyn Fn() -> Option<String> + Send + Sync>;
+
 pub struct StoreArtifactsPort {
     store: ArtifactStore,
     project_id: String,
     chat_id: String,
     notice_sink: Arc<Mutex<Option<ArtifactsNoticeSink>>>,
+    turn_id_resolver: Option<ActiveTurnResolver>,
 }
 
 impl StoreArtifactsPort {
@@ -37,7 +44,70 @@ impl StoreArtifactsPort {
             project_id: project_id.into(),
             chat_id: chat_id.into(),
             notice_sink,
+            turn_id_resolver: None,
         }
+    }
+
+    pub fn with_turn_id_resolver(mut self, resolver: ActiveTurnResolver) -> Self {
+        self.turn_id_resolver = Some(resolver);
+        self
+    }
+
+    fn active_turn_id(&self) -> Option<String> {
+        self.turn_id_resolver.as_ref()?()
+            .map(|id| id.trim().to_owned())
+            .filter(|id| !id.is_empty())
+    }
+
+    fn resolve_or_derive_id(
+        &self,
+        kind: ArtifactKind,
+        title: &str,
+    ) -> Result<String, ArtifactToolError> {
+        let target = normalize_artifact_title(title);
+        let slug = artifact_slug(title, MAX_ARTIFACT_ID_BYTES);
+        let slug_lossless = !slug.is_empty()
+            && target.len() <= MAX_ARTIFACT_ID_BYTES
+            && target.chars().all(|c| {
+                c.is_ascii_alphanumeric() || c.is_ascii_whitespace() || matches!(c, '-' | '_')
+            });
+        let existing = self.list_artifacts()?;
+        if let Some(hit) = existing.iter().find(|a| {
+            a.kind == kind
+                && (normalize_artifact_title(&a.title) == target || (slug_lossless && a.id == slug))
+        }) {
+            return Ok(hit.id.clone());
+        }
+        let with_tail = |root: &str, tail: &str| {
+            let cap = MAX_ARTIFACT_ID_BYTES.saturating_sub(tail.len());
+            format!(
+                "{}{tail}",
+                root[..root.len().min(cap)].trim_end_matches('-')
+            )
+        };
+        let base = if slug_lossless {
+            slug
+        } else {
+            let pfx = if slug.is_empty() {
+                kind.as_str()
+            } else {
+                slug.as_str()
+            };
+            let hash = target.bytes().fold(0x811c_9dc5u32, |h, b| {
+                (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+            });
+            with_tail(pfx, &format!("-{hash:08x}"))
+        };
+        let mut candidate = base.clone();
+        for tail in
+            std::iter::once(format!("-{}", kind.as_str())).chain((2..=256).map(|n| format!("-{n}")))
+        {
+            if !existing.iter().any(|a| a.id == candidate) {
+                return Ok(candidate);
+            }
+            candidate = with_tail(&base, &tail);
+        }
+        Ok(candidate)
     }
 
     fn notify(&self, change: ArtifactChange) {
@@ -68,7 +138,7 @@ impl StoreArtifactsPort {
             .update_artifact(&UpdateArtifactInput {
                 project_id: self.project_id.clone(),
                 chat_id: self.chat_id.clone(),
-                turn_id: None,
+                turn_id: self.active_turn_id(),
                 id: args.artifact_id.clone(),
                 content: args.content,
                 summary: args.summary,
@@ -124,7 +194,7 @@ impl ArtifactsMcpPort for StoreArtifactsPort {
             .filter(|s| !s.is_empty())
         {
             Some(explicit) => explicit.to_owned(),
-            None => uuid::Uuid::new_v4().to_string(),
+            None => self.resolve_or_derive_id(kind, &args.title)?,
         };
         let summary = args
             .summary
@@ -138,7 +208,7 @@ impl ArtifactsMcpPort for StoreArtifactsPort {
             .create_artifact(&CreateArtifactInput {
                 project_id: self.project_id.clone(),
                 chat_id: self.chat_id.clone(),
-                turn_id: None,
+                turn_id: self.active_turn_id(),
                 id,
                 title: args.title,
                 kind,
@@ -166,17 +236,25 @@ impl ArtifactsMcpPort for StoreArtifactsPort {
 
     fn patch_artifact(&self, args: PatchArtifactArgs) -> Result<SavedArtifact, ArtifactToolError> {
         let existing = self.latest(&args.artifact_id)?;
-        let patched = apply_patch(
-            &existing.content,
-            args.find.as_deref(),
-            args.replace.as_deref(),
-            args.append.as_deref(),
-        )?;
+        let raw_edits = args.edits.as_deref().unwrap_or(&[]);
+        let mut edits: Vec<(&str, &str)> = raw_edits
+            .iter()
+            .map(|e| (e.find.as_str(), e.replace.as_str()))
+            .collect();
+        if let Some(find) = args.find.as_deref() {
+            let err = || {
+                ArtifactToolError::InvalidParams(
+                    "'replace' is required when 'find' is provided".into(),
+                )
+            };
+            edits.push((find, args.replace.as_deref().ok_or_else(err)?));
+        }
+        let content = apply_patch(&existing.content, &edits, args.append.as_deref())?;
         self.publish_version(
             existing.summary.kind,
             UpdateArtifactArgs {
                 artifact_id: args.artifact_id,
-                content: patched,
+                content,
                 title: args.title,
                 summary: args.summary,
                 resolved_annotation_ids: args.resolved_annotation_ids,
@@ -223,12 +301,10 @@ impl ArtifactCapability for StoreArtifactsPort {
     fn patched_content(
         &self,
         artifact_id: &str,
-        find: Option<&str>,
-        replace: Option<&str>,
+        edits: &[(&str, &str)],
         append: Option<&str>,
     ) -> Option<String> {
-        let current = self.latest(artifact_id).ok()?.content;
-        apply_patch(&current, find, replace, append).ok()
+        apply_patch(&self.latest(artifact_id).ok()?.content, edits, append).ok()
     }
 }
 
@@ -249,35 +325,32 @@ fn saved_artifact(record: ArtifactRecord) -> SavedArtifact {
 
 fn apply_patch(
     current: &str,
-    find: Option<&str>,
-    replace: Option<&str>,
+    edits: &[(&str, &str)],
     append: Option<&str>,
 ) -> Result<String, ArtifactToolError> {
-    let has_find = find.is_some();
-    let has_append = append.is_some_and(|text| !text.is_empty());
-    if !has_find && !has_append {
-        return Err(ArtifactToolError::InvalidParams(
-            "sage_patch_artifact requires either 'find'+'replace' or non-empty 'append'".into(),
+    let invalid = |msg: &str| ArtifactToolError::InvalidParams(msg.into());
+    if edits.len() > MAX_PATCH_EDITS {
+        return Err(ArtifactToolError::Capacity(format!(
+            "sage_patch_artifact accepts at most {MAX_PATCH_EDITS} edits"
+        )));
+    }
+    let extra = append.filter(|t| !t.is_empty());
+    if edits.is_empty() && extra.is_none() {
+        return Err(invalid(
+            "sage_patch_artifact requires 'edits', 'find'+'replace', or non-empty 'append'",
         ));
     }
     let mut content = current.to_owned();
-    if let Some(needle) = find {
+    for &(needle, replacement) in edits {
         if needle.is_empty() {
-            return Err(ArtifactToolError::InvalidParams(
-                "'find' must not be empty".into(),
-            ));
+            return Err(invalid("'find' must not be empty"));
         }
-        let replacement = replace.ok_or_else(|| {
-            ArtifactToolError::InvalidParams("'replace' is required when 'find' is provided".into())
-        })?;
         let pos = content.find(needle).ok_or_else(|| {
-            ArtifactToolError::InvalidParams(
-                "exact 'find' text was not found in the latest artifact version".into(),
-            )
+            invalid("exact 'find' text was not found in the latest artifact version")
         })?;
         content.replace_range(pos..pos + needle.len(), replacement);
     }
-    if let Some(extra) = append.filter(|text| !text.is_empty()) {
+    if let Some(extra) = extra {
         if !content.is_empty() && !content.ends_with('\n') && !extra.starts_with('\n') {
             content.push('\n');
         }

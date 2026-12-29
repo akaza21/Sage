@@ -13,7 +13,8 @@ use crate::agent::chat_pane::selectable_md::{
 };
 use crate::mermaid::viewers::{ArtifactFile, ArtifactViewerKind};
 use crate::mermaid::{
-    MarkdownSegment, needs_segments, render_diagram_canvas, split_mermaid_blocks,
+    DiagramCanvasOptions, MarkdownSegment, needs_segments, render_diagram_canvas,
+    render_diagram_canvas_with_options, split_mermaid_blocks,
 };
 use crate::state::WorkbenchState;
 use crate::theme::{SagePalette, ui_px};
@@ -49,6 +50,18 @@ pub(super) fn render_artifact_body(
     let viewer_kind = resolve_viewer_kind(sel.kind, sel.lang.as_str());
     let content = if is_widget {
         crate::widgets::render_widget_artifact(&sel.id, current, state, p)
+    } else if matches!(
+        viewer_kind,
+        ArtifactViewerKind::Mermaid | ArtifactViewerKind::Svg
+    ) {
+        let opts = DiagramCanvasOptions::artifact_pane(
+            format!("rp-art-v-{}", sel.id),
+            current,
+            viewer_kind == ArtifactViewerKind::Svg,
+            &sel.title,
+        )
+        .with_fill_pane_height();
+        render_diagram_canvas_with_options(opts, state, p)
     } else if viewer_kind != ArtifactViewerKind::Markdown {
         let file = ArtifactFile {
             id: format!("rp-art-v-{}", sel.id),

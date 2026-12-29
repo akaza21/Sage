@@ -163,6 +163,10 @@ impl AdmittedPiBinding {
                 let mut env = inherited_environment();
                 if artifact_tools {
                     set_variable(&mut env, "SAGE_ARTIFACT_TOOLS", "1");
+                    if let Ok(schema) = serde_json::to_string(&sage_acp_core::artifact_mcp_tools())
+                    {
+                        set_variable(&mut env, "SAGE_ARTIFACT_TOOLS_SCHEMA", &schema);
+                    }
                 }
                 if agents_tools {
                     set_variable(&mut env, "SAGE_AGENTS_TOOLS", "1");

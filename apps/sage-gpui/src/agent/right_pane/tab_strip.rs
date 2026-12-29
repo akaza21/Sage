@@ -46,7 +46,7 @@ fn dot(color: Hsla) -> Div {
     dot.flex_shrink_0().bg(color)
 }
 
-fn scroll_tabs(scroll: &ScrollHandle, event: &ScrollEvent, cx: &mut App) {
+pub(super) fn scroll_tabs(scroll: &ScrollHandle, event: &ScrollEvent, cx: &mut App) {
     let max_x = scroll.max_offset().x;
     if max_x <= px(0.0) {
         return;

@@ -15,7 +15,7 @@ mod artifact_render;
 mod artifact_store;
 pub(super) mod artifact_sync;
 mod artifact_toolbar;
-mod artifact_writing;
+pub(super) mod artifact_writing;
 mod artifacts;
 mod browser_tab_hover;
 mod browser_tabs;

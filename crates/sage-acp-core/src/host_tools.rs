@@ -44,8 +44,7 @@ pub trait ArtifactCapability: Send + Sync {
     fn patched_content(
         &self,
         _artifact_id: &str,
-        _find: Option<&str>,
-        _replace: Option<&str>,
+        _edits: &[(&str, &str)],
         _append: Option<&str>,
     ) -> Option<String> {
         None

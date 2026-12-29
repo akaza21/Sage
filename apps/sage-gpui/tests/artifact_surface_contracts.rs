@@ -8,9 +8,9 @@ use std::sync::Arc;
 use artifact_pane::*;
 use chat_turns::{loaded, turn};
 use gpui::{
-    AppContext as _, Context, IntoElement, Modifiers, MouseButton, ParentElement as _, Pixels,
-    Point, Render, ScrollDelta, ScrollEvent, Styled as _, TestAppContext, VisualTestContext,
-    Window, point, px,
+    AppContext as _, Context, Entity, IntoElement, Modifiers, MouseButton, ParentElement as _,
+    Pixels, Point, Render, ScrollDelta, ScrollEvent, Styled as _, TestAppContext,
+    VisualTestContext, Window, div, point, px,
 };
 use gpui_component::text::TextViewState;
 use gpui_component::{Root, h_flex};
@@ -37,6 +37,9 @@ use sage_gpui::agent::selectable_md::{
     scope_container,
 };
 use sage_gpui::mermaid::viewers::EphemeralHtmlServer;
+use sage_gpui::mermaid::{
+    DiagramCanvasOptions, release_all_viewport_rasters, render_diagram_canvas_with_options,
+};
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::state::{EditorTabKind, LoadedChat, RightPaneLens, WorkbenchState};
 use sage_test_support::TestTempDir;
@@ -109,7 +112,7 @@ fn text_is_selected_in_the_chat_or_in_the_artifact_never_in_both(cx: &mut TestAp
 
 #[test]
 fn a_revision_request_carries_the_edit_and_the_comments() {
-    assert!(compose_revision_prompt("Doc", "Doc", "same", "same", &[]).is_none());
+    assert!(compose_revision_prompt(Some("doc-1"), "Doc", "Doc", 2, "same", "same", &[]).is_none());
     let comment = |id, side, line, quote: &str| ArtifactComment {
         id,
         side,
@@ -121,15 +124,31 @@ fn a_revision_request_carries_the_edit_and_the_comments() {
         comment(1, CommentSide::New, 2, "new"),
         comment(2, CommentSide::Old, 2, "old line"),
     ];
-    let prompt = compose_revision_prompt("Doc", "Doc", "a\nold line\n", "a\nnew\n", &comments);
-    let prompt = prompt.unwrap();
+    let prompt = compose_revision_prompt(
+        Some("doc-1"),
+        "Doc",
+        "Doc",
+        2,
+        "a\nold line\n",
+        "a\nnew\n",
+        &comments,
+    )
+    .unwrap();
     for part in [
+        "artifact_id=\"doc-1\"",
+        "v2",
+        "sage_patch_artifact",
+        "Do NOT create a new artifact",
         "```diff",
         "[L2] `new` — comment 1",
         "[Removed L2] `old line` — comment 2",
     ] {
         assert!(prompt.contains(part), "{part} in {prompt}");
     }
+    let unsaved =
+        compose_revision_prompt(None, "Flowchart", "Diagram", 1, "a\n", "b\n", &[]).unwrap();
+    assert!(!unsaved.contains("artifact_id="), "{unsaved}");
+    assert!(!unsaved.contains("sage_patch_artifact"), "{unsaved}");
 }
 
 #[test]
@@ -380,6 +399,8 @@ fn the_catalog_lists_documents_once_in_order_and_no_source_code() {
         origin: ArtifactOrigin::Db,
         origin_turn: None,
         origin_anchor: None,
+        has_explicit_title: true,
+        history: Vec::new(),
     };
     let older = extract_older_turn_artifacts(&[older], &[], 256);
     let merged = merge_chat_artifacts(&[promoted], Some(&loaded), &[], &older);
@@ -390,6 +411,108 @@ fn the_catalog_lists_documents_once_in_order_and_no_source_code() {
     assert_eq!(diagram.origin_anchor.as_deref(), Some("item-1-0-mmd-0"));
     assert_eq!(readme.title, "README.md");
     assert_eq!(readme.origin_turn, Some(("turn-2".into(), 3)));
+
+    // Explicit same-title diagrams coalesce across turns; unnamed fallback titles stay separate;
+    // saved DB artifacts never drop a chat diagram with different content.
+    let page2 = empty_page(&saved);
+    let t1 = finished_turn(
+        &page2,
+        1,
+        vec![answer(
+            "## Auth Flow\n```mermaid\nflowchart LR\nA --> B\n```",
+        )],
+    );
+    let t2 = finished_turn(
+        &page2,
+        2,
+        vec![answer(
+            "## Auth Flow\n```mermaid\nflowchart LR\nA --> B --> C\n```",
+        )],
+    );
+    let coalesced = merge_chat_artifacts(
+        &[],
+        Some(&chat_turns::loaded(page2, vec![t2, t1])),
+        &[],
+        &[],
+    );
+    assert_eq!(coalesced.len(), 1);
+    assert_eq!(coalesced[0].title, "Auth Flow");
+    assert!(!coalesced[0].title.contains("Turn "));
+    assert_eq!((coalesced[0].version, coalesced[0].version_count), (2, 2));
+    assert_eq!(coalesced[0].history.len(), 2);
+
+    let page3 = empty_page(&saved);
+    let u1 = finished_turn(
+        &page3,
+        1,
+        vec![answer("```mermaid\nflowchart LR\nLogin --> Session\n```")],
+    );
+    let u2 = finished_turn(
+        &page3,
+        2,
+        vec![answer("```mermaid\nflowchart LR\nCart --> Invoice\n```")],
+    );
+    let saved_flow = ChatArtifact {
+        id: "saved-flow".into(),
+        title: "Flowchart".into(),
+        kind: "Mermaid",
+        lang: "mermaid".into(),
+        markdown: "flowchart LR\nSaved --> Only".into(),
+        version: 1,
+        version_count: 1,
+        summary: None,
+        from_db: true,
+        origin: ArtifactOrigin::Db,
+        origin_turn: None,
+        origin_anchor: None,
+        has_explicit_title: true,
+        history: Vec::new(),
+    };
+    let unheaded = merge_chat_artifacts(
+        &[saved_flow],
+        Some(&chat_turns::loaded(page3, vec![u2, u1])),
+        &[],
+        &[],
+    );
+    assert_eq!(
+        unheaded.len(),
+        3,
+        "saved + 2 unrelated unnamed flowcharts must all remain"
+    );
+
+    let page4 = empty_page(&saved);
+    let sg1 = finished_turn(
+        &page4,
+        1,
+        vec![answer(
+            "```mermaid\nflowchart LR\nsubgraph Backend\nLogin --> Token\nend\n```",
+        )],
+    );
+    let sg2 = finished_turn(
+        &page4,
+        2,
+        vec![answer(
+            "```mermaid\nflowchart LR\nsubgraph Backend\nInvoice --> Ledger\nend\n```",
+        )],
+    );
+    let ext = |body: &str| ItemContent::ExtensionMessage {
+        label: SafeText::new("label", "review").unwrap(),
+        text: SafeText::new("text", body).unwrap(),
+        details: None,
+    };
+    let ex1 = finished_turn(&page4, 3, vec![ext("First review note")]);
+    let ex2 = finished_turn(&page4, 4, vec![ext("Second review note")]);
+    let non_explicit = merge_chat_artifacts(
+        &[],
+        Some(&chat_turns::loaded(page4, vec![ex2, ex1, sg2, sg1])),
+        &[],
+        &[],
+    );
+    assert_eq!(
+        non_explicit.len(),
+        4,
+        "shared subgraph names and extension labels must not coalesce"
+    );
 }
 
 #[gpui::test]
@@ -684,6 +807,15 @@ fn an_artifact_shows_while_the_agent_writes_it_until_it_is_saved_or_refused(
         vec![notice(&saved.chat, writing("call-2", Some("page"), "new"))],
     );
     assert!(shown(vcx, WRITING), "a new version of the open artifact");
+    state.read_with(vcx, |state, _| {
+        let live = state
+            .active_chat_artifact_catalog()
+            .into_iter()
+            .find(|a| a.id == "page")
+            .unwrap();
+        assert_eq!((live.version, live.version_count), (2, 2));
+        assert!(matches!(live.origin, ArtifactOrigin::Writing { .. }));
+    });
     send(vcx, vec![notice(&saved.chat, ArtifactChange::Refused)]);
     assert!(shown(vcx, "rp-artifact-active-page") && !shown(vcx, WRITING));
 
@@ -777,4 +909,153 @@ fn the_reader_keeps_the_place_when_the_artifact_is_saved(cx: &mut TestAppContext
     open_artifact(vcx, &state, "plan");
     open_artifact(vcx, &state, "guide");
     assert!(below_end(vcx) > scrolled, "opened again from its start");
+}
+
+struct RightPaneArtifactDiagram(Entity<WorkbenchState>, String);
+
+impl Render for RightPaneArtifactDiagram {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = self.0.read(cx).palette();
+        let opts = DiagramCanvasOptions::artifact_pane("rp-art-v-wide", &self.1, false, "Wide")
+            .with_fill_pane_height();
+        div()
+            .w(px(620.))
+            .h(px(900.))
+            .child(render_diagram_canvas_with_options(
+                opts,
+                self.0.clone(),
+                &palette,
+            ))
+    }
+}
+
+#[gpui::test]
+fn right_pane_wide_diagram_fills_stage_at_readable_scale(cx: &mut TestAppContext) {
+    cx.background_executor.allow_parking();
+    cx.update(gpui_component::init);
+    let folder = TestTempDir::new("sage-rp-diagram-autofit");
+    let runtime = BackendRuntime::open_in(folder.join("profile")).unwrap();
+    let state = cx.new(|_| WorkbenchState::new(runtime));
+    let small = "flowchart LR\nN0[Service 0] --> N1[Service 1]\n".to_owned();
+    let wide = (0..10).fold("flowchart LR\n".to_owned(), |s, n| {
+        format!("{s}N{n}[Service {n}] --> N{}[Service {}]\n", n + 1, n + 1)
+    });
+    let (view, vcx) =
+        cx.add_window_view(move |_, _| RightPaneArtifactDiagram(state, small.clone()));
+    let pump = |vcx: &mut VisualTestContext, count: usize| {
+        for _ in 0..count {
+            vcx.run_until_parked();
+            vcx.update(|window, cx| {
+                window.refresh();
+                window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+            });
+        }
+    };
+    // Stream starts small (fitted) without user zoom, then grows wide: must recompute legible 100% open view.
+    pump(vcx, 6);
+    view.update(vcx, |v, cx| {
+        v.1 = wide;
+        cx.notify();
+    });
+    pump(vcx, 8);
+    let stage = vcx.debug_bounds("rp-art-v-wide-stage").unwrap();
+    let img = vcx.debug_bounds("rp-art-v-wide-stage-img").unwrap();
+    assert!(
+        f32::from(stage.size.height) >= 180.0,
+        "stage squashed: {stage:?}"
+    );
+    assert!(
+        f32::from(img.size.width) >= f32::from(stage.size.width) * 0.9,
+        "grew squashed instead of recomputing open view: {img:?}"
+    );
+    let fit = vcx.debug_bounds("rp-art-v-wide-zfit").unwrap().center();
+    vcx.simulate_click(fit, Modifiers::none());
+    pump(vcx, 3);
+    let fitted_w = f32::from(
+        vcx.debug_bounds("rp-art-v-wide-stage-img")
+            .unwrap()
+            .size
+            .width,
+    );
+    view.update(vcx, |v, cx| {
+        v.1.push_str("N10 --> N11[Audit]\n");
+        cx.notify();
+    });
+    pump(vcx, 6);
+    let after_w = f32::from(
+        vcx.debug_bounds("rp-art-v-wide-stage-img")
+            .unwrap()
+            .size
+            .width,
+    );
+    assert!(
+        (after_w - fitted_w).abs() < 40.0,
+        "zoom reset after version update: {fitted_w} -> {after_w}"
+    );
+    vcx.update(|window, cx| {
+        release_all_viewport_rasters(cx);
+        window.remove_window();
+    });
+}
+
+#[gpui::test]
+fn artifact_tab_strip_keeps_order_and_scrolls_selected_tab_into_view(cx: &mut TestAppContext) {
+    let saved = ProjectWithChat::new();
+    const TABS: [(&str, &str); 6] = [
+        (
+            "alpha-architecture-guide",
+            "rp-art-pick-alpha-architecture-guide",
+        ),
+        (
+            "beta-rollout-checklist",
+            "rp-art-pick-beta-rollout-checklist",
+        ),
+        ("gamma-latency-metrics", "rp-art-pick-gamma-latency-metrics"),
+        ("delta-security-review", "rp-art-pick-delta-security-review"),
+        ("epsilon-release-spec", "rp-art-pick-epsilon-release-spec"),
+        ("zeta-migration-plan", "rp-art-pick-zeta-migration-plan"),
+    ];
+    for (id, _) in TABS {
+        save_artifact(&saved, id, ArtifactKind::Markdown, &format!("# {id}\n"));
+    }
+    let (state, vcx) = open_artifacts_pane(cx, saved.runtime.clone(), &saved);
+    let order = |vcx: &mut VisualTestContext| {
+        let mut xs: Vec<_> = TABS
+            .iter()
+            .map(|&(id, sel)| (id, sel, vcx.debug_bounds(sel).unwrap().left()))
+            .collect();
+        xs.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap());
+        xs.into_iter()
+            .map(|(id, sel, _)| (id, sel))
+            .collect::<Vec<_>>()
+    };
+    open_artifact(vcx, &state, TABS[0].0);
+    let initial = order(vcx);
+    open_artifact(vcx, &state, initial[0].0);
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    let strip = vcx.debug_bounds("rp-art-tabs-scroll").unwrap();
+    let last_bounds = vcx.debug_bounds(initial[5].1).unwrap();
+    assert!(
+        last_bounds.right() > strip.right(),
+        "strip must overflow to test reveal: last={last_bounds:?} strip={strip:?}"
+    );
+    for (pick, sel) in [initial[5], initial[3], initial[0]] {
+        open_artifact(vcx, &state, pick);
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        assert_eq!(
+            order(vcx),
+            initial,
+            "tab order changed after selecting {pick}"
+        );
+        let strip = vcx.debug_bounds("rp-art-tabs-scroll").unwrap();
+        let tab = vcx.debug_bounds(sel).unwrap();
+        assert!(
+            tab.left() >= strip.left() - px(1.) && tab.right() <= strip.right() + px(1.),
+            "selected tab {pick} clipped outside strip: tab={tab:?} strip={strip:?}"
+        );
+    }
+    click(vcx, initial[1].1);
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert_eq!(order(vcx), initial, "tab order changed after clicking tab");
 }

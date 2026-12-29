@@ -6,7 +6,8 @@ use gpui::{
 use gpui_component::IconName;
 use gpui_kit_assets::IconName as AssetIcon;
 
-use super::overview_parts::{counted_section, link_row, row_label};
+use super::overview_parts::{count_pill, counted_section, link_row, row_label};
+use crate::file_icons::render_file_icon;
 use crate::state::{PendingArtifactFocus, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::{picks, tinted_icon};
@@ -14,8 +15,12 @@ use crate::ui::{picks, tinted_icon};
 /// One Overview `Artifacts` row pointing to a real artifact in the right pane.
 #[derive(PartialEq)]
 pub(super) struct OverviewArtifactRow {
-    pub label: String,
     pub artifact_id: String,
+    pub title: String,
+    pub icon: AssetIcon,
+    pub workspace_path: Option<String>,
+    pub badge: Option<(String, bool)>,
+    pub unresolved: usize,
 }
 
 pub(super) fn render_artifacts_section(
@@ -24,22 +29,41 @@ pub(super) fn render_artifacts_section(
     total_count: usize,
     palette: SagePalette,
 ) -> Option<impl IntoElement + use<>> {
+    let pill = |text: String, accent: bool| {
+        let p = count_pill(text, palette).flex_shrink_0();
+        if accent {
+            p.bg(palette.accent_surface).text_color(palette.accent_text)
+        } else {
+            p
+        }
+    };
+    let open = |focus: PendingArtifactFocus| {
+        picks(state, move |s, _, cx| {
+            s.open_artifact_in_right_pane(Some(focus.clone()), cx)
+        })
+    };
     let rows = artifacts.iter().enumerate().map(|(idx, row)| {
-        let artifact_id = row.artifact_id.clone();
-        link_row(format!("ov-art-{idx}"), row.label.clone(), 25.0, palette)
-            .on_click(picks(state, move |state, _, cx| {
-                let artifact = PendingArtifactFocus::Id(artifact_id.clone());
-                state.open_artifact_in_right_pane(Some(artifact), cx);
-            }))
-            .child(tinted_icon(IconName::File, 12.5, palette.text_muted))
-            .child(row_label(row.label.clone(), palette))
+        let live = row.badge.as_ref().is_some_and(|(_, l)| *l);
+        let tint = if live {
+            palette.accent_text
+        } else {
+            palette.text_muted
+        };
+        let icon = row.workspace_path.as_deref().map_or_else(
+            || tinted_icon(row.icon, 12.5, tint).into_any_element(),
+            |path| render_file_icon(path, 12.5, &palette),
+        );
+        link_row(format!("ov-art-{idx}"), row.title.clone(), 25.0, palette)
+            .on_click(open(PendingArtifactFocus::Id(row.artifact_id.clone())))
+            .child(icon)
+            .child(row_label(row.title.clone(), palette))
+            .children((row.unresolved > 0).then(|| pill(row.unresolved.to_string(), true)))
+            .children(row.badge.as_ref().map(|(t, a)| pill(t.clone(), *a)))
     });
     let all = (total_count > artifacts.len()).then(|| {
         let label = format!("Browse all {total_count}");
         link_row("ov-art-all", label.clone(), 25.0, palette)
-            .on_click(picks(state, |state, _, cx| {
-                state.open_artifact_in_right_pane(Some(PendingArtifactFocus::All), cx);
-            }))
+            .on_click(open(PendingArtifactFocus::All))
             .child(tinted_icon(
                 AssetIcon::LayoutDashboard,
                 12.5,
@@ -55,19 +79,16 @@ pub(super) fn render_referenced_threads_section(
     threads: &[(String, String, String)],
     palette: SagePalette,
 ) -> Option<impl IntoElement + use<>> {
-    let rows = threads.iter().enumerate().map(|(idx, thread)| {
-        let (project_id, chat_id, title) = thread.clone();
+    let rows = threads.iter().enumerate().map(|(idx, (pid, cid, title))| {
+        let (project_id, chat_id) = (pid.clone(), cid.clone());
+        let icon = tinted_icon(AssetIcon::MessageSquare, 12.5, palette.text_muted);
         link_row(format!("ov-ref-{idx}"), title.clone(), 25.0, palette)
             .gap(px(7.0))
-            .on_click(picks(state, move |state, _, cx| {
-                state.jump_to_referenced_thread(&project_id, chat_id.clone(), cx);
+            .on_click(picks(state, move |s, _, cx| {
+                s.jump_to_referenced_thread(&project_id, chat_id.clone(), cx)
             }))
-            .child(tinted_icon(
-                AssetIcon::MessageSquare,
-                12.5,
-                palette.text_muted,
-            ))
-            .child(row_label(title, palette))
+            .child(icon)
+            .child(row_label(title.clone(), palette))
             .child(tinted_icon(IconName::ChevronRight, 11.0, palette.text_dim))
     });
     counted_section("Referenced Threads", threads.len(), rows, palette)

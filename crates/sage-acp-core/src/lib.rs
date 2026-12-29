@@ -84,8 +84,9 @@ pub use adapter::{
 
 pub use admission::Admission;
 pub use artifacts::{
-    ARTIFACT_MCP_FRAME_BYTES, ArtifactStreamTracker, artifact_mcp_tools,
-    canonical_artifact_tool_name, is_artifact_tool,
+    ARTIFACT_MCP_FRAME_BYTES, ARTIFACT_SERVER_INSTRUCTIONS, ArtifactStreamTracker,
+    artifact_mcp_tools, artifact_slug, canonical_artifact_tool_name, is_artifact_tool,
+    normalize_artifact_title,
 };
 pub use attached_files::{
     AttachedFile, attached_file_part, split_attached_files, without_attached_content,

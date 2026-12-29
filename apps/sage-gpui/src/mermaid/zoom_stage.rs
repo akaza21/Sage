@@ -14,7 +14,7 @@ use super::hit_index::{DiagramHitIndex, should_show_hover_callout};
 use super::normalize::STAGE_PAD_PX;
 use super::stage_callout::render_hover_callout;
 use super::stage_overlay::render_stage_overlay;
-use super::zoom_pan::{ZOOM_STEP, ZoomPanState, artifact_stage_height};
+use super::zoom_pan::{ZOOM_STEP, ZoomPanState, artifact_stage_height, compute_artifact_open_view};
 use crate::popover::{BoundsCell, bounds_tracker};
 use crate::theme::{SagePalette, ui_px};
 use crate::ui::picks;
@@ -43,6 +43,7 @@ pub struct ZoomStageState {
     just_focused: bool,
     hover: Option<StageHover>,
     shown: Option<DiagramId>,
+    user_moved: bool,
 }
 
 impl ZoomStageState {
@@ -62,8 +63,11 @@ impl ZoomStageState {
         self.forget_pointer();
     }
 
-    pub(super) fn show(&mut self, diagram: DiagramId) {
+    pub(super) fn show(&mut self, diagram: DiagramId, content: (f32, f32), stage: (f32, f32)) {
         if self.shown.replace(diagram) != Some(diagram) {
+            if !self.user_moved {
+                self.viewport = compute_artifact_open_view(content.0, content.1, stage.0, stage.1);
+            }
             self.forget_pointer();
         }
     }
@@ -81,6 +85,7 @@ impl ZoomStageState {
     }
 
     fn step(&mut self, change: impl FnOnce(&mut ZoomPanState), cx: &mut Context<Self>) {
+        self.user_moved = true;
         change(&mut self.viewport);
         let StageRoom {
             content,
@@ -129,6 +134,7 @@ impl ZoomStageState {
         let content = self.room.get().content;
         self.viewport.update_drag(pointer, content, stage);
         if self.viewport.has_drag_moved() {
+            self.user_moved = true;
             let hovered = self.hover.take().is_some();
             if !self.viewport.fit_mode || !had_moved || hovered {
                 cx.notify();
@@ -326,6 +332,7 @@ pub fn render_zoom_stage(
                 let (content, max_height) = (room.content, room.max_height);
                 let view = &mut stage.viewport;
                 if view.apply_stage_scroll(event, bounds, content, size, shown_scale, max_height) {
+                    stage.user_moved = true;
                     stage.forget_pointer();
                     cx.notify();
                     cx.stop_propagation();

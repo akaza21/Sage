@@ -36,6 +36,7 @@ pub struct DiagramCanvasOptions {
     pub(super) source: String,
     pub(super) is_raw_svg: bool,
     pub(super) frameless: bool,
+    pub(super) fill_pane_height: bool,
     pub(super) stem: String,
     pub(super) scrolls_in: Option<(SelectionScope, ScrollHandle)>,
 }
@@ -64,9 +65,15 @@ impl DiagramCanvasOptions {
             source: source.to_owned(),
             is_raw_svg,
             frameless: false,
+            fill_pane_height: false,
             stem: stem.to_owned(),
             scrolls_in: None,
         }
+    }
+
+    pub fn with_fill_pane_height(mut self) -> Self {
+        self.fill_pane_height = true;
+        self
     }
 
     pub(super) fn max_height(&self) -> f32 {

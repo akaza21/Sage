@@ -1,23 +1,49 @@
 use gpui::{
-    AnyElement, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, Role,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, div, prelude::*, px,
+    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
-use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Icon, StyledExt as _, v_flex};
+use gpui_component::{StyledExt as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::file_icons::render_file_icon;
-use crate::popover::popover_menu_row_shell;
 use crate::theme::{SagePalette, ui_px};
-use crate::ui::words;
+use crate::ui::{KeyboardStop as _, Named as _, tinted_icon, words};
 
 use super::AgentRightPane;
 use super::artifact_model::{ArtifactOrigin, artifact_kind_icon};
+use super::artifact_toolbar::artifact_pane_width;
 use super::artifacts::ChatArtifact;
 use super::popovers::pill_badge;
+use super::tab_strip::scroll_tabs;
 
 const MAX_LISTED: usize = 12;
-const MAX_HEIGHT: f32 = 204.0;
+
+pub(super) fn artifact_row_icon(
+    art: &ChatArtifact,
+    size: f32,
+    active: bool,
+    p: &SagePalette,
+) -> AnyElement {
+    if let ArtifactOrigin::WorkspaceFile { resource, .. } = &art.origin {
+        return render_file_icon(&resource.relative_path, size, p);
+    }
+    let color = if active || matches!(art.origin, ArtifactOrigin::Writing { .. }) {
+        p.accent_text
+    } else {
+        p.text_muted
+    };
+    tinted_icon(artifact_kind_icon(art.kind, &art.lang), size, color).into_any_element()
+}
+
+pub(super) fn artifact_badge(art: &ChatArtifact, p: &SagePalette) -> Option<Div> {
+    let (label, live) = art.badge_label()?;
+    let pill = pill_badge(label, p);
+    Some(if live {
+        pill
+    } else {
+        pill.bg(p.card).text_color(p.text_muted)
+    })
+}
 
 pub(super) fn render_artifact_list(
     pane: &AgentRightPane,
@@ -30,69 +56,124 @@ pub(super) fn render_artifact_list(
     if artifacts.len() < 2 {
         return None;
     }
-    let listed = artifacts
+    let count = artifacts.len();
+    let listed: Vec<&ChatArtifact> = artifacts
         .iter()
         .enumerate()
         .filter(|(at, a)| *at < MAX_LISTED || a.id == selected_id)
-        .map(|(_, artifact)| {
-            artifact_row(pane, artifact, artifact.id == selected_id, chat_id, p, cx)
-        });
-    let list = v_flex()
-        .id("rp-art-list")
-        .debug_selector(|| "rp-art-list".into())
-        .w_full()
-        .max_h(px(MAX_HEIGHT))
-        .px(px(14.0))
-        .py(px(12.0))
-        .children(listed)
-        .when(artifacts.len() > MAX_LISTED, |list| {
-            list.child(
-                row("rp-art-browse", "Browse all artifacts", false, p)
-                    .on_click(cx.listener(|t, _, _, cx| {
-                        t.artifact_explorer.open = true;
-                        cx.notify();
-                    }))
-                    .child(Icon::new(AssetIcon::LayoutDashboard).size(px(14.0)))
-                    .child(format!("Browse all {}", artifacts.len())),
+        .map(|(_, a)| a)
+        .collect();
+    let active_idx = listed.iter().position(|a| a.id == selected_id);
+    let shown_key = Some((
+        selected_id.to_owned(),
+        listed.len(),
+        artifact_pane_width(pane).round() as i32,
+    ));
+    let mut last = pane.artifact_explorer.last_revealed_tab.borrow_mut();
+    if std::mem::replace(&mut *last, shown_key) != *last
+        && let Some(idx) = active_idx
+    {
+        pane.artifact_explorer.tab_scroll.scroll_to_item(idx);
+    }
+    drop(last);
+    let tabs = listed.into_iter().map(|art| {
+        let selected = art.id == selected_id;
+        let dirty = pane
+            .artifact_editor
+            .draft_for(chat_id, &art.id)
+            .is_some_and(|d| d.is_dirty());
+        let notes = pane.open_comments_on(chat_id, &art.id);
+        let tab = tab_shell(
+            format!("rp-art-pick-{}", art.id),
+            art.title.clone(),
+            selected,
+            p,
+        );
+        opens_artifact(tab, pane, art, cx)
+            .child(artifact_row_icon(art, 13.0, selected, p))
+            .child(
+                div()
+                    .max_w(px(164.0))
+                    .min_w_0()
+                    .truncate()
+                    .child(art.title.clone()),
             )
-        })
-        .overflow_y_scrollbar();
+            .children(artifact_badge(art, p))
+            .children(dirty.then(|| {
+                div()
+                    .size(px(5.0))
+                    .flex_shrink_0()
+                    .rounded_full()
+                    .bg(p.accent)
+            }))
+            .children((notes > 0).then(|| pill_badge(notes.to_string(), p)))
+    });
+    let browse = tab_shell("rp-art-browse", format!("Browse all {count}"), false, p)
+        .on_click(cx.listener(|t, _, _, cx| {
+            t.artifact_explorer.open = true;
+            cx.notify();
+        }))
+        .child(tinted_icon(AssetIcon::LayoutDashboard, 12.5, p.text_muted))
+        .child(words(11.5, p.text_secondary, format!("All ({count})")));
+    let wheel_scroll = pane.artifact_explorer.tab_scroll.clone();
     Some(
-        div()
+        h_flex()
+            .named("rp-art-list")
             .w_full()
+            .h(px(36.0))
             .flex_shrink_0()
+            .px(px(8.0))
+            .gap(px(6.0))
+            .bg(p.subcard)
             .border_b_1()
             .border_color(p.hairline)
-            .child(list),
+            .child(
+                h_flex()
+                    .id("rp-art-tabs-scroll")
+                    .debug_selector(|| "rp-art-tabs-scroll".into())
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .gap(px(4.0))
+                    .overflow_x_scroll()
+                    .track_scroll(&pane.artifact_explorer.tab_scroll)
+                    .on_scroll(move |event, _, cx| scroll_tabs(&wheel_scroll, event, cx))
+                    .children(tabs),
+            )
+            .child(browse),
     )
 }
 
-fn row(
+fn tab_shell(
     id: impl Into<SharedString>,
     name: impl Into<SharedString>,
     selected: bool,
     p: &SagePalette,
 ) -> Stateful<Div> {
-    let (id, focus) = (id.into(), p.accent);
-    popover_menu_row_shell(id.clone(), p)
-        .debug_selector(move || id.to_string())
-        .h(px(36.0))
+    let (hover_bg, hover_fg, clear) = (p.row_hover, p.text_primary, gpui::transparent_black());
+    let (border, bg, fg) = if selected {
+        (p.accent, p.row_selected, p.text_primary)
+    } else {
+        (clear, clear, p.text_secondary)
+    };
+    let tab = h_flex()
+        .named(id)
+        .h(px(26.0))
         .flex_shrink_0()
-        .px(px(10.0))
-        .gap(px(10.0))
-        .rounded(px(8.0))
+        .px(px(8.0))
+        .gap(px(5.0));
+    tab.rounded(px(6.0))
         .border_1()
-        .border_color(gpui::transparent_black())
-        .tab_index(0)
-        .focus_visible(move |row| row.border_color(focus))
-        .role(Role::Button)
-        .aria_label(name)
+        .border_color(border)
+        .bg(bg)
+        .cursor_pointer()
+        .button_stop(name, p)
         .aria_selected(selected)
-        .text_size(ui_px(13.0))
+        .text_size(ui_px(12.0))
         .font_medium()
-        .text_color(p.text_secondary)
-        .when(selected, |row| {
-            row.bg(p.row_selected).text_color(p.text_primary)
+        .text_color(fg)
+        .when(!selected, |t| {
+            t.hover(move |h| h.bg(hover_bg).text_color(hover_fg))
         })
 }
 
@@ -105,7 +186,7 @@ pub(super) fn opens_artifact(
     if let ArtifactOrigin::WorkspaceFile { resource, .. } = &artifact.origin {
         let (file, state) = (resource.clone(), pane.state.clone());
         return row.on_click(move |_, _, cx| {
-            state.update(cx, |s, cx| s.open_file_in_editor(file.clone(), cx));
+            state.update(cx, |s, cx| s.open_file_in_editor(file.clone(), cx))
         });
     }
     let id = artifact.id.clone();
@@ -113,60 +194,4 @@ pub(super) fn opens_artifact(
         t.artifact_explorer.open = false;
         t.select_artifact(id.clone(), cx);
     }))
-}
-
-fn artifact_row(
-    pane: &AgentRightPane,
-    artifact: &ChatArtifact,
-    selected: bool,
-    chat_id: &str,
-    p: &SagePalette,
-    cx: &Context<AgentRightPane>,
-) -> AnyElement {
-    let draft = pane.artifact_editor.draft_for(chat_id, &artifact.id);
-    let dirty = draft.is_some_and(|d| d.is_dirty());
-    let notes = pane.open_comments_on(chat_id, &artifact.id);
-    let row = row(
-        format!("rp-art-pick-{}", artifact.id),
-        artifact.title.clone(),
-        selected,
-        p,
-    );
-    let row = opens_artifact(row, pane, artifact, cx).child(match &artifact.origin {
-        ArtifactOrigin::WorkspaceFile { resource, .. } => {
-            render_file_icon(&resource.relative_path, 14.0, p)
-        }
-        _ => Icon::new(artifact_kind_icon(artifact.kind, &artifact.lang))
-            .size(px(14.0))
-            .flex_shrink_0()
-            .into_any_element(),
-    });
-    let kind = if artifact.version_count >= 2 {
-        format!("{} · v{}", artifact.kind, artifact.version.max(1))
-    } else {
-        artifact.kind.to_owned()
-    };
-    row.child(
-        div()
-            .flex_1()
-            .min_w_0()
-            .truncate()
-            .child(artifact.title.clone()),
-    )
-    .when(dirty, |row| {
-        row.child(
-            div()
-                .size(px(6.0))
-                .flex_shrink_0()
-                .rounded_full()
-                .bg(p.accent),
-        )
-    })
-    .when(notes > 0, |row| row.child(pill_badge(notes.to_string(), p)))
-    .child(
-        words(12.0, p.text_muted, kind)
-            .flex_shrink_0()
-            .font_weight(FontWeight::NORMAL),
-    )
-    .into_any_element()
 }
