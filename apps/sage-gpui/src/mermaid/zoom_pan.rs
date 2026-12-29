@@ -50,12 +50,8 @@ fn open_view(w: f32, h: f32, stage_w: f32, stage_h: f32, min_fit: f32) -> ZoomPa
     }
 }
 
-pub(super) fn artifact_stage_height(display_h: f32, max_stage_h: f32) -> f32 {
-    (display_h + STAGE_PAD_PX * 2.0).clamp(120.0, max_stage_h.max(120.0))
-}
-
-pub(super) fn right_pane_stage_height(display_h: f32, max_stage_h: f32) -> f32 {
-    (display_h + STAGE_PAD_PX * 2.0).clamp(180.0, max_stage_h.max(180.0))
+pub(super) fn stage_height(display_h: f32, (lowest, highest): Pair) -> f32 {
+    (display_h + STAGE_PAD_PX * 2.0).clamp(lowest, highest.max(lowest))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -204,26 +200,28 @@ impl ZoomPanState {
         content: Pair,
         mut stage: Pair,
         fitted_scale: f32,
-        max_stage_h: Option<f32>,
+        heights: Option<Pair>,
     ) -> bool {
         let (dx, dy) = match event.delta {
             ScrollDelta::Lines(by) => (by.x * WHEEL_LINE_PX, by.y * WHEEL_LINE_PX),
             ScrollDelta::Pixels(by) => (by.x.into(), by.y.into()),
         };
         if event.modifiers.control || event.modifiers.platform {
+            let height = |view: &Self| {
+                let shown = content.1 * view.scale(fitted_scale);
+                heights.map_or(stage.1, |heights| stage_height(shown, heights))
+            };
+            let before = height(self);
             let cursor = bounds.map_or((0.0, 0.0), |stage| {
                 let from_center = event.position - stage.center();
-                (from_center.x.into(), from_center.y.into())
+                let from_top = event.position.y - stage.top();
+                (from_center.x.into(), f32::from(from_top) - before * 0.5)
             });
-            let before = (self.fit_mode, self.zoom);
             self.wheel_zoom(dy / WHEEL_LINE_PX, fitted_scale, cursor);
-            if let Some(max_stage_h) = max_stage_h.filter(|_| before != (self.fit_mode, self.zoom))
-            {
-                let next = artifact_stage_height(content.1 * self.zoom, max_stage_h);
-                self.pan_y -= 0.5 * (next - stage.1);
-                stage.1 = next;
-            }
-            self.clamp_pan(content, stage, max_stage_h.is_some());
+            let after = height(self);
+            self.pan_y -= 0.5 * (after - before);
+            stage.1 = after;
+            self.clamp_pan(content, stage, heights.is_some());
             return true;
         }
         let wide = content.0 * self.zoom > stage.0 + 1.0;

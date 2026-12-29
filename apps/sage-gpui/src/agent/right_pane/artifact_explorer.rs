@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::Cell;
 
 use gpui::{
     AnyElement, AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement, IntoElement,
@@ -29,7 +29,7 @@ pub(super) struct ArtifactExplorerState {
     pub(super) group_filter: Option<ArtifactGroup>,
     pub(super) page_limit: usize,
     pub(super) tab_scroll: ScrollHandle,
-    pub(super) last_revealed_tab: RefCell<Option<(String, usize, i32)>>,
+    pub(super) last_revealed_tab: Cell<Option<u64>>,
     pending_clear_search: bool,
 }
 
@@ -43,7 +43,7 @@ impl ArtifactExplorerState {
             group_filter: None,
             page_limit: ARTIFACT_PAGE_SIZE,
             tab_scroll: ScrollHandle::new(),
-            last_revealed_tab: RefCell::new(None),
+            last_revealed_tab: Cell::new(None),
             pending_clear_search: false,
         }
     }
@@ -51,7 +51,7 @@ impl ArtifactExplorerState {
     pub(super) fn reset(&mut self) {
         self.open = false;
         self.show_group(None);
-        self.last_revealed_tab.borrow_mut().take();
+        self.last_revealed_tab.take();
         self.pending_clear_search = true;
     }
 

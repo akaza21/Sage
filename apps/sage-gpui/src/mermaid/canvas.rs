@@ -9,11 +9,11 @@ use gpui_component::{h_flex, v_flex};
 pub use super::canvas_header::DiagramCanvasOptions;
 use super::canvas_header::{DiagramCanvasState, DiagramCard, DiagramMode, HOVER_GUTTER_H};
 use super::card::{DiagramEntryState, cached_diagram};
+use super::chosen_zoom::StagePlace;
 use super::finished::DiagramId;
 use super::highlight::{HScrollHeight, ScrollbarMode, axis_locked_hscroll_box};
 use super::normalize::{
-    BOLD_SMALL_TEXT_SCALE_THRESHOLD, MAX_INLINE_DISPLAY_EDGE, STAGE_PAD_PX,
-    compute_inline_display_size,
+    BOLD_SMALL_TEXT_SCALE_THRESHOLD, MAX_INLINE_DISPLAY_EDGE, compute_inline_display_size,
 };
 use super::raster::{CachedDiagram, DiagramRasterSpec};
 use super::text_overlay::{ViewportImageCrop, render_image_with_optional_overlay};
@@ -21,7 +21,7 @@ use super::viewport_pool::{
     ViewportRasterRequest, compute_artifact_stage_plan, release_viewport_raster,
     viewport_raster_for_stage,
 };
-use super::zoom_pan::{artifact_stage_height, right_pane_stage_height};
+use super::zoom_pan::stage_height;
 use super::zoom_stage::{ZoomStageOptions, ZoomStageState, render_zoom_stage};
 use crate::agent::chat_pane::keep_text_in_place;
 use crate::loading::loading_line;
@@ -44,22 +44,21 @@ fn is_diagram_bounds_visible(bounds: Bounds<Pixels>, viewport: Size<Pixels>) -> 
 const RIGHT_PANE_CHROME_H: f32 = 270.0;
 const RIGHT_PANE_MAX_STAGE_H: f32 = 760.0;
 
-fn stage_max_height(opts: &DiagramCanvasOptions, viewport_h: f32) -> f32 {
+fn stage_heights(opts: &DiagramCanvasOptions, viewport_h: f32) -> (f32, f32) {
     let base = opts.max_height();
     if opts.frameless || !opts.fill_pane_height {
-        base
+        (120.0, base)
     } else {
-        (viewport_h - RIGHT_PANE_CHROME_H).clamp(base, RIGHT_PANE_MAX_STAGE_H)
+        let room = viewport_h - RIGHT_PANE_CHROME_H;
+        (180.0, room.clamp(base, RIGHT_PANE_MAX_STAGE_H))
     }
 }
 
 fn shown_height(opts: &DiagramCanvasOptions, w: f32, h: f32, viewport_h: f32) -> f32 {
     if opts.frameless {
         compute_inline_display_size(w, h).1 + HOVER_GUTTER_H
-    } else if opts.fill_pane_height {
-        right_pane_stage_height(h, stage_max_height(opts, viewport_h))
     } else {
-        artifact_stage_height(h, stage_max_height(opts, viewport_h))
+        stage_height(h, stage_heights(opts, viewport_h))
     }
 }
 
@@ -88,8 +87,14 @@ impl RenderOnce for DiagramCanvasView {
                 picture_in_view: None,
             }
         });
+        let place = StagePlace {
+            chat: self.state.read(cx).active_chat_id.clone(),
+            stage: id.clone(),
+        };
+        let chat = place.chat.as_deref().unwrap_or_default();
+        let stage_key = SharedString::from(format!("dc-stage-{chat}-{id}"));
         let stage =
-            window.use_keyed_state(keyed("stage"), cx, |_, _| ZoomStageState::natural_100());
+            window.use_keyed_state(stage_key, cx, |_, cx| ZoomStageState::kept_at(place, cx));
         let (mode, menu_open, bounds) = {
             let canvas = canvas.read(cx);
             (canvas.mode, canvas.menu_open, canvas.bounds.get())
@@ -288,27 +293,18 @@ impl DiagramCard<'_> {
         cx: &mut App,
     ) -> AnyElement {
         let (opts, id, dark) = (self.opts, &self.opts.id, self.palette.is_dark);
-        let max_height = stage_max_height(opts, f32::from(window.viewport_size().height));
+        let heights = stage_heights(opts, f32::from(window.viewport_size().height));
         let shown = DiagramId::of(&opts.source, opts.is_raw_svg, dark);
         let size = (drawn.width, drawn.height);
         let (viewport, discrete_click, stage_w) = stage.update(cx, |stage, _| {
-            let stage_w = stage
-                .bounds
-                .get()
-                .map_or(width.max(480.0 + STAGE_PAD_PX * 2.0), |bounds| {
-                    f32::from(bounds.size.width).max(184.0)
-                });
-            stage.show(shown, size, (stage_w, max_height));
+            let known = stage.bounds.get();
+            let stage_w = known.map_or(width, |bounds| f32::from(bounds.size.width));
+            let stage_w = stage_w.max(184.0);
+            stage.show(shown, size, stage_w, heights);
             (stage.viewport, stage.take_step(), stage_w)
         });
-        let (spec, plan) = compute_artifact_stage_plan(
-            viewport,
-            stage_w,
-            max_height,
-            size,
-            self.spec.scale_factor,
-            opts.fill_pane_height,
-        );
+        let (spec, plan) =
+            compute_artifact_stage_plan(viewport, stage_w, heights, size, self.spec.scale_factor);
         let redrawn = stage.downgrade();
         let shown = viewport_raster_for_stage(
             ViewportRasterRequest {
@@ -343,7 +339,7 @@ impl DiagramCard<'_> {
         let options = ZoomStageOptions {
             id: id.clone(),
             height: Some(spec.stage_h),
-            max_height: Some(max_height),
+            heights: Some(heights),
             base_size: (shown.width.max(1.0), shown.height.max(1.0)),
             default_viewport: (spec.stage_w, spec.stage_h),
             shown_scale: plan.shown_scale,

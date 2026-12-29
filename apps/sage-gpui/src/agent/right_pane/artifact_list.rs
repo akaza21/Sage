@@ -1,6 +1,8 @@
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, div, prelude::*, px,
+    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, Role, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::{StyledExt as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -57,38 +59,46 @@ pub(super) fn render_artifact_list(
         return None;
     }
     let count = artifacts.len();
-    let listed: Vec<&ChatArtifact> = artifacts
-        .iter()
-        .enumerate()
-        .filter(|(at, a)| *at < MAX_LISTED || a.id == selected_id)
-        .map(|(_, a)| a)
-        .collect();
-    let active_idx = listed.iter().position(|a| a.id == selected_id);
-    let shown_key = Some((
-        selected_id.to_owned(),
-        listed.len(),
-        artifact_pane_width(pane).round() as i32,
-    ));
-    let mut last = pane.artifact_explorer.last_revealed_tab.borrow_mut();
-    if std::mem::replace(&mut *last, shown_key) != *last
-        && let Some(idx) = active_idx
-    {
-        pane.artifact_explorer.tab_scroll.scroll_to_item(idx);
+    let listed = artifacts.iter().enumerate().filter_map(|(at, art)| {
+        let draft = pane.artifact_editor.draft_for(chat_id, &art.id);
+        let is_unsent = draft.is_some_and(|draft| draft.has_feedback());
+        (at < MAX_LISTED || art.id == selected_id || is_unsent).then(|| {
+            let dirty = draft.is_some_and(|draft| draft.is_dirty());
+            (art, dirty, pane.open_comments_on(chat_id, &art.id))
+        })
+    });
+    let listed: Vec<_> = listed.collect();
+    if let Some(active) = listed.iter().position(|(art, ..)| art.id == selected_id) {
+        let mut places = DefaultHasher::new();
+        (count, artifact_pane_width(pane).round() as i32).hash(&mut places);
+        for (art, dirty, notes) in &listed[..=active] {
+            (&art.id, &art.title, art.badge_label(), dirty, notes).hash(&mut places);
+        }
+        let places = Some(places.finish());
+        if pane.artifact_explorer.last_revealed_tab.replace(places) != places {
+            pane.artifact_explorer.tab_scroll.scroll_to_item(active);
+        }
     }
-    drop(last);
-    let tabs = listed.into_iter().map(|art| {
+    let listed = listed.into_iter().enumerate();
+    let tabs = listed.map(|(at, (art, dirty, notes))| {
         let selected = art.id == selected_id;
-        let dirty = pane
-            .artifact_editor
-            .draft_for(chat_id, &art.id)
-            .is_some_and(|d| d.is_dirty());
-        let notes = pane.open_comments_on(chat_id, &art.id);
+        let [held, released] = [(); 2].map(|()| {
+            let scroll = pane.artifact_explorer.tab_scroll.clone();
+            move |window: &mut Window| {
+                scroll.scroll_to_item(at);
+                window.refresh();
+            }
+        });
         let tab = tab_shell(
             format!("rp-art-pick-{}", art.id),
             art.title.clone(),
             selected,
             p,
-        );
+        )
+        .role(Role::Tab)
+        .aria_selected(selected)
+        .on_key_down(move |_, window, _| held(window))
+        .on_key_up(move |_, window, _| released(window));
         opens_artifact(tab, pane, art, cx)
             .child(artifact_row_icon(art, 13.0, selected, p))
             .child(
@@ -130,6 +140,7 @@ pub(super) fn render_artifact_list(
             .child(
                 h_flex()
                     .id("rp-art-tabs-scroll")
+                    .role(Role::TabList)
                     .debug_selector(|| "rp-art-tabs-scroll".into())
                     .flex_1()
                     .min_w_0()
@@ -152,7 +163,7 @@ fn tab_shell(
 ) -> Stateful<Div> {
     let (hover_bg, hover_fg, clear) = (p.row_hover, p.text_primary, gpui::transparent_black());
     let (border, bg, fg) = if selected {
-        (p.accent, p.row_selected, p.text_primary)
+        (p.hairline_strong, p.row_selected, p.text_primary)
     } else {
         (clear, clear, p.text_secondary)
     };
@@ -168,7 +179,6 @@ fn tab_shell(
         .bg(bg)
         .cursor_pointer()
         .button_stop(name, p)
-        .aria_selected(selected)
         .text_size(ui_px(12.0))
         .font_medium()
         .text_color(fg)

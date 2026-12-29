@@ -11,6 +11,16 @@ use sage_resource_monitor::ResourceMonitor;
 use crate::project_with_chat::ProjectWithChat;
 
 pub(crate) fn save_artifact(saved: &ProjectWithChat, id: &str, kind: ArtifactKind, content: &str) {
+    save_artifact_at(saved, id, kind, content, 1000);
+}
+
+pub(crate) fn save_artifact_at(
+    saved: &ProjectWithChat,
+    id: &str,
+    kind: ArtifactKind,
+    content: &str,
+    now_ms: i64,
+) {
     let artifact = CreateArtifactInput {
         id: id.into(),
         project_id: saved.project.id.clone(),
@@ -22,7 +32,7 @@ pub(crate) fn save_artifact(saved: &ProjectWithChat, id: &str, kind: ArtifactKin
         summary: id.into(),
         content: content.into(),
         actionable: false,
-        now_ms: 1000,
+        now_ms,
     };
     saved.runtime.upsert_chat_artifact(&artifact).expect("save");
 }

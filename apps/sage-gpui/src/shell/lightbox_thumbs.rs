@@ -80,7 +80,7 @@ impl LightboxPicture<'_> {
         let options = ZoomStageOptions {
             id: "lb".into(),
             height: None,
-            max_height: None,
+            heights: None,
             base_size: (layout.base_width, layout.base_height),
             default_viewport: self.stage_size,
             shown_scale: layout.effective_scale,

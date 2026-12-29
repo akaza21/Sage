@@ -1515,7 +1515,10 @@ fn a_file_line_or_text_that_was_searched_opens_with_the_keyboard_in_the_file(
     settle(&mut vcx);
     vcx.simulate_input("oth:2:1");
     vcx.simulate_keystrokes("enter");
-    wait_until(&mut vcx, "other.txt opens", |vcx| is_open(vcx, "other.txt"));
+    wait_until(&mut vcx, "other.txt opens", |vcx| {
+        vcx.executor().advance_clock(Duration::from_millis(40));
+        is_open(vcx, "other.txt")
+    });
     settle(&mut vcx);
     vcx.simulate_input("X");
     assert_eq!(read_active_editor_text(&mut vcx), "one\nXtwo\n");
@@ -1524,6 +1527,7 @@ fn a_file_line_or_text_that_was_searched_opens_with_the_keyboard_in_the_file(
     settle(&mut vcx);
     vcx.simulate_keystrokes("enter");
     wait_until(&mut vcx, "the file before opens", |vcx| {
+        vcx.executor().advance_clock(Duration::from_millis(40));
         is_open(vcx, "notes.txt")
     });
     settle(&mut vcx);
