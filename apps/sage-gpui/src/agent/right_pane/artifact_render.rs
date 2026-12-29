@@ -267,16 +267,7 @@ fn render_preview_mode(
     let body = if is_unsaved && sel.kind != "Markdown" {
         render_unsaved_text(pane, sel, p)
     } else {
-        render_artifact_body(
-            sel,
-            &pane.reading.text_id,
-            current,
-            pane.artifact_annotation_marks(&sel.id, cx),
-            media_ctx,
-            pane.state.clone(),
-            on_selection.clone(),
-            p,
-        )
+        render_artifact_body(pane, sel, current, media_ctx, on_selection.clone(), p, cx)
     };
     if is_unsaved {
         let reading = render_reading(pane, body, None, p);

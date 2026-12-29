@@ -36,7 +36,7 @@ impl ArtifactDragPayload {
     }
 }
 
-pub struct ArtifactDragGhost {
+pub(crate) struct ArtifactDragGhost {
     payload: ArtifactDragPayload,
     palette: SagePalette,
 }
@@ -64,7 +64,7 @@ impl Render for ArtifactDragGhost {
     }
 }
 
-pub fn new_artifact_drag_ghost(
+pub(crate) fn new_artifact_drag_ghost(
     payload: &ArtifactDragPayload,
     palette: SagePalette,
     cx: &mut App,

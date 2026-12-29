@@ -131,7 +131,7 @@ impl AgentRightPane {
             let loaded = cx
                 .background_spawn(async move { load_media_image_raw(&rt, &pid, &text).ok() })
                 .await;
-            let _ = cx.update(|cx| match loaded {
+            cx.update(|cx| match loaded {
                 Some((img, _, _)) => {
                     cx.write_to_clipboard(ClipboardItem::new_image(&img));
                     toast(&state, "Copied image to clipboard.", false, cx);

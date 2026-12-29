@@ -53,17 +53,16 @@ fn spatial_box(x: f32, y: f32, w: f32, h: f32, alpha: f32, p: SagePalette) -> gp
         .border_color(p.accent)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn render_spatial_overlay(
-    id: &str,
+    file: &ArtifactFile,
     ctx: &MediaArtifactContext,
     bounds: &BoundsCell,
     draft_state: &Entity<Option<SpatialDraft>>,
     annotate_mode: bool,
-    p: SagePalette,
     window: &Window,
     cx: &App,
 ) -> AnyElement {
+    let (id, p) = (file.id.as_str(), file.palette);
     let parsed = ctx.spatial_notes.iter().filter_map(|n| {
         SpatialAnchor::parse(&n.anchor_kind, n.anchor_json.as_deref()).map(|a| (n, a))
     });

@@ -139,7 +139,7 @@ impl RenderOnce for ImageViewer {
                 .as_ref()
                 .filter(|_| loaded.is_some())
                 .map(|ctx| {
-                    render_spatial_overlay(id, ctx, &bounds_cell, &draft, annotate, p, window, cx)
+                    render_spatial_overlay(file, ctx, &bounds_cell, &draft, annotate, window, cx)
                 });
             let content = div()
                 .relative()

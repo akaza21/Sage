@@ -185,7 +185,7 @@ impl AgentRightPane {
             anchor_x,
             anchor_y,
         };
-        self.open_comment_composer(art, active_version, anchor, None, None, window, cx);
+        self.open_comment_composer(art, active_version, anchor, None, window, cx);
     }
 
     pub(super) fn open_spatial_artifact_comment(
@@ -208,19 +208,19 @@ impl AgentRightPane {
             anchor_x,
             anchor_y,
         };
-        let kind = Some(spatial.kind_str().to_owned());
-        let json = spatial.to_json_string().ok();
-        self.open_comment_composer(art, active_version, anchor, kind, json, window, cx);
+        let spatial_meta = spatial
+            .to_json_string()
+            .ok()
+            .map(|json| (spatial.kind_str().to_owned(), json));
+        self.open_comment_composer(art, active_version, anchor, spatial_meta, window, cx);
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn open_comment_composer(
         &mut self,
         art: &ChatArtifact,
         active_version: u32,
         anchor: TextSelectionAnchor,
-        anchor_kind: Option<String>,
-        anchor_json: Option<String>,
+        spatial_meta: Option<(String, String)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -238,7 +238,7 @@ impl AgentRightPane {
         let closing = saving.clone();
         let callbacks = AnnotationComposerCallbacks {
             on_save: Rc::new(move |anchor, comment, _, cx| {
-                let (kind, json) = (anchor_kind.clone(), anchor_json.clone());
+                let meta = spatial_meta.clone();
                 saving
                     .update(cx, |pane, cx| {
                         pane.save_artifact_comment_with_meta(
@@ -246,8 +246,7 @@ impl AgentRightPane {
                             comment,
                             active_version,
                             from_db,
-                            kind,
-                            json,
+                            meta,
                             cx,
                         )
                     })
@@ -268,15 +267,13 @@ impl AgentRightPane {
         cx.notify();
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn save_artifact_comment_with_meta(
         &mut self,
         anchor: TextSelectionAnchor,
         comment: String,
         version: u32,
         from_db: bool,
-        anchor_kind: Option<String>,
-        anchor_json: Option<String>,
+        spatial_meta: Option<(String, String)>,
         cx: &mut Context<Self>,
     ) -> bool {
         if !self.can_enqueue_annotation_db_op(from_db, cx) {
@@ -286,6 +283,10 @@ impl AgentRightPane {
             .active_db_context(cx)
             .map(|(project, chat, _)| (project, chat))
             .unwrap_or_default();
+        let (anchor_kind, anchor_json) = match spatial_meta {
+            Some((k, j)) => (Some(k), Some(j)),
+            None => (None, None),
+        };
         let note = CreateAnnotationInput {
             id: String::new(),
             project_id,

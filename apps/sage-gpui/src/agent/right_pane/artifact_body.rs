@@ -42,15 +42,17 @@ pub(super) fn resolve_viewer_kind(kind: &str, lang: &str) -> ArtifactViewerKind 
 }
 
 pub(super) fn render_artifact_body(
+    pane: &AgentRightPane,
     sel: &ChatArtifact,
-    text_id: &str,
     current: &str,
-    marks: AnnotationMarks,
     media_ctx: Option<MediaArtifactContext>,
-    state: Entity<WorkbenchState>,
     on_selection: SelectionCaptureCallback,
     p: &SagePalette,
+    cx: &Context<AgentRightPane>,
 ) -> AnyElement {
+    let text_id = &pane.reading.text_id;
+    let marks = pane.artifact_annotation_marks(&sel.id, cx);
+    let state = pane.state.clone();
     let is_widget = sel.kind == "Widget";
     let viewer_kind = resolve_viewer_kind(sel.kind, sel.lang.as_str());
     let content = if is_widget {

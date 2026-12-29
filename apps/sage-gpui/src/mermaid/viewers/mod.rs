@@ -82,14 +82,17 @@ pub(crate) struct MediaGalleryItem {
     pub selected: bool,
 }
 
+pub(crate) type SpatialCreateCb = Rc<dyn Fn(SpatialAnchor, Point<Pixels>, &mut Window, &mut App)>;
+pub(crate) type MediaIdActionCb = Rc<dyn Fn(String, &mut Window, &mut App)>;
+
 #[derive(Clone)]
 pub(crate) struct MediaArtifactContext {
     pub artifact_id: String,
     pub spatial_notes: Vec<ArtifactAnnotation>,
     pub gallery_items: Vec<MediaGalleryItem>,
-    pub on_spatial_create: Rc<dyn Fn(SpatialAnchor, Point<Pixels>, &mut Window, &mut App)>,
-    pub on_spatial_focus: Rc<dyn Fn(String, &mut Window, &mut App)>,
-    pub on_select_gallery_artifact: Rc<dyn Fn(String, &mut Window, &mut App)>,
+    pub on_spatial_create: SpatialCreateCb,
+    pub on_spatial_focus: MediaIdActionCb,
+    pub on_select_gallery_artifact: MediaIdActionCb,
 }
 
 pub(crate) struct ArtifactFile {
