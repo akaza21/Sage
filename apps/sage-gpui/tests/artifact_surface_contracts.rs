@@ -325,8 +325,11 @@ fn every_artifact_of_a_long_chat_can_be_found_and_opened(cx: &mut TestAppContext
     vcx.simulate_keystrokes("a r c h");
     settle(vcx);
     click(vcx, "rp-art-row-file-docs/arch.md");
+    assert!(shown(vcx, "rp-art-open-in-editor"));
+    click(vcx, "rp-art-open-in-editor");
     state.read_with(vcx, |state, _| {
         assert_eq!(state.window_mode, WorkbenchWindowMode::Editor);
+        assert!(state.editor_origin.is_some());
         assert!(state.editor_tabs.iter().any(|tab| matches!(
             &tab.kind,
             EditorTabKind::File { resource, .. } if resource.relative_path == document
