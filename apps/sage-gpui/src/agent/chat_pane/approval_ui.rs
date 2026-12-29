@@ -9,7 +9,7 @@ use sage_acp_protocol::intent::user_input::{UserInputAnswers, UserInputRequest, 
 use sage_acp_protocol::lifecycle::{ServerRequestState, ToolState, TurnState};
 use sage_acp_store::{ItemContent, ItemProjection, TurnProjection};
 
-use super::approval::latest_pending_permission_item;
+use super::approval::shown_request;
 use crate::state::{LoadedChat, PermissionTarget, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::{Status, tinted_icon, words};
@@ -73,8 +73,7 @@ pub(super) fn pending_question_for_chat(
     chat_id: Option<&str>,
 ) -> Option<(UserInputRequest, PermissionTarget)> {
     chat_id
-        .and_then(|id| s.chat_pages.get(id))
-        .and_then(latest_pending_permission_item)
+        .and_then(|id| shown_request(s, id))
         .and_then(pending_question)
 }
 
@@ -85,7 +84,7 @@ pub(super) fn pending_question(
         ItemContent::PermissionRequest {
             user_input: Some(req),
             ..
-        } if !req.is_confirmation() => Some(((**req).clone(), PermissionTarget::from_item(item)?)),
+        } if !req.is_confirmation() => Some(((**req).clone(), PermissionTarget::of_listed(item)?)),
         _ => None,
     }
 }

@@ -279,6 +279,7 @@ impl BackendRuntime {
         self.disconnect_remote_host(host_id)?;
         if let Ok(iid) = HostInstanceId::parse(host_id) {
             lock(&self.inner.remote_hosts.open_terminals).remove(&iid);
+            lock(&self.inner.remote_hosts.closed_while_away).remove(&iid);
         }
         Ok(())
     }
@@ -301,6 +302,7 @@ impl BackendRuntime {
         if let Some(terminals) = terminals {
             entry.session.take_over_terminals(terminals);
         }
+        self.close_terminals_closed_while_away();
     }
 
     fn end_session(&self, entry: &ActiveRemoteSession) {

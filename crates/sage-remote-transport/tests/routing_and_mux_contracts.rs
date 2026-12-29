@@ -402,6 +402,8 @@ fn session_mux_enforces_64_in_flight_cap_askpass_token_and_config_discovery_caps
 
 struct WakeBackoffConnector {
     host_id: HostInstanceId,
+    drops: std::ops::Range<usize>,
+    cut: Arc<Notify>,
     event_log_id: Uuid,
     attempts: std::sync::atomic::AtomicUsize,
 }
@@ -418,9 +420,10 @@ impl TransportConnector for WakeBackoffConnector {
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         let host_id = self.host_id;
         let event_log_id = self.event_log_id;
+        let (is_dropped, cut) = (self.drops.contains(&attempt), Arc::clone(&self.cut));
         Box::pin(async move {
             let (client_io, server_io) = tokio::io::duplex(64 * 1024);
-            if attempt == 0 {
+            if is_dropped {
                 // Drop server immediately to trigger handshake backoff sleep before retry.
                 drop(server_io);
             } else {
@@ -450,7 +453,10 @@ impl TransportConnector for WakeBackoffConnector {
                         replay_available: true,
                     };
                     let _ = write_ssh_wire_frame(&mut sw, &ack, true).await;
-                    while let Ok(Some(_)) = read_ssh_wire_frame(&mut sr, &mut asm).await {}
+                    let read = async {
+                        while let Ok(Some(_)) = read_ssh_wire_frame(&mut sr, &mut asm).await {}
+                    };
+                    tokio::select! { () = read => {}, () = cut.notified() => {} }
                 });
             }
             let (cr, cw) = tokio::io::split(client_io);
@@ -475,6 +481,8 @@ fn check_connection_interrupts_handshake_backoff_and_reconnects_immediately() {
         let sess = RemoteHostSession::start_reconnecting(
             Arc::new(WakeBackoffConnector {
                 host_id,
+                drops: 0..1,
+                cut: Arc::default(),
                 event_log_id: Uuid::new_v4(),
                 attempts: std::sync::atomic::AtomicUsize::new(0),
             }),
@@ -514,6 +522,53 @@ fn check_connection_interrupts_handshake_backoff_and_reconnects_immediately() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         assert!(is_trying, "no pause is named while it is trying");
+        sess.shutdown();
+    });
+}
+
+#[test]
+fn a_second_cut_soon_after_a_long_one_is_tried_again_at_once() {
+    let rt = Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let host_id = HostInstanceId::new();
+        let connector = Arc::new(WakeBackoffConnector {
+            host_id,
+            drops: 0..5,
+            cut: Arc::default(),
+            event_log_id: Uuid::new_v4(),
+            attempts: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let config = SessionConfig {
+            client_id: "c-cut".into(),
+            client_version: "0.1.0".into(),
+            expected_host_id: Some(host_id),
+            auth_proof: None,
+        };
+        let sess = RemoteHostSession::start_reconnecting(connector.clone(), config);
+        let started = Instant::now();
+        while !matches!(
+            sess.connection_state(),
+            HostConnectionState::Connected { .. }
+        ) {
+            assert!(started.elapsed() < Duration::from_secs(5));
+            sess.check_connection();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        (connector.attempts).store(0, std::sync::atomic::Ordering::Release);
+        connector.cut.notify_one();
+        let pause = loop {
+            assert!(started.elapsed() < Duration::from_secs(8));
+            if let HostConnectionState::Reconnecting { next_retry_ms, .. } = sess.connection_state()
+                && next_retry_ms > 0
+            {
+                break next_retry_ms;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        };
+        assert!(
+            pause < 3000,
+            "the pause of the first cut goes on: {pause} ms"
+        );
         sess.shutdown();
     });
 }

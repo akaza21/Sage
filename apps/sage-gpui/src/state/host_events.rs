@@ -55,6 +55,7 @@ impl WorkbenchState {
                     self.apply_host_event_envelope(envelope, cx);
                 }
                 RuntimeEvent::ConnectionChanged => {
+                    self.runtime.close_terminals_closed_while_away();
                     self.refresh_host_registry();
                     self.forget_connection_errors();
                     self.ensure_thread_list(cx);

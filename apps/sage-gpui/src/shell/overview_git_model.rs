@@ -151,7 +151,7 @@ pub(crate) fn overview_git_model_for(snap: &crate::state::WorkbenchState) -> Ove
                 .first()
                 .map(|pr| snap.runtime.forge_status(host_id, &pr.host))
         });
-    build_overview_git_model(
+    let mut model = build_overview_git_model(
         &snap.repositories,
         |root_id| snap.root_display_name(root_id).map(str::to_owned),
         chat_prs,
@@ -159,5 +159,9 @@ pub(crate) fn overview_git_model_for(snap: &crate::state::WorkbenchState) -> Ove
         forge.as_ref(),
         snap.is_git_auto_refreshing(),
         snap.lacks_git_status(),
-    )
+    );
+    if project.is_none() && snap.repositories.roots.is_empty() {
+        model.scope_message = Some("No project chosen".into());
+    }
+    model
 }

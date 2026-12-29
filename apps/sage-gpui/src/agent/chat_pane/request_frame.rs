@@ -1,5 +1,5 @@
 use gpui::{
-    AnyElement, Div, Entity, InteractiveElement as _, IntoElement as _, MouseButton,
+    AnyElement, Div, Entity, FontFeatures, InteractiveElement as _, IntoElement as _, MouseButton,
     ParentElement as _, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
     div, prelude::FluentBuilder as _, px,
 };
@@ -50,6 +50,7 @@ impl RequestFrame<'_> {
             .debug_selector(move || selector.into())
             .role(Role::Group)
             .aria_label(question.clone())
+            .font_features(FontFeatures::disable_ligatures())
             .min_h_0()
             .overflow_y_scroll()
             .p(px(14.0))

@@ -144,6 +144,7 @@ impl WorkbenchState {
         explicit_intent: Option<sage_acp_protocol::contract::ClientIntentId>,
     ) {
         self.queue_unsent_changes();
+        self.runtime.check_connections();
         let intent = explicit_intent.or_else(|| {
             self.pending_send_turns.get(&request.chat_id).and_then(|t| {
                 sage_acp_protocol::contract::ClientIntentId::parse(&t.client_intent_id).ok()

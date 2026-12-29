@@ -8,7 +8,7 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, h_flex};
-use sage_domain::chat::WorkbenchWindowMode;
+use sage_domain::chat::{WorkbenchWindowMode, display_chat_title};
 
 use super::chat_search_text::first_line;
 use super::close_guard;
@@ -19,23 +19,6 @@ use crate::shell::{
 use crate::state::WorkbenchState;
 use crate::theme::{SagePalette, ui_px};
 use crate::ui::{Labeled as _, picks};
-
-/// Normalizes an internal chat title for clean user-facing display across the
-/// TitleBar, Chat pane header, Archive view, Search Chats, and Sidebar rows (strips
-/// `"Chat: "` prefix and replaces empty / bare `"Chat"` placeholders with `"New chat"`).
-pub fn display_chat_title(raw: &str) -> String {
-    let trimmed = raw.trim();
-    let stripped = trimmed
-        .strip_prefix("Chat:")
-        .or_else(|| trimmed.strip_prefix("chat:"))
-        .map(str::trim)
-        .unwrap_or(trimmed);
-    if stripped.is_empty() || stripped.eq_ignore_ascii_case("Chat") {
-        "New chat".to_owned()
-    } else {
-        stripped.to_owned()
-    }
-}
 
 /// A chat that has no name yet goes by the first line of its unsent text.
 pub(crate) fn named_by_text(title: &str, unsent: &str) -> String {

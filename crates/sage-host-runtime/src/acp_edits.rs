@@ -11,7 +11,7 @@ use sage_acp_store::{
     ChildTranscriptScope, FileEdit, SavedEdit, chat_file_edits, last_edit_of_each_file,
 };
 use sage_core::error::{AppError, AppResult};
-use sage_domain::editor::{DiffHunk, FileDiff};
+use sage_domain::editor::{DiffHunk, DiffLine, FileDiff};
 use sage_domain::resource::ResourceRef;
 use sage_git::file_history::files_committed_since;
 use similar::TextDiff;
@@ -31,16 +31,54 @@ fn hunks_of(edit: &SavedEdit, file: &str) -> Vec<DiffHunk> {
         new = file.to_owned();
     }
     let diff = TextDiff::from_lines(&old, &new);
-    let mut hunks = Vec::new();
-    for hunk in diff.unified_diff().iter_hunks() {
-        let header = is_placed.then(|| hunk.header().to_string());
-        let lines = hunk.iter_changes().map(|line| diff_line(line, is_placed));
-        hunks.push(DiffHunk {
-            header: header.unwrap_or_else(|| "Line numbers unknown".into()),
-            lines: lines.collect(),
-        });
+    let hunks = |around: usize, is_numbered: bool| {
+        let mut hunks = Vec::new();
+        for hunk in diff.unified_diff().context_radius(around).iter_hunks() {
+            let header = is_numbered.then(|| hunk.header().to_string());
+            let lines = hunk.iter_changes().map(|line| diff_line(line, is_numbered));
+            hunks.push(DiffHunk {
+                header: header.unwrap_or_else(|| "Line numbers unknown".into()),
+                lines: lines.collect(),
+            });
+        }
+        hunks
+    };
+    if is_placed {
+        return hunks(3, true);
     }
-    hunks
+    let file: Vec<&str> = file.lines().collect();
+    let found = |around| -> Option<Vec<_>> {
+        let hunks = hunks(around, true).into_iter();
+        hunks.map(|hunk| found_in(&file, hunk)).collect()
+    };
+    let found = (0..=3).rev().find_map(found);
+    found.unwrap_or_else(|| hunks(3, false))
+}
+
+fn found_in(file: &[&str], mut hunk: DiffHunk) -> Option<DiffHunk> {
+    let kept = |line: &&DiffLine| line.new_line.is_some();
+    let written: Vec<&str> = hunk
+        .lines
+        .iter()
+        .filter(kept)
+        .map(|line| &*line.text)
+        .collect();
+    let first = hunk.lines.iter().find_map(|line| line.new_line)?;
+    let mut places = (1..).zip(file.windows(written.len()));
+    let (at, _) = places.find(|(_, part)| **part == *written)?;
+    if places.any(|(_, part)| *part == *written) {
+        return None;
+    }
+    hunk.header = format!("@@ +{at},{} @@", written.len());
+    for line in &mut hunk.lines {
+        for number in [&mut line.old_line, &mut line.new_line]
+            .into_iter()
+            .flatten()
+        {
+            *number = (*number + at).saturating_sub(first);
+        }
+    }
+    Some(hunk)
 }
 
 pub fn has_changes(git: &AppResult<FileDiff>) -> bool {

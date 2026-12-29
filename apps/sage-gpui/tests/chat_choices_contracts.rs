@@ -21,7 +21,7 @@ use sage_acp_store::{
     record_session_config_choice, start_session,
 };
 use sage_domain::chat::WorkbenchWindowMode;
-use sage_domain::harness::HarnessDefinition;
+use sage_domain::harness::{HarnessDefinition, ModelOption};
 use sage_gpui::agent::{build_approval_options, build_user_input_answers};
 use sage_gpui::runtime::{BackendEvent, BackendRuntime, SessionReusePlan, plan_session_reuse};
 use sage_gpui::state::selection_access::repeated_access_mode;
@@ -176,6 +176,11 @@ fn a_chat_comes_back_with_its_choices_and_asks_when_access_was_forgotten(cx: &mu
             });
             cx.run_until_parked();
         }
+        state.update(cx, |s, cx| {
+            s.select_model_for_chat(chat, ModelOption::AGENTS_OWN.into(), cx);
+            let shown = s.selection_for_chat(chat).model_id;
+            assert_eq!(shown.as_deref(), Some("changed"), "its default is unknown");
+        });
     };
     let write = |sql: String| {
         let connection = rt.engine().database().write_connection().unwrap();

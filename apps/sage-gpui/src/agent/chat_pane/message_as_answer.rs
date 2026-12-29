@@ -13,7 +13,8 @@ impl ChatPane {
         message: &str,
         cx: &App,
     ) -> Option<(PermissionTarget, UserInputAnswers)> {
-        let (request, target) = self.drawn_request(cx).and_then(pending_question)?;
+        let open = self.drawn_request(cx)?;
+        let (request, target) = pending_question(open).filter(|_| !open.is_question_left_open())?;
         let mut texts = self.question_texts(&request, cx);
         let questions = request.questions.as_slice();
         let unanswered = questions.iter().find(|question| {

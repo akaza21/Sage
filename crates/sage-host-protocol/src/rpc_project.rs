@@ -34,6 +34,10 @@ pub enum ProjectOp {
         chat_id: String,
         oldest_turn: String,
     },
+    EditedLines {
+        project_id: String,
+        chat_id: String,
+    },
     SentMessages {
         project_id: String,
         chat_id: String,

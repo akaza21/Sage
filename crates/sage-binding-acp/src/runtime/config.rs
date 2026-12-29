@@ -12,8 +12,8 @@ use sage_acp_protocol::{
 
 pub(super) use super::config_parse::parse_session_config;
 use super::config_parse::{
-    build_validated_config, count_model_choices, derive_confirmed_effort, derive_confirmed_model,
-    extract_available_modes, is_model_option, mode_escalation_disallowed,
+    all_choices, build_validated_config, count_model_choices, derive_confirmed_effort,
+    derive_confirmed_model, extract_available_modes, is_model_option, mode_escalation_disallowed,
     parse_config_options_array,
 };
 use super::{PendingRequest, StandardAcpRuntime, session_ops::model_option_choice};
@@ -21,7 +21,15 @@ use super::{PendingRequest, StandardAcpRuntime, session_ops::model_option_choice
 pub(super) const DEFAULT_SENTINEL: &str = "Default";
 
 impl StandardAcpRuntime {
-    pub(super) fn install_session_config(&mut self, config: SessionConfig) {
+    pub(super) fn install_session_config(&mut self, mut config: SessionConfig) {
+        for option in config.config_options.as_mut_slice() {
+            if is_model_option(option)
+                && let ConfigKind::Select { options, .. } = &option.kind
+            {
+                let offered = |id: &&ConfigId| all_choices(options).any(|it| it.value == **id);
+                option.default_value = self.default_model.as_ref().filter(offered).cloned();
+            }
+        }
         self.current_mode_id = config.current_mode().map(str::to_owned);
         self.available_modes = extract_available_modes(&config);
         if self.profile.capability_ceiling.dynamic_config

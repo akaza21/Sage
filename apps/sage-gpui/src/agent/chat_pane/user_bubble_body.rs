@@ -1,8 +1,8 @@
 //! The text of a message you sent, with its code blocks.
 
 use gpui::{
-    AnyElement, Div, HighlightStyle, IntoElement as _, ParentElement as _, Styled as _, StyledText,
-    prelude::FluentBuilder as _, px,
+    AnyElement, Div, FontFeatures, HighlightStyle, IntoElement as _, ParentElement as _,
+    Styled as _, StyledText, prelude::FluentBuilder as _, px,
 };
 use gpui_component::v_flex;
 
@@ -12,6 +12,8 @@ use super::md_style::{CODE_BLOCK_MONO_FONT, code_block_font_fallbacks, find_back
 use super::md_view::FindHighlight;
 use crate::mermaid::highlight::unwrapped_lines;
 use crate::mermaid::is_text_drawing;
+use crate::shell::without_line_markdown;
+use crate::state::PLAN_MESSAGE_START;
 use crate::theme::{SagePalette, ui_px};
 use crate::ui::words;
 
@@ -72,6 +74,14 @@ pub fn parse_user_bubble_segments(text: &str) -> Vec<UserBubbleSegment> {
         end_prose(&mut prose, &mut out, false);
     } else if !text.is_empty() {
         out.push(UserBubbleSegment::Prose(text.to_owned()));
+    }
+    if text.starts_with(PLAN_MESSAGE_START) {
+        for segment in &mut out {
+            if let UserBubbleSegment::Prose(prose) = segment {
+                let lines: Vec<_> = prose.lines().map(without_line_markdown).collect();
+                *prose = lines.join("\n");
+            }
+        }
     }
     out
 }
@@ -184,5 +194,10 @@ pub(super) fn render_user_bubble_body(
             body.code(format!("ub-code-{id_prefix}-{at}"), lang, code)
         }
     });
-    v_flex().w_full().min_w_0().gap(px(6.0)).children(segments)
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .gap(px(6.0))
+        .font_features(FontFeatures::disable_ligatures())
+        .children(segments)
 }

@@ -48,6 +48,7 @@ pub(crate) mod right_pane_tabs;
 pub(crate) mod saved_thread_views;
 pub(crate) mod sidebar_enrichment;
 mod single_row;
+mod skipped_questions;
 mod starred_models;
 pub(crate) mod surface_preferences;
 mod terminal_dock;
@@ -144,6 +145,7 @@ impl SettingsStore {
             keyboard_shortcuts::migrate(&migration)?;
             last_seen::migrate(&migration)?;
             deleted_worktrees::migrate(&migration)?;
+            skipped_questions::migrate(&migration)?;
             onboarding::migrate(&migration)?;
             if user_version < SETTINGS_SCHEMA_VERSION {
                 // P3-6 / PR-04b: drop retired tables and dead editor.multiCursorModifier key once.

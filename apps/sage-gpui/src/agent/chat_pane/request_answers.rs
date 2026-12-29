@@ -7,7 +7,7 @@ use sage_acp_store::{ItemContent, ItemProjection};
 use super::ChatPane;
 use super::approval::{
     build_approval_options_for_request, deny_and_send_alternative, hides_part,
-    is_plan_approval_card, latest_pending_permission_item, resolve_permission,
+    is_plan_approval_card, resolve_permission, shown_request,
 };
 use super::summary_box::SummaryBox;
 use crate::agent::resolve_slot_chat_id;
@@ -79,7 +79,7 @@ impl Offer {
             None => options.into_iter().map(RequestChoice::from).collect(),
         };
         Some(Self {
-            target: PermissionTarget::from_item(item)?,
+            target: PermissionTarget::of_listed(item)?,
             choices,
             asks_question: asked.is_some(),
             hidden,
@@ -101,7 +101,7 @@ impl ChatPane {
     pub(super) fn drawn_request<'a>(&self, cx: &'a App) -> Option<&'a ItemProjection> {
         let state = self.state.read(cx);
         let chat_id = resolve_slot_chat_id(state, self.slot)?;
-        let open = latest_pending_permission_item(state.chat_pages.get(&chat_id)?);
+        let open = shown_request(state, &chat_id);
         open.filter(|item| self.last_approval_request_id.as_deref() == Some(item.id.as_str()))
     }
 

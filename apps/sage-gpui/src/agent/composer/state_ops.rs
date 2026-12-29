@@ -5,6 +5,7 @@ use gpui::{AppContext as _, Context, Keystroke, Window};
 use sage_acp_core::NativeControl;
 use sage_core::error::AppResult;
 
+use super::branch_ops::NewBranch;
 use super::dispatch::{resolve_composer_slash_commands, slash_scroll_child_index};
 use super::inline_popovers::{
     SlashAction, extract_mention_at_cursor, filtered_mention_files, parse_sage_builtin_slash,
@@ -47,7 +48,7 @@ impl ComposerView {
             self.active_chat_key = chat_key.to_owned();
             self.reset_menus();
             self.access_change_notice = None;
-            self.creating_branch = false;
+            self.new_branch = NewBranch::Closed;
         } else if shared_draft == self.last_synced_draft {
             return self.insert_waiting_text(chat_key, window, cx);
         }

@@ -141,6 +141,7 @@ impl SettingsView {
         if !self.remote_hosts.busy_host_ids.insert(host_id.clone()) {
             return;
         }
+        self.remote_hosts.tested = None;
         self.remote_hosts.confirm_stop = None;
         let restart = control == DaemonControl::Restart;
         let rt = self.state.read(cx).runtime.clone();

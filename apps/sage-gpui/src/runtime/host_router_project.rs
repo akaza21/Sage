@@ -150,6 +150,22 @@ impl BackendRuntime {
         self.project_op(host_id, op)
     }
 
+    pub fn edited_lines(
+        &self,
+        host_id: HostId,
+        project_id: &str,
+        chat_id: &str,
+    ) -> AppResult<Vec<sage_host_runtime::edited_files::EditedLines>> {
+        if host_id.is_local() {
+            return self.inner.engine.edited_lines(project_id, chat_id);
+        }
+        let op = ProjectOp::EditedLines {
+            project_id: project_id.to_owned(),
+            chat_id: chat_id.to_owned(),
+        };
+        self.project_op(host_id, op)
+    }
+
     pub fn remote_earlier_edits(
         &self,
         host_id: HostId,

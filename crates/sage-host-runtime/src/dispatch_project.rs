@@ -12,7 +12,7 @@ use sage_workbench_store::{
 };
 
 use crate::acp_session::invalid_request;
-use crate::edited_files::EditedFiles;
+use crate::edited_files::{EditedFiles, EditedLines};
 use crate::git_wire_repository::sent;
 use crate::local_engine::{LocalHostEngine, map_app_error};
 
@@ -102,6 +102,10 @@ impl LocalHostEngine {
                 };
                 answer(edits())
             }
+            ProjectOp::EditedLines {
+                project_id,
+                chat_id,
+            } => answer(self.edited_lines(&project_id, &chat_id)),
             ProjectOp::SentMessages {
                 project_id,
                 chat_id,
@@ -131,6 +135,12 @@ impl LocalHostEngine {
                 Ok(SessionOpResponse::Done)
             }
         }
+    }
+
+    pub fn edited_lines(&self, project_id: &str, chat_id: &str) -> AppResult<Vec<EditedLines>> {
+        let files = sage_acp_store::edited_files_of_chat(self.database(), project_id, chat_id);
+        let files = files.map_err(invalid_request)?;
+        Ok(files.into_iter().filter_map(EditedLines::count).collect())
     }
 
     pub fn edits_in_turn(

@@ -12,6 +12,7 @@ use super::annotations::marks::{
     AnnotationMarks, LinkedSpans, PaintedMarks, link_annotation_marks, mark_index_from_url,
     mark_tooltip, paint_marks, transcript_block_key,
 };
+use super::answer_pictures::answer_picture;
 use super::far_part::FarPart;
 use super::find_registry::RenderedFindRegistry;
 use super::md_links::{MarkdownLinkTarget, handle_markdown_link_click, resolve_cached_link};
@@ -164,6 +165,8 @@ impl RenderOnce for SelectableMarkdown {
         let known_view = item.and_then(|(item_id, segment)| {
             RenderedFindRegistry::view_of(self.scope, item_id, *segment, cx)
         });
+        let item_id = item.map(|(item_id, _)| item_id.clone());
+        let has_embedded_picture = text.contains("](data:");
         let item_key = item.map(|(item_id, segment)| transcript_block_key(item_id, *segment));
         let (tv_state, columns) = sync_retained_markdown(
             &self.id,
@@ -184,6 +187,9 @@ impl RenderOnce for SelectableMarkdown {
                 cx,
             );
         }
+        let pictures = item_id
+            .zip(self.state.clone())
+            .filter(|_| !has_embedded_picture);
         let marks = self.marks.as_ref();
         let is_marked = marks.is_some_and(|marks| !marks.marks.is_empty());
         let painted = paint_marks(&self.id, &tv_state, marks, &linked_spans, window, cx);
@@ -191,6 +197,11 @@ impl RenderOnce for SelectableMarkdown {
         let selectable = ActiveSelectionScope::is_scope_selectable(self.scope, cx);
         let text_view = TextView::new(&tv_state).selectable(selectable);
         let pane_width = (self.reveal_scroll.as_ref()).map(|pane| pane.bounds().size.width);
+        let text_view = text_view.when_some(pictures, |view, (item_id, state)| {
+            view.image_source(move |url| {
+                answer_picture(url.to_string().into(), item_id.clone(), state.clone())
+            })
+        });
         let text_view = connect_text_view(
             if drawing.is_some() {
                 text_drawing_view(text_view)

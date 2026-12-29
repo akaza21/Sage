@@ -8,6 +8,7 @@ use std::time::Duration;
 use gpui::{Hsla, Pixels, hsla, px, rgb};
 use gpui_base::input::CursorBlink;
 use gpui_component::Theme;
+use gpui_component::highlighter::LanguageRegistry;
 use sage_workbench_store::{ConversationWidth, UiAppearance, UiDensity};
 
 use super::{MONO_FONT_FAMILY, SagePalette, UI_FONT_FAMILY};
@@ -260,6 +261,15 @@ const fn u8_to_density(v: u8) -> UiDensity {
 
 const CARET_BLINKS_FOR: Duration = Duration::from_secs(5);
 
+/// Removed lines of a `diff` code block get their own color, which the theme sets below.
+pub fn color_removed_diff_lines() {
+    let languages = LanguageRegistry::singleton();
+    if let Some(mut diff) = languages.language("diff") {
+        diff.highlights = diff.highlights.replace("@keyword", "@predictive").into();
+        languages.register("diff", &diff);
+    }
+}
+
 /// Applies Sage's active `SagePalette` tokens onto `gpui_component::Theme` and its Base tokens.
 pub(super) fn apply_gpui_theme_tokens(global: &mut Theme, palette: &SagePalette) {
     global.font_family = UI_FONT_FAMILY.into();
@@ -354,6 +364,9 @@ pub(super) fn apply_gpui_theme_tokens(global: &mut Theme, palette: &SagePalette)
     .into();
     let code_style = &mut Arc::make_mut(&mut global.highlight_theme).style;
     code_style.editor_background = Some(palette.card);
+    code_style.syntax.predictive = serde_json::to_value(palette.danger)
+        .and_then(|color| serde_json::from_value(serde_json::json!({ "color": color })))
+        .ok();
     if !palette.is_dark {
         let gray = code_style.syntax.link_uri;
         code_style.syntax.comment = gray;

@@ -344,6 +344,13 @@ impl WorkbenchState {
         }
     }
 
+    pub(crate) fn is_host_reconnecting(&self, host_id: &HostId) -> bool {
+        matches!(
+            self.host_connection_state(host_id),
+            Some(HostConnectionState::Reconnecting { .. })
+        )
+    }
+
     pub(crate) fn not_connected_words(&self, host_id: &HostId) -> String {
         let computer = self.host_display_name(host_id);
         match self.host_connection_state(host_id) {

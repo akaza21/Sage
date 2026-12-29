@@ -1,35 +1,37 @@
 //! Per-chat harness/model/effort/access selection, session seeding, read marks,
 //! and persisted `AgentRailView` / `EditorSettings` helpers.
 
+mod model;
+
 use gpui::Context;
-use sage_acp_protocol::session_config::{ConfigKind, SessionConfig};
+use sage_acp_protocol::session_config::{ConfigId, ConfigKind, ConfigOption, SessionConfig};
 use sage_acp_store::AcpChatPage;
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 use sage_host_protocol::id::HostId;
+
+use crate::runtime::{ModelSelection, select_model_option};
 
 use super::selection_access::asks_when_forgotten;
 use super::{
     ChatComposerSelection, DRAFT_CHAT_KEY, MAX_CHAT_SELECTIONS, NEW_THREAD_KEY, WorkbenchState,
     composer::resolve_harness_id_for_binding, is_unsent_key,
 };
-use crate::runtime::{ModelSelection, select_model_option};
+
+fn select_option<'a>(config: &'a SessionConfig, keys: &[&str]) -> Option<&'a ConfigOption> {
+    let is_key = |id: &ConfigId| keys.contains(&id.as_str());
+    config.config_options.as_slice().iter().find(|option| {
+        matches!(option.kind, ConfigKind::Select { .. })
+            && (option.category.as_ref().is_some_and(is_key) || is_key(&option.id))
+    })
+}
 
 pub(super) fn model_and_effort(
     config: Option<&SessionConfig>,
     started_model: Option<String>,
 ) -> (Option<String>, Option<String>) {
-    let current = |keys: &[&str]| {
-        config?.config_options.as_slice().iter().find_map(|opt| {
-            let category = opt.category.as_ref();
-            let matches = category.is_some_and(|c| keys.contains(&c.as_str()))
-                || keys.contains(&opt.id.as_str());
-            match &opt.kind {
-                ConfigKind::Select { current_value, .. } if matches => {
-                    Some(current_value.as_str().to_owned())
-                }
-                _ => None,
-            }
-        })
+    let current = |keys: &[&str]| match &select_option(config?, keys)?.kind {
+        ConfigKind::Select { current_value, .. } => Some(current_value.as_str().to_owned()),
+        _ => None,
     };
     let effort = current(&["effort", "thought_level"])
         .filter(|effort| !effort.eq_ignore_ascii_case("default"));
@@ -154,11 +156,9 @@ impl WorkbenchState {
         };
         let is_gone =
             |sel: &ChatComposerSelection| sel.model_id.as_deref().and_then(offers) == Some(false);
-        let Some(selection) = self.chat_selections.get(chat_id) else {
-            return;
-        };
-        let keeps_effort = unnamed(selection);
-        if !keeps_effort && !is_gone(selection) {
+        let selection = self.chat_selections.get(chat_id);
+        let keeps_effort = selection.is_some_and(unnamed);
+        if !keeps_effort && !selection.is_some_and(is_gone) {
             return;
         }
         let reported = self
@@ -373,58 +373,5 @@ impl WorkbenchState {
         self.refresh_usage_of(&harness_id);
         self.request_harness_models_async(harness_id, cx);
         notice
-    }
-
-    pub fn select_model_for_chat(
-        &mut self,
-        chat_key: &str,
-        model_id: String,
-        cx: &mut Context<Self>,
-    ) {
-        self.remember_shown_default(chat_key);
-        let mut sel = self.selection_for_chat(chat_key);
-        let keep_effort = sel.effort.as_deref().filter(|eff| {
-            let Some(hid) = sel.harness_id.as_deref() else {
-                return false;
-            };
-            let cached = self.cached_models_for_harness(hid);
-            if !cached.is_empty() {
-                cached
-                    .iter()
-                    .find(|m| m.id == model_id)
-                    .is_some_and(|m| m.lists_effort(eff))
-            } else {
-                self.runtime
-                    .known_models_for_harness(self.active_host_id(), hid)
-                    .iter()
-                    .find(|m| m.id == model_id)
-                    .is_some_and(|m| m.lists_effort(eff))
-            }
-        });
-        sel.effort = keep_effort.map(str::to_owned);
-        sel.model_id = Some(model_id);
-        let is_active = self.active_chat_id.as_deref().unwrap_or(DRAFT_CHAT_KEY) == chat_key;
-        if is_active {
-            self.selected_model_id = sel.model_id.clone();
-            self.selected_effort = sel.effort.clone();
-        }
-        self.insert_chat_selection(chat_key.to_owned(), sel);
-        cx.notify();
-    }
-
-    pub fn select_effort_for_chat(
-        &mut self,
-        chat_key: &str,
-        effort: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
-        self.remember_shown_default(chat_key);
-        let mut sel = self.selection_for_chat(chat_key);
-        sel.effort = effort.clone();
-        if self.active_chat_id.as_deref().unwrap_or(DRAFT_CHAT_KEY) == chat_key {
-            self.selected_effort = effort;
-        }
-        self.insert_chat_selection(chat_key.to_owned(), sel);
-        cx.notify();
     }
 }

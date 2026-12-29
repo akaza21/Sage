@@ -92,6 +92,11 @@ pub(super) async fn load_threads(
 
 impl WorkbenchState {
     fn show_kept_threads(&mut self, read_now: &[HostId], cx: &mut Context<Self>) {
+        if let HostId::Remote(iid) = self.active_host_id()
+            && !read_now.contains(&HostId::Remote(iid))
+        {
+            self.keep_listed_remote_threads(iid);
+        }
         let mut kept = Vec::new();
         for host_id in self.all_known_hosts() {
             if let HostId::Remote(iid) = host_id

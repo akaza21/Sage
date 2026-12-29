@@ -321,7 +321,7 @@ impl Drop for PtyClient {
             } => {
                 let (runtime, host_id, handle) = (runtime.clone(), *host_id, *handle);
                 runtime.tokio_handle().spawn(async move {
-                    _ = runtime.close_terminal_for_host(host_id, handle).await;
+                    runtime.close_terminal_for_host(host_id, handle).await;
                 });
             }
         }

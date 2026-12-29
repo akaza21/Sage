@@ -60,7 +60,7 @@ fn maybe_render_chat_load_state(
             Box::new(move |cx: &mut App| {
                 let (p, c) = (pid.clone(), cid.clone());
                 st.update(cx, |s, cx| {
-                    s.reload_chat_page(&p, &c, cx);
+                    s.retry_chat_page(&p, &c, cx);
                     cx.notify();
                 });
             }) as RetryCallback

@@ -386,10 +386,10 @@ fn the_catalog_lists_documents_once_in_order_and_no_source_code() {
     let [diagram, readme] = &merged[..] else {
         panic!("a diagram and a document, not {}", merged.len());
     };
-    assert_eq!(diagram.origin_turn, Some(("turn-1".into(), 1)));
+    assert_eq!(diagram.origin_turn, Some(("turn-1".into(), 2)));
     assert_eq!(diagram.origin_anchor.as_deref(), Some("item-1-0-mmd-0"));
     assert_eq!(readme.title, "README.md");
-    assert_eq!(readme.origin_turn, Some(("turn-2".into(), 2)));
+    assert_eq!(readme.origin_turn, Some(("turn-2".into(), 3)));
 }
 
 #[gpui::test]

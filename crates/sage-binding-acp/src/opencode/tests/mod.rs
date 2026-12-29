@@ -461,3 +461,23 @@ fn read_only_unpermitted_edit_completion_raises_a_visible_safety_alert() {
             .any(|egress| wire(egress)["method"] == "session/cancel")
     );
 }
+
+#[test]
+fn a_new_session_keeps_the_model_it_started_with_as_its_default() {
+    let (_root, mut runtime) = ready_opencode("default-model");
+    let update = json!({
+        "jsonrpc": "2.0", "method": "session/update",
+        "params": {"sessionId": SESSION_ID, "update": {
+            "sessionUpdate": "config_option_update", "configOptions": [model_option("other")]
+        }}
+    });
+    ingest(&mut runtime, update);
+    let config = runtime.session_config().expect("config");
+    let model = &config.config_options.as_slice()[0];
+    assert_eq!(
+        serde_json::to_value(model).expect("json")["currentValue"],
+        "other"
+    );
+    let default = model.default_value.as_ref().map(|value| value.as_str());
+    assert_eq!(default, Some("own"));
+}
