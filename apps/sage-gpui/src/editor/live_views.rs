@@ -122,7 +122,7 @@ impl super::EditorView {
 
     pub(super) fn tell_server_of_returned_tab(&mut self, shown: &SideTab, cx: &mut Context<Self>) {
         let (visit, seen) = &mut self.seen_in_visit;
-        let current = self.rail.read(cx).project_visits;
+        let current = self.rail.read(cx).visits;
         if std::mem::replace(visit, current) != current {
             seen.clear();
         }
