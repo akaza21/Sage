@@ -17,7 +17,7 @@ use sage_ui_model::HarnessMark;
 
 use super::AgentRightPane;
 use super::header_model::shown_tabs;
-use super::tab_pill::{tab_button, tab_close_button, tab_pill_shell};
+use super::tab_pill::{BESIDE_CLOSE, tab_button, tab_close_button, tab_pill_shell};
 use super::terminal_tabs::render_terminal_tab_pill;
 use crate::browser::{match_pinned_app, render_browser_tab_icon};
 use crate::popover::bounds_tracker;
@@ -192,7 +192,7 @@ fn mute_button(
     };
     let mute = cx.listener(move |pane, _, _, cx| pane.toggle_browser_tab_mute(id, cx));
     let icon = tinted_icon(icon, 11.0, color);
-    Some(tab_button(tag, "audio", tip, true, icon, p, mute))
+    Some(tab_button(tag, "audio", tip, None, icon, p, mute))
 }
 
 fn pin_button(
@@ -217,7 +217,8 @@ fn pin_button(
         pane.toggle_browser_tab_pin(id, url.clone(), app_id.clone(), cx);
     });
     let icon = tinted_icon(icon, 10.5, color);
-    Some(tab_button(tag, "pin", tip, is_pinned, icon, p, pin))
+    let hidden_at = (!is_pinned).then_some(BESIDE_CLOSE);
+    Some(tab_button(tag, "pin", tip, hidden_at, icon, p, pin))
 }
 
 fn render_tab_pill(
@@ -286,7 +287,6 @@ fn render_tab_pill(
     let focus = active.then_some(&pane.active_tab_focus);
     tab_pill_shell(&tag, &label, focus, p)
         .when_some(tip, |pill, tip| pill.labeled(tip))
-        .relative()
         .when_some(browser, |pill, meta| {
             let id = meta.id;
             let bounds = pane.browser_hover.tab_bounds.get(&id).cloned();

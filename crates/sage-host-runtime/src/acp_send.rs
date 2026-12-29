@@ -2,6 +2,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use sage_acp_core::PromptDispatch;
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::contract::{ClientIntentId, SageChatId, SageProjectId};
 use sage_acp_protocol::intent::BindingId;
@@ -10,7 +11,7 @@ use sage_acp_service::CodexSessionError;
 use sage_core::error::{AppError, AppResult};
 
 use crate::acp_config::{apply_session_access_mode, apply_session_effort, apply_session_model};
-use crate::acp_ops::SendPromptRequest;
+use crate::acp_ops::{SendPromptRequest, SteerTurnRequest};
 use crate::acp_prompts::{
     build_goal_command_prompt, build_session_prompt, parse_slash_goal_action, prompt_intent,
 };
@@ -193,13 +194,14 @@ impl LocalHostEngine {
             let revision = fresh.projection_revision;
             let id = client_intent_id.clone();
             let intent = prompt_intent(owner.clone(), revision, id, prompt, req.access_mode)?;
-            self.inner
-                .acp
-                .dispatch_session_turn(&binding, intent)
-                .map_err(|e| {
-                    tracing::warn!(stage, raw_error = ?e, "ACP turn dispatch failed");
-                    AppError::InvalidRequest(e.error.user_message())
-                })?;
+            if let Err(e) = self.inner.acp.dispatch_session_turn(&binding, intent) {
+                tracing::warn!(stage, raw_error = ?e, "ACP turn dispatch failed");
+                let is_read = e.prompt_dispatch == PromptDispatch::NotStarted
+                    && self.steer_into_turn_begun_meanwhile(req, &owner, &client_intent_id);
+                if !is_read {
+                    return Err(AppError::InvalidRequest(e.error.user_message()));
+                }
+            }
             record_delivery(self, req);
             Ok(())
         };
@@ -231,5 +233,35 @@ impl LocalHostEngine {
             return Ok(());
         }
         send(prompt, "dispatch_turn")
+    }
+
+    fn steer_into_turn_begun_meanwhile(
+        &self,
+        req: &SendPromptRequest,
+        owner: &RuntimeOwner,
+        message_id: &ClientIntentId,
+    ) -> bool {
+        if req.access_mode == SessionAccessMode::Plan || req.prompt_text.starts_with('/') {
+            return false;
+        }
+        let Some((session_id, turn_id, binding_id)) = self.open_turn(&req.project_id, &req.chat_id)
+        else {
+            return false;
+        };
+        let message = SteerTurnRequest {
+            project_id: req.project_id.clone(),
+            chat_id: req.chat_id.clone(),
+            turn_id,
+            binding_id,
+            queue_id: 0,
+            prompt_text: req.prompt_text.clone(),
+            images: req.images.clone(),
+            plans_under: None,
+            session_id,
+        };
+        message.session_id == owner.session_id.as_str()
+            && self
+                .steer_turn_with_id(&message, Some(message_id.as_str()))
+                .is_ok()
     }
 }

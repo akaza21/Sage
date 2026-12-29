@@ -538,6 +538,46 @@ fn a_request_that_ends_under_a_typed_reply_keeps_the_text(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn a_typed_reply_goes_with_deny_and_stays_in_the_chat_otherwise(cx: &mut TestAppContext) {
+    let mut now = open_now(cx, &[QUESTION, PERMISSION, PERMISSION]);
+    let returned = |now: &mut NowBench, chat: usize| {
+        now.end_request_of(chat);
+        now.settle(400);
+        let chat = now.chats[chat].clone();
+        now.state
+            .read_with(now.cx, |s, _| s.restored_drafts.get(&chat).cloned())
+    };
+    now.settle(350);
+    now.click("now-reply");
+    now.cx.simulate_input("neither");
+    now.press("enter");
+    now.settle(400);
+    now.click("now-undo");
+    now.settle(400);
+    now.click("now-dismiss");
+    now.settle(400);
+    assert_eq!(now.held()[0].1, PermissionDecision::DENY);
+    assert_eq!(returned(&mut now, 0).as_deref(), Some("neither"));
+
+    for (choice, typed) in [("now-choice-2", "use yarn"), ("now-choice-1", "be quick")] {
+        now.settle(350);
+        now.click("now-reply");
+        now.cx.simulate_input(typed);
+        now.settle(0);
+        now.click(choice);
+        now.settle(400);
+    }
+    let sent: Vec<_> = now.state.read_with(now.cx, |s, _| {
+        let held = s.open_requests.held().iter();
+        held.map(|held| held.typed_text().map(str::to_owned))
+            .collect()
+    });
+    assert_eq!(sent, [Some("use yarn".into()), None]);
+
+    assert_eq!(returned(&mut now, 2).as_deref(), Some("be quick"));
+}
+
+#[gpui::test]
 fn a_failed_load_leaves_a_typed_reply_open(cx: &mut TestAppContext) {
     let mut now = open_now(cx, &[PERMISSION]);
     now.settle(350);
@@ -2990,6 +3030,31 @@ fn a_request_asked_again_keeps_the_typed_refusal_and_a_new_one_leaves_the_compos
     assert!(vcx.debug_bounds("perm-opt-allow-selected").is_some());
     let draft = state.read_with(vcx, |s, _| s.composer_drafts.get(&chat).cloned());
     assert_eq!(draft.as_deref(), Some("next step 2"));
+}
+
+#[gpui::test]
+fn no_answer_in_a_chat_loses_the_typed_reply(cx: &mut TestAppContext) {
+    let (_folder, state, chat, vcx) = open_chat_with_a_request(cx, PERMISSION);
+    for (answer, goes_with_it) in [
+        ("perm-opt-deny-idle", true),
+        ("perm-opt-allow-idle", false),
+        ("perm-skip-primary", false),
+    ] {
+        vcx.executor().advance_clock(Duration::from_secs(1));
+        if let Some(field) = vcx.debug_bounds("perm-writein-idle") {
+            vcx.simulate_click(field.center(), Modifiers::none());
+            vcx.simulate_input("use pnpm");
+            settle(vcx);
+        }
+        let button = vcx.debug_bounds(answer).expect(answer);
+        vcx.simulate_click(button.center(), Modifiers::none());
+        settle(vcx);
+        let kept = vcx.debug_bounds("perm-writein-selected").is_some();
+        assert_eq!(kept, goes_with_it, "{answer}: a refused answer stays");
+        let draft = state.update(vcx, |s, _| s.composer_drafts.remove(&chat));
+        let returned = (!goes_with_it).then(|| "use pnpm".to_owned());
+        assert_eq!(draft, returned, "{answer}");
+    }
 }
 
 #[gpui::test]

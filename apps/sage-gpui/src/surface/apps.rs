@@ -13,7 +13,7 @@ use super::page::{page_column, page_error, page_frame, page_note};
 use super::rail_width;
 use super::row_parts::row_action;
 use crate::browser::{BrowserPane, format_display_url};
-use crate::state::{HoveredRailPinnedApp, RightPaneLens, WorkbenchState};
+use crate::state::{HoveredRailPinnedApp, WorkbenchState};
 use crate::theme::{SagePalette, ui_px};
 use crate::ui::{Labeled as _, Named as _, action_button, section_heading, words};
 
@@ -214,7 +214,7 @@ impl Render for AppsPage {
                 cx.listener(|this, _, _, cx| {
                     this.state.update(cx, |state, cx| {
                         state.set_window_mode(WorkbenchWindowMode::Agent, cx);
-                        state.open_right_pane_lens(RightPaneLens::NewTab, cx);
+                        state.open_browser_tab_after(None, None, cx);
                     });
                 }),
             );
