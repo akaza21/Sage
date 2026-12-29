@@ -20,7 +20,7 @@ pub fn parse_child_root_id(root_id: &str) -> Option<(&str, &str)> {
         .filter(|(p, c)| !p.is_empty() && !c.is_empty())
 }
 
-fn discover_child_dirs(root: &Path) -> Vec<(String, PathBuf)> {
+pub fn discover_child_dirs(root: &Path) -> Vec<(String, PathBuf)> {
     let (Ok(canon), Ok(entries)) = (root.canonicalize(), std::fs::read_dir(root)) else {
         return Vec::new();
     };

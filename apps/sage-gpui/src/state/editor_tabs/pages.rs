@@ -172,6 +172,19 @@ impl WorkbenchState {
         }
     }
 
+    pub fn selected_pr_url(&self) -> Option<&str> {
+        self.editor_folders.selected_pr_url.as_deref()
+    }
+
+    pub fn open_pull_request_in_editor_from_chat(
+        &mut self,
+        pr_url: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.editor_folders.selected_pr_url = Some(pr_url);
+        self.open_source_control_in_editor_from_chat(EditorRailTab::PullRequest, cx);
+    }
+
     pub fn open_source_control_in_editor_from_chat(
         &mut self,
         rail_tab: EditorRailTab,

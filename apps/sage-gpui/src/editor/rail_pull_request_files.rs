@@ -36,7 +36,7 @@ impl Compared {
         let found = state
             .runtime
             .branch_pull_requests(state.active_host_id(), &project_id);
-        let record = pull_request_of_branch(&found)?;
+        let record = pull_request_of_branch(&found, state.selected_pr_url())?;
         let (base, head) = record.base_ref.as_ref().zip(record.head_ref.as_ref())?;
         let mut roots = state.repositories.roots.iter();
         let root = roots.find(|root| root.branch.as_ref() == Some(head))?;
@@ -59,11 +59,19 @@ impl Compared {
     }
 }
 
-pub(super) fn pull_request_of_branch(found: &[PullRequestRecord]) -> Option<&PullRequestRecord> {
+pub(super) fn pull_request_of_branch<'a>(
+    found: &'a [PullRequestRecord],
+    preferred_url: Option<&str>,
+) -> Option<&'a PullRequestRecord> {
+    let mut own = found.iter().filter(|it| it.head_ref != it.base_ref);
+    if let Some(url) = preferred_url
+        && let Some(picked) = own.clone().find(|it| it.url == url)
+    {
+        return Some(picked);
+    }
     let is_open = |it: &&PullRequestRecord| {
         matches!(it.state, PullRequestState::Open | PullRequestState::Draft)
     };
-    let mut own = found.iter().filter(|it| it.head_ref != it.base_ref);
     let newest = own.clone().next();
     own.find(is_open).or(newest)
 }

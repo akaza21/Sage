@@ -54,7 +54,9 @@ pub use crate::branches::{
     BranchDetail, LocalBranchList, delete_merged_branch, list_branches_by_last_commit,
     list_local_branches,
 };
-pub use crate::child_repos::{CHILD_REPOSITORY_STATE, MAX_CHILD_REPOS, parse_child_root_id};
+pub use crate::child_repos::{
+    CHILD_REPOSITORY_STATE, MAX_CHILD_REPOS, discover_child_dirs, parse_child_root_id,
+};
 #[cfg(feature = "test-support")]
 pub use crate::cli::run_git_with_policy;
 pub(crate) use crate::cli::{GitOutput, GitProcessPolicy, ensure_success, run_git_with_authority};

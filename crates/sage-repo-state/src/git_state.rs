@@ -23,7 +23,7 @@ use tokio::{sync::watch, time::Instant};
 
 use crate::{
     BranchHint, Inner, RepoStateEvent, RepoStateService, branch_hint,
-    branch_hint::{collect_child_stamps, dir_mtime, fold_repo_stamps},
+    branch_hint::{collect_pre_status_child_stamps, dir_mtime, fold_repo_stamps},
 };
 
 /// Matches `sage-git`'s status cache (`MAX_CACHED_REPOS`).
@@ -401,49 +401,57 @@ type ComputedGit = (
 
 async fn compute(inner: &Arc<Inner>, project_id: &str) -> Option<ComputedGit> {
     let (resolver, id) = (Arc::clone(&inner.roots), project_id.to_owned());
-    let (pairs, root_paths, stamps, mut ref_h, mut stash_h) =
+    let (pairs, stamps, child_stamps, raw_parent_mtimes, ref_stamp, stash_stamp) =
         tokio::task::spawn_blocking(move || {
             let roots = resolver(&id).ok()?;
             let (mut ref_h, mut stash_h) = (DefaultHasher::new(), DefaultHasher::new());
             let mut stamps = Vec::with_capacity(roots.len());
-            let mut root_paths = HashMap::with_capacity(roots.len());
+            let mut child_stamps = Vec::new();
+            let mut raw_parent_mtimes = Vec::new();
             let mut pairs: RootPairs = Vec::with_capacity(roots.len());
             for root in roots {
                 let s = repo_stamps(&root.path);
                 stamps.push((root.root_id.clone(), s.change));
                 fold_repo_stamps(&root.root_id, s, &mut ref_h, &mut stash_h);
+                collect_pre_status_child_stamps(
+                    &root.root_id,
+                    &root.path,
+                    &mut ref_h,
+                    &mut stash_h,
+                    &mut child_stamps,
+                    &mut raw_parent_mtimes,
+                );
                 let ws = Workspace::open(&id, &root.root_id, &root.path)
                     .map_err(|error| error.public_message());
-                root_paths.insert(root.root_id.clone(), root.path);
                 pairs.push((root.root_id, ws));
             }
-            Some((pairs, root_paths, stamps, ref_h, stash_h))
+            Some((
+                pairs,
+                stamps,
+                child_stamps,
+                raw_parent_mtimes,
+                ref_h.finish(),
+                stash_h.finish(),
+            ))
         })
         .await
         .ok()??;
     let status = sage_git::project_status(pairs).await;
-    let child_ids: Vec<String> = status
-        .child_repos
-        .iter()
-        .map(|c| c.root_id.clone())
+    let parent_mtimes = raw_parent_mtimes
+        .into_iter()
+        .filter(|(rid, _, _)| {
+            status
+                .roots
+                .iter()
+                .any(|r| r.root_id == *rid && r.state == "notRepository" && r.message.is_none())
+        })
+        .map(|(_, path, mtime)| (path, mtime))
         .collect();
-    let non_repos: Vec<String> = status
-        .roots
-        .iter()
-        .filter(|r| r.state == "notRepository" && r.message.is_none())
-        .map(|r| r.root_id.clone())
-        .collect();
-    let (extra, ref_stamp, stash_stamp) = tokio::task::spawn_blocking(move || {
-        let extra = collect_child_stamps(
-            &child_ids,
-            &non_repos,
-            &root_paths,
-            &mut ref_h,
-            &mut stash_h,
-        );
-        (extra, ref_h.finish(), stash_h.finish())
-    })
-    .await
-    .ok()?;
-    Some((status, stamps, extra, ref_stamp, stash_stamp))
+    Some((
+        status,
+        stamps,
+        (child_stamps, parent_mtimes),
+        ref_stamp,
+        stash_stamp,
+    ))
 }

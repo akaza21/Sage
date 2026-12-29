@@ -567,8 +567,6 @@ fn multi_root_branch_prs_discover_each_named_branch_and_skip_detached() {
     );
     // Switching r2's branch preserves r1's cached slot without re-querying octo/one.
     let before_one = calls.matches("r=one").count();
-    let r2_path = &svc.snapshot("multi").unwrap();
-    let _ = r2_path;
     std::fs::write(
         cfg.join(SCRIPT),
         json!({ "auth": "ok", "branch": { "octo/one": 11, "octo/two": 23 } }).to_string(),

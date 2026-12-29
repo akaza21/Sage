@@ -227,6 +227,7 @@ impl WorkbenchState {
         self.async_refresh.repo_project = Some(project_id.to_owned());
         self.async_refresh.repo_generation = 0;
         self.repositories = empty_repo_status();
+        self.editor_folders.selected_pr_url = None;
         self.git_revision = self.git_revision.wrapping_add(1);
         self.sync_branch_pull_requests();
     }

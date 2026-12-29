@@ -1067,6 +1067,20 @@ fn overview_git_resubscribes_across_modes_isolates_child_repos_and_clears_remote
         child.state = sage_git::CHILD_REPOSITORY_STATE.into();
         child.branch = Some("feat/api-v2".into());
         s.repositories.child_repos = vec![child];
+        s.chat_pull_requests.insert(
+            bench.chat.clone(),
+            vec![sage_workbench_store::PullRequestRecord {
+                url: "https://github.com/octo/svc/pull/77".into(),
+                host: "github.com".into(),
+                repo: "octo/svc".into(),
+                number: 77,
+                state: sage_workbench_store::PullRequestState::Open,
+                title: Some("Child repo PR".into()),
+                head_ref: Some("feat/api-v2".into()),
+                base_ref: Some("main".into()),
+                ..Default::default()
+            }],
+        );
         cx.notify();
     });
     settle(bench.vcx);
@@ -1074,6 +1088,21 @@ fn overview_git_resubscribes_across_modes_isolates_child_repos_and_clears_remote
     assert!(is_shown(bench.vcx, "ov-git-folder-svc"));
     assert!(!is_shown(bench.vcx, "ov-git-open-editor"));
     assert!(!is_shown(bench.vcx, "comp-foot-branch-primary"));
+    assert!(is_shown(bench.vcx, "ov-pr-0"));
+    assert!(!is_shown(bench.vcx, "ov-pr-files-0"));
+
+    bench.state.update(bench.vcx, |s, cx| {
+        s.open_pull_request_in_editor_from_chat("https://github.com/octo/two/pull/22".into(), cx);
+    });
+    bench.state.read_with(bench.vcx, |s, _| {
+        assert_eq!(s.window_mode, WorkbenchWindowMode::Editor);
+        assert_eq!(s.editor_rail_tab, EditorRailTab::PullRequest);
+        assert_eq!(
+            s.selected_pr_url(),
+            Some("https://github.com/octo/two/pull/22")
+        );
+        assert!(s.editor_origin.is_some());
+    });
 
     bench.state.update(bench.vcx, |s, cx| {
         s.hosts.active_host_id =
@@ -1083,5 +1112,6 @@ fn overview_git_resubscribes_across_modes_isolates_child_repos_and_clears_remote
     bench.state.read_with(bench.vcx, |s, _| {
         assert!(s.repositories.roots.is_empty());
         assert!(s.repositories.child_repos.is_empty());
+        assert_eq!(s.selected_pr_url(), None);
     });
 }

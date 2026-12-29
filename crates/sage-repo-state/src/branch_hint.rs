@@ -5,7 +5,7 @@
 //! Control, which asks for the repository top level.
 
 use std::{
-    collections::{HashMap, hash_map::DefaultHasher},
+    collections::hash_map::DefaultHasher,
     hash::Hash,
     io::Read,
     path::{Path, PathBuf},
@@ -105,30 +105,27 @@ pub(crate) fn fold_repo_stamps(
 }
 
 pub(crate) type ChildStamps = Vec<(PathBuf, u64)>;
-pub(crate) type ParentMtimes = Vec<(PathBuf, Option<SystemTime>)>;
+pub(crate) type RawParentMtimes = Vec<(String, PathBuf, Option<SystemTime>)>;
 
-pub(crate) fn collect_child_stamps(
-    child_ids: &[String],
-    non_repos: &[String],
-    root_paths: &HashMap<String, PathBuf>,
+pub(crate) fn collect_pre_status_child_stamps(
+    root_id: &str,
+    root_path: &Path,
     ref_h: &mut DefaultHasher,
     stash_h: &mut DefaultHasher,
-) -> (ChildStamps, ParentMtimes) {
-    let mut child_stamps = Vec::with_capacity(child_ids.len());
-    for rid in child_ids {
-        if let Some((pid, child)) = sage_git::parse_child_root_id(rid)
-            && let Some(parent) = root_paths.get(pid)
-        {
-            let path = parent.join(child);
-            let s = repo_stamps(&path);
-            child_stamps.push((path, s.change));
-            fold_repo_stamps(rid, s, ref_h, stash_h);
-        }
+    child_stamps: &mut ChildStamps,
+    parent_mtimes: &mut RawParentMtimes,
+) {
+    if std::fs::symlink_metadata(root_path.join(".git")).is_ok() {
+        return;
     }
-    let parent_mtimes = non_repos
-        .iter()
-        .filter_map(|rid| root_paths.get(rid))
-        .map(|p| (p.clone(), dir_mtime(p)))
-        .collect();
-    (child_stamps, parent_mtimes)
+    parent_mtimes.push((
+        root_id.to_owned(),
+        root_path.to_path_buf(),
+        dir_mtime(root_path),
+    ));
+    for (name, child_path) in sage_git::discover_child_dirs(root_path) {
+        let s = repo_stamps(&child_path);
+        child_stamps.push((child_path, s.change));
+        fold_repo_stamps(&format!("{root_id}/{name}"), s, ref_h, stash_h);
+    }
 }

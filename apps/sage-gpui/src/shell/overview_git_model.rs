@@ -46,6 +46,12 @@ pub struct OverviewRepoLine {
     pub changes: Vec<OverviewChangedFile>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct OverviewPrLine {
+    pub record: PullRequestRecord,
+    pub can_view_files: bool,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct OverviewGitModel {
     pub project_id: Option<String>,
@@ -54,7 +60,7 @@ pub struct OverviewGitModel {
     pub is_checking: bool,
     pub is_finding_prs: bool,
     pub scope_message: Option<String>,
-    pub prs: Vec<PullRequestRecord>,
+    pub prs: Vec<OverviewPrLine>,
     pub forge_hint: Option<String>,
 }
 
@@ -220,10 +226,14 @@ pub(crate) fn overview_git_model_for(snap: &WorkbenchState) -> OverviewGitModel 
         None if roots.is_empty() => "This project has no folder".into(),
         None => "No Git repository in this project".into(),
     });
-    let mut prs = Vec::new();
+    let mut prs: Vec<OverviewPrLine> = Vec::new();
     for pr in chat_prs.iter().chain(&branch_prs) {
-        if prs.len() < MAX_PR_ROWS && !prs.iter().any(|p: &PullRequestRecord| p.url == pr.url) {
-            prs.push(pr.clone());
+        if prs.len() < MAX_PR_ROWS && !prs.iter().any(|p| p.record.url == pr.url) {
+            let can_view_files = can_view_pr_files(pr, &branch_prs, roots);
+            prs.push(OverviewPrLine {
+                record: pr.clone(),
+                can_view_files,
+            });
         }
     }
     let forge_hint = forge
@@ -239,4 +249,19 @@ pub(crate) fn overview_git_model_for(snap: &WorkbenchState) -> OverviewGitModel 
         prs,
         forge_hint,
     }
+}
+
+fn can_view_pr_files(
+    pr: &PullRequestRecord,
+    branch_prs: &[PullRequestRecord],
+    roots: &[RootRepositoryStatus],
+) -> bool {
+    let Some((base, head)) = pr.base_ref.as_deref().zip(pr.head_ref.as_deref()) else {
+        return false;
+    };
+    head != base
+        && branch_prs.iter().any(|b| b.url == pr.url)
+        && roots
+            .iter()
+            .any(|r| r.state == "repository" && r.branch.as_deref() == Some(head))
 }

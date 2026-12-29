@@ -12,10 +12,10 @@ use sage_workbench_store::{
     PullRequestChecks, PullRequestMergeable, PullRequestRecord, PullRequestReview,
 };
 
-use super::overview_git_model::{OverviewRepoLine, pr_state_look};
+use super::overview_git_model::{OverviewPrLine, OverviewRepoLine, pr_state_look};
 use super::overview_parts::{link_row, row_label};
 use crate::agent::format_relative_age;
-use crate::state::{EditorRailTab, WorkbenchState};
+use crate::state::WorkbenchState;
 use crate::theme::{SagePalette, ui_px};
 use crate::ui::{
     Status, change_counts, marked_icon_button, picks, status_mark, tinted_icon, words,
@@ -223,9 +223,10 @@ impl Render for PrCard {
 pub(super) fn render_pull_request(
     state: &Entity<WorkbenchState>,
     idx: usize,
-    pr: &PullRequestRecord,
+    item: &OverviewPrLine,
     p: SagePalette,
 ) -> impl IntoElement + use<> {
+    let pr = &item.record;
     let (url, num, card_pr) = (pr.url.clone(), pr.number, pr.clone());
     let (state_label, icon, color) = pr_state_look(pr.state, &p);
     let shown = pr.title.clone().unwrap_or_else(|| pr.repo.clone());
@@ -237,21 +238,24 @@ pub(super) fn render_pull_request(
             .bg(check_status(c, &p).1)
             .flex_shrink_0()
     });
-    let files_btn = marked_icon_button(
-        format!("ov-pr-files-{idx}"),
-        tinted_icon(AssetIcon::FileDiff, 11.5, p.text_muted),
-        "View PR files in Editor",
-    )
-    .size(px(18.0))
-    .rounded(px(4.0))
-    .invisible()
-    .group_hover(group.clone(), |s| s.visible())
-    .hover(move |s| s.bg(p.row_selected))
-    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-    .on_click(picks(state, |s, _, cx| {
-        cx.stop_propagation();
-        s.open_source_control_in_editor_from_chat(EditorRailTab::PullRequest, cx);
-    }));
+    let files_btn = item.can_view_files.then(|| {
+        let pr_url = pr.url.clone();
+        marked_icon_button(
+            format!("ov-pr-files-{idx}"),
+            tinted_icon(AssetIcon::FileDiff, 11.5, p.text_muted),
+            "View PR files in Editor",
+        )
+        .size(px(18.0))
+        .rounded(px(4.0))
+        .invisible()
+        .group_hover(group.clone(), |s| s.visible())
+        .hover(move |s| s.bg(p.row_selected))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(picks(state, move |s, _, cx| {
+            cx.stop_propagation();
+            s.open_pull_request_in_editor_from_chat(pr_url.clone(), cx);
+        }))
+    });
     let ext = div()
         .flex_shrink_0()
         .invisible()
@@ -286,6 +290,6 @@ pub(super) fn render_pull_request(
         )
         .child(title)
         .children(dot)
-        .child(files_btn)
+        .children(files_btn)
         .child(ext)
 }
