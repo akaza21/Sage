@@ -8,9 +8,9 @@ use std::sync::Arc;
 use artifact_pane::*;
 use chat_turns::{loaded, turn};
 use gpui::{
-    AppContext as _, Context, Entity, IntoElement, KeyUpEvent, Keystroke, Modifiers, MouseButton,
-    ParentElement as _, Pixels, Point, Render, ScrollDelta, ScrollEvent, Styled as _,
-    TestAppContext, VisualTestContext, Window, div, point, px,
+    AppContext as _, Context, Entity, IntoElement, Modifiers, MouseButton, ParentElement as _,
+    Pixels, Point, Render, ScrollDelta, ScrollEvent, Styled as _, TestAppContext,
+    VisualTestContext, Window, div, point, px,
 };
 use gpui_component::text::TextViewState;
 use gpui_component::{Root, h_flex};
@@ -722,6 +722,52 @@ fn comments_are_edited_sent_once_and_kept_after_a_restart(cx: &mut TestAppContex
     assert!(shown(vcx, "ann-focused-card-note-2"));
 }
 
+#[gpui::test]
+fn a_comment_being_typed_stays_with_its_artifact(cx: &mut TestAppContext) {
+    let saved = ProjectWithChat::new();
+    for id in ["plan", "other"] {
+        save_artifact(&saved, id, ArtifactKind::Markdown, "Ship it on Friday.");
+    }
+    let (state, vcx) = open_artifacts_pane(cx, saved.runtime.clone(), &saved);
+    let comment = |vcx: &mut VisualTestContext, text: &str| {
+        let line = vcx.debug_bounds("rp-artifact-preview").unwrap().origin;
+        let [start, end] = [18., 90.].map(|x| line + point(px(x), px(64.)));
+        vcx.simulate_mouse_move(start, None, Modifiers::none());
+        settle(vcx);
+        vcx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+        settle(vcx);
+        vcx.simulate_mouse_move(end, MouseButton::Left, Modifiers::none());
+        settle(vcx);
+        vcx.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+        settle(vcx);
+        click(vcx, "rp-art-sel-comment");
+        vcx.simulate_input(text);
+        settle(vcx);
+    };
+    open_artifact(vcx, &state, "plan");
+    comment(vcx, "first");
+    open_artifact(vcx, &state, "other");
+    assert!(!shown(vcx, "ann-comment-popover"), "picked in Overview");
+    comment(vcx, "second");
+    click(vcx, "rp-art-pick-plan");
+    click(vcx, "ann-comp-save");
+    assert!(!shown(vcx, "ann-comment-popover"));
+    open_artifact(vcx, &state, "other");
+    click(vcx, "ann-comp-save");
+    wait_for(vcx, "both comments are stored", |_| {
+        [("plan", "first"), ("other", "second")]
+            .iter()
+            .all(|(id, text)| {
+                let (project, chat) = (&saved.project.id, &saved.chat);
+                let artifact = saved
+                    .runtime
+                    .read_artifact_with_versions(project, chat, id, None);
+                let notes = artifact.unwrap().annotations;
+                notes.len() == 1 && notes[0].comment == *text
+            })
+    });
+}
+
 fn artifacts_changed(saved: &ProjectWithChat) -> BackendEvent {
     BackendEvent::ArtifactsChanged {
         project_id: saved.project.id.clone(),
@@ -1098,10 +1144,7 @@ fn artifact_tab_strip_keeps_order_and_scrolls_selected_tab_into_view(cx: &mut Te
     assert!(!is_in_view(vcx));
     vcx.update(|window, cx| window.blur(cx));
     let reached = (0..80).any(|_| {
-        let keystroke = Keystroke::parse("tab").unwrap();
         vcx.update(|window, cx| window.focus_next(cx));
-        settle(vcx);
-        vcx.simulate_event(KeyUpEvent { keystroke });
         settle(vcx);
         is_in_view(vcx)
     });

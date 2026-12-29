@@ -1,8 +1,9 @@
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, Role, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
+    AccessibleAction, AnyElement, App, Context, Div, FocusHandle, InteractiveElement, IntoElement,
+    ParentElement, Role, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div,
+    prelude::*, px,
 };
 use gpui_component::{StyledExt as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -53,7 +54,8 @@ pub(super) fn render_artifact_list(
     selected_id: &str,
     chat_id: &str,
     p: &SagePalette,
-    cx: &Context<AgentRightPane>,
+    window: &mut Window,
+    cx: &mut Context<AgentRightPane>,
 ) -> Option<impl IntoElement + use<>> {
     if artifacts.len() < 2 {
         return None;
@@ -79,16 +81,27 @@ pub(super) fn render_artifact_list(
             pane.artifact_explorer.tab_scroll.scroll_to_item(active);
         }
     }
-    let listed = listed.into_iter().enumerate();
-    let tabs = listed.map(|(at, (art, dirty, notes))| {
+    let handles: Vec<FocusHandle> = listed
+        .iter()
+        .map(|(art, ..)| {
+            let key = SharedString::from(format!("rp-art-tab-focus-{}", art.id));
+            let handle = window.use_keyed_state(key, cx, |_, cx| {
+                cx.focus_handle().tab_index(0).tab_stop(true)
+            });
+            handle.read(cx).clone()
+        })
+        .collect();
+    let focused = handles.iter().position(|handle| handle.is_focused(window));
+    let focus = focused.map(|at| handles[at].clone());
+    let explorer = &pane.artifact_explorer;
+    if explorer.last_focused_tab.replace(focus.clone()) != focus
+        && let Some(at) = focused
+    {
+        explorer.tab_scroll.scroll_to_item(at);
+    }
+    let listed = listed.into_iter().zip(handles);
+    let tabs = listed.map(|((art, dirty, notes), focus)| {
         let selected = art.id == selected_id;
-        let [held, released] = [(); 2].map(|()| {
-            let scroll = pane.artifact_explorer.tab_scroll.clone();
-            move |window: &mut Window| {
-                scroll.scroll_to_item(at);
-                window.refresh();
-            }
-        });
         let tab = tab_shell(
             format!("rp-art-pick-{}", art.id),
             art.title.clone(),
@@ -97,8 +110,7 @@ pub(super) fn render_artifact_list(
         )
         .role(Role::Tab)
         .aria_selected(selected)
-        .on_key_down(move |_, window, _| held(window))
-        .on_key_up(move |_, window, _| released(window));
+        .track_focus(&focus);
         opens_artifact(tab, pane, art, cx)
             .child(artifact_row_icon(art, 13.0, selected, p))
             .child(
@@ -193,15 +205,25 @@ pub(super) fn opens_artifact(
     artifact: &ChatArtifact,
     cx: &Context<AgentRightPane>,
 ) -> Stateful<Div> {
-    if let ArtifactOrigin::WorkspaceFile { resource, .. } = &artifact.origin {
-        let (file, state) = (resource.clone(), pane.state.clone());
-        return row.on_click(move |_, _, cx| {
-            state.update(cx, |s, cx| s.open_file_in_editor(file.clone(), cx))
-        });
-    }
-    let id = artifact.id.clone();
-    row.on_click(cx.listener(move |t, _, _, cx| {
-        t.artifact_explorer.open = false;
-        t.select_artifact(id.clone(), cx);
-    }))
+    let file = match &artifact.origin {
+        ArtifactOrigin::WorkspaceFile { resource, .. } => Some(resource.clone()),
+        _ => None,
+    };
+    let (id, state, view) = (
+        artifact.id.clone(),
+        pane.state.clone(),
+        cx.entity().downgrade(),
+    );
+    let open = move |cx: &mut App| match &file {
+        Some(file) => state.update(cx, |s, cx| s.open_file_in_editor(file.clone(), cx)),
+        None => {
+            let _ = view.update(cx, |t, cx| {
+                t.artifact_explorer.open = false;
+                t.select_artifact(id.clone(), cx);
+            });
+        }
+    };
+    let clicked = open.clone();
+    row.on_click(move |_, _, cx| clicked(cx))
+        .on_a11y_action(AccessibleAction::Click, move |_, _, cx| open(cx))
 }

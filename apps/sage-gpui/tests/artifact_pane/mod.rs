@@ -1,6 +1,7 @@
 use std::time::{Duration, Instant};
 
 use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
+use gpui_component::Root;
 use sage_core::artifacts::{ArtifactKind, CreateAnnotationInput, CreateArtifactInput};
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_gpui::runtime::BackendRuntime;
@@ -132,8 +133,10 @@ pub(crate) fn open_artifacts_pane<'a>(
         state
     });
     let shown_state = state.clone();
-    let (_, vcx) =
-        cx.add_window_view(move |window, cx| WorkbenchView::new(shown_state, window, cx));
+    let (_, vcx) = cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| WorkbenchView::new(shown_state, window, cx));
+        Root::new(view, window, cx)
+    });
     let window = vcx.update(|window, _| window.window_handle());
     vcx.simulate_window_resize(window, size(px(1280.), px(720.)));
     settle(vcx);
