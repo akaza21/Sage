@@ -2328,6 +2328,7 @@ fn git_changes_there_are_followed_after_disconnect_and_connect(cx: &mut TestAppC
     let project = &computers.far_project;
     let status = |elapsed_ms: u64| ProjectRepositoryStatus {
         roots: Vec::new(),
+        child_repos: Vec::new(),
         truncated: false,
         elapsed_ms,
     };

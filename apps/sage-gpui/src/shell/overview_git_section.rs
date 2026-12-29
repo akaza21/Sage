@@ -5,9 +5,9 @@
 use std::collections::HashSet;
 
 use gpui::{
-    AnyView, App, AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement as _, Render, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    App, Div, Entity, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{h_flex, v_flex};
@@ -15,7 +15,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 
 use super::overview_git_model::{OverviewChangedFile, OverviewGitModel, OverviewRepoLine};
 use super::overview_parts::{count_pill, link_row};
-use super::overview_pr_card::{card_asset_row, render_pull_request};
+use super::overview_pr_card::{build_repo_tooltip, render_pull_request};
 use crate::loading::loading_line;
 use crate::state::{EditorRailTab, WorkbenchState};
 use crate::theme::{SagePalette, ui_px};
@@ -23,75 +23,6 @@ use crate::ui::{
     KeyboardStop as _, Labeled as _, change_counts, fold_icon, ghost_icon_button,
     marked_icon_button, picks, tinted_icon, words,
 };
-
-struct RepoCard(OverviewRepoLine, SagePalette);
-
-impl Render for RepoCard {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let (repo, p) = (&self.0, self.1);
-        let ab = (repo.ahead > 0 || repo.behind > 0)
-            .then(|| format!("↑{} ↓{}", repo.ahead, repo.behind));
-        let branch_line = match (repo.upstream.as_deref(), ab.as_deref()) {
-            (Some(u), Some(a)) => format!("{} · {u} ({a})", repo.branch),
-            (Some(u), None) => format!("{} · {u}", repo.branch),
-            (None, Some(a)) => format!("{} ({a})", repo.branch),
-            (None, None) => repo.branch.clone(),
-        };
-        let hint = if repo.changed_count > 0 {
-            "Click to view changed files · Open in Editor"
-        } else {
-            "Click to open Source Control in Editor"
-        };
-        let files = repo
-            .dirty_label
-            .clone()
-            .unwrap_or_else(|| repo.changed_count.to_string());
-        v_flex()
-            .debug_selector(|| "ov-repo-hover-card".into())
-            .w(px(268.0))
-            .py(px(4.0))
-            .gap(px(4.0))
-            .children(repo.folder.as_ref().map(|f| {
-                words(12.0, p.text_primary, f.clone())
-                    .font_weight(FontWeight::MEDIUM)
-                    .truncate()
-            }))
-            .child(card_asset_row(
-                AssetIcon::GitBranch,
-                p.accent_text,
-                branch_line,
-                p.text_secondary,
-            ))
-            .when(repo.changed_count > 0 || repo.dirty_label.is_some(), |c| {
-                c.child(
-                    h_flex()
-                        .gap(px(6.0))
-                        .items_center()
-                        .child(words(11.5, p.text_muted, format!("{files} changed")))
-                        .when(repo.has_line_stats, |r| {
-                            r.child(
-                                change_counts(repo.additions, repo.deletions, &p)
-                                    .text_size(ui_px(11.5)),
-                            )
-                            .when(repo.counts_partial, |r| {
-                                r.child(words(10.5, p.text_dim, "(partial)"))
-                            })
-                        }),
-                )
-            })
-            .child(words(10.5, p.text_dim, hint))
-    }
-}
-
-fn build_repo_tooltip(
-    repo: OverviewRepoLine,
-    p: SagePalette,
-    w: &mut Window,
-    cx: &mut App,
-) -> AnyView {
-    let view = cx.new(|_| RepoCard(repo, p));
-    Tooltip::element(move |_, _| view.clone()).build(w, cx)
-}
 
 fn render_changed_file(
     state: &Entity<WorkbenchState>,
@@ -112,58 +43,76 @@ fn render_changed_file(
         file.resource.clone(),
         pid.map(str::to_owned),
     );
-    let edit_btn = marked_icon_button(
-        SharedString::from(format!("ov-git-edit-{ri}-{fi}")),
-        tinted_icon(AssetIcon::Pencil, 11.0, p.text_muted),
-        "Edit file",
-    )
-    .size(px(18.0))
-    .rounded(px(4.0))
-    .opacity(0.0)
-    .group_hover(group.clone(), |s| s.opacity(1.0))
-    .hover(move |s| s.bg(p.row_selected))
-    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-    .on_click(picks(state, move |s, _, cx| {
-        cx.stop_propagation();
-        s.open_file_in_editor(res_edit.clone(), cx);
-    }));
-    link_row(
-        format!("ov-git-file-{ri}-{fi}"),
-        file.display_path.clone(),
-        22.0,
-        p,
-    )
-    .group(group)
-    .labeled(file.display_path.clone())
-    .px(px(4.0))
-    .gap(px(5.0))
-    .on_click(picks(state, move |s, _, cx| {
-        match (is_child, pid.clone()) {
-            (false, Some(pid)) => s.open_diff_in_editor_from_chat(pid, res_diff.clone(), cx),
-            _ => s.open_file_in_editor(res_diff.clone(), cx),
-        }
-    }))
-    .child(
-        words(10.5, file.tone.color(&p), file.badge)
-            .font_weight(FontWeight::SEMIBOLD)
-            .w(px(11.0))
-            .flex_shrink_0(),
-    )
-    .child(
-        words(11.5, p.text_body, name.to_owned())
+    let edit_btn = (!file.is_deleted).then(|| {
+        marked_icon_button(
+            SharedString::from(format!("ov-git-edit-{ri}-{fi}")),
+            tinted_icon(AssetIcon::Pencil, 11.0, p.text_muted),
+            "Edit file",
+        )
+        .size(px(18.0))
+        .rounded(px(4.0))
+        .invisible()
+        .group_hover(group.clone(), |s| s.visible())
+        .hover(move |s| s.bg(p.row_selected))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(picks(state, move |s, _, cx| {
+            cx.stop_propagation();
+            s.open_file_in_editor(res_edit.clone(), cx);
+        }))
+    });
+    let can_open = !(is_child && file.is_deleted);
+    let mut row = h_flex()
+        .id(SharedString::from(format!("ov-git-file-{ri}-{fi}")))
+        .debug_selector(move || format!("ov-git-file-{ri}-{fi}"))
+        .group(group)
+        .h(px(22.0))
+        .px(px(4.0))
+        .gap(px(5.0))
+        .items_center()
+        .rounded(px(6.0))
+        .when(can_open, |r| {
+            r.cursor_pointer()
+                .hover(move |s| s.bg(p.row_hover))
+                .button_stop(file.display_path.clone(), &p)
+                .labeled(file.display_path.clone())
+                .on_click(picks(state, move |s, _, cx| {
+                    match (is_child, pid.clone()) {
+                        (false, Some(pid)) => {
+                            s.open_diff_in_editor_from_chat(pid, res_diff.clone(), cx)
+                        }
+                        _ => s.open_file_in_editor(res_diff.clone(), cx),
+                    }
+                }))
+        })
+        .when(!can_open, |r| {
+            r.tooltip(|w, cx| Tooltip::new("Deleted file").build(w, cx))
+        })
+        .child(
+            words(10.5, file.tone.color(&p), file.badge)
+                .font_weight(FontWeight::SEMIBOLD)
+                .w(px(11.0))
+                .flex_shrink_0(),
+        )
+        .child(
+            words(
+                11.5,
+                if can_open { p.text_body } else { p.text_dim },
+                name.to_owned(),
+            )
             .min_w_0()
             .truncate(),
-    )
-    .when(!dir.is_empty(), |r| {
-        r.child(
+        );
+    row = if !dir.is_empty() {
+        row.child(
             words(10.5, p.text_dim, dir.to_owned())
                 .flex_1()
                 .min_w_0()
                 .truncate(),
         )
-    })
-    .when(dir.is_empty(), |r| r.child(div().flex_1()))
-    .when(file.additions.is_some() || file.deletions.is_some(), |r| {
+    } else {
+        row.child(div().flex_1())
+    };
+    row.when(file.additions.is_some() || file.deletions.is_some(), |r| {
         r.child(
             change_counts(file.additions.unwrap_or(0), file.deletions.unwrap_or(0), &p)
                 .gap(px(4.0))
@@ -171,7 +120,7 @@ fn render_changed_file(
                 .flex_shrink_0(),
         )
     })
-    .child(edit_btn)
+    .children(edit_btn)
 }
 
 fn render_repo_block(
@@ -179,24 +128,26 @@ fn render_repo_block(
     pid: Option<&str>,
     idx: usize,
     repo: &OverviewRepoLine,
-    expanded: bool,
+    (show_folder, expanded): (bool, bool),
     p: SagePalette,
     on_toggle: impl Fn(String, &mut App) + 'static,
 ) -> Div {
     let (dirty, tip_repo, root_id) = (repo.changed_count > 0, repo.clone(), repo.root_id.clone());
+    let interactive = dirty || !repo.is_child_repo;
     let (pill_bg, pill_fg) = if repo.is_detached {
         (p.row_hover, p.text_muted)
     } else {
         (p.accent_surface, p.accent_text)
     };
-    let folder = repo.folder.clone().map(|f| {
+    let folder = show_folder.then(|| repo.folder.clone()).flatten().map(|f| {
         let sel = format!("ov-git-folder-{f}");
         words(11.5, p.text_primary, f)
             .debug_selector(move || sel)
             .min_w_0()
-            .max_w(px(108.0))
+            .max_w(px(104.0))
             .truncate()
     });
+    let branch_max = if folder.is_some() { 132.0 } else { 172.0 };
     let branch_pill = words(11.0, pill_fg, repo.branch.clone())
         .debug_selector(move || format!("ov-git-branch-{idx}"))
         .px(px(5.5))
@@ -204,7 +155,7 @@ fn render_repo_block(
         .rounded(px(5.0))
         .bg(pill_bg)
         .min_w_0()
-        .max_w(px(136.0))
+        .max_w(px(branch_max))
         .truncate();
     let ab = match (repo.ahead, repo.behind) {
         (0, 0) => None,
@@ -247,22 +198,22 @@ fn render_repo_block(
         .gap(px(5.0))
         .items_center()
         .rounded(px(6.0))
-        .cursor_pointer()
-        .hover(move |r| r.bg(p.row_hover))
-        .button_stop(aria, &p)
-        .when(dirty, |r| r.aria_expanded(expanded))
         .tooltip(move |w, cx| build_repo_tooltip(tip_repo.clone(), p, w, cx))
-        .on_click({
+        .when(interactive, |r| {
             let state = state.clone();
-            move |_, _, cx| {
-                if dirty {
-                    on_toggle(root_id.clone(), cx);
-                } else {
-                    state.update(cx, |s, cx| {
-                        s.open_source_control_in_editor_from_chat(EditorRailTab::Git, None, cx);
-                    });
-                }
-            }
+            r.cursor_pointer()
+                .hover(move |r| r.bg(p.row_hover))
+                .button_stop(aria.clone(), &p)
+                .when(dirty, |r| r.aria_expanded(expanded))
+                .on_click(move |_, _, cx| {
+                    if dirty {
+                        on_toggle(root_id.clone(), cx);
+                    } else {
+                        state.update(cx, |s, cx| {
+                            s.open_source_control_in_editor_from_chat(EditorRailTab::Git, cx);
+                        });
+                    }
+                })
         })
         .when(dirty, |r| {
             r.child(tinted_icon(fold_icon(expanded), 11.0, p.text_muted).flex_shrink_0())
@@ -275,6 +226,13 @@ fn render_repo_block(
     let files =
         (expanded && dirty).then(|| {
             let more = (repo.changed_count > repo.changes.len()).then(|| {
+                if repo.is_child_repo {
+                    let extra = repo.changed_count - repo.changes.len();
+                    return words(11.0, p.text_dim, format!("{extra} more changed files"))
+                        .px(px(6.0))
+                        .py(px(2.0))
+                        .into_any_element();
+                }
                 let total = repo
                     .dirty_label
                     .clone()
@@ -283,9 +241,10 @@ fn render_repo_block(
                 link_row(format!("ov-git-more-{idx}"), label.clone(), 21.0, p)
                     .px(px(6.0))
                     .on_click(picks(state, |s, _, cx| {
-                        s.open_source_control_in_editor_from_chat(EditorRailTab::Git, None, cx)
+                        s.open_source_control_in_editor_from_chat(EditorRailTab::Git, cx)
                     }))
                     .child(words(11.0, p.accent_text, label))
+                    .into_any_element()
             });
             v_flex()
                 .debug_selector(move || format!("ov-git-files-{idx}"))
@@ -329,7 +288,7 @@ pub(super) fn render_git_section(
         1 => Some("1 branch".to_owned()),
         n => Some(format!("{n} branches")),
     };
-    let open_editor = (!model.repos.is_empty()).then(|| {
+    let open_editor = model.has_top_level_repo.then(|| {
         ghost_icon_button(
             "ov-git-open-editor",
             AssetIcon::ExternalLink,
@@ -337,9 +296,10 @@ pub(super) fn render_git_section(
         )
         .debug_selector(|| "ov-git-open-editor".into())
         .on_click(picks(state, |s, _, cx| {
-            s.open_source_control_in_editor_from_chat(EditorRailTab::Git, None, cx)
+            s.open_source_control_in_editor_from_chat(EditorRailTab::Git, cx)
         }))
     });
+    let multi = model.repos.len() > 1;
     v_flex()
         .px(px(12.0))
         .py(px(7.0))
@@ -365,7 +325,10 @@ pub(super) fn render_git_section(
                 model.project_id.as_deref(),
                 idx,
                 repo,
-                expanded_repos.contains(&repo.root_id),
+                (
+                    multi || repo.is_child_repo,
+                    expanded_repos.contains(&repo.root_id),
+                ),
                 palette,
                 on_toggle.clone(),
             )

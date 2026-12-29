@@ -11,7 +11,7 @@ use crate::status::status_inner;
 
 pub const CHILD_REPOSITORY_STATE: &str = "childRepository";
 pub const MAX_CHILD_REPOS: usize = 16;
-const MAX_SCAN_ENTRIES: usize = 256;
+const MAX_SCAN_ENTRIES: usize = 1024;
 
 /// Splits a discovered child repo's `root_id` into `(parent_root_id, child_folder)`.
 pub fn parse_child_root_id(root_id: &str) -> Option<(&str, &str)> {
@@ -24,7 +24,7 @@ fn discover_child_dirs(root: &Path) -> Vec<(String, PathBuf)> {
     let (Ok(canon), Ok(entries)) = (root.canonicalize(), std::fs::read_dir(root)) else {
         return Vec::new();
     };
-    let mut found: Vec<_> = entries
+    let mut dirs: Vec<(String, PathBuf)> = entries
         .take(MAX_SCAN_ENTRIES)
         .flatten()
         .filter_map(|e| {
@@ -34,17 +34,17 @@ fn discover_child_dirs(root: &Path) -> Vec<(String, PathBuf)> {
             if name.starts_with('.') || name == "node_modules" {
                 return None;
             }
-            let path = e.path();
-            std::fs::symlink_metadata(path.join(".git")).ok()?;
-            path.canonicalize()
-                .ok()?
-                .starts_with(&canon)
-                .then_some((name, path))
+            Some((name, e.path()))
         })
         .collect();
-    found.sort_by(|a, b| a.0.cmp(&b.0));
-    found.truncate(MAX_CHILD_REPOS);
-    found
+    dirs.sort_by(|a, b| a.0.cmp(&b.0));
+    dirs.into_iter()
+        .filter(|(_, path)| {
+            std::fs::symlink_metadata(path.join(".git")).is_ok()
+                && path.canonicalize().is_ok_and(|p| p.starts_with(&canon))
+        })
+        .take(MAX_CHILD_REPOS)
+        .collect()
 }
 
 pub(crate) async fn discover_child_statuses(

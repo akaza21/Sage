@@ -22,6 +22,7 @@ pub struct OverviewChangedFile {
     pub display_path: String,
     pub badge: &'static str,
     pub tone: GitStatusTone,
+    pub is_deleted: bool,
     pub additions: Option<u64>,
     pub deletions: Option<u64>,
 }
@@ -49,6 +50,7 @@ pub struct OverviewRepoLine {
 pub struct OverviewGitModel {
     pub project_id: Option<String>,
     pub repos: Vec<OverviewRepoLine>,
+    pub has_top_level_repo: bool,
     pub is_checking: bool,
     pub is_finding_prs: bool,
     pub scope_message: Option<String>,
@@ -138,6 +140,7 @@ fn repo_line(root: &RootRepositoryStatus, snap: &WorkbenchState) -> OverviewRepo
                 display_path,
                 badge,
                 tone,
+                is_deleted: badge == "D",
                 additions: c.additions,
                 deletions: c.deletions,
             }
@@ -191,9 +194,16 @@ pub(crate) fn overview_git_model_for(snap: &WorkbenchState) -> OverviewGitModel 
     let roots = &snap.repositories.roots;
     let repos: Vec<_> = roots
         .iter()
-        .filter(|r| r.state == "repository" || r.state == CHILD_REPOSITORY_STATE)
+        .filter(|r| r.state == "repository")
+        .chain(
+            snap.repositories
+                .child_repos
+                .iter()
+                .filter(|r| r.state == CHILD_REPOSITORY_STATE),
+        )
         .map(|r| repo_line(r, snap))
         .collect();
+    let has_top_level_repo = repos.iter().any(|r| !r.is_child_repo);
     let unavailable = roots.iter().find(|r| r.state == "unavailable");
     let root_msg = roots
         .iter()
@@ -222,6 +232,7 @@ pub(crate) fn overview_git_model_for(snap: &WorkbenchState) -> OverviewGitModel 
     OverviewGitModel {
         project_id: project.map(str::to_owned),
         repos,
+        has_top_level_repo,
         is_checking,
         is_finding_prs,
         scope_message,

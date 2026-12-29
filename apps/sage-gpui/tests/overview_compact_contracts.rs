@@ -24,7 +24,8 @@ use sage_gpui::agent::transcript_format::collect_turn_file_changes;
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{
-    ActiveOverlay, ArchivedUndo, RightPaneLens, SubagentTranscriptRequest, WorkbenchState,
+    ActiveOverlay, ArchivedUndo, EditorRailTab, RightPaneLens, SubagentTranscriptRequest,
+    WorkbenchState,
 };
 use sage_test_support::TestTempDir;
 use sage_workbench_store::{AgentPanelPreferences, SubagentOpenTarget};
@@ -1024,4 +1025,63 @@ fn overview_names_the_folder_of_each_branch(cx: &mut TestAppContext) {
     });
     bench.vcx.update(|w, cx| w.draw(cx).clear(cx));
     assert!(bench.vcx.debug_bounds("ov-git-folder-docs").is_some());
+}
+
+#[gpui::test]
+fn overview_git_resubscribes_across_modes_isolates_child_repos_and_clears_remote(
+    cx: &mut TestAppContext,
+) {
+    let bench = open_workbench(cx, 1280.0);
+    let pid = bench.project_id.clone();
+
+    bench.state.update(bench.vcx, |s, cx| {
+        s.set_window_mode(WorkbenchWindowMode::Surface, cx);
+    });
+    assert_eq!(bench.rt.repo_state().subscribed_branch_project(), None);
+    bench.state.update(bench.vcx, |s, cx| {
+        s.set_window_mode(WorkbenchWindowMode::Agent, cx);
+    });
+    assert_eq!(
+        bench.rt.repo_state().subscribed_branch_project().as_deref(),
+        Some(pid.as_str())
+    );
+    bench.state.update(bench.vcx, |s, cx| {
+        s.editor_rail_tab = EditorRailTab::Explorer;
+        s.set_window_mode(WorkbenchWindowMode::Editor, cx);
+    });
+    assert_eq!(bench.rt.repo_state().subscribed_branch_project(), None);
+    bench.state.update(bench.vcx, |s, cx| {
+        s.show_editor_side_bar(EditorRailTab::PullRequest, cx);
+    });
+    assert_eq!(
+        bench.rt.repo_state().subscribed_branch_project().as_deref(),
+        Some(pid.as_str())
+    );
+
+    bench.state.update(bench.vcx, |s, cx| {
+        s.set_window_mode(WorkbenchWindowMode::Agent, cx);
+        s.show_overview(cx);
+        let root_id = s.active_project.as_ref().unwrap().roots[0].id.clone();
+        s.repositories.roots = vec![RootRepositoryStatus::not_repository(&root_id, 0)];
+        let mut child = RootRepositoryStatus::not_repository(format!("{root_id}/svc"), 0);
+        child.state = sage_git::CHILD_REPOSITORY_STATE.into();
+        child.branch = Some("feat/api-v2".into());
+        s.repositories.child_repos = vec![child];
+        cx.notify();
+    });
+    settle(bench.vcx);
+    assert!(is_shown(bench.vcx, "ov-git-branch-0"));
+    assert!(is_shown(bench.vcx, "ov-git-folder-svc"));
+    assert!(!is_shown(bench.vcx, "ov-git-open-editor"));
+    assert!(!is_shown(bench.vcx, "comp-foot-branch-primary"));
+
+    bench.state.update(bench.vcx, |s, cx| {
+        s.hosts.active_host_id =
+            sage_host_protocol::id::HostId::Remote(sage_host_protocol::id::HostInstanceId::new());
+        s.open_project_in_agent_async("remote-other", cx);
+    });
+    bench.state.read_with(bench.vcx, |s, _| {
+        assert!(s.repositories.roots.is_empty());
+        assert!(s.repositories.child_repos.is_empty());
+    });
 }

@@ -13,7 +13,7 @@ use crate::parse::NumstatByPath;
 pub const MAX_DIFF_LINES: usize = 16_000;
 pub(crate) const MAX_DIFF_BYTES: usize = 10 * 1024 * 1024;
 const MAX_COUNTED_NEW_FILES: usize = 200;
-const MAX_SINGLE_UNTRACKED_BYTES: u64 = 512 * 1024;
+const MAX_UNTRACKED_STAT: usize = 500;
 const BINARY_SNIFF_BYTES: usize = 8_192;
 
 pub(crate) fn read_untracked_diff_prefix(
@@ -56,10 +56,11 @@ pub(crate) async fn untracked_line_counts(
         let mut sized: Vec<(u64, &FileChange)> = changes
             .iter()
             .filter(|c| c.worktree_status == "untracked")
+            .take(MAX_UNTRACKED_STAT)
             .filter_map(|c| {
                 let path = workspace.root().join(&c.resource.relative_path);
                 let size = std::fs::metadata(path).ok()?.len();
-                (size <= MAX_SINGLE_UNTRACKED_BYTES).then_some((size, c))
+                Some((size, c))
             })
             .collect();
         sized.sort_by(|(a_sz, a), (b_sz, b)| {

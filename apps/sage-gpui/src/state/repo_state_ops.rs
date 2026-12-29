@@ -223,11 +223,19 @@ impl WorkbenchState {
                 .link_chat_pull_requests(self.active_host_id(), chat_id, &urls);
         }
     }
+    pub(super) fn clear_remote_repos(&mut self, project_id: &str) {
+        self.async_refresh.repo_project = Some(project_id.to_owned());
+        self.async_refresh.repo_generation = 0;
+        self.repositories = empty_repo_status();
+        self.git_revision = self.git_revision.wrapping_add(1);
+        self.sync_branch_pull_requests();
+    }
 }
 
 pub(super) fn empty_repo_status() -> ProjectRepositoryStatus {
     ProjectRepositoryStatus {
         roots: Vec::new(),
+        child_repos: Vec::new(),
         truncated: false,
         elapsed_ms: 0,
     }

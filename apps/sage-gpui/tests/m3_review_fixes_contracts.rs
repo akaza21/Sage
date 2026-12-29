@@ -640,6 +640,7 @@ impl TransportConnector for RepoCountConnector {
                                     sage_host_protocol::rpc::GitOpResponse::Status(
                                         sage_domain::repository::ProjectRepositoryStatus {
                                             roots: Vec::new(),
+                                            child_repos: Vec::new(),
                                             truncated: false,
                                             elapsed_ms: 1,
                                         },

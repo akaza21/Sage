@@ -12,6 +12,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 use super::ComposerView;
 use super::location_menus::popover_header;
 use super::popovers::{ActivePopoverCtx, empty_hint};
+use super::target::primary_git_root;
 use crate::popover::popover_surface;
 use crate::state::EditorRailTab;
 use crate::theme::{SagePalette, ui_px};
@@ -38,11 +39,7 @@ pub(super) fn render_branch_popover(
             composer,
         ));
 
-    let primary = ctx
-        .repositories
-        .roots
-        .iter()
-        .find(|r| r.state == "repository");
+    let primary = primary_git_root(ctx.repositories);
     if let Some(primary) = primary {
         let cur_branch = primary.branch.as_deref().unwrap_or("detached");
         let repo_label = resolve_repo_name(ctx, &primary.root_id);
@@ -211,7 +208,7 @@ pub(super) fn render_branch_popover(
             .on_pick(palette, composer, |c, _, cx| {
                 c.close_popover_silent(cx);
                 c.state.update(cx, |s, cx| {
-                    s.open_source_control_in_editor_from_chat(EditorRailTab::Git, None, cx);
+                    s.open_source_control_in_editor_from_chat(EditorRailTab::Git, cx);
                 });
             })
             .keyboard_stop(palette),

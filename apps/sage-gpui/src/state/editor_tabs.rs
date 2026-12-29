@@ -51,7 +51,8 @@ impl WorkbenchState {
     pub fn open_file_tab(&mut self, resource: ResourceRef, cx: &mut Context<Self>) {
         let Some(project_id) = self.active_project.as_ref().map(|p| p.id.clone()) else {
             self.push_toast("Open a project before opening a file.", true);
-            return cx.notify();
+            cx.notify();
+            return;
         };
         self.open_file_tab_for_project(project_id, resource, cx);
     }
@@ -107,7 +108,8 @@ impl WorkbenchState {
     pub fn open_diff_tab(&mut self, resource: ResourceRef, cx: &mut Context<Self>) {
         let Some(project_id) = self.active_project.as_ref().map(|p| p.id.clone()) else {
             self.push_toast("Open a project before opening a diff.", true);
-            return cx.notify();
+            cx.notify();
+            return;
         };
         self.open_diff_tab_for_project(project_id, resource, cx);
     }
@@ -204,13 +206,6 @@ impl WorkbenchState {
         })
     }
 
-    fn apply_origin_from_chat(&mut self, origin: Option<EditorOriginChat>, cx: &mut Context<Self>) {
-        if let Some(origin) = origin {
-            self.editor_origin = Some(origin);
-            cx.notify();
-        }
-    }
-
     /// Unified file-open path (`F1`): opens `resource` as an Editor `File` tab (recording the
     /// originating Agent chat and scroll anchor when invoked from Agent mode).
     pub fn open_file_in_editor(&mut self, resource: ResourceRef, cx: &mut Context<Self>) {
@@ -226,51 +221,20 @@ impl WorkbenchState {
     ) {
         let Some(project_id) = self.active_project.as_ref().map(|p| p.id.clone()) else {
             self.push_toast("Open a project before opening a file.", true);
-            return cx.notify();
+            cx.notify();
+            return;
         };
-        let origin = self.prepare_editor_origin_from_chat(cx);
-        let pos = line
-            .and_then(|l| l.checked_sub(1))
-            .map(|r| (resource.clone(), Some(Position::new(r as u32, 0))));
+        let pending_origin = self.prepare_editor_origin_from_chat(cx);
+        let pending_line = line
+            .and_then(|line| line.checked_sub(1))
+            .map(|row| (resource.clone(), Some(Position::new(row as u32, 0))));
         if self.open_file_tab_for_project(project_id, resource, cx) {
-            self.editor_pending_line = pos;
-            self.apply_origin_from_chat(origin, cx);
-        }
-    }
-
-    pub fn open_diff_in_editor_from_chat(
-        &mut self,
-        project_id: String,
-        resource: ResourceRef,
-        cx: &mut Context<Self>,
-    ) {
-        let origin = self.prepare_editor_origin_from_chat(cx);
-        if self.open_diff_tab_for_project(project_id, resource, cx) {
-            self.apply_origin_from_chat(origin, cx);
-        }
-    }
-
-    pub fn open_source_control_in_editor_from_chat(
-        &mut self,
-        rail_tab: super::EditorRailTab,
-        first_diff: Option<(String, ResourceRef)>,
-        cx: &mut Context<Self>,
-    ) {
-        let origin = self.prepare_editor_origin_from_chat(cx);
-        self.editor_rail_tab = rail_tab;
-        self.sidebar_collapsed = false;
-        let ok = match first_diff {
-            Some((pid, res)) => self.open_diff_tab_for_project(pid, res, cx),
-            None => {
-                self.switch_window_mode_preserving_origin(WorkbenchWindowMode::Editor, cx);
-                true
+            self.editor_pending_line = pending_line;
+            if let Some(origin) = pending_origin {
+                self.editor_origin = Some(origin);
+                cx.notify();
             }
-        };
-        if ok {
-            self.apply_origin_from_chat(origin, cx);
         }
-        self.sync_branch_pull_requests();
-        cx.notify();
     }
 
     /// Returns from Editor mode to the originating Agent chat, split slot, and scroll offset (`F1`).
@@ -279,43 +243,41 @@ impl WorkbenchState {
             return false;
         };
         if let Some(scroll_y) = origin.scroll_y {
-            let saved = SavedChatScroll {
-                scroll_y,
-                following: origin.following,
-            };
-            ChatScrollMemory::queue_restore(origin.chat_id.clone(), saved, cx);
+            ChatScrollMemory::queue_restore(
+                origin.chat_id.clone(),
+                SavedChatScroll {
+                    scroll_y,
+                    following: origin.following,
+                },
+                cx,
+            );
         }
         self.switch_window_mode_preserving_origin(WorkbenchWindowMode::Agent, cx);
-        let (same_project, cid) = (
-            self.active_project
-                .as_ref()
-                .is_some_and(|p| p.id == origin.project_id),
-            origin.chat_id,
-        );
+        let same_project = self
+            .active_project
+            .as_ref()
+            .is_some_and(|p| p.id == origin.project_id);
         if same_project {
-            let in_split = self
-                .split_chats
-                .as_ref()
-                .is_some_and(|sp| sp.primary_chat_id == cid || sp.secondary_chat_id == cid);
+            let in_split = self.split_chats.as_ref().is_some_and(|sp| {
+                sp.primary_chat_id == origin.chat_id || sp.secondary_chat_id == origin.chat_id
+            });
             if in_split {
-                self.focus_visible_chat(cid, cx);
+                self.focus_visible_chat(origin.chat_id, cx);
             } else {
-                self.select_chat(cid, cx);
+                self.select_chat(origin.chat_id, cx);
             }
         } else {
-            self.select_chat_in_project(&origin.project_id, cid, cx);
+            self.select_chat_in_project(&origin.project_id, origin.chat_id, cx);
         }
         true
     }
 
     pub fn open_chat_in_editor(&mut self, chat_id: Option<&str>, cx: &mut Context<Self>) {
-        let edited = chat_id.and_then(|id| {
-            self.chat_edited_files_for(id, ChatTurnFilter::LatestEditingTurn)
-                .1
-                .into_iter()
-                .next()
+        let edited = chat_id.map(|id| {
+            let (_, files) = self.chat_edited_files_for(id, ChatTurnFilter::LatestEditingTurn);
+            files.into_iter().next()
         });
-        match edited {
+        match edited.flatten() {
             Some(file) => self.enter_editor_review_for_file_in_chat(
                 chat_id.map(str::to_owned),
                 None,
@@ -376,12 +338,14 @@ impl WorkbenchState {
                 .map_or(ChatTurnFilter::LatestEditingTurn, ChatTurnFilter::TurnId);
             let (resolved_turn_id, turn_changes) = self.chat_edited_files_for(&cid, turn_filter);
             let (_, chat_changes) = self.chat_edited_files_for(&cid, ChatTurnFilter::AllTurns);
-            let to_files = |xs: Vec<sage_domain::repository::FileChange>| -> Vec<_> {
-                xs.into_iter()
-                    .map(|c| EditorReviewFile::from(c.resource))
-                    .collect()
-            };
-            let (turn_files, chat_files) = (to_files(turn_changes), to_files(chat_changes));
+            let turn_files: Vec<EditorReviewFile> = turn_changes
+                .into_iter()
+                .map(|c| EditorReviewFile::from(c.resource))
+                .collect();
+            let chat_files: Vec<EditorReviewFile> = chat_changes
+                .into_iter()
+                .map(|c| EditorReviewFile::from(c.resource))
+                .collect();
             let initial_scope = if turn_files.iter().any(|f| f.resource == resource) {
                 EditorReviewScope::ThisTurn
             } else if chat_files.iter().any(|f| f.resource == resource) {
@@ -411,23 +375,40 @@ impl WorkbenchState {
 
     pub fn prune_project_editor_state(&mut self, project_id: &str) {
         self.forget_folder_tabs(project_id);
-        self.editor_origin.take_if(|o| o.project_id == project_id);
-        self.editor_review
+        if self
+            .editor_origin
+            .as_ref()
+            .is_some_and(|o| o.project_id == project_id)
+        {
+            self.editor_origin = None;
+        }
+        if self
+            .editor_review
             .session
-            .take_if(|s| s.project_id == project_id);
+            .as_ref()
+            .is_some_and(|s| s.project_id == project_id)
+        {
+            self.editor_review.session = None;
+        }
     }
 
     pub fn clear_review_if_chat(&mut self, chat_id: &str) {
         if self
             .editor_review
             .session
-            .take_if(|s| s.chat_id == chat_id)
-            .is_some()
+            .as_ref()
+            .is_some_and(|s| s.chat_id == chat_id)
         {
+            self.editor_review.session = None;
             self.remove_editor_tab(EditorTab::REVIEW_ID);
         }
-        self.right_pane_diff_turn_id
-            .take_if(|(cid, _)| cid == chat_id);
+        if self
+            .right_pane_diff_turn_id
+            .as_ref()
+            .is_some_and(|(cid, _)| cid == chat_id)
+        {
+            self.right_pane_diff_turn_id = None;
+        }
     }
 
     pub fn dispatch_review_intent(&mut self, intent: EditorReviewIntent, cx: &mut Context<Self>) {

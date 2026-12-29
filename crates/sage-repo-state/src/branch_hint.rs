@@ -4,9 +4,15 @@
 //! folder nested inside a parent repository has no hint, matching Source
 //! Control, which asks for the repository top level.
 
-use std::{io::Read, path::Path};
+use std::{
+    collections::{HashMap, hash_map::DefaultHasher},
+    hash::Hash,
+    io::Read,
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
 
-use sage_git::change_stamp::{git_dirs, read_pointer_line};
+use sage_git::change_stamp::{git_dirs, read_pointer_line, repo_stamps};
 
 const MAX_CONFIG_BYTES: u64 = 64 * 1024;
 const SHORT_OID: usize = 7;
@@ -82,4 +88,47 @@ fn valid_branch(branch: &str) -> bool {
         && branch
             .split('/')
             .all(|part| !part.is_empty() && part != "." && part != "..")
+}
+
+pub(crate) fn dir_mtime(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).ok()?.modified().ok()
+}
+
+pub(crate) fn fold_repo_stamps(
+    rid: &str,
+    s: sage_git::change_stamp::RepoStamps,
+    ref_h: &mut DefaultHasher,
+    stash_h: &mut DefaultHasher,
+) {
+    (rid, s.refs).hash(ref_h);
+    (rid, s.stash).hash(stash_h);
+}
+
+pub(crate) type ChildStamps = Vec<(PathBuf, u64)>;
+pub(crate) type ParentMtimes = Vec<(PathBuf, Option<SystemTime>)>;
+
+pub(crate) fn collect_child_stamps(
+    child_ids: &[String],
+    non_repos: &[String],
+    root_paths: &HashMap<String, PathBuf>,
+    ref_h: &mut DefaultHasher,
+    stash_h: &mut DefaultHasher,
+) -> (ChildStamps, ParentMtimes) {
+    let mut child_stamps = Vec::with_capacity(child_ids.len());
+    for rid in child_ids {
+        if let Some((pid, child)) = sage_git::parse_child_root_id(rid)
+            && let Some(parent) = root_paths.get(pid)
+        {
+            let path = parent.join(child);
+            let s = repo_stamps(&path);
+            child_stamps.push((path, s.change));
+            fold_repo_stamps(rid, s, ref_h, stash_h);
+        }
+    }
+    let parent_mtimes = non_repos
+        .iter()
+        .filter_map(|rid| root_paths.get(rid))
+        .map(|p| (p.clone(), dir_mtime(p)))
+        .collect();
+    (child_stamps, parent_mtimes)
 }

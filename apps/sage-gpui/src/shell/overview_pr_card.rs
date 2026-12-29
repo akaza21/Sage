@@ -1,9 +1,9 @@
 //! Associated PR row and rich `Tooltip::element` PR hover card for Overview.
 
 use gpui::{
-    AnyElement, AppContext as _, Context, Div, Entity, FontWeight, Hsla, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    AnyElement, AnyView, App, AppContext as _, Context, Div, Entity, FontWeight, Hsla,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -12,7 +12,7 @@ use sage_workbench_store::{
     PullRequestChecks, PullRequestMergeable, PullRequestRecord, PullRequestReview,
 };
 
-use super::overview_git_model::pr_state_look;
+use super::overview_git_model::{OverviewRepoLine, pr_state_look};
 use super::overview_parts::{link_row, row_label};
 use crate::agent::format_relative_age;
 use crate::state::{EditorRailTab, WorkbenchState};
@@ -20,6 +20,76 @@ use crate::theme::{SagePalette, ui_px};
 use crate::ui::{
     Status, change_counts, marked_icon_button, picks, status_mark, tinted_icon, words,
 };
+
+struct RepoCard(OverviewRepoLine, SagePalette);
+
+impl Render for RepoCard {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let (repo, p) = (&self.0, self.1);
+        let ab = (repo.ahead > 0 || repo.behind > 0)
+            .then(|| format!("↑{} ↓{}", repo.ahead, repo.behind));
+        let branch_line = match (repo.upstream.as_deref(), ab.as_deref()) {
+            (Some(u), Some(a)) => format!("{} · {u} ({a})", repo.branch),
+            (Some(u), None) => format!("{} · {u}", repo.branch),
+            (None, Some(a)) => format!("{} ({a})", repo.branch),
+            (None, None) => repo.branch.clone(),
+        };
+        let hint = match (repo.changed_count > 0, repo.is_child_repo) {
+            (true, true) => "Click to view changed files",
+            (true, false) => "Click to view changed files · Open in Editor",
+            (false, true) => "Child repository · open folder directly for Source Control",
+            (false, false) => "Click to open Source Control in Editor",
+        };
+        let files = repo
+            .dirty_label
+            .clone()
+            .unwrap_or_else(|| repo.changed_count.to_string());
+        v_flex()
+            .debug_selector(|| "ov-repo-hover-card".into())
+            .w(px(268.0))
+            .py(px(4.0))
+            .gap(px(4.0))
+            .children(repo.folder.as_ref().map(|f| {
+                words(12.0, p.text_primary, f.clone())
+                    .font_weight(FontWeight::MEDIUM)
+                    .truncate()
+            }))
+            .child(card_asset_row(
+                AssetIcon::GitBranch,
+                p.accent_text,
+                branch_line,
+                p.text_secondary,
+            ))
+            .when(repo.changed_count > 0 || repo.dirty_label.is_some(), |c| {
+                c.child(
+                    h_flex()
+                        .gap(px(6.0))
+                        .items_center()
+                        .child(words(11.5, p.text_muted, format!("{files} changed")))
+                        .when(repo.has_line_stats, |r| {
+                            r.child(
+                                change_counts(repo.additions, repo.deletions, &p)
+                                    .text_size(ui_px(11.5)),
+                            )
+                            .when(repo.counts_partial, |r| {
+                                r.child(words(10.5, p.text_dim, "(partial)"))
+                            })
+                        }),
+                )
+            })
+            .child(words(10.5, p.text_dim, hint))
+    }
+}
+
+pub(super) fn build_repo_tooltip(
+    repo: OverviewRepoLine,
+    p: SagePalette,
+    w: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    let view = cx.new(|_| RepoCard(repo, p));
+    Tooltip::element(move |_, _| view.clone()).build(w, cx)
+}
 
 struct PrCard(PullRequestRecord, SagePalette);
 
@@ -136,7 +206,15 @@ impl Render for PrCard {
             ));
         }
         if let Some(body) = pr.body_preview.as_deref().filter(|b| !b.is_empty()) {
-            card = card.child(words(11.0, p.text_muted, body.to_owned()).line_clamp(2));
+            let clean = body.split_whitespace().collect::<Vec<_>>().join(" ");
+            if !clean.is_empty() {
+                card = card.child(
+                    words(11.0, p.text_muted, clean)
+                        .whitespace_normal()
+                        .overflow_hidden()
+                        .line_clamp(2),
+                );
+            }
         }
         card.child(words(10.5, p.text_dim, "Click to open on GitHub"))
     }
@@ -166,18 +244,18 @@ pub(super) fn render_pull_request(
     )
     .size(px(18.0))
     .rounded(px(4.0))
-    .opacity(0.0)
-    .group_hover(group.clone(), |s| s.opacity(1.0))
+    .invisible()
+    .group_hover(group.clone(), |s| s.visible())
     .hover(move |s| s.bg(p.row_selected))
     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
     .on_click(picks(state, |s, _, cx| {
         cx.stop_propagation();
-        s.open_source_control_in_editor_from_chat(EditorRailTab::PullRequest, None, cx);
+        s.open_source_control_in_editor_from_chat(EditorRailTab::PullRequest, cx);
     }));
     let ext = div()
         .flex_shrink_0()
-        .opacity(0.0)
-        .group_hover(group.clone(), |s| s.opacity(1.0))
+        .invisible()
+        .group_hover(group.clone(), |s| s.visible())
         .child(tinted_icon(AssetIcon::ExternalLink, 11.0, p.text_dim));
     let badge = div()
         .debug_selector(move || format!("ov-pr-icon-{idx}"))

@@ -517,6 +517,7 @@ fn multi_root_branch_prs_discover_each_named_branch_and_skip_detached() {
     .unwrap();
     let r1 = repository("https://github.com/octo/one.git");
     let r2 = repository("https://github.com/octo/two.git");
+    let r2_copy = r2.clone();
     let r3 = repository("https://github.com/octo/detached.git");
     sage_git::test_fixture::git(&r3, &["checkout", "-q", "--detach"]);
 
@@ -563,6 +564,29 @@ fn multi_root_branch_prs_discover_each_named_branch_and_skip_detached() {
     assert!(
         !calls.contains("r=detached"),
         "detached HEAD must not query gh: {calls}"
+    );
+    // Switching r2's branch preserves r1's cached slot without re-querying octo/one.
+    let before_one = calls.matches("r=one").count();
+    let r2_path = &svc.snapshot("multi").unwrap();
+    let _ = r2_path;
+    std::fs::write(
+        cfg.join(SCRIPT),
+        json!({ "auth": "ok", "branch": { "octo/one": 11, "octo/two": 23 } }).to_string(),
+    )
+    .unwrap();
+    sage_git::test_fixture::git(&r2_copy, &["switch", "-q", "-c", "feat/two"]);
+    rt.block_on(svc.refresh_and_wait("multi", RefreshReason::Focus));
+    svc.subscribe_branch_pull_requests(Some("multi"));
+    wait_until("r2 updated to PR 23 while r1 stays 11", || {
+        let mut nums = numbers(&svc.branch_pull_requests("multi"));
+        nums.sort();
+        nums == [11, 23]
+    });
+    let calls_after = std::fs::read_to_string(cfg.join(CALLS)).unwrap_or_default();
+    assert_eq!(
+        calls_after.matches("r=one").count(),
+        before_one,
+        "unchanged root slot must stay cached without re-querying gh"
     );
 }
 

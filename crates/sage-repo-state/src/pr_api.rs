@@ -304,20 +304,32 @@ impl RepoStateService {
                 .map(|snap| branch_targets(&inner, &snap))
                 .unwrap_or_default();
             let has_targets = !targets.is_empty();
-            let changed = {
+            let (changed, needs_refresh) = {
                 let mut state = inner.prs.lock();
                 if state.branch_sub_gen != generation {
                     return;
                 }
                 let changed = !state.branches.iter().map(|s| &s.target).eq(targets.iter());
+                let mut added_new = false;
                 if changed {
-                    state.branches = targets.into_iter().map(BranchSlot::new).collect();
+                    let mut old = std::mem::take(&mut state.branches);
+                    state.branches = targets
+                        .into_iter()
+                        .map(|target| {
+                            if let Some(i) = old.iter().position(|s| s.target == target) {
+                                old.swap_remove(i)
+                            } else {
+                                added_new = true;
+                                BranchSlot::new(target)
+                            }
+                        })
+                        .collect();
                 }
-                changed
+                (changed, added_new && has_targets)
             };
             if changed {
                 inner.emit(RepoStateEvent::PullRequestsChanged);
-                if has_targets {
+                if needs_refresh {
                     pr_refresh::refresh_due(&inner, MAX_BATCHES_PER_TICK, false);
                 }
             }
@@ -330,7 +342,12 @@ fn branch_targets(inner: &Inner, snapshot: &crate::ProjectRepoSnapshot) -> Vec<B
         return Vec::new();
     };
     let mut targets: Vec<BranchTarget> = Vec::new();
-    for status in &snapshot.status.roots {
+    for status in snapshot
+        .status
+        .roots
+        .iter()
+        .chain(&snapshot.status.child_repos)
+    {
         if targets.len() >= MAX_BRANCH_TARGETS {
             break;
         }
