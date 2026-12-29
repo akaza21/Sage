@@ -1034,7 +1034,7 @@ fn seed_turn(rt: &BackendRuntime, project: &str, chat: &str, binding: &str, stat
          INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,
            client_intent_id,state,delivery_state,revision,created_at,updated_at,terminal_at)
          VALUES('t-{chat}','{project}','{chat}','s-{chat}',1,1,'t-{chat}','{state}',
-           'correlated',1,5,5,IIF('{state}'='completed',5,NULL));
+           'correlated',1,5,5,IIF('{state}' IN ('completed','interrupted','cancelled','failed','deliveryUnknown'),5,NULL));
          PRAGMA foreign_keys=ON;"
     ))
     .unwrap();
@@ -2829,6 +2829,7 @@ fn multi_host_side_threads_stay_coherent_across_filters_restart_and_open(cx: &mu
         cx.add_window_view(|window, cx| WorkbenchView::new(state.clone(), window, cx));
     vcx.simulate_resize(size(px(1280.0), px(800.0)));
     let settle_view = |vcx: &mut VisualTestContext| {
+        vcx.executor().advance_clock(Duration::from_secs(2));
         for _ in 0..40 {
             let_time_pass(vcx);
             vcx.update(|w, cx| w.draw(cx).clear(cx));
