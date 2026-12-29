@@ -1,6 +1,6 @@
 //! Pure model behind Overview's Source Control section.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use gpui::Hsla;
 use gpui_kit_assets::IconName as AssetIcon;
@@ -16,6 +16,7 @@ use crate::state::{GitStatusTone, WorkbenchState, git_status_badge};
 use crate::theme::SagePalette;
 
 const MAX_PR_ROWS: usize = 3;
+const MAX_OPEN_PR_ROWS: usize = 12;
 const MAX_PREVIEW_CHANGES: usize = 20;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,6 +53,7 @@ pub struct OverviewRepoLine {
 pub struct OverviewPrLine {
     pub record: PullRequestRecord,
     pub can_view_files: bool,
+    pub repo_label: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -63,6 +65,7 @@ pub struct OverviewGitModel {
     pub is_finding_prs: bool,
     pub scope_message: Option<String>,
     pub prs: Vec<OverviewPrLine>,
+    pub hidden_pr_count: usize,
     pub forge_hint: Option<String>,
 }
 
@@ -231,15 +234,28 @@ pub(crate) fn overview_git_model_for(snap: &WorkbenchState) -> OverviewGitModel 
         None if roots.is_empty() => "This project has no folder".into(),
         None => "No Git repository in this project".into(),
     });
-    let mut prs: Vec<OverviewPrLine> = Vec::new();
+    let mut all_prs: Vec<&PullRequestRecord> = Vec::new();
     for pr in chat_prs.iter().chain(&branch_prs) {
-        if prs.len() < MAX_PR_ROWS && !prs.iter().any(|p| p.record.url == pr.url) {
-            let can_view_files = can_view_pr_files(pr, &pr_roots, roots);
-            prs.push(OverviewPrLine {
-                record: pr.clone(),
-                can_view_files,
-            });
+        if !all_prs.iter().any(|existing| existing.url == pr.url) {
+            all_prs.push(pr);
         }
+    }
+    all_prs.sort_by_key(|pr| !is_open_pr(pr.state));
+    let open_count = all_prs.iter().filter(|pr| is_open_pr(pr.state)).count();
+    let visible = MAX_PR_ROWS.max(open_count.min(MAX_OPEN_PR_ROWS));
+    let hidden_pr_count = all_prs.len().saturating_sub(visible);
+    let mut prs: Vec<OverviewPrLine> = all_prs
+        .into_iter()
+        .take(visible)
+        .map(|pr| OverviewPrLine {
+            can_view_files: can_view_pr_files(pr, &pr_roots, roots),
+            record: pr.clone(),
+            repo_label: None,
+        })
+        .collect();
+    let labels = pr_repo_labels(&prs, &pr_roots, snap);
+    for (line, label) in prs.iter_mut().zip(labels) {
+        line.repo_label = label;
     }
     let forge_hint = forge
         .as_ref()
@@ -252,8 +268,64 @@ pub(crate) fn overview_git_model_for(snap: &WorkbenchState) -> OverviewGitModel 
         is_finding_prs,
         scope_message,
         prs,
+        hidden_pr_count,
         forge_hint,
     }
+}
+
+fn is_open_pr(state: PullRequestState) -> bool {
+    matches!(state, PullRequestState::Open | PullRequestState::Draft)
+}
+
+fn pr_repo_labels(
+    prs: &[OverviewPrLine],
+    pr_roots: &HashMap<String, String>,
+    snap: &WorkbenchState,
+) -> Vec<Option<String>> {
+    let distinct: HashSet<(&str, &str)> = prs
+        .iter()
+        .map(|p| (p.record.host.as_str(), p.record.repo.as_str()))
+        .collect();
+    if distinct.len() <= 1 {
+        return vec![None; prs.len()];
+    }
+    let raw: Vec<String> = prs
+        .iter()
+        .map(|p| {
+            pr_roots
+                .get(&p.record.url)
+                .and_then(|rid| snap.root_display_name(rid))
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| {
+                    p.record
+                        .repo
+                        .rsplit('/')
+                        .next()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(&p.record.repo)
+                        .to_owned()
+                })
+        })
+        .collect();
+    let mut by_label: HashMap<&str, HashSet<(&str, &str)>> = HashMap::new();
+    for (label, p) in raw.iter().zip(prs) {
+        by_label
+            .entry(label.as_str())
+            .or_default()
+            .insert((p.record.host.as_str(), p.record.repo.as_str()));
+    }
+    raw.iter()
+        .zip(prs)
+        .map(|(label, p)| {
+            let collides = by_label.get(label.as_str()).is_some_and(|s| s.len() > 1);
+            Some(if collides {
+                p.record.repo.clone()
+            } else {
+                label.clone()
+            })
+        })
+        .collect()
 }
 
 fn can_view_pr_files(

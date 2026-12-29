@@ -340,6 +340,20 @@ pub(super) fn render_git_section(
                 .enumerate()
                 .map(|(idx, pr)| render_pull_request(state, idx, pr, palette)),
         )
+        .when(model.hidden_pr_count > 0, |s| {
+            let hidden = model.hidden_pr_count;
+            let noun = if hidden == 1 {
+                "pull request"
+            } else {
+                "pull requests"
+            };
+            s.child(
+                words(11.0, palette.text_dim, format!("{hidden} more {noun}"))
+                    .debug_selector(move || format!("ov-pr-more-{hidden}"))
+                    .px(px(6.0))
+                    .py(px(1.0)),
+            )
+        })
         .when(model.is_finding_prs && model.prs.is_empty(), |s| {
             s.child(loading_line(
                 "ov-pr-loading",

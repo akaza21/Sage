@@ -51,6 +51,8 @@ impl Render for RepoCard {
             .gap(px(4.0))
             .children(repo.folder.as_ref().map(|f| {
                 words(12.0, p.text_primary, f.clone())
+                    .w_full()
+                    .min_w_0()
                     .font_weight(FontWeight::MEDIUM)
                     .truncate()
             }))
@@ -99,8 +101,10 @@ pub(super) fn card_asset_row(i: AssetIcon, ic: Hsla, t: impl Into<SharedString>,
 }
 
 fn icon_row(icon: AnyElement, text: SharedString, color: Hsla) -> Div {
-    let label = words(11.5, color, text).min_w_0().truncate();
+    let label = words(11.5, color, text).flex_1().min_w_0().truncate();
     h_flex()
+        .w_full()
+        .min_w_0()
         .gap(px(6.0))
         .items_center()
         .child(icon)
@@ -133,9 +137,15 @@ impl Render for PrCard {
             meta.push(age);
         }
         let heading = words(12.5, p.text_primary, title.to_owned())
+            .w_full()
+            .min_w_0()
             .font_weight(FontWeight::MEDIUM)
-            .line_clamp(2);
-        let slug = words(11.0, p.text_muted, format!("#{} · {}", pr.number, pr.repo));
+            .line_clamp(2)
+            .text_ellipsis();
+        let slug = words(11.0, p.text_muted, format!("#{} · {}", pr.number, pr.repo))
+            .w_full()
+            .min_w_0()
+            .truncate();
         let mut card = v_flex()
             .debug_selector(|| "ov-pr-hover-card".into())
             .w(px(284.0))
@@ -210,9 +220,10 @@ impl Render for PrCard {
             if !clean.is_empty() {
                 card = card.child(
                     words(11.0, p.text_muted, clean)
-                        .whitespace_normal()
-                        .overflow_hidden()
-                        .line_clamp(2),
+                        .w_full()
+                        .min_w_0()
+                        .line_clamp(2)
+                        .text_ellipsis(),
                 );
             }
         }
@@ -265,10 +276,21 @@ pub(super) fn render_pull_request(
         .debug_selector(move || format!("ov-pr-icon-{idx}"))
         .flex_shrink_0()
         .child(tinted_icon(icon, 13.0, color));
+    let repo_tag = item.repo_label.as_ref().map(|label| {
+        let sel = format!("ov-pr-repo-{idx}-{label}");
+        words(11.0, p.text_muted, label.clone())
+            .debug_selector(move || sel)
+            .max_w(px(76.0))
+            .flex_shrink_0()
+            .truncate()
+    });
     let title = row_label(shown.clone(), p)
         .debug_selector(move || format!("ov-pr-title-{idx}"))
         .text_size(ui_px(11.5));
-    let aria = format!("PR #{num} · {shown} · {state_label}");
+    let aria = match item.repo_label.as_deref() {
+        Some(label) => format!("PR #{num} · {label} · {shown} · {state_label}"),
+        None => format!("PR #{num} · {shown} · {state_label}"),
+    };
     link_row(format!("ov-pr-{idx}"), aria, 24.0, p)
         .group(group)
         .px(px(4.0))
@@ -283,6 +305,7 @@ pub(super) fn render_pull_request(
             }
         })
         .child(badge)
+        .children(repo_tag)
         .child(
             words(12.0, p.text_primary, format!("#{num}"))
                 .font_weight(FontWeight::MEDIUM)
