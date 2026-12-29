@@ -20,7 +20,10 @@ mod pr_snapshot;
 mod prs;
 mod watch;
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 
 use sage_core::error::AppResult;
 use sage_workbench_store::{PullRequestRecord, SettingsStore};
@@ -82,13 +85,19 @@ pub(crate) struct Inner {
     pub(crate) runtime: tokio::runtime::Handle,
     pub(crate) roots: RootsResolver,
     pub(crate) settings: Option<SettingsStore>,
-    pub(crate) gh: GhConfig,
+    pub(crate) gh: Mutex<GhConfig>,
     pub(crate) events: RepoStateSink,
     pub(crate) git: git_state::GitStates,
     pub(crate) prs: prs::PrRegistry,
     pub(crate) link_writer: Option<tokio::sync::mpsc::Sender<(String, Vec<PullRequestRecord>)>>,
     pub(crate) forge: forge::ForgeHosts,
     pub(crate) watch: watch::WatchState,
+}
+
+impl Inner {
+    pub(crate) fn gh(&self) -> GhConfig {
+        sage_core::sync::lock(&self.gh).clone()
+    }
 }
 
 impl Drop for Inner {
@@ -109,7 +118,7 @@ impl RepoStateService {
             runtime: config.runtime,
             roots: config.roots,
             settings: config.settings,
-            gh: config.gh,
+            gh: Mutex::new(config.gh),
             events: config.events,
             git: git_state::GitStates::default(),
             prs: prs::PrRegistry::default(),
@@ -135,6 +144,10 @@ impl RepoStateService {
 
     pub(crate) fn inner(&self) -> &Arc<Inner> {
         &self.inner
+    }
+
+    pub fn set_gh_config(&self, gh: GhConfig) {
+        *sage_core::sync::lock(&self.inner.gh) = gh;
     }
 }
 

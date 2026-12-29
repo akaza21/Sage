@@ -161,7 +161,8 @@ async fn execute(inner: Arc<Inner>, request: graphql::BatchRequest) {
     let Ok(_slot) = inner.prs.gh_slots.acquire().await else {
         return release(&inner, &request);
     };
-    let blocked = match inner.forge.ensure(&inner.gh, &request.host, now).await {
+    let gh = inner.gh();
+    let blocked = match inner.forge.ensure(&gh, &request.host, now).await {
         ForgeStatus::Ready | ForgeStatus::Unknown => None,
         ForgeStatus::GhMissing => Some(ForgeError::GhMissing),
         ForgeStatus::NotAuthenticated => Some(ForgeError::NotAuthenticated),
@@ -175,7 +176,7 @@ async fn execute(inner: Arc<Inner>, request: graphql::BatchRequest) {
     };
     let result = match blocked {
         Some(error) => Err(error),
-        None => match request.run(&inner.gh, now).await {
+        None => match request.run(&gh, now).await {
             Some(res) => res,
             None => return release(&inner, &request),
         },

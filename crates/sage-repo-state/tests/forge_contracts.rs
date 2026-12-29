@@ -512,14 +512,36 @@ fn multi_root_branch_prs_discover_each_named_branch_and_skip_detached() {
     std::fs::create_dir_all(&cfg).unwrap();
     std::fs::write(
         cfg.join(SCRIPT),
-        json!({ "auth": "ok", "branch": { "octo/one": 11, "octo/two": 22 } }).to_string(),
+        json!({
+            "auth": "ok",
+            "branch": { "octo/one": 11, "octo/two": 22, "octo/child": 33 }
+        })
+        .to_string(),
     )
     .unwrap();
     let r1 = repository("https://github.com/octo/one.git");
+    sage_git::test_fixture::git(&r1, &["switch", "-q", "-c", "feat/shared"]);
     let r2 = repository("https://github.com/octo/two.git");
+    sage_git::test_fixture::git(&r2, &["switch", "-q", "-c", "feat/shared"]);
     let r2_copy = r2.clone();
     let r3 = repository("https://github.com/octo/detached.git");
     sage_git::test_fixture::git(&r3, &["checkout", "-q", "--detach"]);
+    let r4_parent = dir.path().join("parent");
+    let child_repo = r4_parent.join("svc");
+    std::fs::create_dir_all(&child_repo).unwrap();
+    sage_git::test_fixture::git(&child_repo, &["init", "-q", "-b", "feat/shared"]);
+    sage_git::test_fixture::git(&child_repo, &["config", "user.name", "Test"]);
+    sage_git::test_fixture::git(&child_repo, &["config", "user.email", "test@example.com"]);
+    sage_git::test_fixture::commit_file(&child_repo, "a.txt", "a\n");
+    sage_git::test_fixture::git(
+        &child_repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/octo/child.git",
+        ],
+    );
 
     let rt = tokio::runtime::Runtime::new().unwrap();
     let specs = vec![
@@ -534,6 +556,10 @@ fn multi_root_branch_prs_discover_each_named_branch_and_skip_detached() {
         RootSpec {
             root_id: "r3".into(),
             path: r3,
+        },
+        RootSpec {
+            root_id: "r4".into(),
+            path: r4_parent,
         },
     ];
     let svc = RepoStateService::new(RepoStateConfig {
@@ -555,11 +581,29 @@ fn multi_root_branch_prs_discover_each_named_branch_and_skip_detached() {
     });
     rt.block_on(svc.refresh_and_wait("multi", RefreshReason::ProjectActivated));
     svc.subscribe_branch_pull_requests(Some("multi"));
-    wait_until("both roots' PRs discovered", || {
+    wait_until("top-level roots and child repo PRs discovered", || {
         let mut nums = numbers(&svc.branch_pull_requests("multi"));
         nums.sort();
-        nums == [11, 22]
+        nums == [11, 22, 33]
     });
+    let pr_roots = svc.branch_pull_request_roots("multi");
+    assert_eq!(
+        pr_roots
+            .get("https://github.com/octo/one/pull/11")
+            .map(String::as_str),
+        Some("r1")
+    );
+    assert_eq!(
+        pr_roots
+            .get("https://github.com/octo/two/pull/22")
+            .map(String::as_str),
+        Some("r2")
+    );
+    assert!(
+        !pr_roots.contains_key("https://github.com/octo/child/pull/33"),
+        "child-repo PR sharing a branch name must not map to any top-level root: {pr_roots:?}"
+    );
+    assert_eq!(svc.pull_requests_snapshot().branch_roots, pr_roots);
     let calls = std::fs::read_to_string(cfg.join(CALLS)).unwrap_or_default();
     assert!(
         !calls.contains("r=detached"),
@@ -569,7 +613,11 @@ fn multi_root_branch_prs_discover_each_named_branch_and_skip_detached() {
     let before_one = calls.matches("r=one").count();
     std::fs::write(
         cfg.join(SCRIPT),
-        json!({ "auth": "ok", "branch": { "octo/one": 11, "octo/two": 23 } }).to_string(),
+        json!({
+            "auth": "ok",
+            "branch": { "octo/one": 11, "octo/two": 23, "octo/child": 33 }
+        })
+        .to_string(),
     )
     .unwrap();
     sage_git::test_fixture::git(&r2_copy, &["switch", "-q", "-c", "feat/two"]);
@@ -578,7 +626,7 @@ fn multi_root_branch_prs_discover_each_named_branch_and_skip_detached() {
     wait_until("r2 updated to PR 23 while r1 stays 11", || {
         let mut nums = numbers(&svc.branch_pull_requests("multi"));
         nums.sort();
-        nums == [11, 23]
+        nums == [11, 23, 33]
     });
     let calls_after = std::fs::read_to_string(cfg.join(CALLS)).unwrap_or_default();
     assert_eq!(

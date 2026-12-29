@@ -190,6 +190,23 @@ impl BackendRuntime {
         }
     }
 
+    pub fn branch_pull_request_roots(
+        &self,
+        host_id: HostId,
+        project_id: &str,
+    ) -> HashMap<String, String> {
+        match host_id {
+            HostId::Local => self
+                .inner
+                .engine
+                .repo_state()
+                .branch_pull_request_roots(project_id),
+            HostId::Remote(iid) => self
+                .known_branch(iid, project_id, |found| found.branch_roots.clone())
+                .unwrap_or_default(),
+        }
+    }
+
     pub fn branch_forge(&self, host_id: HostId, project_id: &str) -> Option<(String, ForgeStatus)> {
         match host_id {
             HostId::Local => self.inner.engine.repo_state().branch_forge(project_id),

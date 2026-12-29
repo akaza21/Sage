@@ -230,6 +230,26 @@ impl RepoStateService {
         state.records(&keys)
     }
 
+    /// Maps each top-level root's discovered branch PR URL to its owning `root_id`.
+    /// Child-repository PRs are omitted because Editor's Pull Request rail only
+    /// compares registered top-level workspace roots.
+    pub fn branch_pull_request_roots(&self, project_id: &str) -> HashMap<String, String> {
+        let state = self.inner().prs.lock();
+        let mut out = HashMap::new();
+        for slot in &state.branches {
+            if slot.target.project_id != project_id || slot.target.is_child_repo {
+                continue;
+            }
+            for key in &slot.keys {
+                if let Some(entry) = state.entries.get(key) {
+                    out.entry(entry.record.url.clone())
+                        .or_insert_with(|| slot.target.root_id.clone());
+                }
+            }
+        }
+        out
+    }
+
     pub fn is_finding_branch_pull_requests(&self, project_id: &str) -> bool {
         let state = self.inner().prs.lock();
         state
@@ -358,7 +378,8 @@ fn branch_targets(inner: &Inner, snapshot: &crate::ProjectRepoSnapshot) -> Vec<B
         else {
             continue;
         };
-        let path = if status.state == sage_git::CHILD_REPOSITORY_STATE {
+        let is_child_repo = status.state == sage_git::CHILD_REPOSITORY_STATE;
+        let path = if is_child_repo {
             let Some((parent_id, child)) = sage_git::parse_child_root_id(&status.root_id) else {
                 continue;
             };
@@ -385,10 +406,15 @@ fn branch_targets(inner: &Inner, snapshot: &crate::ProjectRepoSnapshot) -> Vec<B
         };
         let target = BranchTarget {
             project_id: snapshot.project_id.clone(),
+            root_id: status.root_id.clone(),
+            is_child_repo,
             remote,
             branch: branch.to_owned(),
         };
-        if !targets.contains(&target) {
+        if !targets
+            .iter()
+            .any(|t| t.remote == target.remote && t.branch == target.branch)
+        {
             targets.push(target);
         }
     }

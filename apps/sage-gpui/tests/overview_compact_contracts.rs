@@ -1067,20 +1067,6 @@ fn overview_git_resubscribes_across_modes_isolates_child_repos_and_clears_remote
         child.state = sage_git::CHILD_REPOSITORY_STATE.into();
         child.branch = Some("feat/api-v2".into());
         s.repositories.child_repos = vec![child];
-        s.chat_pull_requests.insert(
-            bench.chat.clone(),
-            vec![sage_workbench_store::PullRequestRecord {
-                url: "https://github.com/octo/svc/pull/77".into(),
-                host: "github.com".into(),
-                repo: "octo/svc".into(),
-                number: 77,
-                state: sage_workbench_store::PullRequestState::Open,
-                title: Some("Child repo PR".into()),
-                head_ref: Some("feat/api-v2".into()),
-                base_ref: Some("main".into()),
-                ..Default::default()
-            }],
-        );
         cx.notify();
     });
     settle(bench.vcx);
@@ -1088,21 +1074,6 @@ fn overview_git_resubscribes_across_modes_isolates_child_repos_and_clears_remote
     assert!(is_shown(bench.vcx, "ov-git-folder-svc"));
     assert!(!is_shown(bench.vcx, "ov-git-open-editor"));
     assert!(!is_shown(bench.vcx, "comp-foot-branch-primary"));
-    assert!(is_shown(bench.vcx, "ov-pr-0"));
-    assert!(!is_shown(bench.vcx, "ov-pr-files-0"));
-
-    bench.state.update(bench.vcx, |s, cx| {
-        s.open_pull_request_in_editor_from_chat("https://github.com/octo/two/pull/22".into(), cx);
-    });
-    bench.state.read_with(bench.vcx, |s, _| {
-        assert_eq!(s.window_mode, WorkbenchWindowMode::Editor);
-        assert_eq!(s.editor_rail_tab, EditorRailTab::PullRequest);
-        assert_eq!(
-            s.selected_pr_url(),
-            Some("https://github.com/octo/two/pull/22")
-        );
-        assert!(s.editor_origin.is_some());
-    });
 
     bench.state.update(bench.vcx, |s, cx| {
         s.hosts.active_host_id =
@@ -1114,4 +1085,229 @@ fn overview_git_resubscribes_across_modes_isolates_child_repos_and_clears_remote
         assert!(s.repositories.child_repos.is_empty());
         assert_eq!(s.selected_pr_url(), None);
     });
+}
+
+#[gpui::test]
+fn overview_view_pr_files_matches_owning_root_across_shared_branches(cx: &mut TestAppContext) {
+    let git = |dir: &std::path::Path, args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_AUTHOR_NAME", "Test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.com")
+            .env("GIT_COMMITTER_NAME", "Test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.com")
+            .output()
+            .expect("run git");
+        assert!(
+            out.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    let make_repo = |dir: &std::path::Path, slug: &str, unique_file: &str| {
+        std::fs::create_dir_all(dir).unwrap();
+        git(dir, &["init", "-q", "-b", "main"]);
+        std::fs::write(dir.join("README.md"), "base\n").unwrap();
+        git(dir, &["add", "."]);
+        git(dir, &["commit", "-q", "-m", "init"]);
+        git(
+            dir,
+            &[
+                "remote",
+                "add",
+                "origin",
+                &format!("https://github.com/{slug}.git"),
+            ],
+        );
+        git(dir, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        git(dir, &["switch", "-q", "-c", "feat/shared"]);
+        std::fs::write(dir.join(unique_file), "fn main() {}\n").unwrap();
+        git(dir, &["add", "."]);
+        git(dir, &["commit", "-q", "-m", "feat"]);
+    };
+
+    let bench = open_workbench(cx, 1280.0);
+    let r1 = bench._folder.join("r1");
+    let r2 = bench._folder.join("r2");
+    let r3_parent = bench._folder.join("parent");
+    make_repo(&r1, "octo/one", "first-only.rs");
+    make_repo(&r2, "octo/two", "second-only.rs");
+    make_repo(&r3_parent.join("svc"), "octo/child", "child-only.rs");
+
+    let gh_src = bench._folder.join("fake_gh.rs");
+    let gh_bin = bench._folder.join(if cfg!(windows) {
+        "fake_gh.exe"
+    } else {
+        "fake_gh"
+    });
+    let gh_code = r##"
+        fn main() {
+            let args: Vec<String> = std::env::args().collect();
+            match args.get(1).map(String::as_str) {
+                Some("--version") => {
+                    println!("gh version 2.70.0");
+                    return;
+                }
+                Some("auth") => return,
+                _ => {}
+            }
+            let repo = args.iter().find_map(|a| a.strip_prefix("r=")).unwrap_or("");
+            let (num, title) = match repo {
+                "one" => (11, "First repo PR"),
+                "two" => (22, "Second repo PR"),
+                "child" => (33, "Child repo PR"),
+                _ => {
+                    println!(
+                        "{}",
+                        r#"{"data":{"repository":{"branchPulls":{"nodes":[]}}}}"#
+                    );
+                    return;
+                }
+            };
+            println!(
+                r#"{{"data":{{"repository":{{"branchPulls":{{"nodes":[{{"number":{num},"url":"https://github.com/octo/{repo}/pull/{num}","title":"{title}","state":"OPEN","isDraft":false,"headRefName":"feat/shared","baseRefName":"main","updatedAt":"2026-12-29T00:00:00Z","author":{{"login":"octo"}}}}]}}}}}}}}"#
+            );
+        }
+    "##;
+    std::fs::write(&gh_src, gh_code).unwrap();
+    let built = std::process::Command::new("rustc")
+        .arg(&gh_src)
+        .arg("-o")
+        .arg(&gh_bin)
+        .output()
+        .expect("compile fake gh");
+    assert!(
+        built.status.success(),
+        "rustc fake_gh failed: {}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+
+    bench
+        .rt
+        .repo_state()
+        .set_gh_config(sage_repo_state::GhConfig {
+            program: gh_bin,
+            env_overrides: Vec::new(),
+            timeout: Duration::from_secs(10),
+        });
+    let created = bench.rt.create_project(&r1).unwrap();
+    let project = created.project.unwrap();
+    let project = bench.rt.add_project_root(&project.id, &r2).unwrap();
+    let project = bench.rt.add_project_root(&project.id, &r3_parent).unwrap();
+    let pid = project.id.clone();
+    let chat = bench.rt.create_chat(&pid).unwrap();
+    let snap = bench
+        .rt
+        .tokio_handle()
+        .block_on(
+            bench
+                .rt
+                .repo_state()
+                .refresh_and_wait(&pid, sage_repo_state::RefreshReason::ProjectActivated),
+        )
+        .unwrap();
+    let status = snap.status.clone();
+    bench.state.update(bench.vcx, |s, cx| {
+        s.active_project = Some(project);
+        s.repositories = status;
+        s.select_chat(chat, cx);
+        s.agent_overview_percent = 80.0;
+        s.show_overview(cx);
+        s.set_window_mode(WorkbenchWindowMode::Surface, cx);
+        s.set_window_mode(WorkbenchWindowMode::Agent, cx);
+        cx.notify();
+    });
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while bench
+        .rt
+        .branch_pull_requests(sage_host_protocol::id::HostId::Local, &pid)
+        .len()
+        < 3
+    {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for 3 branch PRs: sub={:?} prs={:?} err={:?} forge={:?}",
+            bench.rt.repo_state().subscribed_branch_project(),
+            bench
+                .rt
+                .branch_pull_requests(sage_host_protocol::id::HostId::Local, &pid),
+            bench
+                .rt
+                .branch_pull_requests_error(sage_host_protocol::id::HostId::Local, &pid),
+            bench
+                .rt
+                .branch_forge(sage_host_protocol::id::HostId::Local, &pid),
+        );
+        settle(bench.vcx);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    bench.state.update(bench.vcx, |_, cx| cx.notify());
+    settle(bench.vcx);
+
+    // Top-level roots (#11, #22) get View PR files; child repo (#33 on same feat/shared) does not.
+    assert!(is_shown(bench.vcx, "ov-pr-0") && is_shown(bench.vcx, "ov-pr-files-0"));
+    assert!(is_shown(bench.vcx, "ov-pr-1") && is_shown(bench.vcx, "ov-pr-files-1"));
+    assert!(is_shown(bench.vcx, "ov-pr-2") && !is_shown(bench.vcx, "ov-pr-files-2"));
+
+    // Click View PR files on #22 (second root on feat/shared): must render #22 and r2's file.
+    let pr1 = bench.vcx.debug_bounds("ov-pr-1").unwrap().center();
+    bench
+        .vcx
+        .simulate_mouse_move(pr1, None, Modifiers::default());
+    settle(bench.vcx);
+    click(bench.vcx, "ov-pr-files-1");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !is_shown(bench.vcx, "pull-request-file-second-only.rs") {
+        assert!(
+            Instant::now() < deadline,
+            "timed out loading PR #22 files from r2: mode={:?} rail={:?} sel={:?} h22={} h11={} details={} first={} pr_roots={:?}",
+            bench.state.read_with(bench.vcx, |s, _| s.window_mode),
+            bench.state.read_with(bench.vcx, |s, _| s.editor_rail_tab),
+            bench
+                .state
+                .read_with(bench.vcx, |s, _| s.selected_pr_url().map(str::to_owned)),
+            is_shown(bench.vcx, "pull-request-heading-22"),
+            is_shown(bench.vcx, "pull-request-heading-11"),
+            is_shown(bench.vcx, "pull-request-details"),
+            is_shown(bench.vcx, "pull-request-file-first-only.rs"),
+            bench
+                .rt
+                .branch_pull_request_roots(sage_host_protocol::id::HostId::Local, &pid),
+        );
+        settle(bench.vcx);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(is_shown(bench.vcx, "pull-request-heading-22"));
+    assert!(!is_shown(bench.vcx, "pull-request-heading-11"));
+    assert!(!is_shown(bench.vcx, "pull-request-file-first-only.rs"));
+    bench.state.read_with(bench.vcx, |s, _| {
+        assert_eq!(s.window_mode, WorkbenchWindowMode::Editor);
+        assert_eq!(s.editor_rail_tab, EditorRailTab::PullRequest);
+        assert!(s.editor_origin.is_some());
+    });
+
+    // Switch back to Agent and click View PR files on #11 (first root on feat/shared).
+    bench.state.update(bench.vcx, |s, cx| {
+        s.set_window_mode(WorkbenchWindowMode::Agent, cx);
+    });
+    settle(bench.vcx);
+    let pr0 = bench.vcx.debug_bounds("ov-pr-0").unwrap().center();
+    bench
+        .vcx
+        .simulate_mouse_move(pr0, None, Modifiers::default());
+    settle(bench.vcx);
+    click(bench.vcx, "ov-pr-files-0");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !is_shown(bench.vcx, "pull-request-file-first-only.rs") {
+        assert!(
+            Instant::now() < deadline,
+            "timed out loading PR #11 files from r1"
+        );
+        settle(bench.vcx);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(is_shown(bench.vcx, "pull-request-heading-11"));
+    assert!(!is_shown(bench.vcx, "pull-request-heading-22"));
+    assert!(!is_shown(bench.vcx, "pull-request-file-second-only.rs"));
 }

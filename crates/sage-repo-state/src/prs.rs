@@ -45,6 +45,8 @@ pub(crate) struct PrEntry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BranchTarget {
     pub(crate) project_id: String,
+    pub(crate) root_id: String,
+    pub(crate) is_child_repo: bool,
     pub(crate) remote: RemoteIdentity,
     pub(crate) branch: String,
 }

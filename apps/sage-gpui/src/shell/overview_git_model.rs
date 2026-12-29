@@ -1,5 +1,7 @@
 //! Pure model behind Overview's Source Control section.
 
+use std::collections::HashMap;
+
 use gpui::Hsla;
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_core::time::now_millis;
@@ -187,6 +189,9 @@ pub(crate) fn overview_git_model_for(snap: &WorkbenchState) -> OverviewGitModel 
     let branch_prs = project.map_or_else(Vec::new, |pid| {
         snap.runtime.branch_pull_requests(host_id, pid)
     });
+    let pr_roots = project.map_or_else(HashMap::new, |pid| {
+        snap.runtime.branch_pull_request_roots(host_id, pid)
+    });
     let is_finding_prs =
         project.is_some_and(|pid| snap.runtime.is_finding_branch_pull_requests(host_id, pid));
     let forge = project
@@ -229,7 +234,7 @@ pub(crate) fn overview_git_model_for(snap: &WorkbenchState) -> OverviewGitModel 
     let mut prs: Vec<OverviewPrLine> = Vec::new();
     for pr in chat_prs.iter().chain(&branch_prs) {
         if prs.len() < MAX_PR_ROWS && !prs.iter().any(|p| p.record.url == pr.url) {
-            let can_view_files = can_view_pr_files(pr, &branch_prs, roots);
+            let can_view_files = can_view_pr_files(pr, &pr_roots, roots);
             prs.push(OverviewPrLine {
                 record: pr.clone(),
                 can_view_files,
@@ -253,15 +258,17 @@ pub(crate) fn overview_git_model_for(snap: &WorkbenchState) -> OverviewGitModel 
 
 fn can_view_pr_files(
     pr: &PullRequestRecord,
-    branch_prs: &[PullRequestRecord],
+    pr_roots: &HashMap<String, String>,
     roots: &[RootRepositoryStatus],
 ) -> bool {
     let Some((base, head)) = pr.base_ref.as_deref().zip(pr.head_ref.as_deref()) else {
         return false;
     };
+    let Some(root_id) = pr_roots.get(&pr.url) else {
+        return false;
+    };
     head != base
-        && branch_prs.iter().any(|b| b.url == pr.url)
-        && roots
-            .iter()
-            .any(|r| r.state == "repository" && r.branch.as_deref() == Some(head))
+        && roots.iter().any(|r| {
+            r.root_id == *root_id && r.state == "repository" && r.branch.as_deref() == Some(head)
+        })
 }
