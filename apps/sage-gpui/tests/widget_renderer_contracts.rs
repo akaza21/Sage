@@ -135,7 +135,7 @@ fn widget_v2_renders_all_seven_charts_virtual_table_reactive_filters_and_streami
         state.active_chat_id = Some("chat".into());
         state
     });
-    let big_rows: Vec<_> = (0..350)
+    let big_rows: Vec<_> = (0..350usize)
         .map(|i| {
             let region = if i.is_multiple_of(2) { "NA" } else { "EMEA" };
             json!([region, format!("Acct-{i}"), format!("{}", 100 + i)])
