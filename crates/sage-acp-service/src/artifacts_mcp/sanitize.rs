@@ -31,10 +31,14 @@ pub fn validate_artifact_payload(
         ArtifactKind::Image | ArtifactKind::Audio | ArtifactKind::Video => {
             reject_local_file_and_unc_refs(kind.as_str(), content)?;
         }
-        ArtifactKind::Widget => parse_and_validate_widget(content).map_err(|err| match err {
-            WidgetSpecError::PayloadTooLarge { .. } => ArtifactToolError::Capacity(err.to_string()),
-            other => ArtifactToolError::InvalidParams(other.to_string()),
-        })?,
+        ArtifactKind::Widget => {
+            parse_and_validate_widget(content).map_err(|err| match err {
+                WidgetSpecError::PayloadTooLarge { .. } => {
+                    ArtifactToolError::Capacity(err.to_string())
+                }
+                other => ArtifactToolError::InvalidParams(other.to_string()),
+            })?;
+        }
         ArtifactKind::Markdown | ArtifactKind::Mermaid | ArtifactKind::Csv | ArtifactKind::Code => {
         }
     }
