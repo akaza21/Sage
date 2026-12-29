@@ -28,25 +28,26 @@ pub(crate) fn refresh_chat(inner: &Arc<Inner>, chat_id: &str, force: bool) {
         let linked = state.links.get(chat_id).cloned().unwrap_or_default();
         claim(&mut state.entries, linked, |due| force || due <= now)
     };
-    spawn_batches(inner, keys, None, usize::MAX);
+    spawn_batches(inner, keys, Vec::new(), usize::MAX);
 }
 
-/// Fetches linked entries past their due time (all when `force`), plus the branch query.
+/// Fetches linked entries past their due time (all when `force`), plus due branch queries.
 pub(crate) fn refresh_due(inner: &Arc<Inner>, max_batches: usize, force: bool) {
     let now = Instant::now();
-    let (keys, branch) = {
+    let (keys, branches) = {
         let mut state = inner.prs.lock();
         let linked: Vec<PrKey> = state.links.values().flatten().cloned().collect();
         let keys = claim(&mut state.entries, linked, |due| force || due <= now);
-        let branch_due =
-            !state.branch_in_flight && (force || state.branch_due.is_none_or(|due| due <= now));
-        let branch = state.branch.clone().filter(|_| branch_due);
-        if branch.is_some() {
-            state.branch_in_flight = true;
+        let mut branches = Vec::new();
+        for slot in &mut state.branches {
+            if !slot.in_flight && (force || slot.due.is_none_or(|due| due <= now)) {
+                slot.in_flight = true;
+                branches.push(slot.target.clone());
+            }
         }
-        (keys, branch)
+        (keys, branches)
     };
-    spawn_batches(inner, keys, branch, max_batches);
+    spawn_batches(inner, keys, branches, max_batches);
 }
 
 fn claim(
@@ -71,7 +72,7 @@ fn claim(
 fn spawn_batches(
     inner: &Arc<Inner>,
     keys: Vec<PrKey>,
-    branch: Option<BranchTarget>,
+    branches: Vec<BranchTarget>,
     max_batches: usize,
 ) {
     let mut groups: BTreeMap<RepoGroup, Vec<u64>> = BTreeMap::new();
@@ -80,16 +81,6 @@ fn spawn_batches(
             .entry((key.host, key.owner, key.repo))
             .or_default()
             .push(key.number);
-    }
-    let branch_group = branch.as_ref().map(|t| {
-        (
-            t.remote.host.clone(),
-            t.remote.owner.clone(),
-            t.remote.repo.clone(),
-        )
-    });
-    if let Some(group) = &branch_group {
-        groups.entry(group.clone()).or_default();
     }
     let now = Instant::now();
     let (compact_repos, unfetched) = {
@@ -111,19 +102,7 @@ fn spawn_batches(
     let mut requests = Vec::new();
     for ((host, owner, repo), numbers) in groups {
         let repo_compact = compact_repos.contains(&(host.clone(), owner.clone(), repo.clone()));
-        let chunks: Vec<Vec<u64>> = if numbers.is_empty() {
-            vec![Vec::new()]
-        } else {
-            numbers
-                .chunks(graphql::MAX_ALIASES)
-                .map(<[u64]>::to_vec)
-                .collect()
-        };
-        let mut first = true;
-        for numbers in chunks {
-            let wants_branch = first
-                && branch_group.as_ref() == Some(&(host.clone(), owner.clone(), repo.clone()));
-            first = false;
+        for numbers in numbers.chunks(graphql::MAX_ALIASES) {
             let needs_initial_body = numbers.iter().any(|&number| {
                 unfetched.contains(&PrKey {
                     host: host.clone(),
@@ -136,18 +115,32 @@ fn spawn_batches(
                 host: host.clone(),
                 owner: owner.clone(),
                 repo: repo.clone(),
-                numbers,
-                branch: branch
-                    .as_ref()
-                    .filter(|_| wants_branch)
-                    .map(|t| t.branch.clone()),
+                numbers: numbers.to_vec(),
+                branch: None,
                 include_body: !repo_compact || needs_initial_body,
             });
         }
     }
-    if let Some(branch_idx) = requests.iter().position(|req| req.branch.is_some()) {
-        requests[..=branch_idx].rotate_right(1);
+    for target in branches {
+        let (host, owner, repo) = (target.remote.host, target.remote.owner, target.remote.repo);
+        if let Some(req) = requests
+            .iter_mut()
+            .find(|r| r.branch.is_none() && r.host == host && r.owner == owner && r.repo == repo)
+        {
+            req.branch = Some(target.branch);
+        } else {
+            let repo_compact = compact_repos.contains(&(host.clone(), owner.clone(), repo.clone()));
+            requests.push(graphql::BatchRequest {
+                host,
+                owner,
+                repo,
+                numbers: Vec::new(),
+                branch: Some(target.branch),
+                include_body: !repo_compact,
+            });
+        }
     }
+    requests.sort_by_key(|req| req.branch.is_none());
     let (now_batch, deferred) = requests.split_at(requests.len().min(max_batches));
     for request in deferred {
         release(inner, request);
@@ -168,7 +161,8 @@ async fn execute(inner: Arc<Inner>, request: graphql::BatchRequest) {
     let Ok(_slot) = inner.prs.gh_slots.acquire().await else {
         return release(&inner, &request);
     };
-    let blocked = match inner.forge.ensure(&inner.gh, &request.host, now).await {
+    let gh = inner.gh();
+    let blocked = match inner.forge.ensure(&gh, &request.host, now).await {
         ForgeStatus::Ready | ForgeStatus::Unknown => None,
         ForgeStatus::GhMissing => Some(ForgeError::GhMissing),
         ForgeStatus::NotAuthenticated => Some(ForgeError::NotAuthenticated),
@@ -182,7 +176,7 @@ async fn execute(inner: Arc<Inner>, request: graphql::BatchRequest) {
     };
     let result = match blocked {
         Some(error) => Err(error),
-        None => match request.run(&inner.gh, now).await {
+        None => match request.run(&gh, now).await {
             Some(res) => res,
             None => return release(&inner, &request),
         },
@@ -208,13 +202,11 @@ fn apply(
     {
         let mut state = inner.prs.lock();
         // A branch answer counts only for the target it was asked for.
-        let branch_matches = request.branch.is_some()
-            && state.branch.as_ref().is_some_and(|t| {
-                t.remote.host == request.host
-                    && t.remote.owner == request.owner
-                    && t.remote.repo == request.repo
-                    && Some(t.branch.as_str()) == request.branch.as_deref()
-            });
+        let branch_idx = request
+            .branch
+            .is_some()
+            .then(|| state.branches.iter().position(|s| s.matches(request)))
+            .flatten();
         match result {
             Ok(outcome) => {
                 if outcome.compact_fallback {
@@ -259,7 +251,7 @@ fn apply(
                         }
                     }
                 }
-                if branch_matches {
+                if let Some(idx) = branch_idx {
                     match outcome.branch {
                         graphql::BranchFetch::Ok(records) => {
                             let mut admitted = Vec::new();
@@ -283,13 +275,15 @@ fn apply(
                                     admitted.push(key);
                                 }
                             }
-                            state.branch_keys = admitted;
-                            state.branch_error = None;
-                            state.branch_due = Some(now + Duration::from_secs(120));
+                            let slot = &mut state.branches[idx];
+                            slot.keys = admitted;
+                            slot.error = None;
+                            slot.due = Some(now + Duration::from_secs(120));
                         }
                         graphql::BranchFetch::Failed => {
-                            state.branch_due = Some(now + backoff(1));
-                            state.branch_error = Some("GitHub gave no answer".into());
+                            let slot = &mut state.branches[idx];
+                            slot.due = Some(now + backoff(1));
+                            slot.error = Some("GitHub gave no answer".into());
                         }
                         graphql::BranchFetch::Omitted => {}
                     }
@@ -308,17 +302,23 @@ fn apply(
                     entry.due = now + retry_after(&error, entry.failures, now_ms);
                     failures.push((key, entry.record.clone()));
                 }
-                if branch_matches {
-                    state.branch_due = Some(now + retry_after(&error, 1, now_ms));
-                    state.branch_error = Some(message);
+                if let Some(idx) = branch_idx {
+                    let slot = &mut state.branches[idx];
+                    slot.due = Some(now + retry_after(&error, 1, now_ms));
+                    slot.error = Some(message);
                 }
             }
         }
-        if request.branch.is_some() {
-            state.branch_in_flight = false;
+        if let Some(idx) = branch_idx {
+            state.branches[idx].in_flight = false;
         }
-        // The target changed mid-flight: fetch the new one now, not in 120 s.
-        retrigger_branch = request.branch.is_some() && !branch_matches && state.branch.is_some();
+        // The target changed mid-flight: fetch any unqueried replacement now, not in 120 s.
+        retrigger_branch = request.branch.is_some()
+            && branch_idx.is_none()
+            && state
+                .branches
+                .iter()
+                .any(|s| s.due.is_none() && !s.in_flight);
         successes.retain(|(key, _)| state.is_linked(key));
         failures.retain(|(key, _)| state.is_linked(key));
     }
@@ -347,8 +347,10 @@ fn release(inner: &Arc<Inner>, request: &graphql::BatchRequest) {
             entry.in_flight = false;
         }
     }
-    if request.branch.is_some() {
-        state.branch_in_flight = false;
+    if request.branch.is_some()
+        && let Some(slot) = state.branches.iter_mut().find(|s| s.matches(request))
+    {
+        slot.in_flight = false;
     }
 }
 

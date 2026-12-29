@@ -4,11 +4,14 @@ use std::cmp::Reverse;
 use std::collections::HashSet;
 
 use gpui::{AppContext as _, Context};
+use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::project::ProjectListItem;
+use sage_domain::resource::ResourceRef;
 use sage_host_protocol::id::HostId;
 use sage_workbench_store::{EditorPlace, EditorValue};
 
 use super::{EditorTab, EditorTabKind, WorkbenchState};
+use crate::state::EditorRailTab;
 
 pub(crate) const STARTUP_EDITOR: &str = "workbench.startupEditor";
 
@@ -152,5 +155,49 @@ impl WorkbenchState {
             });
         })
         .detach();
+    }
+
+    pub fn open_diff_in_editor_from_chat(
+        &mut self,
+        project_id: String,
+        resource: ResourceRef,
+        cx: &mut Context<Self>,
+    ) {
+        let origin = self.prepare_editor_origin_from_chat(cx);
+        if self.open_diff_tab_for_project(project_id, resource, cx)
+            && let Some(origin) = origin
+        {
+            self.editor_origin = Some(origin);
+            cx.notify();
+        }
+    }
+
+    pub fn selected_pr_url(&self) -> Option<&str> {
+        self.editor_folders.selected_pr_url.as_deref()
+    }
+
+    pub fn open_pull_request_in_editor_from_chat(
+        &mut self,
+        pr_url: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.editor_folders.selected_pr_url = Some(pr_url);
+        self.open_source_control_in_editor_from_chat(EditorRailTab::PullRequest, cx);
+    }
+
+    pub fn open_source_control_in_editor_from_chat(
+        &mut self,
+        rail_tab: EditorRailTab,
+        cx: &mut Context<Self>,
+    ) {
+        let origin = self.prepare_editor_origin_from_chat(cx);
+        self.editor_rail_tab = rail_tab;
+        self.sidebar_collapsed = false;
+        self.switch_window_mode_preserving_origin(WorkbenchWindowMode::Editor, cx);
+        if let Some(origin) = origin {
+            self.editor_origin = Some(origin);
+        }
+        self.sync_branch_pull_requests();
+        cx.notify();
     }
 }

@@ -4,7 +4,7 @@ use gpui::{AppContext as _, Context, Entity, Window};
 use gpui_component::input::InputState;
 use sage_git::public_error;
 
-use super::target::{slot_project, slot_repositories};
+use super::target::{primary_git_root, slot_project, slot_repositories};
 use super::{ComposerPopover, ComposerView};
 use crate::runtime::BackendRuntime;
 use crate::ui::toast;
@@ -36,7 +36,7 @@ impl ComposerView {
         start_typing(&self.branch_filter_input, window, cx);
         let s = self.state.read(cx);
         let project = slot_project(s, self.slot);
-        let root = slot_repositories(s, self.slot).roots.first().cloned();
+        let root = primary_git_root(&slot_repositories(s, self.slot)).cloned();
         let (Some(project), Some(root)) = (project, root) else {
             self.branch_list = None;
             self.branch_loading = false;

@@ -46,7 +46,7 @@ use self::branch_ops::NewBranch;
 use self::carried_summary::CarriedEditor;
 use self::project_menu::project_matches_query;
 use self::queued::set_textarea_value_at_end;
-use self::target::{slot_project, slot_repositories};
+use self::target::{primary_git_root, slot_project, slot_repositories};
 use super::{ChatPane, ChatSlot, resolve_slot_chat_id, slot_chat_key};
 use crate::runtime::SlashCommandEntry;
 use crate::state::WorkbenchState;
@@ -198,10 +198,9 @@ impl ComposerView {
                 cx.notify();
             }
             if matches!(ev, InputEvent::PressEnter { .. })
-                && let Some(rid) = slot_repositories(this.state.read(cx), this.slot)
-                    .roots
-                    .first()
-                    .map(|r| r.root_id.clone())
+                && let Some(rid) =
+                    primary_git_root(&slot_repositories(this.state.read(cx), this.slot))
+                        .map(|r| r.root_id.clone())
             {
                 this.submit_create_branch(rid, win, cx);
             }

@@ -1,5 +1,7 @@
 //! The files that the open branch changes in its pull request.
 
+use std::collections::HashMap;
+
 use gpui::{
     AnyElement, Context, Entity, SharedString, Task, UniformListScrollHandle, Window, div,
     prelude::*, px, uniform_list,
@@ -32,14 +34,20 @@ struct Compared {
 
 impl Compared {
     fn of_open_branch(state: &WorkbenchState) -> Option<Self> {
+        let host_id = state.active_host_id();
         let project_id = state.active_project.as_ref()?.id.clone();
-        let found = state
+        let found = state.runtime.branch_pull_requests(host_id, &project_id);
+        let pr_roots = state
             .runtime
-            .branch_pull_requests(state.active_host_id(), &project_id);
-        let record = pull_request_of_branch(&found)?;
+            .branch_pull_request_roots(host_id, &project_id);
+        let record = pull_request_of_branch(&found, &pr_roots, state.selected_pr_url())?;
+        let root_id = pr_roots.get(&record.url)?;
         let (base, head) = record.base_ref.as_ref().zip(record.head_ref.as_ref())?;
-        let mut roots = state.repositories.roots.iter();
-        let root = roots.find(|root| root.branch.as_ref() == Some(head))?;
+        let root = state
+            .repositories
+            .roots
+            .iter()
+            .find(|root| root.root_id == *root_id && root.branch.as_ref() == Some(head))?;
         let remote = usual_remote(root)?;
         Some(Self {
             project_id,
@@ -59,11 +67,22 @@ impl Compared {
     }
 }
 
-pub(super) fn pull_request_of_branch(found: &[PullRequestRecord]) -> Option<&PullRequestRecord> {
+pub(super) fn pull_request_of_branch<'a>(
+    found: &'a [PullRequestRecord],
+    pr_roots: &HashMap<String, String>,
+    preferred_url: Option<&str>,
+) -> Option<&'a PullRequestRecord> {
+    let mut own = found
+        .iter()
+        .filter(|it| it.head_ref != it.base_ref && pr_roots.contains_key(&it.url));
+    if let Some(url) = preferred_url
+        && let Some(picked) = own.clone().find(|it| it.url == url)
+    {
+        return Some(picked);
+    }
     let is_open = |it: &&PullRequestRecord| {
         matches!(it.state, PullRequestState::Open | PullRequestState::Draft)
     };
-    let mut own = found.iter().filter(|it| it.head_ref != it.base_ref);
     let newest = own.clone().next();
     own.find(is_open).or(newest)
 }
@@ -152,7 +171,9 @@ impl PullRequestFiles {
             text.map(gpui::Styled::flex_shrink_0)
         };
         let id = format!("pull-request-file-{path}");
+        let sel = id.clone();
         changed_file_row(id, path, open_tab == Some(&tab_id), palette)
+            .debug_selector(move || sel.clone())
             .labeled(path.clone())
             .pl(px(12.0))
             .pr(px(12.0))

@@ -314,3 +314,40 @@ fn branch_hints_read_head_without_git() {
         assert_eq!(hint, (branch.map(str::to_owned), detached_at), "{root:?}");
     }
 }
+
+#[test]
+fn revalidate_refreshes_when_a_child_repo_commits_or_switches_branch() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let parent = sage_test_support::TestTempDir::new("repo-state-child-reval");
+    let child = parent.path().join("svc");
+    std::fs::create_dir_all(&child).unwrap();
+    git(&child, &["init", "-q", "-b", "main"]);
+    git(&child, &["config", "user.email", "a@b.c"]);
+    git(&child, &["config", "user.name", "a"]);
+    std::fs::write(child.join("a.txt"), "one\n").unwrap();
+    git(&child, &["add", "."]);
+    git(&child, &["commit", "-q", "-m", "init"]);
+
+    let (svc, _) = service(&runtime, parent.path());
+    let snap = runtime
+        .block_on(svc.refresh_and_wait("p", RefreshReason::ProjectActivated))
+        .unwrap();
+    assert_eq!(snap.status.roots[0].state, "notRepository");
+    assert_eq!(snap.status.child_repos.len(), 1);
+    assert_eq!(snap.status.child_repos[0].branch.as_deref(), Some("main"));
+    assert!(
+        !runtime.block_on(svc.revalidate("p")),
+        "clean child needs no refresh"
+    );
+
+    git(&child, &["switch", "-q", "-c", "feat/child"]);
+    assert!(
+        runtime.block_on(svc.revalidate("p")),
+        "child branch switch must revalidate"
+    );
+    let after = svc.snapshot("p").unwrap();
+    assert_eq!(
+        after.status.child_repos[0].branch.as_deref(),
+        Some("feat/child")
+    );
+}
