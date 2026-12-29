@@ -42,6 +42,8 @@ pub(crate) fn save_note(
         version: Some(1),
         quote: quote.into(),
         anchor: anchor.into(),
+        anchor_kind: None,
+        anchor_json: None,
         comment: format!("Comment {id}"),
         now_ms: 1001,
     };

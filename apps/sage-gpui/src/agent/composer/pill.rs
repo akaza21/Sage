@@ -23,6 +23,7 @@ use super::pill_tail::{render_composer_pill_tail, round_tool};
 use super::popover_router::opens;
 use super::voice_bar::{render_voice_dictation_footer, render_voice_transcript_area};
 use super::{ComposerPopover, ComposerView};
+use crate::agent::artifact_surface::ArtifactDragPayload;
 use crate::agent::{ChatSlot, brand_color};
 use crate::loading::{SpinnerSize, render_spinner};
 use crate::state::{ClipboardPastePayload, classify_clipboard_paste};
@@ -54,7 +55,10 @@ pub(super) fn render_composer_pill(
     let load = props.workbench.carried_load();
     let load = load.filter(|_| props.view.slot == ChatSlot::NewThread);
 
+    let drop_accent = palette.accent;
+    let drop_composer = composer.clone();
     v_flex()
+        .id(SharedString::from(format!("comp-pill-drop-{slot_tag}")))
         .w_full()
         .rounded(px(18.0))
         .bg(palette.composer)
@@ -64,6 +68,12 @@ pub(super) fn render_composer_pill(
             palette.text_primary.opacity(strength)
         } else {
             palette.hairline_strong
+        })
+        .drag_over::<ArtifactDragPayload>(move |style, _, _, _| {
+            style.border_2().border_color(drop_accent)
+        })
+        .on_drop::<ArtifactDragPayload>(move |drag, window, cx| {
+            drop_composer.update(cx, |c, cx| c.attach_artifact_drop(drag, window, cx));
         })
         .shadow_sm()
         .children(render_carried_rows(

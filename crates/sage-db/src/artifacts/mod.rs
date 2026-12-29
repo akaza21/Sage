@@ -1,4 +1,5 @@
 mod annotations;
+mod blobs;
 mod queries;
 mod read;
 mod schema;
@@ -7,6 +8,7 @@ mod tests;
 mod types;
 
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
 };
@@ -14,16 +16,18 @@ use std::{
 use rusqlite::Connection;
 use sage_core::error::{AppError, AppResult};
 
+pub use self::blobs::BlobReadChunk;
 use crate::error::SqliteResultExt;
 pub use sage_core::artifacts::{
-    ArtifactAnnotation, ArtifactKind, ArtifactRecord, ArtifactSummary, ArtifactVersionSummary,
-    CreateAnnotationInput, CreateArtifactInput, UpdateArtifactInput,
+    ArtifactAnnotation, ArtifactKind, ArtifactMediaManifest, ArtifactRecord, ArtifactSummary,
+    ArtifactVersionSummary, CreateAnnotationInput, CreateArtifactInput, UpdateArtifactInput,
 };
 
 #[derive(Debug, Clone)]
 pub struct ArtifactStore {
     connection: Arc<Mutex<Connection>>,
     files_root: Option<Arc<PathBuf>>,
+    in_memory_blobs: Arc<Mutex<HashMap<String, Vec<u8>>>>,
 }
 
 impl ArtifactStore {
@@ -47,6 +51,7 @@ impl ArtifactStore {
         Ok(Self {
             connection: Arc::new(Mutex::new(connection)),
             files_root: Some(Arc::new(files_root)),
+            in_memory_blobs: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 
@@ -56,7 +61,37 @@ impl ArtifactStore {
         Ok(Self {
             connection: Arc::new(Mutex::new(connection)),
             files_root: None,
+            in_memory_blobs: Arc::new(Mutex::new(HashMap::new())),
         })
+    }
+
+    pub fn store_media_blob(
+        &self,
+        bytes: &[u8],
+        ext_hint: Option<&str>,
+    ) -> AppResult<ArtifactMediaManifest> {
+        blobs::store_media_blob(self.files_root(), &self.in_memory_blobs, bytes, ext_hint)
+    }
+
+    pub fn read_media_blob(
+        &self,
+        sha256: &str,
+        ext: &str,
+        offset: u64,
+        max_bytes: usize,
+    ) -> AppResult<BlobReadChunk> {
+        blobs::read_media_blob(
+            self.files_root(),
+            &self.in_memory_blobs,
+            sha256,
+            ext,
+            offset,
+            max_bytes,
+        )
+    }
+
+    pub fn resolve_media_blob_path(&self, sha256: &str, ext: &str) -> AppResult<Option<PathBuf>> {
+        blobs::resolve_media_blob_path(self.files_root(), sha256, ext)
     }
 
     pub fn files_root(&self) -> Option<&Path> {

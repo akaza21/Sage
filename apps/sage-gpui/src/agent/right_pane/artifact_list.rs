@@ -10,6 +10,7 @@ use crate::theme::{SagePalette, ui_px};
 use crate::ui::{KeyboardStop as _, Named as _, tinted_icon, words};
 
 use super::AgentRightPane;
+use super::artifact_drag::{ArtifactDragPayload, new_artifact_drag_ghost};
 use super::artifact_model::{ArtifactOrigin, artifact_kind_icon};
 use super::artifact_toolbar::artifact_pane_width;
 use super::artifacts::ChatArtifact;
@@ -89,7 +90,7 @@ pub(super) fn render_artifact_list(
             selected,
             p,
         );
-        opens_artifact(tab, pane, art, cx)
+        opens_artifact(tab, pane, art, p, cx)
             .child(artifact_row_icon(art, 13.0, selected, p))
             .child(
                 div()
@@ -179,18 +180,18 @@ fn tab_shell(
 
 pub(super) fn opens_artifact(
     row: Stateful<Div>,
-    pane: &AgentRightPane,
+    _pane: &AgentRightPane,
     artifact: &ChatArtifact,
+    p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> Stateful<Div> {
-    if let ArtifactOrigin::WorkspaceFile { resource, .. } = &artifact.origin {
-        let (file, state) = (resource.clone(), pane.state.clone());
-        return row.on_click(move |_, _, cx| {
-            state.update(cx, |s, cx| s.open_file_in_editor(file.clone(), cx))
-        });
-    }
     let id = artifact.id.clone();
-    row.on_click(cx.listener(move |t, _, _, cx| {
+    let payload = ArtifactDragPayload::from_chat_artifact(artifact);
+    let palette = *p;
+    row.on_drag(payload, move |drag, _, _, cx| {
+        new_artifact_drag_ghost(drag, palette, cx)
+    })
+    .on_click(cx.listener(move |t, _, _, cx| {
         t.artifact_explorer.open = false;
         t.select_artifact(id.clone(), cx);
     }))

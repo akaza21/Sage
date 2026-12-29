@@ -67,6 +67,7 @@ use self::error_banner::{TurnErrorBannerProps, render_turn_error_banner};
 pub use self::right_pane::AgentRightPane;
 pub mod artifact_surface {
     pub use super::right_pane::artifact_catalog::*;
+    pub use super::right_pane::artifact_drag::{ArtifactDragPayload, new_artifact_drag_ghost};
     pub use super::right_pane::artifact_model::*;
     pub use super::right_pane::artifact_sync::extract_older_turn_artifacts;
     pub(crate) use super::right_pane::artifact_sync::{

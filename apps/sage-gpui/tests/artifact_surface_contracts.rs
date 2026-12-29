@@ -354,13 +354,15 @@ fn a_file_picked_in_overview_opens_while_the_list_is_shown(cx: &mut TestAppConte
     let turn = finished_turn(&page, 1, vec![files]);
     let (state, vcx) = open_artifacts_pane(cx, saved.runtime.clone(), &saved);
     show_chat(vcx, &state, &saved, loaded(page, vec![turn]));
-    assert!(shown(vcx, "rp-art-explorer"));
     let listed = state.read_with(vcx, |state, _| state.active_chat_artifact_catalog());
     open_artifact(vcx, &state, &listed[0].id);
+    assert!(shown(vcx, "rp-art-open-in-editor"));
+    click(vcx, "rp-art-open-in-editor");
     state.read_with(vcx, |state, _| {
         let (_, file) = state.active_editor_file().unwrap();
         assert_eq!(file.relative_path, "page.html");
         assert_eq!(state.window_mode, WorkbenchWindowMode::Editor);
+        assert!(state.editor_origin.is_some());
     });
 }
 
@@ -370,9 +372,14 @@ fn the_catalog_lists_documents_once_in_order_and_no_source_code() {
         ("README.md", Some(ArtifactGroup::Documents)),
         ("spec.pdf", Some(ArtifactGroup::Documents)),
         ("arch.mmd", Some(ArtifactGroup::Diagrams)),
+        ("logo.svg", Some(ArtifactGroup::Diagrams)),
         ("index.html", Some(ArtifactGroup::PagesHtml)),
         ("metrics.csv", Some(ArtifactGroup::Data)),
         ("shot.png", Some(ArtifactGroup::Images)),
+        ("demo.mp4", Some(ArtifactGroup::Images)),
+        ("clip.webm", Some(ArtifactGroup::Images)),
+        ("voice.wav", Some(ArtifactGroup::Images)),
+        ("track.flac", Some(ArtifactGroup::Images)),
         ("src/main.rs", None),
         ("package.json", None),
         ("Dockerfile", None),

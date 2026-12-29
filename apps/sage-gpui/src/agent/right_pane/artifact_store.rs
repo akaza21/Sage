@@ -5,8 +5,10 @@ use gpui::{AppContext as _, Context, Task};
 use crate::state::WorkbenchState;
 
 use super::AgentRightPane;
+use super::artifact_model::ArtifactOrigin;
 use super::artifact_writing::unsaved_id;
 use super::artifacts::ChatArtifact;
+use super::workspace_preview_cache::workspace_media_manifest_json;
 
 #[derive(Default)]
 pub(super) struct DbArtifactsCache {
@@ -38,6 +40,7 @@ impl AgentRightPane {
             self.artifact_editor.selected_version = None;
             self.artifact_annotations.reset_for_chat_switch();
             self.artifact_explorer.reset();
+            self.workspace_previews.clear();
         }
         let synced = self.db_artifacts.synced_revision;
         let loaded = self.state.read(cx).overview_artifacts.db.as_ref();
@@ -146,6 +149,22 @@ impl AgentRightPane {
                 .is_some_and(|d| d.has_feedback())
                 || self.artifact_editor.selected_version.is_some()
         });
+        let git_rev = s.git_revision;
+        for art in &mut catalog {
+            let ArtifactOrigin::WorkspaceFile { resource, .. } = &art.origin else {
+                continue;
+            };
+            if matches!(art.kind, "Image" | "Audio" | "Video") {
+                if let Some(manifest) = workspace_media_manifest_json(resource, &art.lang) {
+                    art.markdown = manifest;
+                }
+            } else if let Some(entry) = self.workspace_previews.get(resource, git_rev) {
+                art.markdown = match entry {
+                    Ok(text) => text.clone(),
+                    Err(err) => format!("Preview unavailable: {err}"),
+                };
+            }
+        }
         let selected = match &self.selected_artifact_id {
             Some(id) => catalog.iter_mut().find(|art| art.id == *id),
             None => catalog.first_mut(),

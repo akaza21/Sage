@@ -2,9 +2,11 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, AppContext as _, Bounds, Context, Entity, Pixels, Task, Window};
+use gpui::{
+    AnyElement, App, AppContext as _, Bounds, Context, Entity, Pixels, Point, Task, Window,
+};
 use gpui_component::input::{InputEvent, InputState};
-use sage_core::artifacts::{ArtifactAnnotation, CreateAnnotationInput};
+use sage_core::artifacts::{ArtifactAnnotation, CreateAnnotationInput, SpatialAnchor};
 use sage_core::time::now_millis;
 
 use crate::agent::chat_pane::add_citation;
@@ -174,35 +176,80 @@ impl AgentRightPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let (anchor_x, anchor_y) = self.artifact_annotations.popover_position(&capture);
+        let anchor = TextSelectionAnchor {
+            source: SelectionSource::ArtifactPreview,
+            target_id: art.id.clone(),
+            quote: capture.selected_text,
+            anchor_label: format_selection_anchor(active_version, capture.occurrence.unwrap_or(0)),
+            anchor_x,
+            anchor_y,
+        };
+        self.open_comment_composer(art, active_version, anchor, None, None, window, cx);
+    }
+
+    pub(super) fn open_spatial_artifact_comment(
+        &mut self,
+        art: &ChatArtifact,
+        active_version: u32,
+        spatial: SpatialAnchor,
+        screen_point: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (anchor_x, anchor_y) =
+            point_in_pane(screen_point, self.artifact_annotations.preview_bounds.get());
+        let label = spatial.format_label();
+        let anchor = TextSelectionAnchor {
+            source: SelectionSource::ArtifactPreview,
+            target_id: art.id.clone(),
+            quote: format!("Image {} {label}", spatial.kind_str()),
+            anchor_label: format!("v{} · {label}", active_version.max(1)),
+            anchor_x,
+            anchor_y,
+        };
+        let kind = Some(spatial.kind_str().to_owned());
+        let json = spatial.to_json_string().ok();
+        self.open_comment_composer(art, active_version, anchor, kind, json, window, cx);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn open_comment_composer(
+        &mut self,
+        art: &ChatArtifact,
+        active_version: u32,
+        anchor: TextSelectionAnchor,
+        anchor_kind: Option<String>,
+        anchor_json: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.pin_active_artifact(cx);
         self.clear_artifact_selection(cx);
         self.artifact_editor.open_menu = None;
-
-        let (anchor_x, anchor_y) = self.artifact_annotations.popover_position(&capture);
         let chat_id = self
             .state
             .read(cx)
             .active_chat_id
             .clone()
             .unwrap_or_else(|| "draft".to_owned());
-        let occurrence = capture.occurrence.unwrap_or(0);
-        let anchor = TextSelectionAnchor {
-            source: SelectionSource::ArtifactPreview,
-            target_id: art.id.clone(),
-            quote: capture.selected_text,
-            anchor_label: format_selection_anchor(active_version, occurrence),
-            anchor_x,
-            anchor_y,
-        };
         let voice_target_id = format!("artifact-{chat_id}-{}", art.id);
         let (from_db, saving, state) = (art.from_db, cx.entity().downgrade(), self.state.clone());
         let closing = saving.clone();
         let callbacks = AnnotationComposerCallbacks {
             on_save: Rc::new(move |anchor, comment, _, cx| {
-                let version = active_version;
+                let (kind, json) = (anchor_kind.clone(), anchor_json.clone());
                 saving
                     .update(cx, |pane, cx| {
-                        pane.save_artifact_comment(anchor, comment, version, from_db, cx)
+                        pane.save_artifact_comment_with_meta(
+                            anchor,
+                            comment,
+                            active_version,
+                            from_db,
+                            kind,
+                            json,
+                            cx,
+                        )
                     })
                     .unwrap_or(false)
             }),
@@ -221,12 +268,15 @@ impl AgentRightPane {
         cx.notify();
     }
 
-    fn save_artifact_comment(
+    #[allow(clippy::too_many_arguments)]
+    fn save_artifact_comment_with_meta(
         &mut self,
         anchor: TextSelectionAnchor,
         comment: String,
         version: u32,
         from_db: bool,
+        anchor_kind: Option<String>,
+        anchor_json: Option<String>,
         cx: &mut Context<Self>,
     ) -> bool {
         if !self.can_enqueue_annotation_db_op(from_db, cx) {
@@ -244,6 +294,8 @@ impl AgentRightPane {
             version: Some(i64::from(version.max(1))),
             quote: anchor.quote,
             anchor: anchor.anchor_label,
+            anchor_kind,
+            anchor_json,
             comment,
             now_ms: now_millis(),
         };

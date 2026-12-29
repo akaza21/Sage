@@ -101,6 +101,23 @@ impl LocalHostEngine {
                     .map_err(map_app_error)?;
                 Ok(WorkspaceOpResponse::ReadImage { bytes })
             }
+            WorkspaceOpRequest::ReadPreview {
+                project_id,
+                resource,
+                offset,
+                max_bytes,
+            } => {
+                let chunk = self
+                    .read_workspace_preview(&project_id, &resource, offset, max_bytes as usize)
+                    .map_err(map_app_error)?;
+                Ok(WorkspaceOpResponse::PreviewChunk {
+                    bytes: chunk.bytes,
+                    total_bytes: chunk.total_bytes,
+                    mime: chunk.mime,
+                    is_text: chunk.is_text,
+                    eof: chunk.eof,
+                })
+            }
             WorkspaceOpRequest::EditorOpen {
                 project_id,
                 resource,

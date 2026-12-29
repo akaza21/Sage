@@ -5,7 +5,7 @@ use sage_core::artifacts::{
 use sage_core::widget_spec::WIDGET_SCHEMA_SUMMARY;
 use serde_json::{Value, json};
 
-pub const ARTIFACT_SERVER_INSTRUCTIONS: &str = "Sage local Artifact tools. Prefer kind 'widget' (native GPUI JSON, <= 128 KiB) for KPI dashboards, charts, sortable tables, tabs, checklists, and composer actions. Use 'mermaid' or 'svg' for architecture, flow, sequence, ER, state, or UI diagrams instead of ASCII/Unicode boxes, and 'markdown', 'csv', 'code', 'image', 'audio', or 'video' for structured deliverables; reserve 'html' for bespoke offline JS/Canvas prototypes using --sage-* CSS tokens (--sage-bg, --sage-surface, --sage-fg, --sage-muted, --sage-border, --sage-accent, --sage-success, --sage-warning, --sage-danger, --sage-chart-1..6, --sage-radius, --sage-font-sans, --sage-font-mono). Always supply a stable kebab-case artifact_id (e.g. 'auth-flow', 'q4-dashboard') and update existing artifacts in place with sage_patch_artifact (prefer edits: [{find, replace}]) or sage_update_artifact (passing resolved_annotation_ids). Call sage_list_artifacts / sage_read_artifact to inspect IDs and user annotations.";
+pub const ARTIFACT_SERVER_INSTRUCTIONS: &str = "Sage local Artifact tools. Prefer kind 'widget' (native GPUI JSON, <= 128 KiB) for KPI dashboards, charts, sortable tables, tabs, checklists, and composer actions. Use 'mermaid' or 'svg' for architecture, flow, sequence, ER, state, or UI diagrams instead of ASCII/Unicode boxes, and 'markdown', 'csv', 'code', 'image', 'audio', or 'video' for structured deliverables; reserve 'html' for bespoke offline JS/Canvas prototypes using --sage-* CSS tokens (--sage-bg, --sage-surface, --sage-fg, --sage-muted, --sage-border, --sage-accent, --sage-success, --sage-warning, --sage-danger, --sage-chart-1..6, --sage-radius, --sage-font-sans, --sage-font-mono). Use sage_publish_file_artifact to publish workspace files (PNG, JPEG, WebP, GIF, SVG, CSV, HTML, Markdown, code, audio, or video) as versioned artifacts without base64-encoding binary data. Always supply a stable kebab-case artifact_id (e.g. 'auth-flow', 'q4-dashboard') and update existing artifacts in place with sage_patch_artifact (prefer edits: [{find, replace}]) or sage_update_artifact (passing resolved_annotation_ids). Call sage_list_artifacts / sage_read_artifact to inspect IDs and user annotations.";
 
 pub fn artifact_mcp_tools() -> Vec<Value> {
     let text = |description: &str| json!({"type": "string", "description": description});
@@ -52,6 +52,13 @@ pub fn artifact_mcp_tools() -> Vec<Value> {
             &writes,
             json!({"artifact_id": existing_id, "id": id_alias, "edits": edits, "find": text("Exact text to replace."), "replace": text("Replacement text."), "append": text("Text to append."), "title": title, "summary": summary, "resolved_annotation_ids": resolved}),
             &["artifact_id"],
+        ),
+        tool(
+            "sage_publish_file_artifact",
+            "Publish a workspace file (PNG, JPEG, WebP, GIF, SVG, CSV, HTML, Markdown, code, MP4/WebM/MOV, MP3/WAV/OGG/FLAC) into a versioned local Sage artifact without base64-encoding binary files.",
+            &writes,
+            json!({"artifact_id": text(&slug_desc), "id": id_alias, "workspace_path": text("Workspace-relative path (or '<root_id>:<rel>' for multi-root projects)."), "title": title, "kind": kind_prop, "summary": summary, "open": {"type": "boolean", "description": "Open artifact in the right pane (default true)."}}),
+            &["artifact_id", "workspace_path"],
         ),
         tool(
             "sage_list_artifacts",

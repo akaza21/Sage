@@ -84,7 +84,7 @@ impl ZoomStageState {
         })
     }
 
-    fn step(&mut self, change: impl FnOnce(&mut ZoomPanState), cx: &mut Context<Self>) {
+    pub(super) fn step(&mut self, change: impl FnOnce(&mut ZoomPanState), cx: &mut Context<Self>) {
         self.user_moved = true;
         change(&mut self.viewport);
         let StageRoom {

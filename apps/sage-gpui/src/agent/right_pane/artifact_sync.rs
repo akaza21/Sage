@@ -115,9 +115,17 @@ impl AgentRightPane {
 
     pub(super) fn copy_artifact_content(&mut self, cx: &mut Context<Self>) {
         self.artifact_editor.open_menu = None;
-        if let Some((_, _, content)) = self.active_artifact_content(cx) {
-            copy_and_toast(&self.state, content, "Copied artifact to clipboard.", cx);
+        let Some((_, art)) = self.resolve_active_artifact(cx) else {
+            return;
+        };
+        let Some((_, _, content)) = self.active_artifact_content(cx) else {
+            return;
+        };
+        if art.kind == "Image" {
+            self.copy_image_artifact_bitmap(content, cx);
+            return;
         }
+        copy_and_toast(&self.state, content, "Copied artifact to clipboard.", cx);
     }
 
     pub(super) fn reference_artifact_in_chat(&mut self, cx: &mut Context<Self>) {

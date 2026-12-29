@@ -1,10 +1,11 @@
 use sage_core::artifacts::ArtifactKind;
 use serde_json::Value;
 
-pub const ARTIFACT_TOOL_NAMES: [&str; 5] = [
+pub const ARTIFACT_TOOL_NAMES: [&str; 6] = [
     "sage_create_artifact",
     "sage_update_artifact",
     "sage_patch_artifact",
+    "sage_publish_file_artifact",
     "sage_read_artifact",
     "sage_list_artifacts",
 ];

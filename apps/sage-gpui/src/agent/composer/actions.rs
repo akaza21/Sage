@@ -13,6 +13,7 @@ use super::inline_popovers::SlashAction;
 use super::queued::replace_mention_in_draft;
 use super::target::slot_project;
 use super::{ComposerPopover, ComposerView, ModelFlyout};
+use crate::agent::artifact_surface::ArtifactDragPayload;
 use crate::agent::resolve_slot_chat_id;
 use crate::native_dialog::{FileFilter, pick_single_file};
 use crate::shell::DismissOverlay;
@@ -121,6 +122,55 @@ impl ComposerView {
             },
             cx,
         );
+    }
+
+    pub(super) fn attach_artifact_drop(
+        &mut self,
+        drag: &ArtifactDragPayload,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = self.chat_key(cx);
+        if let Some(image) = drag.image.clone() {
+            let (id, title) = (
+                self.state.update(cx, |s, _| s.next_attachment_id()),
+                drag.title.clone(),
+            );
+            attach_in_background(
+                &self.state,
+                key.clone(),
+                move |rt| {
+                    let mut res = attachment_from_clipboard_image(id, &image, rt);
+                    if let Ok(att) = &mut res {
+                        att.label = title;
+                    }
+                    vec![res]
+                },
+                cx,
+            );
+        }
+        let payload = if drag.content.trim().is_empty() {
+            format!(
+                "Referenced artifact id=\"{}\" (\"{}\", {}).",
+                drag.artifact_id, drag.title, drag.kind
+            )
+        } else {
+            format!(
+                "Referenced artifact id=\"{}\" (\"{}\", {}):\n{}",
+                drag.artifact_id, drag.title, drag.kind, drag.content
+            )
+        };
+        let (chip_key, label, title) = (
+            format!("art-reference:{}", drag.artifact_id),
+            format!("@{}", drag.title),
+            drag.title.clone(),
+        );
+        self.state.update(cx, |s, cx| {
+            s.upsert_deduped_context_chip(&key, chip_key, label, payload, Vec::new(), cx);
+            s.push_toast(format!("Attached \"{title}\" to composer."), false);
+            cx.notify();
+        });
+        self.focus_text(window, cx);
     }
 
     pub(super) fn attach_clipboard_image(

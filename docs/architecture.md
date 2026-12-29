@@ -14,7 +14,7 @@ The title bar owns a three-level **Surface / Agent / Editor** window switch. The
 - **Agent Mode**
   - Left: the open thread, whose heading opens its own chat, and its side threads. Projects and all threads are in Surface.
   - Center: one or two concurrent side-by-side Chat panes (bounded max 2).
-  - Right pane: chat-scoped files, transient `Changes` multi-file diff lens, artifacts (Markdown, native GPUI widgets, Mermaid/SVG diagrams, CSV, code, media, and sandboxed HTML; presented in a multi-tab switcher and grouped explorer, shown live while the agent writes them, with canonical MCP schemas in `sage-acp-core`, up to 200 versions, turn-linked `Jump to message`, readable diagram open-fit that preserves user zoom across version and theme switches, and live Overview synchronization), subagent transcripts, and in-app browser Preview.
+  - Right pane: chat-scoped files, transient `Changes` multi-file diff lens, artifacts (Markdown, native GPUI widgets, Mermaid/SVG diagrams, CSV, code, sandboxed HTML, workspace file previews with Open in Editor Back-to-chat, and Tier 3 content-addressed binary media blobs with spatial pin/rect annotations; presented in a multi-tab switcher and grouped explorer, shown live while the agent writes them, with canonical MCP schemas in `sage-acp-core`, up to 200 versions, turn-linked `Jump to message`, readable diagram open-fit that preserves user zoom across version and theme switches, and live Overview synchronization), subagent transcripts, and in-app browser Preview.
   - Overview (shown when the right pane is closed): project Source Control (top-level `roots` and depth-1 `child_repos`, expandable changed files with line counts, and branch hover cards), live chat Artifacts (kind icons, version pills, streaming indicator, unresolved note counts), and read-only Associated Pull Requests with metadata hover cards, browser links, and Editor handoff with Back to chat.
   - Explorer, Search, Git, Problems, Outline, and Timeline chrome never appear in Agent mode.
 - **Editor Mode**
@@ -56,7 +56,7 @@ crates/
   sage-ui-model/          Pure-Rust view models built from stored chats
   sage-harness-catalog/   The agents Sage knows and how they are found
   sage-git/               System Git CLI execution boundary and bounded repository queries
-  sage-images/            Bounded prompt/artifact image normalization and admission
+  sage-images/            Bounded prompt/artifact image normalization, magic-byte/EXIF/dimension/alpha probing, and admission
   sage-project/           Project registry roots, root authority, and path identity keys
   sage-workspace/         Bounded workspace walks, search and the Quick Open index
   sage-workspace-notify/  Native watcher of project files and their Git folders (workspace-notify-v2)

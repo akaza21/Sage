@@ -191,7 +191,7 @@ pub(super) fn header(media_type: ImageMediaType, bytes: &[u8]) -> AppResult<Head
 }
 
 /// The EXIF orientation tag (0x0112) of a TIFF block, or 1 (upright).
-fn exif_orientation(tiff: &[u8]) -> u8 {
+pub(crate) fn exif_orientation(tiff: &[u8]) -> u8 {
     let big = match tiff.get(..4) {
         Some(b"MM\0*") => true,
         Some(b"II*\0") => false,

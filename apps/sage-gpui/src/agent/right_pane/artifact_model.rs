@@ -6,6 +6,7 @@ use std::io::{ErrorKind, Write as _};
 use std::path::Path;
 
 use gpui_kit_assets::IconName as AssetIcon;
+use sage_core::artifacts::{ArtifactMediaManifest, ArtifactMediaSource};
 use sage_domain::resource::ResourceRef;
 use similar::TextDiff;
 
@@ -288,6 +289,23 @@ pub fn write_artifact_file(
     }
     fs::write(&target, content.as_bytes()).map_err(|e| format!("Write failed: {e}"))?;
     Ok(SaveOutcome::Written)
+}
+
+pub(super) fn workspace_resource_for_artifact(
+    origin: &ArtifactOrigin,
+    markdown: &str,
+) -> Option<ResourceRef> {
+    if let ArtifactOrigin::WorkspaceFile { resource, .. } = origin {
+        return Some(resource.clone());
+    }
+    let manifest = ArtifactMediaManifest::parse(markdown)?;
+    if manifest.source != ArtifactMediaSource::Workspace {
+        return None;
+    }
+    Some(ResourceRef {
+        root_id: manifest.root_id?,
+        relative_path: manifest.relative_path?,
+    })
 }
 
 pub(super) fn is_media(kind: &str) -> bool {

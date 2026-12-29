@@ -317,14 +317,14 @@ fn render_catalog_row(
             },
         )
     });
-    let selected = !is_file && pane.selected_artifact_id.as_ref() == Some(&art.id);
+    let selected = pane.selected_artifact_id.as_ref() == Some(&art.id);
     let row = popover_menu_row_shell(SharedString::from(id), p)
         .debug_selector(move || selector.clone())
         .h_auto()
         .py(px(6.0))
         .w_full()
         .when(selected, |d| d.bg(p.row_selected));
-    opens_artifact(row, pane, art, cx)
+    opens_artifact(row, pane, art, p, cx)
         .child(artifact_row_icon(art, 13.0, true, p))
         .child(
             v_flex()

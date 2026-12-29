@@ -11,7 +11,9 @@ use crate::agent::chat_pane::selectable_md::{
     AnnotationMarks, SelectableMarkdown, SelectionCaptureCallback, SelectionScope, marks_in_parts,
     places_in_parts,
 };
-use crate::mermaid::viewers::{ArtifactFile, ArtifactViewerKind};
+use crate::mermaid::viewers::{
+    ArtifactFile, ArtifactViewerKind, MediaArtifactContext, MediaGalleryItem,
+};
 use crate::mermaid::{
     DiagramCanvasOptions, MarkdownSegment, needs_segments, render_diagram_canvas,
     render_diagram_canvas_with_options, split_mermaid_blocks,
@@ -20,7 +22,9 @@ use crate::state::WorkbenchState;
 use crate::theme::{SagePalette, ui_px};
 
 use super::AgentRightPane;
+use super::artifact_model::ArtifactOrigin;
 use super::artifacts::ChatArtifact;
+use super::workspace_preview_cache::workspace_media_manifest_json;
 use crate::ui::{ghost_icon_button, outlined_button, words};
 
 pub(super) fn resolve_viewer_kind(kind: &str, lang: &str) -> ArtifactViewerKind {
@@ -42,6 +46,7 @@ pub(super) fn render_artifact_body(
     text_id: &str,
     current: &str,
     marks: AnnotationMarks,
+    media_ctx: Option<MediaArtifactContext>,
     state: Entity<WorkbenchState>,
     on_selection: SelectionCaptureCallback,
     p: &SagePalette,
@@ -70,6 +75,7 @@ pub(super) fn render_artifact_body(
             language: sel.lang.clone(),
             state,
             palette: *p,
+            media_ctx,
         };
         file.render(viewer_kind)
     } else {
@@ -152,6 +158,64 @@ fn render_markdown_artifact_body(
         .gap(px(10.0))
         .children(children)
         .into_any_element()
+}
+
+pub(super) fn build_media_artifact_context(
+    pane: &AgentRightPane,
+    artifacts: &[ChatArtifact],
+    sel: &ChatArtifact,
+    active_version: u32,
+    cx: &Context<AgentRightPane>,
+) -> Option<MediaArtifactContext> {
+    if resolve_viewer_kind(sel.kind, &sel.lang) != ArtifactViewerKind::Image {
+        return None;
+    }
+    let spatial_notes = pane.artifact_annotations.store.open_notes_for(&sel.id);
+    let gallery_items = artifacts
+        .iter()
+        .filter(|a| resolve_viewer_kind(a.kind, &a.lang) == ArtifactViewerKind::Image)
+        .map(|a| {
+            let content = if a.markdown.trim().is_empty()
+                && let ArtifactOrigin::WorkspaceFile { resource, .. } = &a.origin
+            {
+                workspace_media_manifest_json(resource, &a.lang).unwrap_or_default()
+            } else {
+                a.markdown.clone()
+            };
+            MediaGalleryItem {
+                id: a.id.clone(),
+                title: a.title.clone(),
+                lang: a.lang.clone(),
+                content,
+                selected: a.id == sel.id,
+            }
+        })
+        .collect();
+    let create_pane = cx.entity().downgrade();
+    let focus_pane = create_pane.clone();
+    let select_pane = create_pane.clone();
+    let art = sel.clone();
+    Some(MediaArtifactContext {
+        artifact_id: sel.id.clone(),
+        spatial_notes,
+        gallery_items,
+        on_spatial_create: Rc::new(move |spatial, pt, window, cx| {
+            let art = art.clone();
+            let _ = create_pane.update(cx, |pane, cx| {
+                pane.open_spatial_artifact_comment(&art, active_version, spatial, pt, window, cx);
+            });
+        }),
+        on_spatial_focus: Rc::new(move |ann_id, _, cx| {
+            let _ = focus_pane.update(cx, |pane, cx| {
+                pane.focus_artifact_annotation(&ann_id, cx);
+            });
+        }),
+        on_select_gallery_artifact: Rc::new(move |art_id, _, cx| {
+            let _ = select_pane.update(cx, |pane, cx| {
+                pane.select_artifact(art_id, cx);
+            });
+        }),
+    })
 }
 
 pub(super) fn render_reference_button(

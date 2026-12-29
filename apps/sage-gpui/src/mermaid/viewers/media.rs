@@ -1,135 +1,379 @@
-use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+//! ChatGPT/Codex-parity Image & Media viewer stage, hover-reveal alpha backdrop, keyboard pan,
+//! animated GIF/WebP pause-on-hide, spatial pin/rect overlay, and drag-to-composer pill.
 
 use gpui::{
-    AnyElement, App, IntoElement, ObjectFit, ParentElement as _, RenderOnce, SharedString,
-    Styled as _, StyledImage as _, Window, div, img, prelude::*, px,
+    AnyElement, App, Entity, FontWeight, ImageSource, InteractiveElement as _, IntoElement,
+    KeyDownEvent, MouseButton, ObjectFit, ParentElement as _, RenderOnce, SharedString,
+    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div, hsla, img, px,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{IconName, Sizable as _, h_flex};
+use gpui_component::scroll::ScrollableElement as _;
+use gpui_component::{h_flex, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 
 use super::super::normalize::compute_diagram_display_layout;
+use super::super::zoom_pan::ZoomPanState;
 use super::super::zoom_stage::{ZoomStageOptions, ZoomStageState, render_zoom_stage};
-use super::ArtifactFile;
-use crate::agent::chat_pane::decode_data_url_image;
-use crate::editor::image_tab::{image_dimensions, image_facts, render_checkerboard_backdrop};
-use crate::state::LightboxImageItem;
-use crate::theme::ui_px;
-use crate::ui::ghost_icon_button;
+use super::media_chrome::{render_media_menu, render_media_toolbar};
+use super::media_load::{BackdropMode, MediaImageState, MediaUiState};
+use super::media_spatial::{SpatialDraft, render_floating_action_bar, render_spatial_overlay};
+use super::{ArtifactFile, MediaArtifactContext};
+use crate::agent::artifact_surface::{ArtifactDragPayload, new_artifact_drag_ghost};
+use crate::editor::image_tab::render_checkerboard_backdrop;
+use crate::popover::{BoundsCell, bounds_tracker};
+use crate::theme::{SagePalette, ui_px};
+use crate::ui::{tinted_icon, words};
 
-const STAGE: (f32, f32) = (640.0, 380.0);
+const STAGE: (f32, f32) = (640.0, 400.0);
+const PAN_STEP: f32 = 48.0;
 
 pub(super) struct ImageViewer(pub ArtifactFile);
 
 impl RenderOnce for ImageViewer {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (file, p) = (&self.0, self.0.palette);
-        let id = &file.id;
-        let keyed = |name: &str| SharedString::from(format!("img-{name}-{id}"));
-        let data_url = Some(file.text.trim()).filter(|text| text.starts_with("data:"));
-        let mut hasher = DefaultHasher::new();
-        data_url.hash(&mut hasher);
-        let image = keyed(&format!("decoded-{}", hasher.finish()));
-        let image =
-            window.use_keyed_state(image, cx, |_, _| data_url.and_then(decode_data_url_image));
-        let image = image.read(cx).clone();
-        let stage = window.use_keyed_state(keyed("stage"), cx, |_, _| ZoomStageState::default());
-        let grid = window.use_keyed_state(keyed("grid"), cx, |_, _| false);
-        let has_grid = *grid.read(cx);
-
-        let size = image
+        let (file, p, id) = (&self.0, self.0.palette, &self.0.id);
+        let keyed = |name| SharedString::from(format!("img-{name}-{id}"));
+        let pid = file
+            .state
+            .read(cx)
+            .active_project
             .as_ref()
-            .and_then(|image| image_dimensions(image.format(), image.bytes()));
-        let facts = image_facts(image.as_ref().map_or(0, |image| image.bytes().len()), size);
-        let enlarged = image.clone().map(|image| LightboxImageItem {
-            label: file.title.clone(),
-            caption: facts.clone(),
-            data_url: data_url.map(str::to_owned),
-            resource: None,
-            decoded: Some(image),
-            render_image: None,
-            diagram_source: None,
-            text_overlay: None,
-            hit_index: None,
-        });
-        let expand = enlarged.map(|enlarged| {
-            let state = file.state.clone();
-            let id = format!("{id}-img-lb");
-            ghost_icon_button(id, IconName::Maximize, "Expand in Lightbox").on_click(
-                move |_, _, cx| {
-                    let shown = vec![enlarged.clone()];
-                    state.update(cx, |state, cx| state.open_lightbox(shown, 0, cx));
-                },
-            )
-        });
-        let export = image.clone().map(|image| {
-            let extension = image.format().extension();
-            file.export_button("img", extension, "image", move || image.bytes().to_vec())
-        });
-        let reference = data_url.unwrap_or(&file.title).to_owned();
-        let tools = h_flex()
-            .gap(px(4.0))
-            .child(
-                Button::new(SharedString::from(format!("{id}-img-grid")))
-                    .xsmall()
-                    .ghost()
-                    .label("Grid")
-                    .on_click(move |_, _, cx| {
-                        grid.update(cx, |grid, cx| {
-                            *grid = !*grid;
-                            cx.notify();
-                        });
-                    }),
-            )
-            .child(file.copy_button(
-                "img",
-                "Copy image reference",
-                reference.into(),
-                "Copied image reference",
-            ))
-            .children(export)
-            .children(expand);
-        let header = file.header("IMAGE", facts, tools).bg(p.subcard);
+            .map(|x| x.id.clone())
+            .unwrap_or_default();
+        let loader = window.use_keyed_state(keyed("loader"), cx, |_, cx| MediaImageState::new(cx));
+        loader.update(cx, |m, cx| m.sync(&pid, &file.text, &file.state, cx));
+        let stage = window.use_keyed_state(keyed("stage"), cx, |_, _| ZoomStageState::default());
+        let ui = window.use_keyed_state(keyed("ui"), cx, |_, cx| MediaUiState::new(cx));
+        let draft = window.use_keyed_state(keyed("spatial-draft"), cx, |_, _| None::<SpatialDraft>);
+        let img_bounds =
+            window.use_keyed_state(keyed("img-bounds"), cx, |_, _| BoundsCell::default());
 
-        let (viewport, room) = {
-            let stage = stage.read(cx);
-            let room = stage.bounds.get().map_or(STAGE, |bounds| {
-                let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-                (w.max(160.0), h.max(120.0))
-            });
-            (stage.viewport, room)
+        let (loaded, loading, error) = {
+            let m = loader.read(cx);
+            (m.loaded.clone(), m.is_loading(), m.error.clone())
         };
-        let (w, h) = size.map_or((640.0, 360.0), |(w, h)| (w as f32, h as f32));
-        let (fits, zoom) = (viewport.fit_mode, viewport.zoom);
-        let shown_scale = compute_diagram_display_layout(w, h, room, fits, zoom).effective_scale;
-        let picture: AnyElement = match image {
-            Some(image) => {
-                let picture = img(image)
-                    .debug_selector(|| format!("{id}-img"))
-                    .object_fit(ObjectFit::Contain);
-                let picture = if fits {
-                    picture.size_full()
+        let (canvas, backdrop, open_menu, annotate, playing, hovered, focus) = {
+            let u = ui.read(cx);
+            (
+                u.canvas_mode,
+                u.backdrop,
+                u.open_menu,
+                u.annotate_mode,
+                u.playing,
+                u.hovered,
+                u.focus.clone(),
+            )
+        };
+        let top_bar = render_media_toolbar(file, loaded.as_ref(), &ui, &stage, p, cx);
+        let menu =
+            open_menu.map(|m| render_media_menu(file, loaded.as_ref(), m, &ui, &stage, p, cx));
+        let body: AnyElement = if canvas {
+            file.media_ctx.as_ref().map_or_else(
+                || div().h(px(STAGE.1)).into_any_element(),
+                |ctx| render_canvas_gallery(file, ctx, &pid, &ui, p, window, cx),
+            )
+        } else {
+            let (vp, room) = {
+                let s = stage.read(cx);
+                let r = s.bounds.get().map_or(STAGE, |b| {
+                    (
+                        f32::from(b.size.width).max(160.0),
+                        f32::from(b.size.height).max(120.0),
+                    )
+                });
+                (s.viewport, r)
+            };
+            let dims = loaded.as_ref().and_then(|d| d.dimensions);
+            let (w, h) = dims.map_or((640.0, 360.0), |(w, h)| (w as f32, h as f32));
+            let shown_scale =
+                compute_diagram_display_layout(w, h, room, vp.fit_mode, vp.zoom).effective_scale;
+            let picture: AnyElement = if let Some(d) = loaded.as_ref() {
+                let paused = d.frame_count > 1 && (!playing || !window.is_window_active());
+                let frame = paused
+                    .then(|| d.paused_frame.clone())
+                    .flatten()
+                    .unwrap_or_else(|| d.animated.clone());
+                let scale = if vp.fit_mode { shown_scale } else { vp.zoom };
+                let el = img(ImageSource::Render(frame)).debug_selector(|| format!("{id}-img"));
+                let el = el.object_fit(ObjectFit::Contain).flex_shrink_0();
+                el.w(px((w * scale).max(1.0)))
+                    .h(px((h * scale).max(1.0)))
+                    .into_any_element()
+            } else {
+                let msg = if loading {
+                    "Loading image…"
                 } else {
-                    picture.w(px(w * zoom)).h(px(h * zoom)).flex_shrink_0()
+                    error.as_deref().unwrap_or("Image preview unavailable.")
                 };
-                picture.into_any_element()
+                div()
+                    .text_size(ui_px(12.0))
+                    .text_color(p.text_muted)
+                    .child(msg)
+                    .into_any_element()
+            };
+            let reveal = (hovered || focus.is_focused(window))
+                && loaded.as_ref().is_some_and(|d| d.has_alpha);
+            let stage_backdrop = match backdrop {
+                BackdropMode::Checker => Some(render_checkerboard_backdrop(p)),
+                BackdropMode::Dark => Some(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .bg(hsla(0.0, 0.0, 0.08, 1.0))
+                        .into_any_element(),
+                ),
+                BackdropMode::Light => Some(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .bg(hsla(0.61, 0.14, 0.97, 1.0))
+                        .into_any_element(),
+                ),
+                BackdropMode::Auto if reveal => Some(render_checkerboard_backdrop(p)),
+                BackdropMode::Auto => None,
+            };
+            let bounds_cell = img_bounds.read(cx).clone();
+            let spatial = file
+                .media_ctx
+                .as_ref()
+                .filter(|_| loaded.is_some())
+                .map(|ctx| {
+                    render_spatial_overlay(id, ctx, &bounds_cell, &draft, annotate, p, window, cx)
+                });
+            let content = div()
+                .relative()
+                .flex_shrink_0()
+                .child(picture)
+                .child(bounds_tracker(bounds_cell))
+                .children(spatial)
+                .into_any_element();
+            let opts = ZoomStageOptions {
+                id: id.clone(),
+                height: None,
+                max_height: None,
+                base_size: (w, h),
+                default_viewport: STAGE,
+                shown_scale,
+                hit_index: None,
+                backdrop: stage_backdrop,
+            };
+            let stage_el = render_zoom_stage(opts, &stage, content, p, window, cx);
+            let (st_k, ui_k, ui_h, ui_c, foc_c) = (
+                stage.clone(),
+                ui.clone(),
+                ui.clone(),
+                ui.clone(),
+                focus.clone(),
+            );
+            let wrap = v_flex()
+                .id(SharedString::from(format!("{id}-stage-wrap")))
+                .relative()
+                .w_full()
+                .h(px(STAGE.1));
+            let wrap = wrap.track_focus(&focus).on_hover(move |e, _, cx| {
+                ui_h.update(cx, |u, cx| {
+                    if u.hovered != *e {
+                        u.hovered = *e;
+                        cx.notify();
+                    }
+                });
+            });
+            let wrap = wrap.on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                w.focus(&foc_c, cx);
+                ui_c.update(cx, |u, cx| {
+                    if u.open_menu.take().is_some() {
+                        cx.notify();
+                    }
+                });
+            });
+            let wrap =
+                wrap.on_key_down(
+                    move |ev: &KeyDownEvent, _, cx| match ev.keystroke.key.as_str() {
+                        k @ ("left" | "right" | "up" | "down") => {
+                            let (dx, dy) = match k {
+                                "left" => (PAN_STEP, 0.0),
+                                "right" => (-PAN_STEP, 0.0),
+                                "up" => (0.0, PAN_STEP),
+                                _ => (0.0, -PAN_STEP),
+                            };
+                            st_k.update(cx, |s, cx| {
+                                if !s.viewport.fit_mode {
+                                    s.step(
+                                        |v| {
+                                            v.pan_x += dx;
+                                            v.pan_y += dy;
+                                        },
+                                        cx,
+                                    );
+                                }
+                            });
+                            cx.stop_propagation();
+                        }
+                        "0" => {
+                            st_k.update(cx, |s, cx| s.step(|v| *v = ZoomPanState::default(), cx));
+                            cx.stop_propagation();
+                        }
+                        "escape" => {
+                            ui_k.update(cx, |u, cx| {
+                                (u.open_menu, u.annotate_mode) = (None, false);
+                                cx.notify();
+                            });
+                            cx.stop_propagation();
+                        }
+                        _ => {}
+                    },
+                );
+            let bar = render_floating_action_bar(file, loaded.as_ref(), &ui, annotate, p);
+            wrap.child(stage_el).children(bar).into_any_element()
+        };
+        let card = file.card().relative().overflow_hidden().child(top_bar);
+        card.child(div().relative().w_full().child(body).children(menu))
+    }
+}
+
+fn render_canvas_gallery(
+    file: &ArtifactFile,
+    ctx: &MediaArtifactContext,
+    pid: &str,
+    ui: &Entity<MediaUiState>,
+    p: SagePalette,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let (vid, items) = (&file.id, &ctx.gallery_items);
+    if items.is_empty() {
+        let e = v_flex()
+            .flex_1()
+            .h(px(360.0))
+            .items_center()
+            .justify_center()
+            .gap(px(8.0));
+        let e = e.child(tinted_icon(AssetIcon::Images, 24.0, p.text_muted));
+        return e
+            .child(words(12.0, p.text_muted, "No images in this chat yet."))
+            .into_any_element();
+    }
+    let tiles = items.iter().enumerate().map(|(idx, item)| {
+        let key = SharedString::from(format!("media-gal-{vid}-{}", item.id));
+        let loader = window.use_keyed_state(key, cx, |_, cx| MediaImageState::new(cx));
+        loader.update(cx, |m, cx| m.sync(pid, &item.content, &file.state, cx));
+        let loaded = loader.read(cx).loaded.clone();
+        let thumb: AnyElement = match loaded.as_ref() {
+            Some(d) => {
+                let frame = d.paused_frame.clone().unwrap_or_else(|| d.animated.clone());
+                img(ImageSource::Render(frame))
+                    .size_full()
+                    .object_fit(ObjectFit::Contain)
+                    .into_any_element()
             }
-            None => div()
-                .text_size(ui_px(12.0))
-                .text_color(p.text_muted)
-                .child("Image preview unavailable.")
+            None => h_flex()
+                .size_full()
+                .justify_center()
+                .child(tinted_icon(AssetIcon::Images, 20.0, p.text_dim))
                 .into_any_element(),
         };
-        let options = ZoomStageOptions {
-            id: id.clone(),
-            height: Some(STAGE.1),
-            max_height: None,
-            base_size: (w, h),
-            default_viewport: STAGE,
-            shown_scale,
-            hit_index: None,
-            backdrop: has_grid.then(|| render_checkerboard_backdrop(p)),
+        let drag = ArtifactDragPayload {
+            artifact_id: item.id.clone(),
+            title: item.title.clone(),
+            kind: "Image".into(),
+            lang: item.lang.clone(),
+            content: item.content.clone(),
+            image: loaded.as_ref().map(|d| d.raw.clone()),
         };
-        let stage = render_zoom_stage(options, &stage, picture, p, window, cx);
-        file.card().overflow_hidden().child(header).child(stage)
-    }
+        let tid = format!("{vid}-canvas-tile-{idx}");
+        let grp = SharedString::from(format!("{tid}-grp"));
+        let (sel_id, on_sel, ui_c) = (
+            item.id.clone(),
+            ctx.on_select_gallery_artifact.clone(),
+            ui.clone(),
+        );
+        let chk = div()
+            .absolute()
+            .inset_0()
+            .opacity(0.0)
+            .group_hover(grp.clone(), |d| d.opacity(1.0));
+        let inner = div()
+            .relative()
+            .size_full()
+            .p(px(8.0))
+            .flex()
+            .items_center()
+            .justify_center();
+        let preview = div()
+            .relative()
+            .w_full()
+            .h(px(116.0))
+            .bg(p.window)
+            .overflow_hidden()
+            .child(chk.child(render_checkerboard_backdrop(p)))
+            .child(inner.child(thumb));
+        let wt = if item.selected {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::MEDIUM
+        };
+        let fg = if item.selected {
+            p.accent_text
+        } else {
+            p.text_primary
+        };
+        let lbl = div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_size(ui_px(11.5))
+            .font_weight(wt)
+            .text_color(fg)
+            .child(item.title.clone());
+        let ftr = h_flex()
+            .w_full()
+            .px(px(8.0))
+            .py(px(6.0))
+            .border_t_1()
+            .border_color(p.hairline)
+            .child(lbl);
+        let card = v_flex()
+            .id(SharedString::from(tid.clone()))
+            .debug_selector(move || tid)
+            .group(grp);
+        let card = card
+            .w(px(156.0))
+            .rounded(px(10.0))
+            .overflow_hidden()
+            .bg(p.subcard)
+            .cursor_pointer();
+        let card = if item.selected {
+            card.border_2().border_color(p.accent)
+        } else {
+            card.border_1()
+                .border_color(p.hairline_strong)
+                .hover(|h| h.border_color(p.accent.opacity(0.6)))
+        };
+        card.on_drag(drag, move |pl, _, _, cx| new_artifact_drag_ghost(pl, p, cx))
+            .on_click(move |_, w, cx| {
+                on_sel(sel_id.clone(), w, cx);
+                ui_c.update(cx, |u, cx| {
+                    u.canvas_mode = false;
+                    cx.notify();
+                });
+            })
+            .child(preview)
+            .child(ftr)
+    });
+    let sel = format!("{vid}-canvas-grid");
+    let grid = h_flex()
+        .w_full()
+        .flex_wrap()
+        .items_start()
+        .gap(px(12.0))
+        .p(px(14.0))
+        .children(tiles);
+    div()
+        .id(SharedString::from(sel.clone()))
+        .debug_selector(|| sel)
+        .w_full()
+        .h(px(400.0))
+        .bg(p.window)
+        .overflow_y_scrollbar()
+        .child(grid)
+        .into_any_element()
 }
