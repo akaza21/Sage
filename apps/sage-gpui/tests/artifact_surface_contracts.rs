@@ -993,6 +993,16 @@ fn right_pane_wide_diagram_fills_stage_at_readable_scale(cx: &mut TestAppContext
         (after_w - fitted_w).abs() < 40.0,
         "zoom reset after version update: {fitted_w} -> {after_w}"
     );
+    // PR #1355 P3: Ctrl+wheel zoom on right-pane diagram preserves the 180px stage height floor.
+    let center = vcx.debug_bounds("rp-art-v-wide-stage").unwrap().center();
+    vcx.simulate_event(ScrollEvent {
+        position: center,
+        delta: ScrollDelta::Lines(point(0., -3.)),
+        modifiers: Modifiers::control(),
+        ..Default::default()
+    });
+    pump(vcx, 3);
+    assert!(f32::from(vcx.debug_bounds("rp-art-v-wide-stage").unwrap().size.height) >= 180.0);
     vcx.update(|window, cx| {
         release_all_viewport_rasters(cx);
         window.remove_window();
