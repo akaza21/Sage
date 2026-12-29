@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use lsp_types::TextDocumentSyncKind;
+use sage_core::sync::lock;
 use tokio::sync::mpsc;
 
 use crate::catalog::{ServerId, resolve_binary, spec_for};
@@ -41,9 +42,10 @@ impl LspManager {
             .write()
             .unwrap_or_else(|e| e.into_inner());
         *shown_workspaces = Some(shown);
+        lock(&self.stopped_by_hand).clear();
     }
 
-    fn is_shown(&self, key: &ServerKey) -> bool {
+    pub(crate) fn is_shown(&self, key: &ServerKey) -> bool {
         let shown = self
             .shown_workspaces
             .read()

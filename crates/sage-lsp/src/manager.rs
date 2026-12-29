@@ -1,9 +1,10 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 
+use sage_core::sync::lock;
 use tokio::sync::{Mutex as AsyncMutex, broadcast};
 
 use crate::catalog::{LspActivationMode, ServerId};
@@ -27,6 +28,7 @@ pub struct LspManager {
     pub(crate) project_opt_ins: RwLock<HashSet<ServerKey>>,
     pub(crate) shown_workspaces: RwLock<Option<HashSet<String>>>,
     pub(crate) explicitly_started: Arc<RwLock<HashSet<ServerKey>>>,
+    pub(crate) stopped_by_hand: Mutex<HashSet<ServerKey>>,
     pub(crate) state: Arc<AsyncMutex<ManagerState>>,
     pub(crate) editor_left_at: RwLock<Option<Instant>>,
     spawn_gate: AsyncMutex<()>,
@@ -48,6 +50,7 @@ impl LspManager {
             project_opt_ins: RwLock::new(HashSet::new()),
             shown_workspaces: RwLock::default(),
             explicitly_started: Arc::new(RwLock::new(HashSet::new())),
+            stopped_by_hand: Mutex::default(),
             state: Arc::new(AsyncMutex::new(ManagerState {
                 servers: HashMap::new(),
             })),
@@ -66,6 +69,7 @@ impl LspManager {
         override_cfg: Option<ServerOverride>,
         enabled: bool,
     ) {
+        lock(&self.stopped_by_hand).retain(|key| key.server_id != server_id);
         let mut overrides = self.overrides.write().unwrap_or_else(|e| e.into_inner());
         match override_cfg {
             Some(ov) => drop(overrides.insert(server_id, ov)),
@@ -176,6 +180,10 @@ impl LspManager {
         Ok(key)
     }
 
+    pub fn keep_stopped(&self, key: ServerKey) {
+        lock(&self.stopped_by_hand).insert(key);
+    }
+
     pub async fn stop_server(&self, workspace_root: &Path, server_id: ServerId) -> Result<()> {
         self.lint_runner
             .cancel_workspace_tool(workspace_root, server_id);
@@ -193,6 +201,7 @@ impl LspManager {
 
     pub(crate) fn note_user_started(&self, key: &ServerKey, user_initiated: bool) {
         if user_initiated {
+            lock(&self.stopped_by_hand).remove(key);
             self.explicitly_started
                 .write()
                 .unwrap_or_else(|e| e.into_inner())
@@ -244,7 +253,11 @@ impl LspManager {
                 server: key.server_id.id(),
             });
         }
-        if !user_initiated && (!mode.allows_auto_start() || self.left_editor_at().is_some()) {
+        let may_start_by_itself = mode.allows_auto_start()
+            && self.left_editor_at().is_none()
+            && self.is_shown(key)
+            && !lock(&self.stopped_by_hand).contains(key);
+        if !user_initiated && !may_start_by_itself {
             return Err(LspError::ActivationRequired {
                 server: key.server_id.id(),
             });

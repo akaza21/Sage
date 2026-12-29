@@ -908,20 +908,44 @@ fn contract_redraws_leave_the_server_alone_until_the_project_returns() {
     wait_until("started unseen", || has_live(&u.2, Srv::Vtsls, None));
     lsp.stop_server_async(u.1.clone(), Srv::Vtsls);
     wait_until("stopped unseen", || lsp.live_servers_sync().is_empty());
-    for _ in 0..10 {
-        u.4.update(&mut u.5, |_, cx| cx.notify());
+    for size in 14..24 {
+        u.4.update(&mut u.5, |s, cx| {
+            s.save_editor_setting("editor.fontSize", size.into(), cx)
+        });
         u.settle();
     }
     let status = lsp.server_status_for(Some(&u.1), Srv::Vtsls);
     assert!(!status.running && !status.starting);
     let home = u.3[0].clone();
-    for project in [away, home] {
-        u.4.update(&mut u.5, |s, cx| {
-            s.create_chat_in_project(&project, cx);
-            s.window_mode = WinMode::Editor;
-        });
-        u.settle();
+    for mode in [WinMode::Surface, WinMode::Editor] {
+        u.set_mode(mode);
+        for _ in 0..10 {
+            u.settle();
+        }
+        assert!(
+            lsp.live_servers_sync().is_empty(),
+            "stopped by hand, started again"
+        );
     }
+    u.set_mode(WinMode::Surface);
+    u.4.update(&mut u.5, |s, cx| s.create_chat_in_project(&away, cx));
+    u.set_mode(WinMode::Editor);
+    for mode in ["auto", "onDemand", "auto"] {
+        u.4.update(&mut u.5, |s, cx| {
+            s.save_editor_setting("editor.lsp.mode", mode.into(), cx)
+        });
+        for _ in 0..10 {
+            u.settle();
+        }
+        assert!(
+            lsp.live_servers_sync().is_empty(),
+            "a hidden project started"
+        );
+    }
+    u.4.update(&mut u.5, |s, cx| {
+        s.create_chat_in_project(&home, cx);
+        s.window_mode = WinMode::Editor;
+    });
     u.wait_live("the project returned", Srv::Vtsls, Some(2));
 }
 
@@ -939,7 +963,8 @@ fn contract_unsaved_tab_is_sent_again_when_the_editor_returns() {
     u.5.simulate_input("x");
     let lsp = u.2.lsp().clone();
     u.set_mode(WinMode::Agent);
-    lsp.stop_server_async(u.1.clone(), Srv::Vtsls);
+    u.block(lsp.manager().stop_server(&u.1, Srv::Vtsls))
+        .unwrap();
     u.wait("stopped", |_| lsp.live_servers_sync().is_empty());
     u.settle();
     u.set_mode(WinMode::Editor);
