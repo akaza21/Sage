@@ -103,7 +103,7 @@ impl BatchRequest {
                 "{BRANCH_ALIAS}:pullRequests(headRefName:$h,first:3,\
                  orderBy:{{field:UPDATED_AT,direction:DESC}}){{totalCount nodes{{...F}}}} \
                  {OPEN_ALIAS}:pullRequests(headRefName:$h,states:[OPEN],first:{MAX_OPEN},\
-                 orderBy:{{field:UPDATED_AT,direction:DESC}}){{nodes{{...F}}}}"
+                 orderBy:{{field:UPDATED_AT,direction:DESC}}){{nodes{{isCrossRepository ...F}}}}"
             ));
         }
         let fields = if self.include_body {
@@ -247,6 +247,7 @@ pub(crate) fn parse_batch(
             Some(nodes) => {
                 let open = repository[OPEN_ALIAS]["nodes"].as_array();
                 let open = open.into_iter().flatten().take(MAX_OPEN);
+                let open = open.filter(|node| node["isCrossRepository"] != true);
                 let mut records: Vec<PullRequestRecord> = Vec::new();
                 for node in nodes.iter().take(3).chain(open) {
                     if let Some(number) = node["number"].as_u64().filter(|n| *n > 0)

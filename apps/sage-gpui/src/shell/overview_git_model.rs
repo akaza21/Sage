@@ -295,7 +295,7 @@ fn unlisted_pull_requests(
 ) -> Option<UnlistedPullRequests> {
     let of_branch = known.iter().filter(|pr| {
         pr.host == branch.host
-            && pr.repo == branch.repo
+            && pr.repo.eq_ignore_ascii_case(&branch.repo)
             && pr.head_ref.as_deref() == Some(&*branch.branch)
     });
     let count = branch.total.saturating_sub(of_branch.count());

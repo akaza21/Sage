@@ -156,9 +156,15 @@ fn graphql_answer(args: &[String], script: &Value) -> Value {
         let pulls = json!({ "totalCount": total, "nodes": nodes });
         repository.insert("branchPulls".into(), pulls);
         if query.contains("states:[OPEN]") {
-            let open = script["branch_open"].as_u64();
-            let open = open.map(|n| node(&owner, &repo, n, &json!("OPEN")));
-            let open: Vec<Value> = open.into_iter().collect();
+            let numbers = script["branch_open"].as_array().into_iter().flatten();
+            let open: Vec<Value> = numbers
+                .filter_map(Value::as_u64)
+                .map(|n| {
+                    let mut open = node(&owner, &repo, n, &json!("OPEN"));
+                    open["isCrossRepository"] = json!(script["from_fork"] == n);
+                    open
+                })
+                .collect();
             repository.insert("branchOpen".into(), json!({ "nodes": open }));
         }
     }
@@ -648,7 +654,7 @@ fn multi_root_branch_prs_discover_each_named_branch_and_skip_detached() {
 fn an_older_open_pull_request_of_the_branch_is_found_and_all_are_counted() {
     let root = repository("https://github.com/octo/app.git");
     let script = json!({
-        "auth": "ok", "branch": { "octo/app": 30 }, "branch_open": 7, "branch_total": 18,
+        "auth": "ok", "branch": { "octo/app": 30 }, "branch_open": [8, 7], "from_fork": 8, "branch_total": 18,
     });
     let program = std::env::current_exe().unwrap();
     let h = Harness::with(script, program, HashMap::from([("p".into(), root)]));
