@@ -12,7 +12,9 @@ use gpui_component::{h_flex, v_flex};
 use super::super::decode_data_url_image;
 use super::super::turn_ctx::TurnRenderCtx;
 use super::preview::ArtifactCardPreview;
-use crate::mermaid::{DiagramEntryState, DiagramRasterSpec, cached_diagram};
+use crate::mermaid::{
+    DiagramEntryState, DiagramRasterSpec, cached_diagram, render_image_with_optional_overlay,
+};
 use crate::state::WorkbenchState;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 use crate::ui::words;
@@ -268,11 +270,27 @@ impl RenderOnce for InlineDiagramThumb {
         };
         let entry = cached_diagram(&self.source, p.is_dark, self.is_svg, spec, &self.state, cx);
         let inner: AnyElement = match entry {
-            DiagramEntryState::Ready(Ok(drawn)) => img(ImageSource::Render(drawn.render_image))
-                .w_full()
-                .h(px(92.0))
-                .object_fit(ObjectFit::Contain)
-                .into_any_element(),
+            DiagramEntryState::Ready(Ok(drawn)) => {
+                let (max_w, max_h) = (412.0_f32, 96.0_f32);
+                let scale = (max_w / drawn.width.max(1.0))
+                    .min(max_h / drawn.height.max(1.0))
+                    .min(1.0);
+                let (w, h) = (
+                    (drawn.width * scale).max(24.0),
+                    (drawn.height * scale).max(24.0),
+                );
+                h_flex()
+                    .w_full()
+                    .justify_center()
+                    .child(render_image_with_optional_overlay(
+                        format!("artifact-card-diag-img-{}", self.id),
+                        ImageSource::Render(drawn.render_image),
+                        (w, h),
+                        None,
+                        drawn.text_overlay.map(|ov| (ov, scale < 0.7)),
+                    ))
+                    .into_any_element()
+            }
             _ => h_flex()
                 .w_full()
                 .h(px(44.0))

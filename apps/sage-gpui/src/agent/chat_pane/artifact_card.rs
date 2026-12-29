@@ -217,7 +217,16 @@ fn render_card(item_id: &str, model: &ArtifactCardModel, ctx: &TurnRenderCtx<'_>
         .debug_selector(move || title_selector)
         .font_weight(FontWeight::SEMIBOLD)
         .truncate();
-    let subtitle = ctx.moving_text(&model.subtitle(), is_live, color);
+    let subtitle_text = if model.status == ArtifactCardStatus::Completed && model.version.is_some()
+    {
+        match model.version {
+            Some(v) if v > 1 => format!("{} · Updated", model.kind),
+            _ => model.kind.to_owned(),
+        }
+    } else {
+        model.subtitle()
+    };
+    let subtitle = ctx.moving_text(&subtitle_text, is_live, color);
     let version_pill = model
         .version
         .filter(|_| model.status == ArtifactCardStatus::Completed)
