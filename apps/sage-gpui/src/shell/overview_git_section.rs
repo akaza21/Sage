@@ -12,8 +12,11 @@ use gpui::{
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
+use sage_core::text::counted;
 
-use super::overview_git_model::{OverviewChangedFile, OverviewGitModel, OverviewRepoLine};
+use super::overview_git_model::{
+    OverviewChangedFile, OverviewGitModel, OverviewRepoLine, UnlistedPullRequests,
+};
 use super::overview_parts::{count_pill, link_row};
 use super::overview_pr_card::{build_repo_tooltip, render_pull_request};
 use crate::loading::loading_line;
@@ -23,6 +26,8 @@ use crate::ui::{
     KeyboardStop as _, Labeled as _, change_counts, fold_icon, ghost_icon_button,
     marked_icon_button, picks, tinted_icon, words,
 };
+
+const ALL_PULL_REQUESTS: &str = "all-pull-requests";
 
 fn render_changed_file(
     state: &Entity<WorkbenchState>,
@@ -258,6 +263,26 @@ fn render_repo_block(
     v_flex().gap(px(2.0)).child(row).children(files)
 }
 
+fn render_unlisted(
+    idx: usize,
+    prs: &UnlistedPullRequests,
+    names_repo: bool,
+    p: SagePalette,
+) -> impl IntoElement + use<> {
+    let of_repo = if names_repo {
+        format!(" in {}", prs.repo)
+    } else {
+        String::new()
+    };
+    let label = format!("{} more{of_repo} on GitHub", prs.count);
+    let url = prs.url.clone();
+    link_row(format!("ov-pr-unlisted-{idx}"), label.clone(), 21.0, p)
+        .px(px(6.0))
+        .on_click(move |_, _, cx| cx.open_url(&url))
+        .child(words(11.0, p.accent_text, label).min_w_0().truncate())
+        .child(tinted_icon(AssetIcon::ExternalLink, 11.0, p.text_dim).flex_shrink_0())
+}
+
 pub(super) fn render_git_section(
     state: &Entity<WorkbenchState>,
     model: &OverviewGitModel,
@@ -300,6 +325,7 @@ pub(super) fn render_git_section(
         }))
     });
     let multi = model.repos.len() > 1;
+    let shows_all = expanded_repos.contains(ALL_PULL_REQUESTS);
     v_flex()
         .px(px(12.0))
         .py(px(7.0))
@@ -337,21 +363,31 @@ pub(super) fn render_git_section(
             model
                 .prs
                 .iter()
+                .chain(shows_all.then_some(&model.hidden_prs).into_iter().flatten())
                 .enumerate()
                 .map(|(idx, pr)| render_pull_request(state, idx, pr, palette)),
         )
-        .when(model.hidden_pr_count > 0, |s| {
-            let hidden = model.hidden_pr_count;
-            let noun = if hidden == 1 {
-                "pull request"
+        .when(!model.hidden_prs.is_empty(), |s| {
+            let unlisted: usize = model.unlisted_prs.iter().map(|prs| prs.count).sum();
+            let label = if shows_all {
+                "Show fewer".to_owned()
             } else {
-                "pull requests"
+                let hidden = model.hidden_prs.len() + unlisted;
+                counted(hidden, "more pull request")
             };
             s.child(
-                words(11.0, palette.text_dim, format!("{hidden} more {noun}"))
-                    .debug_selector(move || format!("ov-pr-more-{hidden}"))
+                link_row("ov-pr-more", label.clone(), 21.0, palette)
                     .px(px(6.0))
-                    .py(px(1.0)),
+                    .aria_expanded(shows_all)
+                    .on_click(move |_, _, cx| on_toggle(ALL_PULL_REQUESTS.to_owned(), cx))
+                    .child(words(11.0, palette.accent_text, label)),
+            )
+        })
+        .when(shows_all || model.hidden_prs.is_empty(), |s| {
+            s.children(
+                model.unlisted_prs.iter().enumerate().map(|(idx, prs)| {
+                    render_unlisted(idx, prs, model.unlisted_prs.len() > 1, palette)
+                }),
             )
         })
         .when(model.is_finding_prs && model.prs.is_empty(), |s| {

@@ -32,13 +32,14 @@ fn main() {
     {
         std::process::exit(fake_gh(&dir));
     }
-    let contracts: [fn(); 10] = [
+    let contracts: [fn(); 11] = [
         merged_refresh_reaches_every_linked_chat,
         failures_classify_without_overwriting_or_leaking,
         batches_stay_within_four_graphql_calls,
         non_github_remote_starts_no_gh,
         branch_switch_mid_flight_never_leaks_stale_prs,
         multi_root_branch_prs_discover_each_named_branch_and_skip_detached,
+        an_older_open_pull_request_of_the_branch_is_found_and_all_are_counted,
         partial_error_preserves_state_and_distinguishes_not_found,
         a_full_registry_drops_its_oldest_links_also_after_a_restart,
         long_descriptions_are_left_out_and_an_answer_too_long_is_an_error,
@@ -151,7 +152,15 @@ fn graphql_answer(args: &[String], script: &Value) -> Value {
             .map(|n| node(&owner, &repo, n, &json!("OPEN")))
             .into_iter()
             .collect();
-        repository.insert("branchPulls".into(), json!({ "nodes": nodes }));
+        let total = &script["branch_total"];
+        let pulls = json!({ "totalCount": total, "nodes": nodes });
+        repository.insert("branchPulls".into(), pulls);
+        if query.contains("states:[OPEN]") {
+            let open = script["branch_open"].as_u64();
+            let open = open.map(|n| node(&owner, &repo, n, &json!("OPEN")));
+            let open: Vec<Value> = open.into_iter().collect();
+            repository.insert("branchOpen".into(), json!({ "nodes": open }));
+        }
     }
     json!({ "data": { "repository": repository } })
 }
@@ -634,6 +643,23 @@ fn multi_root_branch_prs_discover_each_named_branch_and_skip_detached() {
         before_one,
         "unchanged root slot must stay cached without re-querying gh"
     );
+}
+
+fn an_older_open_pull_request_of_the_branch_is_found_and_all_are_counted() {
+    let root = repository("https://github.com/octo/app.git");
+    let script = json!({
+        "auth": "ok", "branch": { "octo/app": 30 }, "branch_open": 7, "branch_total": 18,
+    });
+    let program = std::env::current_exe().unwrap();
+    let h = Harness::with(script, program, HashMap::from([("p".into(), root)]));
+    h.activate("p");
+    h.service.subscribe_branch_pull_requests(Some("p"));
+    wait_until("the newest and the older open one", || {
+        numbers(&h.service.branch_pull_requests("p")) == [30, 7]
+    });
+    let totals = h.service.pull_requests_snapshot().branch_totals;
+    assert_eq!((totals.len(), totals[0].total), (1, 18));
+    assert_eq!((&*totals[0].repo, &*totals[0].branch), ("octo/app", "main"));
 }
 
 fn partial_error_preserves_state_and_distinguishes_not_found() {

@@ -253,7 +253,7 @@ fn apply(
                 }
                 if let Some(idx) = branch_idx {
                     match outcome.branch {
-                        graphql::BranchFetch::Ok(records) => {
+                        graphql::BranchFetch::Ok { records, total } => {
                             let mut admitted = Vec::new();
                             for mut record in records {
                                 let key = key_of(request, record.number);
@@ -277,6 +277,7 @@ fn apply(
                             }
                             let slot = &mut state.branches[idx];
                             slot.keys = admitted;
+                            slot.total = total;
                             slot.error = None;
                             slot.due = Some(now + Duration::from_secs(120));
                         }

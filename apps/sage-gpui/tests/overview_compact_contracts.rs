@@ -1412,7 +1412,7 @@ fn overview_orders_open_prs_first_and_labels_multi_repo_rows(cx: &mut TestAppCon
             let repo = args.iter().find_map(|a| a.strip_prefix("r=")).unwrap_or("");
             match repo {
                 "alpha" => println!(
-                    r#"{{"data":{{"repository":{{"branchPulls":{{"nodes":[
+                    r#"{{"data":{{"repository":{{"branchPulls":{{"totalCount":18,"nodes":[
                         {{"number":1,"url":"https://github.com/octo/alpha/pull/1","title":"Merged one","state":"MERGED","isDraft":false,"headRefName":"feat/a","baseRefName":"main","updatedAt":"2026-12-29T00:00:00Z","author":{{"login":"octo"}}}},
                         {{"number":2,"url":"https://github.com/octo/alpha/pull/2","title":"Merged two","state":"MERGED","isDraft":false,"headRefName":"feat/a","baseRefName":"main","updatedAt":"2026-12-29T00:00:00Z","author":{{"login":"octo"}}}},
                         {{"number":3,"url":"https://github.com/octo/alpha/pull/3","title":"Merged three","state":"MERGED","isDraft":false,"headRefName":"feat/a","baseRefName":"main","updatedAt":"2026-12-29T00:00:00Z","author":{{"login":"octo"}}}}
@@ -1485,11 +1485,19 @@ fn overview_orders_open_prs_first_and_labels_multi_repo_rows(cx: &mut TestAppCon
     settle(bench.vcx);
 
     // Folder 2's OPEN PR #1 sorts ahead of folder 1's 3 MERGED PRs, rows carry repo labels,
-    // and the 4th (hidden merged) PR is signalled via "1 more pull request".
+    // and one row opens the 4th (merged) PR, then the 15 that Sage only counts.
     assert!(is_shown(bench.vcx, "ov-pr-repo-0-r2"));
     assert!(is_shown(bench.vcx, "ov-pr-repo-1-r1"));
     assert!(is_shown(bench.vcx, "ov-pr-repo-2-r1"));
-    assert!(is_shown(bench.vcx, "ov-pr-more-1"));
+    assert!(!is_shown(bench.vcx, "ov-pr-3") && !is_shown(bench.vcx, "ov-pr-unlisted-0"));
+    click(bench.vcx, "ov-pr-more");
+    assert!(is_shown(bench.vcx, "ov-pr-3"));
+    click(bench.vcx, "ov-pr-more");
+    assert!(!is_shown(bench.vcx, "ov-pr-3"));
+    click(bench.vcx, "ov-pr-more");
+    click(bench.vcx, "ov-pr-unlisted-0");
+    let list = "https://github.com/octo/alpha/pulls?q=is%3Apr+head%3Afeat%2Fa";
+    assert_eq!(bench.vcx.opened_url().as_deref(), Some(list));
 
     let pr0 = bench.vcx.debug_bounds("ov-pr-0").unwrap().center();
     bench

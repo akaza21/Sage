@@ -19,9 +19,11 @@ use super::{
 };
 
 pub(crate) const MAX_ALIASES: usize = 20;
+const MAX_OPEN: usize = 12;
 const MAX_BRANCH_BYTES: usize = 255;
 const MAX_BODY_PREVIEW_BYTES: usize = 512;
 const BRANCH_ALIAS: &str = "branchPulls";
+const OPEN_ALIAS: &str = "branchOpen";
 const FIELDS_WITH_BODY: &str = "fragment F on PullRequest{number title state isDraft mergedAt closedAt \
 updatedAt url headRefName baseRefName author{login} reviewDecision additions deletions changedFiles \
 mergeable commits(last:1){nodes{commit{statusCheckRollup{contexts{\
@@ -56,7 +58,10 @@ pub(crate) enum PrFetch {
 pub(crate) enum BranchFetch {
     #[default]
     Omitted,
-    Ok(Vec<PullRequestRecord>),
+    Ok {
+        records: Vec<PullRequestRecord>,
+        total: usize,
+    },
     Failed,
 }
 
@@ -96,6 +101,8 @@ impl BatchRequest {
             params.push_str(",$h:String!");
             selections.push_str(&format!(
                 "{BRANCH_ALIAS}:pullRequests(headRefName:$h,first:3,\
+                 orderBy:{{field:UPDATED_AT,direction:DESC}}){{totalCount nodes{{...F}}}} \
+                 {OPEN_ALIAS}:pullRequests(headRefName:$h,states:[OPEN],first:{MAX_OPEN},\
                  orderBy:{{field:UPDATED_AT,direction:DESC}}){{nodes{{...F}}}}"
             ));
         }
@@ -212,7 +219,10 @@ pub(crate) fn parse_batch(
             .map(|n| (*n, PrFetch::NotFound))
             .collect();
         if request.branch.is_some() {
-            outcome.branch = BranchFetch::Ok(Vec::new());
+            outcome.branch = BranchFetch::Ok {
+                records: Vec::new(),
+                total: 0,
+            };
         }
         return Ok(outcome);
     }
@@ -235,13 +245,19 @@ pub(crate) fn parse_batch(
     if request.branch.is_some() {
         outcome.branch = match repository[BRANCH_ALIAS]["nodes"].as_array() {
             Some(nodes) => {
-                let mut records = Vec::new();
-                for node in nodes.iter().take(3) {
-                    if let Some(number) = node["number"].as_u64().filter(|n| *n > 0) {
+                let open = repository[OPEN_ALIAS]["nodes"].as_array();
+                let open = open.into_iter().flatten().take(MAX_OPEN);
+                let mut records: Vec<PullRequestRecord> = Vec::new();
+                for node in nodes.iter().take(3).chain(open) {
+                    if let Some(number) = node["number"].as_u64().filter(|n| *n > 0)
+                        && !records.iter().any(|known| known.number == number)
+                    {
                         records.push(record(request.key(number), node, now_ms));
                     }
                 }
-                BranchFetch::Ok(records)
+                let total = repository[BRANCH_ALIAS]["totalCount"].as_u64();
+                let total = total.map_or(0, |total| total as usize).max(records.len());
+                BranchFetch::Ok { records, total }
             }
             None => BranchFetch::Failed,
         };
