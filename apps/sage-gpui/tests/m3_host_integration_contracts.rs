@@ -660,6 +660,15 @@ impl TransportConnector for MockRemoteConnector {
                                             panic!("the remote lists its chats");
                                         };
                                         out.bootstrap = *now;
+                                        if let Ok(HostResponse::OpenRequests(reqs)) = engine
+                                            .dispatch(
+                                                "this-computer",
+                                                HostRequest::ListOpenRequests,
+                                            )
+                                            .await
+                                        {
+                                            out.open_requests = reqs;
+                                        }
                                     }
                                     Ok(HostResponse::ResyncSnapshot(Box::new(out)))
                                 }
@@ -688,7 +697,7 @@ impl TransportConnector for MockRemoteConnector {
                                         already_resolved: false,
                                     })
                                 }
-                                HostRequest::ListOpenRequests => {
+                                HostRequest::ListOpenRequests if engine.is_none() => {
                                     Ok(HostResponse::OpenRequests(vec![]))
                                 }
                                 HostRequest::GracefulStop { force: false } => {
@@ -2811,6 +2820,39 @@ fn a_file_there_that_was_not_read_never_counts_as_changed(cx: &mut TestAppContex
     assert!(vcx.debug_bounds("code-read-again").is_none());
 }
 
+fn seed_open_permission_request(
+    rt: &BackendRuntime,
+    project: &str,
+    chat: &str,
+    request_id: &str,
+    at: i64,
+) {
+    let payload = r#"{"kind":"permissionRequest","payload":{"category":"execute","summary":"npm test","offeredOptionKinds":["allow_once"],"alwaysAllowScopes":[]}}"#;
+    let digest = sage_acp_store::hex_digest(payload.as_bytes());
+    let binding_digest = "a".repeat(64);
+    let conn = rt.engine().database().write_connection().unwrap();
+    conn.execute_batch(&format!(
+        "PRAGMA foreign_keys=OFF;
+         INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,
+           client_intent_id,state,delivery_state,revision,created_at,updated_at,terminal_at)
+         VALUES('t-req-{chat}','{project}','{chat}','s-{chat}',1,3,'t-req-{chat}','running',
+           'correlated',1,{at},{at},NULL);
+         INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,
+           origin,kind,lifecycle,tool_state,external_item_id,payload_json,payload_bytes,
+           payload_digest,revision,created_at,updated_at,terminal_at)
+         VALUES('{request_id}','{project}','{chat}','s-{chat}','t-req-{chat}',1,1,'primary',
+           'permissionRequest','started','waitingForApproval','{request_id}','{payload}',
+           length(CAST('{payload}' AS BLOB)),'{digest}',0,{at},{at},NULL);
+         INSERT INTO server_requests(id,project_id,chat_id,session_id,turn_id,runtime_epoch,
+           binding_digest,external_request_id,kind,payload_digest_version,payload_digest,state,
+           normalized_payload_json,revision,created_at,updated_at)
+         VALUES('{request_id}','{project}','{chat}','s-{chat}','t-req-{chat}',1,'{binding_digest}',
+           '{request_id}','permission',1,'{digest}','received','{payload}',0,{at},{at});
+         PRAGMA foreign_keys=ON;"
+    ))
+    .unwrap();
+}
+
 #[gpui::test]
 fn multi_host_side_threads_stay_coherent_across_filters_restart_and_open(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
@@ -2867,6 +2909,74 @@ fn multi_host_side_threads_stay_coherent_across_filters_restart_and_open(cx: &mu
         "side-acp",
         "interrupted",
     );
+    let nested_side = computers
+        .far
+        .create_side_thread(&computers.far_project, &remote_side)
+        .unwrap();
+    seed_turn(
+        &computers.far,
+        &computers.far_project,
+        &nested_side,
+        "side-acp",
+        "completed",
+    );
+
+    let far_other_dir = computers.far_repo.parent().unwrap().join("other");
+    fs::create_dir_all(&far_other_dir).unwrap();
+    let far_other = computers
+        .far
+        .create_project(&far_other_dir)
+        .unwrap()
+        .project
+        .unwrap()
+        .id;
+    let other_parent = computers.far.create_chat(&far_other).unwrap();
+    computers
+        .far
+        .rename_chat(&far_other, &other_parent, "Parent in Other")
+        .unwrap();
+    seed_turn(
+        &computers.far,
+        &far_other,
+        &other_parent,
+        "second-acp",
+        "completed",
+    );
+    state.update(vcx, |s, cx| {
+        s.handle_host_event_envelope(
+            HostEventEnvelope {
+                host_id: remote,
+                event: HostEvent::Resync,
+            },
+            cx,
+        );
+        s.open_chat_of_host(remote, &far_other, other_parent.clone(), cx);
+    });
+    settle_view(vcx);
+    state.update(vcx, |s, cx| {
+        s.start_side_thread_on_host(HostId::Local, cx);
+    });
+    settle_view(vcx);
+    let orphan_side = state.read_with(vcx, |s, _| {
+        assert_eq!(s.active_host_id(), HostId::Local);
+        let side_id = s.active_chat_id.clone().expect("projectless side chat");
+        let active_pid = s
+            .active_project
+            .as_ref()
+            .expect("active project")
+            .id
+            .clone();
+        assert_ne!(active_pid, computers.project);
+        assert!(s.chat_pages.contains_key(&side_id));
+        let row = s.thread_of_chat(&other_parent).expect("other parent row");
+        let side = row
+            .side_chats
+            .iter()
+            .find(|c| c.chat_id == side_id)
+            .expect("projectless side attached");
+        assert_eq!(side.project_id, active_pid);
+        side_id
+    });
 
     let click_el = |vcx: &mut VisualTestContext, selector: &'static str| {
         let bounds = vcx.debug_bounds(selector).expect(selector);
@@ -2892,7 +3002,21 @@ fn multi_host_side_threads_stay_coherent_across_filters_restart_and_open(cx: &mu
                 .iter()
                 .any(|side| side.chat_id == remote_side && side.host_id == remote)
         );
+        assert!(
+            row.side_chats
+                .iter()
+                .any(|side| side.chat_id == nested_side && side.host_id == remote)
+        );
         assert_eq!(s.host_id_for_chat(&remote_side), remote);
+        let other = s
+            .thread_of_chat(&other_parent)
+            .expect("other after restart");
+        assert!(
+            other
+                .side_chats
+                .iter()
+                .any(|side| side.chat_id == orphan_side && side.host_id == HostId::Local)
+        );
     });
 
     restarted.update(vcx2, |s, cx| {
@@ -2930,5 +3054,117 @@ fn multi_host_side_threads_stay_coherent_across_filters_restart_and_open(cx: &mu
         assert_eq!(s.window_mode, WorkbenchWindowMode::Agent);
         assert_eq!(s.active_host_id(), remote);
         assert_eq!(s.active_chat_id.as_deref(), Some(remote_side.as_str()));
+    });
+
+    restarted.update(vcx2, |s, cx| {
+        s.set_done(&parent, true, cx);
+        assert!(s.done_chat_ids.contains(&parent));
+    });
+    let later = sage_core::time::now_millis() + 60_000;
+    computers
+        .far
+        .engine()
+        .database()
+        .write_connection()
+        .unwrap()
+        .execute_batch(&format!(
+            "PRAGMA foreign_keys=OFF;
+             INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,
+               client_intent_id,state,delivery_state,revision,created_at,updated_at,terminal_at)
+             VALUES('t-done-{remote_side}','{proj}','{remote_side}','s-{remote_side}',1,2,
+               't-done-{remote_side}','completed','correlated',1,{later},{later},{later});
+             PRAGMA foreign_keys=ON;",
+            proj = computers.far_project
+        ))
+        .unwrap();
+    restarted.update(vcx2, |s, cx| {
+        s.handle_host_event_envelope(
+            HostEventEnvelope {
+                host_id: remote,
+                event: HostEvent::ProjectionChanged {
+                    project_id: computers.far_project.clone(),
+                    chat_id: remote_side.clone(),
+                },
+            },
+            cx,
+        );
+        s.ensure_thread_list(cx);
+    });
+    settle_view(vcx2);
+    restarted.read_with(vcx2, |s, _| {
+        assert!(!s.done_chat_ids.contains(&parent));
+    });
+
+    let req_id = Uuid::new_v4().to_string();
+    seed_open_permission_request(
+        &computers.far,
+        &computers.far_project,
+        &remote_side,
+        &req_id,
+        later + 1_000,
+    );
+    restarted.update(vcx2, |s, cx| {
+        s.switch_host(HostId::Local, cx);
+        s.open_surface_page(SurfacePage::Threads, cx);
+        s.handle_host_event_envelope(
+            HostEventEnvelope {
+                host_id: remote,
+                event: HostEvent::Resync,
+            },
+            cx,
+        );
+    });
+    settle_view(vcx2);
+    restarted.read_with(vcx2, |s, _| {
+        assert!(
+            s.open_requests_for_host(remote)
+                .is_some_and(|r| r.waiting().any(|q| q.request_id.as_str() == req_id))
+        );
+    });
+    click_el(vcx2, "threads-filter-inbox");
+    vcx2.simulate_keystrokes("escape home space");
+    settle_view(vcx2);
+    assert!(vcx2.debug_bounds("peek").is_some());
+    assert!(vcx2.debug_bounds("peek-choice-0").is_some());
+    vcx2.executor().advance_clock(Duration::from_secs(2));
+    click_el(vcx2, "peek-choice-0");
+    vcx2.executor().advance_clock(Duration::from_secs(10));
+    settle_view(vcx2);
+    assert!(computers.recorded.lock().unwrap().iter().any(|r| matches!(
+        r,
+        HostRequest::ResolvePermission { request_id, .. } if request_id.as_str() == req_id
+    )));
+
+    rt.archive_chat_for_host(remote, &far_other, &other_parent)
+        .unwrap();
+    assert!(
+        rt.settings()
+            .cross_host_side_threads()
+            .unwrap()
+            .iter()
+            .any(|l| l.parent_thread_id == other_parent && l.chat_id == orphan_side)
+    );
+    restarted.update(vcx2, |s, cx| {
+        s.handle_host_event_envelope(
+            HostEventEnvelope {
+                host_id: remote,
+                event: HostEvent::Resync,
+            },
+            cx,
+        );
+        s.open_surface_page(SurfacePage::Archive, cx);
+    });
+    settle_view(vcx2);
+    click_el(vcx2, format!("surface-delete-{other_parent}").leak());
+    click_el(vcx2, format!("archive-delete-{other_parent}-ok").leak());
+    assert!(
+        rt.settings()
+            .cross_host_side_threads()
+            .unwrap()
+            .iter()
+            .all(|l| l.parent_thread_id != other_parent && l.chat_id != orphan_side)
+    );
+    restarted.read_with(vcx2, |s, _| {
+        assert!(s.thread_of_chat(&orphan_side).is_none());
     });
 }

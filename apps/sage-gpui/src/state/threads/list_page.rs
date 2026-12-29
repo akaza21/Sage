@@ -117,27 +117,7 @@ impl WorkbenchState {
         !is_untouched_draft(thread)
             || self.holds_unsent_content(&thread.thread_id)
             || self.uses_side_thread_of(&thread.thread_id)
-            || self.has_listed_cross_host_partner(&thread.thread_id)
-    }
-
-    fn has_live_chat(&self, host_id: HostId, chat_id: &str) -> bool {
-        self.thread_list().has_raw_row(host_id, chat_id)
-            || self
-                .chat_containers_on(host_id)
-                .flat_map(|project| &project.rail_chats)
-                .any(|chat| chat.id == chat_id)
-    }
-
-    fn has_listed_cross_host_partner(&self, thread_id: &str) -> bool {
-        let list = self.thread_list();
-        if let Some((parent_host, parent_id)) = list.linked_parent_of(thread_id)
-            && self.has_live_chat(parent_host, parent_id)
-        {
-            return true;
-        }
-        list.linked_children_of(thread_id)
-            .iter()
-            .any(|(child_host, child_id)| self.has_live_chat(*child_host, child_id))
+            || self.thread_list().has_cross_host_link(&thread.thread_id)
     }
 
     fn uses_side_thread_of(&self, thread_id: &str) -> bool {

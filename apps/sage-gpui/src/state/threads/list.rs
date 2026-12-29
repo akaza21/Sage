@@ -239,7 +239,7 @@ impl ThreadList {
     }
 
     fn rebuild_rows(&mut self) -> bool {
-        let mut rows = fold_cross_host_rows(&self.raw_rows, &self.cross_host_links);
+        let mut rows = fold_cross_host_rows(&self.raw_rows, &self.cross_host_links, &self.drafts);
         rows.sort_by(|a, b| {
             (b.settled_at, &b.thread.thread_id).cmp(&(a.settled_at, &a.thread.thread_id))
         });
@@ -262,22 +262,12 @@ impl ThreadList {
         self.rebuild_rows();
     }
 
-    pub(super) fn linked_parent_of(&self, chat_id: &str) -> Option<(HostId, &str)> {
-        self.link_index.parent_of(chat_id)
-    }
-
-    pub(super) fn linked_children_of(&self, parent_id: &str) -> &[(HostId, String)] {
-        self.link_index.children_of(parent_id)
+    pub(super) fn has_cross_host_link(&self, chat_id: &str) -> bool {
+        self.link_index.has_link(chat_id)
     }
 
     pub(super) fn child_parent_ids(&self) -> HashMap<String, String> {
         self.link_index.child_parent_ids()
-    }
-
-    pub(super) fn has_raw_row(&self, host_id: HostId, thread_id: &str) -> bool {
-        self.raw_rows
-            .iter()
-            .any(|row| row.host_id == host_id && row.thread.thread_id == thread_id)
     }
 
     pub(in crate::state) fn unlink_cross_host_chat(&mut self, chat_id: &str) {
@@ -287,6 +277,7 @@ impl ThreadList {
         if self.cross_host_links.len() != before {
             self.link_index.rebuild(&self.cross_host_links);
             self.rebuild_rows();
+            self.stale.all = true;
         }
     }
 

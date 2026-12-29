@@ -132,7 +132,7 @@ pub(super) fn render_side_thread(
             width,
             side.host_id,
             host_name,
-            side.offline_cached && !look.layout.is_narrow(),
+            side.offline_cached && look.layout.shows_cached_badge(),
             palette,
         )
         .debug_selector(move || host_selector)

@@ -7,52 +7,36 @@ use sage_ui_model::{ChatRailStatusViewModel, RailSessionStatus};
 use sage_workbench_store::{CrossHostSideThread, MAX_CROSS_HOST_SIDE_THREADS};
 
 use super::row::{ChatWork, SideChat, ThreadRow};
+use crate::shell::display_chat_title;
 
 #[derive(Default)]
 pub(super) struct CrossHostLinkIndex {
-    child_to_parent: HashMap<String, (HostId, String)>,
-    parent_to_children: HashMap<String, Vec<(HostId, String)>>,
+    child_to_parent: HashMap<String, String>,
+    parents: HashSet<String>,
 }
 
 impl CrossHostLinkIndex {
     pub(super) fn rebuild(&mut self, links: &[CrossHostSideThread]) {
         self.child_to_parent.clear();
-        self.parent_to_children.clear();
+        self.parents.clear();
         for link in links {
-            let (Some(child_host), Some(parent_host)) = (
-                parse_host_id(&link.child_host_id),
-                parse_host_id(&link.parent_host_id),
-            ) else {
+            if parse_host_id(&link.child_host_id).is_none()
+                || parse_host_id(&link.parent_host_id).is_none()
+            {
                 continue;
-            };
-            self.child_to_parent.insert(
-                link.chat_id.clone(),
-                (parent_host, link.parent_thread_id.clone()),
-            );
-            self.parent_to_children
-                .entry(link.parent_thread_id.clone())
-                .or_default()
-                .push((child_host, link.chat_id.clone()));
+            }
+            self.child_to_parent
+                .insert(link.chat_id.clone(), link.parent_thread_id.clone());
+            self.parents.insert(link.parent_thread_id.clone());
         }
     }
 
-    pub(super) fn parent_of(&self, chat_id: &str) -> Option<(HostId, &str)> {
-        self.child_to_parent
-            .get(chat_id)
-            .map(|(host, parent)| (*host, parent.as_str()))
-    }
-
-    pub(super) fn children_of(&self, parent_id: &str) -> &[(HostId, String)] {
-        self.parent_to_children
-            .get(parent_id)
-            .map_or(&[], Vec::as_slice)
+    pub(super) fn has_link(&self, chat_id: &str) -> bool {
+        self.child_to_parent.contains_key(chat_id) || self.parents.contains(chat_id)
     }
 
     pub(super) fn child_parent_ids(&self) -> HashMap<String, String> {
-        self.child_to_parent
-            .iter()
-            .map(|(child, (_, parent))| (child.clone(), parent.clone()))
-            .collect()
+        self.child_to_parent.clone()
     }
 }
 
@@ -110,6 +94,7 @@ pub(crate) fn parse_host_id(raw: &str) -> Option<HostId> {
 pub(super) fn fold_cross_host_rows(
     raw_rows: &[Arc<ThreadRow>],
     links: &[CrossHostSideThread],
+    drafts: &HashSet<String>,
 ) -> Vec<Arc<ThreadRow>> {
     if links.is_empty() {
         return raw_rows.to_vec();
@@ -121,6 +106,7 @@ pub(super) fn fold_cross_host_rows(
 
     let mut parent_keys: HashSet<(HostId, &str)> = HashSet::new();
     let mut active_links: Vec<(HostId, &str, HostId, &str)> = Vec::new();
+    let mut orphaned_children: HashSet<(HostId, &str)> = HashSet::new();
     for link in links {
         let (Some(child_host), Some(parent_host)) = (
             parse_host_id(&link.child_host_id),
@@ -133,17 +119,21 @@ pub(super) fn fold_cross_host_rows(
         }
         let child_key = (child_host, link.chat_id.as_str());
         let parent_key = (parent_host, link.parent_thread_id.as_str());
-        if present.contains(&child_key) && present.contains(&parent_key) {
-            parent_keys.insert(parent_key);
-            active_links.push((
-                child_host,
-                link.chat_id.as_str(),
-                parent_host,
-                link.parent_thread_id.as_str(),
-            ));
+        if present.contains(&child_key) {
+            if present.contains(&parent_key) {
+                parent_keys.insert(parent_key);
+                active_links.push((
+                    child_host,
+                    link.chat_id.as_str(),
+                    parent_host,
+                    link.parent_thread_id.as_str(),
+                ));
+            } else {
+                orphaned_children.insert(child_key);
+            }
         }
     }
-    if active_links.is_empty() {
+    if active_links.is_empty() && orphaned_children.is_empty() {
         return raw_rows.to_vec();
     }
 
@@ -165,6 +155,14 @@ pub(super) fn fold_cross_host_rows(
                 .entry((parent_host, parent_id.to_owned()))
                 .or_default()
                 .push(row);
+        } else if orphaned_children.contains(&key)
+            && row.rail.is_none()
+            && row.side_chats.is_empty()
+            && row.thread.binding_id.is_none()
+            && display_chat_title(&row.thread.title) == "New chat"
+            && !drafts.contains(&row.thread.thread_id)
+        {
+            continue;
         } else {
             kept.push(Arc::clone(row));
         }
@@ -191,6 +189,15 @@ pub(super) fn fold_cross_host_rows(
             parent.unread |= child.unread;
             parent.settled_at = parent.settled_at.max(child.settled_at);
             parent.rail = merge_rail(parent.rail, child.rail);
+            let work = if child.main_chat.chat_ids.is_empty() {
+                ChatWork {
+                    chat_ids: child.chat_ids.clone(),
+                    rail: child.rail,
+                    unread: child.unread,
+                }
+            } else {
+                child.main_chat.clone()
+            };
             parent.side_chats.push(SideChat {
                 chat_id: child_id,
                 project_id: child.thread.project_id.clone(),
@@ -198,11 +205,7 @@ pub(super) fn fold_cross_host_rows(
                 offline_cached: child.offline_cached,
                 title: child.thread.title.clone(),
                 updated_at: child.settled_at.max(child.thread.updated_at),
-                work: ChatWork {
-                    chat_ids: child.chat_ids.clone(),
-                    rail: child.rail,
-                    unread: child.unread,
-                },
+                work,
             });
             for nested in &child.side_chats {
                 if !parent

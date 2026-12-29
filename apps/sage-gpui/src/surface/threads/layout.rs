@@ -32,6 +32,10 @@ impl Layout {
         matches!(self, Self::Narrow | Self::Compact)
     }
 
+    pub(super) const fn shows_cached_badge(self) -> bool {
+        matches!(self, Self::Wide)
+    }
+
     pub(super) const fn inset(self) -> f32 {
         match self {
             Self::Wide => 55.0,

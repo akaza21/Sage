@@ -170,7 +170,7 @@ impl ThreadsPage {
                     width,
                     thread.row.host_id,
                     thread.host_name.clone(),
-                    thread.row.offline_cached && !look.layout.is_narrow(),
+                    thread.row.offline_cached && look.layout.shows_cached_badge(),
                     palette,
                 )
                 .debug_selector(move || host_selector)

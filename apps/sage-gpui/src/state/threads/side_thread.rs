@@ -37,7 +37,19 @@ impl WorkbenchState {
         }
         let main_chat_id = row.thread.thread_id.clone();
         let is_cross_host = target_host != parent_host;
-        let (target_project_id, target_project_name) = if is_cross_host {
+        let empty = row
+            .side_chats
+            .iter()
+            .find(|chat| {
+                chat.host_id == target_host
+                    && self.is_unstarted_draft_chat(&chat.chat_id)
+                    && !self.holds_unsent_content(&chat.chat_id)
+            })
+            .cloned();
+        let (target_project_id, target_project_name) = if let Some(side) = &empty {
+            let pid = (!side.project_id.is_empty()).then(|| side.project_id.clone());
+            (pid, None)
+        } else if is_cross_host {
             self.pick_project_on_host(target_host, row.thread.project_name.as_deref())
         } else {
             (
@@ -45,13 +57,7 @@ impl WorkbenchState {
                 row.thread.project_name.clone(),
             )
         };
-        let empty = row
-            .side_chats
-            .iter()
-            .filter(|chat| chat.host_id == target_host)
-            .map(|chat| &chat.chat_id)
-            .find(|id| self.is_unstarted_draft_chat(id) && !self.holds_unsent_content(id))
-            .cloned();
+        let empty_chat_id = empty.map(|side| side.chat_id);
         if !self.fork_rewind_in_flight.insert(main_chat_id.clone()) {
             return;
         }
@@ -72,7 +78,7 @@ impl WorkbenchState {
         let parent_project_id = row.thread.project_id.clone();
         let create_project_id = target_project_id.clone();
         cx.spawn(async move |this, cx| {
-            let is_new = empty.is_none();
+            let is_new = empty_chat_id.is_none();
             let created = if target_host.is_local() {
                 let rt = runtime.clone();
                 let pid = create_project_id.clone();
@@ -91,7 +97,7 @@ impl WorkbenchState {
                             })?
                         })
                         .or(shown_access);
-                    let chat_id = match empty {
+                    let chat_id = match empty_chat_id {
                         Some(chat_id) => chat_id,
                         None => rt.create_chat_for_host(
                             target_host,
@@ -103,7 +109,7 @@ impl WorkbenchState {
                 })
                 .await
             } else {
-                let res = match empty {
+                let res = match empty_chat_id {
                     Some(chat_id) => Ok(chat_id),
                     None => {
                         runtime
@@ -116,6 +122,24 @@ impl WorkbenchState {
                     }
                 };
                 res.map(|chat_id| (chat_id, chosen_access.or(shown_access)))
+            };
+            let (resolved_project_id, resolved_project_name) = match &created {
+                Ok((chat_id, _)) => match create_project_id {
+                    Some(pid) => (Some(pid), target_project_name),
+                    None => {
+                        let rt = runtime.clone();
+                        let cid = chat_id.clone();
+                        cx.background_spawn(async move {
+                            rt.list_threads_for_host(target_host, Some(&[cid]))
+                                .ok()
+                                .and_then(|mut rows| rows.pop())
+                                .map(|r| (Some(r.project_id), r.project_name))
+                                .unwrap_or((None, None))
+                        })
+                        .await
+                    }
+                },
+                Err(_) => (None, None),
             };
             let created = match created {
                 Ok((chat_id, access)) if is_cross_host && is_new => {
@@ -136,20 +160,7 @@ impl WorkbenchState {
                     match saved {
                         Ok(()) => Ok((chat_id, access, Some(link))),
                         Err(err) => {
-                            let archive_pid = match create_project_id.clone() {
-                                Some(pid) => Some(pid),
-                                None => {
-                                    let rt = runtime.clone();
-                                    let cid = chat_id.clone();
-                                    cx.background_spawn(async move {
-                                        rt.list_threads_for_host(target_host, Some(&[cid]))
-                                            .ok()
-                                            .and_then(|mut rows| rows.pop().map(|r| r.project_id))
-                                    })
-                                    .await
-                                }
-                            };
-                            if let Some(pid) = archive_pid {
+                            if let Some(pid) = resolved_project_id.clone() {
                                 if target_host.is_local() {
                                     let rt = runtime.clone();
                                     let cid = chat_id.clone();
@@ -189,11 +200,11 @@ impl WorkbenchState {
                         if is_new {
                             if let Some(link) = saved_link {
                                 state.ensure_cross_host_links_loaded();
-                                let pid = target_project_id.clone().unwrap_or_default();
+                                let pid = resolved_project_id.clone().unwrap_or_default();
                                 state.async_refresh.threads.list.add_cross_host_side_chat(
                                     link,
                                     pid,
-                                    target_project_name.clone(),
+                                    resolved_project_name.clone(),
                                     target_host,
                                 );
                             } else {
@@ -215,11 +226,8 @@ impl WorkbenchState {
                         state.select_access_mode_for_chat(&chat_id, Some(access), cx);
                         if still_open {
                             if is_cross_host {
-                                if let Some(pid) = target_project_id.as_deref() {
+                                if let Some(pid) = resolved_project_id.as_deref() {
                                     state.open_chat_of_host(target_host, pid, chat_id, cx);
-                                } else {
-                                    state.switch_host(target_host, cx);
-                                    state.select_chat(chat_id, cx);
                                 }
                             } else {
                                 state.select_chat(chat_id, cx);
