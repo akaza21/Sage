@@ -4,7 +4,7 @@ use sage_db::query::Query;
 
 use super::SettingsStore;
 
-const MAX_CROSS_HOST_SIDE_THREADS: i64 = 2048;
+pub const MAX_CROSS_HOST_SIDE_THREADS: usize = 2048;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CrossHostSideThread {
@@ -69,7 +69,7 @@ impl SettingsStore {
                    SELECT chat_id FROM cross_host_side_threads
                    ORDER BY created_at_ms DESC, chat_id DESC LIMIT ?1
                  )",
-                [MAX_CROSS_HOST_SIDE_THREADS],
+                [MAX_CROSS_HOST_SIDE_THREADS as i64],
             )?;
             Ok(())
         })
@@ -81,7 +81,7 @@ impl SettingsStore {
              FROM cross_host_side_threads
              ORDER BY created_at_ms ASC, chat_id ASC
              LIMIT ?1",
-            [MAX_CROSS_HOST_SIDE_THREADS],
+            [MAX_CROSS_HOST_SIDE_THREADS as i64],
             |row| {
                 Ok(CrossHostSideThread {
                     chat_id: row.get(0)?,
@@ -96,7 +96,7 @@ impl SettingsStore {
 
     pub fn unlink_cross_host_side_thread(&self, chat_id: &str) -> AppResult<()> {
         self.lock().run(
-            "DELETE FROM cross_host_side_threads WHERE chat_id = ?1",
+            "DELETE FROM cross_host_side_threads WHERE chat_id = ?1 OR parent_thread_id = ?1",
             [chat_id],
         )?;
         Ok(())

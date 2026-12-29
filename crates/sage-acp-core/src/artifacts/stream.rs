@@ -121,10 +121,20 @@ impl ActiveStream {
             .find_map(named);
         let is_patch = self.tool_name == "sage_patch_artifact";
         let content = if is_patch {
-            artifact_id
-                .and_then(|id| {
-                    capability.patched_content(id, text("find"), text("replace"), text("append"))
+            let mut edits: Vec<(&str, &str)> = fields
+                .get("edits")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|item| {
+                    Some((item.get("find")?.as_str()?, item.get("replace")?.as_str()?))
                 })
+                .collect();
+            if let (Some(find), Some(replace)) = (text("find"), text("replace")) {
+                edits.push((find, replace));
+            }
+            artifact_id
+                .and_then(|id| capability.patched_content(id, &edits, text("append")))
                 .map(Cow::Owned)
         } else {
             text("content").map(Cow::Borrowed)

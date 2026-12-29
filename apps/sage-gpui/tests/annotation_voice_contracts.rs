@@ -135,15 +135,21 @@ fn only_open_comments_go_to_the_agent_as_last_edited() {
     assert!(comments.edit_comment(&open.id, " ").is_err());
     comments.edit_comment(&open.id, "Join them").unwrap();
     assert_eq!(comments.toggle_resolved(&resolved.id), Some(true));
-    let feedback = |comments: &AnnotationStore| {
-        compose_annotations_feedback("Plan", &comments.notes_for("plan")).unwrap()
+    let feedback = |comments: &AnnotationStore, id: Option<&str>| {
+        compose_annotations_feedback("Plan", id, &comments.notes_for("plan")).unwrap()
     };
-    let sent = feedback(&comments);
+    let sent = feedback(&comments, Some("plan"));
+    assert!(sent.contains("artifact_id=\"plan\""), "{sent}");
+    assert!(sent.contains("sage_patch_artifact"), "{sent}");
+    assert!(sent.contains("resolved_annotation_ids=["), "{sent}");
     assert!(sent.contains("> First line\n> Second line\n"), "{sent}");
     assert!(sent.contains("Comment: Join them"), "{sent}");
     assert!(!sent.contains("Already done"), "{sent}");
+    let unsaved = feedback(&comments, None);
+    assert!(!unsaved.contains("artifact_id="), "{unsaved}");
+    assert!(!unsaved.contains("sage_patch_artifact"), "{unsaved}");
     assert_eq!(comments.toggle_resolved(&resolved.id), Some(false));
-    assert!(feedback(&comments).contains("Already done"));
+    assert!(feedback(&comments, Some("plan")).contains("Already done"));
 }
 
 /// The stand-in voice models are big, so every check that needs them is in this one test.

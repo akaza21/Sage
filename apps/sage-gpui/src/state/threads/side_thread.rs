@@ -72,46 +72,37 @@ impl WorkbenchState {
         let parent_project_id = row.thread.project_id.clone();
         let create_project_id = target_project_id.clone();
         cx.spawn(async move |this, cx| {
+            let is_new = empty.is_none();
             let created = if target_host.is_local() {
+                let rt = runtime.clone();
+                let pid = create_project_id.clone();
+                let parent = parent_id.clone();
                 cx.background_spawn(async move {
                     let access = chosen_access
                         .or_else(|| {
                             (!is_cross_host).then(|| {
                                 let binding = binding.unwrap_or_default();
-                                runtime.saved_access_mode_for_host(
+                                rt.saved_access_mode_for_host(
                                     target_host,
                                     &parent_project_id,
-                                    &parent_id,
+                                    &parent,
                                     &binding,
                                 )
                             })?
                         })
                         .or(shown_access);
-                    let is_new = empty.is_none();
                     let chat_id = match empty {
                         Some(chat_id) => chat_id,
-                        None => runtime.create_chat_for_host(
+                        None => rt.create_chat_for_host(
                             target_host,
-                            create_project_id.as_deref(),
-                            (!is_cross_host).then_some(parent_id.as_str()),
+                            pid.as_deref(),
+                            (!is_cross_host).then_some(parent.as_str()),
                         )?,
                     };
-                    if is_cross_host && is_new {
-                        runtime
-                            .settings()
-                            .link_cross_host_side_thread(&CrossHostSideThread {
-                                chat_id: chat_id.clone(),
-                                child_host_id: host_id_to_key(target_host),
-                                parent_thread_id: parent_id.clone(),
-                                parent_host_id: host_id_to_key(parent_host),
-                                created_at_ms: now_millis(),
-                            })?;
-                    }
-                    AppResult::Ok((chat_id, is_new, access))
+                    AppResult::Ok((chat_id, access))
                 })
                 .await
             } else {
-                let is_new = empty.is_none();
                 let res = match empty {
                     Some(chat_id) => Ok(chat_id),
                     None => {
@@ -124,33 +115,66 @@ impl WorkbenchState {
                             .await
                     }
                 };
-                match res {
-                    Ok(chat_id) => {
-                        if is_cross_host && is_new {
-                            let link = CrossHostSideThread {
-                                chat_id: chat_id.clone(),
-                                child_host_id: host_id_to_key(target_host),
-                                parent_thread_id: parent_id.clone(),
-                                parent_host_id: host_id_to_key(parent_host),
-                                created_at_ms: now_millis(),
+                res.map(|chat_id| (chat_id, chosen_access.or(shown_access)))
+            };
+            let created = match created {
+                Ok((chat_id, access)) if is_cross_host && is_new => {
+                    let link = CrossHostSideThread {
+                        chat_id: chat_id.clone(),
+                        child_host_id: host_id_to_key(target_host),
+                        parent_thread_id: parent_id.clone(),
+                        parent_host_id: host_id_to_key(parent_host),
+                        created_at_ms: now_millis(),
+                    };
+                    let rt = runtime.clone();
+                    let to_save = link.clone();
+                    let saved = cx
+                        .background_spawn(async move {
+                            rt.settings().link_cross_host_side_thread(&to_save)
+                        })
+                        .await;
+                    match saved {
+                        Ok(()) => Ok((chat_id, access, Some(link))),
+                        Err(err) => {
+                            let archive_pid = match create_project_id.clone() {
+                                Some(pid) => Some(pid),
+                                None => {
+                                    let rt = runtime.clone();
+                                    let cid = chat_id.clone();
+                                    cx.background_spawn(async move {
+                                        rt.list_threads_for_host(target_host, Some(&[cid]))
+                                            .ok()
+                                            .and_then(|mut rows| rows.pop().map(|r| r.project_id))
+                                    })
+                                    .await
+                                }
                             };
-                            if let Err(err) = runtime.settings().link_cross_host_side_thread(&link)
-                            {
-                                Err(err)
-                            } else {
-                                Ok((chat_id, is_new, chosen_access.or(shown_access)))
+                            if let Some(pid) = archive_pid {
+                                if target_host.is_local() {
+                                    let rt = runtime.clone();
+                                    let cid = chat_id.clone();
+                                    let _ = cx
+                                        .background_spawn(async move {
+                                            rt.archive_chat_for_host(target_host, &pid, &cid)
+                                        })
+                                        .await;
+                                } else {
+                                    let _ = runtime
+                                        .archive_chat_on_host(target_host, &pid, &chat_id)
+                                        .await;
+                                }
                             }
-                        } else {
-                            Ok((chat_id, is_new, chosen_access.or(shown_access)))
+                            Err(err)
                         }
                     }
-                    Err(err) => Err(err),
                 }
+                Ok((chat_id, access)) => Ok((chat_id, access, None)),
+                Err(err) => Err(err),
             };
             let _ = this.update(cx, |state, cx| {
                 state.fork_rewind_in_flight.remove(&main_chat_id);
                 match created {
-                    Ok((chat_id, is_new, access)) => {
+                    Ok((chat_id, access, saved_link)) => {
                         let harness = selection.harness_id.as_ref();
                         let harness = state
                             .harnesses_on(target_host)
@@ -163,14 +187,8 @@ impl WorkbenchState {
                         selection.access_mode = Some(access);
                         state.insert_chat_selection(chat_id.clone(), selection);
                         if is_new {
-                            if is_cross_host {
-                                let link = CrossHostSideThread {
-                                    chat_id: chat_id.clone(),
-                                    child_host_id: host_id_to_key(target_host),
-                                    parent_thread_id: main_chat_id.clone(),
-                                    parent_host_id: host_id_to_key(parent_host),
-                                    created_at_ms: now_millis(),
-                                };
+                            if let Some(link) = saved_link {
+                                state.ensure_cross_host_links_loaded();
                                 let pid = target_project_id.clone().unwrap_or_default();
                                 state.async_refresh.threads.list.add_cross_host_side_chat(
                                     link,
@@ -227,52 +245,26 @@ impl WorkbenchState {
         host_id: HostId,
         preferred_name: Option<&str>,
     ) -> (Option<String>, Option<String>) {
-        let projects = self.projects_on(host_id);
-        let chosen = preferred_name
-            .and_then(|name| {
-                projects
-                    .iter()
-                    .find(|p| !p.worktree_deleted && p.name == name)
-            })
-            .or_else(|| {
-                if host_id == self.active_host_id() {
-                    self.active_project.as_ref().and_then(|active| {
-                        projects
-                            .iter()
-                            .find(|p| p.id == active.id && !p.worktree_deleted)
-                    })
-                } else {
-                    self.hosts
-                        .workspaces
-                        .get(&host_id)
-                        .and_then(|ws| ws.active_project.as_ref())
-                        .and_then(|active| {
-                            projects
-                                .iter()
-                                .find(|p| p.id == active.id && !p.worktree_deleted)
-                        })
-                }
-            })
-            .or_else(|| projects.iter().find(|p| !p.worktree_deleted));
-        if let Some(p) = chosen {
+        let Some(name) = preferred_name else {
+            return (None, None);
+        };
+        if let Some(p) = self
+            .projects_on(host_id)
+            .iter()
+            .find(|p| !p.worktree_deleted && p.name == name)
+        {
             return (Some(p.id.clone()), Some(p.name.clone()));
         }
         if let HostId::Remote(iid) = host_id
             && let Some(rows) = self.hosts.cached_threads.get(&iid)
+            && let Some(r) = rows
+                .iter()
+                .find(|r| r.thread.project_name.as_deref() == Some(name))
         {
-            let matched = preferred_name
-                .and_then(|name| {
-                    rows.iter()
-                        .find(|r| r.thread.project_name.as_deref() == Some(name))
-                })
-                .or_else(|| rows.iter().find(|r| r.thread.project_name.is_some()))
-                .or_else(|| rows.first());
-            if let Some(r) = matched {
-                return (
-                    Some(r.thread.project_id.clone()),
-                    r.thread.project_name.clone(),
-                );
-            }
+            return (
+                Some(r.thread.project_id.clone()),
+                r.thread.project_name.clone(),
+            );
         }
         (None, None)
     }

@@ -86,16 +86,6 @@ pub(super) struct AsyncRefreshState {
 }
 
 impl AsyncRefreshState {
-    pub(super) fn for_runtime(runtime: &crate::runtime::BackendRuntime) -> Self {
-        let mut state = Self::default();
-        let links = runtime
-            .settings()
-            .cross_host_side_threads()
-            .unwrap_or_default();
-        state.threads.list.set_cross_host_links(links);
-        state
-    }
-
     pub(super) fn snapshot_replaced(&mut self, host_id: HostId) {
         self.rail_refresh_gen = self.rail_refresh_gen.wrapping_add(1);
         self.rail_refresh_in_flight = false;
@@ -383,8 +373,9 @@ impl WorkbenchState {
 
     /// Single source of truth for the active chat's artifact catalog (`R5`/`X8`), shared by
     /// Overview and the right-pane Artifacts lens.
-    pub fn active_chat_artifact_catalog(
+    pub(crate) fn active_chat_artifact_catalog_keeping(
         &self,
+        keeps_saved: impl Fn(&str) -> bool,
     ) -> Vec<crate::agent::artifact_surface::ChatArtifact> {
         let Some(cid) = self.active_chat_id.as_deref() else {
             return Vec::new();
@@ -403,12 +394,24 @@ impl WorkbenchState {
             .as_ref()
             .filter(|(p, c, _)| pid == Some(p.as_str()) && c == cid)
             .map_or(&[][..], |(_, _, items)| items.as_slice());
-        crate::agent::artifact_surface::merge_chat_artifacts(
+        let mut catalog = crate::agent::artifact_surface::merge_chat_artifacts(
             db,
             loaded,
             &self.flattened_repo_changes(),
             older,
-        )
+        );
+        crate::agent::artifact_surface::show_unsaved(
+            &mut catalog,
+            self.unsaved_artifacts(),
+            keeps_saved,
+        );
+        catalog
+    }
+
+    pub fn active_chat_artifact_catalog(
+        &self,
+    ) -> Vec<crate::agent::artifact_surface::ChatArtifact> {
+        self.active_chat_artifact_catalog_keeping(|_| false)
     }
 }
 

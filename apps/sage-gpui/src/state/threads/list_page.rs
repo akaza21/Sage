@@ -117,8 +117,27 @@ impl WorkbenchState {
         !is_untouched_draft(thread)
             || self.holds_unsent_content(&thread.thread_id)
             || self.uses_side_thread_of(&thread.thread_id)
-            || self.thread_list().is_linked_side_thread(&thread.thread_id)
-            || self.thread_list().has_linked_side_thread(&thread.thread_id)
+            || self.has_listed_cross_host_partner(&thread.thread_id)
+    }
+
+    fn has_live_chat(&self, host_id: HostId, chat_id: &str) -> bool {
+        self.thread_list().has_raw_row(host_id, chat_id)
+            || self
+                .chat_containers_on(host_id)
+                .flat_map(|project| &project.rail_chats)
+                .any(|chat| chat.id == chat_id)
+    }
+
+    fn has_listed_cross_host_partner(&self, thread_id: &str) -> bool {
+        let list = self.thread_list();
+        if let Some((parent_host, parent_id)) = list.linked_parent_of(thread_id)
+            && self.has_live_chat(parent_host, parent_id)
+        {
+            return true;
+        }
+        list.linked_children_of(thread_id)
+            .iter()
+            .any(|(child_host, child_id)| self.has_live_chat(*child_host, child_id))
     }
 
     fn uses_side_thread_of(&self, thread_id: &str) -> bool {
@@ -160,26 +179,27 @@ async fn load_threads_of(
             return Err(error);
         }
     };
-    let threads = state
+    let (threads, child_parents) = state
         .update(cx, |state, cx| {
             listed.retain(|thread| state.lists_thread(thread));
             let threads: Vec<_> = listed
                 .iter()
                 .map(|thread| (thread.project_id.clone(), thread.thread_id.clone()))
                 .collect();
+            let child_parents = state.thread_list().child_parent_ids();
             state.update_thread_list(cx, |list| {
                 list.apply_listed(host_id, only.as_deref(), listed)
             });
-            threads
+            (threads, child_parents)
         })
         .map_err(closed)?;
     let mut failed = None;
     let mut unanswered = Vec::new();
     for page in threads.chunks(PAGE_THREADS) {
-        let (rt, asked) = (runtime.clone(), page.to_vec());
+        let (rt, asked, parents) = (runtime.clone(), page.to_vec(), child_parents.clone());
         let loaded = cx
             .background_executor()
-            .spawn(async move { load_page(&rt, host_id, &asked) })
+            .spawn(async move { load_page(&rt, host_id, &asked, &parents) })
             .await;
         let (members, reopened, unread) = match loaded {
             Ok(page) => page,
@@ -228,6 +248,7 @@ fn load_page(
     runtime: &BackendRuntime,
     host_id: HostId,
     threads: &[(String, String)],
+    child_parents: &HashMap<String, String>,
 ) -> Result<LoadedPage, String> {
     let mut by_project: HashMap<&str, Vec<&str>> = HashMap::new();
     for (project_id, thread_id) in threads {
@@ -237,7 +258,13 @@ fn load_page(
     for (project_id, thread_ids) in by_project {
         members.extend(runtime.load_thread_members_for_host(host_id, project_id, &thread_ids)?);
     }
-    let results = members.iter().filter_map(newest_result);
+    let results = members.iter().flat_map(|member| {
+        let own = newest_result(member);
+        let parent = child_parents
+            .get(&member.thread_id)
+            .and_then(|parent_id| finished_at(member).map(|at| (parent_id.as_str(), at)));
+        own.into_iter().chain(parent)
+    });
     let reopened = runtime.settings().reopen_done_before(results);
     let reopened = reopened.map_err(|error| error.to_string())?;
     let unread = unread_chats(runtime, &members)?;

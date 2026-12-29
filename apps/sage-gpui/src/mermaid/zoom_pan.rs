@@ -11,26 +11,51 @@ const WHEEL_LINE_PX: f32 = 48.0;
 
 type Pair = (f32, f32);
 
+const MIN_ARTIFACT_FIT_SCALE: f32 = 0.70;
+
 pub fn compute_lightbox_open_view(w: f32, h: f32, stage_w: f32, stage_h: f32) -> ZoomPanState {
+    open_view(
+        w,
+        h,
+        stage_w,
+        stage_h,
+        MIN_READABLE_FONT_PX / DIAGRAM_NATURAL_FONT_PX,
+    )
+}
+
+pub(super) fn compute_artifact_open_view(
+    w: f32,
+    h: f32,
+    stage_w: f32,
+    stage_h: f32,
+) -> ZoomPanState {
+    open_view(w, h, stage_w, stage_h, MIN_ARTIFACT_FIT_SCALE)
+}
+
+fn open_view(w: f32, h: f32, stage_w: f32, stage_h: f32, min_fit: f32) -> ZoomPanState {
     let (size, room) = (at_least_one(w, h), stage_room(stage_w, stage_h));
-    let fit_mode = fitted_scale(size, room) * DIAGRAM_NATURAL_FONT_PX >= MIN_READABLE_FONT_PX;
-    let corner = |side: f32, room: f32| {
+    let fit_mode = fitted_scale(size, room) >= min_fit;
+    let pan = |s: f32, r: f32| {
         if fit_mode {
             0.0
         } else {
-            (side - room).max(0.0) * 0.5
+            (s - r).max(0.0) * 0.5
         }
     };
     ZoomPanState {
         fit_mode,
-        pan_x: corner(size.0, room.0),
-        pan_y: corner(size.1, room.1),
+        pan_x: pan(size.0, room.0),
+        pan_y: pan(size.1, room.1),
         ..ZoomPanState::natural_100()
     }
 }
 
 pub(super) fn artifact_stage_height(display_h: f32, max_stage_h: f32) -> f32 {
     (display_h + STAGE_PAD_PX * 2.0).clamp(120.0, max_stage_h.max(120.0))
+}
+
+pub(super) fn right_pane_stage_height(display_h: f32, max_stage_h: f32) -> f32 {
+    (display_h + STAGE_PAD_PX * 2.0).clamp(180.0, max_stage_h.max(180.0))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

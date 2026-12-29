@@ -12,7 +12,9 @@ use sage_workbench_store::CrossHostSideThread;
 
 use self::page::load_threads;
 pub(super) use self::page::unread_chats;
-use super::cross_host::{fold_cross_host_rows, host_id_to_key, upsert_cross_host_link_and_row};
+use super::cross_host::{
+    CrossHostLinkIndex, fold_cross_host_rows, host_id_to_key, upsert_cross_host_link_and_row,
+};
 use super::{SideChat, ThreadRow};
 use crate::state::WorkbenchState;
 use crate::ui::Status;
@@ -27,6 +29,8 @@ pub(super) fn retry_wait(failed_before: u32) -> Duration {
 pub struct ThreadList {
     raw_rows: Vec<Arc<ThreadRow>>,
     cross_host_links: Vec<CrossHostSideThread>,
+    link_index: CrossHostLinkIndex,
+    links_loaded: bool,
     rows: Vec<Arc<ThreadRow>>,
     revision: u64,
     loaded: bool,
@@ -247,21 +251,43 @@ impl ThreadList {
         changed
     }
 
+    pub(in crate::state) fn links_loaded(&self) -> bool {
+        self.links_loaded
+    }
+
     pub(in crate::state) fn set_cross_host_links(&mut self, links: Vec<CrossHostSideThread>) {
+        self.links_loaded = true;
         self.cross_host_links = links;
+        self.link_index.rebuild(&self.cross_host_links);
         self.rebuild_rows();
     }
 
-    pub(in crate::state) fn is_linked_side_thread(&self, chat_id: &str) -> bool {
-        self.cross_host_links
-            .iter()
-            .any(|link| link.chat_id == chat_id)
+    pub(super) fn linked_parent_of(&self, chat_id: &str) -> Option<(HostId, &str)> {
+        self.link_index.parent_of(chat_id)
     }
 
-    pub(in crate::state) fn has_linked_side_thread(&self, parent_id: &str) -> bool {
-        self.cross_host_links
+    pub(super) fn linked_children_of(&self, parent_id: &str) -> &[(HostId, String)] {
+        self.link_index.children_of(parent_id)
+    }
+
+    pub(super) fn child_parent_ids(&self) -> HashMap<String, String> {
+        self.link_index.child_parent_ids()
+    }
+
+    pub(super) fn has_raw_row(&self, host_id: HostId, thread_id: &str) -> bool {
+        self.raw_rows
             .iter()
-            .any(|link| link.parent_thread_id == parent_id)
+            .any(|row| row.host_id == host_id && row.thread.thread_id == thread_id)
+    }
+
+    pub(in crate::state) fn unlink_cross_host_chat(&mut self, chat_id: &str) {
+        let before = self.cross_host_links.len();
+        self.cross_host_links
+            .retain(|link| link.chat_id != chat_id && link.parent_thread_id != chat_id);
+        if self.cross_host_links.len() != before {
+            self.link_index.rebuild(&self.cross_host_links);
+            self.rebuild_rows();
+        }
     }
 
     pub(in crate::state) fn forget_cross_host_links_for_host(&mut self, host_id: HostId) {
@@ -270,6 +296,7 @@ impl ThreadList {
         self.cross_host_links
             .retain(|link| link.child_host_id != key && link.parent_host_id != key);
         if self.cross_host_links.len() != before {
+            self.link_index.rebuild(&self.cross_host_links);
             self.rebuild_rows();
         }
     }
@@ -289,6 +316,7 @@ impl ThreadList {
             project_name,
             host_id,
         );
+        self.link_index.rebuild(&self.cross_host_links);
         self.rebuild_rows();
     }
 }
@@ -312,7 +340,7 @@ impl WorkbenchState {
     }
 
     pub fn listed_thread_status(&self, row: &ThreadRow) -> Option<Status> {
-        self.status_of_thread_on_host(row.host_id, &row.thread.thread_id, &row.chat_ids, row.rail)
+        self.status_with_done_for_row(row, self.done_chat_ids.contains(&row.thread.thread_id))
     }
 
     pub fn side_chat_status(&self, host_id: HostId, side: &SideChat) -> Option<Status> {
@@ -320,6 +348,7 @@ impl WorkbenchState {
     }
 
     pub fn ensure_thread_list(&mut self, cx: &mut Context<Self>) {
+        self.ensure_cross_host_links_loaded();
         let list = &mut self.async_refresh.threads.list;
         if list.load.is_some() || !list.is_stale() {
             return;

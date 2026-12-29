@@ -4,9 +4,57 @@ use std::sync::Arc;
 use sage_acp_store::ListedThread;
 use sage_host_protocol::id::{HostId, HostInstanceId};
 use sage_ui_model::{ChatRailStatusViewModel, RailSessionStatus};
-use sage_workbench_store::CrossHostSideThread;
+use sage_workbench_store::{CrossHostSideThread, MAX_CROSS_HOST_SIDE_THREADS};
 
 use super::row::{ChatWork, SideChat, ThreadRow};
+
+#[derive(Default)]
+pub(super) struct CrossHostLinkIndex {
+    child_to_parent: HashMap<String, (HostId, String)>,
+    parent_to_children: HashMap<String, Vec<(HostId, String)>>,
+}
+
+impl CrossHostLinkIndex {
+    pub(super) fn rebuild(&mut self, links: &[CrossHostSideThread]) {
+        self.child_to_parent.clear();
+        self.parent_to_children.clear();
+        for link in links {
+            let (Some(child_host), Some(parent_host)) = (
+                parse_host_id(&link.child_host_id),
+                parse_host_id(&link.parent_host_id),
+            ) else {
+                continue;
+            };
+            self.child_to_parent.insert(
+                link.chat_id.clone(),
+                (parent_host, link.parent_thread_id.clone()),
+            );
+            self.parent_to_children
+                .entry(link.parent_thread_id.clone())
+                .or_default()
+                .push((child_host, link.chat_id.clone()));
+        }
+    }
+
+    pub(super) fn parent_of(&self, chat_id: &str) -> Option<(HostId, &str)> {
+        self.child_to_parent
+            .get(chat_id)
+            .map(|(host, parent)| (*host, parent.as_str()))
+    }
+
+    pub(super) fn children_of(&self, parent_id: &str) -> &[(HostId, String)] {
+        self.parent_to_children
+            .get(parent_id)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    pub(super) fn child_parent_ids(&self) -> HashMap<String, String> {
+        self.child_to_parent
+            .iter()
+            .map(|(child, (_, parent))| (child.clone(), parent.clone()))
+            .collect()
+    }
+}
 
 pub(super) fn upsert_cross_host_link_and_row(
     raw_rows: &mut Vec<Arc<ThreadRow>>,
@@ -20,6 +68,11 @@ pub(super) fn upsert_cross_host_link_and_row(
     let created_at = link.created_at_ms;
     links.retain(|l| l.chat_id != chat_id);
     links.push(link);
+    if links.len() > MAX_CROSS_HOST_SIDE_THREADS {
+        links.sort_by(|a, b| (a.created_at_ms, &a.chat_id).cmp(&(b.created_at_ms, &b.chat_id)));
+        let drop = links.len() - MAX_CROSS_HOST_SIDE_THREADS;
+        links.drain(..drop);
+    }
     if !raw_rows
         .iter()
         .any(|row| row.host_id == host_id && row.thread.thread_id == chat_id)
@@ -151,6 +204,15 @@ pub(super) fn fold_cross_host_rows(
                     unread: child.unread,
                 },
             });
+            for nested in &child.side_chats {
+                if !parent
+                    .side_chats
+                    .iter()
+                    .any(|s| s.chat_id == nested.chat_id)
+                {
+                    parent.side_chats.push(nested.clone());
+                }
+            }
         }
     }
     kept

@@ -6,19 +6,22 @@ use gpui::{
 use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_core::time::now_millis;
+use sage_host_protocol::id::HostId;
 
 use super::super::row_details::RowDetails;
 use super::super::row_list::ListPage as _;
-use super::super::row_parts::{row_action_look, selectable_row};
+use super::super::row_parts::{
+    RowCorners, row_action_look, selectable_row, selectable_row_corners,
+};
 use super::ThreadsPage;
 use super::connector::{
-    GROUP_PAD_PX, GROUP_RADIUS_PX, INNER_RADIUS_PX, TRUNK_X_PX, host_cell, parent_trunk_tail,
+    GROUP_PAD_PX, GROUP_RADIUS_PX, INNER_RADIUS_PX, TRUNK_X_PX, parent_trunk_tail,
 };
 use super::layout::Layout;
 use super::table::{EXPANDED_PARENT_PX, THREAD_ROW_PX, TableThread, thread_title};
 use crate::theme::{SagePalette, harness_mark, ui_px};
 use crate::ui::{
-    Labeled as _, Named as _, first_click, fold_icon, icon_button, icon_square, status_label,
+    Labeled as _, first_click, fold_icon, host_chip, icon_button, icon_square, status_label,
     status_mark, tinted_icon,
 };
 
@@ -167,7 +170,7 @@ impl ThreadsPage {
                     width,
                     thread.row.host_id,
                     thread.host_name.clone(),
-                    thread.row.offline_cached,
+                    thread.row.offline_cached && !look.layout.is_narrow(),
                     palette,
                 )
                 .debug_selector(move || host_selector)
@@ -335,38 +338,48 @@ pub(super) fn group_row_shell(
     } else {
         palette.row_hover
     };
-    h_flex()
-        .named(id.clone())
-        .group(id)
-        .role(Role::ListBoxOption)
-        .aria_label(name)
-        .aria_selected(look.selected)
-        .relative()
-        .w_full()
-        .h(px(height))
-        .px(px(7.0))
-        .gap(px(look.layout.columns().gap))
-        .items_center()
-        .cursor_pointer()
-        .when(top, |row| row.rounded_t(px(INNER_RADIUS_PX)))
-        .when(bottom, |row| row.rounded_b(px(INNER_RADIUS_PX)))
-        .when(look.selected, |row| row.bg(palette.row_selected))
-        .when(!look.selected, |row| {
-            row.hover(move |style| style.bg(hover_bg))
+    selectable_row_corners(
+        id,
+        name,
+        height,
+        RowCorners {
+            top: top.then_some(INNER_RADIUS_PX),
+            bottom: bottom.then_some(INNER_RADIUS_PX),
+            hover_bg,
+        },
+        look.selected,
+        look.focused,
+        palette,
+    )
+    .px(px(7.0))
+    .gap(px(look.layout.columns().gap))
+    .on_click(cx.listener(move |this, _, window, cx| {
+        cx.stop_propagation();
+        this.click_item(&key, window, cx);
+    }))
+}
+
+pub(super) fn host_cell(
+    width: f32,
+    host_id: HostId,
+    host_name: SharedString,
+    show_cached: bool,
+    palette: SagePalette,
+) -> Div {
+    host_chip(host_id, host_name, 13.0, 12.0, None, palette)
+        .w(px(width))
+        .when(show_cached, |cell| {
+            cell.child(
+                div()
+                    .flex_shrink_0()
+                    .px(px(5.0))
+                    .rounded(px(4.0))
+                    .bg(palette.row_hover)
+                    .text_size(ui_px(10.0))
+                    .text_color(palette.text_muted)
+                    .child("Cached"),
+            )
         })
-        .when(look.focused, |row| {
-            let ring = div()
-                .absolute()
-                .inset_0()
-                .when(top, |r| r.rounded_t(px(INNER_RADIUS_PX)))
-                .when(bottom, |r| r.rounded_b(px(INNER_RADIUS_PX)));
-            row.aria_active_descendant()
-                .child(ring.border_1().border_color(palette.accent))
-        })
-        .on_click(cx.listener(move |this, _, window, cx| {
-            cx.stop_propagation();
-            this.click_item(&key, window, cx);
-        }))
 }
 
 pub(super) fn update_cell(width: f32, text: SharedString) -> Div {

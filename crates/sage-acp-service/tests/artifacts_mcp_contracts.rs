@@ -325,23 +325,166 @@ fn every_harness_is_offered_the_artifact_tools_with_one_widget_grammar() {
     assert_eq!(notices.lock().unwrap().len(), 1);
 
     let grammar = sage_core::widget_spec::WIDGET_SCHEMA_SUMMARY;
-    for tools in [
-        sage_acp_service::artifacts_mcp_tools().to_vec(),
-        sage_acp_core::artifact_mcp_tools().to_vec(),
-    ] {
-        let create = tools
-            .iter()
-            .find(|tool| tool["name"] == "sage_create_artifact")
-            .unwrap();
-        let properties = &create["inputSchema"]["properties"];
-        let kinds = properties["kind"]["enum"].as_array().unwrap();
-        assert!(kinds.contains(&json!("widget")));
-        let content = properties["content"]["description"].as_str().unwrap();
-        assert!(content.contains(grammar));
+    let instructions = sage_acp_core::ARTIFACT_SERVER_INSTRUCTIONS;
+    let service_tools = sage_acp_service::artifacts_mcp_tools();
+    let core_tools = sage_acp_core::artifact_mcp_tools();
+    assert_eq!(service_tools, core_tools);
+    let create = core_tools
+        .iter()
+        .find(|tool| tool["name"] == "sage_create_artifact")
+        .unwrap();
+    let req = create["inputSchema"]["required"].as_array().unwrap();
+    assert!(req.contains(&json!("artifact_id")));
+    let properties = &create["inputSchema"]["properties"];
+    assert!(
+        properties["kind"]["enum"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("widget"))
+    );
+    assert!(
+        properties["content"]["description"]
+            .as_str()
+            .unwrap()
+            .contains(grammar)
+    );
+    let patch = core_tools
+        .iter()
+        .find(|tool| tool["name"] == "sage_patch_artifact")
+        .unwrap();
+    assert!(patch["inputSchema"]["properties"]["edits"].is_object());
+    let read = core_tools
+        .iter()
+        .find(|tool| tool["name"] == "sage_read_artifact")
+        .unwrap();
+    assert_eq!(
+        read["inputSchema"]["properties"]["version"]["maximum"],
+        sage_core::artifacts::MAX_VERSIONS_PER_ARTIFACT
+    );
+    let extension = include_str!("../../sage-binding-pi/src/bridge/extension.mjs");
+    assert!(
+        extension.contains("SAGE_ARTIFACT_TOOLS_SCHEMA")
+            && !extension.contains("resolvedAnnotationIds")
+    );
+    assert!(!grammar.is_empty() && !instructions.is_empty());
+}
+
+#[test]
+fn omitted_id_upserts_by_slug_multi_hunk_patches_and_turn_id_and_v200_context_work() {
+    let store = ArtifactStore::open_in_memory().unwrap();
+    let active_turn = Arc::new(Mutex::new(Some("turn-7".to_owned())));
+    let resolver = Arc::clone(&active_turn);
+    let port = artifacts_port(&store, "chat-1")
+        .0
+        .with_turn_id_resolver(Arc::new(move || resolver.lock().unwrap().clone()));
+    let server = ArtifactsMcpServer::new(Arc::new(port));
+
+    let v1 = direct_call(
+        &server,
+        "sage_create_artifact",
+        json!({ "title": "Auth Flow", "kind": "mermaid", "content": "flowchart LR\nA --> B" }),
+    );
+    assert_eq!(v1["structuredContent"]["artifact_id"], "auth-flow");
+    assert_eq!(v1["structuredContent"]["version"], 1);
+    *active_turn.lock().unwrap() = Some("turn-8".to_owned());
+    let v2 = direct_call(
+        &server,
+        "sage_create_artifact",
+        json!({ "title": "Auth Flow", "kind": "mermaid", "content": "flowchart LR\nA --> B --> C" }),
+    );
+    assert_eq!(v2["structuredContent"]["artifact_id"], "auth-flow");
+    assert_eq!(v2["structuredContent"]["version"], 2);
+    let other_kind = direct_call(
+        &server,
+        "sage_create_artifact",
+        json!({ "title": "Auth Flow", "kind": "markdown", "content": "# Auth Flow" }),
+    );
+    assert_eq!(
+        other_kind["structuredContent"]["artifact_id"],
+        "auth-flow-markdown"
+    );
+    // Non-Latin, punctuation-differing (C/C++/C#), and >64B titles stay distinct; repeats upsert v2.
+    let long_a = format!("{} alpha", "a".repeat(65));
+    let long_b = format!("{} beta", "a".repeat(65));
+    let distinct_titles = [
+        "設計書",
+        "買い物リスト",
+        "План 1",
+        "Отчёт 1",
+        "C notes",
+        "C++ notes",
+        "C# notes",
+        long_a.as_str(),
+        long_b.as_str(),
+    ];
+    let mut derived_ids = Vec::new();
+    for title in distinct_titles {
+        let res = direct_call(
+            &server,
+            "sage_create_artifact",
+            json!({ "title": title, "kind": "markdown", "content": format!("# {title}") }),
+        );
+        assert_eq!(res["structuredContent"]["version"], 1, "{title}: {res}");
+        let id = res["structuredContent"]["artifact_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(!derived_ids.contains(&id), "duplicate id {id} for {title}");
+        derived_ids.push(id);
     }
-    let extension =
-        include_str!("../../sage-binding-pi/src/bridge/extension.mjs").replace("\\'", "'");
-    assert!(extension.contains("\"widget\"") && extension.contains(grammar));
+    for (idx, title) in [(0, "設計書"), (5, "C++ notes"), (7, long_a.as_str())] {
+        let repeat = direct_call(
+            &server,
+            "sage_create_artifact",
+            json!({ "title": title, "kind": "markdown", "content": format!("# {title} v2") }),
+        );
+        assert_eq!(repeat["structuredContent"]["artifact_id"], derived_ids[idx]);
+        assert_eq!(repeat["structuredContent"]["version"], 2);
+    }
+
+    let v3 = direct_call(
+        &server,
+        "sage_patch_artifact",
+        json!({
+            "artifact_id": "auth-flow",
+            "edits": [
+                { "find": "A --> B", "replace": "Client --> Gateway" },
+                { "find": "--> C", "replace": "--> Store" }
+            ]
+        }),
+    );
+    assert_eq!(v3["structuredContent"]["version"], 3, "{v3}");
+    let saved = store
+        .read_artifact("proj-1", "chat-1", "auth-flow", None)
+        .unwrap();
+    assert_eq!(saved.summary.turn_id.as_deref(), Some("turn-8"));
+    assert_eq!(saved.content, "flowchart LR\nClient --> Gateway --> Store");
+    let bad = direct_call(
+        &server,
+        "sage_patch_artifact",
+        json!({ "artifact_id": "auth-flow", "edits": [{ "find": "MISSING", "replace": "X" }] }),
+    );
+    assert_eq!(bad["isError"], true);
+
+    let ctx_json = |v: u64| {
+        json!({
+            "kind": "artifactAnnotation",
+            "artifactId": "auth-flow",
+            "annotationId": "ann-1",
+            "title": "Auth Flow",
+            "version": v.to_string(),
+            "quote": "Gateway",
+            "anchor": "L2",
+            "comment": "Rename"
+        })
+    };
+    let ok: sage_acp_service::ArtifactAnnotationContext =
+        serde_json::from_value(ctx_json(200)).unwrap();
+    assert_eq!(ok.version, 200);
+    assert!(
+        serde_json::from_value::<sage_acp_service::ArtifactAnnotationContext>(ctx_json(201))
+            .is_err()
+    );
 }
 
 #[test]

@@ -18,7 +18,7 @@ use crate::state::SideChat;
 use crate::surface::row_list::ListPage as _;
 use crate::theme::{harness_mark, ui_px};
 use crate::ui::{
-    KeyboardStop as _, Named as _, Status, fold_icon, host_icon_for, inline_pill, project_mark,
+    KeyboardStop as _, Named as _, Status, fold_icon, host_chip, inline_pill, project_mark,
     status_label, status_mark, tinted_icon, unread_dot, words,
 };
 
@@ -329,16 +329,14 @@ impl ThreadsPage {
                     .truncate(),
             )
             .when(look.details.computer, |row| {
-                row.child(
-                    h_flex()
-                        .flex_shrink_0()
-                        .gap(px(4.0))
-                        .items_center()
-                        .text_size(ui_px(11.5))
-                        .text_color(palette.text_muted)
-                        .child(Icon::new(host_icon_for(&side.host_id)).size(px(12.0)))
-                        .child(div().max_w(px(110.0)).truncate().child(host_name)),
-                )
+                row.child(host_chip(
+                    side.host_id,
+                    host_name,
+                    12.0,
+                    11.5,
+                    Some(110.0),
+                    palette,
+                ))
             })
             .into_any_element()
     }

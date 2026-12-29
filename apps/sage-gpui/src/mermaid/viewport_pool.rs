@@ -15,7 +15,7 @@ use super::normalize::{
 };
 use super::raster::{CachedDiagram, ViewportDrawing, ViewportKey};
 use super::viewport_raster::clear_parsed_svg_cache;
-use super::zoom_pan::{ZoomPanState, artifact_stage_height};
+use super::zoom_pan::{ZoomPanState, artifact_stage_height, right_pane_stage_height};
 use crate::state::{RightPaneLens, WorkbenchState};
 
 const MAX_VIEWPORT_POOL_ENTRIES: usize = 4;
@@ -98,16 +98,16 @@ pub(super) fn compute_artifact_stage_plan(
     max_stage_h: f32,
     (w, h): (f32, f32),
     scale_factor: f32,
+    fill_pane_height: bool,
 ) -> (ViewportRasterSpec, ViewportRasterPlan) {
     let stage = (stage_w, max_stage_h);
     let layout = compute_diagram_display_layout(w, h, stage, vp.fit_mode, vp.zoom);
-    let spec = vp.raster_spec(
-        (
-            stage_w,
-            artifact_stage_height(layout.display_height, max_stage_h),
-        ),
-        scale_factor,
-    );
+    let stage_h = if fill_pane_height {
+        right_pane_stage_height(layout.display_height, max_stage_h)
+    } else {
+        artifact_stage_height(layout.display_height, max_stage_h)
+    };
+    let spec = vp.raster_spec((stage_w, stage_h), scale_factor);
     (spec, compute_viewport_raster_plan(w, h, spec))
 }
 

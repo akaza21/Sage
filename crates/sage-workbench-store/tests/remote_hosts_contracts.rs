@@ -7,9 +7,9 @@
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_store::ListedThread;
 use sage_workbench_store::{
-    IdleShutdownPolicy, MAX_REMOTE_HOSTS, RemoteHostArch, RemoteHostOsKind, RemoteHostRecord,
-    RemoteHostRoute, RemoteHostSshTarget, RemoteHostSummaryCache, RemoteHostsPreferences,
-    SettingsStore, SharingPreferences,
+    CrossHostSideThread, IdleShutdownPolicy, MAX_CROSS_HOST_SIDE_THREADS, MAX_REMOTE_HOSTS,
+    RemoteHostArch, RemoteHostOsKind, RemoteHostRecord, RemoteHostRoute, RemoteHostSshTarget,
+    RemoteHostSummaryCache, RemoteHostsPreferences, SettingsStore, SharingPreferences,
 };
 use uuid::Uuid;
 
@@ -166,5 +166,96 @@ fn remote_hosts_crud_bounds_and_promotion_dedupe_contract() {
     );
 
     drop(reopened);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn cross_host_side_threads_cap_validation_and_cleanup_contract() {
+    let dir = std::env::temp_dir().join(format!("sage-cross-host-links-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let store = SettingsStore::open(&dir.join("settings.db")).unwrap();
+
+    let too_long = "x".repeat(257);
+    let invalid_cases = [
+        ("same", "local", "same", "host-b"),
+        ("", "local", "p1", "host-b"),
+        ("c1", "local", "", "host-b"),
+        ("c1", "", "p1", "host-b"),
+        (too_long.as_str(), "local", "p1", "host-b"),
+        ("c1", "local", too_long.as_str(), "host-b"),
+        ("c\n1", "local", "p1", "host-b"),
+    ];
+    for (chat_id, child_host_id, parent_thread_id, parent_host_id) in invalid_cases {
+        let bad = CrossHostSideThread {
+            chat_id: chat_id.into(),
+            child_host_id: child_host_id.into(),
+            parent_thread_id: parent_thread_id.into(),
+            parent_host_id: parent_host_id.into(),
+            created_at_ms: 1,
+        };
+        assert!(store.link_cross_host_side_thread(&bad).is_err());
+    }
+
+    let host_b = Uuid::new_v4().hyphenated().to_string();
+    let host_c = Uuid::new_v4().hyphenated().to_string();
+    store
+        .upsert_remote_host(ssh_host(&host_b, "Host B", "b.example"))
+        .unwrap();
+    store
+        .upsert_remote_host(ssh_host(&host_c, "Host C", "c.example"))
+        .unwrap();
+
+    let extra = 4;
+    for i in 0..(MAX_CROSS_HOST_SIDE_THREADS + extra) {
+        store
+            .link_cross_host_side_thread(&CrossHostSideThread {
+                chat_id: format!("child-{i:04}"),
+                child_host_id: host_c.clone(),
+                parent_thread_id: "parent-local".into(),
+                parent_host_id: "local".into(),
+                created_at_ms: i as i64,
+            })
+            .unwrap();
+    }
+    let capped = store.cross_host_side_threads().unwrap();
+    assert_eq!(capped.len(), MAX_CROSS_HOST_SIDE_THREADS);
+    assert_eq!(capped.first().unwrap().chat_id, format!("child-{extra:04}"));
+
+    store
+        .unlink_cross_host_side_thread(&format!("child-{extra:04}"))
+        .unwrap();
+    assert_eq!(
+        store.cross_host_side_threads().unwrap().len(),
+        MAX_CROSS_HOST_SIDE_THREADS - 1
+    );
+
+    store
+        .link_cross_host_side_thread(&CrossHostSideThread {
+            chat_id: "on-b".into(),
+            child_host_id: host_b.clone(),
+            parent_thread_id: "parent-local".into(),
+            parent_host_id: "local".into(),
+            created_at_ms: 9_000,
+        })
+        .unwrap();
+    store
+        .link_cross_host_side_thread(&CrossHostSideThread {
+            chat_id: "on-local".into(),
+            child_host_id: "local".into(),
+            parent_thread_id: "parent-on-b".into(),
+            parent_host_id: host_b.clone(),
+            created_at_ms: 9_001,
+        })
+        .unwrap();
+    store.delete_remote_host(&host_b).unwrap();
+    let remaining = store.cross_host_side_threads().unwrap();
+    assert!(
+        remaining
+            .iter()
+            .all(|l| l.child_host_id != host_b && l.parent_host_id != host_b)
+    );
+    assert!(remaining.iter().any(|l| l.child_host_id == host_c));
+
+    drop(store);
     std::fs::remove_dir_all(&dir).unwrap();
 }

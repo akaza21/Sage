@@ -2,19 +2,18 @@ use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
     SharedString, Styled as _, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, h_flex};
+use gpui_component::h_flex;
 
 use super::ThreadsPage;
 use super::connector::{
-    CONNECTOR_END_X_PX, ELBOW_R_PX, GROUP_PAD_PX, GROUP_RADIUS_PX, TRUNK_X_PX, host_cell,
-    tree_connector,
+    CONNECTOR_END_X_PX, ELBOW_R_PX, GROUP_PAD_PX, GROUP_RADIUS_PX, TRUNK_X_PX, tree_connector,
 };
 use super::details::one_line;
-use super::rows::{RowLook, age_cell, group_row_shell, update_cell};
+use super::rows::{RowLook, age_cell, group_row_shell, host_cell, update_cell};
 use super::table::{LAST_SUB_THREAD_ROW_PX, SUB_THREAD_ROW_PX, TableThread};
 use crate::state::{SideChat, WorkbenchState};
 use crate::theme::ui_px;
-use crate::ui::{Status, host_icon_for, status_label, unread_dot, words};
+use crate::ui::{Status, host_chip, status_label, unread_dot, words};
 
 pub(super) fn open_side_thread(page: &ThreadsPage, side: &SideChat, cx: &mut Context<ThreadsPage>) {
     let (host_id, project_id, chat_id) =
@@ -117,22 +116,26 @@ pub(super) fn render_side_thread(
                 &palette,
             ))
             .when(!show_host_col && look.details.computer, |cell| {
-                cell.child(
-                    h_flex()
-                        .flex_shrink_0()
-                        .gap(px(4.0))
-                        .items_center()
-                        .text_size(ui_px(11.5))
-                        .text_color(palette.text_muted)
-                        .child(Icon::new(host_icon_for(&side.host_id)).size(px(12.0)))
-                        .child(div().max_w(px(96.0)).truncate().child(host_name.clone())),
-                )
+                cell.child(host_chip(
+                    side.host_id,
+                    host_name.clone(),
+                    12.0,
+                    11.5,
+                    Some(96.0),
+                    palette,
+                ))
             }),
     )
     .children(show_host_col.then(|| {
         let width = columns.host.unwrap_or(0.0);
-        host_cell(width, side.host_id, host_name, side.offline_cached, palette)
-            .debug_selector(move || host_selector)
+        host_cell(
+            width,
+            side.host_id,
+            host_name,
+            side.offline_cached && !look.layout.is_narrow(),
+            palette,
+        )
+        .debug_selector(move || host_selector)
     }))
     .children(columns.update.map(|width| {
         update_cell(width, update)

@@ -13,7 +13,7 @@ use crate::popover::{
 use crate::surface::{MENU_W, PageMenu, thread_menu};
 use crate::theme::{SagePalette, harness_mark, ui_px};
 use crate::ui::{
-    ComputerStatus, KeyboardStop as _, MenuRow, host_icon_for, menu_caption, menu_width,
+    ComputerStatus, KeyboardStop as _, MenuRow, host_chip, host_icon_for, menu_caption, menu_width,
     quiet_button, status_label, status_mark, unread_dot, words,
 };
 
@@ -289,21 +289,14 @@ impl ThreadSidebar {
             .children(unread_dot(chat_id, chat.unread, palette))
             .child(div().flex_1())
             .when(diff_host, |row| {
-                row.child(
-                    h_flex()
-                        .flex_shrink_0()
-                        .gap(px(4.0))
-                        .items_center()
-                        .text_size(ui_px(11.0))
-                        .text_color(palette.text_muted)
-                        .child(Icon::new(host_icon_for(&chat.host_id)).size(px(11.0)))
-                        .child(
-                            div()
-                                .max_w(px(72.0))
-                                .truncate()
-                                .child(chat.host_name.clone()),
-                        ),
-                )
+                row.child(host_chip(
+                    chat.host_id,
+                    chat.host_name.clone(),
+                    11.0,
+                    11.0,
+                    Some(72.0),
+                    *palette,
+                ))
             })
             .children(chat.ongoing.map(|status| status_mark(status, palette)))
             .children(more)

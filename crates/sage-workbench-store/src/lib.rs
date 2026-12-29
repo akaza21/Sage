@@ -115,7 +115,9 @@ pub use settings_store::browser_tabs::PersistedBrowserTab;
 pub use settings_store::chat_access::{ACCESS_CONFIRMATION_MILLIS, forget_removed_chat_access};
 pub use settings_store::chat_access_draft::ChatDraftAccessChoice;
 pub use settings_store::chat_read_marks::{ChatReadMark, ChatReadMarkWrite, ChatReadMarks};
-pub use settings_store::cross_host_side_threads::CrossHostSideThread;
+pub use settings_store::cross_host_side_threads::{
+    CrossHostSideThread, MAX_CROSS_HOST_SIDE_THREADS,
+};
 pub use settings_store::custom_acp_agents::{CustomAcpAgentDraft, validate_custom_acp_agent};
 pub use settings_store::device_preferences::{
     DeviceEntry, DeviceKind, DevicePreferences, MAX_REMOTE_DEVICES,

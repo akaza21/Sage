@@ -2,18 +2,17 @@ mod mcp;
 mod sanitize;
 mod store_port;
 mod transport;
-mod widget_schema;
 
 use std::sync::Arc;
 
 use sage_acp_core::UnsavedArtifact;
 
 pub use mcp::{
-    ArtifactsMcpPort, ArtifactsMcpServer, CreateArtifactArgs, PatchArtifactArgs, ReadArtifactArgs,
-    SavedArtifact, UpdateArtifactArgs, artifacts_mcp_tools,
+    ArtifactsMcpPort, ArtifactsMcpServer, CreateArtifactArgs, PatchArtifactArgs, PatchEdit,
+    ReadArtifactArgs, SavedArtifact, UpdateArtifactArgs, artifacts_mcp_tools,
 };
 pub use sanitize::validate_artifact_payload;
-pub use store_port::StoreArtifactsPort;
+pub use store_port::{ActiveTurnResolver, StoreArtifactsPort};
 pub use transport::{ArtifactsMcpTcpHost, run_artifacts_mcp_bridge_if_requested};
 
 pub const ARTIFACTS_MCP_SERVER_NAME: &str = sage_acp_core::ARTIFACTS_MCP_SERVER_NAME;

@@ -1,12 +1,8 @@
 use gpui::{
-    AnyElement, Div, Hsla, IntoElement as _, ParentElement as _, PathBuilder, Pixels, SharedString,
-    Styled as _, Window, canvas, div, point, prelude::FluentBuilder as _, px,
+    AnyElement, Hsla, IntoElement as _, PathBuilder, Pixels, Styled as _, Window, canvas, point, px,
 };
-use gpui_component::{Icon, h_flex};
-use sage_host_protocol::id::HostId;
 
-use crate::theme::{SagePalette, ui_px};
-use crate::ui::host_icon_for;
+use crate::theme::SagePalette;
 
 pub(super) const GROUP_RADIUS_PX: f32 = 10.0;
 pub(super) const INNER_RADIUS_PX: f32 = 9.0;
@@ -15,41 +11,6 @@ pub(super) const TRUNK_X_PX: f32 = 16.5;
 pub(super) const ELBOW_R_PX: f32 = 8.0;
 pub(super) const CONNECTOR_END_X_PX: f32 = 31.0;
 const KAPPA: f32 = 0.552_284_8;
-
-pub(super) fn host_cell(
-    width: f32,
-    host_id: HostId,
-    host_name: SharedString,
-    offline_cached: bool,
-    palette: SagePalette,
-) -> Div {
-    h_flex()
-        .w(px(width))
-        .flex_shrink_0()
-        .min_w_0()
-        .gap(px(6.0))
-        .items_center()
-        .text_size(ui_px(12.0))
-        .text_color(palette.text_muted)
-        .child(
-            Icon::new(host_icon_for(&host_id))
-                .size(px(13.0))
-                .flex_shrink_0(),
-        )
-        .child(div().min_w_0().truncate().child(host_name))
-        .when(offline_cached, |cell| {
-            cell.child(
-                div()
-                    .flex_shrink_0()
-                    .px(px(5.0))
-                    .rounded(px(4.0))
-                    .bg(palette.row_hover)
-                    .text_size(ui_px(10.0))
-                    .text_color(palette.text_muted)
-                    .child("Cached"),
-            )
-        })
-}
 
 pub(super) fn parent_trunk_tail(trunk_x: f32, start_y: f32, palette: SagePalette) -> AnyElement {
     let color = connector_color(palette);

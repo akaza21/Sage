@@ -264,7 +264,7 @@ impl WorkbenchState {
         let p = hosts::InitialPrefs::load(&runtime);
         let mut this = Self {
             hosts: HostRegistryState::load(&runtime),
-            async_refresh: async_refresh::AsyncRefreshState::for_runtime(&runtime),
+            async_refresh: async_refresh::AsyncRefreshState::default(),
             surface_prefs: p.surface_prefs,
             transcript_display: p.transcript_display,
             editor_settings: p.editor_settings,

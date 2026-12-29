@@ -1,93 +1,71 @@
-use sage_core::artifacts::{ArtifactKind, MAX_CONTENT_BYTES, MAX_SUMMARY_BYTES, MAX_TITLE_BYTES};
+use sage_core::artifacts::{
+    ArtifactKind, MAX_ARTIFACT_ID_BYTES, MAX_CONTENT_BYTES, MAX_SUMMARY_BYTES, MAX_TITLE_BYTES,
+    MAX_VERSIONS_PER_ARTIFACT,
+};
 use sage_core::widget_spec::WIDGET_SCHEMA_SUMMARY;
 use serde_json::{Value, json};
 
+pub const ARTIFACT_SERVER_INSTRUCTIONS: &str = "Sage local Artifact tools. Prefer kind 'widget' (native GPUI JSON, <= 128 KiB) for KPI dashboards, charts, sortable tables, tabs, checklists, and composer actions. Use 'mermaid' or 'svg' for architecture, flow, sequence, ER, state, or UI diagrams instead of ASCII/Unicode boxes, and 'markdown', 'csv', 'code', 'image', 'audio', or 'video' for structured deliverables; reserve 'html' for bespoke offline JS/Canvas prototypes using --sage-* CSS tokens (--sage-bg, --sage-surface, --sage-fg, --sage-muted, --sage-border, --sage-accent, --sage-success, --sage-warning, --sage-danger, --sage-chart-1..6, --sage-radius, --sage-font-sans, --sage-font-mono). Always supply a stable kebab-case artifact_id (e.g. 'auth-flow', 'q4-dashboard') and update existing artifacts in place with sage_patch_artifact (prefer edits: [{find, replace}]) or sage_update_artifact (passing resolved_annotation_ids). Call sage_list_artifacts / sage_read_artifact to inspect IDs and user annotations.";
+
 pub fn artifact_mcp_tools() -> Vec<Value> {
     let text = |description: &str| json!({"type": "string", "description": description});
-    let id = text("Artifact id.");
-    let title = text(&format!("Title (max {MAX_TITLE_BYTES} B)."));
-    let summary = text(&format!("Summary (max {MAX_SUMMARY_BYTES} B)."));
-    let content = text(&format!(
-        "UTF-8 body (max {MAX_CONTENT_BYTES} B). {WIDGET_SCHEMA_SUMMARY}"
+    let existing_id = text("Existing artifact id.");
+    let id_alias = text("Alias for artifact_id.");
+    let title = text(&format!("Artifact title (max {MAX_TITLE_BYTES} B)."));
+    let summary = text(&format!(
+        "Optional 1-line summary (max {MAX_SUMMARY_BYTES} B)."
     ));
-    let resolved = json!({
+    let content = text(&format!(
+        "UTF-8 artifact payload (max {MAX_CONTENT_BYTES} B). {WIDGET_SCHEMA_SUMMARY}"
+    ));
+    let resolved = json!({"type": "array", "items": {"type": "string"}, "description": "Optional user annotation ids addressed by this revision."});
+    let edits = json!({
         "type": "array",
-        "items": { "type": "string" },
-        "description": "Annotation ids to resolve."
+        "description": "Ordered exact find+replace hunks applied sequentially.",
+        "items": {"type": "object", "required": ["find", "replace"], "additionalProperties": false, "properties": {"find": text("Exact text to replace."), "replace": text("Replacement text.")}}
     });
     let writes = json!({"destructiveHint": false, "openWorldHint": false});
     let reads = json!({"readOnlyHint": true, "destructiveHint": false, "openWorldHint": false});
+    let slug_desc = format!(
+        "Stable kebab-case slug id (1..={MAX_ARTIFACT_ID_BYTES} alnum/'-'/'_', e.g. 'auth-flow'); reusing same id + kind creates vN+1."
+    );
+    let kind_prop = json!({"type": "string", "enum": ArtifactKind::ALL_NAMES, "description": "Use 'widget' for native dashboards/charts/tables/checklists, 'mermaid'/'svg' for diagrams, or 'markdown'/'csv'/'code'/'html'/'image'/'audio'/'video'."});
+    let ver_prop = json!({"type": "integer", "minimum": 1, "maximum": MAX_VERSIONS_PER_ARTIFACT, "description": "Optional historical version (default latest)."});
     vec![
         tool(
             "sage_create_artifact",
-            "Create a rich local Sage artifact (markdown, mermaid, svg, html, csv, code, image, audio, video, widget). Prefer kind 'widget' for native KPI dashboards/charts/tables/checklists and 'mermaid', 'svg', or 'html' for diagrams instead of ASCII text boxes.",
+            "Create or upsert a rich local artifact in Sage's Artifact pane. Prefer kind 'widget' for native KPI dashboards/charts/tables/tabs/checklists and 'mermaid', 'svg', or 'html' for diagrams instead of ASCII boxes. Reusing the same artifact_id and kind creates vN+1.",
             &writes,
-            json!({
-                "id": text("Slug id (1..=64 alnum/'-'/'_'); reusing adds version."),
-                "title": title,
-                "kind": {
-                    "type": "string",
-                    "enum": ArtifactKind::ALL_NAMES,
-                    "description": "Artifact format kind."
-                },
-                "language": text("Optional language tag for code artifacts (e.g. rust, typescript, sql)."),
-                "content": content,
-                "summary": text(&format!("Optional 1-line summary (max {MAX_SUMMARY_BYTES} B).")),
-                "actionable": {
-                    "type": "boolean",
-                    "description": "Show Proceed button for executable plans."
-                },
-                "open": {
-                    "type": "boolean",
-                    "description": "Open in right pane (default true)."
-                }
-            }),
-            &["title", "kind", "content"],
+            json!({"artifact_id": text(&slug_desc), "id": id_alias, "title": title, "kind": kind_prop, "language": text("Optional language tag for code artifacts (e.g. rust, typescript, sql)."), "content": content, "summary": summary, "actionable": {"type": "boolean", "description": "Mark executable plans as actionable."}, "open": {"type": "boolean", "description": "Open artifact in the right pane (default true)."}}),
+            &["artifact_id", "title", "kind", "content"],
         ),
         tool(
             "sage_update_artifact",
-            "Create version v+1 of an artifact, keeping prior versions.",
+            "Publish the next immutable version (vN+1) of an existing chat artifact, preserving all earlier versions.",
             &writes,
-            json!({
-                "id": id,
-                "content": content,
-                "summary": summary,
-                "title": title,
-                "resolvedAnnotationIds": resolved
-            }),
-            &["id", "content"],
+            json!({"artifact_id": existing_id, "id": id_alias, "content": content, "title": title, "summary": summary, "resolved_annotation_ids": resolved}),
+            &["artifact_id", "content"],
         ),
         tool(
             "sage_patch_artifact",
-            "Patch artifact via find+replace and/or append.",
+            "Incrementally patch an existing chat artifact via multi-hunk edits ([{find, replace}]), find+replace, and/or append to produce vN+1.",
             &writes,
-            json!({
-                "id": id,
-                "find": text("Exact text to replace."),
-                "replace": text("Replacement text."),
-                "append": text("Text to append."),
-                "summary": summary,
-                "title": title,
-                "resolvedAnnotationIds": resolved
-            }),
-            &["id"],
-        ),
-        tool(
-            "sage_read_artifact",
-            "Read an artifact version and unresolved annotations.",
-            &reads,
-            json!({
-                "id": id,
-                "version": { "type": "integer", "minimum": 1, "maximum": 20, "description": "Version (default latest)." }
-            }),
-            &["id"],
+            json!({"artifact_id": existing_id, "id": id_alias, "edits": edits, "find": text("Exact text to replace."), "replace": text("Replacement text."), "append": text("Text to append."), "title": title, "summary": summary, "resolved_annotation_ids": resolved}),
+            &["artifact_id"],
         ),
         tool(
             "sage_list_artifacts",
-            "List chat artifacts with versions and unresolved annotation counts.",
+            "List all artifacts in this chat with ids, version numbers, and unresolved user annotation counts.",
             &reads,
             json!({}),
             &[],
+        ),
+        tool(
+            "sage_read_artifact",
+            "Read an artifact's content, version history, and unresolved user highlight annotations.",
+            &reads,
+            json!({"artifact_id": existing_id, "id": id_alias, "version": ver_prop}),
+            &["artifact_id"],
         ),
     ]
 }

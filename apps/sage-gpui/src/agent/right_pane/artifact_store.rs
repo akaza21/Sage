@@ -5,7 +5,7 @@ use gpui::{AppContext as _, Context, Task};
 use crate::state::WorkbenchState;
 
 use super::AgentRightPane;
-use super::artifact_writing::{show_unsaved, unsaved_id};
+use super::artifact_writing::unsaved_id;
 use super::artifacts::ChatArtifact;
 
 #[derive(Default)]
@@ -139,11 +139,11 @@ impl AgentRightPane {
     }
 
     pub(super) fn resolved_artifacts(&self, s: &WorkbenchState) -> Vec<ChatArtifact> {
-        let mut catalog = s.active_chat_artifact_catalog();
-        show_unsaved(&mut catalog, s.unsaved_artifacts(), |id| {
+        let mut catalog = s.active_chat_artifact_catalog_keeping(|id| {
             let chat_id = s.active_chat_id.as_deref().unwrap_or_default();
-            let draft = self.artifact_editor.draft_for(chat_id, id);
-            draft.is_some_and(|draft| draft.has_feedback())
+            self.artifact_editor
+                .draft_for(chat_id, id)
+                .is_some_and(|d| d.has_feedback())
                 || self.artifact_editor.selected_version.is_some()
         });
         let selected = match &self.selected_artifact_id {
@@ -152,15 +152,21 @@ impl AgentRightPane {
         };
         if let Some(version) = self.artifact_editor.selected_version
             && let Some(art) = selected
-            && art.from_db
             && (1..=art.version_count).contains(&version)
-            && let Some((content, summary)) =
-                self.db_artifacts.versions.get(&(art.id.clone(), version))
         {
-            art.markdown.clone_from(content);
-            art.version = version;
-            if summary.is_some() {
-                art.summary.clone_from(summary);
+            if art.from_db {
+                if let Some((content, summary)) =
+                    self.db_artifacts.versions.get(&(art.id.clone(), version))
+                {
+                    art.markdown.clone_from(content);
+                    art.version = version;
+                    if summary.is_some() {
+                        art.summary.clone_from(summary);
+                    }
+                }
+            } else if let Some(content) = art.version_content(version).map(str::to_owned) {
+                art.markdown = content;
+                art.version = version;
             }
         }
         catalog

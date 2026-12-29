@@ -19,6 +19,7 @@ use super::overview_git::OverviewArtifactRow;
 use super::overview_git_model::{OverviewGitModel, overview_git_model_for};
 use super::overview_goal::{OverviewGoalView, extract_overview_goal};
 use super::overview_sections::{OverviewBgTask, OverviewSubagent, collect_bg_tasks};
+use crate::agent::artifact_surface::{ArtifactOrigin, artifact_kind_icon};
 use crate::agent::transcript_format::{
     PlanProceedGate, build_plan_proceed_prompt, should_show_plan_proceed, work_time,
 };
@@ -88,14 +89,34 @@ impl OverviewModel {
         model.changed_count = files.len();
         model.command_count = files.iter().filter(|f| f.by_command).count();
 
+        let pid = snap.active_project.as_ref().map(|p| p.id.as_str());
+        let cid = snap.active_chat_id.as_deref();
+        let notes = snap
+            .overview_artifacts
+            .db
+            .as_ref()
+            .filter(|(p, c, _, _, _)| pid == Some(p.as_str()) && cid == Some(c.as_str()))
+            .map_or(&[][..], |(_, _, _, _, anns)| anns.as_slice());
         let catalog = snap.active_chat_artifact_catalog();
         model.artifact_count = catalog.len();
         model.artifact_rows = catalog
             .into_iter()
             .take(MAX_ARTIFACT_ROWS)
             .map(|a| OverviewArtifactRow {
-                label: format!("{} · {}", a.kind, a.title),
+                icon: artifact_kind_icon(a.kind, &a.lang),
+                workspace_path: match &a.origin {
+                    ArtifactOrigin::WorkspaceFile { resource, .. } => {
+                        Some(resource.relative_path.clone())
+                    }
+                    _ => None,
+                },
+                badge: a.badge_label(),
+                unresolved: notes
+                    .iter()
+                    .filter(|n| !n.resolved && n.artifact_id == a.id)
+                    .count(),
                 artifact_id: a.id,
+                title: a.title,
             })
             .collect();
         model.collect_usage(snap);
