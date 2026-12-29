@@ -12,7 +12,7 @@ use sage_core::time::now_millis;
 use sage_workbench_store::{PullRequestRecord, SettingsStore};
 
 use crate::{
-    Inner, RepoStateEvent, RepoStateService,
+    BranchPullRequestTotal, Inner, RepoStateEvent, RepoStateService,
     forge::{ForgeStatus, PrKey, parse_pr_url, parse_remote_url},
     pr_refresh,
     prs::{
@@ -248,6 +248,20 @@ impl RepoStateService {
             }
         }
         out
+    }
+
+    pub fn branch_pull_request_totals(&self, project_id: &str) -> Vec<BranchPullRequestTotal> {
+        let state = self.inner().prs.lock();
+        let slots = state.branches.iter();
+        slots
+            .filter(|slot| slot.target.project_id == project_id)
+            .map(|BranchSlot { target, total, .. }| BranchPullRequestTotal {
+                host: target.remote.host.clone(),
+                repo: format!("{}/{}", target.remote.owner, target.remote.repo),
+                branch: target.branch.clone(),
+                total: *total,
+            })
+            .collect()
     }
 
     pub fn is_finding_branch_pull_requests(&self, project_id: &str) -> bool {
