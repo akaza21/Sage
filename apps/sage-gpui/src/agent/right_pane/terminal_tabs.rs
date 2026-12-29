@@ -52,7 +52,7 @@ pub(super) fn render_terminal_tab_pill(
             .update(cx, |dock, cx| dock.close_tab(tab_id, cx));
     });
     let focus = active.then_some(&pane.active_tab_focus);
-    tab_pill_shell(&tag, &label, focus, p)
+    tab_pill_shell(&tag, &label, focus, 0, p)
         .on_drag(DraggedTerminal(tab_id), |_, _, _, cx| cx.new(|_| Empty))
         .on_drop(cx.listener(move |pane, dragged: &DraggedTerminal, _, cx| {
             pane.terminal_dock
