@@ -9,6 +9,7 @@ use sage_acp_store::{
 };
 use sage_domain::repository::FileChange;
 use sage_domain::resource::ResourceRef;
+use sage_ui_model::{TranscriptSubagent, add_older_subagents, transcript_subagents};
 use serde::{Deserialize, Serialize};
 use similar::{ChangeTag, TextDiff};
 
@@ -79,6 +80,20 @@ impl EditedLines {
             }
             !(lines.is_created && lines.is_deleted)
         });
+    }
+}
+
+/// What turns that are no longer loaded did: their edited files and their subagents.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct EarlierWork {
+    pub files: Vec<FileChange>,
+    pub subagents: Vec<TranscriptSubagent>,
+}
+
+impl EarlierWork {
+    pub fn add_subagents(&mut self, items: &[ItemProjection]) {
+        let older = transcript_subagents([items], HashSet::new());
+        add_older_subagents(&mut self.subagents, older);
     }
 }
 

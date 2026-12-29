@@ -3530,9 +3530,14 @@ fn what_a_chat_changed_is_still_shown_after_the_commit(cx: &mut TestAppContext) 
     };
     assert_eq!(
         shown_lines(&mut now),
-        5,
-        "Git shows all that is not committed"
+        6,
+        "a turn that changed a new file shows its own lines"
     );
+    let project = now.state.read_with(now.cx, |s, _| s.projects[0].id.clone());
+    let git = rt.git_file_diff(&project, &file);
+    let (diff, _) = rt.chat_diff(&project, &(chat.clone(), None), &file, git);
+    let lines = diff.unwrap().hunks.remove(0).lines.len();
+    assert_eq!(lines, 5, "Git shows all that is not committed");
     git_in(&repo, &["add", "."]);
     git_in(&repo, &["commit", "-q", "-m", "Fix the login"]);
     assert_eq!(
@@ -3552,7 +3557,6 @@ fn what_a_chat_changed_is_still_shown_after_the_commit(cx: &mut TestAppContext) 
     write(9);
     assert_eq!(shown_lines(&mut now), 6);
 
-    let project = now.state.read_with(now.cx, |s, _| s.projects[0].id.clone());
     let new_lines = |text: &str| {
         std::fs::write(repo.join("src/login.rs"), text).unwrap();
         let git = rt.git_file_diff(&project, &file);

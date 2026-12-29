@@ -11,8 +11,8 @@ use sage_acp_protocol::intent::session_event::SessionActivityState;
 use sage_acp_store::{ItemContent, PlanEntry, PlanEntryState};
 use sage_domain::harness::HarnessBrand;
 use sage_ui_model::{
-    HarnessMark, IdentitySource, SubagentIdentity, SubagentOrigin, SubagentUiState, is_user_prompt,
-    transcript_subagents,
+    HarnessMark, IdentitySource, SubagentIdentity, SubagentOrigin, SubagentUiState,
+    TranscriptSubagent, add_older_subagents, is_user_prompt, transcript_subagents,
 };
 
 use super::overview_git::OverviewArtifactRow;
@@ -253,7 +253,14 @@ fn collect_subagents(snap: &WorkbenchState, chat: &LoadedChat) -> Vec<OverviewSu
     }
 
     let turns = chat.page.turns.as_slice().iter();
-    for native in transcript_subagents(turns.map(|turn| turn.items.as_slice()), seen) {
+    let is_new = |older: &TranscriptSubagent| {
+        (older.child_thread_id.as_ref()).is_none_or(|child| !seen.contains(child))
+    };
+    let earlier = snap.earlier_subagents(parent_cid).filter(is_new);
+    let items = turns.map(|turn| turn.items.as_slice());
+    let mut natives = transcript_subagents(items, seen.clone());
+    add_older_subagents(&mut natives, earlier);
+    for native in natives {
         let identity = match native.origin {
             SubagentOrigin::SageRun => SubagentIdentity {
                 harness_id: None,

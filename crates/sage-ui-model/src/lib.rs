@@ -31,7 +31,7 @@ pub use subagent_identity::{
     SubagentOrigin, SubagentUiState, resolve_native_identity, resolve_sagerun_identity,
 };
 pub use transcript_subagents::{
-    TranscriptSubagent, resolve_subagent_child_binding, transcript_subagents,
+    TranscriptSubagent, add_older_subagents, resolve_subagent_child_binding, transcript_subagents,
 };
 pub use workbench_split::{
     AgentChatSplitIntent, AgentChatSplitTransition, normalize_agent_chat_split,

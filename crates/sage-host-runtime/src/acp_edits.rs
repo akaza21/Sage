@@ -14,6 +14,7 @@ use sage_core::error::{AppError, AppResult};
 use sage_domain::editor::{DiffHunk, DiffLine, FileDiff};
 use sage_domain::resource::ResourceRef;
 use sage_git::file_history::files_committed_since;
+use sage_host_protocol::rpc::GitShows;
 use similar::TextDiff;
 
 use crate::acp_ops::{ChatTurn, diff_line};
@@ -81,8 +82,15 @@ fn found_in(file: &[&str], mut hunk: DiffHunk) -> Option<DiffHunk> {
     Some(hunk)
 }
 
-pub fn has_changes(git: &AppResult<FileDiff>) -> bool {
-    matches!(git, Ok(diff) if diff.binary || !diff.hunks.is_empty())
+pub fn git_shows(git: &AppResult<FileDiff>) -> GitShows {
+    let is_added = |hunk: &DiffHunk| hunk.lines.iter().all(|line| line.old_line.is_none());
+    match git {
+        Ok(diff) if diff.binary => GitShows::Changes,
+        Ok(diff) if diff.hunks.is_empty() => GitShows::Nothing,
+        Ok(diff) if diff.hunks.iter().all(is_added) => GitShows::NewFile,
+        Ok(_) => GitShows::Changes,
+        Err(_) => GitShows::Nothing,
+    }
 }
 
 impl LocalHostEngine {
@@ -107,7 +115,7 @@ impl LocalHostEngine {
         resource: &ResourceRef,
         git: AppResult<FileDiff>,
     ) -> (AppResult<FileDiff>, bool) {
-        match self.saved_chat_diff(project_id, turn, resource, has_changes(&git)) {
+        match self.saved_chat_diff(project_id, turn, resource, git_shows(&git)) {
             Ok(Some(diff)) => (Ok(diff), true),
             Ok(None) => (git, false),
             Err(error) => {
@@ -122,7 +130,7 @@ impl LocalHostEngine {
         project_id: &str,
         (chat_id, turn_id): &ChatTurn,
         resource: &ResourceRef,
-        has_git_diff: bool,
+        git: GitShows,
     ) -> AppResult<Option<FileDiff>> {
         let read = || -> AppResult<Vec<SavedEdit>> {
             let (root_id, path) = (&resource.root_id, &resource.relative_path);
@@ -135,7 +143,12 @@ impl LocalHostEngine {
                 turn_id.as_deref(),
             )
             .map_err(|err| AppError::InvalidRequest(format!("file edits: {err}")))?;
-            if let Some(first) = edits.first().filter(|_| has_git_diff) {
+            let is_git_right = |first: &&SavedEdit| match git {
+                GitShows::Nothing => false,
+                GitShows::Changes => true,
+                GitShows::NewFile => turn_id.is_none() || first.old_text.is_empty(),
+            };
+            if let Some(first) = edits.first().filter(is_git_right) {
                 let workspace = self.workspace_for_root(project_id, root_id)?;
                 let since = first.edited_at / 1000;
                 let on_any_branch = ["HEAD", "--branches", "--", path];

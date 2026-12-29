@@ -65,7 +65,7 @@ impl IdentitySource {
 }
 
 /// Whether a subagent is a harness-native helper or a Sage-orchestrated cross-harness child chat.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SubagentOrigin {
     Native,
     SageRun,
@@ -73,7 +73,7 @@ pub enum SubagentOrigin {
 
 /// Unified UI lifecycle chip state for both Sage-run (9 durable states) and native subagents.
 /// Unknown native state strings map to `Unknown`, never `Completed`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SubagentUiState {
     Queued,
     Starting,
