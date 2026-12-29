@@ -4,72 +4,118 @@ use gpui::{
     AnyElement, Corners, Div, FontWeight, Hsla, SharedString, div, prelude::*, px, rgb,
     transparent_black,
 };
+use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::chart::{AreaChart, BarChart, LineChart, PieChart};
-use gpui_component::{IconName, h_flex, v_flex};
+use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 use sage_core::widget_spec::{
-    ChartKind, ChartPoint, ChartSeries, DEFAULT_CHART_HEIGHT_PX, WidgetTone,
+    BarMode, ChartKind, ChartPoint, ChartSeries, DEFAULT_CHART_HEIGHT_PX, WidgetTone,
 };
 
-use super::nodes::Painter;
+use super::export::export_chart_png;
+use super::grouped_bar::{GroupedBarPlot, MultiBarGroup};
+use super::nodes::{ChartSpecRef, Painter};
+use super::state::format_compact_number;
 use crate::ui::{tinted_icon, words};
 
 type Legend = Vec<(Hsla, String)>;
 
-struct Bar {
-    band: String,
+struct SingleBar {
     point: ChartPoint,
-    series: String,
     color: Hsla,
 }
 
 impl Painter<'_> {
-    pub(super) fn chart(
-        &self,
-        kind: ChartKind,
-        title: Option<&str>,
-        height: Option<u16>,
-        series: &[ChartSeries],
-        shows_legend: bool,
-        path: &str,
-    ) -> AnyElement {
+    pub(super) fn chart(&self, cfg: ChartSpecRef<'_>, path: &str) -> AnyElement {
         let key = format!("{}-{path}", self.artifact_id);
-        let title = title.map(|title| self.title(12.5, title));
-        let filled = series.iter().filter(|series| !series.data.is_empty());
-        let filled: Vec<_> = filled
-            .enumerate()
-            .map(|(place, series)| (series, self.series_color(series, place)))
-            .collect();
-        let legend = filled
+        let filtered = self.local.read(self.cx).filter_series(
+            cfg.series,
+            cfg.filter_key,
+            cfg.toggle_series_key,
+            cfg.scale_key,
+            cfg.min_value_key,
+        );
+        let filled: Vec<(&ChartSeries, Hsla)> = filtered
             .iter()
-            .map(|(series, color)| (*color, series.name.clone()));
-        let legend: Legend = legend.collect();
-        let (plot, legend) = match (kind, filled.as_slice()) {
-            (_, []) => {
-                return self.empty_chart(title, "No data points to display.", &key);
-            }
-            (ChartKind::Bar, _) => (self.bars(&filled, &key), legend),
+            .filter(|s| !s.data.is_empty())
+            .enumerate()
+            .map(|(place, s)| (s, self.series_color(s, place)))
+            .collect();
+        let legend: Legend = filled
+            .iter()
+            .map(|(s, color)| (*color, s.name.clone()))
+            .collect();
+        let inner_radius = cfg.inner_radius.unwrap_or(0.52).clamp(0.0, 0.85);
+        let title_text = cfg.title.unwrap_or("Chart");
+        let empty = |reason| self.empty_chart(cfg.title.map(|t| self.title(12.5, t)), reason, &key);
+        let (plot, legend) = match (cfg.kind, filled.as_slice()) {
+            (_, []) => return empty("No data points to display."),
+            (ChartKind::Bar, [(series, color)]) => (self.single_bars(series, *color, &key), legend),
+            (ChartKind::Bar, _) => (self.multi_bars(&filled, cfg.bar_mode, &key), legend),
             (ChartKind::Line, [(series, color)]) => (line(series, *color, &key), legend),
-            (ChartKind::Line | ChartKind::Area, _) => {
-                (self.areas(kind == ChartKind::Area, &filled, &key), legend)
-            }
-            (ChartKind::Pie, [(series, _), ..]) => match self.pie(series, &key) {
-                Some(pie) => pie,
-                None => {
-                    let reason = "Pie chart requires at least one positive value.";
-                    return self.empty_chart(title, reason, &key);
+            (ChartKind::Line | ChartKind::Area, _) => (
+                self.areas(cfg.kind == ChartKind::Area, &filled, &key),
+                legend,
+            ),
+            (ChartKind::Pie, [(series, _), ..]) => {
+                match self.pie(series, inner_radius, cfg.center_label, &key) {
+                    Some(pie) => pie,
+                    None => return empty("Pie chart requires at least one positive value."),
                 }
+            }
+            (ChartKind::Radar, _) => (self.radar(&filled, &key), legend),
+            (ChartKind::Candlestick, [(series, _), ..]) => match self.candlestick(series, &key) {
+                Some(el) => (el, legend),
+                None => return empty("Candlestick chart requires open/high/low/close values."),
+            },
+            (ChartKind::Sankey, [(series, _), ..]) => match self.sankey(series, &key) {
+                Some(el) => (el, Vec::new()),
+                None => return empty("Sankey chart requires links with positive values."),
             },
         };
-        let height = px(f32::from(height.unwrap_or(DEFAULT_CHART_HEIGHT_PX)));
+        let export_series: Vec<(ChartSeries, Hsla)> =
+            filled.iter().map(|(s, c)| ((*s).clone(), *c)).collect();
+        let export_title = title_text.to_owned();
+        let (kind, bar_mode, state, p) = (cfg.kind, cfg.bar_mode, self.state.clone(), self.p);
+        let export_btn = Button::new(SharedString::from(format!("widget-chart-png-{key}")))
+            .xsmall()
+            .ghost()
+            .label("PNG")
+            .tooltip("Export chart as PNG")
+            .on_click(move |_, window, cx| {
+                export_chart_png(
+                    kind,
+                    bar_mode,
+                    inner_radius,
+                    &export_title,
+                    export_series.clone(),
+                    p,
+                    state.clone(),
+                    window,
+                    cx,
+                );
+            });
+        let header = h_flex()
+            .w_full()
+            .min_w_0()
+            .justify_between()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .children(cfg.title.map(|t| self.title(12.5, t).truncate())),
+            )
+            .child(export_btn);
+        let height = px(f32::from(cfg.height.unwrap_or(DEFAULT_CHART_HEIGHT_PX)));
         let id = format!("widget-chart-{key}");
         self.panel()
             .id(SharedString::from(id.clone()))
             .debug_selector(move || id)
             .p(px(12.0))
             .gap(px(8.0))
-            .children(title.map(Styled::truncate))
+            .child(header)
             .child(div().w_full().min_w_0().h(height).child(plot))
-            .when(shows_legend, |chart| {
+            .when(cfg.shows_legend && !legend.is_empty(), |chart| {
                 let entries = legend.into_iter().map(|(color, name)| {
                     let name = words(11.0, self.p.text_secondary, name);
                     h_flex().gap(px(5.0)).child(swatch(color)).child(name)
@@ -87,7 +133,7 @@ impl Painter<'_> {
             .into_any_element()
     }
 
-    fn palette_color(&self, place: usize) -> Hsla {
+    pub(super) fn palette_color(&self, place: usize) -> Hsla {
         let p = &self.p;
         let (sky, last) = if p.is_dark {
             (rgb(0x38bdf8), rgb(0x94a3b8).into())
@@ -112,51 +158,52 @@ impl Painter<'_> {
         tone.map_or_else(|| self.palette_color(place), |tone| self.tone_color(tone))
     }
 
-    fn bars(&self, filled: &[(&ChartSeries, Hsla)], key: &str) -> AnyElement {
-        let is_grouped = filled.len() > 1;
-        let bars = filled.iter().flat_map(|(series, color)| {
-            series.data.iter().map(move |point| Bar {
-                band: if is_grouped {
-                    format!("{} · {}", point.label, series.name)
-                } else {
-                    point.label.clone()
-                },
-                point: point.clone(),
-                series: series.name.clone(),
-                color: *color,
+    fn single_bars(&self, series: &ChartSeries, base_color: Hsla, key: &str) -> AnyElement {
+        let bars: Vec<SingleBar> = series
+            .data
+            .iter()
+            .map(|pt| {
+                let color = pt
+                    .tone
+                    .filter(|t| *t != WidgetTone::Neutral)
+                    .map_or(base_color, |t| self.tone_color(t));
+                SingleBar {
+                    point: pt.clone(),
+                    color,
+                }
             })
-        });
-        let chart = BarChart::new(bars)
+            .collect();
+        BarChart::new(bars)
             .id(SharedString::from(format!("widget-bar-{key}")))
-            .band(|bar| bar.band.clone())
+            .band(|bar| bar.point.label.clone())
             .value(|bar| bar.point.value)
             .fill(|bar, _, _, _| bar.color)
-            .name(filled[0].0.name.clone())
+            .name(series.name.clone())
             .value_axis(true)
             .grid(true)
             .corner_radii(Corners::all(px(3.0)))
-            .appear(false);
-        if !is_grouped {
-            return chart.into_any_element();
-        }
-        let (strong, muted) = (self.p.text_primary, self.p.text_muted);
-        chart
-            .tooltip_content(move |bar, _, _| {
-                let bold = |text| words(11.0, strong, text).font_weight(FontWeight::SEMIBOLD);
-                let series = words(11.0, muted, bar.series.clone());
-                let series = h_flex().gap(px(5.0)).child(swatch(bar.color)).child(series);
-                v_flex()
-                    .gap(px(4.0))
-                    .child(bold(bar.point.label.clone()))
-                    .child(
-                        h_flex()
-                            .justify_between()
-                            .gap(px(10.0))
-                            .child(series)
-                            .child(bold(bar.point.value.to_string())),
-                    )
-            })
+            .appear(false)
             .into_any_element()
+    }
+
+    fn multi_bars(&self, filled: &[(&ChartSeries, Hsla)], mode: BarMode, key: &str) -> AnyElement {
+        let groups: Vec<MultiBarGroup> = rows_by_label(filled)
+            .into_iter()
+            .map(|(label, values)| MultiBarGroup {
+                label: label.into(),
+                values,
+            })
+            .collect();
+        let names = filled.iter().map(|(s, _)| s.name.clone().into()).collect();
+        let colors = filled.iter().map(|(_, c)| *c).collect();
+        GroupedBarPlot::new(
+            SharedString::from(format!("widget-gbar-{key}")),
+            groups,
+            names,
+            colors,
+            mode,
+        )
+        .into_any_element()
     }
 
     fn areas(&self, is_filled: bool, filled: &[(&ChartSeries, Hsla)], key: &str) -> AnyElement {
@@ -167,8 +214,9 @@ impl Painter<'_> {
             .grid(true)
             .appear(false);
         let shade = if self.p.is_dark { 0.24 } else { 0.18 };
-        let series = filled.iter().enumerate();
-        series
+        filled
+            .iter()
+            .enumerate()
             .fold(chart, |chart, (place, (series, color))| {
                 let fill = if is_filled {
                     color.opacity(shade)
@@ -185,29 +233,54 @@ impl Painter<'_> {
             .into_any_element()
     }
 
-    fn pie(&self, series: &ChartSeries, key: &str) -> Option<(AnyElement, Legend)> {
-        let positive = series.data.iter().filter(|point| point.value > 0.0);
-        let slices: Vec<_> = positive
+    fn pie(
+        &self,
+        series: &ChartSeries,
+        inner_radius: f32,
+        center_label: Option<&str>,
+        key: &str,
+    ) -> Option<(AnyElement, Legend)> {
+        let slices: Vec<_> = series
+            .data
+            .iter()
+            .filter(|point| point.value > 0.0)
             .enumerate()
             .map(|(place, point)| (point.clone(), self.palette_color(place)))
             .collect();
         let total: f64 = slices.iter().map(|(point, _)| point.value).sum();
-        let legend = slices.iter().map(|(point, color)| {
-            let share = point.value / total * 100.0;
-            (*color, format!("{} ({share:.1}%)", point.label))
-        });
-        let legend = legend.collect();
-        (!slices.is_empty()).then(|| {
-            let pie = PieChart::new(slices)
-                .id(SharedString::from(format!("widget-pie-{key}")))
-                .value(|(point, _)| point.value as f32)
-                .color(|(_, color)| *color)
-                .inner_radius_ratio(0.52)
-                .pad_angle(0.03)
-                .tooltip_name(|(point, _)| point.label.clone().into())
-                .appear(false);
-            (pie.into_any_element(), legend)
-        })
+        if slices.is_empty() || total <= 0.0 {
+            return None;
+        }
+        let legend = slices
+            .iter()
+            .map(|(point, color)| {
+                let share = point.value / total * 100.0;
+                (*color, format!("{} ({share:.1}%)", point.label))
+            })
+            .collect();
+        let pie = PieChart::new(slices)
+            .id(SharedString::from(format!("widget-pie-{key}")))
+            .value(|(point, _)| point.value as f32)
+            .color(|(_, color)| *color)
+            .inner_radius_ratio(inner_radius)
+            .pad_angle(if inner_radius > 0.05 { 0.03 } else { 0.015 })
+            .tooltip_name(|(point, _)| point.label.clone().into())
+            .appear(false);
+        if inner_radius < 0.38 || center_label.is_none() {
+            return Some((pie.into_any_element(), legend));
+        }
+        let sub = center_label.unwrap_or("Total").to_owned();
+        let total_str = format_compact_number(total, Some(1));
+        let wrapped = div().relative().size_full().child(pie).child(
+            v_flex()
+                .absolute()
+                .inset_0()
+                .items_center()
+                .justify_center()
+                .child(words(15.0, self.p.text_primary, total_str).font_weight(FontWeight::BOLD))
+                .child(words(10.5, self.p.text_muted, sub)),
+        );
+        Some((wrapped.into_any_element(), legend))
     }
 
     fn empty_chart(&self, title: Option<Div>, reason: &'static str, key: &str) -> AnyElement {
@@ -247,7 +320,7 @@ fn swatch(color: Hsla) -> Div {
     div().size(px(8.0)).rounded(px(2.0)).bg(color)
 }
 
-fn rows_by_label(filled: &[(&ChartSeries, Hsla)]) -> Vec<(String, Vec<f64>)> {
+pub(super) fn rows_by_label(filled: &[(&ChartSeries, Hsla)]) -> Vec<(String, Vec<f64>)> {
     let mut rows: Vec<(String, Vec<f64>)> = Vec::new();
     let mut places = HashMap::new();
     for (column, (series, _)) in filled.iter().enumerate() {

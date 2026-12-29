@@ -154,19 +154,18 @@ pub(super) fn render_artifacts(
             with_selection_layer(pane, sel, active_version, page.into_any_element(), p, cx)
         }
         ArtifactViewMode::Preview => render_preview_mode(pane, sel, active_version, current, p, cx),
-        ArtifactViewMode::Code => render_code_mode(pane, current, is_dirty, comments, p, cx),
+        ArtifactViewMode::Code => render_code_mode(pane, sel, current, is_dirty, comments, p, cx),
         ArtifactViewMode::Diff => {
-            render_diff_mode(pane, original, current, is_dirty, comments, p, cx)
+            render_diff_mode(pane, sel, original, current, is_dirty, comments, p, cx)
         }
     };
     let comments_drawer = pane.artifact_editor.comments_open.then(|| {
-        let empty_hint = if matches!(
-            viewer_kind,
-            ArtifactViewerKind::Markdown | ArtifactViewerKind::Html
-        ) {
-            SELECT_TEXT_COMMENT_HINT
-        } else {
-            "Use Code \u{2192} Line comments to comment on specific lines."
+        let empty_hint = match viewer_kind {
+            ArtifactViewerKind::Markdown | ArtifactViewerKind::Html => SELECT_TEXT_COMMENT_HINT,
+            ArtifactViewerKind::Mermaid | ArtifactViewerKind::Svg => {
+                "Click Annotate (or right-click any node) to comment on diagram nodes."
+            }
+            _ => "Use Code \u{2192} Line comments to comment on specific lines.",
         };
         let send_label = header.send_label.as_deref();
         let notes = pane.render_comments_drawer(sel, empty_hint, send_label, p, cx);
@@ -253,14 +252,25 @@ fn render_preview_mode(
         });
     });
     let is_unsaved = matches!(sel.origin, ArtifactOrigin::Writing { .. });
-    let body = if is_unsaved && sel.kind != "Markdown" {
+    let body = if is_unsaved && sel.kind == "Widget" {
+        crate::widgets::render_streaming_widget_artifact(&sel.id, current, pane.state.clone(), p)
+    } else if is_unsaved && sel.kind != "Markdown" {
         render_unsaved_text(pane, sel, p)
     } else {
+        let viewer_kind = resolve_viewer_kind(sel.kind, sel.lang.as_str());
+        let node_hooks = matches!(
+            viewer_kind,
+            ArtifactViewerKind::Mermaid | ArtifactViewerKind::Svg
+        )
+        .then(|| pane.diagram_node_hooks(sel, active_version, cx));
         render_artifact_body(
             sel,
             &pane.reading.text_id,
             current,
             pane.artifact_annotation_marks(&sel.id, cx),
+            pane.reading.scroll.clone(),
+            pane.reading.toc_jump.clone(),
+            node_hooks,
             pane.state.clone(),
             on_selection.clone(),
             p,
@@ -313,6 +323,7 @@ fn render_reading(
 
 fn render_code_mode(
     pane: &AgentRightPane,
+    sel: &ChatArtifact,
     current: &str,
     is_dirty: bool,
     comments: &[ArtifactComment],
@@ -327,6 +338,7 @@ fn render_code_mode(
         ("Source", p.text_muted)
     };
     let toggle_btn = Button::new("rp-art-code-gutter-toggle")
+        .debug_selector(|| "rp-art-code-gutter-toggle".into())
         .xsmall()
         .ghost()
         .icon(AssetIcon::MessageSquare)
@@ -357,7 +369,7 @@ fn render_code_mode(
         )
         .child(stats);
     let body = if gutter_open {
-        render_code_comment_gutter(pane, current, comments, p, cx)
+        render_code_comment_gutter(pane, sel, current, comments, p, cx)
     } else {
         let ta = Textarea::new(&pane.artifact_editor.editor_input)
             .h(relative(1.0))

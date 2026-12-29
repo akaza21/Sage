@@ -20,6 +20,7 @@ const SUBGRAPH_LOD_MIN_SCREEN: (f32, f32) = (72.0, 36.0);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct DiagramHitBox {
+    pub node_id: String,
     pub rect: Rect,
     pub title: String,
     pub parent_subgraph: Option<String>,
@@ -55,12 +56,13 @@ fn center((x, y, w, h): Rect) -> (f32, f32) {
 impl DiagramHitIndex {
     pub fn estimated_bytes(&self) -> usize {
         let parents = self.boxes.iter().flat_map(|part| &part.parent_subgraph);
+        let ids = self.boxes.iter().map(|part| &part.node_id);
         let titles = self.boxes.iter().map(|part| &part.title);
         let labels = self.subgraphs.iter().map(|(_, label)| label);
         std::mem::size_of::<Self>()
             + self.boxes.capacity() * std::mem::size_of::<DiagramHitBox>()
             + self.subgraphs.capacity() * std::mem::size_of::<(Rect, String)>()
-            + (titles.chain(parents).chain(labels))
+            + (titles.chain(ids).chain(parents).chain(labels))
                 .map(String::len)
                 .sum::<usize>()
     }
@@ -162,28 +164,35 @@ pub(super) fn build_hit_index(layout: &Layout, svg: &str) -> Option<Arc<DiagramH
     subgraphs.truncate(MAX_SUBGRAPH_LOD_BADGES);
 
     let mut boxes = Vec::new();
-    let mut add = |rect: Rect, title: String, parent: Option<String>, kind| {
-        let is_subgraph = kind == HitBoxKind::Subgraph;
-        let cap = if is_subgraph {
-            MAX_HIT_BOXES
-        } else {
-            MAX_HIT_BOXES - subgraphs.len()
+    let mut add =
+        |node_id: Option<&str>, rect: Rect, title: String, parent: Option<String>, kind| {
+            let is_subgraph = kind == HitBoxKind::Subgraph;
+            let cap = if is_subgraph {
+                MAX_HIT_BOXES
+            } else {
+                MAX_HIT_BOXES - subgraphs.len()
+            };
+            if boxes.len() >= cap || !is_drawn(rect) || title.is_empty() {
+                return;
+            }
+            let min_area = if is_subgraph { area(rect) + 1.0 } else { 0.0 };
+            let around = every_subgraph
+                .iter()
+                .filter(|(outer, _)| contains(*outer, center(rect)) && area(*outer) > min_area);
+            let nearest = around.min_by(|a, b| area(a.0).total_cmp(&area(b.0)));
+            let resolved_id = node_id
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| slug_node_id(&title, boxes.len()));
+            boxes.push(DiagramHitBox {
+                node_id: resolved_id,
+                rect,
+                title,
+                parent_subgraph: parent.or_else(|| nearest.map(|(_, label)| label.clone())),
+                kind,
+            });
         };
-        if boxes.len() >= cap || !is_drawn(rect) || title.is_empty() {
-            return;
-        }
-        let min_area = if is_subgraph { area(rect) + 1.0 } else { 0.0 };
-        let around = every_subgraph
-            .iter()
-            .filter(|(outer, _)| contains(*outer, center(rect)) && area(*outer) > min_area);
-        let nearest = around.min_by(|a, b| area(a.0).total_cmp(&area(b.0)));
-        boxes.push(DiagramHitBox {
-            rect,
-            title,
-            parent_subgraph: parent.or_else(|| nearest.map(|(_, label)| label.clone())),
-            kind,
-        });
-    };
     for (id, node) in layout.nodes.iter().filter(|(_, node)| !node.hidden) {
         let owners = layout.subgraphs.iter().enumerate().filter_map(|(at, sub)| {
             let label = first_line(&sub.label_block.lines, &sub.label);
@@ -193,10 +202,16 @@ pub(super) fn build_hit_index(layout: &Layout, svg: &str) -> Option<Arc<DiagramH
         let owner = owners.min_by_key(|(size, at, _)| (*size, *at));
         let rect = (node.x, node.y, node.width, node.height);
         let owner = owner.map(|(.., label)| label);
-        add(rect, joined(&node.label.lines), owner, HitBoxKind::Node);
+        add(
+            Some(id.as_str()),
+            rect,
+            joined(&node.label.lines),
+            owner,
+            HitBoxKind::Node,
+        );
     }
     push_diagram_boxes(&layout.diagram, &mut |rect, title, kind| {
-        add(rect, title, None, kind);
+        add(None, rect, title, None, kind);
     });
     for (label, at) in layout.edges.iter().flat_map(edge_labels) {
         let size = (
@@ -204,10 +219,16 @@ pub(super) fn build_hit_index(layout: &Layout, svg: &str) -> Option<Arc<DiagramH
             (label.height + 8.0).max(16.0),
         );
         let rect = around(at, size.0, size.1);
-        add(rect, joined(&label.lines), None, HitBoxKind::EdgeLabel);
+        add(
+            None,
+            rect,
+            joined(&label.lines),
+            None,
+            HitBoxKind::EdgeLabel,
+        );
     }
     for (rect, label) in &subgraphs {
-        add(*rect, label.clone(), None, HitBoxKind::Subgraph);
+        add(None, *rect, label.clone(), None, HitBoxKind::Subgraph);
     }
     (!boxes.is_empty()).then(|| {
         Arc::new(DiagramHitIndex {
@@ -216,4 +237,17 @@ pub(super) fn build_hit_index(layout: &Layout, svg: &str) -> Option<Arc<DiagramH
             subgraphs,
         })
     })
+}
+
+fn slug_node_id(title: &str, fallback_idx: usize) -> String {
+    let clean: String = title
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let trimmed = clean.trim_matches('-');
+    if trimmed.is_empty() {
+        format!("node-{fallback_idx}")
+    } else {
+        trimmed.chars().take(48).collect()
+    }
 }

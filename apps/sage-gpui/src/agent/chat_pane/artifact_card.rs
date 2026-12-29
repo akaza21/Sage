@@ -1,6 +1,8 @@
 //! The card of an Artifact in a chat. A click opens the Artifact on the right.
 
 mod model;
+mod preview;
+mod preview_view;
 
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
@@ -21,6 +23,8 @@ pub use self::model::{
     collect_turn_artifact_cards, extract_artifact_card_model, is_artifact_card_item,
     is_hoisted_artifact_card_item, normalize_artifact_kind,
 };
+pub use self::preview::{ArtifactCardPreview, extract_artifact_preview};
+use self::preview_view::render_card_preview;
 use super::ChatPane;
 use super::turn_ctx::TurnRenderCtx;
 use crate::agent::artifact_surface::{artifact_kind_icon, hash_artifact_text};
@@ -48,18 +52,25 @@ fn load_saved_artifacts(
 ) -> Option<SavedArtifacts> {
     let saved = runtime.list_chat_artifacts(project_id, chat_id).ok()?;
     let saved = saved.into_iter().map(|artifact| {
-        let is_html = artifact.kind == ArtifactKind::Html;
-        let read = || {
-            let id = &artifact.id;
-            let read = runtime.read_artifact_with_versions(project_id, chat_id, id, None);
-            Some(hash_artifact_text(&read.ok()?.content))
-        };
+        let kind = normalize_artifact_kind(artifact.kind.as_str());
+        let language = artifact.language.filter(|it| !it.trim().is_empty());
+        let content = runtime
+            .read_artifact_with_versions(project_id, chat_id, &artifact.id, None)
+            .ok()
+            .map(|r| r.content);
+        let html_content_hash = (artifact.kind == ArtifactKind::Html)
+            .then(|| content.as_deref().map(hash_artifact_text))
+            .flatten();
+        let preview = content
+            .as_deref()
+            .and_then(|c| extract_artifact_preview(kind, language.as_deref(), c));
         let meta = ArtifactCardMeta {
-            html_content_hash: is_html.then(read).flatten(),
+            html_content_hash,
+            preview,
             id: artifact.id,
             title: artifact.title,
-            kind: normalize_artifact_kind(artifact.kind.as_str()),
-            language: artifact.language.filter(|it| !it.trim().is_empty()),
+            kind,
+            language,
         };
         (meta.id.clone(), meta)
     });
@@ -172,22 +183,8 @@ fn saved_thumb(model: &ArtifactCardModel, ctx: &TurnRenderCtx<'_>) -> Option<Arc
     })
 }
 
-fn render_card_lead(item_id: &str, model: &ArtifactCardModel, ctx: &TurnRenderCtx<'_>) -> Div {
+fn render_card_icon(model: &ArtifactCardModel, ctx: &TurnRenderCtx<'_>) -> Div {
     let palette = ctx.palette;
-    if let Some(thumb) = saved_thumb(model, ctx) {
-        let selector = format!("artifact-card-thumb-{item_id}");
-        let thumb = img(ImageSource::Render(thumb)).w(px(56.0)).h(px(36.0));
-        return div()
-            .debug_selector(move || selector)
-            .w(px(56.0))
-            .h(px(36.0))
-            .flex_shrink_0()
-            .rounded(px(6.0))
-            .overflow_hidden()
-            .border_1()
-            .border_color(palette.hairline)
-            .child(thumb.object_fit(ObjectFit::Cover));
-    }
     let (tile, color) = match model.status {
         ArtifactCardStatus::Failed => (palette.danger.opacity(0.12), palette.danger),
         ArtifactCardStatus::Stopped => (palette.fill_soft, palette.text_muted),
@@ -195,12 +192,12 @@ fn render_card_lead(item_id: &str, model: &ArtifactCardModel, ctx: &TurnRenderCt
     };
     let icon = artifact_kind_icon(model.kind, model.language.as_deref().unwrap_or(""));
     h_flex()
-        .size(px(32.0))
+        .size(px(30.0))
         .flex_shrink_0()
         .justify_center()
         .rounded(px(8.0))
         .bg(tile)
-        .child(Icon::new(icon).size(px(15.0)).text_color(color))
+        .child(Icon::new(icon).size(px(14.5)).text_color(color))
 }
 
 fn render_card(item_id: &str, model: &ArtifactCardModel, ctx: &TurnRenderCtx<'_>) -> AnyElement {
@@ -221,35 +218,96 @@ fn render_card(item_id: &str, model: &ArtifactCardModel, ctx: &TurnRenderCtx<'_>
         .font_weight(FontWeight::SEMIBOLD)
         .truncate();
     let subtitle = ctx.moving_text(&model.subtitle(), is_live, color);
-    let (hover, hover_border) = (palette.row_hover, palette.accent.opacity(0.6));
-    h_flex()
-        .id(SharedString::from(format!("art-card-{slot_tag}-{item_id}")))
-        .debug_selector(move || selector)
+    let version_pill = model
+        .version
+        .filter(|_| model.status == ArtifactCardStatus::Completed)
+        .map(|v| {
+            words(10.0, palette.accent_text, format!("v{v}"))
+                .px(px(5.0))
+                .py(px(1.0))
+                .rounded(px(4.0))
+                .bg(palette.accent_surface)
+                .font_weight(FontWeight::SEMIBOLD)
+                .flex_shrink_0()
+        });
+    let open_affordance = artifact_id.filter(|_| model.clickable).map(|_| {
+        let open = words(11.5, palette.text_muted, "Open");
+        let arrow = Icon::new(IconName::ChevronRight).size(px(13.0));
+        h_flex()
+            .flex_shrink_0()
+            .gap(px(3.0))
+            .children((!ctx.narrow_pane).then_some(open))
+            .child(arrow.text_color(palette.text_muted))
+    });
+    let header = h_flex()
         .w_full()
-        .max_w(px(420.0))
         .min_w_0()
-        .px(px(10.0))
-        .py(px(8.0))
-        .gap(px(10.0))
-        .rounded(px(12.0))
-        .bg(palette.subcard)
-        .border_1()
-        .border_color(palette.hairline_strong)
-        .child(render_card_lead(item_id, model, ctx))
+        .gap(px(9.0))
+        .child(render_card_icon(model, ctx))
         .child(
             v_flex()
                 .flex_1()
                 .min_w_0()
                 .gap(px(1.0))
-                .child(title)
-                .child(subtitle.text_size(ui_px(11.5)).truncate()),
+                .child(
+                    h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .gap(px(6.0))
+                        .child(title)
+                        .children(version_pill),
+                )
+                .child(subtitle.text_size(ui_px(11.0)).truncate()),
         )
+        .children(open_affordance);
+
+    let html_thumb = (model.status != ArtifactCardStatus::Failed)
+        .then(|| saved_thumb(model, ctx))
+        .flatten()
+        .map(|thumb| {
+            let sel = format!("artifact-card-thumb-{item_id}");
+            div()
+                .debug_selector(move || sel)
+                .w_full()
+                .h(px(104.0))
+                .rounded(px(8.0))
+                .overflow_hidden()
+                .border_1()
+                .border_color(palette.hairline)
+                .child(
+                    img(ImageSource::Render(thumb))
+                        .w_full()
+                        .h(px(104.0))
+                        .object_fit(ObjectFit::Cover),
+                )
+                .into_any_element()
+        });
+    let visual_body = html_thumb.or_else(|| {
+        (model.status != ArtifactCardStatus::Failed)
+            .then(|| model.preview.as_ref())
+            .flatten()
+            .map(|preview| render_card_preview(item_id, preview, ctx))
+    });
+
+    let (hover, hover_border) = (palette.row_hover, palette.accent.opacity(0.6));
+    v_flex()
+        .id(SharedString::from(format!("art-card-{slot_tag}-{item_id}")))
+        .debug_selector(move || selector)
+        .w_full()
+        .max_w(px(460.0))
+        .min_w_0()
+        .p(px(10.0))
+        .gap(px(8.0))
+        .rounded(px(12.0))
+        .bg(palette.subcard)
+        .border_1()
+        .border_color(palette.hairline_strong)
+        .child(header)
+        .children(visual_body)
         .when_some(artifact_id.filter(|_| model.clickable), |card, id| {
             let state = ctx.pane_ref.state.clone();
             let chat = ctx.chat_id.filter(|_| !ctx.read_only).map(str::to_owned);
             let focus = PendingArtifactFocus::Id(id.to_owned());
-            let open = words(11.5, palette.text_muted, "Open");
-            let arrow = Icon::new(IconName::ChevronRight).size(px(13.0));
             card.labeled(format!("Open artifact {}", model.title))
                 .cursor_pointer()
                 .hover(move |card| card.bg(hover).border_color(hover_border))
@@ -260,13 +318,6 @@ fn render_card(item_id: &str, model: &ArtifactCardModel, ctx: &TurnRenderCtx<'_>
                         s.open_chat_artifact_in_right_pane(chat.as_deref(), focus, cx);
                     });
                 })
-                .child(
-                    h_flex()
-                        .flex_shrink_0()
-                        .gap(px(3.0))
-                        .children((!ctx.narrow_pane).then_some(open))
-                        .child(arrow.text_color(palette.text_muted)),
-                )
         })
         .into_any_element()
 }

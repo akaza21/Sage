@@ -1,7 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, Context, Div, Entity, IntoElement, ParentElement, Styled, div, prelude::*, px,
+    AnyElement, Context, Div, Entity, IntoElement, ParentElement, ScrollHandle, SharedString,
+    Styled, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
@@ -13,7 +14,7 @@ use crate::agent::chat_pane::selectable_md::{
 };
 use crate::mermaid::viewers::{ArtifactFile, ArtifactViewerKind};
 use crate::mermaid::{
-    DiagramCanvasOptions, MarkdownSegment, needs_segments, render_diagram_canvas,
+    DiagramCanvasOptions, DiagramNodeHooks, MarkdownSegment, needs_segments, render_diagram_canvas,
     render_diagram_canvas_with_options, split_mermaid_blocks,
 };
 use crate::state::WorkbenchState;
@@ -37,11 +38,15 @@ pub(super) fn resolve_viewer_kind(kind: &str, lang: &str) -> ArtifactViewerKind 
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_artifact_body(
     sel: &ChatArtifact,
     text_id: &str,
     current: &str,
     marks: AnnotationMarks,
+    scroll: ScrollHandle,
+    toc_jump: Option<(SharedString, u64)>,
+    node_hooks: Option<DiagramNodeHooks>,
     state: Entity<WorkbenchState>,
     on_selection: SelectionCaptureCallback,
     p: &SagePalette,
@@ -54,13 +59,16 @@ pub(super) fn render_artifact_body(
         viewer_kind,
         ArtifactViewerKind::Mermaid | ArtifactViewerKind::Svg
     ) {
-        let opts = DiagramCanvasOptions::artifact_pane(
+        let mut opts = DiagramCanvasOptions::artifact_pane(
             format!("rp-art-v-{}", sel.id),
             current,
             viewer_kind == ArtifactViewerKind::Svg,
             &sel.title,
         )
         .with_fill_pane_height();
+        if let Some(hooks) = node_hooks {
+            opts = opts.with_node_annotations(hooks);
+        }
         render_diagram_canvas_with_options(opts, state, p)
     } else if viewer_kind != ArtifactViewerKind::Markdown {
         let file = ArtifactFile {
@@ -73,7 +81,17 @@ pub(super) fn render_artifact_body(
         };
         file.render(viewer_kind)
     } else {
-        render_markdown_artifact_body(sel, text_id, current, marks, state, on_selection, p)
+        render_markdown_artifact_body(
+            sel,
+            text_id,
+            current,
+            marks,
+            scroll,
+            toc_jump,
+            state,
+            on_selection,
+            p,
+        )
     };
     let Some(summary) = sel.summary.as_deref().filter(|s| !s.trim().is_empty()) else {
         return content;
@@ -94,17 +112,22 @@ pub(super) fn render_artifact_body(
         .into_any_element()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_markdown_artifact_body(
     sel: &ChatArtifact,
     id: &str,
     current: &str,
     marks: AnnotationMarks,
+    scroll: ScrollHandle,
+    toc_jump: Option<(SharedString, u64)>,
     state: Entity<WorkbenchState>,
     on_selection: SelectionCaptureCallback,
     p: &SagePalette,
 ) -> AnyElement {
     let text = |id: String, md: String, on_selection, marks| {
         SelectableMarkdown::new(id, md, SelectionScope::ArtifactPane)
+            .reveal_in(scroll.clone())
+            .jump_to_heading(toc_jump.clone())
             .on_selection_change(on_selection)
             .annotation_marks(marks)
     };

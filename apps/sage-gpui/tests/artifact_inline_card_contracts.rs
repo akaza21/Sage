@@ -12,7 +12,8 @@ use sage_acp_store::{ItemContent, TextRole, ToolPresentation};
 use sage_core::artifacts::{ArtifactKind, CreateArtifactInput};
 use sage_domain::chat::{AgentChatSplit, WorkbenchWindowMode};
 use sage_gpui::agent::artifact_card::{
-    ArtifactCardStatus, collect_turn_artifact_cards, extract_artifact_card_model,
+    ArtifactCardPreview, ArtifactCardStatus, collect_turn_artifact_cards,
+    extract_artifact_card_model, extract_artifact_preview,
 };
 use sage_gpui::browser::{MAX_SANDBOX_RETAINED_JPEG_BYTES, retain_sandbox_frame_jpeg};
 use sage_gpui::mermaid::viewers::{
@@ -287,4 +288,55 @@ fn page_thumbnails_stay_small_and_leave_with_their_chat() {
     }
     cache.purge_chat_raw("a");
     assert_eq!(cache.stats(), (3, 3 * 250 * 1024));
+}
+
+#[test]
+fn inline_cards_extract_bounded_visual_previews_across_artifact_kinds() {
+    let widget_json = r#"{"title":"SaaS","root":{"type":"stack","children":[{"type":"kpi","label":"ARR","value":"$2.64M","delta":"+22%"},{"type":"select","bind_key":"r","options":["All","NA"]},{"type":"chart","chart_type":"pie","inner_radius":0.6,"series":[{"name":"Plan","data":[{"label":"Ent","value":300},{"label":"Pro","value":210}]}]}]}}"#;
+    match extract_artifact_preview("Widget", None, widget_json) {
+        Some(ArtifactCardPreview::Widget { kpis, bars, tags }) => {
+            assert_eq!(kpis.len(), 1);
+            assert_eq!(kpis[0].1, "$2.64M");
+            assert_eq!(bars.len(), 2);
+            assert!(tags.iter().any(|t| t == "Donut"));
+            assert!(tags.iter().any(|t| t == "1 filter"));
+        }
+        other => panic!("expected widget preview, got {other:?}"),
+    }
+    match extract_artifact_preview(
+        "CSV",
+        None,
+        "quarter,arr\nQ1,1680000\nQ2,1920000\nQ3,2160000\n",
+    ) {
+        Some(ArtifactCardPreview::Csv {
+            rows,
+            cols,
+            headers,
+            sample_rows,
+        }) => {
+            assert_eq!((rows, cols), (3, 2));
+            assert_eq!(headers, ["quarter", "arr"]);
+            assert_eq!(sample_rows.len(), 2);
+        }
+        other => panic!("expected csv preview, got {other:?}"),
+    }
+    match extract_artifact_preview(
+        "Code",
+        Some("rust"),
+        "fn main() {\n    println!(\"ok\");\n}\n",
+    ) {
+        Some(ArtifactCardPreview::Snippet {
+            lines,
+            meta,
+            is_code,
+        }) => {
+            assert!(is_code && lines.len() == 3);
+            assert_eq!(meta.as_deref(), Some("rust · 3 lines"));
+        }
+        other => panic!("expected code snippet preview, got {other:?}"),
+    }
+    assert!(matches!(
+        extract_artifact_preview("Mermaid", None, "flowchart LR\nA[Data] --> B[Chart]"),
+        Some(ArtifactCardPreview::Diagram { is_svg: false, .. })
+    ));
 }

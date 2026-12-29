@@ -1,10 +1,14 @@
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{AnyElement, App, AppContext as _, Bounds, Context, Entity, Pixels, Task, Window};
 use gpui_component::input::{InputEvent, InputState};
-use sage_core::artifacts::{ArtifactAnnotation, CreateAnnotationInput};
+use sage_core::artifacts::{
+    ArtifactAnnotation, CreateAnnotationInput, StructuredArtifactAnchor, format_node_anchor,
+    parse_structured_anchor,
+};
 use sage_core::time::now_millis;
 
 use crate::agent::chat_pane::add_citation;
@@ -16,6 +20,7 @@ use crate::agent::chat_pane::selectable_md::{
     ActiveSelectionScope, AnnotationMark, SelectionCapture, SelectionScope,
     format_selection_anchor, occurrence_from_anchor,
 };
+use crate::mermaid::{AnnotatedDiagramNode, DiagramNodeAnnotate, DiagramNodeHooks};
 use crate::state::{CitationSource, ComposerCitationMeta, DRAFT_CHAT_KEY};
 use crate::theme::SagePalette;
 
@@ -260,5 +265,100 @@ impl AgentRightPane {
         }
         cx.notify();
         true
+    }
+
+    pub(super) fn diagram_node_hooks(
+        &self,
+        sel: &ChatArtifact,
+        active_version: u32,
+        cx: &Context<Self>,
+    ) -> DiagramNodeHooks {
+        let annotated: Vec<AnnotatedDiagramNode> = self
+            .artifact_annotations
+            .store
+            .open_notes_for(&sel.id)
+            .into_iter()
+            .filter_map(|note| match parse_structured_anchor(&note.anchor) {
+                Some(StructuredArtifactAnchor::Node { node_id }) => Some(AnnotatedDiagramNode {
+                    id: note.id,
+                    node_id,
+                    comment: note.comment,
+                }),
+                _ => None,
+            })
+            .collect();
+        let (ent_add, ent_focus, art) = (
+            cx.entity().downgrade(),
+            cx.entity().downgrade(),
+            sel.clone(),
+        );
+        DiagramNodeHooks {
+            annotated: Arc::new(annotated),
+            on_annotate: Rc::new(move |hit, window, cx| {
+                let _ = ent_add.update(cx, |pane, cx| {
+                    pane.open_diagram_node_comment(hit, &art, active_version, window, cx);
+                });
+            }),
+            on_focus: Rc::new(move |id, _, cx| {
+                let _ = ent_focus.update(cx, |pane, cx| pane.focus_artifact_annotation(&id, cx));
+            }),
+        }
+    }
+
+    pub(super) fn open_diagram_node_comment(
+        &mut self,
+        hit: DiagramNodeAnnotate,
+        art: &ChatArtifact,
+        active_version: u32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.pin_active_artifact(cx);
+        self.clear_artifact_selection(cx);
+        self.artifact_editor.open_menu = None;
+        let (anchor_x, anchor_y) =
+            point_in_pane(hit.position, self.artifact_annotations.preview_bounds.get());
+        let chat_id = self
+            .state
+            .read(cx)
+            .active_chat_id
+            .clone()
+            .unwrap_or_else(|| "draft".to_owned());
+        let quote = if hit.label.trim().is_empty() {
+            hit.node_id.clone()
+        } else {
+            hit.label
+        };
+        let anchor = TextSelectionAnchor {
+            source: SelectionSource::ArtifactPreview,
+            target_id: art.id.clone(),
+            quote,
+            anchor_label: format_node_anchor(&hit.node_id),
+            anchor_x,
+            anchor_y,
+        };
+        let voice_target_id = format!("artifact-{chat_id}-{}", art.id);
+        let (from_db, saving, state) = (art.from_db, cx.entity().downgrade(), self.state.clone());
+        let closing = saving.clone();
+        let callbacks = AnnotationComposerCallbacks {
+            on_save: Rc::new(move |anchor, comment, _, cx| {
+                saving
+                    .update(cx, |pane, cx| {
+                        pane.save_artifact_comment(anchor, comment, active_version, from_db, cx)
+                    })
+                    .unwrap_or(false)
+            }),
+            on_cancel: Rc::new(move |_, cx| {
+                let _ = closing.update(cx, |pane, cx| {
+                    pane.artifact_annotations.composer = None;
+                    cx.notify();
+                });
+            }),
+            on_delete: None,
+        };
+        self.artifact_annotations.composer = Some(cx.new(|cx| {
+            AnnotationComposerView::new(state, voice_target_id, anchor, None, callbacks, window, cx)
+        }));
+        cx.notify();
     }
 }

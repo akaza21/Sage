@@ -14,7 +14,6 @@ use super::artifact_model::{ArtifactOrigin, suggest_artifact_path_for};
 use crate::popover::PopoverDismissRegistry;
 use crate::ui::toast;
 
-pub(super) const MAX_COMMENTS: usize = 32;
 pub(super) const MAX_DRAFTS: usize = 16;
 pub(super) const DRAFT_CAP_ERR: &str =
     "Too many unsent artifact drafts (max 16). Send or reset one first.";
@@ -58,7 +57,6 @@ pub(super) struct ArtifactEditorState {
     pub(super) save_form_open: bool,
     pub(super) pending_overwrite_path: Option<String>,
     pub(super) save_task: Option<Task<()>>,
-    pub(super) next_comment_id: u64,
     pub(super) pending_sync_editor: Option<String>,
     pub(super) pending_sync_save_path: Option<String>,
     pub(super) suppress_editor_sync: bool,

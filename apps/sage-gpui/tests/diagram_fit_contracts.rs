@@ -4,8 +4,8 @@ use std::time::Instant;
 use gpui::{
     AppContext as _, Context, Entity, Image, ImageFormat, ImageSource, IntoElement, Modifiers,
     MouseButton, MouseDownEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render,
-    StyleRefinement, Styled as _, TestAppContext, VisualTestContext, Window, div, point,
-    prelude::FluentBuilder as _, px,
+    ScrollDelta, ScrollEvent, StyleRefinement, Styled as _, TestAppContext, VisualTestContext,
+    Window, div, point, prelude::FluentBuilder as _, px,
 };
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_gpui::mermaid::hit_index::HitBoxKind;
@@ -607,4 +607,13 @@ fn clicks_and_drags_move_the_diagram_as_expected(cx: &mut TestAppContext) {
     let middle = vcx.debug_bounds("pane-stage").unwrap().center();
     assert!((double_click(vcx, middle) - fitted).abs() < px(1.));
     assert!(double_click(vcx, node) > fitted * 1.5);
+    // PR #1355 P3: Ctrl+wheel on right-pane diagram keeps the 180px minimum stage height floor.
+    vcx.simulate_event(ScrollEvent {
+        position: middle,
+        delta: ScrollDelta::Lines(point(0., -3.)),
+        modifiers: Modifiers::control(),
+        ..Default::default()
+    });
+    frames(vcx, 2);
+    assert!(vcx.debug_bounds("pane-stage").unwrap().size.height >= px(180.));
 }

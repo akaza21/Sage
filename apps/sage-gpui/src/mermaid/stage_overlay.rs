@@ -1,11 +1,17 @@
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, BorderStyle, Bounds, Font, FontWeight, Hsla, IntoElement as _, Pixels,
-    Styled as _, TextAlign, TextRun, TruncateFrom, Window, canvas, point, px, quad, size,
+    AnyElement, App, BorderStyle, Bounds, Font, FontWeight, Hsla, InteractiveElement as _,
+    IntoElement as _, MouseMoveEvent, ParentElement as _, Pixels, SharedString,
+    StatefulInteractiveElement as _, Styled as _, TextAlign, TextRun, TruncateFrom, Window, canvas,
+    div, point, prelude::FluentBuilder as _, px, quad, size,
 };
 
-use super::hit_index::DiagramHitIndex;
+use super::hit_index::{DiagramHitIndex, should_show_hover_callout};
+use super::node_annotations::{
+    AnnotatedDiagramNode, DiagramNodeHooks, paint_node_annotation_badges,
+};
+use super::stage_callout::render_hover_callout;
 use super::text_overlay::map_svg_point_to_box;
 use crate::theme::{SagePalette, UI_FONT_FAMILY};
 
@@ -13,9 +19,65 @@ const PILL_H: f32 = 18.0;
 const PILL_PAD_X: f32 = 6.0;
 const PILL_FONT: Pixels = px(10.5);
 
+#[allow(clippy::too_many_arguments)]
+pub(super) fn build_stage_overlays(
+    hits: Option<&Arc<DiagramHitIndex>>,
+    hovered_index: Option<(usize, (f32, f32))>,
+    dragging: bool,
+    fit_mode: bool,
+    annotate_mode: bool,
+    node_hooks: Option<&DiagramNodeHooks>,
+    shown_scale: f32,
+    stage_size: (f32, f32),
+    p: SagePalette,
+) -> (Option<AnyElement>, Option<AnyElement>) {
+    let allow = annotate_mode || should_show_hover_callout(shown_scale);
+    let hover = hovered_index.filter(|_| allow);
+    let hovered = hits
+        .map(Arc::as_ref)
+        .zip(hover)
+        .and_then(|(h, (idx, at))| Some((h.boxes.get(idx)?, at)))
+        .filter(|_| !dragging);
+    let hint = if annotate_mode && node_hooks.is_some() {
+        Some("Click node to annotate")
+    } else if fit_mode {
+        Some("Click to focus 100%")
+    } else {
+        None
+    };
+    let callout = hovered.map(|(part, at)| render_hover_callout(part, at, stage_size, hint, p));
+    let annotated = node_hooks.map(|h| Arc::clone(&h.annotated));
+    let overlay = hits
+        .cloned()
+        .map(|h| render_stage_overlay(h, hover.map(|(i, _)| i), annotated, shown_scale, p));
+    (callout, overlay)
+}
+
+pub(super) fn wrap_stage_controls(
+    id: &str,
+    group: SharedString,
+    fit_mode: bool,
+    controls: AnyElement,
+    on_clear_hover: impl Fn(&MouseMoveEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    div()
+        .id(SharedString::from(format!("{id}-zpill-wrap")))
+        .absolute()
+        .bottom(px(8.0))
+        .right(px(8.0))
+        .shadow_sm()
+        .when(fit_mode, |pill| {
+            pill.opacity(0.68).group_hover(group, |p| p.opacity(1.0))
+        })
+        .on_mouse_move(on_clear_hover)
+        .child(controls)
+        .into_any_element()
+}
+
 pub(super) fn render_stage_overlay(
     hits: Arc<DiagramHitIndex>,
     hovered: Option<usize>,
+    annotated: Option<Arc<Vec<AnnotatedDiagramNode>>>,
     shown_scale: f32,
     p: SagePalette,
 ) -> AnyElement {
@@ -26,6 +88,9 @@ pub(super) fn render_stage_overlay(
                 return;
             }
             paint_subgraph_titles(&hits, image, shown_scale, p, window, cx);
+            if let Some(notes) = annotated.as_deref() {
+                paint_node_annotation_badges(&hits, notes, image, p, window, cx);
+            }
             if let Some(part) = hovered.and_then(|index| hits.boxes.get(index)) {
                 let (x, y, w, h) = part.rect;
                 let from = map_svg_point_to_box((x, y), hits.viewbox, image);

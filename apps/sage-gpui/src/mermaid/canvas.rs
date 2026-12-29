@@ -21,8 +21,10 @@ use super::viewport_pool::{
     ViewportRasterRequest, compute_artifact_stage_plan, release_viewport_raster,
     viewport_raster_for_stage,
 };
-use super::zoom_pan::{artifact_stage_height, right_pane_stage_height};
-use super::zoom_stage::{ZoomStageOptions, ZoomStageState, render_zoom_stage};
+use super::zoom_pan::{
+    ARTIFACT_MIN_STAGE_H, RIGHT_PANE_MIN_STAGE_H, artifact_stage_height, right_pane_stage_height,
+};
+use super::zoom_stage::{ZoomStageOptions, ZoomStageState, render_zoom_stage_full};
 use crate::agent::chat_pane::keep_text_in_place;
 use crate::loading::loading_line;
 use crate::state::WorkbenchState;
@@ -81,6 +83,7 @@ impl RenderOnce for DiagramCanvasView {
             DiagramCanvasState {
                 mode: DiagramMode::Diagram,
                 menu_open: false,
+                annotate_mode: false,
                 bounds: Rc::default(),
                 more_btn_bounds: Rc::default(),
                 was_visible: Rc::default(),
@@ -350,7 +353,23 @@ impl DiagramCard<'_> {
             hit_index: shown.hit_index,
             backdrop: None,
         };
-        render_zoom_stage(options, stage, picture, self.palette, window, cx)
+        let min_h = if opts.fill_pane_height {
+            RIGHT_PANE_MIN_STAGE_H
+        } else {
+            ARTIFACT_MIN_STAGE_H
+        };
+        let annotate_mode = self.canvas.read(cx).annotate_mode;
+        render_zoom_stage_full(
+            options,
+            min_h,
+            opts.node_hooks.clone(),
+            annotate_mode,
+            stage,
+            picture,
+            self.palette,
+            window,
+            cx,
+        )
     }
 }
 

@@ -8,10 +8,12 @@ use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::popover::{closing, popover_menu_row_shell, popover_surface, render_anchored_popover};
 use crate::theme::{SagePalette, ui_px};
-use crate::ui::{MenuRow, toast, words};
+use crate::ui::{MenuRow, words};
 
 use super::AgentRightPane;
-use super::artifact_model::{ArtifactMenuKind, extract_markdown_headings, is_media};
+use super::artifact_model::{
+    ArtifactMenuKind, ArtifactViewMode, extract_markdown_headings, is_media,
+};
 use super::artifact_toolbar::{ArtifactHeader, HeaderTier, artifact_pane_width, header_tier};
 use super::artifacts::ChatArtifact;
 
@@ -216,15 +218,17 @@ fn render_toc_menu(
     let rows = headings.iter().enumerate().map(|(idx, heading)| {
         let indent = f32::from(heading.level.saturating_sub(1)) * 10.0;
         let line = format!("L{}", heading.line);
-        let found = format!("Section {line}: {}", heading.text);
+        let target = heading.text.clone();
         popover_menu_row_shell(("rp-art-toc-item", idx), p)
+            .debug_selector(move || format!("rp-art-toc-item-{idx}"))
             .h_auto()
             .w_full()
             .pl(px(8.0 + indent))
             .py(px(4.0))
             .on_click(cx.listener(move |t, _, _, cx| {
                 t.artifact_editor.open_menu = None;
-                toast(&t.state, found.clone(), false, cx);
+                t.artifact_editor.mode = ArtifactViewMode::Preview;
+                t.reading.jump_to_heading(target.clone());
                 cx.notify();
             }))
             .child(

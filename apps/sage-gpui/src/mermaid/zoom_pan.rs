@@ -50,12 +50,20 @@ fn open_view(w: f32, h: f32, stage_w: f32, stage_h: f32, min_fit: f32) -> ZoomPa
     }
 }
 
+pub(super) const ARTIFACT_MIN_STAGE_H: f32 = 120.0;
+pub(super) const RIGHT_PANE_MIN_STAGE_H: f32 = 180.0;
+
+pub(super) fn stage_height_with_floor(display_h: f32, min_h: f32, max_stage_h: f32) -> f32 {
+    let floor = min_h.max(ARTIFACT_MIN_STAGE_H);
+    (display_h + STAGE_PAD_PX * 2.0).clamp(floor, max_stage_h.max(floor))
+}
+
 pub(super) fn artifact_stage_height(display_h: f32, max_stage_h: f32) -> f32 {
-    (display_h + STAGE_PAD_PX * 2.0).clamp(120.0, max_stage_h.max(120.0))
+    stage_height_with_floor(display_h, ARTIFACT_MIN_STAGE_H, max_stage_h)
 }
 
 pub(super) fn right_pane_stage_height(display_h: f32, max_stage_h: f32) -> f32 {
-    (display_h + STAGE_PAD_PX * 2.0).clamp(180.0, max_stage_h.max(180.0))
+    stage_height_with_floor(display_h, RIGHT_PANE_MIN_STAGE_H, max_stage_h)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -204,6 +212,7 @@ impl ZoomPanState {
         content: Pair,
         mut stage: Pair,
         fitted_scale: f32,
+        min_stage_h: f32,
         max_stage_h: Option<f32>,
     ) -> bool {
         let (dx, dy) = match event.delta {
@@ -219,7 +228,7 @@ impl ZoomPanState {
             self.wheel_zoom(dy / WHEEL_LINE_PX, fitted_scale, cursor);
             if let Some(max_stage_h) = max_stage_h.filter(|_| before != (self.fit_mode, self.zoom))
             {
-                let next = artifact_stage_height(content.1 * self.zoom, max_stage_h);
+                let next = stage_height_with_floor(content.1 * self.zoom, min_stage_h, max_stage_h);
                 self.pan_y -= 0.5 * (next - stage.1);
                 stage.1 = next;
             }

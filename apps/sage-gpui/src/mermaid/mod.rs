@@ -8,6 +8,7 @@ pub mod highlight;
 pub mod hit_index;
 mod hit_index_extract;
 mod markdown;
+pub mod node_annotations;
 mod normalize;
 mod raster;
 mod sanitize;
@@ -38,6 +39,7 @@ pub use canvas::{
 };
 pub(crate) use canvas_header::menu_button;
 pub(crate) use canvas_menu::DiagramMenu;
+pub(crate) use card::cached_diagram;
 pub use card::{
     DiagramCache, DiagramCacheKey, DiagramEntryState, MAX_CACHE_BYTES, diagram_cache_bytes,
     known_diagram_size, make_diagram_cache_key,
@@ -48,6 +50,7 @@ pub use finished::DiagramId;
 pub(crate) use markdown::is_text_drawing;
 pub(crate) use markdown::{ChatMarkdown, answer_segments};
 pub use markdown::{JumpAnchorSlot, needs_segments, split_mermaid_blocks};
+pub use node_annotations::{AnnotatedDiagramNode, DiagramNodeAnnotate, DiagramNodeHooks};
 pub use normalize::{
     BOLD_SMALL_TEXT_SCALE_THRESHOLD, DIAGRAM_NATURAL_FONT_PX, DiagramDisplayLayout,
     MAX_LIGHTBOX_RASTER_PIXELS, ViewportRasterPlan, ViewportRasterSpec,

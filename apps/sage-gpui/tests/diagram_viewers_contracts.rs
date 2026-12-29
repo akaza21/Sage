@@ -14,8 +14,9 @@ use sage_gpui::browser::{
 use sage_gpui::mermaid::export::ensure_save_extension;
 use sage_gpui::mermaid::highlight::{HScrollHeight, ScrollbarMode, axis_locked_hscroll_box};
 use sage_gpui::mermaid::viewers::{
-    ARTIFACT_TOKEN_HEADER, CsvSort, EphemeralHtmlServer, SortDirection,
-    inject_sandbox_csp_with_theme, parse_csv, sort_and_filter_rows, validate_safe_media_url,
+    ARTIFACT_TOKEN_HEADER, CsvSort, EphemeralHtmlServer, SortDirection, compute_numeric_stats,
+    detect_csv_chart_defaults, inject_sandbox_csp_with_theme, parse_csv, serialize_csv_as_json,
+    sort_and_filter_rows, validate_safe_media_url,
 };
 use sage_gpui::mermaid::{
     DiagramCache, DiagramEntryState, DiagramId, DiagramRasterSpec, MarkdownSegment, ViewportKey,
@@ -114,6 +115,37 @@ fn a_table_file_keeps_quoted_cells_and_sorts_numbers_as_numbers() {
     );
     let tabs = parse_csv("k\tv\nalpha\t1\n", None);
     assert_eq!(tabs.rows[0], ["alpha", "1"]);
+
+    let saas = parse_csv(
+        "quarter,ending_arr,customers\nQ1,1680000,1200\nQ2,1920000,1370\nQ3,2160000,1530\nQ4,2640000,1800\n",
+        None,
+    );
+    let all_rows: Vec<usize> = (0..saas.rows.len()).collect();
+    assert_eq!(detect_csv_chart_defaults(&saas, &all_rows), (0, vec![1, 2]));
+    let stats = compute_numeric_stats(&saas, &all_rows);
+    assert_eq!(stats.len(), 2);
+    assert_eq!(
+        (
+            stats[0].name.as_str(),
+            stats[0].min,
+            stats[0].max,
+            stats[0].sum
+        ),
+        ("ending_arr", 1_680_000.0, 2_640_000.0, 8_400_000.0)
+    );
+    let exported: serde_json::Value =
+        serde_json::from_slice(&serialize_csv_as_json(&saas, &all_rows)).unwrap();
+    assert_eq!(exported.as_array().unwrap().len(), 4);
+    assert_eq!(exported[3]["quarter"], "Q4");
+
+    let hit = render_mermaid(
+        "flowchart LR\nFilterNode[Region Filter] --> CalcNode[Calculate KPIs]",
+        true,
+    )
+    .unwrap()
+    .hit_index
+    .expect("flowchart must build hit index");
+    assert!(hit.boxes.iter().any(|b| b.node_id == "FilterNode"));
 }
 
 fn send(address: &str, request: &str, headers: &str) -> String {

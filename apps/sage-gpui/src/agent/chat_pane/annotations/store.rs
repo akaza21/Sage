@@ -1,5 +1,5 @@
 use gpui::{App, Entity};
-use sage_core::artifacts::{ArtifactAnnotation, CreateAnnotationInput};
+use sage_core::artifacts::{ArtifactAnnotation, CreateAnnotationInput, format_anchor_badge};
 use sage_core::text::counted;
 
 use crate::state::citation_format::{sanitize_multiline_bounded, sanitize_single_line_bounded};
@@ -150,7 +150,8 @@ pub fn compose_annotations_feedback(
         format!("Review feedback on \"{title}\" ({count}):\n")
     };
     for (idx, note) in open.into_iter().enumerate() {
-        let (anchor, version) = (note.anchor.trim(), format!("v{}", note.version));
+        let badge = format_anchor_badge(&note.anchor);
+        let (anchor, version) = (badge.trim(), format!("v{}", note.version));
         let names_version = anchor
             .split(|c: char| !c.is_ascii_alphanumeric())
             .any(|w| w == version);

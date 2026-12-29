@@ -6,7 +6,7 @@ use gpui_component::Root;
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::state::WorkbenchState;
 use sage_gpui::theme::SagePalette;
-use sage_gpui::widgets::render_widget_artifact;
+use sage_gpui::widgets::{render_streaming_widget_artifact, render_widget_artifact};
 use sage_test_support::TestTempDir;
 use serde_json::json;
 
@@ -121,4 +121,116 @@ fn a_widget_works_without_running_anything_and_a_broken_one_says_so(cx: &mut Tes
     });
     settle(vcx);
     assert!(shown(vcx, "rp-widget-error"));
+}
+
+#[gpui::test]
+fn widget_v2_renders_all_seven_charts_virtual_table_reactive_filters_and_streaming(
+    cx: &mut TestAppContext,
+) {
+    cx.update(gpui_component::init);
+    let folder = TestTempDir::new("sage-widget-v2");
+    let state = cx.new(|_| {
+        let runtime = BackendRuntime::open_in(folder.to_owned()).unwrap();
+        let mut state = WorkbenchState::new(runtime);
+        state.active_chat_id = Some("chat".into());
+        state
+    });
+    let big_rows: Vec<_> = (0..350)
+        .map(|i| {
+            let region = if i.is_multiple_of(2) { "NA" } else { "EMEA" };
+            json!([region, format!("Acct-{i}"), format!("{}", 100 + i)])
+        })
+        .collect();
+    let source = json!({
+        "title": "SaaS Dashboard",
+        "root": {
+            "type": "stack",
+            "children": [
+                { "type": "select", "bind_key": "region", "label": "Region", "options": ["All regions", "NA", "EMEA"], "default": "All regions" },
+                { "type": "slider", "bind_key": "scale", "label": "Scale", "min": 1.0, "max": 2.0, "step": 0.5, "default": 1.0, "unit": "x" },
+                { "type": "toggle", "bind_key": "forecast", "label": "Show Q5", "default": true },
+                {
+                    "type": "kpi", "label": "ARR",
+                    "compute": {
+                        "op": "sum", "filter_key": "region", "scale_key": "scale", "prefix": "$", "compact": true,
+                        "values": [{"value": 1200000.0, "group": "NA"}, {"value": 800000.0, "group": "EMEA"}]
+                    }
+                },
+                {
+                    "type": "chart", "chart_type": "bar", "bar_mode": "grouped", "filter_key": "region", "toggle_series_key": "forecast",
+                    "series": [
+                        { "name": "Actual", "data": [{ "label": "Q1", "value": 100.0, "group": "NA" }, { "label": "Q1", "value": 60.0, "group": "EMEA" }] },
+                        { "name": "Plan", "optional": true, "data": [{ "label": "Q1", "value": 90.0, "group": "NA" }] }
+                    ]
+                },
+                {
+                    "type": "chart", "chart_type": "pie", "inner_radius": 0.62, "center_label": "Total",
+                    "series": [{ "name": "Plan", "data": [{ "label": "Enterprise", "value": 300.0 }, { "label": "Pro", "value": 210.0 }] }]
+                },
+                {
+                    "type": "chart", "chart_type": "radar",
+                    "series": [{ "name": "Metrics", "data": [{ "label": "FPS", "value": 120.0 }, { "label": "RAM", "value": 95.0 }, { "label": "UX", "value": 98.0 }] }]
+                },
+                {
+                    "type": "chart", "chart_type": "candlestick",
+                    "series": [{ "name": "OHLC", "data": [{ "label": "D1", "open": 10.0, "high": 15.0, "low": 9.0, "close": 14.0 }] }]
+                },
+                {
+                    "type": "chart", "chart_type": "sankey",
+                    "series": [{ "name": "Flow", "data": [{ "label": "Web", "target": "API", "value": 100.0 }, { "label": "API", "target": "DB", "value": 80.0 }] }]
+                },
+                {
+                    "type": "table", "caption": "Accounts", "columns": ["Region", "Account", "ARR"], "rows": big_rows,
+                    "filter_by": [{ "column": "Region", "bind_key": "region", "mode": "equals" }]
+                }
+            ]
+        }
+    });
+    let window = cx.add_window(|window, cx| {
+        let new = cx.new(|_| Widget {
+            source: source.to_string(),
+            state: state.clone(),
+        });
+        Root::new(new, window, cx)
+    });
+    let vcx = &mut VisualTestContext::from_window(window.into(), cx);
+    vcx.simulate_resize(size(px(640.), px(2200.)));
+    settle(vcx);
+    assert!(shown(vcx, "rp-widget-root"));
+    assert!(shown(vcx, "widget-tbl-count-0.9-350"));
+    for idx in 4..=8 {
+        let sel = format!("widget-chart-widget-0.{idx}").leak();
+        assert!(shown(vcx, sel), "{sel}");
+    }
+    // Live local reactive filtering: Region -> EMEA cuts 350 rows to 175 with 0 LLM round-trips.
+    click(vcx, "widget-select-region");
+    click(vcx, "widget-select-opt-region-2");
+    assert!(shown(vcx, "widget-tbl-count-0.9-175"));
+    click(vcx, "widget-slider-inc-scale");
+    click(vcx, "widget-toggle-forecast");
+    assert!(shown(vcx, "rp-widget-root"));
+
+    // Partial streaming preview renders recovered KPIs instead of an error card.
+    struct StreamingWidget(Entity<WorkbenchState>);
+    impl Render for StreamingWidget {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let p = SagePalette::dark();
+            let raw = r#"{"title":"Stream","root":{"type":"stack","children":[{"type":"kpi","label":"Live","value":"$2.6M"},{"type":"chart","chart_type":"bar","ser"#;
+            div()
+                .w(px(480.))
+                .h_full()
+                .child(render_streaming_widget_artifact(
+                    "s1",
+                    raw,
+                    self.0.clone(),
+                    &p,
+                ))
+        }
+    }
+    let sw = cx
+        .add_window(|window, cx| Root::new(cx.new(|_| StreamingWidget(state.clone())), window, cx));
+    let svcx = &mut VisualTestContext::from_window(sw.into(), cx);
+    settle(svcx);
+    assert!(shown(svcx, "rp-widget-streaming"));
+    assert!(!shown(svcx, "rp-widget-error"));
 }

@@ -7,11 +7,14 @@
 //!    rows/cols, prompt <= 1000 chars), `deny_unknown_fields`, and security filters (`file://`,
 //!    Windows UNC, `javascript:`, NUL bytes, non-finite numbers) fail closed.
 
-use sage_core::artifacts::ArtifactKind;
+use sage_core::artifacts::{
+    ArtifactKind, MAX_ANNOTATION_ANCHOR_BYTES, StructuredArtifactAnchor, format_anchor_badge,
+    format_line_anchor, format_node_anchor, parse_structured_anchor,
+};
 use sage_core::widget_spec::{
     MAX_ACTION_PROMPT_CHARS, MAX_CHART_POINTS, MAX_CHART_SERIES, MAX_TABLE_COLS, MAX_TABLE_ROWS,
     MAX_WIDGET_DEPTH, MAX_WIDGET_JSON_BYTES, MAX_WIDGET_NODES, WIDGET_JSON_EXAMPLE,
-    WIDGET_SCHEMA_SUMMARY, WidgetSpecError, parse_and_validate_widget,
+    WIDGET_SCHEMA_SUMMARY, WidgetSpecError, parse_and_validate_widget, parse_partial_widget,
 };
 use serde_json::json;
 
@@ -164,4 +167,114 @@ fn bounds_unknown_fields_and_security_filters_fail_closed() {
             "case '{name}' must be rejected"
         );
     }
+}
+
+#[test]
+fn widget_v2_charts_controls_partial_streaming_and_structured_anchors_work() {
+    let v2 = json!({
+        "title": "SaaS Performance",
+        "root": {
+            "type": "stack",
+            "children": [
+                { "type": "select", "bind_key": "region", "label": "Region", "options": ["All regions", "EMEA", "NA"], "default": "All regions" },
+                { "type": "slider", "bind_key": "scale", "label": "Multiplier", "min": 0.5, "max": 2.0, "step": 0.25, "default": 1.0, "unit": "x" },
+                { "type": "toggle", "bind_key": "forecast", "label": "Show Q5", "default": true },
+                { "type": "search", "bind_key": "query", "placeholder": "Search…" },
+                {
+                    "type": "kpi", "label": "ARR",
+                    "compute": { "op": "sum", "values": [{"value": 1200000.0, "group": "NA"}, {"value": 800000.0, "group": "EMEA"}], "filter_key": "region", "prefix": "$", "compact": true }
+                },
+                {
+                    "type": "chart", "chart_type": "bar", "bar_mode": "stacked", "filter_key": "region", "toggle_series_key": "forecast",
+                    "series": [
+                        { "name": "Actual", "data": [{ "label": "Q1", "value": 100.0, "group": "NA" }, { "label": "Q1", "value": 60.0, "group": "EMEA" }] },
+                        { "name": "Forecast", "optional": true, "data": [{ "label": "Q1", "value": 20.0, "group": "NA" }] }
+                    ]
+                },
+                {
+                    "type": "chart", "chart_type": "pie", "inner_radius": 0.62, "center_label": "Total",
+                    "series": [{ "name": "Plan", "data": [{ "label": "Enterprise", "value": 300.0 }, { "label": "Pro", "value": 210.0 }] }]
+                },
+                {
+                    "type": "chart", "chart_type": "radar",
+                    "series": [{ "name": "Score", "data": [{ "label": "Speed", "value": 92.0 }, { "label": "UX", "value": 95.0 }, { "label": "RAM", "value": 88.0 }] }]
+                },
+                {
+                    "type": "chart", "chart_type": "candlestick",
+                    "series": [{ "name": "Price", "data": [{ "label": "Mon", "open": 10.0, "high": 15.0, "low": 9.0, "close": 14.0 }] }]
+                },
+                {
+                    "type": "chart", "chart_type": "sankey",
+                    "series": [{ "name": "Flow", "data": [{ "label": "Web", "target": "API", "value": 120.0 }, { "label": "API", "target": "DB", "value": 90.0 }] }]
+                },
+                {
+                    "type": "table", "columns": ["Region", "ARR"], "rows": [["NA", "1200"], ["EMEA", "800"]],
+                    "filter_by": [{ "column": "Region", "bind_key": "region", "mode": "equals" }], "search_key": "query"
+                }
+            ]
+        }
+    })
+    .to_string();
+    assert!(parse_and_validate_widget(&v2).is_ok());
+    for kw in [
+        "radar",
+        "candlestick",
+        "sankey",
+        "inner_radius",
+        "select",
+        "slider",
+        "toggle",
+        "search",
+        "2000",
+    ] {
+        assert!(WIDGET_SCHEMA_SUMMARY.contains(kw), "schema missing {kw}");
+    }
+    assert_eq!(MAX_TABLE_ROWS, 2_000);
+
+    for (name, bad) in [
+        ("donut > 0.85", json!({"root":{"type":"chart","chart_type":"pie","inner_radius":0.95,"series":[{"name":"a","data":[{"label":"x","value":1.0}]}]}}).to_string()),
+        ("bad ohlc", json!({"root":{"type":"chart","chart_type":"candlestick","series":[{"name":"c","data":[{"label":"d","open":10.0,"high":8.0,"low":12.0,"close":9.0}]}]}}).to_string()),
+        ("sankey self-loop", json!({"root":{"type":"chart","chart_type":"sankey","series":[{"name":"s","data":[{"label":"A","target":"A","value":5.0}]}]}}).to_string()),
+        ("bad bind_key", json!({"root":{"type":"toggle","bind_key":"bad key!","label":"X"}}).to_string()),
+    ] {
+        assert!(parse_and_validate_widget(&bad).is_err(), "{name}");
+    }
+
+    let partial = r#"{"title":"Live","root":{"type":"stack","children":[{"type":"kpi","label":"ARR","value":"$2.64M"},{"type":"chart","chart_type":"bar","ser"#;
+    let preview = parse_partial_widget(partial).expect("partial JSON must recover completed KPI");
+    assert!(!preview.is_complete);
+    assert_eq!(preview.spec.title.as_deref(), Some("Live"));
+    assert!(
+        parse_partial_widget(r#"{"root":{"type":"text","content":"file:///etc/passwd"#).is_none()
+    );
+
+    let line_new = format_line_anchor(42, false);
+    let line_old = format_line_anchor(7, true);
+    let node = format_node_anchor("RegionFilter");
+    assert!(
+        line_new.len() <= MAX_ANNOTATION_ANCHOR_BYTES && node.len() <= MAX_ANNOTATION_ANCHOR_BYTES
+    );
+    assert_eq!(
+        parse_structured_anchor(&line_new),
+        Some(StructuredArtifactAnchor::Line {
+            line: 42,
+            is_old: false
+        })
+    );
+    assert_eq!(
+        parse_structured_anchor(&line_old),
+        Some(StructuredArtifactAnchor::Line {
+            line: 7,
+            is_old: true
+        })
+    );
+    assert_eq!(
+        parse_structured_anchor(&node),
+        Some(StructuredArtifactAnchor::Node {
+            node_id: "RegionFilter".into()
+        })
+    );
+    assert_eq!(format_anchor_badge(&line_new), "L42");
+    assert_eq!(format_anchor_badge(&line_old), "-L7");
+    assert_eq!(format_anchor_badge(&node), "Node: RegionFilter");
 }

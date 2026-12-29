@@ -7,6 +7,7 @@ use sage_acp_store::{ItemContent, ItemProjection};
 use serde_json::Value;
 
 use super::super::tool_families::canonical_artifact_mutation_tool;
+use super::preview::{ArtifactCardPreview, extract_artifact_preview};
 use crate::agent::artifact_surface::{ChatArtifact, hash_artifact_text};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,8 +20,8 @@ pub enum ArtifactCardStatus {
 }
 
 /// Lightweight per-artifact catalog metadata used to enrich inline chat cards without cloning
-/// non-HTML bodies or hashing on every transcript render (`A2`, `A3`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// full artifact bodies or hashing on every transcript render (`A2`, `A3`).
+#[derive(Debug, Clone, PartialEq)]
 pub struct ArtifactCardMeta {
     pub id: String,
     pub title: String,
@@ -28,18 +29,23 @@ pub struct ArtifactCardMeta {
     pub language: Option<String>,
     /// Populated strictly for `HTML` artifacts for `HtmlThumbCache` lookup.
     pub html_content_hash: Option<u64>,
+    /// Compact bounded visual preview extracted once per artifact revision.
+    pub preview: Option<ArtifactCardPreview>,
 }
 
 impl ArtifactCardMeta {
     pub fn from_chat_artifact(art: &ChatArtifact) -> Self {
         let kind = normalize_artifact_kind(art.kind);
+        let language = (!art.lang.trim().is_empty()).then(|| art.lang.clone());
         let html_content_hash = (kind == "HTML").then(|| hash_artifact_text(&art.markdown));
+        let preview = extract_artifact_preview(kind, language.as_deref(), &art.markdown);
         Self {
             id: art.id.clone(),
             title: art.title.clone(),
             kind,
-            language: (!art.lang.trim().is_empty()).then(|| art.lang.clone()),
+            language,
             html_content_hash,
+            preview,
         }
     }
 }
@@ -51,7 +57,7 @@ pub fn build_artifact_card_meta_map(items: &[ChatArtifact]) -> HashMap<String, A
         .collect()
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ArtifactCardModel {
     pub artifact_id: Option<String>,
     pub title: String,
@@ -59,6 +65,7 @@ pub struct ArtifactCardModel {
     pub language: Option<String>,
     pub version: Option<u32>,
     pub content_hash: Option<u64>,
+    pub preview: Option<ArtifactCardPreview>,
     pub status: ArtifactCardStatus,
     pub clickable: bool,
 }
@@ -123,6 +130,7 @@ struct ParsedFields {
     title: Option<String>,
     kind: Option<String>,
     language: Option<String>,
+    content: Option<String>,
     version: Option<u32>,
 }
 
@@ -181,6 +189,7 @@ impl ParsedFields {
             title: text("title"),
             kind: text("kind"),
             language: text("language"),
+            content: text("content"),
             version: version.filter(|version| *version > 0),
         }
     }
@@ -231,6 +240,10 @@ pub fn extract_artifact_card_model(
     let kind = output.kind.or(input.kind);
     let kind = kind.as_deref().or(saved.map(|saved| saved.kind));
     let kind = kind.map_or("Artifact", normalize_artifact_kind);
+    let language = output
+        .language
+        .or(input.language)
+        .or_else(|| saved.and_then(|saved| saved.language.clone()));
     let saved_title = saved.map(|saved| saved.title.clone());
     let title = saved_title
         .filter(|title| !title.trim().is_empty())
@@ -256,13 +269,19 @@ pub fn extract_artifact_card_model(
         status,
         ArtifactCardStatus::Failed | ArtifactCardStatus::Stopped
     );
+    let preview = saved.and_then(|s| s.preview.clone()).or_else(|| {
+        input
+            .content
+            .as_deref()
+            .and_then(|c| extract_artifact_preview(kind, language.as_deref(), c))
+    });
     Some(ArtifactCardModel {
         title,
         kind,
-        language: (output.language.or(input.language))
-            .or_else(|| saved.and_then(|saved| saved.language.clone())),
+        language,
         version: output.version,
         content_hash: saved.and_then(|saved| saved.html_content_hash),
+        preview,
         status,
         clickable: artifact_id.is_some() && (was_written || saved.is_some()),
         artifact_id,

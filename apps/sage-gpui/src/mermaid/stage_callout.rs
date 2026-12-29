@@ -67,7 +67,7 @@ pub(super) fn render_hover_callout(
     part: &DiagramHitBox,
     cursor: (f32, f32),
     (stage_w, stage_h): (f32, f32),
-    can_focus: bool,
+    hint_label: Option<&'static str>,
     p: SagePalette,
 ) -> AnyElement {
     let parent = part.parent_subgraph.as_deref();
@@ -76,7 +76,11 @@ pub(super) fn render_hover_callout(
     let max_h = (stage_h - MARGIN * 2.0).clamp(48.0, 220.0);
     let around_title = PADDING.1 * 2.0
         + parent.map_or(0.0, |_| PARENT_LINE + GAP)
-        + if can_focus { HINT_LINE + GAP } else { 0.0 };
+        + if hint_label.is_some() {
+            HINT_LINE + GAP
+        } else {
+            0.0
+        };
     let max_lines = ((max_h - around_title + GAP) / (TITLE_LINE + GAP)) as usize;
     let room = max_w - PADDING.0 * 2.0;
     let lines = wrapped(&part.title, room, max_lines.clamp(1, MAX_LINES));
@@ -84,7 +88,7 @@ pub(super) fn render_hover_callout(
     let titles = lines.iter().map(|line| estimated_width(line, TITLE_FONT));
     let widest = titles
         .chain(parent.map(|parent| estimated_width(parent, 10.5)))
-        .chain(can_focus.then_some(HINT_WIDTH))
+        .chain(hint_label.map(|_| HINT_WIDTH))
         .fold(90.0, f32::max);
     let width = widest.min(room) + PADDING.0 * 2.0;
     let height = around_title + lines.len() as f32 * (TITLE_LINE + GAP) - GAP;
@@ -118,9 +122,9 @@ pub(super) fn render_hover_callout(
                 .flex_shrink_0()
                 .truncate()
         }))
-        .when(can_focus, |card| {
+        .when_some(hint_label, |card, hint| {
             card.child(
-                words(10.0, p.text_muted, "Click to focus 100%")
+                words(10.0, p.text_muted, hint)
                     .line_height(px(HINT_LINE))
                     .flex_shrink_0()
                     .debug_selector(|| "diag-hover-callout-hint".to_owned()),

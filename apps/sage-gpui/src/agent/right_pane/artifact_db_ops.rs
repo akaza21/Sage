@@ -127,6 +127,7 @@ impl AgentRightPane {
         if !self.can_enqueue_annotation_db_op(true, cx) {
             return;
         }
+        self.artifact_annotations.deferred_db_sync = true;
         self.artifact_annotations
             .persist_queue
             .push_back(AnnotationDbTask {

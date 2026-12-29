@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gpui::{App, AppContext as _, Entity, Image, RenderImage, Window};
+use gpui::{App, AppContext as _, ClipboardItem, Entity, Image, ImageFormat, RenderImage, Window};
 
 use super::finished::render_diagram;
 use super::svg_safe::ensure_svg_xmlns;
@@ -67,6 +67,62 @@ impl SavedPicture {
                     window,
                     cx,
                 );
+            }
+        }
+    }
+
+    /// Copies the rendered diagram or image as a real bitmap (`ClipboardItem::new_image`) to the
+    /// OS clipboard without blocking the foreground thread.
+    pub(crate) fn copy_image(
+        &self,
+        dark: bool,
+        state: &Entity<WorkbenchState>,
+        window: &Window,
+        cx: &mut App,
+    ) {
+        match self.clone() {
+            Self::File(image) => {
+                cx.write_to_clipboard(ClipboardItem::new_image(&image));
+                toast(state, "Copied image to clipboard.", false, cx);
+            }
+            Self::Drawing {
+                source,
+                is_raw_svg,
+                shown,
+            } => {
+                let (scale, renderer, wb) =
+                    (window.scale_factor(), cx.svg_renderer(), state.clone());
+                cx.spawn(async move |cx| {
+                    let encoded = cx
+                        .background_spawn(async move {
+                            let drawn = shown.map_or_else(
+                                || {
+                                    rasterize_diagram_for_export(
+                                        &source, is_raw_svg, dark, scale, &renderer,
+                                    )
+                                },
+                                Ok,
+                            )?;
+                            png_of(&drawn)
+                        })
+                        .await;
+                    let _ = cx.update(|cx| match encoded {
+                        Ok(bytes) => {
+                            let img = Image::from_bytes(ImageFormat::Png, bytes);
+                            cx.write_to_clipboard(ClipboardItem::new_image(&img));
+                            toast(&wb, "Copied diagram as image.", false, cx);
+                        }
+                        Err(err) => {
+                            toast(
+                                &wb,
+                                format!("Could not copy diagram image: {err}"),
+                                true,
+                                cx,
+                            );
+                        }
+                    });
+                })
+                .detach();
             }
         }
     }

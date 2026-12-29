@@ -8,7 +8,7 @@ use gpui_component::input::Input;
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
-use sage_core::artifacts::ArtifactAnnotation;
+use sage_core::artifacts::{ArtifactAnnotation, format_anchor_badge};
 
 use crate::state::citation_format::quote_preview;
 use crate::theme::SagePalette;
@@ -273,11 +273,12 @@ impl AgentRightPane {
             };
             words(12.0, color, note.comment.clone()).w_full().min_w_0()
         };
+        let anchor_badge = format_anchor_badge(&note.anchor);
         let meta = h_flex()
             .gap(px(5.0))
-            .when(!note.anchor.trim().is_empty(), |row| {
+            .when(!anchor_badge.is_empty(), |row| {
                 row.child(
-                    words(10.0, p.accent_text, note.anchor.clone())
+                    words(10.0, p.accent_text, anchor_badge)
                         .px(px(5.0))
                         .py(px(1.0))
                         .rounded(px(4.0))

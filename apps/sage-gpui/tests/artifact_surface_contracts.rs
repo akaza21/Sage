@@ -1059,3 +1059,75 @@ fn artifact_tab_strip_keeps_order_and_scrolls_selected_tab_into_view(cx: &mut Te
     vcx.update(|w, cx| w.draw(cx).clear(cx));
     assert_eq!(order(vcx), initial, "tab order changed after clicking tab");
 }
+
+#[gpui::test]
+fn markdown_toc_scrolls_and_code_line_comments_persist_in_artifacts_db(cx: &mut TestAppContext) {
+    let saved = ProjectWithChat::new();
+    let filler: String = (0..45)
+        .map(|i| format!("Paragraph {i} describing architecture details and telemetry.\n\n"))
+        .collect();
+    let md = format!("# Intro\n\n{filler}## Deep Target Section\n\nFinal section details.\n");
+    save_artifact(&saved, "long-doc", ArtifactKind::Markdown, &md);
+    save_artifact(
+        &saved,
+        "code-note",
+        ArtifactKind::Code,
+        "fn alpha() {}\nfn beta() {}\nfn gamma() {}\n",
+    );
+
+    let (state, vcx) = open_artifacts_pane(cx, saved.runtime.clone(), &saved);
+    open_artifact(vcx, &state, "long-doc");
+    let before_y = vcx.debug_bounds("rp-art-reference").unwrap().top();
+    click(vcx, "rp-art-export-toggle");
+    click(vcx, "rp-art-export-toc");
+    assert!(
+        shown(vcx, "rp-art-toc-item-1"),
+        "TOC must list second heading"
+    );
+    click(vcx, "rp-art-toc-item-1");
+    settle(vcx);
+    let after_y = vcx.debug_bounds("rp-art-reference").unwrap().top();
+    assert!(
+        after_y < before_y - px(200.),
+        "TOC click must scroll preview to heading: before={before_y:?} after={after_y:?}"
+    );
+
+    // Persisted line comment written via UI survives chat switch + reload from artifacts.db.
+    open_artifact(vcx, &state, "code-note");
+    click(vcx, "rp-art-mode-code");
+    click(vcx, "rp-art-code-gutter-toggle");
+    click(vcx, "rp-art-code-ln-2");
+    vcx.simulate_input("Check beta error path");
+    settle(vcx);
+    click(vcx, "rp-art-note-submit");
+    let expected_anchor = sage_core::artifacts::format_line_anchor(2, false);
+    wait_for(vcx, "line comment persisted in artifacts.db", |_| {
+        saved
+            .runtime
+            .read_artifact_with_versions(&saved.project.id, &saved.chat, "code-note", None)
+            .ok()
+            .is_some_and(|r| {
+                r.annotations
+                    .iter()
+                    .any(|n| n.anchor == expected_anchor && n.comment == "Check beta error path")
+            })
+    });
+    let other_chat = saved.runtime.create_chat(&saved.project.id).unwrap();
+    state.update(vcx, |s, cx| {
+        s.active_chat_id = Some(other_chat.clone());
+        cx.notify();
+    });
+    settle(vcx);
+    state.update(vcx, |s, cx| {
+        s.active_chat_id = Some(saved.chat.clone());
+        cx.notify();
+    });
+    settle(vcx);
+    open_artifact(vcx, &state, "code-note");
+    let persisted = saved
+        .runtime
+        .read_artifact_with_versions(&saved.project.id, &saved.chat, "code-note", None)
+        .unwrap();
+    assert_eq!(persisted.annotations.len(), 1);
+    assert_eq!(persisted.annotations[0].anchor, expected_anchor);
+}
