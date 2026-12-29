@@ -39,6 +39,7 @@ pub(super) struct InboxCard {
     pub(super) selected: Option<usize>,
     chosen: Option<usize>,
     handled: bool,
+    sent_reply: bool,
     pub(super) shows_numbers: bool,
     sending: Option<Task<()>>,
     pub(super) hovered: bool,
@@ -129,6 +130,7 @@ impl InboxCard {
             selected: None,
             chosen: None,
             handled: false,
+            sent_reply: false,
             shows_numbers: true,
             sending: None,
             hovered: false,
@@ -195,7 +197,10 @@ impl InboxCard {
 
     pub(super) fn unsent_reply(&self, cx: &App) -> Option<(String, String)> {
         let (chat, sent) = match &self.item {
-            InboxItem::Request { request, .. } => (request.item.chat_id.as_str(), self.handled),
+            InboxItem::Request { request, .. } => {
+                let sent = self.handled && self.sent_reply;
+                (request.item.chat_id.as_str(), sent)
+            }
             InboxItem::Result(_) => (self.reply_goes_to(), false),
         };
         let text = self.reply.read(cx).value();
@@ -276,7 +281,17 @@ impl InboxCard {
             }
         };
         match decision {
-            Ok(decision) => self.send(decision, None, Some(index), by_number, cx),
+            Ok(decision) => {
+                let text = self.reply.read(cx).value();
+                self.sent_reply = decision == PermissionDecision::DENY && !text.trim().is_empty();
+                let (decision, follow_up) = match &self.item {
+                    InboxItem::Request { request, .. } if self.sent_reply => {
+                        typed_answer(request, &text).unwrap_or((decision, None))
+                    }
+                    _ => (decision, None),
+                };
+                self.send(decision, follow_up, Some(index), by_number, cx);
+            }
             Err(message) => {
                 let shown = &self.state.read(cx).toasts;
                 if !shown.iter().any(|toast| toast.message == message) {
@@ -350,7 +365,10 @@ impl InboxCard {
         }
         match &self.item {
             InboxItem::Request { request, .. } => match typed_answer(request, &text) {
-                Ok((decision, follow_up)) => self.send(decision, follow_up, None, false, cx),
+                Ok((decision, follow_up)) => {
+                    self.sent_reply = true;
+                    self.send(decision, follow_up, None, false, cx);
+                }
                 Err(message) => toast(&self.state, message, true, cx),
             },
             InboxItem::Result(thread) => {

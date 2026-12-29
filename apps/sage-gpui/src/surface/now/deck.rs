@@ -116,7 +116,7 @@ impl NowPage {
         for (_, card) in ended {
             if let Some((chat, text)) = card.read(cx).unsent_reply(cx) {
                 self.state
-                    .update(cx, |s, cx| s.keep_unsent_text(chat, text, cx));
+                    .update(cx, |s, cx| s.return_typed_text(chat, text, cx));
             }
         }
     }

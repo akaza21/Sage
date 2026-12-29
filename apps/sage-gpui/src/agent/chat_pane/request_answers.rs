@@ -146,6 +146,13 @@ impl ChatPane {
         let Some(choice) = choice else {
             return self.show_all(cx);
         };
+        if choice.decision == PermissionDecision::DENY
+            && !offer.asks_question
+            && !self.approval_input.read(cx).value().trim().is_empty()
+        {
+            let reply = &self.approval_input;
+            return deny_and_send_alternative(&self.state, &offer.target, reply, window, cx);
+        }
         self.select(index, &offer, window, cx);
         let decision = choice.decision.clone();
         if !by_number {
@@ -170,7 +177,9 @@ impl ChatPane {
 
     fn select(&mut self, index: usize, offer: &Offer, window: &mut Window, cx: &mut Context<Self>) {
         self.answering.selected = Some((index, self.answering.summary.hides_text()));
-        if let Some(field) = self.reply_field(offer.asks_question).cloned() {
+        if !offer.asks_question {
+            self.return_reply(window, cx);
+        } else if let Some(field) = self.reply_field(true).cloned() {
             field.update(cx, |field, cx| {
                 if !field.value().is_empty() {
                     field.set_value("", window, cx);
@@ -178,6 +187,17 @@ impl ChatPane {
             });
         }
         cx.notify();
+    }
+
+    pub(super) fn return_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.approval_input.read(cx).value().trim().to_owned();
+        let Some(chat_id) = self.last_chat_id.clone().filter(|_| !text.is_empty()) else {
+            return;
+        };
+        self.approval_input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.state
+            .update(cx, |s, cx| s.return_typed_text(chat_id, text, cx));
     }
 
     pub(super) fn request_card_key(

@@ -576,6 +576,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A chat you open on a remote host before you sign in stays open after it. Before, the last one used there could take its place.
 - After a wrong password, the next question takes the keyboard at once.
 - A command in a permission card on Now and in the notch shows `=>` and `<=` as they are written, not as one sign.
+- Text typed on a permission or plan card is not lost when you press a button instead of Send. `Deny` and `Keep planning` send it along. With any other answer it waits in the text box of the chat.
 
 ## [0.1.0] - Initial Architecture Milestone
 
