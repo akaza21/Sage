@@ -7,9 +7,10 @@ use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use super::super::ThreadsPage;
+use super::super::connector::tree_connector;
 use super::super::layout::Layout;
 use super::super::rows::{RowLook, render_peek_button, row_group};
-use super::super::side_thread_row::{open_side_thread, tree_connector};
+use super::super::side_thread_row::open_side_thread;
 use super::super::table::TableThread;
 use super::Grouping;
 use super::lanes::{DraggedCard, render_card_host_meta};

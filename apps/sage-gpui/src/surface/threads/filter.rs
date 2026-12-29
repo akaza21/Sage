@@ -58,9 +58,7 @@ impl ThreadFilter {
             Self::Running => side_statuses
                 .iter()
                 .any(|s| matches!(s, Some(Status::Running | Status::Waiting))),
-            Self::Interrupted => side_statuses
-                .iter()
-                .any(|s| *s == Some(Status::Interrupted)),
+            Self::Interrupted => side_statuses.contains(&Some(Status::Interrupted)),
             Self::Open | Self::Done | Self::All => false,
         }
     }

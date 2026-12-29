@@ -1,4 +1,5 @@
 mod board;
+mod connector;
 pub(super) mod details;
 pub(super) mod filter;
 pub(super) mod inputs;

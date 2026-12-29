@@ -11,10 +11,10 @@ use super::super::row_details::RowDetails;
 use super::super::row_list::ListPage as _;
 use super::super::row_parts::{row_action_look, selectable_row};
 use super::ThreadsPage;
-use super::layout::Layout;
-use super::side_thread_row::{
+use super::connector::{
     GROUP_PAD_PX, GROUP_RADIUS_PX, INNER_RADIUS_PX, TRUNK_X_PX, host_cell, parent_trunk_tail,
 };
+use super::layout::Layout;
 use super::table::{EXPANDED_PARENT_PX, THREAD_ROW_PX, TableThread, thread_title};
 use crate::theme::{SagePalette, harness_mark, ui_px};
 use crate::ui::{

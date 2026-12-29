@@ -6,68 +6,36 @@ use sage_host_protocol::id::{HostId, HostInstanceId};
 use sage_ui_model::{ChatRailStatusViewModel, RailSessionStatus};
 use sage_workbench_store::CrossHostSideThread;
 
-use super::list::ThreadList;
 use super::row::{ChatWork, SideChat, ThreadRow};
 
-impl ThreadList {
-    pub(in crate::state) fn set_cross_host_links(&mut self, links: Vec<CrossHostSideThread>) {
-        self.cross_host_links = links;
-        self.rebuild_rows();
-    }
-
-    pub(in crate::state) fn is_linked_side_thread(&self, chat_id: &str) -> bool {
-        self.cross_host_links
-            .iter()
-            .any(|link| link.chat_id == chat_id)
-    }
-
-    pub(in crate::state) fn has_linked_side_thread(&self, parent_id: &str) -> bool {
-        self.cross_host_links
-            .iter()
-            .any(|link| link.parent_thread_id == parent_id)
-    }
-
-    pub(in crate::state) fn forget_cross_host_links_for_host(&mut self, host_id: HostId) {
-        let key = host_id_to_key(host_id);
-        let before = self.cross_host_links.len();
-        self.cross_host_links
-            .retain(|link| link.child_host_id != key && link.parent_host_id != key);
-        if self.cross_host_links.len() != before {
-            self.rebuild_rows();
-        }
-    }
-
-    pub(in crate::state) fn add_cross_host_side_chat(
-        &mut self,
-        link: CrossHostSideThread,
-        project_id: String,
-        project_name: Option<String>,
-        host_id: HostId,
-    ) {
-        let chat_id = link.chat_id.clone();
-        let created_at = link.created_at_ms;
-        self.cross_host_links.retain(|l| l.chat_id != chat_id);
-        self.cross_host_links.push(link);
-        if !self
-            .raw_rows
-            .iter()
-            .any(|row| row.host_id == host_id && row.thread.thread_id == chat_id)
-        {
-            let listed = ListedThread {
-                project_id,
-                project_name,
-                thread_id: chat_id,
-                title: String::new(),
-                updated_at: created_at,
-                pinned: false,
-                binding_id: None,
-                created_at,
-                parent_chat_id: None,
-            };
-            self.raw_rows
-                .push(Arc::new(ThreadRow::unloaded_for_host(host_id, listed)));
-        }
-        self.rebuild_rows();
+pub(super) fn upsert_cross_host_link_and_row(
+    raw_rows: &mut Vec<Arc<ThreadRow>>,
+    links: &mut Vec<CrossHostSideThread>,
+    link: CrossHostSideThread,
+    project_id: String,
+    project_name: Option<String>,
+    host_id: HostId,
+) {
+    let chat_id = link.chat_id.clone();
+    let created_at = link.created_at_ms;
+    links.retain(|l| l.chat_id != chat_id);
+    links.push(link);
+    if !raw_rows
+        .iter()
+        .any(|row| row.host_id == host_id && row.thread.thread_id == chat_id)
+    {
+        let listed = ListedThread {
+            project_id,
+            project_name,
+            thread_id: chat_id,
+            title: String::new(),
+            updated_at: created_at,
+            pinned: false,
+            binding_id: None,
+            created_at,
+            parent_chat_id: None,
+        };
+        raw_rows.push(Arc::new(ThreadRow::unloaded_for_host(host_id, listed)));
     }
 }
 

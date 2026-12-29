@@ -12,7 +12,7 @@ use sage_workbench_store::CrossHostSideThread;
 
 use self::page::load_threads;
 pub(super) use self::page::unread_chats;
-use super::cross_host::fold_cross_host_rows;
+use super::cross_host::{fold_cross_host_rows, host_id_to_key, upsert_cross_host_link_and_row};
 use super::{SideChat, ThreadRow};
 use crate::state::WorkbenchState;
 use crate::ui::Status;
@@ -25,8 +25,8 @@ pub(super) fn retry_wait(failed_before: u32) -> Duration {
 
 #[derive(Default)]
 pub struct ThreadList {
-    pub(super) raw_rows: Vec<Arc<ThreadRow>>,
-    pub(super) cross_host_links: Vec<CrossHostSideThread>,
+    raw_rows: Vec<Arc<ThreadRow>>,
+    cross_host_links: Vec<CrossHostSideThread>,
     rows: Vec<Arc<ThreadRow>>,
     revision: u64,
     loaded: bool,
@@ -234,7 +234,7 @@ impl ThreadList {
         self.rebuild_rows()
     }
 
-    pub(super) fn rebuild_rows(&mut self) -> bool {
+    fn rebuild_rows(&mut self) -> bool {
         let mut rows = fold_cross_host_rows(&self.raw_rows, &self.cross_host_links);
         rows.sort_by(|a, b| {
             (b.settled_at, &b.thread.thread_id).cmp(&(a.settled_at, &a.thread.thread_id))
@@ -245,6 +245,51 @@ impl ThreadList {
             self.revision += 1;
         }
         changed
+    }
+
+    pub(in crate::state) fn set_cross_host_links(&mut self, links: Vec<CrossHostSideThread>) {
+        self.cross_host_links = links;
+        self.rebuild_rows();
+    }
+
+    pub(in crate::state) fn is_linked_side_thread(&self, chat_id: &str) -> bool {
+        self.cross_host_links
+            .iter()
+            .any(|link| link.chat_id == chat_id)
+    }
+
+    pub(in crate::state) fn has_linked_side_thread(&self, parent_id: &str) -> bool {
+        self.cross_host_links
+            .iter()
+            .any(|link| link.parent_thread_id == parent_id)
+    }
+
+    pub(in crate::state) fn forget_cross_host_links_for_host(&mut self, host_id: HostId) {
+        let key = host_id_to_key(host_id);
+        let before = self.cross_host_links.len();
+        self.cross_host_links
+            .retain(|link| link.child_host_id != key && link.parent_host_id != key);
+        if self.cross_host_links.len() != before {
+            self.rebuild_rows();
+        }
+    }
+
+    pub(in crate::state) fn add_cross_host_side_chat(
+        &mut self,
+        link: CrossHostSideThread,
+        project_id: String,
+        project_name: Option<String>,
+        host_id: HostId,
+    ) {
+        upsert_cross_host_link_and_row(
+            &mut self.raw_rows,
+            &mut self.cross_host_links,
+            link,
+            project_id,
+            project_name,
+            host_id,
+        );
+        self.rebuild_rows();
     }
 }
 
