@@ -22,6 +22,7 @@ use sage_host_protocol::id::{HostId, HostInstanceId, RemoteOsKind};
 use sage_host_protocol::route::{HostConnectError, HostConnectionState};
 use sage_workbench_store::{RemoteHostOsKind, RemoteHostRecord, RemoteHostSummaryCache};
 
+use super::threads::thread_rows;
 use super::{ThreadRow, WorkbenchState, is_unsent_key};
 use crate::runtime::{
     BackendRuntime, NOT_CONNECTED, SignInQuestion, listed_threads_from_bootstrap,
@@ -47,6 +48,7 @@ pub struct HostRegistryState {
     pub(crate) load_warnings: HashMap<HostInstanceId, &'static str>,
     pub(in crate::state) load_warning_said_at: HashMap<HostInstanceId, std::time::Instant>,
     pub(in crate::state) connect_retries: HashMap<String, Task<()>>,
+    pub(in crate::state) asked_to_connect: HashSet<String>,
     pub remote_folder_picker: Option<super::RemoteFolderPickerRequest>,
     pub remote_clone_toasts: HashMap<String, (u64, String)>,
     pub workspaces: HostWorkspaceMap,
@@ -64,10 +66,8 @@ impl HostRegistryState {
                 if let Some(summary) = &rec.cached_summary {
                     cached_summaries.insert(iid, summary.clone());
                 }
-                let threads = runtime.kept_remote_threads(iid).into_iter();
-                let unloaded =
-                    |thread| Arc::new(ThreadRow::unloaded_for_host(HostId::Remote(iid), thread));
-                cached_threads.insert(iid, threads.map(unloaded).collect());
+                let threads = runtime.kept_remote_threads(iid);
+                cached_threads.insert(iid, thread_rows(iid, threads, &HashMap::new()));
                 if let Some(st) = raw_states.get(&rec.host_id) {
                     statuses.insert(iid, st.clone());
                 }
@@ -92,6 +92,7 @@ impl HostRegistryState {
             first_connection: None,
             chosen_when_ready: None,
             connect_retries: HashMap::new(),
+            asked_to_connect: HashSet::new(),
             remote_folder_picker: None,
             remote_clone_toasts: HashMap::new(),
             workspaces: HostWorkspaceMap::default(),
@@ -119,16 +120,7 @@ impl HostRegistryState {
             .flatten()
             .map(|row| (row.thread.thread_id.clone(), Arc::clone(row)))
             .collect();
-        let rows: Vec<Arc<ThreadRow>> = listed_threads_from_bootstrap(snap, None)
-            .into_iter()
-            .map(|thread| {
-                if let Some(prev) = prev_by_thread.get(&thread.thread_id) {
-                    Arc::new(prev.relisted(thread))
-                } else {
-                    Arc::new(ThreadRow::unloaded_for_host(HostId::Remote(iid), thread))
-                }
-            })
-            .collect();
+        let rows = thread_rows(iid, listed_threads_from_bootstrap(snap), &prev_by_thread);
         let has_loaded_state = rows.iter().any(|r| r.rail.is_some()) || rows.is_empty();
         let active_turns = if has_loaded_state {
             rows.iter()
@@ -149,9 +141,13 @@ impl HostRegistryState {
             .map(|ws| ws.open_requests.list.len() as u32)
             .or_else(|| self.cached_summaries.get(&iid).map(|s| s.open_requests))
             .unwrap_or(0);
-        let threads = rows.iter().map(|row| &row.thread);
+        let listed = |row: &Arc<ThreadRow>| {
+            let side_chats = row.side_chats.iter();
+            let titles = side_chats.map(|side| (side.chat_id.clone(), side.title.clone()));
+            (row.thread.clone(), titles.collect::<Vec<_>>())
+        };
         let known = self.cached_threads.get(&iid).into_iter().flatten();
-        let changed = !threads.eq(known.map(|row| &row.thread));
+        let changed = !rows.iter().map(listed).eq(known.map(listed));
         self.cached_threads.insert(iid, rows);
         let thread_count = snap
             .projects
@@ -272,6 +268,7 @@ impl WorkbenchState {
             self.hosts.dev_ports.remove(&iid);
             self.hosts.load_warning_said_at.remove(&iid);
             self.hosts.workspaces.take(&target);
+            self.forget_new_thread_host(target);
             self.remote_browser_leases
                 .retain(|_, lease| lease.host_id != target);
             crate::browser::clear_remote_host_proxy_ports(iid);
@@ -285,9 +282,8 @@ impl WorkbenchState {
     pub fn cache_remote_bootstrap(&mut self, iid: HostInstanceId, snap: &BootstrapSnapshot) {
         self.runtime.register_remote_projects(iid, snap);
         if self.hosts.cache_bootstrap_threads(iid, snap) {
-            let rows = self.hosts.cached_threads[&iid].iter();
-            let threads = rows.map(|row| row.thread.clone()).collect();
-            self.runtime.keep_remote_threads(iid, threads);
+            self.runtime
+                .keep_remote_threads(iid, listed_threads_from_bootstrap(snap));
         }
         let host_id = HostId::Remote(iid);
         self.async_refresh.threads.host_changed(host_id);
@@ -348,6 +344,13 @@ impl WorkbenchState {
         }
     }
 
+    pub(crate) fn is_host_reconnecting(&self, host_id: &HostId) -> bool {
+        matches!(
+            self.host_connection_state(host_id),
+            Some(HostConnectionState::Reconnecting { .. })
+        )
+    }
+
     pub(crate) fn not_connected_words(&self, host_id: &HostId) -> String {
         let computer = self.host_display_name(host_id);
         match self.host_connection_state(host_id) {
@@ -371,6 +374,13 @@ impl WorkbenchState {
         }
         let workspace = self.hosts.workspaces.get(&host_id);
         workspace.map_or(&[], |workspace| &workspace.projects)
+    }
+
+    pub(super) fn projects_on_mut(&mut self, host_id: HostId) -> &mut [ProjectListItem] {
+        if host_id == self.active_host_id() {
+            return &mut self.projects;
+        }
+        &mut self.hosts.workspaces.entry_mut(host_id).projects
     }
 
     pub(crate) fn chat_containers_on(

@@ -75,6 +75,7 @@ pub(super) fn load_project_list(connection: &Connection) -> AppResult<Vec<Projec
                 }),
                 root_count: row.get::<_, i64>(2)? as u32,
                 last_opened_at: row.get(3)?,
+                worktree_deleted: false,
                 rail_chats: Vec::new(),
                 rail_archived: Vec::new(),
             })
@@ -129,7 +130,7 @@ fn rail_chat_columns() -> String {
     format!(
         "SELECT w.id, w.title, w.pinned, w.position, w.status,
                 COALESCE(c.updated_at, w.updated_at), {finished_at}, {last_binding},
-                {RAIL_ACTIVE_SUBAGENT_COUNT}
+                {RAIL_ACTIVE_SUBAGENT_COUNT}, json_extract(w.metadata_json,'$.parentChatId')
          {RAIL_CHAT_TABS} AND w.project_id = ?1"
     )
 }
@@ -145,5 +146,6 @@ fn read_rail_chat(row: &rusqlite::Row<'_>) -> rusqlite::Result<AgentRailChat> {
         finished_at: row.get(6)?,
         last_binding_id: row.get(7)?,
         active_subagent_count: row.get::<_, i64>(8)?.max(0) as u32,
+        parent_chat_id: row.get(9)?,
     })
 }

@@ -1,7 +1,7 @@
 use gpui::{
     AnyElement, EntityId, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels,
-    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, canvas, div,
-    prelude::FluentBuilder as _, px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
+    px,
 };
 use gpui_component::scroll::Scrollbar;
 use gpui_component::v_flex;
@@ -9,12 +9,12 @@ use sage_acp_protocol::intent::ToolCategory;
 
 use super::approval::{extract_plan_markdown_body, hides_part, is_plan_approval_card};
 use super::text_drawing::CardMarkdown;
-use crate::requests::{change_lines, is_cut, is_file_change};
+use crate::requests::{ReadMark, change_lines, is_file_change};
 use crate::theme::{MONO_FONT_FAMILY, SagePalette, ui_px};
 
 #[derive(Default)]
 pub(crate) struct SummaryBox {
-    scroll: ScrollHandle,
+    read: ReadMark,
     pub(crate) shown_all: bool,
 }
 
@@ -29,7 +29,7 @@ pub(crate) struct Summary<'a> {
 
 impl SummaryBox {
     pub(crate) fn hides_text(&self) -> bool {
-        !self.shown_all && is_cut(&self.scroll)
+        !self.shown_all && self.read.hides_end()
     }
 
     pub(crate) fn show_all(&mut self) {
@@ -56,8 +56,7 @@ impl SummaryBox {
         } else {
             Some(closed_height)
         };
-        let cut = is_cut(&self.scroll);
-        let measured = self.scroll.clone();
+        let hides_end = self.read.hides_end();
         let text_box = div()
             .id(SharedString::from(format!("perm-sum-{slot_tag}-{item_id}")))
             .debug_selector(move || {
@@ -72,7 +71,7 @@ impl SummaryBox {
             .min_h(px(36.0))
             .when_some(height, |text_box, height| text_box.max_h(height))
             .overflow_y_scroll()
-            .track_scroll(&self.scroll)
+            .track_scroll(&self.read.scroll)
             .rounded(px(8.0))
             .bg(palette.card)
             .border_1()
@@ -109,7 +108,7 @@ impl SummaryBox {
                         })
                 }
             });
-        let note_height = if cut { 26.0 } else { 0.0 };
+        let note_height = if hides_end { 26.0 } else { 0.0 };
         let warning_height = if is_hidden_cmd { 44.0 } else { 0.0 };
         v_flex()
             .w_full()
@@ -121,21 +120,12 @@ impl SummaryBox {
                     .min_h(px(36.0))
                     .relative()
                     .child(text_box)
-                    .child(
-                        canvas(
-                            move |_, window, cx| {
-                                if is_cut(&measured) != cut {
-                                    window.defer(cx, move |_, cx| cx.notify(view));
-                                }
-                            },
-                            |_, (), _, _| {},
-                        )
-                        .absolute()
-                        .size_0(),
-                    )
-                    .when(cut, |area| area.child(Scrollbar::vertical(&self.scroll))),
+                    .child(self.read.watch(view))
+                    .when(self.read.is_cut(), |area| {
+                        area.child(Scrollbar::vertical(&self.read.scroll))
+                    }),
             )
-            .when(cut, |column| {
+            .when(hides_end, |column| {
                 column.child(self.render_cut_note(palette))
             })
             .when(is_hidden_cmd, |column| {

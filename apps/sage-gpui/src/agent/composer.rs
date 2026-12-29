@@ -42,6 +42,7 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use sage_git::LocalBranchList;
 
+use self::branch_ops::NewBranch;
 use self::carried_summary::CarriedEditor;
 use self::project_menu::project_matches_query;
 use self::queued::set_textarea_value_at_end;
@@ -98,7 +99,7 @@ pub(crate) struct ComposerView {
     pub(super) new_branch_input: Entity<InputState>,
     pub(super) branch_list: Option<LocalBranchList>,
     pub(super) branch_loading: bool,
-    pub(super) creating_branch: bool,
+    new_branch: NewBranch,
     pub(super) branch_task: Option<Task<()>>,
     pub(super) slash_scroll: ScrollHandle,
     pub(super) active_popover: Option<ComposerPopover>,
@@ -190,6 +191,12 @@ impl ComposerView {
             }
         });
         let new_branch_sub = cx.subscribe_in(&new_branch_input, window, |this, _, ev, win, cx| {
+            if matches!(ev, InputEvent::Change)
+                && matches!(this.new_branch, NewBranch::Typing { problem: Some(_) })
+            {
+                this.new_branch = NewBranch::Typing { problem: None };
+                cx.notify();
+            }
             if matches!(ev, InputEvent::PressEnter { .. })
                 && let Some(rid) = slot_repositories(this.state.read(cx), this.slot)
                     .roots
@@ -262,7 +269,7 @@ impl ComposerView {
             new_branch_input,
             branch_list: None,
             branch_loading: false,
-            creating_branch: false,
+            new_branch: NewBranch::Closed,
             branch_task: None,
             slash_scroll: ScrollHandle::new(),
             active_popover: None,

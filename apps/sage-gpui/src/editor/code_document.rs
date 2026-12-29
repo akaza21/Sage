@@ -272,6 +272,7 @@ impl CodeDocument {
 
     pub(super) fn replace_text(&mut self, text: SharedString, cx: &mut Context<Self>) {
         self.text = DocumentRope(Rope::from(text.as_ref()));
+        self.note_found_indent();
         if !self.large_file.chunked_single_line {
             self.display_override = None;
         }

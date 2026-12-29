@@ -412,7 +412,8 @@ async fn compute(inner: &Arc<Inner>, project_id: &str) -> Option<ComputedGit> {
                 let s = repo_stamps(&root.path);
                 stamps.push((root.root_id.clone(), s.change));
                 fold_repo_stamps(&root.root_id, s, &mut ref_h, &mut stash_h);
-                let ws = Workspace::open(&id, &root.root_id, &root.path).map_err(|e| e.to_string());
+                let ws = Workspace::open(&id, &root.root_id, &root.path)
+                    .map_err(|error| error.public_message());
                 root_paths.insert(root.root_id.clone(), root.path);
                 pairs.push((root.root_id, ws));
             }

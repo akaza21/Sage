@@ -47,7 +47,7 @@ pub(in crate::incoming) fn note_files_to_approve<M: ResourceMapper + ?Sized>(
         && let (Ok(thread), Ok(id)) = (text(params, "threadId", 512), text(item, "id", 512))
     {
         let files = (method == "item/started")
-            .then(|| files_to_approve(item, &mapper.lexical_roots()))
+            .then(|| files_to_approve(item, mapper))
             .flatten();
         adapter.note_files_awaiting_approval(thread, id, files);
     }

@@ -7,7 +7,7 @@ use sage_remote_transport::ssh_config::DiscoveredSshHost;
 use sage_workbench_store::RemoteHostRecord;
 
 use super::format::ssh_host_to_record;
-use crate::runtime::{friendly_connect_error, to_store_os};
+use crate::runtime::{HostTestOutcome, friendly_connect_error, to_store_os};
 use crate::settings::SettingsView;
 use crate::ui::{system_name, toast};
 
@@ -135,15 +135,10 @@ impl SettingsView {
             let res = rt.test_remote_host(rec).await;
             let _ = this.update(cx, |view, cx| {
                 view.remote_hosts.form.testing = false;
-                view.remote_hosts.form.test_result = Some(match res {
-                    Ok(out) => Ok(format!(
-                        "{} · {} · answers in {} ms",
-                        out.host_name,
-                        system_name(to_store_os(out.os)),
-                        out.rtt_ms
-                    )),
-                    Err(e) => Err(e),
-                });
+                view.remote_hosts.form.test_result = Some(
+                    res.map(test_answer)
+                        .map_err(|e| format!("Could not connect: {e}")),
+                );
                 cx.notify();
             });
         })
@@ -177,6 +172,7 @@ impl SettingsView {
         connect: bool,
         cx: &mut Context<Self>,
     ) {
+        self.remote_hosts.tested = None;
         let rt = self.state.read(cx).runtime.clone();
         if !connect {
             let _ = rt.disconnect_remote_host(&host_id);
@@ -199,8 +195,6 @@ impl SettingsView {
                 view.remote_hosts.busy_host_ids.remove(&host_id);
                 match res {
                     Ok(Some(rec)) => {
-                        let words = format!("Connected to {}", rec.display_name);
-                        toast(&view.state, words, false, cx);
                         if let Ok(iid) = HostInstanceId::parse(&rec.host_id) {
                             view.state
                                 .update(cx, |s, cx| s.spawn_remote_resync(iid, cx));
@@ -229,6 +223,7 @@ impl SettingsView {
         if !self.remote_hosts.busy_host_ids.insert(host_id.clone()) {
             return;
         }
+        self.remote_hosts.tested = None;
         let rt = self.state.read(cx).runtime.clone();
         cx.spawn(async move |this, cx| {
             let res = rt.test_remote_host(rec).await;
@@ -238,18 +233,13 @@ impl SettingsView {
             let _ = this.update(cx, |view, cx| {
                 view.remote_hosts.busy_host_ids.remove(&host_id);
                 let ok = res.is_ok();
-                match res {
-                    Ok(out) => {
-                        let words =
-                            format!("Test OK: {} answers in {} ms", out.host_name, out.rtt_ms);
-                        toast(&view.state, words, false, cx);
+                view.remote_hosts.tested = match res {
+                    Err(e) if e == HostConnectError::SignInCancelled.to_string() => None,
+                    res => {
+                        let refused = |e: String| friendly_connect_error(&display_name, &e);
+                        Some((host_id, res.map(test_answer).map_err(refused)))
                     }
-                    Err(e) if e == HostConnectError::SignInCancelled.to_string() => {}
-                    Err(e) => {
-                        let words = friendly_connect_error(&display_name, &e);
-                        toast(&view.state, words, true, cx);
-                    }
-                }
+                };
                 view.reload_remote_hosts_snapshot(cx);
                 if ok {
                     view.sync_remote_hosts_to_state(cx);
@@ -284,4 +274,12 @@ impl SettingsView {
         }
         cx.notify();
     }
+}
+
+fn test_answer(out: HostTestOutcome) -> String {
+    let system = system_name(to_store_os(out.os));
+    format!(
+        "Connection OK: {} · {system} · answers in {} ms",
+        out.host_name, out.rtt_ms
+    )
 }

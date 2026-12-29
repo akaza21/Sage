@@ -62,7 +62,7 @@ impl ThreadsPage {
         let details = self.details.get(id);
         let subagents = details.map_or(&[][..], |details| &details.subagents);
         let place = look.details.place(&thread.project, &thread.host_name);
-        let age = look.details.age(thread.row.thread.updated_at, look.now_ms);
+        let age = look.details.age(thread.row.settled_at, look.now_ms);
         let mark = look.details.mark(thread.mark);
         let status = thread
             .status

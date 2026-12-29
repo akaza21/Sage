@@ -9,6 +9,7 @@ use super::pending_send::image_previews_from_attachments;
 use super::{MAX_ATTACHMENTS, PendingSendSnapshot, WorkbenchState, compose_prompt};
 use crate::runtime::Picture;
 
+pub const PLAN_MESSAGE_START: &str = "Implement this plan:\n\n";
 const IGNORE_RETRY_MS: i64 = 1000;
 
 #[derive(Debug, Clone)]
@@ -268,7 +269,7 @@ impl WorkbenchState {
             let access = before.unwrap_or(SessionAccessMode::Ask);
             self.select_access_mode_for_chat(&chat_id, Some(access), cx);
         }
-        let prompt = format!("Implement this plan:\n\n{plan}");
+        let prompt = format!("{PLAN_MESSAGE_START}{plan}");
         if self.send_again(chat_id.clone(), prompt, false, Vec::new(), cx) {
             self.set_plan_mode(&chat_id, false);
         } else if access_is_plan {

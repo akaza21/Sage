@@ -12,7 +12,9 @@ use sage_ui_model::{project_chat_rail_status, transcript_subagents};
 
 use super::row::thread_rail;
 use super::{MAX_FILES, MAX_NATIVE_SUBAGENTS, MAX_RESULT_BYTES, ThreadResult, ThreadSummary};
-use crate::agent::error_format::{TurnErrorSeverity, format_turn_error_for_turn_state};
+use crate::agent::error_format::{
+    TurnErrorSeverity, format_turn_error_for_turn_state, without_code,
+};
 use crate::runtime::{BackendRuntime, ThreadSummarySource};
 use crate::state::changes::edited_files_in_turns;
 
@@ -126,7 +128,7 @@ pub(in crate::state) fn latest_result_text_in_page(
         .max_by_key(|item| item.created_at)?;
     match &item.content {
         ItemContent::Text { text, .. } => Some((item, text.as_str().trim(), false)),
-        ItemContent::Error { message, .. } => Some((item, message.as_str().trim(), true)),
+        ItemContent::Error { message, .. } => Some((item, without_code(message.as_str()), true)),
         _ => None,
     }
 }
@@ -141,7 +143,7 @@ pub(in crate::state) fn latest_result_text(
         .max_by_key(|item| item.created_at)?;
     match &item.content {
         ItemContent::Text { text, .. } => Some((item, text.as_str().trim(), false)),
-        ItemContent::Error { message, .. } => Some((item, message.as_str().trim(), true)),
+        ItemContent::Error { message, .. } => Some((item, without_code(message.as_str()), true)),
         _ => None,
     }
 }

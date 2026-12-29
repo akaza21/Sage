@@ -10,6 +10,7 @@ use gpui_component::{IconName, Sizable as _, StyledExt as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use super::ComposerView;
+use super::branch_ops::NewBranch;
 use super::location_menus::popover_header;
 use super::popovers::{ActivePopoverCtx, empty_hint};
 use super::target::primary_git_root;
@@ -120,8 +121,19 @@ pub(super) fn render_branch_popover(
         }
         pop = pop.child(list);
 
-        if view.creating_branch {
-            let create = words(11.5, palette.text_inverse, "Create")
+        if view.new_branch == NewBranch::Closed {
+            pop = pop.child(
+                MenuRow::new(format!("br-new-{slot_tag}"), "Create new branch…")
+                    .icon(IconName::Plus)
+                    .on_pick(palette, composer, ComposerView::begin_create_branch)
+                    .keyboard_stop(palette),
+            );
+        } else {
+            let (label, problem) = match &view.new_branch {
+                NewBranch::Typing { problem } => ("Create", problem.clone()),
+                _ => ("Creating…", None),
+            };
+            let create = words(11.5, palette.text_inverse, label)
                 .named(format!("br-create-ok-{slot_tag}"))
                 .px(px(8.0))
                 .py(px(3.0))
@@ -138,7 +150,7 @@ pub(super) fn render_branch_popover(
                 "Cancel the new branch",
             )
             .on_click(picks(composer, |c, _, cx| {
-                c.creating_branch = false;
+                c.new_branch = NewBranch::Closed;
                 cx.notify();
             }));
             pop = pop.child(
@@ -157,13 +169,11 @@ pub(super) fn render_branch_popover(
                     .child(create)
                     .child(cancel),
             );
-        } else {
-            pop = pop.child(
-                MenuRow::new(format!("br-new-{slot_tag}"), "Create new branch…")
-                    .icon(IconName::Plus)
-                    .on_pick(palette, composer, ComposerView::begin_create_branch)
-                    .keyboard_stop(palette),
-            );
+            pop = pop.children(problem.map(|problem| {
+                words(12.0, palette.danger, problem)
+                    .debug_selector(move || format!("br-create-problem-{slot_tag}"))
+                    .px(px(8.0))
+            }));
         }
     } else {
         pop = pop.child(empty_hint("No Git repository detected.", palette));

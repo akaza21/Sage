@@ -24,6 +24,10 @@ pub enum Status {
 }
 
 impl Status {
+    pub const fn is_ongoing(self) -> bool {
+        matches!(self, Self::NeedsInput | Self::Running | Self::Waiting)
+    }
+
     pub fn of_chat(rail: Option<ChatRailStatusViewModel>, done: bool) -> Self {
         match rail.map(|rail| rail.status) {
             Some(RailSessionStatus::Waiting) => Self::NeedsInput,

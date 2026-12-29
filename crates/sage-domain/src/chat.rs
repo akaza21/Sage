@@ -170,3 +170,17 @@ impl WorkbenchLayout {
         }
     }
 }
+
+/// The title of a chat as the user sees it, without the stored `Chat:` prefix.
+pub fn display_chat_title(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let stripped = trimmed
+        .strip_prefix("Chat:")
+        .or_else(|| trimmed.strip_prefix("chat:"))
+        .map_or(trimmed, str::trim);
+    if stripped.is_empty() || stripped.eq_ignore_ascii_case("Chat") {
+        "New chat".to_owned()
+    } else {
+        stripped.to_owned()
+    }
+}

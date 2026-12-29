@@ -2,7 +2,7 @@
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use sage_core::sync::lock;
 use sage_host_protocol::codec::{CodecError, FramePartAssembler};
@@ -27,7 +27,6 @@ use crate::sign_in::{unless_cancelled, within};
 const CONTROL_CAP: usize = 64;
 const REPLY_CAP: usize = 64;
 const DATA_CAP: usize = 256;
-const HEALTHY_RESET_SECS: u64 = 30;
 const FIRST_ROUTE_CHECK: Duration = Duration::from_secs(60);
 const LONGEST_ROUTE_CHECK: Duration = Duration::from_secs(30 * 60);
 const FIRST_ACK_LIMIT: Duration = Duration::from_secs(30);
@@ -267,15 +266,12 @@ pub(crate) async fn run_session_loop(
             }
         };
 
-        let connected_at = Instant::now();
+        attempt = 0;
         let better = drive_active_connection(&inner, &connector, &config, conn, channels).await;
         pending = better.map(|conn| {
             let channels = activate_connection_channels(&inner, &conn);
             (conn, channels)
         });
-        if connected_at.elapsed() >= Duration::from_secs(HEALTHY_RESET_SECS) {
-            attempt = 0;
-        }
     }
 }
 

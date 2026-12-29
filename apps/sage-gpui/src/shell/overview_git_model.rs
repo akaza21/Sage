@@ -208,15 +208,15 @@ pub(crate) fn overview_git_model_for(snap: &WorkbenchState) -> OverviewGitModel 
     let root_msg = roots
         .iter()
         .find_map(|r| r.message.as_deref().filter(|m| !m.is_empty()));
-    let is_checking = roots.is_empty() && snap.is_git_auto_refreshing();
+    let is_checking = project.is_some() && roots.is_empty() && snap.is_git_auto_refreshing();
     let scope_message = (repos.is_empty() && !is_checking).then(|| match unavailable {
         Some(r) => match r.message.as_deref() {
             None | Some("") => "Git status unavailable for this project".into(),
             Some(m) => format!("Git status unavailable: {m}"),
         },
         None if root_msg.is_some() => root_msg.unwrap_or_default().to_owned(),
+        None if project.is_none() && roots.is_empty() => "No project chosen".into(),
         None if snap.lacks_git_status() => "Could not check Git status".into(),
-        None if is_private => "No folder attached".into(),
         None if roots.is_empty() => "This project has no folder".into(),
         None => "No Git repository in this project".into(),
     });

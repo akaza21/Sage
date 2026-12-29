@@ -85,10 +85,9 @@ impl WorkbenchState {
         &self,
         host_id: HostId,
     ) -> impl Iterator<Item = &ProjectListItem> {
-        let deleted = &self.async_refresh.deleted_worktrees;
         self.projects_on(host_id)
             .iter()
-            .filter(|project| !deleted.contains(&project.id))
+            .filter(|project| !project.worktree_deleted)
     }
 
     pub(crate) fn recent_folders(&self) -> Vec<&ProjectListItem> {

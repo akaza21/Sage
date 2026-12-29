@@ -48,7 +48,8 @@ use sage_gpui::agent::transcript_format::{
     should_show_plan_proceed,
 };
 use sage_gpui::agent::{
-    RenderedFindRegistry, TurnActionInput, TurnMessageActions, resolve_turn_message_actions,
+    RenderedFindRegistry, TurnActionInput, TurnMessageActions, UserBubbleSegment,
+    parse_user_bubble_segments, resolve_turn_message_actions,
 };
 use sage_gpui::runtime::{BackendEvent, BackendRuntime, RuntimeEvent, SendPromptRequest};
 use sage_gpui::shell::WorkbenchView;
@@ -59,12 +60,34 @@ use sage_gpui::state::{
 use sage_gpui::theme::SagePalette;
 use sage_host_protocol::event::HostEvent;
 use sage_test_support::TestTempDir;
+use sage_workbench_store::ProjectRegistryStore as _;
 
 #[test]
 fn line_breaks_are_kept_and_code_and_tables_stay_as_written() {
     assert_eq!(preprocess_chat_markdown("1\n2\n3"), "1  \n2  \n3");
     let code_and_table = "```text\n+---+\n| a |\n```\n\n| Flag | Value |\n| --- | --- |\n| a | 1 |";
     assert_eq!(preprocess_chat_markdown(code_and_table), code_and_table);
+    for (written, shown) in [
+        (
+            "![a map](docs/map.png)",
+            "![a map](docs/map.png) [a map](docs/map.png)",
+        ),
+        (
+            "![](docs/map (1).png) end",
+            "![](docs/map (1).png) [map (1).png](docs/map (1).png) end",
+        ),
+        (
+            "[![CI](ci.png)](https://ci.test)",
+            "[![CI](ci.png) CI](https://ci.test)",
+        ),
+        (
+            "`![a](b)` ![x](data:image/png;base64,AA==)",
+            "`![a](b)` ![x](data:image/png;base64,AA==)",
+        ),
+        ("Stop![1", "Stop![1"),
+    ] {
+        assert_eq!(preprocess_chat_markdown(written), shown);
+    }
 }
 
 #[gpui::test]
@@ -339,7 +362,10 @@ fn find_goes_to_a_match_on_enter_and_never_moves_the_chat_later(cx: &mut TestApp
         cx.notify();
     });
     settle(vcx);
-    find(vcx, "xylophone");
+    vcx.simulate_input("xylophone");
+    settle(vcx);
+    vcx.executor().advance_clock(Duration::from_millis(150));
+    settle(vcx);
     let at_the_match = text_top(vcx);
     assert!(at_the_match > at_the_end + 400.0);
     vcx.simulate_keystrokes(&["backspace"; 9].join(" "));
@@ -1253,6 +1279,7 @@ rl.on('line', (line) => {{
   }} else if (msg.method === 'thread/start' && mode === 'signed_out') {{
     send({{ id: msg.id, error: {{ code: -32000, message: 'authentication required: sign-in required' }} }});
   }} else if (msg.method === 'thread/start') {{
+    if (mode === 'one_writer') fs.writeFileSync(writerPath('thr-parent'), String(process.pid));
     send({{ id: msg.id, result: {{ thread: {{ id: mode === 'gone' ? 'thr-new' : 'thr-parent' }}, model: runs() }} }});
   }} else if (msg.method === 'thread/fork') {{
     const n = nextSeq();
@@ -1311,10 +1338,18 @@ rl.on('line', (line) => {{
       send({{ id: 900, method: 'item/commandExecution/requestApproval', params: {{ ...asked, command: 'ls', cwd: process.cwd() }} }});
       return;
     }}
-    if (mode === 'asks_while_working') {{
+    if (mode === 'asks_while_working' || mode === 'asks_and_ends') {{
       const questions = [{{ title: 'Which database?', options: ['Postgres', 'SQLite'] }}];
       const item = {{ id: 'ask', type: 'agentMessage', text: 'Which database?', phase: 'final_answer', delivery: 'async', questions }};
       for (const method of ['item/started', 'item/completed']) send({{ method, params: {{ threadId: tid, turnId, item }} }});
+      if (mode === 'asks_and_ends') send({{ method: 'turn/completed', params: {{ threadId: tid, turn: {{ id: turnId, status: 'completed' }} }} }});
+      return;
+    }}
+    if (mode === 'asks_and_takes_back') {{
+      const questions = [{{ id: 'db', header: 'Database', question: 'Which one?', options: null }}];
+      send({{ id: 902, method: 'item/tool/requestUserInput', params: {{ threadId: tid, turnId, itemId: 'ask', questions }} }});
+      send({{ method: 'serverRequest/resolved', params: {{ threadId: tid, requestId: 902 }} }});
+      send({{ method: 'turn/completed', params: {{ threadId: tid, turn: {{ id: turnId, status: 'completed' }} }} }});
       return;
     }}
     if (mode.startsWith('asks_')) {{
@@ -3102,6 +3137,48 @@ fn a_message_sent_during_an_answer_stays_visible_between_the_folded_work(cx: &mu
 }
 
 #[gpui::test]
+fn a_command_that_still_runs_is_shown_under_a_message_sent_meanwhile(cx: &mut TestAppContext) {
+    let (_folder, rt, mut page) = empty_chat();
+    let tool = |name: &str| ItemContent::ToolCall {
+        presentation: ToolPresentation::Other {
+            label: words(name),
+            raw_kind: None,
+        },
+        input_summary: None,
+        output_summary: None,
+    };
+    let contents = vec![
+        (None, says(TextRole::User, "first request")),
+        (Some(ToolState::Completed), tool("done")),
+        (Some(ToolState::InProgress), tool("still running")),
+        (
+            None,
+            ItemContent::UserPrompt {
+                text: words("sent meanwhile"),
+            },
+        ),
+    ];
+    let shown = turn(&page, 1, TurnState::Running, contents);
+    page.turns = BoundedVec::new("turns", vec![shown]).unwrap();
+    let (_, vcx) = show_chat(cx, rt, page);
+    let done = "turn-work-hdr:closed:Worked · 1 action";
+    assert!(vcx.debug_bounds(done).is_some());
+    let message = vcx.debug_bounds("user-prompt-primary-item-1-3").unwrap();
+    let running = vcx.debug_bounds("turn-work-preview-turn-1").unwrap();
+    assert!(running.top() > message.top());
+}
+
+#[test]
+fn an_accepted_plan_reads_without_marks_in_the_message_that_starts_it() {
+    let text = "Implement this plan:\n\n## Voucher\n\n- **Add** `a.js`";
+    let shown = |text: &str| parse_user_bubble_segments(text);
+    let read = "Implement this plan:\n\nVoucher\n\n- Add a.js".to_owned();
+    assert_eq!(shown(text), [UserBubbleSegment::Prose(read)]);
+    let typed = "## My own **text**";
+    assert_eq!(shown(typed), [UserBubbleSegment::Prose(typed.into())]);
+}
+
+#[gpui::test]
 fn commands_and_tools_named_in_any_language_are_shown(cx: &mut TestAppContext) {
     let command = ToolPresentation::Execute {
         label: words("cd été"),
@@ -3611,6 +3688,109 @@ fn a_message_reaches_the_turn_after_the_chat_changed_its_model(cx: &mut TestAppC
     wait_while("the agent got it", || codex.count_rpc("turn/steer") == 0);
 }
 
+#[test]
+fn a_codex_chat_goes_on_after_it_moves_into_a_project() {
+    let codex = FakeCodex::install();
+    let rt = codex.open_runtime();
+    codex.set_mode("one_writer");
+    let folder = codex.base.join("repo");
+    std::fs::create_dir_all(&folder).unwrap();
+    let project = rt.create_project(&folder).unwrap().project.unwrap().id;
+    for from_the_composer in [true, false] {
+        let chat = rt.create_private_chat().unwrap();
+        let private = rt.engine().database().active_project_id().unwrap().unwrap();
+        send(&rt, &private, &chat, "first");
+        codex.wait_turn_complete(&rt, &private, &chat, 1);
+        if from_the_composer {
+            rt.set_private_chat_project(&chat, Some(&project)).unwrap();
+        } else {
+            rt.move_chat(&private, &project, &chat).unwrap();
+        }
+        send(&rt, &project, &chat, "second");
+        codex.wait_turn_complete(&rt, &project, &chat, 2);
+        codex.stop_agent(&rt, &project, &chat);
+        codex.set_mode("one_writer");
+    }
+}
+
+#[gpui::test]
+fn a_question_codex_ends_its_turn_with_stays_open_until_it_is_answered(cx: &mut TestAppContext) {
+    let sent = |codex: &FakeCodex| {
+        let input = codex.sent_turns().last().unwrap()["input"].clone();
+        input[0]["text"].as_str().unwrap().to_owned()
+    };
+    for reply in ["card", "message", "skip"] {
+        let codex = FakeCodex::install();
+        let (project, chat) = {
+            let rt = codex.open_runtime();
+            let (project, chat) = codex.chat_with_one_turn(&rt);
+            codex.set_mode("asks_and_ends");
+            send(&rt, &project, &chat, "which database?");
+            codex.wait_turn_complete(&rt, &project, &chat, 2);
+            assert_eq!(rt.open_requests().unwrap().len(), 1);
+            (project, chat)
+        };
+        let rt = codex.open_runtime();
+        codex.set_mode("ok");
+        assert_eq!(rt.open_requests().unwrap().len(), 1, "after a restart");
+        let page = rt.load_chat_page(&project, &chat).unwrap();
+        let (state, vcx) = show_chat(cx, rt.clone(), page);
+        wait_while("the card is shown", || {
+            settle(vcx);
+            vcx.debug_bounds("q-reply").is_none()
+        });
+        vcx.executor().advance_clock(Duration::from_secs(1));
+        settle(vcx);
+        match reply {
+            "card" => {
+                click(vcx, "q-reply");
+                vcx.simulate_input("DuckDB");
+                settle(vcx);
+                click(vcx, "q-submit-primary");
+            }
+            "message" => {
+                state.update(vcx, |s, cx| s.select_chat(chat.clone(), cx));
+                settle(vcx);
+                vcx.simulate_input("stop asking");
+                vcx.simulate_keystrokes("enter");
+            }
+            _ => click(vcx, "q-deny-primary"),
+        }
+        settle_while(vcx, "the question closed", || {
+            !rt.open_requests().unwrap().is_empty()
+        });
+        assert!(vcx.debug_bounds("q-reply").is_none(), "{reply}");
+        if reply == "skip" {
+            assert_eq!(codex.sent_turns().len(), 2);
+            continue;
+        }
+        settle_while(vcx, "the agent got it", || codex.sent_turns().len() < 3);
+        let expected = match reply {
+            "card" => "Which database?\nDuckDB",
+            _ => "stop asking",
+        };
+        assert_eq!(sent(&codex), expected);
+    }
+}
+
+#[test]
+fn a_question_that_codex_took_back_or_whose_turn_was_undone_stays_closed() {
+    for (mode, open) in [("asks_and_takes_back", 0), ("asks_and_ends", 1)] {
+        let codex = FakeCodex::install();
+        let rt = codex.open_runtime();
+        let (project, chat) = codex.chat_with_one_turn(&rt);
+        codex.set_mode(mode);
+        send(&rt, &project, &chat, "which database?");
+        codex.wait_turn_complete(&rt, &project, &chat, 2);
+        assert_eq!(rt.open_requests().unwrap().len(), open, "{mode}");
+        let turn = latest_turn(&rt, &project, &chat);
+        let session = turn.session_id.as_str();
+        rt.rewind_chat_to_turn(&project, &chat, session, turn.id.as_str(), false)
+            .unwrap();
+        assert!(rt.open_requests().unwrap().is_empty(), "{mode}");
+    }
+}
+
 #[gpui::test]
 fn an_answer_typed_on_the_card_reaches_the_agent_by_enter_and_by_button(cx: &mut TestAppContext) {
     for mode in ["asks_choice", "asks_question"] {
@@ -3717,6 +3897,44 @@ fn a_picture_an_agent_reads_is_shown_once(cx: &mut TestAppContext) {
     }
     let shown = "img-count-primary-turn-2-16-of-31";
     assert!(vcx.debug_bounds(shown).is_some());
+}
+
+#[gpui::test]
+fn closing_the_last_part_of_a_chat_keeps_its_header_under_the_pointer(cx: &mut TestAppContext) {
+    let (_folder, rt, mut page) = empty_chat();
+    let png = sage_workbench_store::encode_bgra_png(8, 8, &[90; 8 * 8 * 4]).unwrap();
+    let picture = ItemContent::Image {
+        media_type: ImageMediaType::Png,
+        data_url: words(&format!("data:image/png;base64,{}", STANDARD.encode(png))),
+        source: ImageSource::Agent,
+    };
+    let text = says(
+        TextRole::Assistant,
+        &"Notes about persistence.\n\n".repeat(60),
+    );
+    let turns = [(2, picture), (1, text)]
+        .map(|(at, content)| turn(&page, at, TurnState::Completed, vec![(None, content)]));
+    page.turns = BoundedVec::new("turns", turns.to_vec()).unwrap();
+    let (_, vcx) = show_chat(cx, rt, page);
+    let header = |vcx: &mut VisualTestContext| {
+        vcx.debug_bounds("img-count-primary-turn-2-1-of-1")
+            .expect("the header of the pictures")
+            .center()
+    };
+    let is_open =
+        |vcx: &mut VisualTestContext| vcx.debug_bounds("img-thumb-primary-turn-2-0").is_some();
+    let at_first = header(vcx);
+    for open in [false, true, false] {
+        vcx.simulate_click(at_first, Modifiers::none());
+        settle(vcx);
+        assert_eq!((header(vcx), is_open(vcx)), (at_first, open));
+    }
+    wheel(vcx, 1_000.0);
+    settle(vcx);
+    wheel(vcx, -1_000.0);
+    settle(vcx);
+    let at_the_end = header(vcx).y;
+    assert!(at_the_end > at_first.y + px(20.0), "the room is gone");
 }
 
 #[gpui::test]

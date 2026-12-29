@@ -265,25 +265,36 @@ fn the_models_an_own_agent_reports_can_be_picked_and_each_project_keeps_its_own_
     let own = ModelOption::launched(&remembered.unwrap(), None).map(|model| model.id.clone());
 
     assert_eq!(sent(&first, &chat, 2, Some("small")), "small");
-    assert_eq!(sent(&first, &chat, 3, own.as_deref()), "small");
+    assert_eq!(sent(&first, &chat, 3, own.as_deref()), "large");
+    assert_eq!(sent(&first, &chat, 4, Some("retired")), "large");
+    let page = runtime.load_chat_page(&first, &chat).unwrap();
+    let mut notices = page.session_notices.iter().map(|it| it.text.as_str());
+    assert!(notices.any(|text| text.contains("does not offer the model \"retired\"")));
     let chat = runtime.create_chat(&second).unwrap();
     assert_eq!(sent(&second, &chat, 1, own.as_deref()), "small");
 
     runtime.switch_project(&second).unwrap();
     let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
-    state.update(cx, |state, cx| {
-        let chosen = ChatComposerSelection {
-            harness_id: Some(harness),
-            model_id: own,
-            ..Default::default()
-        };
-        state.chat_selections.insert(chat.clone(), chosen);
-        state.select_chat(chat.clone(), cx);
-        state.reload_chat_page(&second, &chat, cx);
-    });
-    cx.run_until_parked();
-    let shown = state.read_with(cx, |state, _| state.selection_for_chat(&chat).model_id);
-    assert_eq!(shown.as_deref(), Some("small"));
+    for (chosen, effort) in [
+        (own, None),
+        (Some("retired".to_owned()), Some("persistent")),
+    ] {
+        state.update(cx, |state, cx| {
+            let chosen = ChatComposerSelection {
+                harness_id: Some(harness.clone()),
+                model_id: chosen,
+                effort: effort.map(str::to_owned),
+                ..Default::default()
+            };
+            state.chat_selections.insert(chat.clone(), chosen);
+            state.select_chat(chat.clone(), cx);
+            state.reload_chat_page(&second, &chat, cx);
+        });
+        cx.run_until_parked();
+        let shown = state.read_with(cx, |state, _| state.selection_for_chat(&chat));
+        assert_eq!(shown.model_id.as_deref(), Some("small"));
+        assert_eq!(shown.effort, None);
+    }
     runtime.shutdown_background_workers();
 }
 

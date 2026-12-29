@@ -67,15 +67,29 @@ impl DiskDocument {
 }
 
 pub(super) fn read_disk_document(workspace: &Workspace, path: &str) -> AppResult<DiskDocument> {
-    let file = open_when_free(workspace.root(), workspace.root_identity(), path, None)?;
-    disk_document_from(&file)
+    read_when_free(workspace, path, disk_document_from)
+}
+
+/// A locked range only shows when the file is read, so each try opens and reads it.
+fn read_when_free<T>(
+    workspace: &Workspace,
+    path: &str,
+    read: impl Fn(&File) -> AppResult<T>,
+) -> AppResult<T> {
+    wait_while_in_use(|| {
+        let (root, identity) = (workspace.root(), workspace.root_identity());
+        read(&open_workspace_text_file(root, identity, path, None)?)
+    })
 }
 
 pub(super) fn read_disk_document_with_stat(
     workspace: &Workspace,
     path: &str,
 ) -> AppResult<(DiskDocument, DiskFileStat)> {
-    let file = open_when_free(workspace.root(), workspace.root_identity(), path, None)?;
+    read_when_free(workspace, path, disk_document_and_stat_from)
+}
+
+fn disk_document_and_stat_from(file: &File) -> AppResult<(DiskDocument, DiskFileStat)> {
     let metadata = file.metadata()?;
     if !metadata.is_file() {
         return Err(AppError::InvalidRequest(
@@ -85,8 +99,8 @@ pub(super) fn read_disk_document_with_stat(
     if metadata.len() > MAX_EDITABLE_BYTES {
         return Err(oversize_error());
     }
-    let bytes = read_editable_bytes(&file)?;
-    let stat = stat_from_metadata(&file, &metadata)?;
+    let bytes = read_editable_bytes(file)?;
+    let stat = stat_from_metadata(file, &metadata)?;
     let doc = disk_document_from_bytes(&metadata, bytes)?;
     Ok((doc, stat))
 }

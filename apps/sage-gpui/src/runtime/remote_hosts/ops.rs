@@ -327,18 +327,40 @@ impl BackendRuntime {
         .map_err(|e| e.to_string())
     }
 
-    pub async fn close_terminal_for_host(
-        &self,
-        host_id: HostId,
-        handle: u64,
-    ) -> Result<(), String> {
-        self.call_host(
-            host_id,
-            HostRequest::TerminalOp(TerminalOpRequest::Close { handle }),
-        )
-        .await
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    pub async fn close_terminal_for_host(&self, host_id: HostId, handle: u64) {
+        if let HostId::Remote(iid) = host_id {
+            if let Some(kept) = lock(&self.inner.remote_hosts.open_terminals).get_mut(&iid) {
+                kept.remove(&handle);
+            }
+            if let Ok(entry) = self.active_remote_by_instance(iid) {
+                entry.session.forget_terminal(handle);
+            }
+        }
+        let close = HostRequest::TerminalOp(TerminalOpRequest::Close { handle });
+        if self.call_host(host_id, close).await.is_err()
+            && let HostId::Remote(iid) = host_id
+            && !self.is_remote_host_connected(iid)
+        {
+            let mut closed = lock(&self.inner.remote_hosts.closed_while_away);
+            closed.entry(iid).or_default().push(handle);
+        }
+    }
+
+    pub(crate) fn close_terminals_closed_while_away(&self) {
+        let closed: Vec<_> = lock(&self.inner.remote_hosts.closed_while_away)
+            .extract_if(|iid, _| self.is_remote_host_connected(*iid))
+            .collect();
+        for (iid, handle) in closed
+            .into_iter()
+            .flat_map(|(iid, handles)| handles.into_iter().map(move |handle| (iid, handle)))
+        {
+            let runtime = self.clone();
+            self.tokio_handle().spawn(async move {
+                runtime
+                    .close_terminal_for_host(HostId::Remote(iid), handle)
+                    .await;
+            });
+        }
     }
 
     pub fn add_terminal_credit_for_host(

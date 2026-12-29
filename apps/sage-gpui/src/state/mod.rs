@@ -22,7 +22,7 @@ mod editor_resource_ops;
 mod editor_tabs;
 mod events;
 mod fork_rewind;
-pub use fork_rewind::SentPrompt;
+pub use fork_rewind::{PLAN_MESSAGE_START, SentPrompt};
 mod host_events;
 mod host_switching;
 mod hosts;

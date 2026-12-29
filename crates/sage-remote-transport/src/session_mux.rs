@@ -104,8 +104,8 @@ pub struct SessionTraffic {
 }
 
 pub struct RemoteHostSession {
-    inner: Arc<MuxInner>,
-    tokio_handle: tokio::runtime::Handle,
+    pub(crate) inner: Arc<MuxInner>,
+    pub(crate) tokio_handle: tokio::runtime::Handle,
     driver_handle: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 

@@ -105,6 +105,7 @@ fn remote_hosts_crud_bounds_and_promotion_dedupe_contract() {
             pinned: false,
             binding_id: None,
             created_at: at,
+            parent_chat_id: None,
         })
         .collect();
     store

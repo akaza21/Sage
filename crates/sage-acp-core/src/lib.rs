@@ -187,7 +187,7 @@ pub use mcp::{
 pub use message_fields::MessageFields;
 pub use native_launch::{
     MAX_ADDITIONAL_DIRS, agent_environment, contained_launch_spec, digest_identity,
-    inherited_environment, set_variable,
+    inherited_environment, runs_as_root, set_variable,
 };
 pub use native_probe::{LineProbe, exchange_lines, profile_directory};
 pub use node_engine::{parse_node_version, satisfies};

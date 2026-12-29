@@ -6,6 +6,7 @@ mod translator {
 
     mod latest_tools;
     mod permission_summary;
+    mod silent_subagents;
 
     fn antigravity_turn() -> StandardAcpTranslator {
         let profile = profile_for("antigravity").expect("antigravity profile");

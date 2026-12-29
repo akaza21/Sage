@@ -15,13 +15,13 @@ use sage_acp_protocol::{
     scheduler::RuntimeOwner,
 };
 use sage_acp_store::{
-    AdapterStoreOwner, ItemContent, ItemIngressCommand, RequestStateCommand, StoreError,
-    TitleClaim, TurnUndoneCommand, apply_harness_title_in, apply_item_ingress, apply_request_state,
-    claim_title_attempt, fork_lineage_for_child, fork_source, hex_digest, insert_chat_records,
-    insert_project_row, install_fork, load_chat_page, load_fork_history, load_sent_messages,
-    load_thread, open_migrated_database, persist_turn_status_in, rebind_fork_external_session,
-    record_native_turn, record_turn_undone, resolve_fork_lineage_chat, runs_background_work,
-    seed_empty_project,
+    AdapterStoreOwner, ChildTranscriptScope, ItemContent, ItemIngressCommand, RequestStateCommand,
+    StoreError, TitleClaim, TurnUndoneCommand, apply_harness_title_in, apply_item_ingress,
+    apply_request_state, claim_title_attempt, fork_lineage_for_child, fork_source, hex_digest,
+    insert_chat_records, insert_project_row, install_fork, load_chat_page, load_fork_history,
+    load_sent_messages, load_snapshot, load_thread, open_migrated_database, persist_turn_status_in,
+    rebind_fork_external_session, record_native_turn, record_turn_undone,
+    resolve_fork_lineage_chat, runs_background_work, seed_empty_project,
 };
 use sage_db::{
     database::{Database, DatabaseOptions},
@@ -273,6 +273,73 @@ fn a_title_is_made_from_the_users_first_message_only() {
     assert_eq!(attempt.input, format!("{asked}\n\nUser:\nReply with OK"));
 }
 
+fn add_child(db: &Database, child: &str) {
+    let mut connection = db.write_connection().unwrap();
+    let row = json!({
+        "kind": "collaboration",
+        "payload": {
+            "label": "Reader",
+            "message": null,
+            "receiverLabels": [],
+            "operation": "started",
+            "agentKey": child,
+        },
+    });
+    add_item(&mut connection, child, None, row);
+    connection
+        .execute_batch(&format!(
+            "INSERT INTO acp_child_thread_owners(native_child_thread_id,project_id,chat_id,session_id,runtime_epoch,parent_thread_id,source,created_at)
+             VALUES('{child}','project','chat','session',1,'native-session','codexSubAgentActivity',1);
+             INSERT INTO acp_child_thread_bindings(item_id,project_id,chat_id,session_id,turn_id,runtime_epoch,native_child_thread_id,created_at)
+             SELECT id,project_id,chat_id,session_id,turn_id,runtime_epoch,'{child}',1 FROM items WHERE external_item_id='{child}';",
+        ))
+        .unwrap();
+}
+
+#[test]
+fn a_chat_with_many_subagents_forgets_the_oldest_ended_ones() {
+    let db = running_chat();
+    let last = 130;
+    for index in 0..=last {
+        let child = format!("child-{index}");
+        add_child(&db, &child);
+        let mut connection = db.write_connection().unwrap();
+        let transaction = connection.transaction().unwrap();
+        for state in [TurnState::Running, TurnState::Completed] {
+            if index == 0 && state == TurnState::Completed {
+                continue;
+            }
+            let (child, turn) = (external(&child), external(&format!("turn-of-{index}")));
+            let reported =
+                persist_turn_status_in(&transaction, &owner("turn-1"), &child, &turn, state, 10);
+            assert!(reported.unwrap(), "{child:?} {state:?}");
+        }
+        transaction.commit().unwrap();
+    }
+    let kept: Vec<usize> = (0..=last)
+        .filter(|index| {
+            let child_thread_id = format!("child-{index}");
+            let item_id = db
+                .connection()
+                .query_row(
+                    "SELECT id FROM items WHERE external_item_id=?1",
+                    [&child_thread_id],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            let scope = ChildTranscriptScope {
+                owner: runtime(),
+                item_id,
+                child_thread_id,
+                parent_thread_id: "native-session".into(),
+            };
+            load_snapshot(&db, &scope).unwrap().is_some()
+        })
+        .collect();
+    let expected: Vec<usize> = std::iter::once(0).chain(4..=last).collect();
+    assert_eq!(kept, expected, "the first one still runs");
+}
+
 #[test]
 fn a_child_that_outlives_its_turn_counts_as_work_until_it_ends() {
     let db = running_chat();
@@ -286,28 +353,7 @@ fn a_child_that_outlives_its_turn_counts_as_work_until_it_ends() {
         assert!(reported.unwrap());
         transaction.commit().unwrap();
     };
-    {
-        let mut connection = db.write_connection().unwrap();
-        let row = json!({
-            "kind": "collaboration",
-            "payload": {
-                "label": "Reader",
-                "message": null,
-                "receiverLabels": [],
-                "operation": "started",
-                "agentKey": "child",
-            },
-        });
-        add_item(&mut connection, "child", None, row);
-        connection
-            .execute_batch(
-                "INSERT INTO acp_child_thread_owners(native_child_thread_id,project_id,chat_id,session_id,runtime_epoch,parent_thread_id,source,created_at)
-                 VALUES('child','project','chat','session',1,'native-session','codexSubAgentActivity',1);
-                 INSERT INTO acp_child_thread_bindings(item_id,project_id,chat_id,session_id,turn_id,runtime_epoch,native_child_thread_id,created_at)
-                 SELECT id,project_id,chat_id,session_id,turn_id,runtime_epoch,'child',1 FROM items;",
-            )
-            .unwrap();
-    }
+    add_child(&db, "child");
     report("child-turn-1", TurnState::Running, 10);
     end_turn(&db, "turn-1", "native-1");
     let shown = |is_alive: bool| {

@@ -190,6 +190,7 @@ impl WorkbenchState {
 
     /// Cancels either an in-flight cold-start send (`PendingSendTurn`) or a running ACP turn.
     pub fn cancel_active_send_or_turn(&mut self, chat_key: &str, cx: &mut Context<Self>) {
+        self.runtime.check_connections();
         let has_pending = self.pending_send_turns.contains_key(chat_key)
             || self.pending_sends.contains_key(chat_key);
         if has_pending && !self.has_live_turn(chat_key) {

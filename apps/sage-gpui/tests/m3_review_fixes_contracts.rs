@@ -88,6 +88,7 @@ fn sample_bootstrap(chat_id: &str, title: &str) -> BootstrapSnapshot {
             parent_path: None,
             root_count: 1,
             last_opened_at: 2_000,
+            worktree_deleted: false,
             rail_chats: vec![AgentRailChat {
                 id: chat_id.into(),
                 title: title.into(),
@@ -98,6 +99,7 @@ fn sample_bootstrap(chat_id: &str, title: &str) -> BootstrapSnapshot {
                 finished_at: Some(2_000),
                 last_binding_id: None,
                 active_subagent_count: 0,
+                parent_chat_id: None,
             }],
             rail_archived: Vec::new(),
         }],
@@ -433,6 +435,7 @@ fn a_remote_draft_is_shown_and_kept_before_the_sign_in(cx: &mut TestAppContext) 
     };
     let queued = r#"{"text":"queued there","access":"ask"}"#;
     let sending = r#"{"since":5,"parts":["text"]}"#;
+    let target = r#"{"project":{"id":"p1"}}"#;
     rt.settings()
         .save_unsent_work([
             row("far-1", "host", iid.to_string()),
@@ -441,6 +444,9 @@ fn a_remote_draft_is_shown_and_kept_before_the_sign_in(cx: &mut TestAppContext) 
             row("far-2", "host", iid.to_string()),
             row("far-2", "text", "maybe sent".into()),
             row("far-2", "sending", sending.into()),
+            row("__new_thread__", "host", iid.to_string()),
+            row("__new_thread__", "text", "new there".into()),
+            row("__new_thread__", "target", target.into()),
         ])
         .unwrap();
 
@@ -448,6 +454,8 @@ fn a_remote_draft_is_shown_and_kept_before_the_sign_in(cx: &mut TestAppContext) 
     state.update(cx, |s, cx| {
         assert_eq!(s.typed_text("far-1"), "typed there");
         assert_eq!(s.typed_text("far-2"), "", "it may have arrived");
+        let refusal = s.new_thread_target_gone().unwrap();
+        assert!(refusal.contains("meant for Far"), "{refusal}");
         s.set_composer_draft("far-1", "typed there and more".into(), cx);
         s.set_composer_draft("far-2", "newer".into(), cx);
         s.save_unsent_work_now();
@@ -460,6 +468,10 @@ fn a_remote_draft_is_shown_and_kept_before_the_sign_in(cx: &mut TestAppContext) 
         assert_eq!(body("far-1", "queued:1"), queued);
         assert_eq!(body("far-1", "host"), iid.to_string());
         assert_eq!(body("far-2", "text"), "maybe sent");
+        assert_eq!(body("__new_thread__", "host"), iid.to_string());
+        let target: serde_json::Value =
+            serde_json::from_str(&body("__new_thread__", "target")).unwrap();
+        assert_eq!(target["project"]["id"], "p1");
 
         let mut bootstrap = sample_bootstrap("far-1", "One");
         let mut second = sample_bootstrap("far-2", "Two");
@@ -482,7 +494,18 @@ fn a_remote_draft_is_shown_and_kept_before_the_sign_in(cx: &mut TestAppContext) 
         assert_eq!(s.typed_text("far-1"), "typed there and more");
         assert_eq!(s.queued_prompts_for("far-1")[0].text, "queued there");
         assert!(s.typed_text("far-2").contains("newer"));
+        let refusal = s.new_thread_target_gone().unwrap();
+        assert!(refusal.starts_with("The project chosen"), "{refusal}");
     });
+
+    let restarted = cx.new(|_| WorkbenchState::new(rt.clone()));
+    restarted.update(cx, |s, cx| {
+        s.remove_deleted_host_state(&iid.to_string(), cx);
+        s.save_unsent_work_now();
+    });
+    let rows = rt.settings().unsent_work().unwrap();
+    let mut kept = rows.iter().filter(|r| r.chat_id == "__new_thread__");
+    assert!(kept.all(|row| row.part != "host"), "its host is gone");
 }
 
 #[gpui::test]

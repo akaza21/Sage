@@ -195,7 +195,7 @@ impl ThreadsPage {
             ))
             .children(
                 details
-                    .age(thread.row.thread.updated_at, look.now_ms)
+                    .age(thread.row.settled_at, look.now_ms)
                     .map(|age| div().flex_shrink_0().text_size(ui_px(11.5)).child(age)),
             )
             .child(self.more_button(id, cx).size(px(24.0)))

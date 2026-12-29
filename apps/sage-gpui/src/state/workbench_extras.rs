@@ -380,7 +380,13 @@ impl WorkbenchState {
             &self.flattened_repo_changes(),
             self.async_refresh.earlier_edits.get(chat_id),
         );
-        (turn_id, entries.into_iter().map(|e| e.change).collect())
+        let mut files = entries.into_iter().map(|e| e.change).collect();
+        if filter == super::ChatTurnFilter::AllTurns
+            && let Some(lines) = self.async_refresh.chat_lines.get(chat_id)
+        {
+            lines.show_on(&mut files);
+        }
+        (turn_id, files)
     }
 
     /// Returns file edits strictly belonging to the active chat, enriched with live Git line stats.

@@ -37,7 +37,7 @@ impl ChatPane {
             return;
         }
         let target = self.drawn_request(cx);
-        if let Some(target) = target.and_then(PermissionTarget::from_item) {
+        if let Some(target) = target.and_then(PermissionTarget::of_listed) {
             deny_and_send_alternative(&self.state, &target, &self.approval_input, win, cx);
         }
     }
@@ -103,6 +103,7 @@ impl ChatPane {
         self.last_approval_request_id = None;
         self.selection.clear();
         self.follow_bottom.reset();
+        self.room_below = Default::default();
         let scope = self.scope();
         TranscriptScrollOwner::clear_scope(scope, cx);
         RenderedFindRegistry::clear_scope(scope, cx);

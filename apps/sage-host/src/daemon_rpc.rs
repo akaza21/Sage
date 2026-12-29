@@ -98,6 +98,7 @@ pub(crate) async fn dispatch_rpc_request(
             let state_c = Arc::clone(state);
             let tunnels_c = Arc::clone(tunnels);
             let client_id_c = client_id.to_owned();
+            let device = state.device_of(client_id);
             let target_tx = lane_sender(lane, control_tx, reply_tx, data_tx).clone();
             let data_tx_c = data_tx.clone();
             let in_flight_c = Arc::clone(in_flight);
@@ -115,9 +116,15 @@ pub(crate) async fn dispatch_rpc_request(
                     task_seq,
                     armed: true,
                 };
-                let (result, post_stream) =
-                    execute_daemon_rpc(&state_c, &tunnels_c, &client_id_c, payload, &data_tx_c)
-                        .await;
+                let (result, post_stream) = execute_daemon_rpc(
+                    &state_c,
+                    &tunnels_c,
+                    &client_id_c,
+                    device,
+                    payload,
+                    &data_tx_c,
+                )
+                .await;
                 slot_guard.release();
                 let _ = target_tx
                     .send(WireFrame::RpcResponse { req_id, result })
@@ -286,6 +293,7 @@ async fn execute_daemon_rpc(
     state: &Arc<DaemonState>,
     tunnels: &Arc<ClientTunnels>,
     client_id: &str,
+    device: Option<String>,
     payload: HostRequest,
     data_tx: &mpsc::Sender<WireFrame>,
 ) -> (
@@ -301,15 +309,12 @@ async fn execute_daemon_rpc(
             initial_command,
         }) => match state
             .engine
-            .open_remote_terminal_with_rx(project_id, cwd, cols, rows, initial_command)
+            .open_remote_terminal_with_rx(project_id, cwd, cols, rows, initial_command, device)
             .await
         {
             Ok((resp, rx, guard)) => {
                 let initial = match &resp {
                     TerminalOpResponse::Opened { handle, .. } => {
-                        if let Some(device) = state.device_of(client_id) {
-                            state.engine.set_terminal_device(*handle, device);
-                        }
                         Some(PostResponseStream::Terminal(PendingTerminalForward {
                             handle: *handle,
                             missed: Vec::new(),

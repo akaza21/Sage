@@ -181,10 +181,13 @@ impl WorkbenchState {
             self.forget_message(offer.id, cx);
         }
         if !folder_stays {
-            let projects = self.projects_on(host_id).iter();
-            let gone = projects.filter(|it| it.root_count == 1 && shown.used_by.contains(&it.id));
-            let gone: Vec<_> = gone.map(|project| project.id.clone()).collect();
-            self.async_refresh.deleted_worktrees.extend(gone);
+            if host_id == self.active_host_id() {
+                self.schedule_rail_refresh(cx);
+            }
+            let projects = self.projects_on_mut(host_id).iter_mut();
+            for project in projects.filter(|it| it.root_count == 1) {
+                project.worktree_deleted |= shown.used_by.contains(&project.id);
+            }
             self.rail_revision = self.rail_revision.wrapping_add(1);
             cx.notify();
         }

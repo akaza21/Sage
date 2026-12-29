@@ -6,7 +6,7 @@ use sage_acp_protocol::lifecycle::ServerRequestState;
 use sage_acp_store::{ItemContent, ItemProjection};
 
 use super::ChatPane;
-use super::approval::latest_pending_permission_item;
+use super::approval::{latest_pending_permission_item, shown_request};
 use crate::agent::{ChatSlot, resolve_slot_chat_id};
 use crate::browser::BROWSER_PAGE_KEY_CONTEXT;
 use crate::state::LoadedChat;
@@ -20,9 +20,10 @@ impl ChatPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let loaded = chat_id.and_then(|id| self.state.read(cx).chat_pages.get(id));
-        let pending_approval_id = loaded
-            .and_then(latest_pending_permission_item)
+        let state = self.state.read(cx);
+        let loaded = chat_id.and_then(|id| state.chat_pages.get(id));
+        let pending_approval_id = chat_id
+            .and_then(|id| shown_request(state, id))
             .map(|item| item.id.as_str().to_owned());
         if self.last_approval_request_id != pending_approval_id {
             let still_unanswered = loaded
@@ -33,6 +34,7 @@ impl ChatPane {
             let has_new = pending_approval_id.is_some();
             self.approval_shown_at = cx.background_executor().now();
             let own_field_is_empty = self.own_field_is_empty(window, cx);
+            let was_answering = !still_unanswered && self.is_typing_an_answer(window, cx);
             let came_from_card = self.card_has_keyboard(window, cx);
             let may_take_keyboard = self.slot != ChatSlot::Editor || self.has_keyboard(window, cx);
             let left_without_card = !has_new
@@ -41,7 +43,7 @@ impl ChatPane {
                 } else {
                     self.card_has_keyboard(window, cx)
                 };
-            if left_without_card {
+            if left_without_card || was_answering {
                 window.focus(&self.composer_focus(cx), cx);
             }
             if still_unanswered {
@@ -64,7 +66,8 @@ impl ChatPane {
                 && self.question_inputs.is_empty()
             {
                 cx.defer_in(window, move |pane, window, cx| {
-                    let writing = in_a_field(window)
+                    let writing = was_answering
+                        || in_a_field(window)
                         || pane.composer.read(cx).is_dictating_slot(cx)
                         || (!came_from_card && pane.has_draft(cx));
                     if own_field_is_empty || !writing {
@@ -114,6 +117,12 @@ impl ChatPane {
             || self.answer_fields().any(|input| {
                 input.focus_handle(cx).is_focused(window) && input.read(cx).value().is_empty()
             })
+    }
+
+    fn is_typing_an_answer(&self, window: &Window, cx: &App) -> bool {
+        self.answer_fields().any(|input| {
+            input.focus_handle(cx).is_focused(window) && !input.read(cx).value().is_empty()
+        })
     }
 
     fn answer_fields(&self) -> impl Iterator<Item = &Entity<InputState>> {

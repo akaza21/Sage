@@ -6,6 +6,7 @@ use std::process::ExitStatus;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use sage_core::sync::lock;
 use sage_host_protocol::codec::{
     CodecError, FramePartAssembler, decode_frame_bytes, decode_length_prefixed_header,
     encode_frame, split_frame_parts, validate_frame_len,
@@ -15,6 +16,7 @@ use sage_host_protocol::route::HostConnectError;
 use sage_process::process_tree::ProcessTree;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::process::{Child, ChildStdin, ChildStdout};
+use tokio::sync::mpsc::Sender;
 
 use crate::TransportError;
 use crate::askpass::AskpassBroker;
@@ -160,7 +162,12 @@ fn changed_host_key_name(stderr: &str) -> Option<String> {
     Some(name.to_owned())
 }
 
-pub(crate) fn concise_ssh_stderr(stderr: &str, status: ExitStatus) -> String {
+pub(crate) fn refused_connection(status: ExitStatus, stderr: &str) -> HostConnectError {
+    classify_ssh_stderr(status.code(), stderr)
+        .unwrap_or_else(|| HostConnectError::Transport(concise_ssh_stderr(stderr, status)))
+}
+
+fn concise_ssh_stderr(stderr: &str, status: ExitStatus) -> String {
     let condensed: String = stderr
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -177,16 +184,19 @@ pub(crate) fn concise_ssh_stderr(stderr: &str, status: ExitStatus) -> String {
 
 pub(crate) struct StderrCapture {
     buf: Arc<Mutex<String>>,
+    notice_tx: Arc<Mutex<Option<Sender<String>>>>,
     task: tokio::task::JoinHandle<()>,
 }
 
 impl StderrCapture {
     pub(crate) fn spawn(
         mut stderr: tokio::process::ChildStderr,
-        pre_auth_notice_tx: Option<tokio::sync::mpsc::Sender<String>>,
+        notice_tx: Option<Sender<String>>,
     ) -> Self {
         let buf = Arc::new(Mutex::new(String::new()));
         let buf_c = Arc::clone(&buf);
+        let notice_tx = Arc::new(Mutex::new(notice_tx));
+        let pre_auth_notice_tx = Arc::clone(&notice_tx);
         let task = tokio::spawn(async move {
             let mut chunk = vec![0_u8; 4096];
             while let Ok(n) = stderr.read(&mut chunk).await {
@@ -194,7 +204,7 @@ impl StderrCapture {
                     break;
                 }
                 let text = String::from_utf8_lossy(&chunk[..n]);
-                if let Some(tx) = &pre_auth_notice_tx
+                if let Some(tx) = &*lock(&pre_auth_notice_tx)
                     && let Some(url) = parse_tailscale_login_url(&text)
                 {
                     let _ = tx.try_send(url);
@@ -209,7 +219,15 @@ impl StderrCapture {
                 }
             }
         });
-        Self { buf, task }
+        Self {
+            buf,
+            notice_tx,
+            task,
+        }
+    }
+
+    pub(crate) fn stop_notices(&self) {
+        lock(&self.notice_tx).take();
     }
 
     pub(crate) async fn finish(self, drain_budget: Duration) -> String {
@@ -224,7 +242,7 @@ impl StderrCapture {
     }
 }
 
-const STDERR_DRAIN_BUDGET: Duration = Duration::from_millis(250);
+pub(crate) const STDERR_DRAIN_BUDGET: Duration = Duration::from_millis(250);
 
 pub type StdioProxyStream = SshStdioStream;
 
@@ -268,7 +286,6 @@ pub(crate) async fn wait_for_connect_ready(
     tree: &ProcessTree,
     capture: Option<StderrCapture>,
     control_path: &Path,
-    use_control_master: bool,
     wait_deadline: Duration,
     prompts: Option<&Arc<SignInPrompts>>,
 ) -> Result<bool, TransportError> {
@@ -283,15 +300,12 @@ pub(crate) async fn wait_for_connect_ready(
                     Some(cap) => cap.finish(STDERR_DRAIN_BUDGET).await,
                     None => String::new(),
                 };
-                let err = classify_ssh_stderr(status.code(), &stderr).unwrap_or_else(|| {
-                    HostConnectError::Transport(concise_ssh_stderr(&stderr, status))
-                });
-                return Err(TransportError::Connect(err));
+                return Err(refused_connection(status, &stderr).into());
             }
             tree.mark_root_reaped();
             return Ok(true);
         }
-        if use_control_master && control_path.exists() {
+        if control_path.exists() {
             return Ok(false);
         }
         tokio::time::sleep(Duration::from_millis(50)).await;

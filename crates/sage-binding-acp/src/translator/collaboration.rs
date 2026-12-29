@@ -240,7 +240,11 @@ impl StandardAcpTranslator {
             changed = true;
         }
         let output = extract_collaboration_output(update);
-        if next == ToolState::Completed && output.as_deref().is_some_and(is_async_launch_ack) {
+        let is_launched = match output.as_deref() {
+            Some(output) => is_async_launch_ack(output),
+            None => self.profile.silent_subagents,
+        };
+        if next == ToolState::Completed && is_launched {
             track.async_launched = true;
             changed = true;
         }

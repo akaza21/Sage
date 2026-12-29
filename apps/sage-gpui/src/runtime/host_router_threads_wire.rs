@@ -1,5 +1,7 @@
 //! Wire decoding helpers for remote thread listings, members, subthreads, and sending marks.
 
+use std::collections::HashSet;
+
 use sage_acp_protocol::contract::SafeText;
 use sage_acp_service::SubthreadView;
 use sage_acp_store::{ChatStatus, ListedThread, ThreadMember, TurnStatus};
@@ -10,17 +12,11 @@ use crate::runtime::read_error;
 
 pub fn listed_threads_from_bootstrap(
     snap: &sage_domain::project::BootstrapSnapshot,
-    ids: Option<&[String]>,
 ) -> Vec<ListedThread> {
     let mut out = Vec::new();
     for container in snap.projects.iter().chain(&snap.unscoped_chats) {
         let project_name = (!container.name.trim().is_empty()).then(|| container.name.clone());
         for chat in &container.rail_chats {
-            if let Some(filter) = ids
-                && !filter.iter().any(|id| id == &chat.id)
-            {
-                continue;
-            }
             let updated = chat.updated_at.or(chat.finished_at).unwrap_or(0);
             out.push(ListedThread {
                 project_id: container.id.clone(),
@@ -31,10 +27,23 @@ pub fn listed_threads_from_bootstrap(
                 pinned: chat.pinned,
                 binding_id: chat.last_binding_id.clone(),
                 created_at: updated,
+                parent_chat_id: chat.parent_chat_id.clone(),
             });
         }
     }
     out
+}
+
+/// Side threads whose main chat is listed too belong to its row.
+pub(crate) fn split_side_threads(
+    threads: Vec<ListedThread>,
+) -> (Vec<ListedThread>, Vec<ListedThread>) {
+    let listed: HashSet<_> = threads.iter().map(|it| it.thread_id.clone()).collect();
+    let is_side = |thread: &ListedThread| {
+        let parent = thread.parent_chat_id.as_ref();
+        parent.is_some_and(|parent| listed.contains(parent))
+    };
+    threads.into_iter().partition(|thread| !is_side(thread))
 }
 
 pub(super) fn decode_thread_members(

@@ -1,8 +1,10 @@
 //! Thread reply dispatch and unsent-text restoration helpers for Surface Inbox cards.
 
 use gpui::Context;
+use sage_acp_protocol::permissions::PermissionDecision;
 use sage_acp_store::AcpChatPage;
 
+use super::PermissionTarget;
 use crate::state::WorkbenchState;
 
 impl WorkbenchState {
@@ -125,5 +127,32 @@ impl WorkbenchState {
             true,
         );
         cx.notify();
+    }
+}
+
+impl PermissionTarget {
+    /// The next message that answers a question left open by an ended turn.
+    pub(super) fn answer_as_message(&self, decision: &PermissionDecision) -> Option<String> {
+        let (Some(asked), PermissionDecision::Answer(answers)) = (&self.left_open, decision) else {
+            return None;
+        };
+        let replies = asked.questions.as_slice().iter().filter_map(|question| {
+            let mut given = answers.as_slice().iter();
+            let given = given.find(|answer| answer.question_id == question.id)?;
+            let several = given.selected_options.iter().flat_map(|o| o.as_slice());
+            let picked = given
+                .selected_option
+                .iter()
+                .chain(several)
+                .map(|o| o.as_str());
+            let typed = given.text.iter().map(|text| text.as_str().trim());
+            let given: Vec<_> = picked.chain(typed).collect();
+            Some(format!(
+                "{}\n{}",
+                question.question.as_str(),
+                given.join("\n")
+            ))
+        });
+        Some(replies.collect::<Vec<_>>().join("\n\n"))
     }
 }

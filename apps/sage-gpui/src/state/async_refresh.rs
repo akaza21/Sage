@@ -54,9 +54,9 @@ pub(super) struct AsyncRefreshState {
     pub mcp_servers_rev: u64,
     pub threads: super::threads::Threads,
     pub missing_folders: std::collections::HashSet<String>,
-    pub deleted_worktrees: std::collections::HashSet<String>,
     pub last_chat_page_refresh: std::collections::HashMap<String, std::time::Instant>,
     pub earlier_edits: std::collections::HashMap<String, EarlierEdits>,
+    pub chat_lines: std::collections::HashMap<String, super::changes::ChatLines>,
     pub chat_page_load_gen: std::collections::HashMap<String, u64>,
     pub pending_visible_chat_loads: Vec<(String, String)>,
     pub pending_chat_page_reloads: std::collections::HashMap<String, String>,
@@ -166,7 +166,7 @@ impl WorkbenchState {
                         state.notify_finished_turns(&snap, cx);
                     }
                     if let HostId::Remote(iid) = host_id {
-                        let threads = listed_threads_from_bootstrap(&snap, None);
+                        let threads = listed_threads_from_bootstrap(&snap);
                         state.runtime.keep_remote_threads(iid, threads);
                     }
                     state.projects = snap.projects;

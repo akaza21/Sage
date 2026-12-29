@@ -43,10 +43,19 @@ impl CodexAdapter {
     }
 
     pub(crate) fn provisional_expired(&self) -> bool {
-        self.provisional_turn
-            .as_ref()
+        self.unstarted_turn()
             .is_some_and(|pending| std::time::Instant::now() >= pending.deadline)
             || self.action_handoff_expired()
+    }
+
+    fn unstarted_turn(&self) -> Option<&ProvisionalTurn> {
+        self.provisional_turn
+            .as_ref()
+            .filter(|pending| pending.started_id.is_none())
+    }
+
+    pub(crate) fn awaits_turn_start(&self) -> bool {
+        self.unstarted_turn().is_some() || self.has_action_handoff()
     }
 
     pub(crate) fn has_provisional_turn(&self) -> bool {

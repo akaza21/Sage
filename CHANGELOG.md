@@ -136,7 +136,60 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- When another program holds a changed file, the Editor says that it could not be read and offers `Try Again`. Before, it kept the old text without a word, also after the file was free.
+- Remote hosts: after a second short cut of the connection Sage tries again at once. Sending, answering a question and `Stop` also try at once. Before, it could wait for over a minute.
+- Remote hosts: `Retry` in a chat connects its host, and asks for the password when one is needed. Before, it did nothing.
+- Remote hosts: the password question of `Test Connection` takes what you type without a click first.
+- Remote hosts: a running thread no longer shows as "Not started" while its host reconnects, and Now names the project of a thread whose host is not connected.
+- Remote hosts: text for a new thread on a host is not started on this computer after a restart. The message box says which host it was meant for.
+- Remote hosts: a terminal that you close while its host is not connected ends there once the host is back.
+- Settings > Remote Hosts: `Test` shows its result on the host's card, and notices in Settings sit at the bottom of the window. Before, they covered the buttons of the host.
+- When Git refuses the name of a new branch, the menu of the chat box stays open with the name and the reason. Before, it closed, and what you typed next could start a thread.
+- Search in Settings finds the settings by the names on the pages, such as "Reduce motion" and "Conversation width".
+- A chat whose folder was deleted says so, and what you can do. The refusal to delete a worktree names the chat as the lists do.
+- "This chat" in Changes and Overview counts what the chat left in each file, also after a commit and after several edits of one file. A file it made is marked as added, one it deleted or renamed as deleted, and one it made and deleted again is not listed.
+- A subagent of Antigravity counts as working until the turn ends, and its tab shows its commands. Before, it was shown as done as soon as it started.
+- The last word before Antigravity waits for a subagent is shown at once.
+- Changes shows line numbers for a chat's edit when another chat wrote next to it.
+- Choosing "Default model" in a running chat goes back to the model the agent started with. A chat that no longer knows it says so and keeps its model, instead of showing one model and using another.
+- A picture in an answer is shown when its file is in the project. Its name stands beside it as a link. A picture from the web is not loaded, only linked.
+- When an agent stops because Read-only allowed nothing it tried, the chat says so.
+- A diagram and a changed file name the right turn.
+- When another program holds a changed file, the Editor says that it could not be read and offers `Try Again`. Once the file is free, the new text comes in by itself. Before, it kept the old text without a word, also after the file was free.
+- A very short lock on a file no longer shows a notice in the Editor.
+- Remote hosts on Windows: a one-time code is asked once per connection, no longer for each step. A host that also runs Windows can still ask two or three times.
+- Remote hosts: terminals go on after `Disconnect` when you connect again within five minutes. Before, they showed as ended although their shells still ran.
+- Remote hosts: the project you chose for an unsent new thread is kept after a restart, also before you sign in.
+- Remote hosts: an open side thread stays under its thread in the lists. Before, it stood alone as "New chat".
+- Remote hosts: a click on a project of a host that is not connected, and `Stop`, show one notice instead of two. `Connect` shows its result in the row alone, so no notice covers `Stop`.
+- Removing a paired device also ends a terminal that was opened just as its connection broke.
+- A worktree deleted in Sage stays out of the project lists after a restart. When you make it again in the same folder, it is listed again.
+- `Tab` and new lines in the Editor use the indentation that the file already has. The setting counts for files without any.
+- A long plan or command whose end you have read once can be answered also after the card changes its size.
+- When an agent fails, the chat says why in the agent's own words, without a code in front of them.
+- The time in Threads is the last activity of the thread, the same that the list is sorted by.
+- Find in a chat goes to the first match while you type.
+- A side thread that works or needs input shows it in its own row.
+- A command that still runs stays in view when you send a message meanwhile.
+- `=>`, `<=` and `->` are shown as they are written in permission cards, answers and your messages.
+- Removed lines in a `diff` code block are red.
+- Two plans with the same title can be told apart in Overview: the older one says `(earlier)`.
+- "Latest update" of a thread no longer shows the code of a diagram.
+- The message that starts a plan reads without `##` and `**`, a chat without a project says `No project chosen`, and the card over a side bar row ends long text with `…`.
+- A question that Codex asks right before it ends its answer stays open, also after a restart, and the thread needs input until you answer, dismiss it, or write something else. Before, the card disappeared after a moment.
+- A Codex chat that is moved into a project goes on with the next message. Before, Codex said that the chat was in use until Sage was restarted.
+- The final answer of Codex stays in view when a subagent ends after it. Before, it was folded away with the steps.
+- Auto-accept edits accepts Codex's edits inside the project also on Windows without Codex's own sandbox, in chats and side threads. Commands, files outside the project, and files in `.git`, `.codex` and `.agents` still ask.
+- When Codex takes a message or `/compact` but does not start on it, the chat ends that turn after 30 seconds and says so. It no longer looks busy until you press Stop.
+- A chat whose model is no longer offered by its agent goes on with the model the agent has, and says so. Before, only the first message went through.
+- Closing the last list of a chat keeps its row under the pointer.
+- Messages in the Editor no longer cover the message box and Stop of a chat that is open there.
+- Words typed on after leaving a half-written refusal go into the message box, not into the refusal of a new request.
+- A chat no longer ends with its 33rd subagent. Sage keeps the newest 128 of them to read, and the ones that still run.
+- An answer that ends just as Claude starts by itself to report a finished subagent no longer ends the agent and its background commands. Your next message arrives once.
+- Claude Code installed with npm starts on Linux and macOS, also on a remote host. Before, Sage said "Binary changed on disk".
+- Claude Code starts for the user root, also on a remote host. It allows no `Full access` there, so Sage does not offer it.
+- The text above a diagram stays where it is when the diagram arrives.
+- A plan that the agent itself refused says "Refused by the agent" and no longer "Declined".
 - `Ctrl+.` says so when no language server is ready for the file, instead of asking to try again.
 - Remote hosts: while Sage is trying to connect, the row says so and no longer names the earlier pause. After `Stop`, the notice has plain words.
 - An unsent message keeps the keyboard when you come back to a chat that waits for a permission, also when it is only a picture. Before, `Enter` could allow the request.
@@ -457,7 +510,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A question that Codex asks while it goes on working shows as a question card with its choices, and the chat says that it needs input. Before, it was hidden in the folded steps.
 - A message typed in Plan mode reaches an agent that is already planning, instead of waiting until its turn ends.
 - After you change the model in a chat, a message typed while the agent works reaches it again, and Codex usage is counted under the model that ran.
-- Changing the agent to Codex on Windows no longer picks Workspace edits when Codex can't edit files in that mode. It picks Auto-accept edits, where Codex asks before each edit.
+- Changing the agent to Codex on Windows no longer picks Workspace edits when Codex can't edit files in that mode. It picks Auto-accept edits, where edits inside the project are accepted and Codex asks for everything else.
 - A Codex turn no longer ends with "Connection interrupted" when Codex deletes a file. The chat now names the deleted file.
 - Threads shows a finished subagent as done instead of running, also after a restart.
 - A chat counts as running while its Codex subagent still works, and Sage no longer closes an idle Codex under it.

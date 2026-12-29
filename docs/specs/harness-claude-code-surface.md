@@ -10,13 +10,14 @@
 
 ## 1. Discovery, Admission & Process Containment
 
-- **Discovery (`sage-harness-catalog`):** Locates the native `claude` / `claude.exe` binary on PATH or `~/.local/bin` (refusing untrusted shims). Reads `claude --version` and verifies `ReleaseVersion >= 2.1.300`.
+- **Discovery (`sage-harness-catalog`):** Locates the native `claude` / `claude.exe` binary on PATH or `~/.local/bin` (refusing untrusted shims). The npm package names its program `claude.exe` on every system. Reads `claude --version` and verifies `ReleaseVersion >= 2.1.300`.
 - **Admission & Drift (`crates/sage-binding-claude/src/sdk/admission.rs`):**
   - Resolves canonical executable path (`sage_acp_core::claude_sdk_executable`), hashes SHA-256 + byte length, computes domain-separated `binding_digest` (`sage:claude-code-sdk:v1:`).
   - Revalidates canonical path and digest before every launch; on drift, re-admits or fails closed with `HarnessUnavailableReason::DriftDetected`.
   - Characterisation: `2.1.x` (`>= 2.1.300`, non-prerelease) is `Characterised`; newer minor/major lines or prereleases are `NewerThanTested`; `< 2.1.300` is `Uncharacterised` (`VersionTooOld`).
 - **Launch Flags (`SDK_ARGS` + session args):**
-  - Fixed: `--output-format stream-json --input-format stream-json --verbose --include-partial-messages --permission-prompt-tool stdio --permission-mode default --allow-dangerously-skip-permissions --setting-sources user,project,local`.
+  - Fixed: `--output-format stream-json --input-format stream-json --verbose --include-partial-messages --permission-prompt-tool stdio --permission-mode default --setting-sources user,project,local`.
+  - `--allow-dangerously-skip-permissions` follows, except for root outside a sandbox that Claude Code knows (`IS_SANDBOX=1` or `CLAUDE_CODE_BUBBLEWRAP=1`): Claude Code refuses to start with it there, so Sage leaves it out and does not offer `Full access`.
   - Session: `--session-id <uuid>` (new) or `--resume <id>` (plus optional `--resume-session-at <turn_uuid>` validated against transcript cut). Optional `--model <id>` when non-default. Optional `--mcp-config <json>` and `--allowedTools <artifact_tools>` when Sage MCP / Artifact tools are admitted.
   - Probe-only flags (`crates/sage-binding-claude/src/sdk/probe.rs`): appends `--strict-mcp-config --settings '{"disableAllHooks":true}'` so startup model/command/usage probes never execute user hooks or external MCP servers.
 - **Session Environment (`SESSION_ENVIRONMENT`):**

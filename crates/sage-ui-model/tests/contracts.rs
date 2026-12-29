@@ -307,6 +307,18 @@ fn chat_turn_composer_and_editor_review_contracts() {
         assert_eq!(shown.map(|id| id.as_str()), answer);
     }
 
+    let mut answer = asst("answer", 1, L::Completed, "Done");
+    if let IC::Text { phase, .. } = &mut answer.content {
+        *phase = Some(sage_acp_protocol::intent::TextPhase::FinalAnswer);
+    }
+    let late = tool("late", 2, L::Completed, TS::Completed, rp());
+    let unnamed = asst("unnamed", 2, L::Completed, "And this");
+    for (last, shown) in [(late, "answer"), (unnamed, "unnamed")] {
+        let ended = project_chat_page(&page(T::Completed, vec![answer.clone(), last]));
+        let id = ended.turns[0].final_answer_id.as_ref();
+        assert_eq!(id.map(|id| id.as_str()), Some(shown));
+    }
+
     let mut reads: Vec<_> = (0..(MAX_TOOL_ROLLUP_ITEMS + 2))
         .map(|i| {
             tool(

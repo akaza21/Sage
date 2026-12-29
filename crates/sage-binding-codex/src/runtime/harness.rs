@@ -115,7 +115,7 @@ impl HarnessAdapter for CodexRuntime {
         self.configure_thread(intent).map(|()| None)
     }
     fn provisional_turn_pending(&self) -> bool {
-        self.inner.has_provisional_turn() || self.inner.has_action_handoff()
+        self.inner.awaits_turn_start()
     }
     fn defer_cancel(&mut self) -> bool {
         self.inner.defer_cancel()

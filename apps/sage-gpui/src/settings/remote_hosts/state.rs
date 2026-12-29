@@ -61,6 +61,7 @@ pub(crate) struct RemoteHostsSettingsState {
     pub(crate) confirm_remove_id: Option<String>,
     pub(crate) confirm_stop: Option<(String, String)>,
     pub(crate) status_panel: Option<(String, HostStatusResponse)>,
+    pub(crate) tested: Option<(String, Result<String, String>)>,
     pub(crate) pairing_code: Option<PendingPairingCode>,
     pub(crate) forgetting_device: Option<String>,
     pub(crate) form_open: bool,
@@ -89,6 +90,7 @@ impl RemoteHostsSettingsState {
             confirm_remove_id: None,
             confirm_stop: None,
             status_panel: None,
+            tested: None,
             pairing_code: None,
             forgetting_device: None,
             form_open: false,
@@ -154,6 +156,7 @@ impl RemoteHostsSettingsState {
         window: &mut Window,
         cx: &mut App,
     ) {
+        self.tested = None;
         let ssh = first_ssh_target(rec);
         self.form.editing_host_id = Some(rec.host_id.clone());
         self.form.use_tailscale_ssh = matches!(

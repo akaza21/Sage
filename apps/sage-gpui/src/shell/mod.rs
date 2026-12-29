@@ -53,7 +53,7 @@ use gpui_component::v_flex;
 use sage_domain::chat::WorkbenchWindowMode;
 
 use crate::agent::AgentView;
-use crate::editor::EditorView;
+use crate::editor::{EditorView, RunSideCommand};
 use crate::state::{WorkbenchState, prompt_add_project_root, prompt_open_project_folder};
 use crate::surface::SurfaceView;
 use crate::terminal::TerminalDock;
@@ -61,7 +61,7 @@ use crate::theme::UI_FONT_FAMILY;
 
 pub(crate) use self::chat_search_text::{MAX_LINE_BYTES, first_line};
 pub use self::chat_search_text::{
-    clean_search_snippet_markdown, find_case_insensitive_match_ranges,
+    clean_search_snippet_markdown, find_case_insensitive_match_ranges, without_line_markdown,
 };
 pub(crate) use self::command_list::{Command, all_commands};
 pub(crate) use self::commands::side_commands;
@@ -83,12 +83,11 @@ pub(crate) use self::overview::{OVERVIEW_HEADING_H, OVERVIEW_MIN_H, OverviewPane
 use self::shell_sig::ShellRenderSig;
 pub(crate) use self::shortcuts::{ChosenKeys, choose_keys, pressed_keys, reset_keys};
 pub use self::shortcuts::{command_bindings_for, load_shortcuts};
-pub use self::titlebar_parts::display_chat_title;
 pub(crate) use self::titlebar_parts::named_by_text;
 pub use crate::browser::keys::{
     BrowserCloseTab, BrowserFindInPage, BrowserFocusAddressBar, BrowserNewTab,
 };
-use crate::editor::RunSideCommand;
+pub use sage_domain::chat::display_chat_title;
 
 use self::workbench_actions::{FocusTransition, note_typed_keys};
 pub use self::workbench_actions::{handle_window_blur, handle_window_focus};
@@ -142,11 +141,11 @@ impl WorkbenchView {
         let activation_sub = cx.observe_window_activation(window, move |_, window, cx| {
             let active = window.is_window_active();
             sage_acp_core::visibility::set_window_minimized(!active);
-            if active {
-                handle_window_focus(&blur_state, cx);
+            (if active {
+                handle_window_focus
             } else {
-                handle_window_blur(&blur_state, cx);
-            }
+                handle_window_blur
+            })(&blur_state, cx);
         });
         let bounds_sub = cx.observe_window_bounds(window, |this, window, cx| {
             window_placement::schedule_debounced_window_placement(this, window, cx);
@@ -199,7 +198,7 @@ impl WorkbenchView {
                                 if shell.state.read(cx).window_mode != WorkbenchWindowMode::Editor {
                                     shell
                                         .editor_view
-                                        .update(cx, |editor, cx| editor.sleep_clean_views(cx));
+                                        .update(cx, |e, cx| e.sleep_clean_views(cx));
                                 }
                             });
                         }));
@@ -339,6 +338,9 @@ impl Render for WorkbenchView {
                     cx.stop_propagation();
                 }
             }))
+            .capture_any_mouse_down(
+                window.listener_for(&self.overlay_host, OverlayHost::end_typing_elsewhere),
+            )
             .capture_any_mouse_up(|_, _, cx| {
                 cx.defer(crate::popover::PopoverDismissRegistry::clear_outside_dismiss);
             })

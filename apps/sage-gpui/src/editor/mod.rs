@@ -35,6 +35,7 @@ pub(crate) mod diff_tab;
 pub mod dir_tree;
 mod file_menu;
 mod file_options;
+mod found_indent;
 mod frame;
 pub mod git_rules;
 mod image_size;

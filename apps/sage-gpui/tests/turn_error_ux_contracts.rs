@@ -86,6 +86,12 @@ fn a_turn_that_ended_early_says_why() {
         assert!(!body.contains("processTicksAndRejections"), "{body}");
     }
 
+    let advice = "Auto mode could not check some of the actions that Claude tried in this turn, so \
+        none of them ran. Wait a moment and try again, or use another permission mode.";
+    let coded = format!("{advice} [auto_mode_unchecked]");
+    let shown = format_turn_error_for_harness(None, Some(&coded), false, 0, None);
+    assert_eq!(shown.body.as_deref(), Some(advice));
+
     let limit = TurnTerminalReasonProjection {
         resets_at_ms: Some(90 * 60 * 1_000),
         ..reason(Kind::UsageLimit, None)

@@ -6,6 +6,7 @@ use sage_acp_protocol::lifecycle::{TurnState, TurnTerminalReason};
 use sage_acp_store::{TurnProjection, TurnTerminalReasonProjection};
 use sage_ui_model::{TurnStopOutcome, TurnViewModel, classify_turn_stop};
 
+pub(crate) use super::error_match::without_code;
 use super::error_match::{
     concise_human_summary, contains_any, detect_oauth_refresh_error, extract_exit_code,
     is_auth_error, is_cancelled_message, is_rate_limit_error, sentence_case,

@@ -21,6 +21,7 @@ mod summarize;
 
 use list::REFRESH_INTERVAL;
 pub use list::ThreadList;
+pub(super) use remote::thread_rows;
 pub use row::{ChatWork, SideChat, ThreadRow};
 use summarize::summarize_thread;
 pub(super) use summarize::{latest_result_text, latest_result_text_in_page};

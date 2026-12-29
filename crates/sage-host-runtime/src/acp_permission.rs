@@ -12,7 +12,7 @@ use sage_host_protocol::event::HostEvent;
 use sage_host_protocol::rpc::{HostRpcError, WirePermissionDecision};
 
 use crate::engine_state_types::PermissionLedgerKey;
-use crate::local_engine::LocalHostEngine;
+use crate::local_engine::{LocalHostEngine, map_app_error};
 
 impl LocalHostEngine {
     #[expect(
@@ -60,6 +60,13 @@ impl LocalHostEngine {
             return Err(HostRpcError::Conflict {
                 message: "permission request revision mismatch".into(),
             });
+        }
+        if matches!(decision, WirePermissionDecision::Deny { .. })
+            && self
+                .skip_ended_question(&request_id)
+                .map_err(map_app_error)?
+        {
+            return Ok(false);
         }
         let native_decision = match &decision {
             WirePermissionDecision::Ask => PermissionDecision::Ask,

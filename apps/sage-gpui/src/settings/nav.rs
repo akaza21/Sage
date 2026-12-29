@@ -67,40 +67,58 @@ const fn section_keywords(section: SettingsSection) -> &'static str {
         SettingsSection::Appearance => {
             "appearance theme linear charcoal obsidian warm slate light system palette font size \
              density compact comfortable surface colors device computer hostname laptop name thread \
-             details project branch pull request harness diff hover overview motion width context tray background close quit minimize"
+             details project branch pull request harness diff hover overview motion width context tray background close quit minimize \
+             conversation reading reduce reduced motion activation mode context quota indicator diff stats follow scope"
         }
         SettingsSection::Surface => {
-            "surface sidebar labels names usage rings limits now recent results since you left new thread notifications notice request needs you"
+            "surface sidebar labels names usage rings limits now recent results since you left new thread notifications notice request needs you \
+             show after sending a stay in open agent when"
         }
         SettingsSection::RemoteHosts => {
-            "remote hosts computers ssh tailscale daemon server connect import route pairing"
+            "remote hosts computers ssh tailscale daemon server connect import route pairing \
+             add client label address jump host key file display auto-connect on launch timeout discover peers defaults share code max access keep running idle"
         }
         SettingsSection::Editor => {
             "editor font size family line height tab spaces word wrap line numbers indent guides \
-             whitespace brackets folding git gutter status bar autosave newline trim terminal"
+             whitespace brackets folding git gutter status bar autosave newline trim terminal \
+             source control language server tools linter startup auto closing brackets smart commit decorations view shell format on save"
         }
-        SettingsSection::Shortcuts => "keyboard shortcuts keybindings hotkeys ctrl cmd alt escape",
+        SettingsSection::Shortcuts => {
+            "keyboard shortcuts keybindings hotkeys ctrl cmd alt escape \
+             add change clear reset default command"
+        }
         SettingsSection::Harnesses => {
             "harnesses agents local claude codex pi antigravity opencode acp cli install version \
              model default rediscover sign in login wizard binary path override config dir custom \
-             enable disable visible"
+             enable disable visible \
+             run setup needs custom acp agent access for new chats mcp servers check updates executable versions switch account"
         }
         SettingsSection::Chats => {
             "chats threads titles auto generate sidebar timestamps badges auto pin transcript \
-             tool calls turns collapse grouped expanded thinking reasoning outline"
+             tool calls turns collapse grouped expanded thinking reasoning outline \
+             completed runs hide blocks open artifacts active message marks new defaults harness effort keep overview launch background notifications subagents in right pane status thread lists title generation model per display"
         }
         SettingsSection::Voice => {
-            "voice cohere nano parakeet nvidia languages model folder dictation microphone speech offline onnx download delete idle unload"
+            "voice cohere nano parakeet nvidia languages model folder dictation microphone speech offline onnx download delete idle unload \
+             allow access input device preferences refresh"
         }
-        SettingsSection::Browser => "browser preview pinned web apps url chromium cdp idle",
+        SettingsSection::Browser => {
+            "browser preview pinned web apps url chromium cdp idle \
+             address bar & search engine show full agent access ask where to save each file browsing history clear data downloads folder location cookies site cached images privacy keep alive"
+        }
         SettingsSection::Passwords => {
             "passwords vault autofill credentials csv import 1password op bitwarden bw rbw \
-             dpapi clipboard"
+             dpapi clipboard \
+             provider local encrypted delete all saved"
         }
         SettingsSection::Resources => {
-            "resources cpu rss memory process telemetry monitor ram tabs chats terminals live poll"
+            "resources cpu rss memory process telemetry monitor ram tabs chats terminals live poll \
+             browser preview open editor cached child harnesses category breakdown runtime total"
         }
-        SettingsSection::Data => "data storage profile directory sqlite database reset layout",
+        SettingsSection::Data => {
+            "data storage profile directory sqlite database reset layout \
+             archived chats without a project stale cleanup delete old unarchive workbench"
+        }
     }
 }
 

@@ -59,9 +59,6 @@ impl WorkbenchState {
         self.bootstrap_loaded = true;
         self.unscoped_chats = snap.unscoped_chats;
         self.active_project = snap.project;
-        if let Some(project) = &self.active_project {
-            self.async_refresh.deleted_worktrees.remove(&project.id);
-        }
         self.chat_load_errors.retain(|cid, _| {
             self.projects
                 .iter()
