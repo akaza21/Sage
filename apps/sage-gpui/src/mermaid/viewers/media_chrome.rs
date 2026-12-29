@@ -2,8 +2,7 @@
 
 use gpui::{
     AnyElement, App, ClipboardItem, Entity, InteractiveElement as _, IntoElement as _, MouseButton,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    ParentElement as _, SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{IconName, Sizable as _, h_flex};

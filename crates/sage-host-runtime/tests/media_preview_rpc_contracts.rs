@@ -33,7 +33,11 @@ fn host_rpcs_serve_confined_media_blobs_and_workspace_previews_and_reject_escape
     let engine = Arc::new(
         LocalHostEngine::open_in(profile.path().to_path_buf(), HostRunMode::InProcess).unwrap(),
     );
-    let project = engine.create_project(workspace.path()).unwrap();
+    let project = engine
+        .create_project(workspace.path())
+        .unwrap()
+        .project
+        .expect("project");
     let root_id = project.roots[0].id.clone();
     let call = |req: HostRequest| {
         let eng = Arc::clone(&engine);

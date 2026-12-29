@@ -4,10 +4,7 @@ use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, Image, ImageFormat, RenderImage,
-    SvgRenderer, Task,
-};
+use gpui::{App, Context, Entity, FocusHandle, Image, ImageFormat, RenderImage, SvgRenderer, Task};
 use sage_core::artifacts::{ArtifactMediaManifest, ArtifactMediaSource};
 use sage_domain::resource::ResourceRef;
 

@@ -264,7 +264,7 @@ fn render_card(item_id: &str, model: &ArtifactCardModel, ctx: &TurnRenderCtx<'_>
                 .cursor_pointer()
                 .hover(move |card| card.bg(hover).border_color(hover_border))
                 .on_drag(drag, move |payload, _, _, cx| {
-                    new_artifact_drag_ghost(payload, palette, cx)
+                    new_artifact_drag_ghost(payload, *palette, cx)
                 })
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();

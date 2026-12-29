@@ -100,9 +100,11 @@ impl RenderOnce for ImageViewer {
                     .into_any_element()
             } else {
                 let msg = if loading {
-                    "Loading image…"
+                    "Loading image…".to_owned()
                 } else {
-                    error.as_deref().unwrap_or("Image preview unavailable.")
+                    error
+                        .clone()
+                        .unwrap_or_else(|| "Image preview unavailable.".to_owned())
                 };
                 div()
                     .text_size(ui_px(12.0))
