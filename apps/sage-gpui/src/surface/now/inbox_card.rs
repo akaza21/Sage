@@ -236,6 +236,7 @@ impl InboxCard {
 
     fn dismiss(&mut self, cx: &mut Context<Self>) {
         if self.takes_answers(cx) {
+            self.sent_reply = false;
             self.send(PermissionDecision::DENY, None, None, false, cx);
         }
     }

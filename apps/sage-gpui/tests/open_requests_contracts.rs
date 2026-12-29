@@ -539,7 +539,26 @@ fn a_request_that_ends_under_a_typed_reply_keeps_the_text(cx: &mut TestAppContex
 
 #[gpui::test]
 fn a_typed_reply_goes_with_deny_and_stays_in_the_chat_otherwise(cx: &mut TestAppContext) {
-    let mut now = open_now(cx, &[PERMISSION, PERMISSION]);
+    let mut now = open_now(cx, &[QUESTION, PERMISSION, PERMISSION]);
+    let returned = |now: &mut NowBench, chat: usize| {
+        now.end_request_of(chat);
+        now.settle(400);
+        let chat = now.chats[chat].clone();
+        now.state
+            .read_with(now.cx, |s, _| s.restored_drafts.get(&chat).cloned())
+    };
+    now.settle(350);
+    now.click("now-reply");
+    now.cx.simulate_input("neither");
+    now.press("enter");
+    now.settle(400);
+    now.click("now-undo");
+    now.settle(400);
+    now.click("now-dismiss");
+    now.settle(400);
+    assert_eq!(now.held()[0].1, PermissionDecision::DENY);
+    assert_eq!(returned(&mut now, 0).as_deref(), Some("neither"));
+
     for (choice, typed) in [("now-choice-2", "use yarn"), ("now-choice-1", "be quick")] {
         now.settle(350);
         now.click("now-reply");
@@ -555,13 +574,7 @@ fn a_typed_reply_goes_with_deny_and_stays_in_the_chat_otherwise(cx: &mut TestApp
     });
     assert_eq!(sent, [Some("use yarn".into()), None]);
 
-    let allowed = now.chats[1].clone();
-    now.end_request_of(1);
-    now.settle(5_000);
-    let kept = now
-        .state
-        .read_with(now.cx, |s, _| s.restored_drafts.get(&allowed).cloned());
-    assert_eq!(kept.as_deref(), Some("be quick"));
+    assert_eq!(returned(&mut now, 2).as_deref(), Some("be quick"));
 }
 
 #[gpui::test]
