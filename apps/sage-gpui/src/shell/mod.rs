@@ -28,6 +28,7 @@ mod overview_git_section;
 mod overview_goal;
 mod overview_model;
 mod overview_parts;
+mod overview_pr_card;
 mod overview_sections;
 mod overview_tasks;
 mod remote_folder_picker;
@@ -52,7 +53,7 @@ use gpui_component::v_flex;
 use sage_domain::chat::WorkbenchWindowMode;
 
 use crate::agent::AgentView;
-use crate::editor::EditorView;
+use crate::editor::{EditorView, RunSideCommand};
 use crate::state::{WorkbenchState, prompt_add_project_root, prompt_open_project_folder};
 use crate::surface::SurfaceView;
 use crate::terminal::TerminalDock;
@@ -86,7 +87,6 @@ pub(crate) use self::titlebar_parts::named_by_text;
 pub use crate::browser::keys::{
     BrowserCloseTab, BrowserFindInPage, BrowserFocusAddressBar, BrowserNewTab,
 };
-use crate::editor::RunSideCommand;
 pub use sage_domain::chat::display_chat_title;
 
 use self::workbench_actions::{FocusTransition, note_typed_keys};
@@ -141,11 +141,11 @@ impl WorkbenchView {
         let activation_sub = cx.observe_window_activation(window, move |_, window, cx| {
             let active = window.is_window_active();
             sage_acp_core::visibility::set_window_minimized(!active);
-            if active {
-                handle_window_focus(&blur_state, cx);
+            (if active {
+                handle_window_focus
             } else {
-                handle_window_blur(&blur_state, cx);
-            }
+                handle_window_blur
+            })(&blur_state, cx);
         });
         let bounds_sub = cx.observe_window_bounds(window, |this, window, cx| {
             window_placement::schedule_debounced_window_placement(this, window, cx);
@@ -198,7 +198,7 @@ impl WorkbenchView {
                                 if shell.state.read(cx).window_mode != WorkbenchWindowMode::Editor {
                                     shell
                                         .editor_view
-                                        .update(cx, |editor, cx| editor.sleep_clean_views(cx));
+                                        .update(cx, |e, cx| e.sleep_clean_views(cx));
                                 }
                             });
                         }));

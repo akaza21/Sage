@@ -8,12 +8,12 @@ use gpui::{
 use gpui_component::input::{Input, InputState};
 use gpui_component::{IconName, Sizable as _, StyledExt as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
-use sage_domain::chat::WorkbenchWindowMode;
 
 use super::ComposerView;
 use super::branch_ops::NewBranch;
 use super::location_menus::popover_header;
 use super::popovers::{ActivePopoverCtx, empty_hint};
+use super::target::primary_git_root;
 use crate::popover::popover_surface;
 use crate::state::EditorRailTab;
 use crate::theme::{SagePalette, ui_px};
@@ -40,9 +40,8 @@ pub(super) fn render_branch_popover(
             composer,
         ));
 
-    if ctx.repositories.roots.is_empty() {
-        pop = pop.child(empty_hint("No Git repository detected.", palette));
-    } else if let Some(primary) = ctx.repositories.roots.first() {
+    let primary = primary_git_root(ctx.repositories);
+    if let Some(primary) = primary {
         let cur_branch = primary.branch.as_deref().unwrap_or("detached");
         let repo_label = resolve_repo_name(ctx, &primary.root_id);
         let root_id = primary.root_id.clone();
@@ -176,6 +175,8 @@ pub(super) fn render_branch_popover(
                     .px(px(8.0))
             }));
         }
+    } else {
+        pop = pop.child(empty_hint("No Git repository detected.", palette));
     }
 
     let prs = ctx.state.chat_pull_requests.get(ctx.chat_key);
@@ -217,8 +218,7 @@ pub(super) fn render_branch_popover(
             .on_pick(palette, composer, |c, _, cx| {
                 c.close_popover_silent(cx);
                 c.state.update(cx, |s, cx| {
-                    s.editor_rail_tab = EditorRailTab::Git;
-                    s.set_window_mode(WorkbenchWindowMode::Editor, cx);
+                    s.open_source_control_in_editor_from_chat(EditorRailTab::Git, cx);
                 });
             })
             .keyboard_stop(palette),

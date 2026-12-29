@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
 use gpui::Context;
-use sage_domain::repository::ProjectRepositoryStatus;
+use sage_domain::repository::{ProjectRepositoryStatus, RootRepositoryStatus};
 
 use super::ComposerView;
 use crate::agent::ChatSlot;
@@ -37,6 +37,11 @@ pub(super) fn slot_repositories(
     } else {
         Cow::Borrowed(&s.repositories)
     }
+}
+
+/// First top-level Git repository root in `repos` (excludes `notRepository` and child repos).
+pub(crate) fn primary_git_root(repos: &ProjectRepositoryStatus) -> Option<&RootRepositoryStatus> {
+    repos.roots.iter().find(|r| r.state == "repository")
 }
 
 impl ComposerView {

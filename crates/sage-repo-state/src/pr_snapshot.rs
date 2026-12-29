@@ -13,6 +13,8 @@ pub struct PullRequestsSnapshot {
     pub forges: HashMap<String, ForgeStatus>,
     pub branch_project: Option<String>,
     pub branch: Vec<PullRequestRecord>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub branch_roots: HashMap<String, String>,
     pub branch_forge: Option<(String, ForgeStatus)>,
     pub is_finding: bool,
     pub branch_error: Option<String>,
@@ -58,6 +60,7 @@ impl RepoStateService {
         let shown = branch_project.as_deref().unwrap_or_default();
         PullRequestsSnapshot {
             branch: self.branch_pull_requests(shown),
+            branch_roots: self.branch_pull_request_roots(shown),
             branch_forge: self.branch_forge(shown),
             is_finding: self.is_finding_branch_pull_requests(shown),
             branch_error: self.branch_pull_requests_error(shown),

@@ -79,6 +79,52 @@ pub enum PullRequestReview {
     Required,
 }
 
+impl PullRequestReview {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Approved => "approved",
+            Self::ChangesRequested => "changesRequested",
+            Self::Required => "required",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "approved" => Some(Self::Approved),
+            "changesRequested" => Some(Self::ChangesRequested),
+            "required" => Some(Self::Required),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PullRequestMergeable {
+    Mergeable,
+    Conflicting,
+    Unknown,
+}
+
+impl PullRequestMergeable {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Mergeable => "mergeable",
+            Self::Conflicting => "conflicting",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "mergeable" => Some(Self::Mergeable),
+            "conflicting" => Some(Self::Conflicting),
+            "unknown" => Some(Self::Unknown),
+            _ => None,
+        }
+    }
+}
+
 /// One pull request as the forge last reported it. `repo` is `owner/name`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -113,6 +159,14 @@ pub struct PullRequestRecord {
     pub checks: Option<PullRequestChecks>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review: Option<PullRequestReview>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub additions: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deletions: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed_files: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mergeable: Option<PullRequestMergeable>,
 }
 
 fn validate_chat_id(chat_id: &str) -> AppResult<&str> {
@@ -149,10 +203,25 @@ fn key_parts(record: &PullRequestRecord) -> Option<(String, String, i64)> {
 
 const RECORD_COLUMNS: &str = "p.host, p.repo, p.number, p.url, p.title, p.state, p.head_ref,
     p.base_ref, p.author, p.body_preview, p.merged_at_ms, p.closed_at_ms, p.updated_at_ms,
-    p.last_error, p.fetched_at_ms";
+    p.last_error, p.fetched_at_ms, p.checks_passed, p.checks_failed, p.checks_running,
+    p.review, p.additions, p.deletions, p.changed_files, p.mergeable";
 
 fn record_from_row(row: &rusqlite::Row<'_>, offset: usize) -> rusqlite::Result<PullRequestRecord> {
     let state: String = row.get(offset + 5)?;
+    let (passed, failed, running): (Option<i64>, Option<i64>, Option<i64>) = (
+        row.get(offset + 15)?,
+        row.get(offset + 16)?,
+        row.get(offset + 17)?,
+    );
+    let checks =
+        (passed.is_some() || failed.is_some() || running.is_some()).then(|| PullRequestChecks {
+            passed: passed.unwrap_or(0).max(0) as u32,
+            failed: failed.unwrap_or(0).max(0) as u32,
+            running: running.unwrap_or(0).max(0) as u32,
+        });
+    let u64_col = |idx: usize| -> rusqlite::Result<Option<u64>> {
+        Ok(row.get::<_, Option<i64>>(idx)?.map(|n| n.max(0) as u64))
+    };
     Ok(PullRequestRecord {
         host: row.get(offset)?,
         repo: row.get(offset + 1)?,
@@ -169,7 +238,18 @@ fn record_from_row(row: &rusqlite::Row<'_>, offset: usize) -> rusqlite::Result<P
         updated_at_ms: row.get(offset + 12)?,
         last_error: row.get(offset + 13)?,
         fetched_at_ms: row.get(offset + 14)?,
-        ..PullRequestRecord::default()
+        checks,
+        review: row
+            .get::<_, Option<String>>(offset + 18)?
+            .as_deref()
+            .and_then(PullRequestReview::parse),
+        additions: u64_col(offset + 19)?,
+        deletions: u64_col(offset + 20)?,
+        changed_files: u64_col(offset + 21)?,
+        mergeable: row
+            .get::<_, Option<String>>(offset + 22)?
+            .as_deref()
+            .and_then(PullRequestMergeable::parse),
     })
 }
 
@@ -263,15 +343,22 @@ impl SettingsStore {
         connection.run(
             "INSERT INTO pull_requests (
                    host, repo, number, url, title, state, head_ref, base_ref, author, body_preview,
-                   merged_at_ms, closed_at_ms, updated_at_ms, last_error, fetched_at_ms
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, NULL, ?14)
+                   merged_at_ms, closed_at_ms, updated_at_ms, last_error, fetched_at_ms,
+                   checks_passed, checks_failed, checks_running, review, additions, deletions,
+                   changed_files, mergeable
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, NULL, ?14,
+                           ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)
                  ON CONFLICT(host, repo, number) DO UPDATE SET
                    url = excluded.url, title = excluded.title, state = excluded.state,
                    head_ref = excluded.head_ref, base_ref = excluded.base_ref,
                    author = excluded.author, body_preview = excluded.body_preview,
                    merged_at_ms = excluded.merged_at_ms, closed_at_ms = excluded.closed_at_ms,
                    updated_at_ms = excluded.updated_at_ms, last_error = NULL,
-                   fetched_at_ms = excluded.fetched_at_ms",
+                   fetched_at_ms = excluded.fetched_at_ms,
+                   checks_passed = excluded.checks_passed, checks_failed = excluded.checks_failed,
+                   checks_running = excluded.checks_running, review = excluded.review,
+                   additions = excluded.additions, deletions = excluded.deletions,
+                   changed_files = excluded.changed_files, mergeable = excluded.mergeable",
             params![
                 host,
                 repo,
@@ -287,6 +374,14 @@ impl SettingsStore {
                 record.closed_at_ms,
                 record.updated_at_ms,
                 record.fetched_at_ms.unwrap_or_else(now_ms),
+                record.checks.map(|c| i64::from(c.passed)),
+                record.checks.map(|c| i64::from(c.failed)),
+                record.checks.map(|c| i64::from(c.running)),
+                record.review.map(PullRequestReview::as_str),
+                record.additions.and_then(|n| i64::try_from(n).ok()),
+                record.deletions.and_then(|n| i64::try_from(n).ok()),
+                record.changed_files.and_then(|n| i64::try_from(n).ok()),
+                record.mergeable.map(PullRequestMergeable::as_str),
             ],
         )?;
         Ok(())

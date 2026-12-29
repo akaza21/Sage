@@ -125,6 +125,8 @@ impl RootRepositoryStatus {
 #[serde(rename_all = "camelCase")]
 pub struct ProjectRepositoryStatus {
     pub roots: Vec<RootRepositoryStatus>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub child_repos: Vec<RootRepositoryStatus>,
     pub truncated: bool,
     pub elapsed_ms: u64,
 }

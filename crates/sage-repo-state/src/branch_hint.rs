@@ -4,9 +4,15 @@
 //! folder nested inside a parent repository has no hint, matching Source
 //! Control, which asks for the repository top level.
 
-use std::{io::Read, path::Path};
+use std::{
+    collections::hash_map::DefaultHasher,
+    hash::Hash,
+    io::Read,
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
 
-use sage_git::change_stamp::{git_dirs, read_pointer_line};
+use sage_git::change_stamp::{git_dirs, read_pointer_line, repo_stamps};
 
 const MAX_CONFIG_BYTES: u64 = 64 * 1024;
 const SHORT_OID: usize = 7;
@@ -82,4 +88,44 @@ fn valid_branch(branch: &str) -> bool {
         && branch
             .split('/')
             .all(|part| !part.is_empty() && part != "." && part != "..")
+}
+
+pub(crate) fn dir_mtime(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).ok()?.modified().ok()
+}
+
+pub(crate) fn fold_repo_stamps(
+    rid: &str,
+    s: sage_git::change_stamp::RepoStamps,
+    ref_h: &mut DefaultHasher,
+    stash_h: &mut DefaultHasher,
+) {
+    (rid, s.refs).hash(ref_h);
+    (rid, s.stash).hash(stash_h);
+}
+
+pub(crate) type ChildStamps = Vec<(PathBuf, u64)>;
+pub(crate) type RawParentMtimes = Vec<(String, PathBuf, Option<SystemTime>)>;
+
+pub(crate) fn collect_pre_status_child_stamps(
+    root_id: &str,
+    root_path: &Path,
+    ref_h: &mut DefaultHasher,
+    stash_h: &mut DefaultHasher,
+    child_stamps: &mut ChildStamps,
+    parent_mtimes: &mut RawParentMtimes,
+) {
+    if std::fs::symlink_metadata(root_path.join(".git")).is_ok() {
+        return;
+    }
+    parent_mtimes.push((
+        root_id.to_owned(),
+        root_path.to_path_buf(),
+        dir_mtime(root_path),
+    ));
+    for (name, child_path) in sage_git::discover_child_dirs(root_path) {
+        let s = repo_stamps(&child_path);
+        child_stamps.push((child_path, s.change));
+        fold_repo_stamps(&format!("{root_id}/{name}"), s, ref_h, stash_h);
+    }
 }

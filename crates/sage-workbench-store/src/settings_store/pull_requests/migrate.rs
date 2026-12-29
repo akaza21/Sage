@@ -44,6 +44,14 @@ pub(in super::super) fn migrate(connection: &Connection, legacy_backed_up: bool)
                last_error TEXT
                  CHECK (last_error IS NULL OR length(CAST(last_error AS BLOB)) <= 256),
                fetched_at_ms INTEGER,
+               checks_passed INTEGER,
+               checks_failed INTEGER,
+               checks_running INTEGER,
+               review TEXT,
+               additions INTEGER,
+               deletions INTEGER,
+               changed_files INTEGER,
+               mergeable TEXT,
                PRIMARY KEY (host, repo, number)
              ) STRICT;
              CREATE TABLE IF NOT EXISTS chat_pull_request_links (
@@ -84,6 +92,22 @@ pub(in super::super) fn migrate(connection: &Connection, legacy_backed_up: bool)
                    FROM chat_pull_requests WHERE number > 0;
                  DROP TABLE chat_pull_requests;",
             )?;
+    }
+    let cols: Vec<String> =
+        connection.values("SELECT name FROM pragma_table_info('pull_requests')", [])?;
+    for (col, ty) in [
+        ("checks_passed", "INTEGER"),
+        ("checks_failed", "INTEGER"),
+        ("checks_running", "INTEGER"),
+        ("review", "TEXT"),
+        ("additions", "INTEGER"),
+        ("deletions", "INTEGER"),
+        ("changed_files", "INTEGER"),
+        ("mergeable", "TEXT"),
+    ] {
+        if !cols.iter().any(|existing| existing == col) {
+            connection.script(&format!("ALTER TABLE pull_requests ADD COLUMN {col} {ty};"))?;
+        }
     }
     Ok(())
 }

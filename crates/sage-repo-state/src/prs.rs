@@ -30,6 +30,7 @@ const SETTLED_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 const BACKOFF_SECS: [u64; 5] = [60, 120, 240, 480, 900];
 pub(crate) const TICK: Duration = Duration::from_secs(60);
 pub(crate) const MAX_BATCHES_PER_TICK: usize = 4;
+pub(crate) const MAX_BRANCH_TARGETS: usize = 4;
 
 pub(crate) struct PrEntry {
     pub(crate) record: PullRequestRecord,
@@ -40,12 +41,41 @@ pub(crate) struct PrEntry {
     pub(crate) last_touched: u64,
 }
 
-/// The current branch of one project, while a surface shows its pull requests.
+/// The current branch of one repository root while a surface shows its pull requests.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BranchTarget {
     pub(crate) project_id: String,
+    pub(crate) root_id: String,
+    pub(crate) is_child_repo: bool,
     pub(crate) remote: RemoteIdentity,
     pub(crate) branch: String,
+}
+
+pub(crate) struct BranchSlot {
+    pub(crate) target: BranchTarget,
+    pub(crate) keys: Vec<PrKey>,
+    pub(crate) due: Option<Instant>,
+    pub(crate) error: Option<String>,
+    pub(crate) in_flight: bool,
+}
+
+impl BranchSlot {
+    pub(crate) fn new(target: BranchTarget) -> Self {
+        Self {
+            target,
+            keys: Vec::new(),
+            due: None,
+            error: None,
+            in_flight: false,
+        }
+    }
+
+    pub(crate) fn matches(&self, req: &crate::forge::graphql::BatchRequest) -> bool {
+        self.target.remote.host == req.host
+            && self.target.remote.owner == req.owner
+            && self.target.remote.repo == req.repo
+            && Some(self.target.branch.as_str()) == req.branch.as_deref()
+    }
 }
 
 #[derive(Default)]
@@ -53,12 +83,8 @@ pub(crate) struct PrState {
     pub(crate) entries: HashMap<PrKey, PrEntry>,
     pub(crate) links: HashMap<String, Vec<PrKey>>,
     pub(crate) chat_touched: HashMap<String, u64>,
-    pub(crate) branch: Option<BranchTarget>,
+    pub(crate) branches: Vec<BranchSlot>,
     pub(crate) branch_desired_project: Option<String>,
-    pub(crate) branch_keys: Vec<PrKey>,
-    pub(crate) branch_due: Option<Instant>,
-    pub(crate) branch_error: Option<String>,
-    pub(crate) branch_in_flight: bool,
     /// Bumped by every subscribe call so a late resolution cannot resurrect
     /// an unsubscribed or superseded branch.
     pub(crate) branch_sub_gen: u64,
@@ -198,7 +224,7 @@ impl PrState {
             let mut unlinked: Option<(u64, &PrKey)> = None;
             let mut linked: Option<(u64, &PrKey)> = None;
             for (candidate, entry) in &self.entries {
-                if self.branch_keys.contains(candidate) {
+                if self.branches.iter().any(|b| b.keys.contains(candidate)) {
                     continue;
                 }
                 if entry.link_refs == 0 {

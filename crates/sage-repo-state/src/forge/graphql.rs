@@ -7,7 +7,7 @@ use std::ffi::OsString;
 
 use sage_core::text::truncate_utf8;
 use sage_workbench_store::{
-    PullRequestChecks, PullRequestRecord, PullRequestReview, PullRequestState,
+    PullRequestChecks, PullRequestMergeable, PullRequestRecord, PullRequestReview, PullRequestState,
 };
 use serde_json::Value;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -23,10 +23,12 @@ const MAX_BRANCH_BYTES: usize = 255;
 const MAX_BODY_PREVIEW_BYTES: usize = 512;
 const BRANCH_ALIAS: &str = "branchPulls";
 const FIELDS_WITH_BODY: &str = "fragment F on PullRequest{number title state isDraft mergedAt closedAt \
-updatedAt url headRefName baseRefName author{login} reviewDecision commits(last:1){nodes{commit{statusCheckRollup{contexts{\
+updatedAt url headRefName baseRefName author{login} reviewDecision additions deletions changedFiles \
+mergeable commits(last:1){nodes{commit{statusCheckRollup{contexts{\
 checkRunCountsByState{state count} statusContextCountsByState{state count}}}}}} bodyText}";
 const FIELDS_META: &str = "fragment F on PullRequest{number title state isDraft mergedAt closedAt \
-updatedAt url headRefName baseRefName author{login} reviewDecision commits(last:1){nodes{commit{\
+updatedAt url headRefName baseRefName author{login} reviewDecision additions deletions changedFiles \
+mergeable commits(last:1){nodes{commit{\
 statusCheckRollup{contexts{checkRunCountsByState{state count} \
 statusContextCountsByState{state count}}}}}}}";
 
@@ -299,6 +301,15 @@ fn record(key: PrKey, node: &Value, now_ms: i64) -> PullRequestRecord {
             Some("APPROVED") => Some(PullRequestReview::Approved),
             Some("CHANGES_REQUESTED") => Some(PullRequestReview::ChangesRequested),
             Some("REVIEW_REQUIRED") => Some(PullRequestReview::Required),
+            _ => None,
+        },
+        additions: node["additions"].as_u64(),
+        deletions: node["deletions"].as_u64(),
+        changed_files: node["changedFiles"].as_u64(),
+        mergeable: match node["mergeable"].as_str() {
+            Some("MERGEABLE") => Some(PullRequestMergeable::Mergeable),
+            Some("CONFLICTING") => Some(PullRequestMergeable::Conflicting),
+            Some("UNKNOWN") => Some(PullRequestMergeable::Unknown),
             _ => None,
         },
     }

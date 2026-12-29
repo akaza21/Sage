@@ -19,7 +19,7 @@ use super::pill_props::PillProps;
 use super::popover_router::render_active_popover;
 use super::popovers::ActivePopoverCtx;
 use super::queued::{above_message, opens_from_footer, render_popover_anchor};
-use super::target::{slot_project, slot_repositories};
+use super::target::{primary_git_root, slot_project, slot_repositories};
 use super::voice_bar::redraw_while_dictating;
 use super::waiting_messages::render_waiting_messages;
 use super::{ComposerPopover, ComposerView};
@@ -132,7 +132,7 @@ impl Render for ComposerView {
         let repositories = slot_repositories(s, self.slot);
         let branch_name = project
             .as_ref()
-            .and_then(|_| repositories.roots.first()?.branch.clone());
+            .and_then(|_| primary_git_root(&repositories)?.branch.clone());
         let usage = chat_context_usage(s, &chat_key);
         let has_images = attachments.iter().any(|a| a.image_bytes.is_some());
         let composed = compose_prompt(draft.trim(), &attachments, &chips);
