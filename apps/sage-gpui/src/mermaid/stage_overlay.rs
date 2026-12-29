@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, BorderStyle, Bounds, Font, FontWeight, Hsla, InteractiveElement as _,
-    IntoElement as _, MouseMoveEvent, ParentElement as _, Pixels, SharedString,
-    StatefulInteractiveElement as _, Styled as _, TextAlign, TextRun, TruncateFrom, Window, canvas,
-    div, point, prelude::FluentBuilder as _, px, quad, size,
+    IntoElement as _, MouseMoveEvent, ParentElement as _, Pixels, SharedString, Styled as _,
+    TextAlign, TextRun, TruncateFrom, Window, canvas, div, point, prelude::FluentBuilder as _, px,
+    quad, size,
 };
 
 use super::hit_index::{DiagramHitIndex, should_show_hover_callout};
@@ -19,7 +19,10 @@ const PILL_H: f32 = 18.0;
 const PILL_PAD_X: f32 = 6.0;
 const PILL_FONT: Pixels = px(10.5);
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "stage overlay builder needs hit index, hover, drag/fit/annotate flags, and hooks"
+)]
 pub(super) fn build_stage_overlays(
     hits: Option<&Arc<DiagramHitIndex>>,
     hovered_index: Option<(usize, (f32, f32))>,

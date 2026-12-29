@@ -17,7 +17,10 @@ const ROW_H: f32 = 26.0;
 const MAX_TABLE_BODY_H: f32 = 360.0;
 
 impl Painter<'_> {
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "table renderer mirrors Table WidgetNode fields and filter bindings"
+    )]
     pub(super) fn table(
         &self,
         columns: &[String],

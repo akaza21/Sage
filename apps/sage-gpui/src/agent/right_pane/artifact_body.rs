@@ -38,7 +38,10 @@ pub(super) fn resolve_viewer_kind(kind: &str, lang: &str) -> ArtifactViewerKind 
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "artifact body renderer threads preview marks, scroll, TOC jump, and node hooks"
+)]
 pub(super) fn render_artifact_body(
     sel: &ChatArtifact,
     text_id: &str,
@@ -112,7 +115,10 @@ pub(super) fn render_artifact_body(
         .into_any_element()
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "markdown body threads marks, scroll, TOC jump, and selection callback"
+)]
 fn render_markdown_artifact_body(
     sel: &ChatArtifact,
     id: &str,

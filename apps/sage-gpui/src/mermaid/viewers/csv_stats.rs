@@ -1,7 +1,8 @@
 //! Pure numeric column auto-detection, summary statistics, stats footer, and JSON export.
 
 use gpui::{
-    AnyElement, Entity, IntoElement as _, ParentElement as _, Styled as _, Subscription, px,
+    AnyElement, Entity, InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _,
+    Subscription, px,
 };
 use gpui_component::h_flex;
 use gpui_component::input::InputState;

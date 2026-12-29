@@ -55,7 +55,10 @@ pub(crate) fn export_table_csv(
     );
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "chart PNG export takes chart spec parameters, series data, palette, and GPUI handles"
+)]
 pub(crate) fn export_chart_png(
     kind: ChartKind,
     bar_mode: BarMode,
@@ -199,7 +202,10 @@ pub(crate) fn build_chart_svg(
     svg
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "pie SVG builder threads series, geometry, and theme hex colors"
+)]
 fn paint_pie_svg(
     svg: &mut String,
     series: &[(ChartSeries, Hsla)],

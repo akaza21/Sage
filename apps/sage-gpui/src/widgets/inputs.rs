@@ -105,7 +105,10 @@ impl Painter<'_> {
             .into_any_element()
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "slider control mirrors the Slider WidgetNode variant fields"
+    )]
     pub(super) fn slider_control(
         &self,
         bind_key: &str,

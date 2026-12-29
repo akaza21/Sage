@@ -3,8 +3,8 @@
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 
 use gpui::{
-    AnyElement, App, FontWeight, ImageSource, IntoElement, ObjectFit, ParentElement as _,
-    RenderOnce, SharedString, Styled as _, StyledImage as _, Window, div, img,
+    AnyElement, App, FontWeight, ImageSource, InteractiveElement as _, IntoElement, ObjectFit,
+    ParentElement as _, RenderOnce, SharedString, Styled as _, StyledImage as _, Window, div, img,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{h_flex, v_flex};
@@ -22,7 +22,7 @@ pub(super) fn render_card_preview(
     preview: &ArtifactCardPreview,
     ctx: &TurnRenderCtx<'_>,
 ) -> AnyElement {
-    let p = ctx.palette;
+    let p = *ctx.palette;
     match preview {
         ArtifactCardPreview::Widget { kpis, bars, tags } => {
             render_widget_preview(item_id, kpis, bars, tags, p)

@@ -38,7 +38,10 @@ fn chart_palette(p: SagePalette, idx: usize) -> Hsla {
     colors[idx % colors.len()]
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "CSV chart builder takes table, filtered row indices, viewer state, and column choices"
+)]
 pub(super) fn render_csv_chart_view(
     file: &ArtifactFile,
     table: &CsvTable,
@@ -307,17 +310,20 @@ fn build_csv_plot(
     p: SagePalette,
 ) -> AnyElement {
     match (kind, series) {
-        (CsvChartKind::Bar, [(first, color)]) => BarChart::new(first.data.clone())
-            .id(SharedString::from(format!("{id}-csv-bar")))
-            .band(|pt| pt.label.clone())
-            .value(|pt| pt.value)
-            .fill(move |_, _, _, _| *color)
-            .name(first.name.clone())
-            .value_axis(true)
-            .grid(true)
-            .corner_radii(Corners::all(px(3.0)))
-            .appear(false)
-            .into_any_element(),
+        (CsvChartKind::Bar, [(first, color)]) => {
+            let color = *color;
+            BarChart::new(first.data.clone())
+                .id(SharedString::from(format!("{id}-csv-bar")))
+                .band(|pt| pt.label.clone())
+                .value(|pt| pt.value)
+                .fill(move |_, _, _, _| color)
+                .name(first.name.clone())
+                .value_axis(true)
+                .grid(true)
+                .corner_radii(Corners::all(px(3.0)))
+                .appear(false)
+                .into_any_element()
+        }
         (CsvChartKind::Bar, multi) => {
             let groups = multi_rows(multi)
                 .into_iter()

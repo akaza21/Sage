@@ -185,7 +185,10 @@ pub(super) fn render_comments_drawer(
         .into_any_element()
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "diff and code line row renderer takes prepared diff, comments, and palette"
+)]
 fn render_artifact_rows(
     pane: &AgentRightPane,
     sel: &ChatArtifact,

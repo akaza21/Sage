@@ -1,6 +1,5 @@
 use std::cell::Cell;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
@@ -285,7 +284,10 @@ pub fn render_zoom_stage(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "zoom stage entry point threads stage floor, node hooks, annotate flag, and GPUI context"
+)]
 pub(super) fn render_zoom_stage_full(
     opts: ZoomStageOptions,
     min_height: f32,
@@ -342,8 +344,11 @@ pub(super) fn render_zoom_stage_full(
         .items_center()
         .justify_center()
         .map(|s| {
-            opts.height
-                .map_or_else(|| s.flex_1().h_full().min_h_0(), |h| s.h(px(h)))
+            if let Some(h) = opts.height {
+                s.h(px(h))
+            } else {
+                s.flex_1().h_full().min_h_0()
+            }
         })
         .map(|s| {
             match (
