@@ -998,3 +998,65 @@ fn right_pane_wide_diagram_fills_stage_at_readable_scale(cx: &mut TestAppContext
         window.remove_window();
     });
 }
+
+#[gpui::test]
+fn artifact_tab_strip_keeps_order_and_scrolls_selected_tab_into_view(cx: &mut TestAppContext) {
+    let saved = ProjectWithChat::new();
+    let ids = [
+        "alpha-architecture-guide",
+        "beta-rollout-checklist",
+        "gamma-latency-metrics",
+        "delta-security-review",
+        "epsilon-release-spec",
+        "zeta-migration-plan",
+    ];
+    for id in ids {
+        save_artifact(&saved, id, ArtifactKind::Markdown, &format!("# {id}\n"));
+    }
+    let (state, vcx) = open_artifacts_pane(cx, saved.runtime.clone(), &saved);
+    let order = |vcx: &mut VisualTestContext| {
+        let mut xs: Vec<_> = ids
+            .iter()
+            .map(|id| {
+                (
+                    *id,
+                    vcx.debug_bounds(&format!("rp-art-pick-{id}"))
+                        .unwrap()
+                        .left(),
+                )
+            })
+            .collect();
+        xs.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+        xs.into_iter().map(|(id, _)| id).collect::<Vec<_>>()
+    };
+    open_artifact(vcx, &state, ids[0]);
+    let initial = order(vcx);
+    open_artifact(vcx, &state, initial[0]);
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    let strip = vcx.debug_bounds("rp-art-tabs-scroll").unwrap();
+    let last_bounds = vcx
+        .debug_bounds(&format!("rp-art-pick-{}", initial[5]))
+        .unwrap();
+    assert!(
+        last_bounds.right() > strip.right(),
+        "strip must overflow to test reveal: last={last_bounds:?} strip={strip:?}"
+    );
+    for pick in [initial[5], initial[3], initial[0]] {
+        open_artifact(vcx, &state, pick);
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        assert_eq!(
+            order(vcx),
+            initial,
+            "tab order changed after selecting {pick}"
+        );
+        let strip = vcx.debug_bounds("rp-art-tabs-scroll").unwrap();
+        let tab = vcx.debug_bounds(&format!("rp-art-pick-{pick}")).unwrap();
+        assert!(
+            tab.left() >= strip.left() - px(1.) && tab.right() <= strip.right() + px(1.),
+            "selected tab {pick} clipped outside strip: tab={tab:?} strip={strip:?}"
+        );
+    }
+    click(vcx, &format!("rp-art-pick-{}", initial[1]));
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert_eq!(order(vcx), initial, "tab order changed after clicking tab");
+}
