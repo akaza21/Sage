@@ -33,7 +33,7 @@ pub use forge::{
     ForgeError, ForgeStatus, GhConfig, PrKey, RemoteIdentity, parse_pr_url, parse_remote_url,
 };
 pub use git_state::{ProjectRepoSnapshot, RefreshHold, RefreshReason};
-pub use pr_snapshot::PullRequestsSnapshot;
+pub use pr_snapshot::{BranchPullRequestTotal, PullRequestsSnapshot};
 pub use watch::WatchDirtyDirs;
 
 /// One verified project root.

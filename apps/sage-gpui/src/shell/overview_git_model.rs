@@ -7,8 +7,9 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_core::time::now_millis;
 use sage_domain::{repository::RootRepositoryStatus, resource::ResourceRef};
 use sage_git::{CHILD_REPOSITORY_STATE, parse_child_root_id};
-use sage_repo_state::ForgeStatus;
+use sage_repo_state::{BranchPullRequestTotal, ForgeStatus};
 use sage_workbench_store::{PullRequestRecord, PullRequestState};
+use url::Url;
 
 use crate::editor::rail_git_tree::{format_capped_count, is_root_truncated};
 use crate::runtime::MAX_GIT_CHANGES;
@@ -56,6 +57,13 @@ pub struct OverviewPrLine {
     pub repo_label: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct UnlistedPullRequests {
+    pub count: usize,
+    pub repo: String,
+    pub url: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct OverviewGitModel {
     pub project_id: Option<String>,
@@ -65,7 +73,8 @@ pub struct OverviewGitModel {
     pub is_finding_prs: bool,
     pub scope_message: Option<String>,
     pub prs: Vec<OverviewPrLine>,
-    pub hidden_pr_count: usize,
+    pub hidden_prs: Vec<OverviewPrLine>,
+    pub unlisted_prs: Vec<UnlistedPullRequests>,
     pub forge_hint: Option<String>,
 }
 
@@ -243,10 +252,15 @@ pub(crate) fn overview_git_model_for(snap: &WorkbenchState) -> OverviewGitModel 
     all_prs.sort_by_key(|pr| !is_open_pr(pr.state));
     let open_count = all_prs.iter().filter(|pr| is_open_pr(pr.state)).count();
     let visible = MAX_PR_ROWS.max(open_count.min(MAX_OPEN_PR_ROWS));
-    let hidden_pr_count = all_prs.len().saturating_sub(visible);
+    let totals = project.map_or_else(Vec::new, |pid| {
+        snap.runtime.branch_pull_request_totals(host_id, pid)
+    });
+    let unlisted_prs = totals
+        .iter()
+        .filter_map(|branch| unlisted_pull_requests(branch, &all_prs))
+        .collect();
     let mut prs: Vec<OverviewPrLine> = all_prs
         .into_iter()
-        .take(visible)
         .map(|pr| OverviewPrLine {
             can_view_files: can_view_pr_files(pr, &pr_roots, roots),
             record: pr.clone(),
@@ -257,6 +271,7 @@ pub(crate) fn overview_git_model_for(snap: &WorkbenchState) -> OverviewGitModel 
     for (line, label) in prs.iter_mut().zip(labels) {
         line.repo_label = label;
     }
+    let hidden_prs = prs.split_off(visible.min(prs.len()));
     let forge_hint = forge
         .as_ref()
         .and_then(|s| forge_hint(s, !prs.is_empty(), now_millis()));
@@ -268,9 +283,30 @@ pub(crate) fn overview_git_model_for(snap: &WorkbenchState) -> OverviewGitModel 
         is_finding_prs,
         scope_message,
         prs,
-        hidden_pr_count,
+        hidden_prs,
+        unlisted_prs,
         forge_hint,
     }
+}
+
+fn unlisted_pull_requests(
+    branch: &BranchPullRequestTotal,
+    known: &[&PullRequestRecord],
+) -> Option<UnlistedPullRequests> {
+    let of_branch = known.iter().filter(|pr| {
+        pr.host == branch.host
+            && pr.repo.eq_ignore_ascii_case(&branch.repo)
+            && pr.head_ref.as_deref() == Some(&*branch.branch)
+    });
+    let count = branch.total.saturating_sub(of_branch.count());
+    let list = format!("https://{}/{}/pulls", branch.host, branch.repo);
+    let query = format!("is:pr head:{}", branch.branch);
+    let url = Url::parse_with_params(&list, [("q", query)]).ok()?;
+    (count > 0).then(|| UnlistedPullRequests {
+        count,
+        repo: branch.repo.clone(),
+        url: url.into(),
+    })
 }
 
 fn is_open_pr(state: PullRequestState) -> bool {
