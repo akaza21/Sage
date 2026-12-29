@@ -14,6 +14,7 @@ use gpui_component::button::Button;
 use gpui_component::{Icon, IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_ui_model::HarnessMark;
+use sage_workbench_store::PinnedAppRecord;
 
 use super::AgentRightPane;
 use super::header_model::shown_tabs;
@@ -63,6 +64,7 @@ fn scroll_tabs(scroll: &ScrollHandle, event: &ScrollEvent, cx: &mut App) {
 
 pub(super) fn render_tab_strip(
     pane: &AgentRightPane,
+    reveals_active: bool,
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> impl IntoElement + use<> {
@@ -86,7 +88,7 @@ pub(super) fn render_tab_strip(
             }
         }));
 
-    // S-029: tabs shrink down to `min_w(56px)` and scroll horizontally on wheel/overflow while
+    // S-029: tabs shrink down to `min_w(84px)` and scroll horizontally on wheel/overflow while
     // `+`, expand, and close stay pinned outside the scroll container.
     let strip_scroll = pane.tab_strip_scroll.clone();
     let terminals = pane.terminal_dock.read(cx).visible_tab_headers();
@@ -96,14 +98,19 @@ pub(super) fn render_tab_strip(
         if lens != RightPaneLens::Terminal || terminals.is_empty() {
             let closable = lens != RightPaneLens::NewTab || !is_alone;
             let pill = render_tab_pill(pane, lens, lens == active, closable, p, cx);
-            return vec![pill];
+            return vec![(lens == active, pill)];
         }
         let pills = terminals.iter().map(|(id, label, is_shown, _)| {
             let is_active = active == lens && *is_shown;
-            render_terminal_tab_pill(pane, *id, label.clone(), is_active, p, cx)
+            let pill = render_terminal_tab_pill(pane, *id, label.clone(), is_active, p, cx);
+            (is_active, pill)
         });
         pills.collect()
     });
+    let (is_active, tabs): (Vec<_>, Vec<_>) = tabs.unzip();
+    if reveals_active && let Some(active) = is_active.iter().position(|is_active| *is_active) {
+        pane.tab_strip_scroll.scroll_to_item(active);
+    }
     let tabs = h_flex()
         .id("rp-tab-strip-scroll")
         .debug_selector(|| "rp-tab-strip-scroll".into())
@@ -195,6 +202,14 @@ fn mute_button(
     Some(tab_button(tag, "audio", tip, None, icon, p, mute))
 }
 
+pub(super) fn pinned_app_of<'a>(
+    pane: &'a AgentRightPane,
+    meta: &BrowserTabMeta,
+) -> Option<&'a PinnedAppRecord> {
+    let url = meta.url.as_deref()?;
+    match_pinned_app(&pane.pinned_apps_cache, meta.pinned_app_id.as_deref(), url)
+}
+
 fn pin_button(
     pane: &AgentRightPane,
     tag: &str,
@@ -204,8 +219,7 @@ fn pin_button(
 ) -> Option<(bool, Stateful<Div>)> {
     let is_page = |url: &&str| url.starts_with("http://") || url.starts_with("https://");
     let url = meta.url.as_deref().filter(is_page)?.to_owned();
-    let app = match_pinned_app(&pane.pinned_apps_cache, meta.pinned_app_id.as_deref(), &url);
-    let app_id = app.map(|app| app.id.clone());
+    let app_id = pinned_app_of(pane, meta).map(|app| app.id.clone());
     let is_pinned = app_id.is_some();
     let (icon, tip, color) = if is_pinned {
         (AssetIcon::PinOff, "Unpin web app", p.accent)

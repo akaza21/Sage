@@ -300,16 +300,8 @@ fn a_pinned_app_keeps_one_tab_through_sign_in_and_a_restart(cx: &mut TestAppCont
         audible: Some(true),
         ..BrowserTabMetaPatch::default()
     };
-    let blank = restarted.update(vcx, |s, cx| {
-        s.apply_browser_tab_patch(tab, sounds(None), cx);
-        for _ in 0..10 {
-            s.open_new_browser_tab(None, cx);
-        }
-        s.open_new_browser_tab(None, cx).unwrap()
-    });
-    draw(vcx);
     restarted.update(vcx, |s, cx| {
-        s.apply_browser_tab_patch(blank, sounds(Some("https://sound.example/")), cx);
+        s.apply_browser_tab_patch(tab, sounds(None), cx)
     });
     let buttons_are_apart = |vcx: &mut VisualTestContext, tab: u64| {
         draw(vcx);
@@ -320,7 +312,6 @@ fn a_pinned_app_keeps_one_tab_through_sign_in_and_a_restart(cx: &mut TestAppCont
         assert!(close.right() <= pill.right());
     };
     buttons_are_apart(vcx, tab);
-    buttons_are_apart(vcx, blank);
     click(vcx, part(tab, "-audio"));
     restarted.read_with(vcx, |s, _| {
         assert!(s.browser_tab_meta(tab).is_some_and(|tab| tab.muted));
@@ -332,6 +323,22 @@ fn a_pinned_app_keeps_one_tab_through_sign_in_and_a_restart(cx: &mut TestAppCont
         assert_eq!(s.browser_tab_meta(tab).unwrap().pinned_app_id, None);
     });
     buttons_are_apart(vcx, tab);
+
+    let blank = restarted.update(vcx, |s, cx| {
+        for _ in 0..10 {
+            s.open_new_browser_tab(None, cx);
+        }
+        s.open_new_browser_tab(None, cx).unwrap()
+    });
+    draw(vcx);
+    restarted.update(vcx, |s, cx| {
+        s.apply_browser_tab_patch(blank, sounds(Some("https://sound.example/")), cx);
+    });
+    draw(vcx);
+    buttons_are_apart(vcx, blank);
+    let strip = vcx.debug_bounds("rp-tab-strip-scroll").unwrap();
+    let close = vcx.debug_bounds(part(blank, "-x")).unwrap();
+    assert!(close.right() <= strip.right(), "the active tab is in view");
 }
 
 #[gpui::test]
