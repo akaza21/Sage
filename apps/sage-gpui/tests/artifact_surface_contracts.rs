@@ -496,8 +496,8 @@ fn the_catalog_lists_documents_once_in_order_and_no_source_code() {
         )],
     );
     let ext = |body: &str| ItemContent::ExtensionMessage {
-        label: SafeText::new("review").unwrap(),
-        text: SafeText::new(body).unwrap(),
+        label: SafeText::new("label", "review").unwrap(),
+        text: SafeText::new("text", body).unwrap(),
         details: None,
     };
     let ex1 = finished_turn(&page4, 3, vec![ext("First review note")]);
