@@ -143,6 +143,11 @@ impl WorkbenchState {
                         .iter()
                         .any(|chat| self.is_started_thread(chat))
             })
+            || self
+                .thread_list()
+                .rows()
+                .iter()
+                .any(|row| row.host_id != self.active_host_id() && row.thread.binding_id.is_some())
     }
 
     pub fn new_thread_project(&self) -> Option<&ProjectListItem> {

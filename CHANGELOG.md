@@ -139,10 +139,12 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Remote hosts: after a second short cut of the connection Sage tries again at once. Sending, answering a question and `Stop` also try at once. Before, it could wait for over a minute.
 - Remote hosts: `Retry` in a chat connects its host, and asks for the password when one is needed. Before, it did nothing.
 - Remote hosts: the password question of `Test Connection` takes what you type without a click first.
-- Remote hosts: a running thread no longer shows as "Not started" while its host reconnects, and Now names the project of a thread whose host is not connected.
+- Remote hosts: a running thread no longer shows as "Not started" while its host reconnects, and after a restart Now lists the threads of a host that is not connected, with their project.
+- Remote hosts: when the chosen host can't be reached, Now still shows your threads below the message. A host without threads no longer hides the search field and dims Agent and Editor.
+- "Move to project" in the menu of a thread no longer lists a project whose worktree was deleted.
 - Remote hosts: text for a new thread on a host is not started on this computer after a restart. The message box says which host it was meant for.
 - Remote hosts: a terminal that you close while its host is not connected ends there once the host is back.
-- Settings > Remote Hosts: `Test` shows its result on the host's card, and notices in Settings sit at the bottom of the window. Before, they covered the buttons of the host.
+- Settings > Remote Hosts: `Test` shows its result on the host's card, and notices in Settings sit at the bottom of the window. Before, they covered the buttons of the host. A failed `Connect` shows its reason only on the card.
 - When Git refuses the name of a new branch, the menu of the chat box stays open with the name and the reason. Before, it closed, and what you typed next could start a thread.
 - Search in Settings finds the settings by the names on the pages, such as "Reduce motion" and "Conversation width".
 - A chat whose folder was deleted says so, and what you can do. The refusal to delete a worktree names the chat as the lists do.

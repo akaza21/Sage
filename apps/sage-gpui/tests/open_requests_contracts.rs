@@ -538,7 +538,7 @@ fn a_request_that_ends_under_a_typed_reply_keeps_the_text(cx: &mut TestAppContex
 }
 
 #[gpui::test]
-fn a_reply_cut_short_by_a_failed_load_does_not_answer(cx: &mut TestAppContext) {
+fn a_failed_load_leaves_a_typed_reply_open(cx: &mut TestAppContext) {
     let mut now = open_now(cx, &[PERMISSION]);
     now.settle(350);
     now.click("now-reply");
@@ -549,17 +549,17 @@ fn a_reply_cut_short_by_a_failed_load_does_not_answer(cx: &mut TestAppContext) {
             cx.notify();
         });
         now.settle(400);
+        now.cx.simulate_input("1");
     }
-    assert!(now.shows("now-card"));
-    now.press("1");
     now.settle(300);
-    assert!(now.held().is_empty(), "the key was meant for the reply");
-
-    now.press("tab");
-    now.settle(350);
-    now.press("1");
-    now.settle(300);
-    assert_eq!(now.held().len(), 1);
+    assert!(now.held().is_empty(), "the keys were meant for the reply");
+    now.end_request_of(0);
+    now.settle(400);
+    let first = now.chats[0].clone();
+    let kept = now
+        .state
+        .read_with(now.cx, |s, _| s.restored_drafts.get(&first).cloned());
+    assert_eq!(kept.as_deref(), Some("use version 11"));
 }
 
 #[gpui::test]

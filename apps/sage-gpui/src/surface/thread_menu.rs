@@ -242,7 +242,7 @@ impl ThreadMenu {
             let computer = snap.host_display_name(&host_id);
             menu_caption(format!("Only projects on {computer}"), &palette)
         }));
-        let projects = snap.projects_on(host_id);
+        let projects: Vec<_> = snap.listed_projects_on(host_id).collect();
         if projects.is_empty() {
             let (state, close) = (self.state.clone(), self.close.clone());
             return list
