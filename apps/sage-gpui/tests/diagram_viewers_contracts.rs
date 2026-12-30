@@ -14,9 +14,9 @@ use sage_gpui::browser::{
 use sage_gpui::mermaid::export::ensure_save_extension;
 use sage_gpui::mermaid::highlight::{HScrollHeight, ScrollbarMode, axis_locked_hscroll_box};
 use sage_gpui::mermaid::viewers::{
-    ARTIFACT_TOKEN_HEADER, CsvSort, EphemeralHtmlServer, SortDirection, compute_numeric_stats,
-    detect_csv_chart_defaults, inject_sandbox_csp_with_theme, parse_csv, serialize_csv_as_json,
-    sort_and_filter_rows, validate_safe_media_url,
+    ARTIFACT_TOKEN_HEADER, CsvSort, EphemeralHtmlServer, SortDirection, build_csv_chart_series,
+    compute_numeric_stats, detect_csv_chart_defaults, inject_sandbox_csp_with_theme, parse_csv,
+    serialize_csv_as_json, sort_and_filter_rows, validate_safe_media_url,
 };
 use sage_gpui::mermaid::{
     DiagramCache, DiagramEntryState, DiagramId, DiagramRasterSpec, MarkdownSegment, ViewportKey,
@@ -138,14 +138,57 @@ fn a_table_file_keeps_quoted_cells_and_sorts_numbers_as_numbers() {
     assert_eq!(exported.as_array().unwrap().len(), 4);
     assert_eq!(exported[3]["quarter"], "Q4");
 
+    let repeated = parse_csv("region,val\nNA,100\nNA,40\nEU,70\nNA,-20\nAPAC,\n", None);
+    let rep_rows: Vec<usize> = (0..repeated.rows.len()).collect();
+    let chart = build_csv_chart_series(&repeated, &rep_rows, 0, &[1]);
+    let pts: Vec<(&str, f64)> = chart.series[0]
+        .data
+        .iter()
+        .map(|pt| (pt.label.as_str(), pt.value))
+        .collect();
+    assert_eq!(pts, [("NA", 120.0), ("EU", 70.0)]);
+    assert!(chart.truncation_note().is_none());
+
+    let mut long_csv = String::from("k,v\n");
+    for i in 0..205 {
+        long_csv.push_str(&format!("R{i},{i}\n"));
+    }
+    let long_tbl = parse_csv(&long_csv, None);
+    let long_rows: Vec<usize> = (0..long_tbl.rows.len()).collect();
+    let long_chart = build_csv_chart_series(&long_tbl, &long_rows, 0, &[1]);
+    assert_eq!(
+        long_chart.truncation_note().as_deref(),
+        Some("First 200 of 205 rows")
+    );
+
+    let tricky = parse_csv(
+        "zip,tag,id,price,score,score\n00123,5m,123456789012345678901,1.50,42,2.75\n",
+        None,
+    );
+    let tricky_json: serde_json::Value =
+        serde_json::from_slice(&serialize_csv_as_json(&tricky, &[0])).unwrap();
+    assert_eq!(tricky_json[0]["zip"], json!("00123"));
+    assert_eq!(tricky_json[0]["tag"], json!("5m"));
+    assert_eq!(tricky_json[0]["id"], json!("123456789012345678901"));
+    assert_eq!(tricky_json[0]["price"], json!("1.50"));
+    assert_eq!(tricky_json[0]["score"], json!(42));
+    assert_eq!(tricky_json[0]["score_2"], json!(2.75));
+
     let hit = render_mermaid(
-        "flowchart LR\nFilterNode[Region Filter] --> CalcNode[Calculate KPIs]",
+        "flowchart LR\nFilterNode[認証] -->|再試行| CalcNode[処理]\nCalcNode -->|再試行| FilterNode",
         true,
     )
     .unwrap()
     .hit_index
     .expect("flowchart must build hit index");
     assert!(hit.boxes.iter().any(|b| b.node_id == "FilterNode"));
+    let retries: Vec<&str> = hit
+        .boxes
+        .iter()
+        .filter(|b| b.title == "再試行")
+        .map(|b| b.node_id.as_str())
+        .collect();
+    assert_eq!(retries, ["再試行", "再試行-2"]);
 }
 
 fn send(address: &str, request: &str, headers: &str) -> String {

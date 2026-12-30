@@ -22,13 +22,11 @@ use crate::ui::words;
 use super::artifact_body::{
     render_artifact_body, render_reference_button, render_save_bar, resolve_viewer_kind,
 };
-use super::artifact_diff::{render_code_comment_gutter, render_comments_drawer, render_diff_mode};
+use super::artifact_diff::{render_code_comment_gutter, render_diff_mode};
 use super::artifact_explorer::render_artifact_explorer;
 use super::artifact_list::render_artifact_list;
 use super::artifact_menus::render_header_menu_overlay;
-use super::artifact_model::{
-    ArtifactComment, ArtifactOrigin, ArtifactViewMode, hash_artifact_text, is_media,
-};
+use super::artifact_model::{ArtifactOrigin, ArtifactViewMode, hash_artifact_text, is_media};
 use super::artifact_sync::{HtmlLiveTarget, sync_html_live};
 use super::artifact_toolbar::{ArtifactHeader, pane_bounds_tracker, render_artifact_header};
 use super::artifact_writing::render_unsaved_text;
@@ -88,7 +86,6 @@ pub(super) fn render_artifacts(
     let draft = pane.artifact_editor.draft_for(&chat_id, &sel.id);
     let original = draft.map(|d| d.original.as_str()).unwrap_or(&sel.markdown);
     let current = draft.map(|d| d.edited.as_str()).unwrap_or(&sel.markdown);
-    let comments: &[ArtifactComment] = draft.map(|d| d.comments.as_slice()).unwrap_or(&[]);
     let is_dirty = draft.is_some_and(|d| d.is_dirty());
     let active_version = pane.artifact_editor.selected_version.unwrap_or(sel.version);
     let header = ArtifactHeader::new(pane, sel, &chat_id, active_version);
@@ -154,10 +151,19 @@ pub(super) fn render_artifacts(
             with_selection_layer(pane, sel, active_version, page.into_any_element(), p, cx)
         }
         ArtifactViewMode::Preview => render_preview_mode(pane, sel, active_version, current, p, cx),
-        ArtifactViewMode::Code => render_code_mode(pane, sel, current, is_dirty, comments, p, cx),
-        ArtifactViewMode::Diff => {
-            render_diff_mode(pane, sel, original, current, is_dirty, comments, p, cx)
+        ArtifactViewMode::Code => {
+            render_code_mode(pane, sel, active_version, current, is_dirty, p, cx)
         }
+        ArtifactViewMode::Diff => render_diff_mode(
+            pane,
+            sel,
+            active_version,
+            original,
+            current,
+            is_dirty,
+            p,
+            cx,
+        ),
     };
     let comments_drawer = pane.artifact_editor.comments_open.then(|| {
         let empty_hint = match viewer_kind {
@@ -168,16 +174,7 @@ pub(super) fn render_artifacts(
             _ => "Use Code \u{2192} Line comments to comment on specific lines.",
         };
         let send_label = header.send_label.as_deref();
-        let notes = pane.render_comments_drawer(sel, empty_hint, send_label, p, cx);
-        if comments.is_empty() {
-            return notes;
-        }
-        v_flex()
-            .w_full()
-            .flex_shrink_0()
-            .child(notes)
-            .child(render_comments_drawer(comments, p, cx))
-            .into_any_element()
+        pane.render_comments_drawer(sel, empty_hint, send_label, p, cx)
     });
 
     let active = format!("rp-artifact-active-{}", sel.id);
@@ -211,7 +208,8 @@ fn with_selection_layer(
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
     let notes = &pane.artifact_annotations;
-    let composer = notes.composers.get(&sel.id);
+    let chat_id = pane.state.read(cx).active_chat_id.as_deref().unwrap_or("");
+    let composer = notes.active_composer_for(chat_id, &sel.id);
     let selection = pane.artifact_editor.active_selection.as_ref();
     let popover = selection
         .filter(|cap| {
@@ -270,7 +268,7 @@ fn render_preview_mode(
             current,
             pane.artifact_annotation_marks(&sel.id, cx),
             pane.reading.scroll.clone(),
-            pane.reading.toc_jump.clone(),
+            pane.reading.toc_jump,
             node_hooks,
             pane.state.clone(),
             on_selection.clone(),
@@ -325,9 +323,9 @@ fn render_reading(
 fn render_code_mode(
     pane: &AgentRightPane,
     sel: &ChatArtifact,
+    active_version: u32,
     current: &str,
     is_dirty: bool,
-    comments: &[ArtifactComment],
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
@@ -370,7 +368,7 @@ fn render_code_mode(
         )
         .child(stats);
     let body = if gutter_open {
-        render_code_comment_gutter(pane, sel, current, comments, p, cx)
+        render_code_comment_gutter(pane, sel, active_version, current, p, cx)
     } else {
         let ta = Textarea::new(&pane.artifact_editor.editor_input)
             .h(relative(1.0))

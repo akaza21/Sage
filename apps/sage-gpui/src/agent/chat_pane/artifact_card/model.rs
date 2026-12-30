@@ -1,13 +1,16 @@
 //! What the card of an Artifact says, read from the tool call that wrote it.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use sage_acp_protocol::lifecycle::ToolState;
 use sage_acp_store::{ItemContent, ItemProjection};
 use serde_json::Value;
 
 use super::super::tool_families::canonical_artifact_mutation_tool;
-use super::preview::{ArtifactCardPreview, extract_artifact_preview};
+use super::preview::{
+    ArtifactCardPreview, extract_artifact_preview, extract_artifact_preview_with_truncation,
+};
 use crate::agent::artifact_surface::{ChatArtifact, hash_artifact_text};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,7 +33,7 @@ pub struct ArtifactCardMeta {
     /// Populated strictly for `HTML` artifacts for `HtmlThumbCache` lookup.
     pub html_content_hash: Option<u64>,
     /// Compact bounded visual preview extracted once per artifact revision.
-    pub preview: Option<ArtifactCardPreview>,
+    pub preview: Option<Arc<ArtifactCardPreview>>,
 }
 
 impl ArtifactCardMeta {
@@ -38,7 +41,8 @@ impl ArtifactCardMeta {
         let kind = normalize_artifact_kind(art.kind);
         let language = (!art.lang.trim().is_empty()).then(|| art.lang.clone());
         let html_content_hash = (kind == "HTML").then(|| hash_artifact_text(&art.markdown));
-        let preview = extract_artifact_preview(kind, language.as_deref(), &art.markdown);
+        let preview =
+            extract_artifact_preview(kind, language.as_deref(), &art.markdown).map(Arc::new);
         Self {
             id: art.id.clone(),
             title: art.title.clone(),
@@ -65,7 +69,7 @@ pub struct ArtifactCardModel {
     pub language: Option<String>,
     pub version: Option<u32>,
     pub content_hash: Option<u64>,
-    pub preview: Option<ArtifactCardPreview>,
+    pub preview: Option<Arc<ArtifactCardPreview>>,
     pub status: ArtifactCardStatus,
     pub clickable: bool,
 }
@@ -78,9 +82,8 @@ impl ArtifactCardModel {
             ArtifactCardStatus::Failed => "Failed".to_owned(),
             ArtifactCardStatus::Stopped => "Stopped".to_owned(),
             ArtifactCardStatus::Completed => match self.version {
-                Some(v) if v > 1 => format!("{} · Updated to v{v}", self.kind),
-                Some(v) => format!("{} · v{v}", self.kind),
-                None => self.kind.to_owned(),
+                Some(v) if v > 1 => format!("{} · Updated", self.kind),
+                _ => self.kind.to_owned(),
             },
         }
     }
@@ -131,6 +134,7 @@ struct ParsedFields {
     kind: Option<String>,
     language: Option<String>,
     content: Option<String>,
+    content_truncated: bool,
     version: Option<u32>,
 }
 
@@ -183,13 +187,18 @@ fn partial_u32(raw: &str, key: &str) -> Option<u32> {
 }
 
 impl ParsedFields {
-    fn read(text: impl Fn(&str) -> Option<String>, version: Option<u32>) -> Self {
+    fn read(
+        text: impl Fn(&str) -> Option<String>,
+        version: Option<u32>,
+        content_truncated: bool,
+    ) -> Self {
         Self {
             artifact_id: text("artifact_id").or_else(|| text("id")),
             title: text("title"),
             kind: text("kind"),
             language: text("language"),
             content: text("content"),
+            content_truncated,
             version: version.filter(|version| *version > 0),
         }
     }
@@ -199,7 +208,11 @@ impl ParsedFields {
 fn parse_fields(raw: &str) -> ParsedFields {
     let raw = raw.trim();
     let Ok(value) = serde_json::from_str::<Value>(raw) else {
-        return ParsedFields::read(|key| partial_str(raw, key), partial_u32(raw, "version"));
+        return ParsedFields::read(
+            |key| partial_str(raw, key),
+            partial_u32(raw, "version"),
+            true,
+        );
     };
     let fields = value.get("structuredContent").filter(|it| it.is_object());
     let fields = fields.unwrap_or(&value);
@@ -210,12 +223,16 @@ fn parse_fields(raw: &str) -> ParsedFields {
             (!text.is_empty()).then(|| text.to_owned())
         };
         let version = fields.get("version").and_then(Value::as_u64);
-        return ParsedFields::read(text, version.and_then(|it| u32::try_from(it).ok()));
+        return ParsedFields::read(text, version.and_then(|it| u32::try_from(it).ok()), false);
     }
     let inner = value.pointer("/content/0/text").and_then(Value::as_str);
     match inner.filter(|inner| inner.trim() != raw) {
         Some(inner) => parse_fields(inner),
-        None => ParsedFields::read(|key| partial_str(raw, key), partial_u32(raw, "version")),
+        None => ParsedFields::read(
+            |key| partial_str(raw, key),
+            partial_u32(raw, "version"),
+            true,
+        ),
     }
 }
 
@@ -269,18 +286,32 @@ pub fn extract_artifact_card_model(
         status,
         ArtifactCardStatus::Failed | ArtifactCardStatus::Stopped
     );
-    let preview = saved.and_then(|s| s.preview.clone()).or_else(|| {
-        input
-            .content
-            .as_deref()
-            .and_then(|c| extract_artifact_preview(kind, language.as_deref(), c))
+    let from_call = input.content.as_deref().and_then(|c| {
+        extract_artifact_preview_with_truncation(
+            kind,
+            language.as_deref(),
+            c,
+            input.content_truncated,
+        )
+        .map(Arc::new)
     });
+    let preview = from_call.or_else(|| saved.and_then(|s| s.preview.clone()));
+    let content_hash = (kind == "HTML")
+        .then(|| {
+            input
+                .content
+                .as_deref()
+                .filter(|_| !input.content_truncated)
+                .map(hash_artifact_text)
+                .or_else(|| saved.and_then(|s| s.html_content_hash))
+        })
+        .flatten();
     Some(ArtifactCardModel {
         title,
         kind,
         language,
         version: output.version,
-        content_hash: saved.and_then(|saved| saved.html_content_hash),
+        content_hash,
         preview,
         status,
         clickable: artifact_id.is_some() && (was_written || saved.is_some()),

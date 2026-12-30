@@ -1,11 +1,13 @@
 //! Native GPUI compact preview body renderer for inline chat artifact cards.
 
+use std::cell::Cell;
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, FontWeight, ImageSource, InteractiveElement as _, IntoElement, ObjectFit,
-    ParentElement as _, RenderOnce, SharedString, Styled as _, StyledImage as _, Window, div, img,
-    prelude::FluentBuilder as _, px,
+    ParentElement as _, RenderOnce, SharedString, Styled as _, StyledImage as _, Window, canvas,
+    div, img, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{h_flex, v_flex};
 
@@ -49,6 +51,7 @@ pub(super) fn render_card_preview(
             source: source.clone(),
             is_svg: *is_svg,
             diagram_kind: diagram_kind.clone(),
+            narrow_pane: ctx.narrow_pane,
             state: ctx.pane_ref.state.clone(),
             p,
         }
@@ -160,7 +163,7 @@ fn render_widget_preview(
 
 fn render_csv_preview(
     item_id: &str,
-    rows: usize,
+    rows: Option<usize>,
     cols: usize,
     headers: &[String],
     sample_rows: &[Vec<String>],
@@ -196,6 +199,10 @@ fn render_csv_preview(
                     .truncate()
             }))
     });
+    let summary = match rows {
+        Some(n) => format!("{n} rows · {cols} cols"),
+        None => format!("{cols} cols"),
+    };
     v_flex()
         .debug_selector(move || sel)
         .w_full()
@@ -207,11 +214,7 @@ fn render_csv_preview(
         .overflow_hidden()
         .child(head)
         .children(body)
-        .child(
-            words(10.0, p.text_muted, format!("{rows} rows · {cols} cols"))
-                .px(px(6.0))
-                .py(px(3.0)),
-        )
+        .child(words(10.0, p.text_muted, summary).px(px(6.0)).py(px(3.0)))
         .into_any_element()
 }
 
@@ -257,6 +260,7 @@ struct InlineDiagramThumb {
     source: String,
     is_svg: bool,
     diagram_kind: String,
+    narrow_pane: bool,
     state: gpui::Entity<WorkbenchState>,
     p: SagePalette,
 }
@@ -265,13 +269,39 @@ impl RenderOnce for InlineDiagramThumb {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = self.p;
         let sel = format!("artifact-card-preview-diagram-{}", self.id);
+        let fallback_w = if self.narrow_pane { 240.0 } else { 412.0 };
+        let measured = window
+            .use_keyed_state(
+                SharedString::from(format!("card-diag-w-{}", self.id)),
+                cx,
+                |_, _| Rc::new(Cell::new(0.0_f32)),
+            )
+            .read(cx)
+            .clone();
+        let avail_w = match measured.get() {
+            w if w > 24.0 => (w - 10.0).clamp(80.0, 412.0),
+            _ => fallback_w,
+        };
+        let track_w = measured.clone();
+        let width_tracker = canvas(
+            move |bounds, window, _| {
+                let next = f32::from(bounds.size.width);
+                if next > 24.0 && (next - track_w.get()).abs() > 1.0 {
+                    track_w.set(next);
+                    window.refresh();
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0();
         let spec = DiagramRasterSpec {
             scale_factor: window.scale_factor(),
         };
         let entry = cached_diagram(&self.source, p.is_dark, self.is_svg, spec, &self.state, cx);
         let inner: AnyElement = match entry {
             DiagramEntryState::Ready(Ok(drawn)) => {
-                let (max_w, max_h) = (412.0_f32, 96.0_f32);
+                let (max_w, max_h) = (avail_w, 96.0_f32);
                 let scale = (max_w / drawn.width.max(1.0))
                     .min(max_h / drawn.height.max(1.0))
                     .min(1.0);
@@ -304,6 +334,7 @@ impl RenderOnce for InlineDiagramThumb {
         };
         div()
             .debug_selector(move || sel)
+            .relative()
             .w_full()
             .rounded(px(7.0))
             .p(px(4.0))
@@ -311,6 +342,7 @@ impl RenderOnce for InlineDiagramThumb {
             .border_1()
             .border_color(p.hairline)
             .overflow_hidden()
+            .child(width_tracker)
             .child(inner)
     }
 }

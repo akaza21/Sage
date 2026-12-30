@@ -69,16 +69,6 @@ pub enum SaveOutcome {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ArtifactComment {
-    pub id: u64,
-    pub side: CommentSide,
-    /// `0` denotes a highlight/general note; `1..` denotes a 1-based line number.
-    pub line: usize,
-    pub quote: String,
-    pub body: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MarkdownHeading {
     pub level: u8,
     pub text: String,
@@ -121,7 +111,7 @@ pub(super) fn markdown_fence_for(body: &str) -> String {
     "`".repeat(max_run.max(2) + 1)
 }
 
-/// Builds a crisp, harness-agnostic revision request containing edits and/or inline review notes.
+/// Builds a crisp, harness-agnostic revision request containing local edits.
 pub fn compose_revision_prompt(
     artifact_id: Option<&str>,
     title: &str,
@@ -129,10 +119,8 @@ pub fn compose_revision_prompt(
     version: u32,
     original: &str,
     edited: &str,
-    comments: &[ArtifactComment],
 ) -> Option<String> {
-    let has_edits = edited != original;
-    if !has_edits && comments.is_empty() {
+    if edited == original {
         return None;
     }
     let version = version.max(1);
@@ -141,52 +129,28 @@ pub fn compose_revision_prompt(
     } else {
         format!("Revision feedback for {kind} \"{title}\":\n")
     };
-    if has_edits {
-        let raw = TextDiff::from_lines(original, edited)
-            .unified_diff()
-            .context_radius(2)
-            .header("original", "edited")
-            .to_string();
-        let mut lines: Vec<&str> = raw.lines().collect();
-        let truncated = lines.len() > MAX_DIFF_DISPLAY_LINES;
-        lines.truncate(MAX_DIFF_DISPLAY_LINES);
-        let mut diff_body = lines.join("\n");
-        if truncated {
-            diff_body.push_str("\n... (diff truncated)");
-        }
-        let fence = markdown_fence_for(&diff_body);
-        out.push_str(&format!(
-            "\nDirect edits (unified diff):\n{fence}diff\n{diff_body}\n{fence}\n"
-        ));
+    let raw = TextDiff::from_lines(original, edited)
+        .unified_diff()
+        .context_radius(2)
+        .header("original", "edited")
+        .to_string();
+    let mut lines: Vec<&str> = raw.lines().collect();
+    let truncated = lines.len() > MAX_DIFF_DISPLAY_LINES;
+    lines.truncate(MAX_DIFF_DISPLAY_LINES);
+    let mut diff_body = lines.join("\n");
+    if truncated {
+        diff_body.push_str("\n... (diff truncated)");
     }
-    if !comments.is_empty() {
-        out.push_str("\nInline review notes:\n");
-        for (idx, c) in comments.iter().enumerate() {
-            let q = c.quote.replace('`', "'");
-            let removed = if c.side == CommentSide::Old {
-                "Removed "
-            } else {
-                ""
-            };
-            let snippet = if q.is_empty() {
-                q
-            } else {
-                format!("`{q}` — ")
-            };
-            out.push_str(&format!(
-                "{}. [{removed}L{}] {snippet}{}\n",
-                idx + 1,
-                c.line,
-                c.body
-            ));
-        }
-    }
+    let fence = markdown_fence_for(&diff_body);
+    out.push_str(&format!(
+        "\nDirect edits (unified diff):\n{fence}diff\n{diff_body}\n{fence}\n"
+    ));
     let tail = if let Some(id) = artifact_id {
         format!(
             "\nUpdate existing artifact artifact_id=\"{id}\" (currently v{version}) in place using sage_patch_artifact or sage_update_artifact. Do NOT create a new artifact."
         )
     } else {
-        format!("\nPlease update the {kind} to incorporate these edits and comments.")
+        format!("\nPlease update the {kind} to incorporate these edits.")
     };
     out.push_str(&tail);
     Some(out)

@@ -63,7 +63,8 @@ fn load_saved_artifacts(
             .flatten();
         let preview = content
             .as_deref()
-            .and_then(|c| extract_artifact_preview(kind, language.as_deref(), c));
+            .and_then(|c| extract_artifact_preview(kind, language.as_deref(), c))
+            .map(Arc::new);
         let meta = ArtifactCardMeta {
             html_content_hash,
             preview,
@@ -217,16 +218,7 @@ fn render_card(item_id: &str, model: &ArtifactCardModel, ctx: &TurnRenderCtx<'_>
         .debug_selector(move || title_selector)
         .font_weight(FontWeight::SEMIBOLD)
         .truncate();
-    let subtitle_text = if model.status == ArtifactCardStatus::Completed && model.version.is_some()
-    {
-        match model.version {
-            Some(v) if v > 1 => format!("{} · Updated", model.kind),
-            _ => model.kind.to_owned(),
-        }
-    } else {
-        model.subtitle()
-    };
-    let subtitle = ctx.moving_text(&subtitle_text, is_live, color);
+    let subtitle = ctx.moving_text(&model.subtitle(), is_live, color);
     let version_pill = model
         .version
         .filter(|_| model.status == ArtifactCardStatus::Completed)
@@ -293,7 +285,7 @@ fn render_card(item_id: &str, model: &ArtifactCardModel, ctx: &TurnRenderCtx<'_>
         });
     let visual_body = html_thumb.or_else(|| {
         (model.status != ArtifactCardStatus::Failed)
-            .then_some(model.preview.as_ref())
+            .then_some(model.preview.as_deref())
             .flatten()
             .map(|preview| render_card_preview(item_id, preview, ctx))
     });

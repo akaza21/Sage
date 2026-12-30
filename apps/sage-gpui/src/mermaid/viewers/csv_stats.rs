@@ -1,4 +1,7 @@
-//! Pure numeric column auto-detection, summary statistics, stats footer, and JSON export.
+//! Pure numeric column auto-detection, summary statistics, chart aggregation, stats footer,
+//! and lossless JSON export.
+
+use std::collections::{HashMap, HashSet};
 
 use gpui::{
     AnyElement, Entity, InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _,
@@ -6,7 +9,7 @@ use gpui::{
 };
 use gpui_component::h_flex;
 use gpui_component::input::InputState;
-use sage_core::widget_spec::ChartKind;
+use sage_core::widget_spec::{ChartKind, ChartPoint, ChartSeries};
 use serde_json::{Map, Value};
 
 use super::csv_parse::{CsvSort, CsvTable};
@@ -15,6 +18,7 @@ use crate::ui::words;
 use crate::widgets::state::{format_compact_number, parse_cell_num};
 
 const MAX_SERIES: usize = 4;
+pub const MAX_CSV_CHART_ROWS: usize = 200;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum CsvViewMode {
@@ -73,6 +77,20 @@ pub struct CsvNumericStats {
     pub max: f64,
     pub avg: f64,
     pub sum: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CsvChartData {
+    pub series: Vec<ChartSeries>,
+    pub total_rows: usize,
+    pub sampled_rows: usize,
+}
+
+impl CsvChartData {
+    pub fn truncation_note(&self) -> Option<String> {
+        (self.total_rows > self.sampled_rows)
+            .then(|| format!("First {} of {} rows", self.sampled_rows, self.total_rows))
+    }
 }
 
 fn is_numeric_column(table: &CsvTable, rows: &[usize], col: usize) -> bool {
@@ -135,21 +153,150 @@ pub fn compute_numeric_stats(table: &CsvTable, rows: &[usize]) -> Vec<CsvNumeric
         .collect()
 }
 
+/// Aggregates visible CSV rows into chart series: sums repeated labels in first-seen order,
+/// omits empty/non-numeric cells, and caps sampling at [`MAX_CSV_CHART_ROWS`].
+pub fn build_csv_chart_series(
+    table: &CsvTable,
+    rows: &[usize],
+    x_col: usize,
+    y_cols: &[usize],
+) -> CsvChartData {
+    let total_rows = rows.len();
+    let sampled = &rows[..total_rows.min(MAX_CSV_CHART_ROWS)];
+    let mut labels: Vec<String> = Vec::new();
+    let mut by_label: HashMap<String, usize> = HashMap::new();
+    let mut buckets: Vec<Vec<Option<f64>>> = Vec::new();
+    for (i, &r) in sampled.iter().enumerate() {
+        let mut parsed = Vec::with_capacity(y_cols.len());
+        let mut any_numeric = false;
+        for &col in y_cols {
+            let v = table.rows[r]
+                .get(col)
+                .and_then(|s| parse_cell_num(s))
+                .filter(|v| v.is_finite());
+            any_numeric |= v.is_some();
+            parsed.push(v);
+        }
+        if !any_numeric {
+            continue;
+        }
+        let raw = table.rows[r].get(x_col).map_or("", String::as_str).trim();
+        let label = if raw.is_empty() {
+            format!("Row {}", i + 1)
+        } else {
+            raw.to_owned()
+        };
+        let slot = match by_label.get(&label).copied() {
+            Some(idx) => idx,
+            None => {
+                let idx = labels.len();
+                labels.push(label.clone());
+                by_label.insert(label, idx);
+                buckets.push(vec![None; y_cols.len()]);
+                idx
+            }
+        };
+        for (si, val) in parsed.into_iter().enumerate() {
+            if let Some(v) = val {
+                buckets[slot][si] = Some(buckets[slot][si].unwrap_or(0.0) + v);
+            }
+        }
+    }
+    let series = y_cols
+        .iter()
+        .enumerate()
+        .map(|(si, &col)| {
+            let data = labels
+                .iter()
+                .enumerate()
+                .filter_map(|(li, label)| {
+                    let value = buckets[li][si]?;
+                    Some(ChartPoint {
+                        label: label.clone(),
+                        value,
+                        open: None,
+                        high: None,
+                        low: None,
+                        close: None,
+                        target: None,
+                        group: None,
+                        optional: None,
+                        tone: None,
+                    })
+                })
+                .collect();
+            ChartSeries {
+                name: table.headers[col].clone(),
+                data,
+                tone: None,
+                group: None,
+                optional: None,
+            }
+        })
+        .collect();
+    CsvChartData {
+        series,
+        total_rows,
+        sampled_rows: sampled.len(),
+    }
+}
+
+fn json_cell_value(cell: &str) -> Value {
+    let trimmed = cell.trim();
+    if trimmed == cell && !trimmed.is_empty() {
+        if let Ok(n) = trimmed.parse::<i64>()
+            && n.to_string() == trimmed
+        {
+            return Value::Number(n.into());
+        }
+        if let Ok(n) = trimmed.parse::<u64>()
+            && n.to_string() == trimmed
+        {
+            return Value::Number(n.into());
+        }
+        if let Ok(n) = trimmed.parse::<f64>()
+            && n.is_finite()
+            && let Some(num) = serde_json::Number::from_f64(n)
+            && num.to_string() == trimmed
+        {
+            return Value::Number(num);
+        }
+    }
+    Value::String(cell.to_owned())
+}
+
+fn unique_json_headers(headers: &[String]) -> Vec<String> {
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    let mut used: HashSet<String> = HashSet::with_capacity(headers.len());
+    headers
+        .iter()
+        .map(|h| {
+            let count = counts.entry(h.as_str()).or_insert(0);
+            *count += 1;
+            let mut key = if *count == 1 {
+                h.clone()
+            } else {
+                format!("{h}_{count}")
+            };
+            while !used.insert(key.clone()) {
+                *count += 1;
+                key = format!("{h}_{count}");
+            }
+            key
+        })
+        .collect()
+}
+
 /// Serializes the visible CSV rows as a pretty JSON array of `{header: value}` objects.
 pub fn serialize_csv_as_json(table: &CsvTable, rows: &[usize]) -> Vec<u8> {
+    let headers = unique_json_headers(&table.headers);
     let items: Vec<Value> = rows
         .iter()
         .map(|&r| {
-            let mut obj = Map::with_capacity(table.headers.len());
-            for (ci, header) in table.headers.iter().enumerate() {
+            let mut obj = Map::with_capacity(headers.len());
+            for (ci, header) in headers.iter().enumerate() {
                 let cell = table.rows[r].get(ci).map_or("", String::as_str);
-                let val = parse_cell_num(cell)
-                    .filter(|_| {
-                        !cell.trim().starts_with(['$', '€', '£']) && !cell.trim().ends_with('%')
-                    })
-                    .and_then(serde_json::Number::from_f64)
-                    .map_or_else(|| Value::String(cell.to_owned()), Value::Number);
-                obj.insert(header.clone(), val);
+                obj.insert(header.clone(), json_cell_value(cell));
             }
             Value::Object(obj)
         })

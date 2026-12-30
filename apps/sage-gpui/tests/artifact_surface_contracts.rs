@@ -27,9 +27,9 @@ use sage_acp_store::{
 use sage_core::artifacts::ArtifactKind;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_gpui::agent::artifact_surface::{
-    ArtifactComment, ArtifactGroup, ArtifactOrigin, ChatArtifact, CommentSide, SaveOutcome,
-    artifact_group_for_path, compose_revision_prompt, extract_older_turn_artifacts,
-    merge_chat_artifacts, validate_relative_artifact_path, write_artifact_file,
+    ArtifactGroup, ArtifactOrigin, ChatArtifact, SaveOutcome, artifact_group_for_path,
+    compose_revision_prompt, extract_older_turn_artifacts, merge_chat_artifacts,
+    validate_relative_artifact_path, write_artifact_file,
 };
 use sage_gpui::agent::selectable_md::{
     ActiveSelectionScope, AnnotationMark, AnnotationMarks, ChatScopeSlot, SelectableMarkdown,
@@ -112,41 +112,20 @@ fn text_is_selected_in_the_chat_or_in_the_artifact_never_in_both(cx: &mut TestAp
 
 #[test]
 fn a_revision_request_carries_the_edit_and_the_comments() {
-    assert!(compose_revision_prompt(Some("doc-1"), "Doc", "Doc", 2, "same", "same", &[]).is_none());
-    let comment = |id, side, line, quote: &str| ArtifactComment {
-        id,
-        side,
-        line,
-        quote: quote.into(),
-        body: format!("comment {id}"),
-    };
-    let comments = [
-        comment(1, CommentSide::New, 2, "new"),
-        comment(2, CommentSide::Old, 2, "old line"),
-    ];
-    let prompt = compose_revision_prompt(
-        Some("doc-1"),
-        "Doc",
-        "Doc",
-        2,
-        "a\nold line\n",
-        "a\nnew\n",
-        &comments,
-    )
-    .unwrap();
+    assert!(compose_revision_prompt(Some("doc-1"), "Doc", "Doc", 2, "same", "same").is_none());
+    let prompt =
+        compose_revision_prompt(Some("doc-1"), "Doc", "Doc", 2, "a\nold line\n", "a\nnew\n")
+            .unwrap();
     for part in [
         "artifact_id=\"doc-1\"",
         "v2",
         "sage_patch_artifact",
         "Do NOT create a new artifact",
         "```diff",
-        "[L2] `new` — comment 1",
-        "[Removed L2] `old line` — comment 2",
     ] {
         assert!(prompt.contains(part), "{part} in {prompt}");
     }
-    let unsaved =
-        compose_revision_prompt(None, "Flowchart", "Diagram", 1, "a\n", "b\n", &[]).unwrap();
+    let unsaved = compose_revision_prompt(None, "Flowchart", "Diagram", 1, "a\n", "b\n").unwrap();
     assert!(!unsaved.contains("artifact_id="), "{unsaved}");
     assert!(!unsaved.contains("sage_patch_artifact"), "{unsaved}");
 }
@@ -412,8 +391,6 @@ fn the_catalog_lists_documents_once_in_order_and_no_source_code() {
     assert_eq!(readme.title, "README.md");
     assert_eq!(readme.origin_turn, Some(("turn-2".into(), 3)));
 
-    // Explicit same-title diagrams coalesce across turns; unnamed fallback titles stay separate;
-    // saved DB artifacts never drop a chat diagram with different content.
     let page2 = empty_page(&saved);
     let t1 = finished_turn(
         &page2,
@@ -1002,7 +979,6 @@ fn right_pane_wide_diagram_fills_stage_at_readable_scale(cx: &mut TestAppContext
             });
         }
     };
-    // Stream starts small (fitted) without user zoom, then grows wide: must recompute legible 100% open view.
     pump(vcx, 6);
     view.update(vcx, |v, cx| {
         v.1 = wide;
@@ -1043,7 +1019,6 @@ fn right_pane_wide_diagram_fills_stage_at_readable_scale(cx: &mut TestAppContext
         (after_w - fitted_w).abs() < 40.0,
         "zoom reset after version update: {fitted_w} -> {after_w}"
     );
-    // PR #1355 P3: Ctrl+wheel zoom on right-pane diagram preserves the 180px stage height floor.
     let center = vcx.debug_bounds("rp-art-v-wide-stage").unwrap().center();
     vcx.simulate_event(ScrollEvent {
         position: center,
@@ -1250,7 +1225,9 @@ fn markdown_toc_scrolls_and_code_line_comments_persist_in_artifacts_db(cx: &mut 
     let filler: String = (0..45)
         .map(|i| format!("Paragraph {i} describing architecture details and telemetry.\n\n"))
         .collect();
-    let md = format!("# Intro\n\n{filler}## Deep Target Section\n\nFinal section details.\n");
+    let md = format!(
+        "# Linux\n\nInstall\n\n## Install\n\n{filler}# Windows\n\n## Install\n\nWindows install details.\n"
+    );
     save_artifact(&saved, "long-doc", ArtifactKind::Markdown, &md);
     save_artifact(
         &saved,
@@ -1265,18 +1242,17 @@ fn markdown_toc_scrolls_and_code_line_comments_persist_in_artifacts_db(cx: &mut 
     click(vcx, "rp-art-export-toggle");
     click(vcx, "rp-art-export-toc");
     assert!(
-        shown(vcx, "rp-art-toc-item-1"),
-        "TOC must list second heading"
+        shown(vcx, "rp-art-toc-item-3"),
+        "TOC must list duplicate second Install heading"
     );
-    click(vcx, "rp-art-toc-item-1");
+    click(vcx, "rp-art-toc-item-3");
     settle(vcx);
     let after_y = vcx.debug_bounds("rp-art-reference").unwrap().top();
     assert!(
-        after_y < before_y - px(200.),
-        "TOC click must scroll preview to heading: before={before_y:?} after={after_y:?}"
+        after_y < before_y - px(400.),
+        "TOC click on second duplicate heading must jump past first: before={before_y:?} after={after_y:?}"
     );
 
-    // Persisted line comment written via UI survives chat switch + reload from artifacts.db.
     open_artifact(vcx, &state, "code-note");
     click(vcx, "rp-art-mode-code");
     click(vcx, "rp-art-code-gutter-toggle");
@@ -1314,4 +1290,77 @@ fn markdown_toc_scrolls_and_code_line_comments_persist_in_artifacts_db(cx: &mut 
         .unwrap();
     assert_eq!(persisted.annotations.len(), 1);
     assert_eq!(persisted.annotations[0].anchor, expected_anchor);
+    let note_sel: &'static str = format!("rp-art-line-note-{}", persisted.annotations[0].id).leak();
+
+    save_artifact(
+        &saved,
+        "code-note",
+        ArtifactKind::Code,
+        "fn intro() {}\nfn setup() {}\nfn alpha() {}\nfn beta() {}\nfn gamma() {}\n",
+    );
+    state.update(vcx, |s, cx| {
+        s.handle_backend_events(vec![artifacts_changed(&saved)], cx);
+    });
+    settle(vcx);
+    open_artifact(vcx, &state, "code-note");
+    assert!(shown(vcx, note_sel));
+
+    save_artifact(
+        &saved,
+        "code-note",
+        ArtifactKind::Code,
+        "fn alpha() {}\nfn gamma() {}\n",
+    );
+    state.update(vcx, |s, cx| {
+        s.handle_backend_events(vec![artifacts_changed(&saved)], cx);
+    });
+    settle(vcx);
+    open_artifact(vcx, &state, "code-note");
+    assert!(!shown(vcx, note_sel));
+
+    save_artifact(
+        &saved,
+        "flow-note",
+        ArtifactKind::Mermaid,
+        "flowchart LR\nLeftNode[Left] --> RightNode[Right]\n",
+    );
+    state.update(vcx, |s, cx| {
+        s.handle_backend_events(vec![artifacts_changed(&saved)], cx);
+    });
+    settle(vcx);
+    open_artifact(vcx, &state, "flow-note");
+    click(vcx, "rp-art-mode-preview");
+    wait_for(vcx, "mermaid stage image", |vcx| {
+        shown(vcx, "rp-art-v-flow-note-stage-img")
+    });
+    let img = vcx.debug_bounds("rp-art-v-flow-note-stage-img").unwrap();
+    let left_pt = point(img.left() + img.size.width * 0.16, img.center().y);
+    let right_pt = point(img.right() - img.size.width * 0.16, img.center().y);
+    let right_click = |vcx: &mut VisualTestContext, at: Point<Pixels>| {
+        vcx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+        vcx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+        settle(vcx);
+    };
+    right_click(vcx, left_pt);
+    vcx.simulate_input("Keep left words");
+    settle(vcx);
+    right_click(vcx, right_pt);
+    vcx.simulate_input("Keep right words");
+    settle(vcx);
+    right_click(vcx, left_pt);
+    vcx.simulate_keystrokes("enter");
+    settle(vcx);
+    let left_anchor = sage_core::artifacts::format_node_anchor("LeftNode");
+    wait_for(vcx, "left node comment preserved and saved", |_| {
+        saved
+            .runtime
+            .read_artifact_with_versions(&saved.project.id, &saved.chat, "flow-note", None)
+            .ok()
+            .is_some_and(|r| {
+                r.annotations
+                    .iter()
+                    .any(|n| n.anchor == left_anchor && n.comment == "Keep left words")
+            })
+    });
+    vcx.update(|_, cx| release_all_viewport_rasters(cx));
 }

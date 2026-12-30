@@ -218,7 +218,7 @@ fn render_toc_menu(
     let rows = headings.iter().enumerate().map(|(idx, heading)| {
         let indent = f32::from(heading.level.saturating_sub(1)) * 10.0;
         let line = format!("L{}", heading.line);
-        let target = heading.text.clone();
+        let target_line = heading.line;
         popover_menu_row_shell(("rp-art-toc-item", idx), p)
             .debug_selector(move || format!("rp-art-toc-item-{idx}"))
             .labeled(heading.text.clone())
@@ -229,7 +229,7 @@ fn render_toc_menu(
             .on_click(cx.listener(move |t, _, _, cx| {
                 t.artifact_editor.open_menu = None;
                 t.artifact_editor.mode = ArtifactViewMode::Preview;
-                t.reading.jump_to_heading(target.clone());
+                t.reading.jump_to_heading(target_line);
                 cx.notify();
             }))
             .child(

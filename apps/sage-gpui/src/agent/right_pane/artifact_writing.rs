@@ -1,4 +1,4 @@
-use gpui::{AnyElement, IntoElement as _, Pixels, ScrollHandle, SharedString, px};
+use gpui::{AnyElement, IntoElement as _, Pixels, ScrollHandle, px};
 use sage_acp_core::UnsavedArtifact;
 use sage_core::artifacts::ArtifactKind;
 
@@ -21,7 +21,7 @@ pub(super) struct ArtifactReading {
     artifact_id: String,
     pub(super) text_id: String,
     pub(super) scroll: ScrollHandle,
-    pub(super) toc_jump: Option<(SharedString, u64)>,
+    pub(super) toc_jump: Option<(usize, u64)>,
     toc_jump_nonce: u64,
     end: Pixels,
     shows_unsaved: bool,
@@ -29,9 +29,9 @@ pub(super) struct ArtifactReading {
 }
 
 impl ArtifactReading {
-    pub(super) fn jump_to_heading(&mut self, heading: String) {
+    pub(super) fn jump_to_heading(&mut self, line: usize) {
         self.toc_jump_nonce = self.toc_jump_nonce.wrapping_add(1).max(1);
-        self.toc_jump = Some((heading.into(), self.toc_jump_nonce));
+        self.toc_jump = Some((line, self.toc_jump_nonce));
     }
     pub(super) fn follow(&mut self, newest_unsaved: Option<String>) -> Option<String> {
         if self.newest_unsaved == newest_unsaved {

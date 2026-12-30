@@ -1,52 +1,44 @@
 //! Native GPUI Quick Charts (`Bar | Line | Area | Pie`) and stats footer for CSV/TSV artifacts.
 
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+use std::sync::Arc;
+
 use gpui::{
-    AnyElement, Corners, Entity, FontWeight, Hsla, SharedString, div, prelude::*, px, rgb,
+    AnyElement, App, Corners, Entity, FontWeight, Hsla, SharedString, Window, div, prelude::*, px,
     transparent_black,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::chart::{AreaChart, BarChart, LineChart, PieChart};
 use gpui_component::{Sizable as _, h_flex, v_flex};
-use sage_core::widget_spec::{BarMode, ChartPoint, ChartSeries};
+use sage_core::widget_spec::{BarMode, ChartSeries};
 
 use super::ArtifactFile;
 use super::csv_parse::CsvTable;
-use super::csv_stats::{CsvChartKind, CsvViewerState};
+use super::csv_stats::{CsvChartKind, CsvViewerState, build_csv_chart_series};
 use crate::theme::{SagePalette, ui_px};
 use crate::ui::{Labeled as _, words};
 use crate::widgets::export::export_chart_png;
-use crate::widgets::grouped_bar::{GroupedBarPlot, MultiBarGroup};
-use crate::widgets::state::parse_cell_num;
+use crate::widgets::grouped_bar::{GroupedBarPlot, MultiBarGroup, widget_palette_color};
 
-const MAX_CHART_ROWS: usize = 200;
 const MAX_SERIES: usize = 4;
-
-fn chart_palette(p: SagePalette, idx: usize) -> Hsla {
-    let sky: Hsla = rgb(if p.is_dark { 0x38bdf8 } else { 0x0284c7 }).into();
-    let colors = [
-        p.accent,
-        p.success,
-        p.pr_merged,
-        p.warning,
-        p.brand_claude,
-        sky,
-    ];
-    colors[idx % colors.len()]
-}
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "CSV chart builder takes table, filtered row indices, viewer state, and column choices"
+    reason = "CSV chart builder takes table, filtered row indices, cache key, viewer state, and column choices"
 )]
 pub(super) fn render_csv_chart_view(
     file: &ArtifactFile,
     table: &CsvTable,
     rows: &[usize],
+    rows_hash: u64,
     viewer: Entity<CsvViewerState>,
     kind: CsvChartKind,
     x_col: usize,
     y_cols: &[usize],
     numeric_cols: &[usize],
+    window: &mut Window,
+    cx: &mut App,
 ) -> AnyElement {
     let (id, p) = (&file.id, file.palette);
     let col_count = table.headers.len();
@@ -172,52 +164,41 @@ pub(super) fn render_csv_chart_view(
             .into_any_element();
     }
 
-    let sampled = &rows[..rows.len().min(MAX_CHART_ROWS)];
-    let labels: Vec<String> = sampled
+    let mut ch = DefaultHasher::new();
+    (rows_hash, x_col, &active_y).hash(&mut ch);
+    let chart_key = SharedString::from(format!("{id}-csv-chart-{}", ch.finish()));
+    let chart_data = window
+        .use_keyed_state(chart_key, cx, |_, _| {
+            Arc::new(build_csv_chart_series(table, rows, x_col, &active_y))
+        })
+        .read(cx)
+        .clone();
+    let series_data: Vec<(ChartSeries, Hsla)> = chart_data
+        .series
         .iter()
         .enumerate()
-        .map(|(i, &r)| {
-            let raw = table.rows[r].get(x_col).map_or("", String::as_str).trim();
-            if raw.is_empty() {
-                format!("Row {}", i + 1)
-            } else {
-                raw.to_owned()
-            }
-        })
+        .filter(|(_, s)| !s.data.is_empty())
+        .map(|(si, s)| (s.clone(), widget_palette_color(&p, si)))
         .collect();
-    let series_data: Vec<(ChartSeries, Hsla)> = active_y
-        .iter()
-        .enumerate()
-        .map(|(si, &col)| {
-            let pts = sampled
-                .iter()
-                .enumerate()
-                .map(|(i, &r)| ChartPoint {
-                    label: labels[i].clone(),
-                    value: table.rows[r]
-                        .get(col)
-                        .and_then(|s| parse_cell_num(s))
-                        .unwrap_or(0.0),
-                    open: None,
-                    high: None,
-                    low: None,
-                    close: None,
-                    target: None,
-                    group: None,
-                    optional: None,
-                    tone: None,
-                })
-                .collect();
-            let s = ChartSeries {
-                name: table.headers[col].clone(),
-                data: pts,
-                tone: None,
-                group: None,
-                optional: None,
-            };
-            (s, chart_palette(p, si))
-        })
-        .collect();
+    if series_data.is_empty() {
+        return v_flex()
+            .w_full()
+            .p(px(12.0))
+            .gap(px(8.0))
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap(px(6.0))
+                    .children(kind_pills)
+                    .child(x_btn),
+            )
+            .child(h_flex().w_full().h(px(120.0)).justify_center().child(words(
+                12.0,
+                p.text_muted,
+                "No numeric values in selected columns.",
+            )))
+            .into_any_element();
+    }
 
     let plot = build_csv_plot(id, kind, &series_data, p);
     let (export_series, export_title, state) =
@@ -243,13 +224,24 @@ pub(super) fn render_csv_chart_view(
     let legend = h_flex()
         .w_full()
         .flex_wrap()
-        .gap(px(10.0))
-        .children(series_data.iter().map(|(s, c)| {
+        .justify_between()
+        .gap(px(8.0))
+        .child(
             h_flex()
-                .gap(px(5.0))
-                .child(div().size(px(8.0)).rounded(px(2.0)).bg(*c))
-                .child(words(11.0, p.text_secondary, s.name.clone()))
-        }));
+                .flex_wrap()
+                .gap(px(10.0))
+                .children(series_data.iter().map(|(s, c)| {
+                    h_flex()
+                        .gap(px(5.0))
+                        .child(div().size(px(8.0)).rounded(px(2.0)).bg(*c))
+                        .child(words(11.0, p.text_secondary, s.name.clone()))
+                })),
+        )
+        .children(
+            chart_data
+                .truncation_note()
+                .map(|note| words(10.5, p.text_muted, note)),
+        );
     let bar = v_flex()
         .w_full()
         .gap(px(6.0))
@@ -291,17 +283,18 @@ pub(super) fn render_csv_chart_view(
 }
 
 fn multi_rows(multi: &[(ChartSeries, Hsla)]) -> Vec<(String, Vec<f64>)> {
-    (0..multi[0].0.data.len())
-        .map(|i| {
-            (
-                multi[0].0.data[i].label.clone(),
-                multi
-                    .iter()
-                    .map(|(s, _)| s.data.get(i).map_or(0.0, |pt| pt.value))
-                    .collect(),
-            )
-        })
-        .collect()
+    let mut rows: Vec<(String, Vec<f64>)> = Vec::new();
+    let mut places = HashMap::new();
+    for (si, (series, _)) in multi.iter().enumerate() {
+        for pt in &series.data {
+            let at = *places.entry(&pt.label).or_insert_with(|| {
+                rows.push((pt.label.clone(), vec![0.0; multi.len()]));
+                rows.len() - 1
+            });
+            rows[at].1[si] = pt.value;
+        }
+    }
+    rows
 }
 
 fn build_csv_plot(
@@ -386,7 +379,7 @@ fn build_csv_plot(
                 .iter()
                 .filter(|pt| pt.value > 0.0)
                 .enumerate()
-                .map(|(i, pt)| (pt.clone(), chart_palette(p, i)))
+                .map(|(i, pt)| (pt.clone(), widget_palette_color(&p, i)))
                 .collect();
             if slices.is_empty() {
                 return h_flex()

@@ -16,12 +16,71 @@ use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{IconName, h_flex, v_flex};
 use sage_core::widget_spec::{WidgetNode, WidgetSpec, WidgetSpecError};
 
+pub use self::export::{build_chart_svg, supports_png_export};
 use self::nodes::Painter;
 use self::state::WidgetLocalState;
 use crate::loading::loading_line;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 use crate::ui::{tinted_icon, words};
+
+impl WidgetLocalState {
+    pub(crate) fn with_initial_controls(root: &WidgetNode) -> Self {
+        let mut local = Self::default();
+        seed_initial_controls(&mut local, root);
+        local
+    }
+}
+
+fn seed_initial_controls(local: &mut WidgetLocalState, node: &WidgetNode) {
+    match node {
+        WidgetNode::Stack { children, .. }
+        | WidgetNode::Grid { children, .. }
+        | WidgetNode::Card { children, .. } => {
+            for child in children {
+                seed_initial_controls(local, child);
+            }
+        }
+        WidgetNode::Tabs { tabs, .. } => {
+            for tab in tabs {
+                for child in &tab.children {
+                    seed_initial_controls(local, child);
+                }
+            }
+        }
+        WidgetNode::Select {
+            bind_key,
+            options,
+            default,
+            ..
+        } => {
+            let init = default
+                .as_deref()
+                .or_else(|| options.first().map(String::as_str))
+                .unwrap_or("");
+            local
+                .strings
+                .entry(bind_key.clone())
+                .or_insert_with(|| init.to_owned());
+        }
+        WidgetNode::Slider {
+            bind_key,
+            min,
+            max,
+            default,
+            ..
+        } => {
+            let init = default.unwrap_or(*min).clamp(*min, *max);
+            local.numbers.entry(bind_key.clone()).or_insert(init);
+        }
+        WidgetNode::Toggle {
+            bind_key, default, ..
+        } => {
+            local.bools.entry(bind_key.clone()).or_insert(*default);
+        }
+        _ => {}
+    }
+}
 
 pub fn render_widget_artifact(
     artifact_id: &str,
@@ -140,55 +199,30 @@ fn sync_controls(
     window: &mut Window,
     cx: &mut App,
 ) {
+    local.update(cx, |st, _| seed_initial_controls(st, node));
+    sync_search_inputs(local, node, window, cx);
+}
+
+fn sync_search_inputs(
+    local: &Entity<WidgetLocalState>,
+    node: &WidgetNode,
+    window: &mut Window,
+    cx: &mut App,
+) {
     match node {
         WidgetNode::Stack { children, .. }
         | WidgetNode::Grid { children, .. }
         | WidgetNode::Card { children, .. } => {
             for c in children {
-                sync_controls(local, c, window, cx);
+                sync_search_inputs(local, c, window, cx);
             }
         }
         WidgetNode::Tabs { tabs, .. } => {
             for t in tabs {
                 for c in &t.children {
-                    sync_controls(local, c, window, cx);
+                    sync_search_inputs(local, c, window, cx);
                 }
             }
-        }
-        WidgetNode::Select {
-            bind_key,
-            options,
-            default,
-            ..
-        } => {
-            let init = default
-                .as_deref()
-                .or_else(|| options.first().map(String::as_str))
-                .unwrap_or("");
-            local.update(cx, |st, _| {
-                st.strings
-                    .entry(bind_key.clone())
-                    .or_insert_with(|| init.to_owned());
-            });
-        }
-        WidgetNode::Slider {
-            bind_key,
-            min,
-            max,
-            default,
-            ..
-        } => {
-            let init = default.unwrap_or(*min).clamp(*min, *max);
-            local.update(cx, |st, _| {
-                st.numbers.entry(bind_key.clone()).or_insert(init);
-            });
-        }
-        WidgetNode::Toggle {
-            bind_key, default, ..
-        } => {
-            local.update(cx, |st, _| {
-                st.bools.entry(bind_key.clone()).or_insert(*default);
-            });
         }
         WidgetNode::Search {
             bind_key,

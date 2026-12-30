@@ -121,6 +121,10 @@ impl AnnotationComposerView {
         self.input.read(cx).value().to_string()
     }
 
+    pub fn focus_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.input.update(cx, |input, cx| input.focus(window, cx));
+    }
+
     fn can_save(&self, cx: &App) -> bool {
         self.anchor.source == SelectionSource::ChatTranscript
             || !self.input.read(cx).value().trim().is_empty()

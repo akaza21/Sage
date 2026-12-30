@@ -1,14 +1,171 @@
 //! Local reactive widget input controls (`select`, `slider`, `toggle`, `search`) stored in
 //! `WidgetLocalState` with zero LLM round-trip latency.
 
-use gpui::{AnyElement, FontWeight, div, prelude::*, px};
+use gpui::{AnyElement, App, Entity, FontWeight, Role, SharedString, Window, div, prelude::*, px};
 use gpui_component::input::Input;
+use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 
 use super::nodes::Painter;
-use super::state::format_plain_number;
-use crate::theme::{MONO_FONT_FAMILY, ui_px};
+use super::state::{WidgetLocalState, format_plain_number};
+use crate::popover::{
+    BoundsCell, PopoverDismissRegistry, anchor_from_button_bounds, bounds_tracker, closing,
+    popover_menu_row_shell, popover_surface, render_popover_at,
+};
+use crate::theme::{MONO_FONT_FAMILY, SagePalette, ui_px};
 use crate::ui::{switch_track, tinted_icon, words};
+
+#[derive(IntoElement)]
+struct WidgetSelectControl {
+    artifact_id: String,
+    bind_key: String,
+    label: Option<String>,
+    options: Vec<String>,
+    default: Option<String>,
+    local: Entity<WidgetLocalState>,
+    p: SagePalette,
+}
+
+impl RenderOnce for WidgetSelectControl {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let p = self.p;
+        let first = self.options.first().map_or("", String::as_str);
+        let (current, open_anchor) = {
+            let state = self.local.read(cx);
+            let cur = state
+                .select_val(&self.bind_key, self.default.as_deref(), first)
+                .to_owned();
+            let anchor = state
+                .open_select
+                .as_ref()
+                .filter(|(k, _)| k == &self.bind_key)
+                .map(|(_, a)| *a);
+            (cur, anchor)
+        };
+        let is_open = open_anchor.is_some();
+        let pop_id = format!("widget-select-pop-{}-{}", self.artifact_id, self.bind_key);
+        let bounds_key = SharedString::from(format!("wsb-{pop_id}"));
+        let btn_bounds = window
+            .use_keyed_state(bounds_key, cx, |_, _| BoundsCell::default())
+            .read(cx)
+            .clone();
+        let trigger_id = format!("widget-select-{}", self.bind_key);
+        let aria = self.label.clone().unwrap_or_else(|| self.bind_key.clone());
+        let (local_click, key_click, pop_click, cell_click) = (
+            self.local.clone(),
+            self.bind_key.clone(),
+            pop_id.clone(),
+            btn_bounds.clone(),
+        );
+        let trigger = h_flex()
+            .id(SharedString::from(trigger_id.clone()))
+            .debug_selector(move || trigger_id)
+            .role(Role::Button)
+            .aria_label(SharedString::from(aria))
+            .relative()
+            .cursor_pointer()
+            .h(px(28.0))
+            .px(px(10.0))
+            .gap(px(6.0))
+            .rounded(px(8.0))
+            .bg(p.card)
+            .border_1()
+            .border_color(if is_open { p.accent } else { p.hairline_strong })
+            .hover(move |d| d.bg(p.row_hover))
+            .on_click(move |ev, window, cx| {
+                let open = local_click
+                    .read(cx)
+                    .open_select
+                    .as_ref()
+                    .is_some_and(|(k, _)| k == &key_click);
+                if PopoverDismissRegistry::should_open_on_toggle(&pop_click, open, window, cx) {
+                    let anchor = anchor_from_button_bounds(&cell_click, ev.position());
+                    local_click.update(cx, |st, cx| {
+                        st.open_select = Some((key_click.clone(), anchor));
+                        cx.notify();
+                    });
+                } else {
+                    local_click.update(cx, |st, cx| {
+                        st.open_select = None;
+                        cx.notify();
+                    });
+                }
+            })
+            .child(bounds_tracker(btn_bounds))
+            .child(words(12.0, p.text_primary, current.clone()).font_weight(FontWeight::MEDIUM))
+            .child(tinted_icon(IconName::ChevronDown, 12.0, p.text_muted));
+
+        let menu = open_anchor.map(|anchor| {
+            let items = self.options.iter().enumerate().map(|(idx, opt)| {
+                let active = *opt == current;
+                let (local_opt, key_opt, val_opt, pop_opt) = (
+                    self.local.clone(),
+                    self.bind_key.clone(),
+                    opt.clone(),
+                    pop_id.clone(),
+                );
+                let opt_id = format!("widget-select-opt-{}-{idx}", self.bind_key);
+                popover_menu_row_shell(SharedString::from(opt_id.clone()), &p)
+                    .debug_selector(move || opt_id)
+                    .role(Role::Button)
+                    .aria_label(SharedString::from(opt.clone()))
+                    .w_full()
+                    .h(px(28.0))
+                    .justify_between()
+                    .when(active, |d| d.bg(p.accent_surface))
+                    .on_click(move |_, _, cx| {
+                        PopoverDismissRegistry::unregister(&pop_opt, cx);
+                        local_opt.update(cx, |st, cx| {
+                            st.strings.insert(key_opt.clone(), val_opt.clone());
+                            st.open_select = None;
+                            cx.notify();
+                        });
+                    })
+                    .child(
+                        words(
+                            12.0,
+                            if active {
+                                p.accent_text
+                            } else {
+                                p.text_primary
+                            },
+                            opt.clone(),
+                        )
+                        .truncate(),
+                    )
+                    .children(active.then(|| tinted_icon(IconName::Check, 12.0, p.accent)))
+            });
+            let card = popover_surface(&p)
+                .id(SharedString::from(format!("{pop_id}-card")))
+                .w(px(220.0))
+                .max_h(px(240.0))
+                .p(px(4.0))
+                .gap(px(2.0))
+                .overflow_y_scrollbar()
+                .children(items)
+                .into_any_element();
+            render_popover_at(
+                pop_id,
+                anchor,
+                (220.0, 4.0),
+                card,
+                closing(&self.local, |st| st.open_select.take().is_some()),
+                window,
+                cx,
+            )
+        });
+
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.0))
+            .children(self.label.map(|l| words(11.5, p.text_muted, l)))
+            .child(trigger)
+            .children(menu)
+    }
+}
 
 impl Painter<'_> {
     pub(super) fn select_control(
@@ -18,91 +175,16 @@ impl Painter<'_> {
         options: &[String],
         default: Option<&str>,
     ) -> AnyElement {
-        let p = self.p;
-        let first = options.first().map_or("", String::as_str);
-        let state = self.local.read(self.cx);
-        let current = state.select_val(bind_key, default, first).to_owned();
-        let is_open = state.open_select.as_deref() == Some(bind_key);
-        let toggle_key = bind_key.to_owned();
-        let trigger = self
-            .button(
-                format!("widget-select-{bind_key}"),
-                label.unwrap_or(bind_key).to_owned(),
-                move |local| {
-                    local.open_select = if local.open_select.as_deref() == Some(&toggle_key) {
-                        None
-                    } else {
-                        Some(toggle_key.clone())
-                    };
-                },
-            )
-            .h(px(28.0))
-            .px(px(10.0))
-            .gap(px(6.0))
-            .rounded(px(8.0))
-            .bg(p.card)
-            .border_1()
-            .border_color(if is_open { p.accent } else { p.hairline_strong })
-            .hover(move |d| d.bg(p.row_hover))
-            .child(words(12.0, p.text_primary, current.clone()).font_weight(FontWeight::MEDIUM))
-            .child(tinted_icon(IconName::ChevronDown, 12.0, p.text_muted));
-        let row = h_flex()
-            .w_full()
-            .min_w_0()
-            .flex_wrap()
-            .items_center()
-            .gap(px(8.0))
-            .children(label.map(|l| words(11.5, p.text_muted, l.to_owned())))
-            .child(trigger);
-        let menu = is_open.then(|| {
-            let items = options.iter().enumerate().map(|(idx, opt)| {
-                let active = *opt == current;
-                let (k, val) = (bind_key.to_owned(), opt.clone());
-                self.button(
-                    format!("widget-select-opt-{bind_key}-{idx}"),
-                    opt.clone(),
-                    move |local| {
-                        local.strings.insert(k.clone(), val.clone());
-                        local.open_select = None;
-                    },
-                )
-                .w_full()
-                .justify_between()
-                .px(px(8.0))
-                .py(px(5.0))
-                .rounded(px(5.0))
-                .when(active, |d| d.bg(p.accent_surface))
-                .when(!active, |d| d.hover(move |h| h.bg(p.row_hover)))
-                .child(words(
-                    12.0,
-                    if active {
-                        p.accent_text
-                    } else {
-                        p.text_primary
-                    },
-                    opt.clone(),
-                ))
-                .children(active.then(|| tinted_icon(IconName::Check, 12.0, p.accent)))
-            });
-            v_flex()
-                .w_full()
-                .max_w(px(260.0))
-                .p(px(4.0))
-                .gap(px(2.0))
-                .rounded(px(8.0))
-                .bg(p.popover)
-                .border_1()
-                .border_color(p.hairline_strong)
-                .shadow_sm()
-                .children(items)
-        });
-        v_flex()
-            .w_full()
-            .min_w_0()
-            .gap(px(4.0))
-            .child(row)
-            .children(menu)
-            .into_any_element()
+        WidgetSelectControl {
+            artifact_id: self.artifact_id.to_owned(),
+            bind_key: bind_key.to_owned(),
+            label: label.map(str::to_owned),
+            options: options.to_vec(),
+            default: default.map(str::to_owned),
+            local: self.local.clone(),
+            p: self.p,
+        }
+        .into_any_element()
     }
 
     #[expect(

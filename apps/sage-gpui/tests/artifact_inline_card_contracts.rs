@@ -12,7 +12,7 @@ use sage_acp_store::{ItemContent, TextRole, ToolPresentation};
 use sage_core::artifacts::{ArtifactKind, CreateArtifactInput};
 use sage_domain::chat::{AgentChatSplit, WorkbenchWindowMode};
 use sage_gpui::agent::artifact_card::{
-    ArtifactCardPreview, ArtifactCardStatus, collect_turn_artifact_cards,
+    ArtifactCardMeta, ArtifactCardPreview, ArtifactCardStatus, collect_turn_artifact_cards,
     extract_artifact_card_model, extract_artifact_preview,
 };
 use sage_gpui::browser::{MAX_SANDBOX_RETAINED_JPEG_BYTES, retain_sandbox_frame_jpeg};
@@ -292,30 +292,31 @@ fn page_thumbnails_stay_small_and_leave_with_their_chat() {
 
 #[test]
 fn inline_cards_extract_bounded_visual_previews_across_artifact_kinds() {
-    let widget_json = r#"{"title":"SaaS","root":{"type":"stack","children":[{"type":"kpi","label":"ARR","value":"$2.64M","delta":"+22%"},{"type":"select","bind_key":"r","options":["All","NA"]},{"type":"chart","chart_type":"pie","inner_radius":0.6,"series":[{"name":"Plan","data":[{"label":"Ent","value":300},{"label":"Pro","value":210}]}]}]}}"#;
+    let widget_json = r#"{"title":"SaaS","root":{"type":"stack","children":[{"type":"select","bind_key":"region","options":["All","NA","EU"],"default":"EU"},{"type":"kpi","label":"ARR","value":"$0","compute":{"op":"sum","filter_key":"region","prefix":"$","decimals":2,"values":[{"value":1200.0,"group":"NA"},{"value":800.0,"group":"EU"}]}},{"type":"chart","chart_type":"pie","inner_radius":0.6,"series":[{"name":"Plan","data":[{"label":"Ent","value":300},{"label":"Pro","value":210}]}]}]}}"#;
     match extract_artifact_preview("Widget", None, widget_json) {
         Some(ArtifactCardPreview::Widget { kpis, bars, tags }) => {
             assert_eq!(kpis.len(), 1);
-            assert_eq!(kpis[0].1, "$2.64M");
+            assert_eq!(kpis[0].1, "$800.00");
             assert_eq!(bars.len(), 2);
             assert!(tags.iter().any(|t| t == "Donut"));
             assert!(tags.iter().any(|t| t == "1 filter"));
         }
         other => panic!("expected widget preview, got {other:?}"),
     }
-    match extract_artifact_preview(
-        "CSV",
-        None,
-        "quarter,arr\nQ1,1680000\nQ2,1920000\nQ3,2160000\n",
-    ) {
+    let mut big_csv = String::from("quarter,arr,region\n");
+    for i in 0..1_500 {
+        big_csv.push_str(&format!("Q{i},1680000,NorthAmericaRegionLabel\n"));
+    }
+    assert!(big_csv.len() > 16 * 1024);
+    match extract_artifact_preview("CSV", None, &big_csv) {
         Some(ArtifactCardPreview::Csv {
             rows,
             cols,
             headers,
             sample_rows,
         }) => {
-            assert_eq!((rows, cols), (3, 2));
-            assert_eq!(headers, ["quarter", "arr"]);
+            assert_eq!((rows, cols), (Some(1_500), 3));
+            assert_eq!(headers, ["quarter", "arr", "region"]);
             assert_eq!(sample_rows.len(), 2);
         }
         other => panic!("expected csv preview, got {other:?}"),
@@ -339,4 +340,35 @@ fn inline_cards_extract_bounded_visual_previews_across_artifact_kinds() {
         extract_artifact_preview("Mermaid", None, "flowchart LR\nA[Data] --> B[Chart]"),
         Some(ArtifactCardPreview::Diagram { is_svg: false, .. })
     ));
+
+    let v1_json = r#"{"title":"Rev","root":{"type":"kpi","label":"ARR","value":"$1.0M"}}"#;
+    let v5_json = r#"{"title":"Rev","root":{"type":"kpi","label":"ARR","value":"$5.0M"}}"#;
+    let saved = ProjectWithChat::new();
+    let page = saved.runtime.load_chat_page(&saved.project.id, &saved.chat);
+    let input = serde_json::json!({"id":"rev","title":"Rev","kind":"widget","content":v1_json});
+    let output = r#"{"id":"rev","title":"Rev","kind":"widget","version":1}"#;
+    let item = call(mcp("sage_create_artifact"), &input.to_string(), output);
+    let t = turn(
+        &page.unwrap(),
+        1,
+        TurnState::Completed,
+        vec![(Some(ToolState::Completed), item)],
+    );
+    let mut catalog = std::collections::HashMap::new();
+    catalog.insert(
+        "rev".to_owned(),
+        ArtifactCardMeta {
+            id: "rev".into(),
+            title: "Rev".into(),
+            kind: "Widget",
+            language: None,
+            html_content_hash: None,
+            preview: extract_artifact_preview("Widget", None, v5_json).map(Arc::new),
+        },
+    );
+    let card = extract_artifact_card_model(&t.items.as_slice()[0], &catalog).unwrap();
+    match card.preview.as_deref() {
+        Some(ArtifactCardPreview::Widget { kpis, .. }) => assert_eq!(kpis[0].1, "$1.0M"),
+        other => panic!("v1 card must use v1 call content, got {other:?}"),
+    }
 }

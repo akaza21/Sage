@@ -1,13 +1,12 @@
 use std::collections::{HashMap, VecDeque};
 
 use gpui::{
-    AnyElement, AppContext as _, Context, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
+    AnyElement, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::input::{InputState, TextareaState};
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{IconName, h_flex, v_flex};
-use gpui_kit_assets::IconName as AssetIcon;
+use gpui_component::{h_flex, v_flex};
 use sage_core::artifacts::{CreateAnnotationInput, format_line_anchor};
 use sage_core::time::now_millis;
 
@@ -22,12 +21,10 @@ use super::artifact_comments::{
 };
 use super::artifact_db_ops::AnnotationDbOp;
 use super::artifact_editor::{
-    ArtifactComment, ArtifactEditorState, ArtifactViewMode, CommentSide, MAX_DIFF_DISPLAY_LINES,
-    quote_line,
+    ArtifactEditorState, ArtifactViewMode, CommentSide, MAX_DIFF_DISPLAY_LINES, quote_line,
 };
 use super::artifacts::ChatArtifact;
-use super::popovers::render_comment_refs;
-use crate::ui::{Labeled as _, ghost_icon_button, tinted_icon, toast, words};
+use crate::ui::{Labeled as _, toast};
 
 pub(super) fn new_artifact_editor(
     window: &mut Window,
@@ -68,15 +65,15 @@ pub(super) fn new_artifact_editor(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "diff view renderer takes artifact, before/after text, comments, and palette"
+    reason = "diff view renderer takes artifact, active version, before/after text, and palette"
 )]
 pub(super) fn render_diff_mode(
     pane: &AgentRightPane,
     sel: &ChatArtifact,
+    active_version: u32,
     original: &str,
     current: &str,
     is_dirty: bool,
-    comments: &[ArtifactComment],
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
@@ -108,8 +105,8 @@ pub(super) fn render_diff_mode(
     let rows = render_artifact_rows(
         pane,
         sel,
+        active_version,
         &prepared,
-        comments,
         true,
         "rp-art-diff-row",
         p,
@@ -126,8 +123,8 @@ pub(super) fn render_diff_mode(
 pub(super) fn render_code_comment_gutter(
     pane: &AgentRightPane,
     sel: &ChatArtifact,
+    active_version: u32,
     current: &str,
-    comments: &[ArtifactComment],
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
@@ -135,8 +132,8 @@ pub(super) fn render_code_comment_gutter(
     render_artifact_rows(
         pane,
         sel,
+        active_version,
         &prepared,
-        comments,
         false,
         "rp-art-code-ln",
         p,
@@ -144,65 +141,21 @@ pub(super) fn render_code_comment_gutter(
     )
 }
 
-pub(super) fn render_comments_drawer(
-    comments: &[ArtifactComment],
-    p: &SagePalette,
-    cx: &Context<AgentRightPane>,
-) -> AnyElement {
-    let refs: Vec<&ArtifactComment> = comments.iter().collect();
-    let count = format!("Comments ({})", comments.len());
-    let title = h_flex()
-        .gap(px(6.0))
-        .child(tinted_icon(AssetIcon::MessageSquare, 12.0, p.accent_text))
-        .child(words(11.0, p.text_primary, count).font_weight(FontWeight::SEMIBOLD));
-    let close = ghost_icon_button(
-        "rp-art-comments-close",
-        IconName::Close,
-        "Close comments panel",
-    )
-    .on_click(cx.listener(|t, _, _, cx| t.toggle_artifact_comments(cx)));
-    let header = h_flex()
-        .px(px(12.0))
-        .py(px(6.0))
-        .justify_between()
-        .border_b_1()
-        .border_color(p.hairline)
-        .child(title)
-        .child(close);
-    v_flex()
-        .flex_shrink_0()
-        .max_h(px(210.0))
-        .border_t_1()
-        .border_color(p.hairline_strong)
-        .bg(p.composer)
-        .child(header)
-        .child(
-            div()
-                .id("rp-art-comments-scroll")
-                .flex_1()
-                .min_h_0()
-                .p(px(10.0))
-                .overflow_y_scrollbar()
-                .child(render_comment_refs(&refs, "drawer", p, cx)),
-        )
-        .into_any_element()
-}
-
 #[expect(
     clippy::too_many_arguments,
-    reason = "diff and code line row renderer takes prepared diff, comments, and palette"
+    reason = "diff and code line row renderer takes prepared diff, active version, and palette"
 )]
 fn render_artifact_rows(
     pane: &AgentRightPane,
     sel: &ChatArtifact,
+    active_version: u32,
     prepared: &PreparedDiff,
-    comments: &[ArtifactComment],
     dual_gutter: bool,
     row_id: &'static str,
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
-    let persisted = persisted_line_notes(pane, &sel.id);
+    let persisted = persisted_line_notes(pane, &sel.id, active_version, prepared);
     let scroll_id = format!("{row_id}-scroll");
     let mut stack = v_flex().w_full();
     let mut rendered_box = false;
@@ -223,10 +176,6 @@ fn render_artifact_rows(
         let bg = unified_row_bg(row, *p);
         let active_box =
             !rendered_box && pane.artifact_editor.commenting_target == Some((side, ln));
-        let line_notes: Vec<&ArtifactComment> = comments
-            .iter()
-            .filter(|c| c.line == ln && c.side == side)
-            .collect();
         let db_notes: Vec<&PersistedLineNote> = persisted
             .iter()
             .filter(|c| c.line == ln && c.side == side)
@@ -266,14 +215,6 @@ fn render_artifact_rows(
                     .py(px(3.0))
                     .child(render_persisted_notes(&db_notes, row_id, p, cx)),
             );
-        }
-        if !line_notes.is_empty() {
-            stack = stack.child(div().px(px(12.0)).py(px(3.0)).child(render_comment_refs(
-                &line_notes,
-                row_id,
-                p,
-                cx,
-            )));
         }
     }
     v_flex()
@@ -390,18 +331,6 @@ impl AgentRightPane {
         if self.artifact_annotations.store.delete(id) {
             if let Some(art_id) = from_db {
                 self.enqueue_annotation_db_op(art_id, AnnotationDbOp::Delete(id.to_owned()), cx);
-            }
-            cx.notify();
-        }
-    }
-
-    pub(super) fn remove_artifact_comment(&mut self, comment_id: u64, cx: &mut Context<Self>) {
-        if let Some(key) = &self.artifact_editor.active_key
-            && let Some(draft) = self.artifact_editor.drafts.get_mut(key)
-        {
-            draft.comments.retain(|c| c.id != comment_id);
-            if draft.comments.is_empty() {
-                self.artifact_editor.comments_open = false;
             }
             cx.notify();
         }

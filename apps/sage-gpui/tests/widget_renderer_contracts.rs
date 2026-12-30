@@ -1,12 +1,16 @@
 use gpui::{
     AppContext as _, Context, Entity, IntoElement, Modifiers, ParentElement as _, Render,
-    Styled as _, TestAppContext, VisualTestContext, Window, div, px, size,
+    Styled as _, TestAppContext, VisualTestContext, Window, div, point, px, size,
 };
 use gpui_component::Root;
+use sage_core::widget_spec::{BarMode, ChartKind, ChartPoint, ChartSeries};
+use sage_gpui::popover::PopoverDismissRegistry;
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::state::WorkbenchState;
 use sage_gpui::theme::SagePalette;
-use sage_gpui::widgets::{render_streaming_widget_artifact, render_widget_artifact};
+use sage_gpui::widgets::{
+    build_chart_svg, render_streaming_widget_artifact, render_widget_artifact, supports_png_export,
+};
 use sage_test_support::TestTempDir;
 use serde_json::json;
 
@@ -202,7 +206,18 @@ fn widget_v2_renders_all_seven_charts_virtual_table_reactive_filters_and_streami
         let sel = format!("widget-chart-widget-0.{idx}").leak();
         assert!(shown(vcx, sel), "{sel}");
     }
-    // Live local reactive filtering: Region -> EMEA cuts 350 rows to 175 with 0 LLM round-trips.
+    click(vcx, "widget-select-region");
+    assert!(shown(vcx, "widget-select-opt-region-2"));
+    vcx.update(|_, cx| assert!(PopoverDismissRegistry::dismiss_all(cx)));
+    settle(vcx);
+    assert!(!shown(vcx, "widget-select-opt-region-2"));
+
+    click(vcx, "widget-select-region");
+    assert!(shown(vcx, "widget-select-opt-region-2"));
+    vcx.simulate_click(point(px(12.), px(12.)), Modifiers::none());
+    settle(vcx);
+    assert!(!shown(vcx, "widget-select-opt-region-2"));
+
     click(vcx, "widget-select-region");
     click(vcx, "widget-select-opt-region-2");
     assert!(shown(vcx, "widget-tbl-count-0.9-175"));
@@ -210,7 +225,85 @@ fn widget_v2_renders_all_seven_charts_virtual_table_reactive_filters_and_streami
     click(vcx, "widget-toggle-forecast");
     assert!(shown(vcx, "rp-widget-root"));
 
-    // Partial streaming preview renders recovered KPIs instead of an error card.
+    for (kind, supported) in [
+        (ChartKind::Bar, true),
+        (ChartKind::Line, true),
+        (ChartKind::Area, true),
+        (ChartKind::Pie, true),
+        (ChartKind::Radar, false),
+        (ChartKind::Candlestick, false),
+        (ChartKind::Sankey, false),
+    ] {
+        assert_eq!(supports_png_export(kind), supported, "{kind:?}");
+    }
+    let pt = |label: &str, value: f64| ChartPoint {
+        label: label.into(),
+        value,
+        open: None,
+        high: None,
+        low: None,
+        close: None,
+        target: None,
+        group: None,
+        optional: None,
+        tone: None,
+    };
+    let p = SagePalette::dark();
+    let single_pie = build_chart_svg(
+        ChartKind::Pie,
+        BarMode::Grouped,
+        0.5,
+        "Only",
+        &[(
+            ChartSeries {
+                name: "S".into(),
+                data: vec![pt("Solo", 42.0)],
+                tone: None,
+                group: None,
+                optional: None,
+            },
+            p.accent,
+        )],
+        p,
+    );
+    assert!(single_pie.contains("<circle cx="));
+    let neg_line = build_chart_svg(
+        ChartKind::Line,
+        BarMode::Grouped,
+        0.0,
+        "Delta",
+        &[
+            (
+                ChartSeries {
+                    name: "A".into(),
+                    data: vec![pt("Q1", 10.0), pt("Q2", -20.0), pt("Q3", 30.0)],
+                    tone: None,
+                    group: None,
+                    optional: None,
+                },
+                p.accent,
+            ),
+            (
+                ChartSeries {
+                    name: "B".into(),
+                    data: vec![pt("Q3", 15.0)],
+                    tone: None,
+                    group: None,
+                    optional: None,
+                },
+                p.success,
+            ),
+        ],
+        p,
+    );
+    assert!(neg_line.contains(">-20<"));
+    let second_poly = neg_line.rsplit("points=\"").next().unwrap();
+    let second_x: f32 = second_poly.split(',').next().unwrap().parse().unwrap();
+    assert!(
+        second_x > 400.0,
+        "Q3 point must align at Q3 x, got {second_x}"
+    );
+
     struct StreamingWidget(Entity<WorkbenchState>);
     impl Render for StreamingWidget {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {

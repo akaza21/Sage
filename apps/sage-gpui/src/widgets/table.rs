@@ -1,3 +1,4 @@
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::sync::Arc;
 
 use gpui::{AnyElement, FontWeight, SharedString, div, prelude::*, px, uniform_list};
@@ -7,7 +8,7 @@ use sage_core::widget_spec::TableFilterBinding;
 
 use super::export::export_table_csv;
 use super::nodes::Painter;
-use super::state::TableSort;
+use super::state::{CachedTableView, TableSort, WidgetLocalState};
 use crate::mermaid::highlight::{HScrollHeight, ScrollbarMode, axis_locked_hscroll_box};
 use crate::mermaid::viewers::compare_cells;
 use crate::theme::ui_px;
@@ -15,6 +16,67 @@ use crate::ui::words;
 
 const ROW_H: f32 = 26.0;
 const MAX_TABLE_BODY_H: f32 = 360.0;
+
+impl WidgetLocalState {
+    fn table_view_fingerprint(
+        &self,
+        rows_len: usize,
+        filter_by: &[TableFilterBinding],
+        search_key: Option<&str>,
+        sort: Option<TableSort>,
+    ) -> u64 {
+        let mut h = DefaultHasher::new();
+        (rows_len, sort).hash(&mut h);
+        if let Some(k) = search_key {
+            self.strings.get(k).hash(&mut h);
+        }
+        for b in filter_by {
+            b.bind_key.hash(&mut h);
+            self.strings.get(&b.bind_key).hash(&mut h);
+            self.numbers
+                .get(&b.bind_key)
+                .map(|v| v.to_bits())
+                .hash(&mut h);
+            self.bools.get(&b.bind_key).hash(&mut h);
+        }
+        h.finish()
+    }
+
+    fn cached_table_view(
+        &self,
+        path: &str,
+        columns: &[String],
+        rows: &[Vec<String>],
+        filter_by: &[TableFilterBinding],
+        search_key: Option<&str>,
+        sort: Option<TableSort>,
+    ) -> (Arc<Vec<Vec<String>>>, Arc<Vec<usize>>) {
+        let fp = self.table_view_fingerprint(rows.len(), filter_by, search_key, sort);
+        let mut cache = self.table_cache.borrow_mut();
+        if let Some(entry) = cache.get(path)
+            && entry.state_hash == fp
+            && entry.rows.len() == rows.len()
+        {
+            return (Arc::clone(&entry.rows), Arc::clone(&entry.shown));
+        }
+        let rows_arc = cache
+            .get(path)
+            .filter(|e| e.rows.len() == rows.len())
+            .map(|e| Arc::clone(&e.rows))
+            .unwrap_or_else(|| Arc::new(rows.to_vec()));
+        let filtered = self.filter_table_rows(columns, &rows_arc, filter_by, search_key);
+        let shown = Arc::new(sorted_rows(&rows_arc, filtered, sort));
+        cache.insert(
+            path.to_owned(),
+            CachedTableView {
+                state_hash: fp,
+                rows: Arc::clone(&rows_arc),
+                shown: Arc::clone(&shown),
+            },
+        );
+        (rows_arc, shown)
+    }
+}
 
 impl Painter<'_> {
     #[expect(
@@ -34,8 +96,8 @@ impl Painter<'_> {
         let p = self.p;
         let local = self.local.read(self.cx);
         let sort = local.sorted.get(path).copied();
-        let filtered = local.filter_table_rows(columns, rows, filter_by, search_key);
-        let shown = Arc::new(sorted_rows(rows, filtered, sort));
+        let (rows_arc, shown) =
+            local.cached_table_view(path, columns, rows, filter_by, search_key, sort);
         let column_width = px(if columns.len() <= 3 { 84.0 } else { 72.0 });
         let header = columns.iter().enumerate().map(|(column, name)| {
             let arrow = match sort.filter(|sort| sort.column == column) {
@@ -72,7 +134,7 @@ impl Painter<'_> {
         });
 
         let export_cols = columns.to_vec();
-        let export_rows: Vec<Vec<String>> = shown.iter().map(|&idx| rows[idx].clone()).collect();
+        let (export_rows, export_shown) = (Arc::clone(&rows_arc), Arc::clone(&shown));
         let export_title = caption.unwrap_or("widget-table").to_owned();
         let state = self.state.clone();
         let export_btn = Button::new(SharedString::from(format!("widget-tbl-csv-{path}")))
@@ -81,7 +143,10 @@ impl Painter<'_> {
             .label("CSV")
             .tooltip("Export visible table rows as CSV")
             .on_click(move |_, window, cx| {
-                let refs: Vec<&[String]> = export_rows.iter().map(Vec::as_slice).collect();
+                let refs: Vec<&[String]> = export_shown
+                    .iter()
+                    .filter_map(|&idx| export_rows.get(idx).map(Vec::as_slice))
+                    .collect();
                 export_table_csv(
                     &export_title,
                     &export_cols,
@@ -131,7 +196,7 @@ impl Painter<'_> {
                 .into_any_element()
         } else {
             let body_h = (shown.len() as f32 * ROW_H + 2.0).clamp(ROW_H, MAX_TABLE_BODY_H);
-            let rows_owned: Arc<Vec<Vec<String>>> = Arc::new(rows.to_vec());
+            let rows_owned = Arc::clone(&rows_arc);
             let shown_list = Arc::clone(&shown);
             let path_owned = path.to_owned();
             let list_id =

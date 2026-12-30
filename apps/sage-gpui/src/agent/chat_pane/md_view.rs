@@ -71,7 +71,7 @@ pub struct SelectableMarkdown {
     state: Option<Entity<WorkbenchState>>,
     item: Option<(SharedString, usize)>,
     find: Option<ShownFind>,
-    jump_heading: Option<(SharedString, u64)>,
+    jump_heading: Option<(usize, u64)>,
     reveal_scroll: Option<ScrollHandle>,
     on_selection_change: Option<SelectionCaptureCallback>,
     marks: Option<AnnotationMarks>,
@@ -100,8 +100,8 @@ impl SelectableMarkdown {
         }
     }
 
-    /// Scrolls the enclosing `reveal_scroll` to the matching rendered heading once per nonce.
-    pub fn jump_to_heading(mut self, target: Option<(SharedString, u64)>) -> Self {
+    /// Scrolls the enclosing `reveal_scroll` to the heading at 1-based source line once per nonce.
+    pub fn jump_to_heading(mut self, target: Option<(usize, u64)>) -> Self {
         self.jump_heading = target;
         self
     }
@@ -186,7 +186,7 @@ impl RenderOnce for SelectableMarkdown {
             window,
             cx,
         );
-        if let Some((heading, nonce)) = self.jump_heading.filter(|(_, n)| *n != 0) {
+        if let Some((target_line, nonce)) = self.jump_heading.filter(|(_, n)| *n != 0) {
             let jumped = window.use_keyed_state(
                 SharedString::from(format!("smd-toc/{}", self.id)),
                 cx,
@@ -194,7 +194,9 @@ impl RenderOnce for SelectableMarkdown {
             );
             if *jumped.read(cx) != nonce {
                 let rendered = tv_state.read(cx).rendered_text();
-                if let Some(range) = find_heading_range(rendered.as_str(), heading.as_str()) {
+                if let Some(src_range) = source_line_range(rendered.source(), target_line)
+                    && let Some(range) = rendered.range_for_source(src_range)
+                {
                     jumped.update(cx, |n, _| *n = nonce);
                     let scope = self.scope;
                     TranscriptScrollOwner::set_intercept(
@@ -340,25 +342,15 @@ fn connect_text_view(
         .into_any_element()
 }
 
-fn find_heading_range(rendered: &str, heading: &str) -> Option<std::ops::Range<usize>> {
-    let needle = heading.trim();
-    if needle.is_empty() || rendered.is_empty() {
-        return None;
-    }
+fn source_line_range(source: &str, line_1based: usize) -> Option<std::ops::Range<usize>> {
+    let target = line_1based.checked_sub(1)?;
     let mut offset = 0usize;
-    let mut fallback = None;
-    let needle_low = needle.to_ascii_lowercase();
-    for line in rendered.split('\n') {
-        let trimmed = line.trim();
-        let start = offset + line.len().saturating_sub(line.trim_start().len());
-        let end = start + trimmed.len();
-        if trimmed == needle || trimmed.eq_ignore_ascii_case(needle) {
-            return Some(start..end.max(start + 1));
+    for (idx, line) in source.split('\n').enumerate() {
+        let end = offset + line.len();
+        if idx == target {
+            return (offset < end).then_some(offset..end);
         }
-        if fallback.is_none() && trimmed.to_ascii_lowercase().contains(&needle_low) {
-            fallback = Some(start..end.max(start + 1));
-        }
-        offset += line.len() + 1;
+        offset = end + 1;
     }
-    fallback
+    None
 }

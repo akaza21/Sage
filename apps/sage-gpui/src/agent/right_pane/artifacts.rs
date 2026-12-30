@@ -216,7 +216,6 @@ impl AgentRightPane {
                 active_version,
                 &d.original,
                 &d.edited,
-                &d.comments,
             )
         });
         let prompt = match (draft_feedback, note_feedback) {
@@ -258,7 +257,6 @@ impl AgentRightPane {
                 "Artifact feedback is already in the chat composer."
             };
             toast(&self.state, msg, false, cx);
-            self.artifact_annotations.composers.remove(&art.id);
             cx.notify();
             return;
         }
@@ -273,12 +271,10 @@ impl AgentRightPane {
             }
         }
         if let Some(draft) = self.artifact_editor.drafts.get_mut(&key) {
-            draft.comments.clear();
             draft.original = draft.edited.clone();
         }
         self.artifact_editor.commenting_target = None;
         self.artifact_editor.comments_open = false;
-        self.artifact_annotations.composers.remove(&key.1);
         cx.notify();
     }
 
@@ -370,7 +366,6 @@ impl AgentRightPane {
         };
         draft.original.clone_from(&draft.source_markdown);
         draft.edited.clone_from(&draft.source_markdown);
-        draft.comments.clear();
         editor.pending_sync_editor = Some(draft.source_markdown.clone());
         editor.commenting_target = None;
         self.artifact_editor.comments_open = false;

@@ -1,4 +1,5 @@
 use std::cmp::Reverse;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui::{Bounds, Pixels, Point};
@@ -164,6 +165,7 @@ pub(super) fn build_hit_index(layout: &Layout, svg: &str) -> Option<Arc<DiagramH
     subgraphs.truncate(MAX_SUBGRAPH_LOD_BADGES);
 
     let mut boxes = Vec::new();
+    let mut used_ids: HashMap<String, usize> = HashMap::new();
     let mut add =
         |node_id: Option<&str>, rect: Rect, title: String, parent: Option<String>, kind| {
             let is_subgraph = kind == HitBoxKind::Subgraph;
@@ -180,11 +182,12 @@ pub(super) fn build_hit_index(layout: &Layout, svg: &str) -> Option<Arc<DiagramH
                 .iter()
                 .filter(|(outer, _)| contains(*outer, center(rect)) && area(*outer) > min_area);
             let nearest = around.min_by(|a, b| area(a.0).total_cmp(&area(b.0)));
-            let resolved_id = node_id
+            let base_id = node_id
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned)
                 .unwrap_or_else(|| slug_node_id(&title, boxes.len()));
+            let resolved_id = unique_node_id(&mut used_ids, base_id);
             boxes.push(DiagramHitBox {
                 node_id: resolved_id,
                 rect,
@@ -239,10 +242,27 @@ pub(super) fn build_hit_index(layout: &Layout, svg: &str) -> Option<Arc<DiagramH
     })
 }
 
+fn unique_node_id(used: &mut HashMap<String, usize>, base: String) -> String {
+    let count = used.entry(base.clone()).or_insert(0);
+    *count += 1;
+    if *count == 1 {
+        return base;
+    }
+    let mut n = *count;
+    loop {
+        let candidate = format!("{base}-{n}");
+        if !used.contains_key(&candidate) {
+            used.insert(candidate.clone(), 1);
+            return candidate;
+        }
+        n += 1;
+    }
+}
+
 fn slug_node_id(title: &str, fallback_idx: usize) -> String {
     let clean: String = title
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .map(|c| if c.is_alphanumeric() { c } else { '-' })
         .collect();
     let trimmed = clean.trim_matches('-');
     if trimmed.is_empty() {

@@ -30,7 +30,8 @@ use crate::ui::{copy_and_toast, ghost_icon_button, words};
 pub(crate) use csv_parse::compare_cells;
 pub use csv_parse::{CsvSort, CsvTable, SortDirection, parse_csv, sort_and_filter_rows};
 pub use csv_stats::{
-    CsvNumericStats, compute_numeric_stats, detect_csv_chart_defaults, serialize_csv_as_json,
+    CsvChartData, CsvNumericStats, MAX_CSV_CHART_ROWS, build_csv_chart_series,
+    compute_numeric_stats, detect_csv_chart_defaults, serialize_csv_as_json,
 };
 pub use html::{
     ARTIFACT_TOKEN_HEADER, EphemeralHtmlServer, HtmlLivePreview, inject_sandbox_csp_with_theme,

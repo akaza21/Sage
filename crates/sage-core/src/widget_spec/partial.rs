@@ -202,7 +202,6 @@ fn close_truncated_json(raw: &str) -> Option<String> {
             _ => {}
         }
     }
-    // Try direct close first when not inside a string, then fall back to last_safe_end.
     if !in_str {
         let candidate = close_prefix(trimmed, &stack);
         if serde_json::from_str::<Value>(&candidate).is_ok() {

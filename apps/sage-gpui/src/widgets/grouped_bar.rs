@@ -3,7 +3,7 @@
 
 use gpui::{
     AnyElement, App, Bounds, Corners, ElementId, Hsla, IntoElement, Pixels, Point, SharedString,
-    Size, TextAlign, Window, point, px,
+    Size, TextAlign, Window, point, px, rgb,
 };
 use gpui_component::ActiveTheme as _;
 use gpui_component::plot::label::{TEXT_GAP, TEXT_SIZE, Text, measure_text_width};
@@ -14,11 +14,31 @@ use gpui_component::plot::{AxisText, Grid, Plot, PlotAxis, PlotElement, PlotLabe
 use sage_core::widget_spec::BarMode;
 
 use super::state::format_compact_number;
+use crate::theme::SagePalette;
 
 const TOP_PAD: f32 = 10.0;
 const VALUE_TICKS: usize = 5;
 const MIN_VALUE_GAP: f32 = 34.0;
 const SUB_BAR_GAP: f32 = 2.0;
+
+pub(crate) fn widget_palette_color(p: &SagePalette, place: usize) -> Hsla {
+    let (sky, last) = if p.is_dark {
+        (rgb(0x38bdf8), rgb(0x94a3b8).into())
+    } else {
+        (rgb(0x0284c7), p.text_muted)
+    };
+    let colors = [
+        p.accent,
+        p.success,
+        p.pr_merged,
+        p.warning,
+        p.brand_claude,
+        sky.into(),
+        p.danger,
+        last,
+    ];
+    colors[place % colors.len()]
+}
 
 #[derive(Clone)]
 pub(crate) struct MultiBarGroup {

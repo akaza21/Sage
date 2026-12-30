@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use gpui::{
-    AnyElement, Corners, Div, FontWeight, Hsla, SharedString, div, prelude::*, px, rgb,
+    AnyElement, Corners, Div, FontWeight, Hsla, SharedString, div, prelude::*, px,
     transparent_black,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -11,8 +11,8 @@ use sage_core::widget_spec::{
     BarMode, ChartKind, ChartPoint, ChartSeries, DEFAULT_CHART_HEIGHT_PX, WidgetTone,
 };
 
-use super::export::export_chart_png;
-use super::grouped_bar::{GroupedBarPlot, MultiBarGroup};
+use super::export::{export_chart_png, supports_png_export};
+use super::grouped_bar::{GroupedBarPlot, MultiBarGroup, widget_palette_color};
 use super::nodes::{ChartSpecRef, Painter};
 use super::state::format_compact_number;
 use crate::ui::{tinted_icon, words};
@@ -72,28 +72,30 @@ impl Painter<'_> {
                 None => return empty("Sankey chart requires links with positive values."),
             },
         };
-        let export_series: Vec<(ChartSeries, Hsla)> =
-            filled.iter().map(|(s, c)| ((*s).clone(), *c)).collect();
-        let export_title = title_text.to_owned();
-        let (kind, bar_mode, state, p) = (cfg.kind, cfg.bar_mode, self.state.clone(), self.p);
-        let export_btn = Button::new(SharedString::from(format!("widget-chart-png-{key}")))
-            .xsmall()
-            .ghost()
-            .label("PNG")
-            .tooltip("Export chart as PNG")
-            .on_click(move |_, window, cx| {
-                export_chart_png(
-                    kind,
-                    bar_mode,
-                    inner_radius,
-                    &export_title,
-                    export_series.clone(),
-                    p,
-                    state.clone(),
-                    window,
-                    cx,
-                );
-            });
+        let export_btn = supports_png_export(cfg.kind).then(|| {
+            let export_series: Vec<(ChartSeries, Hsla)> =
+                filled.iter().map(|(s, c)| ((*s).clone(), *c)).collect();
+            let export_title = title_text.to_owned();
+            let (kind, bar_mode, state, p) = (cfg.kind, cfg.bar_mode, self.state.clone(), self.p);
+            Button::new(SharedString::from(format!("widget-chart-png-{key}")))
+                .xsmall()
+                .ghost()
+                .label("PNG")
+                .tooltip("Export chart as PNG")
+                .on_click(move |_, window, cx| {
+                    export_chart_png(
+                        kind,
+                        bar_mode,
+                        inner_radius,
+                        &export_title,
+                        export_series.clone(),
+                        p,
+                        state.clone(),
+                        window,
+                        cx,
+                    );
+                })
+        });
         let header = h_flex()
             .w_full()
             .min_w_0()
@@ -105,7 +107,7 @@ impl Painter<'_> {
                     .min_w_0()
                     .children(cfg.title.map(|t| self.title(12.5, t).truncate())),
             )
-            .child(export_btn);
+            .children(export_btn);
         let height = px(f32::from(cfg.height.unwrap_or(DEFAULT_CHART_HEIGHT_PX)));
         let id = format!("widget-chart-{key}");
         self.panel()
@@ -134,23 +136,7 @@ impl Painter<'_> {
     }
 
     pub(super) fn palette_color(&self, place: usize) -> Hsla {
-        let p = &self.p;
-        let (sky, last) = if p.is_dark {
-            (rgb(0x38bdf8), rgb(0x94a3b8).into())
-        } else {
-            (rgb(0x0284c7), p.text_muted)
-        };
-        let colors = [
-            p.accent,
-            p.success,
-            p.pr_merged,
-            p.warning,
-            p.brand_claude,
-            sky.into(),
-            p.danger,
-            last,
-        ];
-        colors[place % colors.len()]
+        widget_palette_color(&self.p, place)
     }
 
     fn series_color(&self, series: &ChartSeries, place: usize) -> Hsla {

@@ -4,16 +4,15 @@
 //! (zero megabyte clones per frame).
 
 use sage_core::text::clip_utf8;
-use sage_core::widget_spec::{
-    ChartKind, KpiAggregate, KpiCompute, WidgetNode, parse_partial_widget,
-};
+use sage_core::widget_spec::{ChartKind, WidgetNode, parse_partial_widget};
 
 use crate::mermaid::detect_mermaid_kind;
-use crate::mermaid::viewers::parse_csv;
-use crate::widgets::state::{format_compact_number, format_plain_number};
+use crate::widgets::state::WidgetLocalState;
 
 const MAX_INLINE_DIAGRAM_BYTES: usize = 32 * 1024;
 const MAX_INLINE_IMAGE_DATA_BYTES: usize = 256 * 1024;
+const MAX_CSV_COUNT_BYTES: usize = 8 * 1024 * 1024;
+const MAX_CSV_PREVIEW_COLS: usize = 128;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ArtifactCardPreview {
@@ -23,7 +22,7 @@ pub enum ArtifactCardPreview {
         tags: Vec<String>,
     },
     Csv {
-        rows: usize,
+        rows: Option<usize>,
         cols: usize,
         headers: Vec<String>,
         sample_rows: Vec<Vec<String>>,
@@ -49,15 +48,24 @@ pub fn extract_artifact_preview(
     language: Option<&str>,
     body: &str,
 ) -> Option<ArtifactCardPreview> {
+    extract_artifact_preview_with_truncation(kind, language, body, false)
+}
+
+pub(super) fn extract_artifact_preview_with_truncation(
+    kind: &str,
+    language: Option<&str>,
+    body: &str,
+    truncated_input: bool,
+) -> Option<ArtifactCardPreview> {
     let trimmed = body.trim();
     if trimmed.is_empty() {
         return None;
     }
     match kind {
         "Widget" => extract_widget_preview(trimmed),
-        "CSV" => extract_csv_preview(trimmed, language),
+        "CSV" => extract_csv_preview(trimmed, language, truncated_input),
         "Mermaid" | "Diagram" | "SVG" => {
-            if trimmed.len() > MAX_INLINE_DIAGRAM_BYTES {
+            if truncated_input || trimmed.len() > MAX_INLINE_DIAGRAM_BYTES {
                 return None;
             }
             let is_svg = kind == "SVG" || trimmed.starts_with("<svg");
@@ -72,22 +80,26 @@ pub fn extract_artifact_preview(
                 diagram_kind,
             })
         }
-        "Image" => (trimmed.starts_with("data:") && trimmed.len() <= MAX_INLINE_IMAGE_DATA_BYTES)
+        "Image" => (!truncated_input
+            && trimmed.starts_with("data:")
+            && trimmed.len() <= MAX_INLINE_IMAGE_DATA_BYTES)
             .then(|| ArtifactCardPreview::Image {
                 data_url: trimmed.to_owned(),
             }),
         "HTML" => None,
-        "Code" => extract_code_preview(trimmed, language),
+        "Code" => extract_code_preview(trimmed, language, truncated_input),
         _ => extract_markdown_preview(trimmed),
     }
 }
 
 fn extract_widget_preview(raw: &str) -> Option<ArtifactCardPreview> {
     let preview = parse_partial_widget(raw)?;
+    let initial = WidgetLocalState::with_initial_controls(&preview.spec.root);
     let (mut kpis, mut bars, mut tags) = (Vec::new(), Vec::new(), Vec::new());
     let mut controls = 0usize;
     collect_widget_summary(
         &preview.spec.root,
+        &initial,
         &mut kpis,
         &mut bars,
         &mut tags,
@@ -108,6 +120,7 @@ fn extract_widget_preview(raw: &str) -> Option<ArtifactCardPreview> {
 
 fn collect_widget_summary(
     node: &WidgetNode,
+    initial: &WidgetLocalState,
     kpis: &mut Vec<(String, String, Option<String>)>,
     bars: &mut Vec<(String, f64)>,
     tags: &mut Vec<String>,
@@ -118,13 +131,13 @@ fn collect_widget_summary(
         | WidgetNode::Grid { children, .. }
         | WidgetNode::Card { children, .. } => {
             for c in children {
-                collect_widget_summary(c, kpis, bars, tags, controls);
+                collect_widget_summary(c, initial, kpis, bars, tags, controls);
             }
         }
         WidgetNode::Tabs { tabs, .. } => {
             for t in tabs {
                 for c in &t.children {
-                    collect_widget_summary(c, kpis, bars, tags, controls);
+                    collect_widget_summary(c, initial, kpis, bars, tags, controls);
                 }
             }
         }
@@ -137,7 +150,7 @@ fn collect_widget_summary(
         } if kpis.len() < 3 => {
             let shown = compute
                 .as_ref()
-                .map_or_else(|| value.clone(), default_kpi_value);
+                .map_or_else(|| value.clone(), |c| initial.eval_kpi(c));
             kpis.push((
                 clip_utf8(label, 28).to_owned(),
                 clip_utf8(&shown, 20).to_owned(),
@@ -148,6 +161,10 @@ fn collect_widget_summary(
             chart_type,
             inner_radius,
             series,
+            filter_key,
+            toggle_series_key,
+            scale_key,
+            min_value_key,
             ..
         } => {
             let tag = match chart_type {
@@ -161,13 +178,20 @@ fn collect_widget_summary(
                 ChartKind::Sankey => "Sankey",
             };
             tags.push(tag.to_owned());
-            if bars.is_empty()
-                && let Some(first) = series.first()
-            {
-                for pt in first.data.iter().take(8) {
-                    let v = pt.close.unwrap_or(pt.value);
-                    if v.is_finite() {
-                        bars.push((clip_utf8(&pt.label, 10).to_owned(), v.max(0.0)));
+            if bars.is_empty() {
+                let filtered = initial.filter_series(
+                    series,
+                    filter_key.as_deref(),
+                    toggle_series_key.as_deref(),
+                    scale_key.as_deref(),
+                    min_value_key.as_deref(),
+                );
+                if let Some(first) = filtered.iter().find(|s| !s.data.is_empty()) {
+                    for pt in first.data.iter().take(8) {
+                        let v = pt.close.unwrap_or(pt.value);
+                        if v.is_finite() {
+                            bars.push((clip_utf8(&pt.label, 10).to_owned(), v.max(0.0)));
+                        }
                     }
                 }
             }
@@ -181,68 +205,123 @@ fn collect_widget_summary(
     }
 }
 
-fn default_kpi_value(c: &KpiCompute) -> String {
-    let vals: Vec<f64> = c.values.iter().map(|d| d.value).collect();
-    let agg = match c.op {
-        KpiAggregate::Sum => vals.iter().sum(),
-        KpiAggregate::Avg => {
-            if vals.is_empty() {
-                0.0
-            } else {
-                vals.iter().sum::<f64>() / vals.len() as f64
-            }
-        }
-        KpiAggregate::Count => vals.len() as f64,
-        KpiAggregate::Min => vals.iter().copied().fold(f64::INFINITY, f64::min),
-        KpiAggregate::Max => vals.iter().copied().fold(f64::NEG_INFINITY, f64::max),
-    };
-    let agg = if agg.is_finite() { agg } else { 0.0 };
-    let body = if c.compact.unwrap_or(false) {
-        format_compact_number(agg, c.decimals)
-    } else {
-        format_plain_number(agg)
-    };
-    format!(
-        "{}{body}{}",
-        c.prefix.as_deref().unwrap_or(""),
-        c.suffix.as_deref().unwrap_or("")
-    )
+fn detect_csv_delimiter(input: &str) -> char {
+    let first = input.lines().find(|line| !line.trim().is_empty());
+    let unquoted = || first.unwrap_or("").split('"').step_by(2);
+    let count = |d| unquoted().map(|part| part.matches(d).count()).sum();
+    let (tabs, commas): (usize, usize) = (count('\t'), count(','));
+    if tabs > commas { '\t' } else { ',' }
 }
 
-fn extract_csv_preview(raw: &str, language: Option<&str>) -> Option<ArtifactCardPreview> {
-    let delim = language
-        .is_some_and(|l| l.eq_ignore_ascii_case("tsv"))
-        .then_some('\t');
-    let table = parse_csv(clip_utf8(raw, 16 * 1024), delim);
-    if table.headers.is_empty() {
+fn extract_csv_preview(
+    raw: &str,
+    language: Option<&str>,
+    truncated_input: bool,
+) -> Option<ArtifactCardPreview> {
+    let input = raw.strip_prefix('\u{feff}').unwrap_or(raw);
+    let delim = if language.is_some_and(|l| l.eq_ignore_ascii_case("tsv")) {
+        '\t'
+    } else {
+        detect_csv_delimiter(input)
+    };
+    let count_truncated = truncated_input || input.len() > MAX_CSV_COUNT_BYTES;
+    let scan = clip_utf8(input, MAX_CSV_COUNT_BYTES);
+
+    let (mut headers, mut sample_rows) = (Vec::new(), Vec::<Vec<String>>::new());
+    let (mut total_cols, mut data_rows, mut rec_idx) = (0usize, 0usize, 0usize);
+    let (mut row, mut field, mut col_count) = (Vec::new(), String::new(), 0usize);
+    let (mut in_quotes, mut at_start, mut has_content) = (false, true, false);
+    let mut chars = scan.chars().peekable();
+    let clip = |s: String| clip_utf8(&s, 24).to_owned();
+    let mut commit = |rec_idx: &mut usize, row: &mut Vec<String>, cols: usize| {
+        total_cols = total_cols.max(cols).min(MAX_CSV_PREVIEW_COLS);
+        if *rec_idx == 0 {
+            headers = row.drain(..).map(clip).collect();
+        } else {
+            data_rows += 1;
+            if sample_rows.len() < 2 {
+                sample_rows.push(row.drain(..).map(clip).collect());
+            } else {
+                row.clear();
+            }
+        }
+        *rec_idx += 1;
+    };
+
+    while let Some(ch) = chars.next() {
+        let keep = rec_idx < 3 && col_count < 4;
+        match ch {
+            '"' if in_quotes => {
+                in_quotes = chars.next_if_eq(&'"').is_some();
+                if in_quotes && keep {
+                    field.push('"');
+                }
+            }
+            _ if in_quotes => {
+                has_content = true;
+                if keep {
+                    field.push(ch);
+                }
+            }
+            '"' if at_start => (in_quotes, at_start, has_content) = (true, false, true),
+            _ if ch == delim || matches!(ch, '\r' | '\n') => {
+                at_start = true;
+                if keep {
+                    row.push(std::mem::take(&mut field));
+                } else {
+                    field.clear();
+                }
+                col_count += 1;
+                if ch == delim {
+                    has_content = true;
+                    continue;
+                }
+                if ch == '\r' {
+                    chars.next_if_eq(&'\n');
+                }
+                if has_content || col_count > 1 || chars.peek().is_some() {
+                    commit(&mut rec_idx, &mut row, col_count);
+                } else {
+                    row.clear();
+                }
+                (col_count, has_content) = (0, false);
+            }
+            _ => {
+                (has_content, at_start) = (true, false);
+                if keep {
+                    field.push(ch);
+                }
+            }
+        }
+    }
+    if has_content || col_count > 0 {
+        if rec_idx < 3 && col_count < 4 {
+            row.push(std::mem::take(&mut field));
+        }
+        if !count_truncated || rec_idx < 3 {
+            commit(&mut rec_idx, &mut row, col_count + 1);
+        }
+    }
+    if headers.is_empty() || total_cols == 0 {
         return None;
     }
-    let headers = table
-        .headers
-        .iter()
-        .take(4)
-        .map(|h| clip_utf8(h, 24).to_owned())
-        .collect();
-    let sample_rows = table
-        .rows
-        .iter()
-        .take(2)
-        .map(|r| {
-            r.iter()
-                .take(4)
-                .map(|c| clip_utf8(c, 24).to_owned())
-                .collect()
-        })
-        .collect();
+    let slots = total_cols.min(4);
+    for r in &mut sample_rows {
+        r.resize(slots, String::new());
+    }
     Some(ArtifactCardPreview::Csv {
-        rows: table.rows.len(),
-        cols: table.headers.len(),
+        rows: (!count_truncated).then_some(data_rows),
+        cols: total_cols,
         headers,
         sample_rows,
     })
 }
 
-fn extract_code_preview(raw: &str, language: Option<&str>) -> Option<ArtifactCardPreview> {
+fn extract_code_preview(
+    raw: &str,
+    language: Option<&str>,
+    truncated_input: bool,
+) -> Option<ArtifactCardPreview> {
     let line_count = raw.lines().count();
     let lines: Vec<String> = raw
         .lines()
@@ -256,10 +335,12 @@ fn extract_code_preview(raw: &str, language: Option<&str>) -> Option<ArtifactCar
     let lang = language
         .map(str::trim)
         .filter(|l| !l.is_empty() && *l != "text");
-    let meta = Some(match lang {
-        Some(l) => format!("{l} · {line_count} lines"),
-        None => format!("{line_count} lines"),
-    });
+    let meta = match (lang, truncated_input) {
+        (Some(l), true) => Some(l.to_owned()),
+        (None, true) => None,
+        (Some(l), false) => Some(format!("{l} · {line_count} lines")),
+        (None, false) => Some(format!("{line_count} lines")),
+    };
     Some(ArtifactCardPreview::Snippet {
         lines,
         meta,

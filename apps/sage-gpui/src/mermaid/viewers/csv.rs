@@ -14,8 +14,8 @@ use super::ArtifactFile;
 use super::csv_chart::render_csv_chart_view;
 use super::csv_parse::{CsvSort, CsvTable, parse_csv, sort_and_filter_rows};
 use super::csv_stats::{
-    CsvChartKind, CsvViewMode, CsvViewerState, compute_numeric_stats, detect_csv_chart_defaults,
-    render_stats_footer, serialize_csv_as_json,
+    CsvChartKind, CsvNumericStats, CsvViewMode, CsvViewerState, compute_numeric_stats,
+    detect_csv_chart_defaults, render_stats_footer, serialize_csv_as_json,
 };
 use crate::theme::{MONO_FONT_FAMILY, SagePalette, ui_px};
 use crate::ui::{Labeled as _, words};
@@ -23,6 +23,14 @@ use crate::ui::{Labeled as _, words};
 const COLUMN_W: f32 = 148.0;
 const NUMBER_W: f32 = 44.0;
 const ROW_H: f32 = 26.0;
+
+struct CsvPreparedView {
+    rows: Arc<Vec<usize>>,
+    def_x: usize,
+    def_y: Vec<usize>,
+    stats: Vec<CsvNumericStats>,
+    numeric_cols: Vec<usize>,
+}
 
 pub(super) struct CsvViewer(pub ArtifactFile);
 
@@ -69,18 +77,28 @@ impl RenderOnce for CsvViewer {
             window.use_keyed_state(table, cx, |_, _| Arc::new(parse_csv(&file.text, delimiter)));
         let table = table.read(cx).clone();
         (&needle, sort).hash(&mut hasher);
-        let rows = SharedString::from(format!("{id}-csv-shown-{}", hasher.finish()));
-        let rows = window.use_keyed_state(rows, cx, |_, _| {
-            Arc::new(sort_and_filter_rows(&table, &needle, sort))
-        });
-        let rows = rows.read(cx).clone();
-
-        let (def_x, def_y) = detect_csv_chart_defaults(&table, &rows);
-        let stats = compute_numeric_stats(&table, &rows);
-        let numeric_cols: Vec<usize> = stats.iter().map(|s| s.col).collect();
-        let x_col = x_col_saved.unwrap_or(def_x);
+        let rows_hash = hasher.finish();
+        let prepared_key = SharedString::from(format!("{id}-csv-shown-{rows_hash}"));
+        let prepared = window
+            .use_keyed_state(prepared_key, cx, |_, _| {
+                let rows = Arc::new(sort_and_filter_rows(&table, &needle, sort));
+                let (def_x, def_y) = detect_csv_chart_defaults(&table, &rows);
+                let stats = compute_numeric_stats(&table, &rows);
+                let numeric_cols = stats.iter().map(|s| s.col).collect();
+                Arc::new(CsvPreparedView {
+                    rows,
+                    def_x,
+                    def_y,
+                    stats,
+                    numeric_cols,
+                })
+            })
+            .read(cx)
+            .clone();
+        let rows = Arc::clone(&prepared.rows);
+        let x_col = x_col_saved.unwrap_or(prepared.def_x);
         let y_cols = if y_cols_saved.is_empty() {
-            def_y
+            prepared.def_y.clone()
         } else {
             y_cols_saved
         };
@@ -170,18 +188,21 @@ impl RenderOnce for CsvViewer {
                 file,
                 &table,
                 &rows,
+                rows_hash,
                 viewer,
                 chart_kind,
                 x_col,
                 &y_cols,
-                &numeric_cols,
+                &prepared.numeric_cols,
+                window,
+                cx,
             ),
         };
         file.card()
             .overflow_hidden()
             .child(file.header(badge, facts, tools))
             .child(body)
-            .children(render_stats_footer(&stats, p))
+            .children(render_stats_footer(&prepared.stats, p))
     }
 }
 

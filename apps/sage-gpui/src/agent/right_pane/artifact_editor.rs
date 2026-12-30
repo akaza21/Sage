@@ -8,7 +8,7 @@ use crate::agent::chat_pane::selectable_md::SelectionCapture;
 use super::AgentRightPane;
 use super::artifact_menus::artifact_menu_popover_id;
 pub(super) use super::artifact_model::{
-    ArtifactComment, ArtifactMenuKind, ArtifactViewMode, CommentSide, MAX_DIFF_DISPLAY_LINES,
+    ArtifactMenuKind, ArtifactViewMode, CommentSide, MAX_DIFF_DISPLAY_LINES,
 };
 use super::artifact_model::{ArtifactOrigin, suggest_artifact_path_for};
 use crate::popover::PopoverDismissRegistry;
@@ -26,7 +26,6 @@ pub(super) struct ArtifactDraft {
     pub(super) source_markdown: String,
     pub(super) original: String,
     pub(super) edited: String,
-    pub(super) comments: Vec<ArtifactComment>,
 }
 
 impl ArtifactDraft {
@@ -35,7 +34,7 @@ impl ArtifactDraft {
     }
 
     pub(super) fn has_feedback(&self) -> bool {
-        self.is_dirty() || !self.comments.is_empty()
+        self.is_dirty()
     }
 }
 
@@ -104,7 +103,6 @@ impl ArtifactEditorState {
                     source_markdown: markdown.to_owned(),
                     original: markdown.to_owned(),
                     edited: markdown.to_owned(),
-                    comments: Vec::new(),
                 };
                 self.drafts.insert(key.clone(), draft);
                 self.touch_draft_order(key);
@@ -232,16 +230,16 @@ impl AgentRightPane {
         cx.notify();
     }
 
-    pub(super) fn open_comments_on(&self, chat_id: &str, artifact_id: &str) -> usize {
-        let draft = self.artifact_editor.draft_for(chat_id, artifact_id);
-        draft.map_or(0, |d| d.comments.len())
-            + self.artifact_annotations.open_count_for(artifact_id)
+    pub(super) fn open_comments_on(&self, _chat_id: &str, artifact_id: &str) -> usize {
+        self.artifact_annotations.open_count_for(artifact_id)
     }
 
     pub(super) fn sync_artifacts_lens(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_db_artifacts_async(cx);
         let active = self.resolve_active_artifact(cx);
-        let shown = active.as_ref().map(|(_, art)| art.id.as_str());
+        let shown = active
+            .as_ref()
+            .map(|(chat, art)| (chat.as_str(), art.id.as_str()));
         self.artifact_annotations.stop_hidden_dictation(shown, cx);
         if let Some((chat_id, art)) = active
             && !matches!(art.origin, ArtifactOrigin::Writing { .. })

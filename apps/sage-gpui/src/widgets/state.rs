@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -9,12 +10,19 @@ use sage_core::widget_spec::{
     parse_and_validate_widget, parse_partial_widget,
 };
 
+use crate::popover::PopoverAnchor;
 use crate::state::WorkbenchState;
 
 type CheckedSpec = Result<Arc<WidgetSpec>, WidgetSpecError>;
 
+pub(super) struct CachedTableView {
+    pub(super) state_hash: u64,
+    pub(super) rows: Arc<Vec<Vec<String>>>,
+    pub(super) shown: Arc<Vec<usize>>,
+}
+
 #[derive(Default)]
-pub(super) struct WidgetLocalState {
+pub(crate) struct WidgetLocalState {
     parsed: Option<(String, CheckedSpec)>,
     streaming_parsed: Option<(String, Option<Arc<PartialWidgetPreview>>)>,
     pub(super) open_tabs: HashMap<String, usize>,
@@ -23,11 +31,12 @@ pub(super) struct WidgetLocalState {
     pub(super) strings: HashMap<String, String>,
     pub(super) numbers: HashMap<String, f64>,
     pub(super) bools: HashMap<String, bool>,
-    pub(super) open_select: Option<String>,
+    pub(super) open_select: Option<(String, PopoverAnchor)>,
     pub(super) search_inputs: HashMap<String, (Entity<InputState>, Subscription)>,
+    pub(super) table_cache: RefCell<HashMap<String, CachedTableView>>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Hash, PartialEq, Eq)]
 pub(super) struct TableSort {
     pub(super) column: usize,
     pub(super) ascending: bool,
@@ -107,7 +116,7 @@ impl WidgetLocalState {
             .filter(|v| v.is_finite())
     }
 
-    pub(super) fn eval_kpi(&self, compute: &KpiCompute) -> String {
+    pub(crate) fn eval_kpi(&self, compute: &KpiCompute) -> String {
         let filter = self.active_filter(compute.filter_key.as_deref());
         let include_opt = self.active_toggle(compute.toggle_key.as_deref());
         let scale = self.active_scale(compute.scale_key.as_deref());
@@ -152,7 +161,7 @@ impl WidgetLocalState {
         )
     }
 
-    pub(super) fn filter_series(
+    pub(crate) fn filter_series(
         &self,
         series: &[ChartSeries],
         filter_key: Option<&str>,
