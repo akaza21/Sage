@@ -1518,8 +1518,10 @@ fn image_viewer_handles_menus_spatial_comments_workspace_reload_and_drop(cx: &mu
 
     let root_id = &saved.project.roots[0].id;
     let ws_id = format!("ws-file-{root_id}:shot.png");
-    let ws_img = format!("rp-art-v-{ws_id}-img");
+    let ws_img: &'static str = format!("rp-art-v-{ws_id}-img").leak();
+    let ws_pick: &'static str = format!("rp-art-pick-{ws_id}").leak();
     let missing_id = format!("ws-file-{root_id}:missing.png");
+    let missing_pick: &'static str = format!("rp-art-pick-{missing_id}").leak();
     let drop_target = vcx.debug_bounds("comp-pill-drop-primary").unwrap().center();
     let drag_img = vcx
         .debug_bounds("rp-art-v-logo-drag-chat")
@@ -1528,15 +1530,9 @@ fn image_viewer_handles_menus_spatial_comments_workspace_reload_and_drop(cx: &mu
     drag_between(vcx, drag_img, drop_target);
     let drag_doc = vcx.debug_bounds("rp-art-pick-big-doc").unwrap().center();
     drag_between(vcx, drag_doc, drop_target);
-    let drag_ws = vcx
-        .debug_bounds(&format!("rp-art-pick-{ws_id}"))
-        .unwrap()
-        .center();
+    let drag_ws = vcx.debug_bounds(ws_pick).unwrap().center();
     drag_between(vcx, drag_ws, drop_target);
-    let drag_missing = vcx
-        .debug_bounds(&format!("rp-art-pick-{missing_id}"))
-        .unwrap()
-        .center();
+    let drag_missing = vcx.debug_bounds(missing_pick).unwrap().center();
     drag_between(vcx, drag_missing, drop_target);
     wait_for(
         vcx,
@@ -1581,7 +1577,7 @@ fn image_viewer_handles_menus_spatial_comments_workspace_reload_and_drop(cx: &mu
 
     open_artifact(vcx, &state, &ws_id);
     wait_for(vcx, "initial square workspace image", |vcx| {
-        vcx.debug_bounds(&ws_img).is_some_and(|b| {
+        vcx.debug_bounds(ws_img).is_some_and(|b| {
             let ratio = f32::from(b.size.width) / f32::from(b.size.height).max(1.0);
             (ratio - 1.0).abs() < 0.15
         })
@@ -1597,11 +1593,11 @@ fn image_viewer_handles_menus_spatial_comments_workspace_reload_and_drop(cx: &mu
         window.draw(cx).clear(cx);
     });
     assert!(
-        vcx.debug_bounds(&ws_img).is_some(),
+        vcx.debug_bounds(ws_img).is_some(),
         "workspace image must stay visible while reloading"
     );
     wait_for(vcx, "reloaded wide workspace image", |vcx| {
-        vcx.debug_bounds(&ws_img).is_some_and(|b| {
+        vcx.debug_bounds(ws_img).is_some_and(|b| {
             let ratio = f32::from(b.size.width) / f32::from(b.size.height).max(1.0);
             ratio > 3.0
         })
