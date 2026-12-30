@@ -96,7 +96,7 @@ pub(super) fn render_html_spatial_overlay(
             cx.notify();
         }))
         .child(tinted_icon(
-            AssetIcon::MapPin,
+            AssetIcon::Pin,
             12.0,
             if active { p.accent_text } else { p.text_muted },
         ))
