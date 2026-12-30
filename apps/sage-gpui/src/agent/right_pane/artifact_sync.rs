@@ -327,7 +327,7 @@ pub(super) fn sync_html_live(
                     t.version,
                     t.title,
                     t.dark,
-                    t.thumb_key,
+                    t.thumb_key.clone(),
                     marks(),
                     marks_key,
                     cx,

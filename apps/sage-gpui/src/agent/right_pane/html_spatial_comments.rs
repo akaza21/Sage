@@ -1,7 +1,7 @@
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
     MouseDownEvent, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    div, prelude::*, px,
+    div, px,
 };
 use gpui_component::h_flex;
 use gpui_kit_assets::IconName as AssetIcon;

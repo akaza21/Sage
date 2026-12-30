@@ -175,7 +175,7 @@ pub fn build_media_player_html(is_audio: bool, media_url: &str, title: &str) -> 
 <body><{tag} id=\"player\" class=\"{media_class}\" src=\"{escaped_url}\" controls autoplay playsinline preload=\"metadata\"></{tag}>\
 <div id=\"err\">Codec not supported in embedded player. Use Open in System Player.</div>\
 <script>const p=document.getElementById('player');const e=document.getElementById('err');\
-p.addEventListener('error',()=>{e.style.display='block';if(window.sage&&window.sage.notifyMediaError){window.sage.notifyMediaError('Codec not supported in embedded player.');}});</script></body></html>"
+p.addEventListener('error',()=>{{e.style.display='block';if(window.sage&&window.sage.notifyMediaError){{window.sage.notifyMediaError('Codec not supported in embedded player.');}}}});</script></body></html>"
     )
 }
 
