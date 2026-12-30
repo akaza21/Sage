@@ -328,6 +328,7 @@ fn render_code_mode(
         ("Source", p.text_muted)
     };
     let toggle_btn = Button::new("rp-art-code-gutter-toggle")
+        .debug_selector(|| "rp-art-code-gutter-toggle".into())
         .xsmall()
         .ghost()
         .icon(AssetIcon::MessageSquare)

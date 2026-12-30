@@ -156,6 +156,7 @@ impl AgentRightPane {
             }),
             cx.subscribe(&state, |this, _, ChatForgotten(chat), _| {
                 this.artifact_annotations.forget_chat(chat);
+                this.artifact_editor.forget_chat(chat);
             }),
             cx.observe(&terminal_dock, |_, _, cx| cx.notify()),
             comment_enter_subscription(&diff_surface, window, cx),

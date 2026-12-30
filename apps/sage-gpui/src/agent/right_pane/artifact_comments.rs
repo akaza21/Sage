@@ -1,7 +1,10 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
-use gpui::{AnyElement, Context, IntoElement, ParentElement as _, Styled as _, div, px};
+use gpui::{
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
+    div, px,
+};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
 use gpui_component::{Sizable as _, h_flex, v_flex};
@@ -170,6 +173,7 @@ pub(super) fn render_comment_box(
         )
         .child(
             Button::new("rp-art-note-submit")
+                .debug_selector(|| "rp-art-note-submit".into())
                 .xsmall()
                 .primary()
                 .label("Save comment")

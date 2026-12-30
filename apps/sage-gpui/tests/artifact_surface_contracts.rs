@@ -701,9 +701,7 @@ fn comments_are_edited_sent_once_and_kept_after_a_restart(cx: &mut TestAppContex
 
     for artifact in ["plan", "plan", "other"] {
         open_artifact(vcx, &state, artifact);
-        let in_header = shown(vcx, "rp-art-send");
-        let send = ["rp-art-ann-send", "rp-art-send"][usize::from(in_header)];
-        click(vcx, send);
+        send_feedback(vcx);
         state.update(vcx, |state, cx| {
             state.toasts.clear();
             cx.notify();
@@ -785,11 +783,7 @@ fn an_unsaved_comment_outlives_feedback_and_a_look_at_another_chat(cx: &mut Test
     let (state, vcx) = open_artifacts_pane(cx, saved.runtime.clone(), &saved);
     open_artifact(vcx, &state, "plan");
     write_comment(vcx, "typed");
-    let in_header = shown(vcx, "rp-art-send");
-    click(
-        vcx,
-        ["rp-art-ann-send", "rp-art-send"][usize::from(in_header)],
-    );
+    send_feedback(vcx);
     assert!(shown(vcx, "ann-comment-popover"), "after the feedback");
 
     state.update(vcx, |state, cx| state.select_chat(other, cx));
@@ -863,6 +857,59 @@ fn a_spoken_comment_is_kept_and_the_microphone_stops_out_of_view(cx: &mut TestAp
     click(vcx, "ann-comp-save");
     wait_for(vcx, "the spoken words are stored", |_| {
         comments(&saved, "plan") == ["spoken"]
+    });
+}
+
+fn send_feedback(vcx: &mut VisualTestContext) {
+    let in_header = shown(vcx, "rp-art-send");
+    click(
+        vcx,
+        ["rp-art-ann-send", "rp-art-send"][usize::from(in_header)],
+    );
+}
+
+#[gpui::test]
+fn words_for_a_line_stay_with_their_artifact(cx: &mut TestAppContext) {
+    let saved = ProjectWithChat::new();
+    for id in ["plan", "other"] {
+        save_artifact(&saved, id, ArtifactKind::Markdown, "One\nTwo\nThree");
+    }
+    let elsewhere = saved.runtime.create_chat(&saved.project.id).unwrap();
+    let (state, vcx) = open_artifacts_pane(cx, saved.runtime.clone(), &saved);
+    open_artifact(vcx, &state, "plan");
+    click(vcx, "rp-art-mode-code");
+    click(vcx, "rp-art-code-gutter-toggle");
+    click(vcx, "rp-art-code-ln-1");
+    vcx.simulate_input("first");
+    open_artifact(vcx, &state, "other");
+    assert!(!shown(vcx, "rp-art-note-submit"));
+    click(vcx, "rp-art-code-ln-2");
+    vcx.simulate_input("second");
+    state.update(vcx, |state, cx| state.select_chat(elsewhere, cx));
+    settle(vcx);
+    state.update(vcx, |state, cx| state.select_chat(saved.chat.clone(), cx));
+    for artifact in ["plan", "other"] {
+        open_artifact(vcx, &state, artifact);
+        click(vcx, "rp-art-note-submit");
+        send_feedback(vcx);
+        state.update(vcx, |state, cx| {
+            state.toasts.clear();
+            cx.notify();
+        });
+        settle(vcx);
+    }
+    state.read_with(vcx, |state, _| {
+        let chips = state.context_chips_for(&saved.chat);
+        for (artifact, line, words) in [
+            ("plan", "[L1] `One`", "first"),
+            ("other", "[L2] `Two`", "second"),
+        ] {
+            let title = format!("\"{artifact}\"");
+            let mut sent = chips.iter().map(|chip| &chip.payload);
+            let sent = sent.find(|sent| sent.contains(&title)).unwrap();
+            assert!(sent.contains(line) && sent.contains(words), "{sent}");
+            assert_eq!(sent.contains("first"), words == "first", "{sent}");
+        }
     });
 }
 
