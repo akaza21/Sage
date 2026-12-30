@@ -133,8 +133,9 @@ impl ArtifactFile {
         let p = self.palette;
         h_flex()
             .w_full()
+            .flex_wrap()
             .justify_between()
-            .gap(px(8.0))
+            .gap(px(6.0))
             .px(px(10.0))
             .py(px(6.0))
             .border_b_1()
@@ -142,9 +143,9 @@ impl ArtifactFile {
             .child(
                 h_flex()
                     .gap(px(6.0))
-                    .min_w_0()
+                    .flex_shrink_0()
                     .child(self.badge(badge))
-                    .child(words(11.0, p.text_muted, facts).truncate()),
+                    .child(words(11.0, p.text_muted, facts)),
             )
             .child(tools.flex_shrink_0())
     }

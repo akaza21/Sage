@@ -27,8 +27,7 @@ use super::artifact_editor::{
 };
 use super::artifacts::ChatArtifact;
 use super::popovers::render_comment_refs;
-use crate::ui::toast;
-use crate::ui::{ghost_icon_button, tinted_icon, words};
+use crate::ui::{Labeled as _, ghost_icon_button, tinted_icon, toast, words};
 
 pub(super) fn new_artifact_editor(
     window: &mut Window,
@@ -244,6 +243,7 @@ fn render_artifact_rows(
                 .text_xs()
                 .line_height(ui_px(20.0))
                 .cursor_pointer()
+                .labeled(format!("Comment on line {ln}"))
                 .when_some(bg, |d, c| d.bg(c))
                 .when(active_box && bg.is_none(), |d| d.bg(p.accent_surface))
                 .hover(|h| h.bg(p.row_hover))

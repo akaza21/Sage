@@ -18,7 +18,7 @@ use super::csv_stats::{
     render_stats_footer, serialize_csv_as_json,
 };
 use crate::theme::{MONO_FONT_FAMILY, SagePalette, ui_px};
-use crate::ui::words;
+use crate::ui::{Labeled as _, words};
 
 const COLUMN_W: f32 = 148.0;
 const NUMBER_W: f32 = 44.0;
@@ -120,6 +120,7 @@ impl RenderOnce for CsvViewer {
                 .rounded(px(5.0))
                 .cursor_pointer()
                 .text_size(ui_px(11.0))
+                .labeled(label)
                 .when(active, |d| {
                     d.bg(p.accent_surface)
                         .text_color(p.accent_text)
@@ -156,7 +157,7 @@ impl RenderOnce for CsvViewer {
             .child(mode_toggle)
             .child(
                 div()
-                    .w(px(136.0))
+                    .w(px(116.0))
                     .child(Input::new(&filter).xsmall().cleanable(true)),
             )
             .child(file.copy_button("csv", "Copy table", file.text.clone(), "Copied CSV data"))

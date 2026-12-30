@@ -13,7 +13,7 @@ use super::ArtifactFile;
 use super::csv_parse::CsvTable;
 use super::csv_stats::{CsvChartKind, CsvViewerState};
 use crate::theme::{SagePalette, ui_px};
-use crate::ui::words;
+use crate::ui::{Labeled as _, words};
 use crate::widgets::export::export_chart_png;
 use crate::widgets::grouped_bar::{GroupedBarPlot, MultiBarGroup};
 use crate::widgets::state::parse_cell_num;
@@ -22,11 +22,7 @@ const MAX_CHART_ROWS: usize = 200;
 const MAX_SERIES: usize = 4;
 
 fn chart_palette(p: SagePalette, idx: usize) -> Hsla {
-    let sky: Hsla = if p.is_dark {
-        rgb(0x38bdf8).into()
-    } else {
-        rgb(0x0284c7).into()
-    };
+    let sky: Hsla = rgb(if p.is_dark { 0x38bdf8 } else { 0x0284c7 }).into();
     let colors = [
         p.accent,
         p.success,
@@ -78,6 +74,7 @@ pub(super) fn render_csv_chart_view(
             .rounded(px(5.0))
             .cursor_pointer()
             .text_size(ui_px(11.0))
+            .labeled(k.label())
             .when(active, |d| {
                 d.bg(p.accent_surface)
                     .text_color(p.accent_text)
@@ -109,6 +106,7 @@ pub(super) fn render_csv_chart_view(
         .border_1()
         .border_color(p.hairline)
         .cursor_pointer()
+        .labeled("Cycle X axis column")
         .hover(move |h| h.bg(p.row_hover))
         .on_click(move |_, _, cx| {
             if col_count > 1 {
@@ -138,6 +136,7 @@ pub(super) fn render_csv_chart_view(
             .text_size(ui_px(11.0))
             .text_color(if on { p.accent_text } else { p.text_muted })
             .cursor_pointer()
+            .labeled(format!("Toggle series {name}"))
             .on_click(move |_, _, cx| {
                 v_y.update(cx, |st, cx| {
                     if let Some(pos) = st.y_cols.iter().position(|&c| c == col) {
@@ -193,23 +192,20 @@ pub(super) fn render_csv_chart_view(
             let pts = sampled
                 .iter()
                 .enumerate()
-                .map(|(i, &r)| {
-                    let value = table.rows[r]
+                .map(|(i, &r)| ChartPoint {
+                    label: labels[i].clone(),
+                    value: table.rows[r]
                         .get(col)
                         .and_then(|s| parse_cell_num(s))
-                        .unwrap_or(0.0);
-                    ChartPoint {
-                        label: labels[i].clone(),
-                        value,
-                        open: None,
-                        high: None,
-                        low: None,
-                        close: None,
-                        target: None,
-                        group: None,
-                        optional: None,
-                        tone: None,
-                    }
+                        .unwrap_or(0.0),
+                    open: None,
+                    high: None,
+                    low: None,
+                    close: None,
+                    target: None,
+                    group: None,
+                    optional: None,
+                    tone: None,
                 })
                 .collect();
             let s = ChartSeries {
@@ -254,14 +250,13 @@ pub(super) fn render_csv_chart_view(
                 .child(div().size(px(8.0)).rounded(px(2.0)).bg(*c))
                 .child(words(11.0, p.text_secondary, s.name.clone()))
         }));
-    let bar = h_flex()
+    let bar = v_flex()
         .w_full()
-        .flex_wrap()
-        .justify_between()
         .gap(px(6.0))
         .child(
             h_flex()
-                .flex_wrap()
+                .w_full()
+                .justify_between()
                 .gap(px(6.0))
                 .child(
                     h_flex()
@@ -273,10 +268,16 @@ pub(super) fn render_csv_chart_view(
                         .border_color(p.hairline)
                         .children(kind_pills),
                 )
+                .child(png_btn),
+        )
+        .child(
+            h_flex()
+                .w_full()
+                .flex_wrap()
+                .gap(px(6.0))
                 .child(x_btn)
                 .children(y_pills),
-        )
-        .child(png_btn);
+        );
 
     v_flex()
         .debug_selector(|| "csv-chart-view".into())

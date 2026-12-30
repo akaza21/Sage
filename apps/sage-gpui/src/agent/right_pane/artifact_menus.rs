@@ -8,7 +8,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::popover::{closing, popover_menu_row_shell, popover_surface, render_anchored_popover};
 use crate::theme::{SagePalette, ui_px};
-use crate::ui::{MenuRow, words};
+use crate::ui::{Labeled as _, MenuRow, words};
 
 use super::AgentRightPane;
 use super::artifact_model::{
@@ -221,6 +221,7 @@ fn render_toc_menu(
         let target = heading.text.clone();
         popover_menu_row_shell(("rp-art-toc-item", idx), p)
             .debug_selector(move || format!("rp-art-toc-item-{idx}"))
+            .labeled(heading.text.clone())
             .h_auto()
             .w_full()
             .pl(px(8.0 + indent))
