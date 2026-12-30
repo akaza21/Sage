@@ -1620,7 +1620,7 @@ fn projectless_chat_drags_saved_image_from_list_and_canvas(cx: &mut TestAppConte
     });
     let store = sage_db::artifacts::ArtifactStore::open_in_directory(&saved.folder.join("profile"))
         .unwrap();
-    for (id, w, h) in [("priv-a", 160, 120), ("priv-b", 120, 160)] {
+    for (id, w, h, now_ms) in [("priv-a", 160, 120, 1000), ("priv-b", 120, 160, 1001)] {
         let png = solid_png(w, h);
         let manifest = store.store_media_blob(&png, Some("png")).unwrap();
         saved
@@ -1636,7 +1636,7 @@ fn projectless_chat_drags_saved_image_from_list_and_canvas(cx: &mut TestAppConte
                 summary: id.into(),
                 content: manifest.to_json_string().unwrap(),
                 actionable: false,
-                now_ms: 1000,
+                now_ms,
             })
             .unwrap();
     }
@@ -1664,10 +1664,10 @@ fn projectless_chat_drags_saved_image_from_list_and_canvas(cx: &mut TestAppConte
     });
     click(vcx, "rp-art-v-priv-a-view-canvas");
     wait_for(vcx, "canvas tile shown", |vcx| {
-        shown(vcx, "rp-art-v-priv-a-canvas-tile-1")
+        shown(vcx, "rp-art-v-priv-a-canvas-tile-0")
     });
     let tile_b = vcx
-        .debug_bounds("rp-art-v-priv-a-canvas-tile-1")
+        .debug_bounds("rp-art-v-priv-a-canvas-tile-0")
         .unwrap()
         .center();
     drag_between(vcx, tile_b, drop_target);
