@@ -95,7 +95,7 @@ impl AgentRightPane {
                 spans_parts: false,
             })
             .collect();
-        if let Some(pending) = self.artifact_annotations.pending_mark_for(artifact_id, cx) {
+        if let Some(pending) = self.pending_comment_mark(artifact_id, cx) {
             marks.push(pending);
         }
         let ent = cx.entity().downgrade();

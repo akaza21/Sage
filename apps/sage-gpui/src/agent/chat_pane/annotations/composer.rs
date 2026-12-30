@@ -41,6 +41,7 @@ pub struct AnnotationComposerView {
     focus: FocusHandle,
     callbacks: AnnotationComposerCallbacks,
     voice_redraw: Option<Task<()>>,
+    was_dictated: bool,
     _subscriptions: [Subscription; 2],
 }
 
@@ -84,7 +85,9 @@ impl AnnotationComposerView {
             input.focus(window, cx);
             input
         });
-        let voice = cx.observe(&state, |this, _, cx| {
+        let voice = cx.observe_in(&state, window, |this, _, window, cx| {
+            this.take_dictated_words(window, cx);
+            this.was_dictated |= this.is_dictating(cx);
             this.sync_voice_redraw(cx);
             cx.notify();
         });
@@ -105,6 +108,7 @@ impl AnnotationComposerView {
             focus: cx.focus_handle(),
             callbacks,
             voice_redraw: None,
+            was_dictated: false,
             _subscriptions: [voice, typing],
         }
     }
@@ -119,6 +123,10 @@ impl AnnotationComposerView {
 
     pub fn draft_text(&self, cx: &App) -> String {
         self.input.read(cx).value().to_string()
+    }
+
+    pub fn is_unused(&self, cx: &App) -> bool {
+        !self.was_dictated && self.input.read(cx).value().trim().is_empty()
     }
 
     fn can_save(&self, cx: &App) -> bool {
@@ -372,8 +380,7 @@ impl AnnotationComposerView {
 }
 
 impl Render for AnnotationComposerView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.take_dictated_words(window, cx);
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_voice_redraw(cx);
         let s = self.state.read(cx);
         let (p, voice) = (

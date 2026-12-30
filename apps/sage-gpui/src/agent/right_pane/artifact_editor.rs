@@ -223,6 +223,7 @@ impl AgentRightPane {
 
     pub(super) fn set_artifact_mode(&mut self, mode: ArtifactViewMode, cx: &mut Context<Self>) {
         if mode != ArtifactViewMode::Preview {
+            self.artifact_annotations.stop_dictation_except(None, cx);
             self.pin_active_artifact(cx);
         }
         self.artifact_editor.mode = mode;
@@ -242,10 +243,8 @@ impl AgentRightPane {
 
     pub(super) fn sync_artifacts_lens(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_db_artifacts_async(cx);
-        let active = self.resolve_active_artifact(cx);
-        let shown = active.as_ref().map(|(_, art)| art.id.as_str());
-        self.artifact_annotations.stop_hidden_dictation(shown, cx);
-        if let Some((chat_id, art)) = active
+        self.stop_hidden_dictation(cx);
+        if let Some((chat_id, art)) = self.resolve_active_artifact(cx)
             && !matches!(art.origin, ArtifactOrigin::Writing { .. })
         {
             let chat_changed = (self.artifact_editor.active_key.as_ref())
