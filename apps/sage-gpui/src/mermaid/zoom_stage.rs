@@ -12,8 +12,8 @@ use super::finished::DiagramId;
 use super::hit_index::{DiagramHitIndex, should_show_hover_callout};
 pub use super::node_annotations::ZoomStageOptions;
 use super::node_annotations::{
-    DiagramNodeAnnotate, DiagramNodeHooks, StageHover, StageRoom, dispatch_node_click,
-    render_stage_viewport_body,
+    DiagramNodeHooks, StageHover, StageRoom, dispatch_node_click, hit_diagram_node,
+    render_stage_viewport_body, trigger_node_annotate,
 };
 use super::stage_overlay::{build_stage_overlays, wrap_stage_controls};
 use super::zoom_controls::render_zoom_controls;
@@ -153,16 +153,6 @@ impl ZoomStageState {
         }
     }
 
-    fn hit_node(
-        &self,
-        pos: Point<Pixels>,
-        hits: Option<&DiagramHitIndex>,
-    ) -> Option<(String, String)> {
-        let (image, hits) = self.image_bounds.get().zip(hits)?;
-        let (_, part) = hits.hit_test(hits.point_under(pos, image)?)?;
-        Some((part.node_id.clone(), part.title.clone()))
-    }
-
     fn release(
         &mut self,
         event: &MouseUpEvent,
@@ -180,7 +170,8 @@ impl ZoomStageState {
             return;
         }
         if let Some(hooks) = node_hooks
-            && let Some((id, label)) = self.hit_node(event.position, hits)
+            && let Some((id, label)) =
+                hit_diagram_node(self.image_bounds.get(), event.position, hits)
             && dispatch_node_click(hooks, id, label, event.position, annotate_mode, window, cx)
         {
             return;
@@ -248,19 +239,15 @@ impl ZoomStageState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(hooks) = hooks
-            && let Some((node_id, label)) = self.hit_node(ev.position, hits)
-        {
+        if trigger_node_annotate(
+            self.image_bounds.get(),
+            ev.position,
+            hits,
+            hooks,
+            window,
+            cx,
+        ) {
             cx.stop_propagation();
-            (hooks.on_annotate)(
-                DiagramNodeAnnotate {
-                    node_id,
-                    label,
-                    position: ev.position,
-                },
-                window,
-                cx,
-            );
         }
     }
 }

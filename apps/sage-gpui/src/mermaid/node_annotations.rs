@@ -156,6 +156,40 @@ pub(super) fn paint_node_annotation_badges(
     }
 }
 
+pub(super) fn hit_diagram_node(
+    image_bounds: Option<Bounds<Pixels>>,
+    pos: Point<Pixels>,
+    hits: Option<&DiagramHitIndex>,
+) -> Option<(String, String)> {
+    let (image, hits) = image_bounds.zip(hits)?;
+    let (_, part) = hits.hit_test(hits.point_under(pos, image)?)?;
+    Some((part.node_id.clone(), part.title.clone()))
+}
+
+pub(super) fn trigger_node_annotate(
+    image_bounds: Option<Bounds<Pixels>>,
+    pos: Point<Pixels>,
+    hits: Option<&DiagramHitIndex>,
+    hooks: Option<&DiagramNodeHooks>,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let Some(hooks) = hooks else { return false };
+    let Some((node_id, label)) = hit_diagram_node(image_bounds, pos, hits) else {
+        return false;
+    };
+    (hooks.on_annotate)(
+        DiagramNodeAnnotate {
+            node_id,
+            label,
+            position: pos,
+        },
+        window,
+        cx,
+    );
+    true
+}
+
 pub(super) fn dispatch_node_click(
     hooks: &DiagramNodeHooks,
     node_id: String,
