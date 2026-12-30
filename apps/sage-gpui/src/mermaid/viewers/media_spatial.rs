@@ -15,7 +15,7 @@ use super::{ArtifactFile, MediaArtifactContext};
 use crate::agent::artifact_surface::{ArtifactDragPayload, new_artifact_drag_ghost};
 use crate::popover::BoundsCell;
 use crate::theme::{SagePalette, ui_px};
-use crate::ui::{picks, tinted_icon};
+use crate::ui::{Labeled as _, picks, tinted_icon};
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct SpatialDraft {
@@ -84,8 +84,10 @@ pub(super) fn render_spatial_overlay(
             .cursor_pointer();
         let b = b
             .text_size(ui_px(10.5))
+            .line_height(px(12.0))
             .font_weight(FontWeight::BOLD)
-            .text_color(gpui::white());
+            .text_color(gpui::white())
+            .labeled(format!("Spatial annotation {num}"));
         let b = b.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         let badge = b
             .on_click(move |_, w, cx| {
@@ -219,7 +221,8 @@ pub(super) fn render_floating_action_bar(
     let sel_d = format!("{id}-drag-chat");
     let h = h_flex()
         .id(SharedString::from(sel_d.clone()))
-        .debug_selector(|| sel_d);
+        .debug_selector(|| sel_d)
+        .labeled("Drag to chat");
     let h = h
         .h(px(24.0))
         .px(px(8.0))
