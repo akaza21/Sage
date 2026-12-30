@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use gpui::{
     AnyElement, App, Bounds, Corners, ElementId, Hsla, IntoElement, Pixels, SharedString,
-    TextAlign, Window, fill, linear_color_stop, linear_gradient, point, prelude::*, px,
+    TextAlign, Window, fill, linear_color_stop, linear_gradient, point, px,
 };
 use gpui_component::chart::{CandlestickChart, RadarChart};
 use gpui_component::plot::label::{TEXT_GAP, TEXT_SIZE, Text};
