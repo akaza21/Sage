@@ -38,7 +38,7 @@ mod tab_pill;
 mod tab_strip;
 mod terminal_tabs;
 mod unsent_comments;
-mod workspace_preview_cache;
+pub(super) mod workspace_preview_cache;
 
 use std::collections::HashMap;
 use std::rc::Rc;

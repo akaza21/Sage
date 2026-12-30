@@ -107,7 +107,7 @@ pub(super) fn render_workspace_preview_fallback(
     }
 }
 
-pub(super) fn workspace_media_manifest_json(res: &ResourceRef, lang: &str) -> Option<String> {
+pub(crate) fn workspace_media_manifest_json(res: &ResourceRef, lang: &str) -> Option<String> {
     let ext = res
         .relative_path
         .rsplit_once('.')

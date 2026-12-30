@@ -18,44 +18,60 @@ const IMAGE_UPLOAD_MB: usize = IMAGE_UPLOAD_BYTES / (1024 * 1024);
 
 type Loaded = Result<ComposerAttachment, String>;
 
+pub(super) struct ArtifactImageChip {
+    pub chip_key: String,
+    pub label: String,
+    pub payload: String,
+}
+
 pub(super) fn attach_artifact_image_in_background(
     state: &Entity<WorkbenchState>,
     chat_key: String,
     title: String,
+    chip: ArtifactImageChip,
     direct: Option<std::sync::Arc<Image>>,
     lookup: Option<(String, String)>,
     cx: &mut App,
 ) {
     let id = state.update(cx, |s, _| s.next_attachment_id());
-    if let Some(image) = direct {
-        attach_in_background(
-            state,
-            chat_key,
-            move |rt| {
-                let mut res = attachment_from_clipboard_image(id, &image, rt);
-                if let Ok(att) = &mut res {
-                    att.label = title;
-                }
-                vec![res]
-            },
-            cx,
-        );
-    } else if let Some((pid, raw)) = lookup {
-        attach_in_background(
-            state,
-            chat_key,
-            move |rt| {
-                let res = crate::mermaid::viewers::load_media_image_raw(rt, &pid, &raw)
-                    .and_then(|(img, _, _)| attachment_from_clipboard_image(id, &img, rt))
-                    .map(|mut att| {
-                        att.label = title;
-                        att
-                    });
-                vec![res]
-            },
-            cx,
-        );
-    }
+    let (state, runtime) = (state.clone(), state.read(cx).runtime.clone());
+    cx.spawn(async move |cx| {
+        let loaded = cx.background_executor().spawn(async move {
+            let loaded = if let Some(image) = direct {
+                attachment_from_clipboard_image(id, &image, &runtime)
+            } else if let Some((pid, raw)) = lookup {
+                crate::mermaid::viewers::load_media_image_raw(&runtime, &pid, &raw)
+                    .and_then(|(img, _, _)| attachment_from_clipboard_image(id, &img, &runtime))
+            } else {
+                Err(format!("Could not load image \"{title}\"."))
+            };
+            loaded.map(|mut att| {
+                att.label.clone_from(&title);
+                att
+            })
+        });
+        let result = loaded.await;
+        cx.update(|cx| match result {
+            Ok(attachment) => {
+                state.update(cx, |s, cx| {
+                    if s.push_attachment(&chat_key, attachment, cx) {
+                        s.upsert_deduped_context_chip(
+                            &chat_key,
+                            chip.chip_key,
+                            chip.label,
+                            chip.payload,
+                            Vec::new(),
+                            cx,
+                        );
+                        s.push_toast(format!("Attached \"{title}\" to composer."), false);
+                        cx.notify();
+                    }
+                });
+            }
+            Err(error) => toast(&state, error, true, cx),
+        });
+    })
+    .detach();
 }
 
 pub(super) fn attach_in_background(

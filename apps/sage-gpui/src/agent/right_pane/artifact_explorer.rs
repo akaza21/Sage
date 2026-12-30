@@ -154,6 +154,7 @@ pub(super) fn render_artifact_explorer(
         .when(!query.trim().is_empty(), |row| {
             row.child(
                 ghost_icon_button("rp-art-search-clear", IconName::Close, "Clear search")
+                    .debug_selector(|| "rp-art-search-clear".into())
                     .on_click(cx.listener(|t, _, window, cx| t.clear_artifact_filters(window, cx))),
             )
         });

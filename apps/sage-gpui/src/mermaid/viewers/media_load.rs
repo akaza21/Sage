@@ -76,6 +76,7 @@ pub(super) struct LoadedMediaImage {
 
 pub(super) struct MediaImageState {
     key: Option<u64>,
+    source_key: Option<u64>,
     pub loaded: Option<LoadedMediaImage>,
     pub error: Option<String>,
     task: Option<Task<()>>,
@@ -86,6 +87,7 @@ impl MediaImageState {
         cx.on_release(|t, cx| t.drop_images(cx)).detach();
         Self {
             key: None,
+            source_key: None,
             loaded: None,
             error: None,
             task: None,
@@ -111,12 +113,16 @@ impl MediaImageState {
     ) {
         let trimmed = raw.trim();
         let ws_rev = is_workspace_manifest(trimmed).then(|| st.read(cx).git_revision);
+        let source_key = media_cache_key(pid, trimmed, None);
         let key = media_cache_key(pid, trimmed, ws_rev);
         if self.key == Some(key) {
             return;
         }
-        (self.key, self.error) = (Some(key), None);
-        self.drop_images(cx);
+        let same_source = self.source_key == Some(source_key);
+        (self.key, self.source_key, self.error) = (Some(key), Some(source_key), None);
+        if !same_source {
+            self.drop_images(cx);
+        }
         let (pid, rt) = (pid.to_owned(), st.read(cx).runtime.clone());
         let (svg, text) = (cx.svg_renderer(), trimmed.to_owned());
         self.task = Some(cx.spawn(async move |this, cx| {
@@ -130,6 +136,7 @@ impl MediaImageState {
                     return;
                 }
                 this.task = None;
+                this.drop_images(cx);
                 (this.loaded, this.error) = match res {
                     Ok(ok) => (Some(ok), None),
                     Err(e) => (None, Some(e)),

@@ -75,6 +75,7 @@ pub mod artifact_surface {
         load_db_artifacts_and_annotations, scan_older_page_artifacts,
     };
     pub(crate) use super::right_pane::artifact_writing::show_unsaved;
+    pub(crate) use super::right_pane::workspace_preview_cache::workspace_media_manifest_json;
 }
 use self::thread_sidebar::ThreadSidebar;
 pub(crate) use self::thread_sidebar::{agent_name, focusable_row, thread_agent, thread_mark};

@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use gpui::{App, AppContext as _, Context, Focusable as _, Window};
 
 use super::attachment_io::{
-    attach_artifact_image_in_background, attach_in_background, attachment_from_clipboard_image,
-    read_bounded_attachment,
+    ArtifactImageChip, attach_artifact_image_in_background, attach_in_background,
+    attachment_from_clipboard_image, read_bounded_attachment,
 };
 use super::busy_send::{ACCESS_WAITS_FOR_THE_TURN, MenuCommand};
 use super::dispatch::{execute_send_or_queue, execute_slash_action};
@@ -14,7 +14,9 @@ use super::inline_popovers::SlashAction;
 use super::queued::replace_mention_in_draft;
 use super::target::slot_project;
 use super::{ComposerPopover, ComposerView, ModelFlyout};
-use crate::agent::artifact_surface::ArtifactDragPayload;
+use crate::agent::artifact_surface::{
+    ArtifactDragPayload, ArtifactOrigin, workspace_media_manifest_json,
+};
 use crate::agent::resolve_slot_chat_id;
 use crate::native_dialog::{FileFilter, pick_single_file};
 use crate::shell::DismissOverlay;
@@ -133,41 +135,60 @@ impl ComposerView {
     ) {
         let key = self.chat_key(cx);
         let is_image = drag.image.is_some() || drag.kind.eq_ignore_ascii_case("image");
-        if is_image {
-            let lookup = drag.image.is_none().then(|| {
-                let s = self.state.read(cx);
-                let pid = slot_project(s, self.slot).map(|p| p.id.clone());
-                let raw = s
-                    .active_chat_artifact_catalog()
-                    .into_iter()
-                    .find(|a| a.id == drag.artifact_id)
-                    .map(|a| a.markdown);
-                pid.zip(raw)
-            });
-            attach_artifact_image_in_background(
-                &self.state,
-                key.clone(),
-                drag.title.clone(),
-                drag.image.clone(),
-                lookup.flatten(),
-                cx,
-            );
-        }
-        let payload = if is_image {
-            format!(
-                "Referenced image artifact id=\"{}\" (\"{}\").",
-                drag.artifact_id, drag.title
-            )
-        } else {
-            format!(
-                "Referenced artifact id=\"{}\" (\"{}\", {}).",
-                drag.artifact_id, drag.title, drag.kind
-            )
-        };
         let (chip_key, label, title) = (
             format!("art-reference:{}", drag.artifact_id),
             format!("@{}", drag.title),
             drag.title.clone(),
+        );
+        if is_image {
+            let lookup = drag.image.is_none().then(|| {
+                let s = self.state.read(cx);
+                let pid = slot_project(s, self.slot).map(|p| p.id.clone())?;
+                let art = s
+                    .active_chat_artifact_catalog()
+                    .into_iter()
+                    .find(|a| a.id == drag.artifact_id)?;
+                let raw = if art.markdown.trim().is_empty()
+                    && let ArtifactOrigin::WorkspaceFile { resource, .. } = &art.origin
+                {
+                    workspace_media_manifest_json(resource, &art.lang)?
+                } else {
+                    art.markdown
+                };
+                (!raw.trim().is_empty()).then_some((pid, raw))
+            });
+            if matches!(lookup, Some(None)) {
+                self.state.update(cx, |s, cx| {
+                    s.push_toast(format!("Could not load image \"{title}\"."), true);
+                    cx.notify();
+                });
+                self.focus_text(window, cx);
+                return;
+            }
+            let payload = format!(
+                "Referenced image artifact id=\"{}\" (\"{}\").",
+                drag.artifact_id, drag.title
+            );
+            let chip = ArtifactImageChip {
+                chip_key,
+                label,
+                payload,
+            };
+            attach_artifact_image_in_background(
+                &self.state,
+                key,
+                title,
+                chip,
+                drag.image.clone(),
+                lookup.flatten(),
+                cx,
+            );
+            self.focus_text(window, cx);
+            return;
+        }
+        let payload = format!(
+            "Referenced artifact id=\"{}\" (\"{}\", {}).",
+            drag.artifact_id, drag.title, drag.kind
         );
         self.state.update(cx, |s, cx| {
             s.upsert_deduped_context_chip(&key, chip_key, label, payload, Vec::new(), cx);
