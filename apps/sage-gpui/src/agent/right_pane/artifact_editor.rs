@@ -174,7 +174,6 @@ impl AgentRightPane {
         self.artifact_editor.selected_version = None;
         self.artifact_editor.open_menu = None;
         self.artifact_editor.active_selection = None;
-        self.artifact_annotations.composer = None;
         self.artifact_annotations.editing_id = None;
         cx.notify();
     }
@@ -241,7 +240,10 @@ impl AgentRightPane {
 
     pub(super) fn sync_artifacts_lens(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_db_artifacts_async(cx);
-        if let Some((chat_id, art)) = self.resolve_active_artifact(cx)
+        let active = self.resolve_active_artifact(cx);
+        let shown = active.as_ref().map(|(_, art)| art.id.as_str());
+        self.artifact_annotations.stop_hidden_dictation(shown, cx);
+        if let Some((chat_id, art)) = active
             && !matches!(art.origin, ArtifactOrigin::Writing { .. })
         {
             let chat_changed = (self.artifact_editor.active_key.as_ref())

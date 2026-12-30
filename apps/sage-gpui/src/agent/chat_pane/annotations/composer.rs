@@ -141,12 +141,16 @@ impl AnnotationComposerView {
         redraw_while_dictating(&mut self.voice_redraw, dictating, Self::is_dictating, cx);
     }
 
-    pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.take_dictated_words(window, cx);
+    pub fn stop_dictation(&mut self, cx: &mut Context<Self>) {
         if self.is_dictating(cx) {
             self.state
                 .update(cx, |s, cx| s.stop_annotation_voice_dictation(cx));
         }
+    }
+
+    pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.take_dictated_words(window, cx);
+        self.stop_dictation(cx);
         if !self.can_save(cx) {
             return;
         }

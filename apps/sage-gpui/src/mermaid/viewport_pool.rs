@@ -15,7 +15,7 @@ use super::normalize::{
 };
 use super::raster::{CachedDiagram, ViewportDrawing, ViewportKey};
 use super::viewport_raster::clear_parsed_svg_cache;
-use super::zoom_pan::{ZoomPanState, artifact_stage_height, right_pane_stage_height};
+use super::zoom_pan::{ZoomPanState, stage_height};
 use crate::state::{RightPaneLens, WorkbenchState};
 
 const MAX_VIEWPORT_POOL_ENTRIES: usize = 4;
@@ -95,18 +95,13 @@ fn drop_where(gone: impl Fn(&StageRaster) -> bool, cx: &mut App) {
 pub(super) fn compute_artifact_stage_plan(
     vp: ZoomPanState,
     stage_w: f32,
-    max_stage_h: f32,
+    heights: (f32, f32),
     (w, h): (f32, f32),
     scale_factor: f32,
-    fill_pane_height: bool,
 ) -> (ViewportRasterSpec, ViewportRasterPlan) {
-    let stage = (stage_w, max_stage_h);
+    let stage = (stage_w, heights.1);
     let layout = compute_diagram_display_layout(w, h, stage, vp.fit_mode, vp.zoom);
-    let stage_h = if fill_pane_height {
-        right_pane_stage_height(layout.display_height, max_stage_h)
-    } else {
-        artifact_stage_height(layout.display_height, max_stage_h)
-    };
+    let stage_h = stage_height(layout.display_height, heights);
     let spec = vp.raster_spec((stage_w, stage_h), scale_factor);
     (spec, compute_viewport_raster_plan(w, h, spec))
 }

@@ -1,5 +1,4 @@
 use std::cell::Cell;
-use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
@@ -8,17 +7,17 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 
+use super::chosen_zoom::{StagePlace, chosen_zoom, keep_zoom};
 use super::finished::DiagramId;
 use super::hit_index::{DiagramHitIndex, should_show_hover_callout};
 pub use super::node_annotations::ZoomStageOptions;
 use super::node_annotations::{
     DiagramNodeAnnotate, DiagramNodeHooks, StageHover, StageRoom, dispatch_node_click,
-    render_stage_viewport_body, render_stage_zoom_controls_view,
+    render_stage_viewport_body,
 };
 use super::stage_overlay::{build_stage_overlays, wrap_stage_controls};
-use super::zoom_pan::{
-    ARTIFACT_MIN_STAGE_H, ZoomPanState, compute_artifact_open_view, stage_height_with_floor,
-};
+use super::zoom_controls::render_zoom_controls;
+use super::zoom_pan::{ZoomPanState, compute_artifact_open_view, stage_height};
 use crate::popover::{BoundsCell, bounds_tracker};
 use crate::theme::SagePalette;
 
@@ -32,14 +31,25 @@ pub struct ZoomStageState {
     just_focused: bool,
     hover: Option<StageHover>,
     shown: Option<DiagramId>,
+    place: Option<StagePlace>,
     user_moved: bool,
 }
 
 impl ZoomStageState {
-    pub fn natural_100() -> Self {
+    pub(super) fn kept_at(place: StagePlace, cx: &App) -> Self {
+        let kept = chosen_zoom(&place, cx);
         Self {
-            viewport: ZoomPanState::natural_100(),
+            viewport: kept.unwrap_or(ZoomPanState::natural_100()),
+            user_moved: kept.is_some(),
+            place: Some(place),
             ..Self::default()
+        }
+    }
+
+    fn keep_view(&mut self, cx: &mut App) {
+        self.user_moved = true;
+        if let Some(place) = &self.place {
+            keep_zoom(place, self.viewport, cx);
         }
     }
 
@@ -52,11 +62,23 @@ impl ZoomStageState {
         self.forget_pointer();
     }
 
-    pub(super) fn show(&mut self, diagram: DiagramId, content: (f32, f32), stage: (f32, f32)) {
-        if self.shown.replace(diagram) != Some(diagram) {
-            if !self.user_moved {
-                self.viewport = compute_artifact_open_view(content.0, content.1, stage.0, stage.1);
-            }
+    pub(super) fn show(
+        &mut self,
+        diagram: DiagramId,
+        content: (f32, f32),
+        width: f32,
+        heights: (f32, f32),
+    ) {
+        let is_new = self.shown.replace(diagram) != Some(diagram);
+        if !self.user_moved {
+            let opened = compute_artifact_open_view(content.0, content.1, width, heights.1);
+            let drag = self.viewport.drag;
+            self.viewport = ZoomPanState { drag, ..opened };
+        } else if is_new {
+            let height = stage_height(content.1 * self.viewport.zoom, heights);
+            self.viewport.clamp_pan(content, (width, height), false);
+        }
+        if is_new {
             self.forget_pointer();
         }
     }
@@ -75,16 +97,16 @@ impl ZoomStageState {
         })
     }
 
-    pub(super) fn step(&mut self, change: impl FnOnce(&mut ZoomPanState), cx: &mut Context<Self>) {
-        self.user_moved = true;
+    fn step(&mut self, change: impl FnOnce(&mut ZoomPanState), cx: &mut Context<Self>) {
         change(&mut self.viewport);
-        let r = self.room.get();
+        let StageRoom {
+            content, heights, ..
+        } = self.room.get();
         let (width, height) = self.size();
-        let grown = r.content.1 * self.viewport.zoom;
-        let height = r.max_height.map_or(height, |max| {
-            stage_height_with_floor(grown, r.min_height, max)
-        });
-        self.viewport.clamp_pan(r.content, (width, height), false);
+        let grown = content.1 * self.viewport.zoom;
+        let height = heights.map_or(height, |heights| stage_height(grown, heights));
+        self.viewport.clamp_pan(content, (width, height), false);
+        self.keep_view(cx);
         self.forget_pointer();
         self.stepped.set(true);
         cx.notify();
@@ -123,7 +145,7 @@ impl ZoomStageState {
         self.viewport
             .update_drag(pointer, self.room.get().content, stage);
         if self.viewport.has_drag_moved() {
-            self.user_moved = true;
+            self.keep_view(cx);
             let hovered = self.hover.take().is_some();
             if !self.viewport.fit_mode || !had_moved || hovered {
                 cx.notify();
@@ -180,9 +202,9 @@ impl ZoomStageState {
         let (r, sz, b) = (self.room.get(), self.size(), self.bounds.get());
         if self
             .viewport
-            .apply_stage_scroll(ev, b, r.content, sz, scale, r.min_height, r.max_height)
+            .apply_stage_scroll(ev, b, r.content, sz, scale, r.heights)
         {
-            self.user_moved = true;
+            self.keep_view(cx);
             self.forget_pointer();
             cx.notify();
             cx.stop_propagation();
@@ -251,15 +273,11 @@ pub fn render_stage_zoom_controls(
     cx: &App,
 ) -> AnyElement {
     let (view, stage) = (stage.read(cx).viewport, stage.clone());
-    render_stage_zoom_controls_view(
-        id,
-        view,
-        shown_scale,
-        p,
-        Rc::new(move |change, cx| {
-            stage.update(cx, |s, cx| s.step(|v| change(v, shown_scale), cx));
-        }),
-    )
+    render_zoom_controls(id, view, shown_scale, p, move |change, cx| {
+        stage.update(cx, |stage, cx| {
+            stage.step(|view| change(view, shown_scale), cx);
+        });
+    })
 }
 
 pub fn render_zoom_stage(
@@ -270,26 +288,15 @@ pub fn render_zoom_stage(
     window: &Window,
     cx: &App,
 ) -> AnyElement {
-    render_zoom_stage_full(
-        opts,
-        ARTIFACT_MIN_STAGE_H,
-        None,
-        false,
-        stage_state,
-        content,
-        p,
-        window,
-        cx,
-    )
+    render_zoom_stage_full(opts, None, false, stage_state, content, p, window, cx)
 }
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "zoom stage entry point threads stage floor, node hooks, annotate flag, and GPUI context"
+    reason = "zoom stage entry point threads node hooks, annotate flag, stage state, and GPUI context"
 )]
 pub(super) fn render_zoom_stage_full(
     opts: ZoomStageOptions,
-    min_height: f32,
     node_hooks: Option<DiagramNodeHooks>,
     annotate_mode: bool,
     stage_state: &Entity<ZoomStageState>,
@@ -303,8 +310,7 @@ pub(super) fn render_zoom_stage_full(
     stage.room.set(StageRoom {
         content: opts.base_size,
         fallback: opts.default_viewport,
-        min_height,
-        max_height: opts.max_height,
+        heights: opts.heights,
     });
     let view = stage.viewport;
     let (callout, overlay) = build_stage_overlays(
