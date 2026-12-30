@@ -1540,7 +1540,8 @@ fn image_viewer_handles_menus_spatial_comments_workspace_reload_and_drop(cx: &mu
         |vcx| {
             state.read_with(vcx, |s, _| {
                 s.attachments_for(&saved.chat).len() == 2
-                    && s.toasts
+                    && s.message_list
+                        .messages
                         .iter()
                         .any(|t| t.is_error && !t.message.contains("Attached"))
             })
