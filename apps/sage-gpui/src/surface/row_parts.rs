@@ -1,6 +1,6 @@
 use gpui::{
-    Div, FocusHandle, InteractiveElement as _, ParentElement as _, Role, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
+    Div, FocusHandle, Hsla, InteractiveElement as _, ParentElement as _, Role, SharedString,
+    Stateful, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, h_flex};
 
@@ -23,10 +23,40 @@ pub(super) fn selectable_list(
         })
 }
 
+pub(super) struct RowCorners {
+    pub(super) top: Option<f32>,
+    pub(super) bottom: Option<f32>,
+    pub(super) hover_bg: Hsla,
+}
+
 pub(super) fn selectable_row(
     id: impl Into<SharedString>,
     name: impl Into<SharedString>,
     height: f32,
+    selected: bool,
+    focused: bool,
+    palette: SagePalette,
+) -> Stateful<Div> {
+    selectable_row_corners(
+        id,
+        name,
+        height,
+        RowCorners {
+            top: Some(8.0),
+            bottom: Some(8.0),
+            hover_bg: palette.row_hover,
+        },
+        selected,
+        focused,
+        palette,
+    )
+}
+
+pub(super) fn selectable_row_corners(
+    id: impl Into<SharedString>,
+    name: impl Into<SharedString>,
+    height: f32,
+    corners: RowCorners,
     selected: bool,
     focused: bool,
     palette: SagePalette,
@@ -43,13 +73,18 @@ pub(super) fn selectable_row(
         .h(px(height))
         .items_center()
         .cursor_pointer()
-        .rounded(px(8.0))
+        .when_some(corners.top, |row, r| row.rounded_t(px(r)))
+        .when_some(corners.bottom, |row, r| row.rounded_b(px(r)))
         .when(selected, |row| row.bg(palette.row_selected))
         .when(!selected, |row| {
-            row.hover(move |style| style.bg(palette.row_hover))
+            row.hover(move |style| style.bg(corners.hover_bg))
         })
         .when(focused, |row| {
-            let ring = div().absolute().inset_0().rounded(px(8.0));
+            let ring = div()
+                .absolute()
+                .inset_0()
+                .when_some(corners.top, |ring, r| ring.rounded_t(px(r)))
+                .when_some(corners.bottom, |ring, r| ring.rounded_b(px(r)));
             row.aria_active_descendant()
                 .child(ring.border_1().border_color(palette.accent))
         })

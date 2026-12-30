@@ -1,6 +1,6 @@
 //! Thread summary construction from local or remote chat turns.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use sage_acp_protocol::lifecycle::TurnState;
 use sage_acp_store::{
@@ -46,6 +46,7 @@ pub(super) fn summarize_thread(
             let additions = changed_files.iter().filter_map(|file| file.additions).sum();
             let deletions = changed_files.iter().filter_map(|file| file.deletions).sum();
             changed_files.truncate(MAX_FILES);
+            let chat_results = per_chat_results(&chats);
             Ok(Some(ThreadSummary {
                 rail: thread_rail(chats.iter().map(|chat| &chat.member)),
                 started_at: chats
@@ -55,6 +56,7 @@ pub(super) fn summarize_thread(
                     .map(|turn| turn.created_at)
                     .max(),
                 result: end_without_answer(&chats).or_else(|| latest_result(&chats)),
+                chat_results,
                 chat_ids: chats
                     .iter()
                     .map(|chat| chat.member.status.chat_id.as_str().to_owned())
@@ -93,12 +95,17 @@ pub(super) fn summarize_thread(
                     failed,
                     created_at: item.created_at,
                 });
+            let mut chat_results = HashMap::new();
+            if let Some(res) = &result {
+                chat_results.insert(res.chat_id.clone(), res.clone());
+            }
             Ok(Some(ThreadSummary {
                 rail: latest_turn
                     .as_ref()
                     .map(|turn| project_chat_rail_status(Some(turn))),
                 started_at: page.turns.as_slice().iter().map(|t| t.created_at).max(),
                 result,
+                chat_results,
                 chat_ids: vec![page.chat_id.as_str().to_owned()],
                 changed_file_count,
                 additions,
@@ -146,6 +153,31 @@ pub(in crate::state) fn latest_result_text(
         ItemContent::Error { message, .. } => Some((item, without_code(message.as_str()), true)),
         _ => None,
     }
+}
+
+fn per_chat_results(chats: &[ThreadChat]) -> HashMap<String, ThreadResult> {
+    let mut out = HashMap::new();
+    for chat in chats.iter().filter(|chat| !chat.member.subagent) {
+        let Some(item) = chat.result.as_ref() else {
+            continue;
+        };
+        let (text, failed) = match &item.content {
+            ItemContent::Text { text, .. } => (text.as_str().trim(), false),
+            ItemContent::Error { message, .. } => (without_code(message.as_str()), true),
+            _ => continue,
+        };
+        let chat_id = item.chat_id.as_str().to_owned();
+        out.insert(
+            chat_id.clone(),
+            ThreadResult {
+                chat_id,
+                text: clip_utf8(text, MAX_RESULT_BYTES).to_owned(),
+                failed,
+                created_at: item.created_at,
+            },
+        );
+    }
+    out
 }
 
 fn latest_result(chats: &[ThreadChat]) -> Option<ThreadResult> {

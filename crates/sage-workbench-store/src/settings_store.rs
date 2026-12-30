@@ -23,6 +23,7 @@ pub(crate) mod chat_access;
 pub(crate) mod chat_access_draft;
 pub(crate) mod chat_read_marks;
 mod codex_asking_modes;
+pub(crate) mod cross_host_side_threads;
 pub(crate) mod custom_acp_agents;
 mod deleted_worktrees;
 pub(crate) mod device_preferences;
@@ -135,6 +136,7 @@ impl SettingsStore {
             starred_models::migrate(&migration)?;
             saved_thread_views::migrate(&migration)?;
             archived_threads::migrate(&migration)?;
+            cross_host_side_threads::migrate(&migration)?;
             window_placement::migrate(&migration)?;
             pull_requests::migrate(&migration, legacy_pull_requests_backed_up)?;
             remote_hosts::migrate(&migration)?;

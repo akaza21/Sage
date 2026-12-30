@@ -293,8 +293,9 @@ impl SettingsStore {
     pub fn delete_remote_host(&self, host_id: &str) -> AppResult<()> {
         let host_id = validate_host_id(host_id)?;
         self.lock_conn()
-            .execute("DELETE FROM remote_hosts WHERE host_id = ?1", [host_id])
+            .execute("DELETE FROM remote_hosts WHERE host_id = ?1", [&host_id])
             .db()?;
+        self.forget_cross_host_links_for_host(&host_id)?;
         Ok(())
     }
 

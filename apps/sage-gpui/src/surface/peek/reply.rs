@@ -33,7 +33,11 @@ impl Peek {
             }
         } else {
             self.state.update(cx, |state, cx| {
-                state.reply_to_thread(&thread.project_id, &goes_to, text, cx);
+                let project_id = state.thread_of_chat(&goes_to).map_or_else(
+                    || thread.project_id.clone(),
+                    |row| row.project_id_for_chat(&goes_to).to_owned(),
+                );
+                state.reply_to_thread(&project_id, &goes_to, text, cx);
             });
         }
         self.set_reply("", window, cx);
