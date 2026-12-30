@@ -1491,6 +1491,9 @@ fn image_viewer_handles_menus_spatial_comments_workspace_reload_and_drop(cx: &mu
     settle(vcx);
     vcx.simulate_input("Pin badge");
     settle(vcx);
+    let pin_pt2 = cap.origin + point(cap.size.width * 0.70, cap.size.height * 0.25);
+    vcx.simulate_click(pin_pt2, Modifiers::none());
+    settle(vcx);
     click(vcx, "ann-comp-save");
     wait_for(vcx, "pin marker rendered", |vcx| {
         shown(vcx, "rp-art-v-logo-spatial-pin-1")
@@ -1511,9 +1514,34 @@ fn image_viewer_handles_menus_spatial_comments_workspace_reload_and_drop(cx: &mu
         .unwrap()
         .annotations;
     assert_eq!(notes.len(), 2);
+    assert_eq!(notes[0].comment, "Pin badge");
     assert_eq!(
         (notes[0].anchor_kind.as_str(), notes[1].anchor_kind.as_str()),
         ("pin", "rect")
+    );
+
+    click(vcx, "rp-art-v-logo-zoom-trigger");
+    let zoom_menu = vcx.debug_bounds("rp-art-v-logo-zoom-menu").unwrap();
+    let row_150 = zoom_menu.origin + point(zoom_menu.size.width * 0.5, px(109.));
+    vcx.simulate_click(row_150, Modifiers::none());
+    settle(vcx);
+    click(vcx, "rp-art-v-logo-bg-checker");
+    assert!(shown(vcx, "rp-art-v-logo-bg-checker-active"));
+    let zoomed_w = vcx.debug_bounds("rp-art-v-logo-img").unwrap().size.width;
+    assert!(
+        zoomed_w > px(300.),
+        "expected 150% zoom width, got {zoomed_w:?}"
+    );
+    open_artifact(vcx, &state, "big-doc");
+    assert!(!shown(vcx, "rp-art-v-logo-img"));
+    open_artifact(vcx, &state, "logo");
+    wait_for(vcx, "logo restored after switch", |vcx| {
+        shown(vcx, "rp-art-v-logo-img")
+    });
+    assert!(shown(vcx, "rp-art-v-logo-bg-checker-active"));
+    assert_eq!(
+        vcx.debug_bounds("rp-art-v-logo-img").unwrap().size.width,
+        zoomed_w
     );
 
     let root_id = &saved.project.roots[0].id;
@@ -1588,7 +1616,6 @@ fn image_viewer_handles_menus_spatial_comments_workspace_reload_and_drop(cx: &mu
         s.git_revision += 1;
         cx.notify();
     });
-    // First redraw after git_revision bump must keep the previous image instead of flashing loading.
     vcx.update(|window, cx| {
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);

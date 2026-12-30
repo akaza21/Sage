@@ -94,16 +94,6 @@ impl ArtifactStore {
         blobs::resolve_media_blob_path(self.files_root(), sha256, ext)
     }
 
-    pub fn prune_unreferenced_blob(&self, sha256: &str, ext: &str) -> AppResult<()> {
-        let connection = self.lock()?;
-        blobs::prune_unreferenced_blobs(
-            &connection,
-            self.files_root.as_deref().map(PathBuf::as_path),
-            &self.in_memory_blobs,
-            &[(sha256.to_owned(), ext.to_owned())],
-        )
-    }
-
     pub fn files_root(&self) -> Option<&Path> {
         self.files_root.as_deref().map(PathBuf::as_path)
     }
@@ -111,6 +101,38 @@ impl ArtifactStore {
     pub fn create_artifact(&self, input: &CreateArtifactInput) -> AppResult<ArtifactRecord> {
         let mut connection = self.lock()?;
         let mut record = queries::create_artifact(&mut connection, input)?;
+        drop(connection);
+        self.mirror_and_attach_path(&mut record)?;
+        Ok(record)
+    }
+
+    pub fn create_media_artifact(
+        &self,
+        input: &CreateArtifactInput,
+        bytes: &[u8],
+        ext_hint: Option<&str>,
+    ) -> AppResult<ArtifactRecord> {
+        let mut connection = self.lock()?;
+        let manifest =
+            blobs::store_media_blob(self.files_root(), &self.in_memory_blobs, bytes, ext_hint)?;
+        let mut media_input = input.clone();
+        media_input.content = manifest.to_json_string()?;
+        let mut record = match queries::create_artifact(&mut connection, &media_input) {
+            Ok(record) => record,
+            Err(err) => {
+                if let (Some(sha), Some(ext)) =
+                    (manifest.sha256.as_deref(), manifest.ext.as_deref())
+                {
+                    let _ = blobs::prune_unreferenced_blobs(
+                        &connection,
+                        self.files_root.as_deref().map(PathBuf::as_path),
+                        &self.in_memory_blobs,
+                        &[(sha.to_owned(), ext.to_owned())],
+                    );
+                }
+                return Err(err);
+            }
+        };
         drop(connection);
         self.mirror_and_attach_path(&mut record)?;
         Ok(record)

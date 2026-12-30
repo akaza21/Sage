@@ -181,11 +181,11 @@ fn image_attachment_from(
         other => {
             return Err(if from_clipboard {
                 format!(
-                    "Unsupported clipboard image format ({other:?}). Copy as PNG, JPEG, WebP, or BMP."
+                    "Unsupported clipboard image format ({other:?}). Copy as PNG, JPEG, or BMP."
                 )
             } else {
                 format!(
-                    "Unsupported image format ({other:?}) for \"{name}\". Only PNG, JPEG, WebP, and BMP can be attached."
+                    "Unsupported image format ({other:?}) for \"{name}\". Only PNG, JPEG, and BMP can be attached."
                 )
             });
         }

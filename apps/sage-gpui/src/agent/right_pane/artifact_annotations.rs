@@ -280,14 +280,17 @@ impl AgentRightPane {
     ) {
         let notes = &mut self.artifact_annotations;
         notes.drop_unused_composers(cx);
-        if notes.composers.len() >= MAX_COMMENT_BOXES {
+        let key = self.comment_box_key(&art.id, cx);
+        if self.artifact_annotations.composers.contains_key(&key) {
+            return;
+        }
+        if self.artifact_annotations.composers.len() >= MAX_COMMENT_BOXES {
             toast(&self.state, COMMENT_BOX_CAP_ERR, true, cx);
             return;
         }
         self.pin_active_artifact(cx);
         self.clear_artifact_selection(cx);
         self.artifact_editor.open_menu = None;
-        let key = self.comment_box_key(&art.id, cx);
         let voice_target_id = format!("artifact-{}-{}", key.0, key.1);
         let (from_db, saving, state) = (art.from_db, cx.entity().downgrade(), self.state.clone());
         let (closing, closed) = (saving.clone(), key.clone());

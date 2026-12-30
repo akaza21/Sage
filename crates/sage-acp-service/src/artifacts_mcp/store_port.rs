@@ -286,25 +286,21 @@ impl ArtifactsMcpPort for StoreArtifactsPort {
                 "project has no workspace root".into(),
             ));
         }
-        let input = build_file_artifact_input(
-            &self.store,
+        let prepared = build_file_artifact_input(
             &self.project_id,
             &self.chat_id,
             self.active_turn_id(),
             &roots,
             args,
         )?;
-        let record = self.store.create_artifact(&input).map_err(|err| {
-            if matches!(
-                input.kind,
-                ArtifactKind::Image | ArtifactKind::Audio | ArtifactKind::Video
-            ) && let Some(m) = sage_core::artifacts::ArtifactMediaManifest::parse(&input.content)
-                && let (Some(sha), Some(ext)) = (m.sha256.as_deref(), m.ext.as_deref())
-            {
-                let _ = self.store.prune_unreferenced_blob(sha, ext);
+        let record = match prepared.media {
+            Some((bytes, ext)) => {
+                self.store
+                    .create_media_artifact(&prepared.input, &bytes, ext.as_deref())
             }
-            map_store_error(err)
-        })?;
+            None => self.store.create_artifact(&prepared.input),
+        }
+        .map_err(map_store_error)?;
         self.notify(ArtifactChange::Saved {
             artifact_id: record.summary.id.clone(),
             version: record.summary.version,

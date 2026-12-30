@@ -10,6 +10,7 @@ use gpui::{
 use gpui_component::{h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
+use super::super::chosen_zoom::StagePlace;
 use super::super::normalize::compute_diagram_display_layout;
 use super::super::zoom_pan::ZoomPanState;
 use super::super::zoom_stage::{ZoomStageOptions, ZoomStageState, render_zoom_stage};
@@ -32,18 +33,28 @@ pub(super) struct ImageViewer(pub ArtifactFile);
 impl RenderOnce for ImageViewer {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (file, p, id) = (&self.0, self.0.palette, &self.0.id);
-        let keyed = |name| SharedString::from(format!("img-{name}-{id}"));
-        let pid = file
-            .state
-            .read(cx)
-            .active_project
-            .as_ref()
-            .map(|x| x.id.clone())
-            .unwrap_or_default();
+        let (pid, chat) = {
+            let s = file.state.read(cx);
+            (
+                s.active_project
+                    .as_ref()
+                    .map(|x| x.id.clone())
+                    .unwrap_or_default(),
+                s.active_chat_id.clone(),
+            )
+        };
+        let chat_key = chat.as_deref().unwrap_or_default();
+        let keyed = |name| SharedString::from(format!("img-{name}-{chat_key}-{id}"));
+        let place = StagePlace {
+            chat: chat.clone(),
+            stage: id.clone(),
+        };
         let loader = window.use_keyed_state(keyed("loader"), cx, |_, cx| MediaImageState::new(cx));
         loader.update(cx, |m, cx| m.sync(&pid, &file.text, &file.state, cx));
-        let stage = window.use_keyed_state(keyed("stage"), cx, |_, _| ZoomStageState::default());
-        let ui = window.use_keyed_state(keyed("ui"), cx, |_, cx| MediaUiState::new(cx));
+        let stage = window.use_keyed_state(keyed("stage"), cx, |_, cx| {
+            ZoomStageState::kept_at_or(place.clone(), ZoomPanState::default(), cx)
+        });
+        let ui = window.use_keyed_state(keyed("ui"), cx, |_, cx| MediaUiState::new(place, cx));
         let draft = window.use_keyed_state(keyed("spatial-draft"), cx, |_, _| None::<SpatialDraft>);
         let img_bounds =
             window.use_keyed_state(keyed("img-bounds"), cx, |_, _| BoundsCell::default());
@@ -94,7 +105,9 @@ impl RenderOnce for ImageViewer {
                     .flatten()
                     .unwrap_or_else(|| d.animated.clone());
                 let scale = if vp.fit_mode { shown_scale } else { vp.zoom };
-                let el = img(ImageSource::Render(frame)).debug_selector(|| format!("{id}-img"));
+                let el = img(ImageSource::Render(frame))
+                    .id(keyed("frame"))
+                    .debug_selector(|| format!("{id}-img"));
                 let el = el.object_fit(ObjectFit::Contain).flex_shrink_0();
                 el.w(px((w * scale).max(1.0)))
                     .h(px((h * scale).max(1.0)))
@@ -116,7 +129,14 @@ impl RenderOnce for ImageViewer {
             let reveal = (hovered || focus.is_focused(window))
                 && loaded.as_ref().is_some_and(|d| d.has_alpha);
             let stage_backdrop = match backdrop {
-                BackdropMode::Checker => Some(render_checkerboard_backdrop(p)),
+                BackdropMode::Checker => Some(
+                    div()
+                        .debug_selector(|| format!("{id}-bg-checker-active"))
+                        .absolute()
+                        .inset_0()
+                        .child(render_checkerboard_backdrop(p))
+                        .into_any_element(),
+                ),
                 BackdropMode::Dark => Some(
                     div()
                         .absolute()

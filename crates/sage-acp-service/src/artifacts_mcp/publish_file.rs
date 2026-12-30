@@ -9,7 +9,6 @@ use sage_core::artifacts::{
 use sage_core::files::read_file_chunk_no_follow;
 use sage_core::time::now_millis;
 use sage_core::widget_spec::parse_and_validate_widget;
-use sage_db::artifacts::ArtifactStore;
 use sage_domain::resource::ResourceRef;
 use sage_workspace::Workspace;
 
@@ -82,14 +81,18 @@ fn read_confined(
     Ok((root_id.clone(), rel, bytes))
 }
 
+pub(super) struct PreparedFileArtifact {
+    pub input: CreateArtifactInput,
+    pub media: Option<(Vec<u8>, Option<String>)>,
+}
+
 pub(super) fn build_file_artifact_input(
-    store: &ArtifactStore,
     project_id: &str,
     chat_id: &str,
     turn_id: Option<String>,
     roots: &[(String, PathBuf)],
     args: PublishFileArtifactArgs,
-) -> Result<CreateArtifactInput, ArtifactToolError> {
+) -> Result<PreparedFileArtifact, ArtifactToolError> {
     let explicit_kind = args
         .kind
         .as_deref()
@@ -126,7 +129,7 @@ pub(super) fn build_file_artifact_input(
         })
         .unwrap_or(probed.is_some());
 
-    let (kind, language, content) = if is_binary {
+    let (kind, language, content, media) = if is_binary {
         let detected = probed.as_ref().map(|(k, _)| *k).ok_or_else(|| {
             ArtifactToolError::InvalidParams("unsupported or corrupt binary media format".into())
         })?;
@@ -138,10 +141,7 @@ pub(super) fn build_file_artifact_input(
                 kind.as_str()
             )));
         }
-        let manifest = store
-            .store_media_blob(&bytes, ext.as_deref())
-            .map_err(map_err)?;
-        (kind, None, manifest.to_json_string().map_err(map_err)?)
+        (kind, None, String::new(), Some((bytes, ext)))
     } else {
         if bytes.len() > MAX_CONTENT_BYTES {
             return Err(ArtifactToolError::Capacity(
@@ -167,19 +167,22 @@ pub(super) fn build_file_artifact_input(
         };
         let kind = explicit_kind.unwrap_or(auto_kind);
         validate_artifact_payload(kind, text)?;
-        (kind, language, text.to_owned())
+        (kind, language, text.to_owned(), None)
     };
-    Ok(CreateArtifactInput {
-        project_id: project_id.to_owned(),
-        chat_id: chat_id.to_owned(),
-        turn_id,
-        id: args.artifact_id.trim().to_owned(),
-        title,
-        kind,
-        language,
-        content,
-        summary,
-        actionable: false,
-        now_ms: now_millis(),
+    Ok(PreparedFileArtifact {
+        input: CreateArtifactInput {
+            project_id: project_id.to_owned(),
+            chat_id: chat_id.to_owned(),
+            turn_id,
+            id: args.artifact_id.trim().to_owned(),
+            title,
+            kind,
+            language,
+            content,
+            summary,
+            actionable: false,
+            now_ms: now_millis(),
+        },
+        media,
     })
 }

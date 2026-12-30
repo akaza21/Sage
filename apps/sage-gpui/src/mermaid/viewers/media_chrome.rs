@@ -12,7 +12,7 @@ use super::super::zoom_pan::ZoomPanState;
 use super::super::zoom_stage::ZoomStageState;
 use super::ArtifactFile;
 use super::media_av::open_media_in_default_app;
-use super::media_load::{BackdropMode, LoadedMediaImage, MediaMenu, MediaUiState};
+use super::media_load::{BackdropMode, LoadedMediaImage, MediaMenu, MediaUiState, keep_backdrop};
 use crate::editor::image_tab::image_facts;
 use crate::popover::{
     BoundsCell, PopoverAnchor, PopoverDismissRegistry, anchor_from_button_bounds, bounds_tracker,
@@ -46,7 +46,7 @@ fn seg(
     on: bool,
     p: SagePalette,
     ui: &Entity<MediaUiState>,
-    run: impl Fn(&mut MediaUiState) + 'static,
+    run: impl Fn(&mut MediaUiState, &mut App) + 'static,
 ) -> gpui::Stateful<gpui::Div> {
     segment_pill(
         id,
@@ -56,7 +56,7 @@ fn seg(
         SegmentSize::Compact,
         p,
         picks(ui, move |u, _, cx| {
-            run(u);
+            run(u, cx);
             cx.notify();
         }),
     )
@@ -116,7 +116,7 @@ pub(super) fn render_media_toolbar(
             foc,
             p,
             ui,
-            |u| (u.canvas_mode, u.open_menu, u.menu_anchor) = (false, None, None),
+            |u, _| (u.canvas_mode, u.open_menu, u.menu_anchor) = (false, None, None),
         ))
         .child(seg(
             format!("{id}-view-canvas"),
@@ -124,7 +124,7 @@ pub(super) fn render_media_toolbar(
             !foc,
             p,
             ui,
-            |u| (u.canvas_mode, u.open_menu, u.menu_anchor) = (true, None, None),
+            |u, _| (u.canvas_mode, u.open_menu, u.menu_anchor) = (true, None, None),
         ));
     let bg = |tag, lbl, t| {
         seg(
@@ -133,12 +133,13 @@ pub(super) fn render_media_toolbar(
             cur_bg == t,
             p,
             ui,
-            move |u| {
+            move |u, cx| {
                 u.backdrop = if u.backdrop == t {
                     BackdropMode::Auto
                 } else {
                     t
                 };
+                keep_backdrop(&u.place, u.backdrop, cx);
             },
         )
     };

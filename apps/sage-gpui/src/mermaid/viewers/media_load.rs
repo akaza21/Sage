@@ -5,10 +5,13 @@ use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gpui::{App, Context, Entity, FocusHandle, Image, ImageFormat, RenderImage, SvgRenderer, Task};
+use gpui::{
+    App, Context, Entity, FocusHandle, Global, Image, ImageFormat, RenderImage, SvgRenderer, Task,
+};
 use sage_core::artifacts::{ArtifactMediaManifest, ArtifactMediaSource};
 use sage_domain::resource::ResourceRef;
 
+use super::super::chosen_zoom::StagePlace;
 use crate::agent::chat_pane::decode_data_url_image;
 use crate::editor::image_tab::{decode_render_image, drop_render_image, image_format_for_path};
 use crate::popover::{BoundsCell, PopoverAnchor};
@@ -33,7 +36,32 @@ pub(super) enum MediaMenu {
     Overflow,
 }
 
+const MAX_KEPT_BACKDROPS: usize = 64;
+
+#[derive(Default)]
+struct ChosenBackdrops(VecDeque<(StagePlace, BackdropMode)>);
+
+impl Global for ChosenBackdrops {}
+
+fn chosen_backdrop(place: &StagePlace, cx: &App) -> Option<BackdropMode> {
+    cx.try_global::<ChosenBackdrops>()?
+        .0
+        .iter()
+        .find(|(at, _)| at == place)
+        .map(|(_, mode)| *mode)
+}
+
+pub(super) fn keep_backdrop(place: &StagePlace, mode: BackdropMode, cx: &mut App) {
+    let kept = &mut cx.default_global::<ChosenBackdrops>().0;
+    kept.retain(|(at, _)| at != place);
+    if kept.len() >= MAX_KEPT_BACKDROPS {
+        kept.pop_front();
+    }
+    kept.push_back((place.clone(), mode));
+}
+
 pub(super) struct MediaUiState {
+    pub place: StagePlace,
     pub canvas_mode: bool,
     pub backdrop: BackdropMode,
     pub open_menu: Option<MediaMenu>,
@@ -47,10 +75,12 @@ pub(super) struct MediaUiState {
 }
 
 impl MediaUiState {
-    pub(super) fn new(cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(place: StagePlace, cx: &mut Context<Self>) -> Self {
+        let backdrop = chosen_backdrop(&place, cx).unwrap_or_default();
         Self {
+            place,
             canvas_mode: false,
-            backdrop: BackdropMode::Auto,
+            backdrop,
             open_menu: None,
             menu_anchor: None,
             zoom_bounds: BoundsCell::default(),
