@@ -6,7 +6,7 @@ use sage_acp_protocol::{
 use sage_acp_store::{AcpChatPage, StoreError, ThreadChat, settle_lost_children};
 
 impl AcpService {
-    pub(super) fn compose_lost_children(&self, page: &mut AcpChatPage) -> Result<(), StoreError> {
+    pub(super) fn compose_lost_children(&self, page: &mut AcpChatPage) -> Result<bool, StoreError> {
         settle_lost_children(page, |owner| self.runs(owner))
     }
 

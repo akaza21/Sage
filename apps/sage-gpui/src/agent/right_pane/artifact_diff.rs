@@ -308,6 +308,8 @@ impl AgentRightPane {
             version: Some(i64::from(version)),
             quote,
             anchor: format_line_anchor(line, side == CommentSide::Old),
+            anchor_kind: None,
+            anchor_json: None,
             comment: body,
             now_ms: now_millis(),
         };

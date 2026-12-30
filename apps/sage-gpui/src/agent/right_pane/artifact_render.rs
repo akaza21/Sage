@@ -20,7 +20,8 @@ use crate::theme::{MONO_FONT_FAMILY, SagePalette, ui_px};
 use crate::ui::words;
 
 use super::artifact_body::{
-    render_artifact_body, render_reference_button, render_save_bar, resolve_viewer_kind,
+    build_media_artifact_context, render_artifact_body, render_reference_button, render_save_bar,
+    resolve_viewer_kind,
 };
 use super::artifact_diff::{render_code_comment_gutter, render_diff_mode};
 use super::artifact_explorer::render_artifact_explorer;
@@ -31,6 +32,7 @@ use super::artifact_sync::{HtmlLiveTarget, sync_html_live};
 use super::artifact_toolbar::{ArtifactHeader, pane_bounds_tracker, render_artifact_header};
 use super::artifact_writing::render_unsaved_text;
 use super::artifacts::ChatArtifact;
+use super::workspace_preview_cache::render_workspace_preview_fallback;
 use super::{AgentRightPane, empty_state};
 
 pub(super) fn render_artifacts(
@@ -75,6 +77,7 @@ pub(super) fn render_artifacts(
             .child(render_artifact_header(pane, sel, &header, p, cx))
             .child(render_preview_mode(
                 pane,
+                &artifacts,
                 sel,
                 sel.version,
                 &sel.markdown,
@@ -95,23 +98,24 @@ pub(super) fn render_artifacts(
     };
     let viewer_kind = resolve_viewer_kind(sel.kind, &sel.lang);
     let is_html = viewer_kind == ArtifactViewerKind::Html;
-    let html_target = (is_html && mode == ArtifactViewMode::Preview).then(|| {
-        let mut h = DefaultHasher::new();
-        (&chat_id, &sel.id, active_version, current).hash(&mut h);
-        HtmlLiveTarget {
-            slot_key: h.finish(),
-            source: current,
-            artifact_id: &sel.id,
-            version: u64::from(active_version.max(1)),
-            pinned: pane.artifact_editor.selected_version.is_some(),
-            thumb_key: HtmlThumbKey {
-                chat_id: chat_id.clone(),
-                artifact_id: sel.id.clone(),
-                content_hash: hash_artifact_text(current),
-                is_dark: p.is_dark,
-            },
-        }
-    });
+    let html_target = (is_html && mode == ArtifactViewMode::Preview && !current.trim().is_empty())
+        .then(|| {
+            let mut h = DefaultHasher::new();
+            (&chat_id, &sel.id, active_version, current).hash(&mut h);
+            HtmlLiveTarget {
+                slot_key: h.finish(),
+                source: current,
+                artifact_id: &sel.id,
+                version: u64::from(active_version.max(1)),
+                pinned: pane.artifact_editor.selected_version.is_some(),
+                thumb_key: HtmlThumbKey {
+                    chat_id: chat_id.clone(),
+                    artifact_id: sel.id.clone(),
+                    content_hash: hash_artifact_text(current),
+                    is_dark: p.is_dark,
+                },
+            }
+        });
     let ent = cx.entity().downgrade();
     sync_html_live(
         &mut pane.html_live,
@@ -130,27 +134,33 @@ pub(super) fn render_artifacts(
         .map(|menu| render_header_menu_overlay(pane, menu, sel, current, &header, p, cx));
     let body = match mode {
         ArtifactViewMode::Preview if is_html => {
-            let live = match &pane.html_live {
-                Some((_, Ok(preview))) => Ok(preview),
-                Some((_, Err(reason))) => Err(reason.as_str()),
-                None => Err("Sandboxed preview is not running."),
-            };
-            let html = render_html_preview(&format!("rp-art-v-{}", sel.id), live, p, cx);
-            let is_drawn = live.map_or(true, |preview| preview.shows_page(cx));
-            let code = pane.reading.keeps_code_until(is_drawn).then(|| {
-                let text = render_unsaved_text(pane, sel, p);
-                let code = render_reading(pane, text, None, p);
-                div()
-                    .absolute()
-                    .inset_0()
-                    .occlude()
-                    .bg(p.window)
-                    .child(code)
-            });
-            let page = div().size_full().relative().child(html).children(code);
-            with_selection_layer(pane, sel, active_version, page.into_any_element(), p, cx)
+            if let Some(fallback) = render_workspace_preview_fallback(pane, sel, p, cx) {
+                render_reading(pane, fallback, None, p)
+            } else {
+                let live = match &pane.html_live {
+                    Some((_, Ok(preview))) => Ok(preview),
+                    Some((_, Err(reason))) => Err(reason.as_str()),
+                    None => Err("Sandboxed preview is not running."),
+                };
+                let html = render_html_preview(&format!("rp-art-v-{}", sel.id), live, p, cx);
+                let is_drawn = live.map_or(true, |preview| preview.shows_page(cx));
+                let code = pane.reading.keeps_code_until(is_drawn).then(|| {
+                    let text = render_unsaved_text(pane, sel, p);
+                    let code = render_reading(pane, text, None, p);
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .occlude()
+                        .bg(p.window)
+                        .child(code)
+                });
+                let page = div().size_full().relative().child(html).children(code);
+                with_selection_layer(pane, sel, active_version, page.into_any_element(), p, cx)
+            }
         }
-        ArtifactViewMode::Preview => render_preview_mode(pane, sel, active_version, current, p, cx),
+        ArtifactViewMode::Preview => {
+            render_preview_mode(pane, &artifacts, sel, active_version, current, p, cx)
+        }
         ArtifactViewMode::Code => {
             render_code_mode(pane, sel, active_version, current, is_dirty, p, cx)
         }
@@ -170,6 +180,9 @@ pub(super) fn render_artifacts(
             ArtifactViewerKind::Markdown | ArtifactViewerKind::Html => SELECT_TEXT_COMMENT_HINT,
             ArtifactViewerKind::Mermaid | ArtifactViewerKind::Svg => {
                 "Click Annotate (or right-click any node) to comment on diagram nodes."
+            }
+            ArtifactViewerKind::Image => {
+                "Click Comment on the image to drop a pin or drag a region."
             }
             _ => "Use Code \u{2192} Line comments to comment on specific lines.",
         };
@@ -235,6 +248,7 @@ fn with_selection_layer(
 
 fn render_preview_mode(
     pane: &AgentRightPane,
+    artifacts: &[ChatArtifact],
     sel: &ChatArtifact,
     active_version: u32,
     current: &str,
@@ -250,28 +264,28 @@ fn render_preview_mode(
         });
     });
     let is_unsaved = matches!(sel.origin, ArtifactOrigin::Writing { .. });
-    let body = if is_unsaved && sel.kind == "Widget" {
+    let media_ctx = (!is_unsaved)
+        .then(|| build_media_artifact_context(pane, artifacts, sel, active_version, cx))
+        .flatten();
+    let ws_fallback = (!is_unsaved)
+        .then(|| render_workspace_preview_fallback(pane, sel, p, cx))
+        .flatten();
+    let body = if let Some(fallback) = ws_fallback {
+        return render_reading(pane, fallback, None, p);
+    } else if is_unsaved && sel.kind == "Widget" {
         crate::widgets::render_streaming_widget_artifact(&sel.id, current, pane.state.clone(), p)
     } else if is_unsaved && sel.kind != "Markdown" {
         render_unsaved_text(pane, sel, p)
     } else {
-        let viewer_kind = resolve_viewer_kind(sel.kind, sel.lang.as_str());
-        let node_hooks = matches!(
-            viewer_kind,
-            ArtifactViewerKind::Mermaid | ArtifactViewerKind::Svg
-        )
-        .then(|| pane.diagram_node_hooks(sel, active_version, cx));
         render_artifact_body(
+            pane,
             sel,
-            &pane.reading.text_id,
             current,
-            pane.artifact_annotation_marks(&sel.id, cx),
-            pane.reading.scroll.clone(),
-            pane.reading.toc_jump,
-            node_hooks,
-            pane.state.clone(),
+            active_version,
+            media_ctx,
             on_selection.clone(),
             p,
+            cx,
         )
     };
     if is_unsaved {

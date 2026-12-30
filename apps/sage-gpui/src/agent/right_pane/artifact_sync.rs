@@ -21,7 +21,9 @@ use super::AgentRightPane;
 use super::artifact_annotations::ArtifactAnnotationsState;
 use super::artifact_catalog::{push_edited_file_artifacts, record_to_chat_artifact};
 use super::artifact_comments::{sandbox_marks, sandbox_marks_key};
-use super::artifact_model::suggest_artifact_path_for;
+use super::artifact_model::{
+    ArtifactOrigin, suggest_artifact_path_for, workspace_file_has_preview,
+};
 use super::artifacts::{ChatArtifact, collect_artifacts_from_turns};
 
 pub(crate) fn scan_older_page_artifacts(
@@ -115,9 +117,17 @@ impl AgentRightPane {
 
     pub(super) fn copy_artifact_content(&mut self, cx: &mut Context<Self>) {
         self.artifact_editor.open_menu = None;
-        if let Some((_, _, content)) = self.active_artifact_content(cx) {
-            copy_and_toast(&self.state, content, "Copied artifact to clipboard.", cx);
+        let Some((_, art)) = self.resolve_active_artifact(cx) else {
+            return;
+        };
+        let Some((_, _, content)) = self.active_artifact_content(cx) else {
+            return;
+        };
+        if art.kind == "Image" {
+            self.copy_image_artifact_bitmap(content, cx);
+            return;
         }
+        copy_and_toast(&self.state, content, "Copied artifact to clipboard.", cx);
     }
 
     pub(super) fn reference_artifact_in_chat(&mut self, cx: &mut Context<Self>) {
@@ -154,7 +164,7 @@ impl AgentRightPane {
         artifacts: &[ChatArtifact],
         cx: &mut Context<Self>,
     ) {
-        let found_id = {
+        let found = {
             let s = self.state.read(cx);
             let Some(focus) = s.pending_focus_artifact.as_ref() else {
                 return;
@@ -175,11 +185,26 @@ impl AgentRightPane {
                 self.artifact_explorer.reset();
                 self.artifact_explorer.open = true;
             }
-            hit.map(|art| art.id.clone())
+            hit.map(|art| {
+                let editor_file = match &art.origin {
+                    ArtifactOrigin::WorkspaceFile { resource, .. }
+                        if !workspace_file_has_preview(art.kind) =>
+                    {
+                        Some(resource.clone())
+                    }
+                    _ => None,
+                };
+                (art.id.clone(), editor_file)
+            })
         };
         self.state
             .update(cx, |s, _| s.pending_focus_artifact = None);
-        if let Some(art_id) = found_id {
+        if let Some((art_id, editor_file)) = found {
+            if let Some(file) = editor_file {
+                self.state
+                    .update(cx, |s, cx| s.open_file_in_editor(file, cx));
+                return;
+            }
             self.selected_artifact_id = Some(art_id);
             self.artifact_explorer.open = false;
             self.artifact_editor.selected_version = None;

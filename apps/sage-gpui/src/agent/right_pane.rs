@@ -1,11 +1,13 @@
 //! Agent Mode right pane (`Files & preview`): `R01–R07`, `R12`.
 
+mod artifact_annotation_targets;
 mod artifact_annotations;
 mod artifact_body;
 pub(super) mod artifact_catalog;
 mod artifact_comments;
 mod artifact_db_ops;
 mod artifact_diff;
+pub(crate) mod artifact_drag;
 mod artifact_editor;
 mod artifact_explorer;
 mod artifact_list;
@@ -37,6 +39,7 @@ mod tab_pill;
 mod tab_strip;
 mod terminal_tabs;
 mod unsent_comments;
+pub(super) mod workspace_preview_cache;
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -108,6 +111,7 @@ pub struct AgentRightPane {
     pub(super) selected_artifact_id: Option<String>,
     focus_tracker: header_model::RightPaneFocusTracker,
     db_artifacts: artifact_store::DbArtifactsCache,
+    workspace_previews: workspace_preview_cache::WorkspacePreviewCache,
     reading: artifact_writing::ArtifactReading,
     artifact_annotations: artifact_annotations::ArtifactAnnotationsState,
     artifact_editor: artifact_editor::ArtifactEditorState,
@@ -277,6 +281,7 @@ impl AgentRightPane {
             selected_artifact_id: None,
             focus_tracker,
             db_artifacts: Default::default(),
+            workspace_previews: Default::default(),
             reading: Default::default(),
             artifact_annotations,
             artifact_editor,

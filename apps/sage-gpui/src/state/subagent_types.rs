@@ -141,3 +141,28 @@ pub struct ReferencedThreadReturn {
     pub target_chat_id: String,
     pub title: String,
 }
+
+/// Cached ACP projection + `sage-ui-model` view-model for a visible chat (bounded to visible panes).
+pub struct LoadedChat {
+    pub page: Arc<AcpChatPage>,
+    pub cache: sage_ui_model::ChatViewModelCache,
+    pub view: Arc<ChatViewModel>,
+    pub(crate) sizes: Arc<sage_acp_store::PageSizeCache>,
+}
+
+impl LoadedChat {
+    pub fn from_page(page: AcpChatPage) -> Self {
+        Self::from_measured(page, sage_acp_store::PageSizeCache::default())
+    }
+
+    pub(crate) fn from_measured(page: AcpChatPage, sizes: sage_acp_store::PageSizeCache) -> Self {
+        let mut cache = sage_ui_model::ChatViewModelCache::new();
+        let view = cache.apply_page_shared(&page);
+        Self {
+            page: Arc::new(page),
+            cache,
+            view,
+            sizes: Arc::new(sizes),
+        }
+    }
+}

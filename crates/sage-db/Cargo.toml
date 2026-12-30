@@ -20,6 +20,7 @@ workspace = true
 [dependencies]
 rusqlite.workspace = true
 sage-core.workspace = true
+sage-images.workspace = true
 
 [dev-dependencies]
 sage-test-support.workspace = true

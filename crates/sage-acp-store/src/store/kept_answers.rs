@@ -83,7 +83,7 @@ fn latest<T: serde::de::DeserializeOwned>(
     request_id: &SageServerRequestId,
     kind: &'static str,
 ) -> Result<Option<T>, StoreError> {
-    let payload: Option<String> = connection.maybe(
+    let payload: Option<String> = connection.cached_maybe(
         "SELECT payload_json FROM session_facts
          WHERE session_id=?1 AND kind=?2 AND json_extract(payload_json,'$.entityId')=?3
          ORDER BY sequence DESC LIMIT 1",

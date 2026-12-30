@@ -154,6 +154,7 @@ pub(super) fn render_artifact_explorer(
         .when(!query.trim().is_empty(), |row| {
             row.child(
                 ghost_icon_button("rp-art-search-clear", IconName::Close, "Clear search")
+                    .debug_selector(|| "rp-art-search-clear".into())
                     .on_click(cx.listener(|t, _, window, cx| t.clear_artifact_filters(window, cx))),
             )
         });
@@ -326,7 +327,7 @@ fn render_catalog_row(
             },
         )
     });
-    let selected = !is_file && pane.selected_artifact_id.as_ref() == Some(&art.id);
+    let selected = pane.selected_artifact_id.as_ref() == Some(&art.id);
     let row = popover_menu_row_shell(SharedString::from(id), p)
         .debug_selector(move || selector.clone())
         .h_auto()
@@ -334,7 +335,7 @@ fn render_catalog_row(
         .w_full()
         .when(selected, |d| d.bg(p.row_selected))
         .button_stop(art.title.clone(), p);
-    opens_artifact(row, pane, art, cx)
+    opens_artifact(row, art, p, cx)
         .child(artifact_row_icon(art, 13.0, true, p))
         .child(
             v_flex()

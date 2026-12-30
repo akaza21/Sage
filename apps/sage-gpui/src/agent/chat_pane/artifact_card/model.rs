@@ -274,7 +274,10 @@ pub fn extract_artifact_card_model(
         });
     let status = match item.tool_state {
         Some(ToolState::InProgress | ToolState::Pending | ToolState::WaitingForApproval) => {
-            if tool_name == "sage_create_artifact" {
+            if matches!(
+                tool_name,
+                "sage_create_artifact" | "sage_publish_file_artifact"
+            ) {
                 ArtifactCardStatus::Creating
             } else {
                 ArtifactCardStatus::Updating

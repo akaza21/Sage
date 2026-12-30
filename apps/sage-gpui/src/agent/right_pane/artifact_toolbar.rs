@@ -12,7 +12,7 @@ use crate::theme::{SagePalette, ui_px};
 use super::AgentRightPane;
 use super::artifact_model::{
     ARTIFACT_HEADER_HEIGHT_PX, ArtifactMenuKind, ArtifactOrigin, ArtifactViewMode,
-    artifact_kind_icon,
+    artifact_kind_icon, workspace_resource_for_artifact,
 };
 use super::artifacts::ChatArtifact;
 use crate::ui::{
@@ -337,6 +337,20 @@ fn render_header_controls(
                     .child(header.comments.to_string()),
             )
         });
+    let open_in_editor =
+        workspace_resource_for_artifact(&sel.origin, &sel.markdown).map(|resource| {
+            let state = pane.state.clone();
+            Button::new("rp-art-open-in-editor")
+                .debug_selector(|| "rp-art-open-in-editor".into())
+                .xsmall()
+                .ghost()
+                .icon(IconName::ExternalLink)
+                .when(!compact, |b| b.label("Open in Editor"))
+                .labeled("Open in Editor")
+                .on_click(move |_, _, cx| {
+                    state.update(cx, |s, cx| s.open_file_in_editor(resource.clone(), cx));
+                })
+        });
     let drawer_owns_send = comments_active && pane.artifact_annotations.open_count_for(&sel.id) > 0;
     h_flex()
         .flex_shrink_0()
@@ -345,6 +359,7 @@ fn render_header_controls(
         } else {
             6.0
         }))
+        .children(open_in_editor)
         .child(render_mode_segment(
             pane,
             header.show_diff,

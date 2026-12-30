@@ -1,5 +1,12 @@
 use serde::{Deserialize, Serialize};
 
+pub use crate::artifacts_media::{
+    ALLOWED_ANNOTATION_ANCHOR_KINDS, ARTIFACT_MEDIA_MANIFEST_VERSION, ArtifactMediaManifest,
+    ArtifactMediaSource, MAX_ANNOTATION_ANCHOR_JSON_BYTES, MAX_ARTIFACT_BLOB_BYTES,
+    MAX_ARTIFACT_BLOB_CHUNK_BYTES, MAX_ARTIFACT_IMAGE_EDGE_PX, MAX_WORKSPACE_PREVIEW_BYTES,
+    MAX_WORKSPACE_TEXT_PREVIEW_BYTES, SpatialAnchor, is_allowed_media_blob_ext,
+    is_valid_sha256_hex, mime_for_media_ext,
+};
 use crate::error::{AppError, AppResult};
 
 pub const MAX_ARTIFACT_ID_BYTES: usize = 64;
@@ -14,6 +21,10 @@ pub const MAX_ANNOTATIONS_PER_ARTIFACT: usize = 64;
 pub const MAX_ANNOTATION_QUOTE_BYTES: usize = 1024;
 pub const MAX_ANNOTATION_ANCHOR_BYTES: usize = 256;
 pub const MAX_ANNOTATION_COMMENT_BYTES: usize = 2048;
+
+fn default_anchor_kind() -> String {
+    "text".to_owned()
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -152,6 +163,10 @@ pub struct ArtifactAnnotation {
     pub version: i64,
     pub quote: String,
     pub anchor: String,
+    #[serde(default = "default_anchor_kind")]
+    pub anchor_kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_json: Option<String>,
     pub comment: String,
     pub resolved: bool,
     pub created_at: i64,
@@ -179,6 +194,8 @@ pub struct CreateAnnotationInput {
     pub version: Option<i64>,
     pub quote: String,
     pub anchor: String,
+    pub anchor_kind: Option<String>,
+    pub anchor_json: Option<String>,
     pub comment: String,
     pub now_ms: i64,
 }

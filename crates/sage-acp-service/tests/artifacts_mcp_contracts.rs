@@ -72,6 +72,7 @@ fn artifacts_created_over_tcp_keep_versions_annotations_and_notices_per_chat() {
         "sage_create_artifact",
         "sage_update_artifact",
         "sage_patch_artifact",
+        "sage_publish_file_artifact",
         "sage_list_artifacts",
         "sage_read_artifact",
     ] {
@@ -101,6 +102,8 @@ fn artifacts_created_over_tcp_keep_versions_annotations_and_notices_per_chat() {
             version: Some(1),
             quote: "UI --> SQLite".into(),
             anchor: "line:2".into(),
+            anchor_kind: None,
+            anchor_json: None,
             comment: "Add WAL label".into(),
             now_ms: 500,
         })
@@ -485,6 +488,123 @@ fn omitted_id_upserts_by_slug_multi_hunk_patches_and_turn_id_and_v200_context_wo
         serde_json::from_value::<sage_acp_service::ArtifactAnnotationContext>(ctx_json(201))
             .is_err()
     );
+    let extension = include_str!("../../sage-binding-pi/src/bridge/extension.mjs");
+    assert!(extension.contains("\"sage_publish_file_artifact\""));
+}
+
+#[test]
+fn publish_file_artifact_ingests_binary_blobs_and_blocks_escapes_and_unsafe_svg() {
+    let dir = sage_test_support::temp_dir::TestTempDir::new("sage-publish-file");
+    let ws = dir.join("ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    let png_1x1: &[u8] = &[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F,
+        0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00,
+        0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
+        0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+    std::fs::write(ws.join("chart.png"), png_1x1).unwrap();
+    let mut chart2 = png_1x1.to_vec();
+    chart2[16..20].copy_from_slice(&2u32.to_be_bytes());
+    std::fs::write(ws.join("chart2.png"), &chart2).unwrap();
+    std::fs::write(ws.join("report.md"), "# Q4\nAll good").unwrap();
+    std::fs::write(
+        ws.join("evil.svg"),
+        r#"<svg><script>alert(1)</script></svg>"#,
+    )
+    .unwrap();
+    std::fs::write(
+        ws.join("big.csv"),
+        format!("a,b\n{}", "1,2\n".repeat((MAX_CONTENT_BYTES / 4) + 10)),
+    )
+    .unwrap();
+    std::fs::write(
+        ws.join("big_evil.svg"),
+        format!(
+            "<svg><script>alert(1)</script><desc>{}</desc></svg>",
+            "x".repeat(MAX_CONTENT_BYTES + 100)
+        ),
+    )
+    .unwrap();
+    std::fs::write(ws.join("utf16.txt"), b"\xFF\xFEh\x00e\x00l\x00l\x00o\x00").unwrap();
+
+    let store = ArtifactStore::open_in_directory(&dir).unwrap();
+    let ws_root = ws.clone();
+    let resolver: sage_acp_service::ProjectRootsResolver =
+        Arc::new(move |_| vec![("root-1".into(), ws_root.clone())]);
+    let port = StoreArtifactsPort::new(
+        store.clone(),
+        "proj-1",
+        "chat-1",
+        Arc::new(Mutex::new(None)),
+    )
+    .with_roots_resolver(resolver);
+    let server = ArtifactsMcpServer::new(Arc::new(port));
+
+    let img = direct_call(
+        &server,
+        "sage_publish_file_artifact",
+        json!({ "artifact_id": "q4-chart", "workspace_path": "chart.png" }),
+    );
+    assert_eq!(img["isError"], false, "{img}");
+    assert_eq!(img["structuredContent"]["kind"], "image");
+    assert_eq!(img["structuredContent"]["version"], 1);
+    let rec = store
+        .read_artifact("proj-1", "chat-1", "q4-chart", None)
+        .unwrap();
+    let manifest = sage_core::artifacts::ArtifactMediaManifest::parse(&rec.content).unwrap();
+    assert_eq!(manifest.mime, "image/png");
+    assert!(manifest.has_alpha);
+
+    let md = direct_call(
+        &server,
+        "sage_publish_file_artifact",
+        json!({ "artifact_id": "q4-report", "workspace_path": "report.md" }),
+    );
+    assert_eq!(md["isError"], false, "{md}");
+    assert_eq!(md["structuredContent"]["kind"], "markdown");
+
+    let mismatch = direct_call(
+        &server,
+        "sage_publish_file_artifact",
+        json!({ "artifact_id": "wrong-kind", "workspace_path": "chart2.png", "kind": "markdown" }),
+    );
+    assert_eq!(mismatch["isError"], true, "{mismatch}");
+    let refused_after_store = direct_call(
+        &server,
+        "sage_publish_file_artifact",
+        json!({ "artifact_id": "q4-report", "workspace_path": "chart2.png" }),
+    );
+    assert_eq!(
+        refused_after_store["isError"], true,
+        "{refused_after_store}"
+    );
+    let blob_count = std::fs::read_dir(dir.join("artifacts").join("blobs"))
+        .unwrap()
+        .count();
+    assert_eq!(blob_count, 1);
+
+    for bad_path in [
+        "file:///etc/passwd",
+        r"\\server\share\x.png",
+        "../outside.png",
+        ".git/config",
+        "evil.svg",
+        "big.csv",
+        "big_evil.svg",
+        "utf16.txt",
+    ] {
+        let refused = direct_call(
+            &server,
+            "sage_publish_file_artifact",
+            json!({ "artifact_id": "bad", "workspace_path": bad_path }),
+        );
+        assert_eq!(
+            refused["isError"], true,
+            "must refuse {bad_path}: {refused}"
+        );
+    }
 }
 
 #[test]

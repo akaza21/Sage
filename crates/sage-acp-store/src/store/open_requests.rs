@@ -7,7 +7,7 @@ use sage_db::database::Database;
 use super::{
     StoreError,
     facts::parse,
-    history_items, item_rows,
+    item_rows,
     projection_decode::{ItemRow, decode_item},
     rows::FromRow,
     terminalize::OPEN_TURNS,
@@ -115,7 +115,7 @@ fn read(connection: &Connection, turns: &str, open: &str) -> Result<Vec<OpenRequ
 
 fn open_request(row: &rusqlite::Row<'_>) -> Result<OpenRequest, StoreError> {
     let item = ItemRow::from_row(row)?;
-    let permission = history_items::permission(row, &item)?;
+    let permission = super::item_rows::permission(row, &item)?;
     Ok(OpenRequest {
         item: decode_item(item, permission, &[])?,
         request_id: parse(

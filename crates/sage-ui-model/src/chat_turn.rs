@@ -2,6 +2,7 @@ pub(crate) mod final_answer;
 mod signature;
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use sage_acp_protocol::contract::{
     EntityRevision, ProjectionRevision, SageAgentSessionId, SageChatId, SageItemId, SageProjectId,
@@ -106,6 +107,18 @@ pub(crate) fn mid_turn_messages_and_answers(items: &[&ItemProjection]) -> Vec<Sa
     visible
 }
 
+fn serialize_arc_turns<S: serde::Serializer>(
+    turns: &[Arc<TurnViewModel>],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    use serde::ser::SerializeSeq;
+    let mut seq = serializer.serialize_seq(Some(turns.len()))?;
+    for turn in turns {
+        seq.serialize_element(turn.as_ref())?;
+    }
+    seq.end()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatViewModel {
@@ -116,7 +129,8 @@ pub struct ChatViewModel {
     pub cancellable_turn_id: Option<SageTurnId>,
     pub compact_available: bool,
     pub review_available: bool,
-    pub turns: Vec<TurnViewModel>,
+    #[serde(serialize_with = "serialize_arc_turns")]
+    pub turns: Vec<Arc<TurnViewModel>>,
 }
 
 #[derive(Debug, Clone)]
@@ -125,14 +139,14 @@ struct CachedTurn {
     items_sig: u64,
     is_latest: bool,
     editing_files: bool,
-    view: TurnViewModel,
+    view: Arc<TurnViewModel>,
 }
 
 /// Pure in-memory per-turn memoized view-model cache (bounded at 20 turns).
 #[derive(Debug, Default)]
 pub struct ChatViewModelCache {
     turn_cache: HashMap<SageTurnId, CachedTurn>,
-    current: Option<ChatViewModel>,
+    current: Option<Arc<ChatViewModel>>,
 }
 
 impl ChatViewModelCache {
@@ -141,11 +155,18 @@ impl ChatViewModelCache {
     }
 
     pub fn current(&self) -> Option<&ChatViewModel> {
-        self.current.as_ref()
+        self.current.as_deref()
     }
 
-    /// Re-projects only turns whose `(id, revision, latest, editing_files)` changed.
+    /// Re-projects only turns whose `(id, revision, items_sig, latest, editing_files)` changed.
     pub fn apply_page(&mut self, page: &AcpChatPage) -> &ChatViewModel {
+        let _ = self.apply_page_shared(page);
+        self.current.as_deref().expect("current view model was set")
+    }
+
+    /// Like [`Self::apply_page`], returning a shared [`Arc<ChatViewModel>`] without
+    /// cloning unchanged [`TurnViewModel`] entries.
+    pub fn apply_page_shared(&mut self, page: &AcpChatPage) -> Arc<ChatViewModel> {
         if self
             .current
             .as_ref()
@@ -155,7 +176,6 @@ impl ChatViewModelCache {
         }
         let slice = page.turns.as_slice();
         let count = slice.len().min(MAX_CHAT_VIEW_TURNS);
-        let mut next_cache = HashMap::with_capacity(count);
         let mut turns = Vec::with_capacity(count);
         for (idx, turn) in slice.iter().take(count).enumerate() {
             let is_latest = idx == 0;
@@ -168,25 +188,32 @@ impl ChatViewModelCache {
                         && hit.is_latest == is_latest
                         && hit.editing_files == editing_files =>
                 {
-                    hit.view.clone()
+                    Arc::clone(&hit.view)
                 }
-                _ => project_turn(turn, editing_files, is_latest),
+                _ => {
+                    let projected = Arc::new(project_turn(turn, editing_files, is_latest));
+                    self.turn_cache.insert(
+                        turn.id.clone(),
+                        CachedTurn {
+                            revision: turn.revision,
+                            items_sig,
+                            is_latest,
+                            editing_files,
+                            view: Arc::clone(&projected),
+                        },
+                    );
+                    projected
+                }
             };
-            next_cache.insert(
-                turn.id.clone(),
-                CachedTurn {
-                    revision: turn.revision,
-                    items_sig,
-                    is_latest,
-                    editing_files,
-                    view: view.clone(),
-                },
-            );
             turns.push(view);
         }
-        self.turn_cache = next_cache;
-        self.current = Some(build_chat_view_model(page, turns));
-        self.current.as_ref().expect("current view model was set")
+        if self.turn_cache.len() > turns.len() {
+            self.turn_cache
+                .retain(|id, _| turns.iter().any(|turn| &turn.id == id));
+        }
+        let view = Arc::new(build_chat_view_model(page, turns));
+        self.current = Some(Arc::clone(&view));
+        view
     }
 }
 
@@ -197,12 +224,12 @@ pub fn project_chat_page(page: &AcpChatPage) -> ChatViewModel {
         .iter()
         .take(count)
         .enumerate()
-        .map(|(idx, turn)| project_turn(turn, is_editing_files(page, turn), idx == 0))
+        .map(|(idx, turn)| Arc::new(project_turn(turn, is_editing_files(page, turn), idx == 0)))
         .collect();
     build_chat_view_model(page, turns)
 }
 
-fn build_chat_view_model(page: &AcpChatPage, turns: Vec<TurnViewModel>) -> ChatViewModel {
+fn build_chat_view_model(page: &AcpChatPage, turns: Vec<Arc<TurnViewModel>>) -> ChatViewModel {
     let (cancellable_turn_id, compact_available, review_available) = chat_action_flags(page);
     ChatViewModel {
         project_id: page.project_id.clone(),

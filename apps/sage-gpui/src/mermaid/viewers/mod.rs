@@ -8,13 +8,19 @@ mod html_sandbox;
 pub mod html_thumb_cache;
 mod media;
 mod media_av;
+mod media_chrome;
+mod media_load;
+mod media_spatial;
+
+use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Div, Entity, FontWeight, IntoElement, ParentElement as _, RenderOnce,
-    SharedString, Styled as _, ViewElement, Window, px,
+    AnyElement, App, Div, Entity, FontWeight, IntoElement, ParentElement as _, Pixels, Point,
+    RenderOnce, SharedString, Styled as _, ViewElement, Window, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
+use sage_core::artifacts::{ArtifactAnnotation, SpatialAnchor};
 
 use self::code::CodeViewer;
 use self::csv::CsvViewer;
@@ -42,6 +48,7 @@ pub use html_thumb_cache::{
     MAX_HTML_THUMB_TOTAL_BYTES,
 };
 pub use media_av::validate_safe_media_url;
+pub(crate) use media_load::load_media_image_raw;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ArtifactViewerKind {
@@ -72,6 +79,28 @@ impl ArtifactViewerKind {
     }
 }
 
+#[derive(Clone)]
+pub(crate) struct MediaGalleryItem {
+    pub id: String,
+    pub title: String,
+    pub lang: String,
+    pub content: String,
+    pub selected: bool,
+}
+
+pub(crate) type SpatialCreateCb = Rc<dyn Fn(SpatialAnchor, Point<Pixels>, &mut Window, &mut App)>;
+pub(crate) type MediaIdActionCb = Rc<dyn Fn(String, &mut Window, &mut App)>;
+
+#[derive(Clone)]
+pub(crate) struct MediaArtifactContext {
+    pub artifact_id: String,
+    pub spatial_notes: Vec<ArtifactAnnotation>,
+    pub gallery_items: Vec<MediaGalleryItem>,
+    pub on_spatial_create: SpatialCreateCb,
+    pub on_spatial_focus: MediaIdActionCb,
+    pub on_select_gallery_artifact: MediaIdActionCb,
+}
+
 pub(crate) struct ArtifactFile {
     pub id: String,
     pub title: String,
@@ -79,13 +108,16 @@ pub(crate) struct ArtifactFile {
     pub language: String,
     pub state: Entity<WorkbenchState>,
     pub palette: SagePalette,
+    pub media_ctx: Option<MediaArtifactContext>,
 }
 
 struct ReleaseViewportRastersOnRender(AnyElement);
 
 impl RenderOnce for ReleaseViewportRastersOnRender {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        release_all_viewport_rasters(cx);
+        if viewport_raster_pool_bytes() > 0 {
+            release_all_viewport_rasters(cx);
+        }
         self.0
     }
 }
@@ -113,11 +145,7 @@ impl ArtifactFile {
                 ViewElement::new(CodeViewer(self)).into_any_element()
             }
         };
-        if viewport_raster_pool_bytes() > 0 {
-            ViewElement::new(ReleaseViewportRastersOnRender(viewer)).into_any_element()
-        } else {
-            viewer
-        }
+        ViewElement::new(ReleaseViewportRastersOnRender(viewer)).into_any_element()
     }
 
     fn badge(&self, text: impl Into<SharedString>) -> Div {

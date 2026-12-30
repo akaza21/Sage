@@ -10,10 +10,45 @@ use super::types::{
     validate_artifact_id, validate_bounded_text, validate_path_segment, validate_single_line_text,
 };
 use sage_core::artifacts::{
-    ArtifactAnnotation, CreateAnnotationInput, MAX_ANNOTATION_ANCHOR_BYTES,
-    MAX_ANNOTATION_COMMENT_BYTES, MAX_ANNOTATION_QUOTE_BYTES, MAX_ANNOTATIONS_PER_ARTIFACT,
-    MAX_SEGMENT_BYTES,
+    ALLOWED_ANNOTATION_ANCHOR_KINDS, ArtifactAnnotation, CreateAnnotationInput,
+    MAX_ANNOTATION_ANCHOR_BYTES, MAX_ANNOTATION_ANCHOR_JSON_BYTES, MAX_ANNOTATION_COMMENT_BYTES,
+    MAX_ANNOTATION_QUOTE_BYTES, MAX_ANNOTATIONS_PER_ARTIFACT, MAX_SEGMENT_BYTES, SpatialAnchor,
 };
+
+fn validate_anchor_meta(
+    kind: Option<&str>,
+    json: Option<&str>,
+) -> AppResult<(String, Option<String>)> {
+    let kind = kind
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("text")
+        .to_ascii_lowercase();
+    if !ALLOWED_ANNOTATION_ANCHOR_KINDS.contains(&kind.as_str()) {
+        return Err(AppError::InvalidRequest(format!(
+            "unsupported annotation anchor_kind '{kind}'"
+        )));
+    }
+    let json = match json.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => {
+            if raw.len() > MAX_ANNOTATION_ANCHOR_JSON_BYTES || raw.contains('\0') {
+                return Err(AppError::InvalidRequest(format!(
+                    "anchor_json exceeds {MAX_ANNOTATION_ANCHOR_JSON_BYTES} bytes or contains NUL"
+                )));
+            }
+            Some(raw.to_owned())
+        }
+        None => None,
+    };
+    if matches!(kind.as_str(), "pin" | "rect")
+        && SpatialAnchor::parse(&kind, json.as_deref()).is_none()
+    {
+        return Err(AppError::InvalidRequest(
+            "spatial pin/rect annotation requires valid normalized anchor_json".into(),
+        ));
+    }
+    Ok((kind, json))
+}
 
 pub(super) fn create_annotation(
     connection: &mut Connection,
@@ -26,6 +61,8 @@ pub(super) fn create_annotation(
     let quote = validate_bounded_text("quote", &input.quote, MAX_ANNOTATION_QUOTE_BYTES, false)?;
     let anchor =
         validate_single_line_text("anchor", &input.anchor, MAX_ANNOTATION_ANCHOR_BYTES, true)?;
+    let (anchor_kind, anchor_json) =
+        validate_anchor_meta(input.anchor_kind.as_deref(), input.anchor_json.as_deref())?;
     let comment = validate_bounded_text(
         "comment",
         &input.comment,
@@ -66,8 +103,8 @@ pub(super) fn create_annotation(
 
     tx.run(
         "INSERT INTO artifact_annotations
-         (id, project_id, chat_id, artifact_id, version, quote, anchor, comment, resolved, created_at, resolved_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9, NULL)",
+         (id, project_id, chat_id, artifact_id, version, quote, anchor, anchor_kind, anchor_json, comment, resolved, created_at, resolved_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0, ?11, NULL)",
         params![
             &input.id,
             &input.project_id,
@@ -76,6 +113,8 @@ pub(super) fn create_annotation(
             version,
             &quote,
             &anchor,
+            &anchor_kind,
+            anchor_json.as_deref(),
             &comment,
             input.now_ms
         ],
@@ -90,6 +129,8 @@ pub(super) fn create_annotation(
         version,
         quote,
         anchor,
+        anchor_kind,
+        anchor_json,
         comment,
         resolved: false,
         created_at: input.now_ms,
@@ -178,7 +219,7 @@ pub(super) fn list_annotations(
     validate_path_segment("chat_id", chat_id, MAX_SEGMENT_BYTES)?;
     validate_artifact_id(artifact_id)?;
     connection.rows(
-        "SELECT id, version, quote, anchor, comment, resolved, created_at, resolved_at
+        "SELECT id, version, quote, anchor, anchor_kind, anchor_json, comment, resolved, created_at, resolved_at
              FROM artifact_annotations
              WHERE project_id = ?1 AND chat_id = ?2 AND artifact_id = ?3
              ORDER BY resolved ASC, created_at ASC, rowid ASC
@@ -198,10 +239,12 @@ pub(super) fn list_annotations(
                 version: row.get(1)?,
                 quote: row.get(2)?,
                 anchor: row.get(3)?,
-                comment: row.get(4)?,
-                resolved: row.get::<_, i64>(5)? != 0,
-                created_at: row.get(6)?,
-                resolved_at: row.get(7)?,
+                anchor_kind: row.get(4)?,
+                anchor_json: row.get(5)?,
+                comment: row.get(6)?,
+                resolved: row.get::<_, i64>(7)? != 0,
+                created_at: row.get(8)?,
+                resolved_at: row.get(9)?,
             })
         },
     )

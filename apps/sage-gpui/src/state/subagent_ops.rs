@@ -299,7 +299,7 @@ impl WorkbenchState {
                     .spawn(async move {
                         rt.load_chat_page(&project_id, &child_chat_id).map(|page| {
                             let mut cache = ChatViewModelCache::new();
-                            let vm = Arc::new(cache.apply_page(&page).clone());
+                            let vm = cache.apply_page_shared(&page);
                             (Arc::new(page), vm)
                         })
                     })

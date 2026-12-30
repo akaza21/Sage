@@ -73,6 +73,23 @@ pub struct PatchArtifactArgs {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub struct PublishFileArtifactArgs {
+    #[serde(alias = "id", alias = "artifactId")]
+    pub artifact_id: String,
+    #[serde(alias = "workspacePath", alias = "path")]
+    pub workspace_path: String,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub open: Option<bool>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub struct ReadArtifactArgs {
     #[serde(alias = "id", alias = "artifactId")]
     pub artifact_id: String,
@@ -106,6 +123,10 @@ pub trait ArtifactsMcpPort: Send + Sync + 'static {
     fn update_artifact(&self, args: UpdateArtifactArgs)
     -> Result<SavedArtifact, ArtifactToolError>;
     fn patch_artifact(&self, args: PatchArtifactArgs) -> Result<SavedArtifact, ArtifactToolError>;
+    fn publish_file_artifact(
+        &self,
+        args: PublishFileArtifactArgs,
+    ) -> Result<SavedArtifact, ArtifactToolError>;
     fn write_refused(&self) {}
     fn list_artifacts(&self) -> Result<Vec<ArtifactSummary>, ArtifactToolError>;
     fn read_artifact(&self, args: ReadArtifactArgs) -> Result<ArtifactRecord, ArtifactToolError>;
@@ -166,6 +187,7 @@ pub(super) fn call_artifact_tool(
         "sage_create_artifact" => decode_tool(args, |a| port.create_artifact(a)),
         "sage_update_artifact" => decode_tool(args, |a| port.update_artifact(a)),
         "sage_patch_artifact" => decode_tool(args, |a| port.patch_artifact(a)),
+        "sage_publish_file_artifact" => decode_tool(args, |a| port.publish_file_artifact(a)),
         "sage_list_artifacts" => decode_tool(args, |_: EmptyArtifactArgs| {
             port.list_artifacts()
                 .map(|artifacts| json!({ "artifacts": artifacts }))

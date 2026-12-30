@@ -32,7 +32,9 @@ pub use self::preview::{ArtifactCardPreview, extract_artifact_preview};
 use self::preview_view::render_card_preview;
 use super::ChatPane;
 use super::turn_ctx::TurnRenderCtx;
-use crate::agent::artifact_surface::{artifact_kind_icon, hash_artifact_text};
+use crate::agent::artifact_surface::{
+    ArtifactDragPayload, artifact_kind_icon, hash_artifact_text, new_artifact_drag_ghost,
+};
 use crate::mermaid::viewers::html_thumb_cache::HtmlThumbKey;
 use crate::runtime::BackendRuntime;
 use crate::state::PendingArtifactFocus;
@@ -325,9 +327,20 @@ fn render_card(item_id: &str, model: &ArtifactCardModel, ctx: &TurnRenderCtx<'_>
             let state = ctx.pane_ref.state.clone();
             let chat = ctx.chat_id.filter(|_| !ctx.read_only).map(str::to_owned);
             let focus = PendingArtifactFocus::Id(id.to_owned());
+            let drag = ArtifactDragPayload {
+                artifact_id: id.to_owned(),
+                title: model.title.clone(),
+                kind: model.kind.to_owned(),
+                lang: model.language.clone().unwrap_or_default(),
+                image: None,
+            };
+            let drag_palette = *palette;
             card.labeled(format!("Open artifact {}", model.title))
                 .cursor_pointer()
                 .hover(move |card| card.bg(hover).border_color(hover_border))
+                .on_drag(drag, move |payload, _, _, cx| {
+                    new_artifact_drag_ghost(payload, drag_palette, cx)
+                })
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     let focus = Some(focus.clone());

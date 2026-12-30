@@ -3,11 +3,9 @@
 use std::path::PathBuf;
 
 use sage_acp_protocol::access_mode::SessionAccessMode;
-use sage_acp_store::AcpChatPage;
 use sage_domain::resource::ResourceRef;
 use sage_git::diff::GitDiffScope;
 use sage_host_protocol::id::{HostScoped, RemotePath};
-use sage_ui_model::{ChatViewModel, ChatViewModelCache};
 use sage_workbench_store::{CommittedChange, EditorPlace};
 
 use crate::mermaid::{CachedDiagram, DiagramId, ViewportKey};
@@ -365,13 +363,6 @@ impl ActiveOverlay {
             Self::Onboarding | Self::ConfirmQuit | Self::RemoteFolderPicker
         )
     }
-}
-
-/// Cached ACP projection + `sage-ui-model` view-model for a visible chat (bounded to visible panes).
-pub struct LoadedChat {
-    pub page: AcpChatPage,
-    pub cache: ChatViewModelCache,
-    pub view: ChatViewModel,
 }
 
 /// Queued transcript jump from Artifacts `"Jump to message"` (`AR1`/`L5`).

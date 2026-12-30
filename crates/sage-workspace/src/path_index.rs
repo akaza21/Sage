@@ -107,7 +107,18 @@ pub fn focus_project(project_id: &str) {
 }
 
 pub fn evict_if_idle(now: Instant) -> usize {
-    evict_if_idle_after(now, DEFAULT_IDLE_EVICT_AFTER)
+    evict_if_idle_with_pressure(now, false)
+}
+
+/// Evicts idle workspace path indexes, tightening the idle threshold from
+/// 180s to 30s while the host is under sustained memory pressure.
+pub fn evict_if_idle_with_pressure(now: Instant, under_memory_pressure: bool) -> usize {
+    let max_idle = if under_memory_pressure {
+        cache::PRESSURE_IDLE_EVICT_AFTER
+    } else {
+        DEFAULT_IDLE_EVICT_AFTER
+    };
+    evict_if_idle_after(now, max_idle)
 }
 
 pub fn evict_if_idle_after(now: Instant, max_idle: Duration) -> usize {

@@ -1,5 +1,7 @@
 use gpui::{App, Entity};
-use sage_core::artifacts::{ArtifactAnnotation, CreateAnnotationInput, format_anchor_badge};
+use sage_core::artifacts::{
+    ArtifactAnnotation, CreateAnnotationInput, SpatialAnchor, format_anchor_badge,
+};
 use sage_core::text::counted;
 
 use crate::state::citation_format::{sanitize_multiline_bounded, sanitize_single_line_bounded};
@@ -45,6 +47,14 @@ impl AnnotationStore {
         note.anchor = sanitize_single_line_bounded(&note.anchor, MAX_ANCHOR_BYTES);
         self.last_number = self.last_number.saturating_add(1);
         note.id = format!("ann-{}", self.last_number);
+        let anchor_kind = note
+            .anchor_kind
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("text")
+            .to_owned();
+        note.anchor_kind = Some(anchor_kind.clone());
         let kept = note.clone();
         self.notes.push(ArtifactAnnotation {
             id: kept.id,
@@ -54,6 +64,8 @@ impl AnnotationStore {
             version: kept.version.unwrap_or(1),
             quote: kept.quote,
             anchor: kept.anchor,
+            anchor_kind,
+            anchor_json: kept.anchor_json,
             comment: kept.comment,
             resolved: false,
             created_at: kept.now_ms,
@@ -152,12 +164,14 @@ pub fn compose_annotations_feedback(
     for (idx, note) in open.into_iter().enumerate() {
         let badge = format_anchor_badge(&note.anchor);
         let (anchor, version) = (badge.trim(), format!("v{}", note.version));
+        let spatial = SpatialAnchor::parse(&note.anchor_kind, note.anchor_json.as_deref());
+        let spatial_label = spatial.map(|s| format!("{} {}", s.kind_str(), s.format_label()));
         let names_version = anchor
             .split(|c: char| !c.is_ascii_alphanumeric())
             .any(|w| w == version);
         let place = [
             (!names_version).then_some(version),
-            (!anchor.is_empty()).then(|| anchor.to_owned()),
+            spatial_label.or_else(|| (!anchor.is_empty()).then(|| anchor.to_owned())),
             artifact_id.map(|_| format!("id={}", note.id)),
         ];
         let place = place.into_iter().flatten().collect::<Vec<_>>().join(" · ");

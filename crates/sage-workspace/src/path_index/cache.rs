@@ -13,6 +13,7 @@ use super::arena::PathArena;
 pub const MAX_CACHED_INDEX_PROJECTS: usize = 6;
 pub const MAX_CACHED_INDEX_BYTES: usize = 64 * 1024 * 1024;
 pub(super) const DEFAULT_IDLE_EVICT_AFTER: Duration = Duration::from_secs(180);
+pub(super) const PRESSURE_IDLE_EVICT_AFTER: Duration = Duration::from_secs(30);
 pub(super) const UNWATCHED_TTL: Duration = Duration::from_secs(2);
 const MAX_FORGOTTEN_PROJECTS: usize = 32;
 

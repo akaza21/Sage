@@ -1,4 +1,5 @@
 mod annotations;
+mod blobs;
 mod queries;
 mod read;
 mod schema;
@@ -7,6 +8,7 @@ mod tests;
 mod types;
 
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
 };
@@ -14,16 +16,18 @@ use std::{
 use rusqlite::Connection;
 use sage_core::error::{AppError, AppResult};
 
+pub use self::blobs::BlobReadChunk;
 use crate::error::SqliteResultExt;
 pub use sage_core::artifacts::{
-    ArtifactAnnotation, ArtifactKind, ArtifactRecord, ArtifactSummary, ArtifactVersionSummary,
-    CreateAnnotationInput, CreateArtifactInput, UpdateArtifactInput,
+    ArtifactAnnotation, ArtifactKind, ArtifactMediaManifest, ArtifactRecord, ArtifactSummary,
+    ArtifactVersionSummary, CreateAnnotationInput, CreateArtifactInput, UpdateArtifactInput,
 };
 
 #[derive(Debug, Clone)]
 pub struct ArtifactStore {
     connection: Arc<Mutex<Connection>>,
     files_root: Option<Arc<PathBuf>>,
+    in_memory_blobs: Arc<Mutex<HashMap<String, Vec<u8>>>>,
 }
 
 impl ArtifactStore {
@@ -47,6 +51,7 @@ impl ArtifactStore {
         Ok(Self {
             connection: Arc::new(Mutex::new(connection)),
             files_root: Some(Arc::new(files_root)),
+            in_memory_blobs: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 
@@ -56,7 +61,37 @@ impl ArtifactStore {
         Ok(Self {
             connection: Arc::new(Mutex::new(connection)),
             files_root: None,
+            in_memory_blobs: Arc::new(Mutex::new(HashMap::new())),
         })
+    }
+
+    pub fn store_media_blob(
+        &self,
+        bytes: &[u8],
+        ext_hint: Option<&str>,
+    ) -> AppResult<ArtifactMediaManifest> {
+        blobs::store_media_blob(self.files_root(), &self.in_memory_blobs, bytes, ext_hint)
+    }
+
+    pub fn read_media_blob(
+        &self,
+        sha256: &str,
+        ext: &str,
+        offset: u64,
+        max_bytes: usize,
+    ) -> AppResult<BlobReadChunk> {
+        blobs::read_media_blob(
+            self.files_root(),
+            &self.in_memory_blobs,
+            sha256,
+            ext,
+            offset,
+            max_bytes,
+        )
+    }
+
+    pub fn resolve_media_blob_path(&self, sha256: &str, ext: &str) -> AppResult<Option<PathBuf>> {
+        blobs::resolve_media_blob_path(self.files_root(), sha256, ext)
     }
 
     pub fn files_root(&self) -> Option<&Path> {
@@ -66,6 +101,38 @@ impl ArtifactStore {
     pub fn create_artifact(&self, input: &CreateArtifactInput) -> AppResult<ArtifactRecord> {
         let mut connection = self.lock()?;
         let mut record = queries::create_artifact(&mut connection, input)?;
+        drop(connection);
+        self.mirror_and_attach_path(&mut record)?;
+        Ok(record)
+    }
+
+    pub fn create_media_artifact(
+        &self,
+        input: &CreateArtifactInput,
+        bytes: &[u8],
+        ext_hint: Option<&str>,
+    ) -> AppResult<ArtifactRecord> {
+        let mut connection = self.lock()?;
+        let manifest =
+            blobs::store_media_blob(self.files_root(), &self.in_memory_blobs, bytes, ext_hint)?;
+        let mut media_input = input.clone();
+        media_input.content = manifest.to_json_string()?;
+        let mut record = match queries::create_artifact(&mut connection, &media_input) {
+            Ok(record) => record,
+            Err(err) => {
+                if let (Some(sha), Some(ext)) =
+                    (manifest.sha256.as_deref(), manifest.ext.as_deref())
+                {
+                    let _ = blobs::prune_unreferenced_blobs(
+                        &connection,
+                        self.files_root.as_deref().map(PathBuf::as_path),
+                        &self.in_memory_blobs,
+                        &[(sha.to_owned(), ext.to_owned())],
+                    );
+                }
+                return Err(err);
+            }
+        };
         drop(connection);
         self.mirror_and_attach_path(&mut record)?;
         Ok(record)
@@ -178,7 +245,14 @@ impl ArtifactStore {
 
     pub fn purge_chat(&self, project_id: &str, chat_id: &str) -> AppResult<usize> {
         let connection = self.lock()?;
+        let blob_keys = blobs::collect_chat_blob_keys(&connection, project_id, chat_id)?;
         let deleted = queries::purge_chat(&connection, project_id, chat_id)?;
+        blobs::prune_unreferenced_blobs(
+            &connection,
+            self.files_root.as_deref().map(PathBuf::as_path),
+            &self.in_memory_blobs,
+            &blob_keys,
+        )?;
         drop(connection);
         if let Some(root) = &self.files_root {
             schema::remove_chat_mirror_dir(root, project_id, chat_id)?;

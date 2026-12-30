@@ -237,10 +237,11 @@ async fn contract_idle_ttl_and_editor_leave_shutdown() {
 
     c.0.set_shown_workspaces(std::slice::from_ref(&ws1));
     c.open(&ws1, &f1, Mode::Auto, false).await;
+    assert_eq!(c.0.reap_idle_servers_with_pressure(true).await, 0);
     let pid2 = c.pid0().await;
     c.0.set_editor_active(false);
     tokio::time::sleep(Duration::from_millis(90)).await;
-    assert_eq!(c.0.reap_idle_servers().await, 1);
+    assert_eq!(c.0.reap_idle_servers_with_pressure(true).await, 1);
     wait_pid_dead(pid2);
     c.finish().await;
 }

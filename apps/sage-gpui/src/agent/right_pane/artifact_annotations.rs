@@ -4,9 +4,7 @@ use std::rc::Rc;
 
 use gpui::{AnyElement, App, AppContext as _, Bounds, Context, Entity, Pixels, Task, Window};
 use gpui_component::input::InputState;
-use sage_core::artifacts::{
-    ArtifactAnnotation, CreateAnnotationInput, format_node_anchor, parse_structured_anchor,
-};
+use sage_core::artifacts::{ArtifactAnnotation, CreateAnnotationInput, parse_structured_anchor};
 use sage_core::time::now_millis;
 use sage_domain::chat::WorkbenchWindowMode;
 
@@ -19,7 +17,6 @@ use crate::agent::chat_pane::selectable_md::{
     ActiveSelectionScope, AnnotationMark, SelectionCapture, SelectionScope,
     format_selection_anchor, occurrence_from_anchor,
 };
-use crate::mermaid::DiagramNodeAnnotate;
 use crate::state::{CitationSource, ComposerCitationMeta, DRAFT_CHAT_KEY, RightPaneLens};
 use crate::theme::SagePalette;
 
@@ -276,12 +273,13 @@ impl AgentRightPane {
             art,
             active_version,
             (capture.selected_text, anchor_label, place_key, pos),
+            None,
             window,
             cx,
         );
     }
 
-    fn open_comment_composer(
+    pub(super) fn open_comment_composer(
         &mut self,
         art: &ChatArtifact,
         active_version: u32,
@@ -291,6 +289,7 @@ impl AgentRightPane {
             String,
             (f32, f32),
         ),
+        spatial_meta: Option<(String, String)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -329,14 +328,16 @@ impl AgentRightPane {
         let callbacks = AnnotationComposerCallbacks {
             on_save: Rc::new(move |anchor, comment, _, cx| {
                 let key = save_key.clone();
+                let meta = spatial_meta.clone();
                 saving
                     .update(cx, |pane, cx| {
-                        pane.save_artifact_comment(
+                        pane.save_artifact_comment_with_meta(
                             anchor,
                             comment,
                             active_version,
                             from_db,
                             key,
+                            meta,
                             cx,
                         )
                     })
@@ -361,13 +362,14 @@ impl AgentRightPane {
         cx.notify();
     }
 
-    fn save_artifact_comment(
+    fn save_artifact_comment_with_meta(
         &mut self,
         anchor: TextSelectionAnchor,
         comment: String,
         version: u32,
         from_db: bool,
         key: ComposerKey,
+        spatial_meta: Option<(String, String)>,
         cx: &mut Context<Self>,
     ) -> bool {
         if !self.can_enqueue_annotation_db_op(from_db, cx) {
@@ -377,6 +379,10 @@ impl AgentRightPane {
             .active_db_context(cx)
             .map(|(project, chat, _)| (project, chat))
             .unwrap_or_default();
+        let (anchor_kind, anchor_json) = match spatial_meta {
+            Some((k, j)) => (Some(k), Some(j)),
+            None => (None, None),
+        };
         let note = CreateAnnotationInput {
             id: String::new(),
             project_id,
@@ -385,6 +391,8 @@ impl AgentRightPane {
             version: Some(i64::from(version.max(1))),
             quote: anchor.quote,
             anchor: anchor.anchor_label,
+            anchor_kind,
+            anchor_json,
             comment,
             now_ms: now_millis(),
         };
@@ -401,29 +409,5 @@ impl AgentRightPane {
         }
         cx.notify();
         true
-    }
-
-    pub(super) fn open_diagram_node_comment(
-        &mut self,
-        hit: DiagramNodeAnnotate,
-        art: &ChatArtifact,
-        active_version: u32,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let pos = point_in_pane(hit.position, self.artifact_annotations.preview_bounds.get());
-        let quote = if hit.label.trim().is_empty() {
-            hit.node_id.clone()
-        } else {
-            hit.label
-        };
-        let anchor_label = format_node_anchor(&hit.node_id);
-        self.open_comment_composer(
-            art,
-            active_version,
-            (quote, anchor_label.clone(), anchor_label, pos),
-            window,
-            cx,
-        );
     }
 }
