@@ -294,10 +294,17 @@ impl ArtifactsMcpPort for StoreArtifactsPort {
             &roots,
             args,
         )?;
-        let record = self
-            .store
-            .create_artifact(&input)
-            .map_err(map_store_error)?;
+        let record = self.store.create_artifact(&input).map_err(|err| {
+            if matches!(
+                input.kind,
+                ArtifactKind::Image | ArtifactKind::Audio | ArtifactKind::Video
+            ) && let Some(m) = sage_core::artifacts::ArtifactMediaManifest::parse(&input.content)
+                && let (Some(sha), Some(ext)) = (m.sha256.as_deref(), m.ext.as_deref())
+            {
+                let _ = self.store.prune_unreferenced_blob(sha, ext);
+            }
+            map_store_error(err)
+        })?;
         self.notify(ArtifactChange::Saved {
             artifact_id: record.summary.id.clone(),
             version: record.summary.version,

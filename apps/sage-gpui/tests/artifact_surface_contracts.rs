@@ -1604,3 +1604,75 @@ fn image_viewer_handles_menus_spatial_comments_workspace_reload_and_drop(cx: &mu
         })
     });
 }
+
+#[gpui::test]
+fn projectless_chat_drags_saved_image_from_list_and_canvas(cx: &mut TestAppContext) {
+    let saved = ProjectWithChat::new();
+    let (state, vcx) = open_artifacts_pane(cx, saved.runtime.clone(), &saved);
+    state.update(vcx, |s, cx| s.create_private_chat(cx));
+    settle(vcx);
+    let (priv_pid, priv_chat) = state.read_with(vcx, |s, _| {
+        assert!(s.is_active_project_private());
+        (
+            s.active_project.as_ref().unwrap().id.clone(),
+            s.active_chat_id.clone().unwrap(),
+        )
+    });
+    let store = sage_db::artifacts::ArtifactStore::open_in_directory(&saved.folder.join("profile"))
+        .unwrap();
+    for (id, w, h) in [("priv-a", 160, 120), ("priv-b", 120, 160)] {
+        let png = solid_png(w, h);
+        let manifest = store.store_media_blob(&png, Some("png")).unwrap();
+        saved
+            .runtime
+            .upsert_chat_artifact(&sage_core::artifacts::CreateArtifactInput {
+                id: id.into(),
+                project_id: priv_pid.clone(),
+                chat_id: priv_chat.clone(),
+                turn_id: None,
+                title: id.into(),
+                kind: ArtifactKind::Image,
+                language: None,
+                summary: id.into(),
+                content: manifest.to_json_string().unwrap(),
+                actionable: false,
+                now_ms: 1000,
+            })
+            .unwrap();
+    }
+    state.update(vcx, |s, cx| {
+        s.sync_overview_db_artifacts_async(cx);
+    });
+    settle(vcx);
+    wait_for(vcx, "private artifact tabs shown", |vcx| {
+        shown(vcx, "rp-art-pick-priv-a") && shown(vcx, "rp-art-pick-priv-b")
+    });
+    let drop_target = vcx.debug_bounds("comp-pill-drop-primary").unwrap().center();
+    let pick_a = vcx.debug_bounds("rp-art-pick-priv-a").unwrap().center();
+    drag_between(vcx, pick_a, drop_target);
+    wait_for(vcx, "projectless list drag attaches image", |vcx| {
+        state.read_with(vcx, |s, _| s.attachments_for(&priv_chat).len() == 1)
+    });
+
+    open_artifact(vcx, &state, "priv-a");
+    wait_for(vcx, "private image decoded", |vcx| {
+        shown(vcx, "rp-art-v-priv-a-img")
+    });
+    click(vcx, "rp-art-v-priv-a-view-canvas");
+    wait_for(vcx, "canvas tile shown", |vcx| {
+        shown(vcx, "rp-art-v-priv-a-canvas-tile-1")
+    });
+    let tile_b = vcx
+        .debug_bounds("rp-art-v-priv-a-canvas-tile-1")
+        .unwrap()
+        .center();
+    drag_between(vcx, tile_b, drop_target);
+    wait_for(vcx, "canvas drag attaches second image", |vcx| {
+        state.read_with(vcx, |s, _| s.attachments_for(&priv_chat).len() == 2)
+    });
+    state.read_with(vcx, |s, _| {
+        let chips = s.context_chips_for(&priv_chat);
+        assert!(chips.iter().any(|c| c.payload.contains("id=\"priv-a\"")));
+        assert!(chips.iter().any(|c| c.payload.contains("id=\"priv-b\"")));
+    });
+}

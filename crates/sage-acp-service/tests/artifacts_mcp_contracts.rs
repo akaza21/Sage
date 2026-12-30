@@ -571,6 +571,15 @@ fn publish_file_artifact_ingests_binary_blobs_and_blocks_escapes_and_unsafe_svg(
         json!({ "artifact_id": "wrong-kind", "workspace_path": "chart2.png", "kind": "markdown" }),
     );
     assert_eq!(mismatch["isError"], true, "{mismatch}");
+    let refused_after_store = direct_call(
+        &server,
+        "sage_publish_file_artifact",
+        json!({ "artifact_id": "q4-report", "workspace_path": "chart2.png" }),
+    );
+    assert_eq!(
+        refused_after_store["isError"], true,
+        "{refused_after_store}"
+    );
     let blob_count = std::fs::read_dir(dir.join("artifacts").join("blobs"))
         .unwrap()
         .count();

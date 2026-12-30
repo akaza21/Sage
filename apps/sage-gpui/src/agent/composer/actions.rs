@@ -143,7 +143,7 @@ impl ComposerView {
         if is_image {
             let lookup = drag.image.is_none().then(|| {
                 let s = self.state.read(cx);
-                let pid = slot_project(s, self.slot).map(|p| p.id.clone())?;
+                let pid = s.active_project.as_ref().map(|p| p.id.clone())?;
                 let art = s
                     .active_chat_artifact_catalog()
                     .into_iter()

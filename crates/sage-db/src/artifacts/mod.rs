@@ -94,6 +94,16 @@ impl ArtifactStore {
         blobs::resolve_media_blob_path(self.files_root(), sha256, ext)
     }
 
+    pub fn prune_unreferenced_blob(&self, sha256: &str, ext: &str) -> AppResult<()> {
+        let connection = self.lock()?;
+        blobs::prune_unreferenced_blobs(
+            &connection,
+            self.files_root.as_deref().map(PathBuf::as_path),
+            &self.in_memory_blobs,
+            &[(sha256.to_owned(), ext.to_owned())],
+        )
+    }
+
     pub fn files_root(&self) -> Option<&Path> {
         self.files_root.as_deref().map(PathBuf::as_path)
     }
