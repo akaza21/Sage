@@ -109,7 +109,9 @@ struct ReleaseViewportRastersOnRender(AnyElement);
 
 impl RenderOnce for ReleaseViewportRastersOnRender {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        release_all_viewport_rasters(cx);
+        if viewport_raster_pool_bytes() > 0 {
+            release_all_viewport_rasters(cx);
+        }
         self.0
     }
 }
@@ -137,11 +139,7 @@ impl ArtifactFile {
                 ViewElement::new(CodeViewer(self)).into_any_element()
             }
         };
-        if viewport_raster_pool_bytes() > 0 {
-            ViewElement::new(ReleaseViewportRastersOnRender(viewer)).into_any_element()
-        } else {
-            viewer
-        }
+        ViewElement::new(ReleaseViewportRastersOnRender(viewer)).into_any_element()
     }
 
     fn badge(&self, text: impl Into<SharedString>) -> Div {
