@@ -212,3 +212,52 @@ fn terminals_open_past_previous_limits_across_projects() {
             .any(|slot| slot.tab_id == 8 && slot.phase == TabPhase::Ended)
     );
 }
+
+#[gpui::test]
+fn auto_start_stops_at_eight_while_manual_open_stays_uncapped(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(gpui_component::init);
+    let base = TestTempDir::new("sage-dock-auto-cap");
+    let rt = BackendRuntime::open_in(base.join("profile")).unwrap();
+    let [a, b] = ["a", "b"].map(|d| {
+        fs::create_dir_all(base.join(d)).unwrap();
+        rt.create_project(&base.join(d)).unwrap().project.unwrap()
+    });
+    let projects = rt.bootstrap().unwrap().projects;
+    let state = cx.new(|_| {
+        let mut s = WorkbenchState::new(rt.clone());
+        (s.projects, s.active_project, s.window_mode) = (projects, Some(a.clone()), Editor);
+        s.terminal_open = true;
+        s
+    });
+    let dock_ref = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let dock_slot = std::rc::Rc::clone(&dock_ref);
+    let window_state = state.clone();
+    let window = cx.add_window(move |w, cx| {
+        let dock = cx.new(|cx| TerminalDock::new(window_state, w, cx));
+        *dock_slot.borrow_mut() = Some(dock.clone());
+        gpui_component::Root::new(dock, w, cx)
+    });
+    let vcx = &mut VisualTestContext::from_window(window.into(), cx);
+    let dock = dock_ref.borrow().clone().unwrap();
+    wait_until(vcx, "initial auto-started shell", |_| {
+        rt.engine().terminals().active_session_count().unwrap() == 1
+    });
+    for _ in 0..7 {
+        dock.update(vcx, |dock, cx| dock.open_tab(cx));
+    }
+    wait_until(vcx, "8 open terminals", |_| {
+        rt.engine().terminals().active_session_count().unwrap() == 8
+    });
+    state.update(vcx, |s, cx| {
+        s.active_project = Some(b);
+        cx.notify();
+    });
+    settle(vcx);
+    assert_eq!(rt.engine().terminals().active_session_count().unwrap(), 8);
+    dock.update(vcx, |dock, cx| dock.open_tab(cx));
+    wait_until(vcx, "manual open exceeds 8", |_| {
+        rt.engine().terminals().active_session_count().unwrap() == 9
+    });
+    let _ = rt.engine().terminals().shutdown();
+}

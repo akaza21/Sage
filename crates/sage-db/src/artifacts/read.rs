@@ -12,7 +12,6 @@ use sage_core::artifacts::{
 };
 
 pub(super) const MAX_SEARCH_ARTIFACTS: usize = 50;
-const MAX_SEARCH_LIVE_SCAN: usize = 500;
 
 fn map_summary_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ArtifactSummary> {
     let kind_str: String = row.get(5)?;
@@ -61,47 +60,54 @@ pub(super) fn search_artifacts_filtered(
         )
         .db()?;
     let rows = stmt.query_map([], map_summary_row).db()?;
-    let mut matches: Vec<(bool, ArtifactSummary)> = Vec::new();
-    let mut live_seen = 0usize;
+    let mut title_hits: Vec<ArtifactSummary> = Vec::new();
+    let mut other_hits: Vec<ArtifactSummary> = Vec::new();
     for row in rows {
         let item = row.db()?;
         if !keep(&item.project_id, &item.chat_id) {
             continue;
         }
-        live_seen += 1;
         if needle.is_empty() {
-            matches.push((true, item));
-            if matches.len() >= cap {
+            title_hits.push(item);
+            if title_hits.len() >= cap {
                 break;
             }
             continue;
         }
-        let title_hit = item.title.to_lowercase().contains(&needle);
-        let other_hit = title_hit
-            || item.kind.as_str().contains(&needle)
-            || item.summary.to_lowercase().contains(&needle)
-            || item.id.to_lowercase().contains(&needle)
-            || item
-                .language
-                .as_deref()
-                .is_some_and(|lang| lang.to_lowercase().contains(&needle));
-        if other_hit {
-            matches.push((title_hit, item));
+        if item.title.to_lowercase().contains(&needle) {
+            title_hits.push(item);
+            if title_hits.len() >= cap {
+                break;
+            }
+            continue;
         }
-        if live_seen >= MAX_SEARCH_LIVE_SCAN {
-            break;
+        if other_hits.len() < cap {
+            let matched = item.kind.as_str().contains(&needle)
+                || item.summary.to_lowercase().contains(&needle)
+                || item.id.to_lowercase().contains(&needle)
+                || item
+                    .language
+                    .as_deref()
+                    .is_some_and(|lang| lang.to_lowercase().contains(&needle));
+            if matched {
+                other_hits.push(item);
+            }
         }
     }
     if !needle.is_empty() {
-        matches.sort_by(|(a_title, a), (b_title, b)| {
-            b_title
-                .cmp(a_title)
-                .then_with(|| b.updated_at.cmp(&a.updated_at))
-                .then_with(|| a.id.cmp(&b.id))
-        });
-        matches.truncate(cap);
+        let sort_hits = |hits: &mut Vec<ArtifactSummary>| {
+            hits.sort_by(|a, b| {
+                b.updated_at
+                    .cmp(&a.updated_at)
+                    .then_with(|| a.id.cmp(&b.id))
+            });
+        };
+        sort_hits(&mut title_hits);
+        sort_hits(&mut other_hits);
+        let remaining = cap.saturating_sub(title_hits.len());
+        title_hits.extend(other_hits.into_iter().take(remaining));
     }
-    Ok(matches.into_iter().map(|(_, item)| item).collect())
+    Ok(title_hits)
 }
 
 pub(super) fn list_artifacts(

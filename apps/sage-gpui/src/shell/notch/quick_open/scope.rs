@@ -74,9 +74,14 @@ pub(super) fn open_artifact(
     artifact_id: String,
     cx: &mut gpui::Context<WorkbenchState>,
 ) {
-    if !state.open_chat_of_host(host_id, project_id, chat_id.clone(), cx)
-        || state.active_chat_id.as_deref() != Some(chat_id.as_str())
-    {
+    if !state.open_chat_of_host(host_id, project_id, chat_id.clone(), cx) {
+        return;
+    }
+    if state.active_chat_id.as_deref() != Some(chat_id.as_str()) {
+        state.select_chat(chat_id.clone(), cx);
+    }
+    if state.active_chat_id.as_deref() != Some(chat_id.as_str()) {
+        state.push_toast("Could not open that artifact's chat.", true);
         return;
     }
     state.sync_overview_db_artifacts_async(cx);

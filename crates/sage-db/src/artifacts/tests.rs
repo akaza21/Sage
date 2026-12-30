@@ -366,4 +366,35 @@ fn search_artifacts_matches_fields_unicode_and_follows_chat_move() {
             .join("q4-kpi.json")
             .exists()
     );
+    store
+        .create_artifact(&CreateArtifactInput {
+            id: "needle-old".into(),
+            project_id: "p3".into(),
+            chat_id: "old".into(),
+            title: "Ancient Needle".into(),
+            now_ms: 1,
+            ..plan()
+        })
+        .unwrap();
+    for i in 0..505 {
+        let chat_idx = i / 100;
+        let art_idx = i % 100;
+        store
+            .create_artifact(&CreateArtifactInput {
+                id: format!("fill-{art_idx}"),
+                project_id: "p3".into(),
+                chat_id: format!("fill-chat-{chat_idx}"),
+                title: format!("Filler {i}"),
+                now_ms: 1000 + i as i64,
+                ..plan()
+            })
+            .unwrap();
+    }
+    let found_old = store
+        .search_artifacts_filtered("Ancient Needle", 5, |p, _| p == "p3")
+        .unwrap();
+    assert_eq!(
+        found_old.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
+        vec!["needle-old"]
+    );
 }
