@@ -230,21 +230,17 @@ fn auto_start_stops_at_eight_while_manual_open_stays_uncapped(cx: &mut TestAppCo
         s.terminal_open = true;
         s
     });
-    let dock_ref = std::rc::Rc::new(std::cell::RefCell::new(None));
-    let dock_slot = std::rc::Rc::clone(&dock_ref);
     let window_state = state.clone();
     let window = cx.add_window(move |w, cx| {
         let dock = cx.new(|cx| TerminalDock::new(window_state, w, cx));
-        *dock_slot.borrow_mut() = Some(dock.clone());
         gpui_component::Root::new(dock, w, cx)
     });
     let vcx = &mut VisualTestContext::from_window(window.into(), cx);
-    let dock = dock_ref.borrow().clone().unwrap();
     wait_until(vcx, "initial auto-started shell", |_| {
         rt.engine().terminals().active_session_count().unwrap() == 1
     });
     for _ in 0..7 {
-        dock.update(vcx, |dock, cx| dock.open_tab(cx));
+        click(vcx, "term-new-session");
     }
     wait_until(vcx, "8 open terminals", |_| {
         rt.engine().terminals().active_session_count().unwrap() == 8
@@ -255,7 +251,7 @@ fn auto_start_stops_at_eight_while_manual_open_stays_uncapped(cx: &mut TestAppCo
     });
     settle(vcx);
     assert_eq!(rt.engine().terminals().active_session_count().unwrap(), 8);
-    dock.update(vcx, |dock, cx| dock.open_tab(cx));
+    click(vcx, "term-new-session");
     wait_until(vcx, "manual open exceeds 8", |_| {
         rt.engine().terminals().active_session_count().unwrap() == 9
     });
