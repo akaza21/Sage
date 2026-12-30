@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _, Window, div, px,
-    relative,
+    AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    Styled as _, Window, div, px, relative,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Textarea;
@@ -139,21 +139,6 @@ impl AgentRightPane {
         cx.notify();
     }
 
-    pub(super) fn reset_html_transient_state_for(&mut self, slot: &HtmlSlotKey) {
-        if self.html_ui.spatial_owner.as_ref() != Some(slot) {
-            self.html_ui.spatial_comment_mode = false;
-            self.html_ui.spatial_owner = Some(slot.clone());
-        }
-        if self
-            .html_ui
-            .pending_export
-            .as_ref()
-            .is_some_and(|e| e.artifact_id != slot.artifact_id)
-        {
-            self.html_ui.pending_export = None;
-        }
-    }
-
     pub(super) fn clear_html_transient_state(&mut self) {
         self.html_ui = HtmlTransientState::default();
     }
@@ -265,6 +250,7 @@ pub(super) fn render_av_media_body(
         language: sel.lang.clone(),
         state: pane.state.clone(),
         palette: *p,
+        media_ctx: None,
     };
     render_media_card_with_slot(
         &file,

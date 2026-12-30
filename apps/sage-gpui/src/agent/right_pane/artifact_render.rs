@@ -5,7 +5,7 @@ use gpui::{
     px,
 };
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{IconName, h_flex, v_flex};
+use gpui_component::{IconName, v_flex};
 
 use crate::agent::chat_pane::annotations::{SELECT_TEXT_COMMENT_HINT, comment_card};
 use crate::agent::chat_pane::selectable_md::{
@@ -123,9 +123,20 @@ pub(super) fn render_artifacts(
         pane.media_live = None;
     }
     if is_html && mode == ArtifactViewMode::Preview {
-        pane.reset_html_transient_state_for(&slot_key);
+        if pane.html_ui.spatial_owner.as_ref() != Some(&slot_key) {
+            pane.html_ui.spatial_comment_mode = false;
+            pane.html_ui.spatial_owner = Some(slot_key.clone());
+        }
+        if pane
+            .html_ui
+            .pending_export
+            .as_ref()
+            .is_some_and(|e| e.artifact_id != slot_key.artifact_id)
+        {
+            pane.html_ui.pending_export = None;
+        }
     } else {
-        pane.clear_html_transient_state();
+        pane.html_ui = Default::default();
     }
     let html_target = (is_html && mode == ArtifactViewMode::Preview && !current.trim().is_empty())
         .then(|| HtmlLiveTarget {
