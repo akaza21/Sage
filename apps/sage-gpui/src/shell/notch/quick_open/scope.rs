@@ -74,7 +74,9 @@ pub(super) fn open_artifact(
     artifact_id: String,
     cx: &mut gpui::Context<WorkbenchState>,
 ) {
-    if !state.open_chat_of_host(host_id, project_id, chat_id, cx) {
+    if !state.open_chat_of_host(host_id, project_id, chat_id.clone(), cx)
+        || state.active_chat_id.as_deref() != Some(chat_id.as_str())
+    {
         return;
     }
     state.sync_overview_db_artifacts_async(cx);
@@ -173,7 +175,12 @@ pub(super) fn artifact_search_context(state: &WorkbenchState) -> ArtifactSearchC
     let hosts: Vec<_> = state
         .all_known_hosts()
         .into_iter()
-        .filter(|id| *id == HostId::Local || state.is_host_connected(id))
+        .filter(|id| match id {
+            HostId::Local => true,
+            HostId::Remote(iid) => {
+                state.is_host_connected(id) && state.runtime.remote_host_searches_artifacts(*iid)
+            }
+        })
         .map(|id| (id, state.host_display_name(&id)))
         .collect();
     let mut projects = HashMap::new();

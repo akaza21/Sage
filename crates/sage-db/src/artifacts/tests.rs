@@ -341,6 +341,20 @@ fn search_artifacts_matches_fields_unicode_and_follows_chat_move() {
         by_unicode.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
         vec!["q4-kpi"]
     );
+    store
+        .create_artifact(&CreateArtifactInput {
+            id: "newer-hidden".into(),
+            chat_id: "c2".into(),
+            title: "Hidden".into(),
+            now_ms: 900,
+            ..plan()
+        })
+        .unwrap();
+    let skip_hidden = store
+        .search_artifacts_filtered("", 1, |_, chat| chat != "c2")
+        .unwrap();
+    assert_eq!(skip_hidden.len(), 1);
+    assert_eq!(skip_hidden[0].id, "api-rs");
     let moved = store.move_chat("p1", "p2", "c1").unwrap();
     assert_eq!(moved, 3);
     assert!(store.list_artifacts("p1", "c1").unwrap().is_empty());

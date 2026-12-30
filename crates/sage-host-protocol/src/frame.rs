@@ -102,6 +102,8 @@ pub struct HostCapabilities {
     pub prompt_attachment_upload: bool,
     #[serde(default)]
     pub agent_login: bool,
+    #[serde(default)]
+    pub artifact_search: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

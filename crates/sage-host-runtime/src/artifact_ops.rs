@@ -71,19 +71,12 @@ impl LocalHostEngine {
     }
 
     pub fn search_artifacts(&self, query: &str, limit: usize) -> AppResult<Vec<ArtifactSummary>> {
-        let cap = limit.clamp(1, 50);
         let db = self.database();
-        let items = db.artifacts().search_artifacts(query, 50)?;
-        let mut live = Vec::with_capacity(items.len().min(cap));
-        for item in items {
-            if db.chat_exists(&item.project_id, &item.chat_id) {
-                live.push(item);
-                if live.len() >= cap {
-                    break;
-                }
-            }
-        }
-        Ok(live)
+        let listed = sage_workbench_store::listed_chat_keys(db)?;
+        db.artifacts()
+            .search_artifacts_filtered(query, limit, |p, c| {
+                listed.contains(&(p.to_owned(), c.to_owned()))
+            })
     }
 
     pub fn read_artifact_with_versions(

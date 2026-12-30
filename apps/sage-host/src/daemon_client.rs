@@ -311,6 +311,7 @@ fn hello_ack(
             browser_mcp: true,
             prompt_attachment_upload: true,
             agent_login: true,
+            artifact_search: true,
         },
         resume_event_seq,
         replay_available,

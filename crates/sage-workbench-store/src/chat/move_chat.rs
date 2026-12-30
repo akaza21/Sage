@@ -35,11 +35,19 @@ pub fn move_chat(database: &Database, request: &MoveChatRequest) -> AppResult<()
     crate::private_chat::require_empty_source(database, &request.project_id)?;
     let moved = database.change(|transaction| move_chat_in(transaction, request))?;
     for chat_id in &moved {
-        let _ = database.artifacts().move_chat(
-            &request.project_id,
-            &request.target_project_id,
-            chat_id,
-        );
+        if let Err(err) =
+            database
+                .artifacts()
+                .move_chat(&request.project_id, &request.target_project_id, chat_id)
+        {
+            tracing::warn!(
+                source_project = %request.project_id,
+                target_project = %request.target_project_id,
+                chat_id = %chat_id,
+                error = %err,
+                "failed to move artifacts with chat"
+            );
+        }
     }
     Ok(())
 }

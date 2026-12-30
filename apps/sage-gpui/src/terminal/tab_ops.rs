@@ -93,15 +93,18 @@ impl TerminalDock {
     }
 
     pub(crate) fn auto_start_session(&mut self, focus_after: bool, cx: &mut Context<Self>) {
+        const MAX_AUTO_STARTED_TERMINALS: usize = 8;
         let scope_key = self.project_authority.active_scope_key();
-        if !self.auto_started_projects.insert(scope_key.clone())
+        if self.auto_started_projects.contains(&scope_key)
             || self
                 .registry
                 .project_count_for_host(scope_key.host_id, &scope_key.value)
                 > 0
+            || self.registry.total_count() >= MAX_AUTO_STARTED_TERMINALS
         {
             return;
         }
+        self.auto_started_projects.insert(scope_key);
         self.spawn_session(None, focus_after, cx);
     }
 

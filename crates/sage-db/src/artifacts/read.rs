@@ -12,7 +12,7 @@ use sage_core::artifacts::{
 };
 
 pub(super) const MAX_SEARCH_ARTIFACTS: usize = 50;
-const MAX_SEARCH_SCAN_ROWS: i64 = 500;
+const MAX_SEARCH_LIVE_SCAN: usize = 500;
 
 fn map_summary_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ArtifactSummary> {
     let kind_str: String = row.get(5)?;
@@ -45,53 +45,62 @@ fn map_summary_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ArtifactSummary>
     })
 }
 
-pub(super) fn search_artifacts(
+pub(super) fn search_artifacts_filtered(
     connection: &Connection,
     query: &str,
     limit: usize,
+    keep: impl Fn(&str, &str) -> bool,
 ) -> AppResult<Vec<ArtifactSummary>> {
     let cap = limit.clamp(1, MAX_SEARCH_ARTIFACTS);
     let needle = query.trim().to_lowercase();
-    if needle.is_empty() {
-        return connection.rows(
+    let mut stmt = connection
+        .prepare(
             "SELECT id, project_id, chat_id, turn_id, title, kind, language, summary, actionable, version, created_at, updated_at
              FROM chat_artifacts
-             ORDER BY updated_at DESC, rowid DESC
-             LIMIT ?1",
-            params![cap as i64],
-            map_summary_row,
-        );
+             ORDER BY updated_at DESC, rowid DESC",
+        )
+        .db()?;
+    let rows = stmt.query_map([], map_summary_row).db()?;
+    let mut matches: Vec<(bool, ArtifactSummary)> = Vec::new();
+    let mut live_seen = 0usize;
+    for row in rows {
+        let item = row.db()?;
+        if !keep(&item.project_id, &item.chat_id) {
+            continue;
+        }
+        live_seen += 1;
+        if needle.is_empty() {
+            matches.push((true, item));
+            if matches.len() >= cap {
+                break;
+            }
+            continue;
+        }
+        let title_hit = item.title.to_lowercase().contains(&needle);
+        let other_hit = title_hit
+            || item.kind.as_str().contains(&needle)
+            || item.summary.to_lowercase().contains(&needle)
+            || item.id.to_lowercase().contains(&needle)
+            || item
+                .language
+                .as_deref()
+                .is_some_and(|lang| lang.to_lowercase().contains(&needle));
+        if other_hit {
+            matches.push((title_hit, item));
+        }
+        if live_seen >= MAX_SEARCH_LIVE_SCAN {
+            break;
+        }
     }
-    let rows = connection.rows(
-        "SELECT id, project_id, chat_id, turn_id, title, kind, language, summary, actionable, version, created_at, updated_at
-         FROM chat_artifacts
-         ORDER BY updated_at DESC, rowid DESC
-         LIMIT ?1",
-        params![MAX_SEARCH_SCAN_ROWS],
-        map_summary_row,
-    )?;
-    let mut matches: Vec<(bool, ArtifactSummary)> = rows
-        .into_iter()
-        .filter_map(|item| {
-            let title_hit = item.title.to_lowercase().contains(&needle);
-            let other_hit = title_hit
-                || item.kind.as_str().contains(&needle)
-                || item.summary.to_lowercase().contains(&needle)
-                || item.id.to_lowercase().contains(&needle)
-                || item
-                    .language
-                    .as_deref()
-                    .is_some_and(|lang| lang.to_lowercase().contains(&needle));
-            other_hit.then_some((title_hit, item))
-        })
-        .collect();
-    matches.sort_by(|(a_title, a), (b_title, b)| {
-        b_title
-            .cmp(a_title)
-            .then_with(|| b.updated_at.cmp(&a.updated_at))
-            .then_with(|| a.id.cmp(&b.id))
-    });
-    matches.truncate(cap);
+    if !needle.is_empty() {
+        matches.sort_by(|(a_title, a), (b_title, b)| {
+            b_title
+                .cmp(a_title)
+                .then_with(|| b.updated_at.cmp(&a.updated_at))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        matches.truncate(cap);
+    }
     Ok(matches.into_iter().map(|(_, item)| item).collect())
 }
 

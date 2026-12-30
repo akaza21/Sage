@@ -194,9 +194,19 @@ pub fn set_project(
     match result {
         Ok((target_id, moved)) => {
             for chat_id in &moved {
-                let _ = database
-                    .artifacts()
-                    .move_chat(&current.project_id, &target_id, chat_id);
+                if let Err(err) =
+                    database
+                        .artifacts()
+                        .move_chat(&current.project_id, &target_id, chat_id)
+                {
+                    tracing::warn!(
+                        source_project = %current.project_id,
+                        target_project = %target_id,
+                        chat_id = %chat_id,
+                        error = %err,
+                        "failed to move artifacts with chat"
+                    );
+                }
             }
             cleanup_empty(database);
             Ok(())

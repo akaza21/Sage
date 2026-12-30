@@ -115,7 +115,14 @@ pub(crate) fn purge_chats(
     remove_image_files(database, &images);
     for chat in &deleted_chats {
         let _ = database.chat_search_index().delete_chat(project, chat);
-        let _ = database.artifacts().purge_chat(project, chat);
+        if let Err(err) = database.artifacts().purge_chat(project, chat) {
+            tracing::warn!(
+                project_id = %project,
+                chat_id = %chat,
+                error = %err,
+                "failed to purge artifacts for deleted chat"
+            );
+        }
     }
     crate::private_chat::cleanup_empty(database);
     Ok(())

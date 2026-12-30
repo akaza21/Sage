@@ -2032,10 +2032,11 @@ fn search_filters_artifacts_and_opens_the_chosen_one_in_its_chat(cx: &mut TestAp
         sage_gpui::shell::register_keybindings(cx);
     });
     let (_folder, rt, project) = open_project();
-    let chats = [(); 2].map(|()| rt.create_chat(&project).unwrap());
+    let chats = [(); 3].map(|()| rt.create_chat(&project).unwrap());
     for (chat, id, title) in [
         (&chats[0], "gone-plan", "Gone Plan"),
         (&chats[1], "launch-plan", "Launch Plan"),
+        (&chats[2], "archived-plan", "Archived Plan"),
     ] {
         rt.upsert_chat_artifact(&sage_core::artifacts::CreateArtifactInput {
             id: id.into(),
@@ -2054,6 +2055,7 @@ fn search_filters_artifacts_and_opens_the_chosen_one_in_its_chat(cx: &mut TestAp
     }
     rt.archive_chat(&project, &chats[0]).unwrap();
     rt.delete_archived_chat(&project, &chats[0]).unwrap();
+    rt.archive_chat(&project, &chats[2]).unwrap();
     let found = rt
         .search_artifacts_for_host(sage_host_protocol::id::HostId::Local, "", 10)
         .unwrap();
