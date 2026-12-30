@@ -274,11 +274,12 @@ pub(super) fn spawn_headless_target(
     width: u32,
     height: u32,
     display_scale: Option<f64>,
-    artifact_sandbox_allowed_url: Option<&str>,
-    sandbox_allow_audio: bool,
+    sandbox: Option<(&str, bool)>,
     profile: Option<PreparedProfile>,
     proxy_socks5_port: Option<u16>,
 ) -> Result<LaunchedTarget, String> {
+    let (artifact_sandbox_allowed_url, sandbox_allow_audio) =
+        sandbox.map_or((None, false), |(url, audio)| (Some(url), audio));
     let (profile_dir, ephemeral_profile, profile_lock) = match profile {
         Some(p) => p.into_parts(),
         None => prepare_ephemeral_profile()?.into_parts(),

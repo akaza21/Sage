@@ -43,7 +43,7 @@ pub fn allowlisted_media_mime(raw: &str) -> Option<&'static str> {
 }
 
 pub fn is_audio_mime(mime: &str) -> bool {
-    ALLOWED_AUDIO_MIMES.iter().any(|allowed| *allowed == mime)
+    ALLOWED_AUDIO_MIMES.contains(&mime)
 }
 
 impl MediaBlob {

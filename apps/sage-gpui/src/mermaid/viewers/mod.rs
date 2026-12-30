@@ -31,9 +31,9 @@ use crate::ui::{copy_and_toast, ghost_icon_button, words};
 pub(crate) use csv_parse::compare_cells;
 pub use csv_parse::{CsvSort, CsvTable, SortDirection, parse_csv, sort_and_filter_rows};
 pub use html::{
-    ARTIFACT_TOKEN_HEADER, EphemeralHtmlServer, HtmlLivePreview, build_sandbox_csp,
-    inject_sandbox_csp_with_options, inject_sandbox_csp_with_theme, render_html_preview,
-    validate_html_artifact,
+    ARTIFACT_TOKEN_HEADER, EphemeralHtmlServer, HtmlLivePreview, HtmlRevisionUpdate,
+    build_sandbox_csp, inject_sandbox_csp_with_options, inject_sandbox_csp_with_theme,
+    render_html_preview, validate_html_artifact,
 };
 pub use html_media::{
     ALLOWED_AUDIO_MIMES, ALLOWED_VIDEO_MIMES, MAX_MEDIA_BLOB_BYTES, MAX_MEDIA_RANGE_SLICE_BYTES,

@@ -177,15 +177,15 @@ impl ChromiumSession {
         pane: WorkerOutbox,
     ) -> Result<Self, LaunchError> {
         let binary = detect_chromium_binary().ok_or(LaunchError::NoBrowserEngine)?;
-        let allowed = sandbox.as_ref().map(|cfg| cfg.allowed_url.as_str());
-        let allow_audio = sandbox.as_ref().is_some_and(|cfg| cfg.allow_audio);
+        let sandbox_launch = sandbox
+            .as_ref()
+            .map(|cfg| (cfg.allowed_url.as_str(), cfg.allow_audio));
         let (target, ephemeral) = acquire_browser_target(
             &binary,
             vp.css_width,
             vp.css_height,
             vp.display_scale,
-            allowed,
-            allow_audio,
+            sandbox_launch,
             persistent_profile_dir,
             proxy_socks5_port,
         )

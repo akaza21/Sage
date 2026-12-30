@@ -150,11 +150,13 @@ fn render_poster(p: SagePalette) -> AnyElement {
         .into_any_element()
 }
 
+pub(crate) type MediaPlayToggle = Rc<dyn Fn(&mut Window, &mut App)>;
+
 pub(crate) fn render_media_card_with_slot(
     file: &ArtifactFile,
     is_audio: bool,
     live: Option<&MediaLivePreview>,
-    on_toggle_play: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+    on_toggle_play: Option<MediaPlayToggle>,
 ) -> AnyElement {
     let p = file.palette;
     let source = Some(file.text.trim()).filter(|source| !source.is_empty());

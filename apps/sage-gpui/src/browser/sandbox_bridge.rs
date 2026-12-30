@@ -11,7 +11,7 @@ pub const MAX_BRIDGE_EXPORT_BYTES: usize = 48 * 1024;
 pub const MAX_BRIDGE_STATE_BYTES: usize = 16 * 1024;
 pub const MIN_REPORTED_HEIGHT_PX: f32 = 80.0;
 pub const MAX_REPORTED_HEIGHT_PX: f32 = 4000.0;
-pub const MAX_BRIDGE_MSGS_PER_BATCH: usize = 16;
+pub(super) const MAX_BRIDGE_MSGS_PER_BATCH: usize = 16;
 
 const ALLOWED_EXPORT_MIMES: &[&str] = &[
     "text/plain",
@@ -226,7 +226,7 @@ fn extract_mcp_message_text(params: Option<&Value>) -> Option<String> {
     (!clamped.is_empty()).then_some(clamped)
 }
 
-pub fn build_host_bridge_js(payload: &Value) -> String {
+pub(super) fn build_host_bridge_js(payload: &Value) -> String {
     let encoded = payload
         .to_string()
         .replace('<', "\\u003c")

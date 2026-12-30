@@ -12,7 +12,7 @@ use crate::agent::chat_pane::selectable_md::{SelectionCapture, SelectionScope};
 use crate::browser::SandboxSelection;
 use crate::editor::image_tab::drop_render_image;
 use crate::mermaid::export::export_raw_bytes;
-use crate::mermaid::viewers::{HtmlLivePreview, HtmlThumbKey};
+use crate::mermaid::viewers::{HtmlLivePreview, HtmlRevisionUpdate, HtmlThumbKey};
 use crate::runtime::BackendRuntime;
 use crate::state::{PendingArtifactFocus, WorkbenchState};
 use crate::ui::copy_and_toast;
@@ -322,16 +322,16 @@ pub(super) fn sync_html_live(
                 if !preview.is_surface_booting(cx) {
                     preview.clear_placeholder_thumb(cx);
                 }
-                if let Err(err) = preview.update_content(
-                    t.source,
-                    t.version,
-                    t.title,
-                    t.dark,
-                    t.thumb_key.clone(),
-                    marks(),
+                let update = HtmlRevisionUpdate {
+                    source: t.source,
+                    version: t.version,
+                    title: t.title,
+                    dark: t.dark,
+                    thumb_key: t.thumb_key.clone(),
+                    marks: marks(),
                     marks_key,
-                    cx,
-                ) {
+                };
+                if let Err(err) = preview.update_content(update, cx) {
                     *live = Err(err);
                 }
             }

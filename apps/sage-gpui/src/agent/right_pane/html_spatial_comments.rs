@@ -16,13 +16,13 @@ use super::artifacts::ChatArtifact;
 
 const SPATIAL_PREFIX: &str = "Spatial · v";
 
-pub fn format_spatial_anchor(version: u64, x_pct: f32, y_pct: f32) -> String {
+pub(super) fn format_spatial_anchor(version: u64, x_pct: f32, y_pct: f32) -> String {
     let x = x_pct.clamp(0.0, 100.0);
     let y = y_pct.clamp(0.0, 100.0);
     format!("{SPATIAL_PREFIX}{} · x={x:.1}%, y={y:.1}%", version.max(1))
 }
 
-pub fn parse_spatial_anchor(anchor: &str) -> Option<(u64, f32, f32)> {
+pub(super) fn parse_spatial_anchor(anchor: &str) -> Option<(u64, f32, f32)> {
     let rest = anchor.trim().strip_prefix(SPATIAL_PREFIX)?;
     let (ver_str, coords) = rest.split_once(" · ")?;
     let version = ver_str.trim().parse::<u64>().ok()?;

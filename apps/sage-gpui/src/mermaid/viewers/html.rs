@@ -34,6 +34,16 @@ pub struct HtmlLivePreview {
     _browser_sub: Subscription,
 }
 
+pub struct HtmlRevisionUpdate<'a> {
+    pub source: &'a str,
+    pub version: u64,
+    pub title: &'a str,
+    pub dark: bool,
+    pub thumb_key: HtmlThumbKey,
+    pub marks: Vec<SandboxAnnotationMark>,
+    pub marks_key: u64,
+}
+
 impl HtmlLivePreview {
     #[expect(
         clippy::too_many_arguments,
@@ -103,43 +113,37 @@ impl HtmlLivePreview {
 
     pub fn update_content(
         &mut self,
-        source: &str,
-        version: u64,
-        title: &str,
-        dark: bool,
-        thumb_key: HtmlThumbKey,
-        marks: Vec<SandboxAnnotationMark>,
-        marks_key: u64,
+        update: HtmlRevisionUpdate<'_>,
         cx: &mut App,
     ) -> Result<bool, String> {
-        let source_changed = self.thumb_key.content_hash != thumb_key.content_hash;
-        let theme_changed = self.theme_dark != dark;
+        let source_changed = self.thumb_key.content_hash != update.thumb_key.content_hash;
+        let theme_changed = self.theme_dark != update.dark;
         if source_changed {
-            validate_html_artifact(source)?;
-            let (_, next_url) = self.server.publish_revision(source, dark);
-            self.thumb_key = thumb_key;
-            self.theme_dark = dark;
+            validate_html_artifact(update.source)?;
+            let (_, next_url) = self.server.publish_revision(update.source, update.dark);
+            self.thumb_key = update.thumb_key;
+            self.theme_dark = update.dark;
             self.captured_theme_dark = None;
             self.reported_height_px = None;
-            self.marks_key = marks_key;
+            self.marks_key = update.marks_key;
             self.browser.update(cx, |b, cx| {
                 b.load_sandbox_revision(next_url, cx);
-                b.push_sandbox_bridge_payload(update_bridge_payload(version, title));
-                if marks_key != 0 {
-                    b.sync_sandbox_marks(marks);
+                b.push_sandbox_bridge_payload(update_bridge_payload(update.version, update.title));
+                if update.marks_key != 0 {
+                    b.sync_sandbox_marks(update.marks);
                 }
             });
             return Ok(true);
         }
         if theme_changed {
-            self.theme_dark = dark;
-            self.thumb_key.is_dark = dark;
+            self.theme_dark = update.dark;
+            self.thumb_key.is_dark = update.dark;
             self.captured_theme_dark = None;
             self.browser
                 .read(cx)
-                .push_sandbox_bridge_payload(theme_bridge_payload(dark));
+                .push_sandbox_bridge_payload(theme_bridge_payload(update.dark));
         }
-        self.sync_marks(marks, marks_key, cx);
+        self.sync_marks(update.marks, update.marks_key, cx);
         Ok(false)
     }
 
