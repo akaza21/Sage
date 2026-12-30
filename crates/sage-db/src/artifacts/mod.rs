@@ -217,7 +217,7 @@ impl ArtifactStore {
         let deleted = queries::purge_chat(&connection, project_id, chat_id)?;
         blobs::prune_unreferenced_blobs(
             &connection,
-            self.files_root.as_deref(),
+            self.files_root.as_deref().map(PathBuf::as_path),
             &self.in_memory_blobs,
             &blob_keys,
         )?;
