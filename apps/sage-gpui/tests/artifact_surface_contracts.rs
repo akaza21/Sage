@@ -8,9 +8,9 @@ use std::sync::Arc;
 use artifact_pane::*;
 use chat_turns::{loaded, turn};
 use gpui::{
-    AppContext as _, Context, Entity, IntoElement, Modifiers, MouseButton, ParentElement as _,
-    Pixels, Point, Render, ScrollDelta, ScrollEvent, Styled as _, TestAppContext,
-    VisualTestContext, Window, div, point, px,
+    AppContext as _, Context, Entity, IntoElement, KeyUpEvent, Keystroke, Modifiers, MouseButton,
+    ParentElement as _, Pixels, Point, Render, ScrollDelta, ScrollEvent, Styled as _,
+    TestAppContext, VisualTestContext, Window, div, point, px,
 };
 use gpui_component::text::TextViewState;
 use gpui_component::{Root, h_flex};
@@ -41,7 +41,7 @@ use sage_gpui::mermaid::{
     DiagramCanvasOptions, release_all_viewport_rasters, render_diagram_canvas_with_options,
 };
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
-use sage_gpui::state::{EditorTabKind, LoadedChat, RightPaneLens, WorkbenchState};
+use sage_gpui::state::{EditorTabKind, LoadedChat, RightPaneLens, VoiceTarget, WorkbenchState};
 use sage_test_support::TestTempDir;
 
 const CHAT: SelectionScope = SelectionScope::ChatPane(ChatScopeSlot::Primary);
@@ -313,6 +313,16 @@ fn every_artifact_of_a_long_chat_can_be_found_and_opened(cx: &mut TestAppContext
     }
     click(vcx, "rp-art-load-more");
     assert!(!shown(vcx, "rp-art-load-more"), "all of them are listed");
+    click(vcx, "rp-art-search");
+    vcx.simulate_keystrokes("n");
+    settle(vcx);
+    let filters = vcx.debug_bounds("rp-art-chip-all").unwrap();
+    let first = vcx.debug_bounds("rp-art-group-documents").unwrap();
+    assert!(
+        first.top() >= filters.bottom(),
+        "a search starts at the top"
+    );
+    vcx.simulate_keystrokes("backspace");
 
     click(vcx, "rp-art-chip-diagrams");
     assert!(!shown(vcx, "rp-art-group-documents"));
@@ -324,7 +334,13 @@ fn every_artifact_of_a_long_chat_can_be_found_and_opened(cx: &mut TestAppContext
     click(vcx, "rp-art-search");
     vcx.simulate_keystrokes("a r c h");
     settle(vcx);
-    click(vcx, "rp-art-row-file-docs/arch.md");
+    for key in ["tab", "tab", "tab", "tab", "enter"] {
+        vcx.simulate_keystrokes(key);
+        settle(vcx);
+    }
+    let keystroke = Keystroke::parse("enter").unwrap();
+    vcx.simulate_event(KeyUpEvent { keystroke });
+    settle(vcx);
     state.read_with(vcx, |state, _| {
         assert_eq!(state.window_mode, WorkbenchWindowMode::Editor);
         assert!(state.editor_tabs.iter().any(|tab| matches!(
@@ -685,9 +701,7 @@ fn comments_are_edited_sent_once_and_kept_after_a_restart(cx: &mut TestAppContex
 
     for artifact in ["plan", "plan", "other"] {
         open_artifact(vcx, &state, artifact);
-        let in_header = shown(vcx, "rp-art-send");
-        let send = ["rp-art-ann-send", "rp-art-send"][usize::from(in_header)];
-        click(vcx, send);
+        send_feedback(vcx);
         state.update(vcx, |state, cx| {
             state.toasts.clear();
             cx.notify();
@@ -722,6 +736,22 @@ fn comments_are_edited_sent_once_and_kept_after_a_restart(cx: &mut TestAppContex
     assert!(shown(vcx, "ann-focused-card-note-2"));
 }
 
+fn write_comment(vcx: &mut VisualTestContext, text: &str) {
+    let line = vcx.debug_bounds("rp-artifact-preview").unwrap().origin;
+    let [start, end] = [18., 90.].map(|x| line + point(px(x), px(64.)));
+    vcx.simulate_mouse_move(start, None, Modifiers::none());
+    settle(vcx);
+    vcx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+    settle(vcx);
+    vcx.simulate_mouse_move(end, MouseButton::Left, Modifiers::none());
+    settle(vcx);
+    vcx.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+    settle(vcx);
+    click(vcx, "rp-art-sel-comment");
+    vcx.simulate_input(text);
+    settle(vcx);
+}
+
 #[gpui::test]
 fn a_comment_being_typed_stays_with_its_artifact(cx: &mut TestAppContext) {
     let saved = ProjectWithChat::new();
@@ -729,43 +759,167 @@ fn a_comment_being_typed_stays_with_its_artifact(cx: &mut TestAppContext) {
         save_artifact(&saved, id, ArtifactKind::Markdown, "Ship it on Friday.");
     }
     let (state, vcx) = open_artifacts_pane(cx, saved.runtime.clone(), &saved);
-    let comment = |vcx: &mut VisualTestContext, text: &str| {
-        let line = vcx.debug_bounds("rp-artifact-preview").unwrap().origin;
-        let [start, end] = [18., 90.].map(|x| line + point(px(x), px(64.)));
-        vcx.simulate_mouse_move(start, None, Modifiers::none());
-        settle(vcx);
-        vcx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
-        settle(vcx);
-        vcx.simulate_mouse_move(end, MouseButton::Left, Modifiers::none());
-        settle(vcx);
-        vcx.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
-        settle(vcx);
-        click(vcx, "rp-art-sel-comment");
-        vcx.simulate_input(text);
-        settle(vcx);
-    };
     open_artifact(vcx, &state, "plan");
-    comment(vcx, "first");
+    write_comment(vcx, "first");
     open_artifact(vcx, &state, "other");
     assert!(!shown(vcx, "ann-comment-popover"), "picked in Overview");
-    comment(vcx, "second");
+    write_comment(vcx, "second");
     click(vcx, "rp-art-pick-plan");
     click(vcx, "ann-comp-save");
     assert!(!shown(vcx, "ann-comment-popover"));
     open_artifact(vcx, &state, "other");
     click(vcx, "ann-comp-save");
     wait_for(vcx, "both comments are stored", |_| {
-        [("plan", "first"), ("other", "second")]
-            .iter()
-            .all(|(id, text)| {
-                let (project, chat) = (&saved.project.id, &saved.chat);
-                let artifact = saved
-                    .runtime
-                    .read_artifact_with_versions(project, chat, id, None);
-                let notes = artifact.unwrap().annotations;
-                notes.len() == 1 && notes[0].comment == *text
-            })
+        comments(&saved, "plan") == ["first"] && comments(&saved, "other") == ["second"]
     });
+}
+
+#[gpui::test]
+fn an_unsaved_comment_outlives_feedback_and_a_look_at_another_chat(cx: &mut TestAppContext) {
+    let saved = ProjectWithChat::new();
+    save_artifact(&saved, "plan", ArtifactKind::Markdown, "Ship it on Friday.");
+    save_note(&saved, "note-1", "plan", "Friday", "Selection · v1");
+    let other = saved.runtime.create_chat(&saved.project.id).unwrap();
+    let (state, vcx) = open_artifacts_pane(cx, saved.runtime.clone(), &saved);
+    open_artifact(vcx, &state, "plan");
+    write_comment(vcx, "typed");
+    send_feedback(vcx);
+    assert!(shown(vcx, "ann-comment-popover"), "after the feedback");
+
+    state.update(vcx, |state, cx| state.select_chat(other, cx));
+    settle(vcx);
+    assert!(!shown(vcx, "ann-comment-popover"));
+    state.update(vcx, |state, cx| state.select_chat(saved.chat.clone(), cx));
+    open_artifact(vcx, &state, "plan");
+    click(vcx, "ann-comp-save");
+    wait_for(vcx, "it is stored", |_| {
+        comments(&saved, "plan").contains(&"typed".to_owned())
+    });
+
+    write_comment(vcx, "of a deleted chat");
+    state.update(vcx, |state, cx| {
+        state.purge_chat_ephemeral_state(&saved.chat, cx);
+    });
+    open_artifact(vcx, &state, "plan");
+    assert!(!shown(vcx, "ann-comment-popover"), "its box is gone");
+}
+
+#[gpui::test]
+fn a_spoken_comment_is_kept_and_the_microphone_stops_out_of_view(cx: &mut TestAppContext) {
+    let saved = ProjectWithChat::new();
+    for id in ["plan", "other"] {
+        save_artifact(&saved, id, ArtifactKind::Markdown, "Ship it on Friday.");
+    }
+    let (state, vcx) = open_artifacts_pane(cx, saved.runtime.clone(), &saved);
+    let target = format!("artifact-{}-plan", saved.chat);
+    let dictate = |vcx: &mut VisualTestContext| {
+        state.update(vcx, |state, cx| {
+            state.annotation_voice.active_target_id = Some(target.clone());
+            cx.notify();
+        });
+        settle(vcx);
+    };
+    let is_recording =
+        |vcx: &VisualTestContext| state.read_with(vcx, |state, _| state.is_recording());
+    open_artifact(vcx, &state, "plan");
+    write_comment(vcx, "");
+    dictate(vcx);
+    assert!(is_recording(vcx));
+    open_artifact(vcx, &state, "other");
+    assert!(!is_recording(vcx), "another artifact is shown");
+    write_comment(vcx, "typed");
+    let spoken = BackendEvent::VoiceDictationEvent {
+        session_id: String::new(),
+        target_chat_id: VoiceTarget::Annotation {
+            target_id: target.clone(),
+        }
+        .to_wire_key(),
+        text: "spoken".into(),
+        stable_text: String::new(),
+        unstable_tail: String::new(),
+        is_final: true,
+    };
+    state.update(vcx, |state, cx| state.handle_backend_event(spoken, cx));
+    open_artifact(vcx, &state, "plan");
+    dictate(vcx);
+    state.update(vcx, |state, cx| state.set_right_pane(false, false, cx));
+    settle(vcx);
+    assert!(!is_recording(vcx), "the pane is closed");
+    open_artifact(vcx, &state, "plan");
+    dictate(vcx);
+    state.update(vcx, |state, cx| {
+        state.right_pane_lens = RightPaneLens::Files;
+        cx.notify();
+    });
+    settle(vcx);
+    assert!(!is_recording(vcx), "another tab is shown");
+    open_artifact(vcx, &state, "plan");
+    click(vcx, "ann-comp-save");
+    wait_for(vcx, "the spoken words are stored", |_| {
+        comments(&saved, "plan") == ["spoken"]
+    });
+}
+
+fn send_feedback(vcx: &mut VisualTestContext) {
+    let in_header = shown(vcx, "rp-art-send");
+    click(
+        vcx,
+        ["rp-art-ann-send", "rp-art-send"][usize::from(in_header)],
+    );
+}
+
+#[gpui::test]
+fn words_for_a_line_stay_with_their_artifact(cx: &mut TestAppContext) {
+    let saved = ProjectWithChat::new();
+    for id in ["plan", "other"] {
+        save_artifact(&saved, id, ArtifactKind::Markdown, "One\nTwo\nThree");
+    }
+    let elsewhere = saved.runtime.create_chat(&saved.project.id).unwrap();
+    let (state, vcx) = open_artifacts_pane(cx, saved.runtime.clone(), &saved);
+    open_artifact(vcx, &state, "plan");
+    click(vcx, "rp-art-mode-code");
+    click(vcx, "rp-art-code-gutter-toggle");
+    click(vcx, "rp-art-code-ln-1");
+    vcx.simulate_input("first");
+    open_artifact(vcx, &state, "other");
+    assert!(!shown(vcx, "rp-art-note-submit"));
+    click(vcx, "rp-art-code-ln-2");
+    vcx.simulate_input("second");
+    state.update(vcx, |state, cx| state.select_chat(elsewhere, cx));
+    settle(vcx);
+    state.update(vcx, |state, cx| state.select_chat(saved.chat.clone(), cx));
+    for artifact in ["plan", "other"] {
+        open_artifact(vcx, &state, artifact);
+        click(vcx, "rp-art-note-submit");
+        send_feedback(vcx);
+        state.update(vcx, |state, cx| {
+            state.toasts.clear();
+            cx.notify();
+        });
+        settle(vcx);
+    }
+    state.read_with(vcx, |state, _| {
+        let chips = state.context_chips_for(&saved.chat);
+        for (artifact, line, words) in [
+            ("plan", "[L1] `One`", "first"),
+            ("other", "[L2] `Two`", "second"),
+        ] {
+            let title = format!("\"{artifact}\"");
+            let mut sent = chips.iter().map(|chip| &chip.payload);
+            let sent = sent.find(|sent| sent.contains(&title)).unwrap();
+            assert!(sent.contains(line) && sent.contains(words), "{sent}");
+            assert_eq!(sent.contains("first"), words == "first", "{sent}");
+        }
+    });
+}
+
+fn comments(saved: &ProjectWithChat, artifact: &str) -> Vec<String> {
+    let (project, chat) = (&saved.project.id, &saved.chat);
+    let artifact = saved
+        .runtime
+        .read_artifact_with_versions(project, chat, artifact, None);
+    let notes = artifact.unwrap().annotations.into_iter();
+    notes.map(|note| note.comment).collect()
 }
 
 fn artifacts_changed(saved: &ProjectWithChat) -> BackendEvent {

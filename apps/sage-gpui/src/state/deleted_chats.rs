@@ -1,4 +1,4 @@
-use gpui::Context;
+use gpui::{Context, EventEmitter};
 use sage_core::error::AppResult;
 use sage_domain::resource::ResourceRef;
 use sage_host_protocol::id::HostId;
@@ -6,9 +6,14 @@ use sage_workbench_store::CleanupOutcome;
 
 use super::{WorkbenchState, composer_chips::drop_chip_thumbnails};
 
+pub(crate) struct ChatForgotten(pub(crate) String);
+
+impl EventEmitter<ChatForgotten> for WorkbenchState {}
+
 impl WorkbenchState {
     pub fn purge_chat_ephemeral_state(&mut self, chat_id: &str, cx: &mut Context<Self>) {
         self.cancel_dictation_for_chat(chat_id, cx);
+        cx.emit(ChatForgotten(chat_id.to_owned()));
         self.discard_pending_send(chat_id);
         self.queued_prompts.remove(chat_id);
         self.async_refresh.unsent.edited_places.remove(chat_id);

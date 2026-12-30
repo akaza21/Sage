@@ -6,6 +6,7 @@ use gpui::{AnyElement, App, AppContext as _, Bounds, Context, Entity, Pixels, Ta
 use gpui_component::input::{InputEvent, InputState};
 use sage_core::artifacts::{ArtifactAnnotation, CreateAnnotationInput};
 use sage_core::time::now_millis;
+use sage_domain::chat::WorkbenchWindowMode;
 
 use crate::agent::chat_pane::add_citation;
 use crate::agent::chat_pane::annotations::{
@@ -16,17 +17,21 @@ use crate::agent::chat_pane::selectable_md::{
     ActiveSelectionScope, AnnotationMark, SelectionCapture, SelectionScope,
     format_selection_anchor, occurrence_from_anchor,
 };
-use crate::state::{CitationSource, ComposerCitationMeta, DRAFT_CHAT_KEY};
+use crate::state::{CitationSource, ComposerCitationMeta, DRAFT_CHAT_KEY, RightPaneLens};
 use crate::theme::SagePalette;
 
 use super::AgentRightPane;
 use super::artifact_db_ops::{AnnotationDbOp, AnnotationDbTask};
+use super::artifact_editor::DraftKey;
 use super::artifacts::ChatArtifact;
 use crate::ui::{copy_and_toast, toast};
 
+const MAX_COMMENT_BOXES: usize = 16;
+const COMMENT_BOX_CAP_ERR: &str = "Too many unsaved comments (max 16). Save or discard one first.";
+
 pub(super) struct ArtifactAnnotationsState {
     pub(super) store: AnnotationStore,
-    pub(super) composers: HashMap<String, Entity<AnnotationComposerView>>,
+    pub(super) composers: HashMap<DraftKey, Entity<AnnotationComposerView>>,
     pub(super) editing_id: Option<String>,
     pub(super) edit_input: Entity<InputState>,
     pub(super) show_resolved: bool,
@@ -69,7 +74,6 @@ impl ArtifactAnnotationsState {
 
     pub(super) fn reset_for_chat_switch(&mut self) {
         self.store = AnnotationStore::default();
-        self.composers.clear();
         self.editing_id = None;
         self.show_resolved = false;
         self.deferred_db_sync = false;
@@ -85,27 +89,68 @@ impl ArtifactAnnotationsState {
         point_in_pane(capture.anchor_position, self.preview_bounds.get())
     }
 
-    pub(super) fn stop_hidden_dictation(&self, shown: Option<&str>, cx: &mut App) {
-        for (artifact, composer) in &self.composers {
-            if Some(artifact.as_str()) != shown {
+    pub(super) fn stop_dictation_except(&self, shown: Option<&DraftKey>, cx: &mut App) {
+        for (key, composer) in &self.composers {
+            if Some(key) != shown {
                 composer.update(cx, AnnotationComposerView::stop_dictation);
             }
         }
     }
 
-    pub(super) fn open_count_for(&self, artifact_id: &str) -> usize {
-        self.store.open_count_for(artifact_id)
+    pub(super) fn forget_chat(&mut self, chat_id: &str) {
+        self.composers.retain(|(chat, _), _| chat != chat_id);
     }
 
-    pub(super) fn pending_mark_for(&self, artifact_id: &str, cx: &App) -> Option<AnnotationMark> {
-        let anchor = self.composers.get(artifact_id)?.read(cx).anchor();
-        let occurrence = occurrence_from_anchor(&anchor.anchor_label);
-        (!anchor.quote.trim().is_empty())
-            .then(|| AnnotationMark::pending(anchor.quote.clone(), occurrence))
+    pub(super) fn drop_unused_composers(&mut self, cx: &App) {
+        self.composers.retain(|_, it| !it.read(cx).is_unused(cx));
+    }
+
+    pub(super) fn open_count_for(&self, artifact_id: &str) -> usize {
+        self.store.open_count_for(artifact_id)
     }
 }
 
 impl AgentRightPane {
+    fn comment_box_key(&self, artifact_id: &str, cx: &App) -> DraftKey {
+        let chat = self.state.read(cx).active_chat_id.clone();
+        (chat.unwrap_or_default(), artifact_id.to_owned())
+    }
+
+    pub(super) fn comment_box(
+        &self,
+        artifact_id: &str,
+        cx: &App,
+    ) -> Option<&Entity<AnnotationComposerView>> {
+        let key = self.comment_box_key(artifact_id, cx);
+        self.artifact_annotations.composers.get(&key)
+    }
+
+    pub(super) fn pending_comment_mark(
+        &self,
+        artifact_id: &str,
+        cx: &App,
+    ) -> Option<AnnotationMark> {
+        let anchor = self.comment_box(artifact_id, cx)?.read(cx).anchor();
+        let occurrence = occurrence_from_anchor(&anchor.anchor_label);
+        (!anchor.quote.trim().is_empty())
+            .then(|| AnnotationMark::pending(anchor.quote.clone(), occurrence))
+    }
+
+    pub(super) fn stop_hidden_dictation(&self, cx: &mut Context<Self>) {
+        let s = self.state.read(cx);
+        if s.annotation_voice.active_target_id.is_none() {
+            return;
+        }
+        let in_view = s.window_mode == WorkbenchWindowMode::Agent
+            && s.right_pane_open
+            && s.right_pane_lens == RightPaneLens::Artifacts
+            && !self.artifact_explorer.open;
+        let shown = in_view.then(|| self.resolve_active_artifact(cx)).flatten();
+        let shown = shown.map(|(chat, art)| (chat, art.id));
+        self.artifact_annotations
+            .stop_dictation_except(shown.as_ref(), cx);
+    }
+
     pub(super) fn subscribe_annotation_edit_input(
         edit_input: &Entity<InputState>,
         window: &mut Window,
@@ -182,17 +227,18 @@ impl AgentRightPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let notes = &mut self.artifact_annotations;
+        notes.drop_unused_composers(cx);
+        if notes.composers.len() >= MAX_COMMENT_BOXES {
+            toast(&self.state, COMMENT_BOX_CAP_ERR, true, cx);
+            return;
+        }
         self.pin_active_artifact(cx);
         self.clear_artifact_selection(cx);
         self.artifact_editor.open_menu = None;
 
         let (anchor_x, anchor_y) = self.artifact_annotations.popover_position(&capture);
-        let chat_id = self
-            .state
-            .read(cx)
-            .active_chat_id
-            .clone()
-            .unwrap_or_else(|| "draft".to_owned());
+        let key = self.comment_box_key(&art.id, cx);
         let occurrence = capture.occurrence.unwrap_or(0);
         let anchor = TextSelectionAnchor {
             source: SelectionSource::ArtifactPreview,
@@ -202,9 +248,9 @@ impl AgentRightPane {
             anchor_x,
             anchor_y,
         };
-        let voice_target_id = format!("artifact-{chat_id}-{}", art.id);
+        let voice_target_id = format!("artifact-{}-{}", key.0, key.1);
         let (from_db, saving, state) = (art.from_db, cx.entity().downgrade(), self.state.clone());
-        let (closing, closed) = (saving.clone(), art.id.clone());
+        let (closing, closed) = (saving.clone(), key.clone());
         let callbacks = AnnotationComposerCallbacks {
             on_save: Rc::new(move |anchor, comment, _, cx| {
                 let version = active_version;
@@ -225,9 +271,7 @@ impl AgentRightPane {
         let composer = cx.new(|cx| {
             AnnotationComposerView::new(state, voice_target_id, anchor, None, callbacks, window, cx)
         });
-        let composers = &mut self.artifact_annotations.composers;
-        composers.retain(|_, hidden| !hidden.read(cx).draft_text(cx).trim().is_empty());
-        composers.insert(art.id.clone(), composer);
+        self.artifact_annotations.composers.insert(key, composer);
         cx.notify();
     }
 
@@ -264,9 +308,8 @@ impl AgentRightPane {
                 return false;
             }
         };
-        self.artifact_annotations
-            .composers
-            .remove(&note.artifact_id);
+        let key = self.comment_box_key(&note.artifact_id, cx);
+        self.artifact_annotations.composers.remove(&key);
         if from_db {
             self.enqueue_annotation_db_op(note.artifact_id.clone(), AnnotationDbOp::Add(note), cx);
         }

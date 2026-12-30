@@ -18,7 +18,7 @@ use super::AgentRightPane;
 use super::artifact_comments::render_comment_box;
 use super::artifact_editor::{
     ArtifactComment, ArtifactEditorState, ArtifactViewMode, CommentSide, DRAFT_CAP_ERR,
-    MAX_COMMENTS, MAX_DIFF_DISPLAY_LINES, MAX_DRAFTS, quote_line,
+    MAX_COMMENTS, MAX_DIFF_DISPLAY_LINES, quote_line,
 };
 use super::popovers::render_comment_refs;
 use crate::ui::toast;
@@ -55,6 +55,7 @@ pub(super) fn new_artifact_editor(
         next_comment_id: 1,
         pending_sync_editor: None,
         pending_sync_save_path: None,
+        pending_sync_comment: None,
         suppress_editor_sync: false,
         focus_comment_pending: false,
         focus_save_pending: false,
@@ -196,6 +197,7 @@ fn render_artifact_rows(
         stack = stack.child(
             h_flex()
                 .id((row_id, idx))
+                .debug_selector(move || format!("{row_id}-{idx}"))
                 .w_full()
                 .px(px(8.0))
                 .overflow_hidden()
@@ -252,6 +254,12 @@ impl AgentRightPane {
         line: usize,
         cx: &mut Context<Self>,
     ) {
+        let editor = &self.artifact_editor;
+        let mut key = editor.active_key.iter();
+        if !key.any(|key| editor.drafts.contains_key(key)) {
+            toast(&self.state, DRAFT_CAP_ERR, true, cx);
+            return;
+        }
         let target = (side, line);
         self.artifact_editor.commenting_target =
             if self.artifact_editor.commenting_target == Some(target) {
@@ -273,11 +281,7 @@ impl AgentRightPane {
         let Some(key) = editor.active_key.clone().filter(|_| !body.is_empty()) else {
             return;
         };
-        let full = editor.drafts.len() >= MAX_DRAFTS;
         let Some(draft) = editor.drafts.get_mut(&key) else {
-            if full {
-                toast(&self.state, DRAFT_CAP_ERR, true, cx);
-            }
             return;
         };
         if draft.comments.len() >= MAX_COMMENTS {
