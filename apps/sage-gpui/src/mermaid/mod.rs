@@ -2,6 +2,7 @@ pub mod canvas;
 mod canvas_header;
 mod canvas_menu;
 mod card;
+mod chosen_zoom;
 pub mod export;
 mod finished;
 pub mod highlight;
@@ -21,6 +22,7 @@ mod text_parse;
 pub mod viewers;
 mod viewport_pool;
 mod viewport_raster;
+mod zoom_controls;
 pub mod zoom_pan;
 pub mod zoom_stage;
 

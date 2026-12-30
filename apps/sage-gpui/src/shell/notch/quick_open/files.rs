@@ -38,12 +38,13 @@ impl QuickOpen {
             .as_deref()
             .is_some_and(|pid| self.warm_project.as_deref() == Some(pid));
         let debounce = (!is_warm && !name.is_empty()).then_some(COLD_INDEX_DEBOUNCE);
-        let query = FileQuery {
-            text: name,
+        let session = self.session;
+        let search = move || FileQuery {
+            text: name.clone(),
             limit,
             generation: Some(next_file_search()),
-            session: self.session,
-            recent,
+            session,
+            recent: recent.clone(),
         };
         if project.is_none() {
             self.files.clear();
@@ -61,12 +62,19 @@ impl QuickOpen {
                 if let Some(delay) = debounce {
                     cx.background_executor().timer(delay).await;
                 }
-                let found = cx
-                    .background_spawn({
-                        let project = project.clone();
+                let found = loop {
+                    let found = cx.background_spawn({
+                        let (runtime, project) = (runtime.clone(), project.clone());
+                        let query = search();
                         async move { runtime.find_files(&project, &query) }
-                    })
-                    .await;
+                    });
+                    match found.await {
+                        Ok(Outcome::Superseded) => {
+                            cx.background_executor().timer(COLD_INDEX_DEBOUNCE).await;
+                        }
+                        found => break found,
+                    }
+                };
                 let _ = this.update_in(cx, |this, window, cx| {
                     this.show_files(project, found, line, group, cx);
                     this.finish_listing(window, cx);
@@ -101,10 +109,7 @@ impl QuickOpen {
                 self.note =
                     truncated.then_some("This project has more files than Sage can list here.");
             }
-            Ok(Outcome::Superseded) => {
-                self.enter_when_found = None;
-                return;
-            }
+            Ok(Outcome::Superseded) => return,
             Err(_) => {
                 self.files.clear();
                 self.note = Some("The files of this project could not be read.");

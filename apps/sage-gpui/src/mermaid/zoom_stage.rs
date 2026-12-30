@@ -2,22 +2,22 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point,
-    ScrollEvent, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, ScrollEvent,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::h_flex;
 
+use super::chosen_zoom::{StagePlace, chosen_zoom, keep_zoom};
 use super::finished::DiagramId;
 use super::hit_index::{DiagramHitIndex, should_show_hover_callout};
 use super::normalize::STAGE_PAD_PX;
 use super::stage_callout::render_hover_callout;
 use super::stage_overlay::render_stage_overlay;
-use super::zoom_pan::{ZOOM_STEP, ZoomPanState, artifact_stage_height, compute_artifact_open_view};
+use super::zoom_controls::render_zoom_controls;
+use super::zoom_pan::{ZoomPanState, compute_artifact_open_view, stage_height};
 use crate::popover::{BoundsCell, bounds_tracker};
-use crate::theme::{SagePalette, ui_px};
-use crate::ui::picks;
+use crate::theme::SagePalette;
 
 #[derive(Clone, Copy)]
 struct StageHover {
@@ -30,7 +30,7 @@ struct StageHover {
 struct StageRoom {
     content: (f32, f32),
     fallback: (f32, f32),
-    max_height: Option<f32>,
+    heights: Option<(f32, f32)>,
 }
 
 #[derive(Default)]
@@ -43,14 +43,25 @@ pub struct ZoomStageState {
     just_focused: bool,
     hover: Option<StageHover>,
     shown: Option<DiagramId>,
+    place: Option<StagePlace>,
     user_moved: bool,
 }
 
 impl ZoomStageState {
-    pub fn natural_100() -> Self {
+    pub(super) fn kept_at(place: StagePlace, cx: &App) -> Self {
+        let kept = chosen_zoom(&place, cx);
         Self {
-            viewport: ZoomPanState::natural_100(),
+            viewport: kept.unwrap_or(ZoomPanState::natural_100()),
+            user_moved: kept.is_some(),
+            place: Some(place),
             ..Self::default()
+        }
+    }
+
+    fn keep_view(&mut self, cx: &mut App) {
+        self.user_moved = true;
+        if let Some(place) = &self.place {
+            keep_zoom(place, self.viewport, cx);
         }
     }
 
@@ -63,11 +74,23 @@ impl ZoomStageState {
         self.forget_pointer();
     }
 
-    pub(super) fn show(&mut self, diagram: DiagramId, content: (f32, f32), stage: (f32, f32)) {
-        if self.shown.replace(diagram) != Some(diagram) {
-            if !self.user_moved {
-                self.viewport = compute_artifact_open_view(content.0, content.1, stage.0, stage.1);
-            }
+    pub(super) fn show(
+        &mut self,
+        diagram: DiagramId,
+        content: (f32, f32),
+        width: f32,
+        heights: (f32, f32),
+    ) {
+        let is_new = self.shown.replace(diagram) != Some(diagram);
+        if !self.user_moved {
+            let opened = compute_artifact_open_view(content.0, content.1, width, heights.1);
+            let drag = self.viewport.drag;
+            self.viewport = ZoomPanState { drag, ..opened };
+        } else if is_new {
+            let height = stage_height(content.1 * self.viewport.zoom, heights);
+            self.viewport.clamp_pan(content, (width, height), false);
+        }
+        if is_new {
             self.forget_pointer();
         }
     }
@@ -85,17 +108,15 @@ impl ZoomStageState {
     }
 
     fn step(&mut self, change: impl FnOnce(&mut ZoomPanState), cx: &mut Context<Self>) {
-        self.user_moved = true;
         change(&mut self.viewport);
         let StageRoom {
-            content,
-            max_height,
-            ..
+            content, heights, ..
         } = self.room.get();
         let (width, height) = self.size();
         let grown = content.1 * self.viewport.zoom;
-        let height = max_height.map_or(height, |max| artifact_stage_height(grown, max));
+        let height = heights.map_or(height, |heights| stage_height(grown, heights));
         self.viewport.clamp_pan(content, (width, height), false);
+        self.keep_view(cx);
         self.forget_pointer();
         self.stepped.set(true);
         cx.notify();
@@ -134,7 +155,7 @@ impl ZoomStageState {
         let content = self.room.get().content;
         self.viewport.update_drag(pointer, content, stage);
         if self.viewport.has_drag_moved() {
-            self.user_moved = true;
+            self.keep_view(cx);
             let hovered = self.hover.take().is_some();
             if !self.viewport.fit_mode || !had_moved || hovered {
                 cx.notify();
@@ -170,7 +191,7 @@ impl ZoomStageState {
 pub struct ZoomStageOptions {
     pub id: String,
     pub height: Option<f32>,
-    pub max_height: Option<f32>,
+    pub heights: Option<(f32, f32)>,
     pub base_size: (f32, f32),
     pub default_viewport: (f32, f32),
     pub shown_scale: f32,
@@ -185,61 +206,12 @@ pub fn render_stage_zoom_controls(
     p: SagePalette,
     cx: &App,
 ) -> AnyElement {
-    let view = stage.read(cx).viewport;
-    let percent = (view.scale(shown_scale) * 100.0).round().clamp(1.0, 400.0);
-    let is_natural = !view.fit_mode && percent == 100.0;
-    let pill = |name, label: SharedString, active, change: fn(&mut ZoomPanState, f32)| {
-        let id = format!("{id}-{name}");
-        h_flex()
-            .id(SharedString::from(id.clone()))
-            .debug_selector(|| id)
-            .h(px(22.0))
-            .min_w(px(24.0))
-            .px(px(6.0))
-            .justify_center()
-            .rounded(px(5.0))
-            .cursor_pointer()
-            .text_size(ui_px(11.0))
-            .text_color(p.text_secondary)
-            .map(|pill| {
-                if active {
-                    pill.bg(p.row_selected)
-                        .text_color(p.text_primary)
-                        .font_weight(FontWeight::MEDIUM)
-                } else {
-                    pill.hover(|pill| pill.bg(p.row_hover))
-                }
-            })
-            .on_click(picks(stage, move |stage, _, cx| {
-                stage.step(|view| change(view, shown_scale), cx);
-            }))
-            .child(label)
-    };
-    h_flex()
-        .debug_selector(|| format!("{id}-zcontrols"))
-        .p(px(2.0))
-        .gap(px(2.0))
-        .rounded(px(7.0))
-        .bg(p.popover)
-        .border_1()
-        .border_color(p.hairline_strong)
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(pill("zout", "−".into(), false, |view, scale| {
-            view.zoom_to(view.scale(scale) - ZOOM_STEP);
-        }))
-        .child(pill(
-            "zpct",
-            format!("{percent}%").into(),
-            is_natural,
-            |view, _| *view = ZoomPanState::natural_100(),
-        ))
-        .child(pill("zin", "+".into(), false, |view, scale| {
-            view.zoom_to(view.scale(scale) + ZOOM_STEP);
-        }))
-        .child(pill("zfit", "Fit".into(), view.fit_mode, |view, _| {
-            *view = ZoomPanState::default();
-        }))
-        .into_any_element()
+    let (view, stage) = (stage.read(cx).viewport, stage.clone());
+    render_zoom_controls(id, view, shown_scale, p, move |change, cx| {
+        stage.update(cx, |stage, cx| {
+            stage.step(|view| change(view, shown_scale), cx);
+        });
+    })
 }
 
 pub fn render_zoom_stage(
@@ -255,7 +227,7 @@ pub fn render_zoom_stage(
     stage.room.set(StageRoom {
         content: opts.base_size,
         fallback: opts.default_viewport,
-        max_height: opts.max_height,
+        heights: opts.heights,
     });
     let view = stage.viewport;
     let hover = (stage.hover).filter(|_| should_show_hover_callout(shown_scale));
@@ -329,10 +301,10 @@ pub fn render_zoom_stage(
             window.listener_for(stage_state, move |stage, event: &ScrollEvent, _, cx| {
                 let (room, size) = (stage.room.get(), stage.size());
                 let bounds = stage.bounds.get();
-                let (content, max_height) = (room.content, room.max_height);
+                let (content, heights) = (room.content, room.heights);
                 let view = &mut stage.viewport;
-                if view.apply_stage_scroll(event, bounds, content, size, shown_scale, max_height) {
-                    stage.user_moved = true;
+                if view.apply_stage_scroll(event, bounds, content, size, shown_scale, heights) {
+                    stage.keep_view(cx);
                     stage.forget_pointer();
                     cx.notify();
                     cx.stop_propagation();

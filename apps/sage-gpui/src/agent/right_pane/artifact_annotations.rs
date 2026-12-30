@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
 use gpui::{AnyElement, App, AppContext as _, Bounds, Context, Entity, Pixels, Task, Window};
@@ -26,7 +26,7 @@ use crate::ui::{copy_and_toast, toast};
 
 pub(super) struct ArtifactAnnotationsState {
     pub(super) store: AnnotationStore,
-    pub(super) composer: Option<Entity<AnnotationComposerView>>,
+    pub(super) composers: HashMap<String, Entity<AnnotationComposerView>>,
     pub(super) editing_id: Option<String>,
     pub(super) edit_input: Entity<InputState>,
     pub(super) show_resolved: bool,
@@ -45,7 +45,7 @@ impl ArtifactAnnotationsState {
             cx.new(|cx| InputState::new(window, cx).placeholder("Update annotation comment…"));
         Self {
             store: AnnotationStore::default(),
-            composer: None,
+            composers: HashMap::new(),
             editing_id: None,
             edit_input,
             show_resolved: false,
@@ -69,7 +69,7 @@ impl ArtifactAnnotationsState {
 
     pub(super) fn reset_for_chat_switch(&mut self) {
         self.store = AnnotationStore::default();
-        self.composer = None;
+        self.composers.clear();
         self.editing_id = None;
         self.show_resolved = false;
         self.deferred_db_sync = false;
@@ -85,15 +85,23 @@ impl ArtifactAnnotationsState {
         point_in_pane(capture.anchor_position, self.preview_bounds.get())
     }
 
+    pub(super) fn stop_hidden_dictation(&self, shown: Option<&str>, cx: &mut App) {
+        for (artifact, composer) in &self.composers {
+            if Some(artifact.as_str()) != shown {
+                composer.update(cx, AnnotationComposerView::stop_dictation);
+            }
+        }
+    }
+
     pub(super) fn open_count_for(&self, artifact_id: &str) -> usize {
         self.store.open_count_for(artifact_id)
     }
 
     pub(super) fn pending_mark_for(&self, artifact_id: &str, cx: &App) -> Option<AnnotationMark> {
-        let anchor = self.composer.as_ref()?.read(cx).anchor();
-        let is_here = anchor.target_id == artifact_id && !anchor.quote.trim().is_empty();
+        let anchor = self.composers.get(artifact_id)?.read(cx).anchor();
         let occurrence = occurrence_from_anchor(&anchor.anchor_label);
-        is_here.then(|| AnnotationMark::pending(anchor.quote.clone(), occurrence))
+        (!anchor.quote.trim().is_empty())
+            .then(|| AnnotationMark::pending(anchor.quote.clone(), occurrence))
     }
 }
 
@@ -196,7 +204,7 @@ impl AgentRightPane {
         };
         let voice_target_id = format!("artifact-{chat_id}-{}", art.id);
         let (from_db, saving, state) = (art.from_db, cx.entity().downgrade(), self.state.clone());
-        let closing = saving.clone();
+        let (closing, closed) = (saving.clone(), art.id.clone());
         let callbacks = AnnotationComposerCallbacks {
             on_save: Rc::new(move |anchor, comment, _, cx| {
                 let version = active_version;
@@ -208,7 +216,7 @@ impl AgentRightPane {
             }),
             on_cancel: Rc::new(move |_, cx| {
                 let _ = closing.update(cx, |pane, cx| {
-                    pane.artifact_annotations.composer = None;
+                    pane.artifact_annotations.composers.remove(&closed);
                     cx.notify();
                 });
             }),
@@ -217,7 +225,9 @@ impl AgentRightPane {
         let composer = cx.new(|cx| {
             AnnotationComposerView::new(state, voice_target_id, anchor, None, callbacks, window, cx)
         });
-        self.artifact_annotations.composer = Some(composer);
+        let composers = &mut self.artifact_annotations.composers;
+        composers.retain(|_, hidden| !hidden.read(cx).draft_text(cx).trim().is_empty());
+        composers.insert(art.id.clone(), composer);
         cx.notify();
     }
 
@@ -254,7 +264,9 @@ impl AgentRightPane {
                 return false;
             }
         };
-        self.artifact_annotations.composer = None;
+        self.artifact_annotations
+            .composers
+            .remove(&note.artifact_id);
         if from_db {
             self.enqueue_annotation_db_op(note.artifact_id.clone(), AnnotationDbOp::Add(note), cx);
         }
