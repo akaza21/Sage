@@ -148,7 +148,21 @@ impl WorkerCtx {
         }
     }
 
-    /// How long the worker sleeps while the page owes it an answer.
+    pub(super) fn flush_meta_and_bridge(&self, s: &mut ChromiumSession) {
+        if !self.frozen
+            && let Some(meta) = s.take_nav_meta_update()
+        {
+            self.out.push(|b| b.nav_meta = Some(meta));
+        }
+        if self.is_sandbox && !self.frozen {
+            let msgs = s.take_bridge_messages();
+            if !msgs.is_empty() {
+                self.out
+                    .push(|b| b.sandbox_bridge_msgs.extend(msgs.into_iter().take(16)));
+            }
+        }
+    }
+
     pub(super) fn answer_poll(&self, s: &ChromiumSession) -> Option<Duration> {
         let is_opening = self.started_nav.is_some().then_some(STARTED_NAV_POLL);
         s.picker_ask.as_ref().map(|_| PICKER_POLL).or(is_opening)
@@ -285,6 +299,7 @@ impl WorkerCtx {
                 b.sandbox_selections.push((intent, text));
             }),
             C::SyncSandboxMarks(marks) => self.optional_frame(s.sync_sandbox_marks(&marks)),
+            C::PushSandboxEvent(payload) => self.unit(seq, s.push_sandbox_bridge_payload(&payload)),
             C::Find { query, step } => match s.find_in_page(&query, step) {
                 Ok((res, snap)) => {
                     self.ok(|b| b.find = Some((seq, res))) && self.frame(0, Ok(snap), false)

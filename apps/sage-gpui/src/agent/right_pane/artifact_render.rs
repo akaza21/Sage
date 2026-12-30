@@ -1,4 +1,3 @@
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 use gpui::{
@@ -29,10 +28,11 @@ use super::artifact_menus::render_header_menu_overlay;
 use super::artifact_model::{
     ArtifactComment, ArtifactOrigin, ArtifactViewMode, hash_artifact_text, is_media,
 };
-use super::artifact_sync::{HtmlLiveTarget, sync_html_live};
+use super::artifact_sync::{HtmlLiveTarget, HtmlSlotKey, sync_html_live};
 use super::artifact_toolbar::{ArtifactHeader, pane_bounds_tracker, render_artifact_header};
 use super::artifact_writing::render_unsaved_text;
 use super::artifacts::ChatArtifact;
+use super::html_spatial_comments::render_html_spatial_overlay;
 use super::{AgentRightPane, empty_state};
 
 pub(super) fn render_artifacts(
@@ -98,22 +98,37 @@ pub(super) fn render_artifacts(
     };
     let viewer_kind = resolve_viewer_kind(sel.kind, &sel.lang);
     let is_html = viewer_kind == ArtifactViewerKind::Html;
-    let html_target = (is_html && mode == ArtifactViewMode::Preview).then(|| {
-        let mut h = DefaultHasher::new();
-        (&chat_id, &sel.id, active_version, current).hash(&mut h);
-        HtmlLiveTarget {
-            slot_key: h.finish(),
-            source: current,
-            artifact_id: &sel.id,
-            version: u64::from(active_version.max(1)),
-            pinned: pane.artifact_editor.selected_version.is_some(),
-            thumb_key: HtmlThumbKey {
-                chat_id: chat_id.clone(),
-                artifact_id: sel.id.clone(),
-                content_hash: hash_artifact_text(current),
-                is_dark: p.is_dark,
-            },
-        }
+    let is_av_media = matches!(
+        viewer_kind,
+        ArtifactViewerKind::Audio | ArtifactViewerKind::Video
+    );
+    let slot_key = HtmlSlotKey {
+        chat_id: chat_id.clone(),
+        artifact_id: sel.id.clone(),
+    };
+    if mode != ArtifactViewMode::Preview
+        || !is_av_media
+        || pane
+            .media_live
+            .as_ref()
+            .is_some_and(|(k, _)| k != &slot_key)
+    {
+        pane.media_live = None;
+    }
+    let html_target = (is_html && mode == ArtifactViewMode::Preview).then(|| HtmlLiveTarget {
+        slot_key,
+        source: current,
+        title: &sel.title,
+        artifact_id: &sel.id,
+        version: u64::from(active_version.max(1)),
+        pinned: pane.artifact_editor.selected_version.is_some(),
+        dark: p.is_dark,
+        thumb_key: HtmlThumbKey {
+            chat_id: chat_id.clone(),
+            artifact_id: sel.id.clone(),
+            content_hash: hash_artifact_text(current),
+            is_dark: p.is_dark,
+        },
     });
     let ent = cx.entity().downgrade();
     sync_html_live(
@@ -150,7 +165,13 @@ pub(super) fn render_artifacts(
                     .bg(p.window)
                     .child(code)
             });
-            let page = div().size_full().relative().child(html).children(code);
+            let spatial = render_html_spatial_overlay(pane, sel, active_version, p, cx);
+            let page = div()
+                .size_full()
+                .relative()
+                .child(html)
+                .children(code)
+                .child(spatial);
             with_selection_layer(pane, sel, active_version, page.into_any_element(), p, cx)
         }
         ArtifactViewMode::Preview => render_preview_mode(pane, sel, active_version, current, p, cx),
@@ -256,6 +277,12 @@ fn render_preview_mode(
     let is_unsaved = matches!(sel.origin, ArtifactOrigin::Writing { .. });
     let body = if is_unsaved && sel.kind != "Markdown" {
         render_unsaved_text(pane, sel, p)
+    } else if matches!(
+        resolve_viewer_kind(sel.kind, &sel.lang),
+        ArtifactViewerKind::Audio | ArtifactViewerKind::Video
+    ) {
+        let is_audio = resolve_viewer_kind(sel.kind, &sel.lang) == ArtifactViewerKind::Audio;
+        super::artifact_media_live::render_av_media_body(pane, sel, is_audio, current, p, cx)
     } else {
         render_artifact_body(
             sel,

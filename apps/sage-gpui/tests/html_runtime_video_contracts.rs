@@ -1,0 +1,286 @@
+use std::io::{Read as _, Write as _};
+use std::net::TcpStream;
+use std::sync::Arc;
+
+use sage_gpui::browser::{
+    ArtifactSandboxConfig, BridgeRejectReason, MAX_BRIDGE_PAYLOAD_BYTES, MAX_REPORTED_HEIGHT_PX,
+    MIN_REPORTED_HEIGHT_PX, SandboxBridgeEvent, is_sandbox_request_allowed,
+    parse_sandbox_bridge_message, sanitize_bridge_filename,
+};
+use sage_gpui::mermaid::viewers::html::{
+    ARTIFACT_TOKEN_HEADER, EphemeralHtmlServer, build_sandbox_csp,
+};
+use sage_gpui::mermaid::viewers::html_media::{
+    MediaBlob, MediaRangeResponse, build_media_player_html, parse_byte_range,
+};
+use sage_gpui::mermaid::viewers::html_runtime_assets::{
+    SANDBOX_LIB_FILES, offline_runtime_total_bytes, resolve_runtime_asset,
+};
+
+fn http_get(url: &str, headers: &[(&str, &str)]) -> (u16, String, Vec<u8>) {
+    http_request("GET", url, headers)
+}
+
+fn http_request(method: &str, url: &str, headers: &[(&str, &str)]) -> (u16, String, Vec<u8>) {
+    let rest = url.strip_prefix("http://").unwrap();
+    let (host_port, path) = rest.split_once('/').unwrap();
+    let mut stream = TcpStream::connect(host_port).unwrap();
+    let mut req =
+        format!("{method} /{path} HTTP/1.1\r\nHost: {host_port}\r\nConnection: close\r\n");
+    for (k, v) in headers {
+        req.push_str(&format!("{k}: {v}\r\n"));
+    }
+    req.push_str("\r\n");
+    stream.write_all(req.as_bytes()).unwrap();
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).unwrap();
+    let split = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .unwrap_or(raw.len());
+    let head = String::from_utf8_lossy(&raw[..split]).into_owned();
+    let status = head
+        .lines()
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|s| s.parse::<u16>().ok())
+        .unwrap_or(0);
+    let body = if split + 4 <= raw.len() {
+        raw[split + 4..].to_vec()
+    } else {
+        Vec::new()
+    };
+    (status, head, body)
+}
+
+#[test]
+fn revision_hot_swap_and_lib_routes_enforce_token_origin_and_csp() {
+    assert!(offline_runtime_total_bytes() > 0 && offline_runtime_total_bytes() <= 96 * 1024);
+    let before = EphemeralHtmlServer::live_count();
+    let server = EphemeralHtmlServer::start_with_theme("<h1>v1</h1>", true).unwrap();
+    assert_eq!(EphemeralHtmlServer::live_count(), before + 1);
+    let cfg = ArtifactSandboxConfig::for_html(server.url.clone(), server.auth_token.clone());
+
+    let (rev2, url2) = server.publish_revision("<h1>v2</h1>", false);
+    assert_eq!(rev2, 2);
+    assert_eq!(server.current_revision(), 2);
+    assert!(is_sandbox_request_allowed(&cfg, &url2, "GET"));
+    assert!(!is_sandbox_request_allowed(&cfg, &url2, "POST"));
+    assert!(!is_sandbox_request_allowed(
+        &cfg,
+        &format!(
+            "{}r2.html",
+            server.doc_prefix.replace("127.0.0.1", "evil.test")
+        ),
+        "GET"
+    ));
+    assert!(!is_sandbox_request_allowed(
+        &cfg,
+        &format!("{}../secret", server.doc_prefix),
+        "GET"
+    ));
+
+    let tok = [(ARTIFACT_TOKEN_HEADER, server.auth_token.as_str())];
+    let (status, head, body) = http_get(&url2, &tok);
+    assert_eq!(status, 200);
+    assert!(String::from_utf8_lossy(&body).contains("<h1>v2</h1>"));
+    assert!(head.contains("connect-src 'none'"));
+    assert!(head.contains("default-src 'none'"));
+    assert!(head.contains("media-src 'none'"));
+
+    let (status, _, _) = http_get(&url2, &[]);
+    assert_eq!(status, 403);
+    let (status, _, _) = http_get(
+        &url2,
+        &[
+            (ARTIFACT_TOKEN_HEADER, server.auth_token.as_str()),
+            ("Origin", "https://evil.example"),
+        ],
+    );
+    assert_eq!(status, 403);
+    let (status, _, _) = http_request("POST", &url2, &tok);
+    assert_eq!(status, 405);
+
+    for name in SANDBOX_LIB_FILES {
+        let lib_url = format!("{}/_sage/lib/{name}", server.origin);
+        assert!(is_sandbox_request_allowed(&cfg, &lib_url, "GET"));
+        let (status, head, body) = http_get(
+            &lib_url,
+            &[
+                (ARTIFACT_TOKEN_HEADER, server.auth_token.as_str()),
+                ("Sec-Fetch-Site", "cross-site"),
+                ("Origin", "null"),
+            ],
+        );
+        assert_eq!(status, 200, "{name}");
+        assert!(head.contains("X-Content-Type-Options: nosniff"));
+        assert!(!body.is_empty());
+    }
+
+    for bad in [
+        "/_sage/lib/../secret",
+        "/_sage/lib/%2e%2e/secret",
+        "/_sage/lib/unknown.js",
+        "/_sage/lib/sage-ui.css?x=1",
+    ] {
+        assert!(resolve_runtime_asset(bad).is_none(), "{bad}");
+        let (status, _, _) = http_get(&format!("{}{bad}", server.origin), &tok);
+        assert_eq!(status, 404, "{bad}");
+    }
+
+    let media_csp = build_sandbox_csp(Some("http://127.0.0.1:1234"), true);
+    assert!(media_csp.contains("connect-src 'none'"));
+    assert!(media_csp.contains("media-src http://127.0.0.1:1234"));
+    drop(server);
+    assert_eq!(EphemeralHtmlServer::live_count(), before);
+}
+
+#[test]
+fn guarded_bridge_validates_sage_and_sep1865_frames() {
+    assert_eq!(
+        parse_sandbox_bridge_message(r#"{"type":"sage:theme-request"}"#),
+        Ok(SandboxBridgeEvent::ThemeRequest)
+    );
+    assert_eq!(
+        parse_sandbox_bridge_message(r#"{"type":"sage:resize","height":99999}"#),
+        Ok(SandboxBridgeEvent::Resize {
+            height_px: MAX_REPORTED_HEIGHT_PX
+        })
+    );
+    assert_eq!(
+        parse_sandbox_bridge_message(r#"{"type":"sage:resize","height":1}"#),
+        Ok(SandboxBridgeEvent::Resize {
+            height_px: MIN_REPORTED_HEIGHT_PX
+        })
+    );
+    assert_eq!(
+        parse_sandbox_bridge_message(
+            r#"{"type":"sage:export","filename":"../a/b:c.csv","mime":"text/csv","content":"a,b\n1,2"}"#
+        ),
+        Ok(SandboxBridgeEvent::ExportData {
+            filename: "abc.csv".into(),
+            mime: "text/csv".into(),
+            content: "a,b\n1,2".into(),
+        })
+    );
+    assert_eq!(
+        parse_sandbox_bridge_message(r#"{"jsonrpc":"2.0","id":7,"method":"ui/initialize"}"#),
+        Ok(SandboxBridgeEvent::McpInitialize {
+            id: serde_json::json!(7)
+        })
+    );
+    assert_eq!(
+        parse_sandbox_bridge_message(
+            r#"{"jsonrpc":"2.0","method":"ui/message","params":{"content":[{"type":"text","text":"Draft me"}]}}"#
+        ),
+        Ok(SandboxBridgeEvent::McpMessage {
+            id: None,
+            text: "Draft me".into()
+        })
+    );
+    assert_eq!(
+        parse_sandbox_bridge_message(
+            r#"{"jsonrpc":"2.0","method":"ui/notifications/size-changed","params":{"height":420}}"#
+        ),
+        Ok(SandboxBridgeEvent::McpSizeChanged { height_px: 420.0 })
+    );
+    assert_eq!(sanitize_bridge_filename("../.."), "artifact-export.txt");
+
+    let huge = "x".repeat(MAX_BRIDGE_PAYLOAD_BYTES + 1);
+    for (raw, expected) in [
+        (huge.as_str(), BridgeRejectReason::Oversized),
+        ("not-json", BridgeRejectReason::InvalidJson),
+        (
+            r#"{"type":"sage:exec","cmd":"whoami"}"#,
+            BridgeRejectReason::UnsupportedMethod,
+        ),
+        (
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{}}"#,
+            BridgeRejectReason::UnsupportedMethod,
+        ),
+        (
+            r#"{"type":"sage:export","filename":"a.js","mime":"text/javascript","content":"1"}"#,
+            BridgeRejectReason::BlockedMime,
+        ),
+    ] {
+        assert_eq!(parse_sandbox_bridge_message(raw), Err(expected), "{raw}");
+    }
+}
+
+#[test]
+fn media_server_streams_bounded_byte_ranges_and_isolates_tokens() {
+    assert!(MediaBlob::new(Arc::from(&b"hi"[..]), "text/html").is_err());
+    assert!(MediaBlob::new(Arc::from(&b""[..]), "video/mp4").is_err());
+    assert_eq!(
+        parse_byte_range(Some("bytes=0-3"), 10),
+        MediaRangeResponse::Partial { start: 0, end: 3 }
+    );
+    assert_eq!(
+        parse_byte_range(Some("bytes=-4"), 10),
+        MediaRangeResponse::Partial { start: 6, end: 9 }
+    );
+    assert_eq!(
+        parse_byte_range(Some("bytes=10-"), 10),
+        MediaRangeResponse::Unsatisfiable
+    );
+    assert_eq!(
+        parse_byte_range(Some("bytes=0-1, 2-3"), 10),
+        MediaRangeResponse::Unsatisfiable
+    );
+
+    let data: Vec<u8> = (0u8..64).collect();
+    let blob = MediaBlob::new(Arc::from(data.as_slice()), "video/mp4").unwrap();
+    let player_html = build_media_player_html(false, "/media/x/y", "<bad>");
+    assert!(player_html.contains("&lt;bad&gt;") && player_html.contains("<video"));
+
+    let before = EphemeralHtmlServer::live_count();
+    let server = EphemeralHtmlServer::start_media(blob, "Demo clip", true).unwrap();
+    let media_url = server.media_url.clone().unwrap();
+    let tok = server.auth_token.as_str();
+
+    let (status, head, body) = http_get(&media_url, &[(ARTIFACT_TOKEN_HEADER, tok)]);
+    assert_eq!(status, 200);
+    assert!(head.contains("Accept-Ranges: bytes"));
+    assert_eq!(body, data);
+
+    let (status, head, body) = http_get(
+        &media_url,
+        &[(ARTIFACT_TOKEN_HEADER, tok), ("Range", "bytes=10-19")],
+    );
+    assert_eq!(status, 206);
+    assert!(head.contains("Content-Range: bytes 10-19/64"));
+    assert_eq!(body, &data[10..20]);
+
+    let (status, head, body) = http_get(
+        &media_url,
+        &[(ARTIFACT_TOKEN_HEADER, tok), ("Range", "bytes=-5")],
+    );
+    assert_eq!(status, 206);
+    assert!(head.contains("Content-Range: bytes 59-63/64"));
+    assert_eq!(body, &data[59..64]);
+
+    let (status, head, _) = http_get(
+        &media_url,
+        &[(ARTIFACT_TOKEN_HEADER, tok), ("Range", "bytes=999-1000")],
+    );
+    assert_eq!(status, 416);
+    assert!(head.contains("Content-Range: bytes */64"));
+
+    let (status, _, _) = http_get(&media_url, &[]);
+    assert_eq!(status, 403);
+    let (status, _, _) = http_get(&format!("{media_url}x"), &[(ARTIFACT_TOKEN_HEADER, tok)]);
+    assert_eq!(status, 404);
+    let (status, _, _) = http_get(
+        &format!("{}/media/../../etc/passwd", server.origin),
+        &[(ARTIFACT_TOKEN_HEADER, tok)],
+    );
+    assert_eq!(status, 404);
+
+    let encoded = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &data);
+    let decoded = MediaBlob::from_data_url(&format!("data:audio/mpeg;base64,{encoded}")).unwrap();
+    assert!(decoded.is_audio());
+    assert_eq!(&*decoded.bytes, data.as_slice());
+
+    drop(server);
+    assert_eq!(EphemeralHtmlServer::live_count(), before);
+}

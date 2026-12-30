@@ -58,6 +58,10 @@ impl ChromiumSession {
             "Emulation.setEmulatedMedia",
             emulated_color_scheme_params(dark_mode),
         )?;
+        if self.sandbox.is_some() {
+            let payload = super::sandbox_bridge::theme_bridge_payload(dark_mode);
+            let _ = self.push_sandbox_bridge_payload(&payload);
+        }
         thread::sleep(Duration::from_millis(40));
         self.capture_frame()
     }
@@ -70,13 +74,40 @@ impl ChromiumSession {
 
     pub(super) fn drain_and_process_events(&mut self) {
         let sub = self.console_subscribed && self.sandbox.is_none();
+        let is_sandbox = self.sandbox.is_some();
         let pending = &mut self.pending_console;
+        let bridge = &mut self.pending_bridge_msgs;
         self.audio
-            .drain_events_with(&self.bus, &self.session_id, self.sandbox.is_some(), |msg| {
+            .drain_events_with(&self.bus, &self.session_id, is_sandbox, |msg| {
                 if sub {
                     super::console_drawer::push_pending_cdp_console(pending, msg);
                 }
+                if is_sandbox
+                    && msg["method"].as_str() == Some("Runtime.bindingCalled")
+                    && msg.pointer("/params/name").and_then(Value::as_str)
+                        == Some(super::sandbox_bridge::SANDBOX_BRIDGE_BINDING)
+                    && let Some(raw) = msg.pointer("/params/payload").and_then(Value::as_str)
+                    && bridge.len() < super::sandbox_bridge::MAX_BRIDGE_MSGS_PER_BATCH
+                    && raw.len() <= super::sandbox_bridge::MAX_BRIDGE_PAYLOAD_BYTES
+                {
+                    bridge.push(raw.to_owned());
+                }
             });
+    }
+
+    pub(super) fn take_bridge_messages(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.pending_bridge_msgs)
+    }
+
+    pub(super) fn push_sandbox_bridge_payload(&mut self, payload: &Value) -> Result<(), CdpError> {
+        if self.sandbox.is_none() {
+            return Ok(());
+        }
+        let expr = super::sandbox_bridge::build_host_bridge_js(payload);
+        self.send_cdp_async(
+            "Runtime.evaluate",
+            json!({ "expression": expr, "returnByValue": false }),
+        )
     }
 
     pub(super) fn clamp_title_wait(&self, base: Duration) -> Duration {

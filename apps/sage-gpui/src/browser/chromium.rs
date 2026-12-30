@@ -86,6 +86,7 @@ pub(super) struct ChromiumSession {
     pub(super) picker_page: Option<(u64, Option<String>)>,
     pub(super) picker_ask: Option<super::page_picker::PickerAsk>,
     pub(super) pending_console: Vec<(String, String)>,
+    pub(super) pending_bridge_msgs: Vec<String>,
 }
 
 impl Drop for ChromiumSession {
@@ -161,6 +162,7 @@ impl ChromiumSession {
             find_world_id: None,
             console_subscribed: false,
             pending_console: Vec::new(),
+            pending_bridge_msgs: Vec::new(),
         };
         session.init_page().map_err(CdpError::into_message)?;
         Ok(session)
@@ -176,12 +178,14 @@ impl ChromiumSession {
     ) -> Result<Self, LaunchError> {
         let binary = detect_chromium_binary().ok_or(LaunchError::NoBrowserEngine)?;
         let allowed = sandbox.as_ref().map(|cfg| cfg.allowed_url.as_str());
+        let allow_audio = sandbox.as_ref().is_some_and(|cfg| cfg.allow_audio);
         let (target, ephemeral) = acquire_browser_target(
             &binary,
             vp.css_width,
             vp.css_height,
             vp.display_scale,
             allowed,
+            allow_audio,
             persistent_profile_dir,
             proxy_socks5_port,
         )

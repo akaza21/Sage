@@ -227,6 +227,18 @@ impl AgentRightPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_artifact_comment_with_anchor(capture, art, active_version, None, window, cx);
+    }
+
+    pub(super) fn open_artifact_comment_with_anchor(
+        &mut self,
+        capture: SelectionCapture,
+        art: &ChatArtifact,
+        active_version: u32,
+        anchor_override: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let notes = &mut self.artifact_annotations;
         notes.drop_unused_composers(cx);
         if notes.composers.len() >= MAX_COMMENT_BOXES {
@@ -244,7 +256,8 @@ impl AgentRightPane {
             source: SelectionSource::ArtifactPreview,
             target_id: art.id.clone(),
             quote: capture.selected_text,
-            anchor_label: format_selection_anchor(active_version, occurrence),
+            anchor_label: anchor_override
+                .unwrap_or_else(|| format_selection_anchor(active_version, occurrence)),
             anchor_x,
             anchor_y,
         };

@@ -189,6 +189,7 @@ impl AgentRightPane {
     }
 
     pub(super) fn drop_html_live_capturing_thumb(&mut self, cx: &mut App) {
+        self.media_live = None;
         drop_html_live_slot(&mut self.html_live, &self.state, cx);
     }
 
@@ -214,12 +215,12 @@ impl AgentRightPane {
 
     fn on_html_placeholder_decoded(
         &mut self,
-        slot_key: u64,
+        slot_key: &HtmlSlotKey,
         img: Arc<RenderImage>,
         cx: &mut Context<Self>,
     ) {
         match self.html_live.as_mut() {
-            Some((key, Ok(preview))) if *key == slot_key => {
+            Some((key, Ok(preview))) if key == slot_key => {
                 if preview.accept_decoded_placeholder(img, cx) {
                     cx.notify();
                 }
@@ -259,7 +260,13 @@ impl AgentRightPane {
     }
 }
 
-pub(super) type HtmlLiveSlot = Option<(u64, Result<HtmlLivePreview, String>)>;
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(super) struct HtmlSlotKey {
+    pub chat_id: String,
+    pub artifact_id: String,
+}
+
+pub(super) type HtmlLiveSlot = Option<(HtmlSlotKey, Result<HtmlLivePreview, String>)>;
 
 fn store_thumb(
     preview: &HtmlLivePreview,
@@ -285,11 +292,13 @@ fn drop_html_live_slot(slot: &mut HtmlLiveSlot, state: &Entity<WorkbenchState>, 
 }
 
 pub(super) struct HtmlLiveTarget<'a> {
-    pub slot_key: u64,
+    pub slot_key: HtmlSlotKey,
     pub source: &'a str,
+    pub title: &'a str,
     pub artifact_id: &'a str,
     pub version: u64,
     pub pinned: bool,
+    pub dark: bool,
     pub thumb_key: HtmlThumbKey,
 }
 
@@ -307,20 +316,38 @@ pub(super) fn sync_html_live(
     };
     let marks_key = sandbox_marks_key(annotations, t.artifact_id, t.version, t.pinned);
     let marks = || sandbox_marks(annotations, t.artifact_id, t.version, t.pinned);
-    let slot_key = t.slot_key;
-    if let Some((_, live)) = slot.as_mut().filter(|(key, _)| *key == slot_key) {
-        if let Ok(preview) = live {
-            if !preview.is_surface_booting(cx) {
-                preview.clear_placeholder_thumb(cx);
+    if let Some((_, live)) = slot.as_mut().filter(|(key, _)| *key == t.slot_key) {
+        match live {
+            Ok(preview) => {
+                if !preview.is_surface_booting(cx) {
+                    preview.clear_placeholder_thumb(cx);
+                }
+                if let Err(err) = preview.update_content(
+                    t.source,
+                    t.version,
+                    t.title,
+                    t.dark,
+                    t.thumb_key,
+                    marks(),
+                    marks_key,
+                    cx,
+                ) {
+                    *live = Err(err);
+                }
             }
-            if preview.marks_key() != marks_key {
-                preview.sync_marks(marks(), marks_key, cx);
+            Err(_) => {
+                drop_html_live_slot(slot, state, cx);
             }
         }
-        return;
+        if slot.is_some() {
+            return;
+        }
     }
     drop_html_live_slot(slot, state, cx);
-    let (selected_in, painted_in) = (pane.clone(), pane.clone());
+    let (selected_in, bridged_in, painted_in) = (pane.clone(), pane.clone(), pane.clone());
+    let slot_key = t.slot_key.clone();
+    let placeholder_key = t.slot_key;
+    let bridge_title = t.title.to_owned();
     let live = HtmlLivePreview::start(
         t.source,
         marks(),
@@ -330,13 +357,19 @@ pub(super) fn sync_html_live(
         Rc::new(move |selection, cx| {
             let _ = selected_in.update(cx, |pane, cx| pane.on_sandbox_selection(selection, cx));
         }),
+        Rc::new(move |event, cx| {
+            let title = bridge_title.clone();
+            let _ = bridged_in.update(cx, |pane, cx| {
+                pane.on_sandbox_bridge_event(event, title, cx)
+            });
+        }),
         move |cx| {
             let _ = painted_in.update(cx, |pane, cx| pane.on_html_live_frame_ready(cx));
         },
         move |img, cx| {
             if let Some(pane) = pane.upgrade() {
                 pane.update(cx, |pane, cx| {
-                    pane.on_html_placeholder_decoded(slot_key, img, cx);
+                    pane.on_html_placeholder_decoded(&placeholder_key, img, cx);
                 });
             } else {
                 drop_render_image(img, cx);

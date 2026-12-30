@@ -134,6 +134,7 @@ pub(super) fn acquire_browser_target(
     height: u32,
     display_scale: f64,
     artifact_sandbox_allowed_url: Option<&str>,
+    sandbox_allow_audio: bool,
     persistent_profile_dir: Option<&Path>,
     proxy_socks5_port: Option<u16>,
 ) -> Result<(BrowserTargetHandle, bool), String> {
@@ -144,6 +145,7 @@ pub(super) fn acquire_browser_target(
             height,
             None,
             artifact_sandbox_allowed_url,
+            sandbox_allow_audio,
             None,
             None,
         )?;
@@ -171,6 +173,7 @@ pub(super) fn acquire_browser_target(
             height.clamp(240, 4096),
             Some(display_scale),
             None,
+            false,
             Some(profile),
             Some(port),
         )?;

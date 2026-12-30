@@ -1,8 +1,9 @@
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+use std::rc::Rc;
 
 use gpui::{
-    AnyElement, FontWeight, IntoElement, ParentElement as _, SharedString, Styled as _, div,
-    prelude::*, px,
+    AnyElement, App, Entity, FontWeight, IntoElement, ParentElement as _, SharedString,
+    Styled as _, Window, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Sizable as _, h_flex, v_flex};
@@ -10,7 +11,11 @@ use gpui_kit_assets::IconName as AssetIcon;
 use url::Url;
 
 use super::ArtifactFile;
+use super::html_media::MediaBlob;
+use super::html_sandbox::EphemeralHtmlServer;
+use crate::browser::{BrowserPane, SandboxBridgeEvent};
 use crate::editor::image_tab::format_byte_size;
+use crate::state::WorkbenchState;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 use crate::ui::{tinted_icon, toast, words};
 
@@ -20,6 +25,80 @@ pub fn validate_safe_media_url(raw: &str) -> Result<String, String> {
         Ok(url.into())
     } else {
         Err("Blocked non-HTTP(S) media URL.".to_owned())
+    }
+}
+
+pub struct MediaLivePreview {
+    browser: Entity<BrowserPane>,
+    _server: EphemeralHtmlServer,
+    codec_error: Option<String>,
+}
+
+impl MediaLivePreview {
+    pub fn start(
+        blob: MediaBlob,
+        title: &str,
+        state: Entity<WorkbenchState>,
+        on_codec_error: impl Fn(String, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Result<Self, String> {
+        let dark = state.read(cx).palette().is_dark;
+        let server = EphemeralHtmlServer::start_media(blob, title, dark)?;
+        let (url, token) = (server.url.clone(), server.auth_token.clone());
+        let media_url = server
+            .media_url
+            .clone()
+            .ok_or_else(|| "Media route unavailable.".to_owned())?;
+        let browser = cx.new(|cx| {
+            BrowserPane::new_media_sandbox(state, url.clone(), media_url, token, window, cx)
+        });
+        browser.update(cx, |b, cx| {
+            b.set_sandbox_bridge_handler(Rc::new(move |ev, cx| {
+                if let SandboxBridgeEvent::MediaCodecError { message } = ev {
+                    on_codec_error(message, cx);
+                }
+            }));
+            b.load_url(url, window, cx);
+        });
+        Ok(Self {
+            browser,
+            _server: server,
+            codec_error: None,
+        })
+    }
+
+    pub fn set_codec_error(&mut self, msg: String) {
+        self.codec_error = Some(msg);
+    }
+
+    pub fn codec_error(&self) -> Option<&str> {
+        self.codec_error.as_deref()
+    }
+
+    pub fn render(&self, id: &str, p: &SagePalette) -> AnyElement {
+        v_flex()
+            .debug_selector(|| format!("{id}-media-live"))
+            .w_full()
+            .h(px(260.0))
+            .rounded(px(8.0))
+            .overflow_hidden()
+            .border_1()
+            .border_color(p.hairline)
+            .bg(p.window)
+            .child(self.browser.clone())
+            .when_some(self.codec_error.clone(), |el, msg| {
+                el.child(
+                    h_flex()
+                        .px(px(10.0))
+                        .py(px(6.0))
+                        .bg(p.subcard)
+                        .border_t_1()
+                        .border_color(p.hairline)
+                        .child(words(11.0, p.danger, msg)),
+                )
+            })
+            .into_any_element()
     }
 }
 
@@ -66,31 +145,63 @@ fn render_poster(p: SagePalette) -> AnyElement {
         .child(words(
             11.0,
             p.text_muted,
-            "Zero idle video decoding · Open externally to play",
+            "Zero idle video decoding · Play lazily or open in system player",
         ))
         .into_any_element()
 }
 
-pub(super) fn render_media_card(file: &ArtifactFile, is_audio: bool) -> AnyElement {
+pub(crate) fn render_media_card_with_slot(
+    file: &ArtifactFile,
+    is_audio: bool,
+    live: Option<&MediaLivePreview>,
+    on_toggle_play: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+) -> AnyElement {
     let p = file.palette;
-    let (visual, note) = if is_audio {
-        let bars = render_sound_bars(&file.title, p);
-        (bars, "Audio artifact · Zero idle RAM")
-    } else {
-        (render_poster(p), "Video artifact · Zero idle RAM")
-    };
     let source = Some(file.text.trim()).filter(|source| !source.is_empty());
+    let is_data_media = source.is_some_and(|s| s.to_ascii_lowercase().starts_with("data:"));
     let open = source.and_then(|source| validate_safe_media_url(source).ok());
+    let playing = live.is_some();
+    let visual = if let Some(live) = live {
+        live.render(&file.id, &p)
+    } else if is_audio {
+        render_sound_bars(&file.title, p)
+    } else {
+        render_poster(p)
+    };
+    let note = if playing {
+        if is_audio {
+            "Playing audio via loopback range stream"
+        } else {
+            "Playing video via loopback range stream"
+        }
+    } else if is_audio {
+        "Audio artifact · Zero idle RAM"
+    } else {
+        "Video artifact · Zero idle RAM"
+    };
+    let play_btn = on_toggle_play
+        .filter(|_| is_data_media || playing)
+        .map(|cb| {
+            Button::new(SharedString::from(format!("{}-media-play", file.id)))
+                .debug_selector({
+                    let id = file.id.clone();
+                    move || format!("{id}-media-play")
+                })
+                .xsmall()
+                .primary()
+                .label(if playing { "Stop" } else { "Play" })
+                .on_click(move |_, window, cx| cb(window, cx))
+        });
     let open = open.map(|url| {
         let state = file.state.clone();
-        Button::new(SharedString::from(format!("{}-media-open", file.id)))
+        let btn = Button::new(SharedString::from(format!("{}-media-open", file.id)))
             .xsmall()
-            .primary()
-            .label("Play / Open")
+            .label("Open in System Player")
             .on_click(move |_, _, cx| {
                 cx.open_url(&url);
                 toast(&state, "Opened media in system player.", false, cx);
-            })
+            });
+        if is_data_media { btn } else { btn.primary() }
     });
     let reference = source.unwrap_or(&file.title).to_owned();
     let title = h_flex()
@@ -114,13 +225,23 @@ pub(super) fn render_media_card(file: &ArtifactFile, is_audio: bool) -> AnyEleme
             )
         }))
         .child(visual)
-        .child(row().child(words(11.0, p.text_dim, note)).child(
-            h_flex().gap(px(4.0)).children(open).child(file.copy_button(
-                "media",
-                "Copy reference",
-                reference.into(),
-                "Copied media reference",
-            )),
-        ))
+        .child(
+            row().child(words(11.0, p.text_dim, note)).child(
+                h_flex()
+                    .gap(px(4.0))
+                    .children(play_btn)
+                    .children(open)
+                    .child(file.copy_button(
+                        "media",
+                        "Copy reference",
+                        reference.into(),
+                        "Copied media reference",
+                    )),
+            ),
+        )
         .into_any_element()
+}
+
+pub(super) fn render_media_card(file: &ArtifactFile, is_audio: bool) -> AnyElement {
+    render_media_card_with_slot(file, is_audio, None, None)
 }

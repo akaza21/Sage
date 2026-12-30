@@ -9,6 +9,7 @@ mod artifact_diff;
 mod artifact_editor;
 mod artifact_explorer;
 mod artifact_list;
+mod artifact_media_live;
 mod artifact_menus;
 pub(crate) mod artifact_model;
 mod artifact_render;
@@ -28,6 +29,7 @@ mod file_list;
 mod file_tree;
 mod file_tree_view;
 mod header_model;
+mod html_spatial_comments;
 mod keyboard;
 mod loaders;
 mod new_tab;
@@ -115,7 +117,11 @@ pub struct AgentRightPane {
     /// Live HTML sandbox (keyed by chat, artifact, and content) while an HTML artifact is in
     /// Preview; `None` whenever it is not visible, so its server and browser hold no idle RAM.
     html_live: artifact_sync::HtmlLiveSlot,
-    /// Lazily mounted read-only host for Subagent tabs; dropped once no Subagent tab remains.
+    media_live: Option<(
+        artifact_sync::HtmlSlotKey,
+        crate::mermaid::viewers::MediaLivePreview,
+    )>,
+    html_spatial_comment_mode: bool,
     subagent_pane: Option<Entity<ChatPane>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -143,6 +149,7 @@ impl AgentRightPane {
                 if let Some((_, Ok(mut preview))) = this.html_live.take() {
                     preview.clear_placeholder_thumb(cx);
                 }
+                this.media_live = None;
                 this.state.update(cx, |s, cx| s.html_thumb_cache.clear(cx));
             }),
             cx.observe_window_activation(window, |this, window, cx| {
@@ -282,6 +289,8 @@ impl AgentRightPane {
             artifact_editor,
             artifact_explorer,
             html_live: None,
+            media_live: None,
+            html_spatial_comment_mode: false,
             subagent_pane: None,
             _subscriptions: subscriptions,
         };

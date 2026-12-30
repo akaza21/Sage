@@ -1,16 +1,43 @@
-use std::io::{ErrorKind, Read as _, Write as _};
-use std::net::{TcpListener, TcpStream};
-use std::sync::Arc;
+use std::io::ErrorKind;
+use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use uuid::Uuid;
 
 use super::super::sanitize::contains_local_or_unc_path;
+pub use super::html_http::ARTIFACT_TOKEN_HEADER;
+use super::html_http::{RevisionDoc, ServerState, answer};
+use super::html_media::{MediaBlob, build_media_player_html};
 
 const MAX_HTML_BYTES: usize = 512 * 1024;
-pub const ARTIFACT_TOKEN_HEADER: &str = "X-Sage-Artifact-Token";
+const MAX_HTML_REQUESTS: usize = 512;
+const MAX_MEDIA_REQUESTS: usize = 4096;
 const SANDBOX_META_CSP: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'; child-src 'none'; object-src 'none'; media-src 'none'; worker-src 'none'; manifest-src 'none';";
+
+pub fn build_sandbox_csp(origin: Option<&str>, allow_media: bool) -> String {
+    let (script_src, style_src, media_src) = match origin {
+        Some(orig) => (
+            format!("{orig} 'unsafe-inline'"),
+            format!("{orig} 'unsafe-inline'"),
+            if allow_media {
+                orig.to_owned()
+            } else {
+                "'none'".to_owned()
+            },
+        ),
+        None => (
+            "'unsafe-inline'".to_owned(),
+            "'unsafe-inline'".to_owned(),
+            "'none'".to_owned(),
+        ),
+    };
+    format!(
+        "default-src 'none'; script-src {script_src}; style-src {style_src}; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'; child-src 'none'; object-src 'none'; media-src {media_src}; worker-src 'none'; manifest-src 'none';"
+    )
+}
+
 pub fn validate_html_artifact(raw: &str) -> Result<(), String> {
     if raw.len() > MAX_HTML_BYTES {
         return Err(format!(
@@ -36,7 +63,17 @@ fn sage_theme_tokens_css(dark: bool) -> String {
     };
     format!(":root{{{p}{SAGE_SHARED_AND_MARK_CSS}@media(prefers-color-scheme:{m}){{:root{{{a}}}}}")
 }
+
 pub fn inject_sandbox_csp_with_theme(raw: &str, dark: bool) -> String {
+    inject_sandbox_csp_with_options(raw, dark, None, false)
+}
+
+pub fn inject_sandbox_csp_with_options(
+    raw: &str,
+    dark: bool,
+    origin: Option<&str>,
+    allow_media: bool,
+) -> String {
     const BLOCKED: &[&str] = &["iframe", "frame", "frameset", "object", "embed"];
     let cleaned = strip_matching_tags(raw, |name, tag| {
         BLOCKED.iter().any(|b| name.eq_ignore_ascii_case(b))
@@ -45,8 +82,13 @@ pub fn inject_sandbox_csp_with_theme(raw: &str, dark: bool) -> String {
                 l.contains("http-equiv") && l.contains("refresh")
             })
     });
+    let csp = if origin.is_some() || allow_media {
+        build_sandbox_csp(origin, allow_media)
+    } else {
+        SANDBOX_META_CSP.to_owned()
+    };
     let head = format!(
-        "<meta http-equiv=\"Content-Security-Policy\" content=\"{SANDBOX_META_CSP}\"><style id=\"sage-theme-tokens\">{}</style>",
+        "<meta http-equiv=\"Content-Security-Policy\" content=\"{csp}\"><style id=\"sage-theme-tokens\">{}</style>",
         sage_theme_tokens_css(dark)
     );
     match find_head_open_end(&cleaned) {
@@ -113,13 +155,16 @@ static LIVE_SERVERS: AtomicUsize = AtomicUsize::new(0);
 
 pub struct EphemeralHtmlServer {
     pub url: String,
+    pub origin: String,
+    pub doc_prefix: String,
+    pub media_url: Option<String>,
     pub auth_token: String,
-    stop: Arc<AtomicBool>,
+    state: Arc<ServerState>,
 }
 
 impl Drop for EphemeralHtmlServer {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.state.stop.store(true, Ordering::Relaxed);
         LIVE_SERVERS.fetch_sub(1, Ordering::Relaxed);
     }
 }
@@ -130,29 +175,77 @@ impl EphemeralHtmlServer {
     }
 
     pub fn start(sanitized_doc: String) -> Result<Self, String> {
+        Self::start_inner(Some(sanitized_doc), None, None, true)
+    }
+
+    pub fn start_with_theme(raw_source: &str, dark: bool) -> Result<Self, String> {
+        Self::start_inner(None, Some((raw_source.to_owned(), dark)), None, true)
+    }
+
+    pub fn start_media(media: MediaBlob, title: &str, dark: bool) -> Result<Self, String> {
+        Self::start_inner(None, Some((title.to_owned(), dark)), Some(media), false)
+    }
+
+    fn start_inner(
+        pre_sanitized: Option<String>,
+        source_and_theme: Option<(String, bool)>,
+        media: Option<MediaBlob>,
+        is_html: bool,
+    ) -> Result<Self, String> {
         let failed = |what: &'static str| move |error| format!("{what} failed: {error}");
         let listener = TcpListener::bind("127.0.0.1:0").map_err(failed("Loopback bind"))?;
         let address = listener.local_addr().map_err(failed("Loopback addr"))?;
         listener
             .set_nonblocking(true)
             .map_err(failed("Loopback setup"))?;
-        let path = format!("/artifact/{}.html", Uuid::new_v4());
-        let url = format!("http://{address}{path}");
+        let origin = format!("http://{address}");
+        let doc_token = Uuid::new_v4().to_string();
+        let doc_prefix = format!("/artifact/{doc_token}/");
         let auth_token = Uuid::new_v4().to_string();
-        let (stop, token) = (Arc::new(AtomicBool::new(false)), auth_token.clone());
-        let stopped = stop.clone();
+        let media_route = media.map(|blob| (format!("/media/{doc_token}/{}", blob.nonce), blob));
+        let media_url = media_route
+            .as_ref()
+            .map(|(route, _)| format!("{origin}{route}"));
+        let initial_html = pre_sanitized.unwrap_or_else(|| {
+            let (raw, dark) = source_and_theme.unwrap_or_default();
+            if let Some((route, blob)) = &media_route {
+                let player = build_media_player_html(blob.is_audio(), route, &raw);
+                inject_sandbox_csp_with_options(&player, dark, Some(&origin), true)
+            } else {
+                inject_sandbox_csp_with_options(&raw, dark, Some(&origin), false)
+            }
+        });
+        let url = format!("{origin}{doc_prefix}r1.html");
+        let csp_header = build_sandbox_csp(Some(&origin), media_route.is_some());
+        let state = Arc::new(ServerState {
+            origin: origin.clone(),
+            doc_prefix: doc_prefix.clone(),
+            token: auth_token.clone(),
+            media_route,
+            doc: RwLock::new(RevisionDoc {
+                rev: 1,
+                bytes: initial_html.into_bytes(),
+            }),
+            stop: AtomicBool::new(false),
+        });
+        let worker_state = Arc::clone(&state);
+        let max_requests = if is_html {
+            MAX_HTML_REQUESTS
+        } else {
+            MAX_MEDIA_REQUESTS
+        };
         std::thread::Builder::new()
             .name("sage-html-preview".into())
             .spawn(move || {
                 let mut served = 0;
-                while !stopped.load(Ordering::Relaxed) && served < 48 {
+                while !worker_state.stop.load(Ordering::Relaxed) && served < max_requests {
                     match listener.accept() {
                         Ok((mut stream, _)) => {
                             served += 1;
-                            _ = answer(&mut stream, &path, &token, sanitized_doc.as_bytes());
+                            let _ = answer(&mut stream, &worker_state, &csp_header);
                         }
                         Err(error) if error.kind() == ErrorKind::WouldBlock => {
-                            std::thread::sleep(Duration::from_millis(35));
+                            std::thread::sleep(Duration::from_millis(15));
                         }
                         Err(_) => break,
                     }
@@ -162,56 +255,39 @@ impl EphemeralHtmlServer {
         LIVE_SERVERS.fetch_add(1, Ordering::Relaxed);
         Ok(Self {
             url,
+            origin: origin.clone(),
+            doc_prefix: format!("{origin}{doc_prefix}"),
+            media_url,
             auth_token,
-            stop,
+            state,
         })
     }
-}
 
-fn answer(stream: &mut TcpStream, path: &str, token: &str, page: &[u8]) -> std::io::Result<()> {
-    _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
-    let mut request = [0u8; 4096];
-    let len = stream.read(&mut request).unwrap_or(0);
-    let request = String::from_utf8_lossy(&request[..len]);
-    let (status, page) = match refusal(&request, path, token) {
-        Some(status) => (status, None),
-        None => ("200 OK", Some(page)),
-    };
-    let mut response = Vec::new();
-    write!(
-        response,
-        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n",
-        page.map_or(0, <[u8]>::len)
-    )?;
-    if page.is_some() {
-        write!(
-            response,
-            "Content-Type: text/html; charset=utf-8\r\nContent-Security-Policy: {SANDBOX_META_CSP} frame-ancestors 'none'; sandbox allow-scripts;\r\nCross-Origin-Resource-Policy: same-origin\r\nCache-Control: no-store\r\n"
-        )?;
+    pub fn publish_revision(&self, raw_source: &str, dark: bool) -> (u64, String) {
+        let doc = inject_sandbox_csp_with_options(
+            raw_source,
+            dark,
+            Some(&self.origin),
+            self.state.media_route.is_some(),
+        );
+        let rev = {
+            let mut guard = self
+                .state
+                .doc
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.rev = guard.rev.saturating_add(1);
+            guard.bytes = doc.into_bytes();
+            guard.rev
+        };
+        (rev, format!("{}r{rev}.html", self.doc_prefix))
     }
-    response.extend_from_slice(b"\r\n");
-    response.extend_from_slice(page.unwrap_or_default());
-    stream.write_all(&response)?;
-    stream.flush()
-}
 
-fn refusal(request: &str, path: &str, token: &str) -> Option<&'static str> {
-    let mut lines = request.lines();
-    let mut words = lines.next().unwrap_or("").split_whitespace();
-    let (method, target) = (words.next().unwrap_or(""), words.next().unwrap_or(""));
-    if !method.eq_ignore_ascii_case("GET") {
-        return Some("405 Method Not Allowed");
+    pub fn current_revision(&self) -> u64 {
+        self.state
+            .doc
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .rev
     }
-    if target != path {
-        return Some("404 Not Found");
-    }
-    let (mut has_token, mut cross_site) = (false, false);
-    let headers = lines.take_while(|line| !line.is_empty());
-    for (name, value) in headers.filter_map(|line| line.split_once(':')) {
-        let (name, value) = (name.trim(), value.trim());
-        has_token |= name.eq_ignore_ascii_case(ARTIFACT_TOKEN_HEADER) && value == token;
-        cross_site |=
-            name.eq_ignore_ascii_case("Sec-Fetch-Site") && value.eq_ignore_ascii_case("cross-site");
-    }
-    (!has_token || cross_site).then_some("403 Forbidden")
 }

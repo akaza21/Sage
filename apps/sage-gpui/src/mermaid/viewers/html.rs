@@ -7,19 +7,26 @@ use gpui::{
 use gpui_component::v_flex;
 
 pub use super::html_sandbox::{
-    ARTIFACT_TOKEN_HEADER, EphemeralHtmlServer, inject_sandbox_csp_with_theme,
-    validate_html_artifact,
+    ARTIFACT_TOKEN_HEADER, EphemeralHtmlServer, build_sandbox_csp, inject_sandbox_csp_with_options,
+    inject_sandbox_csp_with_theme, validate_html_artifact,
 };
 use super::html_thumb_cache::{HtmlThumbKey, decode_jpeg_render_image};
-use crate::browser::{BrowserPane, SandboxAnnotationMark, SandboxSelectionHandler};
+use crate::browser::{
+    BrowserPane, SandboxAnnotationMark, SandboxBridgeEvent, SandboxBridgeHandler,
+    SandboxSelectionHandler, theme_bridge_payload, update_bridge_payload,
+};
 use crate::editor::image_tab::drop_render_image;
 use crate::state::WorkbenchState;
 use crate::theme::{SagePalette, ui_px};
+
 pub struct HtmlLivePreview {
     browser: Entity<BrowserPane>,
-    _server: EphemeralHtmlServer,
+    server: EphemeralHtmlServer,
     marks_key: u64,
     thumb_key: HtmlThumbKey,
+    theme_dark: bool,
+    reported_height_px: Option<f32>,
+    last_state_snapshot: Option<serde_json::Value>,
     placeholder_thumb: Option<Arc<RenderImage>>,
     placeholder_owned: bool,
     captured_theme_dark: Option<bool>,
@@ -39,6 +46,7 @@ impl HtmlLivePreview {
         thumb_key: HtmlThumbKey,
         state: Entity<WorkbenchState>,
         on_selection: SandboxSelectionHandler,
+        on_bridge: SandboxBridgeHandler,
         on_browser_update: impl Fn(&mut App) + 'static,
         on_placeholder_decoded: impl Fn(Arc<RenderImage>, &mut App) + 'static,
         window: &mut Window,
@@ -50,12 +58,13 @@ impl HtmlLivePreview {
             let cache = &mut state.html_thumb_cache;
             (cache.get_jpeg(&thumb_key), cache.card_thumb(&thumb_key))
         });
-        let server = EphemeralHtmlServer::start(inject_sandbox_csp_with_theme(source, dark))?;
+        let server = EphemeralHtmlServer::start_with_theme(source, dark)?;
         let (url, token) = (server.url.clone(), server.auth_token.clone());
         let browser =
             cx.new(|cx| BrowserPane::new_artifact_sandbox(state, url.clone(), token, window, cx));
         browser.update(cx, |b, cx| {
             b.set_sandbox_selection_handler(on_selection);
+            b.set_sandbox_bridge_handler(on_bridge);
             b.load_url(url, window, cx);
             if initial_marks_key != 0 {
                 b.sync_sandbox_marks(initial_marks);
@@ -78,15 +87,89 @@ impl HtmlLivePreview {
         });
         Ok(Self {
             browser,
-            _server: server,
+            server,
             marks_key: initial_marks_key,
             thumb_key,
+            theme_dark: dark,
+            reported_height_px: None,
+            last_state_snapshot: None,
             placeholder_thumb,
             placeholder_owned: false,
             captured_theme_dark: None,
             _placeholder_task: placeholder_task,
             _browser_sub: browser_sub,
         })
+    }
+
+    pub fn update_content(
+        &mut self,
+        source: &str,
+        version: u64,
+        title: &str,
+        dark: bool,
+        thumb_key: HtmlThumbKey,
+        marks: Vec<SandboxAnnotationMark>,
+        marks_key: u64,
+        cx: &mut App,
+    ) -> Result<bool, String> {
+        let source_changed = self.thumb_key.content_hash != thumb_key.content_hash;
+        let theme_changed = self.theme_dark != dark;
+        if source_changed {
+            validate_html_artifact(source)?;
+            let (_, next_url) = self.server.publish_revision(source, dark);
+            self.thumb_key = thumb_key;
+            self.theme_dark = dark;
+            self.captured_theme_dark = None;
+            self.reported_height_px = None;
+            self.marks_key = marks_key;
+            self.browser.update(cx, |b, cx| {
+                b.load_sandbox_revision(next_url, cx);
+                b.push_sandbox_bridge_payload(update_bridge_payload(version, title));
+                if marks_key != 0 {
+                    b.sync_sandbox_marks(marks);
+                }
+            });
+            return Ok(true);
+        }
+        if theme_changed {
+            self.theme_dark = dark;
+            self.thumb_key.is_dark = dark;
+            self.captured_theme_dark = None;
+            self.browser
+                .read(cx)
+                .push_sandbox_bridge_payload(theme_bridge_payload(dark));
+        }
+        self.sync_marks(marks, marks_key, cx);
+        Ok(false)
+    }
+
+    pub fn handle_bridge_event(&mut self, event: &SandboxBridgeEvent) {
+        match event {
+            SandboxBridgeEvent::Resize { height_px }
+            | SandboxBridgeEvent::McpSizeChanged { height_px } => {
+                self.reported_height_px = Some(*height_px);
+            }
+            SandboxBridgeEvent::StateSnapshot { state } => {
+                self.last_state_snapshot = Some(state.clone());
+            }
+            _ => {}
+        }
+    }
+
+    pub fn current_revision(&self) -> u64 {
+        self.server.current_revision()
+    }
+
+    pub fn sandbox_worker_id(&self, cx: &App) -> Option<u64> {
+        self.browser.read(cx).sandbox_worker_id()
+    }
+
+    pub const fn reported_height_px(&self) -> Option<f32> {
+        self.reported_height_px
+    }
+
+    pub fn read_only_state(&self) -> Option<&serde_json::Value> {
+        self.last_state_snapshot.as_ref()
     }
 
     pub const fn marks_key(&self) -> u64 {
@@ -124,6 +207,7 @@ impl HtmlLivePreview {
     pub fn set_captured_theme_dark(&mut self, dark: bool) {
         self.captured_theme_dark = Some(dark);
     }
+
     pub fn accept_decoded_placeholder(&mut self, img: Arc<RenderImage>, cx: &mut App) -> bool {
         self._placeholder_task = None;
         if !self.is_surface_booting(cx) {
@@ -135,6 +219,7 @@ impl HtmlLivePreview {
         self.placeholder_owned = true;
         true
     }
+
     pub fn clear_placeholder_thumb(&mut self, cx: &mut App) -> bool {
         self._placeholder_task = None;
         let Some(img) = self.placeholder_thumb.take() else {
@@ -145,6 +230,7 @@ impl HtmlLivePreview {
         }
         true
     }
+
     pub fn sync_marks(&mut self, marks: Vec<SandboxAnnotationMark>, marks_key: u64, cx: &mut App) {
         if self.marks_key != marks_key {
             self.marks_key = marks_key;
@@ -152,6 +238,7 @@ impl HtmlLivePreview {
         }
     }
 }
+
 pub fn render_html_preview(
     id: &str,
     live: Result<&HtmlLivePreview, &str>,

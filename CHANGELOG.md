@@ -9,6 +9,10 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Sandboxed HTML artifacts now update smoothly in place when revised from v1 to v2 without restarting the isolated browser preview, while still releasing all preview memory when hidden, closed, or switched away.
+- Sandboxed HTML artifacts can load built-in offline helpers for components, charts, and theme-matched styling with zero external network access, and can use a guarded bridge for theme sync, height reporting, drafting prompts into chat, and safe text exports.
+- Interactive HTML and canvas artifacts now support pinning comments directly onto a spot on the canvas; pins persist across reloads and open in the Comments drawer.
+- Audio and video artifacts stay at zero idle decoding memory until you press Play, stream lazily over a token-scoped local byte-range server, stop cleanly when hidden or switched away, and keep an Open in System Player fallback for unsupported codecs.
 - Surface > Threads now lists threads and their side threads with a Host column across all tabs and Board view, while subagents stay inside Agent mode. Expanding a thread groups the parent and its side threads in one card, and clicking a side thread opens it directly in Agent mode. Side threads can also be started on another connected computer from the thread's sidebar, keeping each side thread's own host and status under the parent thread.
 - Artifacts across Claude Code, Codex, Pi, and ACP share one schema with stable `artifact_id` slugs, multi-hunk `sage_patch_artifact` edits (`edits: [{find, replace}]`), and up to 200 immutable versions; saved artifacts record their originating turn for `Jump to message`, and revision/annotation feedback on saved artifacts instructs in-place updates.
 - The Agent right pane shows a horizontal multi-tab artifact switcher with kind icons, version pills, and live writing badges beside the grouped explorer, opens wide diagrams at a readable stage height while preserving user zoom across version and theme switches, and keeps Overview's `Artifacts` section synchronized in real time with kind icons, versions, live state, and unresolved note counts.

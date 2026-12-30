@@ -2,6 +2,9 @@ mod code;
 mod csv;
 mod csv_parse;
 pub mod html;
+mod html_http;
+pub mod html_media;
+pub mod html_runtime_assets;
 mod html_sandbox;
 pub mod html_thumb_cache;
 mod media;
@@ -28,13 +31,25 @@ use crate::ui::{copy_and_toast, ghost_icon_button, words};
 pub(crate) use csv_parse::compare_cells;
 pub use csv_parse::{CsvSort, CsvTable, SortDirection, parse_csv, sort_and_filter_rows};
 pub use html::{
-    ARTIFACT_TOKEN_HEADER, EphemeralHtmlServer, HtmlLivePreview, inject_sandbox_csp_with_theme,
-    render_html_preview, validate_html_artifact,
+    ARTIFACT_TOKEN_HEADER, EphemeralHtmlServer, HtmlLivePreview, build_sandbox_csp,
+    inject_sandbox_csp_with_options, inject_sandbox_csp_with_theme, render_html_preview,
+    validate_html_artifact,
+};
+pub use html_media::{
+    ALLOWED_AUDIO_MIMES, ALLOWED_VIDEO_MIMES, MAX_MEDIA_BLOB_BYTES, MAX_MEDIA_RANGE_SLICE_BYTES,
+    MediaBlob, MediaRangeResponse, allowlisted_media_mime, build_media_player_html,
+    parse_byte_range,
+};
+pub use html_runtime_assets::{
+    CHARTS_ASSET, PREACT_HTM_ASSET, RUNTIME_ASSETS, RuntimeAsset, SANDBOX_LIB_FILES,
+    SANDBOX_LIB_PREFIX, UI_CSS_ASSET, offline_runtime_total_bytes, resolve_runtime_asset,
 };
 pub use html_thumb_cache::{
     HtmlThumbCache, HtmlThumbKey, MAX_HTML_THUMB_ENTRIES, MAX_HTML_THUMB_ENTRY_BYTES,
     MAX_HTML_THUMB_TOTAL_BYTES,
 };
+pub use media_av::MediaLivePreview;
+pub(crate) use media_av::render_media_card_with_slot;
 pub use media_av::validate_safe_media_url;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
