@@ -246,12 +246,12 @@ impl AgentRightPane {
         &mut self,
         art: &ChatArtifact,
         active_version: u32,
-        anchor_label: String,
-        quote: String,
+        pin: (String, String),
         screen_point: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let (anchor_label, quote) = pin;
         let key = self.comment_box_key(&art.id, cx);
         if self.artifact_annotations.composers.contains_key(&key) {
             toast(

@@ -330,8 +330,7 @@ fn render_preview_mode(
         super::artifact_media_live::render_av_media_body(
             pane,
             sel,
-            active_version,
-            hash_artifact_text(current),
+            (active_version, hash_artifact_text(current)),
             is_audio,
             current,
             p,

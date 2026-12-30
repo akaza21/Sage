@@ -186,8 +186,7 @@ pub(super) fn render_html_spatial_overlay(
                     this.open_canvas_pin_comment(
                         &art_for_click,
                         active_version,
-                        anchor_label,
-                        quote,
+                        (anchor_label, quote),
                         ev.position,
                         window,
                         cx,

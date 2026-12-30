@@ -216,13 +216,13 @@ pub(super) fn render_code_mode(
 pub(super) fn render_av_media_body(
     pane: &AgentRightPane,
     sel: &ChatArtifact,
-    active_version: u32,
-    content_hash: u64,
+    version_and_hash: (u32, u64),
     is_audio: bool,
     current: &str,
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
+    let (active_version, content_hash) = version_and_hash;
     let chat_id = pane
         .state
         .read(cx)
