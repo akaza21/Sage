@@ -89,7 +89,7 @@ impl WorkbenchState {
         let row = self.thread_of_chat(chat_id)?;
         let work = Self::listed_work(row, chat_id)?;
         self.status_of_thread_on_host(
-            row.host_id,
+            row.host_id_for_chat(chat_id),
             &row.thread.thread_id,
             &work.chat_ids,
             work.rail,

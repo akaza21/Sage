@@ -1,10 +1,10 @@
 //! How a remote computer's connection reads on every screen: words, color and mark.
 
 use gpui::{
-    AnyElement, Div, ElementId, Hsla, IntoElement as _, ParentElement as _, Styled as _,
-    prelude::FluentBuilder as _, px,
+    AnyElement, Div, ElementId, Hsla, IntoElement as _, ParentElement as _, SharedString,
+    Styled as _, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::h_flex;
+use gpui_component::{Icon, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_host_protocol::frame::HelperInTheWay;
 use sage_host_protocol::id::{HostId, HostInstanceId};
@@ -14,7 +14,7 @@ use sage_workbench_store::RemoteHostOsKind;
 use super::{tinted_icon, words};
 use crate::loading::{SpinnerSize, render_spinner};
 use crate::state::WorkbenchState;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, ui_px};
 
 pub const REMOTE_COMPUTER_ICON: AssetIcon = AssetIcon::Cpu;
 
@@ -23,6 +23,33 @@ pub const fn host_icon_for(host_id: &HostId) -> AssetIcon {
         HostId::Local => AssetIcon::Laptop,
         HostId::Remote(_) => REMOTE_COMPUTER_ICON,
     }
+}
+
+pub fn host_chip(
+    host_id: HostId,
+    host_name: SharedString,
+    icon_px: f32,
+    font_px: f32,
+    max_name_px: Option<f32>,
+    palette: SagePalette,
+) -> Div {
+    let label = div().min_w_0().truncate().child(host_name);
+    h_flex()
+        .flex_shrink_0()
+        .min_w_0()
+        .gap(px(if icon_px >= 13.0 { 6.0 } else { 4.0 }))
+        .items_center()
+        .text_size(ui_px(font_px))
+        .text_color(palette.text_muted)
+        .child(
+            Icon::new(host_icon_for(&host_id))
+                .size(px(icon_px))
+                .flex_shrink_0(),
+        )
+        .child(match max_name_px {
+            Some(max) => label.max_w(px(max)),
+            None => label,
+        })
 }
 
 #[derive(Clone, PartialEq)]

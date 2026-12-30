@@ -16,7 +16,7 @@ use super::super::{FRAME_PAD_PX, rail_width};
 use super::ThreadsPage;
 use super::filter::ProjectFilter;
 use super::layout::Layout;
-use super::subagent_row::render_subagent;
+use super::side_thread_row::render_side_thread;
 use super::table::{HOST_HEADER_PX, Item, THREAD_ROW_PX};
 use crate::loading::render_delayed_loading_box;
 use crate::popover::bounds_tracker;
@@ -86,22 +86,12 @@ impl ThreadsPage {
                     )
                 })
                 .into_any_element(),
-            Item::Thread(thread) => self.render_thread(&self.table.threads[*thread], &look, cx),
-            Item::Subagent {
-                thread,
-                details,
-                line,
-            } => {
-                let last = line + 1 == details.subagents.len();
+            Item::Thread { thread, expanded } => {
+                self.render_thread(&self.table.threads[*thread], *expanded, &look, cx)
+            }
+            Item::SideThread { thread, side, last } => {
                 let owner = &self.table.threads[*thread];
-                render_subagent(
-                    &details.subagents[*line],
-                    owner.row.host_id,
-                    &owner.host_name,
-                    last,
-                    &look,
-                    cx,
-                )
+                render_side_thread(self, owner, &owner.row.side_chats[*side], *last, &look, cx)
             }
         }
     }
@@ -253,7 +243,12 @@ fn render_column_names(
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(palette.text_muted)
         .child(div().flex_1().min_w_0().child("Thread"))
-        .children(columns.subagents.map(|width| name(width, "Subagents")))
+        .children(
+            columns
+                .host
+                .filter(|_| details.computer)
+                .map(|width| name(width, "Host")),
+        )
         .children(columns.update.map(|width| {
             div()
                 .w(px(width))

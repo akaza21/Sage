@@ -39,6 +39,29 @@ impl ThreadFilter {
             Self::All => true,
         }
     }
+
+    pub(super) fn shows_thread(
+        self,
+        status: Option<Status>,
+        side_statuses: &[Option<Status>],
+    ) -> bool {
+        if self.shows(status) {
+            return true;
+        }
+        if status == Some(Status::Done) {
+            return false;
+        }
+        match self {
+            Self::Inbox => side_statuses
+                .iter()
+                .any(|s| matches!(s, Some(Status::NeedsInput | Status::Failed))),
+            Self::Running => side_statuses
+                .iter()
+                .any(|s| matches!(s, Some(Status::Running | Status::Waiting))),
+            Self::Interrupted => side_statuses.contains(&Some(Status::Interrupted)),
+            Self::Open | Self::Done | Self::All => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

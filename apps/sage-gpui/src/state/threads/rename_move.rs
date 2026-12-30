@@ -88,7 +88,16 @@ impl WorkbenchState {
                     state.async_refresh.threads.host_changed(host_id);
                     let row = state.thread_of_chat(&thread_id);
                     let row = row.filter(|row| row.thread.thread_id == thread_id);
-                    let moved = row.map_or_else(|| vec![thread_id], |row| row.chat_ids.clone());
+                    let moved: Vec<String> = row.map_or_else(
+                        || vec![thread_id],
+                        |row| {
+                            row.chat_ids
+                                .iter()
+                                .filter(|id| row.host_id_for_chat(id) == host_id)
+                                .cloned()
+                                .collect()
+                        },
+                    );
                     for chat_id in &moved {
                         state.clear_project_split_if_contains(&from, chat_id);
                         state.move_browser_tabs(chat_id, chat_id, &to);

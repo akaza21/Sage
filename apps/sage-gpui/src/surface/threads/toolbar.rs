@@ -46,7 +46,7 @@ impl ThreadsPage {
                     "threads-saved-views",
                     AssetIcon::Layers,
                     "Saved views".into(),
-                    layout == Layout::Narrow,
+                    layout.is_narrow(),
                     palette,
                 )
                 .aria_label("Saved views")
@@ -56,7 +56,7 @@ impl ThreadsPage {
             .child(
                 search_field(&self.search, palette)
                     .debug_selector(|| "threads-search".to_owned())
-                    .when(empty && layout != Layout::Narrow, |field| {
+                    .when(empty && !layout.is_narrow(), |field| {
                         field.child(words(12.0, palette.text_muted, "/"))
                     }),
             )
@@ -96,7 +96,7 @@ impl ThreadsPage {
                     .hover(move |style| style.text_color(palette.text_primary))
                     .on_click(cx.listener(move |this, _, _, cx| this.show_board(board, cx)))
                     .child(Icon::new(icon).size(px(14.0)))
-                    .when(layout != Layout::Narrow, |choice| choice.child(label))
+                    .when(!layout.is_narrow(), |choice| choice.child(label))
             }))
     }
 
@@ -108,14 +108,14 @@ impl ThreadsPage {
     ) -> impl IntoElement + use<> {
         let has_hosts = self.host.shown.is_offered(self.state.read(cx));
         let extra_menus = usize::from(self.board.shown) + usize::from(has_hosts);
-        let is_tight = layout == Layout::Narrow || (layout == Layout::Mid && extra_menus > 0);
+        let is_tight = layout.is_narrow() || (layout == Layout::Mid && extra_menus > 0);
         let layout = if layout == Layout::Mid && extra_menus > 1 {
             Layout::Narrow
         } else {
             layout
         };
         let (tab_padding, count_gap) = match layout {
-            Layout::Narrow => (5.0, 4.0),
+            Layout::Narrow | Layout::Compact => (5.0, 4.0),
             _ if is_tight => (7.0, 5.0),
             _ => (10.0, 7.0),
         };
@@ -169,9 +169,8 @@ impl ThreadsPage {
             .when(self.board.shown, |filters| {
                 let name = self.board.grouping.as_str();
                 let (id, icon) = ("threads-grouping", AssetIcon::Columns2);
-                let button =
-                    filter_button(id, icon, name.into(), layout == Layout::Narrow, palette)
-                        .aria_label(format!("Columns: {name}"));
+                let button = filter_button(id, icon, name.into(), layout.is_narrow(), palette)
+                    .aria_label(format!("Columns: {name}"));
                 filters.child(opens_menu(button, GROUPING, &self.grouping_button, cx))
             })
             .child({
@@ -187,36 +186,30 @@ impl ThreadsPage {
                     (order, format!("Sorted by {}", order.to_lowercase()))
                 };
                 let (id, icon) = ("threads-order", AssetIcon::ListFilter);
-                let button =
-                    filter_button(id, icon, name.into(), layout == Layout::Narrow, palette)
-                        .when(self.has_pull_request || is_grouped, |button| {
-                            button.text_color(palette.text_primary)
-                        })
-                        .aria_label(label);
+                let button = filter_button(id, icon, name.into(), layout.is_narrow(), palette)
+                    .when(self.has_pull_request || is_grouped, |button| {
+                        button.text_color(palette.text_primary)
+                    })
+                    .aria_label(label);
                 opens_menu(button, ORDER, &self.order_button, cx)
             })
             .child({
                 let name = self.table.project_name(&self.project);
                 let (icon, label) = (AssetIcon::Folder, format!("Project: {name}"));
-                let button = filter_button(
-                    "threads-project",
-                    icon,
-                    name,
-                    layout == Layout::Narrow,
-                    palette,
-                )
-                .when(self.project != ProjectFilter::All, |button| {
-                    button.text_color(palette.text_primary)
-                })
-                .aria_label(label);
+                let button =
+                    filter_button("threads-project", icon, name, layout.is_narrow(), palette)
+                        .when(self.project != ProjectFilter::All, |button| {
+                            button.text_color(palette.text_primary)
+                        })
+                        .aria_label(label);
                 opens_menu(button, PROJECTS, &self.project_button, cx)
             })
-            .children(self.render_host_button(layout == Layout::Narrow, cx))
+            .children(self.render_host_button(layout.is_narrow(), cx))
             .child(
                 render_icon_button(
                     "threads-collapse-all",
                     AssetIcon::ChevronsDownUp,
-                    "Hide all subagents",
+                    "Hide all side threads",
                     if self.expanded.is_empty() {
                         palette.text_disabled
                     } else {

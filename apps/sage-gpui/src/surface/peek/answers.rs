@@ -76,7 +76,7 @@ impl Peek {
         let Some((request, _)) = shown.request.as_ref() else {
             return false;
         };
-        let host_id = shown.host_id;
+        let host_id = shown.request_host.unwrap_or(shown.host_id);
         let held = self.state.update(cx, |state, cx| {
             state.hold_answer_on_host(host_id, request, decision, follow_up, cx)
         });

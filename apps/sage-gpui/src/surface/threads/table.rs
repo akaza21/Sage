@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -7,6 +7,7 @@ use gpui::{Div, FontWeight, ParentElement as _, SharedString, Styled as _, div, 
 use gpui_component::h_flex;
 use sage_host_protocol::id::HostId;
 use sage_ui_model::HarnessMark;
+use sage_workbench_store::ThreadOrder;
 
 use super::super::host_filter::HostFilter;
 use super::super::row_details::RowDetails;
@@ -19,10 +20,11 @@ use crate::shell::first_line;
 use crate::state::ThreadRow;
 use crate::theme::SagePalette;
 use crate::ui::unread_dot;
-use sage_workbench_store::ThreadOrder;
 
 pub(super) const THREAD_ROW_PX: f32 = 63.0;
-pub(super) const SUBAGENT_ROW_PX: f32 = 45.0;
+pub(super) const EXPANDED_PARENT_PX: f32 = 67.0;
+pub(super) const SUB_THREAD_ROW_PX: f32 = 42.0;
+pub(super) const LAST_SUB_THREAD_ROW_PX: f32 = 46.0;
 pub(super) const HOST_HEADER_PX: f32 = 34.0;
 
 #[derive(Default)]
@@ -65,7 +67,7 @@ impl TableThread {
             out_of_reach: state.is_out_of_reach(row),
             done: state.done_chat_ids.contains(&thread.thread_id),
             question: (status == Some(Status::NeedsInput))
-                .then(|| state.open_requests_question_in(row.host_id, &row.chat_ids))
+                .then(|| state.open_requests_question_in_row(row))
                 .flatten()
                 .map(one_line),
             row: row.clone(),
@@ -153,11 +155,14 @@ pub(super) enum Item {
         connected: bool,
         count: usize,
     },
-    Thread(usize),
-    Subagent {
+    Thread {
         thread: usize,
-        details: Rc<ThreadDetails>,
-        line: usize,
+        expanded: bool,
+    },
+    SideThread {
+        thread: usize,
+        side: usize,
+        last: bool,
     },
 }
 
@@ -165,22 +170,26 @@ impl Item {
     pub(super) const fn thread_opt(&self) -> Option<usize> {
         match self {
             Self::HostHeader { .. } => None,
-            Self::Thread(thread) | Self::Subagent { thread, .. } => Some(*thread),
+            Self::Thread { thread, .. } | Self::SideThread { thread, .. } => Some(*thread),
         }
     }
 
     pub(super) const fn thread(&self) -> usize {
         match self {
             Self::HostHeader { .. } => 0,
-            Self::Thread(thread) | Self::Subagent { thread, .. } => *thread,
+            Self::Thread { thread, .. } | Self::SideThread { thread, .. } => *thread,
         }
     }
 
     pub(super) const fn height(&self) -> f32 {
         match self {
             Self::HostHeader { .. } => HOST_HEADER_PX,
-            Self::Thread(_) => THREAD_ROW_PX,
-            Self::Subagent { .. } => SUBAGENT_ROW_PX,
+            Self::Thread { expanded: true, .. } => EXPANDED_PARENT_PX,
+            Self::Thread {
+                expanded: false, ..
+            } => THREAD_ROW_PX,
+            Self::SideThread { last: true, .. } => LAST_SUB_THREAD_ROW_PX,
+            Self::SideThread { last: false, .. } => SUB_THREAD_ROW_PX,
         }
     }
 }
@@ -190,7 +199,6 @@ impl ThreadTable {
         state: &WorkbenchState,
         listing: &Listing<'_>,
         expanded: &HashSet<String>,
-        details: &HashMap<String, Rc<ThreadDetails>>,
     ) -> Self {
         let rows = state.thread_list().rows();
         let mut host_ids = vec![HostId::Local];
@@ -202,6 +210,11 @@ impl ThreadTable {
         for row in rows {
             if !host_ids.contains(&row.host_id) {
                 host_ids.push(row.host_id);
+            }
+            for side in &row.side_chats {
+                if !host_ids.contains(&side.host_id) {
+                    host_ids.push(side.host_id);
+                }
             }
         }
         let hosts: Vec<(HostId, SharedString, bool)> = host_ids
@@ -253,21 +266,28 @@ impl ThreadTable {
             let name = project_label(thread);
             let found = query.is_empty()
                 || title.to_lowercase().contains(query)
-                || name.to_lowercase().contains(query);
+                || name.to_lowercase().contains(query)
+                || row.side_chats.iter().any(|side| {
+                    state
+                        .shown_chat_title(&side.chat_id)
+                        .to_lowercase()
+                        .contains(query)
+                });
             let linked = !listing.has_pull_request
                 || state.thread_pull_requests(&row.chat_ids).next().is_some();
-            if !found
-                || !linked
-                || !listing.project.shows(thread)
-                || !listing.host.shows(row.host_id)
-            {
+            if !found || !linked || !listing.project.shows(thread) || !listing.host.shows_row(row) {
                 continue;
             }
             let status = state.listed_thread_status(row);
+            let side_statuses: Vec<Option<Status>> = row
+                .side_chats
+                .iter()
+                .map(|side| state.side_chat_status(side.host_id, side))
+                .collect();
             for (count, each) in table.counts.iter_mut().zip(ThreadFilter::EACH) {
-                *count += usize::from(each.shows(status));
+                *count += usize::from(each.shows_thread(status, &side_statuses));
             }
-            if !listing.filter.shows(status) {
+            if !listing.filter.shows_thread(status, &side_statuses) {
                 continue;
             }
             filtered.push((row, status));
@@ -301,12 +321,12 @@ impl ThreadTable {
                     count,
                 });
                 for (row, _) in filtered.iter().filter(|(r, _)| r.host_id == host_id) {
-                    push_thread_item(&mut table, state, row, expanded, details);
+                    push_thread_item(&mut table, state, row, expanded);
                 }
             }
         } else {
             for (row, _) in filtered {
-                push_thread_item(&mut table, state, row, expanded, details);
+                push_thread_item(&mut table, state, row, expanded);
             }
         }
         table
@@ -336,8 +356,10 @@ impl ThreadTable {
     pub(super) fn key(&self, index: usize) -> &str {
         match &self.items[index] {
             Item::HostHeader { label, .. } => label.as_str(),
-            Item::Thread(thread) => &self.threads[*thread].row.thread.thread_id,
-            Item::Subagent { details, line, .. } => &details.subagents[*line].id,
+            Item::Thread { thread, .. } => &self.threads[*thread].row.thread.thread_id,
+            Item::SideThread { thread, side, .. } => {
+                &self.threads[*thread].row.side_chats[*side].chat_id
+            }
         }
     }
 
@@ -360,19 +382,22 @@ fn push_thread_item(
     state: &WorkbenchState,
     row: &Arc<ThreadRow>,
     expanded: &HashSet<String>,
-    details: &HashMap<String, Rc<ThreadDetails>>,
 ) {
     let index = table.threads.len();
-    table.items.push(Item::Thread(index));
-    if expanded.contains(&row.thread.thread_id)
-        && let Some(details) = details.get(&row.thread.thread_id)
-    {
-        let lines = 0..details.subagents.len();
-        table.items.extend(lines.map(|line| Item::Subagent {
-            thread: index,
-            details: details.clone(),
-            line,
-        }));
+    let side_count = row.side_chats.len();
+    let show_sides = expanded.contains(&row.thread.thread_id) && side_count > 0;
+    table.items.push(Item::Thread {
+        thread: index,
+        expanded: show_sides,
+    });
+    if show_sides {
+        table
+            .items
+            .extend((0..side_count).map(|side| Item::SideThread {
+                thread: index,
+                side,
+                last: side + 1 == side_count,
+            }));
     }
     table.threads.push(TableThread::new(state, row));
 }
