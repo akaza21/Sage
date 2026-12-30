@@ -37,6 +37,10 @@ pub enum ArtifactOpRequest {
         project_id: String,
         chat_id: String,
     },
+    Search {
+        query: String,
+        limit: usize,
+    },
     Read {
         project_id: String,
         chat_id: String,

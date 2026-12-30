@@ -1,11 +1,11 @@
 use gpui::{
     AnyElement, ClickEvent, Context, Div, ElementId, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Role, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    KeyDownEvent, ParentElement as _, Render, Role, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{Input, MoveDown, MoveUp};
 use gpui_component::scroll::Scrollbar;
-use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 
 use gpui_kit_assets::IconName as AssetIcon;
 
@@ -29,6 +29,17 @@ impl QuickOpen {
             .gap(px(8.0))
             .capture_action(cx.listener(|this, _: &MoveUp, _, cx| this.move_pick(false, cx)))
             .capture_action(cx.listener(|this, _: &MoveDown, _, cx| this.move_pick(true, cx)))
+            .when(threads, |field| {
+                field.capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                    let mods = &event.keystroke.modifiers;
+                    if event.keystroke.key == "tab" && !mods.control && !mods.platform && !mods.alt
+                    {
+                        let next = this.scope.cycle(!mods.shift);
+                        this.set_scope(next, cx);
+                        cx.stop_propagation();
+                    }
+                }))
+            })
             .when(self.title().is_none(), |field| {
                 field.child(tinted_icon(
                     IconName::Search,
@@ -90,6 +101,7 @@ impl QuickOpen {
                 .size(px(14.0))
                 .children(status.map(|status| status_mark(status, palette)))
                 .into_any_element(),
+            EntryIcon::Artifact(icon) => glyph(*icon),
             EntryIcon::Glyph(icon) => glyph(*icon),
             EntryIcon::Layout(part) => glyph(part.icon(part.is_on(self.state.read(cx)))),
             EntryIcon::Symbol { is_type: true } => glyph(AssetIcon::Box),
@@ -169,15 +181,28 @@ impl Render for QuickOpen {
         let palette = self.state.read(cx).palette();
         let threads = self.searches_threads();
         let (most, room_below): (f32, f32) = if threads {
-            (216.0, 160.0)
+            (300.0, 160.0)
         } else {
             (330.0, 90.0)
         };
         let height = f32::from(window.viewport_size().height) - room_below;
         let field = self.render_field(&palette, cx);
         let rows = self.entries.iter().enumerate().map(|(index, entry)| {
-            let line = (index > 0 && entry.group.is_some())
-                .then(|| div().h(px(1.0)).my(px(4.0)).bg(palette.hairline_strong));
+            let line = if threads {
+                entry.group.clone().map(|group| {
+                    h_flex()
+                        .h(px(24.0))
+                        .pt(px(if index > 0 { 6.0 } else { 2.0 }))
+                        .px(px(10.0))
+                        .text_size(ui_px(11.5))
+                        .font_medium()
+                        .text_color(palette.text_muted)
+                        .child(group)
+                })
+            } else {
+                (index > 0 && entry.group.is_some())
+                    .then(|| div().h(px(1.0)).my(px(4.0)).bg(palette.hairline_strong))
+            };
             let row = if threads {
                 self.render_thread(index, entry, &palette, cx)
             } else {
@@ -197,7 +222,7 @@ impl Render for QuickOpen {
             .child(list)
             .child(div().absolute().inset_0().child(scrollbar));
         if threads {
-            return self.render_threads(field, list, &palette);
+            return self.render_threads(field, list, &palette, cx);
         }
         let field = field
             .h(px(30.0))

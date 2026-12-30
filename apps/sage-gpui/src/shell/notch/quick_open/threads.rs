@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use gpui::{
     AppContext as _, Context, Div, ParentElement as _, Stateful, StatefulInteractiveElement as _,
-    Styled as _, div, prelude::FluentBuilder as _, px,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{StyledExt as _, h_flex, v_flex};
 use sage_acp_protocol::contract::SageChatId;
@@ -11,6 +11,10 @@ use sage_workspace::search::SearchControl;
 
 use super::QuickOpen;
 use super::entries::{Entry, Rails};
+use super::scope::{
+    SearchScope, artifact_entries, artifact_search_context, project_entries, render_scope_chips,
+    result_key, search_artifacts_across_hosts,
+};
 use crate::shell::chat_search::search_chats_for_host;
 use crate::shell::chat_search_text::{highlighted_text, render_chat_search_loading};
 use crate::shell::notch::shape::is_narrow;
@@ -20,6 +24,9 @@ use crate::ui::words;
 
 const MAX_THREADS: usize = 5;
 const MAX_RECENT_THREADS: usize = 3;
+const MAX_ALL_PROJECTS: usize = 4;
+const MAX_ALL_ARTIFACTS: usize = 5;
+const MAX_ALL_RECENT_ARTIFACTS: usize = 4;
 const MAX_SEARCH_ROUNDS: usize = 40;
 const PARTLY_SEARCHED: &str = "Not every thread could be searched.";
 
@@ -32,21 +39,59 @@ impl QuickOpen {
         self.searches_threads() == (overlay == ActiveOverlay::ChatSearch)
     }
 
+    pub(super) fn set_scope(&mut self, scope: SearchScope, cx: &mut Context<Self>) {
+        if self.scope == scope {
+            return;
+        }
+        self.scope = scope;
+        self.list_found(cx);
+        if matches!(scope, SearchScope::All | SearchScope::Artifacts)
+            && self.artifacts_loaded_for.as_deref() != Some(self.chats.query.as_str())
+        {
+            self.find_threads(self.chats.query.clone(), cx);
+        }
+    }
+
     pub(super) fn find_threads(&mut self, query: String, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
         let runtime = state.runtime.clone();
         let host_id = state.active_host_id();
         let projects: Vec<_> = state.all_chat_containers().cloned().collect();
+        let artifact_ctx = artifact_search_context(state);
         self.chats.begin(state, query.clone());
+        let search_artifacts = matches!(self.scope, SearchScope::All | SearchScope::Artifacts);
         let mut rounds = if self.chats.is_pending {
             MAX_SEARCH_ROUNDS
         } else {
             0
         };
+        if self.artifacts_loaded_for.as_deref() != Some(query.as_str()) {
+            self.artifacts.clear();
+            self.artifacts_loaded_for = None;
+        }
         self.list_found(cx);
         let control = SearchControl::default();
         self.text_search = control.clone();
+        let artifact_query = query.clone();
+        let need_artifacts =
+            search_artifacts && self.artifacts_loaded_for.as_deref() != Some(query.as_str());
         self.task = Some(cx.spawn(async move |this, cx| {
+            if need_artifacts {
+                let (runtime, control) = (runtime.clone(), control.clone());
+                let found = cx
+                    .background_spawn(async move {
+                        search_artifacts_across_hosts(&runtime, &artifact_ctx, &artifact_query)
+                    })
+                    .await;
+                if control.is_cancelled() {
+                    return;
+                }
+                let _ = this.update(cx, |this, cx| {
+                    this.artifacts = found;
+                    this.artifacts_loaded_for = Some(query.clone());
+                    this.list_found(cx);
+                });
+            }
             loop {
                 if rounds > 0 {
                     let (runtime, control) = (runtime.clone(), control.clone());
@@ -107,23 +152,115 @@ impl QuickOpen {
 
     pub(super) fn list_found(&mut self, cx: &mut Context<Self>) {
         let query = self.chats.query.as_str();
-        let limit = match (self.searches_threads(), query.is_empty()) {
-            (true, _) => usize::MAX,
-            (false, true) => MAX_RECENT_THREADS,
-            (false, false) => MAX_THREADS,
-        };
+        let trimmed = query.trim();
+        let state = self.state.read(cx);
+        let show_host = !state.hosts.records.is_empty();
         let hits = &self.chats.results;
-        let hits = &hits[..hits.len().min(limit)];
-        let mut threads = Entry::threads(hits, query, &self.rails, self.state.read(cx));
-        if let Some(first) = threads.first_mut().filter(|_| !self.searches_threads()) {
-            first.group = Some("threads".into());
-        }
-        let entries = self.files.iter().cloned().chain(threads).collect();
+        let entries: Vec<Entry> = if !self.searches_threads() {
+            let limit = if query.is_empty() {
+                MAX_RECENT_THREADS
+            } else {
+                MAX_THREADS
+            };
+            let mut threads =
+                Entry::threads(&hits[..hits.len().min(limit)], query, &self.rails, state);
+            if let Some(first) = threads.first_mut() {
+                first.group = Some("threads".into());
+            }
+            self.files.iter().cloned().chain(threads).collect()
+        } else {
+            let mut all = Vec::new();
+            let push_group = |out: &mut Vec<Entry>, mut items: Vec<Entry>, title: &'static str| {
+                if let Some(first) = items.first_mut() {
+                    first.group = Some(title.into());
+                }
+                out.extend(items);
+            };
+            match self.scope {
+                SearchScope::All => {
+                    let title = if trimmed.is_empty() {
+                        "Recent threads"
+                    } else {
+                        "Threads"
+                    };
+                    let threads = Entry::threads(
+                        &hits[..hits.len().min(MAX_THREADS)],
+                        query,
+                        &self.rails,
+                        state,
+                    );
+                    push_group(&mut all, threads, title);
+                    if !trimmed.is_empty() {
+                        let mut projects = project_entries(state, trimmed);
+                        projects.truncate(MAX_ALL_PROJECTS);
+                        push_group(&mut all, projects, "Projects");
+                    }
+                    let art_cap = if trimmed.is_empty() {
+                        MAX_ALL_RECENT_ARTIFACTS
+                    } else {
+                        MAX_ALL_ARTIFACTS
+                    };
+                    let art_title = if trimmed.is_empty() {
+                        "Recent artifacts"
+                    } else {
+                        "Artifacts"
+                    };
+                    let arts = artifact_entries(
+                        &self.artifacts[..self.artifacts.len().min(art_cap)],
+                        trimmed,
+                        show_host,
+                    );
+                    push_group(&mut all, arts, art_title);
+                }
+                SearchScope::Threads => {
+                    let title = if trimmed.is_empty() {
+                        "Recent threads"
+                    } else {
+                        "Threads"
+                    };
+                    push_group(
+                        &mut all,
+                        Entry::threads(hits, query, &self.rails, state),
+                        title,
+                    );
+                }
+                SearchScope::Artifacts => {
+                    let title = if trimmed.is_empty() {
+                        "Recent artifacts"
+                    } else {
+                        "Artifacts"
+                    };
+                    push_group(
+                        &mut all,
+                        artifact_entries(&self.artifacts, trimmed, show_host),
+                        title,
+                    );
+                }
+                SearchScope::Projects => {
+                    push_group(&mut all, project_entries(state, trimmed), "Projects");
+                }
+                SearchScope::Messages => {
+                    let msgs: Vec<_> = hits
+                        .iter()
+                        .filter(|hit| hit.snippet.is_some())
+                        .cloned()
+                        .collect();
+                    if !trimmed.is_empty() {
+                        push_group(
+                            &mut all,
+                            Entry::threads(&msgs, query, &self.rails, state),
+                            "Messages",
+                        );
+                    }
+                }
+            }
+            all
+        };
         let before = std::mem::replace(&mut self.entries, entries);
-        let thread = before.get(self.picked).and_then(Entry::thread);
-        let place = match thread.filter(|_| self.picked > 0) {
-            Some(thread) => (self.entries.iter())
-                .position(|entry| entry.thread() == Some(thread))
+        let kept = before.get(self.picked).and_then(result_key);
+        let place = match kept.filter(|_| self.picked > 0) {
+            Some(kept) => (self.entries.iter())
+                .position(|entry| result_key(entry) == Some(kept))
                 .unwrap_or(0),
             None => self.picked.min(self.entries.len().saturating_sub(1)),
         };
@@ -188,18 +325,26 @@ impl QuickOpen {
                     .size(px(14.0))
                     .children(mark.map(|mark| harness_mark(mark, 14.0, palette))),
             )
-            .child(
-                h_flex()
-                    .flex_shrink_0()
-                    .justify_end()
-                    .w(px(if is_narrow(self.width) { 32.0 } else { 62.0 }))
-                    .text_size(ui_px(12.0))
-                    .text_color(palette.text_muted)
-                    .child(entry.age.clone()),
-            )
+            .when(!entry.age.is_empty(), |row| {
+                row.child(
+                    h_flex()
+                        .flex_shrink_0()
+                        .justify_end()
+                        .w(px(if is_narrow(self.width) { 32.0 } else { 62.0 }))
+                        .text_size(ui_px(12.0))
+                        .text_color(palette.text_muted)
+                        .child(entry.age.clone()),
+                )
+            })
     }
 
-    pub(super) fn render_threads(&self, field: Div, list: Div, palette: &SagePalette) -> Div {
+    pub(super) fn render_threads(
+        &self,
+        field: Div,
+        list: Div,
+        palette: &SagePalette,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let query = self.chats.query.trim();
         let line = |text: String| {
             h_flex()
@@ -210,13 +355,25 @@ impl QuickOpen {
                 .text_color(palette.text_muted)
                 .child(div().truncate().child(text))
         };
-        let pending = self.chats.is_pending;
-        let partial = self.chats.searched != SearchedTexts::All && !pending;
-        let nothing = (self.entries.is_empty() && !pending && !partial).then(|| match query {
-            "" => "No threads yet.".to_owned(),
-            _ => format!("Nothing matches “{query}”."),
-        });
-        let recent = query.is_empty() && !self.entries.is_empty();
+        let pending = self.chats.is_pending
+            && matches!(
+                self.scope,
+                SearchScope::All | SearchScope::Threads | SearchScope::Messages
+            );
+        let partial = self.chats.searched != SearchedTexts::All
+            && !pending
+            && matches!(
+                self.scope,
+                SearchScope::All | SearchScope::Threads | SearchScope::Messages
+            );
+        let nothing =
+            (self.entries.is_empty() && !pending && !partial).then(|| match (self.scope, query) {
+                (SearchScope::Messages, "") => "Type to search messages.".to_owned(),
+                (SearchScope::Artifacts, "") => "No artifacts yet.".to_owned(),
+                (SearchScope::Projects, "") => "No projects yet.".to_owned(),
+                (_, "") => "No threads yet.".to_owned(),
+                _ => format!("Nothing matches “{query}”."),
+            });
         let field = field
             .h(px(48.0))
             .pl(px(12.0))
@@ -234,11 +391,15 @@ impl QuickOpen {
                     .text_color(palette.text_secondary)
                     .child("Esc"),
             );
+        let weak = cx.weak_entity();
+        let chips = render_scope_chips(self.scope, palette, move |scope, _: &mut Window, cx| {
+            let _ = weak.update(cx, |this, cx| this.set_scope(scope, cx));
+        });
         v_flex()
             .px(px(6.0))
             .pb(px(8.0))
-            .child(field.mb(px(4.0)))
-            .children(recent.then(|| line("Recent threads".to_owned())))
+            .child(field)
+            .child(chips)
             .child(list)
             .children(pending.then(|| render_chat_search_loading(palette)))
             .children(partial.then(|| line(PARTLY_SEARCHED.to_owned())))

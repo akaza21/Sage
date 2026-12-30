@@ -268,3 +268,71 @@ fn every_old_schema_upgrades_once_with_its_rows_and_takes_every_kind() {
         assert_eq!(schema_version(), upgraded, "a second open rebuilt {kinds}");
     }
 }
+
+#[test]
+fn search_artifacts_matches_fields_escapes_wildcards_and_bounds_results() {
+    let store = ArtifactStore::open_in_memory().unwrap();
+    for (id, title, kind, language, summary, now_ms) in [
+        (
+            "auth-flow",
+            "Auth flow",
+            ArtifactKind::Mermaid,
+            None,
+            "Login steps",
+            100,
+        ),
+        (
+            "q4-kpi",
+            "Q4 metrics",
+            ArtifactKind::Widget,
+            None,
+            "Revenue 100% view",
+            200,
+        ),
+        (
+            "api-rs",
+            "Client code",
+            ArtifactKind::Code,
+            Some("rust"),
+            "HTTP client",
+            300,
+        ),
+    ] {
+        store
+            .create_artifact(&CreateArtifactInput {
+                id: id.into(),
+                title: title.into(),
+                kind,
+                language: language.map(str::to_owned),
+                summary: summary.into(),
+                now_ms,
+                ..plan()
+            })
+            .unwrap();
+    }
+    let recent: Vec<_> = store
+        .search_artifacts("", 2)
+        .unwrap()
+        .into_iter()
+        .map(|a| a.id)
+        .collect();
+    assert_eq!(recent, vec!["api-rs", "q4-kpi"]);
+    let by_kind = store.search_artifacts("mermaid", 10).unwrap();
+    assert_eq!(
+        by_kind.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
+        vec!["auth-flow"]
+    );
+    let by_lang = store.search_artifacts("RUST", 10).unwrap();
+    assert_eq!(
+        by_lang.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
+        vec!["api-rs"]
+    );
+    let by_wildcard = store.search_artifacts("100%", 10).unwrap();
+    assert_eq!(
+        by_wildcard
+            .iter()
+            .map(|a| a.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["q4-kpi"]
+    );
+}

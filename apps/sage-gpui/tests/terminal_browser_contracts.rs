@@ -15,10 +15,7 @@ use sage_gpui::browser::{BrowserTabState, detect_local_dev_servers};
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::shell::{CloseEditorTab, QuitApp, register_keybindings};
 use sage_gpui::state::{RightPaneLens, WorkbenchState};
-use sage_gpui::terminal::{
-    MAX_TERMINALS_PER_PROJECT, TerminalCapacityError, TerminalDock, TerminalProjectAuthority,
-    TerminalTabRegistry,
-};
+use sage_gpui::terminal::{TerminalDock, TerminalProjectAuthority, TerminalTabRegistry};
 use sage_terminal::TerminalError;
 use sage_test_support::TestTempDir;
 
@@ -30,17 +27,17 @@ fn shells_run_on_in_their_project_until_it_is_removed() {
     let access = TerminalProjectAuthority::new(Some("a"));
     let mut shells = TerminalTabRegistry::default();
     let in_a = access.current_scope().unwrap();
-    for _ in 0..MAX_TERMINALS_PER_PROJECT {
-        let shell = shells.begin_spawn(&in_a, None).unwrap();
+    let opened = 10;
+    for _ in 0..opened {
+        let shell = shells.begin_spawn(&in_a, None);
         shells.complete_spawn(shell, &in_a, &access);
     }
-    let one_more = shells.begin_spawn(&in_a, None);
-    assert_eq!(one_more, Err(TerminalCapacityError::PerProjectLimit));
+    assert_eq!(shells.project_count("a"), opened);
 
     access.sync_project(Some("b")).unwrap();
     let in_b = access.current_scope().unwrap();
     assert_eq!(shells.project_count("b"), 0);
-    let shell = shells.begin_spawn(&in_b, None).unwrap();
+    let shell = shells.begin_spawn(&in_b, None);
     shells.complete_spawn(shell, &in_b, &access);
     access.sync_project(None).unwrap();
     for scope in [&in_a, &in_b] {
@@ -53,7 +50,7 @@ fn shells_run_on_in_their_project_until_it_is_removed() {
     access.sync_project(Some("b")).unwrap();
     access.reconcile_live_projects(&["b".to_owned()]);
     let ended = shells.reap_project("a");
-    assert_eq!(ended.len(), MAX_TERMINALS_PER_PROJECT);
+    assert_eq!(ended.len(), opened);
     let refused = access.authorize(&in_a.project, in_a.generation);
     assert_eq!(refused, Err(TerminalError::InvalidScope));
     assert!(access.authorize(&in_b.project, in_b.generation).is_ok());
@@ -66,20 +63,20 @@ fn a_shell_that_starts_too_late_is_ended_and_else_joins_its_own_project() {
     let mut shells = TerminalTabRegistry::default();
     let scope = access.current_scope().unwrap();
 
-    let closed = shells.begin_spawn(&scope, None).unwrap();
+    let closed = shells.begin_spawn(&scope, None);
     shells.close_tab(closed);
     let outcome = shells.complete_spawn(closed, &scope, &access);
     assert_eq!(outcome, None, "tab closed");
 
     let command = Some("npm run dev".to_owned());
-    let hidden = shells.begin_spawn(&scope, command.clone()).unwrap();
+    let hidden = shells.begin_spawn(&scope, command.clone());
     access.sync_project(Some("b")).unwrap();
     let joined = shells.complete_spawn(hidden, &scope, &access).unwrap();
     assert_eq!((joined.tab_id, joined.project_id.as_str()), (hidden, "a"));
     assert_eq!(joined.queued_command, command);
     assert_eq!(shells.active_tab_id("b"), None);
 
-    let stale = shells.begin_spawn(&scope, None).unwrap();
+    let stale = shells.begin_spawn(&scope, None);
     access.reload_project("a");
     let outcome = shells.complete_spawn(stale, &scope, &access);
     assert_eq!(outcome, None, "project reloaded");

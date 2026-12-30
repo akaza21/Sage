@@ -92,6 +92,16 @@ impl ArtifactStore {
         Ok(items)
     }
 
+    pub fn search_artifacts(&self, query: &str, limit: usize) -> AppResult<Vec<ArtifactSummary>> {
+        let connection = self.lock()?;
+        let mut items = read::search_artifacts(&connection, query, limit)?;
+        for item in &mut items {
+            item.file_path =
+                self.existing_file_path(&item.project_id, &item.chat_id, &item.id, item.kind)?;
+        }
+        Ok(items)
+    }
+
     pub fn read_artifact(
         &self,
         project_id: &str,

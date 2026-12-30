@@ -11,6 +11,85 @@ use sage_core::artifacts::{
     MAX_SEGMENT_BYTES, MAX_VERSIONS_PER_ARTIFACT,
 };
 
+pub(super) const MAX_SEARCH_ARTIFACTS: usize = 50;
+
+fn map_summary_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ArtifactSummary> {
+    let kind_str: String = row.get(5)?;
+    let kind = ArtifactKind::parse(&kind_str).map_err(|err| {
+        rusqlite::Error::FromSqlConversionFailure(
+            5,
+            rusqlite::types::Type::Text,
+            Box::new(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                err.to_string(),
+            )),
+        )
+    })?;
+    Ok(ArtifactSummary {
+        id: row.get(0)?,
+        project_id: row.get(1)?,
+        chat_id: row.get(2)?,
+        turn_id: row.get(3)?,
+        title: row.get(4)?,
+        kind,
+        language: row.get(6)?,
+        summary: row.get(7)?,
+        actionable: row.get::<_, i64>(8)? != 0,
+        version: row.get(9)?,
+        unresolved_annotation_count: 0,
+        resolved_annotation_count: 0,
+        created_at: row.get(10)?,
+        updated_at: row.get(11)?,
+        file_path: None,
+    })
+}
+
+fn escape_like(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        if matches!(ch, '\\' | '%' | '_') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+pub(super) fn search_artifacts(
+    connection: &Connection,
+    query: &str,
+    limit: usize,
+) -> AppResult<Vec<ArtifactSummary>> {
+    let cap = limit.clamp(1, MAX_SEARCH_ARTIFACTS) as i64;
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() {
+        connection.rows(
+            "SELECT id, project_id, chat_id, turn_id, title, kind, language, summary, actionable, version, created_at, updated_at
+             FROM chat_artifacts
+             ORDER BY updated_at DESC, rowid DESC
+             LIMIT ?1",
+            params![cap],
+            map_summary_row,
+        )
+    } else {
+        let pattern = format!("%{}%", escape_like(&needle));
+        connection.rows(
+            "SELECT id, project_id, chat_id, turn_id, title, kind, language, summary, actionable, version, created_at, updated_at
+             FROM chat_artifacts
+             WHERE lower(title) LIKE ?1 ESCAPE '\\'
+                OR lower(kind) LIKE ?1 ESCAPE '\\'
+                OR lower(summary) LIKE ?1 ESCAPE '\\'
+                OR lower(id) LIKE ?1 ESCAPE '\\'
+                OR lower(coalesce(language, '')) LIKE ?1 ESCAPE '\\'
+             ORDER BY CASE WHEN lower(title) LIKE ?1 ESCAPE '\\' THEN 0 ELSE 1 END,
+                      updated_at DESC, rowid DESC
+             LIMIT ?2",
+            params![pattern, cap],
+            map_summary_row,
+        )
+    }
+}
+
 pub(super) fn list_artifacts(
     connection: &Connection,
     project_id: &str,

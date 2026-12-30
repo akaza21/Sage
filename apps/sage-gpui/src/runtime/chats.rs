@@ -169,6 +169,18 @@ impl BackendRuntime {
         }
     }
 
+    pub fn search_artifacts_for_host(
+        &self,
+        host_id: HostId,
+        query: &str,
+        limit: usize,
+    ) -> AppResult<Vec<ArtifactSummary>> {
+        match host_id {
+            HostId::Local => self.inner.engine.search_artifacts(query, limit),
+            host => self.remote_search_artifacts(host, query, limit),
+        }
+    }
+
     pub fn read_artifact_with_versions(
         &self,
         project_id: &str,

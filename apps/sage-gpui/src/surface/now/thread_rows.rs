@@ -77,9 +77,11 @@ pub(super) fn thread_list(
     v_flex()
         .mt(px(6.0))
         .children(threads.iter().enumerate().map(|(index, thread)| {
-            thread_row(state, thread, now_ms, show_host, palette).when(index < last, |row| {
-                row.border_b_1().border_color(palette.hairline)
-            })
+            v_flex()
+                .child(thread_row(state, thread, now_ms, show_host, palette))
+                .when(index < last, |item| {
+                    item.child(div().mx(px(10.0)).h(px(1.0)).bg(palette.hairline))
+                })
         }))
 }
 
@@ -124,7 +126,8 @@ fn thread_row(
         .debug_selector(move || id.to_string())
         .h(px(63.0))
         .flex_shrink_0()
-        .pl(px(6.0))
+        .px(px(10.0))
+        .rounded(px(8.0))
         .gap(px(14.0))
         .items_center()
         .child(status_tile(thread, 28.0, palette))

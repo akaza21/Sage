@@ -2,7 +2,7 @@ use gpui::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Disableable as _, IconName, h_flex};
+use gpui_component::{IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::popover::bounds_tracker;
@@ -13,7 +13,7 @@ use crate::ui::panel_icon_button;
 use super::header_menu::HeaderMenu;
 use super::output::{render_output_actions, render_panel_tabs};
 use super::problems::problem_badge_count;
-use super::registry::{TabPhase, TerminalCapacityError, TerminalSlot};
+use super::registry::{TabPhase, TerminalSlot};
 use super::{BottomPanelTab, TerminalCommand, TerminalDock};
 
 impl TerminalDock {
@@ -144,17 +144,12 @@ fn render_terminal_actions(
 ) -> impl IntoElement {
     let host_id = dock.active_host_id();
     let active_project = dock.active_project_key();
-    let capacity = dock.registry.can_spawn_for_host(host_id, &active_project);
     let other_count = dock
         .registry
         .tabs_outside_host(host_id, &active_project)
         .len();
-    let global_full = matches!(capacity, Err(TerminalCapacityError::GlobalLimit));
-    let new_label = match capacity {
-        Ok(()) => with_keys("New Terminal", &TerminalCommand::New, cx),
-        Err(cap) => cap.message().into(),
-    };
-    let is_lit = global_full || dock.header_menu == Some(HeaderMenu::OtherProjects);
+    let new_label = with_keys("New Terminal", &TerminalCommand::New, cx);
+    let is_lit = dock.header_menu == Some(HeaderMenu::OtherProjects);
 
     h_flex()
         .flex_1()
@@ -194,7 +189,6 @@ fn render_terminal_actions(
         .child(
             panel_icon_button("term-new-session", IconName::Plus, new_label)
                 .debug_selector(|| "term-new-session".to_owned())
-                .disabled(capacity.is_err() && !(global_full && other_count > 0))
                 .on_click(cx.listener(|dock, _, window, cx| {
                     dock.spawn_session(None, true, cx);
                     window.focus(&dock.focus_handle, cx);

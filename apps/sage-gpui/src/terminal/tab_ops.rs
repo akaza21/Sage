@@ -102,25 +102,11 @@ impl TerminalDock {
         {
             return;
         }
-        match self.make_room() {
-            Ok(()) => self.spawn_session(None, focus_after, cx),
-            Err(limit) => self.refuse(limit, false),
-        }
+        self.spawn_session(None, focus_after, cx);
     }
 
     pub(crate) fn open_tab(&mut self, cx: &mut Context<Self>) {
-        let host_id = self.active_host_id();
-        let count = self
-            .registry
-            .project_count_for_host(host_id, &self.active_project_key());
-        match self.make_room() {
-            Ok(()) => self.spawn_session(None, true, cx),
-            Err(limit) if count == 0 => self.refuse(limit, true),
-            Err(limit) => {
-                self.pending_focus = true;
-                self.say_limit_once(limit, cx);
-            }
-        }
+        self.spawn_session(None, true, cx);
         cx.notify();
     }
 

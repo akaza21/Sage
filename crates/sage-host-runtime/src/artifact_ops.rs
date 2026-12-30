@@ -70,6 +70,10 @@ impl LocalHostEngine {
             .list_artifacts(project_id, chat_id)
     }
 
+    pub fn search_artifacts(&self, query: &str, limit: usize) -> AppResult<Vec<ArtifactSummary>> {
+        self.database().artifacts().search_artifacts(query, limit)
+    }
+
     pub fn read_artifact_with_versions(
         &self,
         project_id: &str,
@@ -185,6 +189,20 @@ impl LocalHostEngine {
             } => {
                 let items = self
                     .list_chat_artifacts(&project_id, &chat_id)
+                    .map_err(map_app_error)?;
+                let items_json = items
+                    .iter()
+                    .map(|item| {
+                        serde_json::to_value(item).map_err(|err| HostRpcError::InvalidRequest {
+                            message: err.to_string(),
+                        })
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(ArtifactOpResponse::List { items_json })
+            }
+            ArtifactOpRequest::Search { query, limit } => {
+                let items = self
+                    .search_artifacts(&query, limit)
                     .map_err(map_app_error)?;
                 let items_json = items
                     .iter()

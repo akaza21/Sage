@@ -2025,6 +2025,43 @@ fn the_inbox_stays_closed_behind_a_dialog(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn search_filters_artifacts_and_opens_the_chosen_one_in_its_chat(cx: &mut TestAppContext) {
+    let mut bench = open_seeded(cx, SurfacePage::Now, |rt, project, chats| {
+        rt.upsert_chat_artifact(&sage_core::artifacts::CreateArtifactInput {
+            id: "launch-plan".into(),
+            project_id: project.to_owned(),
+            chat_id: chats[1].clone(),
+            turn_id: None,
+            title: "Launch Plan".into(),
+            kind: sage_core::artifacts::ArtifactKind::Markdown,
+            language: None,
+            content: "# Launch".into(),
+            summary: "Rollout checklist".into(),
+            actionable: true,
+            now_ms: 500,
+        })
+        .unwrap();
+    });
+    bench.press(label("cmd-k", "ctrl-k"));
+    bench.play(SETTLED);
+    bench.click("quick-open-scope-artifacts");
+    bench.play(Duration::from_millis(200));
+    assert!(bench.vcx.debug_bounds("quick-open-0").is_some());
+    bench.click("quick-open-0");
+    bench.play(SETTLED);
+    bench.state.read_with(bench.vcx, |s, _| {
+        assert_eq!(s.overlay, None);
+        assert_eq!(s.window_mode, sage_domain::chat::WorkbenchWindowMode::Agent);
+        assert_eq!(s.active_chat_id.as_deref(), Some(bench.chats[1].as_str()));
+        assert!(s.right_pane_open);
+        assert_eq!(
+            s.right_pane_lens,
+            sage_gpui::state::RightPaneLens::Artifacts
+        );
+    });
+}
+
+#[gpui::test]
 fn a_request_that_ends_while_replying_never_answers_the_next(cx: &mut TestAppContext) {
     let mut bench = open_notch(cx, SurfacePage::Threads);
     bench.ask(0, PERMISSION);

@@ -9,10 +9,7 @@ use gpui_component::input::{Copy, SelectAll};
 use sage_domain::chat::WorkbenchWindowMode::{Agent, Editor};
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::state::{PendingTerminalCommand, RightPaneLens, WorkbenchState};
-use sage_gpui::terminal::{
-    MAX_TERMINAL_TABS, TabPhase, TerminalCapacityError, TerminalDock, TerminalProjectAuthority,
-    TerminalTabRegistry,
-};
+use sage_gpui::terminal::{TabPhase, TerminalDock, TerminalProjectAuthority, TerminalTabRegistry};
 use sage_test_support::TestTempDir;
 
 mod editor_steps;
@@ -185,30 +182,33 @@ fn editor_dock_sleeps_idle_shells_and_keeps_used_and_agent_shells(cx: &mut TestA
 }
 
 #[test]
-fn a_full_terminal_list_gives_up_only_the_oldest_shell_that_ended() {
+fn terminals_open_past_previous_limits_across_projects() {
     let authority = TerminalProjectAuthority::new(None);
     let mut registry = TerminalTabRegistry::default();
     for project in ["a", "b"] {
         authority.sync_project(Some(project));
         let scope = authority.current_scope().unwrap();
-        for _ in 0..4 {
-            let shell = registry.begin_spawn(&scope, None).unwrap();
+        for _ in 0..6 {
+            let shell = registry.begin_spawn(&scope, None);
             registry.complete_spawn(shell, &scope, &authority);
         }
     }
-    assert_eq!(registry.total_count(), MAX_TERMINAL_TABS);
-    assert_eq!(registry.reap_oldest_exited_background("c"), None);
-    let refused = registry.can_spawn_for("c");
-    assert_eq!(refused, Err(TerminalCapacityError::GlobalLimit));
+    assert_eq!(registry.total_count(), 12);
+    assert_eq!(registry.project_count("a"), 6);
+    assert_eq!(registry.project_count("b"), 6);
 
     registry.mark_ended(2);
-    registry.mark_ended(5);
-    assert_eq!(registry.reap_oldest_exited_background("c"), Some(2));
-    assert!(registry.can_spawn_for("c").is_ok());
-    let left = registry.tabs_outside("c");
-    assert_eq!(left.len(), MAX_TERMINAL_TABS - 1);
+    registry.mark_ended(8);
+    let outside = registry.tabs_outside("c");
+    assert_eq!(outside.len(), 12);
     assert!(
-        left.iter()
-            .any(|slot| slot.tab_id == 5 && slot.phase == TabPhase::Ended)
+        outside
+            .iter()
+            .any(|slot| slot.tab_id == 2 && slot.phase == TabPhase::Ended)
+    );
+    assert!(
+        outside
+            .iter()
+            .any(|slot| slot.tab_id == 8 && slot.phase == TabPhase::Ended)
     );
 }
