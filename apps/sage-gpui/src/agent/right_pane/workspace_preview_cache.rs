@@ -2,7 +2,7 @@
 
 use gpui::{
     AnyElement, AppContext as _, ClipboardItem, Context, IntoElement as _, ParentElement as _,
-    Styled as _, Task, px,
+    StatefulInteractiveElement as _, Styled as _, Task, px,
 };
 use gpui_component::{IconName, h_flex, v_flex};
 use sage_core::artifacts::{
@@ -13,9 +13,10 @@ use sage_domain::resource::ResourceRef;
 use super::artifact_model::{ArtifactOrigin, is_media, workspace_file_has_preview};
 use super::artifacts::ChatArtifact;
 use super::{AgentRightPane, empty_state};
+use crate::loading::loading_line;
 use crate::mermaid::viewers::load_media_image_raw;
 use crate::theme::SagePalette;
-use crate::ui::{copy_and_toast, loading_line, outlined_button, toast};
+use crate::ui::{copy_and_toast, outlined_button, toast};
 
 type PreviewKey = (String, String, u64);
 
@@ -97,7 +98,7 @@ pub(super) fn render_workspace_preview_fallback(
                 }),
             );
             Some(
-                empty_state(IconName::File, format!("Preview unavailable: {err}"), p)
+                empty_state(IconName::File, &format!("Preview unavailable: {err}"), p)
                     .child(h_flex().gap(px(8.0)).child(retry).child(open))
                     .into_any_element(),
             )

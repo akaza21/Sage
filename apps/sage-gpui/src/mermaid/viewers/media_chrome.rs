@@ -1,8 +1,8 @@
 //! Toolbar, anchored dismissible `Fit v` zoom & overflow menus (`popover.rs`), and media facts.
 
 use gpui::{
-    AnyElement, App, ClipboardItem, Entity, IntoElement as _, ParentElement as _, SharedString,
-    Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, ClipboardItem, Entity, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{IconName, Sizable as _, h_flex};
