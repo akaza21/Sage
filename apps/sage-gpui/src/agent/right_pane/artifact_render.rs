@@ -73,7 +73,7 @@ pub(super) fn render_artifacts(
             .flex_1()
             .min_h_0()
             .children(render_artifact_list(
-                pane, &artifacts, &sel.id, &chat_id, p, cx,
+                pane, &artifacts, &sel.id, &chat_id, p, window, cx,
             ))
             .child(render_artifact_header(pane, sel, &header, p, cx))
             .child(render_preview_mode(
@@ -193,7 +193,7 @@ pub(super) fn render_artifacts(
         .flex_1()
         .min_h_0()
         .children(render_artifact_list(
-            pane, &artifacts, &sel.id, &chat_id, p, cx,
+            pane, &artifacts, &sel.id, &chat_id, p, window, cx,
         ))
         .child(render_artifact_header(pane, sel, &header, p, cx))
         .children(save_bar)
@@ -219,15 +219,16 @@ fn with_selection_layer(
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
     let notes = &pane.artifact_annotations;
+    let composer = notes.composers.get(&sel.id);
     let selection = pane.artifact_editor.active_selection.as_ref();
     let popover = selection
         .filter(|cap| {
-            notes.composer.is_none()
+            composer.is_none()
                 && cap.scope == SelectionScope::ArtifactPane
                 && !cap.selected_text.is_empty()
         })
         .map(|cap| pane.render_artifact_selection_popover(cap, sel, active_version, p, cx));
-    let composer = notes.composer.clone().map(|composer| {
+    let composer = composer.cloned().map(|composer| {
         let anchor = composer.read(cx).anchor();
         let (at, size) = ((anchor.anchor_x, anchor.anchor_y), notes.preview_size());
         comment_card("rp-art-ann-composer-host", composer, at, size)

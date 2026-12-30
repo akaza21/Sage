@@ -1,6 +1,7 @@
 use std::time::{Duration, Instant};
 
 use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
+use gpui_component::Root;
 use sage_core::artifacts::{ArtifactKind, CreateAnnotationInput, CreateArtifactInput};
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_gpui::runtime::BackendRuntime;
@@ -11,6 +12,16 @@ use sage_resource_monitor::ResourceMonitor;
 use crate::project_with_chat::ProjectWithChat;
 
 pub(crate) fn save_artifact(saved: &ProjectWithChat, id: &str, kind: ArtifactKind, content: &str) {
+    save_artifact_at(saved, id, kind, content, 1000);
+}
+
+pub(crate) fn save_artifact_at(
+    saved: &ProjectWithChat,
+    id: &str,
+    kind: ArtifactKind,
+    content: &str,
+    now_ms: i64,
+) {
     let artifact = CreateArtifactInput {
         id: id.into(),
         project_id: saved.project.id.clone(),
@@ -22,7 +33,7 @@ pub(crate) fn save_artifact(saved: &ProjectWithChat, id: &str, kind: ArtifactKin
         summary: id.into(),
         content: content.into(),
         actionable: false,
-        now_ms: 1000,
+        now_ms,
     };
     saved.runtime.upsert_chat_artifact(&artifact).expect("save");
 }
@@ -124,8 +135,10 @@ pub(crate) fn open_artifacts_pane<'a>(
         state
     });
     let shown_state = state.clone();
-    let (_, vcx) =
-        cx.add_window_view(move |window, cx| WorkbenchView::new(shown_state, window, cx));
+    let (_, vcx) = cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| WorkbenchView::new(shown_state, window, cx));
+        Root::new(view, window, cx)
+    });
     let window = vcx.update(|window, _| window.window_handle());
     vcx.simulate_window_resize(window, size(px(1280.), px(720.)));
     settle(vcx);

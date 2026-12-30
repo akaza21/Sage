@@ -141,6 +141,11 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A comment box on an artifact stays with that artifact, with the text typed in it, while you look at another one. Before, it stayed open over the next artifact, and a click on another tab threw the text away.
+- The artifact tabs scroll along while `Tab` is held down, and a tab that is scrolled out of view can be opened from a screen reader.
+- The tab of the selected artifact stays in view when the agent edits it or it gets a comment or an unsent edit. An artifact with an unsent edit keeps its tab. The artifact tabs can be pressed from a screen reader, and the tab that the keyboard is on scrolls into view and looks different from the selected one.
+- A diagram in the side pane keeps its chosen zoom after an edit by the agent and after a look at another artifact, and a short one stays in place while it is zoomed with `Ctrl` and the wheel.
+- Go to File keeps searching, and keeps an `Enter` that was pressed early, when the list of files is interrupted while it is read.
 - Remote hosts: after a second short cut of the connection Sage tries again at once. Sending, answering a question and `Stop` also try at once. Before, it could wait for over a minute.
 - Remote hosts: `Retry` in a chat connects its host, and asks for the password when one is needed. Before, it did nothing.
 - Remote hosts: the password question of `Test Connection` takes what you type without a click first.

@@ -257,7 +257,7 @@ impl AgentRightPane {
                 "Artifact feedback is already in the chat composer."
             };
             toast(&self.state, msg, false, cx);
-            self.artifact_annotations.composer = None;
+            self.artifact_annotations.composers.remove(&art.id);
             cx.notify();
             return;
         }
@@ -277,7 +277,7 @@ impl AgentRightPane {
         }
         self.artifact_editor.commenting_target = None;
         self.artifact_editor.comments_open = false;
-        self.artifact_annotations.composer = None;
+        self.artifact_annotations.composers.remove(&key.1);
         cx.notify();
     }
 

@@ -151,7 +151,7 @@ impl RenderOnce for ImageViewer {
             let opts = ZoomStageOptions {
                 id: id.clone(),
                 height: None,
-                max_height: None,
+                heights: None,
                 base_size: (w, h),
                 default_viewport: STAGE,
                 shown_scale,

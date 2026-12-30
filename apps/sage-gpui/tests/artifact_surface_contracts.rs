@@ -732,6 +732,59 @@ fn comments_are_edited_sent_once_and_kept_after_a_restart(cx: &mut TestAppContex
     assert!(shown(vcx, "ann-focused-card-note-2"));
 }
 
+#[gpui::test]
+fn a_comment_being_typed_stays_with_its_artifact(cx: &mut TestAppContext) {
+    let saved = ProjectWithChat::new();
+    for id in ["plan", "other"] {
+        save_artifact(&saved, id, ArtifactKind::Markdown, "Ship it on Friday.");
+    }
+    let (state, vcx) = open_artifacts_pane(cx, saved.runtime.clone(), &saved);
+    let comment = |vcx: &mut VisualTestContext, text: &str| {
+        let line = vcx.debug_bounds("rp-artifact-preview").unwrap().origin;
+        let [start, end] = [18., 90.].map(|x| line + point(px(x), px(64.)));
+        vcx.simulate_mouse_move(start, None, Modifiers::none());
+        settle(vcx);
+        vcx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+        settle(vcx);
+        vcx.simulate_mouse_move(end, MouseButton::Left, Modifiers::none());
+        settle(vcx);
+        vcx.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+        settle(vcx);
+        click(vcx, "rp-art-sel-comment");
+        vcx.simulate_input(text);
+        settle(vcx);
+    };
+    open_artifact(vcx, &state, "plan");
+    comment(vcx, "first");
+    open_artifact(vcx, &state, "other");
+    assert!(!shown(vcx, "ann-comment-popover"), "picked in Overview");
+    comment(vcx, "second");
+    click(vcx, "rp-art-pick-plan");
+    click(vcx, "ann-comp-save");
+    assert!(!shown(vcx, "ann-comment-popover"));
+    open_artifact(vcx, &state, "other");
+    click(vcx, "ann-comp-save");
+    wait_for(vcx, "both comments are stored", |_| {
+        [("plan", "first"), ("other", "second")]
+            .iter()
+            .all(|(id, text)| {
+                let (project, chat) = (&saved.project.id, &saved.chat);
+                let artifact = saved
+                    .runtime
+                    .read_artifact_with_versions(project, chat, id, None);
+                let notes = artifact.unwrap().annotations;
+                notes.len() == 1 && notes[0].comment == *text
+            })
+    });
+}
+
+fn artifacts_changed(saved: &ProjectWithChat) -> BackendEvent {
+    BackendEvent::ArtifactsChanged {
+        project_id: saved.project.id.clone(),
+        chat_id: saved.chat.clone(),
+    }
+}
+
 fn artifact_notice(saved: &ProjectWithChat, chat: &str, change: ArtifactChange) -> BackendEvent {
     BackendEvent::ArtifactsNotice(ArtifactsNotice {
         project_id: saved.project.id.clone(),
@@ -796,13 +849,10 @@ fn an_artifact_shows_while_the_agent_writes_it_until_it_is_saved_or_refused(
         artifact_id: "page".to_owned(),
         version: 1,
     };
-    let project_id = saved.project.id.clone();
-    let chat_id = saved.chat.clone();
-    let reload = BackendEvent::ArtifactsChanged {
-        project_id,
-        chat_id,
-    };
-    send(vcx, vec![reload, notice(&saved.chat, change)]);
+    send(
+        vcx,
+        vec![artifacts_changed(&saved), notice(&saved.chat, change)],
+    );
     wait_for(vcx, "the saved artifact", |vcx| {
         shown(vcx, "rp-artifact-active-page")
     });
@@ -1068,4 +1118,128 @@ fn artifact_tab_strip_keeps_order_and_scrolls_selected_tab_into_view(cx: &mut Te
     click(vcx, initial[1].1);
     vcx.update(|w, cx| w.draw(cx).clear(cx));
     assert_eq!(order(vcx), initial, "tab order changed after clicking tab");
+
+    let assert_in_view = |vcx: &mut VisualTestContext, selector, when: &str| {
+        let strip = vcx.debug_bounds("rp-art-tabs-scroll").unwrap();
+        let tab = vcx.debug_bounds(selector).unwrap();
+        assert!(
+            tab.left() >= strip.left() - px(1.) && tab.right() <= strip.right() + px(1.),
+            "{when}: tab={tab:?} strip={strip:?}"
+        );
+    };
+    let (picked, selector) = initial[5];
+    open_artifact(vcx, &state, picked);
+    let width = |vcx: &mut VisualTestContext| vcx.debug_bounds(selector).unwrap().size.width;
+    let plain = width(vcx);
+    click(vcx, "rp-art-mode-code");
+    vcx.simulate_input("draft ");
+    settle(vcx);
+    assert!(width(vcx) > plain, "the unsent edit has a dot");
+    assert_in_view(vcx, selector, "with an unsent edit");
+    save_artifact_at(&saved, picked, ArtifactKind::Markdown, "# Edited", 2000);
+    let edited = artifacts_changed(&saved);
+    state.update(vcx, |state, cx| {
+        state.handle_backend_events(vec![edited], cx)
+    });
+    wait_for(vcx, "the edited one is first", |vcx| {
+        order(vcx)[0].0 == picked
+    });
+    assert_in_view(vcx, selector, "after an edit");
+
+    let last = order(vcx)[5].1;
+    let is_in_view = |vcx: &mut VisualTestContext| {
+        let strip = vcx.debug_bounds("rp-art-tabs-scroll").unwrap();
+        vcx.debug_bounds(last).unwrap().right() <= strip.right() + px(1.)
+    };
+    assert!(!is_in_view(vcx));
+    vcx.update(|window, cx| window.blur(cx));
+    let reached = (0..80).any(|_| {
+        vcx.update(|window, cx| window.focus_next(cx));
+        settle(vcx);
+        is_in_view(vcx)
+    });
+    assert!(reached, "the keyboard never brought {last} into view");
+}
+
+#[gpui::test]
+fn a_short_diagram_stays_in_place_while_it_is_zoomed(cx: &mut TestAppContext) {
+    cx.background_executor.allow_parking();
+    cx.update(gpui_component::init);
+    let folder = TestTempDir::new("sage-short-diagram");
+    let runtime = BackendRuntime::open_in(folder.join("profile")).unwrap();
+    let state = cx.new(|_| WorkbenchState::new(runtime));
+    let row = "flowchart LR\nA --> B\nB --> C\n".to_owned();
+    let (_, vcx) = cx.add_window_view(move |_, _| RightPaneArtifactDiagram(state, row));
+    settle(vcx);
+    wait_for(vcx, "the diagram", |vcx| {
+        shown(vcx, "rp-art-v-wide-stage-img")
+    });
+    let middle = |vcx: &mut VisualTestContext| {
+        let picture = vcx.debug_bounds("rp-art-v-wide-stage-img").unwrap();
+        picture.center().y - vcx.debug_bounds("rp-art-v-wide-stage").unwrap().top()
+    };
+    let (start, stage) = (
+        middle(vcx),
+        vcx.debug_bounds("rp-art-v-wide-stage").unwrap(),
+    );
+    for notch in [1., 1., 1., -1., -1., -1.] {
+        for _ in 0..2 {
+            vcx.simulate_event(ScrollEvent {
+                position: stage.center(),
+                delta: ScrollDelta::Lines(point(0., notch)),
+                modifiers: Modifiers::control(),
+                ..Default::default()
+            });
+        }
+        settle(vcx);
+        let moved = (middle(vcx) - start).abs();
+        assert!(moved < px(4.), "the row moved by {moved:?}");
+    }
+    vcx.update(|_, cx| release_all_viewport_rasters(cx));
+}
+
+#[gpui::test]
+fn a_chosen_zoom_is_kept_after_an_edit_and_a_look_elsewhere(cx: &mut TestAppContext) {
+    let saved = ProjectWithChat::new();
+    let flow = "flowchart LR\nA --> B\n";
+    save_artifact(&saved, "flow", ArtifactKind::Mermaid, flow);
+    save_artifact(&saved, "plan", ArtifactKind::Markdown, "The plan");
+    let (state, vcx) = open_artifacts_pane(cx, saved.runtime.clone(), &saved);
+    let picture = |vcx: &mut VisualTestContext| {
+        wait_for(vcx, "the diagram", |vcx| {
+            shown(vcx, "rp-art-v-flow-stage-img")
+        });
+        settle(vcx);
+        vcx.debug_bounds("rp-art-v-flow-stage-img").unwrap().size
+    };
+    open_artifact(vcx, &state, "flow");
+    let natural = picture(vcx);
+    click(vcx, "rp-art-v-flow-zin");
+    let chosen = picture(vcx);
+    assert!(chosen.height > natural.height * 1.2);
+    open_artifact(vcx, &state, "plan");
+    assert!(!shown(vcx, "rp-art-v-flow-stage-img"));
+    open_artifact(vcx, &state, "flow");
+    assert_eq!(picture(vcx), chosen, "after a look at another artifact");
+
+    let send = |vcx: &mut VisualTestContext, events| {
+        state.update(vcx, |state, cx| state.handle_backend_events(events, cx));
+        settle(vcx);
+    };
+    let longer = format!("{flow}B --> C\n");
+    let writing = unsaved("patch", Some("flow"), ArtifactKind::Mermaid, &longer);
+    let writing = ArtifactChange::Writing(writing);
+    send(vcx, vec![artifact_notice(&saved, &saved.chat, writing)]);
+    assert!(!shown(vcx, "rp-art-v-flow-stage-img"));
+    save_artifact(&saved, "flow", ArtifactKind::Mermaid, &longer);
+    let change = ArtifactChange::Saved {
+        artifact_id: "flow".to_owned(),
+        version: 2,
+    };
+    let saving = artifact_notice(&saved, &saved.chat, change);
+    send(vcx, vec![artifacts_changed(&saved), saving]);
+    wait_for(vcx, "the longer diagram", |vcx| {
+        picture(vcx).width > chosen.width
+    });
+    assert_eq!(picture(vcx).height, chosen.height, "after an edit");
 }
