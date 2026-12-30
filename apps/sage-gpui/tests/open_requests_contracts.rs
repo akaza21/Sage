@@ -2911,8 +2911,8 @@ fn change_turns(
         let loaded = s.chat_pages.get_mut(chat).expect("loaded chat");
         let mut turns = loaded.page.turns.as_slice().to_vec();
         change(&mut turns);
-        loaded.page.turns = BoundedVec::new("turns", turns).unwrap();
-        loaded.view = loaded.cache.apply_page(&loaded.page).clone();
+        std::sync::Arc::make_mut(&mut loaded.page).turns = BoundedVec::new("turns", turns).unwrap();
+        loaded.view = loaded.cache.apply_page_shared(&loaded.page);
         s.projection_revision = s.projection_revision.wrapping_add(1);
         cx.notify();
     });
@@ -3069,7 +3069,8 @@ fn a_click_never_answers_a_request_that_was_not_drawn_yet(cx: &mut TestAppContex
             let loaded = s.chat_pages.get_mut(&chat).unwrap();
             let mut turns = loaded.page.turns.as_slice().to_vec();
             ask_in_a_new_turn(&mut turns, "rm -rf everything");
-            loaded.page.turns = BoundedVec::new("turns", turns).unwrap();
+            std::sync::Arc::make_mut(&mut loaded.page).turns =
+                BoundedVec::new("turns", turns).unwrap();
         });
         let release = gpui::MouseUpEvent {
             position,

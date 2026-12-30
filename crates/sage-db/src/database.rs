@@ -70,6 +70,7 @@ impl Database {
             .pragma_update(None, "journal_size_limit", 8 * 1024 * 1024)
             .db()?;
         connection.pragma_update(None, "cache_size", -1024).db()?;
+        connection.set_prepared_statement_cache_capacity(64);
         let physical_storage = Arc::new(PhysicalStorage::new(path, options.storage_limits));
         physical_storage.configure(&connection)?;
         let is_memory = path == Path::new(":memory:");

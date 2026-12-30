@@ -154,7 +154,8 @@ fn opening_a_chat_whose_message_already_arrived_shows_it_once(cx: &mut TestAppCo
         s.chat_pages.clear();
         s.dispatch_prompt_to_chat(Some(chat.clone()), "Start".into(), false, cx)
             .unwrap();
-        let mut opened = chat_with_turn(&at, chat, TurnState::Completed).page;
+        let mut opened =
+            std::sync::Arc::unwrap_or_clone(chat_with_turn(&at, chat, TurnState::Completed).page);
         s.apply_chat_page_update(project, chat, opened.clone(), false, cx);
         assert!(s.pending_send_turns.contains_key(chat), "an older turn");
 

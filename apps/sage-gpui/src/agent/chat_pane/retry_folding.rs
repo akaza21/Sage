@@ -140,7 +140,7 @@ pub(super) fn render_chronological_turn_rows(
     let retry_folding = compute_retry_folding(&chrono_turns, args.state_snap.transcript_display);
     let harnesses = &args.state_snap.harnesses;
     let earlier = pane_ref.earlier_turns.pages.iter().map(|entry| &entry.page);
-    let pages = std::iter::once(&args.chat.page).chain(earlier);
+    let pages = std::iter::once(args.chat.page.as_ref()).chain(earlier);
     let author_of = |turn: &TurnProjection| -> Option<&HarnessDefinition> {
         let mut sessions = pages.clone().flat_map(|page| page.sessions.as_slice());
         let session = sessions.find(|session| session.id == turn.session_id)?;

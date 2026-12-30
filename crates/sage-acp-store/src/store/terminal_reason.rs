@@ -1,12 +1,11 @@
 use rusqlite::{Transaction, params};
 
-use crate::projection::TurnTerminalReasonProjection;
 use sage_acp_protocol::{
     contract::RuntimeEpoch,
     lifecycle::{TurnTerminalOutcome, TurnTerminalReason},
 };
 
-use super::{StoreError, history::TurnRow, owner::Owner, rows::Rows};
+use super::{StoreError, owner::Owner, rows::Rows};
 
 const MESSAGE_LIMIT: u64 = 8192;
 
@@ -116,33 +115,6 @@ fn bounded(value: Option<&str>, resource: &'static str) -> Result<(), StoreError
     Ok(())
 }
 
-type ReasonRow = (String, Option<String>, Option<String>, Option<i64>);
-
-pub(super) fn load(
-    connection: &rusqlite::Connection,
-    turn: &TurnRow,
-) -> Result<Option<TurnTerminalReasonProjection>, StoreError> {
-    let row: Option<ReasonRow> = connection.maybe(
-        "SELECT kind,message,remediation,resets_at_ms FROM acp_turn_terminal_reasons
-         WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND turn_id=?4 AND runtime_epoch=?5",
-        params![
-            turn.project_id,
-            turn.chat_id,
-            turn.session_id,
-            turn.id,
-            turn.runtime_epoch
-        ],
-    )?;
-    Ok(row.map(
-        |(kind, message, remediation, resets_at_ms)| TurnTerminalReasonProjection {
-            kind: stored_kind(&kind),
-            message,
-            remediation,
-            resets_at_ms,
-        },
-    ))
-}
-
 pub(super) fn latest_kind(
     connection: &rusqlite::Connection,
     turn: &str,
@@ -158,6 +130,6 @@ pub(super) fn latest_kind(
     Ok(raw.as_deref().map(stored_kind))
 }
 
-fn stored_kind(kind: &str) -> TurnTerminalReason {
+pub(super) fn stored_kind(kind: &str) -> TurnTerminalReason {
     TurnTerminalReason::parse(kind).unwrap_or(TurnTerminalReason::CancelledByUser)
 }

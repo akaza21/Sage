@@ -130,6 +130,7 @@ pub enum ChatTurnFilter<'a> {
 pub(crate) struct EarlierEdits {
     pub(super) oldest_turn: SageTurnId,
     pub(super) in_oldest_turn: EarlierWork,
+    pub(super) oldest_child_states: Vec<sage_acp_store::RecordedChildState>,
     pub(super) before_page: EarlierWork,
     pub(super) count: Option<Task<()>>,
 }

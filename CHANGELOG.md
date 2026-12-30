@@ -113,6 +113,8 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Faster chat updates and history loading: long chats reuse unchanged turns instead of rereading the whole chat on every update.
+- When the computer runs low on memory, idle agents stop after 30 seconds in hidden chats (or 3 minutes in shown chats) instead of 2 and 5 minutes, idle language servers and file indexes clear after 30 seconds, and cached Git status is released.
 - A chat on a remote host sends only what changed: a 20-second answer in a chat of 20 turns took 47 KB instead of 6.4 MB. SSH connections are compressed.
 - Sage has a new icon, a silver folded S on black, in the taskbar, the tray, the title bar, and wherever the app shows its own mark.
 - Overview is now the lower half of Agent's left sidebar, open by default, instead of a panel behind a button in the title bar. Drag the line above it to share the height; a click on its heading or `Ctrl+Alt+O` folds it. It stays visible beside the right pane, and shows the usage left of every provider the thread uses and how much context the open chat has used.

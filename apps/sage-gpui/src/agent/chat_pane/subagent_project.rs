@@ -17,7 +17,7 @@ use sage_acp_protocol::lifecycle::TurnState;
 use sage_acp_store::{
     AcpChatPage, ItemOrigin, ItemProjection, TurnProjection, project_child_item_content,
 };
-use sage_ui_model::{ChatViewModelCache, TurnViewModel};
+use sage_ui_model::TurnViewModel;
 
 use super::ChatPane;
 use crate::state::SubagentTranscriptView;
@@ -98,7 +98,6 @@ fn project_child_turns(
     }
 
     let mut chunks = Vec::with_capacity(all_slices.len());
-    let mut cache = ChatViewModelCache::new();
     for batch in all_slices.chunks(SUBAGENT_PAGE_TURNS) {
         let newest_first: Vec<TurnProjection> = batch.iter().rev().cloned().collect();
         let Ok(bounded_turns) = BoundedVec::new("turns", newest_first) else {
@@ -125,10 +124,11 @@ fn project_child_turns(
             child_projection_epoch: 0,
             session_notices: Vec::new(),
         };
-        let vm = cache.apply_page(&page).clone();
+        let vm = sage_ui_model::project_chat_page(&page);
         chunks.extend(
             vm.turns
                 .into_iter()
+                .map(std::sync::Arc::unwrap_or_clone)
                 .zip(page.turns.as_slice().iter().cloned())
                 .rev(),
         );

@@ -9,9 +9,8 @@ pub(super) struct PageBytes {
 }
 
 impl PageBytes {
-    pub(super) fn measure(page: &AcpChatPage) -> Result<Self, StoreError> {
-        let turns = encoded_len(&page.turns).map_err(|_| StoreError::Corrupt("page turns"))?;
-        Ok(Self { turns })
+    pub(super) fn from_measured(turns: usize) -> Self {
+        Self { turns }
     }
 
     pub(super) fn of(&self, page: &mut AcpChatPage) -> Result<usize, StoreError> {
@@ -20,11 +19,6 @@ impl PageBytes {
         page.turns = turns;
         let bytes =
             shell.map_err(|_| StoreError::Corrupt("page fields"))? - EMPTY_TURNS + self.turns;
-        debug_assert_eq!(
-            encoded_len(page).ok(),
-            Some(bytes),
-            "page turns changed after they were measured"
-        );
         Ok(bytes)
     }
 }

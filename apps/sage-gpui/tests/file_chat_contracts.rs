@@ -247,8 +247,9 @@ fn a_request_to_start_another_agent_shows_in_folded_work(cx: &mut TestAppContext
             browser_operations_collapsed: 0,
             session_activities: Vec::new(),
         };
-        loaded.page.turns = BoundedVec::new("turns", vec![turn]).unwrap();
-        loaded.view = loaded.cache.apply_page(&loaded.page).clone();
+        std::sync::Arc::make_mut(&mut loaded.page).turns =
+            BoundedVec::new("turns", vec![turn]).unwrap();
+        loaded.view = loaded.cache.apply_page_shared(&loaded.page);
         s.refresh_delegated_subthreads(&at.project.id, &at.chat);
         s.projection_revision += 1;
         cx.notify();

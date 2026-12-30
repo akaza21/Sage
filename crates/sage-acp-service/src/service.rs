@@ -215,36 +215,99 @@ impl AcpService {
         chat_id: SageChatId,
         cursor: Option<PageCursor>,
     ) -> Result<AcpChatPage, StoreError> {
+        self.load_chat_page_measured(project_id, chat_id, cursor)
+            .map(|measured| measured.page)
+    }
+
+    pub fn load_chat_page_measured(
+        &self,
+        project_id: SageProjectId,
+        chat_id: SageChatId,
+        cursor: Option<PageCursor>,
+    ) -> Result<sage_acp_store::MeasuredChatPage, StoreError> {
         sage_core::blocking::in_place(|| {
-            let mut page = sage_acp_store::load_chat_page_reserving(
+            let measured = sage_acp_store::load_chat_page_measured(
                 &self.database,
                 project_id.clone(),
                 chat_id.clone(),
                 cursor.clone(),
                 0,
             )?;
-            self.compose_session_config(&mut page)?;
-            self.compose_lost_children(&mut page)?;
-            let mut size = PageBytes::measure(&page)?;
-            if let Some(reserve) = session_config::config_reserve(&mut page, &size)? {
-                page = sage_acp_store::load_chat_page_reserving(
+            self.compose_loaded_page(measured, project_id, chat_id, cursor, None)
+        })
+    }
+
+    pub fn refresh_chat_page_measured(
+        &self,
+        project_id: SageProjectId,
+        chat_id: SageChatId,
+        prev: &AcpChatPage,
+        prev_sizes: &sage_acp_store::PageSizeCache,
+    ) -> Result<sage_acp_store::MeasuredChatPage, StoreError> {
+        sage_core::blocking::in_place(|| {
+            let measured = sage_acp_store::refresh_chat_page_measured(
+                &self.database,
+                project_id.clone(),
+                chat_id.clone(),
+                prev,
+                prev_sizes,
+                0,
+            )?;
+            self.compose_loaded_page(
+                measured,
+                project_id,
+                chat_id,
+                None,
+                Some((prev, prev_sizes)),
+            )
+        })
+    }
+
+    fn compose_loaded_page(
+        &self,
+        mut measured: sage_acp_store::MeasuredChatPage,
+        project_id: SageProjectId,
+        chat_id: SageChatId,
+        cursor: Option<PageCursor>,
+        prev: Option<(&AcpChatPage, &sage_acp_store::PageSizeCache)>,
+    ) -> Result<sage_acp_store::MeasuredChatPage, StoreError> {
+        self.compose_session_config(&mut measured.page)?;
+        if self.compose_lost_children(&mut measured.page)? {
+            measured.remeasure_turns()?;
+        }
+        let mut size = PageBytes::from_measured(measured.sizes.turns_bytes);
+        if let Some(reserve) = session_config::config_reserve(&mut measured.page, &size)? {
+            measured = match prev {
+                Some((prev_page, prev_sizes)) if cursor.is_none() => {
+                    sage_acp_store::refresh_chat_page_measured(
+                        &self.database,
+                        project_id,
+                        chat_id,
+                        prev_page,
+                        prev_sizes,
+                        reserve,
+                    )?
+                }
+                _ => sage_acp_store::load_chat_page_measured(
                     &self.database,
                     project_id,
                     chat_id,
                     cursor,
                     reserve,
-                )?;
-                self.compose_session_config(&mut page)?;
-                self.compose_lost_children(&mut page)?;
-                size = PageBytes::measure(&page)?;
+                )?,
+            };
+            self.compose_session_config(&mut measured.page)?;
+            if self.compose_lost_children(&mut measured.page)? {
+                measured.remeasure_turns()?;
             }
-            self.fit_session_config_to_page_budget(&mut page, &size)?;
-            self.compose_goal(&mut page);
-            self.compose_usage(&mut page);
-            self.fit_goal_to_page_budget(&mut page, &size)?;
-            self.compose_session_surface(&mut page)?;
-            Ok(page)
-        })
+            size = PageBytes::from_measured(measured.sizes.turns_bytes);
+        }
+        self.fit_session_config_to_page_budget(&mut measured.page, &size)?;
+        self.compose_goal(&mut measured.page);
+        self.compose_usage(&mut measured.page);
+        self.fit_goal_to_page_budget(&mut measured.page, &size)?;
+        self.compose_session_surface(&mut measured, &size)?;
+        Ok(measured)
     }
 
     pub fn acknowledge_projection_bootstrap(&self) {

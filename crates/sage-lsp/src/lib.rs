@@ -47,7 +47,7 @@ pub use manager::LspManager;
 pub use manager_types::{
     DocumentChange, EDITOR_LEAVE_SLEEP_TTL, LAST_TAB_IDLE_TTL, LSP_MAX_FILE_BYTES,
     LSP_MAX_LINE_BYTES, LiveServerInfo, LspEvent, LspManagerConfig, MAX_LIVE_LSP_SERVERS,
-    ServerKey, ServerOverride,
+    PRESSURE_IDLE_TTL, ServerKey, ServerOverride,
 };
 pub use start_failure::check_program;
 pub use uri::{
