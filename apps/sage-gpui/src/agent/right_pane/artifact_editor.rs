@@ -1,6 +1,6 @@
 use std::collections::{HashMap, VecDeque};
 
-use gpui::{Context, Entity, Task, Window};
+use gpui::{Context, Entity, SharedString, Task, Window};
 use gpui_component::input::{InputState, TextareaState};
 
 use crate::agent::chat_pane::selectable_md::SelectionCapture;
@@ -15,7 +15,7 @@ use crate::popover::PopoverDismissRegistry;
 use crate::ui::toast;
 
 pub(super) const MAX_COMMENTS: usize = 32;
-pub(super) const MAX_DRAFTS: usize = 16;
+const MAX_DRAFTS: usize = 16;
 pub(super) const DRAFT_CAP_ERR: &str =
     "Too many unsent artifact drafts (max 16). Send or reset one first.";
 const MAX_QUOTE_CHARS: usize = 80;
@@ -28,11 +28,17 @@ pub(super) struct ArtifactDraft {
     pub(super) original: String,
     pub(super) edited: String,
     pub(super) comments: Vec<ArtifactComment>,
+    unsaved_comment: (Option<(CommentSide, usize)>, SharedString),
 }
 
 impl ArtifactDraft {
     pub(super) fn is_dirty(&self) -> bool {
         self.edited != self.original
+    }
+
+    fn is_unused(&self) -> bool {
+        let (line, words) = &self.unsaved_comment;
+        !self.has_feedback() && (line.is_none() || words.trim().is_empty())
     }
 
     pub(super) fn has_feedback(&self) -> bool {
@@ -61,6 +67,7 @@ pub(super) struct ArtifactEditorState {
     pub(super) next_comment_id: u64,
     pub(super) pending_sync_editor: Option<String>,
     pub(super) pending_sync_save_path: Option<String>,
+    pub(super) pending_sync_comment: Option<SharedString>,
     pub(super) suppress_editor_sync: bool,
     pub(super) focus_comment_pending: bool,
     pub(super) focus_save_pending: bool,
@@ -83,8 +90,15 @@ impl ArtifactEditorState {
         key: &DraftKey,
         markdown: &str,
         suggested_path: String,
+        typed_comment: SharedString,
     ) -> Result<(), &'static str> {
         let switched = self.active_key.as_ref() != Some(key);
+        if switched
+            && let Some(left) = &self.active_key
+            && let Some(left) = self.drafts.get_mut(left)
+        {
+            left.unsaved_comment = (self.commenting_target, typed_comment);
+        }
         let mut room = Ok(());
         if let Some(draft) = self.drafts.get_mut(key) {
             if draft.source_markdown != markdown {
@@ -107,6 +121,7 @@ impl ArtifactEditorState {
                     original: markdown.to_owned(),
                     edited: markdown.to_owned(),
                     comments: Vec::new(),
+                    unsaved_comment: Default::default(),
                 };
                 self.drafts.insert(key.clone(), draft);
                 self.touch_draft_order(key);
@@ -117,7 +132,10 @@ impl ArtifactEditorState {
             self.pending_sync_editor = Some(edited.to_owned());
             self.pending_sync_save_path = Some(suggested_path);
             self.active_key = Some(key.clone());
-            self.commenting_target = None;
+            let kept = self.drafts.get(key).map(|d| d.unsaved_comment.clone());
+            let (target, words) = kept.unwrap_or_default();
+            self.commenting_target = target;
+            self.pending_sync_comment = Some(words);
             self.open_menu = None;
             self.active_selection = None;
             self.selected_version = None;
@@ -127,9 +145,14 @@ impl ArtifactEditorState {
         room
     }
 
+    pub(super) fn forget_chat(&mut self, chat_id: &str) {
+        self.drafts.retain(|(chat, _), _| chat != chat_id);
+        self.draft_order.retain(|(chat, _)| chat != chat_id);
+    }
+
     fn evict_oldest_clean_draft(&mut self) -> Result<(), &'static str> {
         while self.drafts.len() >= MAX_DRAFTS {
-            let clean = |key: &DraftKey| self.drafts.get(key).is_none_or(|d| !d.has_feedback());
+            let clean = |key: &DraftKey| self.drafts.get(key).is_none_or(ArtifactDraft::is_unused);
             let at = self.draft_order.iter().position(clean);
             let evicted = at.and_then(|at| self.draft_order.remove(at));
             self.drafts.remove(&evicted.ok_or(DRAFT_CAP_ERR)?);
@@ -223,6 +246,7 @@ impl AgentRightPane {
 
     pub(super) fn set_artifact_mode(&mut self, mode: ArtifactViewMode, cx: &mut Context<Self>) {
         if mode != ArtifactViewMode::Preview {
+            self.artifact_annotations.stop_dictation_except(None, cx);
             self.pin_active_artifact(cx);
         }
         self.artifact_editor.mode = mode;
@@ -243,10 +267,8 @@ impl AgentRightPane {
     pub(super) fn sync_artifacts_lens(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_db_artifacts_async(cx);
         self.sync_workspace_preview_async(cx);
-        let active = self.resolve_active_artifact(cx);
-        let shown = active.as_ref().map(|(_, art)| art.id.as_str());
-        self.artifact_annotations.stop_hidden_dictation(shown, cx);
-        if let Some((chat_id, art)) = active
+        self.stop_hidden_dictation(cx);
+        if let Some((chat_id, art)) = self.resolve_active_artifact(cx)
             && !matches!(art.origin, ArtifactOrigin::Writing { .. })
         {
             let chat_changed = (self.artifact_editor.active_key.as_ref())
@@ -257,7 +279,8 @@ impl AgentRightPane {
             let suggested = suggest_artifact_path_for(&art.title, &art.lang);
             let key = (chat_id, art.id);
             let editor = &mut self.artifact_editor;
-            match editor.ensure_active_draft(&key, &art.markdown, suggested) {
+            let typed = editor.comment_input.read(cx).value();
+            match editor.ensure_active_draft(&key, &art.markdown, suggested, typed) {
                 Ok(()) => editor.draft_cap_warned_key = None,
                 Err(msg) if editor.draft_cap_warned_key.as_ref() != Some(&key) => {
                     editor.draft_cap_warned_key = Some(key);
@@ -276,6 +299,10 @@ impl AgentRightPane {
         if let Some(path) = ed.pending_sync_save_path.take() {
             ed.save_path_input
                 .update(cx, |inp, cx| inp.set_value(path, window, cx));
+        }
+        if let Some(words) = ed.pending_sync_comment.take() {
+            ed.comment_input
+                .update(cx, |inp, cx| inp.set_value(words, window, cx));
         }
         if std::mem::take(&mut ed.focus_comment_pending) {
             ed.comment_input.update(cx, |inp, cx| inp.focus(window, cx));

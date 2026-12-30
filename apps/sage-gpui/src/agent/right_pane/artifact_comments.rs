@@ -1,7 +1,10 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
-use gpui::{AnyElement, Context, IntoElement, ParentElement as _, Styled as _, div, px};
+use gpui::{
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
+    div, px,
+};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
 use gpui_component::{Sizable as _, h_flex, v_flex};
@@ -95,7 +98,7 @@ impl AgentRightPane {
                 spans_parts: false,
             })
             .collect();
-        if let Some(pending) = self.artifact_annotations.pending_mark_for(artifact_id, cx) {
+        if let Some(pending) = self.pending_comment_mark(artifact_id, cx) {
             marks.push(pending);
         }
         let ent = cx.entity().downgrade();
@@ -170,6 +173,7 @@ pub(super) fn render_comment_box(
         )
         .child(
             Button::new("rp-art-note-submit")
+                .debug_selector(|| "rp-art-note-submit".into())
                 .xsmall()
                 .primary()
                 .label("Save comment")

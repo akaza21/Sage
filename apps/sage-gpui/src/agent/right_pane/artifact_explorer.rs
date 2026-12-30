@@ -2,17 +2,18 @@ use std::cell::{Cell, RefCell};
 
 use gpui::{
     AnyElement, AppContext as _, Context, Div, Entity, FocusHandle, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, ScrollHandle, SharedString, Styled, Window, div, prelude::*, px,
+    IntoElement, ParentElement, Point, ScrollHandle, SharedString, Styled, Window, div, prelude::*,
+    px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputState};
-use gpui_component::scroll::ScrollableElement as _;
+use gpui_component::scroll::Scrollbar;
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 
 use crate::loading::loading_line;
 use crate::popover::{filter_chip, popover_menu_row_shell};
 use crate::theme::SagePalette;
-use crate::ui::{ghost_icon_button, tinted_icon, words};
+use crate::ui::{KeyboardStop as _, follow_keyboard, ghost_icon_button, tinted_icon, words};
 
 use super::artifact_catalog::{
     ARTIFACT_PAGE_SIZE, ArtifactCatalogPage, ArtifactGroup, build_artifact_catalog_page,
@@ -29,6 +30,7 @@ pub(super) struct ArtifactExplorerState {
     pub(super) group_filter: Option<ArtifactGroup>,
     pub(super) page_limit: usize,
     pub(super) tab_scroll: ScrollHandle,
+    list_scroll: ScrollHandle,
     pub(super) last_revealed_tab: Cell<Option<u64>>,
     pub(super) last_focused_tab: RefCell<Option<FocusHandle>>,
     pending_clear_search: bool,
@@ -44,6 +46,7 @@ impl ArtifactExplorerState {
             group_filter: None,
             page_limit: ARTIFACT_PAGE_SIZE,
             tab_scroll: ScrollHandle::new(),
+            list_scroll: ScrollHandle::new(),
             last_revealed_tab: Cell::new(None),
             last_focused_tab: RefCell::new(None),
             pending_clear_search: false,
@@ -57,8 +60,9 @@ impl ArtifactExplorerState {
         self.pending_clear_search = true;
     }
 
-    fn show_group(&mut self, group: Option<ArtifactGroup>) {
+    pub(super) fn show_group(&mut self, group: Option<ArtifactGroup>) {
         self.group_filter = group;
+        self.list_scroll.set_offset(Point::default());
         self.page_limit = ARTIFACT_PAGE_SIZE;
     }
 
@@ -213,19 +217,12 @@ fn render_grouped_list(
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
-    let body = v_flex()
-        .id("rp-art-explorer-list")
-        .flex_1()
-        .min_h_0()
-        .w_full()
-        .p(px(8.0))
-        .gap(px(10.0))
-        .overflow_y_scrollbar();
+    let body = v_flex().w_full().flex_shrink_0().p(px(8.0)).gap(px(10.0));
     if page.sections.is_empty() {
         let clear = small_button("rp-art-clear-filters", "Clear filters")
             .on_click(cx.listener(|t, _, window, cx| t.clear_artifact_filters(window, cx)));
         let empty = empty_state(IconName::Search, "No artifacts match this filter.", p);
-        return body.child(empty.child(clear)).into_any_element();
+        return body.flex_1().child(empty.child(clear)).into_any_element();
     }
     let state = pane.state.read(cx);
     let chat_id = state.active_chat_id.as_deref().unwrap_or_default();
@@ -278,9 +275,19 @@ fn render_grouped_list(
                 .into_any_element()
         })
     });
-    body.children(sections)
-        .children(more)
-        .children(older)
+    let body = body.children(sections).children(more).children(older);
+    let scroll = &pane.artifact_explorer.list_scroll;
+    div()
+        .relative()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .child(follow_keyboard(
+            v_flex().size_full().child(body),
+            "rp-art-explorer-list",
+            scroll,
+        ))
+        .child(Scrollbar::vertical(scroll))
         .into_any_element()
 }
 
@@ -325,7 +332,8 @@ fn render_catalog_row(
         .h_auto()
         .py(px(6.0))
         .w_full()
-        .when(selected, |d| d.bg(p.row_selected));
+        .when(selected, |d| d.bg(p.row_selected))
+        .button_stop(art.title.clone(), p);
     opens_artifact(row, art, p, cx)
         .child(artifact_row_icon(art, 13.0, true, p))
         .child(

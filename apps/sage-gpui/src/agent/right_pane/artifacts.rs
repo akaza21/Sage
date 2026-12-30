@@ -261,7 +261,7 @@ impl AgentRightPane {
                 "Artifact feedback is already in the chat composer."
             };
             toast(&self.state, msg, false, cx);
-            self.artifact_annotations.composers.remove(&art.id);
+            self.artifact_annotations.drop_unused_composers(cx);
             cx.notify();
             return;
         }
@@ -279,9 +279,12 @@ impl AgentRightPane {
             draft.comments.clear();
             draft.original = draft.edited.clone();
         }
-        self.artifact_editor.commenting_target = None;
+        let typed = self.artifact_editor.comment_input.read(cx).value();
+        if typed.trim().is_empty() {
+            self.artifact_editor.commenting_target = None;
+        }
         self.artifact_editor.comments_open = false;
-        self.artifact_annotations.composers.remove(&key.1);
+        self.artifact_annotations.drop_unused_composers(cx);
         cx.notify();
     }
 
