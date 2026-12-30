@@ -1,6 +1,8 @@
 use std::io::{Read as _, Write as _};
 use std::net::TcpStream;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+
+static SERVER_COUNT_LOCK: Mutex<()> = Mutex::new(());
 
 use sage_gpui::browser::{
     ArtifactSandboxConfig, BridgeRejectReason, MAX_BRIDGE_PAYLOAD_BYTES, MAX_REPORTED_HEIGHT_PX,
@@ -55,6 +57,7 @@ fn http_request(method: &str, url: &str, headers: &[(&str, &str)]) -> (u16, Stri
 
 #[test]
 fn revision_hot_swap_and_lib_routes_enforce_token_origin_and_csp() {
+    let _guard = SERVER_COUNT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     assert!(offline_runtime_total_bytes() > 0 && offline_runtime_total_bytes() <= 96 * 1024);
     let before = EphemeralHtmlServer::live_count();
     let server = EphemeralHtmlServer::start_with_theme("<h1>v1</h1>", true).unwrap();
@@ -233,6 +236,7 @@ fn media_server_streams_bounded_byte_ranges_and_isolates_tokens() {
     let player_html = build_media_player_html(false, "/media/x/y", "<bad>");
     assert!(player_html.contains("&lt;bad&gt;") && player_html.contains("<video"));
 
+    let _guard = SERVER_COUNT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let before = EphemeralHtmlServer::live_count();
     let server = EphemeralHtmlServer::start_media(blob, "Demo clip", true).unwrap();
     let media_url = server.media_url.clone().unwrap();
