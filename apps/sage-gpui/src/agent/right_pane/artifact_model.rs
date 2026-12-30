@@ -34,7 +34,7 @@ pub enum ArtifactOrigin {
     },
 }
 
-pub fn workspace_file_has_preview(kind: &str) -> bool {
+pub(super) fn workspace_file_has_preview(kind: &str) -> bool {
     matches!(
         kind,
         "Markdown" | "Mermaid" | "SVG" | "HTML" | "CSV" | "Code" | "Image" | "Audio" | "Video"

@@ -20,8 +20,8 @@ use sage_core::files::{read_file_chunk_no_follow, reject_path_alias};
 use super::schema::ensure_directory_no_alias;
 use crate::query::Query;
 
-pub const MAX_IN_MEMORY_BLOBS: usize = 64;
-pub const MAX_IN_MEMORY_BLOB_BYTES: usize = 64 * 1024 * 1024;
+const MAX_IN_MEMORY_BLOBS: usize = 64;
+const MAX_IN_MEMORY_BLOB_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlobReadChunk {
