@@ -1641,7 +1641,11 @@ fn projectless_chat_drags_saved_image_from_list_and_canvas(cx: &mut TestAppConte
             .unwrap();
     }
     state.update(vcx, |s, cx| {
+        s.artifacts_revision += 1;
+        s.right_pane_open = true;
+        s.right_pane_lens = RightPaneLens::Artifacts;
         s.sync_overview_db_artifacts_async(cx);
+        cx.notify();
     });
     settle(vcx);
     wait_for(vcx, "private artifact tabs shown", |vcx| {
