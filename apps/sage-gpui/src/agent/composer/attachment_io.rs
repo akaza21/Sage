@@ -36,6 +36,7 @@ pub(super) fn attach_artifact_image_in_background(
     let id = state.update(cx, |s, _| s.next_attachment_id());
     let (state, runtime) = (state.clone(), state.read(cx).runtime.clone());
     cx.spawn(async move |cx| {
+        let task_title = title.clone();
         let loaded = cx.background_executor().spawn(async move {
             let loaded = if let Some(image) = direct {
                 attachment_from_clipboard_image(id, &image, &runtime)
@@ -43,10 +44,10 @@ pub(super) fn attach_artifact_image_in_background(
                 crate::mermaid::viewers::load_media_image_raw(&runtime, &pid, &raw)
                     .and_then(|(img, _, _)| attachment_from_clipboard_image(id, &img, &runtime))
             } else {
-                Err(format!("Could not load image \"{title}\"."))
+                Err(format!("Could not load image \"{task_title}\"."))
             };
             loaded.map(|mut att| {
-                att.label.clone_from(&title);
+                att.label = task_title;
                 att
             })
         });
