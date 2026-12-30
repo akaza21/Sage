@@ -195,7 +195,7 @@ impl WorkbenchState {
         if self.chat_pages.contains_key(chat_id) {
             self.drain_queued_prompt_if_idle(chat_id, cx);
         } else if let Some(thread) = self.thread_of_chat(chat_id) {
-            let project_id = thread.thread.project_id.clone();
+            let project_id = thread.project_id_for_chat(chat_id).to_owned();
             self.drain_background_queued_chat(&project_id, chat_id, cx);
         }
     }

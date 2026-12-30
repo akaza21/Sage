@@ -268,6 +268,10 @@ impl WorkbenchState {
             self.hosts.dev_ports.remove(&iid);
             self.hosts.load_warning_said_at.remove(&iid);
             self.hosts.workspaces.take(&target);
+            self.async_refresh
+                .threads
+                .list
+                .forget_cross_host_links_for_host(target);
             self.forget_new_thread_host(target);
             self.remote_browser_leases
                 .retain(|_, lease| lease.host_id != target);
@@ -412,7 +416,9 @@ impl WorkbenchState {
         if is_unsent_key(chat_id) {
             return self.active_host_id();
         }
-        self.thread_of_chat(chat_id)
-            .map_or_else(|| self.active_host_id(), |row| row.host_id)
+        self.thread_of_chat(chat_id).map_or_else(
+            || self.active_host_id(),
+            |row| row.host_id_for_chat(chat_id),
+        )
     }
 }

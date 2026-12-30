@@ -8,9 +8,13 @@ use std::time::{Duration, Instant};
 use gpui::{Context, Task};
 use sage_acp_store::{ListedThread, ThreadMember};
 use sage_host_protocol::id::HostId;
+use sage_workbench_store::CrossHostSideThread;
 
 use self::page::load_threads;
 pub(super) use self::page::unread_chats;
+use super::cross_host::{
+    CrossHostLinkIndex, fold_cross_host_rows, host_id_to_key, upsert_cross_host_link_and_row,
+};
 use super::{SideChat, ThreadRow};
 use crate::state::WorkbenchState;
 use crate::ui::Status;
@@ -23,6 +27,10 @@ pub(super) fn retry_wait(failed_before: u32) -> Duration {
 
 #[derive(Default)]
 pub struct ThreadList {
+    raw_rows: Vec<Arc<ThreadRow>>,
+    cross_host_links: Vec<CrossHostSideThread>,
+    link_index: CrossHostLinkIndex,
+    links_loaded: bool,
     rows: Vec<Arc<ThreadRow>>,
     revision: u64,
     loaded: bool,
@@ -69,6 +77,10 @@ impl ThreadList {
         &self.rows
     }
 
+    pub(super) fn raw_rows(&self) -> &[Arc<ThreadRow>] {
+        &self.raw_rows
+    }
+
     pub const fn revision(&self) -> u64 {
         self.revision
     }
@@ -88,7 +100,7 @@ impl ThreadList {
     }
 
     pub(in crate::state) fn add_side_chat(&mut self, opened_from: &str, chat_id: &str) {
-        let mut rows = self.rows.clone();
+        let mut rows = self.raw_rows.clone();
         let mut threads = rows.iter_mut();
         if let Some(row) = threads.find(|row| row.chat_ids.iter().any(|id| id == opened_from)) {
             Arc::make_mut(row).add_side_chat(chat_id.to_owned(), String::new());
@@ -97,14 +109,23 @@ impl ThreadList {
     }
 
     pub(in crate::state) fn chat_changed(&mut self, chat_id: &str) {
-        let thread_id = self
+        let raw_id = self
+            .raw_rows
+            .iter()
+            .find(|row| row.chat_ids.iter().any(|id| id == chat_id))
+            .map(|row| row.thread.thread_id.clone());
+        let folded_id = self
             .row_of_chat(chat_id)
             .map(|row| row.thread.thread_id.clone());
-        match thread_id {
-            Some(thread_id) => {
-                self.stale.threads.insert(thread_id);
-            }
-            None => self.stale.all = true,
+        if raw_id.is_none() && folded_id.is_none() {
+            self.stale.all = true;
+            return;
+        }
+        if let Some(id) = raw_id {
+            self.stale.threads.insert(id);
+        }
+        if let Some(id) = folded_id {
+            self.stale.threads.insert(id);
         }
     }
 
@@ -138,7 +159,7 @@ impl ThreadList {
     }
 
     pub(super) fn mark_chat(&mut self, chat_id: &str, unread: bool) {
-        let mut rows = self.rows.clone();
+        let mut rows = self.raw_rows.clone();
         for row in &mut rows {
             if row.host_id.is_remote() && row.chat_ids.iter().any(|id| id == chat_id) {
                 Arc::make_mut(row).mark_chat(chat_id, unread);
@@ -148,7 +169,7 @@ impl ThreadList {
     }
 
     fn apply_kept(&mut self, read_now: &[HostId], kept: Vec<Arc<ThreadRow>>) -> bool {
-        let mut rows = self.rows.clone();
+        let mut rows = self.raw_rows.clone();
         rows.retain(|row| read_now.contains(&row.host_id));
         rows.extend(kept);
         self.replace(rows)
@@ -160,7 +181,7 @@ impl ThreadList {
         only: Option<&[String]>,
         listed: Vec<ListedThread>,
     ) -> bool {
-        let (known, mut rows): (Vec<_>, Vec<_>) = self.rows.iter().cloned().partition(|row| {
+        let (known, mut rows): (Vec<_>, Vec<_>) = self.raw_rows.iter().cloned().partition(|row| {
             row.host_id == host_id && only.is_none_or(|ids| ids.contains(&row.thread.thread_id))
         });
         let known: HashMap<&str, &Arc<ThreadRow>> = known
@@ -194,7 +215,7 @@ impl ThreadList {
                 .push(member);
         }
         let rows = self
-            .rows
+            .raw_rows
             .iter()
             .map(|row| match by_thread.get(&row.thread.thread_id) {
                 Some(members) if row.host_id == host_id => {
@@ -212,7 +233,13 @@ impl ThreadList {
         }
     }
 
-    fn replace(&mut self, mut rows: Vec<Arc<ThreadRow>>) -> bool {
+    fn replace(&mut self, rows: Vec<Arc<ThreadRow>>) -> bool {
+        self.raw_rows = rows;
+        self.rebuild_rows()
+    }
+
+    fn rebuild_rows(&mut self) -> bool {
+        let mut rows = fold_cross_host_rows(&self.raw_rows, &self.cross_host_links, &self.drafts);
         rows.sort_by(|a, b| {
             (b.settled_at, &b.thread.thread_id).cmp(&(a.settled_at, &a.thread.thread_id))
         });
@@ -222,6 +249,66 @@ impl ThreadList {
             self.revision += 1;
         }
         changed
+    }
+
+    pub(in crate::state) fn links_loaded(&self) -> bool {
+        self.links_loaded
+    }
+
+    pub(in crate::state) fn set_cross_host_links(&mut self, links: Vec<CrossHostSideThread>) {
+        self.links_loaded = true;
+        self.cross_host_links = links;
+        self.link_index.rebuild(&self.cross_host_links);
+        self.rebuild_rows();
+    }
+
+    pub(super) fn has_cross_host_link(&self, chat_id: &str) -> bool {
+        self.link_index.has_link(chat_id)
+    }
+
+    pub(super) fn child_parent_ids(&self) -> HashMap<String, String> {
+        self.link_index.child_parent_ids()
+    }
+
+    pub(in crate::state) fn unlink_cross_host_chat(&mut self, chat_id: &str) {
+        let before = self.cross_host_links.len();
+        self.cross_host_links
+            .retain(|link| link.chat_id != chat_id && link.parent_thread_id != chat_id);
+        if self.cross_host_links.len() != before {
+            self.link_index.rebuild(&self.cross_host_links);
+            self.rebuild_rows();
+            self.stale.all = true;
+        }
+    }
+
+    pub(in crate::state) fn forget_cross_host_links_for_host(&mut self, host_id: HostId) {
+        let key = host_id_to_key(host_id);
+        let before = self.cross_host_links.len();
+        self.cross_host_links
+            .retain(|link| link.child_host_id != key && link.parent_host_id != key);
+        if self.cross_host_links.len() != before {
+            self.link_index.rebuild(&self.cross_host_links);
+            self.rebuild_rows();
+        }
+    }
+
+    pub(in crate::state) fn add_cross_host_side_chat(
+        &mut self,
+        link: CrossHostSideThread,
+        project_id: String,
+        project_name: Option<String>,
+        host_id: HostId,
+    ) {
+        upsert_cross_host_link_and_row(
+            &mut self.raw_rows,
+            &mut self.cross_host_links,
+            link,
+            project_id,
+            project_name,
+            host_id,
+        );
+        self.link_index.rebuild(&self.cross_host_links);
+        self.rebuild_rows();
     }
 }
 
@@ -233,18 +320,18 @@ impl WorkbenchState {
     pub(crate) fn flip_listed_pin(&mut self, thread_id: &str) {
         let list = &mut self.async_refresh.threads.list;
         let row = list
-            .rows
+            .raw_rows
             .iter_mut()
             .find(|row| row.thread.thread_id == thread_id);
         if let Some(row) = row {
             let thread = &mut Arc::make_mut(row).thread;
             thread.pinned = !thread.pinned;
-            list.revision += 1;
+            list.rebuild_rows();
         }
     }
 
     pub fn listed_thread_status(&self, row: &ThreadRow) -> Option<Status> {
-        self.status_of_thread_on_host(row.host_id, &row.thread.thread_id, &row.chat_ids, row.rail)
+        self.status_with_done_for_row(row, self.done_chat_ids.contains(&row.thread.thread_id))
     }
 
     pub fn side_chat_status(&self, host_id: HostId, side: &SideChat) -> Option<Status> {
@@ -252,6 +339,7 @@ impl WorkbenchState {
     }
 
     pub fn ensure_thread_list(&mut self, cx: &mut Context<Self>) {
+        self.ensure_cross_host_links_loaded();
         let list = &mut self.async_refresh.threads.list;
         if list.load.is_some() || !list.is_stale() {
             return;

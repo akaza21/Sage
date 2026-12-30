@@ -78,7 +78,7 @@ impl ThreadsPage {
     pub(super) fn click_item(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         let index = self.list.index_of(key);
         match index.map(|index| &self.table.items[index]) {
-            Some(Item::Thread(thread)) if self.peeked(cx).is_some() => {
+            Some(Item::Thread { thread, .. }) if self.peeked(cx).is_some() => {
                 self.peek_at(*thread, window, cx);
             }
             _ => self.activate(key, cx),

@@ -27,6 +27,7 @@ pub(super) struct Shown {
     pub(super) status: Option<Status>,
     pub(super) words_without_status: &'static str,
     pub(super) chat_ids: Vec<String>,
+    pub(super) request_host: Option<HostId>,
     pub(super) request: Option<(OpenRequest, RequestCard)>,
     pub(super) sent: Option<SentAnswer>,
     pub(super) summary: Option<Arc<ThreadSummary>>,
@@ -63,33 +64,54 @@ impl Shown {
         let rows = state.thread_list().rows();
         let row = rows.iter().find(|row| row.thread.thread_id == thread_id)?;
         let summary = state.thread_summary(thread_id);
-        let chat_ids = summary.map_or(&row.chat_ids, |summary| &summary.chat_ids);
+        let mut chat_ids = row.chat_ids.clone();
+        if let Some(summary) = summary {
+            for id in &summary.chat_ids {
+                if !chat_ids.contains(id) {
+                    chat_ids.push(id.clone());
+                }
+            }
+        }
         let is_here = |request: &OpenRequest| {
             chat_ids
                 .iter()
                 .any(|id| id == request.item.chat_id.as_str())
         };
-        let request = state
-            .open_requests_for_host(row.host_id)
-            .and_then(|requests| {
-                requests
-                    .waiting()
-                    .find(|request| {
-                        is_here(request)
-                            && !state
-                                .open_requests
-                                .is_answering(request.request_id.as_str())
-                    })
-                    .and_then(|request| {
-                        Some((
-                            request.clone(),
-                            RequestCard::new_for_host(state, row.host_id, request)?,
-                        ))
-                    })
-            });
+        let mut hosts = vec![row.host_id];
+        for side in &row.side_chats {
+            if !hosts.contains(&side.host_id) {
+                hosts.push(side.host_id);
+            }
+        }
+        let found_request = hosts.into_iter().find_map(|host| {
+            let requests = state.open_requests_for_host(host)?;
+            requests
+                .waiting()
+                .find(|request| {
+                    is_here(request)
+                        && row.host_id_for_chat(request.item.chat_id.as_str()) == host
+                        && !state
+                            .open_requests
+                            .is_answering(request.request_id.as_str())
+                })
+                .and_then(|request| {
+                    Some((
+                        host,
+                        request.clone(),
+                        RequestCard::new_for_host(state, host, request)?,
+                    ))
+                })
+        });
+        let (request_host, request) = match found_request {
+            Some((host, req, card)) => (Some(host), Some((req, card))),
+            None => (None, None),
+        };
         let held = state.open_requests.held().iter().rev();
         let sent = held
-            .filter(|held| held.host_id == row.host_id && is_here(&held.request))
+            .filter(|held| {
+                is_here(&held.request)
+                    && held.host_id == row.host_id_for_chat(held.request.item.chat_id.as_str())
+            })
             .find_map(|held| SentAnswer::new(state, held));
         let status = if request.is_none() && sent.is_some() {
             Some(Status::Running)
@@ -99,7 +121,7 @@ impl Shown {
         let details = RowDetails::new(state);
         let shows = &state.sidebar_enrichment;
         let mut pull_requests: Vec<PullRequestRecord> = Vec::new();
-        for linked in state.thread_pull_requests(chat_ids) {
+        for linked in state.thread_pull_requests(&chat_ids) {
             if shows.show_pr && pull_requests.iter().all(|known| known.url != linked.url) {
                 pull_requests.push(linked.clone());
             }
@@ -117,7 +139,8 @@ impl Shown {
             updated_at: row.settled_at,
             status,
             words_without_status: state.words_without_status(row),
-            chat_ids: chat_ids.clone(),
+            chat_ids,
+            request_host,
             request,
             sent,
             summary: summary.cloned(),

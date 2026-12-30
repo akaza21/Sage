@@ -19,7 +19,7 @@ pub(in crate::surface) fn threads_in_inbox(s: &WorkbenchState, shown: HostFilter
     let threads = s.thread_list();
     let waiting = |row: &&Arc<_>| ThreadFilter::Inbox.shows(s.listed_thread_status(row));
     let count = (threads.rows().iter())
-        .filter(|row| shown.shows(row.host_id))
+        .filter(|row| shown.shows_row(row))
         .filter(waiting)
         .count();
     threads.loaded().then_some(count)
@@ -42,7 +42,7 @@ pub(super) fn recent_threads(
         .thread_list()
         .rows()
         .iter()
-        .filter(|row| shown.shows(row.host_id))
+        .filter(|row| shown.shows_row(row))
         .map(|row| (row.thread.thread_id.as_str(), row))
         .collect();
     let rank = |row: &Arc<_>| match s.listed_thread_status(row) {

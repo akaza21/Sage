@@ -149,7 +149,7 @@ impl RecentsPage {
             Some(_) => state.thread_list().rows(),
             None => &[],
         };
-        let rows = || (rows.iter()).filter(|row| self.host.shown.shows(row.host_id));
+        let rows = || (rows.iter()).filter(|row| self.host.shown.shows_row(row));
         let by_chat: HashMap<&str, &Arc<ThreadRow>> = rows()
             .flat_map(|row| row.chat_ids.iter().map(move |id| (id.as_str(), row)))
             .collect();

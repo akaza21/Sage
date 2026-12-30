@@ -69,7 +69,7 @@ pub(crate) struct OverviewPanel {
     shown: Shown,
     open_usage: Option<HarnessBrand>,
     expanded_repos: HashSet<String>,
-    thread_chats: Vec<String>,
+    thread_chats: (HostId, Vec<String>),
     focus: FocusHandle,
     card_focus: FocusHandle,
     focus_before_card: Option<FocusHandle>,
@@ -84,7 +84,7 @@ impl OverviewPanel {
             shown: Shown::new(state.read(cx)),
             open_usage: None,
             expanded_repos: HashSet::new(),
-            thread_chats: Vec::new(),
+            thread_chats: (HostId::Local, Vec::new()),
             focus: cx.focus_handle(),
             card_focus: cx.focus_handle(),
             focus_before_card: None,
@@ -135,17 +135,28 @@ impl OverviewPanel {
 
     fn load_thread_subagents(&mut self, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
-        let thread = (state.active_chat_id.as_deref())
+        let active_host = state.active_host_id();
+        let Some(thread) = (state.active_chat_id.as_deref())
             .filter(|_| state.overview_visible())
-            .and_then(|chat_id| state.thread_of_chat(chat_id));
-        let Some(thread) = thread.filter(|thread| thread.chat_ids != self.thread_chats) else {
+            .and_then(|chat_id| state.thread_of_chat(chat_id))
+        else {
             return;
         };
-        let project_id = thread.thread.project_id.clone();
-        self.thread_chats.clone_from(&thread.chat_ids);
+        let same_host: Vec<(String, String)> = thread
+            .chat_ids
+            .iter()
+            .filter(|id| thread.host_id_for_chat(id) == active_host)
+            .take(MAX_CACHED_DELEGATION_PARENTS / 2)
+            .map(|id| (thread.project_id_for_chat(id).to_owned(), id.clone()))
+            .collect();
+        let key: Vec<String> = same_host.iter().map(|(_, id)| id.clone()).collect();
+        if self.thread_chats.0 == active_host && self.thread_chats.1 == key {
+            return;
+        }
+        self.thread_chats = (active_host, key);
         self.state.update(cx, |state, cx| {
-            for chat_id in (self.thread_chats.iter()).take(MAX_CACHED_DELEGATION_PARENTS / 2) {
-                state.ensure_delegated_subthreads_loaded(&project_id, chat_id, cx);
+            for (project_id, chat_id) in &same_host {
+                state.ensure_delegated_subthreads_loaded(project_id, chat_id, cx);
             }
         });
     }

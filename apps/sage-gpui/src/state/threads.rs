@@ -11,6 +11,7 @@ use sage_ui_model::{ChatRailStatusViewModel, TranscriptSubagent};
 use super::WorkbenchState;
 use crate::ui::Status;
 
+mod cross_host;
 mod list;
 mod names;
 mod remote;
@@ -38,6 +39,7 @@ pub struct ThreadSummary {
     pub rail: Option<ChatRailStatusViewModel>,
     pub started_at: Option<i64>,
     pub result: Option<ThreadResult>,
+    pub chat_results: HashMap<String, ThreadResult>,
     pub changed_file_count: usize,
     pub additions: u64,
     pub deletions: u64,
@@ -46,7 +48,7 @@ pub struct ThreadSummary {
     pub native_subagents: Vec<TranscriptSubagent>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadResult {
     pub chat_id: String,
     pub text: String,
@@ -172,6 +174,18 @@ impl Threads {
 }
 
 impl WorkbenchState {
+    pub(super) fn ensure_cross_host_links_loaded(&mut self) {
+        if self.async_refresh.threads.list.links_loaded() {
+            return;
+        }
+        let links = self
+            .runtime
+            .settings()
+            .cross_host_side_threads()
+            .unwrap_or_default();
+        self.async_refresh.threads.list.set_cross_host_links(links);
+    }
+
     pub fn ensure_threads<'a>(
         &mut self,
         threads: impl IntoIterator<Item = (&'a str, &'a str)>,
@@ -217,7 +231,13 @@ impl WorkbenchState {
 
     pub fn status_after_done_toggle(&self, row: &ThreadRow) -> Option<Status> {
         let done = !self.done_chat_ids.contains(&row.thread.thread_id);
-        self.status_with_done(row.host_id, done, &row.chat_ids, row.rail)
+        self.status_with_done_for_row(row, done)
+    }
+
+    pub(super) fn status_with_done_for_row(&self, row: &ThreadRow, done: bool) -> Option<Status> {
+        self.status_with_done(done, &row.chat_ids, row.rail, |chat_id| {
+            row.host_id_for_chat(chat_id)
+        })
     }
 
     pub(super) fn status_of_thread_on_host(
@@ -228,19 +248,19 @@ impl WorkbenchState {
         rail: Option<ChatRailStatusViewModel>,
     ) -> Option<Status> {
         self.status_with_done(
-            host_id,
             self.done_chat_ids.contains(thread_id),
             chat_ids,
             rail,
+            |_| host_id,
         )
     }
 
     fn status_with_done(
         &self,
-        host_id: HostId,
         done: bool,
         chat_ids: &[String],
         rail: Option<ChatRailStatusViewModel>,
+        host_of: impl Fn(&str) -> HostId,
     ) -> Option<Status> {
         let Some(rail) = rail else {
             if chat_ids.iter().any(|chat| self.is_chat_busy(chat)) {
@@ -253,7 +273,7 @@ impl WorkbenchState {
         };
         let attention = chat_ids
             .iter()
-            .find_map(|chat_id| self.open_request_attention_for_host(host_id, chat_id));
+            .find_map(|chat_id| self.open_request_attention_for_host(host_of(chat_id), chat_id));
         Some(Status::of_chat(
             Some(rail.with_open_request(attention)),
             done,
@@ -272,7 +292,7 @@ impl WorkbenchState {
         let host_id = threads
             .list
             .row_of_chat(&thread_id)
-            .map_or(active_host_id, |r| r.host_id);
+            .map_or(active_host_id, |r| r.host_id_for_chat(&thread_id));
         let Some(entry) = threads.entries.get_mut(&thread_id) else {
             return;
         };
