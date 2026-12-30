@@ -14,7 +14,9 @@ use sage_core::artifacts::ArtifactMediaManifest;
 use url::Url;
 
 use super::ArtifactFile;
-use super::html_media::MediaBlob;
+use super::html_media::{
+    MediaBlob, extension_for_media_mime, is_data_url_prefix, is_playable_media_source,
+};
 use super::html_sandbox::EphemeralHtmlServer;
 use super::media_load::{LoadedMediaImage, resolve_manifest_local_path};
 use crate::browser::{BrowserPane, SandboxBridgeEvent};
@@ -44,21 +46,6 @@ fn prune_temp_open_dir(dir: &Path) {
     files.sort_by_key(|(t, _)| *t);
     for (_, path) in files.iter().take(files.len() - MAX_TEMP_OPEN_FILES) {
         let _ = std::fs::remove_file(path);
-    }
-}
-
-fn extension_for_media_mime(mime: &str) -> Option<&'static str> {
-    match mime {
-        "video/mp4" => Some("mp4"),
-        "video/webm" => Some("webm"),
-        "video/quicktime" => Some("mov"),
-        "audio/mpeg" => Some("mp3"),
-        "audio/mp4" => Some("m4a"),
-        "audio/wav" | "audio/x-wav" => Some("wav"),
-        "audio/ogg" => Some("ogg"),
-        "audio/flac" => Some("flac"),
-        "audio/webm" => Some("webm"),
-        _ => None,
     }
 }
 
@@ -267,8 +254,8 @@ pub(crate) fn render_media_card_with_slot(
     let p = file.palette;
     let source = Some(file.text.trim()).filter(|source| !source.is_empty());
     let manifest = source.and_then(ArtifactMediaManifest::parse);
-    let is_data_media =
-        manifest.is_none() && source.is_some_and(|s| s.to_ascii_lowercase().starts_with("data:"));
+    let is_data_media = manifest.is_none() && source.is_some_and(is_data_url_prefix);
+    let is_playable = source.is_some_and(is_playable_media_source);
     let playing = live.is_some();
     let visual = if let Some(live) = live {
         live.render(&file.id, &p)
@@ -288,19 +275,17 @@ pub(crate) fn render_media_card_with_slot(
     } else {
         "Video artifact · Zero idle RAM"
     };
-    let play_btn = on_toggle_play
-        .filter(|_| is_data_media || playing)
-        .map(|cb| {
-            Button::new(SharedString::from(format!("{}-media-play", file.id)))
-                .debug_selector({
-                    let id = file.id.clone();
-                    move || format!("{id}-media-play")
-                })
-                .xsmall()
-                .primary()
-                .label(if playing { "Stop" } else { "Play" })
-                .on_click(move |_, window, cx| cb(window, cx))
-        });
+    let play_btn = on_toggle_play.filter(|_| is_playable || playing).map(|cb| {
+        Button::new(SharedString::from(format!("{}-media-play", file.id)))
+            .debug_selector({
+                let id = file.id.clone();
+                move || format!("{id}-media-play")
+            })
+            .xsmall()
+            .primary()
+            .label(if playing { "Stop" } else { "Play" })
+            .on_click(move |_, window, cx| cb(window, cx))
+    });
     let open = if let Some(m) = manifest.clone() {
         let state = file.state.clone();
         Some(

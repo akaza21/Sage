@@ -5,19 +5,22 @@ use std::sync::{Arc, Mutex};
 static SERVER_COUNT_LOCK: Mutex<()> = Mutex::new(());
 
 use sage_gpui::browser::{
-    ArtifactSandboxConfig, BridgeRejectReason, MAX_BRIDGE_PAYLOAD_BYTES, MAX_REPORTED_HEIGHT_PX,
-    MIN_REPORTED_HEIGHT_PX, SandboxBridgeEvent, is_sandbox_request_allowed, mcp_init_reply_payload,
-    mcp_message_reply_payload, parse_sandbox_bridge_message, sanitize_bridge_filename,
+    ArtifactSandboxConfig, BridgeRejectReason, MAX_BRIDGE_PAYLOAD_BYTES, SandboxBridgeEvent,
+    is_sandbox_request_allowed, mcp_init_reply_payload, mcp_message_reply_payload,
+    parse_sandbox_bridge_message, rejected_mcp_request_reply, sanitize_bridge_filename,
+    sanitize_export_filename,
 };
 use sage_gpui::mermaid::viewers::html::{
     ARTIFACT_TOKEN_HEADER, EphemeralHtmlServer, build_sandbox_csp,
 };
 use sage_gpui::mermaid::viewers::html_media::{
-    MediaBlob, MediaRangeResponse, build_media_player_html, parse_byte_range,
+    MediaBlob, MediaRangeResponse, build_media_player_html, is_data_url_prefix,
+    load_media_blob_from_path, parse_byte_range,
 };
 use sage_gpui::mermaid::viewers::html_runtime_assets::{
     SANDBOX_LIB_FILES, offline_runtime_total_bytes, resolve_runtime_asset,
 };
+use sage_gpui::mermaid::viewers::is_playable_media_source;
 
 fn http_get(url: &str, headers: &[(&str, &str)]) -> (u16, String, Vec<u8>) {
     http_request("GET", url, headers)
@@ -145,18 +148,6 @@ fn guarded_bridge_validates_sage_and_sep1865_frames() {
         Ok(SandboxBridgeEvent::ThemeRequest)
     );
     assert_eq!(
-        parse_sandbox_bridge_message(r#"{"type":"sage:resize","height":99999}"#),
-        Ok(SandboxBridgeEvent::Resize {
-            height_px: MAX_REPORTED_HEIGHT_PX
-        })
-    );
-    assert_eq!(
-        parse_sandbox_bridge_message(r#"{"type":"sage:resize","height":1}"#),
-        Ok(SandboxBridgeEvent::Resize {
-            height_px: MIN_REPORTED_HEIGHT_PX
-        })
-    );
-    assert_eq!(
         parse_sandbox_bridge_message(
             r#"{"type":"sage:export","filename":"../a/b:c.csv","mime":"text/csv","content":"a,b\n1,2"}"#
         ),
@@ -164,6 +155,20 @@ fn guarded_bridge_validates_sage_and_sep1865_frames() {
             filename: "abc.csv".into(),
             mime: "text/csv".into(),
             content: "a,b\n1,2".into(),
+        })
+    );
+    assert_eq!(
+        sanitize_export_filename("setup.bat", "text/plain"),
+        "setup.txt"
+    );
+    assert_eq!(
+        parse_sandbox_bridge_message(
+            r#"{"type":"sage:export","filename":"setup.bat","mime":"text/plain","content":"hi"}"#
+        ),
+        Ok(SandboxBridgeEvent::ExportData {
+            filename: "setup.txt".into(),
+            mime: "text/plain".into(),
+            content: "hi".into(),
         })
     );
     assert_eq!(
@@ -201,11 +206,16 @@ fn guarded_bridge_validates_sage_and_sep1865_frames() {
     let msg_reply = mcp_message_reply_payload(serde_json::json!(9));
     assert_eq!(msg_reply["id"], 9);
     assert_eq!(msg_reply["result"]["isError"], false);
-    assert_eq!(
-        parse_sandbox_bridge_message(
-            r#"{"jsonrpc":"2.0","method":"ui/notifications/size-changed","params":{"height":420}}"#
-        ),
-        Ok(SandboxBridgeEvent::McpSizeChanged { height_px: 420.0 })
+    let err_reply = rejected_mcp_request_reply(
+        r#"{"jsonrpc":"2.0","id":12,"method":"ui/message","params":{}}"#,
+    )
+    .unwrap();
+    assert_eq!(err_reply["id"], 12);
+    assert_eq!(err_reply["error"]["code"], -32000);
+    assert_eq!(err_reply["error"]["message"], "Invalid message format");
+    assert!(
+        rejected_mcp_request_reply(r#"{"jsonrpc":"2.0","method":"ui/message","params":{}}"#)
+            .is_none()
     );
     assert_eq!(sanitize_bridge_filename("../.."), "artifact-export.txt");
 
@@ -213,6 +223,14 @@ fn guarded_bridge_validates_sage_and_sep1865_frames() {
     for (raw, expected) in [
         (huge.as_str(), BridgeRejectReason::Oversized),
         ("not-json", BridgeRejectReason::InvalidJson),
+        (
+            r#"{"type":"sage:resize","height":420}"#,
+            BridgeRejectReason::UnsupportedMethod,
+        ),
+        (
+            r#"{"jsonrpc":"2.0","method":"ui/notifications/size-changed","params":{"height":420}}"#,
+            BridgeRejectReason::UnsupportedMethod,
+        ),
         (
             r#"{"type":"sage:exec","cmd":"whoami"}"#,
             BridgeRejectReason::UnsupportedMethod,
@@ -307,4 +325,32 @@ fn media_server_streams_bounded_byte_ranges_and_isolates_tokens() {
 
     drop(server);
     assert_eq!(EphemeralHtmlServer::live_count(), before);
+}
+
+#[test]
+fn published_wav_manifest_is_playable_and_serves_bytes() {
+    assert!(is_data_url_prefix("DATA:audio/wav;base64,AA=="));
+    assert!(!is_data_url_prefix("https://example.test/a.wav"));
+    let wav = b"RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x40\x1f\x00\x00\x80\x3e\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00";
+    let dir = std::env::temp_dir().join(format!("sage-wav-test-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let wav_path = dir.join("clip.wav");
+    std::fs::write(&wav_path, wav).unwrap();
+    let manifest_json = format!(
+        r#"{{"sageMedia":1,"source":"workspace","rootId":"main","relativePath":"clip.wav","mime":"audio/wav","bytes":{}}}"#,
+        wav.len()
+    );
+    assert!(is_playable_media_source(&manifest_json));
+    let blob = load_media_blob_from_path(&wav_path, "audio/wav").unwrap();
+    let _guard = SERVER_COUNT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let server = EphemeralHtmlServer::start_media(blob, "Published clip", true).unwrap();
+    let media_url = server.media_url.clone().unwrap();
+    let (status, _, body) = http_get(
+        &media_url,
+        &[(ARTIFACT_TOKEN_HEADER, server.auth_token.as_str())],
+    );
+    assert_eq!(status, 200);
+    assert_eq!(body, wav);
+    drop(server);
+    let _ = std::fs::remove_dir_all(&dir);
 }

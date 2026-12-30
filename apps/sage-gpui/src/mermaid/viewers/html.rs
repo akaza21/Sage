@@ -35,7 +35,6 @@ pub struct HtmlLivePreview {
     marks_key: u64,
     thumb_key: HtmlThumbKey,
     theme_dark: bool,
-    reported_height_px: Option<f32>,
     scroll_offset: (f32, f32),
     awaiting_revision_url: Option<String>,
     placeholder_thumb: Option<Arc<RenderImage>>,
@@ -102,7 +101,6 @@ impl HtmlLivePreview {
             marks_key: initial_marks_key,
             thumb_key,
             theme_dark: dark,
-            reported_height_px: None,
             scroll_offset: (0.0, 0.0),
             awaiting_revision_url: None,
             placeholder_thumb,
@@ -126,7 +124,6 @@ impl HtmlLivePreview {
             self.thumb_key = update.thumb_key;
             self.theme_dark = update.dark;
             self.captured_theme_dark = None;
-            self.reported_height_px = None;
             self.scroll_offset = (0.0, 0.0);
             self.awaiting_revision_url = Some(next_url.clone());
             self.marks_key = update.marks_key;
@@ -152,15 +149,8 @@ impl HtmlLivePreview {
     }
 
     pub fn handle_bridge_event(&mut self, event: &SandboxBridgeEvent) {
-        match event {
-            SandboxBridgeEvent::Resize { height_px }
-            | SandboxBridgeEvent::McpSizeChanged { height_px } => {
-                self.reported_height_px = Some(*height_px);
-            }
-            SandboxBridgeEvent::Scroll { x, y } => {
-                self.scroll_offset = (*x, *y);
-            }
-            _ => {}
+        if let SandboxBridgeEvent::Scroll { x, y } = event {
+            self.scroll_offset = (*x, *y);
         }
     }
 
@@ -178,10 +168,6 @@ impl HtmlLivePreview {
 
     pub const fn scroll_offset(&self) -> (f32, f32) {
         self.scroll_offset
-    }
-
-    pub const fn reported_height_px(&self) -> Option<f32> {
-        self.reported_height_px
     }
 
     pub const fn marks_key(&self) -> u64 {
@@ -297,12 +283,11 @@ pub fn render_html_preview(
             )
             .child(top_line.h(px(2.0)).bg(p.accent))
     });
-    let min_h = preview.reported_height_px().map(|h| h.min(2000.0));
     div()
         .debug_selector(|| format!("{id}-html-live"))
         .relative()
         .flex_1()
-        .min_h(px(min_h.unwrap_or(0.0)))
+        .min_h_0()
         .size_full()
         .child(preview.browser.clone())
         .children(placeholder)

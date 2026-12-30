@@ -94,6 +94,72 @@ impl MediaBlob {
     }
 }
 
+pub fn is_data_url_prefix(raw: &str) -> bool {
+    raw.get(..5)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("data:"))
+}
+
+pub fn extension_for_media_mime(mime: &str) -> Option<&'static str> {
+    match mime {
+        "video/mp4" => Some("mp4"),
+        "video/webm" => Some("webm"),
+        "video/quicktime" => Some("mov"),
+        "audio/mpeg" => Some("mp3"),
+        "audio/mp4" => Some("m4a"),
+        "audio/wav" | "audio/x-wav" => Some("wav"),
+        "audio/ogg" => Some("ogg"),
+        "audio/flac" => Some("flac"),
+        "audio/webm" => Some("webm"),
+        _ => None,
+    }
+}
+
+pub fn is_playable_media_source(source: &str) -> bool {
+    let trimmed = source.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if let Some(m) = sage_core::artifacts::ArtifactMediaManifest::parse(trimmed) {
+        return m.bytes > 0 && allowlisted_media_mime(&m.mime).is_some();
+    }
+    is_data_url_prefix(trimmed)
+}
+
+pub fn load_media_blob_from_path(path: &std::path::Path, mime: &str) -> Result<MediaBlob, String> {
+    let mime = allowlisted_media_mime(mime)
+        .ok_or_else(|| "Unsupported media format for sandbox playback.".to_owned())?;
+    let meta =
+        std::fs::metadata(path).map_err(|_| "Media file is not available locally.".to_owned())?;
+    if meta.len() > MAX_MEDIA_BLOB_BYTES as u64 {
+        return Err(format!(
+            "Media file exceeds the {} MiB sandbox limit.",
+            MAX_MEDIA_BLOB_BYTES / (1024 * 1024)
+        ));
+    }
+    let bytes = std::fs::read(path).map_err(|e| format!("Failed to read media file: {e}"))?;
+    MediaBlob::new(Arc::from(bytes), mime)
+}
+
+pub(crate) fn load_media_blob_for_source(
+    rt: &crate::runtime::BackendRuntime,
+    pid: &str,
+    source: &str,
+) -> Result<MediaBlob, String> {
+    let trimmed = source.trim();
+    if let Some(m) = sage_core::artifacts::ArtifactMediaManifest::parse(trimmed) {
+        if m.bytes > MAX_MEDIA_BLOB_BYTES as u64 {
+            return Err(format!(
+                "Media file exceeds the {} MiB sandbox limit.",
+                MAX_MEDIA_BLOB_BYTES / (1024 * 1024)
+            ));
+        }
+        let path = super::media_load::resolve_manifest_local_path(rt, pid, &m)
+            .ok_or_else(|| "Media file is not available locally.".to_owned())?;
+        return load_media_blob_from_path(&path, &m.mime);
+    }
+    MediaBlob::from_data_url(trimmed)
+}
+
 pub fn parse_byte_range(range_header: Option<&str>, total_len: usize) -> MediaRangeResponse {
     if total_len == 0 {
         return MediaRangeResponse::Unsatisfiable;

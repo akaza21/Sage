@@ -116,10 +116,11 @@ pub use profile::{
 pub(crate) use remote_cdp::execute_remote_browser_command;
 pub use sandbox_bridge::{
     BridgeRejectReason, MAX_BRIDGE_EXPORT_BYTES, MAX_BRIDGE_PAYLOAD_BYTES, MAX_BRIDGE_SCROLL_PX,
-    MAX_BRIDGE_TEXT_CHARS, MAX_REPORTED_HEIGHT_PX, MIN_REPORTED_HEIGHT_PX, SANDBOX_BRIDGE_BINDING,
-    SANDBOX_BRIDGE_JS, SandboxBridgeEvent, SandboxBridgeHandler, clamp_bridge_height,
-    mcp_init_reply_payload, mcp_message_reply_payload, parse_sandbox_bridge_message,
-    sanitize_bridge_filename, theme_bridge_payload, update_bridge_payload,
+    MAX_BRIDGE_TEXT_CHARS, SANDBOX_BRIDGE_BINDING, SANDBOX_BRIDGE_JS, SandboxBridgeEvent,
+    SandboxBridgeHandler, mcp_error_reply_payload, mcp_init_reply_payload,
+    mcp_message_reply_payload, parse_sandbox_bridge_message, rejected_mcp_request_reply,
+    sanitize_bridge_filename, sanitize_export_filename, theme_bridge_payload,
+    update_bridge_payload,
 };
 pub use sandbox_selection::{
     MAX_SANDBOX_MARKS, MAX_SANDBOX_SELECTION_CHARS, ParsedSandboxSelection, SandboxAnnotationMark,

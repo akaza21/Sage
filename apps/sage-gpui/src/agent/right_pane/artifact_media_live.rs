@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    Styled as _, Window, div, px, relative,
+    Styled as _, Task, Window, div, px, relative,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Textarea;
@@ -10,8 +10,9 @@ use gpui_component::{Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::browser::SandboxBridgeEvent;
-use crate::mermaid::viewers::html_media::MediaBlob;
-use crate::mermaid::viewers::{ArtifactFile, MediaLivePreview, render_media_card_with_slot};
+use crate::mermaid::viewers::{
+    ArtifactFile, MediaLivePreview, load_media_blob_for_source, render_media_card_with_slot,
+};
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 use crate::ui::{toast, words};
 
@@ -20,6 +21,9 @@ use super::artifact_diff::render_code_comment_gutter;
 use super::artifact_model::ArtifactComment;
 use super::artifact_sync::HtmlSlotKey;
 use super::artifacts::ChatArtifact;
+
+pub(crate) const MAX_STAGED_PROMPT_CHARS: usize = 1000;
+const MAX_STAGED_PROMPT_LINES: usize = 24;
 
 #[derive(Default)]
 pub(super) struct HtmlTransientState {
@@ -36,19 +40,90 @@ pub(super) struct MediaSlotKey {
     pub content_hash: u64,
 }
 
+pub(super) enum MediaLiveSlot {
+    Loading {
+        key: MediaSlotKey,
+        _task: Task<()>,
+    },
+    Playing {
+        key: MediaSlotKey,
+        live: MediaLivePreview,
+    },
+}
+
+impl MediaLiveSlot {
+    pub(super) fn key(&self) -> &MediaSlotKey {
+        match self {
+            Self::Loading { key, .. } | Self::Playing { key, .. } => key,
+        }
+    }
+
+    pub(super) fn playing(&self) -> Option<&MediaLivePreview> {
+        match self {
+            Self::Playing { live, .. } => Some(live),
+            Self::Loading { .. } => None,
+        }
+    }
+
+    pub(super) fn playing_mut(&mut self) -> Option<&mut MediaLivePreview> {
+        match self {
+            Self::Playing { live, .. } => Some(live),
+            Self::Loading { .. } => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct PendingHtmlExport {
-    pub artifact_id: String,
+    pub owner: HtmlSlotKey,
     pub filename: String,
     pub mime: String,
     pub content: String,
+}
+
+pub fn visible_staged_prompt(raw: &str) -> (String, Vec<String>) {
+    let mut lines: Vec<String> = Vec::new();
+    let mut used_chars = 0usize;
+    let mut prev_empty = true;
+    for raw_line in raw.lines() {
+        if lines.len() >= MAX_STAGED_PROMPT_LINES {
+            break;
+        }
+        let trimmed = raw_line.trim_end();
+        if trimmed.is_empty() {
+            if prev_empty {
+                continue;
+            }
+            if used_chars + 1 > MAX_STAGED_PROMPT_CHARS {
+                break;
+            }
+            used_chars += 1;
+            lines.push(String::new());
+            prev_empty = true;
+            continue;
+        }
+        let sep = usize::from(!lines.is_empty());
+        let rem = MAX_STAGED_PROMPT_CHARS.saturating_sub(used_chars + sep);
+        if rem == 0 {
+            break;
+        }
+        let clipped: String = trimmed.chars().take(rem).collect();
+        used_chars += sep + clipped.chars().count();
+        lines.push(clipped);
+        prev_empty = false;
+    }
+    while lines.last().is_some_and(String::is_empty) {
+        lines.pop();
+    }
+    let payload = lines.join("\n");
+    (payload, lines)
 }
 
 impl AgentRightPane {
     pub(super) fn on_sandbox_bridge_event(
         &mut self,
         event: SandboxBridgeEvent,
-        artifact_id: String,
+        owner: HtmlSlotKey,
         window_title: String,
         cx: &mut Context<Self>,
     ) {
@@ -58,20 +133,19 @@ impl AgentRightPane {
         match event {
             SandboxBridgeEvent::StagePrompt { text }
             | SandboxBridgeEvent::McpMessage { text, .. } => {
+                let (payload, details) = visible_staged_prompt(&text);
+                if payload.is_empty() {
+                    return;
+                }
                 let chat_key = self.state.read(cx).active_chat_key();
-                let details: Vec<String> = text.lines().take(24).map(str::to_owned).collect();
-                let preview = if details.is_empty() {
-                    vec![text.clone()]
-                } else {
-                    details
-                };
+                let artifact_id = owner.artifact_id;
                 self.state.update(cx, |s, cx| {
                     s.upsert_deduped_context_chip(
                         &chat_key,
                         format!("html-bridge:{artifact_id}"),
                         format!("{window_title} draft"),
-                        text,
-                        preview,
+                        payload,
+                        details,
                         cx,
                     );
                     cx.notify();
@@ -83,7 +157,7 @@ impl AgentRightPane {
                 content,
             } => {
                 self.html_ui.pending_export = Some(PendingHtmlExport {
-                    artifact_id,
+                    owner,
                     filename,
                     mime,
                     content,
@@ -105,37 +179,84 @@ impl AgentRightPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.media_live.as_ref().is_some_and(|(k, _)| k == &key) {
+        if self
+            .media_live
+            .as_ref()
+            .is_some_and(|slot| slot.key() == &key)
+        {
             self.media_live = None;
             cx.notify();
             return;
         }
-        let blob = match MediaBlob::from_data_url(&source) {
-            Ok(blob) => blob,
-            Err(err) => {
-                toast(&self.state, err, true, cx);
-                return;
-            }
+        let (pid, rt, state) = {
+            let s = self.state.read(cx);
+            (
+                s.active_project
+                    .as_ref()
+                    .map(|p| p.id.clone())
+                    .unwrap_or_default(),
+                s.runtime.clone(),
+                self.state.clone(),
+            )
         };
-        let entity = cx.entity().downgrade();
-        match MediaLivePreview::start(
-            blob,
-            &title,
-            self.state.clone(),
-            move |msg, cx| {
-                let _ = entity.update(cx, |pane, cx| {
-                    if let Some((_, live)) = pane.media_live.as_mut() {
-                        live.set_codec_error(msg);
+        let load_key = key.clone();
+        let task = cx.spawn_in(window, async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { load_media_blob_for_source(&rt, &pid, &source) })
+                .await;
+            let _ = this.update_in(cx, |pane, window, cx| {
+                if !pane
+                    .media_live
+                    .as_ref()
+                    .is_some_and(|slot| slot.key() == &load_key)
+                {
+                    return;
+                }
+                let blob = match res {
+                    Ok(blob) => blob,
+                    Err(err) => {
+                        pane.media_live = None;
+                        toast(&state, err, true, cx);
                         cx.notify();
+                        return;
                     }
-                });
-            },
-            window,
-            cx,
-        ) {
-            Ok(live) => self.media_live = Some((key, live)),
-            Err(err) => toast(&self.state, err, true, cx),
-        }
+                };
+                let entity = cx.entity().downgrade();
+                match MediaLivePreview::start(
+                    blob,
+                    &title,
+                    state.clone(),
+                    move |msg, cx| {
+                        let _ = entity.update(cx, |pane, cx| {
+                            if let Some(live) = pane
+                                .media_live
+                                .as_mut()
+                                .and_then(MediaLiveSlot::playing_mut)
+                            {
+                                live.set_codec_error(msg);
+                                cx.notify();
+                            }
+                        });
+                    },
+                    window,
+                    cx,
+                ) {
+                    Ok(live) => {
+                        pane.media_live = Some(MediaLiveSlot::Playing {
+                            key: load_key,
+                            live,
+                        });
+                    }
+                    Err(err) => {
+                        pane.media_live = None;
+                        toast(&state, err, true, cx);
+                    }
+                }
+                cx.notify();
+            });
+        });
+        self.media_live = Some(MediaLiveSlot::Loading { key, _task: task });
         cx.notify();
     }
 
@@ -238,8 +359,8 @@ pub(super) fn render_av_media_body(
     let live = pane
         .media_live
         .as_ref()
-        .filter(|(k, _)| k == &key)
-        .map(|(_, live)| live);
+        .filter(|slot| slot.key() == &key)
+        .and_then(MediaLiveSlot::playing);
     let ent = cx.entity().downgrade();
     let title = sel.title.clone();
     let source = current.to_owned();

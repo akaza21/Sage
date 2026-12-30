@@ -8,8 +8,6 @@ pub const SANDBOX_BRIDGE_JS: &str = include_str!("sandbox_bridge.js");
 pub const MAX_BRIDGE_PAYLOAD_BYTES: usize = 64 * 1024;
 pub const MAX_BRIDGE_TEXT_CHARS: usize = 4000;
 pub const MAX_BRIDGE_EXPORT_BYTES: usize = 48 * 1024;
-pub const MIN_REPORTED_HEIGHT_PX: f32 = 80.0;
-pub const MAX_REPORTED_HEIGHT_PX: f32 = 4000.0;
 pub const MAX_BRIDGE_SCROLL_PX: f32 = 50_000.0;
 pub(super) const MAX_BRIDGE_MSGS_PER_BATCH: usize = 16;
 
@@ -25,9 +23,6 @@ const ALLOWED_EXPORT_MIMES: &[&str] = &[
 #[derive(Debug, Clone, PartialEq)]
 pub enum SandboxBridgeEvent {
     ThemeRequest,
-    Resize {
-        height_px: f32,
-    },
     Scroll {
         x: f32,
         y: f32,
@@ -47,9 +42,6 @@ pub enum SandboxBridgeEvent {
         id: Option<Value>,
         text: String,
     },
-    McpSizeChanged {
-        height_px: f32,
-    },
     MediaCodecError {
         message: String,
     },
@@ -66,9 +58,16 @@ pub enum BridgeRejectReason {
 
 pub type SandboxBridgeHandler = Rc<dyn Fn(SandboxBridgeEvent, &mut App)>;
 
-pub fn clamp_bridge_height(raw: f64) -> Option<f32> {
-    raw.is_finite()
-        .then(|| (raw as f32).clamp(MIN_REPORTED_HEIGHT_PX, MAX_REPORTED_HEIGHT_PX))
+fn export_extension_for_mime(mime: &str) -> &'static str {
+    match mime {
+        "text/plain" => "txt",
+        "text/csv" => "csv",
+        "text/markdown" => "md",
+        "text/html" => "html",
+        "application/json" => "json",
+        "image/svg+xml" => "svg",
+        _ => "txt",
+    }
 }
 
 pub fn sanitize_bridge_filename(raw: &str) -> String {
@@ -83,6 +82,21 @@ pub fn sanitize_bridge_filename(raw: &str) -> String {
         "artifact-export.txt".to_owned()
     } else {
         trimmed.to_owned()
+    }
+}
+
+pub fn sanitize_export_filename(raw: &str, mime: &str) -> String {
+    let ext = export_extension_for_mime(mime);
+    let base = sanitize_bridge_filename(raw);
+    let stem = base
+        .rsplit_once('.')
+        .map(|(s, _)| s)
+        .unwrap_or(&base)
+        .trim_matches(['.', '-', '_']);
+    if stem.is_empty() || stem.contains("..") {
+        format!("artifact-export.{ext}")
+    } else {
+        format!("{stem}.{ext}")
     }
 }
 
@@ -111,14 +125,6 @@ pub fn parse_sandbox_bridge_message(raw: &str) -> Result<SandboxBridgeEvent, Bri
                 let id = obj.get("id").cloned().unwrap_or(Value::Null);
                 Ok(SandboxBridgeEvent::McpInitialize { id })
             }
-            "ui/notifications/size-changed" => {
-                let height = params
-                    .and_then(|p| p.get("height"))
-                    .and_then(Value::as_f64)
-                    .and_then(clamp_bridge_height)
-                    .ok_or(BridgeRejectReason::InvalidPayload)?;
-                Ok(SandboxBridgeEvent::McpSizeChanged { height_px: height })
-            }
             "ui/message" => {
                 let text =
                     extract_mcp_message_text(params).ok_or(BridgeRejectReason::InvalidPayload)?;
@@ -136,14 +142,6 @@ pub fn parse_sandbox_bridge_message(raw: &str) -> Result<SandboxBridgeEvent, Bri
         .ok_or(BridgeRejectReason::InvalidPayload)?;
     match kind {
         "sage:theme-request" => Ok(SandboxBridgeEvent::ThemeRequest),
-        "sage:resize" => {
-            let height = obj
-                .get("height")
-                .and_then(Value::as_f64)
-                .and_then(clamp_bridge_height)
-                .ok_or(BridgeRejectReason::InvalidPayload)?;
-            Ok(SandboxBridgeEvent::Resize { height_px: height })
-        }
         "sage:scroll" => {
             let x = obj
                 .get("x")
@@ -186,10 +184,11 @@ pub fn parse_sandbox_bridge_message(raw: &str) -> Result<SandboxBridgeEvent, Bri
             if content.len() > MAX_BRIDGE_EXPORT_BYTES {
                 return Err(BridgeRejectReason::Oversized);
             }
-            let filename = sanitize_bridge_filename(
+            let filename = sanitize_export_filename(
                 obj.get("filename")
                     .and_then(Value::as_str)
                     .unwrap_or("export.txt"),
+                base_mime,
             );
             Ok(SandboxBridgeEvent::ExportData {
                 filename,
@@ -281,6 +280,26 @@ pub fn mcp_message_reply_payload(id: Value) -> Value {
     })
 }
 
+pub fn mcp_error_reply_payload(id: Value, code: i64, message: &str) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": { "code": code, "message": message }
+    })
+}
+
+pub fn rejected_mcp_request_reply(raw: &str) -> Option<Value> {
+    if raw.len() > MAX_BRIDGE_PAYLOAD_BYTES {
+        return None;
+    }
+    let val: Value = serde_json::from_str(raw).ok()?;
+    let obj = val.as_object()?;
+    let is_msg = obj.get("jsonrpc").and_then(Value::as_str) == Some("2.0")
+        && obj.get("method").and_then(Value::as_str) == Some("ui/message");
+    let id = is_msg.then(|| obj.get("id")).flatten()?.clone();
+    (!id.is_null()).then(|| mcp_error_reply_payload(id, -32000, "Invalid message format"))
+}
+
 pub fn update_bridge_payload(version: u64, title: &str) -> Value {
     json!({
         "type": "sage:update",
@@ -350,6 +369,9 @@ impl super::BrowserPane {
         let dark = self.last_dark_mode;
         for raw in msgs {
             let Ok(event) = parse_sandbox_bridge_message(&raw) else {
+                if let Some(reply) = rejected_mcp_request_reply(&raw) {
+                    self.push_sandbox_bridge_payload(reply);
+                }
                 continue;
             };
             match &event {

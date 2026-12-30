@@ -194,11 +194,21 @@ pub(super) fn render_html_spatial_overlay(
                 }),
             )
     });
+    let chat_id = pane
+        .state
+        .read(cx)
+        .active_chat_id
+        .clone()
+        .unwrap_or_default();
+    let owner_key = super::artifact_sync::HtmlSlotKey {
+        chat_id,
+        artifact_id: sel.id.clone(),
+    };
     let export_bar = pane
         .html_ui
         .pending_export
         .as_ref()
-        .filter(|e| e.artifact_id == sel.id)
+        .filter(|e| e.owner == owner_key)
         .map(|exp| {
             let save_exp = exp.clone();
             let copy_exp = exp.clone();

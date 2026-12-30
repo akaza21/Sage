@@ -120,10 +120,7 @@ pub struct AgentRightPane {
     /// Live HTML sandbox (keyed by chat, artifact, and content) while an HTML artifact is in
     /// Preview; `None` whenever it is not visible, so its server and browser hold no idle RAM.
     html_live: artifact_sync::HtmlLiveSlot,
-    media_live: Option<(
-        artifact_media_live::MediaSlotKey,
-        crate::mermaid::viewers::MediaLivePreview,
-    )>,
+    media_live: Option<artifact_media_live::MediaLiveSlot>,
     html_ui: artifact_media_live::HtmlTransientState,
     subagent_pane: Option<Entity<ChatPane>>,
     _subscriptions: Vec<Subscription>,

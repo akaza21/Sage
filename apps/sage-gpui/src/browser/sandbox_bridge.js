@@ -85,14 +85,9 @@
       if (typeof cb === 'function' && updateListeners.length < 16) updateListeners.push(cb);
     },
     requestTheme: () => sendRaw({ type: 'sage:theme-request' }),
-    reportHeight: (heightPx) => {
-      const h = Number(heightPx);
-      if (!Number.isFinite(h)) return false;
-      return sendRaw({ type: 'sage:resize', height: h });
-    },
     stagePrompt: (text) => {
       if (typeof text !== 'string' || !text.trim()) return false;
-      return sendRaw({ type: 'sage:stage-prompt', text: text.slice(0, 4000) });
+      return sendRaw({ type: 'sage:stage-prompt', text: text.slice(0, 1000) });
     },
     exportFile: (filename, mime, content) => {
       if (typeof filename !== 'string' || typeof content !== 'string') return false;
@@ -129,7 +124,7 @@
   window.addEventListener('message', (ev) => {
     const data = ev && ev.data;
     if (!data || typeof data !== 'object' || data.jsonrpc !== '2.0') return;
-    if (data.method === 'ui/initialize' || data.method === 'ui/message' || data.method === 'ui/notifications/size-changed') {
+    if (data.method === 'ui/initialize' || data.method === 'ui/message') {
       sendRaw(data);
     }
   });

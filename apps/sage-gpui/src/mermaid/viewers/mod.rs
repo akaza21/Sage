@@ -41,10 +41,12 @@ pub use html::{
     build_sandbox_csp, inject_sandbox_csp_with_options, inject_sandbox_csp_with_theme,
     render_html_preview, validate_html_artifact,
 };
+pub(crate) use html_media::load_media_blob_for_source;
 pub use html_media::{
     ALLOWED_AUDIO_MIMES, ALLOWED_VIDEO_MIMES, MAX_MEDIA_BLOB_BYTES, MAX_MEDIA_RANGE_SLICE_BYTES,
     MediaBlob, MediaRangeResponse, allowlisted_media_mime, build_media_player_html,
-    parse_byte_range,
+    extension_for_media_mime, is_data_url_prefix, is_playable_media_source,
+    load_media_blob_from_path, parse_byte_range,
 };
 pub use html_runtime_assets::{
     CHARTS_ASSET, PREACT_HTM_ASSET, RUNTIME_ASSETS, RuntimeAsset, SANDBOX_LIB_FILES,
@@ -54,9 +56,8 @@ pub use html_thumb_cache::{
     HtmlThumbCache, HtmlThumbKey, MAX_HTML_THUMB_ENTRIES, MAX_HTML_THUMB_ENTRY_BYTES,
     MAX_HTML_THUMB_TOTAL_BYTES,
 };
-pub use media_av::MediaLivePreview;
 pub(crate) use media_av::render_media_card_with_slot;
-pub use media_av::validate_safe_media_url;
+pub use media_av::{MediaLivePreview, validate_safe_media_url};
 pub(crate) use media_load::load_media_image_raw;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -315,7 +315,9 @@ fn store_thumb(
 fn drop_html_live_slot(slot: &mut HtmlLiveSlot, state: &Entity<WorkbenchState>, cx: &mut App) {
     if let Some((_, Ok(mut preview))) = slot.take() {
         preview.clear_placeholder_thumb(cx);
-        store_thumb(&preview, state, cx);
+        if !preview.is_awaiting_revision_frame(cx) {
+            store_thumb(&preview, state, cx);
+        }
     }
 }
 
@@ -350,13 +352,15 @@ pub(super) fn sync_html_live(
                 if !preview.is_surface_booting(cx) {
                     preview.clear_placeholder_thumb(cx);
                 }
+                let need_marks = preview.marks_key() != marks_key
+                    || preview.thumb_key().content_hash != t.thumb_key.content_hash;
                 let update = HtmlRevisionUpdate {
                     source: t.source,
                     version: t.version,
                     title: t.title,
                     dark: t.dark,
                     thumb_key: t.thumb_key.clone(),
-                    marks: marks(),
+                    marks: if need_marks { marks() } else { Vec::new() },
                     marks_key,
                 };
                 if let Err(err) = preview.update_content(update, cx) {
@@ -376,7 +380,7 @@ pub(super) fn sync_html_live(
     let slot_key = t.slot_key.clone();
     let placeholder_key = t.slot_key;
     let bridge_title = t.title.to_owned();
-    let bridge_id = t.artifact_id.to_owned();
+    let bridge_owner = t.slot_key.clone();
     let live = HtmlLivePreview::start(
         t.source,
         marks(),
@@ -387,9 +391,9 @@ pub(super) fn sync_html_live(
             let _ = selected_in.update(cx, |pane, cx| pane.on_sandbox_selection(selection, cx));
         }),
         Rc::new(move |event, cx| {
-            let (id, title) = (bridge_id.clone(), bridge_title.clone());
+            let (owner, title) = (bridge_owner.clone(), bridge_title.clone());
             let _ = bridged_in.update(cx, |pane, cx| {
-                pane.on_sandbox_bridge_event(event, id, title, cx)
+                pane.on_sandbox_bridge_event(event, owner, title, cx)
             });
         }),
         move |cx| {

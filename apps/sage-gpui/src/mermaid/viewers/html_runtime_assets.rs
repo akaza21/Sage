@@ -15,8 +15,8 @@ pub struct RuntimeAsset {
 const PREACT_HTM_JS: &str = r#"(function(g){'use strict';
 const F=Symbol('Fragment');
 const SVG_NS='http://www.w3.org/2000/svg';
-let cur=null,rootRef=null,hIdx=0,pendFx=[],liveSlots=null;
-const h=(t,p,...c)=>({t,p:p||{},c:c.flat(4).filter(x=>x!=null&&x!==false&&x!==true)});
+let cur=null,rootRef=null,hIdx=0,pendFx=[],liveSlots=null,ctxStack=new Map();
+const h=(t,p,...c)=>({t,p:p||{},c:c.flat(4)});
 const norm=(s)=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;');
 const setRef=(ref,val)=>{
   if(!ref)return;
@@ -61,15 +61,21 @@ const applyProp=(el,k,v,prev,isSvg)=>{
   if(!isSvg&&k in el&&k!=='list'&&k!=='form'&&k!=='type'){try{el[k]=v;return;}catch(_){}}
   el.setAttribute(k,String(v));
 };
-const syncProps=(el,next,prev,isSvg)=>{
-  for(const k in prev){if(!(k in next))applyProp(el,k,undefined,prev[k],isSvg);}
-  for(const k in next){if(k==='ref'||next[k]!==prev[k])applyProp(el,k,next[k],prev[k],isSvg);}
+const syncProps=(el,next,prev,isSvg,deferVal)=>{
+  for(const k in prev){if(!(k in next)&&!(deferVal&&k==='value'))applyProp(el,k,undefined,prev[k],isSvg);}
+  for(const k in next){if(deferVal&&k==='value')continue;if(k==='ref'||next[k]!==prev[k])applyProp(el,k,next[k],prev[k],isSvg);}
 };
+const own=(n)=>{n.__sageOwn=1;return n;};
 const unmountTree=(node)=>{
   if(!node||typeof node!=='object')return;
-  if(node.t==='text'||node.nodeType===3)return;
+  if(node.nodeType===3)return;
   if(node.__sageRef)setRef(node.__sageRef,null);
   if(node.childNodes){for(let i=0;i<node.childNodes.length;i++)unmountTree(node.childNodes[i]);}
+};
+const createContext=(def)=>{
+  const id=Symbol('ctx');
+  const Provider=({value,children})=>({t:'__sageCtx',id,value,c:children});
+  return {id,defaultValue:def,Provider};
 };
 const renderComp=(vnode,slot)=>{
   let st=rootRef._map.get(slot);
@@ -86,85 +92,122 @@ const renderComp=(vnode,slot)=>{
   }
   return out;
 };
-const flattenChildren=(v,out)=>{
-  if(v==null||typeof v==='boolean')return;
-  if(Array.isArray(v)){for(let i=0;i<v.length;i++)flattenChildren(v[i],out);return;}
-  if(typeof v==='object'&&v.t===F){for(let i=0;i<v.c.length;i++)flattenChildren(v.c[i],out);return;}
-  out.push(v);
-};
-const resolveVnode=(v,path)=>{
-  let node=v,guard=0;
-  while(node&&typeof node==='object'&&typeof node.t==='function'&&guard++<32){
-    const slot=path+':'+(node.p&&node.p.key!=null?'k'+node.p.key:(node.t.name||'c'));
-    node=renderComp(node,slot);
+const expand=(v,out,path,depth)=>{
+  if(depth>64)return;
+  if(v==null||typeof v==='boolean'){out.push({v:null,path});return;}
+  if(typeof v==='string'||typeof v==='number'){out.push({v,path});return;}
+  if(Array.isArray(v)){for(let i=0;i<v.length;i++)expand(v[i],out,path+'.'+i,depth+1);return;}
+  if(typeof v==='object'&&v.t===F){for(let i=0;i<v.c.length;i++)expand(v.c[i],out,path+'.'+i,depth+1);return;}
+  if(typeof v==='object'&&v.t==='__sageCtx'){
+    const had=ctxStack.has(v.id),prev=ctxStack.get(v.id);
+    ctxStack.set(v.id,v.value);
+    try{for(let i=0;i<v.c.length;i++)expand(v.c[i],out,path+'.'+i,depth+1);}
+    finally{if(had)ctxStack.set(v.id,prev);else ctxStack.delete(v.id);}
+    return;
   }
-  return node;
-};
-const makeDom=(v,isSvg,path)=>{
-  const n=resolveVnode(v,path);
-  if(n==null||typeof n==='boolean')return document.createTextNode('');
-  if(typeof n==='string'||typeof n==='number')return document.createTextNode(String(n));
-  if(Array.isArray(n)||n.t===F){
-    const f=document.createDocumentFragment();
-    const list=[];flattenChildren(n,list);
-    for(let i=0;i<list.length;i++)f.appendChild(makeDom(list[i],isSvg,path+'.'+i));
-    return f;
+  if(typeof v==='object'&&typeof v.t==='function'){
+    const slot=path+':'+(v.p&&v.p.key!=null?'k'+v.p.key:(v.t.name||'c'));
+    const rendered=renderComp(v,slot);
+    expand(rendered,out,slot,depth+1);
+    return;
   }
+  out.push({v,path});
+};
+const makeDom=(entry,isSvg)=>{
+  const {v:n,path}=entry;
+  if(n==null)return own(document.createTextNode(''));
+  if(typeof n==='string'||typeof n==='number')return own(document.createTextNode(String(n)));
   const svg=isSvg||n.t==='svg';
-  const el=svg?document.createElementNS(SVG_NS,n.t):document.createElement(n.t);
+  const el=own(svg?document.createElementNS(SVG_NS,n.t):document.createElement(n.t));
+  const isSel=!svg&&n.t==='select';
   el.__sageTag=n.t;
   el.__sageProps={};
   if(n.p&&n.p.ref)el.__sageRef=n.p.ref;
   if(n.p&&n.p.key!=null)el.__sageKey=String(n.p.key);
-  syncProps(el,n.p||{},el.__sageProps,svg);
+  syncProps(el,n.p||{},el.__sageProps,svg,isSel);
   el.__sageProps={...(n.p||{})};
-  const list=[];flattenChildren(n.c,list);
-  for(let i=0;i<list.length;i++)el.appendChild(makeDom(list[i],svg,path+'.'+i));
+  const list=[];
+  for(let i=0;i<n.c.length;i++)expand(n.c[i],list,path+'.'+i,0);
+  for(let i=0;i<list.length;i++)el.appendChild(makeDom(list[i],svg));
+  if(isSel&&n.p&&'value'in n.p)applyProp(el,'value',n.p.value,undefined,false);
   return el;
 };
-const patchChild=(parent,oldNode,v,isSvg,path)=>{
-  const n=resolveVnode(v,path);
-  if(n==null||typeof n==='boolean'){
-    const empty=document.createTextNode('');
-    if(oldNode){
-      if(oldNode.nodeType===3){if(oldNode.data!=='')oldNode.data='';return oldNode;}
-      unmountTree(oldNode);parent.replaceChild(empty,oldNode);
-    }else{parent.appendChild(empty);}
+const keyOf=(v)=>(v&&typeof v==='object'&&v.p&&v.p.key!=null)?String(v.p.key):undefined;
+const patchExisting=(parent,oldNode,entry,isSvg)=>{
+  const {v:n,path}=entry;
+  if(n==null){
+    if(oldNode&&oldNode.nodeType===3){if(oldNode.data!=='')oldNode.data='';return oldNode;}
+    const empty=own(document.createTextNode(''));
+    if(oldNode){unmountTree(oldNode);parent.replaceChild(empty,oldNode);}else{parent.appendChild(empty);}
     return empty;
   }
   if(typeof n==='string'||typeof n==='number'){
     const txt=String(n);
     if(oldNode&&oldNode.nodeType===3){if(oldNode.data!==txt)oldNode.data=txt;return oldNode;}
-    const t=document.createTextNode(txt);
+    const t=own(document.createTextNode(txt));
     if(oldNode){unmountTree(oldNode);parent.replaceChild(t,oldNode);}else{parent.appendChild(t);}
     return t;
   }
   const svg=isSvg||n.t==='svg';
-  const nKey=n.p&&n.p.key!=null?String(n.p.key):undefined;
+  const nKey=keyOf(n);
   if(oldNode&&oldNode.nodeType===1&&oldNode.__sageTag===n.t&&oldNode.__sageKey===nKey){
     const nextProps=n.p||{};
+    const isSel=!svg&&n.t==='select';
     oldNode.__sageRef=nextProps.ref||null;
-    syncProps(oldNode,nextProps,oldNode.__sageProps||{},svg);
+    syncProps(oldNode,nextProps,oldNode.__sageProps||{},svg,isSel);
     oldNode.__sageProps={...nextProps};
-    const nextList=[];flattenChildren(n.c,nextList);
-    patchList(oldNode,nextList,svg,path);
+    const nextList=[];
+    for(let i=0;i<n.c.length;i++)expand(n.c[i],nextList,path+'.'+i,0);
+    patchList(oldNode,nextList,svg);
+    if(isSel&&'value'in nextProps)applyProp(oldNode,'value',nextProps.value,undefined,false);
     return oldNode;
   }
-  const fresh=makeDom(n,svg,path);
+  const fresh=makeDom(entry,svg);
   if(oldNode){unmountTree(oldNode);parent.replaceChild(fresh,oldNode);}else{parent.appendChild(fresh);}
   return fresh;
 };
-const patchList=(parent,list,isSvg,path)=>{
-  const existing=Array.from(parent.childNodes);
-  for(let i=0;i<list.length;i++){
-    const item=list[i];
-    const old=existing[i]||null;
-    patchChild(parent,old,item,isSvg,path+'.'+i);
+const patchList=(parent,list,isSvg)=>{
+  const existing=[];
+  const keyed=new Map();
+  for(let i=0;i<parent.childNodes.length;i++){
+    const ch=parent.childNodes[i];
+    if(ch.__sageOwn){
+      existing.push(ch);
+      if(ch.__sageKey!=null)keyed.set(ch.__sageKey,ch);
+    }
   }
-  while(parent.childNodes.length>list.length){
-    const tail=parent.lastChild;
-    unmountTree(tail);
-    parent.removeChild(tail);
+  const used=new Set();
+  for(let i=0;i<list.length;i++){
+    const entry=list[i];
+    const k=keyOf(entry.v);
+    let old=null;
+    if(k!=null&&keyed.has(k)){
+      const cand=keyed.get(k);
+      if(!used.has(cand)&&cand.__sageTag===entry.v.t){old=cand;}
+    }else if(i<existing.length&&!used.has(existing[i])&&existing[i].__sageKey==null){
+      old=existing[i];
+    }
+    const anchor=existing[i]||null;
+    if(old){
+      used.add(old);
+      if(old!==anchor){
+        parent.insertBefore(old,anchor);
+        const oi=existing.indexOf(old);
+        if(oi>=0)existing.splice(oi,1);
+        existing.splice(i,0,old);
+      }
+      const next=patchExisting(parent,old,entry,isSvg);
+      existing[i]=next;used.add(next);
+    }else{
+      const fresh=makeDom(entry,isSvg);
+      parent.insertBefore(fresh,anchor);
+      existing.splice(i,0,fresh);
+      used.add(fresh);
+    }
+  }
+  for(let i=0;i<existing.length;i++){
+    const ch=existing[i];
+    if(!used.has(ch)&&ch.parentNode===parent){unmountTree(ch);parent.removeChild(ch);}
   }
 };
 const roots=new WeakMap();
@@ -174,8 +217,8 @@ const flush=(r)=>{
   rootRef=r;cur=null;pendFx=[];liveSlots=new Set();
   try{
     const list=[];
-    flattenChildren(r.node,list);
-    patchList(r.el,list,false,'r');
+    expand(r.node,list,'r',0);
+    patchList(r.el,list,false);
     for(const [slot,st] of r._map){
       if(!liveSlots.has(slot)){
         if(st.hooks){for(const hk of st.hooks){if(hk&&typeof hk.c==='function'){try{hk.c();}catch(_){}hk.c=null;}}}
@@ -206,6 +249,12 @@ const useState=(init)=>{
   const set=(nv)=>{const next=typeof nv==='function'?nv(st.hooks[i].v):nv;if(!Object.is(next,st.hooks[i].v)){st.hooks[i].v=next;sched(rr);}};
   return [st.hooks[i].v,set];
 };
+const useReducer=(reducer,init,initFn)=>{
+  const [rr,st,i]=useHook(()=>({v:initFn?initFn(init):init}));
+  const dispatch=(a)=>{const next=reducer(st.hooks[i].v,a);if(!Object.is(next,st.hooks[i].v)){st.hooks[i].v=next;sched(rr);}};
+  return [st.hooks[i].v,dispatch];
+};
+const useContext=(ctx)=>ctx&&ctxStack.has(ctx.id)?ctxStack.get(ctx.id):(ctx?ctx.defaultValue:undefined);
 const useRef=(init)=>{const [,st,i]=useHook(()=>({current:init}));return st.hooks[i];};
 const sameDeps=(a,b)=>a&&b&&a.length===b.length&&a.every((x,i)=>Object.is(x,b[i]));
 const useMemo=(fn,deps)=>{
@@ -222,6 +271,7 @@ const useEffect=(fn,deps)=>{
     st.fx.push(run);
   }
 };
+const useLayoutEffect=useEffect;
 const parseHtml=(strings,...vals)=>{
   const ph=(i)=>`\u0000${i}\u0000`;
   let s='';
@@ -233,7 +283,7 @@ const parseHtml=(strings,...vals)=>{
     if(m)return vals[Number(m[1])];
     return tok.replace(/\u0000(\d+)\u0000/g,(_,i)=>String(vals[Number(i)]??''));
   };
-  const readWord=()=>{const st=p;while(p<s.length&&!/[\s>=]/.test(s[p]))p++;return s.slice(st,p);};
+  const readWord=()=>{const st=p;while(p<s.length&&!/[\s>=/]/.test(s[p]))p++;return s.slice(st,p);};
   const readTagName=()=>{const st=p;while(p<s.length&&!/[\s>/]/.test(s[p]))p++;return s.slice(st,p);};
   const readAttrVal=()=>{
     skip();
@@ -249,6 +299,7 @@ const parseHtml=(strings,...vals)=>{
     if(p>st&&s[p-1]==='/'&&s[p]==='>'){p--;return decode(s.slice(st,p));}
     return decode(s.slice(st,p));
   };
+  const emitText=(tx,out)=>{if(tx.trim()||(tx.length>0&&!/[\r\n]/.test(tx)))out.push(tx);};
   const parseNodes=(stop)=>{
     const out=[];
     while(p<s.length){
@@ -286,12 +337,12 @@ const parseHtml=(strings,...vals)=>{
         const chunk=s.slice(st,p);
         let lp=0;const re=/\u0000(\d+)\u0000/g;let m;
         while((m=re.exec(chunk))){
-          if(m.index>lp){const tx=chunk.slice(lp,m.index);if(tx.trim())out.push(tx);}
+          if(m.index>lp)emitText(chunk.slice(lp,m.index),out);
           const v=vals[Number(m[1])];
-          if(v!=null&&v!==false&&v!==true)out.push(v);
+          out.push(v!=null&&v!==false&&v!==true?v:null);
           lp=m.index+m[0].length;
         }
-        if(lp<chunk.length){const tx=chunk.slice(lp);if(tx.trim())out.push(tx);}
+        if(lp<chunk.length)emitText(chunk.slice(lp),out);
       }
     }
     return out;
@@ -299,9 +350,9 @@ const parseHtml=(strings,...vals)=>{
   const nodes=parseNodes(null);
   return nodes.length===1?nodes[0]:h(F,null,...nodes);
 };
-const api={h,render,Fragment:F,useState,useEffect,useMemo,useRef,useCallback,html:parseHtml,escapeHtml:norm};
+const api={h,render,Fragment:F,createContext,useState,useReducer,useContext,useEffect,useLayoutEffect,useMemo,useRef,useCallback,html:parseHtml,escapeHtml:norm};
 g.sageLib=api;
-Object.assign(g,{h,render,Fragment:F,useState,useEffect,useMemo,useRef,useCallback,html:parseHtml});
+Object.assign(g,{h,render,Fragment:F,createContext,useState,useReducer,useContext,useEffect,useLayoutEffect,useMemo,useRef,useCallback,html:parseHtml});
 })(window);"#;
 
 const SAGE_CHARTS_JS: &str = r#"(function(g){'use strict';

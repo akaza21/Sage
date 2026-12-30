@@ -78,7 +78,7 @@ pub(super) fn render_artifacts(
                 pane,
                 &artifacts,
                 sel,
-                sel.version,
+                (sel.version, 0),
                 &sel.markdown,
                 p,
                 cx,
@@ -102,7 +102,11 @@ pub(super) fn render_artifacts(
         viewer_kind,
         ArtifactViewerKind::Audio | ArtifactViewerKind::Video
     );
-    let content_hash = hash_artifact_text(current);
+    let content_hash = if is_html || is_av_media {
+        hash_artifact_text(current)
+    } else {
+        0
+    };
     let slot_key = HtmlSlotKey {
         chat_id: chat_id.clone(),
         artifact_id: sel.id.clone(),
@@ -118,7 +122,7 @@ pub(super) fn render_artifacts(
         || pane
             .media_live
             .as_ref()
-            .is_some_and(|(k, _)| k != &media_key)
+            .is_some_and(|slot| slot.key() != &media_key)
     {
         pane.media_live = None;
     }
@@ -131,7 +135,7 @@ pub(super) fn render_artifacts(
             .html_ui
             .pending_export
             .as_ref()
-            .is_some_and(|e| e.artifact_id != slot_key.artifact_id)
+            .is_some_and(|e| e.owner != slot_key)
         {
             pane.html_ui.pending_export = None;
         }
@@ -206,9 +210,15 @@ pub(super) fn render_artifacts(
                 with_selection_layer(pane, sel, active_version, page.into_any_element(), p, cx)
             }
         }
-        ArtifactViewMode::Preview => {
-            render_preview_mode(pane, &artifacts, sel, active_version, current, p, cx)
-        }
+        ArtifactViewMode::Preview => render_preview_mode(
+            pane,
+            &artifacts,
+            sel,
+            (active_version, content_hash),
+            current,
+            p,
+            cx,
+        ),
         ArtifactViewMode::Code => render_code_mode(pane, current, is_dirty, comments, p, cx),
         ArtifactViewMode::Diff => {
             render_diff_mode(pane, original, current, is_dirty, comments, p, cx)
@@ -298,11 +308,12 @@ fn render_preview_mode(
     pane: &AgentRightPane,
     artifacts: &[ChatArtifact],
     sel: &ChatArtifact,
-    active_version: u32,
+    version_and_hash: (u32, u64),
     current: &str,
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
+    let (active_version, content_hash) = version_and_hash;
     let entity = cx.entity().downgrade();
     let on_selection: SelectionCaptureCallback = Rc::new(move |capture, _, cx| {
         let _ = entity.update(cx, |this, cx| {
@@ -330,7 +341,7 @@ fn render_preview_mode(
         super::artifact_media_live::render_av_media_body(
             pane,
             sel,
-            (active_version, hash_artifact_text(current)),
+            (active_version, content_hash),
             is_audio,
             current,
             p,
