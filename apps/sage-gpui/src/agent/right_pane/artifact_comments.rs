@@ -104,11 +104,7 @@ impl AgentRightPane {
                 spans_parts: false,
             })
             .collect();
-        let chat_id = self.state.read(cx).active_chat_id.as_deref().unwrap_or("");
-        if let Some(pending) = self
-            .artifact_annotations
-            .pending_mark_for(chat_id, artifact_id, cx)
-        {
+        if let Some(pending) = self.pending_comment_mark(artifact_id, cx) {
             marks.push(pending);
         }
         let ent = cx.entity().downgrade();

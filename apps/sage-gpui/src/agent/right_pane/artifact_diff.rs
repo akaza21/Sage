@@ -21,7 +21,8 @@ use super::artifact_comments::{
 };
 use super::artifact_db_ops::AnnotationDbOp;
 use super::artifact_editor::{
-    ArtifactEditorState, ArtifactViewMode, CommentSide, MAX_DIFF_DISPLAY_LINES, quote_line,
+    ArtifactEditorState, ArtifactViewMode, CommentSide, DRAFT_CAP_ERR, MAX_DIFF_DISPLAY_LINES,
+    quote_line,
 };
 use super::artifacts::ChatArtifact;
 use crate::ui::{Labeled as _, toast};
@@ -56,6 +57,7 @@ pub(super) fn new_artifact_editor(
         save_task: None,
         pending_sync_editor: None,
         pending_sync_save_path: None,
+        pending_sync_comment: None,
         suppress_editor_sync: false,
         focus_comment_pending: false,
         focus_save_pending: false,
@@ -241,6 +243,12 @@ impl AgentRightPane {
         line: usize,
         cx: &mut Context<Self>,
     ) {
+        let editor = &self.artifact_editor;
+        let mut key = editor.active_key.iter();
+        if !key.any(|key| editor.drafts.contains_key(key)) {
+            toast(&self.state, DRAFT_CAP_ERR, true, cx);
+            return;
+        }
         let target = (side, line);
         self.artifact_editor.commenting_target =
             if self.artifact_editor.commenting_target == Some(target) {

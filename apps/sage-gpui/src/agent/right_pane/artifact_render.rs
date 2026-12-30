@@ -208,8 +208,7 @@ fn with_selection_layer(
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
     let notes = &pane.artifact_annotations;
-    let chat_id = pane.state.read(cx).active_chat_id.as_deref().unwrap_or("");
-    let composer = notes.active_composer_for(chat_id, &sel.id);
+    let composer = pane.comment_box(&sel.id, cx);
     let selection = pane.artifact_editor.active_selection.as_ref();
     let popover = selection
         .filter(|cap| {

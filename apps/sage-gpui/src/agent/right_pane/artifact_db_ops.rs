@@ -79,6 +79,7 @@ impl AgentRightPane {
         {
             self.drop_html_live_capturing_thumb(cx);
         }
+        self.stop_hidden_dictation(cx);
         if was_open && !open && self.focus.contains_focused(window, cx) {
             state.update(cx, |state, cx| {
                 state.request_composer_focus();
