@@ -99,8 +99,16 @@ impl WorkbenchState {
         chat_id: String,
         cx: &mut Context<Self>,
     ) -> bool {
-        let host = self.host_id_for_chat(&chat_id);
-        self.open_chat_of_host(host, project_id, chat_id, cx)
+        let (host, project) = self.thread_of_chat(&chat_id).map_or_else(
+            || (self.host_id_for_chat(&chat_id), project_id.to_owned()),
+            |row| {
+                (
+                    row.host_id_for_chat(&chat_id),
+                    row.project_id_for_chat(&chat_id).to_owned(),
+                )
+            },
+        );
+        self.open_chat_of_host(host, &project, chat_id, cx)
     }
 
     pub fn open_chat_of_host(

@@ -511,13 +511,14 @@ fn threads_lists_every_chat_and_keeps_its_place_after_agent(cx: &mut TestAppCont
 }
 
 #[gpui::test]
-fn threads_shows_subagents_and_moves_done_threads_away(cx: &mut TestAppContext) {
+fn threads_shows_side_threads_not_subagents_and_moves_done_threads_away(cx: &mut TestAppContext) {
     let mut bench = open_bench(cx);
     let project_id = bench.project_id.clone();
     let [below, parent, agent] = [(); 3].map(|()| bench.rt.create_chat(&project_id).unwrap());
+    let side = bench.rt.create_side_thread(&project_id, &parent).unwrap();
     {
         let conn = bench.rt.engine().database().write_connection().unwrap();
-        for (at, chat) in [(1, &below), (2, &parent)] {
+        for (at, chat) in [(1, &below), (2, &parent), (3, &side)] {
             conn.execute(
                 "UPDATE chats SET title='Thread '||?1,updated_at=?1 WHERE id=?2",
                 (at, chat),
@@ -528,15 +529,24 @@ fn threads_shows_subagents_and_moves_done_threads_away(cx: &mut TestAppContext) 
             "INSERT INTO delegated_subthreads(child_chat_id,project_id,parent_chat_id,
                root_chat_id,depth,lifecycle,created_at,updated_at)
              VALUES(?1,?2,?3,?3,1,'completed',1,1)",
-            [&agent, &project_id, &parent],
+            [&agent, &project_id, &below],
         )
         .unwrap();
     }
     bench.chat_changed(&project_id, &parent);
+    bench.chat_changed(&project_id, &below);
     bench.open_threads();
+    assert!(
+        !bench.shows(&format!("thread-expand-{below}")),
+        "delegated subagents must not surface on Surface -> Threads"
+    );
+    assert!(bench.shows(&format!("thread-host-{parent}")));
+    assert_eq!(bench.row_top(&side), None);
     assert_eq!(bench.row_top(&agent), None);
     bench.click_on_thread(&parent, "thread-expand");
-    assert!(bench.row_top(&agent).is_some());
+    assert!(bench.row_top(&side).is_some());
+    assert!(bench.shows(&format!("side-thread-host-{side}")));
+    assert_eq!(bench.row_top(&agent), None);
 
     bench.click_on_thread(&below, "surface-done");
     assert_eq!(bench.row_top(&below), None);
@@ -549,13 +559,13 @@ fn threads_shows_subagents_and_moves_done_threads_away(cx: &mut TestAppContext) 
     assert_eq!(bench.row_top(&below), None);
     bench.click("threads-filter-all");
     assert!(bench.row_top(&below).is_some());
-    assert!(bench.row_top(&agent).is_some());
+    assert!(bench.row_top(&side).is_some());
 
-    bench.click(format!("thread-row-{agent}").leak());
+    bench.click(format!("thread-row-{side}").leak());
     let place = bench.place().0;
     assert_eq!(place, WorkbenchWindowMode::Agent);
     let active = bench.read(|s| s.active_chat_id.clone());
-    assert_eq!(active.as_deref(), Some(&*parent));
+    assert_eq!(active.as_deref(), Some(&*side));
 }
 
 #[gpui::test]

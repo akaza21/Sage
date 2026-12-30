@@ -56,6 +56,13 @@ impl HostFilter {
         }
     }
 
+    pub(super) fn shows_row(&self, row: &crate::state::ThreadRow) -> bool {
+        match self {
+            Self::All => true,
+            Self::Host(target) => row.has_host(*target),
+        }
+    }
+
     pub(super) fn is_offered(self, state: &WorkbenchState) -> bool {
         !state.hosts.records.is_empty() || self != Self::All
     }

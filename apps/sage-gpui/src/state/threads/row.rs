@@ -25,7 +25,11 @@ pub struct ThreadRow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideChat {
     pub chat_id: String,
+    pub project_id: String,
+    pub host_id: HostId,
+    pub offline_cached: bool,
     pub title: String,
+    pub updated_at: i64,
     pub work: ChatWork,
 }
 
@@ -67,6 +71,30 @@ fn member_chat_id(member: &ThreadMember) -> String {
 }
 
 impl ThreadRow {
+    pub fn host_id_for_chat(&self, chat_id: &str) -> HostId {
+        self.side_chats
+            .iter()
+            .find(|side| {
+                side.chat_id == chat_id || side.work.chat_ids.iter().any(|id| id == chat_id)
+            })
+            .map_or(self.host_id, |side| side.host_id)
+    }
+
+    pub fn project_id_for_chat(&self, chat_id: &str) -> &str {
+        self.side_chats
+            .iter()
+            .find(|side| {
+                side.chat_id == chat_id || side.work.chat_ids.iter().any(|id| id == chat_id)
+            })
+            .map_or(self.thread.project_id.as_str(), |side| {
+                side.project_id.as_str()
+            })
+    }
+
+    pub fn has_host(&self, host_id: HostId) -> bool {
+        self.host_id == host_id || self.side_chats.iter().any(|side| side.host_id == host_id)
+    }
+
     pub(crate) fn side_chat_has_run(&self, chat_id: &str) -> bool {
         let mut side_chats = self.side_chats.iter();
         side_chats.any(|side| side.chat_id == chat_id && side.work.rail.is_some())
@@ -96,7 +124,11 @@ impl ThreadRow {
         self.chat_ids.push(chat_id.clone());
         self.side_chats.push(SideChat {
             chat_id,
+            project_id: self.thread.project_id.clone(),
+            host_id: self.host_id,
+            offline_cached: self.offline_cached,
             title,
+            updated_at: self.settled_at,
             work: ChatWork::default(),
         });
     }
@@ -163,10 +195,21 @@ impl ThreadRow {
             chat_ids: members.iter().copied().map(member_chat_id).collect(),
             side_chats: side_chats
                 .into_iter()
-                .map(|member| SideChat {
-                    chat_id: member_chat_id(member),
-                    title: member.status.title.as_str().to_owned(),
-                    work: ChatWork::of_refs(member.status.chat_id.as_str(), members, unread),
+                .map(|member| {
+                    let updated_at = member
+                        .status
+                        .latest_turn
+                        .as_ref()
+                        .map_or(member.created_at, |t| t.terminal_at.unwrap_or(t.updated_at));
+                    SideChat {
+                        chat_id: member_chat_id(member),
+                        project_id: self.thread.project_id.clone(),
+                        host_id: self.host_id,
+                        offline_cached: self.offline_cached,
+                        title: member.status.title.as_str().to_owned(),
+                        updated_at,
+                        work: ChatWork::of_refs(member.status.chat_id.as_str(), members, unread),
+                    }
                 })
                 .collect(),
             rail: thread_rail(members.iter().copied()),

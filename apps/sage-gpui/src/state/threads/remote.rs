@@ -41,7 +41,7 @@ impl WorkbenchState {
     }
 
     pub(in crate::state) fn keep_listed_remote_threads(&mut self, iid: HostInstanceId) {
-        let rows = self.thread_list().rows().iter();
+        let rows = self.thread_list().raw_rows().iter();
         let listed: Vec<_> = rows
             .filter(|row| row.host_id == HostId::Remote(iid))
             .cloned()

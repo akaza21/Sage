@@ -43,6 +43,14 @@ impl WorkbenchState {
         for chat_id in deleted {
             self.purge_chat_ephemeral_state(chat_id, cx);
             self.clear_review_if_chat(chat_id);
+            let _ = self
+                .runtime
+                .settings()
+                .unlink_cross_host_side_thread(chat_id);
+            self.async_refresh
+                .threads
+                .list
+                .unlink_cross_host_chat(chat_id);
         }
         self.undo_archive
             .take_if(|undo| deleted.contains(&undo.chat_id));

@@ -264,6 +264,7 @@ impl WorkbenchState {
         let p = hosts::InitialPrefs::load(&runtime);
         let mut this = Self {
             hosts: HostRegistryState::load(&runtime),
+            async_refresh: async_refresh::AsyncRefreshState::default(),
             surface_prefs: p.surface_prefs,
             transcript_display: p.transcript_display,
             editor_settings: p.editor_settings,
@@ -394,7 +395,6 @@ impl WorkbenchState {
             annotation_voice: AnnotationVoiceState::default(),
             toasts: Vec::new(),
             message_list: MessageList::default(),
-            async_refresh: async_refresh::AsyncRefreshState::default(),
             harness_signed_in_at: HashMap::new(),
             composer_focus_seq: 0,
             focused_composer_handle: None,

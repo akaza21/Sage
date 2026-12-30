@@ -23,7 +23,7 @@ mod toast;
 pub use cached_view::cached_unless_screen_reader;
 pub use can_disable::{CanDisable, ReadAsDisabled};
 pub use computer_status::{
-    ComputerStatus, REMOTE_COMPUTER_ICON, SavedComputer, host_icon_for, saved_computers,
+    ComputerStatus, REMOTE_COMPUTER_ICON, SavedComputer, host_chip, host_icon_for, saved_computers,
     system_name,
 };
 pub use context_menu::{ContextMenu, ContextMenuItem};
