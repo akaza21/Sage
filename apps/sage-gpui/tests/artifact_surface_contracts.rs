@@ -1443,7 +1443,7 @@ fn image_viewer_handles_menus_spatial_comments_workspace_reload_and_drop(cx: &mu
     let saved = ProjectWithChat::new();
     let logo_png = solid_png(240, 160);
     let manifest =
-        sage_db::artifacts::ArtifactStore::open_in_directory(saved.folder.join("profile"))
+        sage_db::artifacts::ArtifactStore::open_in_directory(&saved.folder.join("profile"))
             .unwrap()
             .store_media_blob(&logo_png, Some("png"))
             .unwrap();
