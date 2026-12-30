@@ -12,6 +12,7 @@ use sage_core::artifacts::{
 };
 
 pub(super) const MAX_SEARCH_ARTIFACTS: usize = 50;
+const MAX_SEARCH_SCAN_ROWS: i64 = 500;
 
 fn map_summary_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ArtifactSummary> {
     let kind_str: String = row.get(5)?;
@@ -44,50 +45,54 @@ fn map_summary_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ArtifactSummary>
     })
 }
 
-fn escape_like(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for ch in value.chars() {
-        if matches!(ch, '\\' | '%' | '_') {
-            out.push('\\');
-        }
-        out.push(ch);
-    }
-    out
-}
-
 pub(super) fn search_artifacts(
     connection: &Connection,
     query: &str,
     limit: usize,
 ) -> AppResult<Vec<ArtifactSummary>> {
-    let cap = limit.clamp(1, MAX_SEARCH_ARTIFACTS) as i64;
+    let cap = limit.clamp(1, MAX_SEARCH_ARTIFACTS);
     let needle = query.trim().to_lowercase();
     if needle.is_empty() {
-        connection.rows(
+        return connection.rows(
             "SELECT id, project_id, chat_id, turn_id, title, kind, language, summary, actionable, version, created_at, updated_at
              FROM chat_artifacts
              ORDER BY updated_at DESC, rowid DESC
              LIMIT ?1",
-            params![cap],
+            params![cap as i64],
             map_summary_row,
-        )
-    } else {
-        let pattern = format!("%{}%", escape_like(&needle));
-        connection.rows(
-            "SELECT id, project_id, chat_id, turn_id, title, kind, language, summary, actionable, version, created_at, updated_at
-             FROM chat_artifacts
-             WHERE lower(title) LIKE ?1 ESCAPE '\\'
-                OR lower(kind) LIKE ?1 ESCAPE '\\'
-                OR lower(summary) LIKE ?1 ESCAPE '\\'
-                OR lower(id) LIKE ?1 ESCAPE '\\'
-                OR lower(coalesce(language, '')) LIKE ?1 ESCAPE '\\'
-             ORDER BY CASE WHEN lower(title) LIKE ?1 ESCAPE '\\' THEN 0 ELSE 1 END,
-                      updated_at DESC, rowid DESC
-             LIMIT ?2",
-            params![pattern, cap],
-            map_summary_row,
-        )
+        );
     }
+    let rows = connection.rows(
+        "SELECT id, project_id, chat_id, turn_id, title, kind, language, summary, actionable, version, created_at, updated_at
+         FROM chat_artifacts
+         ORDER BY updated_at DESC, rowid DESC
+         LIMIT ?1",
+        params![MAX_SEARCH_SCAN_ROWS],
+        map_summary_row,
+    )?;
+    let mut matches: Vec<(bool, ArtifactSummary)> = rows
+        .into_iter()
+        .filter_map(|item| {
+            let title_hit = item.title.to_lowercase().contains(&needle);
+            let other_hit = title_hit
+                || item.kind.as_str().contains(&needle)
+                || item.summary.to_lowercase().contains(&needle)
+                || item.id.to_lowercase().contains(&needle)
+                || item
+                    .language
+                    .as_deref()
+                    .is_some_and(|lang| lang.to_lowercase().contains(&needle));
+            other_hit.then_some((title_hit, item))
+        })
+        .collect();
+    matches.sort_by(|(a_title, a), (b_title, b)| {
+        b_title
+            .cmp(a_title)
+            .then_with(|| b.updated_at.cmp(&a.updated_at))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    matches.truncate(cap);
+    Ok(matches.into_iter().map(|(_, item)| item).collect())
 }
 
 pub(super) fn list_artifacts(

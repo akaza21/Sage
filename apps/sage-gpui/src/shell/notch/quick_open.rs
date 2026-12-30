@@ -1,3 +1,4 @@
+mod artifacts;
 mod branches;
 mod entries;
 mod file_options;
@@ -61,6 +62,9 @@ pub(super) struct QuickOpen {
     scope: SearchScope,
     artifacts: Vec<ArtifactSearchHit>,
     artifacts_loaded_for: Option<String>,
+    artifacts_pending: usize,
+    artifact_control: SearchControl,
+    artifact_tasks: Vec<Task<()>>,
     rails: Rails,
     task: Option<Task<()>>,
     enter_when_found: Option<bool>,
@@ -68,7 +72,7 @@ pub(super) struct QuickOpen {
     recent_commands: VecDeque<&'static str>,
     cached_symbols: Option<(String, Arc<[DocumentSymbol]>)>,
     pub(super) width: f32,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl QuickOpen {
@@ -79,8 +83,10 @@ impl QuickOpen {
         cx: &mut Context<Self>,
     ) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(SEARCH_HINT));
+        let tab_sub = Self::intercept_scope_tab(artifacts::tab_focus_of(&input, cx), window, cx);
         let subscriptions =
             [
+                tab_sub,
                 cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
                     match event {
                         InputEvent::PressEnter { secondary, .. } => {
@@ -119,6 +125,9 @@ impl QuickOpen {
             scope: SearchScope::default(),
             artifacts: Vec::new(),
             artifacts_loaded_for: None,
+            artifacts_pending: 0,
+            artifact_control: SearchControl::default(),
+            artifact_tasks: Vec::new(),
             rails: Rails::new(),
             task: None,
             enter_when_found: None,
@@ -146,6 +155,7 @@ impl QuickOpen {
         self.scope = SearchScope::All;
         self.artifacts.clear();
         self.artifacts_loaded_for = None;
+        self.cancel_artifact_search();
         self.rails.clear();
         self.branches = BranchList::default();
         self.retype(prefix_of(overlay), window, cx);
@@ -169,6 +179,7 @@ impl QuickOpen {
     pub(super) fn close(&mut self) {
         self.task = None;
         self.text_search.cancel();
+        self.cancel_artifact_search();
         self.enter_when_found = None;
     }
 

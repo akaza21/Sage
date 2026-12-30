@@ -12,8 +12,7 @@ use sage_workspace::search::SearchControl;
 use super::QuickOpen;
 use super::entries::{Entry, Rails};
 use super::scope::{
-    SearchScope, artifact_entries, artifact_search_context, project_entries, render_scope_chips,
-    result_key, search_artifacts_across_hosts,
+    SearchScope, artifact_entries, project_entries, render_scope_chips, result_key,
 };
 use crate::shell::chat_search::search_chats_for_host;
 use crate::shell::chat_search_text::{highlighted_text, render_chat_search_loading};
@@ -39,25 +38,11 @@ impl QuickOpen {
         self.searches_threads() == (overlay == ActiveOverlay::ChatSearch)
     }
 
-    pub(super) fn set_scope(&mut self, scope: SearchScope, cx: &mut Context<Self>) {
-        if self.scope == scope {
-            return;
-        }
-        self.scope = scope;
-        self.list_found(cx);
-        if matches!(scope, SearchScope::All | SearchScope::Artifacts)
-            && self.artifacts_loaded_for.as_deref() != Some(self.chats.query.as_str())
-        {
-            self.find_threads(self.chats.query.clone(), cx);
-        }
-    }
-
     pub(super) fn find_threads(&mut self, query: String, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
         let runtime = state.runtime.clone();
         let host_id = state.active_host_id();
         let projects: Vec<_> = state.all_chat_containers().cloned().collect();
-        let artifact_ctx = artifact_search_context(state);
         self.chats.begin(state, query.clone());
         let search_artifacts = matches!(self.scope, SearchScope::All | SearchScope::Artifacts);
         let mut rounds = if self.chats.is_pending {
@@ -69,29 +54,15 @@ impl QuickOpen {
             self.artifacts.clear();
             self.artifacts_loaded_for = None;
         }
+        let need_artifacts =
+            search_artifacts && self.artifacts_loaded_for.as_deref() != Some(query.as_str());
+        if need_artifacts {
+            self.start_artifact_search(query.clone(), cx);
+        }
         self.list_found(cx);
         let control = SearchControl::default();
         self.text_search = control.clone();
-        let artifact_query = query.clone();
-        let need_artifacts =
-            search_artifacts && self.artifacts_loaded_for.as_deref() != Some(query.as_str());
         self.task = Some(cx.spawn(async move |this, cx| {
-            if need_artifacts {
-                let (runtime, control) = (runtime.clone(), control.clone());
-                let found = cx
-                    .background_spawn(async move {
-                        search_artifacts_across_hosts(&runtime, &artifact_ctx, &artifact_query)
-                    })
-                    .await;
-                if control.is_cancelled() {
-                    return;
-                }
-                let _ = this.update(cx, |this, cx| {
-                    this.artifacts = found;
-                    this.artifacts_loaded_for = Some(query.clone());
-                    this.list_found(cx);
-                });
-            }
             loop {
                 if rounds > 0 {
                     let (runtime, control) = (runtime.clone(), control.clone());
@@ -260,7 +231,7 @@ impl QuickOpen {
         let kept = before.get(self.picked).and_then(result_key);
         let place = match kept.filter(|_| self.picked > 0) {
             Some(kept) => (self.entries.iter())
-                .position(|entry| result_key(entry) == Some(kept))
+                .position(|entry| result_key(entry).as_ref() == Some(&kept))
                 .unwrap_or(0),
             None => self.picked.min(self.entries.len().saturating_sub(1)),
         };
@@ -355,11 +326,15 @@ impl QuickOpen {
                 .text_color(palette.text_muted)
                 .child(div().truncate().child(text))
         };
-        let pending = self.chats.is_pending
+        let chats_pending = self.chats.is_pending
             && matches!(
                 self.scope,
                 SearchScope::All | SearchScope::Threads | SearchScope::Messages
             );
+        let artifacts_loading = matches!(self.scope, SearchScope::All | SearchScope::Artifacts)
+            && (self.artifacts_pending > 0
+                || self.artifacts_loaded_for.as_deref() != Some(self.chats.query.as_str()));
+        let pending = chats_pending || artifacts_loading;
         let partial = self.chats.searched != SearchedTexts::All
             && !pending
             && matches!(

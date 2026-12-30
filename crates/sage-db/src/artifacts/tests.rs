@@ -270,8 +270,9 @@ fn every_old_schema_upgrades_once_with_its_rows_and_takes_every_kind() {
 }
 
 #[test]
-fn search_artifacts_matches_fields_escapes_wildcards_and_bounds_results() {
-    let store = ArtifactStore::open_in_memory().unwrap();
+fn search_artifacts_matches_fields_unicode_and_follows_chat_move() {
+    let root = TestTempDir::new("sage-artifacts-search-move");
+    let store = ArtifactStore::open_in_directory(&root).unwrap();
     for (id, title, kind, language, summary, now_ms) in [
         (
             "auth-flow",
@@ -283,7 +284,7 @@ fn search_artifacts_matches_fields_escapes_wildcards_and_bounds_results() {
         ),
         (
             "q4-kpi",
-            "Q4 metrics",
+            "École metrics",
             ArtifactKind::Widget,
             None,
             "Revenue 100% view",
@@ -334,5 +335,21 @@ fn search_artifacts_matches_fields_escapes_wildcards_and_bounds_results() {
             .map(|a| a.id.as_str())
             .collect::<Vec<_>>(),
         vec!["q4-kpi"]
+    );
+    let by_unicode = store.search_artifacts("École", 10).unwrap();
+    assert_eq!(
+        by_unicode.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
+        vec!["q4-kpi"]
+    );
+    let moved = store.move_chat("p1", "p2", "c1").unwrap();
+    assert_eq!(moved, 3);
+    assert!(store.list_artifacts("p1", "c1").unwrap().is_empty());
+    assert_eq!(store.list_artifacts("p2", "c1").unwrap().len(), 3);
+    assert!(
+        root.join("artifacts")
+            .join("p2")
+            .join("c1")
+            .join("q4-kpi.json")
+            .exists()
     );
 }

@@ -219,6 +219,16 @@ impl Database {
     fn lock_connection(&self) -> std::sync::MutexGuard<'_, Connection> {
         lock(&self.connection)
     }
+
+    pub fn chat_exists(&self, project_id: &str, chat_id: &str) -> bool {
+        self.lock_connection()
+            .query_row(
+                "SELECT 1 FROM chats WHERE project_id = ?1 AND id = ?2 LIMIT 1",
+                rusqlite::params![project_id, chat_id],
+                |_| Ok(()),
+            )
+            .is_ok()
+    }
 }
 
 #[cfg(any(test, feature = "store-sql", feature = "test-support"))]

@@ -2026,33 +2026,73 @@ fn the_inbox_stays_closed_behind_a_dialog(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn search_filters_artifacts_and_opens_the_chosen_one_in_its_chat(cx: &mut TestAppContext) {
-    let mut bench = open_seeded(cx, SurfacePage::Now, |rt, project, chats| {
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        sage_gpui::shell::register_keybindings(cx);
+    });
+    let (_folder, rt, project) = open_project();
+    let chats = [(); 2].map(|()| rt.create_chat(&project).unwrap());
+    for (chat, id, title) in [
+        (&chats[0], "gone-plan", "Gone Plan"),
+        (&chats[1], "launch-plan", "Launch Plan"),
+    ] {
         rt.upsert_chat_artifact(&sage_core::artifacts::CreateArtifactInput {
-            id: "launch-plan".into(),
-            project_id: project.to_owned(),
-            chat_id: chats[1].clone(),
+            id: id.into(),
+            project_id: project.clone(),
+            chat_id: chat.clone(),
             turn_id: None,
-            title: "Launch Plan".into(),
+            title: title.into(),
             kind: sage_core::artifacts::ArtifactKind::Markdown,
             language: None,
-            content: "# Launch".into(),
+            content: "# Plan".into(),
             summary: "Rollout checklist".into(),
             actionable: true,
             now_ms: 500,
         })
         .unwrap();
+    }
+    rt.archive_chat(&project, &chats[0]).unwrap();
+    rt.delete_archived_chat(&project, &chats[0]).unwrap();
+    let found = rt
+        .search_artifacts_for_host(sage_host_protocol::id::HostId::Local, "", 10)
+        .unwrap();
+    assert_eq!(
+        found.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
+        vec!["launch-plan"]
+    );
+
+    let state = cx.new(|cx| {
+        let mut s = WorkbenchState::new(rt.clone());
+        s.open_surface_page(SurfacePage::Now, cx);
+        s
     });
-    bench.press(label("cmd-k", "ctrl-k"));
-    bench.play(SETTLED);
-    bench.click("quick-open-scope-artifacts");
-    bench.play(Duration::from_millis(200));
-    assert!(bench.vcx.debug_bounds("quick-open-0").is_some());
-    bench.click("quick-open-0");
-    bench.play(SETTLED);
-    bench.state.read_with(bench.vcx, |s, _| {
+    let view_state = state.clone();
+    let (_, vcx) = cx.add_window_view(move |w, cx| {
+        let view = cx.new(|cx| WorkbenchView::new(view_state, w, cx));
+        gpui_component::Root::new(view, w, cx)
+    });
+    vcx.simulate_resize(size(px(1440.0), px(900.0)));
+    vcx.executor().advance_clock(Duration::from_millis(100));
+    vcx.run_until_parked();
+
+    vcx.simulate_keystrokes(label("cmd-k", "ctrl-k"));
+    vcx.executor().advance_clock(SETTLED);
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("tab tab shift-tab tab");
+    vcx.executor().advance_clock(Duration::from_millis(200));
+    vcx.run_until_parked();
+    let first = vcx
+        .debug_bounds("quick-open-0")
+        .expect("artifact row shown after Tab to Artifacts");
+    assert!(vcx.debug_bounds("quick-open-1").is_none());
+    vcx.simulate_click(first.center(), Modifiers::none());
+    vcx.executor().advance_clock(SETTLED);
+    vcx.run_until_parked();
+    state.read_with(vcx, |s, _| {
         assert_eq!(s.overlay, None);
         assert_eq!(s.window_mode, sage_domain::chat::WorkbenchWindowMode::Agent);
-        assert_eq!(s.active_chat_id.as_deref(), Some(bench.chats[1].as_str()));
+        assert_eq!(s.active_chat_id.as_deref(), Some(chats[1].as_str()));
         assert!(s.right_pane_open);
         assert_eq!(
             s.right_pane_lens,

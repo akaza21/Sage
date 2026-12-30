@@ -71,7 +71,19 @@ impl LocalHostEngine {
     }
 
     pub fn search_artifacts(&self, query: &str, limit: usize) -> AppResult<Vec<ArtifactSummary>> {
-        self.database().artifacts().search_artifacts(query, limit)
+        let cap = limit.clamp(1, 50);
+        let db = self.database();
+        let items = db.artifacts().search_artifacts(query, 50)?;
+        let mut live = Vec::with_capacity(items.len().min(cap));
+        for item in items {
+            if db.chat_exists(&item.project_id, &item.chat_id) {
+                live.push(item);
+                if live.len() >= cap {
+                    break;
+                }
+            }
+        }
+        Ok(live)
     }
 
     pub fn read_artifact_with_versions(

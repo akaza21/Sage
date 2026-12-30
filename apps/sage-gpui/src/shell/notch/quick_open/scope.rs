@@ -19,11 +19,49 @@ use crate::shell::chat_search_text::find_case_insensitive_match_ranges;
 use crate::state::{PendingArtifactFocus, SurfacePage, WorkbenchState};
 use crate::theme::{SagePalette, ui_px};
 
-pub(super) fn result_key(entry: &Entry) -> Option<&str> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum ResultKey {
+    Thread {
+        project: String,
+        chat: String,
+    },
+    Artifact {
+        host_id: HostId,
+        project_id: String,
+        chat_id: String,
+        artifact_id: String,
+    },
+    Project {
+        host_id: HostId,
+        project_id: String,
+    },
+}
+
+pub(super) fn result_key(entry: &Entry) -> Option<ResultKey> {
     match &entry.run {
-        Some(Run::OpenThread { chat, .. }) => Some(chat),
-        Some(Run::OpenArtifact { artifact_id, .. }) => Some(artifact_id),
-        Some(Run::OpenProject { project_id, .. }) => Some(project_id),
+        Some(Run::OpenThread { project, chat }) => Some(ResultKey::Thread {
+            project: project.clone(),
+            chat: chat.clone(),
+        }),
+        Some(Run::OpenArtifact {
+            host_id,
+            project_id,
+            chat_id,
+            artifact_id,
+        }) => Some(ResultKey::Artifact {
+            host_id: *host_id,
+            project_id: project_id.clone(),
+            chat_id: chat_id.clone(),
+            artifact_id: artifact_id.clone(),
+        }),
+        Some(Run::OpenProject {
+            host_id,
+            project_id,
+            ..
+        }) => Some(ResultKey::Project {
+            host_id: *host_id,
+            project_id: project_id.clone(),
+        }),
         _ => None,
     }
 }
@@ -36,7 +74,9 @@ pub(super) fn open_artifact(
     artifact_id: String,
     cx: &mut gpui::Context<WorkbenchState>,
 ) {
-    state.open_chat_of_host(host_id, project_id, chat_id, cx);
+    if !state.open_chat_of_host(host_id, project_id, chat_id, cx) {
+        return;
+    }
     state.sync_overview_db_artifacts_async(cx);
     state.open_artifact_in_right_pane(Some(PendingArtifactFocus::Id(artifact_id)), cx);
 }
@@ -125,8 +165,8 @@ pub(super) struct ArtifactSearchHit {
 }
 
 pub(super) struct ArtifactSearchContext {
-    hosts: Vec<(HostId, String)>,
-    projects: HashMap<(HostId, String), String>,
+    pub(super) hosts: Vec<(HostId, String)>,
+    pub(super) projects: HashMap<(HostId, String), String>,
 }
 
 pub(super) fn artifact_search_context(state: &WorkbenchState) -> ArtifactSearchContext {
@@ -149,32 +189,40 @@ pub(super) fn artifact_search_context(state: &WorkbenchState) -> ArtifactSearchC
     ArtifactSearchContext { hosts, projects }
 }
 
-pub(super) fn search_artifacts_across_hosts(
+pub(super) fn search_artifacts_on_host(
     runtime: &BackendRuntime,
-    ctx: &ArtifactSearchContext,
+    host_id: HostId,
+    host_name: String,
+    projects: &HashMap<(HostId, String), String>,
     query: &str,
 ) -> Vec<ArtifactSearchHit> {
-    let needle = query.trim().to_lowercase();
-    let mut hits = Vec::new();
-    for (host_id, host_name) in &ctx.hosts {
-        let Ok(items) = runtime.search_artifacts_for_host(*host_id, query, ARTIFACT_SEARCH_LIMIT)
-        else {
-            continue;
-        };
-        for summary in items {
-            let project_name = ctx
-                .projects
-                .get(&(*host_id, summary.project_id.clone()))
+    let Ok(items) = runtime.search_artifacts_for_host(host_id, query, ARTIFACT_SEARCH_LIMIT) else {
+        return Vec::new();
+    };
+    items
+        .into_iter()
+        .map(|summary| {
+            let project_name = projects
+                .get(&(host_id, summary.project_id.clone()))
                 .cloned()
                 .unwrap_or_else(|| "No project".to_owned());
-            hits.push(ArtifactSearchHit {
-                host_id: *host_id,
+            ArtifactSearchHit {
+                host_id,
                 host_name: host_name.clone(),
                 project_name,
                 summary,
-            });
-        }
-    }
+            }
+        })
+        .collect()
+}
+
+pub(super) fn merge_artifact_hits(
+    hits: &mut Vec<ArtifactSearchHit>,
+    incoming: Vec<ArtifactSearchHit>,
+    query: &str,
+) {
+    let needle = query.trim().to_lowercase();
+    hits.extend(incoming);
     hits.sort_by(|a, b| {
         let a_title = !needle.is_empty() && a.summary.title.to_lowercase().contains(&needle);
         let b_title = !needle.is_empty() && b.summary.title.to_lowercase().contains(&needle);
@@ -182,9 +230,15 @@ pub(super) fn search_artifacts_across_hosts(
             .cmp(&a_title)
             .then_with(|| b.summary.updated_at.cmp(&a.summary.updated_at))
             .then_with(|| a.summary.id.cmp(&b.summary.id))
+            .then_with(|| a.summary.chat_id.cmp(&b.summary.chat_id))
+    });
+    hits.dedup_by(|a, b| {
+        a.host_id == b.host_id
+            && a.summary.project_id == b.summary.project_id
+            && a.summary.chat_id == b.summary.chat_id
+            && a.summary.id == b.summary.id
     });
     hits.truncate(ARTIFACT_SEARCH_LIMIT);
-    hits
 }
 
 pub(super) fn artifact_entries(

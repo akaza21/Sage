@@ -1,7 +1,7 @@
 use gpui::{
     AnyElement, ClickEvent, Context, Div, ElementId, InteractiveElement as _, IntoElement,
-    KeyDownEvent, ParentElement as _, Render, Role, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    ParentElement as _, Render, Role, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{Input, MoveDown, MoveUp};
 use gpui_component::scroll::Scrollbar;
@@ -29,17 +29,6 @@ impl QuickOpen {
             .gap(px(8.0))
             .capture_action(cx.listener(|this, _: &MoveUp, _, cx| this.move_pick(false, cx)))
             .capture_action(cx.listener(|this, _: &MoveDown, _, cx| this.move_pick(true, cx)))
-            .when(threads, |field| {
-                field.capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                    let mods = &event.keystroke.modifiers;
-                    if event.keystroke.key == "tab" && !mods.control && !mods.platform && !mods.alt
-                    {
-                        let next = this.scope.cycle(!mods.shift);
-                        this.set_scope(next, cx);
-                        cx.stop_propagation();
-                    }
-                }))
-            })
             .when(self.title().is_none(), |field| {
                 field.child(tinted_icon(
                     IconName::Search,

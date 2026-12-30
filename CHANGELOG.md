@@ -10,12 +10,6 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Global `Ctrl+K` Search now filters by `All`, `Threads`, `Artifacts`, `Projects`, and `Messages` (click a filter or press `Tab` / `Shift+Tab`), searches saved artifacts across local and connected computers by title, kind, language, and summary, and opens any selected artifact directly in its chat's right pane.
-
-### Changed
-
-- Removed the artificial per-project and global terminal limits so you can open as many terminals as you need while tab strips scroll cleanly.
-- Rounded the hover highlight on Surface > Now thread rows with balanced padding and inset dividers in Dark and Light themes.
-
 - Surface > Threads now lists threads and their side threads with a Host column across all tabs and Board view, while subagents stay inside Agent mode. Expanding a thread groups the parent and its side threads in one card, and clicking a side thread opens it directly in Agent mode. Side threads can also be started on another connected computer from the thread's sidebar, keeping each side thread's own host and status under the parent thread.
 - Artifacts across Claude Code, Codex, Pi, and ACP share one schema with stable `artifact_id` slugs, multi-hunk `sage_patch_artifact` edits (`edits: [{find, replace}]`), and up to 200 immutable versions; saved artifacts record their originating turn for `Jump to message`, and revision/annotation feedback on saved artifacts instructs in-place updates.
 - The Agent right pane shows a horizontal multi-tab artifact switcher with kind icons, version pills, and live writing badges beside the grouped explorer, opens wide diagrams at a readable stage height while preserving user zoom across version and theme switches, and keeps Overview's `Artifacts` section synchronized in real time with kind icons, versions, live state, and unresolved note counts.
@@ -118,6 +112,8 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Removed the artificial per-project and global terminal limits so you can open as many terminals as you need while tab strips scroll cleanly.
+- Rounded the hover highlight on Surface > Now thread rows with balanced padding and inset dividers in Dark and Light themes.
 - A chat on a remote host sends only what changed: a 20-second answer in a chat of 20 turns took 47 KB instead of 6.4 MB. SSH connections are compressed.
 - Sage has a new icon, a silver folded S on black, in the taskbar, the tray, the title bar, and wherever the app shows its own mark.
 - Overview is now the lower half of Agent's left sidebar, open by default, instead of a panel behind a button in the title bar. Drag the line above it to share the height; a click on its heading or `Ctrl+Alt+O` folds it. It stays visible beside the right pane, and shows the usage left of every provider the thread uses and how much context the open chat has used.

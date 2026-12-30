@@ -196,6 +196,28 @@ impl ArtifactStore {
         Ok(deleted)
     }
 
+    pub fn move_chat(
+        &self,
+        source_project_id: &str,
+        target_project_id: &str,
+        chat_id: &str,
+    ) -> AppResult<usize> {
+        let mut connection = self.lock()?;
+        let moved = queries::move_chat(
+            &mut connection,
+            source_project_id,
+            target_project_id,
+            chat_id,
+        )?;
+        drop(connection);
+        if moved > 0
+            && let Some(root) = &self.files_root
+        {
+            schema::move_chat_mirror_dir(root, source_project_id, target_project_id, chat_id)?;
+        }
+        Ok(moved)
+    }
+
     fn lock(&self) -> AppResult<MutexGuard<'_, Connection>> {
         self.connection
             .lock()

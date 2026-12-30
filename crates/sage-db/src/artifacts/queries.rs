@@ -252,3 +252,41 @@ pub(super) fn purge_chat(
         params![project_id, chat_id],
     )
 }
+
+pub(super) fn move_chat(
+    connection: &mut Connection,
+    source_project_id: &str,
+    target_project_id: &str,
+    chat_id: &str,
+) -> AppResult<usize> {
+    validate_path_segment("project_id", source_project_id, MAX_SEGMENT_BYTES)?;
+    validate_path_segment("project_id", target_project_id, MAX_SEGMENT_BYTES)?;
+    validate_path_segment("chat_id", chat_id, MAX_SEGMENT_BYTES)?;
+    if source_project_id == target_project_id {
+        return Ok(0);
+    }
+    connection.script("PRAGMA foreign_keys = OFF;")?;
+    let step = (|| -> AppResult<usize> {
+        let tx = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .db()?;
+        let moved = tx.run(
+            "UPDATE chat_artifacts SET project_id = ?2 WHERE project_id = ?1 AND chat_id = ?3",
+            params![source_project_id, target_project_id, chat_id],
+        )?;
+        if moved > 0 {
+            tx.run(
+                "UPDATE artifact_versions SET project_id = ?2 WHERE project_id = ?1 AND chat_id = ?3",
+                params![source_project_id, target_project_id, chat_id],
+            )?;
+            tx.run(
+                "UPDATE artifact_annotations SET project_id = ?2 WHERE project_id = ?1 AND chat_id = ?3",
+                params![source_project_id, target_project_id, chat_id],
+            )?;
+        }
+        tx.commit().db()?;
+        Ok(moved)
+    })();
+    let _ = connection.script("PRAGMA foreign_keys = ON;");
+    step
+}
