@@ -341,19 +341,39 @@ fn inline_cards_extract_bounded_visual_previews_across_artifact_kinds() {
         extract_artifact_preview("Mermaid", None, "flowchart LR\nA[Data] --> B[Chart]"),
         Some(ArtifactCardPreview::Diagram { is_svg: false, .. })
     ));
+    let media_manifest = r#"{"sageMedia":1,"source":"blob","sha256":"abc","mime":"audio/wav"}"#;
+    assert_eq!(
+        extract_artifact_preview("Audio", None, media_manifest),
+        None
+    );
+    assert_eq!(
+        extract_artifact_preview("Video", None, media_manifest),
+        None
+    );
 
     let v1_json = r#"{"title":"Rev","root":{"type":"kpi","label":"ARR","value":"$1.0M"}}"#;
     let v5_json = r#"{"title":"Rev","root":{"type":"kpi","label":"ARR","value":"$5.0M"}}"#;
     let saved = ProjectWithChat::new();
-    let page = saved.runtime.load_chat_page(&saved.project.id, &saved.chat);
+    let page = saved
+        .runtime
+        .load_chat_page(&saved.project.id, &saved.chat)
+        .unwrap();
     let input = serde_json::json!({"id":"rev","title":"Rev","kind":"widget","content":v1_json});
     let output = r#"{"id":"rev","title":"Rev","kind":"widget","version":1}"#;
     let item = call(mcp("sage_create_artifact"), &input.to_string(), output);
+    let old_html = call(
+        mcp("sage_patch_artifact"),
+        r#"{"id":"page","edits":[]}"#,
+        r#"{"id":"page","title":"Page","kind":"html","version":1}"#,
+    );
     let t = turn(
-        &page.unwrap(),
+        &page,
         1,
         TurnState::Completed,
-        vec![(Some(ToolState::Completed), item)],
+        vec![
+            (Some(ToolState::Completed), item),
+            (Some(ToolState::Completed), old_html),
+        ],
     );
     let mut catalog = std::collections::HashMap::new();
     catalog.insert(
@@ -367,6 +387,22 @@ fn inline_cards_extract_bounded_visual_previews_across_artifact_kinds() {
             html_content_hash: None,
             preview: extract_artifact_preview("Widget", None, v5_json).map(Arc::new),
         },
+    );
+    catalog.insert(
+        "page".to_owned(),
+        ArtifactCardMeta {
+            id: "page".into(),
+            title: "Page".into(),
+            kind: "HTML",
+            language: None,
+            version: Some(5),
+            html_content_hash: Some(99),
+            preview: None,
+        },
+    );
+    assert_eq!(
+        extract_artifact_card_model(&t.items.as_slice()[1], &catalog).and_then(|c| c.content_hash),
+        None
     );
     let card = extract_artifact_card_model(&t.items.as_slice()[0], &catalog).unwrap();
     match card.preview.as_deref() {

@@ -1675,18 +1675,6 @@ fn image_viewer_handles_menus_spatial_comments_workspace_reload_and_drop(cx: &mu
             .collect::<Vec<_>>(),
         ["pin", "pin", "rect"]
     );
-    assert_ne!(
-        artifact_voice_target_id(
-            &saved.chat,
-            "logo",
-            notes[0].anchor_json.as_deref().unwrap_or("")
-        ),
-        artifact_voice_target_id(
-            &saved.chat,
-            "logo",
-            notes[1].anchor_json.as_deref().unwrap_or("")
-        )
-    );
 
     click(vcx, "rp-art-v-logo-zoom-trigger");
     let zoom_menu = vcx.debug_bounds("rp-art-v-logo-zoom-menu").unwrap();

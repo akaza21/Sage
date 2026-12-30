@@ -88,7 +88,7 @@ pub(super) fn extract_artifact_preview_with_truncation(
             .then(|| ArtifactCardPreview::Image {
                 data_url: trimmed.to_owned(),
             }),
-        "HTML" => None,
+        "HTML" | "Audio" | "Video" => None,
         "Code" => extract_code_preview(trimmed, language, truncated_input),
         _ => extract_markdown_preview(trimmed, truncated_input),
     }

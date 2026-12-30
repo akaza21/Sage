@@ -291,12 +291,11 @@ pub fn extract_artifact_card_model(
         status,
         ArtifactCardStatus::Failed | ArtifactCardStatus::Stopped
     );
-    let saved_preview = saved
-        .filter(|s| match (output.version, s.version) {
-            (Some(call_v), Some(saved_v)) => call_v == saved_v,
-            (None, _) | (_, None) => true,
-        })
-        .and_then(|s| s.preview.clone());
+    let saved_at_version = saved.filter(|s| match (output.version, s.version) {
+        (Some(call_v), Some(saved_v)) => call_v == saved_v,
+        (None, _) | (_, None) => true,
+    });
+    let saved_preview = saved_at_version.and_then(|s| s.preview.clone());
     let from_call = (!input.content_truncated)
         .then_some(input.content.as_deref())
         .flatten()
@@ -321,7 +320,7 @@ pub fn extract_artifact_card_model(
                 .as_deref()
                 .filter(|_| !input.content_truncated)
                 .map(hash_artifact_text)
-                .or_else(|| saved.and_then(|s| s.html_content_hash))
+                .or_else(|| saved_at_version.and_then(|s| s.html_content_hash))
         })
         .flatten();
     Some(ArtifactCardModel {
