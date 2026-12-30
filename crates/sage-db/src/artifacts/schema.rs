@@ -58,6 +58,8 @@ CREATE TABLE IF NOT EXISTS artifact_annotations (
     version INTEGER NOT NULL CHECK(version >= 1 AND version <= 200),
     quote TEXT NOT NULL,
     anchor TEXT NOT NULL,
+    anchor_kind TEXT NOT NULL DEFAULT 'text' CHECK(anchor_kind IN ('text', 'line', 'node', 'pin', 'rect')),
+    anchor_json TEXT,
     comment TEXT NOT NULL,
     resolved INTEGER NOT NULL DEFAULT 0 CHECK(resolved IN (0, 1)),
     created_at INTEGER NOT NULL,
@@ -97,6 +99,8 @@ fn upgrade_schema_if_needed(connection: &Connection) -> AppResult<()> {
         |row| row.get(0),
     )?;
     let has_language = has_column(connection, "chat_artifacts", "language")?;
+    let has_anchor_kind = has_column(connection, "artifact_annotations", "anchor_kind")?;
+    let has_anchor_json = has_column(connection, "artifact_annotations", "anchor_json")?;
     let needs_rebuild = table_sql.contains("version <= 20)")
         || !table_sql.contains("'mermaid'")
         || !table_sql.contains("'widget'");
@@ -104,9 +108,27 @@ fn upgrade_schema_if_needed(connection: &Connection) -> AppResult<()> {
         if !has_language {
             connection.script("ALTER TABLE chat_artifacts ADD COLUMN language TEXT;")?;
         }
+        if !has_anchor_kind {
+            connection.script(
+                "ALTER TABLE artifact_annotations ADD COLUMN anchor_kind TEXT NOT NULL DEFAULT 'text';",
+            )?;
+        }
+        if !has_anchor_json {
+            connection.script("ALTER TABLE artifact_annotations ADD COLUMN anchor_json TEXT;")?;
+        }
         return Ok(());
     }
     let language_expr = if has_language { "language" } else { "NULL" };
+    let anchor_kind_expr = if has_anchor_kind {
+        "anchor_kind"
+    } else {
+        "'text'"
+    };
+    let anchor_json_expr = if has_anchor_json {
+        "anchor_json"
+    } else {
+        "NULL"
+    };
     let copy_sql = format!(
         "INSERT INTO chat_artifacts
              (id, project_id, chat_id, turn_id, title, kind, language, summary, actionable, version, created_at, updated_at)
@@ -115,7 +137,10 @@ fn upgrade_schema_if_needed(connection: &Connection) -> AppResult<()> {
                 {language_expr}, summary, actionable, version, created_at, updated_at
          FROM chat_artifacts_old;
          INSERT INTO artifact_versions SELECT * FROM artifact_versions_old;
-         INSERT INTO artifact_annotations SELECT * FROM artifact_annotations_old;
+         INSERT INTO artifact_annotations
+             (id, project_id, chat_id, artifact_id, version, quote, anchor, anchor_kind, anchor_json, comment, resolved, created_at, resolved_at)
+         SELECT id, project_id, chat_id, artifact_id, version, quote, anchor, {anchor_kind_expr}, {anchor_json_expr}, comment, resolved, created_at, resolved_at
+         FROM artifact_annotations_old;
          DROP TABLE artifact_annotations_old;
          DROP TABLE artifact_versions_old;
          DROP TABLE chat_artifacts_old;

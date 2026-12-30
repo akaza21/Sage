@@ -1,24 +1,13 @@
+use std::collections::HashSet;
+
 use rusqlite::params;
 
 use crate::projection::BrowserOperationProjection;
 
-use super::{StoreError, history::TurnRow, rows::Rows};
+use super::{StoreError, item_rows::TurnRow, rows::Rows};
 
 pub(crate) mod validation;
 pub(crate) mod write;
-
-/// A Turn's uncollapsed operations, newest first. Every fact here is keyed by
-/// its Turn, so `idx_session_facts_turn` seeks the Turn's starts and markers
-/// instead of scanning the session.
-const TURN_OPERATIONS_SQL: &str =
-    "SELECT start.sequence,start.payload_json,start.payload_bytes,start.payload_digest
-     FROM session_facts start WHERE start.project_id=?1 AND start.chat_id=?2
-     AND start.session_id=?3 AND start.turn_id=?4 AND start.kind='browserOperation'
-     AND NOT EXISTS (SELECT 1 FROM session_facts marker
-       WHERE marker.session_id=start.session_id AND marker.turn_id=start.turn_id
-       AND marker.kind='browserOperationsCollapsed'
-       AND json_extract(marker.payload_json,'$.s')=start.sequence)
-     ORDER BY start.sequence DESC LIMIT 33";
 
 /// The first terminal fact of one operation, sought by its start's sequence
 /// through `idx_session_facts_operation_terminal`.
@@ -26,23 +15,50 @@ const TERMINAL_SQL: &str = "SELECT payload_json,payload_bytes,payload_digest FRO
      WHERE session_id=?1 AND kind='browserOperationTerminal'
      AND json_extract(payload_json,'$.s')=?2 ORDER BY sequence LIMIT 1";
 
-pub(super) fn load(
+pub(super) struct RawStartFact {
+    pub(super) sequence: i64,
+    pub(super) payload_json: String,
+    pub(super) payload_bytes: i64,
+    pub(super) payload_digest: String,
+}
+
+pub(super) fn decode_from_facts(
     connection: &rusqlite::Connection,
     turn: &TurnRow,
+    starts: Vec<RawStartFact>,
+    collapsed_payloads: &[String],
 ) -> Result<(Vec<BrowserOperationProjection>, u64), StoreError> {
-    let mut statement = connection.prepare_cached(TURN_OPERATIONS_SQL)?;
-    let values = statement
-        .query_map(
-            params![turn.project_id, turn.chat_id, turn.session_id, turn.id],
-            |row| <(i64, String, i64, String)>::try_from(row),
-        )?
-        .collect::<Result<Vec<_>, _>>()?;
-    if values.len() > 32 {
+    if starts.is_empty() && collapsed_payloads.is_empty() {
+        return Ok((Vec::new(), 0));
+    }
+    let mut collapsed_seqs = HashSet::with_capacity(collapsed_payloads.len());
+    let mut count = 0_u64;
+    for payload in collapsed_payloads {
+        let value: serde_json::Value = serde_json::from_str(payload)
+            .map_err(|_| StoreError::Corrupt("browser collapsed fact"))?;
+        if let Some(seq) = value.get("s").and_then(serde_json::Value::as_i64) {
+            collapsed_seqs.insert(seq);
+        }
+        if let Some(n) = value.get("count").and_then(serde_json::Value::as_u64) {
+            count = count.saturating_add(n);
+        }
+    }
+    let active: Vec<RawStartFact> = starts
+        .into_iter()
+        .filter(|start| !collapsed_seqs.contains(&start.sequence))
+        .collect();
+    if active.len() > 32 {
         return Err(StoreError::Corrupt("browser operations per turn"));
     }
-    let mut operations = values
+    let operations = active
         .into_iter()
-        .map(|(sequence, value, bytes, digest)| {
+        .map(|start| {
+            let RawStartFact {
+                sequence,
+                payload_json: value,
+                payload_bytes: bytes,
+                payload_digest: digest,
+            } = start;
             if bytes != value.len() as i64 || digest != super::facts::hex_digest(value.as_bytes()) {
                 return Err(StoreError::Corrupt("browser operation fact integrity"));
             }
@@ -56,7 +72,7 @@ pub(super) fn load(
                 return Err(StoreError::Corrupt("browser operation owner"));
             }
             let terminal: Option<(String, i64, String)> =
-                connection.maybe(TERMINAL_SQL, params![turn.session_id, sequence])?;
+                connection.cached_maybe(TERMINAL_SQL, params![turn.session_id, sequence])?;
             if let Some((payload, bytes, digest)) = terminal {
                 if bytes != payload.len() as i64
                     || digest != super::facts::hex_digest(payload.as_bytes())
@@ -82,18 +98,5 @@ pub(super) fn load(
             Ok(record)
         })
         .collect::<Result<Vec<_>, _>>()?;
-    operations.reverse();
-    let collapsed: Option<String> = connection.maybe(
-        "SELECT json_object('count',COALESCE(SUM(json_extract(payload_json,'$.count')),0))
-         FROM session_facts WHERE project_id=?1 AND chat_id=?2
-             AND session_id=?3 AND turn_id=?4 AND kind='browserOperationsCollapsed'",
-        params![turn.project_id, turn.chat_id, turn.session_id, turn.id],
-    )?;
-    let count = collapsed
-        .map(|value| serde_json::from_str::<serde_json::Value>(&value))
-        .transpose()
-        .map_err(|_| StoreError::Corrupt("browser collapsed fact"))?
-        .and_then(|value| value.get("count").and_then(serde_json::Value::as_u64))
-        .unwrap_or(0);
     Ok((operations, count))
 }

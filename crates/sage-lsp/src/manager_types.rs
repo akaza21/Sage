@@ -21,6 +21,7 @@ pub const LSP_MAX_FILE_BYTES: usize = 2 * 1024 * 1024;
 pub const LSP_MAX_LINE_BYTES: usize = 10_000;
 pub const EDITOR_LEAVE_SLEEP_TTL: Duration = Duration::from_secs(120);
 pub const LAST_TAB_IDLE_TTL: Duration = Duration::from_secs(180);
+pub const PRESSURE_IDLE_TTL: Duration = Duration::from_secs(30);
 
 pub(crate) struct OpenDoc {
     pub(crate) uri: Uri,

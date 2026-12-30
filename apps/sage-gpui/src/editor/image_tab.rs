@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Context, Entity, Image, ImageFormat, ImageSource, ObjectFit, RenderImage,
-    SharedString, SvgRenderer, Task, Window, div, hsla, img, prelude::*, px,
+    SharedString, SvgRenderer, Task, Window, canvas, div, fill, img, point, prelude::*, px, size,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{h_flex, v_flex};
@@ -92,18 +92,35 @@ pub(crate) fn decode_render_image(
 }
 
 pub(crate) fn render_checkerboard_backdrop(p: SagePalette) -> AnyElement {
-    let surface = if p.is_dark {
-        hsla(0.0, 0.0, 1.0, 0.03)
-    } else {
-        hsla(0.67, 0.08, 0.12, 0.04)
-    };
-    div()
-        .absolute()
-        .inset_0()
-        .bg(surface)
-        .border_1()
-        .border_color(p.hairline)
-        .into_any_element()
+    let (tile_a, tile_b) = p.checker_tiles();
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            window.paint_quad(fill(bounds, tile_a));
+            let cell = px(10.0);
+            let cols = (f32::from(bounds.size.width) / 10.0)
+                .ceil()
+                .clamp(0.0, 256.0) as usize;
+            let rows = (f32::from(bounds.size.height) / 10.0)
+                .ceil()
+                .clamp(0.0, 256.0) as usize;
+            for r in 0..rows {
+                let y = bounds.origin.y + cell * r as f32;
+                let h = cell.min((bounds.origin.y + bounds.size.height - y).max(px(0.0)));
+                let start_c = r % 2;
+                let mut c = start_c;
+                while c < cols {
+                    let x = bounds.origin.x + cell * c as f32;
+                    let w = cell.min((bounds.origin.x + bounds.size.width - x).max(px(0.0)));
+                    window.paint_quad(fill(gpui::Bounds::new(point(x, y), size(w, h)), tile_b));
+                    c += 2;
+                }
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+    .into_any_element()
 }
 
 pub(super) struct ImageTabView {

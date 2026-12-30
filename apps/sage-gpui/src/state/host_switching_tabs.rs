@@ -112,12 +112,8 @@ impl WorkbenchState {
         ws.projects = snap.projects;
         ws.unscoped_chats = snap.unscoped_chats;
         if let Some(page) = page {
-            let mut cache = sage_ui_model::ChatViewModelCache::new();
-            let view = cache.apply_page(&page).clone();
-            ws.chat_pages.insert(
-                chat_id.clone(),
-                super::super::LoadedChat { page, cache, view },
-            );
+            ws.chat_pages
+                .insert(chat_id.clone(), super::super::LoadedChat::from_page(page));
         }
         if let (Some(snap), Some(turn)) = (pending_snap, pending_turn) {
             self.insert_pending_send(chat_id.clone(), snap, turn);

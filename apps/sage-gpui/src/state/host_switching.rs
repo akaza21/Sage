@@ -228,7 +228,12 @@ impl WorkbenchState {
                 let (project_id, chat_id) =
                     (page_wire.project_id.clone(), page_wire.chat_id.clone());
                 if let Ok(page) = self.runtime.chat_page_from_wire(page_wire) {
-                    self.keep_earlier_edits(&chat_id, &page, EarlierWork::default(), cx);
+                    self.keep_earlier_edits(
+                        &chat_id,
+                        &page,
+                        (EarlierWork::default(), Vec::new()),
+                        cx,
+                    );
                     self.apply_chat_page_update(&project_id, &chat_id, page, false, cx);
                     self.keep_edited_lines(&chat_id, cx);
                 }

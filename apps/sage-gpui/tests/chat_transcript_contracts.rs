@@ -313,7 +313,7 @@ fn update_turns(
 ) {
     state.update(vcx, |s, cx| {
         let chat = s.active_chat_id.clone().unwrap();
-        let page = s.chat_pages[&chat].page.clone();
+        let page = (*s.chat_pages[&chat].page).clone();
         s.chat_pages.insert(chat, loaded(page, turns));
         s.projection_revision += 1;
         cx.notify();
@@ -1156,7 +1156,7 @@ fn rewind_asks_what_to_restore_and_an_agent_without_fork_does_nothing(cx: &mut T
     assert_ne!(outcomes[0], outcomes[1]);
 
     state.update(vcx, |s, _| {
-        let page = &mut s.chat_pages.get_mut(&chat).unwrap().page;
+        let page = std::sync::Arc::make_mut(&mut s.chat_pages.get_mut(&chat).unwrap().page);
         page.sessions = session(RewindCapability::latest_fork(false));
     });
     update_turns(&state, vcx, vec![answered.clone()]);
@@ -1853,7 +1853,7 @@ fn a_note_about_an_agent_shows_only_while_it_is_true_for_the_selected_one(cx: &m
             s.harnesses = vec![codex];
             s.composer_plan_modes.insert(chat.clone(), plans);
             s.select_access_mode_for_chat(&chat, Some(mode), cx);
-            let page = &mut s.chat_pages.get_mut(&chat).unwrap().page;
+            let page = std::sync::Arc::make_mut(&mut s.chat_pages.get_mut(&chat).unwrap().page);
             page.session_notices = vec![SessionNotice {
                 identity: None,
                 level: SessionNoticeLevel::Warning,

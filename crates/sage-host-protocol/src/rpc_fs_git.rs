@@ -67,6 +67,10 @@ pub enum ArtifactOpRequest {
         version: Option<i64>,
         quote: String,
         anchor: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        anchor_kind: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        anchor_json: Option<String>,
         comment: String,
     },
     UpdateAnnotation {
@@ -89,16 +93,39 @@ pub enum ArtifactOpRequest {
         artifact_id: String,
         annotation_id: String,
     },
+    ReadBlob {
+        sha256: String,
+        ext: String,
+        offset: u64,
+        max_bytes: u32,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum ArtifactOpResponse {
-    List { items_json: Vec<serde_json::Value> },
-    Read { record_json: serde_json::Value },
-    Upsert { record_json: serde_json::Value },
-    AddAnnotation { annotation_json: serde_json::Value },
-    Changed { changed: bool },
+    List {
+        items_json: Vec<serde_json::Value>,
+    },
+    Read {
+        record_json: serde_json::Value,
+    },
+    Upsert {
+        record_json: serde_json::Value,
+    },
+    AddAnnotation {
+        annotation_json: serde_json::Value,
+    },
+    Changed {
+        changed: bool,
+    },
+    BlobChunk {
+        #[serde(with = "crate::b64_bytes")]
+        bytes: Vec<u8>,
+        total_bytes: u64,
+        mime: String,
+        eof: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -155,6 +182,12 @@ pub enum WorkspaceOpRequest {
     ReadImage {
         project_id: String,
         resource: ResourceRef,
+    },
+    ReadPreview {
+        project_id: String,
+        resource: ResourceRef,
+        offset: u64,
+        max_bytes: u32,
     },
     EditorOpen {
         project_id: String,
@@ -279,6 +312,14 @@ pub enum WorkspaceOpResponse {
     ReadImage {
         #[serde(with = "crate::b64_bytes")]
         bytes: Vec<u8>,
+    },
+    PreviewChunk {
+        #[serde(with = "crate::b64_bytes")]
+        bytes: Vec<u8>,
+        total_bytes: u64,
+        mime: String,
+        is_text: bool,
+        eof: bool,
     },
     EditorDocument(EditorDocument),
     DocumentVersion(DocumentVersion),

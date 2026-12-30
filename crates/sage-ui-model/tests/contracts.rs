@@ -711,3 +711,35 @@ fn a_child_agent_that_never_started_is_not_listed() {
         assert_eq!(found.len(), usize::from(listed), "{state:?}");
     }
 }
+
+#[test]
+fn apply_page_shared_reuses_unchanged_turn_arcs_and_matches_json_projection() {
+    let mut multi = page(T::Running, vec![asst("a-live", 1, L::Streaming, "hi")]);
+    let mut older = multi.turns.as_slice()[0].clone();
+    older.id = SageTurnId::parse("t-older").unwrap();
+    older.ordinal = 0;
+    older.state = T::Completed;
+    let mut newest = multi.turns.as_slice()[0].clone();
+    newest.id = SageTurnId::parse("t-live").unwrap();
+    newest.ordinal = 1;
+    multi.turns = BoundedVec::new("turns", vec![newest, older]).unwrap();
+
+    let mut cache = ChatViewModelCache::new();
+    let v0 = cache.apply_page_shared(&multi);
+    multi.turns.as_mut_slice()[0].items.as_mut_slice()[0].revision =
+        EntityRevision::new(2).unwrap();
+    let v1 = cache.apply_page_shared(&multi);
+
+    assert!(
+        std::sync::Arc::ptr_eq(&v0.turns[1], &v1.turns[1]),
+        "unchanged turn Arc must be reused"
+    );
+    assert!(
+        !std::sync::Arc::ptr_eq(&v0.turns[0], &v1.turns[0]),
+        "changed turn must be re-projected"
+    );
+    assert_eq!(
+        serde_json::to_value(v1.as_ref()).unwrap(),
+        serde_json::to_value(project_chat_page(&multi)).unwrap()
+    );
+}
