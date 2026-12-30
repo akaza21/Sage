@@ -97,6 +97,10 @@ impl ArtifactAnnotationsState {
         }
     }
 
+    pub(super) fn forget_chat(&mut self, chat_id: &str) {
+        self.composers.retain(|(chat, _), _| chat != chat_id);
+    }
+
     pub(super) fn drop_unused_composers(&mut self, cx: &App) {
         self.composers.retain(|_, it| !it.read(cx).is_unused(cx));
     }

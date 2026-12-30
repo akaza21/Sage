@@ -53,6 +53,7 @@ use sage_workbench_store::PinnedAppRecord;
 use crate::browser::BrowserPane;
 use crate::editor::comment_box::comment_enter_subscription;
 use crate::editor::diff_surface::DiffSurface;
+use crate::state::deleted_chats::ChatForgotten;
 use crate::state::{RightPaneLens, WorkbenchState};
 use crate::terminal::TerminalDock;
 
@@ -153,6 +154,9 @@ impl AgentRightPane {
             cx.observe_in(&state, window, |this, s, w, cx| {
                 this.on_workbench_state_changed(&s, w, cx);
             }),
+            cx.subscribe(&state, |this, _, ChatForgotten(chat), _| {
+                this.artifact_annotations.forget_chat(chat);
+            }),
             cx.observe(&terminal_dock, |_, _, cx| cx.notify()),
             comment_enter_subscription(&diff_surface, window, cx),
             cx.subscribe_in(
@@ -216,7 +220,8 @@ impl AgentRightPane {
                 window,
                 |this, _, ev: &InputEvent, _, cx| {
                     if matches!(ev, InputEvent::Change) {
-                        this.artifact_explorer.page_limit = artifact_catalog::ARTIFACT_PAGE_SIZE;
+                        let explorer = &mut this.artifact_explorer;
+                        explorer.show_group(explorer.group_filter);
                         cx.notify();
                     }
                 },

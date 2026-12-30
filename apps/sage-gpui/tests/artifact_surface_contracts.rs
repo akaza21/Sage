@@ -313,6 +313,16 @@ fn every_artifact_of_a_long_chat_can_be_found_and_opened(cx: &mut TestAppContext
     }
     click(vcx, "rp-art-load-more");
     assert!(!shown(vcx, "rp-art-load-more"), "all of them are listed");
+    click(vcx, "rp-art-search");
+    vcx.simulate_keystrokes("n");
+    settle(vcx);
+    let filters = vcx.debug_bounds("rp-art-chip-all").unwrap();
+    let first = vcx.debug_bounds("rp-art-group-documents").unwrap();
+    assert!(
+        first.top() >= filters.bottom(),
+        "a search starts at the top"
+    );
+    vcx.simulate_keystrokes("backspace");
 
     click(vcx, "rp-art-chip-diagrams");
     assert!(!shown(vcx, "rp-art-group-documents"));
@@ -791,6 +801,13 @@ fn an_unsaved_comment_outlives_feedback_and_a_look_at_another_chat(cx: &mut Test
     wait_for(vcx, "it is stored", |_| {
         comments(&saved, "plan").contains(&"typed".to_owned())
     });
+
+    write_comment(vcx, "of a deleted chat");
+    state.update(vcx, |state, cx| {
+        state.purge_chat_ephemeral_state(&saved.chat, cx);
+    });
+    open_artifact(vcx, &state, "plan");
+    assert!(!shown(vcx, "ann-comment-popover"), "its box is gone");
 }
 
 #[gpui::test]

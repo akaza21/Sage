@@ -57,12 +57,12 @@ impl ArtifactExplorerState {
         self.open = false;
         self.show_group(None);
         self.last_revealed_tab.take();
-        self.list_scroll.set_offset(Point::default());
         self.pending_clear_search = true;
     }
 
-    fn show_group(&mut self, group: Option<ArtifactGroup>) {
+    pub(super) fn show_group(&mut self, group: Option<ArtifactGroup>) {
         self.group_filter = group;
+        self.list_scroll.set_offset(Point::default());
         self.page_limit = ARTIFACT_PAGE_SIZE;
     }
 

@@ -142,7 +142,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Unsaved words in a comment box on an artifact stay when you send feedback to the chat or open another chat. Before, they were lost without a notice. Sage keeps up to 16 of these boxes.
 - A comment that you only spoke is no longer lost when you open a comment box on another artifact, and dictation stops when you leave the artifact, the `Artifacts` tab or the side pane.
-- The rows in the list of all artifacts can be reached with `Tab` and opened with `Enter`.
+- The rows in the list of all artifacts can be reached with `Tab` and opened with `Enter`. The list goes back to the top when you search or pick a group.
 - A comment box on an artifact stays with that artifact, with the text typed in it, while you look at another one. Before, it stayed open over the next artifact, and a click on another tab threw the text away.
 - The artifact tabs scroll along while `Tab` is held down, and a tab that is scrolled out of view can be opened from a screen reader.
 - The tab of the selected artifact stays in view when the agent edits it or it gets a comment or an unsent edit. An artifact with an unsent edit keeps its tab. The artifact tabs can be pressed from a screen reader, and the tab that the keyboard is on scrolls into view and looks different from the selected one.
