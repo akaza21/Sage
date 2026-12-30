@@ -16,7 +16,7 @@ use super::{AgentRightPane, empty_state};
 use crate::loading::loading_line;
 use crate::mermaid::viewers::load_media_image_raw;
 use crate::theme::SagePalette;
-use crate::ui::{copy_and_toast, outlined_button, toast};
+use crate::ui::{copy_and_toast, outlined_button, toast, words};
 
 type PreviewKey = (String, String, u64);
 
@@ -98,7 +98,8 @@ pub(super) fn render_workspace_preview_fallback(
                 }),
             );
             Some(
-                empty_state(IconName::File, &format!("Preview unavailable: {err}"), p)
+                empty_state(IconName::File, "Preview unavailable.", p)
+                    .child(words(11.5, p.text_muted, err))
                     .child(h_flex().gap(px(8.0)).child(retry).child(open))
                     .into_any_element(),
             )
