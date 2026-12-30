@@ -65,8 +65,8 @@ impl RenderOnce for ImageViewer {
             )
         };
         let top_bar = render_media_toolbar(file, loaded.as_ref(), &ui, &stage, p, cx);
-        let menu = open_menu
-            .map(|m| render_media_menu(file, loaded.as_ref(), m, &ui, &stage, p, window, cx));
+        let menu =
+            open_menu.map(|m| render_media_menu(file, loaded.as_ref(), m, &ui, &stage, window, cx));
         let body: AnyElement = if canvas {
             file.media_ctx.as_ref().map_or_else(
                 || div().h(px(STAGE.1)).into_any_element(),

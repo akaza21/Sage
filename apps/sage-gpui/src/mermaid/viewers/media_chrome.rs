@@ -261,11 +261,10 @@ pub(super) fn render_media_menu(
     menu: MediaMenu,
     ui: &Entity<MediaUiState>,
     stage: &Entity<ZoomStageState>,
-    p: SagePalette,
     window: &Window,
     cx: &mut App,
 ) -> AnyElement {
-    let id = &file.id;
+    let (id, p) = (&file.id, file.palette);
     let pop_id = popover_id(id, menu);
     let anchor = ui
         .read(cx)
