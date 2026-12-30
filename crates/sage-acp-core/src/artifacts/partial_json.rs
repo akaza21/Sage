@@ -7,6 +7,7 @@ pub fn canonical_artifact_tool_name(name: &str) -> Option<&'static str> {
         "sage_create_artifact",
         "sage_update_artifact",
         "sage_patch_artifact",
+        "sage_publish_file_artifact",
     ]
     .into_iter()
     .find(|tool| ends_with_tool(name.trim(), tool, &['_', '/', ':', '.']))

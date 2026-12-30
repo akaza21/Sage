@@ -14,54 +14,179 @@ pub struct RuntimeAsset {
 
 const PREACT_HTM_JS: &str = r#"(function(g){'use strict';
 const F=Symbol('Fragment');
-let cur=null,rootRef=null,idx=0,pend=[];
+const SVG_NS='http://www.w3.org/2000/svg';
+let cur=null,rootRef=null,hIdx=0,pendFx=[],liveSlots=null;
 const h=(t,p,...c)=>({t,p:p||{},c:c.flat(4).filter(x=>x!=null&&x!==false&&x!==true)});
 const norm=(s)=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;');
-const setP=(el,k,v,isSvg)=>{
-  if(k==='key'||k==='ref'){if(k==='ref'&&typeof v==='function')v(el);return;}
-  if(k.startsWith('on')&&typeof v==='function'){el.addEventListener(k.slice(2).toLowerCase(),v);return;}
-  if(k==='style'&&v&&typeof v==='object'){Object.assign(el.style,v);return;}
-  if(k==='className'||k==='class'){if(isSvg)el.setAttribute('class',v||'');else el.className=v||'';return;}
-  if(v===false||v==null)return;
-  if(v===true){el.setAttribute(k,'');return;}
+const setRef=(ref,val)=>{
+  if(!ref)return;
+  if(typeof ref==='function'){ref(val);}
+  else if(typeof ref==='object'&&'current'in ref){ref.current=val;}
+};
+const applyProp=(el,k,v,prev,isSvg)=>{
+  if(k==='key'||k==='children')return;
+  if(k==='ref'){if(prev!==v){if(prev)setRef(prev,null);if(v)setRef(v,el);}return;}
+  if(/^on[A-Z]|^on[a-z]/.test(k)&&(typeof v==='function'||typeof prev==='function')){
+    const ev=k.slice(2).toLowerCase();
+    const map=el.__sageE||(el.__sageE={});
+    if(map[ev]&&!v){el.removeEventListener(ev,map[ev].wrap);delete map[ev];return;}
+    if(!map[ev]){
+      const rec={fn:v,wrap:(e)=>rec.fn&&rec.fn(e)};
+      map[ev]=rec;
+      el.addEventListener(ev,rec.wrap);
+    }else{map[ev].fn=v;}
+    return;
+  }
+  if(k==='style'){
+    if(v&&typeof v==='object'){
+      if(prev&&typeof prev==='object'){for(const sk in prev){if(!(sk in v))el.style[sk]='';}}
+      Object.assign(el.style,v);
+    }else if(typeof v==='string'){el.setAttribute('style',v);}
+    else if(prev){el.removeAttribute('style');}
+    return;
+  }
+  if(k==='className'||k==='class'){
+    const cls=v==null||v===false?'':String(v);
+    if(isSvg)el.setAttribute('class',cls);else el.className=cls;
+    return;
+  }
+  if(k==='value'&&!isSvg&&('value'in el)&&el.tagName!=='BUTTON'){
+    const next=v==null?'':String(v);
+    if(el.value!==next)el.value=next;
+    return;
+  }
+  if(k==='checked'&&!isSvg&&('checked'in el)){el.checked=Boolean(v);return;}
+  if(v===false||v==null){el.removeAttribute(k);if(!isSvg&&k in el&&k!=='list'&&k!=='form'&&k!=='type'){try{el[k]='';}catch(_){}}return;}
+  if(v===true){el.setAttribute(k,'');if(!isSvg&&k in el&&typeof el[k]==='boolean'){try{el[k]=true;}catch(_){}}return;}
   if(!isSvg&&k in el&&k!=='list'&&k!=='form'&&k!=='type'){try{el[k]=v;return;}catch(_){}}
   el.setAttribute(k,String(v));
 };
-const SVG_NS='http://www.w3.org/2000/svg';
-const mk=(n,isSvg,path)=>{
+const syncProps=(el,next,prev,isSvg)=>{
+  for(const k in prev){if(!(k in next))applyProp(el,k,undefined,prev[k],isSvg);}
+  for(const k in next){if(k==='ref'||next[k]!==prev[k])applyProp(el,k,next[k],prev[k],isSvg);}
+};
+const unmountTree=(node)=>{
+  if(!node||typeof node!=='object')return;
+  if(node.t==='text'||node.nodeType===3)return;
+  if(node.__sageRef)setRef(node.__sageRef,null);
+  if(node.childNodes){for(let i=0;i<node.childNodes.length;i++)unmountTree(node.childNodes[i]);}
+};
+const renderComp=(vnode,slot)=>{
+  let st=rootRef._map.get(slot);
+  if(!st){st={hooks:[],fx:[]};rootRef._map.set(slot,st);}
+  liveSlots.add(slot);
+  const prevC=cur,prevI=hIdx;
+  cur=st;hIdx=0;
+  let out;
+  try{out=vnode.t({...vnode.p,children:vnode.c});}
+  finally{cur=prevC;hIdx=prevI;}
+  if(st.fx.length){
+    const list=st.fx.splice(0);
+    pendFx.push(()=>list.forEach(run=>run()));
+  }
+  return out;
+};
+const flattenChildren=(v,out)=>{
+  if(v==null||typeof v==='boolean')return;
+  if(Array.isArray(v)){for(let i=0;i<v.length;i++)flattenChildren(v[i],out);return;}
+  if(typeof v==='object'&&v.t===F){for(let i=0;i<v.c.length;i++)flattenChildren(v.c[i],out);return;}
+  out.push(v);
+};
+const resolveVnode=(v,path)=>{
+  let node=v,guard=0;
+  while(node&&typeof node==='object'&&typeof node.t==='function'&&guard++<32){
+    const slot=path+':'+(node.p&&node.p.key!=null?'k'+node.p.key:(node.t.name||'c'));
+    node=renderComp(node,slot);
+  }
+  return node;
+};
+const makeDom=(v,isSvg,path)=>{
+  const n=resolveVnode(v,path);
   if(n==null||typeof n==='boolean')return document.createTextNode('');
   if(typeof n==='string'||typeof n==='number')return document.createTextNode(String(n));
-  if(Array.isArray(n)){const f=document.createDocumentFragment();n.forEach((x,i)=>f.appendChild(mk(x,isSvg,path+'.'+i)));return f;}
-  if(n.t===F){const f=document.createDocumentFragment();n.c.forEach((x,i)=>f.appendChild(mk(x,isSvg,path+'.'+i)));return f;}
-  if(typeof n.t==='function'){
-    const comp=n.t;
-    const slot=path+':'+(n.p&&n.p.key!=null?n.p.key:comp.name||'c');
-    let st=rootRef._map.get(slot);
-    if(!st){st={hooks:[],fx:[]};rootRef._map.set(slot,st);}
-    const prevC=cur,prevI=idx;
-    cur=st;idx=0;
-    const out=comp({...n.p,children:n.c});
-    cur=prevC;idx=prevI;
-    if(st.fx.length){const list=st.fx.splice(0);pend.push(()=>list.forEach(fn=>{if(fn._clean)try{fn._clean();}catch(_){}const r=fn();if(typeof r==='function')fn._clean=r;}));}
-    return mk(out,isSvg,slot);
+  if(Array.isArray(n)||n.t===F){
+    const f=document.createDocumentFragment();
+    const list=[];flattenChildren(n,list);
+    for(let i=0;i<list.length;i++)f.appendChild(makeDom(list[i],isSvg,path+'.'+i));
+    return f;
   }
   const svg=isSvg||n.t==='svg';
   const el=svg?document.createElementNS(SVG_NS,n.t):document.createElement(n.t);
-  for(const k in n.p)setP(el,k,n.p[k],svg);
-  n.c.forEach((ch,i)=>el.appendChild(mk(ch,svg,path+'.'+i)));
+  el.__sageTag=n.t;
+  el.__sageProps={};
+  if(n.p&&n.p.ref)el.__sageRef=n.p.ref;
+  if(n.p&&n.p.key!=null)el.__sageKey=String(n.p.key);
+  syncProps(el,n.p||{},el.__sageProps,svg);
+  el.__sageProps={...(n.p||{})};
+  const list=[];flattenChildren(n.c,list);
+  for(let i=0;i<list.length;i++)el.appendChild(makeDom(list[i],svg,path+'.'+i));
   return el;
+};
+const patchChild=(parent,oldNode,v,isSvg,path)=>{
+  const n=resolveVnode(v,path);
+  if(n==null||typeof n==='boolean'){
+    const empty=document.createTextNode('');
+    if(oldNode){
+      if(oldNode.nodeType===3){if(oldNode.data!=='')oldNode.data='';return oldNode;}
+      unmountTree(oldNode);parent.replaceChild(empty,oldNode);
+    }else{parent.appendChild(empty);}
+    return empty;
+  }
+  if(typeof n==='string'||typeof n==='number'){
+    const txt=String(n);
+    if(oldNode&&oldNode.nodeType===3){if(oldNode.data!==txt)oldNode.data=txt;return oldNode;}
+    const t=document.createTextNode(txt);
+    if(oldNode){unmountTree(oldNode);parent.replaceChild(t,oldNode);}else{parent.appendChild(t);}
+    return t;
+  }
+  const svg=isSvg||n.t==='svg';
+  const nKey=n.p&&n.p.key!=null?String(n.p.key):undefined;
+  if(oldNode&&oldNode.nodeType===1&&oldNode.__sageTag===n.t&&oldNode.__sageKey===nKey){
+    const nextProps=n.p||{};
+    oldNode.__sageRef=nextProps.ref||null;
+    syncProps(oldNode,nextProps,oldNode.__sageProps||{},svg);
+    oldNode.__sageProps={...nextProps};
+    const nextList=[];flattenChildren(n.c,nextList);
+    patchList(oldNode,nextList,svg,path);
+    return oldNode;
+  }
+  const fresh=makeDom(n,svg,path);
+  if(oldNode){unmountTree(oldNode);parent.replaceChild(fresh,oldNode);}else{parent.appendChild(fresh);}
+  return fresh;
+};
+const patchList=(parent,list,isSvg,path)=>{
+  const existing=Array.from(parent.childNodes);
+  for(let i=0;i<list.length;i++){
+    const item=list[i];
+    const old=existing[i]||null;
+    patchChild(parent,old,item,isSvg,path+'.'+i);
+  }
+  while(parent.childNodes.length>list.length){
+    const tail=parent.lastChild;
+    unmountTree(tail);
+    parent.removeChild(tail);
+  }
 };
 const roots=new WeakMap();
 const getRoot=(el)=>{let r=roots.get(el);if(!r){r={_map:new Map(),el};roots.set(el,r);}return r;};
-const el_clear=(el)=>{while(el.firstChild)el.removeChild(el.firstChild);};
 const flush=(r)=>{
-  const prevR=rootRef,prevC=cur;rootRef=r;cur=null;pend=[];
-  const frag=document.createDocumentFragment();
-  if(r.node){frag.appendChild(mk(r.node,false,'r'));}
-  el_clear(r.el);
-  r.el.appendChild(frag);
-  rootRef=prevR;cur=prevC;
-  const q=pend.splice(0);q.forEach(f=>f());
+  const prevR=rootRef,prevC=cur,prevSlots=liveSlots;
+  rootRef=r;cur=null;pendFx=[];liveSlots=new Set();
+  try{
+    const list=[];
+    flattenChildren(r.node,list);
+    patchList(r.el,list,false,'r');
+    for(const [slot,st] of r._map){
+      if(!liveSlots.has(slot)){
+        if(st.hooks){for(const hk of st.hooks){if(hk&&typeof hk.c==='function'){try{hk.c();}catch(_){}hk.c=null;}}}
+        r._map.delete(slot);
+      }
+    }
+  }finally{
+    rootRef=prevR;cur=prevC;liveSlots=prevSlots;
+  }
+  const q=pendFx.splice(0);
+  for(let i=0;i<q.length;i++){try{q[i]();}catch(_){}}
 };
 const sched=(r)=>{if(r._q)return;r._q=1;queueMicrotask(()=>{r._q=0;flush(r);});};
 const render=(vnode,container)=>{
@@ -71,7 +196,7 @@ const render=(vnode,container)=>{
   flush(r);
 };
 const useHook=(init)=>{
-  const st=cur,rr=rootRef;const i=idx++;
+  const st=cur,rr=rootRef;const i=hIdx++;
   if(!st||!rr)throw new Error('hook outside render');
   if(i>=st.hooks.length)st.hooks[i]=init();
   return [rr,st,i];
@@ -93,51 +218,69 @@ const useEffect=(fn,deps)=>{
   const [,st,i]=useHook(()=>({d:null,c:null}));
   if(!deps||!sameDeps(st.hooks[i].d,deps)){
     st.hooks[i].d=deps;
-    const run=()=>{if(typeof st.hooks[i].c==='function'){try{st.hooks[i].c();}catch(_){}}st.hooks[i].c=fn();};
+    const run=()=>{if(typeof st.hooks[i].c==='function'){try{st.hooks[i].c();}catch(_){}st.hooks[i].c=null;}st.hooks[i].c=fn();};
     st.fx.push(run);
   }
 };
-const parseHtml=(strings,vals)=>{
-  const parts=[];
+const parseHtml=(strings,...vals)=>{
   const ph=(i)=>`\u0000${i}\u0000`;
   let s='';
   for(let i=0;i<strings.length;i++){s+=strings[i];if(i<vals.length)s+=ph(i);}
   let p=0;
   const skip=()=>{while(p<s.length&&/\s/.test(s[p]))p++;};
-  const val=(tok)=>{
+  const decode=(tok)=>{
     const m=/^\u0000(\d+)\u0000$/.exec(tok);
     if(m)return vals[Number(m[1])];
     return tok.replace(/\u0000(\d+)\u0000/g,(_,i)=>String(vals[Number(i)]??''));
   };
-  const readWord=()=>{const st=p;while(p<s.length&&!/[\s>=/]/.test(s[p]))p++;return s.slice(st,p);};
+  const readWord=()=>{const st=p;while(p<s.length&&!/[\s>=]/.test(s[p]))p++;return s.slice(st,p);};
+  const readTagName=()=>{const st=p;while(p<s.length&&!/[\s>/]/.test(s[p]))p++;return s.slice(st,p);};
   const readAttrVal=()=>{
     skip();
     if(s[p]!=='=')return true;
     p++;skip();
-    if(s[p]==='"'||s[p]==="'"){const q=s[p++];const st=p;while(p<s.length&&s[p]!==q)p++;const out=s.slice(st,p);p++;return val(out);}
-    return val(readWord());
+    if(s[p]==='"'||s[p]==="'"){
+      const q=s[p++];const st=p;
+      while(p<s.length&&s[p]!==q)p++;
+      const out=s.slice(st,p);if(p<s.length)p++;return decode(out);
+    }
+    const st=p;
+    while(p<s.length&&!/[\s>]/.test(s[p]))p++;
+    if(p>st&&s[p-1]==='/'&&s[p]==='>'){p--;return decode(s.slice(st,p));}
+    return decode(s.slice(st,p));
   };
   const parseNodes=(stop)=>{
     const out=[];
     while(p<s.length){
       if(s[p]==='<'){
-        if(s[p+1]==='/'){p+=2;const tag=readWord();while(p<s.length&&s[p]!=='>')p++;p++;if(stop)return out;continue;}
+        if(s[p+1]==='/'){
+          p+=2;readTagName();while(p<s.length&&s[p]!=='>')p++;if(p<s.length)p++;
+          if(stop)return out;continue;
+        }
         if(s.slice(p,p+4)==='<!--'){const e=s.indexOf('-->',p+4);p=e<0?s.length:e+3;continue;}
-        p++;const tagRaw=readWord();const tag=val(tagRaw);const props={};
+        p++;
+        const tagRaw=readTagName();
+        const tag=decode(tagRaw);
+        const props={};
         skip();
         while(p<s.length&&s[p]!=='>'&&!(s[p]==='/'&&s[p+1]==='>')){
-          const k=readWord();
-          if(k==='...'){p++;continue;}
-          if(k.startsWith('\u0000')){const obj=val(k);if(obj&&typeof obj==='object')Object.assign(props,obj);}
-          else if(k){props[k]=readAttrVal();}
+          const before=p;
+          if(s.slice(p,p+3)==='...'){
+            p+=3;const sp=readWord();const obj=decode(sp);
+            if(obj&&typeof obj==='object')Object.assign(props,obj);
+          }else{
+            const k=readWord();
+            if(k){props[k]=readAttrVal();}
+          }
+          if(p===before)p++;
           skip();
         }
-        const selfClose=s[p]==='/';
+        const selfClose=s[p]==='/'&&s[p+1]==='>';
         while(p<s.length&&s[p]!=='>')p++;
-        p++;
+        if(p<s.length)p++;
         const voidTag=typeof tag==='string'&&/^(area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/.test(tag);
         const ch=(selfClose||voidTag)?[]:parseNodes(tag);
-        out.push(h(tag==='Fragment'?F:tag,props,...ch));
+        out.push(h(tag==='Fragment'||tag===''?F:tag,props,...ch));
       }else{
         const st=p;while(p<s.length&&s[p]!=='<')p++;
         const chunk=s.slice(st,p);
@@ -148,12 +291,12 @@ const parseHtml=(strings,vals)=>{
           if(v!=null&&v!==false&&v!==true)out.push(v);
           lp=m.index+m[0].length;
         }
-        if(lp<chunk.length){const tx=chunk.slice(lp);if(tx.trim()||parts.length===0&&tx.length>0&&out.length===0)out.push(tx.replace(/^\s+|\s+$/g,' ')||'');}
+        if(lp<chunk.length){const tx=chunk.slice(lp);if(tx.trim())out.push(tx);}
       }
     }
     return out;
   };
-  const nodes=parseNodes(null).filter(x=>x!=='');
+  const nodes=parseNodes(null);
   return nodes.length===1?nodes[0]:h(F,null,...nodes);
 };
 const api={h,render,Fragment:F,useState,useEffect,useMemo,useRef,useCallback,html:parseHtml,escapeHtml:norm};

@@ -125,6 +125,8 @@ fn only_open_comments_go_to_the_agent_as_last_edited() {
             version: Some(2),
             quote: quote.into(),
             anchor: "L42".into(),
+            anchor_kind: None,
+            anchor_json: None,
             comment: comment.into(),
             now_ms: 100,
         })

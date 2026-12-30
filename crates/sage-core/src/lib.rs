@@ -7,6 +7,7 @@
 //! Tauri at startup.
 
 pub mod artifacts;
+pub mod artifacts_media;
 pub mod blocking;
 pub mod bounded_read;
 pub mod browser_url;

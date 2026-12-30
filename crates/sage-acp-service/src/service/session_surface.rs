@@ -1,7 +1,12 @@
 use super::*;
 
 impl AcpService {
-    pub(super) fn compose_session_surface(&self, page: &mut AcpChatPage) -> Result<(), StoreError> {
+    pub(super) fn compose_session_surface(
+        &self,
+        measured: &mut sage_acp_store::MeasuredChatPage,
+        size: &PageBytes,
+    ) -> Result<(), StoreError> {
+        let page = &mut measured.page;
         let Some(session) = page.current_session() else {
             return Ok(());
         };
@@ -32,20 +37,26 @@ impl AcpService {
             undo.is_some() && super::file_rewind::offers_file_rewind(session.capabilities.rewind);
         view.undo_turn = undo.as_ref().map(|(turn, _)| turn.clone());
         page.session_surface = (view != Default::default()).then_some(view);
-        let bytes = serde_json::to_vec(page)
-            .map_err(|_| StoreError::Corrupt("chat page serialization"))?
-            .len();
-        if bytes > sage_core::limits::LIMITS.durable.history_page_bytes as usize {
+        if page.session_surface.is_some()
+            && size.of(page)? > sage_core::limits::LIMITS.durable.history_page_bytes as usize
+        {
             page.session_surface = None;
-        } else if latest_only
+        } else if page.session_surface.is_some()
+            && latest_only
             && let Some((id, _)) = undo
-            && let Some(turn) = page
+            && let Some((idx, turn)) = page
                 .turns
                 .as_mut_slice()
                 .iter_mut()
-                .find(|turn| turn.id == id)
+                .enumerate()
+                .find(|(_, turn)| turn.id == id)
+            && !turn.conversation_target
         {
             turn.conversation_target = true;
+            if let Some(bytes) = measured.sizes.turn_bytes.get_mut(idx) {
+                *bytes = bytes.saturating_sub(1);
+                measured.sizes.turns_bytes = measured.sizes.turns_bytes.saturating_sub(1);
+            }
         }
         Ok(())
     }

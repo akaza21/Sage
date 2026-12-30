@@ -10,9 +10,11 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Sandboxed HTML artifacts now update smoothly in place when revised from v1 to v2 without restarting the isolated browser preview, while still releasing all preview memory when hidden, closed, or switched away.
-- Sandboxed HTML artifacts can load built-in offline helpers for components, charts, and theme-matched styling with zero external network access, and can use a guarded bridge for theme sync, height reporting, drafting prompts into chat, and safe text exports.
+- Sandboxed HTML artifacts can load built-in offline helpers for components, charts, and theme-matched styling with zero external network access, and can use a guarded bridge for theme sync, height reporting, drafting prompts into chat, and confirmed file/clipboard exports.
 - Interactive HTML and canvas artifacts now support pinning comments directly onto a spot on the canvas; pins persist across reloads and open in the Comments drawer.
 - Audio and video artifacts stay at zero idle decoding memory until you press Play, stream lazily over a token-scoped local byte-range server, stop cleanly when hidden or switched away, and keep an Open in System Player fallback for unsupported codecs.
+- Agents can publish pictures, audio, video, documents, and web pages from the project as artifacts without copying large files into the chat.
+- Files an agent creates or edits can be previewed beside the chat with an **Open in Editor** button, while files without a preview such as PDFs open directly in the Editor. Pictures have a zoom menu (`25%`–`200%` and `Fit`), a hover transparency grid with `Checker`, `Dark`, and `Light` backgrounds, a `Canvas` gallery of the chat's pictures, play/pause for animated GIF and WebP files that pauses when hidden, real image copy to the clipboard, pin and region comments that send feedback to the chat, and drag-and-drop into the composer.
 - Surface > Threads now lists threads and their side threads with a Host column across all tabs and Board view, while subagents stay inside Agent mode. Expanding a thread groups the parent and its side threads in one card, and clicking a side thread opens it directly in Agent mode. Side threads can also be started on another connected computer from the thread's sidebar, keeping each side thread's own host and status under the parent thread.
 - Artifacts across Claude Code, Codex, Pi, and ACP share one schema with stable `artifact_id` slugs, multi-hunk `sage_patch_artifact` edits (`edits: [{find, replace}]`), and up to 200 immutable versions; saved artifacts record their originating turn for `Jump to message`, and revision/annotation feedback on saved artifacts instructs in-place updates.
 - The Agent right pane shows a horizontal multi-tab artifact switcher with kind icons, version pills, and live writing badges beside the grouped explorer, opens wide diagrams at a readable stage height while preserving user zoom across version and theme switches, and keeps Overview's `Artifacts` section synchronized in real time with kind icons, versions, live state, and unresolved note counts.
@@ -115,6 +117,8 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Faster chat updates and history loading: long chats reuse unchanged turns instead of rereading the whole chat on every update.
+- When the computer runs low on memory, idle agents stop after 30 seconds in hidden chats (or 3 minutes in shown chats) instead of 2 and 5 minutes, idle language servers and file indexes clear after 30 seconds, and cached Git status is released.
 - A chat on a remote host sends only what changed: a 20-second answer in a chat of 20 turns took 47 KB instead of 6.4 MB. SSH connections are compressed.
 - Sage has a new icon, a silver folded S on black, in the taskbar, the tray, the title bar, and wherever the app shows its own mark.
 - Overview is now the lower half of Agent's left sidebar, open by default, instead of a panel behind a button in the title bar. Drag the line above it to share the height; a click on its heading or `Ctrl+Alt+O` folds it. It stays visible beside the right pane, and shows the usage left of every provider the thread uses and how much context the open chat has used.

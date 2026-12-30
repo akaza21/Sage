@@ -134,6 +134,7 @@ export default function sageBridge(pi) {
     "sage_create_artifact",
     "sage_update_artifact",
     "sage_patch_artifact",
+    "sage_publish_file_artifact",
     "sage_read_artifact",
     "sage_list_artifacts",
   ];

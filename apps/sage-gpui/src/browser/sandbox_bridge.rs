@@ -8,9 +8,9 @@ pub const SANDBOX_BRIDGE_JS: &str = include_str!("sandbox_bridge.js");
 pub const MAX_BRIDGE_PAYLOAD_BYTES: usize = 64 * 1024;
 pub const MAX_BRIDGE_TEXT_CHARS: usize = 4000;
 pub const MAX_BRIDGE_EXPORT_BYTES: usize = 48 * 1024;
-pub const MAX_BRIDGE_STATE_BYTES: usize = 16 * 1024;
 pub const MIN_REPORTED_HEIGHT_PX: f32 = 80.0;
 pub const MAX_REPORTED_HEIGHT_PX: f32 = 4000.0;
+pub const MAX_BRIDGE_SCROLL_PX: f32 = 50_000.0;
 pub(super) const MAX_BRIDGE_MSGS_PER_BATCH: usize = 16;
 
 const ALLOWED_EXPORT_MIMES: &[&str] = &[
@@ -28,6 +28,10 @@ pub enum SandboxBridgeEvent {
     Resize {
         height_px: f32,
     },
+    Scroll {
+        x: f32,
+        y: f32,
+    },
     StagePrompt {
         text: String,
     },
@@ -35,9 +39,6 @@ pub enum SandboxBridgeEvent {
         filename: String,
         mime: String,
         content: String,
-    },
-    StateSnapshot {
-        state: Value,
     },
     McpInitialize {
         id: Value,
@@ -143,6 +144,21 @@ pub fn parse_sandbox_bridge_message(raw: &str) -> Result<SandboxBridgeEvent, Bri
                 .ok_or(BridgeRejectReason::InvalidPayload)?;
             Ok(SandboxBridgeEvent::Resize { height_px: height })
         }
+        "sage:scroll" => {
+            let x = obj
+                .get("x")
+                .and_then(Value::as_f64)
+                .filter(|v| v.is_finite())
+                .map(|v| (v as f32).clamp(0.0, MAX_BRIDGE_SCROLL_PX))
+                .ok_or(BridgeRejectReason::InvalidPayload)?;
+            let y = obj
+                .get("y")
+                .and_then(Value::as_f64)
+                .filter(|v| v.is_finite())
+                .map(|v| (v as f32).clamp(0.0, MAX_BRIDGE_SCROLL_PX))
+                .ok_or(BridgeRejectReason::InvalidPayload)?;
+            Ok(SandboxBridgeEvent::Scroll { x, y })
+        }
         "sage:stage-prompt" => {
             let text = obj
                 .get("text")
@@ -181,19 +197,6 @@ pub fn parse_sandbox_bridge_message(raw: &str) -> Result<SandboxBridgeEvent, Bri
                 content: content.to_owned(),
             })
         }
-        "sage:state" => {
-            let state = obj
-                .get("state")
-                .cloned()
-                .ok_or(BridgeRejectReason::InvalidPayload)?;
-            let size = serde_json::to_string(&state)
-                .map_err(|_| BridgeRejectReason::InvalidPayload)?
-                .len();
-            if size > MAX_BRIDGE_STATE_BYTES {
-                return Err(BridgeRejectReason::Oversized);
-            }
-            Ok(SandboxBridgeEvent::StateSnapshot { state })
-        }
         "sage:media-error" => {
             let message = obj
                 .get("message")
@@ -212,8 +215,16 @@ fn extract_mcp_message_text(params: Option<&Value>) -> Option<String> {
         let clamped = clamp_text(direct, MAX_BRIDGE_TEXT_CHARS);
         return (!clamped.is_empty()).then_some(clamped);
     }
-    let content = params.get("content")?.as_array()?;
-    let joined: String = content
+    let content = params.get("content")?;
+    if let Some(obj) = content.as_object() {
+        let text = (obj.get("type").and_then(Value::as_str) == Some("text"))
+            .then(|| obj.get("text").and_then(Value::as_str))
+            .flatten()?;
+        let clamped = clamp_text(text, MAX_BRIDGE_TEXT_CHARS);
+        return (!clamped.is_empty()).then_some(clamped);
+    }
+    let arr = content.as_array()?;
+    let joined: String = arr
         .iter()
         .filter_map(|part| {
             (part.get("type").and_then(Value::as_str) == Some("text"))
@@ -249,18 +260,24 @@ pub fn mcp_init_reply_payload(id: Value, dark: bool) -> Value {
         "jsonrpc": "2.0",
         "id": id,
         "result": {
-            "protocolVersion": "SEP-1865",
+            "protocolVersion": "2026-01-26",
             "hostInfo": { "name": "Sage", "version": env!("CARGO_PKG_VERSION") },
             "hostContext": {
                 "theme": if dark { "dark" } else { "light" },
                 "displayMode": "inline",
             },
-            "capabilities": {
-                "message": true,
-                "sizeChanged": true,
-                "export": true,
+            "hostCapabilities": {
+                "message": { "text": {} }
             }
         }
+    })
+}
+
+pub fn mcp_message_reply_payload(id: Value) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "result": { "isError": false }
     })
 }
 
@@ -315,8 +332,8 @@ impl super::BrowserPane {
         self.navigate_live_or_fallback(url, cx);
     }
 
-    pub fn sandbox_worker_id(&self) -> Option<u64> {
-        self.worker.as_ref().map(super::worker::SessionWorker::id)
+    pub fn latest_frame_url(&self) -> Option<&str> {
+        self.last_live_frame.as_ref().map(|f| f.url.as_str())
     }
 
     pub(super) fn apply_sandbox_bridge_messages(
@@ -341,6 +358,9 @@ impl super::BrowserPane {
                 }
                 SandboxBridgeEvent::McpInitialize { id } => {
                     self.push_sandbox_bridge_payload(mcp_init_reply_payload(id.clone(), dark));
+                }
+                SandboxBridgeEvent::McpMessage { id: Some(id), .. } => {
+                    self.push_sandbox_bridge_payload(mcp_message_reply_payload(id.clone()));
                 }
                 _ => {}
             }

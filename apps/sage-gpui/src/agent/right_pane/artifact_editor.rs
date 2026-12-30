@@ -266,6 +266,7 @@ impl AgentRightPane {
 
     pub(super) fn sync_artifacts_lens(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_db_artifacts_async(cx);
+        self.sync_workspace_preview_async(cx);
         self.stop_hidden_dictation(cx);
         if let Some((chat_id, art)) = self.resolve_active_artifact(cx)
             && !matches!(art.origin, ArtifactOrigin::Writing { .. })

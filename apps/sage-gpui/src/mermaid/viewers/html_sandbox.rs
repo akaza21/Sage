@@ -226,6 +226,7 @@ impl EphemeralHtmlServer {
                 rev: 1,
                 bytes: initial_html.into_bytes(),
             }),
+            served_this_rev: AtomicUsize::new(0),
             stop: AtomicBool::new(false),
         });
         let worker_state = Arc::clone(&state);
@@ -237,11 +238,12 @@ impl EphemeralHtmlServer {
         std::thread::Builder::new()
             .name("sage-html-preview".into())
             .spawn(move || {
-                let mut served = 0;
-                while !worker_state.stop.load(Ordering::Relaxed) && served < max_requests {
+                while !worker_state.stop.load(Ordering::Relaxed)
+                    && worker_state.served_this_rev.load(Ordering::Relaxed) < max_requests
+                {
                     match listener.accept() {
                         Ok((mut stream, _)) => {
-                            served += 1;
+                            worker_state.served_this_rev.fetch_add(1, Ordering::Relaxed);
                             let _ = answer(&mut stream, &worker_state, &csp_header);
                         }
                         Err(error) if error.kind() == ErrorKind::WouldBlock => {
@@ -278,6 +280,7 @@ impl EphemeralHtmlServer {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             guard.rev = guard.rev.saturating_add(1);
             guard.bytes = doc.into_bytes();
+            self.state.served_this_rev.store(0, Ordering::Relaxed);
             guard.rev
         };
         (rev, format!("{}r{rev}.html", self.doc_prefix))

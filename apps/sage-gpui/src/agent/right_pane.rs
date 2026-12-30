@@ -6,6 +6,7 @@ pub(super) mod artifact_catalog;
 mod artifact_comments;
 mod artifact_db_ops;
 mod artifact_diff;
+pub(crate) mod artifact_drag;
 mod artifact_editor;
 mod artifact_explorer;
 mod artifact_list;
@@ -39,6 +40,7 @@ mod tab_pill;
 mod tab_strip;
 mod terminal_tabs;
 mod unsent_comments;
+pub(super) mod workspace_preview_cache;
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -110,6 +112,7 @@ pub struct AgentRightPane {
     pub(super) selected_artifact_id: Option<String>,
     focus_tracker: header_model::RightPaneFocusTracker,
     db_artifacts: artifact_store::DbArtifactsCache,
+    workspace_previews: workspace_preview_cache::WorkspacePreviewCache,
     reading: artifact_writing::ArtifactReading,
     artifact_annotations: artifact_annotations::ArtifactAnnotationsState,
     artifact_editor: artifact_editor::ArtifactEditorState,
@@ -118,10 +121,10 @@ pub struct AgentRightPane {
     /// Preview; `None` whenever it is not visible, so its server and browser hold no idle RAM.
     html_live: artifact_sync::HtmlLiveSlot,
     media_live: Option<(
-        artifact_sync::HtmlSlotKey,
+        artifact_media_live::MediaSlotKey,
         crate::mermaid::viewers::MediaLivePreview,
     )>,
-    html_spatial_comment_mode: bool,
+    html_ui: artifact_media_live::HtmlTransientState,
     subagent_pane: Option<Entity<ChatPane>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -284,13 +287,14 @@ impl AgentRightPane {
             selected_artifact_id: None,
             focus_tracker,
             db_artifacts: Default::default(),
+            workspace_previews: Default::default(),
             reading: Default::default(),
             artifact_annotations,
             artifact_editor,
             artifact_explorer,
             html_live: None,
             media_live: None,
-            html_spatial_comment_mode: false,
+            html_ui: Default::default(),
             subagent_pane: None,
             _subscriptions: subscriptions,
         };

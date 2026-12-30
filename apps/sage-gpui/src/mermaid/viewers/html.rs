@@ -19,21 +19,6 @@ use crate::editor::image_tab::drop_render_image;
 use crate::state::WorkbenchState;
 use crate::theme::{SagePalette, ui_px};
 
-pub struct HtmlLivePreview {
-    browser: Entity<BrowserPane>,
-    server: EphemeralHtmlServer,
-    marks_key: u64,
-    thumb_key: HtmlThumbKey,
-    theme_dark: bool,
-    reported_height_px: Option<f32>,
-    last_state_snapshot: Option<serde_json::Value>,
-    placeholder_thumb: Option<Arc<RenderImage>>,
-    placeholder_owned: bool,
-    captured_theme_dark: Option<bool>,
-    _placeholder_task: Option<Task<()>>,
-    _browser_sub: Subscription,
-}
-
 pub struct HtmlRevisionUpdate<'a> {
     pub source: &'a str,
     pub version: u64,
@@ -42,6 +27,22 @@ pub struct HtmlRevisionUpdate<'a> {
     pub thumb_key: HtmlThumbKey,
     pub marks: Vec<SandboxAnnotationMark>,
     pub marks_key: u64,
+}
+
+pub struct HtmlLivePreview {
+    browser: Entity<BrowserPane>,
+    server: EphemeralHtmlServer,
+    marks_key: u64,
+    thumb_key: HtmlThumbKey,
+    theme_dark: bool,
+    reported_height_px: Option<f32>,
+    scroll_offset: (f32, f32),
+    awaiting_revision_url: Option<String>,
+    placeholder_thumb: Option<Arc<RenderImage>>,
+    placeholder_owned: bool,
+    captured_theme_dark: Option<bool>,
+    _placeholder_task: Option<Task<()>>,
+    _browser_sub: Subscription,
 }
 
 impl HtmlLivePreview {
@@ -102,7 +103,8 @@ impl HtmlLivePreview {
             thumb_key,
             theme_dark: dark,
             reported_height_px: None,
-            last_state_snapshot: None,
+            scroll_offset: (0.0, 0.0),
+            awaiting_revision_url: None,
             placeholder_thumb,
             placeholder_owned: false,
             captured_theme_dark: None,
@@ -125,6 +127,8 @@ impl HtmlLivePreview {
             self.theme_dark = update.dark;
             self.captured_theme_dark = None;
             self.reported_height_px = None;
+            self.scroll_offset = (0.0, 0.0);
+            self.awaiting_revision_url = Some(next_url.clone());
             self.marks_key = update.marks_key;
             self.browser.update(cx, |b, cx| {
                 b.load_sandbox_revision(next_url, cx);
@@ -153,27 +157,31 @@ impl HtmlLivePreview {
             | SandboxBridgeEvent::McpSizeChanged { height_px } => {
                 self.reported_height_px = Some(*height_px);
             }
-            SandboxBridgeEvent::StateSnapshot { state } => {
-                self.last_state_snapshot = Some(state.clone());
+            SandboxBridgeEvent::Scroll { x, y } => {
+                self.scroll_offset = (*x, *y);
             }
             _ => {}
         }
     }
 
-    pub fn current_revision(&self) -> u64 {
-        self.server.current_revision()
+    pub fn is_awaiting_revision_frame(&mut self, cx: &App) -> bool {
+        let Some(expected) = self.awaiting_revision_url.as_deref() else {
+            return false;
+        };
+        if self.browser.read(cx).latest_frame_url() == Some(expected) {
+            self.awaiting_revision_url = None;
+            false
+        } else {
+            true
+        }
     }
 
-    pub fn sandbox_worker_id(&self, cx: &App) -> Option<u64> {
-        self.browser.read(cx).sandbox_worker_id()
+    pub const fn scroll_offset(&self) -> (f32, f32) {
+        self.scroll_offset
     }
 
     pub const fn reported_height_px(&self) -> Option<f32> {
         self.reported_height_px
-    }
-
-    pub fn read_only_state(&self) -> Option<&serde_json::Value> {
-        self.last_state_snapshot.as_ref()
     }
 
     pub const fn marks_key(&self) -> u64 {
@@ -289,11 +297,12 @@ pub fn render_html_preview(
             )
             .child(top_line.h(px(2.0)).bg(p.accent))
     });
+    let min_h = preview.reported_height_px().map(|h| h.min(2000.0));
     div()
         .debug_selector(|| format!("{id}-html-live"))
         .relative()
         .flex_1()
-        .min_h_0()
+        .min_h(px(min_h.unwrap_or(0.0)))
         .size_full()
         .child(preview.browser.clone())
         .children(placeholder)

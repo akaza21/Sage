@@ -18,6 +18,89 @@ const IMAGE_UPLOAD_MB: usize = IMAGE_UPLOAD_BYTES / (1024 * 1024);
 
 type Loaded = Result<ComposerAttachment, String>;
 
+enum ArtifactImageError {
+    Unattachable(String),
+    LoadFailed(String),
+}
+
+pub(super) struct ArtifactImageChip {
+    pub chip_key: String,
+    pub label: String,
+    pub payload: String,
+}
+
+pub(super) fn attach_artifact_image_in_background(
+    state: &Entity<WorkbenchState>,
+    chat_key: String,
+    title: String,
+    chip: ArtifactImageChip,
+    direct: Option<std::sync::Arc<Image>>,
+    lookup: Option<(String, String)>,
+    cx: &mut App,
+) {
+    let id = state.update(cx, |s, _| s.next_attachment_id());
+    let (state, runtime) = (state.clone(), state.read(cx).runtime.clone());
+    cx.spawn(async move |cx| {
+        let task_title = title.clone();
+        let loaded = cx.background_executor().spawn(async move {
+            let loaded = if let Some(image) = direct {
+                image_attachment_from(id, &image, &runtime, &task_title, false)
+                    .map_err(ArtifactImageError::Unattachable)
+            } else if let Some((pid, raw)) = lookup {
+                crate::mermaid::viewers::load_media_image_raw(&runtime, &pid, &raw)
+                    .map_err(ArtifactImageError::LoadFailed)
+                    .and_then(|(img, _, _)| {
+                        image_attachment_from(id, &img, &runtime, &task_title, false)
+                            .map_err(ArtifactImageError::Unattachable)
+                    })
+            } else {
+                Err(ArtifactImageError::LoadFailed(format!(
+                    "Could not load image \"{task_title}\"."
+                )))
+            };
+            loaded.map(|mut att| {
+                att.label = task_title;
+                att
+            })
+        });
+        let result = loaded.await;
+        cx.update(|cx| match result {
+            Ok(attachment) => {
+                state.update(cx, |s, cx| {
+                    if s.push_attachment(&chat_key, attachment, cx) {
+                        s.upsert_deduped_context_chip(
+                            &chat_key,
+                            chip.chip_key,
+                            chip.label,
+                            chip.payload,
+                            Vec::new(),
+                            cx,
+                        );
+                        s.push_toast(format!("Attached \"{title}\" to composer."), false);
+                        cx.notify();
+                    }
+                });
+            }
+            Err(ArtifactImageError::Unattachable(error)) => {
+                state.update(cx, |s, cx| {
+                    s.upsert_deduped_context_chip(
+                        &chat_key,
+                        chip.chip_key,
+                        chip.label,
+                        chip.payload,
+                        Vec::new(),
+                        cx,
+                    );
+                    s.push_toast(format!("{error} Added reference only."), true);
+                    cx.notify();
+                });
+            }
+            Err(ArtifactImageError::LoadFailed(error)) => toast(&state, error, true, cx),
+        });
+    })
+    .detach();
+}
+
 pub(super) fn attach_in_background(
     state: &Entity<WorkbenchState>,
     chat_key: String,
@@ -63,31 +146,62 @@ pub(super) fn attachment_from_clipboard_image(
     image: &Image,
     runtime: &BackendRuntime,
 ) -> Loaded {
+    image_attachment_from(id, image, runtime, "Clipboard image", true)
+}
+
+fn image_attachment_from(
+    id: String,
+    image: &Image,
+    runtime: &BackendRuntime,
+    name: &str,
+    from_clipboard: bool,
+) -> Loaded {
     let bytes = image.bytes();
     if bytes.is_empty() {
-        return Err("Clipboard image is empty.".into());
+        return Err(if from_clipboard {
+            "Clipboard image is empty.".into()
+        } else {
+            format!("Image \"{name}\" is empty.")
+        });
     }
     let (media_type, ext, bytes) = match image.format() {
         ImageFormat::Png => (ImageMediaType::Png, "png", Cow::Borrowed(bytes)),
         ImageFormat::Jpeg => (ImageMediaType::Jpeg, "jpg", Cow::Borrowed(bytes)),
         ImageFormat::Webp => (ImageMediaType::Webp, "webp", Cow::Borrowed(bytes)),
         ImageFormat::Bmp => {
-            let png = sage_acp_service::transcode_clipboard_bmp_to_png(bytes)
-                .map_err(|err| format!("Could not decode clipboard BMP image: {err}"))?;
+            let png = sage_acp_service::transcode_clipboard_bmp_to_png(bytes).map_err(|err| {
+                if from_clipboard {
+                    format!("Could not decode clipboard BMP image: {err}")
+                } else {
+                    format!("Could not decode BMP image \"{name}\": {err}")
+                }
+            })?;
             (ImageMediaType::Png, "png", Cow::Owned(png))
         }
         other => {
-            return Err(format!(
-                "Unsupported clipboard image format ({other:?}). Copy as PNG, JPEG, WebP, or BMP."
-            ));
+            return Err(if from_clipboard {
+                format!(
+                    "Unsupported clipboard image format ({other:?}). Copy as PNG, JPEG, or BMP."
+                )
+            } else {
+                format!(
+                    "Unsupported image format ({other:?}) for \"{name}\". Only PNG, JPEG, and BMP can be attached."
+                )
+            });
         }
     };
     if bytes.is_empty() || bytes.len() > IMAGE_UPLOAD_BYTES {
-        return Err(format!(
-            "Clipboard image exceeds the {IMAGE_UPLOAD_MB} MB limit."
-        ));
+        return Err(if from_clipboard {
+            format!("Clipboard image exceeds the {IMAGE_UPLOAD_MB} MB limit.")
+        } else {
+            format!("Image \"{name}\" exceeds the {IMAGE_UPLOAD_MB} MB limit.")
+        });
     }
-    let label = format!("pasted-image.{ext}");
+    let label = if from_clipboard {
+        format!("pasted-image.{ext}")
+    } else {
+        name.to_owned()
+    };
     Ok(image_attachment(
         id,
         label,

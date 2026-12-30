@@ -50,17 +50,30 @@ impl WorkbenchState {
         chat_id: &str,
         page: sage_acp_store::AcpChatPage,
     ) {
+        self.apply_loaded_chat_page_measured(
+            chat_id,
+            page,
+            sage_acp_store::PageSizeCache::default(),
+        );
+    }
+
+    pub(super) fn apply_loaded_chat_page_measured(
+        &mut self,
+        chat_id: &str,
+        page: sage_acp_store::AcpChatPage,
+        sizes: sage_acp_store::PageSizeCache,
+    ) {
         self.link_chat_pull_requests(chat_id, &page);
         self.keep_artifacts_leaving_the_page(chat_id, &page);
         if let Some(entry) = self.chat_pages.get_mut(chat_id) {
-            entry.view = entry.cache.apply_page(&page).clone();
-            entry.page = page;
+            entry.view = entry.cache.apply_page_shared(&page);
+            entry.page = Arc::new(page);
+            entry.sizes = Arc::new(sizes);
         } else {
-            let mut cache = sage_ui_model::ChatViewModelCache::new();
-            let view = cache.apply_page(&page).clone();
             self.chat_pages
-                .insert(chat_id.to_owned(), LoadedChat { page, cache, view });
+                .insert(chat_id.to_owned(), LoadedChat::from_measured(page, sizes));
         }
+        self.projection_revision = self.projection_revision.wrapping_add(1);
         self.seed_chat_selection_from_page(chat_id);
         self.sync_open_native_subagents(chat_id);
         self.sync_editor_review_for_chat(chat_id, false);

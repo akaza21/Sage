@@ -266,6 +266,7 @@ pub(crate) struct EngineInner {
     pub(crate) events: broadcast::Sender<SequencedHostEvent>,
     pub(crate) emit: Arc<dyn Fn(HostEvent) + Send + Sync>,
     pub(crate) idle_release_abort: Mutex<Option<AbortHandle>>,
+    pub(crate) under_memory_pressure: AtomicBool,
 }
 
 #[derive(Clone)]
@@ -433,23 +434,11 @@ impl LocalHostEngine {
         self.inner.remote_browser.active_tabs_snapshot()
     }
 
-    pub fn set_chat_page_load_delay(&self, delay: Option<std::time::Duration>) {
-        let ms = delay.map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
-        self.inner
-            .chat_page_load_delay_ms
-            .store(ms, Ordering::Relaxed);
-    }
-
-    pub fn chat_page_load_delay(&self) -> Option<std::time::Duration> {
-        let ms = self.inner.chat_page_load_delay_ms.load(Ordering::Relaxed);
-        (ms > 0).then(|| std::time::Duration::from_millis(ms))
-    }
-
     pub fn set_staged_upload_ttl(&self, ttl: std::time::Duration) {
-        lock_or_recover(&self.inner.staged_uploads).set_pending_ttl(ttl);
+        self.inner
+            .staged_uploads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .set_pending_ttl(ttl);
     }
-}
-
-fn lock_or_recover<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }

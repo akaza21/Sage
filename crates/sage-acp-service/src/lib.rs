@@ -17,9 +17,9 @@ mod turn_undo;
 pub use artifacts_mcp::{
     ARTIFACTS_MCP_BRIDGE_ARG, ARTIFACTS_MCP_SERVER_NAME, ArtifactChange, ArtifactsMcpPort,
     ArtifactsMcpServer, ArtifactsMcpTcpHost, ArtifactsNotice, ArtifactsNoticeSink,
-    CreateArtifactArgs, PatchArtifactArgs, ReadArtifactArgs, SavedArtifact, StoreArtifactsPort,
-    UpdateArtifactArgs, artifacts_mcp_tools, run_artifacts_mcp_bridge_if_requested,
-    validate_artifact_payload,
+    CreateArtifactArgs, PatchArtifactArgs, ProjectRootsResolver, PublishFileArtifactArgs,
+    ReadArtifactArgs, SavedArtifact, StoreArtifactsPort, UpdateArtifactArgs, artifacts_mcp_tools,
+    run_artifacts_mcp_bridge_if_requested, validate_artifact_payload,
 };
 pub use attached_context::{
     AttachedContext, AttachedContextError, AttachedContexts, BrowserElementRefusal,

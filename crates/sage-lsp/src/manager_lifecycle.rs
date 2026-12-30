@@ -56,6 +56,28 @@ impl LspManager {
     }
 
     pub async fn reap_idle_servers(&self) -> usize {
+        self.reap_idle_servers_with_pressure(false).await
+    }
+
+    /// Reaps idle or hidden language servers, tightening both editor-leave and
+    /// idle-tab TTLs to at most [`crate::manager_types::PRESSURE_IDLE_TTL`] under
+    /// sustained memory pressure while never stopping active visible servers
+    /// with open documents.
+    pub async fn reap_idle_servers_with_pressure(&self, under_memory_pressure: bool) -> usize {
+        let leave_ttl = if under_memory_pressure {
+            self.config
+                .editor_leave_sleep_ttl
+                .min(crate::manager_types::PRESSURE_IDLE_TTL)
+        } else {
+            self.config.editor_leave_sleep_ttl
+        };
+        let idle_ttl = if under_memory_pressure {
+            self.config
+                .last_tab_idle_ttl
+                .min(crate::manager_types::PRESSURE_IDLE_TTL)
+        } else {
+            self.config.last_tab_idle_ttl
+        };
         let to_stop: Vec<(ServerKey, ServerEntry)> = {
             let mut st = self.state.lock().await;
             for (key, entry) in &mut st.servers {
@@ -64,7 +86,7 @@ impl LspManager {
             }
             let editor_expired = self
                 .left_editor_at()
-                .is_some_and(|t| t.elapsed() >= self.config.editor_leave_sleep_ttl);
+                .is_some_and(|t| t.elapsed() >= leave_ttl);
 
             let expired_keys: Vec<ServerKey> = if editor_expired {
                 st.servers.keys().cloned().collect()
@@ -78,7 +100,7 @@ impl LspManager {
                         [closed_at, entry.hidden_since]
                             .into_iter()
                             .flatten()
-                            .any(|t| t.elapsed() >= self.config.last_tab_idle_ttl)
+                            .any(|t| t.elapsed() >= idle_ttl)
                     })
                     .map(|(k, _)| k.clone())
                     .collect()

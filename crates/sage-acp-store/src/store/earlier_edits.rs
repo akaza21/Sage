@@ -1,5 +1,7 @@
-use rusqlite::Connection;
-use sage_acp_protocol::contract::{SageChatId, SageProjectId, SageRootId, SageTurnId};
+use rusqlite::{Connection, params};
+use sage_acp_protocol::contract::{
+    RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageRootId, SageTurnId,
+};
 use sage_db::database::Database;
 
 use super::{
@@ -12,6 +14,59 @@ use super::{
     threads::{WORK_ITEMS, readable_items, turn_items_sql},
 };
 use crate::projection::ItemProjection;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordedChildState {
+    pub child_thread_id: String,
+    pub turn_id: String,
+    pub turn_ordinal: i64,
+    pub state: String,
+    pub spawn_ended: bool,
+    pub ended_at: Option<i64>,
+}
+
+pub fn turn_child_states(
+    database: &Database,
+    project: &SageProjectId,
+    chat: &SageChatId,
+    session: &SageAgentSessionId,
+    epoch: RuntimeEpoch,
+    turn: &SageTurnId,
+) -> Result<Vec<RecordedChildState>, StoreError> {
+    let connection = database.read_connection();
+    let mut stmt = connection.prepare_cached(
+        "SELECT s.native_child_thread_id,s.turn_id,s.turn_ordinal,s.state,s.spawn_ended,s.ended_at
+           FROM acp_child_thread_bindings b
+           JOIN acp_child_thread_states s
+             ON s.native_child_thread_id=b.native_child_thread_id
+            AND s.project_id=b.project_id AND s.chat_id=b.chat_id
+            AND s.session_id=b.session_id AND s.runtime_epoch=b.runtime_epoch
+          WHERE b.project_id=?1 AND b.chat_id=?2 AND b.session_id=?3
+            AND b.runtime_epoch=?4 AND b.turn_id=?5
+          ORDER BY b.item_id,s.native_child_thread_id",
+    )?;
+    let rows = stmt.query_map(
+        params![
+            project.as_str(),
+            chat.as_str(),
+            session.as_str(),
+            epoch.get() as i64,
+            turn.as_str(),
+        ],
+        |row| {
+            Ok(RecordedChildState {
+                child_thread_id: row.get(0)?,
+                turn_id: row.get(1)?,
+                turn_ordinal: row.get(2)?,
+                state: row.get(3)?,
+                spawn_ended: row.get(4)?,
+                ended_at: row.get(5)?,
+            })
+        },
+    )?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(StoreError::from)
+}
 
 pub fn load_oldest_turn_edits(
     database: &Database,

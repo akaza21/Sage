@@ -67,12 +67,15 @@ use self::error_banner::{TurnErrorBannerProps, render_turn_error_banner};
 pub use self::right_pane::AgentRightPane;
 pub mod artifact_surface {
     pub use super::right_pane::artifact_catalog::*;
+    pub use super::right_pane::artifact_drag::ArtifactDragPayload;
+    pub(crate) use super::right_pane::artifact_drag::new_artifact_drag_ghost;
     pub use super::right_pane::artifact_model::*;
     pub use super::right_pane::artifact_sync::extract_older_turn_artifacts;
     pub(crate) use super::right_pane::artifact_sync::{
         load_db_artifacts_and_annotations, scan_older_page_artifacts,
     };
     pub(crate) use super::right_pane::artifact_writing::show_unsaved;
+    pub(crate) use super::right_pane::workspace_preview_cache::workspace_media_manifest_json;
 }
 use self::thread_sidebar::ThreadSidebar;
 pub(crate) use self::thread_sidebar::{agent_name, focusable_row, thread_agent, thread_mark};

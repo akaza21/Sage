@@ -1010,6 +1010,161 @@ fn overview_counts_the_subagents_of_turns_that_are_not_loaded(cx: &mut TestAppCo
             assert!(bench.vcx.debug_bounds(row).is_some(), "{case}: {row}");
         }
     }
+
+    let sub_chat = bench.rt.create_chat(&bench.project_id).unwrap();
+    let (project, chat) = (&bench.project_id, &sub_chat);
+    let capabilities = r#"{"schemaVersion":1,"protocolVersion":"1","newSession":true,"resumeSession":true,"loadSession":false,"closeSession":false,"prompt":true,"cancel":true,"activeTurnSteer":false,"childConversationProjection":false,"childTranscriptRead":false,"collaborationEventProjection":false,"multiRootExtensionSchemaId":null,"modelCount":0,"configCount":0}"#;
+    let agent = r#"{"kind":"collaboration","payload":{"label":"late","message":null,"receiverLabels":[],"operation":"started","agentKey":"late"}}"#;
+    let agent_digest = sage_acp_store::hex_digest(agent.as_bytes());
+    let root = bench.rt.bootstrap().unwrap().project.unwrap().roots[0]
+        .id
+        .clone();
+    let edit = format!(
+        r#"{{"kind":"fileChangeDiff","payload":{{"resource":{{"kind":"resource","resource":{{"rootId":"{root}","relativePath":"b.rs"}}}},"summary":"Updated","additions":1,"deletions":0,"operation":"updated","truncated":false}}}}"#
+    );
+    let edit_digest = sage_acp_store::hex_digest(edit.as_bytes());
+    run_sql(
+        &bench,
+        &format!(
+            "INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,
+               capabilities_json,state,residency,created_at,updated_at)
+             VALUES('s-late','{project}','{chat}',0,'sage-simulator',printf('%064d',0),'{capabilities}','ready','cold',1,1);
+             INSERT INTO session_runtime_epochs(project_id,chat_id,session_id,runtime_epoch,state,
+               artifact_digest,started_at)
+             VALUES('{project}','{chat}','s-late',1,'running',printf('%064d',0),1);
+             INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,
+               client_intent_id,state,delivery_state,created_at,updated_at,terminal_at)
+             VALUES('t-late-1','{project}','{chat}','s-late',1,1,'t-late-1','completed',
+               'correlated',1,1,1);
+             INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,
+               origin,kind,lifecycle,payload_json,payload_bytes,payload_digest,created_at,
+               updated_at,terminal_at)
+             VALUES('i-late-1','{project}','{chat}','s-late','t-late-1',1,1,'primary',
+               'collaboration','completed','{agent}',{},'{agent_digest}',1,1,1);
+             WITH RECURSIVE items_of(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM items_of WHERE n<300)
+             INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,
+               origin,kind,lifecycle,payload_json,payload_bytes,payload_digest,created_at,
+               updated_at,terminal_at)
+             SELECT 'i-late-e-'||n,'{project}','{chat}','s-late','t-late-1',1,1+n,'primary',
+               'fileChangeDiff','completed','{edit}',{},'{edit_digest}',1,1,1 FROM items_of;
+             INSERT INTO acp_child_thread_owners(native_child_thread_id,project_id,chat_id,session_id,
+               runtime_epoch,parent_thread_id,source,created_at)
+             VALUES('late','{project}','{chat}','s-late',1,'parent','codexSubAgentActivity',1);
+             INSERT INTO acp_child_thread_bindings(native_child_thread_id,project_id,chat_id,session_id,
+               turn_id,runtime_epoch,item_id,created_at)
+             VALUES('late','{project}','{chat}','s-late','t-late-1',1,'i-late-1',1);
+             INSERT INTO acp_child_thread_states(native_child_thread_id,project_id,chat_id,session_id,
+               runtime_epoch,turn_id,turn_ordinal,state,spawn_ended,ended_at,ended_turns)
+             VALUES('late','{project}','{chat}','s-late',1,'child-1',0,'running',1,NULL,'[]');",
+            agent.len(),
+            edit.len(),
+        ),
+    );
+    let reload_sub = |vcx: &mut VisualTestContext| {
+        bench.state.update(vcx, |s, cx| {
+            s.show_overview(cx);
+            s.select_chat(sub_chat.clone(), cx);
+            s.reload_chat_page(&bench.project_id, &sub_chat, cx);
+        });
+        settle(vcx);
+    };
+    reload_sub(bench.vcx);
+    assert!(bench.vcx.debug_bounds("ov-sub-i-late-1-Running").is_some());
+
+    run_sql(
+        &bench,
+        "UPDATE acp_child_thread_states
+            SET state='completed',ended_at=2,ended_turns='[\"child-1\"]'
+          WHERE native_child_thread_id='late';",
+    );
+    reload_sub(bench.vcx);
+    assert!(
+        bench
+            .vcx
+            .debug_bounds("ov-sub-i-late-1-Completed")
+            .is_some(),
+        "finished off-page subagent must move to Completed"
+    );
+
+    run_sql(
+        &bench,
+        "UPDATE acp_child_thread_states
+            SET turn_id='child-2',turn_ordinal=1,state='running',ended_at=NULL
+          WHERE native_child_thread_id='late';",
+    );
+    reload_sub(bench.vcx);
+    assert!(
+        bench.vcx.debug_bounds("ov-sub-i-late-1-Running").is_some(),
+        "restarted off-page subagent must move back to Running"
+    );
+}
+
+#[gpui::test]
+fn identical_reload_notifies_after_error_or_reconciled_pending_send(cx: &mut TestAppContext) {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let bench = open_workbench(cx, 1280.0);
+    add_session(&bench);
+    add_turn(&bench, 1, "a.rs", 1);
+    bench.state.update(bench.vcx, |s, cx| {
+        s.reload_chat_page(&bench.project_id, &bench.chat, cx);
+    });
+    settle(bench.vcx);
+
+    let notifications = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&notifications);
+    let _observer = bench.vcx.update(|_, cx| {
+        cx.observe(&bench.state, move |_, _| {
+            counter.fetch_add(1, Ordering::Relaxed);
+        })
+    });
+
+    notifications.store(0, Ordering::Relaxed);
+    bench.state.update(bench.vcx, |s, cx| {
+        s.chat_load_errors
+            .insert(bench.chat.clone(), "Could not load chat".into());
+        s.reload_chat_page(&bench.project_id, &bench.chat, cx);
+    });
+    settle(bench.vcx);
+    bench.state.read_with(bench.vcx, |s, _| {
+        assert!(!s.chat_load_errors.contains_key(&bench.chat));
+    });
+    assert!(
+        notifications.load(Ordering::Relaxed) > 0,
+        "clearing a load error on an identical reload must notify observers"
+    );
+
+    let page = bench
+        .rt
+        .load_chat_page(&bench.project_id, &bench.chat)
+        .unwrap();
+    notifications.store(0, Ordering::Relaxed);
+    bench.state.update(bench.vcx, |s, cx| {
+        s.pending_send_turns.insert(
+            bench.chat.clone(),
+            sage_gpui::state::PendingSendTurn {
+                prompt_text: "hello".into(),
+                display_text: "hello".into(),
+                images: Vec::new(),
+                started_at: Instant::now(),
+                created_at_ms: 0,
+                client_intent_id: "intent-1".into(),
+                sending: true,
+                baseline_turn_count: 0,
+                baseline_latest_turn_id: None,
+            },
+        );
+        s.apply_chat_page_update(&bench.project_id, &bench.chat, page, true, cx);
+    });
+    settle(bench.vcx);
+    bench.state.read_with(bench.vcx, |s, _| {
+        assert!(!s.pending_send_turns.contains_key(&bench.chat));
+    });
+    assert!(
+        notifications.load(Ordering::Relaxed) > 0,
+        "reconciling a waiting message on an identical reload must notify observers"
+    );
 }
 
 #[gpui::test]

@@ -6,8 +6,8 @@ static SERVER_COUNT_LOCK: Mutex<()> = Mutex::new(());
 
 use sage_gpui::browser::{
     ArtifactSandboxConfig, BridgeRejectReason, MAX_BRIDGE_PAYLOAD_BYTES, MAX_REPORTED_HEIGHT_PX,
-    MIN_REPORTED_HEIGHT_PX, SandboxBridgeEvent, is_sandbox_request_allowed,
-    parse_sandbox_bridge_message, sanitize_bridge_filename,
+    MIN_REPORTED_HEIGHT_PX, SandboxBridgeEvent, is_sandbox_request_allowed, mcp_init_reply_payload,
+    mcp_message_reply_payload, parse_sandbox_bridge_message, sanitize_bridge_filename,
 };
 use sage_gpui::mermaid::viewers::html::{
     ARTIFACT_TOKEN_HEADER, EphemeralHtmlServer, build_sandbox_csp,
@@ -181,6 +181,26 @@ fn guarded_bridge_validates_sage_and_sep1865_frames() {
             text: "Draft me".into()
         })
     );
+    assert_eq!(
+        parse_sandbox_bridge_message(
+            r#"{"jsonrpc":"2.0","id":9,"method":"ui/message","params":{"content":{"type":"text","text":"Single obj"}}}"#
+        ),
+        Ok(SandboxBridgeEvent::McpMessage {
+            id: Some(serde_json::json!(9)),
+            text: "Single obj".into()
+        })
+    );
+    assert_eq!(
+        parse_sandbox_bridge_message(r#"{"type":"sage:scroll","x":12,"y":240}"#),
+        Ok(SandboxBridgeEvent::Scroll { x: 12.0, y: 240.0 })
+    );
+    let init_reply = mcp_init_reply_payload(serde_json::json!(7), false);
+    assert_eq!(init_reply["result"]["protocolVersion"], "2026-01-26");
+    assert!(init_reply["result"]["hostCapabilities"]["message"]["text"].is_object());
+    assert!(init_reply["result"].get("capabilities").is_none());
+    let msg_reply = mcp_message_reply_payload(serde_json::json!(9));
+    assert_eq!(msg_reply["id"], 9);
+    assert_eq!(msg_reply["result"]["isError"], false);
     assert_eq!(
         parse_sandbox_bridge_message(
             r#"{"jsonrpc":"2.0","method":"ui/notifications/size-changed","params":{"height":420}}"#

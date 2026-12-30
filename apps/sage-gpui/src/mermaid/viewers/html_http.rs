@@ -19,6 +19,7 @@ pub(super) struct ServerState {
     pub token: String,
     pub media_route: Option<(String, MediaBlob)>,
     pub doc: RwLock<RevisionDoc>,
+    pub served_this_rev: std::sync::atomic::AtomicUsize,
     pub stop: std::sync::atomic::AtomicBool,
 }
 

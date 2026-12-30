@@ -157,8 +157,12 @@ impl WorkerCtx {
         if self.is_sandbox && !self.frozen {
             let msgs = s.take_bridge_messages();
             if !msgs.is_empty() {
-                self.out
-                    .push(|b| b.sandbox_bridge_msgs.extend(msgs.into_iter().take(16)));
+                self.out.push(|b| {
+                    let room = 16usize.saturating_sub(b.sandbox_bridge_msgs.len());
+                    if room > 0 {
+                        b.sandbox_bridge_msgs.extend(msgs.into_iter().take(room));
+                    }
+                });
             }
         }
     }

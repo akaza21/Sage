@@ -83,11 +83,22 @@ impl BackendRuntime {
         chat_id: &str,
         cursor: Option<TurnPageCursor>,
     ) -> AppResult<AcpChatPage> {
+        self.load_chat_page_measured_for_host(host_id, project_id, chat_id, cursor)
+            .map(|measured| measured.page)
+    }
+
+    pub fn load_chat_page_measured_for_host(
+        &self,
+        host_id: HostId,
+        project_id: &str,
+        chat_id: &str,
+        cursor: Option<TurnPageCursor>,
+    ) -> AppResult<sage_acp_store::MeasuredChatPage> {
         match host_id {
             HostId::Local => self
                 .inner
                 .engine
-                .load_chat_page_with_cursor(project_id, chat_id, cursor),
+                .load_chat_page_measured_with_cursor(project_id, chat_id, cursor),
             HostId::Remote(_) => decode_chat_page(
                 self,
                 self.call_host_blocking(
@@ -98,7 +109,28 @@ impl BackendRuntime {
                         cursor,
                     },
                 )?,
-            ),
+            )
+            .map(|page| sage_acp_store::MeasuredChatPage {
+                page,
+                sizes: sage_acp_store::PageSizeCache::default(),
+            }),
+        }
+    }
+
+    pub fn refresh_chat_page_measured_for_host(
+        &self,
+        host_id: HostId,
+        project_id: &str,
+        chat_id: &str,
+        prev: Option<(&AcpChatPage, &sage_acp_store::PageSizeCache)>,
+    ) -> AppResult<sage_acp_store::MeasuredChatPage> {
+        match (host_id, prev) {
+            (HostId::Local, Some((prev_page, prev_sizes))) if !prev_sizes.turn_bytes.is_empty() => {
+                self.inner
+                    .engine
+                    .refresh_chat_page_measured(project_id, chat_id, prev_page, prev_sizes)
+            }
+            _ => self.load_chat_page_measured_for_host(host_id, project_id, chat_id, None),
         }
     }
 

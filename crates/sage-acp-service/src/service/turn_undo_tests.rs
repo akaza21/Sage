@@ -33,15 +33,19 @@ fn offer((fixture, service): &(Fixture, AcpService), turn: &str) -> (Option<Stri
 }
 
 fn composed_page(fixture: &Fixture, service: &AcpService) -> sage_acp_store::AcpChatPage {
-    let mut page = sage_acp_store::load_chat_page(
-        &fixture.database.connection(),
+    let mut measured = sage_acp_store::load_chat_page_measured(
+        &fixture.database,
         fixture.project.clone(),
         fixture.chat.clone(),
         None,
+        0,
     )
     .unwrap();
-    service.compose_session_surface(&mut page).unwrap();
-    page
+    let size = super::page_bytes::PageBytes::from_measured(measured.sizes.turns_bytes);
+    service
+        .compose_session_surface(&mut measured, &size)
+        .unwrap();
+    measured.page
 }
 
 #[test]

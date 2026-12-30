@@ -1,5 +1,7 @@
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::SystemTime;
 
 use gpui::{
     AnyElement, App, Entity, FontWeight, IntoElement, ParentElement as _, SharedString,
@@ -8,16 +10,121 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
+use sage_core::artifacts::ArtifactMediaManifest;
 use url::Url;
 
 use super::ArtifactFile;
 use super::html_media::MediaBlob;
 use super::html_sandbox::EphemeralHtmlServer;
+use super::media_load::{LoadedMediaImage, resolve_manifest_local_path};
 use crate::browser::{BrowserPane, SandboxBridgeEvent};
 use crate::editor::image_tab::format_byte_size;
+use crate::file_actions::open_path_externally;
 use crate::state::WorkbenchState;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 use crate::ui::{tinted_icon, toast, words};
+
+const MAX_TEMP_OPEN_FILES: usize = 16;
+
+fn prune_temp_open_dir(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut files: Vec<(SystemTime, PathBuf)> = entries
+        .flatten()
+        .filter_map(|e| {
+            let meta = e.metadata().ok()?;
+            meta.is_file()
+                .then(|| (meta.modified().unwrap_or(SystemTime::UNIX_EPOCH), e.path()))
+        })
+        .collect();
+    if files.len() <= MAX_TEMP_OPEN_FILES {
+        return;
+    }
+    files.sort_by_key(|(t, _)| *t);
+    for (_, path) in files.iter().take(files.len() - MAX_TEMP_OPEN_FILES) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+fn extension_for_media_mime(mime: &str) -> Option<&'static str> {
+    match mime {
+        "video/mp4" => Some("mp4"),
+        "video/webm" => Some("webm"),
+        "video/quicktime" => Some("mov"),
+        "audio/mpeg" => Some("mp3"),
+        "audio/mp4" => Some("m4a"),
+        "audio/wav" | "audio/x-wav" => Some("wav"),
+        "audio/ogg" => Some("ogg"),
+        "audio/flac" => Some("flac"),
+        "audio/webm" => Some("webm"),
+        _ => None,
+    }
+}
+
+fn open_data_media_externally(data_url: String, st: &Entity<WorkbenchState>, cx: &mut App) {
+    let state = st.clone();
+    cx.spawn(async move |cx| {
+        let res = cx
+            .background_executor()
+            .spawn(async move {
+                let blob = MediaBlob::from_data_url(&data_url)?;
+                let ext = extension_for_media_mime(blob.mime)
+                    .ok_or_else(|| "Unsupported media format for system player.".to_owned())?;
+                let mut h = DefaultHasher::new();
+                blob.bytes.hash(&mut h);
+                let dir = std::env::temp_dir().join("sage-media-open");
+                let path = dir.join(format!("media-{:016x}.{ext}", h.finish()));
+                std::fs::create_dir_all(&dir)
+                    .and_then(|()| std::fs::write(&path, &blob.bytes))
+                    .map_err(|e| e.to_string())?;
+                prune_temp_open_dir(&dir);
+                open_path_externally(&path)
+            })
+            .await;
+        cx.update(|cx| match res {
+            Ok(()) => toast(&state, "Opened media in system player.", false, cx),
+            Err(err) => toast(&state, err, true, cx),
+        });
+    })
+    .detach();
+}
+
+pub(super) fn open_media_in_default_app(
+    d: &LoadedMediaImage,
+    st: &Entity<WorkbenchState>,
+    cx: &mut App,
+) {
+    let (local_path, raw, state) = (d.local_path.clone(), d.raw.clone(), st.clone());
+    cx.spawn(async move |cx| {
+        let res = cx
+            .background_executor()
+            .spawn(async move {
+                if let Some(path) = local_path {
+                    return open_path_externally(&path);
+                }
+                let ext = raw.format().extension();
+                if !matches!(ext, "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp") {
+                    return Err("Opening this format externally is blocked for safety.".into());
+                }
+                let mut h = DefaultHasher::new();
+                raw.bytes().hash(&mut h);
+                let dir = std::env::temp_dir().join("sage-media-open");
+                let path = dir.join(format!("img-{:016x}.{ext}", h.finish()));
+                std::fs::create_dir_all(&dir)
+                    .and_then(|()| std::fs::write(&path, raw.bytes()))
+                    .map_err(|e| e.to_string())?;
+                prune_temp_open_dir(&dir);
+                open_path_externally(&path)
+            })
+            .await;
+        cx.update(|cx| match res {
+            Ok(()) => toast(&state, "Opened image in default app.", false, cx),
+            Err(err) => toast(&state, err, true, cx),
+        });
+    })
+    .detach();
+}
 
 pub fn validate_safe_media_url(raw: &str) -> Result<String, String> {
     let url = Url::parse(raw.trim()).map_err(|_| "Invalid media URL.")?;
@@ -72,10 +179,6 @@ impl MediaLivePreview {
         self.codec_error = Some(msg);
     }
 
-    pub fn codec_error(&self) -> Option<&str> {
-        self.codec_error.as_deref()
-    }
-
     pub fn render(&self, id: &str, p: &SagePalette) -> AnyElement {
         v_flex()
             .debug_selector(|| format!("{id}-media-live"))
@@ -119,8 +222,11 @@ fn render_sound_bars(title: &str, p: SagePalette) -> AnyElement {
                 p.hairline_strong
             })
     });
-    let row = h_flex().gap(px(3.0)).h(px(34.0));
-    row.children(bars).into_any_element()
+    h_flex()
+        .gap(px(3.0))
+        .h(px(34.0))
+        .children(bars)
+        .into_any_element()
 }
 
 fn render_poster(p: SagePalette) -> AnyElement {
@@ -160,8 +266,9 @@ pub(crate) fn render_media_card_with_slot(
 ) -> AnyElement {
     let p = file.palette;
     let source = Some(file.text.trim()).filter(|source| !source.is_empty());
-    let is_data_media = source.is_some_and(|s| s.to_ascii_lowercase().starts_with("data:"));
-    let open = source.and_then(|source| validate_safe_media_url(source).ok());
+    let manifest = source.and_then(ArtifactMediaManifest::parse);
+    let is_data_media =
+        manifest.is_none() && source.is_some_and(|s| s.to_ascii_lowercase().starts_with("data:"));
     let playing = live.is_some();
     let visual = if let Some(live) = live {
         live.render(&file.id, &p)
@@ -194,18 +301,81 @@ pub(crate) fn render_media_card_with_slot(
                 .label(if playing { "Stop" } else { "Play" })
                 .on_click(move |_, window, cx| cb(window, cx))
         });
-    let open = open.map(|url| {
+    let open = if let Some(m) = manifest.clone() {
         let state = file.state.clone();
-        let btn = Button::new(SharedString::from(format!("{}-media-open", file.id)))
-            .xsmall()
-            .label("Open in System Player")
-            .on_click(move |_, _, cx| {
-                cx.open_url(&url);
-                toast(&state, "Opened media in system player.", false, cx);
-            });
-        if is_data_media { btn } else { btn.primary() }
-    });
-    let reference = source.unwrap_or(&file.title).to_owned();
+        Some(
+            Button::new(SharedString::from(format!("{}-media-open", file.id)))
+                .xsmall()
+                .primary()
+                .label("Open in System Player")
+                .on_click(move |_, _, cx| {
+                    let (pid, rt) = {
+                        let s = state.read(cx);
+                        (
+                            s.active_project
+                                .as_ref()
+                                .map(|p| p.id.clone())
+                                .unwrap_or_default(),
+                            s.runtime.clone(),
+                        )
+                    };
+                    let (manifest, st) = (m.clone(), state.clone());
+                    cx.spawn(async move |cx| {
+                        let res = cx
+                            .background_executor()
+                            .spawn(async move {
+                                resolve_manifest_local_path(&rt, &pid, &manifest)
+                                    .ok_or_else(|| {
+                                        "Media file is not available locally.".to_owned()
+                                    })
+                                    .and_then(|p| open_path_externally(&p))
+                            })
+                            .await;
+                        cx.update(|cx| match res {
+                            Ok(()) => toast(&st, "Opened media in system player.", false, cx),
+                            Err(err) => toast(&st, err, true, cx),
+                        });
+                    })
+                    .detach();
+                }),
+        )
+    } else if is_data_media && let Some(raw) = source {
+        let (raw, state) = (raw.to_owned(), file.state.clone());
+        Some(
+            Button::new(SharedString::from(format!("{}-media-open", file.id)))
+                .debug_selector({
+                    let id = file.id.clone();
+                    move || format!("{id}-media-open")
+                })
+                .xsmall()
+                .label("Open in System Player")
+                .on_click(move |_, _, cx| open_data_media_externally(raw.clone(), &state, cx)),
+        )
+    } else {
+        source
+            .and_then(|source| validate_safe_media_url(source).ok())
+            .map(|url| {
+                let state = file.state.clone();
+                Button::new(SharedString::from(format!("{}-media-open", file.id)))
+                    .xsmall()
+                    .primary()
+                    .label("Open in System Player")
+                    .on_click(move |_, _, cx| {
+                        cx.open_url(&url);
+                        toast(&state, "Opened media in system player.", false, cx);
+                    })
+            })
+    };
+    let size_bytes = manifest
+        .as_ref()
+        .map(|m| m.bytes as usize)
+        .unwrap_or(file.text.len());
+    let reference = manifest
+        .as_ref()
+        .and_then(|m| m.relative_path.as_deref().or(m.sha256.as_deref()))
+        .or(source)
+        .unwrap_or(&file.title)
+        .to_owned();
     let title = h_flex()
         .gap(px(6.0))
         .min_w_0()
@@ -219,9 +389,9 @@ pub(crate) fn render_media_card_with_slot(
     file.card()
         .p(px(12.0))
         .gap(px(10.0))
-        .child(row().child(title).when(!file.text.is_empty(), |row| {
+        .child(row().child(title).when(size_bytes > 0, |row| {
             row.child(
-                words(11.0, p.text_muted, format_byte_size(file.text.len()))
+                words(11.0, p.text_muted, format_byte_size(size_bytes))
                     .font_family(MONO_FONT_FAMILY)
                     .flex_shrink_0(),
             )

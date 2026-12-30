@@ -13,7 +13,17 @@
   };
   let themeListeners = [];
   let updateListeners = [];
-  let currentTheme = { isDark: true, scheme: 'dark' };
+  const detectDark = () => {
+    try {
+      return Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    } catch (_) {
+      return true;
+    }
+  };
+  let currentTheme = (() => {
+    const dark = detectDark();
+    return { isDark: dark, scheme: dark ? 'dark' : 'light' };
+  })();
 
   const applyTheme = (dark) => {
     currentTheme = { isDark: Boolean(dark), scheme: dark ? 'dark' : 'light' };
@@ -32,6 +42,13 @@
     } catch (_) {}
   };
 
+  try {
+    const mq = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
+    if (mq && typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', (ev) => applyTheme(ev.matches));
+    }
+  } catch (_) {}
+
   const applyUpdate = (detail) => {
     for (const cb of updateListeners) {
       try { cb(detail); } catch (_) {}
@@ -44,6 +61,19 @@
       }, '*');
     } catch (_) {}
   };
+
+  let scrollTimer = null;
+  const sendScroll = () => {
+    scrollTimer = null;
+    sendRaw({
+      type: 'sage:scroll',
+      x: Math.max(0, Number(window.scrollX || 0)),
+      y: Math.max(0, Number(window.scrollY || 0)),
+    });
+  };
+  window.addEventListener('scroll', () => {
+    if (!scrollTimer) scrollTimer = setTimeout(sendScroll, 50);
+  }, { passive: true });
 
   const api = Object.freeze({
     version: 1,
@@ -73,7 +103,6 @@
         content,
       });
     },
-    setReadOnlyState: (state) => sendRaw({ type: 'sage:state', state }),
     notifyMediaError: (message) =>
       sendRaw({ type: 'sage:media-error', message: String(message || '').slice(0, 300) }),
   });
@@ -86,7 +115,7 @@
         applyTheme(Boolean(msg.isDark));
       } else if (msg.type === 'sage:update') {
         applyUpdate(msg.detail || {});
-      } else if (msg.jsonrpc === '2.0' && msg.id != null && msg.result) {
+      } else if (msg.jsonrpc === '2.0' && msg.id != null && (msg.result != null || msg.error != null)) {
         window.postMessage(msg, '*');
       }
     } catch (_) {}

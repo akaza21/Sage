@@ -6789,6 +6789,7 @@ version = "0.1.0"
 dependencies = [
  "rusqlite",
  "sage-core",
+ "sage-images",
  "sage-test-support",
 ]
 
@@ -6975,6 +6976,7 @@ dependencies = [
  "sage-repo-state",
  "sage-resource-monitor",
  "sage-terminal",
+ "sage-test-support",
  "sage-ui-model",
  "sage-workbench-store",
  "sage-workspace",

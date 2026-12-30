@@ -354,11 +354,9 @@ impl WorkbenchState {
                             }
                         };
                         if opens && let Some(page) = page {
-                            let mut cache = sage_ui_model::ChatViewModelCache::new();
-                            let view = cache.apply_page(&page).clone();
                             state
                                 .chat_pages
-                                .insert(chat_id.clone(), super::LoadedChat { page, cache, view });
+                                .insert(chat_id.clone(), super::LoadedChat::from_page(page));
                         }
                         state.sync_shown_chats();
                         let chosen = state.effective_access_mode_for(&chat_id, false);
