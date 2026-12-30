@@ -30,6 +30,7 @@ pub struct ArtifactCardMeta {
     pub title: String,
     pub kind: &'static str,
     pub language: Option<String>,
+    pub version: Option<u32>,
     /// Populated strictly for `HTML` artifacts for `HtmlThumbCache` lookup.
     pub html_content_hash: Option<u64>,
     /// Compact bounded visual preview extracted once per artifact revision.
@@ -48,6 +49,7 @@ impl ArtifactCardMeta {
             title: art.title.clone(),
             kind,
             language,
+            version: (art.version > 0).then_some(art.version),
             html_content_hash,
             preview,
         }
@@ -286,7 +288,12 @@ pub fn extract_artifact_card_model(
         status,
         ArtifactCardStatus::Failed | ArtifactCardStatus::Stopped
     );
-    let saved_preview = saved.and_then(|s| s.preview.clone());
+    let saved_preview = saved
+        .filter(|s| match (output.version, s.version) {
+            (Some(call_v), Some(saved_v)) => call_v == saved_v,
+            (None, _) | (_, None) => true,
+        })
+        .and_then(|s| s.preview.clone());
     let from_call = (!input.content_truncated)
         .then_some(input.content.as_deref())
         .flatten()

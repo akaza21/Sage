@@ -90,7 +90,7 @@ pub(super) fn extract_artifact_preview_with_truncation(
             }),
         "HTML" => None,
         "Code" => extract_code_preview(trimmed, language, truncated_input),
-        _ => extract_markdown_preview(trimmed),
+        _ => extract_markdown_preview(trimmed, truncated_input),
     }
 }
 
@@ -350,7 +350,7 @@ fn extract_code_preview(
     })
 }
 
-fn extract_markdown_preview(raw: &str) -> Option<ArtifactCardPreview> {
+fn extract_markdown_preview(raw: &str, truncated_input: bool) -> Option<ArtifactCardPreview> {
     let mut headings = 0usize;
     let mut lines = Vec::new();
     for line in raw.lines() {
@@ -358,7 +358,7 @@ fn extract_markdown_preview(raw: &str) -> Option<ArtifactCardPreview> {
         if t.is_empty() || t.starts_with("```") || t.starts_with("---") {
             continue;
         }
-        if t.starts_with('#') {
+        if !truncated_input && t.starts_with('#') {
             headings += 1;
         }
         if lines.len() < 2 {
@@ -371,7 +371,7 @@ fn extract_markdown_preview(raw: &str) -> Option<ArtifactCardPreview> {
     if lines.is_empty() {
         return None;
     }
-    let meta = (headings > 0).then(|| {
+    let meta = (!truncated_input && headings > 0).then(|| {
         if headings == 1 {
             "1 section".to_owned()
         } else {

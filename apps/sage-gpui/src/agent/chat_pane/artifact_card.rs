@@ -78,6 +78,7 @@ fn load_saved_artifacts(
             title: artifact.title,
             kind,
             language,
+            version: u32::try_from(artifact.version).ok().filter(|&v| v > 0),
         };
         (meta.id.clone(), meta)
     });

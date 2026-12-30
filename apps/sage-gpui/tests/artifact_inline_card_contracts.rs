@@ -363,6 +363,7 @@ fn inline_cards_extract_bounded_visual_previews_across_artifact_kinds() {
             title: "Rev".into(),
             kind: "Widget",
             language: None,
+            version: Some(5),
             html_content_hash: None,
             preview: extract_artifact_preview("Widget", None, v5_json).map(Arc::new),
         },
@@ -401,16 +402,47 @@ fn inline_cards_extract_bounded_visual_previews_across_artifact_kinds() {
             title: "Rev".into(),
             kind: "Widget",
             language: None,
+            version: Some(5),
             html_content_hash: None,
             preview: extract_artifact_preview("Widget", None, full_widget).map(Arc::new),
         },
     );
+    assert_eq!(
+        extract_artifact_card_model(cut_proj, &catalog).and_then(|c| c.preview),
+        None
+    );
+    catalog.get_mut("cut").unwrap().version = Some(1);
     let mut cache = ArtifactCardCache::default();
     let first = cache.get_or_extract(cut_proj, &catalog).unwrap();
     let second = cache.get_or_extract(cut_proj, &catalog).unwrap();
     match first.preview.as_deref() {
         Some(ArtifactCardPreview::Widget { kpis, .. }) => assert_eq!(kpis[0].1, "1,200"),
         other => panic!("cut widget must use saved preview, got {other:?}"),
+    }
+    let cut_md_item = call(
+        mcp("sage_create_artifact"),
+        r##"{"id":"md","title":"Report","kind":"markdown","content":"# Intro\nBody"##,
+        r#"{"id":"md","title":"Report","kind":"markdown","version":1}"#,
+    );
+    let cut_md_turn = turn(
+        &saved
+            .runtime
+            .load_chat_page(&saved.project.id, &saved.chat)
+            .unwrap(),
+        4,
+        TurnState::Completed,
+        vec![(Some(ToolState::Completed), cut_md_item)],
+    );
+    let cut_md_preview =
+        extract_artifact_card_model(&cut_md_turn.items.as_slice()[0], &Default::default())
+            .and_then(|c| c.preview);
+    match cut_md_preview.as_deref() {
+        Some(ArtifactCardPreview::Snippet {
+            lines,
+            meta,
+            is_code,
+        }) => assert!(!is_code && !lines.is_empty() && meta.is_none()),
+        other => panic!("cut markdown must omit section count, got {other:?}"),
     }
     assert!(Arc::ptr_eq(
         first.preview.as_ref().unwrap(),
