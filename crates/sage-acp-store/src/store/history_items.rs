@@ -1,43 +1,49 @@
-use std::collections::BTreeMap;
-
 use rusqlite::params;
 use sage_core::{encoded_len::encoded_len, limits::LIMITS};
 
-use crate::projection::{ActivityProjection, ItemProjection, TurnProjection};
+use crate::projection::{SessionProjection, TurnProjection};
 use sage_acp_protocol::{
-    contract::{
-        BoundedVec, RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageRootId,
-        SageServerRequestId, SageTurnId,
-    },
+    contract::{BoundedVec, SageChatId, SageProjectId, SageRootId},
     intent::PageCursor,
-    lifecycle::{ServerRequestState, TurnState},
 };
 
 use super::{
-    StoreError, StoredName,
-    facts::{entity_revision_from_i64, nonnegative, parse, positive},
-    history::TurnRow,
-    history_cursor,
-    projection_decode::{ItemRow, decode_item},
-    rows::{FromRow, Rows},
+    StoreError, history_activities,
+    history_batch::{TurnBatchMeta, TurnUsageAndReasons, project_turn},
+    history_cursor, history_refresh,
+    item_rows::{
+        LoadedItems, PageSizeCache, PermissionLink, PrevPage, TurnRow, batched_items_sql,
+        decode_and_enrich_row, encode_item_turn_specs, measure_live_items, over_page, permission,
+    },
+    projection_decode::ItemRow,
+    rows::FromRow,
 };
 
 const CURSOR_JSON_RESERVE: usize = 514;
+const EMPTY_TURNS_JSON_BYTES: usize = 2;
 
 pub(super) struct HistorySlice {
     pub(super) turns: Vec<TurnProjection>,
     pub(super) next_cursor: Option<PageCursor>,
+    pub(super) sizes: PageSizeCache,
 }
 
 pub(super) struct HistoryLoad<'a> {
     pub(super) connection: &'a rusqlite::Connection,
     pub(super) project: &'a SageProjectId,
     pub(super) chat: &'a SageChatId,
+    pub(super) sessions: &'a [SessionProjection],
     pub(super) rows: &'a [TurnRow],
     pub(super) has_more_turns: bool,
     pub(super) project_roots: &'a [SageRootId],
-    pub(super) activities: BTreeMap<String, Vec<ActivityProjection>>,
     pub(super) base_page_bytes: usize,
+    pub(super) prev: Option<PrevPage<'a>>,
+}
+
+struct SliceBudget {
+    limit: usize,
+    used: usize,
+    item_count: usize,
 }
 
 pub(super) fn load(input: HistoryLoad<'_>) -> Result<HistorySlice, StoreError> {
@@ -45,109 +51,250 @@ pub(super) fn load(input: HistoryLoad<'_>) -> Result<HistorySlice, StoreError> {
         connection,
         project,
         chat,
+        sessions,
         rows,
         has_more_turns,
         project_roots,
-        mut activities,
         base_page_bytes,
+        prev,
     } = input;
-    let limit = LIMITS.durable.history_page_bytes as usize;
-    let mut used = base_page_bytes
-        .checked_add(CURSOR_JSON_RESERVE)
-        .ok_or(StoreError::Corrupt("history page bytes"))?;
-    let mut item_count = 0_usize;
-    let mut turns: Vec<TurnProjection> = Vec::new();
+    let max_items = LIMITS.durable.history_page_items as usize;
+    let mut budget = SliceBudget {
+        limit: LIMITS.durable.history_page_bytes as usize,
+        used: base_page_bytes
+            .checked_add(CURSOR_JSON_RESERVE)
+            .ok_or(StoreError::Corrupt("history page bytes"))?,
+        item_count: 0,
+    };
+    let mut usage_and_reasons =
+        TurnUsageAndReasons::load(connection, project.as_str(), chat.as_str(), rows)?;
+    let (reusable_terminal, live_reuse) = history_refresh::classify_reusable_turns(
+        connection,
+        sessions,
+        rows,
+        &usage_and_reasons,
+        prev.as_ref(),
+    )?;
+
+    let uncached_rows: Vec<&TurnRow> = rows
+        .iter()
+        .filter(|row| !reusable_terminal.contains_key(row.id.as_str()))
+        .collect();
+    let mut batch_meta =
+        TurnBatchMeta::load(connection, project.as_str(), chat.as_str(), &uncached_rows)?;
+    let mut activities = history_activities::load_activities(connection, &uncached_rows)?;
+
+    let batch_item_rows: Vec<(usize, &TurnRow)> = rows
+        .iter()
+        .enumerate()
+        .filter(|(idx, row)| {
+            !reusable_terminal.contains_key(row.id.as_str())
+                && live_reuse.as_ref().is_none_or(|(li, _)| *li != *idx)
+        })
+        .collect();
+    let batch_sql = batched_items_sql();
+    let mut batch_stmt = (!batch_item_rows.is_empty())
+        .then(|| connection.prepare_cached(&batch_sql))
+        .transpose()?;
+    let specs_json = encode_item_turn_specs(&batch_item_rows);
+    let mut batch_cursor = batch_stmt
+        .as_mut()
+        .map(|stmt| {
+            Ok::<_, rusqlite::Error>(BatchedItemsCursor {
+                rows: stmt.query(params![
+                    specs_json,
+                    project.as_str(),
+                    chat.as_str(),
+                    max_items as i64 + 1,
+                ])?,
+                pending: None,
+            })
+        })
+        .transpose()?;
+
+    let mut turns = Vec::with_capacity(rows.len());
+    let mut turn_bytes = Vec::with_capacity(rows.len());
+    let mut live_item_bytes = Vec::new();
     let mut next_cursor = None;
 
-    for row in rows {
-        if item_count == LIMITS.durable.history_page_items as usize {
+    for (row_idx, row) in rows.iter().enumerate() {
+        if budget.item_count == max_items {
             break;
         }
-        let activity = activities.remove(&row.id).unwrap_or_default();
-        let mut turn = project_turn(connection, row, activity)?;
-        let turn_bytes =
+        let mut fallback_single = false;
+        if let Some((cached_turn, cached_bytes)) = reusable_terminal.get(row.id.as_str()) {
+            let turn_delta = *cached_bytes + usize::from(!turns.is_empty());
+            let cached_items = cached_turn.items.as_slice().len();
+            if budget.item_count + cached_items <= max_items
+                && budget.used.saturating_add(turn_delta) <= budget.limit
+            {
+                budget.used += turn_delta;
+                budget.item_count += cached_items;
+                turns.push((*cached_turn).clone());
+                turn_bytes.push(*cached_bytes);
+                continue;
+            }
+            fallback_single = true;
+        }
+
+        let mut turn = if fallback_single {
+            let mut single_meta =
+                TurnBatchMeta::load(connection, project.as_str(), chat.as_str(), &[row])?;
+            let mut single_act = history_activities::load_activities(connection, &[row])?;
+            project_turn(
+                connection,
+                row,
+                sessions,
+                single_act.remove(&row.id).unwrap_or_default(),
+                &mut single_meta,
+                &mut usage_and_reasons,
+            )?
+        } else {
+            let activity = activities.remove(&row.id).unwrap_or_default();
+            project_turn(
+                connection,
+                row,
+                sessions,
+                activity,
+                &mut batch_meta,
+                &mut usage_and_reasons,
+            )?
+        };
+        let empty_bytes =
             encoded_len(&turn).map_err(|_| StoreError::Corrupt("turn projection serialization"))?;
-        let turn_delta = turn_bytes + usize::from(!turns.is_empty());
-        if used.saturating_add(turn_delta) > limit {
+        let turn_delta = empty_bytes + usize::from(!turns.is_empty());
+        if budget.used.saturating_add(turn_delta) > budget.limit {
             break;
         }
-        used += turn_delta;
-        let loaded = load_turn_items(
-            connection,
-            row,
-            project_roots,
-            limit,
-            &mut used,
-            &mut item_count,
-        )?;
+        budget.used += turn_delta;
+
+        let loaded = if fallback_single {
+            load_single_turn_items(connection, row, project_roots, &mut budget)?
+        } else if let Some((li, prev_live)) = live_reuse
+            && li == row_idx
+            && let Some(prev_ref) = prev.as_ref()
+        {
+            history_refresh::load_live_turn_incremental(
+                connection,
+                row,
+                prev_live,
+                &prev_ref.sizes.live_item_bytes,
+                project_roots,
+                budget.limit,
+                &mut budget.used,
+                &mut budget.item_count,
+            )?
+        } else if let Some(cursor) = batch_cursor.as_mut() {
+            load_turn_items_from_cursor(
+                connection,
+                row,
+                row_idx,
+                cursor,
+                project_roots,
+                &mut budget,
+            )?
+        } else {
+            load_single_turn_items(connection, row, project_roots, &mut budget)?
+        };
+
+        let capture_live = row.terminal_at.is_none() && loaded.more_before.is_none();
         turn.items = BoundedVec::new("historyPageItems", loaded.items)
             .map_err(|_| StoreError::Corrupt("item page bound"))?;
+        let final_bytes = if loaded.enriched {
+            encoded_len(&turn).map_err(|_| StoreError::Corrupt("turn projection serialization"))?
+        } else {
+            empty_bytes + loaded.items_bytes
+        };
+        if capture_live {
+            live_item_bytes = if loaded.enriched {
+                measure_live_items(turn.items.as_slice())?
+            } else {
+                loaded.item_sizes
+            };
+        }
         turns.push(turn);
+        turn_bytes.push(final_bytes);
         if let Some(before) = loaded.more_before {
             next_cursor = Some(history_cursor::before_item(project, chat, row, before)?);
             break;
         }
     }
     if next_cursor.is_none() && (has_more_turns || turns.len() < rows.len()) {
-        let last = turns.len().checked_sub(1).ok_or_else(|| over_page(limit))?;
+        let last = turns
+            .len()
+            .checked_sub(1)
+            .ok_or_else(|| over_page(budget.limit))?;
         next_cursor = Some(history_cursor::after_turn(project, chat, &rows[last])?);
     }
-    Ok(HistorySlice { turns, next_cursor })
+    let turns_bytes = EMPTY_TURNS_JSON_BYTES
+        + turn_bytes.iter().sum::<usize>()
+        + turn_bytes.len().saturating_sub(1);
+    Ok(HistorySlice {
+        turns,
+        next_cursor,
+        sizes: PageSizeCache {
+            turns_bytes,
+            turn_bytes,
+            live_item_bytes,
+        },
+    })
 }
 
-fn over_page(limit: usize) -> StoreError {
-    StoreError::Capacity {
-        resource: "historyPage",
-        limit: limit as u64,
+struct BatchedItemsCursor<'stmt> {
+    rows: rusqlite::Rows<'stmt>,
+    pending: Option<(usize, ItemRow, Option<PermissionLink>)>,
+}
+
+impl BatchedItemsCursor<'_> {
+    fn next_for(
+        &mut self,
+        turn_idx: usize,
+    ) -> Result<Option<(ItemRow, Option<PermissionLink>)>, StoreError> {
+        if let Some((idx, _, _)) = &self.pending {
+            if *idx == turn_idx {
+                return Ok(self.pending.take().map(|(_, item, perm)| (item, perm)));
+            }
+            if *idx > turn_idx {
+                return Ok(None);
+            }
+            self.pending = None;
+        }
+        while let Some(row) = self.rows.next()? {
+            let idx = usize::try_from(row.get::<_, i64>(24)?)
+                .map_err(|_| StoreError::Corrupt("item turn index"))?;
+            if idx < turn_idx {
+                continue;
+            }
+            let item = ItemRow::from_row(row)?;
+            let perm = permission(row, &item)?;
+            if idx == turn_idx {
+                return Ok(Some((item, perm)));
+            }
+            self.pending = Some((idx, item, perm));
+            return Ok(None);
+        }
+        Ok(None)
     }
 }
 
-struct LoadedItems {
-    items: Vec<ItemProjection>,
-    more_before: Option<i64>,
-}
-
-fn load_turn_items(
+fn load_turn_items_from_cursor(
     connection: &rusqlite::Connection,
     turn: &TurnRow,
+    turn_idx: usize,
+    cursor: &mut BatchedItemsCursor<'_>,
     project_roots: &[SageRootId],
-    page_limit: usize,
-    used: &mut usize,
-    page_item_count: &mut usize,
+    budget: &mut SliceBudget,
 ) -> Result<LoadedItems, StoreError> {
-    let remaining = (LIMITS.durable.history_page_items as usize).saturating_sub(*page_item_count);
-    let sql = format!(
-        "SELECT {},
-                r.id,r.state,r.normalized_payload_json,r.kind
-         FROM items i
-         JOIN agent_sessions s ON s.id=i.session_id
-         LEFT JOIN server_requests r
-           ON i.kind='permissionRequest' AND r.kind IN ('permission','browserPermission','browserDeveloperPermission')
-          AND r.project_id=i.project_id AND r.chat_id=i.chat_id
-          AND r.session_id=i.session_id AND r.turn_id=i.turn_id
-          AND r.runtime_epoch=i.runtime_epoch
-          AND r.binding_digest=s.binding_digest
-          AND r.external_request_id=i.external_item_id
-         WHERE i.project_id=?1 AND i.chat_id=?2 AND i.session_id=?3 AND i.turn_id=?4
-           AND (?5 IS NULL OR i.ordinal<?5)
-         ORDER BY i.ordinal DESC,i.id DESC LIMIT ?6",
-        super::item_rows::item_columns_sql("i")
-    );
-    let mut statement = connection.prepare_cached(&sql)?;
-    let mut rows = statement.query(params![
-        turn.project_id,
-        turn.chat_id,
-        turn.session_id,
-        turn.id,
-        turn.item_before,
-        remaining as i64 + 1,
-    ])?;
+    let remaining = (LIMITS.durable.history_page_items as usize).saturating_sub(budget.item_count);
     let mut items = Vec::new();
+    let mut item_sizes = Vec::new();
+    let mut items_bytes = 0_usize;
     let mut previous_id: Option<String> = None;
     let mut last_accepted_ordinal = None;
     let mut more = false;
-    while let Some(row) = rows.next()? {
-        let item = ItemRow::from_row(row)?;
+    let capture_sizes = turn.terminal_at.is_none();
+
+    while let Some((item, perm)) = cursor.next_for(turn_idx)? {
         if previous_id.as_deref() == Some(item.id.as_str()) {
             return Err(StoreError::Corrupt("duplicate permission item link"));
         }
@@ -156,43 +303,27 @@ fn load_turn_items(
             more = true;
             break;
         }
-        let permission = permission(row, &item)?;
-        let (kept, deny_note) = match &permission {
-            Some((request, ..)) => (
-                super::kept_answers::read(connection, &item.session_id, request)?,
-                super::kept_answers::read_deny_note(connection, &item.session_id, request)?,
-            ),
-            None => (None, None),
-        };
-        let mut projection = decode_item(item, permission, project_roots)?;
-        if let crate::projection::ItemContent::PermissionRequest {
-            answers,
-            user_deny_note,
-            ..
-        } = &mut projection.content
-        {
-            *answers = kept;
-            *user_deny_note = deny_note;
-        }
-        if turn.terminal_at.is_some() {
-            super::child_transcript::project_settled_children(connection, &mut projection)?;
-        }
-        let item_bytes = encoded_len(&projection)
-            .map_err(|_| StoreError::Corrupt("item projection serialization"))?
-            + usize::from(!items.is_empty());
-        if used.saturating_add(item_bytes) > page_limit {
+        let projection = decode_and_enrich_row(connection, turn, item, perm, project_roots)?;
+        let raw_bytes = encoded_len(&projection)
+            .map_err(|_| StoreError::Corrupt("item projection serialization"))?;
+        let item_delta = raw_bytes + usize::from(!items.is_empty());
+        if budget.used.saturating_add(item_delta) > budget.limit {
             more = true;
             break;
         }
-        *used += item_bytes;
-        *page_item_count += 1;
+        budget.used += item_delta;
+        items_bytes += item_delta;
+        budget.item_count += 1;
         last_accepted_ordinal = Some(
             i64::try_from(projection.ordinal).map_err(|_| StoreError::Corrupt("item ordinal"))?,
         );
+        if capture_sizes {
+            item_sizes.push((projection.id.as_str().to_owned(), raw_bytes));
+        }
         items.push(projection);
     }
     if more && items.is_empty() {
-        return Err(over_page(page_limit));
+        return Err(over_page(budget.limit));
     }
     let more_before = more
         .then(|| last_accepted_ordinal.ok_or(StoreError::Corrupt("item cursor boundary")))
@@ -213,120 +344,36 @@ fn load_turn_items(
         )?,
         None => Vec::new(),
     };
-    super::projection_decode::file_change_enrich::enrich_file_change_presentations(
+    let enriched = super::projection_decode::file_change_enrich::enrich_file_change_presentations(
         &mut items, &trailing,
     );
-    Ok(LoadedItems { items, more_before })
-}
-
-pub(super) fn permission(
-    row: &rusqlite::Row<'_>,
-    item: &ItemRow,
-) -> Result<
-    Option<(
-        SageServerRequestId,
-        sage_acp_protocol::lifecycle::ServerRequestState,
-        crate::projection::PermissionRequestSource,
-    )>,
-    StoreError,
-> {
-    let request_id = row.get::<_, Option<String>>(20)?;
-    let state = row.get::<_, Option<String>>(21)?;
-    let normalized = row.get::<_, Option<String>>(22)?;
-    let kind = row.get::<_, Option<String>>(23)?;
-    match (request_id, state, normalized, kind) {
-        (None, None, None, None) => Ok(None),
-        (Some(id), Some(state), Some(normalized), Some(kind))
-            if normalized == item.payload_json =>
-        {
-            Ok(Some((
-                parse(id, SageServerRequestId::parse, "request id")?,
-                ServerRequestState::stored(&state)?,
-                match kind.as_str() {
-                    "permission" => crate::projection::PermissionRequestSource::Harness,
-                    "browserPermission" => crate::projection::PermissionRequestSource::Browser,
-                    "browserDeveloperPermission" => {
-                        crate::projection::PermissionRequestSource::BrowserDeveloper
-                    }
-                    _ => return Err(StoreError::Corrupt("permission source")),
-                },
-            )))
-        }
-        _ => Err(StoreError::Corrupt("permission request item link")),
-    }
-}
-
-fn project_turn(
-    connection: &rusqlite::Connection,
-    row: &TurnRow,
-    activities: Vec<ActivityProjection>,
-) -> Result<TurnProjection, StoreError> {
-    let (browser_operations, browser_operations_collapsed) =
-        super::browser_operations::load(connection, row)?;
-    let state = TurnState::stored(&row.state)?;
-    let prompt = super::prompt_metadata::load_prompt_metadata(connection, &row.id)?;
-    Ok(TurnProjection {
-        conversation_target: super::rewind::has_identity(connection, &row.session_id, &row.id)?,
-        attached_context: prompt.attached_context,
-        session_action: prompt.session_action,
-        command: prompt.command,
-        access_mode: None,
-        id: parse(row.id.clone(), SageTurnId::parse, "turn id")?,
-        session_id: parse(
-            row.session_id.clone(),
-            SageAgentSessionId::parse,
-            "session id",
-        )?,
-        runtime_epoch: positive(row.runtime_epoch, RuntimeEpoch::new, "runtime epoch")?,
-        ordinal: nonnegative(row.ordinal, "turn ordinal")?,
-        state,
-        revision: entity_revision_from_i64(row.revision)?,
-        created_at: row.created_at,
-        updated_at: row.updated_at,
-        terminal_at: row.terminal_at,
-        usage: load_turn_usage(connection, row)?,
-        terminal_reason: state
-            .is_terminal()
-            .then(|| super::terminal_reason::load(connection, row))
-            .transpose()?
-            .flatten(),
-        items: BoundedVec::default(),
-        activities: BoundedVec::new("turnActivities", activities)
-            .map_err(|_| StoreError::Corrupt("activity page bound"))?,
-        browser_operations: BoundedVec::new("browserOperations", browser_operations)
-            .map_err(|_| StoreError::Corrupt("browser operations bound"))?,
-        browser_operations_collapsed,
-        session_activities: super::turn_activity_facts::load(connection, row)?,
+    Ok(LoadedItems {
+        items,
+        items_bytes,
+        item_sizes,
+        enriched,
+        more_before,
     })
 }
 
-fn load_turn_usage(
+fn load_single_turn_items(
     connection: &rusqlite::Connection,
     turn: &TurnRow,
-) -> Result<Option<crate::projection::TurnUsageProjection>, StoreError> {
-    let snapshot = connection
-        .maybe::<(i64, i64, Option<i64>)>(
-            "SELECT input_tokens,output_tokens,context_window
-             FROM acp_turn_usage_snapshots
-             WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND turn_id=?4 AND runtime_epoch=?5",
-            params![turn.project_id, turn.chat_id, turn.session_id, turn.id, turn.runtime_epoch])?;
-    let Some((input, output, context)) = snapshot else {
-        return Ok(None);
+    project_roots: &[SageRootId],
+    budget: &mut SliceBudget,
+) -> Result<LoadedItems, StoreError> {
+    let remaining = (LIMITS.durable.history_page_items as usize).saturating_sub(budget.item_count);
+    let sql = batched_items_sql();
+    let specs_json = encode_item_turn_specs(&[(0, turn)]);
+    let mut stmt = connection.prepare_cached(&sql)?;
+    let mut cursor = BatchedItemsCursor {
+        rows: stmt.query(params![
+            specs_json,
+            turn.project_id,
+            turn.chat_id,
+            remaining as i64 + 1
+        ])?,
+        pending: None,
     };
-    let corrupt = || StoreError::Corrupt("turn usage");
-    let input_tokens = nonnegative(input, "turn usage")?;
-    let output_tokens = nonnegative(output, "turn usage")?;
-    let context_window = context
-        .map(u32::try_from)
-        .transpose()
-        .map_err(|_| corrupt())?;
-    let total_tokens = input_tokens
-        .checked_add(output_tokens)
-        .ok_or_else(corrupt)?;
-    Ok(Some(crate::projection::TurnUsageProjection {
-        input_tokens,
-        output_tokens,
-        total_tokens,
-        context_window,
-    }))
+    load_turn_items_from_cursor(connection, turn, 0, &mut cursor, project_roots, budget)
 }

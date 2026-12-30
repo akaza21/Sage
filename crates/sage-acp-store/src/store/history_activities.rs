@@ -13,7 +13,7 @@ use sage_core::limits::LIMITS;
 use super::{
     StoreError, StoredName,
     facts::{entity_revision_from_i64, parse},
-    history::TurnRow,
+    item_rows::TurnRow,
     rows::{Rows, row},
 };
 
@@ -26,10 +26,10 @@ pub(super) fn retain_bounded_turn_prefix(
         return Ok(());
     }
     let counts: BTreeMap<String, i64> = connection
-        .rows(
+        .cached_rows(
             "SELECT turn_id,COUNT(*) FROM session_activities
              WHERE turn_id IN (SELECT value FROM json_each(?1)) GROUP BY turn_id",
-            [turn_ids(turns)],
+            [turn_ids(turns.iter())],
         )?
         .into_iter()
         .collect();
@@ -52,8 +52,8 @@ pub(super) fn retain_bounded_turn_prefix(
     Ok(())
 }
 
-fn turn_ids(turns: &[TurnRow]) -> String {
-    let ids: Vec<&str> = turns.iter().map(|turn| turn.id.as_str()).collect();
+fn turn_ids<'a>(turns: impl Iterator<Item = &'a TurnRow>) -> String {
+    let ids: Vec<&str> = turns.map(|turn| turn.id.as_str()).collect();
     serde_json::json!(ids).to_string()
 }
 
@@ -97,18 +97,18 @@ impl ActivityRow {
 
 pub(super) fn load_activities(
     connection: &rusqlite::Connection,
-    turns: &[TurnRow],
+    turns: &[&TurnRow],
 ) -> Result<BTreeMap<String, Vec<ActivityProjection>>, StoreError> {
     let mut grouped = BTreeMap::<_, Vec<_>>::new();
     if turns.is_empty() {
         return Ok(grouped);
     }
-    let rows: Vec<ActivityRow> = connection.rows(
+    let rows: Vec<ActivityRow> = connection.cached_rows(
         "SELECT id,turn_id,parent_activity_id,parent_item_id,role,lifecycle,depth,
                 provenance_json,revision FROM session_activities
          WHERE turn_id IN (SELECT value FROM json_each(?1))
          ORDER BY turn_id,observed_sequence LIMIT 129",
-        [turn_ids(turns)],
+        [turn_ids(turns.iter().copied())],
     )?;
     if rows.len() > 128 {
         return Err(StoreError::Corrupt("activity page limit+1"));

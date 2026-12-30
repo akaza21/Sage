@@ -18,10 +18,11 @@ use sage_acp_store::{
     AdapterStoreOwner, ChildTranscriptScope, ItemContent, ItemIngressCommand, RequestStateCommand,
     StoreError, TitleClaim, TurnUndoneCommand, apply_harness_title_in, apply_item_ingress,
     apply_request_state, claim_title_attempt, fork_lineage_for_child, fork_source, hex_digest,
-    insert_chat_records, insert_project_row, install_fork, load_chat_page, load_fork_history,
-    load_sent_messages, load_snapshot, load_thread, open_migrated_database, persist_turn_status_in,
-    rebind_fork_external_session, record_native_turn, record_turn_undone,
-    resolve_fork_lineage_chat, runs_background_work, seed_empty_project,
+    insert_chat_records, insert_project_row, install_fork, load_chat_page, load_chat_page_measured,
+    load_fork_history, load_sent_messages, load_snapshot, load_thread, open_migrated_database,
+    persist_turn_status_in, rebind_fork_external_session, record_native_turn, record_turn_undone,
+    refresh_chat_page_measured, resolve_fork_lineage_chat, runs_background_work,
+    seed_empty_project,
 };
 use sage_db::{
     database::{Database, DatabaseOptions},
@@ -1000,4 +1001,159 @@ fn a_page_read_while_a_session_starts_shows_the_chat_before_it_and_only_real_dam
         current(),
         Err(StoreError::Corrupt("chat page ownership"))
     ));
+}
+
+#[test]
+fn batched_history_load_and_incremental_refresh_match_full_projection() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let db = running_chat();
+    for ord in 0..10_i64 {
+        let tid = format!("turn-{}", ord + 1);
+        if ord > 0 {
+            let conn = db.write_connection().unwrap();
+            add_turn(&conn, &tid, ord);
+        }
+        {
+            let mut conn = db.write_connection().unwrap();
+            for (suffix, tool_state, val) in [
+                (
+                    "p",
+                    None,
+                    json!({"kind": "userPrompt", "payload": {"text": format!("Prompt {ord}")}}),
+                ),
+                (
+                    "e",
+                    Some(ToolState::Completed),
+                    tool("edit", "Edit main.rs", json!({})),
+                ),
+                ("d", None, diff(3 + ord as u64, 1)),
+                ("a", None, text(&format!("Answer {ord}"))),
+            ] {
+                let payload: NormalizedPayload = serde_json::from_value(val).unwrap();
+                apply_item_ingress(
+                    &mut conn,
+                    ItemIngressCommand {
+                        owner: runtime(),
+                        turn_id: turn(&tid),
+                        external_item_id: external(&format!("{tid}-{suffix}")),
+                        activity_id: None,
+                        lifecycle: if ord == 9 && suffix == "a" {
+                            ItemLifecycle::Streaming
+                        } else {
+                            ItemLifecycle::Completed
+                        },
+                        tool_state,
+                        payload_digest: hex_digest(&serde_json::to_vec(&payload).unwrap()),
+                        payload,
+                        encoded_payload: None,
+                        now_millis: 20 + ord * 100,
+                    },
+                )
+                .unwrap();
+            }
+            conn.execute(
+                "INSERT INTO acp_turn_usage_snapshots
+                 (project_id,chat_id,session_id,turn_id,runtime_epoch,input_tokens,output_tokens,context_window,revision,created_at,updated_at)
+                 VALUES('project','chat','session',?1,1,100,50,200000,1,25,25)",
+                [&tid],
+            )
+            .unwrap();
+        }
+        if ord < 9 {
+            end_turn(&db, &tid, &format!("native-{ord}"));
+        }
+    }
+
+    // Batched load executes a bounded, turn-count-independent number of SQL SELECTs.
+    {
+        let mut conn = db.write_connection().unwrap();
+        conn.set_prepared_statement_cache_capacity(0);
+        let selects = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&selects);
+        conn.authorizer(Some(move |ctx: AuthContext<'_>| {
+            if matches!(ctx.action, AuthAction::Select) {
+                counter.fetch_add(1, Ordering::Relaxed);
+            }
+            Authorization::Allow
+        }))
+        .unwrap();
+        let page = load_chat_page(&conn, project(), chat(), None).unwrap();
+        assert_eq!(page.turns.as_slice().len(), 10);
+        assert!(
+            selects.load(Ordering::Relaxed) <= 30,
+            "expected batched SQL selects, got {}",
+            selects.load(Ordering::Relaxed)
+        );
+        conn.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)
+            .unwrap();
+        conn.set_prepared_statement_cache_capacity(64);
+    }
+
+    let assert_refresh_exact = |prev: &sage_acp_store::MeasuredChatPage, label: &str| {
+        let refreshed =
+            refresh_chat_page_measured(&db, project(), chat(), &prev.page, &prev.sizes, 0).unwrap();
+        let full = load_chat_page_measured(&db, project(), chat(), None, 0).unwrap();
+        assert_eq!(refreshed.page, full.page, "{label}: page mismatch");
+        assert_eq!(
+            refreshed.sizes.turns_bytes, full.sizes.turns_bytes,
+            "{label}: turns_bytes"
+        );
+        assert_eq!(
+            refreshed.sizes.turns_bytes,
+            serde_json::to_vec(&full.page.turns).unwrap().len(),
+            "{label}: exact encoded turns length"
+        );
+        refreshed
+    };
+
+    let mut prev = load_chat_page_measured(&db, project(), chat(), None, 0).unwrap();
+    // 1. Streaming delta on live turn + 2. Late FileChangeDiff enrichment on live turn
+    for (label, ext, lifecycle, val) in [
+        (
+            "stream delta",
+            "turn-10-a",
+            ItemLifecycle::Streaming,
+            text("Answer 9 + streaming delta"),
+        ),
+        (
+            "live diff",
+            "turn-10-d2",
+            ItemLifecycle::Completed,
+            diff(7, 2),
+        ),
+    ] {
+        let mut conn = db.write_connection().unwrap();
+        let payload: NormalizedPayload = serde_json::from_value(val).unwrap();
+        apply_item_ingress(
+            &mut conn,
+            ItemIngressCommand {
+                owner: runtime(),
+                turn_id: turn("turn-10"),
+                external_item_id: external(ext),
+                activity_id: None,
+                lifecycle,
+                tool_state: None,
+                payload_digest: hex_digest(&serde_json::to_vec(&payload).unwrap()),
+                payload,
+                encoded_payload: None,
+                now_millis: 2000,
+            },
+        )
+        .unwrap();
+        drop(conn);
+        prev = assert_refresh_exact(&prev, label);
+    }
+    // 3. Turn completion and late session_fact on an ended turn invalidate cached turns cleanly.
+    end_turn(&db, "turn-10", "native-9");
+    prev = assert_refresh_exact(&prev, "turn completed");
+    {
+        let mut conn = db.write_connection().unwrap();
+        let tx = conn.transaction().unwrap();
+        record_native_turn(&tx, &owner("turn-1"), &external("native-0"), 3000).unwrap();
+        tx.commit().unwrap();
+    }
+    let _ = assert_refresh_exact(&prev, "late fact on terminal turn");
 }

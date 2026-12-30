@@ -107,7 +107,13 @@ pub(super) fn render_subagent_transcript_view(
                 .into_any_element(),
         );
     } else if let Some((page, vm)) = sagerun {
-        let turns: Vec<_> = vm.turns.iter().zip(page.turns.as_slice()).rev().collect();
+        let turns: Vec<_> = vm
+            .turns
+            .iter()
+            .map(std::sync::Arc::as_ref)
+            .zip(page.turns.as_slice())
+            .rev()
+            .collect();
         let visible = view.sagerun_visible_turns.max(SAGERUN_PAGE_TURNS);
         let start = turns.len().saturating_sub(visible);
         let state = pane_ref.state.clone();

@@ -283,6 +283,12 @@ impl LspRuntime {
     pub async fn reap_idle_servers(&self) -> usize {
         self.manager.reap_idle_servers().await
     }
+
+    pub async fn reap_idle_servers_with_pressure(&self, under_memory_pressure: bool) -> usize {
+        self.manager
+            .reap_idle_servers_with_pressure(under_memory_pressure)
+            .await
+    }
     pub fn shutdown_all_blocking(&self) {
         self.shutting_down.store(true, Ordering::Release);
         for c in lock(&self.downloads).values() {

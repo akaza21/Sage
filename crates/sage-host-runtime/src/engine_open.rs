@@ -201,6 +201,7 @@ impl LocalHostEngine {
             events: events_tx,
             emit,
             idle_release_abort: Mutex::new(None),
+            under_memory_pressure: AtomicBool::new(false),
         });
 
         if let Some(host) = &headless_host {
@@ -240,15 +241,22 @@ impl LocalHostEngine {
             .spawn(async move {
                 let mut tick = tokio::time::interval(std::time::Duration::from_secs(15));
                 tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                let mut load_meter = sage_resource_monitor::LoadMeter::default();
+                let mut steady_load = sage_resource_monitor::SteadyLoad::default();
                 tick.tick().await;
                 loop {
                     tick.tick().await;
                     let Some(rt) = idle_weak.upgrade() else {
                         break;
                     };
+                    let low_mem = steady_load.after(load_meter.read()).is_low_on_memory;
+                    rt.under_memory_pressure.store(low_mem, Ordering::Release);
                     let now = Instant::now();
-                    rt.acp.release_idle_runtimes(now);
-                    sage_workspace::path_index::evict_if_idle(now);
+                    rt.acp.release_idle_runtimes_with_pressure(now, low_mem);
+                    sage_workspace::path_index::evict_if_idle_with_pressure(now, low_mem);
+                    if low_mem {
+                        sage_git::evict_status_cache_under_pressure();
+                    }
                 }
             })
             .abort_handle();
@@ -268,6 +276,12 @@ impl LocalHostEngine {
             engine.spawn_harness_discovery();
         }
         Ok(engine)
+    }
+
+    pub fn is_under_memory_pressure(&self) -> bool {
+        self.inner
+            .under_memory_pressure
+            .load(std::sync::atomic::Ordering::Acquire)
     }
 
     pub fn shutdown_blocking(&self) {

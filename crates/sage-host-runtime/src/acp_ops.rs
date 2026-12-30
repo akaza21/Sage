@@ -48,27 +48,71 @@ impl LocalHostEngine {
         self.load_chat_page_with_cursor(project_id, chat_id, None)
     }
 
+    pub fn set_chat_page_load_delay(&self, delay: Option<std::time::Duration>) {
+        let ms = delay.map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+        self.inner
+            .chat_page_load_delay_ms
+            .store(ms, Ordering::Relaxed);
+    }
+
+    pub fn chat_page_load_delay(&self) -> Option<std::time::Duration> {
+        let ms = self.inner.chat_page_load_delay_ms.load(Ordering::Relaxed);
+        (ms > 0).then(|| std::time::Duration::from_millis(ms))
+    }
+
     pub fn load_chat_page_with_cursor(
         &self,
         project_id: &str,
         chat_id: &str,
         cursor: Option<TurnPageCursor>,
     ) -> AppResult<AcpChatPage> {
+        self.load_chat_page_measured_with_cursor(project_id, chat_id, cursor)
+            .map(|measured| measured.page)
+    }
+
+    pub fn load_chat_page_measured_with_cursor(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+        cursor: Option<TurnPageCursor>,
+    ) -> AppResult<sage_acp_store::MeasuredChatPage> {
         let project = SageProjectId::parse(project_id).map_err(invalid)?;
         let chat = SageChatId::parse(chat_id).map_err(invalid)?;
-        let mut page = self
+        let mut measured = self
             .inner
             .acp
-            .load_chat_page(project.clone(), chat, cursor)
+            .load_chat_page_measured(project.clone(), chat, cursor)
             .map_err(invalid)?;
+        self.finish_loaded_page(&project, &mut measured.page);
+        Ok(measured)
+    }
+
+    pub fn refresh_chat_page_measured(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+        prev: &AcpChatPage,
+        prev_sizes: &sage_acp_store::PageSizeCache,
+    ) -> AppResult<sage_acp_store::MeasuredChatPage> {
+        let project = SageProjectId::parse(project_id).map_err(invalid)?;
+        let chat = SageChatId::parse(chat_id).map_err(invalid)?;
+        let mut measured = self
+            .inner
+            .acp
+            .refresh_chat_page_measured(project.clone(), chat, prev, prev_sizes)
+            .map_err(invalid)?;
+        self.finish_loaded_page(&project, &mut measured.page);
+        Ok(measured)
+    }
+
+    fn finish_loaded_page(&self, project: &SageProjectId, page: &mut AcpChatPage) {
         if let Some(latest) = page.turns.as_mut_slice().first_mut() {
             let access = self.turn_access(latest.session_id.as_str(), latest.id.as_str());
             latest.access_mode = access.unwrap_or_default();
         }
         if page.next_cursor.is_none() {
-            self.append_inherited_fork_turns(&project, &mut page);
+            self.append_inherited_fork_turns(project, page);
         }
-        Ok(page)
     }
 
     pub fn cancel_pending_send(&self, chat_id: &str) -> bool {

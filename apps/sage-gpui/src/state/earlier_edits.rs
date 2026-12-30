@@ -22,7 +22,7 @@ impl WorkbenchState {
             Some(oldest) if !holds_whole_chat(page) => oldest.id.clone(),
             _ => return,
         };
-        let shown = self.chat_pages.get(chat_id).map(|chat| &chat.page);
+        let shown = self.chat_pages.get(chat_id).map(|chat| chat.page.as_ref());
         let newest = |page: &AcpChatPage| page.turns.as_slice().first().map(|turn| turn.id.clone());
         let has_new_turn = shown.and_then(newest) != newest(page);
         let known = known.filter(|known| !(has_new_turn && known.has_failed()));
@@ -70,18 +70,22 @@ impl WorkbenchState {
     }
 
     fn count_edits_before(&self, page: &AcpChatPage, cx: &mut Context<Self>) -> Task<()> {
-        let (host_id, runtime, page) = (self.active_host_id(), self.runtime.clone(), page.clone());
+        let Some(oldest) = page.turns.as_slice().last() else {
+            return Task::ready(());
+        };
+        let (host_id, runtime) = (self.active_host_id(), self.runtime.clone());
+        let (project, chat, oldest_id) = (
+            page.project_id.clone(),
+            page.chat_id.clone(),
+            oldest.id.clone(),
+        );
         cx.spawn(async move |this, cx| {
-            let chat_id = page.chat_id.as_str().to_owned();
+            let chat_id = chat.as_str().to_owned();
             let read = cx.background_spawn(async move {
-                let Some(oldest) = page.turns.as_slice().last() else {
-                    return Ok(Default::default());
-                };
-                let (project, chat, oldest) = (&page.project_id, &page.chat_id, &oldest.id);
                 if host_id.is_remote() {
-                    return runtime.remote_earlier_edits(host_id, project, chat, oldest);
+                    return runtime.remote_earlier_edits(host_id, &project, &chat, &oldest_id);
                 }
-                let before = runtime.engine().edits_before(project, chat, oldest)?;
+                let before = runtime.engine().edits_before(&project, &chat, &oldest_id)?;
                 Ok::<_, sage_core::error::AppError>((EarlierWork::default(), before))
             });
             let read = read.await;
@@ -111,14 +115,53 @@ fn holds_whole_chat(page: &AcpChatPage) -> bool {
     page.next_cursor.is_none() && page.forked_from.is_none()
 }
 
+impl WorkbenchState {
+    pub(super) fn cached_oldest_turn_edits(
+        &self,
+        chat_id: &str,
+    ) -> Option<(SageTurnId, EarlierWork)> {
+        let earlier = self.async_refresh.earlier_edits.get(chat_id)?;
+        let prev_oldest = self.chat_pages.get(chat_id)?.page.turns.as_slice().last()?;
+        (prev_oldest.terminal_at.is_some() && prev_oldest.id == earlier.oldest_turn)
+            .then(|| (earlier.oldest_turn.clone(), earlier.in_oldest_turn.clone()))
+    }
+}
+
+pub(super) fn fetch_measured_page_with_oldest_edits(
+    runtime: &BackendRuntime,
+    host_id: sage_host_protocol::id::HostId,
+    project_id: &str,
+    chat_id: &str,
+    prev: Option<(
+        std::sync::Arc<AcpChatPage>,
+        std::sync::Arc<sage_acp_store::PageSizeCache>,
+    )>,
+    cached_oldest: Option<(SageTurnId, EarlierWork)>,
+) -> AppResult<(sage_acp_store::MeasuredChatPage, AppResult<EarlierWork>)> {
+    let measured = runtime.refresh_chat_page_measured_for_host(
+        host_id,
+        project_id,
+        chat_id,
+        prev.as_ref().map(|(p, s)| (p.as_ref(), s.as_ref())),
+    )?;
+    let in_oldest = edits_in_oldest_turn(runtime, &measured.page, cached_oldest);
+    Ok((measured, in_oldest))
+}
+
 pub(super) fn edits_in_oldest_turn(
     runtime: &BackendRuntime,
     page: &AcpChatPage,
+    cached: Option<(SageTurnId, EarlierWork)>,
 ) -> AppResult<EarlierWork> {
     match page.turns.as_slice().last() {
         Some(oldest) if !holds_whole_chat(page) => {
-            let engine = runtime.engine();
-            engine.edits_in_turn(&page.project_id, &oldest.id)
+            if let Some((id, work)) = cached
+                && oldest.id == id
+                && oldest.terminal_at.is_some()
+            {
+                return Ok(work);
+            }
+            runtime.engine().edits_in_turn(&page.project_id, &oldest.id)
         }
         _ => Ok(EarlierWork::default()),
     }

@@ -18,7 +18,7 @@ pub(super) fn load_sessions(
     project: &SageProjectId,
     chat: &SageChatId,
 ) -> Result<Vec<SessionProjection>, StoreError> {
-    let rows: Vec<SessionRow> = connection.rows(
+    let rows: Vec<SessionRow> = connection.cached_rows(
         "SELECT s.id,s.ordinal,s.binding_id,s.model_id,s.state,s.residency,
                 (SELECT MAX(e.runtime_epoch) FROM session_runtime_epochs e
                  WHERE e.session_id=s.id AND e.state IN ('starting','running','terminating')),

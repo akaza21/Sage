@@ -99,7 +99,10 @@ pub use store::file_edits::{
     last_edit_of_each_file,
 };
 pub use store::harness_turn::open_harness_turn;
-pub use store::history::{load_chat_page_reserving, load_fork_history};
+pub use store::history::{
+    MeasuredChatPage, PageSizeCache, load_chat_page_measured, load_chat_page_reserving,
+    load_fork_history, refresh_chat_page_measured,
+};
 pub use store::history_sessions::permission_requests_supported;
 pub use store::item_ingress::{
     EncodedItemPayload, ItemIngressCommand, ItemIngressMutation, apply_item_ingress,

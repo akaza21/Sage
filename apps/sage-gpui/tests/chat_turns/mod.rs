@@ -4,7 +4,6 @@ use sage_acp_protocol::contract::{
 use sage_acp_protocol::lifecycle::{ItemLifecycle, ToolState, TurnState};
 use sage_acp_store::{AcpChatPage, ItemContent, ItemOrigin, ItemProjection, TurnProjection};
 use sage_gpui::state::LoadedChat;
-use sage_ui_model::ChatViewModelCache;
 
 pub(crate) fn turn(
     page: &AcpChatPage,
@@ -62,7 +61,5 @@ pub(crate) fn turn(
 
 pub(crate) fn loaded(mut page: AcpChatPage, turns: Vec<TurnProjection>) -> LoadedChat {
     page.turns = BoundedVec::new("turns", turns).unwrap();
-    let mut cache = ChatViewModelCache::new();
-    let view = cache.apply_page(&page).clone();
-    LoadedChat { page, cache, view }
+    LoadedChat::from_page(page)
 }

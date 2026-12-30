@@ -30,14 +30,12 @@ use sage_acp_protocol::{
 };
 use sage_core::limits::LIMITS;
 
-use super::{
-    AdapterStoreOwner, StoreError, StoredName, facts::SessionWrite, history::TurnRow, rows::Rows,
-};
+use super::{AdapterStoreOwner, StoreError, StoredName, facts::SessionWrite, rows::Rows};
 
 const KIND: &str = "sessionActivity";
 const ROWS_PER_TURN: usize = SESSION_ACTIVITIES_MAX;
 const FACTS_PER_TURN: usize = 64;
-const FACTS_PER_TURN_MAX: usize = FACTS_PER_TURN + ROWS_PER_TURN;
+pub(super) const FACTS_PER_TURN_MAX: usize = FACTS_PER_TURN + ROWS_PER_TURN;
 const HEADROOM_PERCENT: u64 = 90;
 /// One Turn's facts of one kind in order, sought through
 /// `idx_session_facts_turn`.
@@ -136,13 +134,10 @@ fn warn_once(session: &str, resource: &str) {
     tracing::warn!(resource, "session activity rows are no longer recorded");
 }
 
-/// The Turn's rows in first-report order, each at its latest state.
-pub(super) fn load(
-    connection: &rusqlite::Connection,
-    turn: &TurnRow,
-) -> Result<Vec<TurnSessionActivityProjection>, StoreError> {
-    Ok(folded(connection, &turn.session_id, &turn.id)?
-        .0
+/// Folds a Turn's raw `sessionActivity` fact payloads (in sequence order, up to
+/// `FACTS_PER_TURN_MAX`) into its latest rows in first-report order.
+pub(super) fn fold_payloads(payloads: &[String]) -> Vec<TurnSessionActivityProjection> {
+    fold_slice(payloads)
         .into_iter()
         .map(|row| TurnSessionActivityProjection {
             kind: row.k,
@@ -150,7 +145,7 @@ pub(super) fn load(
             state: row.s,
             progress: row.p,
         })
-        .collect())
+        .collect()
 }
 
 /// The batch's Turn, or the Turn the harness names when that one already
@@ -186,6 +181,22 @@ fn owning_turn(
     Ok(earlier.unwrap_or_else(|| current.to_owned()))
 }
 
+fn fold_slice(payloads: &[String]) -> Vec<ActivityFact> {
+    let mut rows: Vec<ActivityFact> = Vec::new();
+    for payload in payloads.iter().take(FACTS_PER_TURN_MAX) {
+        let Ok(fact) = serde_json::from_str::<ActivityFact>(payload) else {
+            tracing::warn!("skipped a session activity fact that does not decode");
+            continue;
+        };
+        if let Some(row) = rows.iter_mut().find(|row| row.i == fact.i) {
+            *row = fact;
+        } else if rows.len() < ROWS_PER_TURN {
+            rows.push(fact);
+        }
+    }
+    rows
+}
+
 /// Folds a Turn's facts and counts them. A fact that does not decode (one
 /// written by a newer build, say) is skipped, so it never blocks the page.
 fn folded(
@@ -198,17 +209,5 @@ fn folded(
         params![session, turn, KIND, FACTS_PER_TURN_MAX as i64],
     )?;
     let count = payloads.len();
-    let mut rows: Vec<ActivityFact> = Vec::new();
-    for payload in payloads {
-        let Ok(fact) = serde_json::from_str::<ActivityFact>(&payload) else {
-            tracing::warn!("skipped a session activity fact that does not decode");
-            continue;
-        };
-        if let Some(row) = rows.iter_mut().find(|row| row.i == fact.i) {
-            *row = fact;
-        } else if rows.len() < ROWS_PER_TURN {
-            rows.push(fact);
-        }
-    }
-    Ok((rows, count))
+    Ok((fold_slice(&payloads), count))
 }

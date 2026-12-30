@@ -339,6 +339,9 @@ impl BackendRuntime {
     pub fn tokio_handle(&self) -> tokio::runtime::Handle {
         self.inner.engine.tokio_handle()
     }
+    pub fn is_under_memory_pressure(&self) -> bool {
+        self.inner.engine.is_under_memory_pressure()
+    }
 
     pub fn bootstrap(&self) -> AppResult<BootstrapSnapshot> {
         self.inner.engine.bootstrap()

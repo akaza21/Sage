@@ -201,7 +201,8 @@ impl EarlierTurnsState {
         &'a self,
         newest: &'a LoadedChat,
     ) -> Vec<(&'a TurnViewModel, &'a TurnProjection, bool)> {
-        let newest = (!self.newest_unloaded).then_some((&newest.view, &newest.page, true));
+        let newest =
+            (!self.newest_unloaded).then_some((newest.view.as_ref(), newest.page.as_ref(), true));
         let older = (self.pages.iter()).map(|entry| (&entry.view, &entry.page, false));
         let mut seen = HashSet::new();
         let mut turns: Vec<_> = newest
@@ -209,7 +210,7 @@ impl EarlierTurnsState {
             .chain(older)
             .flat_map(|(view, page, is_newest)| {
                 let turns = view.turns.iter().zip(page.turns.as_slice());
-                turns.map(move |(vm, turn)| (vm, turn, is_newest))
+                turns.map(move |(vm, turn)| (vm.as_ref(), turn, is_newest))
             })
             .filter(|(_, turn, _)| seen.insert(turn.id.as_str()))
             .collect();

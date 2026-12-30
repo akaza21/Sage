@@ -38,7 +38,7 @@ fn file_tool_resources(presentation: &ToolPresentation) -> Option<&[SafeResource
 pub(in crate::store) fn enrich_file_change_presentations(
     items: &mut [ItemProjection],
     trailing_items: &[ItemProjection],
-) {
+) -> bool {
     let page_len = items.len();
     let mut diffs = Vec::new();
     let mut file_tools = Vec::new();
@@ -80,9 +80,10 @@ pub(in crate::store) fn enrich_file_change_presentations(
         }
     }
     if diffs.is_empty() || file_tools.is_empty() {
-        return;
+        return false;
     }
 
+    let mut mutated = false;
     let mut used = vec![false; diffs.len()];
     for (pos, slot) in file_tools.iter().enumerate() {
         if slot.index >= page_len || !slot.eligible {
@@ -167,11 +168,13 @@ pub(in crate::store) fn enrich_file_change_presentations(
             sum_opt(&mut del_sum, diffs[di].deletions);
             origs.extend(diffs[di].original_resources.iter().cloned());
         }
-        if add_sum.is_some() {
+        if add_sum.is_some() && *additions != add_sum {
             *additions = add_sum;
+            mutated = true;
         }
-        if del_sum.is_some() {
+        if del_sum.is_some() && *deletions != del_sum {
             *deletions = del_sum;
+            mutated = true;
         }
         if let Some(slot) = move_originals
             && slot.as_slice().is_empty()
@@ -180,7 +183,9 @@ pub(in crate::store) fn enrich_file_change_presentations(
             origs.truncate(COMMAND_RESOURCE_LIMIT);
             if let Ok(bounded) = BoundedVec::new("moveOriginalResources", origs) {
                 *slot = bounded;
+                mutated = true;
             }
         }
     }
+    mutated
 }

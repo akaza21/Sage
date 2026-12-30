@@ -155,7 +155,11 @@ fn main() {
                 tick.tick().await;
                 loop {
                     tick.tick().await;
-                    let _ = runtime_idle.lsp().reap_idle_servers().await;
+                    let pressure = runtime_idle.is_under_memory_pressure();
+                    let _ = runtime_idle
+                        .lsp()
+                        .reap_idle_servers_with_pressure(pressure)
+                        .await;
                 }
             });
             runtime.spawn_harness_discovery();
