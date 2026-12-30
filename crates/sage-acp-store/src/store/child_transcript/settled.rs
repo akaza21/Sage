@@ -222,6 +222,18 @@ pub(super) fn record_child_state(
     Ok(Some(write.projection))
 }
 
+pub(in crate::store) fn recorded_differs_from_shown(
+    connection: &Connection,
+    item_id: &str,
+    child: &str,
+    shown_state: &str,
+) -> Result<bool, StoreError> {
+    let Some(recorded) = recorded_state(connection, item_id, child)? else {
+        return Ok(false);
+    };
+    Ok(applies(shown_state, &recorded) && !same(&recorded.state, shown_state))
+}
+
 fn recorded_state(
     connection: &Connection,
     item_id: &str,

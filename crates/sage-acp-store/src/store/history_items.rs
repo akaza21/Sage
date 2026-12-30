@@ -12,8 +12,8 @@ use super::{
     history_batch::{TurnBatchMeta, TurnUsageAndReasons, project_turn},
     history_cursor, history_refresh,
     item_rows::{
-        LoadedItems, PageSizeCache, PermissionLink, PrevPage, TurnRow, batched_items_sql,
-        decode_and_enrich_row, encode_item_turn_specs, measure_live_items, over_page, permission,
+        LoadedItems, PageSizeCache, PrevPage, TurnRow, decode_and_enrich_row, measure_live_items,
+        over_page, paged_turn_items_sql, permission,
     },
     projection_decode::ItemRow,
     rows::FromRow,
@@ -84,33 +84,8 @@ pub(super) fn load(input: HistoryLoad<'_>) -> Result<HistorySlice, StoreError> {
         TurnBatchMeta::load(connection, project.as_str(), chat.as_str(), &uncached_rows)?;
     let mut activities = history_activities::load_activities(connection, &uncached_rows)?;
 
-    let batch_item_rows: Vec<(usize, &TurnRow)> = rows
-        .iter()
-        .enumerate()
-        .filter(|(idx, row)| {
-            !reusable_terminal.contains_key(row.id.as_str())
-                && live_reuse.as_ref().is_none_or(|(li, _)| *li != *idx)
-        })
-        .collect();
-    let batch_sql = batched_items_sql();
-    let mut batch_stmt = (!batch_item_rows.is_empty())
-        .then(|| connection.prepare_cached(&batch_sql))
-        .transpose()?;
-    let specs_json = encode_item_turn_specs(&batch_item_rows);
-    let mut batch_cursor = batch_stmt
-        .as_mut()
-        .map(|stmt| {
-            Ok::<_, rusqlite::Error>(BatchedItemsCursor {
-                rows: stmt.query(params![
-                    specs_json,
-                    project.as_str(),
-                    chat.as_str(),
-                    max_items as i64 + 1,
-                ])?,
-                pending: None,
-            })
-        })
-        .transpose()?;
+    let items_sql = paged_turn_items_sql();
+    let mut items_stmt = connection.prepare_cached(&items_sql)?;
 
     let mut turns = Vec::with_capacity(rows.len());
     let mut turn_bytes = Vec::with_capacity(rows.len());
@@ -168,9 +143,8 @@ pub(super) fn load(input: HistoryLoad<'_>) -> Result<HistorySlice, StoreError> {
         }
         budget.used += turn_delta;
 
-        let loaded = if fallback_single {
-            load_single_turn_items(connection, row, project_roots, &mut budget)?
-        } else if let Some((li, prev_live)) = live_reuse
+        let loaded = if !fallback_single
+            && let Some((li, prev_live)) = live_reuse
             && li == row_idx
             && let Some(prev_ref) = prev.as_ref()
         {
@@ -184,17 +158,8 @@ pub(super) fn load(input: HistoryLoad<'_>) -> Result<HistorySlice, StoreError> {
                 &mut budget.used,
                 &mut budget.item_count,
             )?
-        } else if let Some(cursor) = batch_cursor.as_mut() {
-            load_turn_items_from_cursor(
-                connection,
-                row,
-                row_idx,
-                cursor,
-                project_roots,
-                &mut budget,
-            )?
         } else {
-            load_single_turn_items(connection, row, project_roots, &mut budget)?
+            load_turn_items(connection, &mut items_stmt, row, project_roots, &mut budget)?
         };
 
         let capture_live = row.terminal_at.is_none() && loaded.more_before.is_none();
@@ -240,52 +205,22 @@ pub(super) fn load(input: HistoryLoad<'_>) -> Result<HistorySlice, StoreError> {
     })
 }
 
-struct BatchedItemsCursor<'stmt> {
-    rows: rusqlite::Rows<'stmt>,
-    pending: Option<(usize, ItemRow, Option<PermissionLink>)>,
-}
-
-impl BatchedItemsCursor<'_> {
-    fn next_for(
-        &mut self,
-        turn_idx: usize,
-    ) -> Result<Option<(ItemRow, Option<PermissionLink>)>, StoreError> {
-        if let Some((idx, _, _)) = &self.pending {
-            if *idx == turn_idx {
-                return Ok(self.pending.take().map(|(_, item, perm)| (item, perm)));
-            }
-            if *idx > turn_idx {
-                return Ok(None);
-            }
-            self.pending = None;
-        }
-        while let Some(row) = self.rows.next()? {
-            let idx = usize::try_from(row.get::<_, i64>(24)?)
-                .map_err(|_| StoreError::Corrupt("item turn index"))?;
-            if idx < turn_idx {
-                continue;
-            }
-            let item = ItemRow::from_row(row)?;
-            let perm = permission(row, &item)?;
-            if idx == turn_idx {
-                return Ok(Some((item, perm)));
-            }
-            self.pending = Some((idx, item, perm));
-            return Ok(None);
-        }
-        Ok(None)
-    }
-}
-
-fn load_turn_items_from_cursor(
+fn load_turn_items(
     connection: &rusqlite::Connection,
+    statement: &mut rusqlite::CachedStatement<'_>,
     turn: &TurnRow,
-    turn_idx: usize,
-    cursor: &mut BatchedItemsCursor<'_>,
     project_roots: &[SageRootId],
     budget: &mut SliceBudget,
 ) -> Result<LoadedItems, StoreError> {
     let remaining = (LIMITS.durable.history_page_items as usize).saturating_sub(budget.item_count);
+    let mut rows = statement.query(params![
+        turn.project_id,
+        turn.chat_id,
+        turn.session_id,
+        turn.id,
+        turn.item_before,
+        remaining as i64 + 1,
+    ])?;
     let mut items = Vec::new();
     let mut item_sizes = Vec::new();
     let mut items_bytes = 0_usize;
@@ -294,7 +229,9 @@ fn load_turn_items_from_cursor(
     let mut more = false;
     let capture_sizes = turn.terminal_at.is_none();
 
-    while let Some((item, perm)) = cursor.next_for(turn_idx)? {
+    while let Some(row) = rows.next()? {
+        let item = ItemRow::from_row(row)?;
+        let perm = permission(row, &item)?;
         if previous_id.as_deref() == Some(item.id.as_str()) {
             return Err(StoreError::Corrupt("duplicate permission item link"));
         }
@@ -354,26 +291,4 @@ fn load_turn_items_from_cursor(
         enriched,
         more_before,
     })
-}
-
-fn load_single_turn_items(
-    connection: &rusqlite::Connection,
-    turn: &TurnRow,
-    project_roots: &[SageRootId],
-    budget: &mut SliceBudget,
-) -> Result<LoadedItems, StoreError> {
-    let remaining = (LIMITS.durable.history_page_items as usize).saturating_sub(budget.item_count);
-    let sql = batched_items_sql();
-    let specs_json = encode_item_turn_specs(&[(0, turn)]);
-    let mut stmt = connection.prepare_cached(&sql)?;
-    let mut cursor = BatchedItemsCursor {
-        rows: stmt.query(params![
-            specs_json,
-            turn.project_id,
-            turn.chat_id,
-            remaining as i64 + 1
-        ])?,
-        pending: None,
-    };
-    load_turn_items_from_cursor(connection, turn, 0, &mut cursor, project_roots, budget)
 }

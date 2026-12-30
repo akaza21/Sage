@@ -207,7 +207,6 @@ impl WorkbenchState {
             self.chat_pages.get(chat_id).is_some_and(is_live),
         );
         self.apply_loaded_chat_page_measured(chat_id, page, sizes);
-        self.projection_revision = self.projection_revision.wrapping_add(1);
         if !self.chat_pages.get(chat_id).is_some_and(is_live) {
             self.overview_artifacts.unsaved.turn_ended(chat_id);
         }

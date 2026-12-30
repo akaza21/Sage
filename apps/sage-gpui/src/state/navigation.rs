@@ -73,6 +73,7 @@ impl WorkbenchState {
             self.chat_pages
                 .insert(chat_id.to_owned(), LoadedChat::from_measured(page, sizes));
         }
+        self.projection_revision = self.projection_revision.wrapping_add(1);
         self.seed_chat_selection_from_page(chat_id);
         self.sync_open_native_subagents(chat_id);
         self.sync_editor_review_for_chat(chat_id, false);

@@ -103,8 +103,13 @@ impl TurnBatchMeta {
                    ON f.turn_id IS NOT NULL
                   AND f.session_id=json_extract(t.value,'$[0]')
                   AND f.turn_id=json_extract(t.value,'$[1]')
-                  AND f.kind IN ('nativeTurnTarget','sendIntent','sessionActivity',
-                                 'browserOperation','browserOperationsCollapsed','harnessTurnStarted')
+                  AND (f.kind IN ('nativeTurnTarget','sendIntent','sessionActivity',
+                                  'browserOperationsCollapsed','harnessTurnStarted')
+                       OR (f.kind='browserOperation' AND NOT EXISTS (
+                             SELECT 1 FROM session_facts m
+                             WHERE m.session_id=f.session_id AND m.turn_id=f.turn_id
+                               AND m.kind='browserOperationsCollapsed'
+                               AND json_extract(m.payload_json,'$.s')=f.sequence)))
                  ORDER BY f.session_id,f.turn_id,f.sequence ASC",
                 [pairs_json],
             )?;

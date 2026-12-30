@@ -1082,7 +1082,7 @@ fn batched_history_load_and_incremental_refresh_match_full_projection() {
         let page = load_chat_page(&conn, project(), chat(), None).unwrap();
         assert_eq!(page.turns.as_slice().len(), 10);
         assert!(
-            selects.load(Ordering::Relaxed) <= 30,
+            selects.load(Ordering::Relaxed) <= 35,
             "expected batched SQL selects, got {}",
             selects.load(Ordering::Relaxed)
         );
@@ -1153,4 +1153,146 @@ fn batched_history_load_and_incremental_refresh_match_full_projection() {
         tx.commit().unwrap();
     }
     let _ = assert_refresh_exact(&prev, "late fact on terminal turn");
+}
+
+#[test]
+fn large_running_turn_refreshes_exact_via_index() {
+    let db = running_chat();
+    {
+        let conn = db.write_connection().unwrap();
+        let payload = serde_json::to_string(&text("chunk")).unwrap();
+        let digest = hex_digest(payload.as_bytes());
+        for ord in 0..400_i64 {
+            conn.execute(
+                "INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,
+                   origin,kind,lifecycle,payload_json,payload_bytes,payload_digest,created_at,
+                   updated_at,terminal_at)
+                 VALUES(?1,'project','chat','session','turn-1',1,?2,'primary','text',
+                   'completed',?3,?4,?5,1,1,1)",
+                rusqlite::params![
+                    format!("i-big-{ord}"),
+                    ord,
+                    payload,
+                    payload.len() as i64,
+                    digest
+                ],
+            )
+            .unwrap();
+        }
+    }
+
+    let prev = load_chat_page_measured(&db, project(), chat(), None, 0).unwrap();
+    let refreshed =
+        refresh_chat_page_measured(&db, project(), chat(), &prev.page, &prev.sizes, 0).unwrap();
+    let full = load_chat_page_measured(&db, project(), chat(), None, 0).unwrap();
+    assert_eq!(refreshed.page, full.page);
+    assert_eq!(refreshed.sizes.turns_bytes, full.sizes.turns_bytes);
+    assert_eq!(
+        refreshed.page.turns.as_slice()[0].items.as_slice().len(),
+        256
+    );
+
+    let conn = db.read_connection();
+    let plan: Vec<String> = conn
+        .prepare(
+            "EXPLAIN QUERY PLAN
+             SELECT i.id FROM items i
+             WHERE i.project_id='project' AND i.chat_id='chat'
+               AND i.session_id='session' AND i.turn_id='turn-1'
+             ORDER BY i.ordinal DESC, i.id DESC LIMIT 257",
+        )
+        .unwrap()
+        .query_map([], |row| row.get::<_, String>(3))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    let joined = plan.join(" | ");
+    assert!(
+        !joined.contains("USE TEMP B-TREE")
+            && (joined.contains("idx_items_owner") || joined.contains("sqlite_autoindex_items")),
+        "expected indexed reverse scan without temp B-tree sort, got: {joined}"
+    );
+}
+
+#[test]
+fn restarted_on_page_subagent_invalidates_cached_turn_on_persist_snapshot() {
+    use sage_acp_protocol::codex_protocol::{ChildTranscriptSnapshot, ChildTurn};
+    use sage_acp_store::{ChildTranscriptScope, ItemContent, persist_snapshot};
+
+    let db = running_chat();
+    {
+        let conn = db.write_connection().unwrap();
+        conn.execute(
+            "UPDATE turns SET state='completed',terminal_at=1 WHERE id='turn-1'",
+            [],
+        )
+        .unwrap();
+        let collab = r#"{"kind":"collaboration","payload":{"label":"worker","message":null,"receiverLabels":[],"operation":"started","agentKey":"worker"}}"#;
+        let collab_digest = hex_digest(collab.as_bytes());
+        conn.execute(
+            "INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,
+               origin,kind,lifecycle,payload_json,payload_bytes,payload_digest,created_at,
+               updated_at,terminal_at)
+             VALUES('i-sub','project','chat','session','turn-1',1,0,'primary','collaboration',
+               'completed',?1,?2,?3,1,1,1)",
+            rusqlite::params![collab, collab.len() as i64, collab_digest],
+        )
+        .unwrap();
+        conn.execute_batch(
+            "INSERT INTO acp_child_thread_owners(native_child_thread_id,project_id,chat_id,session_id,
+               runtime_epoch,parent_thread_id,source,created_at)
+             VALUES('worker','project','chat','session',1,'native-session','codexSubAgentActivity',1);
+             INSERT INTO acp_child_thread_bindings(native_child_thread_id,project_id,chat_id,session_id,
+               turn_id,runtime_epoch,item_id,created_at)
+             VALUES('worker','project','chat','session','turn-1',1,'i-sub',1);
+             INSERT INTO acp_child_thread_states(native_child_thread_id,project_id,chat_id,session_id,
+               runtime_epoch,turn_id,turn_ordinal,state,spawn_ended,ended_at,ended_turns)
+             VALUES('worker','project','chat','session',1,'c-1',0,'completed',1,2,'[\"c-1\"]');",
+        )
+        .unwrap();
+    }
+
+    let prev = load_chat_page_measured(&db, project(), chat(), None, 0).unwrap();
+    let scope = ChildTranscriptScope {
+        owner: runtime(),
+        item_id: "i-sub".into(),
+        child_thread_id: "worker".into(),
+        parent_thread_id: "native-session".into(),
+    };
+    let snapshot = ChildTranscriptSnapshot {
+        child_thread_id: "worker".into(),
+        parent_thread_id: "native-session".into(),
+        turns: vec![
+            ChildTurn {
+                id: "c-1".into(),
+                status: "completed".into(),
+                items: Vec::new(),
+            },
+            ChildTurn {
+                id: "c-2".into(),
+                status: "inProgress".into(),
+                items: Vec::new(),
+            },
+        ],
+        retention_limited: false,
+    };
+    let _ = persist_snapshot(&db, &scope, &snapshot, 100).unwrap();
+
+    let refreshed =
+        refresh_chat_page_measured(&db, project(), chat(), &prev.page, &prev.sizes, 0).unwrap();
+    let full = load_chat_page_measured(&db, project(), chat(), None, 0).unwrap();
+    assert_eq!(refreshed.page, full.page);
+    let state = refreshed
+        .page
+        .turns
+        .as_slice()
+        .iter()
+        .flat_map(|t| t.items.as_slice())
+        .find_map(|item| match &item.content {
+            ItemContent::Collaboration { agent_states, .. } => {
+                agent_states.as_slice().first().map(|(_, s)| s.as_str())
+            }
+            _ => None,
+        });
+    assert_eq!(state, Some("running"));
 }

@@ -175,17 +175,10 @@ pub(super) fn load_turn_file_tool_context(
     Ok(items)
 }
 
-pub(super) fn batched_items_sql() -> String {
+pub(super) fn paged_turn_items_sql() -> String {
     format!(
-        "SELECT {},r.id,r.state,r.normalized_payload_json,r.kind,
-                CAST(json_extract(t.value,'$[0]') AS INTEGER) AS turn_idx
-         FROM json_each(?1) t
-         JOIN items i
-           ON i.project_id=?2 AND i.chat_id=?3
-          AND i.session_id=json_extract(t.value,'$[1]')
-          AND i.turn_id=json_extract(t.value,'$[2]')
-          AND (json_extract(t.value,'$[3]') IS NULL
-               OR i.ordinal<CAST(json_extract(t.value,'$[3]') AS INTEGER))
+        "SELECT {},r.id,r.state,r.normalized_payload_json,r.kind
+         FROM items i
          JOIN agent_sessions s ON s.id=i.session_id
          LEFT JOIN server_requests r
            ON i.kind='permissionRequest'
@@ -195,24 +188,11 @@ pub(super) fn batched_items_sql() -> String {
           AND r.runtime_epoch=i.runtime_epoch
           AND r.binding_digest=s.binding_digest
           AND r.external_request_id=i.external_item_id
-         ORDER BY turn_idx ASC,i.ordinal DESC,i.id DESC LIMIT ?4",
+         WHERE i.project_id=?1 AND i.chat_id=?2 AND i.session_id=?3 AND i.turn_id=?4
+           AND (?5 IS NULL OR i.ordinal<?5)
+         ORDER BY i.ordinal DESC,i.id DESC LIMIT ?6",
         item_columns_sql("i")
     )
-}
-
-pub(super) fn encode_item_turn_specs(rows: &[(usize, &TurnRow)]) -> String {
-    let specs: Vec<(usize, &str, &str, Option<i64>)> = rows
-        .iter()
-        .map(|(idx, row)| {
-            (
-                *idx,
-                row.session_id.as_str(),
-                row.id.as_str(),
-                row.item_before,
-            )
-        })
-        .collect();
-    serde_json::json!(specs).to_string()
 }
 
 pub(super) fn decode_and_enrich_row(

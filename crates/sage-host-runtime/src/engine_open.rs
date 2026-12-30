@@ -242,14 +242,18 @@ impl LocalHostEngine {
                 let mut tick = tokio::time::interval(std::time::Duration::from_secs(15));
                 tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                 let mut load_meter = sage_resource_monitor::LoadMeter::default();
-                let mut steady_load = sage_resource_monitor::SteadyLoad::default();
+                let mut prev_low_mem = false;
+                let mut low_mem = false;
                 tick.tick().await;
                 loop {
                     tick.tick().await;
                     let Some(rt) = idle_weak.upgrade() else {
                         break;
                     };
-                    let low_mem = steady_load.after(load_meter.read()).is_low_on_memory;
+                    let reading_low_mem = load_meter.read().load().is_low_on_memory;
+                    if std::mem::replace(&mut prev_low_mem, reading_low_mem) == reading_low_mem {
+                        low_mem = reading_low_mem;
+                    }
                     rt.under_memory_pressure.store(low_mem, Ordering::Release);
                     let now = Instant::now();
                     rt.acp.release_idle_runtimes_with_pressure(now, low_mem);

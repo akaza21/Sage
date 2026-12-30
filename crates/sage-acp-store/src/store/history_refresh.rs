@@ -117,6 +117,7 @@ pub(super) fn classify_reusable_turns<'a>(
                 .iter()
                 .any(|op| op.phase == "started")
             || has_mutable_terminal_item(prev_turn)
+            || collaboration_state_changed(connection, prev_turn)?
         {
             continue;
         }
@@ -135,6 +136,28 @@ pub(super) fn classify_reusable_turns<'a>(
         .map(|(row, turn, bytes)| (row.id.as_str(), (turn, bytes)))
         .collect();
     Ok((reusable_terminal, live_reuse))
+}
+
+fn collaboration_state_changed(
+    connection: &rusqlite::Connection,
+    turn: &TurnProjection,
+) -> Result<bool, StoreError> {
+    for item in turn.items.as_slice() {
+        let ItemContent::Collaboration { agent_states, .. } = &item.content else {
+            continue;
+        };
+        for (key, state) in agent_states.as_slice() {
+            if super::child_transcript::settled::recorded_differs_from_shown(
+                connection,
+                item.id.as_str(),
+                key.as_str(),
+                state.as_str(),
+            )? {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 fn has_mutable_terminal_item(turn: &TurnProjection) -> bool {

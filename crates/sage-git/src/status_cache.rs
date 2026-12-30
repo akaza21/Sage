@@ -97,26 +97,21 @@ fn cache() -> &'static Mutex<StatusCacheStore> {
 }
 
 /// Drops cached Git status/numstat/rename entries under sustained memory
-/// pressure while preserving entries that have an in-flight index refresh.
+/// pressure while preserving `index_refresh` timestamps.
 pub fn evict_under_pressure() -> usize {
     let mut guard = lock(cache());
     let mut evicted = 0;
-    guard.repos.retain(|_, entry| {
+    for entry in guard.repos.values_mut() {
         let had_data = entry.ref_metadata.is_some()
             || entry.numstat.is_some()
             || entry.branch_renames.is_some();
         entry.ref_metadata = None;
         entry.numstat = None;
         entry.branch_renames = None;
-        if !entry.index_refresh.in_flight {
-            evicted += 1;
-            return false;
-        }
         if had_data {
             evicted += 1;
         }
-        true
-    });
+    }
     evicted
 }
 
