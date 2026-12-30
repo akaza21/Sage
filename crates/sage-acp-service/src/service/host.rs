@@ -133,7 +133,8 @@ impl AcpService {
         if !self.artifacts_mcp.load(Ordering::Acquire) {
             return None;
         }
-        let (db_turn, turn_owner) = (self.database.clone(), owner.clone());
+        let (db_turn, roots_db, turn_owner) =
+            (self.database.clone(), self.database.clone(), owner.clone());
         let port = Arc::new(
             crate::artifacts_mcp::StoreArtifactsPort::new(
                 self.database.artifacts().clone(),
@@ -150,6 +151,13 @@ impl AcpService {
                 .ok()
                 .flatten()
                 .map(|(_, _, _, id)| id)
+            }))
+            .with_roots_resolver(Arc::new(move |pid| {
+                sage_workbench_store::ProjectRegistryStore::root_records(&roots_db, pid)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|r| (r.id, r.absolute_path))
+                    .collect()
             })),
         );
         admission.set_artifact_capability(

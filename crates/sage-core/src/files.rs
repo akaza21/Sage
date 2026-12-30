@@ -1,5 +1,6 @@
 use std::{
     fs::{self, File, OpenOptions},
+    io::{Read as _, Seek as _, SeekFrom},
     path::Path,
 };
 
@@ -59,6 +60,40 @@ pub fn open_read_no_follow(path: &Path) -> AppResult<File> {
     options.read(true);
     configure_no_follow(&mut options);
     Ok(options.open(path)?)
+}
+
+pub fn read_file_chunk_no_follow(
+    path: &Path,
+    offset: u64,
+    max_bytes: usize,
+    max_total_bytes: u64,
+) -> AppResult<(Vec<u8>, u64, bool)> {
+    let mut file = open_read_no_follow(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(AppError::InvalidRequest(
+            "target path is not a regular file".into(),
+        ));
+    }
+    let total = meta.len();
+    if total > max_total_bytes {
+        return Err(AppError::ResourceLimit(format!(
+            "file exceeds {} MiB limit",
+            max_total_bytes / (1024 * 1024)
+        )));
+    }
+    if offset >= total {
+        return Ok((Vec::new(), total, true));
+    }
+    file.seek(SeekFrom::Start(offset))?;
+    let to_read = (total - offset).min(max_bytes as u64) as usize;
+    let mut bytes = Vec::with_capacity(to_read);
+    file.take(to_read as u64).read_to_end(&mut bytes)?;
+    if offset == 0 && bytes.len() as u64 > max_total_bytes {
+        return Err(AppError::ResourceLimit("file exceeds size limit".into()));
+    }
+    let eof = offset.saturating_add(bytes.len() as u64) >= total;
+    Ok((bytes, total, eof))
 }
 
 #[cfg(windows)]

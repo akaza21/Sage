@@ -30,6 +30,17 @@ pub fn validate_artifact_payload(
         ArtifactKind::Html => reject_local_file_and_unc_refs("HTML", content)?,
         ArtifactKind::Image | ArtifactKind::Audio | ArtifactKind::Video => {
             reject_local_file_and_unc_refs(kind.as_str(), content)?;
+            if content.trim_start().starts_with('{') && content.contains("\"sageMedia\"") {
+                let manifest: sage_core::artifacts::ArtifactMediaManifest =
+                    serde_json::from_str(content.trim()).map_err(|err| {
+                        ArtifactToolError::InvalidParams(format!(
+                            "invalid sageMedia manifest JSON: {err}"
+                        ))
+                    })?;
+                manifest
+                    .validate()
+                    .map_err(|err| ArtifactToolError::InvalidParams(err.to_string()))?;
+            }
         }
         ArtifactKind::Widget => {
             parse_and_validate_widget(content).map_err(|err| match err {

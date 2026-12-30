@@ -188,11 +188,14 @@ impl AgentRightPane {
         artifacts: &'a [ChatArtifact],
     ) -> Option<&'a ChatArtifact> {
         let selected = self.selected_artifact_id.as_ref();
-        let mut previews = artifacts
+        let can_preview = |a: &&ChatArtifact| {
+            !matches!(a.origin, ArtifactOrigin::WorkspaceFile { .. })
+                || super::artifact_model::workspace_file_has_preview(a.kind)
+        };
+        artifacts
             .iter()
-            .filter(|a| !matches!(a.origin, ArtifactOrigin::WorkspaceFile { .. }));
-        let first = previews.clone().next();
-        previews.find(|a| Some(&a.id) == selected).or(first)
+            .find(|a| Some(&a.id) == selected && can_preview(a))
+            .or_else(|| artifacts.iter().find(can_preview))
     }
 
     pub(super) fn send_artifact_feedback_to_chat(&mut self, cx: &mut Context<Self>) {

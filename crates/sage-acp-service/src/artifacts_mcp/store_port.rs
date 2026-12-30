@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use sage_acp_core::{
@@ -14,15 +15,17 @@ use sage_db::artifacts::ArtifactStore;
 use serde_json::Value;
 
 use super::mcp::{
-    ArtifactsMcpPort, CreateArtifactArgs, PatchArtifactArgs, ReadArtifactArgs, SavedArtifact,
-    UpdateArtifactArgs, call_artifact_tool,
+    ArtifactsMcpPort, CreateArtifactArgs, PatchArtifactArgs, PublishFileArtifactArgs,
+    ReadArtifactArgs, SavedArtifact, UpdateArtifactArgs, call_artifact_tool,
 };
+use super::publish_file::build_file_artifact_input;
 use super::sanitize::validate_artifact_payload;
 use super::{ArtifactChange, ArtifactsNotice, ArtifactsNoticeSink};
 
 const MAX_PATCH_EDITS: usize = 64;
 
 pub type ActiveTurnResolver = Arc<dyn Fn() -> Option<String> + Send + Sync>;
+pub type ProjectRootsResolver = Arc<dyn Fn(&str) -> Vec<(String, PathBuf)> + Send + Sync>;
 
 pub struct StoreArtifactsPort {
     store: ArtifactStore,
@@ -30,6 +33,7 @@ pub struct StoreArtifactsPort {
     chat_id: String,
     notice_sink: Arc<Mutex<Option<ArtifactsNoticeSink>>>,
     turn_id_resolver: Option<ActiveTurnResolver>,
+    roots_resolver: Option<ProjectRootsResolver>,
 }
 
 impl StoreArtifactsPort {
@@ -45,7 +49,13 @@ impl StoreArtifactsPort {
             chat_id: chat_id.into(),
             notice_sink,
             turn_id_resolver: None,
+            roots_resolver: None,
         }
+    }
+
+    pub fn with_roots_resolver(mut self, resolver: ProjectRootsResolver) -> Self {
+        self.roots_resolver = Some(resolver);
+        self
     }
 
     pub fn with_turn_id_resolver(mut self, resolver: ActiveTurnResolver) -> Self {
@@ -260,6 +270,42 @@ impl ArtifactsMcpPort for StoreArtifactsPort {
                 resolved_annotation_ids: args.resolved_annotation_ids,
             },
         )
+    }
+
+    fn publish_file_artifact(
+        &self,
+        args: PublishFileArtifactArgs,
+    ) -> Result<SavedArtifact, ArtifactToolError> {
+        let roots = self
+            .roots_resolver
+            .as_ref()
+            .map(|r| r(&self.project_id))
+            .unwrap_or_default();
+        if roots.is_empty() {
+            return Err(ArtifactToolError::Unavailable(
+                "project has no workspace root".into(),
+            ));
+        }
+        let prepared = build_file_artifact_input(
+            &self.project_id,
+            &self.chat_id,
+            self.active_turn_id(),
+            &roots,
+            args,
+        )?;
+        let record = match prepared.media {
+            Some((bytes, ext)) => {
+                self.store
+                    .create_media_artifact(&prepared.input, &bytes, ext.as_deref())
+            }
+            None => self.store.create_artifact(&prepared.input),
+        }
+        .map_err(map_store_error)?;
+        self.notify(ArtifactChange::Saved {
+            artifact_id: record.summary.id.clone(),
+            version: record.summary.version,
+        });
+        Ok(saved_artifact(record))
     }
 
     fn write_refused(&self) {

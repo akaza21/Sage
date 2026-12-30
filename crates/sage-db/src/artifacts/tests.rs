@@ -129,6 +129,8 @@ fn an_annotation_can_be_edited_resolved_and_deleted() {
         version: None,
         quote: "Step 1".into(),
         anchor: "section:step-1".into(),
+        anchor_kind: None,
+        anchor_json: None,
         comment: "Why?".into(),
         now_ms: 20,
     };

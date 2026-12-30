@@ -9,6 +9,7 @@ use sage_core::artifacts::{
 };
 use sage_core::error::AppResult;
 use sage_core::time::now_millis;
+use sage_db::artifacts::BlobReadChunk;
 use sage_host_protocol::event::{
     HostEvent, WireArtifactChange, WireArtifactsNotice, WireUnsavedArtifact,
 };
@@ -68,6 +69,28 @@ impl LocalHostEngine {
         self.database()
             .artifacts()
             .list_artifacts(project_id, chat_id)
+    }
+
+    pub fn read_artifact_blob(
+        &self,
+        sha256: &str,
+        ext: &str,
+        offset: u64,
+        max_bytes: usize,
+    ) -> AppResult<BlobReadChunk> {
+        self.database()
+            .artifacts()
+            .read_media_blob(sha256, ext, offset, max_bytes)
+    }
+
+    pub fn resolve_artifact_blob_path(
+        &self,
+        sha256: &str,
+        ext: &str,
+    ) -> AppResult<Option<std::path::PathBuf>> {
+        self.database()
+            .artifacts()
+            .resolve_media_blob_path(sha256, ext)
     }
 
     pub fn read_artifact_with_versions(
@@ -253,6 +276,8 @@ impl LocalHostEngine {
                 version,
                 quote,
                 anchor,
+                anchor_kind,
+                anchor_json,
                 comment,
             } => {
                 let note = self
@@ -264,6 +289,8 @@ impl LocalHostEngine {
                         version,
                         quote,
                         anchor,
+                        anchor_kind,
+                        anchor_json,
                         comment,
                         now_ms: now_millis(),
                     })
@@ -320,6 +347,22 @@ impl LocalHostEngine {
                     .delete_artifact_annotation(&project_id, &chat_id, &artifact_id, &annotation_id)
                     .map_err(map_app_error)?;
                 Ok(ArtifactOpResponse::Changed { changed })
+            }
+            ArtifactOpRequest::ReadBlob {
+                sha256,
+                ext,
+                offset,
+                max_bytes,
+            } => {
+                let chunk = self
+                    .read_artifact_blob(&sha256, &ext, offset, max_bytes as usize)
+                    .map_err(map_app_error)?;
+                Ok(ArtifactOpResponse::BlobChunk {
+                    bytes: chunk.bytes,
+                    total_bytes: chunk.total_bytes,
+                    mime: chunk.mime,
+                    eof: chunk.eof,
+                })
             }
         }
     }

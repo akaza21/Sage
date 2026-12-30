@@ -49,9 +49,13 @@ pub struct ZoomStageState {
 
 impl ZoomStageState {
     pub(super) fn kept_at(place: StagePlace, cx: &App) -> Self {
+        Self::kept_at_or(place, ZoomPanState::natural_100(), cx)
+    }
+
+    pub(super) fn kept_at_or(place: StagePlace, initial: ZoomPanState, cx: &App) -> Self {
         let kept = chosen_zoom(&place, cx);
         Self {
-            viewport: kept.unwrap_or(ZoomPanState::natural_100()),
+            viewport: kept.unwrap_or(initial),
             user_moved: kept.is_some(),
             place: Some(place),
             ..Self::default()
@@ -107,7 +111,7 @@ impl ZoomStageState {
         })
     }
 
-    fn step(&mut self, change: impl FnOnce(&mut ZoomPanState), cx: &mut Context<Self>) {
+    pub(super) fn step(&mut self, change: impl FnOnce(&mut ZoomPanState), cx: &mut Context<Self>) {
         change(&mut self.viewport);
         let StageRoom {
             content, heights, ..

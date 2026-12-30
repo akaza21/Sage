@@ -205,6 +205,26 @@ impl SagePalette {
         gpui::black().opacity(if self.is_dark { 0.80 } else { 0.50 })
     }
 
+    pub fn on_accent(&self) -> Hsla {
+        gpui::white()
+    }
+
+    pub fn media_stage_dark(&self) -> Hsla {
+        rgb(0x141414).into()
+    }
+
+    pub fn media_stage_light(&self) -> Hsla {
+        rgb(0xf6f7fa).into()
+    }
+
+    pub fn checker_tiles(&self) -> (Hsla, Hsla) {
+        if self.is_dark {
+            (rgb(0x212121).into(), rgb(0x2e2e2e).into())
+        } else {
+            (rgb(0xeeeff3).into(), rgb(0xdadce4).into())
+        }
+    }
+
     /// Default dark theme: crisp neutral Linear Charcoal.
     pub fn dark() -> Self {
         Self::linear_charcoal()
