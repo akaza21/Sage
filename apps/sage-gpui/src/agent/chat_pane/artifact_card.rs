@@ -255,7 +255,6 @@ fn render_card(item_id: &str, model: &ArtifactCardModel, ctx: &TurnRenderCtx<'_>
                 title: model.title.clone(),
                 kind: model.kind.to_owned(),
                 lang: model.language.clone().unwrap_or_default(),
-                content: String::new(),
                 image: None,
             };
             let drag_palette = *palette;

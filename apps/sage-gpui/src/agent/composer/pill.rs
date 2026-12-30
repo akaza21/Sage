@@ -57,8 +57,10 @@ pub(super) fn render_composer_pill(
 
     let drop_accent = palette.accent;
     let drop_composer = composer.clone();
+    let drop_sel = format!("comp-pill-drop-{slot_tag}");
     v_flex()
-        .id(SharedString::from(format!("comp-pill-drop-{slot_tag}")))
+        .id(SharedString::from(drop_sel.clone()))
+        .debug_selector(move || drop_sel)
         .w_full()
         .rounded(px(18.0))
         .bg(palette.composer)

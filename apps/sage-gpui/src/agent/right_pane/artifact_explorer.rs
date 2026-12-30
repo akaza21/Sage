@@ -326,7 +326,7 @@ fn render_catalog_row(
         .py(px(6.0))
         .w_full()
         .when(selected, |d| d.bg(p.row_selected));
-    opens_artifact(row, pane, art, p, cx)
+    opens_artifact(row, art, p, cx)
         .child(artifact_row_icon(art, 13.0, true, p))
         .child(
             v_flex()

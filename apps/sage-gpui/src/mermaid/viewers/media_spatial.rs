@@ -79,14 +79,14 @@ pub(super) fn render_spatial_overlay(
             .bg(p.accent);
         let b = b
             .border_2()
-            .border_color(gpui::white())
+            .border_color(p.on_accent())
             .shadow_sm()
             .cursor_pointer();
         let b = b
             .text_size(ui_px(10.5))
             .line_height(px(12.0))
             .font_weight(FontWeight::BOLD)
-            .text_color(gpui::white())
+            .text_color(p.on_accent())
             .labeled(format!("Spatial annotation {num}"));
         let b = b.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         let badge = b
@@ -215,7 +215,6 @@ pub(super) fn render_floating_action_bar(
         title: file.title.clone(),
         kind: "Image".into(),
         lang: file.language.clone(),
-        content: file.text.to_string(),
         image: Some(loaded.raw.clone()),
     };
     let sel_d = format!("{id}-drag-chat");

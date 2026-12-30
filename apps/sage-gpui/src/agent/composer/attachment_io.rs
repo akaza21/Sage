@@ -18,6 +18,46 @@ const IMAGE_UPLOAD_MB: usize = IMAGE_UPLOAD_BYTES / (1024 * 1024);
 
 type Loaded = Result<ComposerAttachment, String>;
 
+pub(super) fn attach_artifact_image_in_background(
+    state: &Entity<WorkbenchState>,
+    chat_key: String,
+    title: String,
+    direct: Option<std::sync::Arc<Image>>,
+    lookup: Option<(String, String)>,
+    cx: &mut App,
+) {
+    let id = state.update(cx, |s, _| s.next_attachment_id());
+    if let Some(image) = direct {
+        attach_in_background(
+            state,
+            chat_key,
+            move |rt| {
+                let mut res = attachment_from_clipboard_image(id, &image, rt);
+                if let Ok(att) = &mut res {
+                    att.label = title;
+                }
+                vec![res]
+            },
+            cx,
+        );
+    } else if let Some((pid, raw)) = lookup {
+        attach_in_background(
+            state,
+            chat_key,
+            move |rt| {
+                let res = crate::mermaid::viewers::load_media_image_raw(rt, &pid, &raw)
+                    .and_then(|(img, _, _)| attachment_from_clipboard_image(id, &img, rt))
+                    .map(|mut att| {
+                        att.label = title;
+                        att
+                    });
+                vec![res]
+            },
+            cx,
+        );
+    }
+}
+
 pub(super) fn attach_in_background(
     state: &Entity<WorkbenchState>,
     chat_key: String,

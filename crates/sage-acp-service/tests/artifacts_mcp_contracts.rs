@@ -505,12 +505,29 @@ fn publish_file_artifact_ingests_binary_blobs_and_blocks_escapes_and_unsafe_svg(
         0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
     ];
     std::fs::write(ws.join("chart.png"), png_1x1).unwrap();
+    let mut chart2 = png_1x1.to_vec();
+    chart2[16..20].copy_from_slice(&2u32.to_be_bytes());
+    std::fs::write(ws.join("chart2.png"), &chart2).unwrap();
     std::fs::write(ws.join("report.md"), "# Q4\nAll good").unwrap();
     std::fs::write(
         ws.join("evil.svg"),
         r#"<svg><script>alert(1)</script></svg>"#,
     )
     .unwrap();
+    std::fs::write(
+        ws.join("big.csv"),
+        format!("a,b\n{}", "1,2\n".repeat((MAX_CONTENT_BYTES / 4) + 10)),
+    )
+    .unwrap();
+    std::fs::write(
+        ws.join("big_evil.svg"),
+        format!(
+            "<svg><script>alert(1)</script><desc>{}</desc></svg>",
+            "x".repeat(MAX_CONTENT_BYTES + 100)
+        ),
+    )
+    .unwrap();
+    std::fs::write(ws.join("utf16.txt"), b"\xFF\xFEh\x00e\x00l\x00l\x00o\x00").unwrap();
 
     let store = ArtifactStore::open_in_directory(&dir).unwrap();
     let ws_root = ws.clone();
@@ -548,12 +565,26 @@ fn publish_file_artifact_ingests_binary_blobs_and_blocks_escapes_and_unsafe_svg(
     assert_eq!(md["isError"], false, "{md}");
     assert_eq!(md["structuredContent"]["kind"], "markdown");
 
+    let mismatch = direct_call(
+        &server,
+        "sage_publish_file_artifact",
+        json!({ "artifact_id": "wrong-kind", "workspace_path": "chart2.png", "kind": "markdown" }),
+    );
+    assert_eq!(mismatch["isError"], true, "{mismatch}");
+    let blob_count = std::fs::read_dir(dir.join("artifacts").join("blobs"))
+        .unwrap()
+        .count();
+    assert_eq!(blob_count, 1);
+
     for bad_path in [
         "file:///etc/passwd",
         r"\\server\share\x.png",
         "../outside.png",
         ".git/config",
         "evil.svg",
+        "big.csv",
+        "big_evil.svg",
+        "utf16.txt",
     ] {
         let refused = direct_call(
             &server,

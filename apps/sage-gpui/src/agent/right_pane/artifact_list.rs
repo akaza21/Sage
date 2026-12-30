@@ -14,7 +14,7 @@ use crate::ui::{KeyboardStop as _, Named as _, tinted_icon, words};
 
 use super::AgentRightPane;
 use super::artifact_drag::{ArtifactDragPayload, new_artifact_drag_ghost};
-use super::artifact_model::{ArtifactOrigin, artifact_kind_icon};
+use super::artifact_model::{ArtifactOrigin, artifact_kind_icon, workspace_file_has_preview};
 use super::artifact_toolbar::artifact_pane_width;
 use super::artifacts::ChatArtifact;
 use super::popovers::pill_badge;
@@ -112,7 +112,7 @@ pub(super) fn render_artifact_list(
         .role(Role::Tab)
         .aria_selected(selected)
         .track_focus(&focus);
-        opens_artifact(tab, pane, art, p, cx)
+        opens_artifact(tab, art, p, cx)
             .child(artifact_row_icon(art, 13.0, selected, p))
             .child(
                 div()
@@ -202,19 +202,31 @@ fn tab_shell(
 
 pub(super) fn opens_artifact(
     row: Stateful<Div>,
-    _pane: &AgentRightPane,
     artifact: &ChatArtifact,
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> Stateful<Div> {
+    let editor_file = match &artifact.origin {
+        ArtifactOrigin::WorkspaceFile { resource, .. }
+            if !workspace_file_has_preview(artifact.kind) =>
+        {
+            Some(resource.clone())
+        }
+        _ => None,
+    };
     let id = artifact.id.clone();
     let view = cx.entity().downgrade();
     let payload = ArtifactDragPayload::from_chat_artifact(artifact);
     let palette = *p;
     let open = move |cx: &mut App| {
-        let _ = view.update(cx, |t, cx| {
-            t.artifact_explorer.open = false;
-            t.select_artifact(id.clone(), cx);
+        let _ = view.update(cx, |t, cx| match &editor_file {
+            Some(file) => t
+                .state
+                .update(cx, |s, cx| s.open_file_in_editor(file.clone(), cx)),
+            None => {
+                t.artifact_explorer.open = false;
+                t.select_artifact(id.clone(), cx);
+            }
         });
     };
     let clicked = open.clone();

@@ -158,11 +158,8 @@ impl AgentRightPane {
                 if let Some(manifest) = workspace_media_manifest_json(resource, &art.lang) {
                     art.markdown = manifest;
                 }
-            } else if let Some(entry) = self.workspace_previews.get(resource, git_rev) {
-                art.markdown = match entry {
-                    Ok(text) => text.clone(),
-                    Err(err) => format!("Preview unavailable: {err}"),
-                };
+            } else if let Some(Ok(text)) = self.workspace_previews.get(resource, git_rev) {
+                art.markdown = text.clone();
             }
         }
         let selected = match &self.selected_artifact_id {

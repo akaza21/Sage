@@ -1,17 +1,30 @@
 //! Bounded off-thread cache for the active `WorkspaceFile` preview + shared image bitmap copy.
 
-use gpui::{AppContext as _, ClipboardItem, Context, Task};
+use gpui::{
+    AnyElement, AppContext as _, ClipboardItem, Context, IntoElement as _, ParentElement as _,
+    Styled as _, Task, px,
+};
+use gpui_component::{IconName, h_flex, v_flex};
 use sage_core::artifacts::{
     ARTIFACT_MEDIA_MANIFEST_VERSION, ArtifactMediaManifest, ArtifactMediaSource, mime_for_media_ext,
 };
 use sage_domain::resource::ResourceRef;
 
-use super::AgentRightPane;
-use super::artifact_model::ArtifactOrigin;
+use super::artifact_model::{ArtifactOrigin, is_media, workspace_file_has_preview};
+use super::artifacts::ChatArtifact;
+use super::{AgentRightPane, empty_state};
 use crate::mermaid::viewers::load_media_image_raw;
-use crate::ui::{copy_and_toast, toast};
+use crate::theme::SagePalette;
+use crate::ui::{copy_and_toast, loading_line, outlined_button, toast};
 
 type PreviewKey = (String, String, u64);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum WorkspacePreviewStatus {
+    Loading,
+    Ready,
+    Failed(String),
+}
 
 #[derive(Default)]
 pub(super) struct WorkspacePreviewCache {
@@ -30,6 +43,65 @@ impl WorkspacePreviewCache {
             .as_ref()
             .filter(|((r, p, v), _)| *v == rev && r == &res.root_id && p == &res.relative_path)
             .map(|(_, entry)| entry)
+    }
+
+    pub(super) fn status(&self, res: &ResourceRef, rev: u64) -> WorkspacePreviewStatus {
+        match self.get(res, rev) {
+            Some(Ok(_)) => WorkspacePreviewStatus::Ready,
+            Some(Err(err)) => WorkspacePreviewStatus::Failed(err.clone()),
+            None => WorkspacePreviewStatus::Loading,
+        }
+    }
+}
+
+pub(super) fn render_workspace_preview_fallback(
+    pane: &AgentRightPane,
+    sel: &ChatArtifact,
+    p: &SagePalette,
+    cx: &Context<AgentRightPane>,
+) -> Option<AnyElement> {
+    let ArtifactOrigin::WorkspaceFile { resource, .. } = &sel.origin else {
+        return None;
+    };
+    if is_media(sel.kind) || !workspace_file_has_preview(sel.kind) {
+        return None;
+    }
+    let rev = pane.state.read(cx).git_revision;
+    match pane.workspace_previews.status(resource, rev) {
+        WorkspacePreviewStatus::Ready => None,
+        WorkspacePreviewStatus::Loading => Some(
+            v_flex()
+                .w_full()
+                .py(px(28.0))
+                .items_center()
+                .child(loading_line(
+                    "rp-ws-preview-loading",
+                    "Loading file preview…",
+                    p,
+                ))
+                .into_any_element(),
+        ),
+        WorkspacePreviewStatus::Failed(err) => {
+            let res = resource.clone();
+            let retry = outlined_button("rp-ws-preview-retry", "Try again", p).on_click(
+                cx.listener(|pane, _, _, cx| {
+                    pane.workspace_previews.clear();
+                    pane.sync_workspace_preview_async(cx);
+                    cx.notify();
+                }),
+            );
+            let open = outlined_button("rp-ws-preview-open-editor", "Open in Editor", p).on_click(
+                cx.listener(move |pane, _, _, cx| {
+                    pane.state
+                        .update(cx, |s, cx| s.open_file_in_editor(res.clone(), cx));
+                }),
+            );
+            Some(
+                empty_state(IconName::File, format!("Preview unavailable: {err}"), p)
+                    .child(h_flex().gap(px(8.0)).child(retry).child(open))
+                    .into_any_element(),
+            )
+        }
     }
 }
 
@@ -68,7 +140,7 @@ impl AgentRightPane {
         let ArtifactOrigin::WorkspaceFile { resource, .. } = &art.origin else {
             return;
         };
-        if matches!(art.kind, "Image" | "Audio" | "Video") {
+        if is_media(art.kind) || !workspace_file_has_preview(art.kind) {
             return;
         }
         let (pid, rev, rt) = {

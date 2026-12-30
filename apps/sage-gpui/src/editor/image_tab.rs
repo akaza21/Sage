@@ -5,8 +5,7 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Context, Entity, Image, ImageFormat, ImageSource, ObjectFit, RenderImage,
-    SharedString, SvgRenderer, Task, Window, canvas, div, fill, hsla, img, point, prelude::*, px,
-    size,
+    SharedString, SvgRenderer, Task, Window, canvas, div, fill, img, point, prelude::*, px, size,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{h_flex, v_flex};
@@ -93,11 +92,7 @@ pub(crate) fn decode_render_image(
 }
 
 pub(crate) fn render_checkerboard_backdrop(p: SagePalette) -> AnyElement {
-    let (tile_a, tile_b) = if p.is_dark {
-        (hsla(0.0, 0.0, 0.13, 1.0), hsla(0.0, 0.0, 0.18, 1.0))
-    } else {
-        (hsla(0.61, 0.10, 0.94, 1.0), hsla(0.61, 0.10, 0.87, 1.0))
-    };
+    let (tile_a, tile_b) = p.checker_tiles();
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {

@@ -15,7 +15,9 @@ pub use normalize::{
     normalize as normalize_image, transcript_copy,
 };
 pub use store::{canonical_artifact_id, expected_mime, read_full_file, validate_root};
-pub use thumbnail::{encode_bgra_png, encode_bgra_snapshot_jpeg};
+pub use thumbnail::{
+    encode_bgra_png, encode_bgra_snapshot_jpeg, encode_bgra_thumbnail_png, encode_image_thumbnail,
+};
 
 pub const ECHOED_PROMPT_IMAGE_BOUNDS: Bounds = Bounds {
     bytes: sage_core::limits::ECHOED_PROMPT_IMAGE_TOTAL_BYTES,

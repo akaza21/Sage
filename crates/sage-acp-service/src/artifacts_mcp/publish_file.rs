@@ -4,9 +4,7 @@ use std::path::{Path, PathBuf};
 
 use sage_acp_core::ArtifactToolError;
 use sage_core::artifacts::{
-    ARTIFACT_MEDIA_MANIFEST_VERSION, ArtifactKind, ArtifactMediaManifest, ArtifactMediaSource,
-    CreateArtifactInput, MAX_ARTIFACT_BLOB_BYTES, MAX_CONTENT_BYTES,
-    MAX_WORKSPACE_TEXT_PREVIEW_BYTES, mime_for_media_ext,
+    ArtifactKind, CreateArtifactInput, MAX_ARTIFACT_BLOB_BYTES, MAX_CONTENT_BYTES,
 };
 use sage_core::files::read_file_chunk_no_follow;
 use sage_core::time::now_millis;
@@ -99,7 +97,7 @@ pub(super) fn build_file_artifact_input(
         .filter(|s| !s.is_empty())
         .map(|raw| ArtifactKind::parse(raw).map_err(map_err))
         .transpose()?;
-    let (root_id, rel, bytes) = read_confined(project_id, roots, &args.workspace_path)?;
+    let (_root_id, rel, bytes) = read_confined(project_id, roots, &args.workspace_path)?;
     let ext = Path::new(&rel)
         .extension()
         .and_then(|e| e.to_str())
@@ -129,10 +127,9 @@ pub(super) fn build_file_artifact_input(
         .unwrap_or(probed.is_some());
 
     let (kind, language, content) = if is_binary {
-        let manifest = store
-            .store_media_blob(&bytes, ext.as_deref())
-            .map_err(map_err)?;
-        let detected = probed.as_ref().map_or(ArtifactKind::Image, |(k, _)| *k);
+        let detected = probed.as_ref().map(|(k, _)| *k).ok_or_else(|| {
+            ArtifactToolError::InvalidParams("unsupported or corrupt binary media format".into())
+        })?;
         let kind = explicit_kind.unwrap_or(detected);
         if kind != detected {
             return Err(ArtifactToolError::InvalidParams(format!(
@@ -141,11 +138,14 @@ pub(super) fn build_file_artifact_input(
                 kind.as_str()
             )));
         }
+        let manifest = store
+            .store_media_blob(&bytes, ext.as_deref())
+            .map_err(map_err)?;
         (kind, None, manifest.to_json_string().map_err(map_err)?)
     } else {
-        if bytes.len() > MAX_WORKSPACE_TEXT_PREVIEW_BYTES {
+        if bytes.len() > MAX_CONTENT_BYTES {
             return Err(ArtifactToolError::Capacity(
-                "text workspace file exceeds 2 MiB limit".into(),
+                "text workspace file exceeds 512 KiB artifact content limit".into(),
             ));
         }
         let text = std::str::from_utf8(&bytes).map_err(|_| {
@@ -166,31 +166,8 @@ pub(super) fn build_file_artifact_input(
             ),
         };
         let kind = explicit_kind.unwrap_or(auto_kind);
-        let content = if text.len() <= MAX_CONTENT_BYTES {
-            validate_artifact_payload(kind, text)?;
-            text.to_owned()
-        } else {
-            ArtifactMediaManifest {
-                sage_media: ARTIFACT_MEDIA_MANIFEST_VERSION,
-                source: ArtifactMediaSource::Workspace,
-                sha256: None,
-                ext: ext.clone(),
-                root_id: Some(root_id),
-                relative_path: Some(rel),
-                mime: ext
-                    .as_deref()
-                    .and_then(mime_for_media_ext)
-                    .unwrap_or("text/plain")
-                    .to_owned(),
-                bytes: bytes.len() as u64,
-                width: None,
-                height: None,
-                has_alpha: false,
-            }
-            .to_json_string()
-            .map_err(map_err)?
-        };
-        (kind, language, content)
+        validate_artifact_payload(kind, text)?;
+        (kind, language, text.to_owned())
     };
     Ok(CreateArtifactInput {
         project_id: project_id.to_owned(),

@@ -34,6 +34,7 @@ use super::artifact_sync::{HtmlLiveTarget, sync_html_live};
 use super::artifact_toolbar::{ArtifactHeader, pane_bounds_tracker, render_artifact_header};
 use super::artifact_writing::render_unsaved_text;
 use super::artifacts::ChatArtifact;
+use super::workspace_preview_cache::render_workspace_preview_fallback;
 use super::{AgentRightPane, empty_state};
 
 pub(super) fn render_artifacts(
@@ -136,25 +137,29 @@ pub(super) fn render_artifacts(
         .map(|menu| render_header_menu_overlay(pane, menu, sel, current, &header, p, cx));
     let body = match mode {
         ArtifactViewMode::Preview if is_html => {
-            let live = match &pane.html_live {
-                Some((_, Ok(preview))) => Ok(preview),
-                Some((_, Err(reason))) => Err(reason.as_str()),
-                None => Err("Sandboxed preview is not running."),
-            };
-            let html = render_html_preview(&format!("rp-art-v-{}", sel.id), live, p, cx);
-            let is_drawn = live.map_or(true, |preview| preview.shows_page(cx));
-            let code = pane.reading.keeps_code_until(is_drawn).then(|| {
-                let text = render_unsaved_text(pane, sel, p);
-                let code = render_reading(pane, text, None, p);
-                div()
-                    .absolute()
-                    .inset_0()
-                    .occlude()
-                    .bg(p.window)
-                    .child(code)
-            });
-            let page = div().size_full().relative().child(html).children(code);
-            with_selection_layer(pane, sel, active_version, page.into_any_element(), p, cx)
+            if let Some(fallback) = render_workspace_preview_fallback(pane, sel, p, cx) {
+                render_reading(pane, fallback, None, p)
+            } else {
+                let live = match &pane.html_live {
+                    Some((_, Ok(preview))) => Ok(preview),
+                    Some((_, Err(reason))) => Err(reason.as_str()),
+                    None => Err("Sandboxed preview is not running."),
+                };
+                let html = render_html_preview(&format!("rp-art-v-{}", sel.id), live, p, cx);
+                let is_drawn = live.map_or(true, |preview| preview.shows_page(cx));
+                let code = pane.reading.keeps_code_until(is_drawn).then(|| {
+                    let text = render_unsaved_text(pane, sel, p);
+                    let code = render_reading(pane, text, None, p);
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .occlude()
+                        .bg(p.window)
+                        .child(code)
+                });
+                let page = div().size_full().relative().child(html).children(code);
+                with_selection_layer(pane, sel, active_version, page.into_any_element(), p, cx)
+            }
         }
         ArtifactViewMode::Preview => {
             render_preview_mode(pane, &artifacts, sel, active_version, current, p, cx)
@@ -265,7 +270,12 @@ fn render_preview_mode(
     let media_ctx = (!is_unsaved)
         .then(|| build_media_artifact_context(pane, artifacts, sel, active_version, cx))
         .flatten();
-    let body = if is_unsaved && sel.kind != "Markdown" {
+    let ws_fallback = (!is_unsaved)
+        .then(|| render_workspace_preview_fallback(pane, sel, p, cx))
+        .flatten();
+    let body = if let Some(fallback) = ws_fallback {
+        return render_reading(pane, fallback, None, p);
+    } else if is_unsaved && sel.kind != "Markdown" {
         render_unsaved_text(pane, sel, p)
     } else {
         render_artifact_body(pane, sel, current, media_ctx, on_selection.clone(), p, cx)

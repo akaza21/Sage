@@ -5,7 +5,8 @@ use std::path::PathBuf;
 use gpui::{App, AppContext as _, Context, Focusable as _, Window};
 
 use super::attachment_io::{
-    attach_in_background, attachment_from_clipboard_image, read_bounded_attachment,
+    attach_artifact_image_in_background, attach_in_background, attachment_from_clipboard_image,
+    read_bounded_attachment,
 };
 use super::busy_send::{ACCESS_WAITS_FOR_THE_TURN, MenuCommand};
 use super::dispatch::{execute_send_or_queue, execute_slash_action};
@@ -131,33 +132,36 @@ impl ComposerView {
         cx: &mut Context<Self>,
     ) {
         let key = self.chat_key(cx);
-        if let Some(image) = drag.image.clone() {
-            let (id, title) = (
-                self.state.update(cx, |s, _| s.next_attachment_id()),
-                drag.title.clone(),
-            );
-            attach_in_background(
+        let is_image = drag.image.is_some() || drag.kind.eq_ignore_ascii_case("image");
+        if is_image {
+            let lookup = drag.image.is_none().then(|| {
+                let s = self.state.read(cx);
+                let pid = slot_project(s, self.slot).map(|p| p.id.clone());
+                let raw = s
+                    .active_chat_artifact_catalog()
+                    .into_iter()
+                    .find(|a| a.id == drag.artifact_id)
+                    .map(|a| a.markdown);
+                pid.zip(raw)
+            });
+            attach_artifact_image_in_background(
                 &self.state,
                 key.clone(),
-                move |rt| {
-                    let mut res = attachment_from_clipboard_image(id, &image, rt);
-                    if let Ok(att) = &mut res {
-                        att.label = title;
-                    }
-                    vec![res]
-                },
+                drag.title.clone(),
+                drag.image.clone(),
+                lookup.flatten(),
                 cx,
             );
         }
-        let payload = if drag.content.trim().is_empty() {
+        let payload = if is_image {
             format!(
-                "Referenced artifact id=\"{}\" (\"{}\", {}).",
-                drag.artifact_id, drag.title, drag.kind
+                "Referenced image artifact id=\"{}\" (\"{}\").",
+                drag.artifact_id, drag.title
             )
         } else {
             format!(
-                "Referenced artifact id=\"{}\" (\"{}\", {}):\n{}",
-                drag.artifact_id, drag.title, drag.kind, drag.content
+                "Referenced artifact id=\"{}\" (\"{}\", {}).",
+                drag.artifact_id, drag.title, drag.kind
             )
         };
         let (chip_key, label, title) = (

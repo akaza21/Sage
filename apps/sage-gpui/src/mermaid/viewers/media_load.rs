@@ -1,5 +1,6 @@
-//! Off-thread media loader, animated GIF/WebP frame-0 pause extraction, and default-app open.
+//! Off-thread media loader, bounded Canvas thumbnail LRU cache, and animated frame-0 pause.
 
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -10,10 +11,12 @@ use sage_domain::resource::ResourceRef;
 
 use crate::agent::chat_pane::decode_data_url_image;
 use crate::editor::image_tab::{decode_render_image, drop_render_image, image_format_for_path};
-use crate::file_actions::open_path_externally;
+use crate::popover::{BoundsCell, PopoverAnchor};
 use crate::runtime::BackendRuntime;
 use crate::state::WorkbenchState;
-use crate::ui::toast;
+
+pub(super) const MAX_CANVAS_THUMBS: usize = 24;
+const THUMB_MAX_EDGE_PX: u32 = 320;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum BackdropMode {
@@ -34,6 +37,9 @@ pub(super) struct MediaUiState {
     pub canvas_mode: bool,
     pub backdrop: BackdropMode,
     pub open_menu: Option<MediaMenu>,
+    pub menu_anchor: Option<PopoverAnchor>,
+    pub zoom_bounds: BoundsCell,
+    pub more_bounds: BoundsCell,
     pub annotate_mode: bool,
     pub playing: bool,
     pub hovered: bool,
@@ -46,6 +52,9 @@ impl MediaUiState {
             canvas_mode: false,
             backdrop: BackdropMode::Auto,
             open_menu: None,
+            menu_anchor: None,
+            zoom_bounds: BoundsCell::default(),
+            more_bounds: BoundsCell::default(),
             annotate_mode: false,
             playing: true,
             hovered: false,
@@ -100,16 +109,16 @@ impl MediaImageState {
         st: &Entity<WorkbenchState>,
         cx: &mut Context<Self>,
     ) {
-        let mut h = DefaultHasher::new();
-        (pid, raw.trim()).hash(&mut h);
-        let key = h.finish();
+        let trimmed = raw.trim();
+        let ws_rev = is_workspace_manifest(trimmed).then(|| st.read(cx).git_revision);
+        let key = media_cache_key(pid, trimmed, ws_rev);
         if self.key == Some(key) {
             return;
         }
         (self.key, self.error) = (Some(key), None);
         self.drop_images(cx);
         let (pid, rt) = (pid.to_owned(), st.read(cx).runtime.clone());
-        let (svg, text) = (cx.svg_renderer(), raw.trim().to_owned());
+        let (svg, text) = (cx.svg_renderer(), trimmed.to_owned());
         self.task = Some(cx.spawn(async move |this, cx| {
             let job = async move { load_and_decode(&rt, &pid, &text, svg) };
             let res = cx.background_executor().spawn(job).await;
@@ -129,6 +138,101 @@ impl MediaImageState {
             });
         }));
     }
+}
+
+pub(super) struct CanvasThumbCache {
+    thumbs: HashMap<u64, Arc<RenderImage>>,
+    order: VecDeque<u64>,
+    pending: HashSet<u64>,
+    failed: HashSet<u64>,
+}
+
+impl CanvasThumbCache {
+    pub(super) fn new(cx: &mut Context<Self>) -> Self {
+        cx.on_release(|t, cx| {
+            for (_, img) in t.thumbs.drain() {
+                drop_render_image(img, cx);
+            }
+            t.order.clear();
+        })
+        .detach();
+        Self {
+            thumbs: HashMap::new(),
+            order: VecDeque::new(),
+            pending: HashSet::new(),
+            failed: HashSet::new(),
+        }
+    }
+
+    pub(super) fn get(&self, key: u64) -> Option<Arc<RenderImage>> {
+        self.thumbs.get(&key).cloned()
+    }
+
+    pub(super) fn ensure(
+        &mut self,
+        pid: &str,
+        raw: &str,
+        st: &Entity<WorkbenchState>,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        let trimmed = raw.trim();
+        let ws_rev = is_workspace_manifest(trimmed).then(|| st.read(cx).git_revision);
+        let key = media_cache_key(pid, trimmed, ws_rev);
+        if self.thumbs.contains_key(&key) {
+            self.order.retain(|k| *k != key);
+            self.order.push_back(key);
+            return key;
+        }
+        if self.pending.contains(&key) || self.failed.contains(&key) {
+            return key;
+        }
+        self.pending.insert(key);
+        let (pid, rt) = (pid.to_owned(), st.read(cx).runtime.clone());
+        let (svg, text) = (cx.svg_renderer(), trimmed.to_owned());
+        cx.spawn(async move |this, cx| {
+            let job = async move { load_and_decode_thumbnail(&rt, &pid, &text, svg) };
+            let res = cx.background_executor().spawn(job).await;
+            let _ = this.update(cx, |cache, cx| {
+                cache.pending.remove(&key);
+                match res {
+                    Ok(thumb) => {
+                        if let Some(old) = cache.thumbs.insert(key, thumb) {
+                            drop_render_image(old, cx);
+                        }
+                        cache.order.retain(|k| *k != key);
+                        cache.order.push_back(key);
+                        while cache.thumbs.len() > MAX_CANVAS_THUMBS {
+                            if let Some(evicted) = cache.order.pop_front()
+                                && let Some(img) = cache.thumbs.remove(&evicted)
+                            {
+                                drop_render_image(img, cx);
+                            }
+                        }
+                    }
+                    Err(_) => {
+                        if cache.failed.len() >= 128 {
+                            cache.failed.clear();
+                        }
+                        cache.failed.insert(key);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        key
+    }
+}
+
+fn is_workspace_manifest(trimmed: &str) -> bool {
+    ArtifactMediaManifest::parse(trimmed)
+        .is_some_and(|m| m.source == ArtifactMediaSource::Workspace)
+}
+
+fn media_cache_key(pid: &str, trimmed: &str, ws_rev: Option<u64>) -> u64 {
+    let mut h = DefaultHasher::new();
+    (pid, trimmed, ws_rev).hash(&mut h);
+    h.finish()
 }
 
 fn drop_loaded(old: LoadedMediaImage, cx: &mut App) {
@@ -227,6 +331,40 @@ fn load_and_decode(
     })
 }
 
+fn load_and_decode_thumbnail(
+    rt: &BackendRuntime,
+    pid: &str,
+    text: &str,
+    svg: SvgRenderer,
+) -> Result<Arc<RenderImage>, String> {
+    let (raw, _, _) = load_media_image_raw(rt, pid, text)?;
+    if let Some((is_png, thumb)) =
+        sage_workbench_store::encode_image_thumbnail(raw.bytes(), THUMB_MAX_EDGE_PX)
+    {
+        let fmt = if is_png {
+            ImageFormat::Png
+        } else {
+            ImageFormat::Jpeg
+        };
+        return Image::from_bytes(fmt, thumb)
+            .to_image_data(svg)
+            .map_err(|e| e.to_string());
+    }
+    let (decoded, _, _) = decode_render_image(raw.format(), raw.bytes().to_vec(), svg.clone())?;
+    let sz = decoded.size(0);
+    let (Ok(w), Ok(h)) = (u32::try_from(sz.width.0), u32::try_from(sz.height.0)) else {
+        return Ok(decoded);
+    };
+    let Some(bytes) = decoded.as_bytes(0) else {
+        return Ok(decoded);
+    };
+    let thumb_png = sage_workbench_store::encode_bgra_thumbnail_png(w, h, bytes, THUMB_MAX_EDGE_PX)
+        .map_err(|e| e.public_message())?;
+    Image::from_bytes(ImageFormat::Png, thumb_png)
+        .to_image_data(svg)
+        .map_err(|e| e.to_string())
+}
+
 fn first_frame_png(animated: &RenderImage, svg: SvgRenderer) -> Option<Arc<RenderImage>> {
     let sz = animated.size(0);
     let (w, h) = (
@@ -237,32 +375,4 @@ fn first_frame_png(animated: &RenderImage, svg: SvgRenderer) -> Option<Arc<Rende
     Image::from_bytes(ImageFormat::Png, png)
         .to_image_data(svg)
         .ok()
-}
-
-pub(super) fn open_media_in_default_app(
-    d: &LoadedMediaImage,
-    st: &Entity<WorkbenchState>,
-    cx: &mut App,
-) {
-    let out = if let Some(path) = d.local_path.as_ref() {
-        open_path_externally(path)
-    } else {
-        let ext = d.raw.format().extension();
-        if !matches!(ext, "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp") {
-            Err("Opening this format externally is blocked for safety.".into())
-        } else {
-            let mut h = DefaultHasher::new();
-            d.raw.bytes().hash(&mut h);
-            let dir = std::env::temp_dir().join("sage-media-open");
-            let path = dir.join(format!("img-{:016x}.{ext}", h.finish()));
-            std::fs::create_dir_all(&dir)
-                .and_then(|()| std::fs::write(&path, d.raw.bytes()))
-                .map_err(|e| e.to_string())
-                .and_then(|()| open_path_externally(&path))
-        }
-    };
-    match out {
-        Ok(()) => toast(st, "Opened image in default app.", false, cx),
-        Err(err) => toast(st, err, true, cx),
-    }
 }

@@ -19,7 +19,6 @@ pub struct ArtifactDragPayload {
     pub title: String,
     pub kind: String,
     pub lang: String,
-    pub content: String,
     pub image: Option<Arc<Image>>,
 }
 
@@ -30,7 +29,6 @@ impl ArtifactDragPayload {
             title: a.title.clone(),
             kind: a.kind.to_owned(),
             lang: a.lang.clone(),
-            content: a.markdown.clone(),
             image: None,
         }
     }

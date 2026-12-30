@@ -1,12 +1,12 @@
-//! ChatGPT/Codex-parity Image & Media viewer stage, hover-reveal alpha backdrop, keyboard pan,
-//! animated GIF/WebP pause-on-hide, spatial pin/rect overlay, and drag-to-composer pill.
+//! Image & Media viewer stage, hover-reveal alpha backdrop, keyboard pan, animated pause-on-hide,
+//! spatial pin/rect overlay, virtualized Canvas gallery with bounded thumbnail LRU, and drag-to-chat.
 
 use gpui::{
     AnyElement, App, Entity, FontWeight, ImageSource, InteractiveElement as _, IntoElement,
     KeyDownEvent, MouseButton, ObjectFit, ParentElement as _, RenderOnce, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div, hsla, img, px,
+    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div, img,
+    prelude::FluentBuilder as _, px, uniform_list,
 };
-use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
@@ -14,7 +14,7 @@ use super::super::normalize::compute_diagram_display_layout;
 use super::super::zoom_pan::ZoomPanState;
 use super::super::zoom_stage::{ZoomStageOptions, ZoomStageState, render_zoom_stage};
 use super::media_chrome::{render_media_menu, render_media_toolbar};
-use super::media_load::{BackdropMode, MediaImageState, MediaUiState};
+use super::media_load::{BackdropMode, CanvasThumbCache, MediaImageState, MediaUiState};
 use super::media_spatial::{SpatialDraft, render_floating_action_bar, render_spatial_overlay};
 use super::{ArtifactFile, MediaArtifactContext};
 use crate::agent::artifact_surface::{ArtifactDragPayload, new_artifact_drag_ghost};
@@ -25,6 +25,7 @@ use crate::ui::{tinted_icon, words};
 
 const STAGE: (f32, f32) = (640.0, 400.0);
 const PAN_STEP: f32 = 48.0;
+const CANVAS_COLS: usize = 3;
 
 pub(super) struct ImageViewer(pub ArtifactFile);
 
@@ -64,8 +65,8 @@ impl RenderOnce for ImageViewer {
             )
         };
         let top_bar = render_media_toolbar(file, loaded.as_ref(), &ui, &stage, p, cx);
-        let menu =
-            open_menu.map(|m| render_media_menu(file, loaded.as_ref(), m, &ui, &stage, p, cx));
+        let menu = open_menu
+            .map(|m| render_media_menu(file, loaded.as_ref(), m, &ui, &stage, p, window, cx));
         let body: AnyElement = if canvas {
             file.media_ctx.as_ref().map_or_else(
                 || div().h(px(STAGE.1)).into_any_element(),
@@ -120,14 +121,14 @@ impl RenderOnce for ImageViewer {
                     div()
                         .absolute()
                         .inset_0()
-                        .bg(hsla(0.0, 0.0, 0.08, 1.0))
+                        .bg(p.media_stage_dark())
                         .into_any_element(),
                 ),
                 BackdropMode::Light => Some(
                     div()
                         .absolute()
                         .inset_0()
-                        .bg(hsla(0.61, 0.14, 0.97, 1.0))
+                        .bg(p.media_stage_light())
                         .into_any_element(),
                 ),
                 BackdropMode::Auto if reveal => Some(render_checkerboard_backdrop(p)),
@@ -159,13 +160,7 @@ impl RenderOnce for ImageViewer {
                 backdrop: stage_backdrop,
             };
             let stage_el = render_zoom_stage(opts, &stage, content, p, window, cx);
-            let (st_k, ui_k, ui_h, ui_c, foc_c) = (
-                stage.clone(),
-                ui.clone(),
-                ui.clone(),
-                ui.clone(),
-                focus.clone(),
-            );
+            let (st_k, ui_k, ui_h, foc_c) = (stage.clone(), ui.clone(), ui.clone(), focus.clone());
             let wrap = v_flex()
                 .id(SharedString::from(format!("{id}-stage-wrap")))
                 .relative()
@@ -183,11 +178,6 @@ impl RenderOnce for ImageViewer {
             });
             let wrap = wrap.on_mouse_down(MouseButton::Left, move |_, w, cx| {
                 w.focus(&foc_c, cx);
-                ui_c.update(cx, |u, cx| {
-                    if u.open_menu.take().is_some() {
-                        cx.notify();
-                    }
-                });
             });
             let wrap =
                 wrap.on_key_down(
@@ -218,7 +208,7 @@ impl RenderOnce for ImageViewer {
                         }
                         "escape" => {
                             ui_k.update(cx, |u, cx| {
-                                (u.open_menu, u.annotate_mode) = (None, false);
+                                u.annotate_mode = false;
                                 cx.notify();
                             });
                             cx.stop_propagation();
@@ -243,7 +233,7 @@ fn render_canvas_gallery(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let (vid, items) = (&file.id, &ctx.gallery_items);
+    let (vid, items) = (file.id.clone(), ctx.gallery_items.clone());
     if items.is_empty() {
         let e = v_flex()
             .flex_1()
@@ -256,128 +246,139 @@ fn render_canvas_gallery(
             .child(words(12.0, p.text_muted, "No images in this chat yet."))
             .into_any_element();
     }
-    let tiles = items.iter().enumerate().map(|(idx, item)| {
-        let key = SharedString::from(format!("media-gal-{vid}-{}", item.id));
-        let loader = window.use_keyed_state(key, cx, |_, cx| MediaImageState::new(cx));
-        loader.update(cx, |m, cx| m.sync(pid, &item.content, &file.state, cx));
-        let loaded = loader.read(cx).loaded.clone();
-        let thumb: AnyElement = match loaded.as_ref() {
-            Some(d) => {
-                let frame = d.paused_frame.clone().unwrap_or_else(|| d.animated.clone());
-                img(ImageSource::Render(frame))
-                    .size_full()
-                    .object_fit(ObjectFit::Contain)
-                    .into_any_element()
-            }
-            None => h_flex()
-                .size_full()
-                .justify_center()
-                .child(tinted_icon(AssetIcon::Images, 20.0, p.text_dim))
-                .into_any_element(),
-        };
-        let drag = ArtifactDragPayload {
-            artifact_id: item.id.clone(),
-            title: item.title.clone(),
-            kind: "Image".into(),
-            lang: item.lang.clone(),
-            content: item.content.clone(),
-            image: loaded.as_ref().map(|d| d.raw.clone()),
-        };
-        let tid = format!("{vid}-canvas-tile-{idx}");
-        let grp = SharedString::from(format!("{tid}-grp"));
-        let (sel_id, on_sel, ui_c) = (
-            item.id.clone(),
-            ctx.on_select_gallery_artifact.clone(),
-            ui.clone(),
-        );
-        let chk = div()
-            .absolute()
-            .inset_0()
-            .opacity(0.0)
-            .group_hover(grp.clone(), |d| d.opacity(1.0));
-        let inner = div()
-            .relative()
-            .size_full()
-            .p(px(8.0))
-            .flex()
-            .items_center()
-            .justify_center();
-        let preview = div()
-            .relative()
-            .w_full()
-            .h(px(116.0))
-            .bg(p.window)
-            .overflow_hidden()
-            .child(chk.child(render_checkerboard_backdrop(p)))
-            .child(inner.child(thumb));
-        let wt = if item.selected {
-            FontWeight::SEMIBOLD
-        } else {
-            FontWeight::MEDIUM
-        };
-        let fg = if item.selected {
-            p.accent_text
-        } else {
-            p.text_primary
-        };
-        let lbl = div()
-            .flex_1()
-            .min_w_0()
-            .truncate()
-            .text_size(ui_px(11.5))
-            .font_weight(wt)
-            .text_color(fg)
-            .child(item.title.clone());
-        let ftr = h_flex()
-            .w_full()
-            .px(px(8.0))
-            .py(px(6.0))
-            .border_t_1()
-            .border_color(p.hairline)
-            .child(lbl);
-        let card = v_flex()
-            .id(SharedString::from(tid.clone()))
-            .debug_selector(move || tid)
-            .group(grp);
-        let card = card
-            .w(px(156.0))
-            .rounded(px(10.0))
-            .overflow_hidden()
-            .bg(p.subcard)
-            .cursor_pointer();
-        let card = if item.selected {
-            card.border_2().border_color(p.accent)
-        } else {
-            card.border_1()
-                .border_color(p.hairline_strong)
-                .hover(|h| h.border_color(p.accent.opacity(0.6)))
-        };
-        card.on_drag(drag, move |pl, _, _, cx| new_artifact_drag_ghost(pl, p, cx))
-            .on_click(move |_, w, cx| {
-                on_sel(sel_id.clone(), w, cx);
-                ui_c.update(cx, |u, cx| {
-                    u.canvas_mode = false;
-                    cx.notify();
-                });
-            })
-            .child(preview)
-            .child(ftr)
-    });
+    let thumbs = window.use_keyed_state(
+        SharedString::from(format!("media-gal-thumbs-{vid}")),
+        cx,
+        |_, cx| CanvasThumbCache::new(cx),
+    );
+    let row_count = items.len().div_ceil(CANVAS_COLS);
+    let (pid, state, on_sel, ui) = (
+        pid.to_owned(),
+        file.state.clone(),
+        ctx.on_select_gallery_artifact.clone(),
+        ui.clone(),
+    );
     let sel = format!("{vid}-canvas-grid");
-    let grid = h_flex()
-        .w_full()
-        .flex_wrap()
-        .items_start()
-        .gap(px(12.0))
-        .p(px(14.0))
-        .children(tiles);
+    let list = uniform_list(
+        SharedString::from(sel.clone()),
+        row_count,
+        move |range, _, cx| {
+            range
+                .map(|row_idx| {
+                    let start = row_idx * CANVAS_COLS;
+                    let end = (start + CANVAS_COLS).min(items.len());
+                    let row_tiles = (start..end).map(|idx| {
+                        let item = &items[idx];
+                        let key =
+                            thumbs.update(cx, |c, cx| c.ensure(&pid, &item.content, &state, cx));
+                        let thumb: AnyElement = match thumbs.read(cx).get(key) {
+                            Some(frame) => img(ImageSource::Render(frame))
+                                .size_full()
+                                .object_fit(ObjectFit::Contain)
+                                .into_any_element(),
+                            None => h_flex()
+                                .size_full()
+                                .justify_center()
+                                .child(tinted_icon(AssetIcon::Images, 20.0, p.text_dim))
+                                .into_any_element(),
+                        };
+                        let drag = ArtifactDragPayload {
+                            artifact_id: item.id.clone(),
+                            title: item.title.clone(),
+                            kind: "Image".into(),
+                            lang: item.lang.clone(),
+                            image: None,
+                        };
+                        let tid = format!("{vid}-canvas-tile-{idx}");
+                        let grp = SharedString::from(format!("{tid}-grp"));
+                        let (sel_id, on_sel, ui_c) = (item.id.clone(), on_sel.clone(), ui.clone());
+                        let chk = div()
+                            .absolute()
+                            .inset_0()
+                            .opacity(0.0)
+                            .group_hover(grp.clone(), |d| d.opacity(1.0));
+                        let inner = div()
+                            .relative()
+                            .size_full()
+                            .p(px(8.0))
+                            .flex()
+                            .items_center()
+                            .justify_center();
+                        let preview = div()
+                            .relative()
+                            .w_full()
+                            .h(px(116.0))
+                            .bg(p.window)
+                            .overflow_hidden()
+                            .child(chk.child(render_checkerboard_backdrop(p)))
+                            .child(inner.child(thumb));
+                        let (wt, fg) = if item.selected {
+                            (FontWeight::SEMIBOLD, p.accent_text)
+                        } else {
+                            (FontWeight::MEDIUM, p.text_primary)
+                        };
+                        let lbl = div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(ui_px(11.5))
+                            .font_weight(wt)
+                            .text_color(fg)
+                            .child(item.title.clone());
+                        let ftr = h_flex()
+                            .w_full()
+                            .px(px(8.0))
+                            .py(px(6.0))
+                            .border_t_1()
+                            .border_color(p.hairline)
+                            .child(lbl);
+                        let card = v_flex()
+                            .id(SharedString::from(tid.clone()))
+                            .debug_selector(move || tid)
+                            .group(grp)
+                            .w(px(156.0))
+                            .rounded(px(10.0))
+                            .overflow_hidden()
+                            .bg(p.subcard)
+                            .cursor_pointer();
+                        let card = if item.selected {
+                            card.border_2().border_color(p.accent)
+                        } else {
+                            card.border_1()
+                                .border_color(p.hairline_strong)
+                                .hover(|h| h.border_color(p.accent.opacity(0.6)))
+                        };
+                        card.on_drag(drag, move |pl, _, _, cx| new_artifact_drag_ghost(pl, p, cx))
+                            .on_click(move |_, w, cx| {
+                                on_sel(sel_id.clone(), w, cx);
+                                ui_c.update(cx, |u, cx| {
+                                    u.canvas_mode = false;
+                                    cx.notify();
+                                });
+                            })
+                            .child(preview)
+                            .child(ftr)
+                    });
+                    h_flex()
+                        .w_full()
+                        .gap(px(12.0))
+                        .px(px(14.0))
+                        .pb(px(12.0))
+                        .when(row_idx == 0, |r| r.pt(px(14.0)))
+                        .children(row_tiles)
+                })
+                .collect()
+        },
+    )
+    .h(px(STAGE.1))
+    .w_full();
     div()
-        .id(SharedString::from(sel.clone()))
         .debug_selector(|| sel)
         .w_full()
-        .h(px(400.0))
+        .h(px(STAGE.1))
         .bg(p.window)
-        .overflow_y_scrollbar()
-        .child(grid)
+        .rounded_b(px(8.0))
+        .overflow_hidden()
+        .child(list)
         .into_any_element()
 }

@@ -34,7 +34,13 @@ pub enum ArtifactOrigin {
     },
 }
 
-/// Exact single-row Claude Artifacts header height (zero empty vertical gap).
+pub fn workspace_file_has_preview(kind: &str) -> bool {
+    matches!(
+        kind,
+        "Markdown" | "Mermaid" | "SVG" | "HTML" | "CSV" | "Code" | "Image" | "Audio" | "Video"
+    )
+}
+
 pub const ARTIFACT_HEADER_HEIGHT_PX: f32 = 40.0;
 
 pub const MAX_DIFF_DISPLAY_LINES: usize = 600;

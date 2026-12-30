@@ -1,8 +1,10 @@
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use gpui::{
-    AnyElement, FontWeight, IntoElement, ParentElement as _, SharedString, Styled as _, div,
-    prelude::*, px,
+    AnyElement, App, Entity, FontWeight, IntoElement, ParentElement as _, SharedString,
+    Styled as _, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Sizable as _, h_flex, v_flex};
@@ -11,11 +13,71 @@ use sage_core::artifacts::ArtifactMediaManifest;
 use url::Url;
 
 use super::ArtifactFile;
-use super::media_load::resolve_manifest_local_path;
+use super::media_load::{LoadedMediaImage, resolve_manifest_local_path};
 use crate::editor::image_tab::format_byte_size;
 use crate::file_actions::open_path_externally;
+use crate::state::WorkbenchState;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 use crate::ui::{tinted_icon, toast, words};
+
+const MAX_TEMP_OPEN_FILES: usize = 16;
+
+fn prune_temp_open_dir(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut files: Vec<(SystemTime, PathBuf)> = entries
+        .flatten()
+        .filter_map(|e| {
+            let meta = e.metadata().ok()?;
+            meta.is_file()
+                .then(|| (meta.modified().unwrap_or(SystemTime::UNIX_EPOCH), e.path()))
+        })
+        .collect();
+    if files.len() <= MAX_TEMP_OPEN_FILES {
+        return;
+    }
+    files.sort_by_key(|(t, _)| *t);
+    for (_, path) in files.iter().take(files.len() - MAX_TEMP_OPEN_FILES) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+pub(super) fn open_media_in_default_app(
+    d: &LoadedMediaImage,
+    st: &Entity<WorkbenchState>,
+    cx: &mut App,
+) {
+    let (local_path, raw, state) = (d.local_path.clone(), d.raw.clone(), st.clone());
+    cx.spawn(async move |cx| {
+        let res = cx
+            .background_executor()
+            .spawn(async move {
+                if let Some(path) = local_path {
+                    return open_path_externally(&path);
+                }
+                let ext = raw.format().extension();
+                if !matches!(ext, "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp") {
+                    return Err("Opening this format externally is blocked for safety.".into());
+                }
+                let mut h = DefaultHasher::new();
+                raw.bytes().hash(&mut h);
+                let dir = std::env::temp_dir().join("sage-media-open");
+                let path = dir.join(format!("img-{:016x}.{ext}", h.finish()));
+                std::fs::create_dir_all(&dir)
+                    .and_then(|()| std::fs::write(&path, raw.bytes()))
+                    .map_err(|e| e.to_string())?;
+                prune_temp_open_dir(&dir);
+                open_path_externally(&path)
+            })
+            .await;
+        cx.update(|cx| match res {
+            Ok(()) => toast(&state, "Opened image in default app.", false, cx),
+            Err(err) => toast(&state, err, true, cx),
+        });
+    })
+    .detach();
+}
 
 pub fn validate_safe_media_url(raw: &str) -> Result<String, String> {
     let url = Url::parse(raw.trim()).map_err(|_| "Invalid media URL.")?;
@@ -92,19 +154,34 @@ pub(super) fn render_media_card(file: &ArtifactFile, is_audio: bool) -> AnyEleme
                 .primary()
                 .label("Open in Default app")
                 .on_click(move |_, _, cx| {
-                    let s = state.read(cx);
-                    let pid = s
-                        .active_project
-                        .as_ref()
-                        .map(|p| p.id.as_str())
-                        .unwrap_or_default();
-                    let res = resolve_manifest_local_path(&s.runtime, pid, &m)
-                        .ok_or_else(|| "Media file is not available locally.".to_owned())
-                        .and_then(|p| open_path_externally(&p));
-                    match res {
-                        Ok(()) => toast(&state, "Opened media in system player.", false, cx),
-                        Err(err) => toast(&state, err, true, cx),
-                    }
+                    let (pid, rt) = {
+                        let s = state.read(cx);
+                        (
+                            s.active_project
+                                .as_ref()
+                                .map(|p| p.id.clone())
+                                .unwrap_or_default(),
+                            s.runtime.clone(),
+                        )
+                    };
+                    let (manifest, st) = (m.clone(), state.clone());
+                    cx.spawn(async move |cx| {
+                        let res = cx
+                            .background_executor()
+                            .spawn(async move {
+                                resolve_manifest_local_path(&rt, &pid, &manifest)
+                                    .ok_or_else(|| {
+                                        "Media file is not available locally.".to_owned()
+                                    })
+                                    .and_then(|p| open_path_externally(&p))
+                            })
+                            .await;
+                        cx.update(|cx| match res {
+                            Ok(()) => toast(&st, "Opened media in system player.", false, cx),
+                            Err(err) => toast(&st, err, true, cx),
+                        });
+                    })
+                    .detach();
                 }),
         )
     } else {

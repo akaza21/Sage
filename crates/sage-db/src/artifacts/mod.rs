@@ -213,7 +213,14 @@ impl ArtifactStore {
 
     pub fn purge_chat(&self, project_id: &str, chat_id: &str) -> AppResult<usize> {
         let connection = self.lock()?;
+        let blob_keys = blobs::collect_chat_blob_keys(&connection, project_id, chat_id)?;
         let deleted = queries::purge_chat(&connection, project_id, chat_id)?;
+        blobs::prune_unreferenced_blobs(
+            &connection,
+            self.files_root.as_deref(),
+            &self.in_memory_blobs,
+            &blob_keys,
+        )?;
         drop(connection);
         if let Some(root) = &self.files_root {
             schema::remove_chat_mirror_dir(root, project_id, chat_id)?;

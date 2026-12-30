@@ -1,8 +1,8 @@
-//! Toolbar, `Fit v` zoom & overflow menus (`MenuRow`), and multi-image `Canvas` gallery.
+//! Toolbar, anchored dismissible `Fit v` zoom & overflow menus (`popover.rs`), and media facts.
 
 use gpui::{
-    AnyElement, App, ClipboardItem, Entity, InteractiveElement as _, IntoElement as _, MouseButton,
-    ParentElement as _, SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, ClipboardItem, Entity, IntoElement as _, ParentElement as _, SharedString,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{IconName, Sizable as _, h_flex};
@@ -11,11 +11,13 @@ use gpui_kit_assets::IconName as AssetIcon;
 use super::super::zoom_pan::ZoomPanState;
 use super::super::zoom_stage::ZoomStageState;
 use super::ArtifactFile;
-use super::media_load::{
-    BackdropMode, LoadedMediaImage, MediaMenu, MediaUiState, open_media_in_default_app,
-};
+use super::media_av::open_media_in_default_app;
+use super::media_load::{BackdropMode, LoadedMediaImage, MediaMenu, MediaUiState};
 use crate::editor::image_tab::image_facts;
-use crate::popover::popover_surface;
+use crate::popover::{
+    BoundsCell, PopoverAnchor, PopoverDismissRegistry, anchor_from_button_bounds, bounds_tracker,
+    closing, popover_surface, render_popover_at,
+};
 use crate::state::LightboxImageItem;
 use crate::theme::SagePalette;
 use crate::ui::{
@@ -30,6 +32,13 @@ const PRESETS: &[(f32, &str)] = &[
     (1.5, "150%"),
     (2.0, "200%"),
 ];
+
+fn popover_id(id: &str, menu: MediaMenu) -> String {
+    match menu {
+        MediaMenu::Zoom => format!("{id}-zoom-popover"),
+        MediaMenu::Overflow => format!("{id}-overflow-popover"),
+    }
+}
 
 fn seg(
     id: String,
@@ -54,14 +63,24 @@ fn seg(
 }
 
 fn toggle_menu(
+    id: String,
     ui: &Entity<MediaUiState>,
+    cell: BoundsCell,
     t: MediaMenu,
 ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
-    picks(ui, move |u, _, cx| {
+    let ui = ui.clone();
+    move |ev, window, cx| {
         cx.stop_propagation();
-        u.open_menu = (u.open_menu != Some(t)).then_some(t);
-        cx.notify();
-    })
+        let pop_id = popover_id(&id, t);
+        let cur_open = ui.read(cx).open_menu == Some(t);
+        let open = PopoverDismissRegistry::should_open_on_toggle(&pop_id, cur_open, window, cx);
+        let anchor = open.then(|| anchor_from_button_bounds(&cell, ev.position()));
+        ui.update(cx, |u, cx| {
+            u.open_menu = open.then_some(t);
+            u.menu_anchor = anchor;
+            cx.notify();
+        });
+    }
 }
 
 pub(super) fn render_media_toolbar(
@@ -74,6 +93,7 @@ pub(super) fn render_media_toolbar(
 ) -> gpui::Div {
     let (id, u, vp) = (&file.id, ui.read(cx), stage.read(cx).viewport);
     let (foc, cur_bg, menu, playing) = (!u.canvas_mode, u.backdrop, u.open_menu, u.playing);
+    let (zoom_bounds, more_bounds) = (u.zoom_bounds.clone(), u.more_bounds.clone());
     let zlbl = if vp.fit_mode {
         "Fit".into()
     } else {
@@ -96,7 +116,7 @@ pub(super) fn render_media_toolbar(
             foc,
             p,
             ui,
-            |u| (u.canvas_mode, u.open_menu) = (false, None),
+            |u| (u.canvas_mode, u.open_menu, u.menu_anchor) = (false, None, None),
         ))
         .child(seg(
             format!("{id}-view-canvas"),
@@ -104,7 +124,7 @@ pub(super) fn render_media_toolbar(
             !foc,
             p,
             ui,
-            |u| (u.canvas_mode, u.open_menu) = (true, None),
+            |u| (u.canvas_mode, u.open_menu, u.menu_anchor) = (true, None, None),
         ));
     let bg = |tag, lbl, t| {
         seg(
@@ -153,12 +173,18 @@ pub(super) fn render_media_toolbar(
             .xsmall()
             .ghost()
             .label(format!("{zlbl} \u{25BE}"))
-            .on_click(toggle_menu(ui, MediaMenu::Zoom));
-        if menu == Some(MediaMenu::Zoom) {
+            .on_click(toggle_menu(
+                id.clone(),
+                ui,
+                zoom_bounds.clone(),
+                MediaMenu::Zoom,
+            ));
+        let b = if menu == Some(MediaMenu::Zoom) {
             b.bg(p.row_selected)
         } else {
             b
-        }
+        };
+        div().relative().child(b).child(bounds_tracker(zoom_bounds))
     });
     let copy = loaded.map(|d| {
         let (img, st, sel) = (d.raw.clone(), file.state.clone(), format!("{id}-img-copy"));
@@ -185,9 +211,18 @@ pub(super) fn render_media_toolbar(
             .on_click(move |_, _, cx| open_media_in_default_app(&data, &st, cx))
     });
     let sel_m = format!("{id}-img-more");
-    let more = ghost_icon_button(sel_m.clone(), IconName::Ellipsis, "More options")
+    let more_btn = ghost_icon_button(sel_m.clone(), IconName::Ellipsis, "More options")
         .debug_selector(|| sel_m)
-        .on_click(toggle_menu(ui, MediaMenu::Overflow));
+        .on_click(toggle_menu(
+            id.clone(),
+            ui,
+            more_bounds.clone(),
+            MediaMenu::Overflow,
+        ));
+    let more = div()
+        .relative()
+        .child(more_btn)
+        .child(bounds_tracker(more_bounds));
     let left = h_flex()
         .flex_wrap()
         .gap(px(6.0))
@@ -227,17 +262,24 @@ pub(super) fn render_media_menu(
     ui: &Entity<MediaUiState>,
     stage: &Entity<ZoomStageState>,
     p: SagePalette,
-    cx: &App,
+    window: &Window,
+    cx: &mut App,
 ) -> AnyElement {
     let id = &file.id;
-    let card = match menu {
+    let pop_id = popover_id(id, menu);
+    let anchor = ui
+        .read(cx)
+        .menu_anchor
+        .unwrap_or(PopoverAnchor::Cursor(0.0, 0.0));
+    let (width, card) = match menu {
         MediaMenu::Zoom => {
             let vp = stage.read(cx).viewport;
             let zrow = |tag: String, lbl: &'static str, on, target: Option<f32>| {
-                let st = stage.clone();
+                let (st, pid) = (stage.clone(), pop_id.clone());
                 MenuRow::new(tag, lbl)
                     .checked(on)
                     .on_pick(&p, ui, move |u, _, cx| {
+                        PopoverDismissRegistry::unregister(&pid, cx);
                         st.update(cx, |s, cx| {
                             s.step(
                                 |v| match target {
@@ -247,7 +289,7 @@ pub(super) fn render_media_menu(
                                 cx,
                             )
                         });
-                        u.open_menu = None;
+                        (u.open_menu, u.menu_anchor) = (None, None);
                         cx.notify();
                     })
             };
@@ -260,7 +302,7 @@ pub(super) fn render_media_menu(
                 )
             });
             let sel = format!("{id}-zoom-menu");
-            popover_surface(&p)
+            let card = popover_surface(&p)
                 .id(SharedString::from(sel.clone()))
                 .debug_selector(|| sel)
                 .w(px(148.0))
@@ -272,23 +314,25 @@ pub(super) fn render_media_menu(
                     "Zoom to fit",
                     vp.fit_mode,
                     None,
-                ))
+                ));
+            (148.0, card.into_any_element())
         }
         MediaMenu::Overflow => {
             let reference: SharedString = loaded
                 .and_then(|d| d.local_path.as_ref().map(|p| p.display().to_string()))
                 .unwrap_or_else(|| file.text.to_string())
                 .into();
-            let st_ref = file.state.clone();
+            let (st_ref, pid_ref) = (file.state.clone(), pop_id.clone());
             let copy_ref = MenuRow::new(format!("{id}-ov-copy-ref"), "Copy reference / path")
                 .icon(IconName::Copy)
                 .on_pick(&p, ui, move |u, _, cx| {
+                    PopoverDismissRegistry::unregister(&pid_ref, cx);
                     copy_and_toast(&st_ref, reference.clone(), "Copied image reference.", cx);
-                    u.open_menu = None;
+                    (u.open_menu, u.menu_anchor) = (None, None);
                     cx.notify();
                 });
             let expand = loaded.map(|d| {
-                let st_lb = file.state.clone();
+                let (st_lb, pid_lb) = (file.state.clone(), pop_id.clone());
                 let item = LightboxImageItem {
                     label: file.title.clone(),
                     caption: image_facts(d.raw.bytes().len(), d.dimensions),
@@ -303,35 +347,33 @@ pub(super) fn render_media_menu(
                 MenuRow::new(format!("{id}-ov-lightbox"), "Expand in Lightbox")
                     .icon(IconName::Maximize)
                     .on_pick(&p, ui, move |u, _, cx| {
+                        PopoverDismissRegistry::unregister(&pid_lb, cx);
                         st_lb.update(cx, |s, cx| s.open_lightbox(vec![item.clone()], 0, cx));
-                        u.open_menu = None;
+                        (u.open_menu, u.menu_anchor) = (None, None);
                         cx.notify();
                     })
             });
             let sel = format!("{id}-overflow-menu");
-            popover_surface(&p)
+            let card = popover_surface(&p)
                 .id(SharedString::from(sel.clone()))
                 .debug_selector(|| sel)
                 .w(px(196.0))
                 .p(px(4.0))
                 .child(copy_ref)
-                .children(expand)
+                .children(expand);
+            (196.0, card.into_any_element())
         }
     };
-    let ui_out = ui.clone();
-    div()
-        .absolute()
-        .top(px(6.0))
-        .right(px(8.0))
-        .occlude()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_mouse_down_out(move |_, _, cx| {
-            ui_out.update(cx, |u, cx| {
-                if u.open_menu.take().is_some() {
-                    cx.notify();
-                }
-            })
-        })
-        .child(card)
-        .into_any_element()
+    render_popover_at(
+        pop_id,
+        anchor,
+        (width, 6.0),
+        card,
+        closing(ui, |u| {
+            u.menu_anchor = None;
+            u.open_menu.take().is_some()
+        }),
+        window,
+        cx,
+    )
 }

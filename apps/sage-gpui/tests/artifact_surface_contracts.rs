@@ -275,9 +275,11 @@ fn a_referenced_artifact_is_attached_once_and_the_draft_goes_on(cx: &mut TestApp
 fn every_artifact_of_a_long_chat_can_be_found_and_opened(cx: &mut TestAppContext) {
     let saved = ProjectWithChat::new();
     let document = "docs/arch.md";
+    let pdf = "docs/spec.pdf";
     let docs = saved.folder.join("repo/docs");
     fs::create_dir(&docs).unwrap();
     fs::write(docs.join("arch.md"), "# Architecture\n").unwrap();
+    fs::write(docs.join("spec.pdf"), b"%PDF-1.4\n\xFF\xFE\x00").unwrap();
     for n in 1..=28 {
         let id = format!("note-{n:02}");
         save_artifact(&saved, &id, ArtifactKind::Markdown, &id);
@@ -289,7 +291,7 @@ fn every_artifact_of_a_long_chat_can_be_found_and_opened(cx: &mut TestAppContext
         let text = "A line to scroll over.\n\n".repeat(12);
         let mut items = vec![answer(&text)];
         if n == 8 {
-            items.push(changed_files(&saved, &[document]));
+            items.push(changed_files(&saved, &[document, pdf]));
         }
         turns.insert(0, finished_turn(&page, n, items));
     }
@@ -322,6 +324,24 @@ fn every_artifact_of_a_long_chat_can_be_found_and_opened(cx: &mut TestAppContext
 
     click(vcx, "rp-art-chip-all");
     click(vcx, "rp-art-search");
+    vcx.simulate_keystrokes("s p e c");
+    settle(vcx);
+    click(vcx, "rp-art-row-file-docs/spec.pdf");
+    state.read_with(vcx, |state, _| {
+        assert_eq!(state.window_mode, WorkbenchWindowMode::Editor);
+        assert!(state.editor_tabs.iter().any(|tab| matches!(
+            &tab.kind,
+            EditorTabKind::File { resource, .. } if resource.relative_path == pdf
+        )));
+    });
+    state.update(vcx, |state, cx| {
+        state.set_window_mode(WorkbenchWindowMode::Agent, cx);
+    });
+    settle(vcx);
+    click(vcx, "rp-art-search");
+    for _ in 0..4 {
+        vcx.simulate_keystrokes("backspace");
+    }
     vcx.simulate_keystrokes("a r c h");
     settle(vcx);
     click(vcx, "rp-art-row-file-docs/arch.md");
@@ -1242,4 +1262,150 @@ fn a_chosen_zoom_is_kept_after_an_edit_and_a_look_elsewhere(cx: &mut TestAppCont
         picture(vcx).width > chosen.width
     });
     assert_eq!(picture(vcx).height, chosen.height, "after an edit");
+}
+
+fn solid_png(width: u32, height: u32) -> Vec<u8> {
+    let bgra = vec![180u8; (width * height * 4) as usize];
+    sage_workbench_store::encode_bgra_png(width, height, &bgra).unwrap()
+}
+
+fn drag_between(vcx: &mut VisualTestContext, from: Point<Pixels>, to: Point<Pixels>) {
+    vcx.simulate_mouse_move(from, None, Modifiers::none());
+    settle(vcx);
+    vcx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    settle(vcx);
+    vcx.simulate_mouse_move(
+        from + point(px(14.), px(0.)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    settle(vcx);
+    vcx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+    settle(vcx);
+    vcx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    settle(vcx);
+}
+
+#[gpui::test]
+fn image_viewer_handles_menus_spatial_comments_workspace_reload_and_drop(cx: &mut TestAppContext) {
+    let saved = ProjectWithChat::new();
+    let logo_png = solid_png(240, 160);
+    let manifest =
+        sage_db::artifacts::ArtifactStore::open_in_directory(saved.folder.join("profile"))
+            .unwrap()
+            .store_media_blob(&logo_png, Some("png"))
+            .unwrap();
+    save_artifact(
+        &saved,
+        "logo",
+        ArtifactKind::Image,
+        &manifest.to_json_string().unwrap(),
+    );
+    let huge_body = "Big document body line.\n".repeat(400);
+    save_artifact(&saved, "big-doc", ArtifactKind::Markdown, &huge_body);
+
+    let shot_path = saved.folder.join("repo/shot.png");
+    fs::write(&shot_path, solid_png(400, 400)).unwrap();
+    let page = empty_page(&saved);
+    let turn = finished_turn(&page, 1, vec![changed_files(&saved, &["shot.png"])]);
+
+    let (state, vcx) = open_artifacts_pane(cx, saved.runtime.clone(), &saved);
+    show_chat(vcx, &state, &saved, loaded(page, vec![turn]));
+    open_artifact(vcx, &state, "logo");
+    wait_for(vcx, "logo image decoded", |vcx| {
+        shown(vcx, "rp-art-v-logo-img")
+    });
+
+    for (trigger, menu) in [
+        ("rp-art-v-logo-zoom-trigger", "rp-art-v-logo-zoom-menu"),
+        ("rp-art-v-logo-img-more", "rp-art-v-logo-overflow-menu"),
+    ] {
+        click(vcx, trigger);
+        assert!(shown(vcx, menu), "{menu} must open");
+        vcx.simulate_keystrokes("escape");
+        settle(vcx);
+        assert!(!shown(vcx, menu), "escape must close {menu}");
+    }
+
+    click(vcx, "rp-art-v-logo-annotate-toggle");
+    let cap = vcx.debug_bounds("rp-art-v-logo-spatial-capture").unwrap();
+    let pin_pt = cap.origin + point(cap.size.width * 0.25, cap.size.height * 0.35);
+    vcx.simulate_click(pin_pt, Modifiers::none());
+    settle(vcx);
+    vcx.simulate_input("Pin badge");
+    settle(vcx);
+    click(vcx, "ann-comp-save");
+    wait_for(vcx, "pin marker rendered", |vcx| {
+        shown(vcx, "rp-art-v-logo-spatial-pin-1")
+    });
+
+    let rect_a = cap.origin + point(cap.size.width * 0.45, cap.size.height * 0.40);
+    let rect_b = cap.origin + point(cap.size.width * 0.80, cap.size.height * 0.75);
+    drag_between(vcx, rect_a, rect_b);
+    vcx.simulate_input("Rect region");
+    settle(vcx);
+    click(vcx, "ann-comp-save");
+    wait_for(vcx, "rect marker rendered", |vcx| {
+        shown(vcx, "rp-art-v-logo-spatial-rect-2")
+    });
+    let notes = saved
+        .runtime
+        .read_artifact_with_versions(&saved.project.id, &saved.chat, "logo", None)
+        .unwrap()
+        .annotations;
+    assert_eq!(notes.len(), 2);
+    assert_eq!(
+        (notes[0].anchor_kind.as_str(), notes[1].anchor_kind.as_str()),
+        ("pin", "rect")
+    );
+
+    let drop_target = vcx.debug_bounds("comp-pill-drop-primary").unwrap().center();
+    let drag_img = vcx
+        .debug_bounds("rp-art-v-logo-drag-chat")
+        .unwrap()
+        .center();
+    drag_between(vcx, drag_img, drop_target);
+    let drag_doc = vcx.debug_bounds("rp-art-pick-big-doc").unwrap().center();
+    drag_between(vcx, drag_doc, drop_target);
+    wait_for(vcx, "dropped image attachment arrives", |vcx| {
+        state.read_with(vcx, |s, _| !s.attachments_for(&saved.chat).is_empty())
+    });
+    state.read_with(vcx, |s, _| {
+        let chips = s.context_chips_for(&saved.chat);
+        let img_chip = chips
+            .iter()
+            .find(|c| c.payload.contains("id=\"logo\""))
+            .unwrap();
+        assert!(img_chip.payload.len() < 160 && !img_chip.payload.contains("base64"));
+        let doc_chip = chips
+            .iter()
+            .find(|c| c.payload.contains("id=\"big-doc\""))
+            .unwrap();
+        assert!(
+            doc_chip.payload.len() < 160 && !doc_chip.payload.contains("Big document body"),
+            "drop must not inline full text: {}",
+            doc_chip.payload
+        );
+    });
+
+    open_artifact(vcx, &state, "file-shot.png");
+    wait_for(vcx, "initial square workspace image", |vcx| {
+        vcx.debug_bounds("rp-art-v-file-shot.png-img")
+            .is_some_and(|b| {
+                let ratio = f32::from(b.size.width) / f32::from(b.size.height).max(1.0);
+                (ratio - 1.0).abs() < 0.15
+            })
+    });
+    fs::write(&shot_path, solid_png(400, 100)).unwrap();
+    state.update(vcx, |s, cx| {
+        s.git_revision += 1;
+        cx.notify();
+    });
+    wait_for(vcx, "reloaded wide workspace image", |vcx| {
+        vcx.debug_bounds("rp-art-v-file-shot.png-img")
+            .is_some_and(|b| {
+                let ratio = f32::from(b.size.width) / f32::from(b.size.height).max(1.0);
+                ratio > 3.0
+            })
+    });
 }
