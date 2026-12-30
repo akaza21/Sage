@@ -369,3 +369,10 @@ pub fn hash_artifact_text(text: &str) -> u64 {
     text.hash(&mut h);
     h.finish()
 }
+
+pub fn artifact_voice_target_id(chat_id: &str, artifact_id: &str, place_key: &str) -> String {
+    format!(
+        "artifact-{chat_id}-{artifact_id}-{:016x}",
+        hash_artifact_text(place_key)
+    )
+}

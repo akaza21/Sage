@@ -254,7 +254,7 @@ impl AgentRightPane {
         cx.notify();
     }
 
-    pub(super) fn open_comments_on(&self, _chat_id: &str, artifact_id: &str) -> usize {
+    pub(super) fn open_comments_on(&self, artifact_id: &str) -> usize {
         self.artifact_annotations.open_count_for(artifact_id)
     }
 

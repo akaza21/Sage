@@ -1,9 +1,11 @@
 //! The card of an Artifact in a chat. A click opens the Artifact on the right.
 
+mod cache;
 mod model;
 mod preview;
 mod preview_view;
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 
@@ -18,6 +20,9 @@ use sage_acp_store::ItemProjection;
 use sage_core::artifacts::ArtifactKind;
 use sage_ui_model::TurnViewModel;
 
+pub use self::cache::{
+    ArtifactCardCache, MAX_CACHED_CARD_MODELS, collect_turn_artifact_cards_cached,
+};
 pub use self::model::{
     ArtifactCardMeta, ArtifactCardModel, ArtifactCardStatus, build_artifact_card_meta_map,
     collect_turn_artifact_cards, extract_artifact_card_model, is_artifact_card_item,
@@ -43,6 +48,7 @@ pub(crate) struct ArtifactCardCatalogCache {
     key: Option<CatalogKey>,
     entries: SavedArtifacts,
     loading: Option<(CatalogKey, Task<()>)>,
+    cards: RefCell<ArtifactCardCache>,
 }
 
 fn load_saved_artifacts(
@@ -115,6 +121,7 @@ impl ChatPane {
                 key: Some(key),
                 entries: build_artifact_card_meta_map(saved),
                 loading: None,
+                cards: RefCell::default(),
             };
             return;
         }
@@ -131,6 +138,7 @@ impl ChatPane {
                 {
                     pane.artifact_card_cache.entries = entries;
                     pane.artifact_card_cache.key = Some(loaded);
+                    pane.artifact_card_cache.cards.get_mut().clear();
                     cx.notify();
                 }
             });
@@ -141,19 +149,19 @@ impl ChatPane {
 
 static NOTHING_SAVED: LazyLock<SavedArtifacts> = LazyLock::new(HashMap::new);
 
-fn saved_artifacts<'a>(ctx: &TurnRenderCtx<'a>) -> &'a SavedArtifacts {
-    if ctx.read_only {
-        &NOTHING_SAVED
-    } else {
-        &ctx.pane_ref.artifact_card_cache.entries
-    }
-}
-
 pub(super) fn render_inline_artifact_card(
     item: &ItemProjection,
     ctx: &TurnRenderCtx<'_>,
 ) -> Option<AnyElement> {
-    let model = extract_artifact_card_model(item, saved_artifacts(ctx))?;
+    let model = if ctx.read_only {
+        extract_artifact_card_model(item, &NOTHING_SAVED)
+    } else {
+        let cache = &ctx.pane_ref.artifact_card_cache;
+        cache
+            .cards
+            .borrow_mut()
+            .get_or_extract(item, &cache.entries)
+    }?;
     Some(render_card(item.id.as_str(), &model, ctx))
 }
 
@@ -166,7 +174,14 @@ pub(super) fn render_turn_artifact_cards(
     let ids = ids.filter(|id| vm.final_answer_id.as_ref() != Some(*id));
     let items = ids.filter_map(|id| by_id.get(id.as_str()).map(|&(_, item)| item));
     let items: Vec<&ItemProjection> = items.collect();
-    collect_turn_artifact_cards(&items, saved_artifacts(ctx))
+    let cards = if ctx.read_only {
+        collect_turn_artifact_cards(&items, &NOTHING_SAVED)
+    } else {
+        let cache = &ctx.pane_ref.artifact_card_cache;
+        let mut cards = cache.cards.borrow_mut();
+        collect_turn_artifact_cards_cached(&items, &cache.entries, &mut cards)
+    };
+    cards
         .into_iter()
         .map(|(item, model)| render_card(item.id.as_str(), &model, ctx))
         .collect()

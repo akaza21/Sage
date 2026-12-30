@@ -28,13 +28,13 @@ use sage_core::artifacts::ArtifactKind;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_gpui::agent::artifact_surface::{
     ArtifactGroup, ArtifactOrigin, ChatArtifact, SaveOutcome, artifact_group_for_path,
-    compose_revision_prompt, extract_older_turn_artifacts, merge_chat_artifacts,
-    validate_relative_artifact_path, write_artifact_file,
+    artifact_voice_target_id, compose_revision_prompt, extract_older_turn_artifacts,
+    merge_chat_artifacts, validate_relative_artifact_path, write_artifact_file,
 };
 use sage_gpui::agent::selectable_md::{
     ActiveSelectionScope, AnnotationMark, AnnotationMarks, ChatScopeSlot, SelectableMarkdown,
-    SelectionScope, link_annotation_marks, mark_ranges, marks_in_parts, occurrence_index_for_range,
-    scope_container,
+    SelectionScope, format_selection_anchor, link_annotation_marks, mark_ranges, marks_in_parts,
+    occurrence_index_for_range, scope_container,
 };
 use sage_gpui::mermaid::viewers::EphemeralHtmlServer;
 use sage_gpui::mermaid::{
@@ -713,9 +713,9 @@ fn comments_are_edited_sent_once_and_kept_after_a_restart(cx: &mut TestAppContex
     assert!(shown(vcx, "ann-focused-card-note-2"));
 }
 
-fn write_comment(vcx: &mut VisualTestContext, text: &str) {
+fn write_comment_at(vcx: &mut VisualTestContext, y: f32, text: &str) -> String {
     let line = vcx.debug_bounds("rp-artifact-preview").unwrap().origin;
-    let [start, end] = [18., 90.].map(|x| line + point(px(x), px(64.)));
+    let [start, end] = [18., 90.].map(|x| line + point(px(x), px(y)));
     vcx.simulate_mouse_move(start, None, Modifiers::none());
     settle(vcx);
     vcx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
@@ -724,9 +724,17 @@ fn write_comment(vcx: &mut VisualTestContext, text: &str) {
     settle(vcx);
     vcx.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
     settle(vcx);
+    let captured = vcx.read(|cx| ActiveSelectionScope::last_capture(cx).unwrap());
+    let anchor = format_selection_anchor(1, captured.occurrence.unwrap_or(0));
+    let place_key = format!("{anchor}\0{}", captured.selected_text);
     click(vcx, "rp-art-sel-comment");
     vcx.simulate_input(text);
     settle(vcx);
+    place_key
+}
+
+fn write_comment(vcx: &mut VisualTestContext, text: &str) {
+    write_comment_at(vcx, 64., text);
 }
 
 #[gpui::test]
@@ -788,10 +796,9 @@ fn a_spoken_comment_is_kept_and_the_microphone_stops_out_of_view(cx: &mut TestAp
         save_artifact(&saved, id, ArtifactKind::Markdown, "Ship it on Friday.");
     }
     let (state, vcx) = open_artifacts_pane(cx, saved.runtime.clone(), &saved);
-    let target = format!("artifact-{}-plan", saved.chat);
-    let dictate = |vcx: &mut VisualTestContext| {
+    let dictate = |vcx: &mut VisualTestContext, target: &str| {
         state.update(vcx, |state, cx| {
-            state.annotation_voice.active_target_id = Some(target.clone());
+            state.annotation_voice.active_target_id = Some(target.to_owned());
             cx.notify();
         });
         settle(vcx);
@@ -799,8 +806,11 @@ fn a_spoken_comment_is_kept_and_the_microphone_stops_out_of_view(cx: &mut TestAp
     let is_recording =
         |vcx: &VisualTestContext| state.read_with(vcx, |state, _| state.is_recording());
     open_artifact(vcx, &state, "plan");
-    write_comment(vcx, "");
-    dictate(vcx);
+    let place = write_comment_at(vcx, 64., "");
+    let target = artifact_voice_target_id(&saved.chat, "plan", &place);
+    let other_place_target = artifact_voice_target_id(&saved.chat, "plan", "node:other");
+    assert_ne!(other_place_target, target);
+    dictate(vcx, &target);
     assert!(is_recording(vcx));
     open_artifact(vcx, &state, "other");
     assert!(!is_recording(vcx), "another artifact is shown");
@@ -818,12 +828,12 @@ fn a_spoken_comment_is_kept_and_the_microphone_stops_out_of_view(cx: &mut TestAp
     };
     state.update(vcx, |state, cx| state.handle_backend_event(spoken, cx));
     open_artifact(vcx, &state, "plan");
-    dictate(vcx);
+    dictate(vcx, &target);
     state.update(vcx, |state, cx| state.set_right_pane(false, false, cx));
     settle(vcx);
     assert!(!is_recording(vcx), "the pane is closed");
     open_artifact(vcx, &state, "plan");
-    dictate(vcx);
+    dictate(vcx, &target);
     state.update(vcx, |state, cx| {
         state.right_pane_lens = RightPaneLens::Files;
         cx.notify();

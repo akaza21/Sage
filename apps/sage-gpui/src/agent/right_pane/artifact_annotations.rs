@@ -26,6 +26,7 @@ use crate::theme::SagePalette;
 use super::AgentRightPane;
 use super::artifact_db_ops::{AnnotationDbOp, AnnotationDbTask};
 use super::artifact_editor::DraftKey;
+use super::artifact_model::artifact_voice_target_id;
 use super::artifacts::ChatArtifact;
 use crate::ui::{copy_and_toast, toast};
 
@@ -322,7 +323,7 @@ impl AgentRightPane {
             anchor_x,
             anchor_y,
         };
-        let voice_target_id = format!("artifact-{}-{}", key.0, key.1);
+        let voice_target_id = artifact_voice_target_id(&key.0, &key.1, &key.2);
         let (from_db, saving, state) = (art.from_db, cx.entity().downgrade(), self.state.clone());
         let (closing, save_key, cancel_key) = (saving.clone(), key.clone(), key.clone());
         let callbacks = AnnotationComposerCallbacks {

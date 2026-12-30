@@ -286,16 +286,24 @@ pub fn extract_artifact_card_model(
         status,
         ArtifactCardStatus::Failed | ArtifactCardStatus::Stopped
     );
-    let from_call = input.content.as_deref().and_then(|c| {
-        extract_artifact_preview_with_truncation(
-            kind,
-            language.as_deref(),
-            c,
-            input.content_truncated,
-        )
-        .map(Arc::new)
-    });
-    let preview = from_call.or_else(|| saved.and_then(|s| s.preview.clone()));
+    let saved_preview = saved.and_then(|s| s.preview.clone());
+    let from_call = (!input.content_truncated)
+        .then_some(input.content.as_deref())
+        .flatten()
+        .and_then(|c| {
+            extract_artifact_preview_with_truncation(kind, language.as_deref(), c, false)
+                .map(Arc::new)
+        });
+    let preview = if input.content_truncated {
+        saved_preview.or_else(|| {
+            input.content.as_deref().and_then(|c| {
+                extract_artifact_preview_with_truncation(kind, language.as_deref(), c, true)
+                    .map(Arc::new)
+            })
+        })
+    } else {
+        from_call.or(saved_preview)
+    };
     let content_hash = (kind == "HTML")
         .then(|| {
             input
@@ -324,22 +332,5 @@ pub fn collect_turn_artifact_cards<'a>(
     items: &[&'a ItemProjection],
     catalog: &HashMap<String, ArtifactCardMeta>,
 ) -> Vec<(&'a ItemProjection, ArtifactCardModel)> {
-    let mut cards: Vec<(&'a ItemProjection, ArtifactCardModel)> = Vec::new();
-    for &item in items {
-        if !is_hoisted_artifact_card_item(item) {
-            continue;
-        }
-        let Some(model) = extract_artifact_card_model(item, catalog) else {
-            continue;
-        };
-        let id = model.artifact_id.as_ref();
-        let known = cards
-            .iter_mut()
-            .find(|(_, card)| card.artifact_id.as_ref() == id);
-        match known.filter(|_| id.is_some()) {
-            Some(card) => *card = (item, model),
-            None => cards.push((item, model)),
-        }
-    }
-    cards
+    super::cache::collect_turn_cards_with(items, |item| extract_artifact_card_model(item, catalog))
 }

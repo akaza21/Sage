@@ -66,7 +66,7 @@ pub(super) fn render_artifact_list(
         let is_unsent = draft.is_some_and(|draft| draft.has_feedback());
         (at < MAX_LISTED || art.id == selected_id || is_unsent).then(|| {
             let dirty = draft.is_some_and(|draft| draft.is_dirty());
-            (art, dirty, pane.open_comments_on(chat_id, &art.id))
+            (art, dirty, pane.open_comments_on(&art.id))
         })
     });
     let listed: Vec<_> = listed.collect();

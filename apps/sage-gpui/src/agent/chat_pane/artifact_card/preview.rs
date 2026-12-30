@@ -62,7 +62,9 @@ pub(super) fn extract_artifact_preview_with_truncation(
         return None;
     }
     match kind {
-        "Widget" => extract_widget_preview(trimmed),
+        "Widget" => (!truncated_input)
+            .then(|| extract_widget_preview(trimmed))
+            .flatten(),
         "CSV" => extract_csv_preview(trimmed, language, truncated_input),
         "Mermaid" | "Diagram" | "SVG" => {
             if truncated_input || trimmed.len() > MAX_INLINE_DIAGRAM_BYTES {

@@ -313,7 +313,7 @@ fn render_catalog_row(
         _ => (id.clone(), art.summary.clone()),
     };
     let is_file = matches!(art.origin, ArtifactOrigin::WorkspaceFile { .. });
-    let notes = pane.open_comments_on(chat_id, &art.id);
+    let notes = pane.open_comments_on(&art.id);
     let jump = turn.filter(|_| !is_file).map(|(turn_id, _)| {
         let (chat, turn) = (chat_id.to_owned(), turn_id.clone());
         let (anchor, state) = (art.origin_anchor.clone(), pane.state.clone());

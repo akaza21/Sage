@@ -12,8 +12,9 @@ use sage_acp_store::{ItemContent, TextRole, ToolPresentation};
 use sage_core::artifacts::{ArtifactKind, CreateArtifactInput};
 use sage_domain::chat::{AgentChatSplit, WorkbenchWindowMode};
 use sage_gpui::agent::artifact_card::{
-    ArtifactCardMeta, ArtifactCardPreview, ArtifactCardStatus, collect_turn_artifact_cards,
-    extract_artifact_card_model, extract_artifact_preview,
+    ArtifactCardCache, ArtifactCardMeta, ArtifactCardPreview, ArtifactCardStatus,
+    MAX_CACHED_CARD_MODELS, collect_turn_artifact_cards, extract_artifact_card_model,
+    extract_artifact_preview,
 };
 use sage_gpui::browser::{MAX_SANDBOX_RETAINED_JPEG_BYTES, retain_sandbox_frame_jpeg};
 use sage_gpui::mermaid::viewers::{
@@ -371,4 +372,75 @@ fn inline_cards_extract_bounded_visual_previews_across_artifact_kinds() {
         Some(ArtifactCardPreview::Widget { kpis, .. }) => assert_eq!(kpis[0].1, "$1.0M"),
         other => panic!("v1 card must use v1 call content, got {other:?}"),
     }
+
+    let full_widget = r#"{"title":"Rev","root":{"type":"kpi","label":"Total","value":"0","compute":{"op":"sum","values":[{"value":1180},{"value":20}]}}}"#;
+    let cut_input = r#"{"id":"cut","title":"Rev","kind":"widget","content":"{\"title\":\"Rev\",\"root\":{\"type\":\"kpi\",\"label\":\"Total\",\"value\":\"0\",\"compute\":{\"op\":\"sum\",\"values\":[{\"value\":1180},{\"value\":2"#;
+    let cut_item = call(
+        mcp("sage_create_artifact"),
+        cut_input,
+        r#"{"id":"cut","title":"Rev","kind":"widget","version":1}"#,
+    );
+    let cut_turn = turn(
+        &saved
+            .runtime
+            .load_chat_page(&saved.project.id, &saved.chat)
+            .unwrap(),
+        2,
+        TurnState::Completed,
+        vec![(Some(ToolState::Completed), cut_item)],
+    );
+    let cut_proj = &cut_turn.items.as_slice()[0];
+    assert_eq!(
+        extract_artifact_card_model(cut_proj, &Default::default()).and_then(|c| c.preview),
+        None
+    );
+    catalog.insert(
+        "cut".to_owned(),
+        ArtifactCardMeta {
+            id: "cut".into(),
+            title: "Rev".into(),
+            kind: "Widget",
+            language: None,
+            html_content_hash: None,
+            preview: extract_artifact_preview("Widget", None, full_widget).map(Arc::new),
+        },
+    );
+    let mut cache = ArtifactCardCache::default();
+    let first = cache.get_or_extract(cut_proj, &catalog).unwrap();
+    let second = cache.get_or_extract(cut_proj, &catalog).unwrap();
+    match first.preview.as_deref() {
+        Some(ArtifactCardPreview::Widget { kpis, .. }) => assert_eq!(kpis[0].1, "1,200"),
+        other => panic!("cut widget must use saved preview, got {other:?}"),
+    }
+    assert!(Arc::ptr_eq(
+        first.preview.as_ref().unwrap(),
+        second.preview.as_ref().unwrap()
+    ));
+    let mut changed = cut_proj.clone();
+    changed.tool_state = Some(ToolState::Failed);
+    assert_eq!(
+        cache.get_or_extract(&changed, &catalog).unwrap().status,
+        ArtifactCardStatus::Failed
+    );
+    let page = saved
+        .runtime
+        .load_chat_page(&saved.project.id, &saved.chat)
+        .unwrap();
+    let many: Vec<_> = (0..=MAX_CACHED_CARD_MODELS)
+        .map(|i| {
+            let inp =
+                format!(r##"{{"id":"m{i}","title":"M{i}","kind":"markdown","content":"# H"}}"##);
+            (
+                Some(ToolState::Completed),
+                call(mcp("sage_create_artifact"), &inp, ""),
+            )
+        })
+        .collect();
+    let many_turn = turn(&page, 3, TurnState::Completed, many);
+    for it in many_turn.items.as_slice() {
+        let _ = cache.get_or_extract(it, &catalog);
+    }
+    assert_eq!(cache.len(), MAX_CACHED_CARD_MODELS);
+    cache.clear();
+    assert!(cache.is_empty());
 }
