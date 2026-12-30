@@ -1,7 +1,7 @@
 //! Single asynchronous chat-page loader and visible-chat coalescing (`P2-4`).
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui::Context;
 use sage_acp_protocol::lifecycle::TurnState;
@@ -14,7 +14,8 @@ use sage_host_runtime::edited_files::EarlierWork;
 
 use super::earlier_edits::fetch_measured_page_with_oldest_edits;
 
-const CHAT_PAGE_REFRESH_MIN_INTERVAL: Duration = Duration::from_millis(50);
+#[path = "chat_loads_schedule.rs"]
+mod schedule;
 
 impl WorkbenchState {
     pub(crate) fn visible_chat_ids(&self) -> Vec<String> {
@@ -177,8 +178,10 @@ impl WorkbenchState {
             .last_chat_page_refresh
             .insert(chat_id.to_owned(), Instant::now());
         if unchanged && !had_error {
-            if from_projection || self.has_turn_since_send(chat_id) {
-                self.reconcile_pending_send_for_chat(chat_id);
+            if (from_projection || self.has_turn_since_send(chat_id))
+                && self.reconcile_pending_send_for_chat(chat_id)
+            {
+                cx.notify();
             }
             return;
         }
@@ -245,7 +248,7 @@ impl WorkbenchState {
             .is_some_and(|(turn, pending)| turn.created_at >= pending.created_at_ms)
     }
 
-    fn reload_chat_page_inner(
+    pub(super) fn reload_chat_page_inner(
         &mut self,
         project_id: &str,
         chat_id: &str,
@@ -259,7 +262,9 @@ impl WorkbenchState {
             .or_default();
         *slot = slot.wrapping_add(1);
         let load_gen = *slot;
-        self.chat_load_errors.remove(chat_id);
+        if self.chat_load_errors.remove(chat_id).is_some() {
+            cx.notify();
+        }
         let shows_send =
             self.pending_sends.contains_key(chat_id) && !self.runtime.is_send_in_flight(chat_id);
         let (rt, host_id) = (self.runtime.clone(), self.active_host_id());
@@ -307,7 +312,10 @@ impl WorkbenchState {
                     .await
                     .map(|page| {
                         let sizes = PageSizeCache::default();
-                        (MeasuredChatPage { page, sizes }, Ok(EarlierWork::default()))
+                        (
+                            MeasuredChatPage { page, sizes },
+                            Ok((EarlierWork::default(), Vec::new())),
+                        )
                     })
             };
             let _ = this.update(cx, |s, cx| {
@@ -324,10 +332,16 @@ impl WorkbenchState {
                 match res {
                     Ok((measured, in_oldest_turn)) => {
                         match in_oldest_turn {
-                            Ok(work) => s.keep_earlier_edits(&cid, &measured.page, work, cx),
+                            Ok(work) => {
+                                if s.keep_earlier_edits(&cid, &measured.page, work, cx) {
+                                    cx.notify();
+                                }
+                            }
                             Err(error) => {
                                 tracing::warn!(%error, "edits of the oldest turn were not read");
-                                s.async_refresh.earlier_edits.remove(&cid);
+                                if s.async_refresh.earlier_edits.remove(&cid).is_some() {
+                                    cx.notify();
+                                }
                             }
                         }
                         let shows_send = shows_send && s.pending_sends.contains_key(&cid);
@@ -352,77 +366,5 @@ impl WorkbenchState {
             });
         })
         .detach();
-    }
-
-    pub(super) fn finish_remote_page_read(&mut self, chat_id: &str, cx: &mut Context<Self>) {
-        let refresh = &mut self.async_refresh;
-        if let Some(reads) = refresh.remote_page_reads.get_mut(chat_id) {
-            *reads -= 1;
-            if *reads > 0 {
-                return;
-            }
-            refresh.remote_page_reads.remove(chat_id);
-        }
-        refresh
-            .last_chat_page_refresh
-            .insert(chat_id.to_owned(), Instant::now());
-        if let Some(project_id) = refresh.pending_chat_page_reloads.remove(chat_id) {
-            self.schedule_visible_chat_reload(project_id, chat_id.to_owned(), cx);
-        }
-    }
-
-    pub(super) fn reload_visible_chat_from_projection(
-        &mut self,
-        project_id: &str,
-        chat_id: &str,
-        cx: &mut Context<Self>,
-    ) {
-        self.reload_chat_page_inner(project_id, chat_id, true, cx);
-    }
-
-    pub(super) fn schedule_visible_chat_reload(
-        &mut self,
-        project_id: String,
-        chat_id: String,
-        cx: &mut Context<Self>,
-    ) {
-        let ar = &mut self.async_refresh;
-        if ar.remote_page_reads.contains_key(&chat_id) {
-            ar.pending_chat_page_reloads.insert(chat_id, project_id);
-            return;
-        }
-        let elapsed = ar
-            .last_chat_page_refresh
-            .get(&chat_id)
-            .map(Instant::elapsed)
-            .unwrap_or(CHAT_PAGE_REFRESH_MIN_INTERVAL);
-        if elapsed >= CHAT_PAGE_REFRESH_MIN_INTERVAL
-            || self.pending_send_turns.contains_key(&chat_id)
-        {
-            ar.pending_chat_page_reloads.remove(&chat_id);
-            self.reload_visible_chat_from_projection(&project_id, &chat_id, cx);
-            return;
-        }
-        ar.pending_chat_page_reloads.insert(chat_id, project_id);
-        if ar.chat_page_reload_task.is_none() {
-            let wait = CHAT_PAGE_REFRESH_MIN_INTERVAL.saturating_sub(elapsed);
-            ar.chat_page_reload_task = Some(cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(wait).await;
-                let _ = this.update(cx, |s, cx| {
-                    s.async_refresh.chat_page_reload_task = None;
-                    let pending: Vec<_> =
-                        s.async_refresh.pending_chat_page_reloads.drain().collect();
-                    let active_pid = s.active_project.as_ref().map(|p| p.id.clone());
-                    let visible = s.visible_chat_ids();
-                    for (cid, pid) in pending {
-                        if active_pid.as_deref() == Some(pid.as_str())
-                            && visible.iter().any(|v| v == &cid)
-                        {
-                            s.reload_visible_chat_from_projection(&pid, &cid, cx);
-                        }
-                    }
-                });
-            }));
-        }
     }
 }

@@ -53,7 +53,6 @@ impl AcpService {
             && !turn.conversation_target
         {
             turn.conversation_target = true;
-            // `"true".len() - "false".len() == -1`
             if let Some(bytes) = measured.sizes.turn_bytes.get_mut(idx) {
                 *bytes = bytes.saturating_sub(1);
                 measured.sizes.turns_bytes = measured.sizes.turns_bytes.saturating_sub(1);

@@ -1,6 +1,6 @@
 use gpui::{AppContext as _, Context, Task};
 use sage_acp_protocol::contract::SageTurnId;
-use sage_acp_store::AcpChatPage;
+use sage_acp_store::{AcpChatPage, RecordedChildState};
 use sage_core::error::AppResult;
 use sage_host_runtime::edited_files::EarlierWork;
 use sage_ui_model::{TranscriptSubagent, add_older_subagents};
@@ -9,24 +9,40 @@ use super::WorkbenchState;
 use super::changes::{ChatTurnFilter, EarlierEdits, EditedFiles, chat_edited_files_for_filter};
 use crate::runtime::BackendRuntime;
 
+pub(super) struct CachedOldestTurn {
+    turn_id: SageTurnId,
+    work: EarlierWork,
+    child_states: Vec<RecordedChildState>,
+}
+
+pub(super) type OldestTurnRead = (EarlierWork, Vec<RecordedChildState>);
+
 impl WorkbenchState {
     pub(super) fn keep_earlier_edits(
         &mut self,
         chat_id: &str,
         page: &AcpChatPage,
-        in_oldest_turn: EarlierWork,
+        (in_oldest_turn, oldest_child_states): OldestTurnRead,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let known = self.async_refresh.earlier_edits.remove(chat_id);
         let oldest_turn = match page.turns.as_slice().last() {
             Some(oldest) if !holds_whole_chat(page) => oldest.id.clone(),
-            _ => return,
+            _ => return known.is_some(),
         };
         let shown = self.chat_pages.get(chat_id).map(|chat| chat.page.as_ref());
         let newest = |page: &AcpChatPage| page.turns.as_slice().first().map(|turn| turn.id.clone());
         let has_new_turn = shown.and_then(newest) != newest(page);
         let known = known.filter(|known| !(has_new_turn && known.has_failed()));
         let is_remote = self.active_host_id().is_remote();
+        let changed = match known.as_ref() {
+            Some(prev) if prev.oldest_turn == oldest_turn => {
+                !is_remote
+                    && (prev.in_oldest_turn.files != in_oldest_turn.files
+                        || prev.in_oldest_turn.subagents != in_oldest_turn.subagents)
+            }
+            _ => false,
+        };
         let mut in_oldest_turn = in_oldest_turn;
         let (before_page, count) = match known {
             Some(known) if known.oldest_turn == oldest_turn => {
@@ -52,11 +68,13 @@ impl WorkbenchState {
         let earlier = EarlierEdits {
             oldest_turn,
             in_oldest_turn,
+            oldest_child_states,
             before_page,
             count,
         };
         let edits = &mut self.async_refresh.earlier_edits;
         edits.insert(chat_id.to_owned(), earlier);
+        changed
     }
 
     pub(crate) fn earlier_subagents(
@@ -116,14 +134,20 @@ fn holds_whole_chat(page: &AcpChatPage) -> bool {
 }
 
 impl WorkbenchState {
-    pub(super) fn cached_oldest_turn_edits(
-        &self,
-        chat_id: &str,
-    ) -> Option<(SageTurnId, EarlierWork)> {
+    pub(super) fn cached_oldest_turn_edits(&self, chat_id: &str) -> Option<CachedOldestTurn> {
         let earlier = self.async_refresh.earlier_edits.get(chat_id)?;
         let prev_oldest = self.chat_pages.get(chat_id)?.page.turns.as_slice().last()?;
-        (prev_oldest.terminal_at.is_some() && prev_oldest.id == earlier.oldest_turn)
-            .then(|| (earlier.oldest_turn.clone(), earlier.in_oldest_turn.clone()))
+        let all_settled = earlier
+            .in_oldest_turn
+            .subagents
+            .iter()
+            .all(|subagent| !subagent.state.is_active());
+        (prev_oldest.terminal_at.is_some() && prev_oldest.id == earlier.oldest_turn && all_settled)
+            .then(|| CachedOldestTurn {
+                turn_id: earlier.oldest_turn.clone(),
+                work: earlier.in_oldest_turn.clone(),
+                child_states: earlier.oldest_child_states.clone(),
+            })
     }
 }
 
@@ -136,8 +160,8 @@ pub(super) fn fetch_measured_page_with_oldest_edits(
         std::sync::Arc<AcpChatPage>,
         std::sync::Arc<sage_acp_store::PageSizeCache>,
     )>,
-    cached_oldest: Option<(SageTurnId, EarlierWork)>,
-) -> AppResult<(sage_acp_store::MeasuredChatPage, AppResult<EarlierWork>)> {
+    cached_oldest: Option<CachedOldestTurn>,
+) -> AppResult<(sage_acp_store::MeasuredChatPage, AppResult<OldestTurnRead>)> {
     let measured = runtime.refresh_chat_page_measured_for_host(
         host_id,
         project_id,
@@ -151,19 +175,41 @@ pub(super) fn fetch_measured_page_with_oldest_edits(
 pub(super) fn edits_in_oldest_turn(
     runtime: &BackendRuntime,
     page: &AcpChatPage,
-    cached: Option<(SageTurnId, EarlierWork)>,
-) -> AppResult<EarlierWork> {
+    cached: Option<CachedOldestTurn>,
+) -> AppResult<OldestTurnRead> {
     match page.turns.as_slice().last() {
         Some(oldest) if !holds_whole_chat(page) => {
-            if let Some((id, work)) = cached
-                && oldest.id == id
+            if let Some(cached) = cached
+                && oldest.id == cached.turn_id
                 && oldest.terminal_at.is_some()
             {
-                return Ok(work);
+                if cached.work.subagents.is_empty() {
+                    return Ok((cached.work, cached.child_states));
+                }
+                if let Ok(states) = runtime.engine().child_states_in_turn(
+                    &page.project_id,
+                    &page.chat_id,
+                    &oldest.session_id,
+                    oldest.runtime_epoch,
+                    &oldest.id,
+                ) && states == cached.child_states
+                {
+                    return Ok((cached.work, states));
+                }
             }
-            runtime.engine().edits_in_turn(&page.project_id, &oldest.id)
+            let child_states = runtime.engine().child_states_in_turn(
+                &page.project_id,
+                &page.chat_id,
+                &oldest.session_id,
+                oldest.runtime_epoch,
+                &oldest.id,
+            )?;
+            let work = runtime
+                .engine()
+                .edits_in_turn(&page.project_id, &oldest.id)?;
+            Ok((work, child_states))
         }
-        _ => Ok(EarlierWork::default()),
+        _ => Ok((EarlierWork::default(), Vec::new())),
     }
 }
 

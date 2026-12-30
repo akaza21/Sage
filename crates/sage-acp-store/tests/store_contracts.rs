@@ -1067,7 +1067,6 @@ fn batched_history_load_and_incremental_refresh_match_full_projection() {
         }
     }
 
-    // Batched load executes a bounded, turn-count-independent number of SQL SELECTs.
     {
         let mut conn = db.write_connection().unwrap();
         conn.set_prepared_statement_cache_capacity(0);
@@ -1110,7 +1109,6 @@ fn batched_history_load_and_incremental_refresh_match_full_projection() {
     };
 
     let mut prev = load_chat_page_measured(&db, project(), chat(), None, 0).unwrap();
-    // 1. Streaming delta on live turn + 2. Late FileChangeDiff enrichment on live turn
     for (label, ext, lifecycle, val) in [
         (
             "stream delta",
@@ -1146,7 +1144,6 @@ fn batched_history_load_and_incremental_refresh_match_full_projection() {
         drop(conn);
         prev = assert_refresh_exact(&prev, label);
     }
-    // 3. Turn completion and late session_fact on an ended turn invalidate cached turns cleanly.
     end_turn(&db, "turn-10", "native-9");
     prev = assert_refresh_exact(&prev, "turn completed");
     {

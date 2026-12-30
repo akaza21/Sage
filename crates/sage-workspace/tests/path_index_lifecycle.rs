@@ -200,7 +200,6 @@ fn cancelled_walk_never_caches_partial_index_and_unwatched_cache_expires() {
     assert!(!rebuilt_watched, "watched index must remain cached");
     assert_eq!(hits, 1);
 
-    // Pressure-mode eviction tightens idle threshold from 180s to 30s without evicting calm projects.
     let future = Instant::now() + Duration::from_secs(45);
     assert_eq!(path_index::evict_if_idle_with_pressure(future, false), 0);
     assert!(path_index::evict_if_idle_with_pressure(future, true) >= 1);

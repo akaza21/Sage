@@ -3,7 +3,9 @@
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-use sage_acp_protocol::contract::{SageChatId, SageProjectId, SageTurnId};
+use sage_acp_protocol::contract::{
+    RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId,
+};
 use sage_core::error::{AppError, AppResult};
 use sage_host_protocol::rpc::{HostRpcError, ProjectOp, SessionOpResponse};
 use sage_workbench_store::{
@@ -142,6 +144,18 @@ impl LocalHostEngine {
         let files = sage_acp_store::edited_files_of_chat(self.database(), project_id, chat_id);
         let files = files.map_err(invalid_request)?;
         Ok(files.into_iter().filter_map(EditedLines::count).collect())
+    }
+
+    pub fn child_states_in_turn(
+        &self,
+        project: &SageProjectId,
+        chat: &SageChatId,
+        session: &SageAgentSessionId,
+        epoch: RuntimeEpoch,
+        turn: &SageTurnId,
+    ) -> AppResult<Vec<sage_acp_store::RecordedChildState>> {
+        sage_acp_store::turn_child_states(self.database(), project, chat, session, epoch, turn)
+            .map_err(invalid_request)
     }
 
     pub fn edits_in_turn(
