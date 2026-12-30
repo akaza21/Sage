@@ -6,7 +6,7 @@ use sage_workbench_store::CleanupOutcome;
 
 use super::{WorkbenchState, composer_chips::drop_chip_thumbnails};
 
-pub struct ChatForgotten(pub String);
+pub(crate) struct ChatForgotten(pub(crate) String);
 
 impl EventEmitter<ChatForgotten> for WorkbenchState {}
 
