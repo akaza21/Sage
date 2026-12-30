@@ -229,7 +229,6 @@ impl WorkbenchState {
                 project_id,
                 chat_id,
             } => {
-                self.projection_revision = self.projection_revision.wrapping_add(1);
                 self.async_refresh.threads.chat_changed(&chat_id);
                 let active_matches = self
                     .active_project

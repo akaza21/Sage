@@ -51,7 +51,13 @@ impl WorkbenchState {
                     {
                         continue;
                     }
-                    redraw |= !matches!(envelope.event, HostEvent::OpenRequestsChanged);
+                    let is_surface =
+                        self.window_mode == sage_domain::chat::WorkbenchWindowMode::Surface;
+                    redraw |= !matches!(
+                        envelope.event,
+                        HostEvent::OpenRequestsChanged | HostEvent::ProjectionChanged { .. }
+                    ) || (is_surface
+                        && matches!(envelope.event, HostEvent::ProjectionChanged { .. }));
                     self.apply_host_event_envelope(envelope, cx);
                 }
                 RuntimeEvent::ConnectionChanged => {
@@ -90,7 +96,13 @@ impl WorkbenchState {
                     if matches!(backend_ev, BackendEvent::Resync) {
                         self.show_sign_in_question(cx);
                     }
-                    redraw |= !matches!(backend_ev, BackendEvent::OpenRequestsChanged);
+                    let is_surface =
+                        self.window_mode == sage_domain::chat::WorkbenchWindowMode::Surface;
+                    redraw |= !matches!(
+                        backend_ev,
+                        BackendEvent::OpenRequestsChanged | BackendEvent::ProjectionChanged { .. }
+                    ) || (is_surface
+                        && matches!(backend_ev, BackendEvent::ProjectionChanged { .. }));
                     self.apply_backend_event(backend_ev, cx);
                 }
             }

@@ -53,6 +53,7 @@ impl ReadPool {
             reader.busy_timeout(busy_timeout).db()?;
             reader.pragma_update(None, "query_only", true).db()?;
             reader.pragma_update(None, "cache_size", -1024).db()?;
+            reader.set_prepared_statement_cache_capacity(64);
             anchor.verify_path(path)?;
             connections.push(reader);
         }

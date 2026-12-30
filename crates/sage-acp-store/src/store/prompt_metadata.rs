@@ -26,8 +26,12 @@ pub fn load_prompt_metadata(
     let Some(payload) = payload else {
         return Ok(PromptMetadata::default());
     };
+    parse_prompt_metadata(&payload)
+}
+
+pub(super) fn parse_prompt_metadata(payload: &str) -> Result<PromptMetadata, StoreError> {
     let value: serde_json::Value =
-        serde_json::from_str(&payload).map_err(|_| StoreError::Corrupt("prompt context"))?;
+        serde_json::from_str(payload).map_err(|_| StoreError::Corrupt("prompt context"))?;
     let field = |name: &str| value.get("payload").and_then(|payload| payload.get(name));
     let attached_context = match field("attachedContext") {
         Some(context) => serde_json::from_value::<

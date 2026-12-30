@@ -6,7 +6,7 @@ use sage_acp_protocol::{
     intent::PageCursor,
 };
 
-use super::{StoreError, history::TurnRow, rows::Rows, store_error::require};
+use super::{StoreError, item_rows::TurnRow, rows::Rows, store_error::require};
 
 const DOMAIN: &[u8] = b"sage-history-cursor-v2";
 

@@ -92,14 +92,19 @@ pub use store::child_transcript::{
 #[cfg(any(test, feature = "test-support"))]
 pub use store::commands::{PrepareTurnStore, prepare_turn};
 pub use store::database_store::DatabaseAcpStore;
-pub use store::earlier_edits::{load_oldest_turn_edits, visit_edits_before};
+pub use store::earlier_edits::{
+    RecordedChildState, load_oldest_turn_edits, turn_child_states, visit_edits_before,
+};
 pub use store::facts::hex_digest;
 pub use store::file_edits::{
     EditedFileTexts, FileEdit, SavedEdit, chat_file_edits, edited_files_of_chat, file_edits,
     last_edit_of_each_file,
 };
 pub use store::harness_turn::open_harness_turn;
-pub use store::history::{load_chat_page_reserving, load_fork_history};
+pub use store::history::{
+    MeasuredChatPage, PageSizeCache, load_chat_page_measured, load_chat_page_reserving,
+    load_fork_history, refresh_chat_page_measured,
+};
 pub use store::history_sessions::permission_requests_supported;
 pub use store::item_ingress::{
     EncodedItemPayload, ItemIngressCommand, ItemIngressMutation, apply_item_ingress,

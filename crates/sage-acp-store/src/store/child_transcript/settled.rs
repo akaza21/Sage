@@ -222,12 +222,24 @@ pub(super) fn record_child_state(
     Ok(Some(write.projection))
 }
 
+pub(in crate::store) fn recorded_differs_from_shown(
+    connection: &Connection,
+    item_id: &str,
+    child: &str,
+    shown_state: &str,
+) -> Result<bool, StoreError> {
+    let Some(recorded) = recorded_state(connection, item_id, child)? else {
+        return Ok(false);
+    };
+    Ok(applies(shown_state, &recorded) && !same(&recorded.state, shown_state))
+}
+
 fn recorded_state(
     connection: &Connection,
     item_id: &str,
     child: &str,
 ) -> Result<Option<Recorded>, rusqlite::Error> {
-    connection.maybe(
+    connection.cached_maybe(
         "SELECT s.turn_id,s.turn_ordinal,s.state,s.spawn_ended,s.ended_at,s.ended_turns
            FROM acp_child_thread_bindings b
            JOIN acp_child_thread_states s
@@ -306,24 +318,25 @@ pub(crate) fn project_settled_children(
 pub fn settle_lost_children(
     page: &mut AcpChatPage,
     runs: impl Fn(&RuntimeOwner) -> bool,
-) -> Result<(), StoreError> {
+) -> Result<bool, StoreError> {
     let current = page.current_session_id.clone();
     let live_epoch = page
         .current_session()
         .and_then(|session| session.runtime_epoch);
+    let mut changed = false;
     for turn in page.turns.as_mut_slice() {
         if turn.terminal_at.is_none() {
             continue;
         }
         for item in turn.items.as_mut_slice() {
-            settle_lost_item(item, &|owner: &RuntimeOwner| {
+            changed |= settle_lost_item(item, &|owner: &RuntimeOwner| {
                 current.as_ref() == Some(&owner.session_id)
                     && live_epoch == Some(owner.runtime_epoch)
                     && runs(owner)
             })?;
         }
     }
-    Ok(())
+    Ok(changed)
 }
 
 pub(super) fn end_with_its_runtime(snapshot: &mut ChildTranscriptSnapshot) {
@@ -354,7 +367,7 @@ pub(in crate::store) fn settle_ended_turn(
 ) -> Result<(), StoreError> {
     for item in items {
         project_settled_children(connection, item)?;
-        settle_lost_item(item, &|owner| {
+        let _ = settle_lost_item(item, &|owner| {
             runs(owner) && is_current_runtime(connection, owner).unwrap_or(false)
         })?;
     }
@@ -377,10 +390,10 @@ fn is_current_runtime(
 fn settle_lost_item(
     item: &mut ItemProjection,
     runs: &impl Fn(&RuntimeOwner) -> bool,
-) -> Result<(), StoreError> {
+) -> Result<bool, StoreError> {
     let owner = item.owner();
     let ItemContent::Collaboration { agent_states, .. } = &mut item.content else {
-        return Ok(());
+        return Ok(false);
     };
     if !agent_states
         .as_slice()
@@ -388,13 +401,15 @@ fn settle_lost_item(
         .any(|(_, state)| live(state.as_str()))
         || runs(&owner)
     {
-        return Ok(());
+        return Ok(false);
     }
+    let mut changed = false;
     for (_, state) in agent_states.as_mut_slice() {
         if live(state.as_str()) {
             *state = SafeText::new("agentState", "interrupted")
                 .map_err(|_| StoreError::Corrupt("agent state"))?;
+            changed = true;
         }
     }
-    Ok(())
+    Ok(changed)
 }

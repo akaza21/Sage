@@ -54,16 +54,19 @@ pub fn session_binding_ids<'a>(
     database: &Database,
     session_ids: impl IntoIterator<Item = &'a str>,
 ) -> HashMap<String, String> {
-    let connection = database.connection();
-    let mut out = HashMap::new();
-    for id in session_ids {
-        if let Ok(Some(b)) =
-            connection.maybe("SELECT binding_id FROM agent_sessions WHERE id=?1", [id])
-        {
-            out.insert(id.to_owned(), b);
-        }
+    let ids: Vec<&str> = session_ids.into_iter().collect();
+    if ids.is_empty() {
+        return HashMap::new();
     }
-    out
+    let connection = database.connection();
+    let json = serde_json::json!(ids).to_string();
+    connection
+        .cached_rows::<(String, String)>(
+            "SELECT id, binding_id FROM agent_sessions WHERE id IN (SELECT value FROM json_each(?1))",
+            [json],
+        )
+        .map(|rows| rows.into_iter().collect())
+        .unwrap_or_default()
 }
 
 pub fn latest_active_turn_for_chat(
