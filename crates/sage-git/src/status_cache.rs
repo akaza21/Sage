@@ -1,7 +1,9 @@
 use sage_core::sync::lock;
 use std::{
     collections::{HashMap, hash_map::DefaultHasher},
+    fs::File,
     hash::{Hash, Hasher},
+    io::{Read as _, Seek as _, SeekFrom},
     path::{Path, PathBuf},
     sync::{Mutex, OnceLock},
     time::{Duration, Instant, UNIX_EPOCH},
@@ -10,8 +12,12 @@ use std::{
 use sage_domain::repository::FileChange;
 
 use crate::{
-    branches::LocalBranchList, change_stamp::change_stamp, history::RecentCommitList,
-    in_progress::InProgress, remotes::RemoteList, status::StatusCounts,
+    branches::LocalBranchList,
+    change_stamp::{change_stamp, git_dirs},
+    history::RecentCommitList,
+    in_progress::InProgress,
+    remotes::RemoteList,
+    status::StatusCounts,
 };
 
 const MAX_CACHED_REPOS: usize = 32;
@@ -21,14 +27,14 @@ const INDEX_REFRESH_COOLDOWN: Duration = Duration::from_secs(5);
 /// The refresh locks the index, which makes another program's Git command fail, so it waits until
 /// the repository has not changed for this long.
 const INDEX_REFRESH_QUIET: Duration = Duration::from_secs(3);
-/// `git update-index --refresh` holds the lock while it looks at every file. `git status` takes it
-/// only to save what it found.
 pub(crate) const INDEX_REFRESH: [&str; 4] = [
     "status",
     "--porcelain",
     "--no-renames",
     "--untracked-files=no",
 ];
+const LOCKED_INDEX_REFRESH: [&str; 3] = ["update-index", "-q", "--refresh"];
+const CHECKSUM_BYTES: usize = 20;
 
 #[derive(Clone)]
 pub(crate) struct CachedRefMetadata {
@@ -336,7 +342,7 @@ pub(crate) fn maybe_refresh_index(root: &Path, status_elapsed: Duration, current
             state.last_refresh_at = None;
             return;
         }
-        let _ = crate::run_git(&root_owned, &INDEX_REFRESH, 4096).await;
+        refresh_index(&root_owned).await;
         let refreshed_stamp = tokio::task::spawn_blocking({
             let root = root_owned.clone();
             move || change_stamp(&root)
@@ -349,6 +355,28 @@ pub(crate) fn maybe_refresh_index(root: &Path, status_elapsed: Duration, current
         state.last_refreshed_stamp = Some(refreshed_stamp);
         state.last_observed_stamp = Some(refreshed_stamp);
     });
+}
+
+pub(crate) async fn refresh_index(root: &Path) {
+    let folder = root.to_path_buf();
+    let has_checksum = tokio::task::spawn_blocking(move || index_has_checksum(&folder)).await;
+    let refresh: &[&str] = if has_checksum.unwrap_or(false) {
+        &INDEX_REFRESH
+    } else {
+        &LOCKED_INDEX_REFRESH
+    };
+    let _ = crate::run_git(root, refresh, 4096).await;
+}
+
+fn index_has_checksum(root: &Path) -> bool {
+    let checksum = || {
+        let mut index = File::open(git_dirs(root)?.0.join("index")).ok()?;
+        index.seek(SeekFrom::End(-(CHECKSUM_BYTES as i64))).ok()?;
+        let mut checksum = [0; CHECKSUM_BYTES];
+        index.read_exact(&mut checksum).ok()?;
+        Some(checksum)
+    };
+    checksum().is_some_and(|checksum| checksum != [0; CHECKSUM_BYTES])
 }
 
 pub(crate) async fn current_ref_stamp(root: &Path) -> u64 {

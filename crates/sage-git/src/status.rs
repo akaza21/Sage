@@ -402,7 +402,7 @@ mod tests {
     use sage_test_support::temp_dir::TestTempDir;
 
     use super::*;
-    use crate::test_fixture::{commit_file, init};
+    use crate::test_fixture::{commit_file, git, init};
 
     #[tokio::test]
     async fn unchanged_status_refresh_spawns_at_most_one_git_process() {
@@ -436,6 +436,21 @@ mod tests {
         counts.reset();
         let _ = crate::in_progress::in_progress(&workspace).await.unwrap();
         assert_eq!(counts.total(), 0);
+    }
+
+    #[tokio::test]
+    async fn an_index_without_a_checksum_is_locked_for_the_whole_refresh() {
+        let root = TestTempDir::new("sage-index-refresh");
+        init(&root);
+        let counts = crate::process::GitCommandCounts::observe(&root);
+        for (skip_checksum, expected) in [("false", (1, 0)), ("true", (0, 1))] {
+            git(&root, &["config", "index.skipHash", skip_checksum]);
+            commit_file(&root, "tracked.txt", skip_checksum);
+            counts.reset();
+            status_cache::refresh_index(&root).await;
+            let ran = (counts.count("index refresh"), counts.count("update-index"));
+            assert_eq!(ran, expected, "index.skipHash={skip_checksum}");
+        }
     }
 
     #[cfg(target_os = "linux")]
