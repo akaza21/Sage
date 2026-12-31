@@ -378,9 +378,9 @@ pub(super) fn sync_html_live(
     drop_html_live_slot(slot, state, cx);
     let (selected_in, bridged_in, painted_in) = (pane.clone(), pane.clone(), pane.clone());
     let slot_key = t.slot_key.clone();
+    let bridge_owner = t.slot_key.clone();
     let placeholder_key = t.slot_key;
     let bridge_title = t.title.to_owned();
-    let bridge_owner = t.slot_key.clone();
     let live = HtmlLivePreview::start(
         t.source,
         marks(),
