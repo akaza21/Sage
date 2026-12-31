@@ -5,6 +5,8 @@ use std::{
     sync::{Arc, Mutex, OnceLock, Weak},
 };
 
+use crate::status_cache::INDEX_REFRESH;
+
 type Counts = Mutex<HashMap<String, usize>>;
 type Observers = Mutex<HashMap<PathBuf, Weak<Counts>>>;
 fn observers() -> &'static Observers {
@@ -60,8 +62,11 @@ pub(super) fn record(root: &Path, args: &[&str]) {
     if let Some(counts) = observers.get(root).and_then(Weak::upgrade) {
         let mut counts = counts.lock().unwrap();
         assert!(counts.len() < 64, "Git command vocabulary is bounded");
-        *counts
-            .entry(args.first().unwrap_or(&"").to_string())
-            .or_default() += 1;
+        let command = if args == INDEX_REFRESH {
+            "index refresh"
+        } else {
+            args.first().unwrap_or(&"")
+        };
+        *counts.entry(command.to_owned()).or_default() += 1;
     }
 }

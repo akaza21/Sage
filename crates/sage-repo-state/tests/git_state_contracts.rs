@@ -180,7 +180,7 @@ fn focus_revalidation_is_spawn_free_until_the_stamp_moves() {
     let refreshed = runtime.block_on(service.revalidate("p"));
     let now = change_stamp(&root);
     assert!(!refreshed, "stamp at the refresh {held:x}, now {now:x}");
-    assert_eq!(counts.total(), counts.count("update-index"));
+    assert_eq!(counts.total(), counts.count("index refresh"));
 
     drop(counts);
     git(&root, &["checkout", "-q", "-b", "feature/outside"]);
