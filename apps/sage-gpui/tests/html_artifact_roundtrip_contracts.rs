@@ -501,7 +501,6 @@ fn live_html_revision_updates_in_place_across_streaming_write(cx: &mut TestAppCo
         change: ArtifactChange::Saved {
             artifact_id: "page".into(),
             version: 2,
-            open: true,
         },
     });
     state.update(vcx, |s, cx| s.handle_backend_events(vec![finished], cx));
