@@ -64,6 +64,7 @@ fn host_rpcs_serve_confined_media_blobs_and_workspace_previews_and_reject_escape
         total_bytes,
         mime,
         eof,
+        ..
     }) = blob_resp
     else {
         panic!("expected BlobChunk");

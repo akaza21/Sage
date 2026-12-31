@@ -1,5 +1,7 @@
 //! Bounded workspace listing, file reads, and `sage-editor` persistence operations.
 
+mod editor_io;
+
 use std::path::Path;
 
 use sage_core::error::{AppError, AppResult};
@@ -11,13 +13,14 @@ use sage_domain::editor::{
 use sage_domain::resource::ResourceRef;
 use sage_editor::{
     DiskBaseline, DiskFileStat, EditorPersistence, SaveFormatOptions, open_document_with_stat,
-    open_untitled, read_disk_baseline, save_direct_with_stat, stat_disk_file, version_on_disk,
+    open_untitled, read_disk_baseline, stat_disk_file, version_on_disk,
 };
 use sage_workbench_store::{
     EditorBufferStore, EditorValue, ProjectRegistryStore, ReplaceRecordStore,
 };
 use sage_workspace::Workspace;
 
+use crate::editor_open_cache::CleanStatRecord;
 use crate::local_engine::LocalHostEngine;
 
 pub const MAX_EXPLORER_ENTRIES: usize = 500;
@@ -219,7 +222,25 @@ impl LocalHostEngine {
             return open_untitled(&store, project_id, resource).map(|doc| (doc, None));
         }
         let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
-        open_document_with_stat(&store, &workspace, resource)
+        let (doc, stat) = open_document_with_stat(&store, &workspace, resource)?;
+        if !doc.dirty
+            && doc.conflict.is_none()
+            && let Some(stat) = stat
+        {
+            self.inner.editor_open_cache.record_clean(
+                self.repo_state(),
+                CleanStatRecord {
+                    project_id,
+                    resource: &doc.resource,
+                    workspace_root: workspace.root(),
+                    stat,
+                    version: doc.disk.clone(),
+                    line_ending: doc.line_ending.clone(),
+                    encoding: doc.encoding,
+                },
+            );
+        }
+        Ok((doc, stat))
     }
 
     pub fn read_editor_disk_baseline(
@@ -276,10 +297,10 @@ impl LocalHostEngine {
     pub fn save_editor_document_direct_with_stat(
         &self,
         project_id: &str,
-        mut request: BufferSnapshotRequest,
+        request: BufferSnapshotRequest,
     ) -> AppResult<(EditorSaveResult, Option<DiskFileStat>)> {
-        request.content = self.save_format(project_id)?.format(&request.content);
-        self.save_editor_text_as_typed_direct_with_stat(project_id, request)
+        let outcome = self.save_editor_document_checked(project_id, request, false)?;
+        Ok((outcome.result, outcome.stat))
     }
 
     pub fn save_editor_text_as_typed_direct_with_stat(
@@ -287,19 +308,11 @@ impl LocalHostEngine {
         project_id: &str,
         request: BufferSnapshotRequest,
     ) -> AppResult<(EditorSaveResult, Option<DiskFileStat>)> {
-        let _turn = self.one_save_or_move();
-        let workspace = self.workspace_for_root(project_id, &request.resource.root_id)?;
-        let store = DbEditorStore(self.database());
-        let (saved, stat) = save_direct_with_stat(&store, &workspace, request)?;
-        if saved.outcome == "saved" {
-            let saved = self.after_workspace_edit(project_id, AppResult::Ok(saved))?;
-            Ok((saved, stat))
-        } else {
-            Ok((saved, stat))
-        }
+        let outcome = self.save_editor_document_checked(project_id, request, true)?;
+        Ok((outcome.result, outcome.stat))
     }
 
-    fn save_format(&self, project_id: &str) -> AppResult<SaveFormatOptions> {
+    pub(super) fn save_format(&self, project_id: &str) -> AppResult<SaveFormatOptions> {
         let settings = self.settings().editor_settings_in(project_id)?;
         let is_on = |key| settings.get(key) == Some(&EditorValue::Bool(true));
         Ok(SaveFormatOptions {

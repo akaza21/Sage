@@ -615,6 +615,7 @@ fn dispatch_async_git_delete_editor_rebase_and_terminal_open_contract() {
                 HostRequest::WorkspaceOp(WorkspaceOpRequest::EditorOpen {
                     project_id: pid.clone(),
                     resource: resource.clone(),
+                    known_version: None,
                 }),
             )
             .await

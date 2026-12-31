@@ -1,4 +1,5 @@
-//! Bounded single and batched Explorer directory listing for `LocalHostEngine`.
+//! Bounded single and batched Explorer directory listing for `LocalHostEngine`,
+//! wired into `sage_workspace::dir_cache` with watcher-generation invalidation (`#1406`).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -8,6 +9,7 @@ use sage_domain::project::DirectoryListing;
 use sage_domain::resource::ResourceRef;
 use sage_host_protocol::rpc::HostRpcError;
 use sage_workbench_store::{EditorValue, ProjectRegistryStore};
+use sage_workspace::dir_cache;
 use sage_workspace::ignore_rules::{IgnoreRules, global_excludes_path};
 use sage_workspace::path_glob::{PathGlobs, default_files_exclude};
 use sage_workspace::{ListDirectoryOptions, Workspace};
@@ -46,7 +48,7 @@ pub type DirListOutcome = Result<DirectoryListing, (String, bool)>;
 
 struct PreparedRoot {
     workspace: Workspace,
-    rules: IgnoreRules,
+    rules: Option<IgnoreRules>,
 }
 
 pub fn dir_list_error(err: AppError) -> (String, bool) {
@@ -64,6 +66,18 @@ impl LocalHostEngine {
         root_id: &str,
         relative_path: &str,
     ) -> AppResult<DirectoryListing> {
+        self.list_directory_with_refresh(project_id, root_id, relative_path, false)
+    }
+
+    /// Generation-scoped directory listing backed by `sage_workspace::dir_cache` (`#1406`).
+    /// When `force_refresh` is true, invalidates the root's cached entries before enumerating.
+    pub fn list_directory_with_refresh(
+        &self,
+        project_id: &str,
+        root_id: &str,
+        relative_path: &str,
+        force_refresh: bool,
+    ) -> AppResult<DirectoryListing> {
         let settings = self.settings().editor_settings_in(project_id)?;
         let hide_ignored =
             settings.get("explorer.showIgnored") == Some(&EditorValue::Text("hidden"));
@@ -73,7 +87,8 @@ impl LocalHostEngine {
         };
         let excluded = PathGlobs::new(&files_exclude);
         let workspace = self.workspace_for_root(project_id, root_id)?;
-        workspace.list_directory_with_options(
+        let generation = self.repo_state().explorer_dir_generation(project_id);
+        workspace.list_directory_cached(
             &ResourceRef {
                 root_id: root_id.to_owned(),
                 relative_path: relative_path.to_owned(),
@@ -86,6 +101,8 @@ impl LocalHostEngine {
                 skip_root_target: true,
                 ignore_rules: None,
             },
+            generation,
+            force_refresh,
         )
     }
 
@@ -96,8 +113,22 @@ impl LocalHostEngine {
         project_id: &str,
         dirs: &[(String, String)],
     ) -> Vec<((String, String), DirListOutcome)> {
+        self.list_directories_with_refresh(project_id, dirs, false)
+    }
+
+    /// Batched Explorer listing backed by `sage_workspace::dir_cache` when the
+    /// project has an active complete workspace watcher (`#1406`).
+    pub fn list_directories_with_refresh(
+        &self,
+        project_id: &str,
+        dirs: &[(String, String)],
+        force_refresh: bool,
+    ) -> Vec<((String, String), DirListOutcome)> {
         if dirs.is_empty() {
             return Vec::new();
+        }
+        if force_refresh {
+            dir_cache::invalidate_project(project_id);
         }
         let settings = match self.settings().editor_settings_in(project_id) {
             Ok(settings) => settings,
@@ -126,7 +157,8 @@ impl LocalHostEngine {
                     .collect();
             }
         };
-        let global_excludes = global_excludes_path();
+        let generation = self.repo_state().explorer_dir_generation(project_id);
+        let global_excludes = generation.is_none().then(global_excludes_path).flatten();
         let mut root_cache: HashMap<String, Result<PreparedRoot, (String, bool)>> = HashMap::new();
         dirs.iter()
             .map(|(root_id, relative_path)| {
@@ -141,28 +173,37 @@ impl LocalHostEngine {
                     let workspace =
                         Workspace::open(project_id, &record.id, Path::new(&record.absolute_path))
                             .map_err(dir_list_error)?;
-                    let rules =
-                        IgnoreRules::load(workspace.root(), true, global_excludes.as_deref());
+                    let rules = generation.is_none().then(|| {
+                        IgnoreRules::load(workspace.root(), true, global_excludes.as_deref())
+                    });
                     Ok(PreparedRoot { workspace, rules })
                 });
                 let res = match prepared {
-                    Ok(prepared) => prepared
-                        .workspace
-                        .list_directory_with_options(
-                            &ResourceRef {
-                                root_id: root_id.clone(),
-                                relative_path: relative_path.clone(),
-                            },
-                            ListDirectoryOptions {
-                                max_entries: Some(MAX_EXPLORER_ENTRIES),
-                                include_byte_len: false,
-                                hide_ignored,
-                                excluded: Some(&excluded),
-                                skip_root_target: true,
-                                ignore_rules: Some(&prepared.rules),
-                            },
-                        )
-                        .map_err(dir_list_error),
+                    Ok(prepared) => {
+                        let resource = ResourceRef {
+                            root_id: root_id.clone(),
+                            relative_path: relative_path.clone(),
+                        };
+                        let options = ListDirectoryOptions {
+                            max_entries: Some(MAX_EXPLORER_ENTRIES),
+                            include_byte_len: false,
+                            hide_ignored,
+                            excluded: Some(&excluded),
+                            skip_root_target: true,
+                            ignore_rules: prepared.rules.as_ref(),
+                        };
+                        if generation.is_some() {
+                            prepared
+                                .workspace
+                                .list_directory_cached(&resource, options, generation, false)
+                                .map_err(dir_list_error)
+                        } else {
+                            prepared
+                                .workspace
+                                .list_directory_with_options(&resource, options)
+                                .map_err(dir_list_error)
+                        }
+                    }
                     Err(err) => Err(err.clone()),
                 };
                 ((root_id.clone(), relative_path.clone()), res)

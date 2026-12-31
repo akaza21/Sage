@@ -1,19 +1,27 @@
-//! Bounded staging registry for prompt image uploads.
+//! Client-scoped, bounded staging registry for prompt image uploads (`#1416`).
+//!
+//! Supports negotiated 512 KiB (`REMOTE_STAGE_CHUNK_BYTES`) concurrent/out-of-order
+//! chunked uploads as well as legacy 48 KiB serial uploads, enforces strict
+//! per-client ownership and TTL/disconnect reclamation, and preserves the 4 MiB
+//! stored image limit.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use sage_acp_protocol::intent::ImageMediaType;
+use sage_core::limits::{REMOTE_STAGE_CHUNK_BYTES, STORED_IMAGE_BYTES};
 use sage_host_protocol::rpc::HostRpcError;
 
 const MAX_PENDING_UPLOADS: usize = 16;
 const PENDING_UPLOAD_TTL: Duration = Duration::from_secs(5 * 60);
-const MAX_UPLOAD_TOTAL_BYTES: usize = 4 * 1024 * 1024;
+const MAX_UPLOAD_TOTAL_BYTES: usize = STORED_IMAGE_BYTES;
+const MAX_PENDING_TOTAL_BYTES: usize = 4 * STORED_IMAGE_BYTES;
 const MAX_UPLOAD_CHUNKS: u32 = 128;
 const MAX_STAGED_READY: usize = 32;
 
 struct PendingUpload {
+    owner_client_id: String,
     media_type: ImageMediaType,
     total_chunks: u32,
     chunks: Vec<Option<Vec<u8>>>,
@@ -22,13 +30,16 @@ struct PendingUpload {
 }
 
 struct StagedEntry {
+    owner_client_id: String,
     media_type: ImageMediaType,
     bytes: Vec<u8>,
     path: PathBuf,
+    staged_at: Instant,
 }
 
 pub(crate) struct StagedUploadRegistry {
     pending: HashMap<String, PendingUpload>,
+    pending_total_bytes: usize,
     pending_ttl: Duration,
     ready_order: VecDeque<String>,
     ready: HashMap<String, StagedEntry>,
@@ -38,6 +49,7 @@ impl Default for StagedUploadRegistry {
     fn default() -> Self {
         Self {
             pending: HashMap::new(),
+            pending_total_bytes: 0,
             pending_ttl: PENDING_UPLOAD_TTL,
             ready_order: VecDeque::new(),
             ready: HashMap::new(),
@@ -50,15 +62,98 @@ impl StagedUploadRegistry {
         self.pending_ttl = ttl;
     }
 
-    fn expire_stale_pending(&mut self, now: Instant) {
-        let ttl = self.pending_ttl;
-        self.pending
-            .retain(|_, upload| now.saturating_duration_since(upload.updated_at) < ttl);
+    pub(crate) fn counts(&self) -> (usize, usize) {
+        (self.pending.len(), self.ready.len())
     }
 
+    pub(crate) fn expire_stale(&mut self, now: Instant) {
+        let ttl = self.pending_ttl;
+        let expired_pending: Vec<String> = self
+            .pending
+            .iter()
+            .filter(|(_, upload)| now.saturating_duration_since(upload.updated_at) >= ttl)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in expired_pending {
+            self.remove_pending(&id);
+        }
+        let ready_ttl = ttl.max(PENDING_UPLOAD_TTL);
+        let expired_ready: Vec<String> = self
+            .ready
+            .iter()
+            .filter(|(_, entry)| now.saturating_duration_since(entry.staged_at) >= ready_ttl)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in expired_ready {
+            self.remove_ready(&id);
+        }
+    }
+
+    pub(crate) fn forget_client(&mut self, client_id: &str) {
+        let pending_ids: Vec<String> = self
+            .pending
+            .iter()
+            .filter(|(_, up)| up.owner_client_id == client_id)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in pending_ids {
+            self.remove_pending(&id);
+        }
+        let ready_ids: Vec<String> = self
+            .ready
+            .iter()
+            .filter(|(_, entry)| entry.owner_client_id == client_id)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ready_ids {
+            self.remove_ready(&id);
+        }
+    }
+
+    pub(crate) fn clear_all(&mut self) {
+        self.pending.clear();
+        self.pending_total_bytes = 0;
+        self.ready_order.clear();
+        for (_, entry) in self.ready.drain() {
+            let _ = std::fs::remove_file(&entry.path);
+        }
+    }
+
+    fn remove_pending(&mut self, upload_id: &str) -> Option<PendingUpload> {
+        let removed = self.pending.remove(upload_id)?;
+        self.pending_total_bytes = self.pending_total_bytes.saturating_sub(removed.total_bytes);
+        Some(removed)
+    }
+
+    fn remove_ready(&mut self, upload_id: &str) -> Option<StagedEntry> {
+        let removed = self.ready.remove(upload_id)?;
+        self.ready_order.retain(|queued| queued != upload_id);
+        let _ = std::fs::remove_file(&removed.path);
+        Some(removed)
+    }
+
+    fn evict_oldest_pending_except(&mut self, keep_id: &str) -> bool {
+        let Some(oldest_id) = self
+            .pending
+            .iter()
+            .filter(|(k, _)| k.as_str() != keep_id)
+            .min_by_key(|(_, p)| p.updated_at)
+            .map(|(k, _)| k.clone())
+        else {
+            return false;
+        };
+        self.remove_pending(&oldest_id);
+        true
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "protocol chunk staging parameters"
+    )]
     pub(crate) fn stage_chunk(
         &mut self,
         root: &Path,
+        client_id: &str,
         upload_id: String,
         chunk_index: u32,
         total_chunks: u32,
@@ -66,7 +161,7 @@ impl StagedUploadRegistry {
         data: Vec<u8>,
     ) -> Result<bool, HostRpcError> {
         let now = Instant::now();
-        self.expire_stale_pending(now);
+        self.expire_stale(now);
         if !valid_upload_id(&upload_id) {
             return Err(HostRpcError::InvalidRequest {
                 message: "invalid upload_id".into(),
@@ -78,20 +173,55 @@ impl StagedUploadRegistry {
             });
         }
         let media_type = parse_image_media_type(media_type_str)?;
-        if !self.pending.contains_key(&upload_id)
-            && self.pending.len() >= MAX_PENDING_UPLOADS
-            && let Some(oldest_id) = self
-                .pending
-                .iter()
-                .min_by_key(|(_, p)| p.updated_at)
-                .map(|(k, _)| k.clone())
-        {
-            self.pending.remove(&oldest_id);
+        if data.len() > MAX_UPLOAD_TOTAL_BYTES {
+            self.remove_pending(&upload_id);
+            return Err(HostRpcError::CapacityExceeded {
+                message: "attachment exceeds 4 MiB upload limit".into(),
+            });
         }
+        if total_chunks > 1 && data.len() > REMOTE_STAGE_CHUNK_BYTES {
+            self.remove_pending(&upload_id);
+            return Err(HostRpcError::CapacityExceeded {
+                message: "attachment chunk exceeds 512 KiB batch chunk limit".into(),
+            });
+        }
+        if let Some(existing) = self.ready.get(&upload_id)
+            && existing.owner_client_id != client_id
+        {
+            return Err(HostRpcError::PermissionDenied {
+                message: format!("staged attachment '{upload_id}' belongs to another client"),
+            });
+        }
+        if let Some(existing) = self.pending.get(&upload_id)
+            && existing.owner_client_id != client_id
+        {
+            return Err(HostRpcError::PermissionDenied {
+                message: format!("pending attachment '{upload_id}' belongs to another client"),
+            });
+        }
+
+        if !self.pending.contains_key(&upload_id) && self.pending.len() >= MAX_PENDING_UPLOADS {
+            self.evict_oldest_pending_except(&upload_id);
+        }
+
+        let prev_chunk_len = self
+            .pending
+            .get(&upload_id)
+            .and_then(|e| e.chunks.get(chunk_index as usize))
+            .and_then(Option::as_ref)
+            .map_or(0, Vec::len);
+        let added_bytes = data.len().saturating_sub(prev_chunk_len);
+        while self.pending_total_bytes.saturating_add(added_bytes) > MAX_PENDING_TOTAL_BYTES {
+            if !self.evict_oldest_pending_except(&upload_id) {
+                break;
+            }
+        }
+
         let entry = self
             .pending
             .entry(upload_id.clone())
             .or_insert_with(|| PendingUpload {
+                owner_client_id: client_id.to_owned(),
                 media_type,
                 total_chunks,
                 chunks: vec![None; total_chunks as usize],
@@ -100,31 +230,36 @@ impl StagedUploadRegistry {
             });
         entry.updated_at = now;
         if entry.total_chunks != total_chunks || entry.media_type != media_type {
-            self.pending.remove(&upload_id);
+            self.remove_pending(&upload_id);
             return Err(HostRpcError::InvalidRequest {
                 message: "inconsistent attachment chunk metadata".into(),
             });
         }
         let idx = chunk_index as usize;
-        if let Some(prev) = &entry.chunks[idx] {
-            entry.total_bytes = entry.total_bytes.saturating_sub(prev.len());
-        }
-        let next_total = entry.total_bytes.saturating_add(data.len());
+        let old_len = entry.chunks[idx].as_ref().map_or(0, Vec::len);
+        let next_total = entry
+            .total_bytes
+            .saturating_sub(old_len)
+            .saturating_add(data.len());
         if next_total > MAX_UPLOAD_TOTAL_BYTES {
-            self.pending.remove(&upload_id);
+            self.remove_pending(&upload_id);
             return Err(HostRpcError::CapacityExceeded {
                 message: "attachment exceeds 4 MiB upload limit".into(),
             });
         }
+        let old_total = entry.total_bytes;
         entry.total_bytes = next_total;
         entry.chunks[idx] = Some(data);
+        self.pending_total_bytes = self
+            .pending_total_bytes
+            .saturating_sub(old_total)
+            .saturating_add(next_total);
 
         if entry.chunks.iter().any(Option::is_none) {
             return Ok(false);
         }
         let completed =
-            self.pending
-                .remove(&upload_id)
+            self.remove_pending(&upload_id)
                 .ok_or_else(|| HostRpcError::InvalidRequest {
                     message: "missing pending upload".into(),
                 })?;
@@ -155,12 +290,40 @@ impl StagedUploadRegistry {
         self.ready.insert(
             upload_id,
             StagedEntry {
+                owner_client_id: completed.owner_client_id,
                 media_type: completed.media_type,
                 bytes: assembled,
                 path,
+                staged_at: now,
             },
         );
         Ok(true)
+    }
+
+    /// Rejects cross-client access to any staged or pending upload ID with `PermissionDenied`.
+    pub(crate) fn verify_owner(
+        &mut self,
+        client_id: &str,
+        ids: &[String],
+    ) -> Result<(), HostRpcError> {
+        self.expire_stale(Instant::now());
+        for id in ids {
+            if let Some(entry) = self.ready.get(id)
+                && entry.owner_client_id != client_id
+            {
+                return Err(HostRpcError::PermissionDenied {
+                    message: format!("staged attachment '{id}' belongs to another client"),
+                });
+            }
+            if let Some(entry) = self.pending.get(id)
+                && entry.owner_client_id != client_id
+            {
+                return Err(HostRpcError::PermissionDenied {
+                    message: format!("pending attachment '{id}' belongs to another client"),
+                });
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn take_staged(

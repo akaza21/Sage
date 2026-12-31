@@ -1,4 +1,4 @@
-//! 2-phase CLI harness discovery, cache refresh, parallel pre-warming, and sign-in.
+//! 2-phase CLI harness discovery, cache refresh, and sign-in.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -44,6 +44,10 @@ pub struct VerifiedHarnessBinary {
 
 impl LocalHostEngine {
     pub fn rediscover_harnesses_blocking(&self) {
+        self.rediscover_harnesses_inner(false);
+    }
+
+    fn rediscover_harnesses_inner(&self, force_prewarm: bool) {
         let _lock = self.inner.harnesses.lock_rediscovery();
         let overrides = self.harness_binary_overrides();
         self.installed_programs_changed(&overrides);
@@ -84,7 +88,7 @@ impl LocalHostEngine {
         drop(_lock);
         self.reconcile_missing_delegation_bindings();
         self.emit(HostEvent::HarnessesUpdated);
-        self.spawn_prewarm_available_harnesses();
+        self.spawn_prewarm_available_harnesses_inner(self.preferred_harness_id(), force_prewarm);
         self.spawn_quota_probe_with_trigger(QuotaProbeTrigger::Background);
         self.spawn_update_check(updates);
     }
@@ -133,13 +137,13 @@ impl LocalHostEngine {
         if !self.installed_programs_changed(&self.harness_binary_overrides()) {
             let codex = self.inner.harnesses.binding_registry().codex_admission();
             if codex.model_catalog().recheck_signed_out() {
-                self.spawn_prewarm_available_harnesses();
+                self.spawn_prewarm_available_harnesses_inner(Some("codex".to_owned()), true);
             }
             return Vec::new();
         }
         let before = self.harness_definitions();
         self.inner.harness_version_cache.clear();
-        self.rediscover_harnesses_blocking();
+        self.rediscover_harnesses_inner(true);
         self.harness_definitions()
             .into_iter()
             .filter_map(|now| {
@@ -187,7 +191,8 @@ impl LocalHostEngine {
             let _guard = ResetGuard(Arc::clone(&engine.inner));
             engine.inner.harness_version_cache.clear();
             engine.inner.harnesses.invalidate_probe_caches();
-            engine.rediscover_harnesses_blocking();
+            engine.inner.acp.invalidate_quota_probe_cache(None);
+            engine.rediscover_harnesses_inner(true);
             engine.emit(HostEvent::HarnessRefreshFinished { error: None });
         });
         if !spawned {
@@ -198,44 +203,6 @@ impl LocalHostEngine {
                 error: Some("Couldn't start harness refresh.".into()),
             });
         }
-    }
-
-    pub fn spawn_prewarm_available_harnesses(&self) {
-        let ids: Vec<String> = self
-            .inner
-            .harnesses
-            .available_harness_ids()
-            .into_iter()
-            .filter(|hid| {
-                !sage_acp_core::known_harness_spec(hid)
-                    .is_some_and(|spec| spec.usage_probe_on_demand_only)
-            })
-            .collect();
-        if ids.is_empty() {
-            return;
-        }
-        self.on_thread("sage-harness-prewarm", move |engine| {
-            std::thread::scope(|scope| {
-                for hid in ids {
-                    let engine = engine.clone();
-                    scope.spawn(move || {
-                        let models = engine.models_for_harness(&hid);
-                        if !models.is_empty() {
-                            let now = sage_core::time::now_millis();
-                            let _ = engine
-                                .settings()
-                                .remember_harness_models(&hid, &models, now);
-                            engine.emit(HostEvent::HarnessModelsReady {
-                                harness_id: hid.clone(),
-                                models,
-                            });
-                        }
-                        engine.record_probed_commands(&hid);
-                        engine.emit(HostEvent::CommandsChanged);
-                    });
-                }
-            });
-        });
     }
 
     pub fn start_harness_sign_in(&self, harness_id: &str) -> AppResult<HarnessSignInAction> {
@@ -257,6 +224,13 @@ impl LocalHostEngine {
                 &method.id,
             ) {
                 Ok(StandardAcpAuthOutcome::Authenticated) => {
+                    self.inner
+                        .harnesses
+                        .binding_registry()
+                        .note_auth_changed(harness_id);
+                    self.inner
+                        .acp
+                        .invalidate_quota_probe_cache(Some(harness_id));
                     self.harness_signed_in(harness_id);
                     return Ok(HarnessSignInAction::Authenticated);
                 }

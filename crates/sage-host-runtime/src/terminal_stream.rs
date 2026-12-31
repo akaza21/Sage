@@ -1,8 +1,10 @@
-//! PTY output pump, terminal CWD containment, and error mapping.
+//! PTY output pump, credit wait without lost wakeups, exited-shell teardown (`#1418`, `#1438`),
+//! terminal CWD containment, and error mapping.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
 
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
 use sage_host_protocol::event::HostEvent;
@@ -19,7 +21,7 @@ use tokio::sync::{Notify, broadcast};
 
 use crate::engine_state_types::{STREAM_CHUNK_BYTES, TerminalStreamEvent};
 use crate::local_engine::LocalHostEngine;
-use crate::pty_manager::PtyReplayRing;
+use crate::pty_manager::{PtyFlowStats, PtyReplayRing};
 
 pub(crate) const HOME_TERMINAL_PROJECT_ID: &str = "__home__";
 const HOME_TERMINAL_ROOT_ID: &str = "sage-home-root";
@@ -74,53 +76,97 @@ impl TerminalAuthority for HostTerminalAuthority {
     }
 }
 
-#[expect(clippy::too_many_arguments, reason = "internal PTY stream pump wiring")]
-pub(crate) fn spawn_pty_pump(
-    engine: Arc<LocalHostEngine>,
-    numeric_id: u64,
-    scope: TerminalScope,
-    handle: TerminalHandle,
-    authority: Arc<dyn TerminalAuthority + Send + Sync>,
-    credit: Arc<AtomicU64>,
-    credit_notify: Arc<Notify>,
-    closed: Arc<AtomicBool>,
-    stream_tx: broadcast::Sender<TerminalStreamEvent>,
-    replay: Arc<Mutex<PtyReplayRing>>,
-) {
+async fn wait_for_credit_or_close(
+    credit: &AtomicU64,
+    credit_notify: &Notify,
+    closed: &AtomicBool,
+    flow_stats: &PtyFlowStats,
+) -> Option<u64> {
+    let mut starved_since: Option<Instant> = None;
+    loop {
+        if closed.load(Ordering::Acquire) {
+            return None;
+        }
+        let avail = credit.load(Ordering::Acquire);
+        if avail > 0 {
+            if let Some(since) = starved_since {
+                flow_stats.record_starvation(since.elapsed());
+            }
+            return Some(avail);
+        }
+        if starved_since.is_none() {
+            starved_since = Some(Instant::now());
+            flow_stats.starvation_events.fetch_add(1, Ordering::Relaxed);
+        }
+        // Register the waiter BEFORE re-checking `closed` and `credit` so concurrent
+        // `add_credit` / `close_and_release_buffers` notifications cannot be lost (#1418).
+        let notified = credit_notify.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if closed.load(Ordering::Acquire) {
+            return None;
+        }
+        if credit.load(Ordering::Acquire) > 0 {
+            continue;
+        }
+        notified.await;
+    }
+}
+
+pub(crate) struct PtyPumpSpec {
+    pub(crate) numeric_id: u64,
+    pub(crate) scope: TerminalScope,
+    pub(crate) handle: TerminalHandle,
+    pub(crate) authority: Arc<dyn TerminalAuthority + Send + Sync>,
+    pub(crate) credit: Arc<AtomicU64>,
+    pub(crate) credit_notify: Arc<Notify>,
+    pub(crate) closed: Arc<AtomicBool>,
+    pub(crate) stream_tx: broadcast::Sender<TerminalStreamEvent>,
+    pub(crate) replay: Arc<Mutex<PtyReplayRing>>,
+    pub(crate) flow_stats: Arc<PtyFlowStats>,
+}
+
+pub(crate) fn spawn_pty_pump(engine: Arc<LocalHostEngine>, spec: PtyPumpSpec) {
     engine.tokio_handle().spawn(async move {
         let mut cursor = 0_u64;
         let mut stream_seq = 0_u64;
-        loop {
-            if closed.load(Ordering::Acquire) {
-                break;
-            }
-            while credit.load(Ordering::Acquire) == 0 {
-                if closed.load(Ordering::Acquire) {
-                    return;
-                }
-                credit_notify.notified().await;
+        let mut exited_naturally = false;
+        'pump: loop {
+            if wait_for_credit_or_close(
+                &spec.credit,
+                &spec.credit_notify,
+                &spec.closed,
+                &spec.flow_stats,
+            )
+            .await
+            .is_none()
+            {
+                break 'pump;
             }
             match engine
                 .terminals()
-                .read_output(authority.as_ref(), &scope, handle, cursor, true)
+                .read_output(
+                    spec.authority.as_ref(),
+                    &spec.scope,
+                    spec.handle,
+                    cursor,
+                    true,
+                )
                 .await
             {
                 Ok(page) => {
                     cursor = page.next_cursor;
                     let mut offset = 0usize;
                     while offset < page.bytes.len() {
-                        if closed.load(Ordering::Acquire) {
-                            return;
-                        }
-                        let avail = loop {
-                            let c = credit.load(Ordering::Acquire);
-                            if c > 0 {
-                                break c;
-                            }
-                            if closed.load(Ordering::Acquire) {
-                                return;
-                            }
-                            credit_notify.notified().await;
+                        let Some(avail) = wait_for_credit_or_close(
+                            &spec.credit,
+                            &spec.credit_notify,
+                            &spec.closed,
+                            &spec.flow_stats,
+                        )
+                        .await
+                        else {
+                            break 'pump;
                         };
                         let take = (page.bytes.len() - offset)
                             .min(STREAM_CHUNK_BYTES)
@@ -128,31 +174,62 @@ pub(crate) fn spawn_pty_pump(
                         if take == 0 {
                             continue;
                         }
-                        credit.fetch_sub(take as u64, Ordering::AcqRel);
+                        spec.credit.fetch_sub(take as u64, Ordering::AcqRel);
+                        spec.flow_stats
+                            .bytes_sent
+                            .fetch_add(take as u64, Ordering::Relaxed);
                         stream_seq += 1;
                         let chunk = page.bytes[offset..offset + take].to_vec();
-                        replay
+                        spec.replay
                             .lock()
                             .unwrap_or_else(PoisonError::into_inner)
                             .push(stream_seq, chunk.clone());
-                        let _ = stream_tx.send(TerminalStreamEvent::Data { stream_seq, chunk });
+                        let _ = spec
+                            .stream_tx
+                            .send(TerminalStreamEvent::Data { stream_seq, chunk });
                         offset += take;
                     }
                     if page.exited {
-                        break;
+                        exited_naturally = true;
+                        break 'pump;
                     }
                 }
-                Err(_) => break,
+                Err(_) => break 'pump,
             }
         }
-        engine
+
+        // Immediately release exited/ended remote shell & replay buffers (#1418, #1438).
+        let removed = engine
             .terminal_streams()
             .sessions
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .remove(&numeric_id);
-        let _ = stream_tx.send(TerminalStreamEvent::Ended);
-        engine.emit(HostEvent::TerminalEnded { handle: numeric_id });
+            .remove(&spec.numeric_id);
+        if let Some(entry) = removed {
+            entry.close_and_release_buffers();
+        } else {
+            spec.replay
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clear_and_shrink();
+        }
+        let released = if exited_naturally {
+            engine
+                .acp()
+                .release_exited_terminal(&spec.scope, spec.handle)
+                .unwrap_or(false)
+        } else {
+            false
+        };
+        if !released {
+            let _ = engine
+                .terminals()
+                .terminate_session(&spec.scope, spec.handle);
+        }
+        let _ = spec.stream_tx.send(TerminalStreamEvent::Ended);
+        engine.emit(HostEvent::TerminalEnded {
+            handle: spec.numeric_id,
+        });
     });
 }
 

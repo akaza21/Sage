@@ -1,6 +1,7 @@
-//! Bounded coalescing queue for provider quota probes.
+//! Bounded coalescing queue for provider quota probes (`#1436`).
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use sage_acp_service::QuotaProbeTrigger;
 use sage_db::provider_usage::{ProviderUsageSummary, SpendWindowTotals};
@@ -70,6 +71,14 @@ impl LocalHostEngine {
         self.inner.acp.cached_provider_quotas().ok()
     }
 
+    pub fn set_quota_probe_freshness_ttl(&self, ttl: Duration) {
+        self.inner.acp.set_quota_probe_freshness_ttl(ttl);
+    }
+
+    pub fn invalidate_quota_probe_cache(&self, harness_id: Option<&str>) {
+        self.inner.acp.invalidate_quota_probe_cache(harness_id);
+    }
+
     pub fn spawn_quota_probe(&self) {
         self.spawn_quota_probe_with_trigger(QuotaProbeTrigger::ManualRefresh);
     }
@@ -122,8 +131,22 @@ impl LocalHostEngine {
                 let mut guard = guard;
                 let mut current = initial;
                 loop {
-                    for h in engine.harness_definitions() {
-                        engine.record_probed_commands(&h.id);
+                    // Only record probed commands for targeted/manual probes instead of
+                    // re-probing every harness unconditionally on each background tick (#1436).
+                    let mut commands_changed = false;
+                    match &current {
+                        QuotaProbeTrigger::OnDemand { harness_id } => {
+                            commands_changed |= engine.record_probed_commands_changed(harness_id);
+                        }
+                        QuotaProbeTrigger::ManualRefresh => {
+                            for hid in engine.inner.harnesses.available_harness_ids() {
+                                commands_changed |= engine.record_probed_commands_changed(&hid);
+                            }
+                        }
+                        QuotaProbeTrigger::Background => {}
+                    }
+                    if commands_changed {
+                        engine.emit(HostEvent::CommandsChanged);
                     }
                     let is_manual = matches!(current, QuotaProbeTrigger::ManualRefresh);
                     let probe_res = engine
@@ -178,9 +201,12 @@ impl LocalHostEngine {
     }
 
     pub fn record_probed_commands(&self, harness_id: &str) {
-        let _ = self
-            .inner
+        let _ = self.record_probed_commands_changed(harness_id);
+    }
+
+    pub(crate) fn record_probed_commands_changed(&self, harness_id: &str) -> bool {
+        self.inner
             .harnesses
-            .record_probed_commands(self.settings(), harness_id);
+            .record_probed_commands(self.settings(), harness_id)
     }
 }
