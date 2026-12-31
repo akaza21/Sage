@@ -7,7 +7,7 @@ use gpui::{
     AnyElement, App, Corners, Entity, FontWeight, Hsla, SharedString, Window, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::chart::{BarChart, LineChart, PieChart};
+use gpui_component::chart::{BarChart, PieChart};
 use gpui_component::{Sizable as _, h_flex, v_flex};
 use sage_core::widget_spec::{BarMode, ChartSeries};
 
@@ -18,7 +18,7 @@ use crate::theme::{SagePalette, ui_px};
 use crate::ui::{Labeled as _, words};
 use crate::widgets::export::export_chart_png;
 use crate::widgets::grouped_bar::{GroupedBarPlot, MultiBarGroup, widget_palette_color};
-use crate::widgets::line_area::{MultiLineAreaPlot, align_series_rows};
+use crate::widgets::line_area::{MultiLineAreaPlot, align_series_rows_ordered};
 
 const MAX_SERIES: usize = 4;
 
@@ -199,7 +199,7 @@ pub(super) fn render_csv_chart_view(
             .into_any_element();
     }
 
-    let plot = build_csv_plot(id, kind, &series_data, p);
+    let plot = build_csv_plot(id, kind, &series_data, &chart_data.labels, p);
     let (export_series, export_title, state) =
         (series_data.clone(), file.title.clone(), file.state.clone());
     let png_btn = Button::new(SharedString::from(format!("{id}-csv-chart-png")))
@@ -285,6 +285,7 @@ fn build_csv_plot(
     id: &str,
     kind: CsvChartKind,
     series: &[(ChartSeries, Hsla)],
+    ordered_labels: &[String],
     p: SagePalette,
 ) -> AnyElement {
     match (kind, series) {
@@ -304,7 +305,7 @@ fn build_csv_plot(
         }
         (CsvChartKind::Bar, multi) => {
             let refs: Vec<&ChartSeries> = multi.iter().map(|(s, _)| s).collect();
-            let groups = align_series_rows(&refs)
+            let groups = align_series_rows_ordered(&refs, ordered_labels)
                 .into_iter()
                 .map(|(label, values)| MultiBarGroup {
                     label: label.into(),
@@ -320,24 +321,12 @@ fn build_csv_plot(
             )
             .into_any_element()
         }
-        (CsvChartKind::Line, [(first, color)]) => LineChart::new(first.data.clone())
-            .id(SharedString::from(format!("{id}-csv-line")))
-            .x(|pt| pt.label.clone())
-            .y(|pt| pt.value)
-            .stroke(*color)
-            .name(first.name.clone())
-            .natural()
-            .dot()
-            .y_axis(true)
-            .grid(true)
-            .appear(false)
-            .into_any_element(),
         (CsvChartKind::Line | CsvChartKind::Area, multi) => {
             let refs: Vec<&ChartSeries> = multi.iter().map(|(s, _)| s).collect();
             let shade = if p.is_dark { 0.24 } else { 0.18 };
             MultiLineAreaPlot::new(
                 SharedString::from(format!("{id}-csv-area")),
-                align_series_rows(&refs),
+                align_series_rows_ordered(&refs, ordered_labels),
                 multi.iter().map(|(s, _)| s.name.clone().into()).collect(),
                 multi.iter().map(|(_, c)| *c).collect(),
                 kind == CsvChartKind::Area,

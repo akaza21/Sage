@@ -9,8 +9,8 @@ use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::state::WorkbenchState;
 use sage_gpui::theme::SagePalette;
 use sage_gpui::widgets::{
-    align_series_rows, build_chart_svg, parse_cell_num, render_streaming_widget_artifact,
-    render_widget_artifact, supports_png_export,
+    align_series_rows, build_chart_svg, line_area_domain, parse_cell_num,
+    render_streaming_widget_artifact, render_widget_artifact, supports_png_export,
 };
 use sage_test_support::TestTempDir;
 use serde_json::json;
@@ -367,6 +367,59 @@ fn widget_v2_renders_all_seven_charts_virtual_table_reactive_filters_and_streami
         align_series_rows(&[&dup]),
         vec![("Mon".into(), vec![Some(15.0)])]
     );
+    let late_a = ChartSeries {
+        name: "A".into(),
+        data: vec![pt("Mar", 30.0), pt("Apr", 40.0)],
+        tone: None,
+        group: None,
+        optional: None,
+    };
+    let full_b = ChartSeries {
+        name: "B".into(),
+        data: vec![
+            pt("Jan", 10.0),
+            pt("Feb", 20.0),
+            pt("Mar", 35.0),
+            pt("Apr", 45.0),
+        ],
+        tone: None,
+        group: None,
+        optional: None,
+    };
+    assert_eq!(
+        align_series_rows(&[&late_a, &full_b])
+            .iter()
+            .map(|(l, _)| l.as_str())
+            .collect::<Vec<_>>(),
+        ["Jan", "Feb", "Mar", "Apr"]
+    );
+    let neg_area = vec![
+        ("Q1".into(), vec![Some(-45.0)]),
+        ("Q2".into(), vec![Some(-40.0)]),
+    ];
+    assert_eq!(line_area_domain(&neg_area, true), (-45.0, 0.0));
+    let svg_gap = build_chart_svg(
+        ChartKind::Line,
+        BarMode::Grouped,
+        0.0,
+        "Gap",
+        &[(s_a.clone(), p.accent), (s_b.clone(), p.success)],
+        p,
+    );
+    let mar_x = svg_gap.find(">Mar<").unwrap();
+    let apr_x = svg_gap.find(">Apr<").unwrap();
+    assert!(mar_x < apr_x, "SVG labels must stay Jan, Feb, Mar, Apr");
+    assert_eq!(svg_gap.matches("<polyline ").count(), 2);
+    assert_eq!(svg_gap.matches("<circle ").count(), 7);
+    let svg_sum = build_chart_svg(
+        ChartKind::Bar,
+        BarMode::Grouped,
+        0.0,
+        "Sum",
+        &[(dup.clone(), p.accent)],
+        p,
+    );
+    assert!(svg_sum.contains(">15<"), "SVG bar must sum Mon 10 + 5 = 15");
     for (raw, want) in [
         ("5m", None),
         ("5M", Some(5_000_000.0)),

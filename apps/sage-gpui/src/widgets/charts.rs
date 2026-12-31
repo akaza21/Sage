@@ -1,6 +1,6 @@
 use gpui::{AnyElement, Corners, Div, FontWeight, Hsla, SharedString, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::chart::{BarChart, LineChart, PieChart};
+use gpui_component::chart::{BarChart, PieChart};
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 use sage_core::widget_spec::{
     BarMode, ChartKind, ChartPoint, ChartSeries, DEFAULT_CHART_HEIGHT_PX, WidgetTone,
@@ -47,7 +47,6 @@ impl Painter<'_> {
             (_, []) => return empty("No data points to display."),
             (ChartKind::Bar, [(series, color)]) => (self.single_bars(series, *color, &key), legend),
             (ChartKind::Bar, _) => (self.multi_bars(&filled, cfg.bar_mode, &key), legend),
-            (ChartKind::Line, [(series, color)]) => (line(series, *color, &key), legend),
             (ChartKind::Line | ChartKind::Area, _) => (
                 self.areas(cfg.kind == ChartKind::Area, &filled, &key),
                 legend,
@@ -273,21 +272,6 @@ impl Painter<'_> {
             )
             .into_any_element()
     }
-}
-
-fn line(series: &ChartSeries, color: Hsla, key: &str) -> AnyElement {
-    LineChart::new(series.data.clone())
-        .id(SharedString::from(format!("widget-line-{key}")))
-        .x(|point| point.label.clone())
-        .y(|point| point.value)
-        .stroke(color)
-        .name(series.name.clone())
-        .natural()
-        .dot()
-        .y_axis(true)
-        .grid(true)
-        .appear(false)
-        .into_any_element()
 }
 
 fn swatch(color: Hsla) -> Div {

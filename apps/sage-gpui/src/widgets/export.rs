@@ -1,12 +1,12 @@
 //! Pure-Rust CSV and HiDPI PNG export for Tier 1 widget tables and native charts (0 MB Chromium).
 
-use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use gpui::{App, AppContext as _, Entity, Hsla, Window};
 use sage_core::widget_spec::{BarMode, ChartKind, ChartSeries};
 
 use super::grouped_bar::widget_palette_color;
+use super::line_area::{align_series_rows, contiguous_runs};
 use super::state::format_compact_number;
 use crate::mermaid::export::{export_raw_bytes, sanitize_filename_stem};
 use crate::mermaid::rasterize_diagram_for_export;
@@ -246,36 +246,22 @@ fn paint_pie_svg(
 fn cartesian_domain(
     kind: ChartKind,
     bar_mode: BarMode,
-    labels: &[String],
-    series: &[(ChartSeries, Hsla)],
+    aligned: &[(String, Vec<Option<f64>>)],
+    series_len: usize,
 ) -> (f64, f64) {
     let (mut lo, mut hi) = (0.0_f64, 0.0_f64);
-    if kind == ChartKind::Bar && bar_mode == BarMode::Stacked && series.len() > 1 {
-        for lbl in labels {
-            let (mut pos, mut neg) = (0.0_f64, 0.0_f64);
-            for (s, _) in series {
-                for pt in s
-                    .data
-                    .iter()
-                    .filter(|p| &p.label == lbl && p.value.is_finite())
-                {
-                    if pt.value >= 0.0 {
-                        pos += pt.value;
-                    } else {
-                        neg += pt.value;
-                    }
-                }
-            }
+    if kind == ChartKind::Bar && bar_mode == BarMode::Stacked && series_len > 1 {
+        for (_, vals) in aligned {
+            let pos: f64 = vals.iter().copied().flatten().filter(|&v| v >= 0.0).sum();
+            let neg: f64 = vals.iter().copied().flatten().filter(|&v| v < 0.0).sum();
             lo = lo.min(neg);
             hi = hi.max(pos);
         }
     } else {
-        for (s, _) in series {
-            for pt in &s.data {
-                if pt.value.is_finite() {
-                    lo = lo.min(pt.value);
-                    hi = hi.max(pt.value);
-                }
+        for (_, vals) in aligned {
+            for &v in vals.iter().flatten() {
+                lo = lo.min(v);
+                hi = hi.max(v);
             }
         }
     }
@@ -293,20 +279,12 @@ fn paint_cartesian_svg(
     (px0, py0, pw, ph): (f32, f32, f32, f32),
     (muted, grid): (&str, &str),
 ) {
-    let mut labels: Vec<String> = Vec::new();
-    let mut label_idx: HashMap<&str, usize> = HashMap::new();
-    for (s, _) in series {
-        for pt in &s.data {
-            if !label_idx.contains_key(pt.label.as_str()) {
-                label_idx.insert(pt.label.as_str(), labels.len());
-                labels.push(pt.label.clone());
-            }
-        }
-    }
-    if labels.is_empty() {
+    let refs: Vec<&ChartSeries> = series.iter().map(|(s, _)| s).collect();
+    let aligned = align_series_rows(&refs);
+    if aligned.is_empty() {
         return;
     }
-    let (lo, hi) = cartesian_domain(kind, bar_mode, &labels, series);
+    let (lo, hi) = cartesian_domain(kind, bar_mode, &aligned, series.len());
     let map_y = |v: f64| py0 + ph - ((v - lo) / (hi - lo)) as f32 * ph;
     let zero_y = map_y(0.0);
     for i in 0..=4 {
@@ -332,9 +310,9 @@ fn paint_cartesian_svg(
             px0 + pw
         );
     }
-    let step = pw / labels.len() as f32;
-    for (i, lbl) in labels.iter().enumerate() {
-        if i.is_multiple_of((labels.len() / 8).max(1)) {
+    let step = pw / aligned.len() as f32;
+    for (i, (lbl, _)) in aligned.iter().enumerate() {
+        if i.is_multiple_of((aligned.len() / 8).max(1)) {
             let lx = px0 + i as f32 * step + step * 0.5;
             let _ = write!(
                 svg,
@@ -346,17 +324,12 @@ fn paint_cartesian_svg(
     }
     if kind == ChartKind::Bar {
         let sn = series.len().max(1);
-        for (li, lbl) in labels.iter().enumerate() {
+        for (li, (_, vals)) in aligned.iter().enumerate() {
             let (mut pos_acc, mut neg_acc) = (0.0_f64, 0.0_f64);
             let band_w = (step * 0.72).max(6.0);
             let gx = px0 + li as f32 * step + (step - band_w) * 0.5;
-            for (si, (s, color)) in series.iter().enumerate() {
-                let Some(val) = s
-                    .data
-                    .iter()
-                    .find(|p| &p.label == lbl && p.value.is_finite())
-                    .map(|p| p.value)
-                else {
+            for (si, (_, color)) in series.iter().enumerate() {
+                let Some(val) = vals.get(si).copied().flatten() else {
                     continue;
                 };
                 let (bx, y0, y1, bw) = if bar_mode == BarMode::Stacked && sn > 1 {
@@ -382,37 +355,43 @@ fn paint_cartesian_svg(
             }
         }
     } else {
-        for (s, color) in series {
+        for (si, (_, color)) in series.iter().enumerate() {
             let hex = hsla_hex(*color);
-            let mut coords: Vec<(usize, f32, f32)> = s
-                .data
+            let indexed: Vec<(usize, Option<f64>)> = aligned
                 .iter()
-                .filter(|pt| pt.value.is_finite())
-                .filter_map(|pt| {
-                    let &i = label_idx.get(pt.label.as_str())?;
-                    Some((i, px0 + i as f32 * step + step * 0.5, map_y(pt.value)))
-                })
+                .enumerate()
+                .map(|(i, (_, vals))| (i, vals.get(si).copied().flatten()))
                 .collect();
-            coords.sort_by_key(|(i, _, _)| *i);
-            if coords.is_empty() {
-                continue;
+            for run in contiguous_runs(&indexed) {
+                let coords: Vec<(f32, f32)> = run
+                    .into_iter()
+                    .map(|(i, v)| (px0 + i as f32 * step + step * 0.5, map_y(v)))
+                    .collect();
+                if coords.len() >= 2 {
+                    let pts = coords
+                        .iter()
+                        .map(|(x, y)| format!("{x:.1},{y:.1}"))
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    if kind == ChartKind::Area {
+                        let (x0, x1) = (coords[0].0, coords[coords.len() - 1].0);
+                        let _ = write!(
+                            svg,
+                            r#"<polygon fill="{hex}" fill-opacity="0.22" points="{x0:.1},{zero_y:.1} {pts} {x1:.1},{zero_y:.1}"/>"#
+                        );
+                    }
+                    let _ = write!(
+                        svg,
+                        r#"<polyline fill="none" stroke="{hex}" stroke-width="2.5" points="{pts}"/>"#
+                    );
+                }
+                for (x, y) in coords {
+                    let _ = write!(
+                        svg,
+                        r#"<circle cx="{x:.1}" cy="{y:.1}" r="3" fill="{hex}"/>"#
+                    );
+                }
             }
-            let pts = coords
-                .iter()
-                .map(|(_, x, y)| format!("{x:.1},{y:.1}"))
-                .collect::<Vec<_>>()
-                .join(" ");
-            if kind == ChartKind::Area && coords.len() >= 2 {
-                let (x0, x1) = (coords[0].1, coords[coords.len() - 1].1);
-                let _ = write!(
-                    svg,
-                    r#"<polygon fill="{hex}" fill-opacity="0.22" points="{x0:.1},{zero_y:.1} {pts} {x1:.1},{zero_y:.1}"/>"#
-                );
-            }
-            let _ = write!(
-                svg,
-                r#"<polyline fill="none" stroke="{hex}" stroke-width="2.5" points="{pts}"/>"#
-            );
         }
     }
 }

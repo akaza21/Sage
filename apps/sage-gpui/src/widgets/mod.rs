@@ -18,7 +18,7 @@ use gpui_component::{IconName, h_flex, v_flex};
 use sage_core::widget_spec::{WidgetNode, WidgetSpec, WidgetSpecError};
 
 pub use self::export::{build_chart_svg, supports_png_export};
-pub use self::line_area::align_series_rows;
+pub use self::line_area::{align_series_rows, align_series_rows_ordered, line_area_domain};
 use self::nodes::Painter;
 use self::state::WidgetLocalState;
 pub use self::state::parse_cell_num;

@@ -21,37 +21,117 @@ const VALUE_TICKS: usize = 5;
 const MIN_VALUE_GAP: f32 = 34.0;
 
 pub fn align_series_rows(series: &[&ChartSeries]) -> Vec<(String, Vec<Option<f64>>)> {
+    align_series_rows_ordered(series, &[])
+}
+
+pub fn align_series_rows_ordered(
+    series: &[&ChartSeries],
+    ordered_labels: &[String],
+) -> Vec<(String, Vec<Option<f64>>)> {
+    let count = series.len();
     let mut rows: Vec<(String, Vec<Option<f64>>)> = Vec::new();
     let mut places: HashMap<String, usize> = HashMap::new();
-    let count = series.len();
+    for lbl in ordered_labels {
+        if !places.contains_key(lbl) {
+            places.insert(lbl.clone(), rows.len());
+            rows.push((lbl.clone(), vec![None; count]));
+        }
+    }
+    let shift_insert = |rows: &mut Vec<(String, Vec<Option<f64>>)>,
+                        places: &mut HashMap<String, usize>,
+                        at: usize,
+                        items: &[(&str, f64)],
+                        col: usize| {
+        let delta = items.len();
+        for v in places.values_mut() {
+            if *v >= at {
+                *v += delta;
+            }
+        }
+        for (offset, &(lbl, val)) in items.iter().enumerate() {
+            let mut vals = vec![None; count];
+            vals[col] = Some(val);
+            rows.insert(at + offset, (lbl.to_owned(), vals));
+            places.insert(lbl.to_owned(), at + offset);
+        }
+    };
     for (col, s) in series.iter().enumerate() {
         let mut prev_pos: Option<usize> = None;
+        let mut leading: Vec<(&str, f64)> = Vec::new();
         for pt in &s.data {
             if !pt.value.is_finite() {
                 continue;
             }
-            let pos = if let Some(&existing) = places.get(&pt.label) {
-                existing
-            } else {
-                let insert_at = match prev_pos {
-                    Some(prev) => (prev + 1).min(rows.len()),
-                    None => rows.len(),
-                };
-                rows.insert(insert_at, (pt.label.clone(), vec![None; count]));
-                for v in places.values_mut() {
-                    if *v >= insert_at {
-                        *v += 1;
-                    }
+            if let Some(&existing) = places.get(&pt.label) {
+                let mut pos = existing;
+                if !leading.is_empty() {
+                    let count_in = leading.len();
+                    shift_insert(&mut rows, &mut places, pos, &leading, col);
+                    leading.clear();
+                    pos += count_in;
                 }
-                places.insert(pt.label.clone(), insert_at);
-                insert_at
-            };
-            let cell = &mut rows[pos].1[col];
-            *cell = Some(cell.unwrap_or(0.0) + pt.value);
-            prev_pos = Some(pos);
+                let cell = &mut rows[pos].1[col];
+                *cell = Some(cell.unwrap_or(0.0) + pt.value);
+                prev_pos = Some(pos);
+            } else if let Some(prev) = prev_pos {
+                let insert_at = (prev + 1).min(rows.len());
+                shift_insert(
+                    &mut rows,
+                    &mut places,
+                    insert_at,
+                    &[(pt.label.as_str(), pt.value)],
+                    col,
+                );
+                prev_pos = Some(insert_at);
+            } else if let Some(slot) = leading.iter_mut().find(|(lbl, _)| *lbl == pt.label) {
+                slot.1 += pt.value;
+            } else {
+                leading.push((pt.label.as_str(), pt.value));
+            }
+        }
+        if !leading.is_empty() {
+            let end = rows.len();
+            shift_insert(&mut rows, &mut places, end, &leading, col);
         }
     }
     rows
+}
+
+pub(crate) fn contiguous_runs(points: &[(usize, Option<f64>)]) -> Vec<Vec<(usize, f64)>> {
+    let mut runs: Vec<Vec<(usize, f64)>> = Vec::new();
+    let mut cur: Vec<(usize, f64)> = Vec::new();
+    for &(idx, val) in points {
+        match val {
+            Some(v) => cur.push((idx, v)),
+            None if !cur.is_empty() => runs.push(std::mem::take(&mut cur)),
+            None => {}
+        }
+    }
+    if !cur.is_empty() {
+        runs.push(cur);
+    }
+    runs
+}
+
+pub fn line_area_domain(rows: &[(String, Vec<Option<f64>>)], filled: bool) -> (f64, f64) {
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    for (_, vals) in rows {
+        for &v in vals.iter().flatten() {
+            lo = lo.min(v);
+            hi = hi.max(v);
+        }
+    }
+    if !lo.is_finite() || !hi.is_finite() {
+        return (0.0, 1.0);
+    }
+    if filled {
+        lo = lo.min(0.0);
+        hi = hi.max(0.0);
+    }
+    if (hi - lo).abs() < f64::EPSILON {
+        hi = lo + 1.0;
+    }
+    (lo, hi)
 }
 
 pub(crate) struct MultiLineAreaPlot {
@@ -62,6 +142,7 @@ pub(crate) struct MultiLineAreaPlot {
     filled: bool,
     fill_opacity: f32,
     y_gap: f32,
+    domain: (f64, f64),
 }
 
 impl MultiLineAreaPlot {
@@ -73,6 +154,7 @@ impl MultiLineAreaPlot {
         filled: bool,
         fill_opacity: f32,
     ) -> Self {
+        let domain = line_area_domain(&rows, filled);
         Self {
             id: id.into(),
             rows: rows
@@ -84,31 +166,12 @@ impl MultiLineAreaPlot {
             filled,
             fill_opacity,
             y_gap: MIN_VALUE_GAP,
+            domain,
         }
-    }
-
-    fn domain(&self) -> (f64, f64) {
-        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
-        for (_, vals) in &self.rows {
-            for &v in vals.iter().flatten() {
-                lo = lo.min(v);
-                hi = hi.max(v);
-            }
-        }
-        if !lo.is_finite() || !hi.is_finite() {
-            return (0.0, 1.0);
-        }
-        if self.filled {
-            lo = lo.min(0.0);
-        }
-        if (hi - lo).abs() < f64::EPSILON {
-            hi = lo + 1.0;
-        }
-        (lo, hi)
     }
 
     fn tick_labels(&self) -> Vec<SharedString> {
-        let (lo, hi) = self.domain();
+        let (lo, hi) = self.domain;
         (0..VALUE_TICKS)
             .map(|i| {
                 let v = hi - (hi - lo) * (i as f64 / (VALUE_TICKS - 1) as f64);
@@ -130,7 +193,7 @@ impl MultiLineAreaPlot {
         let x = ScaleBand::new(labels, [0.0, width])
             .padding_inner(0.1)
             .padding_outer(0.1);
-        let (lo, hi) = self.domain();
+        let (lo, hi) = self.domain;
         let y = ScaleLinear::new(vec![lo, hi], [height, TOP_PAD]);
         (x, y)
     }
@@ -197,37 +260,44 @@ impl Plot for MultiLineAreaPlot {
         let zero_y = y.tick(&0.0).unwrap_or(height);
         for si in 0..self.series_names.len() {
             let color = self.series_colors[si % self.series_colors.len()];
-            let pts: Vec<(f32, Option<f32>)> = self
+            let indexed: Vec<(usize, Option<f64>)> = self
                 .rows
                 .iter()
-                .filter_map(|(lbl, vals)| {
-                    let px_x = x.tick(lbl)? + half_band;
-                    let px_y = vals.get(si).copied().flatten().and_then(|v| y.tick(&v));
-                    Some((px_x, px_y))
-                })
+                .enumerate()
+                .map(|(i, (_, vals))| (i, vals.get(si).copied().flatten()))
                 .collect();
-            if self.filled {
-                Area::new()
-                    .data(pts.clone())
+            for run in contiguous_runs(&indexed) {
+                let pts: Vec<(f32, f32)> = run
+                    .into_iter()
+                    .filter_map(|(i, v)| {
+                        let px_x = x.tick(&self.rows[i].0)? + half_band;
+                        let px_y = y.tick(&v)?;
+                        Some((px_x, px_y))
+                    })
+                    .collect();
+                if self.filled && pts.len() >= 2 {
+                    Area::new()
+                        .data(pts.clone())
+                        .x(|(px_x, _)| Some(*px_x))
+                        .y0(zero_y)
+                        .y1(|(_, px_y)| Some(*px_y))
+                        .curve(Curve::Natural)
+                        .fill(color.opacity(self.fill_opacity))
+                        .stroke(transparent_black())
+                        .paint(&plot_bounds, window);
+                }
+                Line::new()
+                    .data(pts)
                     .x(|(px_x, _)| Some(*px_x))
-                    .y0(zero_y)
-                    .y1(|(_, px_y)| *px_y)
+                    .y(|(_, px_y)| Some(*px_y))
                     .curve(Curve::Natural)
-                    .fill(color.opacity(self.fill_opacity))
-                    .stroke(transparent_black())
+                    .stroke(color)
+                    .stroke_width(px(1.75))
+                    .dot()
+                    .dot_size(px(5.0))
+                    .dot_fill(color)
                     .paint(&plot_bounds, window);
             }
-            Line::new()
-                .data(pts)
-                .x(|(px_x, _)| Some(*px_x))
-                .y(|(_, px_y)| *px_y)
-                .curve(Curve::Natural)
-                .stroke(color)
-                .stroke_width(px(1.75))
-                .dot()
-                .dot_size(px(5.0))
-                .dot_fill(color)
-                .paint(&plot_bounds, window);
         }
 
         let stride = (self.rows.len() / 8).max(1);

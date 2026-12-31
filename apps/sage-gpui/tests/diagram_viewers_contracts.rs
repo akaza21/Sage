@@ -189,6 +189,27 @@ fn a_table_file_keeps_quoted_cells_and_sorts_numbers_as_numbers() {
         ),
         ("refund", -240.0, 1)
     );
+    let acc_sorted = sort_and_filter_rows(
+        &accounting,
+        "",
+        Some(CsvSort {
+            col: 2,
+            dir: SortDirection::Asc,
+        }),
+    );
+    assert_eq!(acc_sorted[..3], [1, 0, 2]);
+    let sparse_csv = parse_csv("month,a,b\nJan,,10\nFeb,20,30\nMar,40,50\n", None);
+    let sparse_chart = build_csv_chart_series(&sparse_csv, &[0, 1, 2], 0, &[1, 2]);
+    assert_eq!(sparse_chart.labels, ["Jan", "Feb", "Mar"]);
+    let sparse_refs: Vec<_> = sparse_chart.series.iter().collect();
+    assert_eq!(
+        sage_gpui::widgets::align_series_rows_ordered(&sparse_refs, &sparse_chart.labels),
+        vec![
+            ("Jan".into(), vec![None, Some(10.0)]),
+            ("Feb".into(), vec![Some(20.0), Some(30.0)]),
+            ("Mar".into(), vec![Some(40.0), Some(50.0)]),
+        ]
+    );
 
     let hit = render_mermaid(
         "flowchart LR\nFilterNode[認証] -->|再試行| CalcNode[処理]\nCalcNode -->|再試行| FilterNode",

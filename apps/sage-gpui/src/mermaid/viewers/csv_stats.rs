@@ -83,6 +83,7 @@ pub struct CsvNumericStats {
 #[derive(Debug, Clone, PartialEq)]
 pub struct CsvChartData {
     pub series: Vec<ChartSeries>,
+    pub labels: Vec<String>,
     pub total_rows: usize,
     pub sampled_rows: usize,
 }
@@ -243,6 +244,7 @@ pub fn build_csv_chart_series(
         .collect();
     CsvChartData {
         series,
+        labels,
         total_rows,
         sampled_rows: sampled.len(),
     }
