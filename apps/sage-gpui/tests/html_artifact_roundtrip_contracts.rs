@@ -238,8 +238,11 @@ fn leave_page(vcx: &mut VisualTestContext, state: &Entity<WorkbenchState>) {
     assert_eq!(EphemeralHtmlServer::live_count(), 0);
 }
 
+static CHROMIUM_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[gpui::test]
 fn a_live_html_artifact_works_and_keeps_its_comments_after_a_restart(cx: &mut TestAppContext) {
+    let _guard = CHROMIUM_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let saved = ProjectWithChat::new();
     save_artifact(&saved, "page", ArtifactKind::Html, PAGE);
     save_note(&saved, "late", "page", "Late KPI", "Selection · v1");
@@ -401,6 +404,7 @@ fn a_live_html_artifact_works_and_keeps_its_comments_after_a_restart(cx: &mut Te
 
 #[gpui::test]
 fn scrolled_html_pin_keeps_offset_and_independent_boxes(cx: &mut TestAppContext) {
+    let _guard = CHROMIUM_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let saved = ProjectWithChat::new();
     let tall = "<!doctype html><style>body{margin:0;height:2400px;background:#fff;color:#111}</style>\
 <div style='padding:20px'>Tall page</div>";
@@ -452,6 +456,7 @@ fn scrolled_html_pin_keeps_offset_and_independent_boxes(cx: &mut TestAppContext)
 
 #[gpui::test]
 fn live_html_revision_updates_in_place_across_streaming_write(cx: &mut TestAppContext) {
+    let _guard = CHROMIUM_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     use sage_acp_core::UnsavedArtifact;
     use sage_acp_service::{ArtifactChange, ArtifactsNotice};
     use sage_gpui::runtime::BackendEvent;
@@ -503,7 +508,13 @@ fn live_html_revision_updates_in_place_across_streaming_write(cx: &mut TestAppCo
             version: 2,
         },
     });
-    state.update(vcx, |s, cx| s.handle_backend_events(vec![finished], cx));
+    let changed = BackendEvent::ArtifactsChanged {
+        project_id: saved.project.id.clone(),
+        chat_id: saved.chat.clone(),
+    };
+    state.update(vcx, |s, cx| {
+        s.handle_backend_events(vec![changed, finished], cx)
+    });
     wait_for(vcx, "v2 hot-swapped", |vcx| {
         copy_from_page(vcx, (30., 16.)) == "ver-two"
     });
