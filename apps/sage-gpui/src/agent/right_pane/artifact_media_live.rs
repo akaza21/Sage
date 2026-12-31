@@ -91,7 +91,7 @@ pub(super) fn visible_staged_prompt(raw: &str) -> (String, Vec<String>) {
             continue;
         }
         if t.is_empty() {
-            if !prev_empty && used + 1 <= MAX_STAGED_PROMPT_CHARS {
+            if !prev_empty && used < MAX_STAGED_PROMPT_CHARS {
                 (used, prev_empty) = (used + 1, true);
                 lines.push(String::new());
             }
