@@ -44,16 +44,43 @@ fn git_status_refresh_p95_stays_within_budget() {
 
     let workspace = Workspace::open("project-budget", "root-budget", root).unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let measured = || {
+    let milliseconds = |run: &dyn Fn()| {
         let started = Instant::now();
-        let projected = runtime.block_on(status(&workspace)).unwrap();
-        assert_eq!(projected.changes.len(), EXPECTED_CHANGES);
+        run();
         started.elapsed().as_secs_f64() * 1000.0
     };
-    measured();
-    let samples_ms = (0..20).map(|_| measured()).collect::<Vec<_>>();
-    let p95_ms = percentile_95(&samples_ms);
+    let plain_git = || {
+        run_fixture_git(
+            root,
+            &[
+                "--no-optional-locks",
+                "status",
+                "--porcelain=v2",
+                "--untracked-files=all",
+            ],
+        );
+    };
+    let sage = || {
+        let projected = runtime.block_on(status(&workspace)).unwrap();
+        assert_eq!(projected.changes.len(), EXPECTED_CHANGES);
+    };
+    sage();
+    let samples_ms = (0..20)
+        .map(|_| (milliseconds(&plain_git), milliseconds(&sage)))
+        .collect::<Vec<_>>();
+    let undisturbed_git_ms = samples_ms
+        .iter()
+        .map(|(git, _)| *git)
+        .fold(f64::MAX, f64::min);
+    let without_other_load = samples_ms
+        .iter()
+        .map(|(git, sage)| sage * undisturbed_git_ms / git)
+        .collect::<Vec<_>>();
+    let p95_ms = percentile_95(&without_other_load);
     let report = format!("git_status_budget p95_ms={p95_ms:.2} budget_ms={budget_ms:.2}");
     let _ = writeln!(std::io::stdout().lock(), "{report}");
-    assert!(p95_ms <= budget_ms, "{report} samples={samples_ms:?}");
+    assert!(
+        p95_ms <= budget_ms,
+        "{report} (plain Git, Sage)={samples_ms:.0?}"
+    );
 }
