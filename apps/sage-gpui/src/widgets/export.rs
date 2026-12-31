@@ -6,7 +6,7 @@ use gpui::{App, AppContext as _, Entity, Hsla, Window};
 use sage_core::widget_spec::{BarMode, ChartKind, ChartSeries};
 
 use super::grouped_bar::widget_palette_color;
-use super::line_area::{align_series_rows, contiguous_runs};
+use super::line_area::{align_series_rows_ordered, contiguous_runs, line_area_domain};
 use super::state::format_compact_number;
 use crate::mermaid::export::{export_raw_bytes, sanitize_filename_stem};
 use crate::mermaid::rasterize_diagram_for_export;
@@ -68,12 +68,21 @@ pub(crate) fn export_chart_png(
     inner_radius: f32,
     title: &str,
     series: Vec<(ChartSeries, Hsla)>,
+    ordered_labels: Vec<String>,
     p: SagePalette,
     state: Entity<WorkbenchState>,
     window: &Window,
     cx: &mut App,
 ) {
-    let svg = build_chart_svg(kind, bar_mode, inner_radius, title, &series, p);
+    let svg = build_chart_svg(
+        kind,
+        bar_mode,
+        inner_radius,
+        title,
+        &series,
+        &ordered_labels,
+        p,
+    );
     let name = format!("{}.png", sanitize_filename_stem(title));
     let (scale, renderer, dark) = (window.scale_factor().max(2.0), cx.svg_renderer(), p.is_dark);
     let owner = crate::native_dialog::extract_win32_hwnd(window);
@@ -140,6 +149,7 @@ pub fn build_chart_svg(
     inner_radius: f32,
     title: &str,
     series: &[(ChartSeries, Hsla)],
+    ordered_labels: &[String],
     p: SagePalette,
 ) -> String {
     let (w, h) = (720.0_f32, 360.0_f32);
@@ -165,7 +175,15 @@ pub fn build_chart_svg(
         );
     } else if supports_png_export(kind) {
         let rect = (66.0, 52.0, w - 90.0, h - 108.0);
-        paint_cartesian_svg(&mut svg, kind, bar_mode, series, rect, (&muted, &grid));
+        paint_cartesian_svg(
+            &mut svg,
+            kind,
+            bar_mode,
+            series,
+            ordered_labels,
+            rect,
+            (&muted, &grid),
+        );
         let mut lx = 20.0_f32;
         for (s, c) in series.iter().take(6) {
             let _ = write!(
@@ -249,6 +267,9 @@ fn cartesian_domain(
     aligned: &[(String, Vec<Option<f64>>)],
     series_len: usize,
 ) -> (f64, f64) {
+    if matches!(kind, ChartKind::Line | ChartKind::Area) {
+        return line_area_domain(aligned, kind == ChartKind::Area);
+    }
     let (mut lo, mut hi) = (0.0_f64, 0.0_f64);
     if kind == ChartKind::Bar && bar_mode == BarMode::Stacked && series_len > 1 {
         for (_, vals) in aligned {
@@ -276,11 +297,12 @@ fn paint_cartesian_svg(
     kind: ChartKind,
     bar_mode: BarMode,
     series: &[(ChartSeries, Hsla)],
+    ordered_labels: &[String],
     (px0, py0, pw, ph): (f32, f32, f32, f32),
     (muted, grid): (&str, &str),
 ) {
     let refs: Vec<&ChartSeries> = series.iter().map(|(s, _)| s).collect();
-    let aligned = align_series_rows(&refs);
+    let aligned = align_series_rows_ordered(&refs, ordered_labels);
     if aligned.is_empty() {
         return;
     }

@@ -265,6 +265,7 @@ fn widget_v2_renders_all_seven_charts_virtual_table_reactive_filters_and_streami
             },
             p.accent,
         )],
+        &[],
         p,
     );
     assert!(single_pie.contains("<circle cx="));
@@ -295,11 +296,12 @@ fn widget_v2_renders_all_seven_charts_virtual_table_reactive_filters_and_streami
                 p.success,
             ),
         ],
+        &[],
         p,
     );
     assert!(neg_line.contains(">-20<"));
-    let second_poly = neg_line.rsplit("points=\"").next().unwrap();
-    let second_x: f32 = second_poly.split(',').next().unwrap().parse().unwrap();
+    let second_dot = neg_line.rsplit("<circle cx=\"").next().unwrap();
+    let second_x: f32 = second_dot.split('"').next().unwrap().parse().unwrap();
     assert!(
         second_x > 400.0,
         "Q3 point must align at Q3 x, got {second_x}"
@@ -404,6 +406,7 @@ fn widget_v2_renders_all_seven_charts_virtual_table_reactive_filters_and_streami
         0.0,
         "Gap",
         &[(s_a.clone(), p.accent), (s_b.clone(), p.success)],
+        &[],
         p,
     );
     let mar_x = svg_gap.find(">Mar<").unwrap();
@@ -417,9 +420,38 @@ fn widget_v2_renders_all_seven_charts_virtual_table_reactive_filters_and_streami
         0.0,
         "Sum",
         &[(dup.clone(), p.accent)],
+        &[],
         p,
     );
     assert!(svg_sum.contains(">15<"), "SVG bar must sum Mon 10 + 5 = 15");
+    let ordered: Vec<String> = ["Jan", "Feb", "Mar", "Apr", "May", "Jun"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let forecast = ChartSeries {
+        name: "Forecast".into(),
+        data: vec![pt("Apr", 40.0), pt("May", 45.0), pt("Jun", 50.0)],
+        tone: None,
+        group: None,
+        optional: None,
+    };
+    let actual = ChartSeries {
+        name: "Actual".into(),
+        data: vec![pt("Jan", 10.0), pt("Feb", 20.0), pt("Mar", 30.0)],
+        tone: None,
+        group: None,
+        optional: None,
+    };
+    let csv_svg = build_chart_svg(
+        ChartKind::Line,
+        BarMode::Grouped,
+        0.0,
+        "CSV",
+        &[(forecast, p.accent), (actual, p.success)],
+        &ordered,
+        p,
+    );
+    assert!(csv_svg.find(">Jan<").unwrap() < csv_svg.find(">Apr<").unwrap());
     for (raw, want) in [
         ("5m", None),
         ("5M", Some(5_000_000.0)),

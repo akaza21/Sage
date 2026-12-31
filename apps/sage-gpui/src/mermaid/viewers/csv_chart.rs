@@ -200,8 +200,12 @@ pub(super) fn render_csv_chart_view(
     }
 
     let plot = build_csv_plot(id, kind, &series_data, &chart_data.labels, p);
-    let (export_series, export_title, state) =
-        (series_data.clone(), file.title.clone(), file.state.clone());
+    let (export_series, export_labels, export_title, state) = (
+        series_data.clone(),
+        chart_data.labels.clone(),
+        file.title.clone(),
+        file.state.clone(),
+    );
     let png_btn = Button::new(SharedString::from(format!("{id}-csv-chart-png")))
         .xsmall()
         .ghost()
@@ -214,6 +218,7 @@ pub(super) fn render_csv_chart_view(
                 0.52,
                 &export_title,
                 export_series.clone(),
+                export_labels.clone(),
                 p,
                 state.clone(),
                 window,

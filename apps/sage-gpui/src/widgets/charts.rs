@@ -84,6 +84,7 @@ impl Painter<'_> {
                         inner_radius,
                         &export_title,
                         export_series.clone(),
+                        Vec::new(),
                         p,
                         state.clone(),
                         window,

@@ -185,10 +185,10 @@ pub fn build_csv_chart_series(
             any_numeric |= v.is_some();
             parsed.push(v);
         }
-        if !any_numeric {
+        let raw = table.rows[r].get(x_col).map_or("", String::as_str).trim();
+        if !any_numeric && raw.is_empty() {
             continue;
         }
-        let raw = table.rows[r].get(x_col).map_or("", String::as_str).trim();
         let label = if raw.is_empty() {
             format!("Row {}", i + 1)
         } else {
