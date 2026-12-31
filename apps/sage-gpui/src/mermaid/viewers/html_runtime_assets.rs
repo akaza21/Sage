@@ -22,15 +22,23 @@ const muted=()=>cssVar('--sage-muted','#84848a');
 const border=()=>cssVar('--sage-border','#222223');
 const surface=()=>cssVar('--sage-surface','#1a1a1b');
 const fmt=(v)=>{const n=Number(v);if(!Number.isFinite(n))return String(v);if(Math.abs(n)>=1e6)return(n/1e6).toFixed(1)+'M';if(Math.abs(n)>=1e3)return(n/1e3).toFixed(1)+'K';return Number.isInteger(n)?String(n):n.toFixed(1);};
+const innerSize=(el)=>{
+  const cs=getComputedStyle(el);
+  const px=(v)=>parseFloat(v)||0;
+  return {w:Math.max(0,(el.clientWidth||0)-px(cs.paddingLeft)-px(cs.paddingRight)),h:Math.max(0,(el.clientHeight||0)-px(cs.paddingTop)-px(cs.paddingBottom))};
+};
 const setup=(el,h)=>{
   const target=typeof el==='string'?document.querySelector(el):el;
   if(!target)return null;
-  const w=Math.max(180,Math.floor(target.clientWidth||480));
-  const ht=Math.max(140,Math.floor(h||target.clientHeight||220));
+  const inn=innerSize(target);
+  const w=Math.max(180,Math.floor(inn.w||480));
+  const ht=Math.max(140,Math.floor(h||target.__sageInitH||inn.h||220));
+  if(!h&&!target.__sageInitH)target.__sageInitH=ht;
   const dpr=Math.min(window.devicePixelRatio||1,2);
   let cv=target.querySelector('canvas[data-sage-chart]');
   if(!cv){cv=document.createElement('canvas');cv.setAttribute('data-sage-chart','1');target.innerHTML='';target.appendChild(cv);}
   cv.style.display='block';
+  cv.style.maxWidth='100%';
   cv.style.width=w+'px';cv.style.height=ht+'px';
   cv.width=Math.round(w*dpr);cv.height=Math.round(ht*dpr);
   const ctx=cv.getContext('2d');ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,ht);
@@ -41,9 +49,9 @@ const observe=(el,fn,data,opts)=>{
   if(!target||typeof ResizeObserver!=='function')return;
   target.__sageLastDraw=()=>fn(target,data,opts);
   if(!target.__sageRO){
-    let lastW=Math.floor(target.clientWidth||0);
+    let lastW=Math.floor(innerSize(target).w||0);
     target.__sageRO=new ResizeObserver(()=>{
-      const w=Math.floor(target.clientWidth||0);
+      const w=Math.floor(innerSize(target).w||0);
       if(w>0&&w!==lastW){lastW=w;if(target.__sageLastDraw)target.__sageLastDraw();}
     });
     target.__sageRO.observe(target);

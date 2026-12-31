@@ -83,52 +83,44 @@ pub(super) struct PendingHtmlExport {
 pub(super) fn visible_staged_prompt(raw: &str) -> (String, Vec<String>) {
     let cleaned = crate::browser::strip_invisible_unicode(raw);
     let mut lines: Vec<String> = Vec::new();
-    let mut used_chars = 0usize;
-    let mut prev_empty = true;
-    let mut omitted_lines = 0usize;
+    let (mut used, mut prev_empty, mut om_l, mut om_c) = (0usize, true, 0usize, 0usize);
     for raw_line in cleaned.lines() {
-        let trimmed = raw_line.trim_end();
+        let t = raw_line.trim_end();
         if lines.len() >= MAX_STAGED_PROMPT_LINES {
-            if !trimmed.is_empty() {
-                omitted_lines += 1;
-            }
+            om_l += usize::from(!t.is_empty());
             continue;
         }
-        if trimmed.is_empty() {
-            if prev_empty {
-                continue;
+        if t.is_empty() {
+            if !prev_empty && used + 1 <= MAX_STAGED_PROMPT_CHARS {
+                (used, prev_empty) = (used + 1, true);
+                lines.push(String::new());
             }
-            if used_chars + 1 > MAX_STAGED_PROMPT_CHARS {
-                continue;
-            }
-            used_chars += 1;
-            lines.push(String::new());
-            prev_empty = true;
             continue;
         }
         let sep = usize::from(!lines.is_empty());
-        let rem = MAX_STAGED_PROMPT_CHARS.saturating_sub(used_chars + sep);
+        let rem = MAX_STAGED_PROMPT_CHARS.saturating_sub(used + sep);
         if rem == 0 {
-            omitted_lines += 1;
+            om_l += 1;
             continue;
         }
-        let clipped: String = trimmed.chars().take(rem).collect();
-        used_chars += sep + clipped.chars().count();
+        let clipped: String = t.chars().take(rem).collect();
+        let kept = clipped.chars().count();
+        om_c += t.chars().count().saturating_sub(kept);
+        (used, prev_empty) = (used + sep + kept, false);
         lines.push(clipped);
-        prev_empty = false;
     }
     while lines.last().is_some_and(String::is_empty) {
         lines.pop();
     }
     let payload = lines.join("\n");
     let mut details = lines;
-    if omitted_lines > 0 {
-        let noun = if omitted_lines == 1 {
-            "line was"
-        } else {
-            "lines were"
-        };
-        details.push(format!("{omitted_lines} more {noun} left out"));
+    let lw = if om_l == 1 { "line" } else { "lines" };
+    let cw = if om_c == 1 { "character" } else { "characters" };
+    match (om_l, om_c) {
+        (0, 0) => {}
+        (0, c) => details.push(format!("{c} more {cw} were left out")),
+        (l, 0) => details.push(format!("{l} more {lw} were left out")),
+        (l, c) => details.push(format!("{l} more {lw} and {c} {cw} were left out")),
     }
     (payload, details)
 }

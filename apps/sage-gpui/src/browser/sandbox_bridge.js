@@ -4,7 +4,7 @@
     try {
       if (typeof window.__sage_host_post !== 'function') return false;
       const text = JSON.stringify(payload);
-      if (text.length > 65536) return false;
+      if (text.length > 131072) return false;
       window.__sage_host_post(text);
       return true;
     } catch (_) {
@@ -94,19 +94,18 @@
     requestTheme: () => sendRaw({ type: 'sage:theme-request' }),
     stagePrompt: (text) => {
       if (typeof text !== 'string' || !text.trim()) return false;
-      return sendRaw({ type: 'sage:stage-prompt', text: Array.from(text).slice(0, 1000).join('') });
+      return sendRaw({ type: 'sage:stage-prompt', text: Array.from(text).slice(0, 16384).join('') });
     },
     exportFile: (filename, mime, content) => {
       if (typeof filename !== 'string' || typeof content !== 'string') return false;
       const baseMime = (typeof mime === 'string' ? mime : 'text/plain').trim().toLowerCase().split(';')[0].trim();
       if (!EXPORT_MIMES.has(baseMime)) {
-        sendRaw({ type: 'sage:export-refused', message: 'This page offered a blocked file type.' });
+        sendRaw({ type: 'sage:export-refused', reason: 'blocked_type', bytes: 0 });
         return false;
       }
       const bytes = utf8Len(content);
       if (bytes > MAX_EXPORT_BYTES) {
-        const kb = Math.ceil(bytes / 1024);
-        sendRaw({ type: 'sage:export-refused', message: `This page offered a file that is too large (${kb} KB, limit 48 KB).` });
+        sendRaw({ type: 'sage:export-refused', reason: 'too_large', bytes });
         return false;
       }
       return sendRaw({

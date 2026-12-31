@@ -433,6 +433,14 @@ fn scrolled_html_pin_keeps_offset_and_independent_boxes(cx: &mut TestAppContext)
         vcx.simulate_input(text);
     };
     pin_at(vcx, (100., 120.), "first pin draft");
+    vcx.simulate_keystrokes("enter");
+    let mut first = None;
+    wait_for(vcx, "first pin saved", |_| {
+        first = notes(&saved)
+            .into_iter()
+            .find(|n| n.comment == "first pin draft");
+        first.is_some()
+    });
     pin_at(vcx, (220., 220.), "second pin");
     vcx.simulate_keystrokes("enter");
     let mut stored = None;
@@ -442,14 +450,22 @@ fn scrolled_html_pin_keeps_offset_and_independent_boxes(cx: &mut TestAppContext)
             .find(|n| n.comment == "second pin");
         stored.is_some()
     });
-    let anchor = stored.unwrap().anchor;
-    let y_px: f32 = anchor
-        .split("y=")
-        .nth(1)
-        .and_then(|s| s.strip_suffix("px"))
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0.0);
-    assert!(y_px > 260.0, "expected scrolled y > 260px, got {anchor}");
+    let parse_y = |anchor: &str| -> f32 {
+        anchor
+            .split("y=")
+            .nth(1)
+            .and_then(|s| s.strip_suffix("px"))
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0.0)
+    };
+    let (y1, y2) = (
+        parse_y(&first.as_ref().unwrap().anchor),
+        parse_y(&stored.as_ref().unwrap().anchor),
+    );
+    assert!(
+        y1 > 260.0 && y2 > y1 + 80.0,
+        "expected scrolled distinct pins: y1={y1}, y2={y2}"
+    );
     leave_page(vcx, &state);
     wait_until_chromium_is_gone(vcx);
 }

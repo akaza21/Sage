@@ -48,6 +48,7 @@ pub(super) fn answer(
     state: &Arc<ServerState>,
     csp_header: &str,
 ) -> std::io::Result<()> {
+    let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
     let mut buf = [0u8; 4096];
     let len = stream.read(&mut buf).unwrap_or(0);

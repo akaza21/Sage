@@ -217,7 +217,15 @@ fn guarded_bridge_validates_sage_and_sep1865_frames() {
     );
     assert_eq!(
         parse_sandbox_bridge_message(
-            r#"{"type":"sage:export-refused","message":"This page offered a blocked file type."}"#
+            r#"{"type":"sage:export-refused","reason":"too_large","bytes":51200}"#
+        ),
+        Ok(SandboxBridgeEvent::ExportRefused {
+            message: "This page offered a file that is too large (50 KB, limit 48 KB).".into()
+        })
+    );
+    assert_eq!(
+        parse_sandbox_bridge_message(
+            r#"{"type":"sage:export-refused","reason":"blocked_type","bytes":0,"message":"spoofed"}"#
         ),
         Ok(SandboxBridgeEvent::ExportRefused {
             message: "This page offered a blocked file type.".into()
@@ -299,7 +307,7 @@ fn media_server_streams_bounded_byte_ranges_and_isolates_tokens() {
     assert!(
         player_html.contains("&lt;bad&gt;")
             && player_html.contains("<video")
-            && player_html.contains("html{margin:0;height:100%}body{")
+            && player_html.contains("html{margin:0;height:100%}body{margin:0;height:100%;")
     );
 
     let _guard = SERVER_COUNT_LOCK.lock().unwrap_or_else(|e| e.into_inner());

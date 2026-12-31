@@ -15,6 +15,19 @@ use super::viewport_hygiene::emulated_color_scheme_params;
 
 const READY_POLL: Duration = Duration::from_millis(120);
 
+fn push_sandbox_bridge_event(bridge: &mut Vec<String>, is_sandbox: bool, msg: &Value) {
+    if is_sandbox
+        && msg["method"].as_str() == Some("Runtime.bindingCalled")
+        && msg.pointer("/params/name").and_then(Value::as_str)
+            == Some(super::sandbox_bridge::SANDBOX_BRIDGE_BINDING)
+        && let Some(raw) = msg.pointer("/params/payload").and_then(Value::as_str)
+        && bridge.len() < super::sandbox_bridge::MAX_BRIDGE_MSGS_PER_BATCH
+        && raw.len() <= super::sandbox_bridge::MAX_BRIDGE_PAYLOAD_BYTES
+    {
+        bridge.push(raw.to_owned());
+    }
+}
+
 impl ChromiumSession {
     pub(super) fn set_viewport(
         &mut self,
@@ -66,22 +79,9 @@ impl ChromiumSession {
         self.capture_frame()
     }
 
-    fn collect_bridge_event(&mut self, msg: &Value) {
-        if self.sandbox.is_some()
-            && msg["method"].as_str() == Some("Runtime.bindingCalled")
-            && msg.pointer("/params/name").and_then(Value::as_str)
-                == Some(super::sandbox_bridge::SANDBOX_BRIDGE_BINDING)
-            && let Some(raw) = msg.pointer("/params/payload").and_then(Value::as_str)
-            && self.pending_bridge_msgs.len() < super::sandbox_bridge::MAX_BRIDGE_MSGS_PER_BATCH
-            && raw.len() <= super::sandbox_bridge::MAX_BRIDGE_PAYLOAD_BYTES
-        {
-            self.pending_bridge_msgs.push(raw.to_owned());
-        }
-    }
-
     pub(super) fn handle_session_event(&mut self, msg: &Value) {
         self.record_console_event_if_subscribed(msg);
-        self.collect_bridge_event(msg);
+        push_sandbox_bridge_event(&mut self.pending_bridge_msgs, self.sandbox.is_some(), msg);
         self.audio
             .handle_event(&self.bus, self.sandbox.is_some(), msg);
     }
@@ -96,16 +96,7 @@ impl ChromiumSession {
                 if sub {
                     super::console_drawer::push_pending_cdp_console(pending, msg);
                 }
-                if is_sandbox
-                    && msg["method"].as_str() == Some("Runtime.bindingCalled")
-                    && msg.pointer("/params/name").and_then(Value::as_str)
-                        == Some(super::sandbox_bridge::SANDBOX_BRIDGE_BINDING)
-                    && let Some(raw) = msg.pointer("/params/payload").and_then(Value::as_str)
-                    && bridge.len() < super::sandbox_bridge::MAX_BRIDGE_MSGS_PER_BATCH
-                    && raw.len() <= super::sandbox_bridge::MAX_BRIDGE_PAYLOAD_BYTES
-                {
-                    bridge.push(raw.to_owned());
-                }
+                push_sandbox_bridge_event(bridge, is_sandbox, msg);
             });
     }
 

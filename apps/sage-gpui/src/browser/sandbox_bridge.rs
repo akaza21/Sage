@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 
 pub const SANDBOX_BRIDGE_BINDING: &str = "__sage_host_post";
 pub const SANDBOX_BRIDGE_JS: &str = include_str!("sandbox_bridge.js");
-pub const MAX_BRIDGE_PAYLOAD_BYTES: usize = 64 * 1024;
-pub const MAX_BRIDGE_TEXT_CHARS: usize = 4000;
+pub const MAX_BRIDGE_PAYLOAD_BYTES: usize = 128 * 1024;
+pub const MAX_BRIDGE_TEXT_CHARS: usize = 16_384;
 pub const MAX_BRIDGE_EXPORT_BYTES: usize = 48 * 1024;
 pub(super) const MAX_BRIDGE_MSGS_PER_BATCH: usize = 16;
 
@@ -172,12 +172,20 @@ pub fn parse_sandbox_bridge_message(raw: &str) -> Result<SandboxBridgeEvent, Bri
     match kind {
         "sage:theme-request" => Ok(SandboxBridgeEvent::ThemeRequest),
         "sage:export-refused" => {
-            let message = obj
-                .get("message")
-                .and_then(Value::as_str)
-                .map(|s| clamp_text(s, 200))
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| "This page offered a file that could not be exported.".into());
+            let reason = obj.get("reason").and_then(Value::as_str).unwrap_or("");
+            let bytes = obj
+                .get("bytes")
+                .and_then(Value::as_u64)
+                .unwrap_or(0)
+                .min(1024 * 1024 * 1024);
+            let message = match reason {
+                "too_large" if bytes > 0 => format!(
+                    "This page offered a file that is too large ({} KB, limit 48 KB).",
+                    bytes.div_ceil(1024)
+                ),
+                "too_large" => "This page offered a file that exceeds the 48 KB limit.".into(),
+                _ => "This page offered a blocked file type.".into(),
+            };
             Ok(SandboxBridgeEvent::ExportRefused { message })
         }
         "sage:stage-prompt" => {
