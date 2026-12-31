@@ -8,6 +8,7 @@ use sage_core::error::AppError;
 use sage_core::time::now_millis;
 use sage_domain::resource::ResourceRef;
 use sage_git::clone::repository_name;
+use sage_host_protocol::id::HostId;
 use sage_ui_model::{ChatRailStatusViewModel, HarnessMark};
 use sage_workspace::path_index::query::Ranked;
 
@@ -50,6 +51,7 @@ pub(super) struct Entry {
 pub(super) enum EntryIcon {
     File,
     Status(Option<Status>),
+    Artifact(AssetIcon),
     Symbol { is_type: bool },
     Glyph(AssetIcon),
     Layout(LayoutPart),
@@ -59,7 +61,21 @@ pub(super) enum EntryIcon {
 pub(super) enum Run {
     OpenFile(ResourceRef, Option<usize>),
     OpenMatch(ResourceRef, SearchJumpTarget),
-    OpenThread { project: String, chat: String },
+    OpenThread {
+        project: String,
+        chat: String,
+    },
+    OpenArtifact {
+        host_id: HostId,
+        project_id: String,
+        chat_id: String,
+        artifact_id: String,
+    },
+    OpenProject {
+        host_id: HostId,
+        project_id: String,
+        chat_id: Option<String>,
+    },
     Command(&'static Command),
     GoToLine(usize),
     Type(&'static str),
@@ -67,7 +83,10 @@ pub(super) enum Run {
     Branch(BranchAction),
     ChangeFile(FileChange),
     ChangeLayout(LayoutPart),
-    Clone { address: String, name: String },
+    Clone {
+        address: String,
+        name: String,
+    },
 }
 
 impl Entry {
@@ -392,18 +411,5 @@ impl Entry {
             ..Default::default()
         })
         .into()
-    }
-}
-
-pub(super) fn split_line(text: &str) -> (&str, Option<usize>) {
-    let Some((name, place)) = text.split_once(':') else {
-        return (text, None);
-    };
-    match place.split(':').next().map(str::trim) {
-        Some("") => (name, None),
-        line => match line.and_then(|line| line.parse().ok()) {
-            Some(line) => (name, Some(line)),
-            None => (text, None),
-        },
     }
 }

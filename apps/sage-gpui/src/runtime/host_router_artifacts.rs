@@ -44,6 +44,31 @@ impl BackendRuntime {
         }
     }
 
+    pub(super) fn remote_search_artifacts(
+        &self,
+        host: HostId,
+        query: &str,
+        limit: usize,
+    ) -> AppResult<Vec<ArtifactSummary>> {
+        match self.call_host_blocking(
+            host,
+            HostRequest::ArtifactOp(ArtifactOpRequest::Search {
+                query: query.to_owned(),
+                limit,
+            }),
+        )? {
+            HostResponse::ArtifactOp(ArtifactOpResponse::List { items_json }) => items_json
+                .into_iter()
+                .map(|v| {
+                    serde_json::from_value(v).map_err(|e| AppError::InvalidRequest(e.to_string()))
+                })
+                .collect(),
+            _ => Err(AppError::InvalidRequest(
+                "unexpected ArtifactOp::Search".into(),
+            )),
+        }
+    }
+
     pub(super) fn remote_read_artifact(
         &self,
         host: HostId,

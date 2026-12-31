@@ -46,10 +46,7 @@ use self::header_menu::HeaderMenu;
 use self::keys_input::runs_panel_command;
 pub use self::output::OutputCommand;
 use self::problems::{ProblemsEvent, ProblemsPanel};
-pub use self::registry::{
-    MAX_TERMINAL_TABS, MAX_TERMINALS_PER_PROJECT, TabPhase, TerminalCapacityError, TerminalSlot,
-    TerminalTabRegistry,
-};
+pub use self::registry::{TabPhase, TerminalSlot, TerminalTabRegistry};
 use self::session::TerminalTab;
 pub use self::tab_ops::TerminalCommand;
 use self::vt_keys::should_intercept_before_workbench;

@@ -177,10 +177,8 @@ fn host_scoped_terminal_registry_and_file_path_helpers_contract() {
     let remote_id = HostInstanceId::new();
     let local_scope = auth.current_scope().expect("local scope");
 
-    let local_pending = reg.begin_spawn(&local_scope, None).expect("local spawn");
-    let remote_pending = reg
-        .begin_spawn_for_host(HostId::Remote(remote_id), &local_scope, None)
-        .expect("remote spawn");
+    let local_pending = reg.begin_spawn(&local_scope, None);
+    let remote_pending = reg.begin_spawn_for_host(HostId::Remote(remote_id), &local_scope, None);
     assert_ne!(local_pending, remote_pending);
     assert_eq!(reg.tabs_of_host(HostId::Local, "proj").count(), 1);
     assert_eq!(

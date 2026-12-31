@@ -6,28 +6,6 @@ use sage_terminal::{INPUT_BYTES, TerminalScope};
 
 use super::authority::TerminalProjectAuthority;
 
-pub const MAX_TERMINAL_TABS: usize = 8;
-pub const MAX_TERMINALS_PER_PROJECT: usize = 4;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TerminalCapacityError {
-    PerProjectLimit,
-    GlobalLimit,
-}
-
-impl TerminalCapacityError {
-    pub const fn message(self) -> &'static str {
-        match self {
-            Self::PerProjectLimit => {
-                "Maximum 4 terminals per project reached. Kill one to open another."
-            }
-            Self::GlobalLimit => {
-                "Maximum 8 open terminals reached across projects. Kill one or use the other-projects menu."
-            }
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TabPhase {
     Starting,
@@ -79,29 +57,7 @@ impl TerminalTabRegistry {
         self.tabs_of_host(host_id, project_id).count()
     }
 
-    pub fn can_spawn_for(&self, project_id: &str) -> Result<(), TerminalCapacityError> {
-        self.can_spawn_for_host(HostId::Local, project_id)
-    }
-
-    pub fn can_spawn_for_host(
-        &self,
-        host_id: HostId,
-        project_id: &str,
-    ) -> Result<(), TerminalCapacityError> {
-        if self.project_count_for_host(host_id, project_id) >= MAX_TERMINALS_PER_PROJECT {
-            return Err(TerminalCapacityError::PerProjectLimit);
-        }
-        if self.total_count() >= MAX_TERMINAL_TABS {
-            return Err(TerminalCapacityError::GlobalLimit);
-        }
-        Ok(())
-    }
-
-    pub fn begin_spawn(
-        &mut self,
-        scope: &TerminalScope,
-        queued_command: Option<String>,
-    ) -> Result<usize, TerminalCapacityError> {
+    pub fn begin_spawn(&mut self, scope: &TerminalScope, queued_command: Option<String>) -> usize {
         self.begin_spawn_for_host(HostId::Local, scope, queued_command)
     }
 
@@ -110,9 +66,8 @@ impl TerminalTabRegistry {
         host_id: HostId,
         scope: &TerminalScope,
         queued_command: Option<String>,
-    ) -> Result<usize, TerminalCapacityError> {
+    ) -> usize {
         let project_id = scope.project.as_str().to_owned();
-        self.can_spawn_for_host(host_id, &project_id)?;
         self.last_tab_id += 1;
         let tab_id = self.last_tab_id;
         self.active_tab_by_scope
@@ -126,7 +81,7 @@ impl TerminalTabRegistry {
             queued_command,
             typed: Some(Vec::new()),
         });
-        Ok(tab_id)
+        tab_id
     }
 
     pub fn complete_spawn(
@@ -272,21 +227,6 @@ impl TerminalTabRegistry {
             .collect();
         others.sort_by_key(|slot| slot.tab_id);
         others
-    }
-
-    pub fn reap_oldest_exited_background(&mut self, active_project_id: &str) -> Option<usize> {
-        self.reap_oldest_exited_background_for_host(HostId::Local, active_project_id)
-    }
-
-    pub fn reap_oldest_exited_background_for_host(
-        &mut self,
-        host_id: HostId,
-        active_project_id: &str,
-    ) -> Option<usize> {
-        let others = self.tabs_outside_host(host_id, active_project_id);
-        let oldest = others.iter().find(|slot| slot.phase == TabPhase::Ended)?;
-        let tab_id = oldest.tab_id;
-        self.close_tab(tab_id).map(|_| tab_id)
     }
 
     pub fn reap_project(&mut self, project_id: &str) -> Vec<usize> {

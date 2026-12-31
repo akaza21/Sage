@@ -15,8 +15,8 @@ use common::TestAuthority;
 use sage_acp_protocol::contract::{ProjectGeneration, SageChatId, SageProjectId};
 use sage_project::ProjectRootAuthority;
 use sage_terminal::{
-    MAX_PER_CHAT, TerminalError, TerminalFactory, TerminalOutputBuffer, TerminalProcess,
-    TerminalScope, TerminalSessionPort, TerminalSpawnFailure,
+    TerminalError, TerminalFactory, TerminalOutputBuffer, TerminalProcess, TerminalScope,
+    TerminalSessionPort, TerminalSpawnFailure,
 };
 use sage_test_support::temp_dir::TestTempDir;
 
@@ -79,7 +79,8 @@ async fn failed_termination_retains_capacity_and_shutdown_during_spawn_kills_she
         Arc::clone(&state),
     ))));
 
-    for _ in 0..MAX_PER_CHAT {
+    let opened = 6;
+    for _ in 0..opened {
         port.create(auth.as_ref(), &scope, 80, 24, None)
             .await
             .unwrap();
@@ -89,14 +90,10 @@ async fn failed_termination_retains_capacity_and_shutdown_during_spawn_kills_she
         port.close_chat(&auth.project, &chat),
         Err(TerminalError::Backend)
     );
-    assert_eq!(port.active_session_count().unwrap(), MAX_PER_CHAT);
-    assert_eq!(
-        port.create(auth.as_ref(), &scope, 80, 24, None).await,
-        Err(TerminalError::Capacity)
-    );
+    assert_eq!(port.active_session_count().unwrap(), opened);
     state.fail_terminate.store(false, Ordering::SeqCst);
     port.shutdown().unwrap();
-    assert_eq!(state.terminated.load(Ordering::SeqCst), MAX_PER_CHAT);
+    assert_eq!(state.terminated.load(Ordering::SeqCst), opened);
     assert_eq!(port.active_session_count().unwrap(), 0);
 
     let (entered, release) = (Arc::new(Barrier::new(2)), Arc::new(Barrier::new(2)));
@@ -111,7 +108,7 @@ async fn failed_termination_retains_capacity_and_shutdown_during_spawn_kills_she
         .await
         .unwrap();
     assert_eq!(task.await.unwrap(), Err(TerminalError::Ended));
-    assert_eq!(state.terminated.load(Ordering::SeqCst), MAX_PER_CHAT + 1);
+    assert_eq!(state.terminated.load(Ordering::SeqCst), opened + 1);
     assert_eq!(port.active_session_count().unwrap(), 0);
 }
 
