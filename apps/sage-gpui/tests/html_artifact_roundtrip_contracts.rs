@@ -408,11 +408,10 @@ fn scrolled_html_pin_keeps_offset_and_independent_boxes(cx: &mut TestAppContext)
     let (state, vcx) = open_page(cx, saved.runtime.clone(), &saved);
     let center = on_page(vcx, (180., 160.));
     for _ in 0..4 {
-        vcx.simulate_event(gpui::ScrollWheelEvent {
+        vcx.simulate_event(gpui::ScrollEvent {
             position: center,
             delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-240.))),
-            modifiers: Modifiers::none(),
-            touch_phase: gpui::TouchPhase::Moved,
+            ..Default::default()
         });
         std::thread::sleep(Duration::from_millis(80));
         settle(vcx);
@@ -453,7 +452,9 @@ fn scrolled_html_pin_keeps_offset_and_independent_boxes(cx: &mut TestAppContext)
 
 #[gpui::test]
 fn live_html_revision_updates_in_place_across_streaming_write(cx: &mut TestAppContext) {
-    use sage_acp_protocol::{ArtifactChange, ArtifactsNotice, BackendEvent, UnsavedArtifact};
+    use sage_acp_core::UnsavedArtifact;
+    use sage_acp_service::{ArtifactChange, ArtifactsNotice};
+    use sage_gpui::runtime::BackendEvent;
     let saved = ProjectWithChat::new();
     let v1 = "<!doctype html><style>body{margin:0;color:#111}</style><p id='v' style='user-select:all'>ver-one</p>";
     let v2 = "<!doctype html><style>body{margin:0;color:#111}</style><p id='v' style='user-select:all'>ver-two</p>";
