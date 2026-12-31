@@ -1,4 +1,5 @@
 mod blocks;
+mod branches;
 mod changes;
 mod file_history;
 mod filters;
