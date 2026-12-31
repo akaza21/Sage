@@ -46,10 +46,14 @@ pub use self::chat_pane::{
     RenderedFindRegistry, SUBAGENT_PAGE_TURNS, UserBubbleSegment, annotations, artifact_card,
     build_approval_options, build_user_input_answers, chat_text_view_style,
     code_block_corner_colors, compute_breadcrumb_crumbs, display_prefs as transcript_display_prefs,
-    error_format, format as transcript_format, format_resolved_approval_summary, md_links,
-    parse_user_bubble_segments, project_child_transcript_chunks, selectable_md,
+    error_format, format as transcript_format, format_resolved_approval_summary, image_budget,
+    md_links, parse_user_bubble_segments, project_child_transcript_chunks, selectable_md,
     should_reattach_live_for_activity,
     turn_actions::{TurnActionInput, TurnMessageActions, resolve_turn_message_actions},
+    turn_window::{
+        MAX_OFFSCREEN_MARKDOWN_BYTES, MAX_OFFSCREEN_MARKDOWN_TURNS, markdown_offscreen_bytes,
+        markdown_offscreen_memory_stat,
+    },
 };
 pub(crate) use self::chat_pane::{ChatPane, message_marks::GoToMessage};
 pub(crate) use self::chat_pane::{STARTER_PROMPTS, Summary, SummaryBox, render_question_url_row};
@@ -67,12 +71,15 @@ use self::error_banner::{TurnErrorBannerProps, render_turn_error_banner};
 pub use self::right_pane::AgentRightPane;
 pub mod artifact_surface {
     pub use super::right_pane::artifact_catalog::*;
+    pub use super::right_pane::artifact_catalog_cache::{
+        ArtifactCatalogKey, SharedArtifactCatalog,
+    };
     pub use super::right_pane::artifact_drag::ArtifactDragPayload;
     pub(crate) use super::right_pane::artifact_drag::new_artifact_drag_ghost;
     pub use super::right_pane::artifact_model::*;
     pub use super::right_pane::artifact_sync::extract_older_turn_artifacts;
     pub(crate) use super::right_pane::artifact_sync::{
-        load_db_artifacts_and_annotations, scan_older_page_artifacts,
+        OlderArtifactScanArgs, load_db_artifact_summaries, scan_older_page_artifacts_streaming,
     };
     pub(crate) use super::right_pane::artifact_writing::show_unsaved;
     pub(crate) use super::right_pane::workspace_preview_cache::workspace_media_manifest_json;

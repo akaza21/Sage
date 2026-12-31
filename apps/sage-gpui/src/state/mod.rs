@@ -86,22 +86,13 @@ pub use composer::{
     resolve_harness_access_mode, resolve_harness_id_for_binding,
     resolve_harness_switch_access_mode,
 };
-pub use draft_ops::*;
-pub use editor_folders::*;
-pub use hosts::*;
-pub use layout::*;
-pub use messages::{MessageAction, MessageList, ToastMessage};
-pub use navigation::{prompt_add_project_root, prompt_clone_folder, prompt_open_project_folder};
-pub use new_thread::*;
-pub use open_requests::*;
-pub use pending_send::*;
+mod reexports;
+pub use reexports::*;
 pub use remote_browser_mcp::validate_desktop_external_url;
 pub use repo_state_ops::extract_github_pr_urls;
 pub use scroll_memory::{ChatScrollMemory, SavedChatScroll};
 pub use subagent_ops::SubagentTranscriptRequest;
-pub use threads::*;
 pub use types::*;
-pub use voice_ops::*;
 
 /// Root reactive workbench state shared across all GPUI seams.
 pub struct WorkbenchState {
@@ -209,6 +200,7 @@ pub struct WorkbenchState {
     pub last_send_errors: HashMap<String, String>,
     pub projection_revision: u64,
     pub artifacts_revision: u64,
+    pub last_changed_artifact: Option<(String, String, Option<String>)>,
     pub rail_revision: u64,
     pub git_revision: u64,
     pub(crate) explorer_revision: u64,
@@ -365,6 +357,7 @@ impl WorkbenchState {
             last_send_errors: HashMap::new(),
             projection_revision: 0,
             artifacts_revision: 0,
+            last_changed_artifact: None,
             rail_revision: 0,
             git_revision: 0,
             explorer_revision: 0,

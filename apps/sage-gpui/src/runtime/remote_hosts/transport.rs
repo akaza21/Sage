@@ -1,8 +1,7 @@
-//! Remote host transport state, `RemoteConnector`, and multiplexed loopback tunnel dialer.
+//! Remote host transport state, session caches, and wire conversion helpers.
 
-use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::collections::HashMap;
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -10,35 +9,25 @@ use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_store::ListedThread;
 use sage_core::error::AppError;
 pub(crate) use sage_core::sync::lock;
-use sage_host_protocol::event::{HostEvent, HostEventEnvelope};
 use sage_host_protocol::frame::CONNECTION_LOST;
-use sage_host_protocol::id::{HostId, HostInstanceId, RemoteArch, RemoteOsKind, RemotePath};
-use sage_host_protocol::route::{BootstrapStage, HostConnectError, HostConnectionState, RouteKind};
+use sage_host_protocol::id::{HostInstanceId, RemoteArch, RemoteOsKind, RemotePath};
+use sage_host_protocol::route::{HostConnectionState, RouteKind};
 use sage_host_protocol::rpc::{HostRpcError, HostStatusResponse};
-use sage_remote_transport::TransportError;
-use sage_remote_transport::bootstrap::ensure_remote_binary;
 use sage_remote_transport::host_manager::HostManager;
-use sage_remote_transport::route_manager::RouteSelector;
+use sage_remote_transport::host_manager::{ConnectPhaseTimings, SharedConnectGate};
 use sage_remote_transport::session_mux::RemoteHostSession;
 use sage_remote_transport::session_terminals::OpenTerminals;
-use sage_remote_transport::session_wire::{
-    BoxFuture, LengthPrefixedReader, LengthPrefixedWriter, TransportConnector, WireTransportStream,
-};
-use sage_remote_transport::socks_proxy::{
-    BoxedTunnelStream, LocalSocks5Proxy, LoopbackTunnelDialer,
-};
-use sage_remote_transport::ssh_argv::ControlMasterOptions;
-use sage_remote_transport::ssh_transport::SshControlMaster;
-use sage_remote_transport::tailscale_transport::{
-    CredentialStore, TailscaleWssTransport, TlsClientOptions, cred_store_dir,
-};
+use sage_remote_transport::socks_proxy::LocalSocks5Proxy;
 use sage_workbench_store::{RemoteHostArch, RemoteHostOsKind, RemoteHostRoute, SettingsStore};
 use tokio::sync::broadcast;
 use tokio::task::AbortHandle;
 use uuid::Uuid;
 
-use super::connection_try::ConnectionTry;
-use super::local_helper::find_local_helper;
+use super::connection_try::ConnectedRemoteHost;
+pub(crate) use super::connector::{
+    RemoteConnector, SshTunnelDialer, register_transport_notice_sink,
+};
+use super::dev_ports::RemoteDevPortsCache;
 use super::sign_in::SignInDesk;
 use crate::runtime::RuntimeEvent;
 use crate::runtime::unsaved_copies::RemoteCopies;
@@ -56,13 +45,16 @@ pub struct HostTestOutcome {
 
 pub(crate) struct ActiveRemoteSession {
     pub(crate) instance_id: HostInstanceId,
+    pub(crate) generation: u64,
     pub(crate) session: Arc<RemoteHostSession>,
     pub(crate) socks_proxy: tokio::sync::Mutex<Option<Arc<LocalSocks5Proxy>>>,
+    pub(crate) dev_ports: RemoteDevPortsCache,
     pub(crate) event_bridge: Mutex<Option<AbortHandle>>,
 }
 
 impl Drop for ActiveRemoteSession {
     fn drop(&mut self) {
+        self.dev_ports.clear();
         if let Some(abort) = lock(&self.event_bridge).take() {
             abort.abort();
         }
@@ -84,12 +76,15 @@ pub(crate) struct RemoteHostClientState {
     pub(crate) sessions: Mutex<HashMap<String, Arc<ActiveRemoteSession>>>,
     pub(crate) by_instance: Mutex<HashMap<HostInstanceId, Arc<ActiveRemoteSession>>>,
     pub(crate) transient: Mutex<HashMap<String, HostConnectionState>>,
-    pub(crate) connecting: Mutex<HashMap<String, ConnectionTry>>,
+    pub(crate) connect_gate: Arc<SharedConnectGate<ConnectedRemoteHost>>,
+    pub(crate) last_connect_timings: Mutex<HashMap<String, ConnectPhaseTimings>>,
+    pub(crate) next_session_gen: AtomicU64,
     pub(crate) root_paths_cache: Mutex<RemoteRootPathsCache>,
     pub(crate) repo_snapshots: Mutex<RemoteRepoSnapshotsCache>,
     pub(crate) repo_generation: AtomicU64,
     pub(crate) project_hosts: Mutex<HashMap<String, HostInstanceId>>,
-    pub(crate) refreshing_repos: Mutex<HashSet<(HostInstanceId, String)>>,
+    /// Coalesced in-flight remote git refresh state (`None` = running, `Some(force)` = follow-up pending, `#1432`).
+    pub(crate) refreshing_repos: Mutex<HashMap<(HostInstanceId, String), Option<bool>>>,
     pub(crate) sign_in: Arc<SignInDesk>,
     pub(crate) chat_access: Mutex<HashMap<String, RemoteChatAccess>>,
     pub(crate) threads_to_keep: Mutex<HashMap<HostInstanceId, Vec<ListedThread>>>,
@@ -106,12 +101,14 @@ impl RemoteHostClientState {
             sessions: Mutex::new(HashMap::new()),
             by_instance: Mutex::new(HashMap::new()),
             transient: Mutex::new(HashMap::new()),
-            connecting: Mutex::default(),
+            connect_gate: Arc::new(SharedConnectGate::new()),
+            last_connect_timings: Mutex::new(HashMap::new()),
+            next_session_gen: AtomicU64::new(1),
             root_paths_cache: Mutex::new(HashMap::new()),
             repo_snapshots: Mutex::new(HashMap::new()),
             repo_generation: AtomicU64::new(1),
             project_hosts: Mutex::new(HashMap::new()),
-            refreshing_repos: Mutex::new(HashSet::new()),
+            refreshing_repos: Mutex::new(HashMap::new()),
             sign_in: SignInDesk::new(events),
             chat_access: Mutex::new(HashMap::new()),
             threads_to_keep: Mutex::new(HashMap::new()),
@@ -130,196 +127,9 @@ impl RemoteHostClientState {
         lock(&self.project_hosts).clear();
         lock(&self.refreshing_repos).clear();
         for entry in entries {
+            entry.dev_ports.clear();
             entry.session.shutdown();
         }
-    }
-}
-
-static TRANSPORT_NOTICES: Mutex<Option<broadcast::Sender<RuntimeEvent>>> = Mutex::new(None);
-
-pub(crate) fn register_transport_notice_sink(tx: broadcast::Sender<RuntimeEvent>) {
-    *lock(&TRANSPORT_NOTICES) = Some(tx);
-}
-
-fn emit_transport_notice(host_id: HostId, notice: String) {
-    let Some(tx) = lock(&TRANSPORT_NOTICES).clone() else {
-        return;
-    };
-    let _ = tx.send(RuntimeEvent::Host(HostEventEnvelope {
-        host_id,
-        event: HostEvent::Toast {
-            message: notice,
-            is_error: false,
-        },
-    }));
-}
-
-pub(crate) struct SshTunnelDialer {
-    pub(crate) client_id: String,
-    pub(crate) session: Arc<RemoteHostSession>,
-}
-
-impl LoopbackTunnelDialer for SshTunnelDialer {
-    fn dial_loopback(&self, port: u16) -> BoxFuture<'_, Result<BoxedTunnelStream, TransportError>> {
-        Box::pin(async move {
-            self.session
-                .open_loopback_tunnel(&self.client_id, port)
-                .await
-        })
-    }
-}
-
-pub(crate) struct RemoteConnector {
-    pub(crate) routes: Vec<RouteKind>,
-    pub(crate) expected: Option<HostInstanceId>,
-    pub(crate) timeout: u16,
-    pub(crate) profile: PathBuf,
-    pub(crate) idle_exit_secs: Option<u64>,
-    pub(crate) pinned_tailnet: Option<String>,
-    pub(crate) computer: String,
-    pub(crate) sign_in: Arc<SignInDesk>,
-    pub(crate) may_ask_person: AtomicBool,
-    pub(crate) on_stage: Arc<dyn Fn(BootstrapStage) + Send + Sync>,
-    pub(crate) last_route: Mutex<Option<RouteKind>>,
-}
-
-async fn dial_route(
-    c: &RemoteConnector,
-    route: RouteKind,
-    signs_in: bool,
-) -> Result<WireTransportStream, TransportError> {
-    match &route {
-        RouteKind::TailscaleServeWss { url } => {
-            let id = c
-                .expected
-                .ok_or(TransportError::Connect(HostConnectError::AuthExpired))?;
-            let cred = CredentialStore::in_dir(cred_store_dir(&c.profile))
-                .load(id)?
-                .ok_or(TransportError::Connect(HostConnectError::AuthExpired))?;
-            let pinned = c.pinned_tailnet.as_deref().or(cred.tailnet_name.as_deref());
-            let (reader, writer) = TailscaleWssTransport::connect_pinned(
-                url,
-                &cred.token,
-                pinned,
-                &TlsClientOptions::default(),
-            )
-            .await?;
-            Ok(WireTransportStream {
-                reader,
-                writer,
-                route,
-                guard: None,
-                sign_in: None,
-            })
-        }
-        RouteKind::TailscaleSsh { target } | RouteKind::DirectSsh { target } => {
-            let current_exe = std::env::current_exe().ok();
-            let (notice_tx, mut notice_rx) = tokio::sync::mpsc::channel::<String>(8);
-            let notice_host = c.expected.map_or(HostId::Local, HostId::Remote);
-            let computer = c.computer.clone();
-            tokio::spawn(async move {
-                while let Some(url) = notice_rx.recv().await {
-                    let notice = format!("Open {url} to sign in to {computer}.");
-                    emit_transport_notice(notice_host, notice);
-                }
-            });
-            let opts = ControlMasterOptions {
-                connect_timeout_secs: c.timeout,
-                use_askpass: false,
-            };
-            let may_ask = signs_in && c.may_ask_person.load(Ordering::Acquire);
-            let prompts = signs_in.then(|| c.sign_in.prompts_for(target, &c.computer, may_ask));
-            let master = Arc::new(
-                SshControlMaster::connect(
-                    target.clone(),
-                    opts,
-                    prompts.clone(),
-                    current_exe.as_deref(),
-                    may_ask.then_some(notice_tx),
-                )
-                .await?,
-            );
-            let profile_dir = c.profile.clone();
-            let exe_ref = current_exe.clone();
-            let bin = ensure_remote_binary(
-                master.as_ref(),
-                env!("CARGO_PKG_VERSION"),
-                None,
-                move |os, arch| find_local_helper(&profile_dir, exe_ref.as_deref(), os, arch),
-                &mut |stage| {
-                    if signs_in {
-                        (c.on_stage)(stage);
-                    }
-                },
-            )
-            .await?;
-            let (stdout, stdin, guard) = master
-                .spawn_stdio_proxy(&bin.remote_path, None, c.idle_exit_secs)
-                .await?
-                .split();
-            Ok(WireTransportStream {
-                reader: Box::new(LengthPrefixedReader(stdout)),
-                writer: Box::new(LengthPrefixedWriter(stdin)),
-                route,
-                guard: Some(Box::new((master, guard))),
-                sign_in: prompts,
-            })
-        }
-    }
-}
-
-impl TransportConnector for RemoteConnector {
-    fn connect(&self) -> BoxFuture<'_, Result<WireTransportStream, TransportError>> {
-        Box::pin(async move {
-            let last_route = lock(&self.last_route).clone();
-            let ordered = RouteSelector
-                .order_routes(&self.routes, last_route.as_ref())
-                .map_err(TransportError::Connect)?;
-            let (mut last_err, mut expired) = (None, None);
-            for route in ordered {
-                match dial_route(self, route, true).await {
-                    Ok(s) => {
-                        self.may_ask_person.store(true, Ordering::Release);
-                        *lock(&self.last_route) = Some(s.route.clone());
-                        return Ok(s);
-                    }
-                    Err(e @ TransportError::Connect(HostConnectError::AuthExpired)) => {
-                        expired = Some(e);
-                    }
-                    Err(TransportError::Connect(e)) if e.needs_a_person() => {
-                        return Err(TransportError::Connect(e));
-                    }
-                    Err(e @ TransportError::HelperInTheWay(_)) => {
-                        self.may_ask_person.store(false, Ordering::Release);
-                        return Err(e);
-                    }
-                    Err(e) => last_err = Some(e),
-                }
-            }
-            let error = if last_route.is_some() {
-                last_err.or(expired)
-            } else {
-                expired.or(last_err)
-            };
-            Err(error.unwrap_or(TransportError::Closed))
-        })
-    }
-
-    fn connect_better<'a>(
-        &'a self,
-        current: &'a RouteKind,
-    ) -> BoxFuture<'a, Option<WireTransportStream>> {
-        Box::pin(async move {
-            let ordered = RouteSelector.order_routes(&self.routes, None).ok()?;
-            let is_better = |route: &RouteKind| route.priority_rank() > current.priority_rank();
-            for route in ordered.into_iter().filter(is_better) {
-                if let Ok(stream) = dial_route(self, route, false).await {
-                    *lock(&self.last_route) = Some(stream.route.clone());
-                    return Some(stream);
-                }
-            }
-            None
-        })
     }
 }
 

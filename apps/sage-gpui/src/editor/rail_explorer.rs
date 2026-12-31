@@ -248,28 +248,12 @@ impl ExplorerState {
             return;
         }
         let repo_state = runtime.repo_state();
-        let mut dirty = repo_state.take_dirty_explorer_dirs(&pid);
-        if let WatchDirtyDirs::Dirs(ref dirs) = dirty
-            && dirs.iter().any(|(root_id, rel)| {
-                !rel.is_empty()
-                    && self.tree.is_dir(&ResourceRef {
-                        root_id: root_id.clone(),
-                        relative_path: rel.clone(),
-                    })
-            })
-        {
-            dirty = WatchDirtyDirs::FullResync;
-        }
+        let dirty = repo_state.take_dirty_explorer_dirs(&pid);
         let complete_watch = repo_state.is_watching_complete(&pid);
-        let non_watcher_refresh =
-            git_rev_changed && !exp_rev_changed && matches!(dirty, WatchDirtyDirs::None);
-        if (self.tree.is_empty() && !self.tree.is_loading())
-            || settings_changed
-            || !complete_watch
-            || non_watcher_refresh
+        if (self.tree.is_empty() && !self.tree.is_loading()) || settings_changed || !complete_watch
         {
             self.tree.load_roots(state, &[], explorer_tree, cx);
-        } else {
+        } else if exp_rev_changed || !matches!(dirty, WatchDirtyDirs::None) {
             self.tree.refresh_dirty(state, dirty, explorer_tree, cx);
         }
         cx.notify();
@@ -289,7 +273,8 @@ impl ExplorerState {
         self.last_settings_rev = st.editor_settings_revision;
         self.last_git_rev = st.git_revision;
         self.last_explorer_rev = st.explorer_revision;
-        self.tree.load_roots(state, &[], explorer_tree, cx);
+        self.tree
+            .load_roots_with_force(state, &[], true, explorer_tree, cx);
         cx.notify();
     }
 

@@ -37,13 +37,13 @@ fn latest_side_update(
     }
     if let Some(text) = page
         .details
-        .get(&owner.row.thread.thread_id)
+        .get(&owner.row.key())
         .and_then(|d| d.chat_results.get(&side.chat_id))
     {
         return text.clone();
     }
     if let Some(res) = state
-        .thread_summary(&side.chat_id)
+        .thread_summary_on_host(side.host_id, &side.chat_id)
         .and_then(|s| s.result.as_ref())
     {
         return one_line(&res.text);
@@ -68,6 +68,8 @@ pub(super) fn render_side_thread(
     let state = page.state.read(cx);
     let (palette, columns) = (look.palette, look.layout.columns());
     let show_host_col = columns.host.is_some() && look.details.computer;
+    let offline_cached = state.is_side_chat_offline_cached(side);
+    let side_key = page.table.row_key_for(side.host_id, &side.chat_id);
     let title: SharedString = state
         .unsent_side_text(side)
         .filter(|_| side.title.trim().is_empty() || side.title == "New chat")
@@ -79,14 +81,14 @@ pub(super) fn render_side_thread(
     let age = (side.updated_at > 0)
         .then(|| look.details.age(side.updated_at, look.now_ms))
         .flatten();
-    let words_without_status = if side.offline_cached && !state.is_host_connected(&side.host_id) {
+    let words_without_status = if offline_cached {
         "Not loaded"
     } else {
         "Not started"
     };
-    let host_selector = format!("side-thread-host-{}", side.chat_id);
+    let host_selector = format!("side-thread-host-{side_key}");
     let inner = group_row_shell(
-        &side.chat_id,
+        &side_key,
         title.clone(),
         SUB_THREAD_ROW_PX,
         false,
@@ -132,7 +134,7 @@ pub(super) fn render_side_thread(
             width,
             side.host_id,
             host_name,
-            side.offline_cached && look.layout.shows_cached_badge(),
+            offline_cached && look.layout.shows_cached_badge(),
             palette,
         )
         .debug_selector(move || host_selector)

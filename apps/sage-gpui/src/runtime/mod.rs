@@ -4,6 +4,7 @@
 mod acp;
 mod attachment_names;
 mod chats;
+pub mod diff_cache;
 mod event_batch;
 mod external_vault;
 mod git;
@@ -11,14 +12,20 @@ mod git_extra;
 mod host_router;
 mod host_router_acp;
 mod host_router_artifacts;
+mod host_router_artifacts_query;
 mod host_router_chats;
+mod host_router_editor_chunks;
+mod host_router_editor_transfer;
 mod host_router_git;
+mod host_router_media;
 mod host_router_project;
 mod host_router_pull_requests;
 mod host_router_replace;
 mod host_router_repo;
 mod host_router_session;
+mod host_router_storage;
 mod host_router_threads;
+mod host_router_threads_paged;
 mod host_router_turns;
 mod host_router_workspace;
 mod host_router_workspace_search;
@@ -29,12 +36,13 @@ mod project_switch;
 mod remote_answers;
 mod remote_hosts;
 mod sharing;
+mod shutdown;
 mod unsaved_copies;
 mod voice;
 mod workspace;
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use sage_acp_service::AcpService;
 use sage_core::error::AppResult;
@@ -55,14 +63,21 @@ use tokio::sync::broadcast;
 use tokio::task::AbortHandle;
 
 pub use self::attachment_names::{AttachmentNameStore, MAX_REMEMBERED_IMAGE_NAMES};
+pub use self::diff_cache::{
+    DiffCacheKey, DiffCacheScope, DiffVersionStamp, MAX_DIFF_CACHE_BYTES, MAX_DIFF_CACHE_ENTRIES,
+    SharedDiffCache,
+};
 pub(crate) use self::event_batch::wire_to_artifacts_notice;
 pub use self::event_batch::{coalesce_backend_events, coalesce_runtime_events};
 pub use self::git::ProjectWorktree;
 pub use self::host_router_chats::{RewindChatArgs, RewindChatOutcome};
+pub use self::host_router_editor_transfer::{
+    EditorConditionalOpen, EditorSaveOutcome, EditorSaveSubmission, RangeSaveSubmission,
+};
 pub(crate) use self::host_router_threads::split_side_threads;
 pub use self::host_router_threads::{
-    CarriedSummaryInputs, ChatSelectionMeta, ThreadSummaryInputs, ThreadSummarySource,
-    listed_threads_from_bootstrap,
+    CarriedSummaryInputs, ChatSelectionMeta, ThreadListPageResult, ThreadSummaryInputs,
+    ThreadSummarySource, listed_threads_from_bootstrap,
 };
 pub use self::host_router_turns::clamp_access_mode_to_host_max;
 pub use self::lsp::*;
@@ -76,9 +91,9 @@ pub use self::remote_hosts::{
     HostTestOutcome, SignInQuestion, friendly_connect_error, to_store_arch, to_store_os,
     to_wire_route,
 };
-pub use self::voice::VoiceProgressDto;
 #[cfg(windows)]
-pub(crate) use self::voice::shutdown_limit;
+pub(crate) use self::shutdown::shutdown_limit;
+pub use self::voice::VoiceProgressDto;
 pub use sage_core::artifacts::{
     ArtifactAnnotation, ArtifactKind, ArtifactRecord, ArtifactSummary, CreateAnnotationInput,
     CreateArtifactInput,
@@ -104,6 +119,7 @@ pub enum BackendEvent {
     ArtifactsChanged {
         project_id: String,
         chat_id: String,
+        artifact_id: Option<String>,
     },
     ArtifactsNotice(sage_acp_service::ArtifactsNotice),
     SubthreadsChanged {
@@ -189,12 +205,14 @@ struct RuntimeInner {
     sharing: sharing::Sharing,
     remote_pull_requests: host_router_pull_requests::RemotePullRequests,
     remote_sends: Mutex<Vec<String>>,
+    remote_send_tasks: Mutex<std::collections::HashMap<String, AbortHandle>>,
     attachment_names: attachment_names::ProfileAttachmentNames,
-    passwords: sage_browser::PasswordsState,
-    browsing_history: sage_browser::BrowsingHistory,
+    passwords: OnceLock<sage_browser::PasswordsState>,
+    browsing_history: OnceLock<sage_browser::BrowsingHistory>,
     vault_provider: Mutex<ExternalVaultProvider>,
     voice: Arc<voice::VoiceManager>,
     pub(in crate::runtime) lsp: Arc<lsp::LspRuntime>,
+    diff_cache: SharedDiffCache,
     runtime_events: broadcast::Sender<RuntimeEvent>,
     bridge_abort: Mutex<Option<AbortHandle>>,
 }
@@ -221,10 +239,6 @@ impl BackendRuntime {
         )?);
         let backend = Arc::new(InProcessHostBackend::new(Arc::clone(&engine)));
         let (runtime_events, _) = broadcast::channel(EVENT_CHANNEL_CAPACITY);
-        let passwords = sage_browser::PasswordsState::new(&profile_dir.join("passwords"));
-        let browsing_history = sage_browser::BrowsingHistory::open(
-            profile_dir.join(sage_browser::BROWSING_HISTORY_FILE_NAME),
-        );
         let vault_provider = Mutex::new(passwords::load_vault_provider(&profile_dir));
         let attachment_names = attachment_names::ProfileAttachmentNames::default();
         let voice = Arc::new(voice::VoiceManager::new(
@@ -276,12 +290,14 @@ impl BackendRuntime {
                 sharing: Default::default(),
                 remote_pull_requests: Default::default(),
                 remote_sends: Mutex::default(),
+                remote_send_tasks: Mutex::default(),
                 attachment_names,
-                passwords,
-                browsing_history,
+                passwords: OnceLock::new(),
+                browsing_history: OnceLock::new(),
                 vault_provider,
                 voice,
                 lsp,
+                diff_cache: SharedDiffCache::default(),
                 runtime_events,
                 bridge_abort: Mutex::new(Some(bridge.abort_handle())),
             }),
@@ -296,11 +312,32 @@ impl BackendRuntime {
         &self.inner.backend
     }
 
+    pub fn shared_diff_cache(&self) -> &SharedDiffCache {
+        &self.inner.diff_cache
+    }
+
+    /// Runs optional launch maintenance off the critical first-frame path (`#1435`).
+    pub fn spawn_deferred_startup_maintenance(&self) {
+        self.inner.engine.spawn_deferred_startup_maintenance();
+        let voice = Arc::clone(&self.inner.voice);
+        self.tokio_handle().spawn_blocking(move || {
+            voice.run_deferred_startup_maintenance();
+        });
+    }
+
     pub fn subscribe_runtime_events(&self) -> broadcast::Receiver<RuntimeEvent> {
         self.inner.runtime_events.subscribe()
     }
     pub fn browsing_history(&self) -> sage_browser::BrowsingHistory {
-        self.inner.browsing_history.clone()
+        self.inner
+            .browsing_history
+            .get_or_init(|| {
+                sage_browser::BrowsingHistory::open(
+                    self.profile_dir()
+                        .join(sage_browser::BROWSING_HISTORY_FILE_NAME),
+                )
+            })
+            .clone()
     }
     pub fn emit(&self, event: BackendEvent) {
         let _ = self.inner.runtime_events.send(RuntimeEvent::Local(event));
@@ -334,7 +371,9 @@ impl BackendRuntime {
         self.inner.engine.terminals()
     }
     pub fn passwords(&self) -> &sage_browser::PasswordsState {
-        &self.inner.passwords
+        self.inner.passwords.get_or_init(|| {
+            sage_browser::PasswordsState::new(&self.profile_dir().join("passwords"))
+        })
     }
     pub fn tokio_handle(&self) -> tokio::runtime::Handle {
         self.inner.engine.tokio_handle()

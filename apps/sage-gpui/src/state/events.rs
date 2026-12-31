@@ -254,6 +254,7 @@ impl WorkbenchState {
             BackendEvent::ArtifactsChanged {
                 project_id,
                 chat_id,
+                artifact_id,
             } => {
                 if self
                     .active_project
@@ -263,7 +264,16 @@ impl WorkbenchState {
                 {
                     self.artifacts_revision = self.artifacts_revision.wrapping_add(1);
                     self.projection_revision = self.projection_revision.wrapping_add(1);
+                    self.last_changed_artifact =
+                        Some((project_id.clone(), chat_id.clone(), artifact_id.clone()));
+                    self.overview_artifacts.note_dirty_artifact(
+                        self.active_host_id(),
+                        project_id,
+                        chat_id.clone(),
+                        artifact_id,
+                    );
                     if self.active_chat_id.as_deref() == Some(chat_id.as_str()) {
+                        self.sync_overview_artifact_summary_async(cx);
                         self.sync_overview_db_artifacts_async(cx);
                         self.auto_open_artifacts(cx);
                     }
@@ -293,6 +303,9 @@ impl WorkbenchState {
             }
             BackendEvent::RepoStateChanged { project_id } => match project_id {
                 Some(project_id) => {
+                    self.runtime
+                        .shared_diff_cache()
+                        .invalidate_project(self.active_host_id(), &project_id);
                     let _ = self.apply_repo_snapshot(&project_id);
                 }
                 None => self.sync_pull_requests_from_service(),

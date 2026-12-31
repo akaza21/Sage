@@ -18,11 +18,12 @@ use super::diff_blocks::{
 use super::diff_inline::{
     TRUNCATED_LINE_SUFFIX, change_sign, copy_line_chip, render_prepared_spans,
 };
-pub(crate) use super::diff_layout::render_diff_notice;
 use super::diff_layout::{line_num, section_row};
+pub(crate) use super::diff_layout::{render_diff_notice, render_patch_notice};
 use super::diff_model::{
     DiffLineKind, MAX_DIFF_RENDER_LINE_CHARS, PreparedDiffRow, PreparedSplitCell,
 };
+use super::diff_patch::PreparedPatch;
 use super::diff_surface::{DiffHost, DiffSurface};
 use super::diff_syntax::DiffSyntax;
 
@@ -74,19 +75,47 @@ pub(crate) fn render_diff_body_with_line_height<V: DiffHost>(
     palette: SagePalette,
     mono: SharedString,
 ) -> AnyElement {
-    render_diff_notice(host, &ent, diff, empty_msg, palette).unwrap_or_else(|| {
-        let code_px = chrome.code_px;
-        render_diff_list(host.diff_surface(), chrome, move |ix, _, cx| {
-            render_diff_row_with_line_height(
-                ent.read(cx),
-                &ent,
-                ix,
-                code_px,
-                line_height_px,
-                palette,
-                &mono,
-            )
-        })
+    render_diff_notice(host, &ent, diff, empty_msg, palette)
+        .unwrap_or_else(|| render_diff_body_rows(host, ent, chrome, line_height_px, palette, mono))
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Shared diff body renderer accepting immutable Arc<PreparedPatch>"
+)]
+pub(crate) fn render_patch_body_with_line_height<V: DiffHost>(
+    host: &V,
+    ent: Entity<V>,
+    patch: Option<&Result<std::sync::Arc<PreparedPatch>, String>>,
+    empty_msg: &'static str,
+    chrome: DiffListChrome,
+    line_height_px: f32,
+    palette: SagePalette,
+    mono: SharedString,
+) -> AnyElement {
+    render_patch_notice(host, &ent, patch, empty_msg, palette)
+        .unwrap_or_else(|| render_diff_body_rows(host, ent, chrome, line_height_px, palette, mono))
+}
+
+fn render_diff_body_rows<V: DiffHost>(
+    host: &V,
+    ent: Entity<V>,
+    chrome: DiffListChrome,
+    line_height_px: f32,
+    palette: SagePalette,
+    mono: SharedString,
+) -> AnyElement {
+    let code_px = chrome.code_px;
+    render_diff_list(host.diff_surface(), chrome, move |ix, _, cx| {
+        render_diff_row_with_line_height(
+            ent.read(cx),
+            &ent,
+            ix,
+            code_px,
+            line_height_px,
+            palette,
+            &mono,
+        )
     })
 }
 

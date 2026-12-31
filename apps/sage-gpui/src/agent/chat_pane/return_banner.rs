@@ -174,12 +174,22 @@ pub(super) fn render_transcript(
             window,
             cx,
         );
+        let chrono_turns = pane_ref.earlier_turns.chronological_turns(chat);
+        let prepared = pane_ref.prep_cache.get_or_prepare(
+            chat_id.unwrap_or(DRAFT_CHAT_KEY),
+            chat,
+            &pane_ref.earlier_turns,
+            state_snap,
+            &chrono_turns,
+        );
         let turn_rows = render_chronological_turn_rows(
             pane_ref,
             &ChronologicalTurnsRenderArgs {
                 chat,
                 chat_key,
                 state_snap,
+                chrono_turns: &chrono_turns,
+                prepared: &prepared,
                 images: &images,
                 props,
                 chat_running,
@@ -219,7 +229,7 @@ pub(super) fn render_transcript(
             pane_ref,
             pending,
             state_snap.harness_for_chat(chat_key),
-            props.shimmer_phase,
+            props.shimmer_clock.as_ref(),
             palette,
             pane,
         )));

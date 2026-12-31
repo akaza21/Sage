@@ -26,7 +26,9 @@ mod folds;
 pub mod format;
 mod header;
 mod header_breadcrumb;
-mod image_cache;
+pub mod image_budget;
+pub(crate) mod image_cache;
+mod image_decode;
 mod images_strip;
 mod items;
 mod load_state;
@@ -42,6 +44,7 @@ mod pending_turn;
 mod picture_links;
 mod pinned_request;
 pub(crate) mod plan_card;
+mod prep_cache;
 mod proposed_plan;
 mod question_card;
 mod request_answers;
@@ -78,7 +81,7 @@ mod turn;
 pub(super) mod turn_actions;
 mod turn_ctx;
 mod turn_items;
-mod turn_window;
+pub(crate) mod turn_window;
 mod user_bubble;
 mod user_bubble_body;
 
@@ -86,8 +89,8 @@ use std::collections::{HashMap, HashSet};
 
 use gpui::{
     AnyElement, Context, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
-    Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription, Task,
-    Window, prelude::*, px,
+    Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription, Window,
+    prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::v_flex;
@@ -119,7 +122,7 @@ use self::return_banner::{
 };
 pub(crate) use self::scroll_owner::keep_text_in_place;
 pub(in crate::agent) use self::selection_overlay::add_citation;
-use self::shimmer::shimmer_phase_now;
+use self::shimmer::ShimmerClock;
 pub use self::subagent_project::{
     ProjectedChildTranscript, SUBAGENT_PAGE_TURNS, project_child_transcript_chunks,
 };
@@ -157,14 +160,14 @@ pub(crate) struct ChatPane {
     pub(super) collapsed_image_strips: HashSet<String>,
     images: image_cache::ImageCache,
     earlier_turns: earlier_turns::EarlierTurnsState,
+    prep_cache: prep_cache::TranscriptPrepCache,
     last_live_turn_id: Option<String>,
     had_pending_send: bool,
     turn_window: turn_window::TurnWindow,
     transcript: Entity<transcript::Transcript>,
     message_marks: Entity<message_marks::MessageMarks>,
     resize_anchor: resize_anchor::ResizeScrollTracker,
-    pub(super) shimmer_task: Option<Task<()>>,
-    pub(super) pending_shimmer_task: Option<Task<()>>,
+    shimmer_clock: Entity<ShimmerClock>,
     pub(super) chat_load_delay: crate::loading::DelayedLoadTracker,
     pub(super) crumb_overflow_open: bool,
     pub(super) rewind_menu_turn_id: Option<String>,
@@ -186,15 +189,25 @@ impl ChatPane {
         let approval_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Or tell the agent what to do instead…")
         });
+        let shimmer_clock = cx.new(|_| ShimmerClock::new());
         selection_overlay::wire_composer_citation_edit(&composer, cx);
         draft::register_chat_selection_listener(slot.tag(), cx);
         register_chat_find_invalidator(slot.tag(), cx);
 
+        let release_sub = cx.on_release(|this, cx| {
+            let scope = this.scope();
+            this.shimmer_clock
+                .update(cx, |clock, cx| clock.sync(false, cx));
+            this.turn_window.release_scope(scope, cx);
+            image_budget::release_image_scope(scope, None, cx);
+            scroll_owner::TranscriptScrollOwner::clear_scope(scope, cx);
+            RenderedFindRegistry::release_scope(scope, cx);
+        });
         let state_sub = cx.observe_in(&state, window, |this, st, win, cx| {
             let snap = st.read(cx);
             if !this.slot.is_on_screen(snap) {
-                this.shimmer_task = None;
-                this.pending_shimmer_task = None;
+                this.shimmer_clock
+                    .update(cx, |clock, cx| clock.sync(false, cx));
                 return;
             }
             this.sync_find_open(this.find_is_shown(cx), win, cx);
@@ -238,20 +251,20 @@ impl ChatPane {
             collapsed_image_strips: HashSet::new(),
             images: Default::default(),
             earlier_turns: earlier_turns::EarlierTurnsState::default(),
+            prep_cache: prep_cache::TranscriptPrepCache::default(),
             last_live_turn_id: None,
             had_pending_send: false,
             turn_window: Default::default(),
             transcript: cx.new(|cx| transcript::Transcript::new(&pane, cx)),
             resize_anchor: resize_anchor::ResizeScrollTracker::default(),
-            shimmer_task: None,
-            pending_shimmer_task: None,
+            shimmer_clock,
             chat_load_delay: crate::loading::DelayedLoadTracker::default(),
             crumb_overflow_open: false,
             rewind_menu_turn_id: None,
             subagent_ctx: subagent_row::SubagentRenderCtx::default(),
             artifact_card_cache: Default::default(),
             selection: selection_overlay::ChatSelectionState::new(cx),
-            _subscriptions: vec![state_sub, approval_sub, focus_sub],
+            _subscriptions: vec![release_sub, state_sub, approval_sub, focus_sub],
         }
     }
 }
@@ -283,11 +296,9 @@ impl Render for ChatPane {
         );
         let (has_live_turn, has_pending_send, has_messages) =
             pending_turn::pane_activity_flags(self.state.read(cx), self.slot, chat_id.as_deref());
-        self.sync_shimmer_timer(has_live_turn, cx);
-        pending_turn::sync_pending_shimmer_timer(self, has_pending_send, cx);
-        let shimmer_phase = ((has_live_turn || has_pending_send) && !cx.reduce_motion())
-            .then(shimmer_phase_now)
-            .unwrap_or(0.0);
+        let shimmer_active = has_live_turn || has_pending_send;
+        self.shimmer_clock
+            .update(cx, |clock, cx| clock.sync(shimmer_active, cx));
         let snap = ChatPaneRenderSnapshot::capture(
             &self.state,
             SnapshotCaptureArgs {
@@ -316,7 +327,7 @@ impl Render for ChatPane {
                 active_pid: snap.active_pid.clone(),
                 active_find: self.find.current(),
                 find_query: self.find.query().filter(|_| show_find),
-                shimmer_phase,
+                shimmer_clock: Some(self.shimmer_clock.clone()),
             };
             render_loaded_chat_body(self, props, &palette, &pane, window, cx)
         } else {

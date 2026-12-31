@@ -31,6 +31,7 @@ mod overview_parts;
 mod overview_pr_card;
 mod overview_sections;
 mod overview_tasks;
+mod perf_lifecycle;
 mod remote_folder_picker;
 mod shell_sig;
 mod shortcuts;
@@ -193,14 +194,7 @@ impl WorkbenchView {
                     } else if this.last_window_mode == WorkbenchWindowMode::Editor {
                         this.editor_sleep_task = Some(cx.spawn(async move |this, cx| {
                             cx.background_executor().timer(EDITOR_SLEEP_DELAY).await;
-                            let _ = this.update(cx, |shell, cx| {
-                                shell.editor_sleep_task = None;
-                                if shell.state.read(cx).window_mode != WorkbenchWindowMode::Editor {
-                                    shell
-                                        .editor_view
-                                        .update(cx, |e, cx| e.sleep_clean_views(cx));
-                                }
-                            });
+                            let _ = this.update(cx, |shell, cx| shell.on_editor_sleep(cx));
                         }));
                     }
                     this.last_window_mode = mode;
@@ -252,17 +246,14 @@ impl WorkbenchView {
         });
         crate::browser::remove_legacy_profile(&state, cx);
         let quit_persist_sub = cx.on_app_quit(|this, cx| {
-            let unfinished = this.state.update(cx, |s, _| {
+            let (unfinished, tokio) = this.state.update(cx, |s, _| {
                 s.send_held_answers_before_quit();
                 s.flush_browser_tab_persistence();
                 s.flush_editor_tabs();
-                s.keep_unfinished_texts()
+                s.runtime.flush_durable_writers();
+                (s.keep_unfinished_texts(), s.runtime.tokio_handle())
             });
-            async move {
-                for work in unfinished {
-                    let _ = work.await;
-                }
-            }
+            perf_lifecycle::await_unfinished_within(tokio, unfinished)
         });
 
         Self {
@@ -306,10 +297,15 @@ impl WorkbenchView {
     pub fn editor_view(&self) -> &Entity<EditorView> {
         &self.editor_view
     }
+
+    pub fn terminal_dock(&self) -> &Entity<TerminalDock> {
+        &self.terminal_dock
+    }
 }
 
 impl Render for WorkbenchView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.schedule_perf_frame_completion(window, cx);
         self.ensure_fallback_focus(window, cx);
         let snap = self.state.read(cx);
         let palette = snap.palette();

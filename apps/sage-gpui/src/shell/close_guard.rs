@@ -129,9 +129,8 @@ fn close(
     ) {
         CloseAction::HideToTray => hide_window_to_tray(window, active_turns, cx),
         CloseAction::QuitNow => {
-            let runtime = s.runtime.clone();
             quit(state, window, cx);
-            return runtime.connected_remote_host_ids().is_empty();
+            return false;
         }
         CloseAction::ConfirmQuit => {
             if explicit_quit {

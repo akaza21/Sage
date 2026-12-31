@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use sage_acp_store::AcpChatPage;
 
@@ -11,9 +12,10 @@ impl OverviewArtifactsState {
     pub(super) fn add_older(
         &mut self,
         (project_id, chat_id): (String, String),
-        mut incoming: Vec<ChatArtifact>,
+        incoming: Vec<ChatArtifact>,
         are_newer: bool,
     ) {
+        let mut incoming: Vec<Arc<ChatArtifact>> = incoming.into_iter().map(Arc::new).collect();
         let (_, _, listed) = (self.older).get_or_insert_with(|| (project_id, chat_id, Vec::new()));
         if are_newer {
             std::mem::swap(listed, &mut incoming);
@@ -25,6 +27,7 @@ impl OverviewArtifactsState {
                 .filter(|art| seen.insert(art.id.clone())),
         );
         listed.truncate(MAX_OLDER_ARTIFACTS);
+        self.older_revision = self.older_revision.wrapping_add(1);
     }
 }
 

@@ -30,7 +30,10 @@ pub enum TerminalCommand {
 impl TerminalTab {
     pub(super) fn drop_cleared_rows(&mut self) {
         let scrolled_off = self.term.history_size();
-        let cleared = self.pty.take_cleared_rows(scrolled_off);
+        let cleared = self
+            .pty
+            .as_ref()
+            .map_or(0, |pty| pty.take_cleared_rows(scrolled_off));
         if cleared > 0 {
             let grid = self.term.grid_mut();
             grid.update_history(scrolled_off - cleared);
@@ -40,6 +43,33 @@ impl TerminalTab {
 }
 
 impl TerminalDock {
+    pub(super) fn terminal_on_top(&self, cx: &gpui::App) -> bool {
+        self.active_panel_tab == BottomPanelTab::Terminal
+            || self.state.read(cx).window_mode == WorkbenchWindowMode::Agent
+    }
+
+    pub(super) fn active_host_id(&self) -> HostId {
+        self.project_authority.active_host_id()
+    }
+
+    pub(super) fn active_project_key(&self) -> String {
+        self.project_authority.active_project_key()
+    }
+
+    pub(super) fn active_shell_is_starting(&self) -> bool {
+        self.active_tab_id()
+            .is_some_and(|id| self.registry.is_starting(id))
+    }
+
+    pub(super) fn active_tab(&self) -> Option<&TerminalTab> {
+        self.sessions.get(&self.active_tab_id()?)
+    }
+
+    pub(super) fn active_tab_mut(&mut self) -> Option<&mut TerminalTab> {
+        let id = self.active_tab_id()?;
+        self.sessions.get_mut(&id)
+    }
+
     pub(crate) fn run_terminal_command(
         &mut self,
         command: &TerminalCommand,
@@ -138,6 +168,7 @@ impl TerminalDock {
         if self.registry.close_tab(tab_id).is_none() {
             return;
         }
+        self.sleepable_tabs.remove(&tab_id);
         self.sessions.remove(&tab_id);
         let host_id = self.active_host_id();
         let project = self.active_project_key();
@@ -173,8 +204,11 @@ impl TerminalDock {
         let others: Vec<_> = others.iter().map(|slot| slot.tab_id).collect();
         for tab_id in others {
             self.registry.close_tab(tab_id);
+            self.sleepable_tabs.remove(&tab_id);
             self.sessions.remove(&tab_id);
         }
+        self.auto_started_projects
+            .retain(|scope| scope.host_id == host_id && scope.value == project);
         self.header_menu = None;
         self.status = None;
         cx.notify();
@@ -187,11 +221,36 @@ impl TerminalDock {
         runtime: &BackendRuntime,
     ) {
         for tab_id in self.registry.reap_project_for_host(host_id, project_id) {
+            self.sleepable_tabs.remove(&tab_id);
             self.sessions.remove(&tab_id);
         }
         self.known_project_roots
             .remove(&HostScoped::new(host_id, project_id.to_owned()));
         runtime.close_terminal_project(host_id, project_id);
+    }
+
+    pub(super) fn reap_disconnected_host(&mut self, host_id: HostId) {
+        for tab_id in self.registry.reap_host(host_id) {
+            self.sleepable_tabs.remove(&tab_id);
+            self.sessions.remove(&tab_id);
+        }
+        self.auto_started_projects
+            .retain(|scope| scope.host_id != host_id);
+        self.known_project_roots
+            .retain(|scope, _| scope.host_id != host_id);
+    }
+
+    pub(super) fn reap_disconnected_remote_hosts(&mut self, runtime: &BackendRuntime) {
+        for remote_iid in self.registry.remote_hosts_with_tabs() {
+            if !runtime.is_remote_host_connected(remote_iid)
+                && matches!(
+                    runtime.host_connection_state(&remote_iid.to_string()),
+                    sage_host_protocol::route::HostConnectionState::Disconnected
+                )
+            {
+                self.reap_disconnected_host(HostId::Remote(remote_iid));
+            }
+        }
     }
 
     pub(crate) fn is_in_folder(
@@ -228,7 +287,9 @@ impl TerminalDock {
                 let above = usize::try_from(prompt.line.0).unwrap_or_default();
                 if cfg!(windows) && tab.host_id.is_local() {
                     tab.term.grid_mut().reset_region(..prompt.line);
-                    tab.pty.clear_at_prompt(above);
+                    if let Some(pty) = tab.pty.as_ref() {
+                        pty.clear_at_prompt(above);
+                    }
                 } else {
                     tab.term.scroll_up(above);
                     tab.term.move_up(above);
@@ -262,6 +323,9 @@ impl TerminalDock {
     }
 
     pub(super) fn send_input(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
+        if let Some(tab_id) = self.active_tab_id() {
+            self.mark_tab_used(tab_id);
+        }
         if let Some(tab) = self.input_tab_mut()
             && tab.term.grid().display_offset() > 0
         {
@@ -272,8 +336,11 @@ impl TerminalDock {
     }
 
     pub(super) fn write_to_program(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
+        if let Some(tab_id) = self.active_tab_id() {
+            self.mark_tab_used(tab_id);
+        }
         if let Some(tab) = self.input_tab_mut()
-            && !tab.pty.write_bytes(bytes)
+            && tab.pty.as_ref().is_some_and(|pty| !pty.write_bytes(bytes))
         {
             toast(&self.state, "Terminal input buffer full", true, cx);
         }

@@ -60,6 +60,9 @@ impl SettingsView {
 
     pub(super) fn select_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
         if self.active_section != section {
+            if self.active_section == SettingsSection::Data {
+                self.cancel_data_storage_scan();
+            }
             self.section_scroll
                 .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
         }
@@ -132,10 +135,12 @@ impl SettingsView {
             SettingsSection::RemoteHosts => {
                 self.refresh_remote_hosts_section(cx);
             }
-            SettingsSection::Surface
-            | SettingsSection::Editor
-            | SettingsSection::Shortcuts
-            | SettingsSection::Data => {
+            SettingsSection::Data => {
+                self.ensure_data_storage_loaded(cx);
+                self.ensure_settings_archived_loaded(cx);
+                cx.notify();
+            }
+            SettingsSection::Surface | SettingsSection::Editor | SettingsSection::Shortcuts => {
                 cx.notify();
             }
         }
@@ -165,6 +170,7 @@ impl SettingsView {
         if !visible {
             self.was_visible = false;
             self.stop_resources_auto_poll();
+            self.cancel_data_storage_scan();
             return;
         }
         let just_opened = !self.was_visible;
@@ -248,6 +254,9 @@ impl SettingsView {
             }
             SettingsSection::RemoteHosts => {
                 self.reload_remote_hosts_snapshot(cx);
+            }
+            SettingsSection::Data => {
+                self.ensure_data_storage_loaded(cx);
             }
             _ => {}
         }

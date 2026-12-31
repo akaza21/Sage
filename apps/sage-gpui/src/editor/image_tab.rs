@@ -186,6 +186,23 @@ impl ImageTabView {
         self.replace_image(None, cx);
     }
 
+    /// Estimated live memory for the decoded GPU/CPU image buffer (`w * h * 4`, `#1405`).
+    pub(super) fn estimated_bytes(&self) -> usize {
+        if self.image.is_none() {
+            return 0;
+        }
+        self.meta.1.map_or(self.meta.0, |(w, h)| {
+            (w as usize)
+                .saturating_mul(h as usize)
+                .saturating_mul(4)
+                .max(self.meta.0)
+        })
+    }
+
+    pub(super) fn has_active_job(&self) -> bool {
+        self.load_task.is_some()
+    }
+
     fn follow_disk(&mut self, cx: &mut Context<Self>) {
         let revision = self.state.read(cx).git_revision;
         if std::mem::replace(&mut self.git_revision, revision) != revision {

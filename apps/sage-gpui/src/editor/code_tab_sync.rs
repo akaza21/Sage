@@ -1,48 +1,20 @@
-//! Disk reload synchronization on repository changes for `CodeDocument`.
+//! Disk reload synchronization on repository changes (`#1402`) and shared save completion
+//! for `CodeDocument`.
 
 use std::io::ErrorKind;
 use std::time::Duration;
 
 use gpui::{Context, SharedString};
-use sage_core::error::{AppError, AppResult};
-use sage_domain::editor::{BufferRebaseRequest, BufferSnapshotRequest, EditorSaveResult};
-use sage_editor::DiskFileStat;
+use sage_core::error::AppError;
+use sage_domain::editor::DocumentVersion;
 
-use crate::runtime::BackendRuntime;
+use crate::runtime::EditorConditionalOpen;
 
 use super::code_document::{CodeDocument, DocumentEvent, SaveReason};
 use super::code_options::{DiskSyncOutcome, inspect_and_chunk_display, rope_eq_str};
+use super::code_tab_bar::file_basename;
 
 const READ_AGAIN_AFTER: Duration = Duration::from_secs(5);
-
-pub(super) fn save_outcome_with_stat(
-    runtime: BackendRuntime,
-    project_id: String,
-    request: Result<BufferSnapshotRequest, BufferRebaseRequest>,
-    reason: SaveReason,
-) -> (AppResult<EditorSaveResult>, Option<DiskFileStat>) {
-    let result = match request {
-        Err(req) => runtime.save_editor_document_direct_with_stat(
-            &project_id,
-            BufferSnapshotRequest {
-                resource: req.resource,
-                base: req.expected_disk,
-                line_ending: req.line_ending,
-                encoding: req.encoding,
-                content: req.content,
-                revision: req.revision,
-            },
-        ),
-        Ok(req) if reason == SaveReason::Auto => {
-            runtime.save_editor_text_as_typed_direct_with_stat(&project_id, req)
-        }
-        Ok(req) => runtime.save_editor_document_direct_with_stat(&project_id, req),
-    };
-    match result {
-        Ok((saved, stat)) => (Ok(saved), stat),
-        Err(err) => (Err(err), None),
-    }
-}
 
 fn not_text(err: &AppError) -> Option<String> {
     matches!(
@@ -61,8 +33,67 @@ fn could_not_read(err: &AppError) -> bool {
 }
 
 impl CodeDocument {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "shared save completion for both full responses and compact receipts"
+    )]
+    pub(super) fn finish_applied_save(
+        &mut self,
+        saved_text: SharedString,
+        base: DocumentVersion,
+        line_ending: String,
+        buffer_revision: u64,
+        saved_edit_seq: u64,
+        is_typed_since: bool,
+        reason: SaveReason,
+        cx: &mut Context<Self>,
+    ) {
+        self.is_deleted = false;
+        self.unreadable = None;
+        self.last_disk_stat = None;
+        self.saved_content = saved_text;
+        self.doc_base = Some(base);
+        self.saved_line_ending.clone_from(&line_ending);
+        if saved_edit_seq == self.edit_seq && line_ending != "none" {
+            self.doc_line_ending = line_ending;
+        }
+        let still_dirty = is_typed_since || self.has_other_line_ending();
+        self.doc_revision = buffer_revision;
+        self.last_doc_rev = self.doc_revision ^ 1;
+        self.conflict = None;
+        self.confirm_revert = false;
+        self.auto_save_failed = false;
+        self.copy.told_failure = None;
+        self.dirty = still_dirty;
+        self.sync_tab_dirty(still_dirty, cx);
+        let name = file_basename(&self.resource.relative_path).to_owned();
+        let tab_id = self.tab_id.clone();
+        let should_close = reason == SaveReason::Closing && !still_dirty;
+        let failures = std::mem::take(&mut self.failure_messages);
+        self.state.update(cx, |st, cx| {
+            for failure in failures {
+                st.forget_message(failure, cx);
+            }
+            st.editor_save_revision = st.editor_save_revision.wrapping_add(1);
+            if reason != SaveReason::Auto {
+                st.push_toast(format!("Saved {name}"), false);
+            }
+            if should_close {
+                st.remember_closed_tab(&tab_id);
+                st.close_editor_tab(&tab_id, cx);
+            } else {
+                cx.notify();
+            }
+        });
+        if !should_close {
+            self.refresh_git_gutter(cx);
+            self.auto_save_soon(cx);
+        }
+    }
+
     /// Synchronizes a visible clean File tab against disk on repository changes (e.g. Git
-    /// Discard, checkout, pull), sleeping hidden/Agent tabs and retrying when edits revert clean.
+    /// Discard, checkout, pull), using conditional remote opens (`#1402`) to transfer 0 body
+    /// bytes when disk content is unchanged.
     pub(super) fn sync_from_disk_on_git_change(&mut self, cx: &mut Context<Self>) {
         if self.saving {
             self.disk_sync_task = None;
@@ -78,6 +109,12 @@ impl CodeDocument {
             .as_ref()
             .is_some_and(|p| p.id == self.project_id);
         let is_opened_again = st.is_tab_opened_again(&self.tab_id);
+        let file_in_repo_changes = st
+            .repositories
+            .roots
+            .iter()
+            .flat_map(|root| &root.changes)
+            .any(|change| change.resource == self.resource);
         let own_save = self.doc_revision != self.last_doc_rev && save_rev != self.last_save_rev;
         (self.last_doc_rev, self.last_save_rev) = (self.doc_revision, save_rev);
         let git_changed = self.last_git_rev != git_rev;
@@ -109,47 +146,73 @@ impl CodeDocument {
         if !is_clean {
             return self.compare_unsaved_text_with_disk(cx);
         }
-        let fp = self.doc_base.as_ref().map(|b| b.fingerprint.clone());
+        let known_base = self.doc_base.clone();
+        let fp = known_base.as_ref().map(|b| b.fingerprint.clone());
         let prev_stat = self.last_disk_stat;
+        let had_gutter_diff = self
+            .last_diff
+            .as_ref()
+            .is_some_and(|diff| !diff.hunks.is_empty());
+        let needs_gutter_diff = had_gutter_diff || file_in_repo_changes;
         let stamp = (self.edit_seq, self.doc_revision, fp);
         self.disk_sync_task = Some(self.file_work(
             move |runtime, project_id, file| {
-                let current_stat = runtime
-                    .stat_editor_file_on_disk(&project_id, &file)
-                    .ok()
-                    .flatten();
-                let fast_unchanged =
-                    matches!((prev_stat, current_stat), (Some(a), Some(b)) if a == b);
-                let (mut unreadable, mut was_not_read) = (None, false);
-                let (stat, document, large_file, display_override, is_deleted) = if fast_unchanged {
-                    (current_stat, None, None, None, false)
-                } else {
-                    let opened = runtime.open_editor_document_with_stat(&project_id, &file);
-                    let (document, stat) = match opened {
-                        Ok((doc, stat)) => (Some(doc), stat.or(current_stat)),
-                        Err(err) => {
-                            unreadable = not_text(&err);
-                            was_not_read = could_not_read(&err);
-                            (None, current_stat)
-                        }
-                    };
-                    let (large_file, display_override) = match &document {
-                        Some(d) => {
-                            let (lf, disp) = inspect_and_chunk_display(&d.buffer.content);
-                            (Some(lf), disp)
-                        }
-                        None => (None, None),
-                    };
-                    let root = runtime.project_root_path(&project_id, &file.root_id);
-                    let is_deleted = document.is_none()
-                        && root.is_some_and(|root| {
+                let mut fast_unchanged = false;
+                let mut unchanged_base = None;
+                let mut stat = prev_stat;
+                let mut document = None;
+                let mut large_file = None;
+                let mut display_override = None;
+                let mut is_deleted = false;
+                let mut unreadable = None;
+                let mut was_not_read = false;
+
+                match runtime.open_editor_document_if_changed(
+                    &project_id,
+                    &file,
+                    prev_stat,
+                    known_base.as_ref(),
+                ) {
+                    Ok(EditorConditionalOpen::Unchanged {
+                        base,
+                        stat: next_stat,
+                        ..
+                    }) => {
+                        fast_unchanged = true;
+                        unchanged_base = Some(base);
+                        stat = next_stat.or(prev_stat);
+                    }
+                    Ok(EditorConditionalOpen::Deleted { .. }) => {
+                        is_deleted = true;
+                        stat = None;
+                    }
+                    Ok(EditorConditionalOpen::Changed {
+                        document: doc,
+                        stat: next_stat,
+                    }) => {
+                        let (lf, disp) = inspect_and_chunk_display(&doc.buffer.content);
+                        large_file = Some(lf);
+                        display_override = disp;
+                        document = Some(*doc);
+                        stat = next_stat;
+                    }
+                    Err(err) => {
+                        unreadable = not_text(&err);
+                        was_not_read = could_not_read(&err);
+                        let root = runtime.project_root_path(&project_id, &file.root_id);
+                        is_deleted = root.is_some_and(|root| {
                             root.is_dir() && !root.join(&file.relative_path).exists()
                         });
-                    (stat, document, large_file, display_override, is_deleted)
+                    }
+                }
+                let diff = if needs_gutter_diff || !fast_unchanged {
+                    Some(runtime.git_file_diff(&project_id, &file).ok())
+                } else {
+                    None
                 };
-                let diff = runtime.git_file_diff(&project_id, &file).ok();
                 DiskSyncOutcome {
                     fast_unchanged,
+                    unchanged_base,
                     stat,
                     document,
                     large_file,
@@ -238,7 +301,9 @@ impl CodeDocument {
         if (self.edit_seq, self.doc_revision, fp) != (stamp.0, stamp.1, stamp.2.as_deref()) {
             return;
         }
-        self.last_diff = outcome.diff;
+        if let Some(diff) = outcome.diff {
+            self.last_diff = diff;
+        }
         self.is_deleted = outcome.is_deleted;
         self.was_not_read = outcome.was_not_read;
         self.read_again_soon(cx);
@@ -250,6 +315,9 @@ impl CodeDocument {
             let was_read = self.unreadable.is_none() && !self.was_not_read;
             self.last_disk_stat = outcome.stat.filter(|_| was_read);
             if outcome.fast_unchanged {
+                if let Some(base) = outcome.unchanged_base {
+                    self.doc_base = Some(base);
+                }
                 cx.emit(DocumentEvent::GutterChanged);
                 cx.notify();
                 return;
@@ -276,6 +344,7 @@ impl CodeDocument {
                     self.doc_revision = doc.buffer.revision;
                     self.last_doc_rev = doc.buffer.revision;
                     self.confirm_revert = false;
+                    self.base_edits.reset();
                     if let Some(large_file) = outcome.large_file {
                         self.take_size(large_file, outcome.display_override);
                     }

@@ -60,10 +60,10 @@ impl SentAnswer {
 }
 
 impl Shown {
-    pub(super) fn new(state: &WorkbenchState, thread_id: &str) -> Option<Self> {
-        let rows = state.thread_list().rows();
-        let row = rows.iter().find(|row| row.thread.thread_id == thread_id)?;
-        let summary = state.thread_summary(thread_id);
+    pub(super) fn new(state: &WorkbenchState, host_id: HostId, thread_id: &str) -> Option<Self> {
+        let key = crate::state::ThreadKey::new(host_id, thread_id);
+        let row = state.thread_list().row_by_key(&key)?;
+        let summary = state.thread_summary_on_host(host_id, thread_id);
         let mut chat_ids = row.chat_ids.clone();
         if let Some(summary) = summary {
             for id in &summary.chat_ids {
@@ -144,7 +144,9 @@ impl Shown {
             request,
             sent,
             summary: summary.cloned(),
-            error: state.thread_load_error(thread_id).map(str::to_owned),
+            error: state
+                .thread_load_error_on_host(host_id, thread_id)
+                .map(str::to_owned),
             pull_requests,
             branch: None,
             line_counts: shows.show_diff_stats,

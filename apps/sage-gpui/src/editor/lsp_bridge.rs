@@ -13,6 +13,8 @@ mod squiggles;
 pub(in crate::editor) mod status_menu;
 #[path = "lsp_bridge/stream.rs"]
 mod stream;
+#[path = "lsp_bridge/stream_lifecycle.rs"]
+mod stream_lifecycle;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -172,7 +174,13 @@ pub(crate) fn spawn_lsp_watcher<T: 'static>(
             let (mut sync, mut syms) = match rx.recv().await {
                 Ok(ev) => classify_lsp_event(&ev, &mut started, &mut stopped),
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                    started.extend(rt.lsp().live_servers_sync().into_iter().map(|i| i.key));
+                    started.extend(
+                        rt.lsp()
+                            .snapshot()
+                            .live_servers
+                            .iter()
+                            .map(|i| i.key.clone()),
+                    );
                     (true, true)
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
@@ -187,7 +195,13 @@ pub(crate) fn spawn_lsp_watcher<T: 'static>(
                     Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {
                         sync = true;
                         syms = true;
-                        started.extend(rt.lsp().live_servers_sync().into_iter().map(|i| i.key));
+                        started.extend(
+                            rt.lsp()
+                                .snapshot()
+                                .live_servers
+                                .iter()
+                                .map(|i| i.key.clone()),
+                        );
                     }
                     Err(_) => break,
                 }

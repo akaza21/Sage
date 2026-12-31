@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use gpui::{AnyElement, Corners, Div, FontWeight, Hsla, SharedString, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::chart::{BarChart, PieChart};
@@ -6,14 +8,15 @@ use sage_core::widget_spec::{
     BarMode, ChartKind, ChartPoint, ChartSeries, DEFAULT_CHART_HEIGHT_PX, WidgetTone,
 };
 
-use super::export::{export_chart_png, supports_png_export};
-use super::grouped_bar::{GroupedBarPlot, MultiBarGroup, widget_palette_color};
-use super::line_area::{MultiLineAreaPlot, align_series_rows};
+use super::chart_cache::CachedChartSnapshot;
+use super::export::{ChartExportSpec, export_chart_png_shared, supports_png_export};
+use super::grouped_bar::{GroupedBarPlot, widget_palette_color};
+use super::line_area::MultiLineAreaPlot;
 use super::nodes::{ChartSpecRef, Painter};
-use super::state::format_compact_number;
+use super::state::{ChartQuery, format_compact_number};
 use crate::ui::{tinted_icon, words};
 
-type Legend = Vec<(Hsla, String)>;
+type Legend = Vec<(Hsla, SharedString)>;
 
 struct SingleBar {
     point: ChartPoint,
@@ -23,53 +26,55 @@ struct SingleBar {
 impl Painter<'_> {
     pub(super) fn chart(&self, cfg: ChartSpecRef<'_>, path: &str) -> AnyElement {
         let key = format!("{}-{path}", self.artifact_id);
-        let filtered = self.local.read(self.cx).filter_series(
-            cfg.series,
-            cfg.filter_key,
-            cfg.toggle_series_key,
-            cfg.scale_key,
-            cfg.min_value_key,
+        let snap = self.local.read(self.cx).cached_chart_snapshot(
+            &ChartQuery {
+                path,
+                kind: cfg.kind,
+                series: cfg.series,
+                filter_key: cfg.filter_key,
+                toggle_key: cfg.toggle_series_key,
+                scale_key: cfg.scale_key,
+                min_value_key: cfg.min_value_key,
+            },
+            &self.p,
         );
-        let filled: Vec<(&ChartSeries, Hsla)> = filtered
+        let legend: Legend = snap
+            .series_colors
             .iter()
-            .filter(|s| !s.data.is_empty())
-            .enumerate()
-            .map(|(place, s)| (s, self.series_color(s, place)))
-            .collect();
-        let legend: Legend = filled
-            .iter()
-            .map(|(s, color)| (*color, s.name.clone()))
+            .copied()
+            .zip(snap.series_names.iter().cloned())
             .collect();
         let inner_radius = cfg.inner_radius.unwrap_or(0.52).clamp(0.0, 0.85);
         let title_text = cfg.title.unwrap_or("Chart");
         let empty = |reason| self.empty_chart(cfg.title.map(|t| self.title(12.5, t)), reason, &key);
-        let (plot, legend) = match (cfg.kind, filled.as_slice()) {
+        let (plot, legend) = match (cfg.kind, snap.plot_data.series.as_ref()) {
             (_, []) => return empty("No data points to display."),
-            (ChartKind::Bar, [(series, color)]) => (self.single_bars(series, *color, &key), legend),
-            (ChartKind::Bar, _) => (self.multi_bars(&filled, cfg.bar_mode, &key), legend),
-            (ChartKind::Line | ChartKind::Area, _) => (
-                self.areas(cfg.kind == ChartKind::Area, &filled, &key),
+            (ChartKind::Bar, [series]) => (
+                self.single_bars(series, snap.series_colors[0], &key),
                 legend,
             ),
-            (ChartKind::Pie, [(series, _), ..]) => {
+            (ChartKind::Bar, _) => (self.multi_bars(&snap, cfg.bar_mode, &key), legend),
+            (ChartKind::Line | ChartKind::Area, _) => {
+                (self.areas(cfg.kind == ChartKind::Area, &snap, &key), legend)
+            }
+            (ChartKind::Pie, [series, ..]) => {
                 match self.pie(series, inner_radius, cfg.center_label, &key) {
                     Some(pie) => pie,
                     None => return empty("Pie chart requires at least one positive value."),
                 }
             }
-            (ChartKind::Radar, _) => (self.radar(&filled, &key), legend),
-            (ChartKind::Candlestick, [(series, _), ..]) => match self.candlestick(series, &key) {
+            (ChartKind::Radar, _) => (self.radar(&snap, &key), legend),
+            (ChartKind::Candlestick, [series, ..]) => match self.candlestick(series, &key) {
                 Some(el) => (el, legend),
                 None => return empty("Candlestick chart requires open/high/low/close values."),
             },
-            (ChartKind::Sankey, [(series, _), ..]) => match self.sankey(series, &key) {
-                Some(el) => (el, Vec::new()),
+            (ChartKind::Sankey, _) => match snap.sankey.as_ref() {
+                Some(data) => (self.sankey(Arc::clone(data), &key), Vec::new()),
                 None => return empty("Sankey chart requires links with positive values."),
             },
         };
         let export_btn = supports_png_export(cfg.kind).then(|| {
-            let export_series: Vec<(ChartSeries, Hsla)> =
-                filled.iter().map(|(s, c)| ((*s).clone(), *c)).collect();
+            let export_snap = Arc::clone(&snap);
             let export_title = title_text.to_owned();
             let (kind, bar_mode, state, p) = (cfg.kind, cfg.bar_mode, self.state.clone(), self.p);
             Button::new(SharedString::from(format!("widget-chart-png-{key}")))
@@ -78,14 +83,16 @@ impl Painter<'_> {
                 .label("PNG")
                 .tooltip("Export chart as PNG")
                 .on_click(move |_, window, cx| {
-                    export_chart_png(
-                        kind,
-                        bar_mode,
-                        inner_radius,
-                        &export_title,
-                        export_series.clone(),
-                        Vec::new(),
-                        p,
+                    export_chart_png_shared(
+                        ChartExportSpec {
+                            kind,
+                            bar_mode,
+                            inner_radius,
+                            title: &export_title,
+                            palette: p,
+                        },
+                        &export_snap.plot_data,
+                        &export_snap.series_colors,
                         state.clone(),
                         window,
                         cx,
@@ -135,11 +142,6 @@ impl Painter<'_> {
         widget_palette_color(&self.p, place)
     }
 
-    fn series_color(&self, series: &ChartSeries, place: usize) -> Hsla {
-        let tone = series.tone.filter(|tone| *tone != WidgetTone::Neutral);
-        tone.map_or_else(|| self.palette_color(place), |tone| self.tone_color(tone))
-    }
-
     fn single_bars(&self, series: &ChartSeries, base_color: Hsla, key: &str) -> AnyElement {
         let mut bars: Vec<SingleBar> = Vec::new();
         for pt in &series.data {
@@ -172,35 +174,24 @@ impl Painter<'_> {
             .into_any_element()
     }
 
-    fn multi_bars(&self, filled: &[(&ChartSeries, Hsla)], mode: BarMode, key: &str) -> AnyElement {
-        let refs: Vec<&ChartSeries> = filled.iter().map(|(s, _)| *s).collect();
-        let groups: Vec<MultiBarGroup> = align_series_rows(&refs)
-            .into_iter()
-            .map(|(label, values)| MultiBarGroup {
-                label: label.into(),
-                values,
-            })
-            .collect();
-        let names = filled.iter().map(|(s, _)| s.name.clone().into()).collect();
-        let colors = filled.iter().map(|(_, c)| *c).collect();
+    fn multi_bars(&self, snap: &CachedChartSnapshot, mode: BarMode, key: &str) -> AnyElement {
         GroupedBarPlot::new(
             SharedString::from(format!("widget-gbar-{key}")),
-            groups,
-            names,
-            colors,
+            Arc::clone(&snap.multi_bar_groups),
+            Arc::clone(&snap.series_names),
+            Arc::clone(&snap.series_colors),
             mode,
         )
         .into_any_element()
     }
 
-    fn areas(&self, is_filled: bool, filled: &[(&ChartSeries, Hsla)], key: &str) -> AnyElement {
-        let refs: Vec<&ChartSeries> = filled.iter().map(|(s, _)| *s).collect();
+    fn areas(&self, is_filled: bool, snap: &CachedChartSnapshot, key: &str) -> AnyElement {
         let shade = if self.p.is_dark { 0.24 } else { 0.18 };
         MultiLineAreaPlot::new(
             SharedString::from(format!("widget-area-{key}")),
-            align_series_rows(&refs),
-            filled.iter().map(|(s, _)| s.name.clone().into()).collect(),
-            filled.iter().map(|(_, c)| *c).collect(),
+            Arc::clone(&snap.line_area_rows),
+            Arc::clone(&snap.series_names),
+            Arc::clone(&snap.series_colors),
             is_filled,
             shade,
         )
@@ -229,7 +220,10 @@ impl Painter<'_> {
             .iter()
             .map(|(point, color)| {
                 let share = point.value / total * 100.0;
-                (*color, format!("{} ({share:.1}%)", point.label))
+                (
+                    *color,
+                    SharedString::from(format!("{} ({share:.1}%)", point.label)),
+                )
             })
             .collect();
         let pie = PieChart::new(slices)

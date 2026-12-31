@@ -228,7 +228,7 @@ fn host_delete_rename_offline_fallback_and_background_send_failed_contract(
         assert_eq!(s.active_host_id(), remote);
         assert_eq!(s.thread_list().error(), None);
         assert!(s.thread_list().rows().iter().any(|r| {
-            r.thread.thread_id == "rem-c1" && r.host_id == remote && r.offline_cached
+            r.thread.thread_id == "rem-c1" && r.host_id == remote && s.is_row_offline_cached(r)
         }));
     });
 
@@ -307,6 +307,7 @@ impl TransportConnector for TabCollisionConnector {
                             &WireFrame::RpcResponse {
                                 req_id,
                                 result: whole_answer(is_repeated, res),
+                                trace_spans: None,
                             },
                             true,
                         )
@@ -696,6 +697,7 @@ impl TransportConnector for RepoCountConnector {
                             &WireFrame::RpcResponse {
                                 req_id,
                                 result: res,
+                                trace_spans: None,
                             },
                             true,
                         )

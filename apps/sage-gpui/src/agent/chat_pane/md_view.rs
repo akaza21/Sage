@@ -248,9 +248,10 @@ impl RenderOnce for SelectableMarkdown {
         let selectable = ActiveSelectionScope::is_scope_selectable(self.scope, cx);
         let text_view = TextView::new(&tv_state).selectable(selectable);
         let pane_width = (self.reveal_scroll.as_ref()).map(|pane| pane.bounds().size.width);
-        let text_view = text_view.when_some(pictures, |view, (item_id, state)| {
+        let scope = self.scope;
+        let text_view = text_view.when_some(pictures, |view, (_item_id, state)| {
             view.image_source(move |url| {
-                answer_picture(url.to_string().into(), item_id.clone(), state.clone())
+                answer_picture(url.to_string().into(), scope, state.clone())
             })
         });
         let text_view = connect_text_view(

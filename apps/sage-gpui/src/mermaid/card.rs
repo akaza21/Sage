@@ -251,9 +251,34 @@ pub fn diagram_cache_bytes() -> usize {
     shared_cache().total_bytes()
 }
 
+pub(super) fn inline_diagram_count() -> usize {
+    shared_cache().entries.len()
+}
+
 pub fn known_diagram_size(source: &str, raw: bool, dark: bool) -> Option<(f32, f32)> {
     let known = shared_cache().measured_size((DiagramId::of(source, raw, dark).text, raw));
     known.or_else(|| raw.then(|| super::svg_natural_size(source)).flatten())
+}
+
+pub fn diagram_cache_memory_stat() -> sage_resource_monitor::OwnerMemoryStat {
+    let cache = shared_cache();
+    let inline_bytes: usize = cache.entries.iter().map(CachedEntry::bytes).sum();
+    let pool_bytes = VIEWPORT_POOL_BYTES.load(Ordering::Relaxed);
+    let pending = cache
+        .entries
+        .iter()
+        .filter(|e| matches!(e.state, DiagramEntryState::Pending))
+        .count();
+    sage_resource_monitor::OwnerMemoryStat {
+        owner_key: "mermaid.diagram_cache".to_owned(),
+        class: sage_resource_monitor::OwnerRetentionClass::IntentionalWarmCache,
+        live_bytes: inline_bytes.saturating_add(pool_bytes) as u64,
+        live_count: cache.entries.len(),
+        cap_bytes: Some(cache.max_bytes as u64),
+        cap_count: Some(MAX_FRAME_CACHE_CAP),
+        active_jobs: pending,
+        active_subscriptions: 0,
+    }
 }
 
 pub(super) fn retry_cached_diagram(key: DiagramCacheKey, cx: &mut App) {

@@ -1,9 +1,7 @@
-//! Out-of-process `sage-voice` model downloader and `--voice-worker` dictation controller.
+//! Out-of-process `sage-voice` model downloader and `--voice-worker` dictation controller (`#1441`).
 //!
 //! Zero RAM / zero child processes at startup; spawns `--voice-worker` for the first dictation and
 //! keeps it, with its model loaded, for the idle time chosen in Settings.
-//! Opens microphone capture at 0 ms before ONNX load finishes, streams 30 Hz perceptual waveform
-//! telemetry, and gives `Stop` (`flush = true`) a bounded window to drain and decode trailing speech.
 
 #[path = "voice_telemetry.rs"]
 mod telemetry;
@@ -17,14 +15,14 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use sage_voice::{
     VOICE_WORKER_ARG, VoiceDownloadProgress, VoiceInputDevice, VoiceModel, VoicePaths,
-    WorkerCommand, current_ort_runtime_spec, delete_model, delete_unused_engine, download_model,
-    list_input_devices, preflight_microphone_permission, query_microphone_permission,
-    request_microphone_permission, write_frame,
+    WorkerCommand, current_ort_runtime_spec, download_model, list_input_devices,
+    preflight_microphone_permission, query_microphone_permission, request_microphone_permission,
+    write_frame,
 };
 use sage_workbench_store::VoicePreferences;
 use tokio::sync::broadcast;
@@ -35,17 +33,6 @@ use self::worker::{IdleWorker, Worker};
 use super::{BackendEvent, RuntimeEvent};
 
 const ANNOTATION_VOICE_WIRE_PREFIX: &str = "\x1fannotation:";
-#[cfg(windows)]
-const DATABASE_CLOSE_LIMIT: Duration = Duration::from_secs(1);
-
-static QUIT_SETTINGS_FLUSHES: Mutex<Vec<fn(&sage_workbench_store::SettingsStore)>> =
-    Mutex::new(Vec::new());
-static ACTIVE_TOAST_RUNTIME: Mutex<Option<Weak<super::RuntimeInner>>> = Mutex::new(None);
-
-#[cfg(windows)]
-pub(crate) fn shutdown_limit() -> Duration {
-    sage_acp_core::close_budget() * 2 + DATABASE_CLOSE_LIMIT
-}
 const FLUSH_LIMIT: Duration = Duration::from_millis(1_800);
 const CANCEL_LIMIT: Duration = Duration::from_millis(300);
 
@@ -88,13 +75,15 @@ fn launch_worker_process() -> Result<Child, String> {
 pub(super) struct VoiceManager {
     voice_root: PathBuf,
     events: broadcast::Sender<RuntimeEvent>,
-    download_cancel: Mutex<Option<Arc<AtomicBool>>>,
+    pub(super) download_cancel: Mutex<Option<(String, Arc<AtomicBool>)>>,
     dictation: Mutex<Option<ActiveDictation>>,
     ending: Mutex<HashMap<String, Worker>>,
     idle: Mutex<IdleWorker>,
     idle_changed: Condvar,
     telemetry: Mutex<LiveVoiceTelemetry>,
     pre_dictation_draft: Mutex<Option<(String, String)>>,
+    pub(super) shutting_down: AtomicBool,
+    startup_maintenance_done: AtomicBool,
 }
 
 impl VoiceManager {
@@ -103,7 +92,6 @@ impl VoiceManager {
         events: broadcast::Sender<RuntimeEvent>,
     ) -> Self {
         let voice_root = profile_dir.join("voice");
-        VoicePaths::new(voice_root.clone(), None).reuse_features_beside_parakeet();
         Self {
             voice_root,
             events,
@@ -114,6 +102,19 @@ impl VoiceManager {
             idle_changed: Condvar::new(),
             telemetry: Mutex::new(LiveVoiceTelemetry::default()),
             pre_dictation_draft: Mutex::new(None),
+            shutting_down: AtomicBool::new(false),
+            startup_maintenance_done: AtomicBool::new(false),
+        }
+    }
+
+    /// Defers optional Parakeet feature reuse off the critical startup path (`#1435`).
+    pub(super) fn run_deferred_startup_maintenance(&self) {
+        if self
+            .startup_maintenance_done
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            VoicePaths::new(self.voice_root.clone(), None).reuse_features_beside_parakeet();
         }
     }
 
@@ -125,25 +126,43 @@ impl VoiceManager {
         lock_or_recover(&self.dictation).is_some()
     }
 
+    pub(super) fn loaded_model_id(&self) -> Option<String> {
+        if let Some(id) = lock_or_recover(&self.dictation)
+            .as_ref()
+            .and_then(|d| d.worker.as_ref())
+            .and_then(|w| w.loaded_model_id.clone())
+        {
+            return Some(id);
+        }
+        lock_or_recover(&self.idle).loaded_model_id()
+    }
+
     pub(super) fn paths(&self, preferences: &VoicePreferences) -> VoicePaths {
         let shared = preferences.model_folder.as_ref().map(PathBuf::from);
         VoicePaths::new(self.voice_root.clone(), shared)
     }
 
+    /// Starts or deduplicates an in-flight download for `model` (`#1441`).
     pub(super) fn start_download(
         self: &Arc<Self>,
         paths: VoicePaths,
         model: VoiceModel,
     ) -> Result<(), String> {
+        if self.shutting_down.load(Ordering::Acquire) {
+            return Err("Sage is shutting down.".into());
+        }
         let ort = current_ort_runtime_spec()
             .ok_or_else(|| "Voice dictation is not supported on this platform.".to_owned())?;
         let cancel = Arc::new(AtomicBool::new(false));
         {
             let mut slot = lock_or_recover(&self.download_cancel);
-            if slot.is_some() {
-                return Err("Voice model download is already in progress.".into());
+            if let Some((active_id, _)) = slot.as_ref() {
+                if active_id == model.id {
+                    return Ok(());
+                }
+                return Err("Another voice model download is already in progress.".into());
             }
-            *slot = Some(Arc::clone(&cancel));
+            *slot = Some((model.id.to_owned(), Arc::clone(&cancel)));
         }
 
         self.free_idle_worker();
@@ -163,7 +182,10 @@ impl VoiceManager {
                         res,
                     )));
             })
-            .map_err(|err| format!("Could not start download thread: {err}"))?;
+            .map_err(|err| {
+                *lock_or_recover(&self.download_cancel) = None;
+                format!("Could not start download thread: {err}")
+            })?;
         Ok(())
     }
 
@@ -172,6 +194,10 @@ impl VoiceManager {
         target: RuntimeVoiceTarget,
         preferences: VoicePreferences,
     ) -> Result<String, String> {
+        if self.shutting_down.load(Ordering::Acquire) {
+            return Err("Sage is shutting down.".into());
+        }
+        self.run_deferred_startup_maintenance();
         let ort = current_ort_runtime_spec()
             .ok_or_else(|| "Voice dictation is not supported on this platform.".to_owned())?;
         let paths = self.paths(&preferences);
@@ -201,7 +227,7 @@ impl VoiceManager {
             .name("sage-voice-reader".into())
             .spawn(move || {
                 let model = VoiceModel::to_use(&chosen, |model| paths.is_ready_fast(ort, model));
-                if !mgr.is_dictating_in(&session_id) {
+                if !mgr.is_dictating_in(&session_id) || mgr.shutting_down.load(Ordering::Acquire) {
                     return;
                 }
                 let launched = match model {
@@ -222,12 +248,13 @@ impl VoiceManager {
                     }
                 };
                 let (error, ended) = mgr.forward_worker_events(&mut stdout, &session_id, &wire_key);
-                let is_reusable = ended && error.is_none();
+                let is_reusable =
+                    ended && error.is_none() && !mgr.shutting_down.load(Ordering::Acquire);
                 if let Some(mut worker) = mgr.take_worker_of(&session_id) {
                     if is_reusable {
                         mgr.keep_idle(session_id.clone(), worker, stdout);
                     } else {
-                        worker.kill();
+                        worker.shutdown_gracefully();
                     }
                 }
                 mgr.send_ended(session_id.clone(), error);
@@ -255,11 +282,18 @@ impl VoiceManager {
         launched: Result<(Worker, ChildStdout), String>,
     ) -> Result<Option<ChildStdout>, String> {
         let mut slot = lock_or_recover(&self.dictation);
-        let Some(active) = slot.as_mut().filter(|d| d.session_id == session_id) else {
+        let cancelled = self.shutting_down.load(Ordering::Acquire)
+            || slot
+                .as_ref()
+                .is_none_or(|active| active.session_id != session_id);
+        if cancelled {
             drop(slot);
             if let Ok((mut worker, _)) = launched {
-                worker.kill();
+                worker.shutdown_gracefully();
             }
+            return Ok(None);
+        }
+        let Some(active) = slot.as_mut() else {
             return Ok(None);
         };
         match launched {
@@ -303,7 +337,7 @@ impl VoiceManager {
                 std::thread::sleep(if flush { FLUSH_LIMIT } else { CANCEL_LIMIT });
                 let late = lock_or_recover(&manager.ending).remove(&session_id);
                 if let Some(mut late) = late {
-                    late.kill();
+                    late.shutdown_gracefully();
                 }
             });
     }
@@ -330,17 +364,24 @@ impl super::BackendRuntime {
         self.inner.voice.has_active_worker()
     }
 
-    /// Canonical wire key encoding for `VoiceTarget::Annotation`.
+    /// Releases any idle voice worker holding a model in RAM without touching active dictation (`#1441`).
+    pub fn release_idle_voice_worker(&self) {
+        self.inner.voice.free_idle_worker();
+    }
+
+    /// Returns the loaded voice model ID if a worker currently holds a model in RAM (`#1441`).
+    pub fn voice_loaded_model_id(&self) -> Option<String> {
+        self.inner.voice.loaded_model_id()
+    }
+
     pub fn encode_annotation_voice_wire_key(target_id: &str) -> String {
         format!("{ANNOTATION_VOICE_WIRE_PREFIX}{target_id}")
     }
 
-    /// Decodes a wire key back into an annotation target ID if prefixed as annotation voice.
     pub fn decode_annotation_voice_wire_key(raw: &str) -> Option<&str> {
         raw.strip_prefix(ANNOTATION_VOICE_WIRE_PREFIX)
     }
 
-    /// Returns live capture telemetry including rolling 96-sample waveform history.
     pub(crate) fn voice_live_snapshot(&self) -> VoiceLiveSnapshot {
         self.inner.voice.live_snapshot()
     }
@@ -370,27 +411,8 @@ impl super::BackendRuntime {
     }
 
     pub fn cancel_voice_download(&self) {
-        if let Some(flag) = lock_or_recover(&self.inner.voice.download_cancel).as_ref() {
-            flag.store(true, Ordering::Relaxed);
-        }
-    }
-
-    pub fn delete_voice_model(&self, model: VoiceModel) -> Result<(), String> {
-        let preferences = self.settings().voice_preferences().unwrap_or_default();
-        self.cancel_voice_download();
-        self.inner.voice.free_all_workers();
-        delete_model(&self.inner.voice.paths(&preferences), &model)
-            .map_err(|err| format!("Could not delete {}: {err}", model.name))
-    }
-
-    pub(crate) fn release_voice_folder(&self, preferences: &VoicePreferences) {
-        let voice = &self.inner.voice;
-        voice.free_idle_worker();
-        if voice.has_active_worker() || lock_or_recover(&voice.download_cancel).is_some() {
-            return;
-        }
-        if let Err(error) = delete_unused_engine(&voice.paths(preferences)) {
-            tracing::warn!(%error, "the unused voice engine could not be deleted");
+        if let Some((_, flag)) = lock_or_recover(&self.inner.voice.download_cancel).as_ref() {
+            flag.store(true, Ordering::Release);
         }
     }
 
@@ -414,44 +436,6 @@ impl super::BackendRuntime {
 
     pub fn stop_voice_dictation(&self, flush: bool) {
         self.inner.voice.stop_dictation(flush);
-    }
-
-    pub(crate) fn register_settings_quit_flush(flush: fn(&sage_workbench_store::SettingsStore)) {
-        let mut flushes = lock_or_recover(&QUIT_SETTINGS_FLUSHES);
-        if !flushes.iter().any(|&f| std::ptr::fn_addr_eq(f, flush)) {
-            flushes.push(flush);
-        }
-    }
-
-    pub(crate) fn set_active_toast_runtime(runtime: &Self) {
-        *lock_or_recover(&ACTIVE_TOAST_RUNTIME) = Some(Arc::downgrade(&runtime.inner));
-    }
-
-    pub(crate) fn emit_active_toast(message: String, is_error: bool) {
-        if let Some(inner) = lock_or_recover(&ACTIVE_TOAST_RUNTIME)
-            .as_ref()
-            .and_then(Weak::upgrade)
-        {
-            let _ = inner
-                .runtime_events
-                .send(RuntimeEvent::Local(BackendEvent::Toast {
-                    message,
-                    is_error,
-                }));
-        }
-    }
-
-    pub fn shutdown_background_workers(&self) {
-        self.cancel_voice_download();
-        self.inner.voice.free_all_workers();
-        let flushes = lock_or_recover(&QUIT_SETTINGS_FLUSHES).clone();
-        let settings = self.settings().clone();
-        for flush in flushes {
-            flush(&settings);
-        }
-        self.inner.remote_hosts.shutdown_all();
-        self.end_sharing_before_quit();
-        self.inner.engine.shutdown_blocking();
     }
 }
 

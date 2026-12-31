@@ -1,4 +1,5 @@
-//! `HostId`-scoped turn dispatch, steering, cancel, and chat lifecycle routing on `BackendRuntime`.
+//! `HostId`-scoped turn dispatch, steering, cancel, and capability-negotiated 512 KiB pipelined
+//! remote image staging (`#1416`).
 
 use std::sync::{MutexGuard, PoisonError};
 
@@ -6,38 +7,142 @@ use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::contract::ClientIntentId;
 use sage_acp_protocol::intent::ImageMediaType;
 use sage_acp_service::access_rank;
-use sage_core::error::AppResult;
+use sage_core::error::{AppError, AppResult};
+use sage_core::limits::{
+    LEGACY_REMOTE_STAGE_CHUNK_BYTES, MAX_CONCURRENT_ATTACHMENT_CHUNKS,
+    MAX_PENDING_ATTACHMENT_STAGE_BYTES, REMOTE_STAGE_CHUNK_BYTES,
+};
 use sage_host_protocol::event::{HostEvent, HostEventEnvelope};
 use sage_host_protocol::id::HostId;
 use sage_host_protocol::rpc::{HostRequest, HostResponse};
+use tokio::task::JoinSet;
 
+use super::remote_hosts::transport::lock;
 use super::{BackendRuntime, SaveFirst, SendPromptRequest, SteerTurnRequest};
+
+struct PlannedImageChunk {
+    upload_id: String,
+    media_type: String,
+    chunk_index: u32,
+    total_chunks: u32,
+    data: Vec<u8>,
+}
 
 async fn stage_prompt_images(
     rt: &BackendRuntime,
     host_id: HostId,
     images: Vec<(ImageMediaType, Vec<u8>)>,
 ) -> AppResult<Vec<String>> {
+    if images.is_empty() {
+        return Ok(Vec::new());
+    }
+    let use_batch = match host_id {
+        HostId::Remote(iid) => rt
+            .remote_host_capabilities(iid)
+            .is_some_and(|c| c.prompt_attachment_batch),
+        HostId::Local => false,
+    };
+
+    if !use_batch {
+        let mut staged_attachment_ids = Vec::with_capacity(images.len());
+        for (idx, (media_type, bytes)) in images.into_iter().enumerate() {
+            let upload_id = format!("up-{}-{idx}", uuid::Uuid::new_v4().simple());
+            let total_chunks = bytes.len().div_ceil(LEGACY_REMOTE_STAGE_CHUNK_BYTES).max(1) as u32;
+            let media_str = media_type.as_str().to_owned();
+            if bytes.is_empty() {
+                rt.call_host(
+                    host_id,
+                    HostRequest::StagePromptAttachment {
+                        upload_id: upload_id.clone(),
+                        chunk_index: 0,
+                        total_chunks: 1,
+                        media_type: media_str,
+                        data: Vec::new(),
+                    },
+                )
+                .await?;
+            } else {
+                for (ci, chunk) in bytes.chunks(LEGACY_REMOTE_STAGE_CHUNK_BYTES).enumerate() {
+                    rt.call_host(
+                        host_id,
+                        HostRequest::StagePromptAttachment {
+                            upload_id: upload_id.clone(),
+                            chunk_index: ci as u32,
+                            total_chunks,
+                            media_type: media_str.clone(),
+                            data: chunk.to_vec(),
+                        },
+                    )
+                    .await?;
+                }
+            }
+            staged_attachment_ids.push(upload_id);
+        }
+        return Ok(staged_attachment_ids);
+    }
+
+    // Negotiated bounded concurrent 512 KiB chunk pipelining (<= 4 concurrent, <= 2 MiB pending, #1416).
     let mut staged_attachment_ids = Vec::with_capacity(images.len());
+    let mut planned = Vec::new();
     for (idx, (media_type, bytes)) in images.into_iter().enumerate() {
         let upload_id = format!("up-{}-{idx}", uuid::Uuid::new_v4().simple());
-        let chunks: Vec<_> = bytes.chunks(48 * 1024).collect();
-        let total_chunks = chunks.len().max(1) as u32;
+        let total_chunks = bytes.len().div_ceil(REMOTE_STAGE_CHUNK_BYTES).max(1) as u32;
         let media_str = media_type.as_str().to_owned();
-        for (ci, chunk) in chunks.into_iter().enumerate() {
-            rt.call_host(
-                host_id,
-                HostRequest::StagePromptAttachment {
+        if bytes.is_empty() {
+            planned.push(PlannedImageChunk {
+                upload_id: upload_id.clone(),
+                media_type: media_str,
+                chunk_index: 0,
+                total_chunks: 1,
+                data: Vec::new(),
+            });
+        } else {
+            for (ci, chunk) in bytes.chunks(REMOTE_STAGE_CHUNK_BYTES).enumerate() {
+                planned.push(PlannedImageChunk {
                     upload_id: upload_id.clone(),
+                    media_type: media_str.clone(),
                     chunk_index: ci as u32,
                     total_chunks,
-                    media_type: media_str.clone(),
                     data: chunk.to_vec(),
+                });
+            }
+        }
+        staged_attachment_ids.push(upload_id);
+    }
+
+    let mut in_flight: JoinSet<AppResult<usize>> = JoinSet::new();
+    let mut pending_bytes = 0usize;
+    for chunk in planned {
+        let chunk_len = chunk.data.len();
+        while in_flight.len() >= MAX_CONCURRENT_ATTACHMENT_CHUNKS
+            || (!in_flight.is_empty()
+                && pending_bytes.saturating_add(chunk_len) > MAX_PENDING_ATTACHMENT_STAGE_BYTES)
+        {
+            if let Some(done) = in_flight.join_next().await {
+                let finished_len = done.map_err(|e| AppError::InvalidRequest(e.to_string()))??;
+                pending_bytes = pending_bytes.saturating_sub(finished_len);
+            }
+        }
+        pending_bytes = pending_bytes.saturating_add(chunk_len);
+        let rt_c = rt.clone();
+        in_flight.spawn(async move {
+            rt_c.call_host(
+                host_id,
+                HostRequest::StagePromptAttachment {
+                    upload_id: chunk.upload_id,
+                    chunk_index: chunk.chunk_index,
+                    total_chunks: chunk.total_chunks,
+                    media_type: chunk.media_type,
+                    data: chunk.data,
                 },
             )
             .await?;
-        }
-        staged_attachment_ids.push(upload_id);
+            Ok(chunk_len)
+        });
+    }
+    while let Some(done) = in_flight.join_next().await {
+        let finished_len = done.map_err(|e| AppError::InvalidRequest(e.to_string()))??;
+        pending_bytes = pending_bytes.saturating_sub(finished_len);
     }
     Ok(staged_attachment_ids)
 }
@@ -97,8 +202,9 @@ impl BackendRuntime {
             return;
         }
         let rt = self.clone();
-        self.remote_sends().push(req.chat_id.clone());
-        self.tokio_handle().spawn(async move {
+        let task_chat_id = req.chat_id.clone();
+        self.remote_sends().push(task_chat_id.clone());
+        let handle = self.tokio_handle().spawn(async move {
             save_first();
             let (project_id, chat_id) = (req.project_id.clone(), req.chat_id.clone());
             let prompt = req.prompt_text.clone();
@@ -109,6 +215,7 @@ impl BackendRuntime {
                     sends.swap_remove(ended);
                 }
             }
+            lock(&rt.inner.remote_send_tasks).remove(&chat_id);
             let event = match sent {
                 Ok(_) => HostEvent::ProjectionChanged {
                     project_id,
@@ -122,6 +229,11 @@ impl BackendRuntime {
             };
             rt.emit_host_event(HostEventEnvelope { host_id, event });
         });
+        if let Some(prev) =
+            lock(&self.inner.remote_send_tasks).insert(task_chat_id, handle.abort_handle())
+        {
+            prev.abort();
+        }
     }
 
     pub(super) fn remote_sends(&self) -> MutexGuard<'_, Vec<String>> {
@@ -215,6 +327,13 @@ impl BackendRuntime {
     ) -> bool {
         if host_id.is_local() {
             return self.inner.engine.cancel_pending_send(chat_id);
+        }
+        if let Some(handle) = lock(&self.inner.remote_send_tasks).remove(chat_id) {
+            handle.abort();
+            let mut sends = self.remote_sends();
+            if let Some(ended) = sends.iter().position(|chat| chat == chat_id) {
+                sends.swap_remove(ended);
+            }
         }
         let rt = self.clone();
         let pid = project_id.unwrap_or_default();

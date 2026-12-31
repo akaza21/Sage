@@ -164,6 +164,23 @@ impl DiffSurface {
         }
     }
 
+    pub(crate) fn follow_comment_patch(
+        &mut self,
+        old: Option<std::sync::Arc<super::diff_patch::PreparedPatch>>,
+        new: Option<&FileDiff>,
+    ) {
+        if let Some(comment) = &mut self.comment {
+            comment.follow_patch(old, new);
+        }
+    }
+
+    pub(crate) fn estimated_bytes(&self) -> usize {
+        self.prepared
+            .as_ref()
+            .map_or(0, super::diff_model::PreparedDiff::estimated_bytes)
+            + self.syntax.estimated_bytes()
+    }
+
     pub(crate) fn clear_comment(&mut self) {
         if self.comment.take().is_some() {
             self.sync_list_len();

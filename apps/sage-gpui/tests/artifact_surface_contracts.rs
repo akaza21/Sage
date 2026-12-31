@@ -944,6 +944,7 @@ fn artifacts_changed(saved: &ProjectWithChat) -> BackendEvent {
     BackendEvent::ArtifactsChanged {
         project_id: saved.project.id.clone(),
         chat_id: saved.chat.clone(),
+        artifact_id: None,
     }
 }
 
@@ -1088,6 +1089,7 @@ fn the_reader_keeps_the_place_when_the_artifact_is_saved(cx: &mut TestAppContext
         let reload = BackendEvent::ArtifactsChanged {
             project_id: saved.project.id.clone(),
             chat_id: saved.chat.clone(),
+            artifact_id: Some("guide".to_owned()),
         };
         send(
             vcx,

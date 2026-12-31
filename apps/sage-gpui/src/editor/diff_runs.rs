@@ -1,13 +1,38 @@
-//! Splits the lines of a diff hunk into changes and the unchanged lines between them, and decides
-//! which unchanged lines stay folded.
+//! Leaf diff primitives (`DiffLineKind`, run splitting, and hunk line helpers) shared downward
+//! across `diff_patch`, `diff_project`, `diff_syntax`, `change_marks`, and `change_peek`.
 
-use std::collections::BTreeSet;
 use std::ops::Range;
 
 use sage_domain::editor::DiffLine;
 
-const CONTEXT_LINES: usize = 3;
-const MIN_FOLDED_LINES: usize = 5;
+pub(super) const CONTEXT_LINES: usize = 3;
+pub(super) const MIN_FOLDED_LINES: usize = 5;
+pub(crate) const MAX_DIFF_RENDER_LINE_CHARS: usize = 2_048;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiffLineKind {
+    Added,
+    Removed,
+    Context,
+}
+
+impl DiffLineKind {
+    pub(super) fn from_str(raw: &str) -> Self {
+        match raw {
+            "added" => Self::Added,
+            "removed" => Self::Removed,
+            _ => Self::Context,
+        }
+    }
+
+    pub(super) fn is_added(self) -> Option<bool> {
+        match self {
+            Self::Added => Some(true),
+            Self::Removed => Some(false),
+            Self::Context => None,
+        }
+    }
+}
 
 pub(super) fn is_changed(line: &DiffLine) -> bool {
     matches!(line.kind.as_str(), "added" | "removed")
@@ -39,64 +64,4 @@ pub(super) fn first_new_line(lines: &[DiffLine], run: &Range<usize>) -> u32 {
                 .find_map(|line| line.new_line)
         })
         .unwrap_or(1)
-}
-
-pub(super) fn folded_part(
-    lines: &[DiffLine],
-    run: &Range<usize>,
-    open_folds: &BTreeSet<u32>,
-) -> Option<(u32, Range<usize>)> {
-    let start = run.start + if run.start == 0 { 0 } else { CONTEXT_LINES };
-    let end = if run.end == lines.len() {
-        run.end
-    } else {
-        run.end.saturating_sub(CONTEXT_LINES)
-    };
-    let first_line = lines.get(start)?.new_line?;
-    (end >= start + MIN_FOLDED_LINES && !open_folds.contains(&first_line))
-        .then_some((first_line, start..end))
-}
-
-fn lines_of_side<'a>(lines: &'a [DiffLine], kind: &str) -> &'a [DiffLine] {
-    let is_other =
-        |(idx, line): (usize, &DiffLine)| line.kind != kind && (idx == 0 || line.kind != "meta");
-    let end = lines.iter().enumerate().position(is_other);
-    &lines[..end.unwrap_or(lines.len())]
-}
-
-pub(super) fn build_split_pairs(lines: &[DiffLine]) -> Vec<(Option<&DiffLine>, Option<&DiffLine>)> {
-    let mut rows = Vec::with_capacity(lines.len());
-    let mut idx = 0;
-    while let Some(line) = lines.get(idx) {
-        let removed = lines_of_side(&lines[idx..], "removed");
-        let added = lines_of_side(&lines[idx + removed.len()..], "added");
-        let height = removed.len().max(added.len());
-        if height == 0 {
-            rows.push((Some(line), Some(line)));
-        }
-        rows.extend((0..height).map(|offset| (removed.get(offset), added.get(offset))));
-        idx += (removed.len() + added.len()).max(1);
-    }
-    rows
-}
-
-pub(super) fn build_unified_pairs(lines: &[DiffLine]) -> Vec<(&DiffLine, Option<&DiffLine>)> {
-    let mut rows = Vec::with_capacity(lines.len());
-    let mut idx = 0;
-    while let Some(line) = lines.get(idx) {
-        let removed = lines_of_side(&lines[idx..], "removed");
-        let added = lines_of_side(&lines[idx + removed.len()..], "added");
-        if removed.is_empty() && added.is_empty() {
-            rows.push((line, None));
-        }
-        for (side, other) in [(removed, added), (added, removed)] {
-            rows.extend(
-                side.iter()
-                    .enumerate()
-                    .map(|(i, line)| (line, other.get(i))),
-            );
-        }
-        idx += (removed.len() + added.len()).max(1);
-    }
-    rows
 }

@@ -12,11 +12,15 @@ use super::{
     ReferencedThreadReturn, WorkbenchState,
 };
 use crate::editor::image_tab::drop_render_image;
-use crate::mermaid::{ViewportDrawing, ViewportRasterSpec};
+use crate::mermaid::{
+    LIGHTBOX_STAGE_ID, LightboxRasterRequest, ViewportRasterSpec, release_viewport_raster,
+    request_lightbox_viewport_raster,
+};
 
 impl ImageLightboxState {
     fn forget_drawing(&mut self, cx: &mut App) {
         self.hi_res_gen_live.fetch_add(1, Ordering::AcqRel);
+        release_viewport_raster(LIGHTBOX_STAGE_ID, cx);
         if let Some(old) = self.hi_res_diagram.take() {
             drop_render_image(old.diagram.render_image, cx);
         }
@@ -86,22 +90,38 @@ impl WorkbenchState {
         let Some((source, _)) = lb.images.get(key.0).and_then(|i| i.diagram_source.clone()) else {
             return;
         };
-        let drawing = ViewportDrawing {
-            source,
-            id: key.1,
-            spec,
-            waits,
-            generation: lb.hi_res_gen_live.fetch_add(1, Ordering::AcqRel) + 1,
-            live_generation: Arc::clone(&lb.hi_res_gen_live),
-        };
-        cx.spawn(async move |this, cx| {
-            if let Some(diagram) = drawing.draw(cx).await {
+        let expected_gen = lb.hi_res_gen_live.fetch_add(1, Ordering::AcqRel) + 1;
+        let expected_index = key.0;
+        let weak = cx.entity().downgrade();
+        let _ = request_lightbox_viewport_raster(
+            LightboxRasterRequest {
+                stage_id: LIGHTBOX_STAGE_ID,
+                src: &source,
+                id: key.1,
+                viewport_key: key.2,
+                spec,
+                waits,
+            },
+            move |diagram, cx| {
                 let shows = LightboxHiResDiagram { key, diagram };
-                this.update(cx, |s, cx| s.set_lightbox_hi_res(shows, cx))
-                    .ok();
-            }
-        })
-        .detach();
+                let Some(entity) = weak.upgrade() else {
+                    drop_render_image(shows.diagram.render_image, cx);
+                    return;
+                };
+                entity.update(cx, |s, cx| {
+                    let valid = s.lightbox.as_ref().is_some_and(|lb| {
+                        lb.active_index == expected_index
+                            && lb.hi_res_gen_live.load(Ordering::Acquire) == expected_gen
+                    });
+                    if valid {
+                        s.set_lightbox_hi_res(shows, cx);
+                    } else {
+                        drop_render_image(shows.diagram.render_image, cx);
+                    }
+                });
+            },
+            cx,
+        );
     }
 
     pub fn set_lightbox_hi_res(&mut self, drawn: LightboxHiResDiagram, cx: &mut Context<Self>) {
@@ -110,6 +130,8 @@ impl WorkbenchState {
                 drop_render_image(old.diagram.render_image, cx);
             }
             cx.notify();
+        } else {
+            drop_render_image(drawn.diagram.render_image, cx);
         }
     }
 

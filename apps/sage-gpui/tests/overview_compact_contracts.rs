@@ -452,6 +452,7 @@ fn the_keyboard_reaches_an_artifact_in_overview_and_opens_it(cx: &mut TestAppCon
     let event = BackendEvent::ArtifactsChanged {
         project_id: bench.project_id.clone(),
         chat_id: bench.chat.clone(),
+        artifact_id: None,
     };
     bench
         .state

@@ -54,11 +54,13 @@ mod snapshot_disk;
 mod snapshot_surface;
 mod started_navigation;
 mod target_handle;
+mod teardown;
 mod toolbar;
 pub mod viewport_hygiene;
 mod warm_start;
 mod worker;
 mod worker_dispatch;
+mod worker_idle;
 mod worker_queue;
 
 pub(crate) use self::profile::remove_legacy_profile;
@@ -85,7 +87,8 @@ pub(crate) use favicons::{
 };
 pub use fetch::{
     COMMON_DEV_PORTS, DEV_PROBE_CACHE_TTL, MAX_URL_BYTES, cached_dev_servers_snapshot,
-    cached_local_dev_servers, detect_local_dev_servers, validate_and_normalize_url,
+    cached_local_dev_servers, detect_local_dev_servers, fetch_ntp_refresh_data,
+    validate_and_normalize_url,
 };
 pub use find_in_page::format_find_badge;
 pub use keys::{
@@ -93,8 +96,8 @@ pub use keys::{
     BrowserFocusAddressBar, BrowserNewTab, BrowserToggleCommentMode, BrowserToggleConsole,
 };
 pub use lifecycle::{
-    AwakeReason, BrowserLifecyclePolicy, BrowserTabLifecycle, BrowserTabState, LifecycleAction,
-    MAX_BROWSER_TABS_PER_CHAT,
+    AwakeReason, BrowserLifecyclePolicy, BrowserLifecycleStats, BrowserTabLifecycle,
+    BrowserTabState, LifecycleAction, MAX_BROWSER_TABS_PER_CHAT,
 };
 pub(crate) use ntp::render_browser_tab_icon;
 pub use ntp::{MAX_NTP_RECENT_ORIGINS, RecentOriginEntry, load_recent_origins};
@@ -128,6 +131,7 @@ pub use snapshot_cache::{
     write_pinned_to_disk_checked,
 };
 pub(crate) use target_handle::AdoptedPopupHandle;
+pub use teardown::has_active_browser_downloads_for_tab;
 pub use viewport_hygiene::{
     ARTIFACT_SANDBOX_GUARD_JS, ArtifactSandboxConfig, BrowserPaneMode,
     MAX_SANDBOX_RETAINED_JPEG_BYTES, PhysicalViewport, compute_physical_browser_viewport,
@@ -136,6 +140,7 @@ pub use viewport_hygiene::{
     sanitize_url_for_persistence, sanitize_url_for_prompt,
 };
 pub(crate) use warm_start::{clear_remote_host_proxy_ports, set_tab_host_context};
+pub use worker_idle::{screencast_deliveries_total, screencast_deliveries_while_frozen};
 
 use std::cell::Cell;
 use std::rc::Rc;

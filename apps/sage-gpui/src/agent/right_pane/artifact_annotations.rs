@@ -73,8 +73,12 @@ impl ArtifactAnnotationsState {
         self.persist_task.is_some() || !self.persist_queue.is_empty()
     }
 
-    pub(super) fn sync_from_db(&mut self, notes: &[ArtifactAnnotation]) {
-        self.store = AnnotationStore::from_saved(notes);
+    pub(super) fn sync_artifact_from_db(
+        &mut self,
+        artifact_id: &str,
+        notes: &[ArtifactAnnotation],
+    ) {
+        self.store.replace_for_artifact(artifact_id, notes);
     }
 
     pub(super) fn reset_for_chat_switch(&mut self) {

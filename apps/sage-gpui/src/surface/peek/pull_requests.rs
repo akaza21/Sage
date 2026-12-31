@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use gpui::{
     Context, Div, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, px,
@@ -9,11 +11,32 @@ use super::Peek;
 use super::content::{clickable_row, muted};
 use super::shown::Shown;
 use crate::shell::overview_git_model::pr_state_look;
+use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 use crate::ui::{tinted_icon, words};
 
 const MAX_PULL_REQUESTS: usize = 6;
 const PULL_REQUEST_TEXT_HEIGHT: f32 = 60.0;
+
+/// Requests `bodyText` previews strictly on detail demand when Peek opens (`#1434`).
+pub(super) fn request_missing_body_previews(
+    shown: &Shown,
+    requested: &mut HashSet<String>,
+    state: &WorkbenchState,
+) {
+    let missing: Vec<String> = shown
+        .pull_requests
+        .iter()
+        .take(MAX_PULL_REQUESTS)
+        .filter(|pr| pr.body_preview.is_none() && requested.insert(pr.url.clone()))
+        .map(|pr| pr.url.clone())
+        .collect();
+    if !missing.is_empty() {
+        state
+            .runtime
+            .ensure_pull_request_body_previews(shown.host_id, &missing);
+    }
+}
 
 pub(super) fn render_pull_requests(
     shown: &Shown,

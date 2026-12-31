@@ -21,7 +21,7 @@ pub mod text_extract;
 mod text_overlay;
 mod text_parse;
 pub mod viewers;
-mod viewport_pool;
+pub mod viewport_pool;
 mod viewport_raster;
 mod zoom_controls;
 pub mod zoom_pan;
@@ -44,7 +44,7 @@ pub(crate) use canvas_menu::DiagramMenu;
 pub(crate) use card::cached_diagram;
 pub use card::{
     DiagramCache, DiagramCacheKey, DiagramEntryState, MAX_CACHE_BYTES, diagram_cache_bytes,
-    known_diagram_size, make_diagram_cache_key,
+    diagram_cache_memory_stat, known_diagram_size, make_diagram_cache_key,
 };
 pub(crate) use export::SavedPicture;
 pub use export::prepare_export_svg;
@@ -59,8 +59,9 @@ pub use normalize::{
     compute_diagram_display_layout, compute_viewport_raster_plan,
 };
 pub use raster::{
-    CachedDiagram, DiagramRasterSpec, ViewportDrawing, ViewportKey, rasterize_diagram_for_export,
-    rasterize_diagram_for_inline, rasterize_diagram_for_viewport,
+    CachedDiagram, DiagramRasterSpec, ViewportDrawing, ViewportKey, queued_raster_buffer_bytes,
+    rasterize_diagram_for_export, rasterize_diagram_for_inline, rasterize_diagram_for_viewport,
+    rasterize_diagram_for_viewport_cancellable,
 };
 use svg_safe::{
     Rect, ensure_svg_xmlns, find_svg_open_tag, parse_svg_dimensions, validate_diagram_svg,
@@ -73,10 +74,12 @@ pub use text_overlay::{
     ViewportImageCrop, render_image_with_optional_overlay, should_use_native_text_overlay,
 };
 pub use viewport_pool::{
-    ViewportRasterRequest, release_all_viewport_rasters, viewport_raster_for_stage,
-    viewport_raster_pool_bytes,
+    LIGHTBOX_STAGE_ID, LightboxRasterRequest, RasterMemoryStats, ViewportRasterRequest,
+    release_all_viewport_rasters, release_viewport_raster, request_lightbox_viewport_raster,
+    reset_viewport_raster_counters, viewport_raster_for_stage, viewport_raster_memory_stat,
+    viewport_raster_memory_stats, viewport_raster_pool_bytes,
 };
-pub use viewport_raster::{clear_parsed_svg_cache, parsed_svg_cache_stats};
+pub use viewport_raster::{clear_parsed_svg_cache, parsed_svg_cache_stats, parsed_svg_tree_bytes};
 
 const MAX_INPUT_BYTES: usize = 32 * 1024;
 pub const MAX_DIAGRAMS_PER_MESSAGE: usize = 8;

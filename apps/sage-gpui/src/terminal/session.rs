@@ -6,7 +6,6 @@ use alacritty_terminal::grid::Dimensions as _;
 use alacritty_terminal::term::Config as TermConfig;
 use alacritty_terminal::vte::ansi::Processor;
 use gpui::{Context, Task};
-use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::resource::ResourceRef;
 use sage_host_protocol::id::{HostId, RemoteOsKind, RemotePath};
 use sage_terminal::OUTPUT_PAGE_BYTES;
@@ -36,7 +35,7 @@ pub(super) struct TerminalTab {
     pub(super) cwd: Option<RemotePath>,
     is_scratch: bool,
     osc7: RemoteOsc7Scanner,
-    pub(super) pty: PtyClient,
+    pub(super) pty: Option<PtyClient>,
     pub(super) term: Term<TerminalEventListener>,
     listener: TerminalEventListener,
     parser: Processor,
@@ -73,6 +72,12 @@ impl TerminalTab {
         }
     }
 
+    pub(super) fn estimated_scrollback_bytes(&self) -> u64 {
+        let cols = self.term.columns().max(1);
+        let rows = self.term.grid().total_lines();
+        (rows.saturating_mul(cols).saturating_mul(24)) as u64
+    }
+
     fn header(&self) -> (String, bool, bool) {
         (self.display_label(), self.bell_active, self.ended)
     }
@@ -87,7 +92,9 @@ impl TerminalTab {
         for event in self.listener.drain_events() {
             match event {
                 TerminalUiEvent::PtyWrite(reply) => {
-                    self.pty.write_bytes(reply.into_bytes());
+                    if let Some(pty) = self.pty.as_ref() {
+                        pty.write_bytes(reply.into_bytes());
+                    }
                 }
                 TerminalUiEvent::Title(title) => self.shell_title = title,
                 TerminalUiEvent::Bell => self.bell_active = true,
@@ -99,6 +106,29 @@ impl TerminalTab {
 }
 
 impl TerminalDock {
+    pub fn owner_memory_stat(&self) -> sage_resource_monitor::OwnerMemoryStat {
+        let live_bytes: u64 = self
+            .sessions
+            .values()
+            .map(TerminalTab::estimated_scrollback_bytes)
+            .fold(0u64, u64::saturating_add);
+        let live_ptys = self
+            .sessions
+            .values()
+            .filter(|tab| tab.pty.is_some())
+            .count();
+        sage_resource_monitor::OwnerMemoryStat {
+            owner_key: "terminal.dock".to_owned(),
+            class: sage_resource_monitor::OwnerRetentionClass::ActiveCommand,
+            live_bytes,
+            live_count: self.sessions.len(),
+            cap_bytes: None,
+            cap_count: None,
+            active_jobs: live_ptys,
+            active_subscriptions: self.sessions.len(),
+        }
+    }
+
     pub(super) fn spawn_session(
         &mut self,
         queued_command: Option<String>,
@@ -148,7 +178,7 @@ impl TerminalDock {
             scope,
             folder,
         };
-        if is_idle && state.window_mode == WorkbenchWindowMode::Editor {
+        if is_idle && state.window_mode == sage_domain::chat::WorkbenchWindowMode::Editor {
             self.note_editor_spawn(tab_id);
         }
         self.status = Some(TerminalStatus::Starting);
@@ -172,12 +202,15 @@ impl TerminalDock {
                         );
                         if let Some(slot) = slot {
                             dock.attach_shell(slot, shell, size, cx);
+                        } else {
+                            dock.sleepable_tabs.remove(&tab_id);
                         }
                         return;
                     }
                     Ok(Err(error)) => format!("Could not start terminal: {error}"),
                     Err(_) => "Terminal launch cancelled.".to_owned(),
                 };
+                dock.sleepable_tabs.remove(&tab_id);
                 dock.registry.close_tab(tab_id);
                 dock.status = Some(TerminalStatus::Error(problem));
             })
@@ -223,6 +256,9 @@ impl TerminalDock {
                 dock.registry.mark_ended(tab_id);
                 if let Some(tab) = dock.sessions.get_mut(&tab_id) {
                     tab.ended = true;
+                    // Release exited PTY handle and worker tasks immediately while keeping
+                    // read-only scrollback visible until tab close (#1438).
+                    tab.pty = None;
                 }
                 cx.notify();
             })
@@ -242,6 +278,10 @@ impl TerminalDock {
                 })
                 .or_else(|| state.hosts.record_for(iid).map(|r| r.display_name.clone())),
         };
+        let typed = slot.typed.unwrap_or_default();
+        if !typed.is_empty() || slot.queued_command.is_some() {
+            self.mark_tab_used(tab_id);
+        }
         let tab = TerminalTab {
             host_id: shell.host_id,
             os_kind: shell.os_kind,
@@ -252,7 +292,7 @@ impl TerminalDock {
             is_scratch: project_id == HOME_TERMINAL_PROJECT_ID
                 || state.is_project_private(project_id),
             osc7: RemoteOsc7Scanner::for_host(own_hostname),
-            pty: shell.pty,
+            pty: Some(shell.pty),
             term: Term::new(config, &size, listener.clone()),
             listener,
             parser: Processor::new(),
@@ -260,14 +300,18 @@ impl TerminalDock {
             bell_active: false,
             _reader: reader,
         };
-        tab.pty.write_bytes(slot.typed.unwrap_or_default());
+        if let Some(pty) = tab.pty.as_ref() {
+            pty.write_bytes(typed);
+        }
         self.sessions.insert(tab_id, tab);
         if let Some(command) = slot.queued_command {
             cx.spawn(async move |dock, cx| {
                 cx.background_executor().timer(SHELL_READY_PAUSE).await;
                 dock.update(cx, |dock, _| {
-                    if let Some(tab) = dock.sessions.get(&tab_id).filter(|tab| !tab.ended) {
-                        tab.pty.write_bytes(format!("{command}\r").into_bytes());
+                    if let Some(tab) = dock.sessions.get(&tab_id).filter(|tab| !tab.ended)
+                        && let Some(pty) = tab.pty.as_ref()
+                    {
+                        pty.write_bytes(format!("{command}\r").into_bytes());
                     }
                 })
                 .ok();
@@ -293,7 +337,7 @@ impl TerminalDock {
             self.last_osc52_write = Some(now);
             copy_and_toast(&self.state, text, "Terminal copied to clipboard", cx);
         }
-        if is_active {
+        if is_active && is_visible {
             self.schedule_find_refresh(cx);
         }
         if is_visible || is_header_changed {
@@ -307,7 +351,9 @@ impl TerminalDock {
             && tab.size() != size
         {
             tab.term.resize(size);
-            tab.pty.resize(size);
+            if let Some(pty) = tab.pty.as_ref() {
+                pty.resize(size);
+            }
             self.tell_programs(cx);
             cx.notify();
         }

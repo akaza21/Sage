@@ -1,20 +1,12 @@
-//! Remote artifact and delegated-subthread RPC helpers for `BackendRuntime`.
-
-use std::path::PathBuf;
+//! Remote artifact and delegated-subthread RPC helpers for `BackendRuntime` (`#1386`).
 
 use sage_acp_service::SubthreadView;
 use sage_core::artifacts::{
-    ArtifactAnnotation, ArtifactRecord, ArtifactSummary, CreateAnnotationInput,
-    CreateArtifactInput, MAX_ARTIFACT_BLOB_BYTES, MAX_ARTIFACT_BLOB_CHUNK_BYTES,
-    MAX_WORKSPACE_PREVIEW_BYTES,
+    ArtifactAnnotation, ArtifactRecord, ArtifactSummary, CreateAnnotationInput, CreateArtifactInput,
 };
 use sage_core::error::{AppError, AppResult};
-use sage_domain::resource::ResourceRef;
 use sage_host_protocol::id::HostId;
-use sage_host_protocol::rpc::{
-    ArtifactOpRequest, ArtifactOpResponse, HostRequest, HostResponse, WorkspaceOpRequest,
-    WorkspaceOpResponse,
-};
+use sage_host_protocol::rpc::{ArtifactOpRequest, ArtifactOpResponse, HostRequest, HostResponse};
 
 use super::BackendRuntime;
 
@@ -244,118 +236,52 @@ impl BackendRuntime {
         }
     }
 
-    pub fn resolve_artifact_blob_path(
+    pub(super) fn remote_search_chat_artifact_ids(
         &self,
+        host: HostId,
         project_id: &str,
-        sha256: &str,
-        ext: &str,
-    ) -> AppResult<Option<PathBuf>> {
-        if self.host_for_project(project_id).is_remote() {
-            return Ok(None);
-        }
-        self.inner.engine.resolve_artifact_blob_path(sha256, ext)
-    }
-
-    pub fn read_artifact_blob_all(
-        &self,
-        project_id: &str,
-        sha256: &str,
-        ext: &str,
-    ) -> AppResult<(Vec<u8>, String)> {
-        let host = self.host_for_project(project_id);
-        let (bytes, meta) = read_chunked(MAX_ARTIFACT_BLOB_BYTES, |offset| match host {
-            HostId::Local => {
-                let c = self.inner.engine.read_artifact_blob(
-                    sha256,
-                    ext,
-                    offset,
-                    MAX_ARTIFACT_BLOB_CHUNK_BYTES,
-                )?;
-                Ok((c.bytes, c.total_bytes, c.mime, c.eof))
-            }
-            remote => match self.call_host_blocking(
-                remote,
-                HostRequest::ArtifactOp(ArtifactOpRequest::ReadBlob {
-                    sha256: sha256.to_owned(),
-                    ext: ext.to_owned(),
-                    offset,
-                    max_bytes: MAX_ARTIFACT_BLOB_CHUNK_BYTES as u32,
+        chat_id: &str,
+        query: &str,
+        limit: usize,
+    ) -> AppResult<Vec<String>> {
+        let supports_chat_search = match host {
+            HostId::Remote(iid) => self
+                .remote_host_capabilities(iid)
+                .is_some_and(|c| c.chat_artifact_search),
+            HostId::Local => false,
+        };
+        if supports_chat_search {
+            match self.call_host_blocking(
+                host,
+                HostRequest::ArtifactOp(ArtifactOpRequest::SearchChat {
+                    project_id: project_id.to_owned(),
+                    chat_id: chat_id.to_owned(),
+                    query: query.to_owned(),
+                    limit,
                 }),
             )? {
-                HostResponse::ArtifactOp(ArtifactOpResponse::BlobChunk {
-                    bytes,
-                    total_bytes,
-                    mime,
-                    eof,
-                }) => Ok((bytes, total_bytes, mime, eof)),
-                _ => Err(AppError::InvalidRequest("unexpected ReadBlob".into())),
-            },
-        })?;
-        Ok((bytes, meta))
-    }
-
-    pub fn read_workspace_preview_all(
-        &self,
-        project_id: &str,
-        resource: &ResourceRef,
-    ) -> AppResult<(Vec<u8>, String, bool)> {
-        let host = self.host_for_project(project_id);
-        let (bytes, (mime, is_text)) =
-            read_chunked(MAX_WORKSPACE_PREVIEW_BYTES, |offset| match host {
-                HostId::Local => {
-                    let c = self.inner.engine.read_workspace_preview(
-                        project_id,
-                        resource,
-                        offset,
-                        MAX_ARTIFACT_BLOB_CHUNK_BYTES,
-                    )?;
-                    Ok((c.bytes, c.total_bytes, (c.mime, c.is_text), c.eof))
+                HostResponse::ArtifactOp(ArtifactOpResponse::Ids { ids }) => return Ok(ids),
+                _ => {
+                    return Err(AppError::InvalidRequest(
+                        "unexpected ArtifactOp::SearchChat".into(),
+                    ));
                 }
-                remote => match self.remote_workspace_op(
-                    remote,
-                    WorkspaceOpRequest::ReadPreview {
-                        project_id: project_id.to_owned(),
-                        resource: resource.clone(),
-                        offset,
-                        max_bytes: MAX_ARTIFACT_BLOB_CHUNK_BYTES as u32,
-                    },
-                )? {
-                    WorkspaceOpResponse::PreviewChunk {
-                        bytes,
-                        total_bytes,
-                        mime,
-                        is_text,
-                        eof,
-                    } => Ok((bytes, total_bytes, (mime, is_text), eof)),
-                    _ => Err(AppError::InvalidRequest("unexpected ReadPreview".into())),
-                },
-            })?;
-        Ok((bytes, mime, is_text))
+            }
+        }
+        let needle = query.trim().to_ascii_lowercase();
+        let all = self.remote_list_chat_artifacts(host, project_id, chat_id)?;
+        if needle.is_empty() {
+            return Ok(all.into_iter().take(limit).map(|a| a.id).collect());
+        }
+        Ok(all
+            .into_iter()
+            .filter(|a| {
+                a.title.to_ascii_lowercase().contains(&needle)
+                    || a.summary.to_ascii_lowercase().contains(&needle)
+                    || a.id.to_ascii_lowercase().contains(&needle)
+            })
+            .take(limit)
+            .map(|a| a.id)
+            .collect())
     }
-}
-
-fn read_chunked<M: Default>(
-    limit: usize,
-    mut fetch: impl FnMut(u64) -> AppResult<(Vec<u8>, u64, M, bool)>,
-) -> AppResult<(Vec<u8>, M)> {
-    let (mut out, mut offset, mut meta) = (Vec::new(), 0u64, None);
-    for _ in 0..8 {
-        let (chunk, total, chunk_meta, eof) = fetch(offset)?;
-        if total > limit as u64 {
-            return Err(AppError::ResourceLimit("payload exceeds 16 MiB".into()));
-        }
-        if meta.is_none() {
-            meta = Some(chunk_meta);
-        }
-        let len = chunk.len() as u64;
-        out.extend_from_slice(&chunk);
-        if out.len() > limit {
-            return Err(AppError::ResourceLimit("payload exceeds 16 MiB".into()));
-        }
-        offset = offset.saturating_add(len);
-        if eof || len == 0 {
-            break;
-        }
-    }
-    Ok((out, meta.unwrap_or_default()))
 }

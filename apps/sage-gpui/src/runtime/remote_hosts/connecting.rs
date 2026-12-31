@@ -1,25 +1,24 @@
-//! Connecting to a saved computer, one try at a time, and ending the connection.
+//! Single-flight remote host connection lifecycle, HelloAck metadata reuse, and teardown (`#1413`).
 
-use std::collections::hash_map::Entry;
 use std::future::Future;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use sage_core::time::now_millis;
-use sage_host_protocol::id::HostInstanceId;
+use sage_host_protocol::id::{HostId, HostInstanceId};
 use sage_host_protocol::route::{BootstrapStage, HostConnectError, HostConnectionState};
 use sage_host_protocol::rpc::{HostRequest, HostResponse};
 use sage_host_runtime::HostBackend as _;
-use sage_remote_transport::host_manager::HandshakeHostInfo;
+use sage_remote_transport::host_manager::ConnectPhaseTimings;
 use sage_remote_transport::session_mux::{RemoteHostSession, SessionConfig};
 use sage_workbench_store::{
     IdleShutdownPolicy, RemoteHostArch, RemoteHostOsKind, RemoteHostRecord,
 };
-use tokio::sync::oneshot;
 use uuid::Uuid;
 
-use super::connection_try::ConnectionTry;
+use super::connection_try::{ConnectedRemoteHost, build_connect_dedupe_key};
+use super::dev_ports::RemoteDevPortsCache;
 use super::transport::{
     ActiveRemoteSession, HostTestOutcome, RemoteConnector, lock, to_wire_route,
 };
@@ -30,7 +29,7 @@ impl BackendRuntime {
         &self,
         rec: &RemoteHostRecord,
         client_id: String,
-        may_ask: bool,
+        may_ask: Arc<AtomicBool>,
         stopped: impl Future<Output = ()> + Send + 'static,
     ) -> Result<Arc<RemoteHostSession>, HostConnectError> {
         let routes = rec
@@ -51,9 +50,9 @@ impl BackendRuntime {
             pinned_tailnet: rec.tailnet_name.clone(),
             computer: rec.display_name.clone(),
             sign_in: Arc::clone(&self.inner.remote_hosts.sign_in),
-            may_ask_person: AtomicBool::new(may_ask),
+            may_ask_person: may_ask,
             on_stage: self.stage_notes(&rec.host_id),
-            last_route: std::sync::Mutex::default(),
+            last_route: Mutex::default(),
         });
         let cfg = SessionConfig {
             client_id,
@@ -97,7 +96,12 @@ impl BackendRuntime {
     }
 
     pub fn mark_host_connecting(&self, host_id: &str) {
-        if lock(&self.inner.remote_hosts.connecting).contains_key(host_id) {
+        if self
+            .inner
+            .remote_hosts
+            .connect_gate
+            .has_in_flight_for_host(host_id)
+        {
             return;
         }
         if let Ok(Some(rec)) = self.settings().get_remote_host(host_id)
@@ -144,6 +148,9 @@ impl BackendRuntime {
         }
     }
 
+    /// Connects to a saved remote host using single-flight attempt sharing (`#1413`).
+    /// Concurrent callers with matching `(host_id, routes, credential_fingerprint)` join the
+    /// active attempt and promote silent -> interactive sign-in without restarting the dial.
     pub async fn connect_remote_host(
         &self,
         host_id: &str,
@@ -155,52 +162,70 @@ impl BackendRuntime {
             .get_remote_host(host_id)
             .map_err(|e| HostConnectError::Transport(e.to_string()))?
             .ok_or_else(|| HostConnectError::Transport("remote host not found".to_owned()))?;
+        let routes = rec
+            .routes
+            .iter()
+            .map(to_wire_route)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(HostConnectError::Transport)?;
         self.mark_host_connecting(&rec.host_id);
-        let hosts = &self.inner.remote_hosts;
-        let try_id = Uuid::new_v4();
-        let (stop, stopped) = oneshot::channel::<()>();
-        let own_try = ConnectionTry {
-            id: try_id,
-            may_ask,
-            _stop: stop,
-        };
-        match lock(&hosts.connecting).entry(rec.host_id.clone()) {
-            Entry::Occupied(mut running) if is_wanted_now && !running.get().may_ask => {
-                running.insert(own_try);
+        let dedupe_key = build_connect_dedupe_key(self.profile_dir(), &rec, &routes);
+        let gate = Arc::clone(&self.inner.remote_hosts.connect_gate);
+        let promote_ask = may_ask || is_wanted_now;
+        let rt = self.clone();
+        let rec_for_task = rec.clone();
+        let join = self.tokio_handle().spawn(async move {
+            gate.join_or_start(dedupe_key, promote_ask, move |ctx| {
+                let (ask_flag, cancel_rx) = ctx.into_parts();
+                async move {
+                    rt.execute_connect_attempt(rec_for_task, ask_flag, cancel_rx)
+                        .await
+                }
+            })
+            .await
+        });
+        let joined = join
+            .await
+            .map_err(|e| HostConnectError::Transport(e.to_string()))?;
+        match joined {
+            Ok((connected, shared_in_flight)) => {
+                if shared_in_flight {
+                    lock(&self.inner.remote_hosts.last_connect_timings)
+                        .entry(connected.record.host_id.clone())
+                        .and_modify(|t| t.shared_in_flight = true);
+                }
+                Ok(Some(connected.record))
             }
-            Entry::Occupied(_) => return Ok(None),
-            Entry::Vacant(entry) => {
-                entry.insert(own_try);
-            }
-        }
-        let finish_try = || match lock(&hosts.connecting).entry(rec.host_id.clone()) {
-            Entry::Occupied(entry) if entry.get().id == try_id => {
-                entry.remove();
-                true
-            }
-            _ => false,
-        };
-        let stopped = async move {
-            let _ = stopped.await;
-        };
-        let opened = self
-            .open_session(&rec, hosts.client_id.clone(), may_ask, stopped)
-            .await;
-        let session = match opened {
-            Ok(session) => session,
-            Err(_) if !finish_try() => return Ok(None),
             Err(error) => {
-                let mut transient = lock(&hosts.transient);
+                let mut transient = lock(&self.inner.remote_hosts.transient);
                 let shows_steps = transient
                     .get(&rec.host_id)
                     .is_some_and(HostConnectionState::is_connecting);
                 if may_ask || shows_steps || !matches!(error, HostConnectError::SignInCancelled) {
-                    let error = error.clone();
-                    transient.insert(rec.host_id.clone(), HostConnectionState::Failed { error });
+                    transient.insert(
+                        rec.host_id.clone(),
+                        HostConnectionState::Failed {
+                            error: error.clone(),
+                        },
+                    );
                 }
-                return Err(error);
+                Err(error)
             }
+        }
+    }
+
+    async fn execute_connect_attempt(
+        &self,
+        rec: RemoteHostRecord,
+        may_ask: Arc<AtomicBool>,
+        cancel_rx: tokio::sync::oneshot::Receiver<()>,
+    ) -> Result<ConnectedRemoteHost, HostConnectError> {
+        let started = Instant::now();
+        let stopped = async move {
+            let _ = cancel_rx.await;
         };
+        let client_id = self.inner.remote_hosts.client_id.clone();
+        let session = self.open_session(&rec, client_id, may_ask, stopped).await?;
         let iid = session.host_instance_id();
         let promoted = self
             .settings()
@@ -214,49 +239,51 @@ impl BackendRuntime {
                 },
             )
             .await;
-        if let Ok(HostResponse::HostStatus(st)) = session
-            .call(&self.inner.remote_hosts.client_id, HostRequest::HostStatus)
-            .await
+
+        // Populate OS/arch and HostManager directly from HelloAck — 0 post-Hello HostStatus RTT (#1413).
+        let os_kind = session
+            .os()
+            .and_then(|os| RemoteHostOsKind::parse(os.as_str()));
+        let arch_kind = session
+            .arch()
+            .and_then(|arch| RemoteHostArch::parse(arch.as_str()));
+        let _ = self.settings().update_remote_host_runtime_cache(
+            &promoted.host_id,
+            now_millis(),
+            os_kind,
+            arch_kind,
+            None,
+        );
+        if let Some(mut info) =
+            session.handshake_host_info(promoted.display_name.clone(), None, Some(iid))
         {
-            let _ = self.settings().update_remote_host_runtime_cache(
-                &promoted.host_id,
-                now_millis(),
-                RemoteHostOsKind::parse(st.os.as_str()),
-                RemoteHostArch::parse(st.arch.as_str()),
-                None,
-            );
-            if let HostConnectionState::Connected { active_route, .. } = session.connection_state()
-            {
-                let _ = self
-                    .inner
-                    .host_manager
-                    .merge_on_handshake(HandshakeHostInfo {
-                        pending_key: None,
-                        expected_host_id: Some(iid),
-                        ack_host_id: iid,
-                        display_name: promoted.display_name.clone(),
-                        active_route,
-                        os: st.os,
-                        arch: st.arch,
-                        always_on: promoted.always_on,
-                    });
-            }
+            info.always_on = promoted.always_on;
+            let _ = self.inner.host_manager.merge_on_handshake(info);
         }
-        if !finish_try() {
-            session.shutdown();
-            return Ok(None);
-        }
+
         if let Some(old) = lock(&self.inner.remote_hosts.sessions).remove(&rec.host_id) {
             self.end_session(&old);
         }
-        self.start_session(promoted.host_id.clone(), session);
+        self.start_session(promoted.host_id.clone(), Arc::clone(&session));
         lock(&self.inner.remote_hosts.transient).remove(&rec.host_id);
-        let saved = self.settings().get_remote_host(&promoted.host_id);
-        Ok(Some(saved.ok().flatten().unwrap_or(promoted)))
+        let timings = ConnectPhaseTimings {
+            hello_ms: session.hello_rtt_ms().unwrap_or(0),
+            proxy_startup_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            ..ConnectPhaseTimings::default()
+        };
+        lock(&self.inner.remote_hosts.last_connect_timings)
+            .insert(promoted.host_id.clone(), timings);
+        let saved = self
+            .settings()
+            .get_remote_host(&promoted.host_id)
+            .ok()
+            .flatten()
+            .unwrap_or(promoted);
+        Ok(ConnectedRemoteHost { record: saved })
     }
 
     pub fn disconnect_remote_host(&self, host_id: &str) -> Result<(), String> {
-        lock(&self.inner.remote_hosts.connecting).remove(host_id);
+        self.inner.remote_hosts.connect_gate.cancel_host(host_id);
         if let Some(entry) = lock(&self.inner.remote_hosts.sessions).remove(host_id) {
             lock(&self.inner.remote_hosts.by_instance).remove(&entry.instance_id);
             lock(&self.inner.remote_hosts.root_paths_cache)
@@ -265,7 +292,9 @@ impl BackendRuntime {
                 .retain(|(iid, _), _| *iid != entry.instance_id);
             self.release_shared_projects(entry.instance_id);
             lock(&self.inner.remote_hosts.refreshing_repos)
-                .retain(|(iid, _)| *iid != entry.instance_id);
+                .retain(|(iid, _), _| *iid != entry.instance_id);
+            self.shared_diff_cache()
+                .invalidate_host(HostId::Remote(entry.instance_id));
             if let Some(abort) = lock(&entry.event_bridge).take() {
                 abort.abort();
             }
@@ -286,11 +315,18 @@ impl BackendRuntime {
 
     pub(super) fn start_session(&self, host_id: String, session: Arc<RemoteHostSession>) {
         let iid = session.host_instance_id();
+        let generation = self
+            .inner
+            .remote_hosts
+            .next_session_gen
+            .fetch_add(1, Ordering::AcqRel);
         let event_bridge = self.bridge_session_events(iid, &session);
         let entry = Arc::new(ActiveRemoteSession {
             instance_id: iid,
+            generation,
             session,
             socks_proxy: tokio::sync::Mutex::new(None),
+            dev_ports: RemoteDevPortsCache::default(),
             event_bridge: Mutex::new(Some(event_bridge)),
         });
         let old = lock(&self.inner.remote_hosts.sessions).insert(host_id, Arc::clone(&entry));
@@ -306,6 +342,7 @@ impl BackendRuntime {
     }
 
     fn end_session(&self, entry: &ActiveRemoteSession) {
+        entry.dev_ports.clear();
         entry.session.shutdown();
         let terminals = entry.session.release_terminals();
         lock(&self.inner.remote_hosts.open_terminals)
@@ -322,7 +359,7 @@ impl BackendRuntime {
             .open_session(
                 &record,
                 format!("test-{}", Uuid::new_v4()),
-                true,
+                Arc::new(AtomicBool::new(true)),
                 std::future::pending(),
             )
             .await

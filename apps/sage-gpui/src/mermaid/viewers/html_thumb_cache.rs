@@ -38,6 +38,26 @@ impl HtmlThumbCache {
         (self.entries.len(), bytes.sum())
     }
 
+    pub fn memory_stat(&self) -> sage_resource_monitor::OwnerMemoryStat {
+        let (count, jpeg_bytes) = self.stats();
+        let gpu_thumb_bytes: usize = self
+            .entries
+            .iter()
+            .filter(|e| e.card_thumb.is_some())
+            .count()
+            .saturating_mul((CARD_THUMB_W as usize) * (CARD_THUMB_H as usize) * 4);
+        sage_resource_monitor::OwnerMemoryStat {
+            owner_key: "mermaid.html_thumb_cache".to_owned(),
+            class: sage_resource_monitor::OwnerRetentionClass::IntentionalWarmCache,
+            live_bytes: jpeg_bytes.saturating_add(gpu_thumb_bytes) as u64,
+            live_count: count,
+            cap_bytes: Some(MAX_HTML_THUMB_TOTAL_BYTES as u64),
+            cap_count: Some(MAX_HTML_THUMB_ENTRIES),
+            active_jobs: 0,
+            active_subscriptions: 0,
+        }
+    }
+
     fn entry(&self, key: &HtmlThumbKey) -> Option<&HtmlThumbEntry> {
         self.entries.iter().find(|entry| entry.key == *key)
     }

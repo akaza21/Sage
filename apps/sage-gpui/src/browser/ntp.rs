@@ -77,6 +77,7 @@ pub(super) struct NtpState {
     pub(super) dev_probe_delay: DelayedLoadTracker,
     pub(super) recent_origins: Vec<RecentOriginEntry>,
     pub(super) refresh_task: Option<Task<()>>,
+    pub(super) recent_origins_task: Option<Task<()>>,
     pub(super) needs_autofocus: bool,
 }
 
@@ -91,6 +92,7 @@ impl NtpState {
             dev_probe_delay: DelayedLoadTracker::default(),
             recent_origins: Vec::new(),
             refresh_task: None,
+            recent_origins_task: None,
             needs_autofocus: !sandbox,
         }
     }
@@ -113,7 +115,8 @@ impl BrowserPane {
         if self.ntp.host_id != host_id {
             self.ntp.host_id = host_id;
             self.ntp.host_label = None;
-            self.ntp.dev_ports = super::fetch::cached_dev_servers_snapshot_for_host(host_id);
+            self.ntp.dev_ports =
+                super::fetch::cached_dev_servers_snapshot_for_host(host_id, &runtime);
             self.ntp.dev_probe_loaded = !self.ntp.dev_ports.is_empty();
             if !host_id.is_remote() {
                 self.set_remote_proxy_session(None, None, cx);
@@ -130,13 +133,22 @@ impl BrowserPane {
                 .dev_probe_delay
                 .start(cx, |pane| &mut pane.ntp.dev_probe_delay);
         }
+        let history = runtime.browsing_history();
         let svg = cx.svg_renderer();
-        self.ntp.refresh_task = Some(cx.spawn(async move |this, cx| {
+        self.ntp.recent_origins_task = Some(cx.spawn(async move |this, cx| {
             let bg = cx.background_executor();
-            let (ports, label, proxy_port, recent) =
-                super::fetch::fetch_ntp_refresh_data(host_id, &runtime, force, svg, bg).await;
+            let recent = super::fetch::fetch_ntp_recent_origins(history, svg, bg).await;
             let _ = this.update(cx, |pane, cx| {
                 super::favicons::flush_dropped_favicons(cx);
+                pane.ntp.recent_origins = recent;
+                cx.notify();
+            });
+        }));
+        self.ntp.refresh_task = Some(cx.spawn(async move |this, cx| {
+            let bg = cx.background_executor();
+            let (ports, label, proxy_port) =
+                super::fetch::fetch_ntp_dev_servers(host_id, &runtime, force, bg).await;
+            let _ = this.update(cx, |pane, cx| {
                 if pane.ntp.host_id == host_id {
                     pane.ntp.host_label = label;
                     if let (HostId::Remote(iid), Some(port)) = (host_id, proxy_port) {
@@ -145,9 +157,8 @@ impl BrowserPane {
                     pane.ntp.dev_ports = ports;
                     pane.ntp.dev_probe_loaded = true;
                     pane.ntp.dev_probe_delay.reset();
+                    cx.notify();
                 }
-                pane.ntp.recent_origins = recent;
-                cx.notify();
             });
         }));
     }

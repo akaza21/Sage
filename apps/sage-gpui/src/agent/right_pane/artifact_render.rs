@@ -3,34 +3,30 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, div, prelude::*,
-    px, relative,
+    px,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::input::Textarea;
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
-use gpui_kit_assets::IconName as AssetIcon;
+use gpui_component::{IconName, v_flex};
 
 use crate::agent::chat_pane::annotations::{SELECT_TEXT_COMMENT_HINT, comment_card};
 use crate::agent::chat_pane::selectable_md::{
     SelectionCaptureCallback, SelectionScope, pane_scope_container,
 };
 use crate::mermaid::viewers::{ArtifactViewerKind, HtmlThumbKey, render_html_preview};
-use crate::theme::{MONO_FONT_FAMILY, SagePalette, ui_px};
-use crate::ui::words;
+use crate::theme::{SagePalette, ui_px};
 
 use super::artifact_body::{
     build_media_artifact_context, render_artifact_body, render_reference_button, render_save_bar,
     resolve_viewer_kind,
 };
-use super::artifact_diff::{render_code_comment_gutter, render_diff_mode};
+use super::artifact_diff::render_diff_mode;
 use super::artifact_explorer::render_artifact_explorer;
 use super::artifact_list::render_artifact_list;
 use super::artifact_menus::render_header_menu_overlay;
 use super::artifact_model::{ArtifactOrigin, ArtifactViewMode, hash_artifact_text, is_media};
 use super::artifact_sync::{HtmlLiveTarget, sync_html_live};
 use super::artifact_toolbar::{ArtifactHeader, pane_bounds_tracker, render_artifact_header};
-use super::artifact_writing::render_unsaved_text;
+use super::artifact_writing::{render_code_mode, render_unsaved_text};
 use super::artifacts::ChatArtifact;
 use super::workspace_preview_cache::render_workspace_preview_fallback;
 use super::{AgentRightPane, empty_state};
@@ -65,7 +61,7 @@ pub(super) fn render_artifacts(
         .unwrap_or_default();
     pane.reading.open(&sel.id);
     if let ArtifactOrigin::Writing { is_patch } = sel.origin {
-        pane.reading.show_unsaved(is_patch);
+        pane.reading.show_unsaved(is_patch, &sel.markdown);
         pane.drop_html_live_capturing_thumb(cx);
         let header = ArtifactHeader::new(pane, sel, &chat_id, sel.version);
         return v_flex()
@@ -85,6 +81,24 @@ pub(super) fn render_artifacts(
                 cx,
             ))
             .into_any_element();
+    }
+    if sel.is_metadata_only() {
+        pane.ensure_selected_artifact_hydrated(sel, cx);
+        pane.drop_html_live_capturing_thumb(cx);
+        let header = ArtifactHeader::new(pane, sel, &chat_id, sel.version);
+        let loading = crate::loading::loading_line("rp-art-hydrating", "Loading artifact…", p);
+        return v_flex()
+            .flex_1()
+            .min_h_0()
+            .children(render_artifact_list(
+                pane, &artifacts, &sel.id, &chat_id, p, window, cx,
+            ))
+            .child(render_artifact_header(pane, sel, &header, p, cx))
+            .child(div().p(px(14.0)).child(loading))
+            .into_any_element();
+    }
+    if sel.from_db && pane.db_artifacts.needs_rehydrate(&sel.id) {
+        pane.ensure_selected_artifact_hydrated(sel, cx);
     }
     let draft = pane.artifact_editor.draft_for(&chat_id, &sel.id);
     let original = draft.map(|d| d.original.as_str()).unwrap_or(&sel.markdown);
@@ -330,75 +344,5 @@ fn render_reading(
         .relative()
         .child(scroller)
         .vertical_scrollbar(&pane.reading.scroll)
-        .into_any_element()
-}
-
-fn render_code_mode(
-    pane: &AgentRightPane,
-    sel: &ChatArtifact,
-    active_version: u32,
-    current: &str,
-    is_dirty: bool,
-    p: &SagePalette,
-    cx: &Context<AgentRightPane>,
-) -> AnyElement {
-    let (lines, chars) = (current.lines().count().max(1), current.chars().count());
-    let gutter_open = pane.artifact_editor.code_gutter_open;
-    let (source, color) = if is_dirty {
-        ("Modified", p.accent_text)
-    } else {
-        ("Source", p.text_muted)
-    };
-    let toggle_btn = Button::new("rp-art-code-gutter-toggle")
-        .debug_selector(|| "rp-art-code-gutter-toggle".into())
-        .xsmall()
-        .ghost()
-        .icon(AssetIcon::MessageSquare)
-        .label(if gutter_open {
-            "Edit source"
-        } else {
-            "Line comments"
-        })
-        .on_click(cx.listener(|t, _, _, cx| {
-            t.artifact_editor.code_gutter_open = !t.artifact_editor.code_gutter_open;
-            cx.notify();
-        }));
-    let stats = words(11.0, p.text_dim, format!("{lines} lines · {chars} chars"))
-        .font_family(MONO_FONT_FAMILY);
-    let status = h_flex()
-        .flex_shrink_0()
-        .justify_between()
-        .gap(px(8.0))
-        .px(px(10.0))
-        .py(px(5.0))
-        .border_b_1()
-        .border_color(p.hairline)
-        .child(
-            h_flex()
-                .gap(px(8.0))
-                .child(words(11.0, color, source))
-                .child(toggle_btn),
-        )
-        .child(stats);
-    let body = if gutter_open {
-        render_code_comment_gutter(pane, sel, active_version, current, p, cx)
-    } else {
-        let ta = Textarea::new(&pane.artifact_editor.editor_input)
-            .h(relative(1.0))
-            .bordered(true)
-            .font_family(MONO_FONT_FAMILY)
-            .text_xs();
-        div()
-            .flex_1()
-            .min_h_0()
-            .p(px(10.0))
-            .child(ta)
-            .into_any_element()
-    };
-    v_flex()
-        .flex_1()
-        .min_h_0()
-        .child(status)
-        .child(body)
         .into_any_element()
 }

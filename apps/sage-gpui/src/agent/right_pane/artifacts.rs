@@ -35,6 +35,27 @@ pub struct ChatArtifact {
 }
 
 impl ChatArtifact {
+    pub fn is_metadata_only(&self) -> bool {
+        matches!(self.origin, ArtifactOrigin::DbSummary { .. })
+    }
+
+    pub fn summary_unresolved_annotations(&self) -> usize {
+        match &self.origin {
+            ArtifactOrigin::DbSummary {
+                unresolved_annotations,
+                ..
+            } => *unresolved_annotations,
+            _ => 0,
+        }
+    }
+
+    pub fn content_sha256(&self) -> Option<&str> {
+        match &self.origin {
+            ArtifactOrigin::DbSummary { content_sha256, .. } => content_sha256.as_deref(),
+            _ => None,
+        }
+    }
+
     pub(super) fn version_content(&self, version: u32) -> Option<&str> {
         self.history
             .get(usize::try_from(version.checked_sub(1)?).ok()?)

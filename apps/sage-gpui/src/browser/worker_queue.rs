@@ -1,4 +1,4 @@
-//! Commands waiting for a page: a newer one replaces those it makes useless.
+//! Commands waiting for a page: a newer one replaces those it makes useless (`#1439`).
 
 use std::collections::VecDeque;
 
@@ -14,6 +14,28 @@ pub(super) fn enqueue_worker_command(
     cmd: WorkerCommand,
 ) {
     use WorkerCommand as C;
+    // Ignore obsolete hover/capture commands while a Freeze is already queued (#1439).
+    if matches!(&cmd, C::CommentHover(_, _) | C::CaptureFrame) || is_pointer_move(&cmd) {
+        let freeze_pending = pending_cmds
+            .iter()
+            .rev()
+            .find_map(|(_, c)| match c {
+                C::SetFrozen(frozen) => Some(*frozen),
+                _ => None,
+            })
+            .unwrap_or(false);
+        if freeze_pending {
+            return;
+        }
+    }
+
+    if matches!(&cmd, C::SetFrozen(true) | C::SetScreencast(false)) {
+        (pending_scroll.dx, pending_scroll.dy) = (0.0, 0.0);
+        pending_cmds.retain(|(_, c)| {
+            !is_pointer_move(c) && !matches!(c, C::CommentHover(_, _) | C::CaptureFrame)
+        });
+    }
+
     if matches!(&cmd, C::Navigate(_) | C::GoBack | C::GoForward | C::Reload) {
         (pending_scroll.dx, pending_scroll.dy) = (0.0, 0.0);
         pending_cmds.retain(|(_, e)| {

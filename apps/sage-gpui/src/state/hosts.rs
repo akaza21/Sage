@@ -14,7 +14,7 @@ pub use self::agent_sign_in::{AgentSignIn, AgentSignInStep};
 pub use self::host_workspace::*;
 pub(super) use self::initial_prefs::InitialPrefs;
 
-use gpui::{Context, Task};
+use gpui::Task;
 use sage_domain::harness::HarnessDefinition;
 use sage_domain::project::{BootstrapSnapshot, ProjectListItem};
 use sage_host_protocol::event::ListeningPort;
@@ -23,7 +23,7 @@ use sage_host_protocol::route::{HostConnectError, HostConnectionState};
 use sage_workbench_store::{RemoteHostOsKind, RemoteHostRecord, RemoteHostSummaryCache};
 
 use super::threads::thread_rows;
-use super::{ThreadRow, WorkbenchState, is_unsent_key};
+use super::{RemoteThreadCache, ThreadRow, WorkbenchState, is_unsent_key};
 use crate::runtime::{
     BackendRuntime, NOT_CONNECTED, SignInQuestion, listed_threads_from_bootstrap,
 };
@@ -37,7 +37,7 @@ pub struct HostRegistryState {
     pub statuses: HashMap<HostInstanceId, HostConnectionState>,
     pub cached_summaries: HashMap<HostInstanceId, RemoteHostSummaryCache>,
     pub dev_ports: HashMap<HostInstanceId, Vec<ListeningPort>>,
-    pub cached_threads: HashMap<HostInstanceId, Vec<Arc<ThreadRow>>>,
+    pub cached_threads: RemoteThreadCache,
     pub(in crate::state) thread_reads: HashMap<HostInstanceId, Task<()>>,
     pub open_add_host_form: bool,
     pub auto_connect_started: bool,
@@ -58,7 +58,7 @@ impl HostRegistryState {
     pub fn load(runtime: &BackendRuntime) -> Self {
         let records = runtime.list_remote_hosts().unwrap_or_default();
         let mut cached_summaries = HashMap::new();
-        let mut cached_threads = HashMap::new();
+        let mut cached_threads = RemoteThreadCache::default();
         let mut statuses = HashMap::new();
         let raw_states = runtime.host_connection_states();
         for rec in &records {
@@ -254,33 +254,6 @@ impl WorkbenchState {
                 || !error.contains(NOT_CONNECTED)
         });
         self.last_send_errors = errors;
-    }
-
-    pub fn remove_deleted_host_state(&mut self, host_id: &str, cx: &mut Context<Self>) {
-        if let Ok(iid) = HostInstanceId::parse(host_id) {
-            let target = HostId::Remote(iid);
-            if self.hosts.active_host_id == target {
-                self.switch_host(HostId::Local, cx);
-            }
-            self.hosts.statuses.remove(&iid);
-            self.hosts.cached_summaries.remove(&iid);
-            self.hosts.cached_threads.remove(&iid);
-            self.hosts.dev_ports.remove(&iid);
-            self.hosts.load_warning_said_at.remove(&iid);
-            self.hosts.workspaces.take(&target);
-            self.async_refresh
-                .threads
-                .list
-                .forget_cross_host_links_for_host(target);
-            self.forget_new_thread_host(target);
-            self.remote_browser_leases
-                .retain(|_, lease| lease.host_id != target);
-            crate::browser::clear_remote_host_proxy_ports(iid);
-        }
-        self.refresh_host_registry();
-        self.hosts.hosts_revision = self.hosts.hosts_revision.wrapping_add(1);
-        self.hosts.open_requests_revision = self.hosts.open_requests_revision.wrapping_add(1);
-        self.async_refresh.threads.all_changed();
     }
 
     pub fn cache_remote_bootstrap(&mut self, iid: HostInstanceId, snap: &BootstrapSnapshot) {

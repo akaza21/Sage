@@ -1,14 +1,16 @@
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 
 use gpui::{
     AnyElement, AppContext as _, Context, Div, Entity, FocusHandle, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, Point, ScrollHandle, SharedString, Styled, Window, div, prelude::*,
-    px,
+    IntoElement, ParentElement, Point, ScrollHandle, SharedString, Styled, Task, Window, div,
+    prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputState};
 use gpui_component::scroll::Scrollbar;
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
+use sage_host_protocol::id::HostId;
 
 use crate::loading::loading_line;
 use crate::popover::{filter_chip, popover_menu_row_shell};
@@ -34,6 +36,9 @@ pub(super) struct ArtifactExplorerState {
     pub(super) last_revealed_tab: Cell<Option<u64>>,
     pub(super) last_focused_tab: RefCell<Option<FocusHandle>>,
     pending_clear_search: bool,
+    pub(super) db_search_key: Option<(HostId, String, String, u64, String)>,
+    pub(super) db_search_hits: HashSet<String>,
+    pub(super) db_search_task: Option<Task<()>>,
 }
 
 impl ArtifactExplorerState {
@@ -50,6 +55,9 @@ impl ArtifactExplorerState {
             last_revealed_tab: Cell::new(None),
             last_focused_tab: RefCell::new(None),
             pending_clear_search: false,
+            db_search_key: None,
+            db_search_hits: HashSet::new(),
+            db_search_task: None,
         }
     }
 
@@ -58,6 +66,9 @@ impl ArtifactExplorerState {
         self.show_group(None);
         self.last_revealed_tab.take();
         self.pending_clear_search = true;
+        self.db_search_key = None;
+        self.db_search_hits.clear();
+        self.db_search_task = None;
     }
 
     pub(super) fn show_group(&mut self, group: Option<ArtifactGroup>) {
@@ -97,19 +108,23 @@ fn small_button(id: impl Into<SharedString>, label: impl Into<SharedString>) -> 
 }
 
 pub(super) fn render_artifact_explorer(
-    pane: &AgentRightPane,
+    pane: &mut AgentRightPane,
     artifacts: &[ChatArtifact],
     has_previewable: bool,
     p: &SagePalette,
-    cx: &Context<AgentRightPane>,
+    cx: &mut Context<AgentRightPane>,
 ) -> AnyElement {
+    let query = pane.artifact_explorer.search_input.read(cx).value();
+    pane.sync_explorer_db_search(&query, cx);
+    let pane: &AgentRightPane = pane;
     let explorer = &pane.artifact_explorer;
-    let query = explorer.search_input.read(cx).value();
+    let db_hits = (!query.trim().is_empty()).then_some(&explorer.db_search_hits);
     let page = build_artifact_catalog_page(
         artifacts,
         explorer.group_filter,
         &query,
         explorer.page_limit,
+        db_hits,
     );
     let header = h_flex()
         .w_full()

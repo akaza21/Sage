@@ -29,6 +29,20 @@ impl AnnotationStore {
         }
     }
 
+    /// Replaces only the saved annotations belonging to `artifact_id`, preserving other
+    /// hydrated artifacts' annotations when switching tabs under on-demand hydration (`#1386`).
+    pub fn replace_for_artifact(&mut self, artifact_id: &str, notes: &[ArtifactAnnotation]) {
+        self.notes.retain(|note| note.artifact_id != artifact_id);
+        self.notes.extend(notes.iter().cloned());
+        let max_num = self
+            .notes
+            .iter()
+            .filter_map(|note| note.id.strip_prefix("ann-")?.parse().ok())
+            .max()
+            .unwrap_or(0);
+        self.last_number = self.last_number.max(max_num).max(self.notes.len() as u64);
+    }
+
     pub fn add(
         &mut self,
         mut note: CreateAnnotationInput,

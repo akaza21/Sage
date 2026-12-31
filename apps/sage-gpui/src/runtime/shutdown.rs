@@ -1,0 +1,141 @@
+//! Coordinated bounded desktop shutdown and settings flush registry (`#1443`, `#1383`).
+//!
+//! Ensures all coalesced UI writers (layout, editor options, shortcuts) flush their final
+//! valid revision BEFORE `LocalHostEngine::shutdown_blocking_within` drains pooled SQLite
+//! readers and runs final WAL truncation, all within a single deterministic budget.
+
+use std::sync::{Mutex, Weak};
+use std::time::Duration;
+
+use sage_core::sync::lock;
+use sage_workbench_store::SettingsStore;
+
+use super::{BackendEvent, BackendRuntime, RuntimeEvent, RuntimeInner};
+
+const SHUTDOWN_BUDGET: Duration = Duration::from_secs(2);
+#[cfg(windows)]
+const DATABASE_CLOSE_LIMIT: Duration = Duration::from_secs(1);
+
+static QUIT_SETTINGS_FLUSHES: Mutex<Vec<fn(&SettingsStore)>> = Mutex::new(Vec::new());
+static QUIT_LAYOUT_FLUSHES: Mutex<Vec<fn()>> = Mutex::new(Vec::new());
+static ACTIVE_TOAST_RUNTIME: Mutex<Option<Weak<RuntimeInner>>> = Mutex::new(None);
+
+#[cfg(windows)]
+pub(crate) fn shutdown_limit() -> Duration {
+    sage_acp_core::close_budget() * 2 + DATABASE_CLOSE_LIMIT
+}
+
+impl BackendRuntime {
+    pub(crate) fn register_settings_quit_flush(flush: fn(&SettingsStore)) {
+        let mut flushes = lock(&QUIT_SETTINGS_FLUSHES);
+        if !flushes.iter().any(|&f| std::ptr::fn_addr_eq(f, flush)) {
+            flushes.push(flush);
+        }
+    }
+
+    pub(crate) fn register_layout_quit_flush(flush: fn()) {
+        let mut flushes = lock(&QUIT_LAYOUT_FLUSHES);
+        if !flushes.iter().any(|&f| std::ptr::fn_addr_eq(f, flush)) {
+            flushes.push(flush);
+        }
+    }
+
+    pub(crate) fn set_active_toast_runtime(runtime: &Self) {
+        *lock(&ACTIVE_TOAST_RUNTIME) = Some(std::sync::Arc::downgrade(&runtime.inner));
+    }
+
+    pub(crate) fn emit_active_toast(message: String, is_error: bool) {
+        if let Some(inner) = lock(&ACTIVE_TOAST_RUNTIME).as_ref().and_then(Weak::upgrade) {
+            let _ = inner
+                .runtime_events
+                .send(RuntimeEvent::Local(BackendEvent::Toast {
+                    message,
+                    is_error,
+                }));
+        }
+    }
+
+    /// Flushes all coalesced local durable owners (layout + settings/shortcuts/options)
+    /// before closing SQLite databases (`#1443`).
+    pub fn flush_durable_writers(&self) {
+        let layout_flushes = lock(&QUIT_LAYOUT_FLUSHES).clone();
+        for flush in layout_flushes {
+            flush();
+        }
+        let settings_flushes = lock(&QUIT_SETTINGS_FLUSHES).clone();
+        let settings = self.settings().clone();
+        for flush in settings_flushes {
+            flush(&settings);
+        }
+    }
+
+    pub fn shutdown_background_workers(&self) {
+        self.shutdown_background_workers_within(SHUTDOWN_BUDGET);
+    }
+
+    pub fn shutdown_background_workers_within(
+        &self,
+        budget: Duration,
+    ) -> sage_host_runtime::HostShutdownReport {
+        self.cancel_voice_download();
+        self.inner.voice.shutdown_all_workers();
+        self.flush_durable_writers();
+        self.inner.remote_hosts.shutdown_all();
+        self.end_sharing_before_quit();
+        let report = self.inner.engine.shutdown_blocking_within(budget);
+        if sage_core::perf_trace::is_enabled()
+            && let Err(error) = sage_core::perf_trace::flush_global_report()
+        {
+            tracing::warn!(%error, "could not flush perf trace report on shutdown");
+        }
+        report
+    }
+
+    pub fn runtime_owner_memory_stats(&self) -> Vec<sage_resource_monitor::OwnerMemoryStat> {
+        use sage_resource_monitor::{OwnerMemoryStat, OwnerRetentionClass};
+
+        let host_stats = self.inner.engine.host_resource_stats();
+        let rh = &self.inner.remote_hosts;
+        let repo_count = super::remote_hosts::transport::lock(&rh.repo_snapshots).len();
+        let root_count = super::remote_hosts::transport::lock(&rh.root_paths_cache).len();
+        let remote_sessions = super::remote_hosts::transport::lock(&rh.sessions).len();
+        let open_terms: usize = super::remote_hosts::transport::lock(&rh.open_terminals)
+            .values()
+            .map(std::collections::HashMap::len)
+            .sum();
+        vec![
+            self.inner.diff_cache.owner_memory_stat(),
+            self.inner.lsp.owner_memory_stat(),
+            OwnerMemoryStat {
+                owner_key: "runtime.kept_reads".to_owned(),
+                class: OwnerRetentionClass::IntentionalWarmCache,
+                live_bytes: host_stats.kept_reads_bytes as u64,
+                live_count: host_stats.kept_reads_entries,
+                cap_bytes: None,
+                cap_count: None,
+                active_jobs: 0,
+                active_subscriptions: 0,
+            },
+            OwnerMemoryStat {
+                owner_key: "runtime.remote_terminal_streams".to_owned(),
+                class: OwnerRetentionClass::ActiveCommand,
+                live_bytes: host_stats.remote_terminal_replay_bytes as u64,
+                live_count: host_stats.remote_terminal_streams as usize + open_terms,
+                cap_bytes: None,
+                cap_count: None,
+                active_jobs: 0,
+                active_subscriptions: host_stats.remote_terminal_streams as usize,
+            },
+            OwnerMemoryStat {
+                owner_key: "runtime.remote_hosts_cache".to_owned(),
+                class: OwnerRetentionClass::IntentionalWarmCache,
+                live_bytes: ((repo_count * 4096) + (root_count * 512)) as u64,
+                live_count: repo_count + root_count,
+                cap_bytes: None,
+                cap_count: None,
+                active_jobs: rh.connect_gate.in_flight_count(),
+                active_subscriptions: remote_sessions,
+            },
+        ]
+    }
+}

@@ -1,7 +1,7 @@
-//! `HostId`-scoped thread listing, summaries, subagents, selection metadata, and read marks.
+//! `HostId`-scoped thread listing, summaries, subagents, selection metadata, and read marks (`#1396`, `#1397`).
 
 #[path = "host_router_threads_wire.rs"]
-mod wire;
+pub(super) mod wire;
 
 use std::collections::HashSet;
 
@@ -9,8 +9,8 @@ use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 use sage_acp_protocol::session_config::SessionConfig;
 use sage_acp_service::SubthreadView;
 use sage_acp_store::{
-    AcpChatPage, ChatSession, ListedThread, StoreError, ThreadChat, ThreadMember, list_threads,
-    load_thread_members, turn_started_since,
+    AcpChatPage, ChatSession, ListedThread, StoreError, ThreadChat, ThreadMember,
+    ThreadSummaryCursor, list_threads, load_thread_members, turn_started_since,
 };
 use sage_host_protocol::id::HostId;
 use sage_host_protocol::rpc::HostRequest;
@@ -50,6 +50,14 @@ impl Default for ChatSelectionMeta {
             restored_config: None,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreadListPageResult {
+    pub threads: Vec<ListedThread>,
+    pub missing_ids: Vec<String>,
+    pub next_cursor: Option<ThreadSummaryCursor>,
+    pub event_seq: u64,
 }
 
 impl BackendRuntime {
@@ -143,6 +151,33 @@ impl BackendRuntime {
             .map_err(read_error)?;
         let delegated_subagents =
             self.list_delegated_subthreads_for_host(host_id, project_id, thread_id);
+        Ok(Some(ThreadSummaryInputs {
+            source: ThreadSummarySource::Remote(Box::new(page)),
+            delegated_subagents,
+        }))
+    }
+
+    /// Async thread summary loader overlapping remote page + subthreads in 1 RTT (`#1397`).
+    pub async fn summarize_thread_on_host(
+        &self,
+        host_id: HostId,
+        project_id: &str,
+        thread_id: &str,
+    ) -> Result<Option<ThreadSummaryInputs>, String> {
+        if host_id.is_local() {
+            let rt = self.clone();
+            let (pid, tid) = (project_id.to_owned(), thread_id.to_owned());
+            return self
+                .tokio_handle()
+                .spawn_blocking(move || rt.summarize_thread_for_host(HostId::Local, &pid, &tid))
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+        let (page_res, delegated_subagents) = tokio::join!(
+            self.load_chat_page_with_cursor_on_host(host_id, project_id, thread_id, None),
+            self.list_delegated_subthreads_on_host(host_id, project_id, thread_id),
+        );
+        let page = page_res.map_err(read_error)?;
         Ok(Some(ThreadSummaryInputs {
             source: ThreadSummarySource::Remote(Box::new(page)),
             delegated_subagents,

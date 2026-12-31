@@ -25,7 +25,7 @@ type LiveBusSlot = Arc<Mutex<Option<(Arc<CdpPipeBus>, String)>>>;
 const SCREENCAST_POLL_MS: u64 = 500;
 
 #[derive(Default)]
-struct Slot {
+pub(super) struct Slot {
     pending_scroll: ScrollPending,
     pending_cmds: VecDeque<(u64, WorkerCommand)>,
     shutdown: bool,
@@ -33,7 +33,7 @@ struct Slot {
 }
 
 impl Slot {
-    fn is_idle(&self) -> bool {
+    pub(super) fn is_idle(&self) -> bool {
         !self.shutdown && self.pending_cmds.is_empty() && !self.pending_scroll.has_motion()
     }
 }
@@ -275,39 +275,8 @@ fn run_worker(
         return;
     }
     loop {
-        let mut s = lock(&shared.0);
-        if let Some(due) = session.input_frame_due {
-            let wait = due.saturating_duration_since(Instant::now());
-            s = shared
-                .1
-                .wait_timeout_while(s, wait, |slot| slot.is_idle())
-                .unwrap_or_else(|e| e.into_inner())
-                .0;
-        } else if !ctx.screencast_enabled {
-            while s.is_idle() {
-                if let Some(wait) = ctx.answer_poll(&session) {
-                    s = shared
-                        .1
-                        .wait_timeout(s, wait)
-                        .unwrap_or_else(|e| e.into_inner())
-                        .0;
-                    break;
-                } else if ctx.frozen || ctx.is_sandbox {
-                    s = shared.1.wait(s).unwrap_or_else(|e| e.into_inner());
-                } else {
-                    let audio_wait = Duration::from_secs(1)
-                        .saturating_sub(last_audio_poll.elapsed())
-                        .max(Duration::from_millis(50));
-                    let wait = session.clamp_title_wait(audio_wait);
-                    s = shared
-                        .1
-                        .wait_timeout(s, wait)
-                        .unwrap_or_else(|e| e.into_inner())
-                        .0;
-                    break;
-                }
-            }
-        }
+        let mut s =
+            super::worker_idle::wait_for_next_work(&shared, &ctx, &session, last_audio_poll);
         if s.shutdown {
             break;
         }
@@ -333,13 +302,16 @@ fn run_worker(
             let frame = session.capture_frame_with_timeout(super::cdp_pipe::INPUT_TIMEOUT);
             session.read_title_again_soon();
             ctx.frame(0, frame, false)
-        } else if ctx.screencast_enabled {
+        } else if ctx.screencast_enabled && !ctx.frozen {
             ctx.ensure_screencast(&mut session);
             let poll_wait = ctx.answer_poll(&session).unwrap_or_else(|| {
                 session.clamp_title_wait(Duration::from_millis(SCREENCAST_POLL_MS))
             });
             match session.poll_screencast_frame(poll_wait) {
-                Ok(Some(snap)) => ctx.frame(0, Ok(snap), false),
+                Ok(Some(snap)) => {
+                    super::worker_idle::record_screencast_delivery(ctx.frozen);
+                    ctx.frame(0, Ok(snap), false)
+                }
                 Err(err) if err.is_transport() => ctx.err(0, err, false),
                 _ => true,
             }

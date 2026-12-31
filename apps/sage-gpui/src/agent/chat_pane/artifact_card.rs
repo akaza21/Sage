@@ -17,7 +17,6 @@ use gpui::{
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use sage_acp_store::ItemProjection;
-use sage_core::artifacts::ArtifactKind;
 use sage_ui_model::TurnViewModel;
 
 pub use self::cache::{
@@ -33,7 +32,7 @@ use self::preview_view::render_card_preview;
 use super::ChatPane;
 use super::turn_ctx::TurnRenderCtx;
 use crate::agent::artifact_surface::{
-    ArtifactDragPayload, artifact_kind_icon, hash_artifact_text, new_artifact_drag_ghost,
+    ArtifactDragPayload, artifact_kind_icon, new_artifact_drag_ghost,
 };
 use crate::mermaid::viewers::html_thumb_cache::HtmlThumbKey;
 use crate::runtime::BackendRuntime;
@@ -42,7 +41,7 @@ use crate::theme::ui_px;
 use crate::ui::{Labeled as _, words};
 
 type SavedArtifacts = HashMap<String, ArtifactCardMeta>;
-type CatalogKey = (String, String, u64);
+type CatalogKey = (sage_host_protocol::id::HostId, String, String, u64);
 
 /// The saved Artifacts of the chat this pane shows, read again when one of them changes.
 #[derive(Default)]
@@ -53,29 +52,22 @@ pub(crate) struct ArtifactCardCatalogCache {
     cards: RefCell<ArtifactCardCache>,
 }
 
+/// Zero-body metadata-only artifact card loader (`#1386`, 0 `read_artifact_with_versions` calls).
 fn load_saved_artifacts(
     runtime: &BackendRuntime,
+    host_id: sage_host_protocol::id::HostId,
     project_id: &str,
     chat_id: &str,
 ) -> Option<SavedArtifacts> {
-    let saved = runtime.list_chat_artifacts(project_id, chat_id).ok()?;
+    let saved = runtime
+        .list_chat_artifacts_for_host(host_id, project_id, chat_id)
+        .ok()?;
     let saved = saved.into_iter().map(|artifact| {
         let kind = normalize_artifact_kind(artifact.kind.as_str());
         let language = artifact.language.filter(|it| !it.trim().is_empty());
-        let content = runtime
-            .read_artifact_with_versions(project_id, chat_id, &artifact.id, None)
-            .ok()
-            .map(|r| r.content);
-        let html_content_hash = (artifact.kind == ArtifactKind::Html)
-            .then(|| content.as_deref().map(hash_artifact_text))
-            .flatten();
-        let preview = content
-            .as_deref()
-            .and_then(|c| extract_artifact_preview(kind, language.as_deref(), c))
-            .map(Arc::new);
         let meta = ArtifactCardMeta {
-            html_content_hash,
-            preview,
+            html_content_hash: None,
+            preview: None,
             id: artifact.id,
             title: artifact.title,
             kind,
@@ -100,9 +92,10 @@ impl ChatPane {
             return;
         };
         let state = self.state.read(cx);
+        let host_id = state.active_host_id();
         let revision = state.artifacts_revision;
-        let is_wanted = |(project, chat, at): &CatalogKey| {
-            project == project_id && chat == chat_id && *at == revision
+        let is_wanted = |(host, project, chat, at): &CatalogKey| {
+            *host == host_id && project == project_id && chat == chat_id && *at == revision
         };
         let loading = cache.loading.as_ref().map(|(key, _)| key);
         if cache.key.iter().chain(loading).any(is_wanted) {
@@ -115,29 +108,38 @@ impl ChatPane {
         if !has_card {
             return;
         }
-        let key = (project_id.to_owned(), chat_id.to_owned(), revision);
+        let key = (host_id, project_id.to_owned(), chat_id.to_owned(), revision);
         let overview = state.overview_artifacts.db.as_ref();
-        if let Some((.., saved, _)) = overview.filter(|(project, chat, at, ..)| {
-            project == project_id && chat == chat_id && *at == revision
+        if let Some(entry) = overview.filter(|e| {
+            e.host_id == host_id
+                && e.project_id == project_id
+                && e.chat_id == chat_id
+                && e.revision == revision
         }) {
+            let entries = entry
+                .items
+                .iter()
+                .map(|a| (a.id.clone(), ArtifactCardMeta::from_chat_artifact(a)))
+                .collect();
             *cache = ArtifactCardCatalogCache {
                 key: Some(key),
-                entries: build_artifact_card_meta_map(saved),
+                entries,
                 loading: None,
                 cards: RefCell::default(),
             };
             return;
         }
         let (runtime, wanted) = (state.runtime.clone(), key.clone());
-        let load = cx
-            .background_spawn(async move { load_saved_artifacts(&runtime, &wanted.0, &wanted.1) });
+        let load = cx.background_spawn(async move {
+            load_saved_artifacts(&runtime, wanted.0, &wanted.1, &wanted.2)
+        });
         let loaded = key.clone();
         let task = cx.spawn(async move |pane, cx| {
             let entries = load.await;
             let _ = pane.update(cx, |pane, cx| {
                 pane.artifact_card_cache.loading = None;
                 if let Some(entries) = entries
-                    && pane.last_chat_id.as_ref() == Some(&loaded.1)
+                    && pane.last_chat_id.as_ref() == Some(&loaded.2)
                 {
                     pane.artifact_card_cache.entries = entries;
                     pane.artifact_card_cache.key = Some(loaded);

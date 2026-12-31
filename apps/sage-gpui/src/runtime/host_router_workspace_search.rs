@@ -73,16 +73,29 @@ impl BackendRuntime {
         project_id: &str,
         query: &str,
         options: &WorkspaceSearchOptions,
+        control: &SearchControl,
     ) -> AppResult<(Vec<WorkspaceSearchMatch>, bool)> {
-        match self.remote_workspace_op(
-            host_id,
-            WorkspaceOpRequest::Search {
-                project_id: project_id.to_owned(),
-                query: query.to_owned(),
-                options: on_wire(options)?,
-            },
-        )? {
-            WorkspaceOpResponse::Search { hits, truncated } => {
+        if control.is_cancelled() {
+            return Ok((Vec::new(), false));
+        }
+        let req = HostRequest::WorkspaceOp(WorkspaceOpRequest::Search {
+            project_id: project_id.to_owned(),
+            query: query.to_owned(),
+            options: on_wire(options)?,
+        });
+        let cancelled = control.cancelled();
+        let resp = self.tokio_handle().block_on(async {
+            tokio::select! {
+                biased;
+                () = cancelled => Ok(None),
+                ans = self.call_host(host_id, req) => ans.map(Some),
+            }
+        })?;
+        let Some(resp) = resp else {
+            return Ok((Vec::new(), false));
+        };
+        match resp {
+            HostResponse::WorkspaceOp(WorkspaceOpResponse::Search { hits, truncated }) => {
                 let out = hits
                     .into_iter()
                     .map(|h| {
@@ -195,22 +208,28 @@ impl BackendRuntime {
         project_id: &str,
         resource: &ResourceRef,
     ) -> AppResult<EditorDocument> {
-        match self.host_for_project(project_id) {
+        let host = self.host_for_project(project_id);
+        let res = match host {
             HostId::Local => self
                 .inner
                 .engine
                 .discard_editor_document(project_id, resource),
-            host => {
+            remote => {
                 let _ = self.remote_workspace_op(
-                    host,
+                    remote,
                     WorkspaceOpRequest::EditorDiscard {
                         project_id: project_id.to_owned(),
                         resource: resource.clone(),
                     },
                 )?;
-                self.remote_open_editor_document(host, project_id, resource)
+                self.remote_open_editor_document(remote, project_id, resource)
             }
+        };
+        if res.is_ok() {
+            self.shared_diff_cache()
+                .invalidate_resource(host, project_id, resource);
         }
+        res
     }
 
     pub fn discard_unsaved_text(&self, project_id: &str, resource: &ResourceRef) -> AppResult<()> {
@@ -241,9 +260,15 @@ impl BackendRuntime {
         project_id: &str,
         request: BufferRebaseRequest,
     ) -> AppResult<EditorSaveResult> {
+        let resource = request.resource.clone();
         match self.host_for_project(project_id) {
-            HostId::Local => self.inner.engine.save_editor_text_as(project_id, request),
-            host => self.remote_save_editor_text_as(host, project_id, request),
+            HostId::Local => {
+                let saved = self.inner.engine.save_editor_text_as(project_id, request)?;
+                self.shared_diff_cache()
+                    .invalidate_resource(HostId::Local, project_id, &resource);
+                Ok(saved)
+            }
+            host => self.remote_save_as_checked(host, project_id, request),
         }
     }
 
@@ -259,7 +284,7 @@ impl BackendRuntime {
                 .inner
                 .engine
                 .search_workspace(project_id, query, options, control),
-            host => self.remote_search_workspace(host, project_id, query, options),
+            host => self.remote_search_workspace(host, project_id, query, options, control),
         }
     }
 
@@ -277,7 +302,7 @@ impl BackendRuntime {
                 .search_workspace_detailed(project_id, query, options, control),
             host => {
                 let (matches, truncated) =
-                    self.remote_search_workspace(host, project_id, query, options)?;
+                    self.remote_search_workspace(host, project_id, query, options, control)?;
                 Ok(WorkspaceSearchOutcome {
                     matches,
                     truncated,
@@ -301,6 +326,59 @@ impl BackendRuntime {
         match self.host_for_project(project_id) {
             HostId::Local => self.inner.engine.find_files(project_id, query),
             host => self.remote_find_files(host, project_id, query),
+        }
+    }
+
+    pub fn list_directory_with_refresh(
+        &self,
+        project_id: &str,
+        root_id: &str,
+        relative_path: &str,
+        force_refresh: bool,
+    ) -> AppResult<sage_domain::project::DirectoryListing> {
+        match self.host_for_project(project_id) {
+            HostId::Local => self.inner.engine.list_directory_with_refresh(
+                project_id,
+                root_id,
+                relative_path,
+                force_refresh,
+            ),
+            host => self.remote_list_directory(host, project_id, root_id, relative_path),
+        }
+    }
+
+    pub fn list_directories_with_refresh(
+        &self,
+        project_id: &str,
+        dirs: &[(String, String)],
+        force_refresh: bool,
+    ) -> Vec<((String, String), sage_host_runtime::DirListOutcome)> {
+        match self.host_for_project(project_id) {
+            HostId::Local => {
+                self.inner
+                    .engine
+                    .list_directories_with_refresh(project_id, dirs, force_refresh)
+            }
+            host => dirs
+                .iter()
+                .map(|(root_id, rel)| {
+                    let res = self
+                        .remote_list_directory(host, project_id, root_id, rel)
+                        .map_err(sage_host_runtime::dir_list_error);
+                    ((root_id.clone(), rel.clone()), res)
+                })
+                .collect(),
+        }
+    }
+
+    pub fn explorer_dir_generation(&self, project_id: &str) -> Option<u64> {
+        match self.host_for_project(project_id) {
+            HostId::Local => self
+                .inner
+                .engine
+                .repo_state()
+                .explorer_dir_generation(project_id),
+            HostId::Remote(_) => None,
         }
     }
 }

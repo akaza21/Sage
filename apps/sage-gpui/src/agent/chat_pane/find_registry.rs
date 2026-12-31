@@ -96,6 +96,16 @@ impl RenderedFindRegistry {
     pub(super) fn clear_scope(scope: SelectionScope, cx: &mut App) {
         let registry = cx.default_global::<Self>();
         registry.views.retain(|(of, _), _| *of != scope);
+        registry.resting.remove(&scope);
+    }
+
+    pub(super) fn release_scope(scope: SelectionScope, cx: &mut App) {
+        if cx.has_global::<Self>() {
+            let registry = cx.global_mut::<Self>();
+            registry.views.retain(|(of, _), _| *of != scope);
+            registry.resting.remove(&scope);
+            registry.invalidators.remove(&scope);
+        }
     }
 
     /// The views of one item, in the order of its parts.

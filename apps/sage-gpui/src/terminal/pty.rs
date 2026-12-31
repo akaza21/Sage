@@ -1,163 +1,53 @@
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+//! Local and remote `PtyClient` ownership, decoupled resize, and clean exit reaping (`#1417`, `#1438`).
 
-use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
+#[path = "shell_access.rs"]
+mod shell_access;
+
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
 use sage_core::sync::lock;
-use sage_core::text::clip_utf8;
-use sage_domain::resource::ResourceRef;
 use sage_host_protocol::id::{HostId, RemoteOsKind, RemotePath};
 use sage_host_runtime::TerminalStreamEvent;
-use sage_project::ProjectRootAuthority;
-use sage_terminal::{
-    INPUT_BYTES, ProjectLeaseGuard, TerminalAuthority, TerminalAuthorityFuture, TerminalError,
-    TerminalHandle, TerminalScope,
-};
-use sage_workspace::Workspace;
+use sage_remote_transport::session_terminals::TerminalResizeSender;
+use sage_terminal::{TerminalHandle, TerminalScope};
 use tokio::sync::{broadcast, mpsc};
 use tokio::task::JoinHandle;
 
 use crate::runtime::BackendRuntime;
 
-use super::authority::{HOME_TERMINAL_PROJECT_ID, TerminalProjectAuthority};
+pub(super) use self::shell_access::ShellAccess;
 use super::cells::GridSize;
-use super::remote_pty::{
-    StreamToTab, open_remote_pty, pump_remote_output, resize_remote, toast_write_error,
-    write_remote_chunked,
-};
+use super::remote_pty::{StreamToTab, open_remote_pty, pump_remote_output, spawn_remote_workers};
 
 const OUTPUT_CHANNEL_CAP: usize = 64;
 const COMMAND_CHANNEL_CAP: usize = 64;
-const INPUT_PAUSE: Duration = Duration::from_millis(20);
-const HOME_TERMINAL_ROOT_ID: &str = "sage-home-root";
 
-enum PtyCommand {
+enum LocalPtyCommand {
     Write(Vec<u8>),
     Resize(GridSize),
     ClearAtPrompt { rows: usize },
 }
 
-#[derive(Clone)]
-pub(super) struct ShellAccess {
-    pub(super) runtime: BackendRuntime,
-    pub(super) projects: TerminalProjectAuthority,
-    pub(super) scope: TerminalScope,
-    pub(super) folder: Option<ResourceRef>,
-}
-
-impl ShellAccess {
-    fn home(&self) -> PathBuf {
-        std::env::home_dir()
-            .filter(|home| home.is_dir())
-            .unwrap_or_else(|| self.runtime.profile_dir().to_path_buf())
-    }
-
-    fn chosen_folder(&self, folder: &ResourceRef) -> Option<PathBuf> {
-        let project_id = self.scope.project.as_str();
-        self.runtime
-            .resolve_resource_path_checked(project_id, folder, true)
-            .ok()
-            .map(|(path, _)| path)
-    }
-
-    fn first_folder(&self) -> Option<PathBuf> {
-        let project_id = self.scope.project.as_str();
-        if let Some(folder) = &self.folder {
-            self.chosen_folder(folder)
-        } else if project_id == HOME_TERMINAL_PROJECT_ID {
-            Some(self.home())
-        } else {
-            Some(
-                self.runtime
-                    .primary_workspace(project_id)
-                    .ok()?
-                    .root()
-                    .to_path_buf(),
-            )
-        }
-    }
-
-    fn launch_workspace(&self) -> Option<Workspace> {
-        let project_id = self.scope.project.as_str();
-        if let Some(folder) = &self.folder {
-            return Workspace::open(project_id, &folder.root_id, &self.chosen_folder(folder)?).ok();
-        }
-        self.runtime
-            .primary_workspace(project_id)
-            .or_else(|_| Workspace::open(project_id, HOME_TERMINAL_ROOT_ID, &self.home()))
-            .ok()
-    }
-
-    async fn write(&self, handle: TerminalHandle, bytes: &[u8]) {
-        let text = String::from_utf8_lossy(bytes);
-        let mut rest = text.as_ref();
-        while !rest.is_empty() {
-            let (chunk, tail) = rest.split_at(clip_utf8(rest, INPUT_BYTES).len());
-            match self
-                .runtime
-                .engine()
-                .terminals()
-                .write_input(self, &self.scope, handle, chunk)
-                .await
-            {
-                Ok(()) => rest = tail,
-                Err(TerminalError::Busy) => tokio::time::sleep(INPUT_PAUSE).await,
-                Err(TerminalError::Ended | TerminalError::UnknownSession) => return,
-                Err(error) => {
-                    toast_write_error(&self.runtime, error);
-                    return;
-                }
-            }
-        }
-    }
-}
-
-impl TerminalAuthority for ShellAccess {
-    fn lock_project<'a>(
-        &'a self,
-        project: &'a SageProjectId,
-        generation: ProjectGeneration,
-    ) -> TerminalAuthorityFuture<'a, ProjectLeaseGuard<'a>> {
-        Box::pin(async move {
-            self.projects
-                .authorize_host(HostId::Local, project, generation)?;
-            Ok(Box::new(()) as ProjectLeaseGuard<'a>)
-        })
-    }
-
-    fn resolve_launch_root<'a>(
-        &'a self,
-        scope: &'a TerminalScope,
-    ) -> TerminalAuthorityFuture<'a, (ProjectLeaseGuard<'a>, ProjectRootAuthority)> {
-        Box::pin(async move {
-            let (project, generation) = (scope.project.clone(), scope.generation);
-            let lease = self.lock_project(&scope.project, generation).await?;
-            let root = self.launch_workspace().and_then(|workspace| {
-                let root_id = SageRootId::parse(workspace.root_id()).ok()?;
-                ProjectRootAuthority::acquire(workspace, project, generation, root_id).ok()
-            });
-            Ok((lease, root.ok_or(TerminalError::InvalidScope)?))
-        })
-    }
-}
-
 enum PtyBackend {
     Local {
+        commands: mpsc::Sender<LocalPtyCommand>,
         access: ShellAccess,
         handle: TerminalHandle,
     },
     Remote {
+        writes: mpsc::Sender<Vec<u8>>,
+        resizes: Option<TerminalResizeSender>,
         runtime: BackendRuntime,
         host_id: HostId,
         handle: u64,
         stream: Mutex<Option<StreamToTab>>,
         output_rx: Mutex<Option<mpsc::Receiver<Vec<u8>>>>,
+        ended_cleanly: Arc<AtomicBool>,
     },
 }
 
 pub(super) struct PtyClient {
-    commands: mpsc::Sender<PtyCommand>,
     backend: PtyBackend,
     cleared_rows: Arc<AtomicUsize>,
 }
@@ -171,11 +61,11 @@ impl PtyClient {
             let (terminals, scope) = (worker.runtime.engine().terminals(), &worker.scope);
             while let Some(command) = queue.recv().await {
                 match command {
-                    PtyCommand::Write(bytes) => worker.write(handle, &bytes).await,
-                    PtyCommand::Resize(GridSize { cols, rows }) => {
+                    LocalPtyCommand::Write(bytes) => worker.write(handle, &bytes).await,
+                    LocalPtyCommand::Resize(GridSize { cols, rows }) => {
                         _ = terminals.resize(&worker, scope, handle, cols, rows).await;
                     }
-                    PtyCommand::ClearAtPrompt { rows } => {
+                    LocalPtyCommand::ClearAtPrompt { rows } => {
                         cleared.store(rows, Ordering::Release);
                         let cleared_ok = terminals.clear_at_prompt(&worker, scope, handle).await;
                         if !cleared_ok.unwrap_or_default() {
@@ -186,8 +76,11 @@ impl PtyClient {
             }
         });
         Self {
-            commands,
-            backend: PtyBackend::Local { access, handle },
+            backend: PtyBackend::Local {
+                commands,
+                access,
+                handle,
+            },
             cleared_rows,
         }
     }
@@ -198,52 +91,71 @@ impl PtyClient {
         handle: u64,
         stream: Option<broadcast::Receiver<TerminalStreamEvent>>,
     ) -> Self {
-        let (commands, mut queue) = mpsc::channel(COMMAND_CHANNEL_CAP);
         let (output_tx, output_rx) = mpsc::channel(OUTPUT_CHANNEL_CAP);
-        let worker_runtime = runtime.clone();
-        runtime.tokio_handle().spawn(async move {
-            while let Some(command) = queue.recv().await {
-                match command {
-                    PtyCommand::Write(bytes) => {
-                        write_remote_chunked(&worker_runtime, host_id, handle, &bytes).await;
-                    }
-                    PtyCommand::Resize(size) => {
-                        resize_remote(&worker_runtime, host_id, handle, size).await;
-                    }
-                    PtyCommand::ClearAtPrompt { .. } => {}
-                }
-            }
-        });
+        let (writes, resizes) = spawn_remote_workers(&runtime, host_id, handle);
         Self {
-            commands,
             backend: PtyBackend::Remote {
+                writes,
+                resizes,
                 runtime,
                 host_id,
                 handle,
                 stream: Mutex::new(stream.map(|stream| (stream, output_tx))),
                 output_rx: Mutex::new(Some(output_rx)),
+                ended_cleanly: Arc::new(AtomicBool::new(false)),
             },
             cleared_rows: Arc::default(),
         }
     }
 
     pub(super) fn write_bytes(&self, bytes: Vec<u8>) -> bool {
-        bytes.is_empty()
-            || !matches!(
-                self.commands.try_send(PtyCommand::Write(bytes)),
+        if bytes.is_empty() {
+            return true;
+        }
+        match &self.backend {
+            PtyBackend::Local { commands, .. } => !matches!(
+                commands.try_send(LocalPtyCommand::Write(bytes)),
                 Err(mpsc::error::TrySendError::Full(_))
-            )
+            ),
+            PtyBackend::Remote { writes, .. } => !matches!(
+                writes.try_send(bytes),
+                Err(mpsc::error::TrySendError::Full(_))
+            ),
+        }
     }
 
+    /// Sends resize immediately without blocking behind queued remote paste writes (`#1417`).
     pub(super) fn resize(&self, size: GridSize) {
-        _ = self.commands.try_send(PtyCommand::Resize(size));
+        match &self.backend {
+            PtyBackend::Local { commands, .. } => {
+                _ = commands.try_send(LocalPtyCommand::Resize(size));
+            }
+            PtyBackend::Remote {
+                resizes,
+                runtime,
+                host_id,
+                handle,
+                ..
+            } => {
+                if let Some(sender) = resizes {
+                    sender.resize(size.cols, size.rows);
+                } else {
+                    let (rt, host_id, handle) = (runtime.clone(), *host_id, *handle);
+                    runtime.tokio_handle().spawn(async move {
+                        let _ = rt
+                            .resize_terminal_for_host(host_id, handle, size.cols, size.rows)
+                            .await;
+                    });
+                }
+            }
+        }
     }
 
     pub(super) fn clear_at_prompt(&self, above: usize) {
-        if above > 0 && matches!(self.backend, PtyBackend::Local { .. }) {
-            _ = self
-                .commands
-                .try_send(PtyCommand::ClearAtPrompt { rows: above + 1 });
+        if above > 0
+            && let PtyBackend::Local { commands, .. } = &self.backend
+        {
+            _ = commands.try_send(LocalPtyCommand::ClearAtPrompt { rows: above + 1 });
         }
     }
 
@@ -260,7 +172,7 @@ impl PtyClient {
 
     pub(super) fn read_output(&self) -> mpsc::Receiver<Vec<u8>> {
         match &self.backend {
-            PtyBackend::Local { access, handle } => {
+            PtyBackend::Local { access, handle, .. } => {
                 let (output, received) = mpsc::channel(OUTPUT_CHANNEL_CAP);
                 let (access, handle) = (access.clone(), *handle);
                 access.runtime.tokio_handle().spawn(async move {
@@ -285,13 +197,24 @@ impl PtyClient {
                 handle,
                 stream,
                 output_rx,
+                ended_cleanly,
+                ..
             } => {
                 let received = lock(output_rx).take().unwrap_or_else(|| mpsc::channel(1).1);
                 let (runtime, host_id, handle) = (runtime.clone(), *host_id, *handle);
+                let ended_cleanly = Arc::clone(ended_cleanly);
                 let stream = lock(stream).take();
                 runtime.tokio_handle().spawn(async move {
                     if let Some((stream_rx, output_tx)) = stream {
-                        pump_remote_output(runtime, host_id, handle, stream_rx, output_tx).await;
+                        pump_remote_output(
+                            runtime,
+                            host_id,
+                            handle,
+                            stream_rx,
+                            output_tx,
+                            ended_cleanly,
+                        )
+                        .await;
                     }
                 });
                 received
@@ -303,7 +226,7 @@ impl PtyClient {
 impl Drop for PtyClient {
     fn drop(&mut self) {
         match &self.backend {
-            PtyBackend::Local { access, handle } => {
+            PtyBackend::Local { access, handle, .. } => {
                 let (access, handle) = (access.clone(), *handle);
                 access.runtime.tokio_handle().spawn(async move {
                     _ = access
@@ -317,11 +240,15 @@ impl Drop for PtyClient {
                 runtime,
                 host_id,
                 handle,
+                ended_cleanly,
                 ..
             } => {
                 let (runtime, host_id, handle) = (runtime.clone(), *host_id, *handle);
+                let skip_close_rpc = ended_cleanly.load(Ordering::Acquire);
                 runtime.tokio_handle().spawn(async move {
-                    runtime.close_terminal_for_host(host_id, handle).await;
+                    if !skip_close_rpc {
+                        runtime.close_terminal_for_host(host_id, handle).await;
+                    }
                 });
             }
         }

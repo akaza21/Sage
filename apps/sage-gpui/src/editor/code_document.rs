@@ -1,11 +1,8 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
 
-use gpui::{
-    AppContext as _, Context, Entity, EventEmitter, SharedString, Subscription, Task, WeakEntity,
-};
+use gpui::{Context, Entity, EventEmitter, SharedString, Subscription, Task, WeakEntity};
 use gpui_component::Rope;
 use sage_domain::editor::{DocumentVersion, FileDiff, TextEncoding};
 use sage_domain::resource::ResourceRef;
@@ -17,23 +14,21 @@ use crate::state::{ActiveOverlay, WorkbenchState};
 
 use super::active_code::resolve_doc_target;
 use super::code_options::{
-    LARGE_FILE_DISABLE_HIGHLIGHT_BYTES, LockedText, inspect_and_chunk_display,
-    inspect_rope_after_edit, rope_eq, rope_eq_str,
+    LARGE_FILE_DISABLE_HIGHLIGHT_BYTES, LockedText, inspect_rope_after_edit, rope_eq, rope_eq_str,
 };
 use super::code_tab::CodeTabView;
 use super::code_tab_follow::changed_ranges_rope;
 use super::code_tab_state::{HistoryUpdate, TabUndoHistory};
+use super::snapshot_cache::{
+    CapturedDocumentRevision, RevisionSnapshotSlot, TrackedBaseEdits, capture_rope_revision,
+};
 use super::symbols::DocumentSymbol;
+use super::symbols::lsp_bridge::LspDocStream;
 pub(crate) use super::symbols::lsp_bridge::definitions::FileChange;
+use super::symbols::lsp_bridge::definitions::is_external_definition_resource;
 pub(super) use super::symbols::lsp_bridge::definitions::{
     ChosenForFile, DocumentEvent, DocumentRope, MovedFile, SaveReason, UnsavedCopy,
 };
-use super::symbols::lsp_bridge::definitions::{
-    is_external_definition_resource, read_external_definition_text,
-};
-use super::symbols::lsp_bridge::{LspDocStream, lsp_doc_symbols};
-
-const TYPING_PAUSE: Duration = Duration::from_millis(250);
 
 pub(super) struct CodeDocument {
     pub(super) state: Entity<WorkbenchState>,
@@ -46,10 +41,12 @@ pub(super) struct CodeDocument {
     pub(super) long_lines_editable: bool,
     pub(super) large_file: LargeFileProfile,
     pub(super) content_revision: u64,
+    pub(super) snapshot_cache: RevisionSnapshotSlot,
+    pub(super) base_edits: TrackedBaseEdits,
     pub(super) last_disk_stat: Option<DiskFileStat>,
     pub(super) symbols: Option<Vec<DocumentSymbol>>,
     pub(super) symbols_arc: Option<Arc<[DocumentSymbol]>>,
-    symbols_task: Option<Task<()>>,
+    pub(super) symbols_task: Option<Task<()>>,
     pub(super) lsp: LspDocStream,
     pub(super) lsp_gen: Arc<AtomicU64>,
     pub(super) loads: u64,
@@ -141,6 +138,8 @@ impl CodeDocument {
             long_lines_editable: false,
             large_file: LargeFileProfile::default(),
             content_revision: 0,
+            snapshot_cache: RevisionSnapshotSlot::new(),
+            base_edits: TrackedBaseEdits::default(),
             last_disk_stat: None,
             symbols: None,
             symbols_arc: None,
@@ -198,6 +197,11 @@ impl CodeDocument {
         document
     }
 
+    /// Captures an immutable revision handle in O(1) on the UI thread (`#1403`).
+    pub(super) fn capture_revision(&self) -> CapturedDocumentRevision {
+        capture_rope_revision(&self.snapshot_cache, self.content_revision, &self.text.0)
+    }
+
     fn on_state_changed(&mut self, state: Entity<WorkbenchState>, cx: &mut Context<Self>) {
         let (rules, lsp_mode, reopened) = {
             let st = state.read(cx);
@@ -220,34 +224,16 @@ impl CodeDocument {
         if state.read(cx).is_quitting() {
             self.keep_before_quit(cx);
         }
+        let snapshot = self.capture_revision();
         let st = state.read(cx);
-        self.lsp
-            .check_saved(st, &self.resource, &self.text.0, self.saving, self.dirty);
-    }
-
-    fn spawn_load_external(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        self.loading = true;
-        self.load_task = Some(self.file_work(
-            move |_, _, _| {
-                let text = read_external_definition_text(&path)?;
-                let (lf, disp) = inspect_and_chunk_display(&text);
-                Ok((text, lf, disp))
-            },
-            |view, res: Result<_, String>, cx| {
-                (view.loading, view.load_task) = (false, None);
-                match res {
-                    Ok((text, lf, disp)) => {
-                        let shared = SharedString::from(text);
-                        view.load_error = None;
-                        view.take_size(lf, disp);
-                        view.saved_content = shared.clone();
-                        view.replace_text(shared, cx);
-                    }
-                    Err(err) => view.load_error = Some(err),
-                }
-            },
-            cx,
-        ));
+        self.lsp.check_saved(
+            st,
+            &self.resource,
+            &self.text.0,
+            snapshot,
+            self.saving,
+            self.dirty,
+        );
     }
 
     pub(super) fn take_size(&mut self, large_file: LargeFileProfile, locked: Option<LockedText>) {
@@ -272,6 +258,7 @@ impl CodeDocument {
 
     pub(super) fn replace_text(&mut self, text: SharedString, cx: &mut Context<Self>) {
         self.text = DocumentRope(Rope::from(text.as_ref()));
+        self.snapshot_cache.clear();
         self.note_found_indent();
         if !self.large_file.chunked_single_line {
             self.display_override = None;
@@ -292,37 +279,9 @@ impl CodeDocument {
             self.lsp_gen.fetch_add(1, Ordering::AcqRel);
         }
         let plain = self.large_file.plain_text;
+        let snapshot = self.capture_revision();
         self.lsp
-            .sync_loaded(target, &self.text.0, plain, mode, user_initiated);
-    }
-
-    pub(super) fn read_symbols(&mut self, cx: &mut Context<Self>) {
-        if self.large_file.plain_text || self.text.len() > LARGE_FILE_DISABLE_HIGHLIGHT_BYTES {
-            (self.symbols_task, self.symbols, self.symbols_arc) =
-                (None, Some(Vec::new()), Some(Arc::from([])));
-            return;
-        }
-        let st = self.state.read(cx);
-        let (text, path, target, rt, is_typing) = (
-            self.text.0.clone(),
-            self.resource.relative_path.clone(),
-            self.lsp.target().map(|target| (target, self.lsp.sync())),
-            st.runtime.clone(),
-            self.symbols.is_some(),
-        );
-        self.symbols_task = Some(cx.spawn(async move |this, cx| {
-            if is_typing {
-                cx.background_executor().timer(TYPING_PAUSE).await;
-            }
-            let syms = cx
-                .background_spawn(lsp_doc_symbols(rt, target, text, path))
-                .await;
-            let _ = this.update(cx, |doc, cx| {
-                doc.symbols_arc = Some(Arc::from(syms.as_slice()));
-                doc.symbols = Some(syms);
-                cx.notify();
-            });
-        }));
+            .sync_loaded(target, &self.text.0, snapshot, plain, mode, user_initiated);
     }
 
     pub(super) const fn is_edit_locked(&self) -> bool {
@@ -343,19 +302,32 @@ impl CodeDocument {
         {
             return;
         }
-        let ranges = (history != HistoryUpdate::None
-            || text.len() > LARGE_FILE_DISABLE_HIGHLIGHT_BYTES)
-            .then(|| changed_ranges_rope(&self.text.0, &text));
+        let need_ranges = history != HistoryUpdate::None
+            || text.len() > LARGE_FILE_DISABLE_HIGHLIGHT_BYTES
+            || self.lsp.is_active()
+            || !self.base_edits.is_overflowed();
+        let ranges = need_ranges.then(|| changed_ranges_rope(&self.text.0, &text));
         let was_plain = self.large_file.plain_text;
         self.large_file =
             inspect_rope_after_edit(&text, ranges.as_ref().map(|r| &r.1), self.large_file);
-        if let Some(ranges) = ranges {
-            self.undo_history
-                .apply_update(history, &self.text.0, &text, ranges);
+        if let Some((old_range, new_range)) = &ranges {
+            if !self.base_edits.is_overflowed() {
+                let inserted = text.slice(new_range.clone()).to_string();
+                self.base_edits.record_edit(old_range.clone(), &inserted);
+            }
+            self.undo_history.apply_update(
+                history,
+                &self.text.0,
+                &text,
+                (old_range.clone(), new_range.clone()),
+            );
+        } else {
+            self.base_edits.mark_overflow();
         }
-        self.text = DocumentRope(text);
+        let old_rope = std::mem::replace(&mut self.text, DocumentRope(text));
         self.loaded_shared = None;
         self.display_override = None;
+        self.copy.invalidate_persisted();
         self.unlock_long_lines();
         self.content_revision = self.content_revision.wrapping_add(1);
         let (source_view, revision) = (edited_in.entity_id(), self.content_revision);
@@ -364,7 +336,14 @@ impl CodeDocument {
         if was_plain && !self.large_file.plain_text {
             self.sync_lsp_loaded(false, cx);
         } else {
-            self.lsp.on_edited(&self.text.0, self.large_file.plain_text);
+            let snapshot = self.capture_revision();
+            self.lsp.on_edited(
+                &old_rope.0,
+                &self.text.0,
+                ranges,
+                snapshot,
+                self.large_file.plain_text,
+            );
         }
         self.note_change(cx);
         self.read_symbols(cx);

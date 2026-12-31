@@ -1,3 +1,6 @@
+mod stats;
+mod worker;
+
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -5,31 +8,53 @@ use gpui::{App, Entity, EntityId, RenderImage};
 use sage_core::sync::lock;
 use sage_domain::chat::WorkbenchWindowMode;
 
-use super::card::{
-    MAX_CACHE_BYTES, VIEWPORT_POOL_BYTES, diagram_cache_bytes, drop_all, evict_inline_to_budget,
+pub use self::stats::{
+    RasterMemoryStats, reset_viewport_raster_counters, viewport_raster_memory_stat,
+    viewport_raster_memory_stats,
 };
+use self::worker::drive_stage_worker;
+use super::card::{MAX_CACHE_BYTES, VIEWPORT_POOL_BYTES, drop_all};
 use super::finished::DiagramId;
 use super::normalize::{
     ViewportRasterPlan, ViewportRasterSpec, compute_diagram_display_layout,
     compute_viewport_raster_plan,
 };
-use super::raster::{CachedDiagram, ViewportDrawing, ViewportKey};
+use super::raster::{CachedDiagram, ViewportKey};
 use super::viewport_raster::clear_parsed_svg_cache;
 use super::zoom_pan::{ZoomPanState, stage_height};
 use crate::state::{RightPaneLens, WorkbenchState};
 
+pub const LIGHTBOX_STAGE_ID: &str = "lightbox-stage";
 const MAX_VIEWPORT_POOL_ENTRIES: usize = 4;
 const MAX_OBSERVED_WORKBENCHES: usize = 8;
 
 type StageKey = (DiagramId, ViewportKey);
+type ReadyCallback = Box<dyn FnOnce(CachedDiagram, &mut App) + Send + 'static>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum StageOwner {
+    Artifact { chat_id: Option<String> },
+    Lightbox,
+}
+
+struct PendingViewportJob {
+    want: StageKey,
+    source: String,
+    spec: ViewportRasterSpec,
+    waits: bool,
+    generation: u64,
+    on_ready: ReadyCallback,
+}
 
 struct StageRaster {
     stage_id: String,
-    chat_id: Option<String>,
+    owner: StageOwner,
     last_frame: u64,
     requested: StageKey,
     drawn: Option<(StageKey, CachedDiagram)>,
     generation: Arc<AtomicU64>,
+    in_flight: bool,
+    replacement: Option<PendingViewportJob>,
 }
 
 impl StageRaster {
@@ -44,6 +69,10 @@ struct ViewportRasterPool {
     frame: u64,
     advance_scheduled: bool,
     observed_workbenches: Vec<EntityId>,
+    jobs_started: u64,
+    jobs_replaced: u64,
+    jobs_cancelled: u64,
+    stale_installs_prevented: u64,
 }
 
 static VIEWPORT_POOL: Mutex<ViewportRasterPool> = Mutex::new(ViewportRasterPool {
@@ -52,6 +81,10 @@ static VIEWPORT_POOL: Mutex<ViewportRasterPool> = Mutex::new(ViewportRasterPool 
     frame: 1,
     advance_scheduled: false,
     observed_workbenches: Vec::new(),
+    jobs_started: 0,
+    jobs_replaced: 0,
+    jobs_cancelled: 0,
+    stale_installs_prevented: 0,
 });
 
 impl ViewportRasterPool {
@@ -65,8 +98,9 @@ impl ViewportRasterPool {
 
     fn drop_where(&mut self, gone: impl Fn(&StageRaster) -> bool) -> Vec<Arc<RenderImage>> {
         let gone = self.entries.extract_if(.., |entry| gone(entry));
-        let dropped = gone.filter_map(|entry| {
+        let dropped = gone.filter_map(|mut entry| {
             entry.generation.store(u64::MAX, Ordering::Release);
+            entry.replacement = None;
             entry.drawn.map(|(_, diagram)| diagram.render_image)
         });
         let dropped = dropped.collect();
@@ -110,8 +144,15 @@ pub fn viewport_raster_pool_bytes() -> usize {
     lock(&VIEWPORT_POOL).total_bytes()
 }
 
-pub(super) fn release_viewport_raster(stage_id: &str, cx: &mut App) {
+pub fn release_viewport_raster(stage_id: &str, cx: &mut App) {
     drop_where(|entry| entry.stage_id == stage_id, cx);
+}
+
+pub(super) fn release_artifact_viewport_rasters(cx: &mut App) {
+    drop_where(
+        |entry| matches!(entry.owner, StageOwner::Artifact { .. }),
+        cx,
+    );
 }
 
 pub fn release_all_viewport_rasters(cx: &mut App) {
@@ -135,7 +176,13 @@ fn release_when_hidden(wb: &Entity<WorkbenchState>, cx: &mut App) {
             && s.right_pane_open
             && s.right_pane_lens == RightPaneLens::Artifacts;
         let (chat, lightbox_open) = (s.active_chat_id.clone(), s.lightbox.is_some());
-        drop_where(|entry| !shows_artifacts || entry.chat_id != chat, cx);
+        drop_where(
+            |entry| match &entry.owner {
+                StageOwner::Artifact { chat_id } => !shows_artifacts || chat_id != &chat,
+                StageOwner::Lightbox => !lightbox_open,
+            },
+            cx,
+        );
         if !lightbox_open && lock(&VIEWPORT_POOL).entries.is_empty() {
             clear_parsed_svg_cache();
         }
@@ -153,50 +200,137 @@ pub struct ViewportRasterRequest<'a> {
     pub discrete_click: bool,
 }
 
+struct StageScheduleParams<'a> {
+    stage_id: &'a str,
+    owner: StageOwner,
+    src: &'a str,
+    want: StageKey,
+    spec: ViewportRasterSpec,
+    explicit_waits: Option<bool>,
+    wb: Option<&'a Entity<WorkbenchState>>,
+    on_ready: ReadyCallback,
+}
+
 pub fn viewport_raster_for_stage(
     req: ViewportRasterRequest<'_>,
     wb: &Entity<WorkbenchState>,
-    on_ready: impl FnOnce(&mut App) + 'static,
+    on_ready: impl FnOnce(&mut App) + Send + 'static,
     cx: &mut App,
 ) -> Option<CachedDiagram> {
-    release_when_hidden(wb, cx);
+    let owner = StageOwner::Artifact {
+        chat_id: wb.read(cx).active_chat_id.clone(),
+    };
     let id = DiagramId::of(req.src, req.raw, req.dark);
     let want = (id, ViewportKey::of(req.spec, req.plan));
-    let chat_id = wb.read(cx).active_chat_id.clone();
+    schedule_stage_raster(
+        StageScheduleParams {
+            stage_id: req.stage_id,
+            owner,
+            src: req.src,
+            want,
+            spec: req.spec,
+            explicit_waits: Some(!req.discrete_click),
+            wb: Some(wb),
+            on_ready: Box::new(move |_diagram, cx| on_ready(cx)),
+        },
+        cx,
+    )
+}
+
+pub struct LightboxRasterRequest<'a> {
+    pub stage_id: &'a str,
+    pub src: &'a str,
+    pub id: DiagramId,
+    pub viewport_key: ViewportKey,
+    pub spec: ViewportRasterSpec,
+    pub waits: bool,
+}
+
+pub fn request_lightbox_viewport_raster(
+    req: LightboxRasterRequest<'_>,
+    on_ready: impl FnOnce(CachedDiagram, &mut App) + Send + 'static,
+    cx: &mut App,
+) -> Option<CachedDiagram> {
+    schedule_stage_raster(
+        StageScheduleParams {
+            stage_id: req.stage_id,
+            owner: StageOwner::Lightbox,
+            src: req.src,
+            want: (req.id, req.viewport_key),
+            spec: req.spec,
+            explicit_waits: Some(req.waits),
+            wb: None,
+            on_ready: Box::new(on_ready),
+        },
+        cx,
+    )
+}
+
+fn schedule_stage_raster(params: StageScheduleParams<'_>, cx: &mut App) -> Option<CachedDiagram> {
+    let StageScheduleParams {
+        stage_id,
+        owner,
+        src,
+        want,
+        spec,
+        explicit_waits,
+        wb,
+        on_ready,
+    } = params;
+    if let Some(wb) = wb {
+        release_when_hidden(wb, cx);
+    }
+    let is_artifact = matches!(owner, StageOwner::Artifact { .. });
     let mut pool = lock(&VIEWPORT_POOL);
-    let schedules = !std::mem::replace(&mut pool.advance_scheduled, true);
-    let dropped = pool.make_room(req.stage_id, MAX_CACHE_BYTES);
-    let known = pool.entries.iter().position(|e| e.stage_id == req.stage_id);
+    let schedules = is_artifact && !std::mem::replace(&mut pool.advance_scheduled, true);
+    let dropped = pool.make_room(stage_id, MAX_CACHE_BYTES);
+    let known = pool.entries.iter().position(|e| e.stage_id == stage_id);
     let known = known.map(|at| pool.entries.remove(at));
     let is_new = known.as_ref().is_none_or(|entry| entry.requested != want);
     let mut entry = known.unwrap_or_else(|| StageRaster {
-        stage_id: req.stage_id.to_owned(),
-        chat_id: None,
+        stage_id: stage_id.to_owned(),
+        owner: owner.clone(),
         last_frame: 0,
         requested: want,
         drawn: None,
         generation: Arc::default(),
+        in_flight: false,
+        replacement: None,
     });
-    entry.chat_id = chat_id;
+    entry.owner = owner;
     entry.last_frame = pool.frame;
-    let drawn = entry.drawn.as_ref().filter(|(key, _)| key.0 == id);
+    let drawn = entry.drawn.as_ref().filter(|(key, _)| key.0 == want.0);
     let is_drawn = drawn.is_some_and(|(key, _)| *key == want);
     let shown = drawn.map(|(_, diagram)| diagram.clone());
-    let drawing = (is_new && !is_drawn).then(|| {
+    let mut spawn_job: Option<(PendingViewportJob, Arc<AtomicU64>)> = None;
+    if is_new && !is_drawn {
         pool.last_generation += 1;
+        let generation = pool.last_generation;
         entry.requested = want;
-        entry
-            .generation
-            .store(pool.last_generation, Ordering::Release);
-        ViewportDrawing {
-            source: req.src.to_owned(),
-            id,
-            spec: req.spec,
-            waits: shown.is_some() && !req.discrete_click,
-            generation: pool.last_generation,
-            live_generation: Arc::clone(&entry.generation),
+        entry.generation.store(generation, Ordering::Release);
+        let waits = match explicit_waits {
+            Some(flag) if is_artifact => shown.is_some() && flag,
+            Some(flag) => flag,
+            None => shown.is_some(),
+        };
+        let job = PendingViewportJob {
+            want,
+            source: src.to_owned(),
+            spec,
+            waits,
+            generation,
+            on_ready,
+        };
+        if entry.in_flight {
+            if entry.replacement.replace(job).is_some() {
+                pool.jobs_replaced = pool.jobs_replaced.saturating_add(1);
+            }
+        } else {
+            entry.in_flight = true;
+            pool.jobs_started = pool.jobs_started.saturating_add(1);
+            spawn_job = Some((job, Arc::clone(&entry.generation)));
         }
-    });
+    }
     pool.entries.push(entry);
     drop(pool);
     drop_all(dropped, cx);
@@ -208,60 +342,17 @@ pub fn viewport_raster_for_stage(
                 pool.frame += 1;
                 pool.frame - 1
             };
-            drop_where(|entry| entry.last_frame < finished, cx);
+            drop_where(
+                |entry| {
+                    matches!(entry.owner, StageOwner::Artifact { .. })
+                        && entry.last_frame < finished
+                },
+                cx,
+            );
         });
     }
-    if let Some(drawing) = drawing {
-        let generation = drawing.generation;
-        cx.spawn(async move |cx| {
-            if let Some(diagram) = drawing.draw(cx).await {
-                cx.update(|cx| {
-                    if store(want, generation, diagram, cx) {
-                        on_ready(cx);
-                    }
-                });
-            }
-        })
-        .detach();
+    if let Some((first_job, live_generation)) = spawn_job {
+        drive_stage_worker(stage_id.to_owned(), first_job, live_generation, cx);
     }
     shown
-}
-
-fn store(want: StageKey, generation: u64, diagram: CachedDiagram, cx: &mut App) -> bool {
-    let find = |pool: &ViewportRasterPool| {
-        let mut entries = pool.entries.iter();
-        entries.position(|entry| entry.generation.load(Ordering::Acquire) == generation)
-    };
-    let other_bytes = {
-        let pool = lock(&VIEWPORT_POOL);
-        let own = find(&pool).map_or(0, |at| pool.entries[at].bytes());
-        pool.total_bytes() - own
-    };
-    let room = MAX_CACHE_BYTES.saturating_sub(other_bytes + diagram.byte_size);
-    evict_inline_to_budget(room, want.0, cx);
-
-    let mut pool = lock(&VIEWPORT_POOL);
-    let room = MAX_CACHE_BYTES.checked_sub(diagram_cache_bytes() + diagram.byte_size);
-    let place = room.and_then(|room| {
-        let own = &pool.entries[find(&pool)?];
-        Some((own.stage_id.clone(), room + own.bytes()))
-    });
-    let mut dropped = Vec::new();
-    let mut stored = false;
-    if let Some((stage_id, room)) = place {
-        dropped = pool.make_room(&stage_id, room);
-        stored = pool.total_bytes() <= room;
-    }
-    let unused = match find(&pool).filter(|_| stored) {
-        Some(at) => pool.entries[at]
-            .drawn
-            .replace((want, diagram))
-            .map(|(_, old)| old),
-        None => Some(diagram),
-    };
-    pool.share_bytes();
-    drop(pool);
-    dropped.extend(unused.map(|diagram| diagram.render_image));
-    drop_all(dropped, cx);
-    stored
 }

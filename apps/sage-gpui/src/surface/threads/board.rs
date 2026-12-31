@@ -2,8 +2,6 @@ mod card;
 mod keys;
 mod lanes;
 
-use std::sync::Arc;
-
 use gpui::{Context, ListAlignment, ListOffset, ListState, Pixels, SharedString, point, px};
 use gpui_component::VirtualListScrollHandle;
 use sage_core::text_enum;
@@ -13,12 +11,9 @@ use super::ThreadsPage;
 use super::filter::{ProjectFilter, ThreadFilter};
 use super::table::{TableThread, ThreadTable};
 use crate::popover::PopoverAnchor;
-use crate::state::{MAX_THREADS_PER_CALL, ThreadRow};
 use crate::surface::page_menu::anchor_in_view;
 use crate::ui::Status;
 
-const CARDS_LOADED_ABOVE: isize = 4;
-const CARDS_LOADED_BELOW: isize = 16;
 const USUAL_CARD_PX: f32 = 169.0;
 
 text_enum! {
@@ -150,20 +145,6 @@ impl Board {
         self.grouping = grouping.unwrap_or(self.grouping);
     }
 
-    pub(super) fn threads_near(&self, table: &ThreadTable) -> Vec<Arc<ThreadRow>> {
-        (0..CARDS_LOADED_BELOW)
-            .chain(-CARDS_LOADED_ABOVE..0)
-            .flat_map(|offset| {
-                self.top_cards.iter().filter_map(move |(lane, top)| {
-                    let card = top.checked_add_signed(offset)?;
-                    self.lanes.get(*lane)?.threads.get(card)
-                })
-            })
-            .take(MAX_THREADS_PER_CALL)
-            .map(|thread| table.threads[*thread].row.clone())
-            .collect()
-    }
-
     pub(super) fn scroll_to_start(&mut self) {
         self.lanes.clear();
         self.scroll.set_offset(point(px(0.0), px(0.0)));
@@ -230,7 +211,13 @@ impl ThreadsPage {
             let threads = self.table.threads.iter().enumerate();
             let (threads, ids): (Vec<_>, Vec<_>) = threads
                 .filter(|(_, thread)| key.holds(thread))
-                .map(|(index, thread)| (index, thread.row.thread.thread_id.clone()))
+                .map(|(index, thread)| {
+                    (
+                        index,
+                        self.table
+                            .row_key_for(thread.row.host_id, &thread.row.thread.thread_id),
+                    )
+                })
                 .unzip();
             if threads.is_empty() && !matches!(key, LaneKey::Status(_)) {
                 continue;
@@ -298,16 +285,17 @@ impl ThreadsPage {
         Some(anchor_in_view(view, card.bottom(), card.size.height))
     }
 
-    fn move_card(&mut self, thread_id: &str, to: &LaneKey, cx: &mut Context<Self>) {
-        let threads = &self.table.threads;
-        let thread = threads
-            .iter()
-            .find(|thread| thread.row.thread.thread_id == thread_id);
-        let lane = thread.and_then(|thread| self.board.destination(thread));
+    fn move_card(&mut self, row_key: &str, to: &LaneKey, cx: &mut Context<Self>) {
+        let Some(index) = self.list.index_of(row_key) else {
+            return;
+        };
+        let thread = &self.table.threads[self.table.items[index].thread()];
+        let thread_id = thread.row.thread.thread_id.clone();
+        let lane = self.board.destination(thread);
         if lane.is_some_and(|lane| self.board.lanes[lane].key == *to) {
-            self.list.selected = Some(thread_id.to_owned());
+            self.list.selected = Some(row_key.to_owned());
             self.board.follow_selected = true;
-            self.toggle_done(thread_id, cx);
+            self.toggle_done(&thread_id, cx);
         }
     }
 }

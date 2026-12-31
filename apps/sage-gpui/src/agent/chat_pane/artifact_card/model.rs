@@ -41,9 +41,13 @@ impl ArtifactCardMeta {
     pub fn from_chat_artifact(art: &ChatArtifact) -> Self {
         let kind = normalize_artifact_kind(art.kind);
         let language = (!art.lang.trim().is_empty()).then(|| art.lang.clone());
-        let html_content_hash = (kind == "HTML").then(|| hash_artifact_text(&art.markdown));
-        let preview =
-            extract_artifact_preview(kind, language.as_deref(), &art.markdown).map(Arc::new);
+        let has_body = !art.is_metadata_only();
+        let html_content_hash =
+            (has_body && kind == "HTML").then(|| hash_artifact_text(&art.markdown));
+        let preview = has_body
+            .then(|| extract_artifact_preview(kind, language.as_deref(), &art.markdown))
+            .flatten()
+            .map(Arc::new);
         Self {
             id: art.id.clone(),
             title: art.title.clone(),

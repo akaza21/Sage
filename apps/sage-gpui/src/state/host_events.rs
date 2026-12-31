@@ -67,6 +67,7 @@ impl WorkbenchState {
                     self.ensure_thread_list(cx);
                     if let HostId::Remote(iid) = self.active_host_id()
                         && self.runtime.is_remote_host_connected(iid)
+                        && self.needs_resync_on_reconnect(iid)
                     {
                         self.spawn_remote_resync(iid, cx);
                     }

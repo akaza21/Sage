@@ -18,6 +18,8 @@ use super::text_overlay::should_use_native_text_overlay;
 
 const PARSED_SVG_LRU_CAP: usize = 4;
 const MAX_PARSED_SVG_CACHE_BYTES: usize = 2 * 1024 * 1024;
+const PARSED_TREE_EXPANSION: usize = 4;
+const PARSED_TREE_BASE_OVERHEAD: usize = 4096;
 
 pub(super) fn text_and_hit_bytes(
     text: Option<&DiagramTextOverlay>,
@@ -42,7 +44,7 @@ struct ParsedSvgEntry {
     split_failed: bool,
     parsed: Option<Arc<ParsedSvg>>,
     last_crop: Option<([i32; 4], Arc<ParsedSvg>)>,
-    bytes: usize,
+    base_bytes: usize,
 }
 
 impl ParsedSvgEntry {
@@ -53,7 +55,7 @@ impl ParsedSvgEntry {
         text_overlay: Option<DiagramTextOverlay>,
         split_failed: bool,
     ) -> Self {
-        let bytes = diagram.byte_size()
+        let base_bytes = diagram.byte_size()
             + changed_svg.as_ref().map_or(0, Vec::len)
             + text_and_hit_bytes(text_overlay.as_ref(), None);
         Self {
@@ -64,12 +66,26 @@ impl ParsedSvgEntry {
             split_failed,
             parsed: None,
             last_crop: None,
-            bytes,
+            base_bytes,
         }
     }
 
     fn svg(&self) -> &[u8] {
         self.changed_svg.as_deref().unwrap_or(&self.diagram.svg)
+    }
+
+    fn parsed_tree_bytes(&self) -> usize {
+        let per_tree = self
+            .svg()
+            .len()
+            .saturating_mul(PARSED_TREE_EXPANSION)
+            .saturating_add(PARSED_TREE_BASE_OVERHEAD);
+        let trees = usize::from(self.parsed.is_some()) + usize::from(self.last_crop.is_some());
+        per_tree.saturating_mul(trees)
+    }
+
+    fn total_bytes(&self) -> usize {
+        self.base_bytes.saturating_add(self.parsed_tree_bytes())
     }
 
     fn tree(
@@ -114,7 +130,14 @@ static PARSED_SVGS: Mutex<ParsedSvgLru> = Mutex::new(ParsedSvgLru {
 
 impl ParsedSvgLru {
     fn total_bytes(&self) -> usize {
-        self.entries.iter().map(|entry| entry.bytes).sum()
+        self.entries.iter().map(ParsedSvgEntry::total_bytes).sum()
+    }
+
+    fn tree_bytes(&self) -> usize {
+        self.entries
+            .iter()
+            .map(ParsedSvgEntry::parsed_tree_bytes)
+            .sum()
     }
 
     fn find(&self, matches: impl Fn(&(DiagramId, Drawn)) -> bool) -> Option<ParsedSvgEntry> {
@@ -123,13 +146,16 @@ impl ParsedSvgLru {
 
     fn insert(&mut self, entry: ParsedSvgEntry) {
         self.entries.retain(|old| old.key != entry.key);
-        if entry.bytes > MAX_PARSED_SVG_CACHE_BYTES {
+        let incoming = entry.total_bytes();
+        if incoming > MAX_PARSED_SVG_CACHE_BYTES {
             return;
         }
         while self.entries.len() >= PARSED_SVG_LRU_CAP
-            || self.total_bytes() + entry.bytes > MAX_PARSED_SVG_CACHE_BYTES
+            || self.total_bytes().saturating_add(incoming) > MAX_PARSED_SVG_CACHE_BYTES
         {
-            self.entries.pop_front();
+            if self.entries.pop_front().is_none() {
+                break;
+            }
         }
         self.entries.push_back(entry);
     }
@@ -139,6 +165,10 @@ pub fn parsed_svg_cache_stats() -> (usize, usize, u64, u64) {
     let cache = lock(&PARSED_SVGS);
     let count = cache.entries.len();
     (count, cache.total_bytes(), cache.hits, cache.misses)
+}
+
+pub fn parsed_svg_tree_bytes() -> usize {
+    lock(&PARSED_SVGS).tree_bytes()
 }
 
 pub fn clear_parsed_svg_cache() {

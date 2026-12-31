@@ -1,65 +1,31 @@
-//! The pictures of a chat, decoded once and kept while the chat is open.
+//! Transcript image thumbnails decoded & downscaled off-thread under `UnifiedImageBudget` (`#1391`).
 
-use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 use std::sync::Arc;
 
-use base64::Engine as _;
-use gpui::{AppContext as _, Context, Image, ImageFormat};
+use gpui::{AppContext as _, Context, Image};
 use sage_acp_protocol::contract::SageItemId;
 use sage_acp_store::{ItemContent, ItemProjection, ToolPresentation};
 use sage_domain::resource::ResourceRef;
+use sage_host_protocol::id::HostId;
 
 use super::ChatPane;
 use super::format::file_to_open;
+use super::image_budget::{
+    ImageCacheKey, ImageOwner, MAX_UNIFIED_IMAGE_DECODED_BYTES, UnifiedImageBudget,
+    drop_budget_images, release_image_scope,
+};
+pub(crate) use super::image_decode::{
+    decode_data_url_image, decode_data_url_thumbnail, decode_workspace_image,
+    decode_workspace_thumbnail_for_host,
+};
+pub(super) use super::image_decode::{format_of_file, probe_header_dimensions};
 use crate::runtime::BackendRuntime;
 use crate::state::LightboxImageItem;
 
 const MAX_VIEWED_IMAGES: usize = 16;
 const MAX_NAMES: usize = 256;
-const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
-const MAX_KEPT_BYTES: usize = 256 * 1024 * 1024;
-
-fn raster_format(kind: &str) -> Option<ImageFormat> {
-    Some(match kind.trim().to_ascii_lowercase().as_str() {
-        "png" => ImageFormat::Png,
-        "jpg" | "jpeg" => ImageFormat::Jpeg,
-        "webp" => ImageFormat::Webp,
-        "gif" => ImageFormat::Gif,
-        "bmp" => ImageFormat::Bmp,
-        _ => return None,
-    })
-}
-
-fn format_of_file(path: &str) -> Option<ImageFormat> {
-    raster_format(Path::new(path).extension()?.to_str()?)
-}
-
-fn image(format: ImageFormat, bytes: Vec<u8>) -> Option<Arc<Image>> {
-    let fits = !bytes.is_empty() && bytes.len() <= MAX_IMAGE_BYTES;
-    fits.then(|| Arc::new(Image::from_bytes(format, bytes)))
-}
-
-pub(crate) fn decode_data_url_image(data_url: &str) -> Option<Arc<Image>> {
-    let (kind, encoded) = data_url.strip_prefix("data:")?.split_once(";base64,")?;
-    let (group, kind) = kind.split_once('/')?;
-    let format = raster_format(kind).filter(|_| group.trim().eq_ignore_ascii_case("image"))?;
-    if encoded.len() > (MAX_IMAGE_BYTES * 4) / 3 {
-        return None;
-    }
-    let decoder = base64::engine::general_purpose::STANDARD;
-    image(format, decoder.decode(encoded).ok()?)
-}
-
-pub(crate) fn decode_workspace_image(
-    runtime: &BackendRuntime,
-    project_id: &str,
-    file: &ResourceRef,
-) -> Option<Arc<Image>> {
-    let format = format_of_file(&file.relative_path)?;
-    image(format, runtime.read_image_file(project_id, file).ok()?)
-}
+type WorkspaceImageCtx<'a> = (HostId, Option<&'a str>, Option<(u64, Option<i64>)>);
 
 pub(super) fn picture(
     label: String,
@@ -91,43 +57,58 @@ pub(super) struct TurnImages {
     pub sent: Vec<SentPicture>,
 }
 
-/// The pictures of the loaded turns. One that could not be decoded or no longer fits stays as
-/// `None`, so it is tried only once.
+/// Lightweight per-pane handle tracking attachment display names and active chat ownership.
+/// All decoded images live in the single GPUI global `UnifiedImageBudget` (`#1391`).
 #[derive(Default)]
 pub(super) struct ImageCache {
-    images: HashMap<String, Option<Arc<Image>>>,
-    last_drawn: HashMap<String, Option<Arc<Image>>>,
+    active_chat_id: Option<String>,
     names: HashMap<String, Option<String>>,
 }
 
+struct PendingDecodes {
+    data_urls: Vec<(ImageCacheKey, String)>,
+    workspace: Vec<(ImageCacheKey, ResourceRef)>,
+}
+
 impl ImageCache {
-    fn kept(&mut self, key: &str) -> Option<Option<Arc<Image>>> {
-        if let Some((key, image)) = self.last_drawn.remove_entry(key) {
-            self.images.insert(key, image);
+    fn lookup_or_queue_data_url(
+        budget: &mut UnifiedImageBudget,
+        owner: &ImageOwner,
+        item_key: String,
+        data_url: &str,
+        pending: &mut PendingDecodes,
+    ) -> Option<Arc<Image>> {
+        let key = ImageCacheKey::for_data_url(item_key, data_url);
+        if let Some(found) = budget.lookup(&key, owner) {
+            return found;
         }
-        self.images.get(key).cloned()
-    }
-
-    fn fitting(&self, image: Option<Arc<Image>>) -> Option<Arc<Image>> {
-        let kept = self.images.values().chain(self.last_drawn.values());
-        let kept_bytes: usize = kept.flatten().map(|image| image.bytes().len()).sum();
-        image.filter(|image| kept_bytes + image.bytes().len() <= MAX_KEPT_BYTES)
-    }
-
-    fn decoded(&mut self, key: String, data_url: &str) -> Option<Arc<Image>> {
-        if let Some(image) = self.kept(&key) {
-            return image;
+        if budget.mark_pending(key.clone(), owner.clone()) {
+            pending.data_urls.push((key, data_url.to_owned()));
         }
-        let image = self.fitting(decode_data_url_image(data_url));
-        self.images.insert(key, image.clone());
-        image
+        None
     }
 
-    fn sent(&mut self, id: &SageItemId, data_url: &str, runtime: &BackendRuntime) -> SentPicture {
-        let decoded = self.decoded(format!("att-img-{}", id.as_str()), data_url);
+    fn sent(
+        &mut self,
+        budget: &mut UnifiedImageBudget,
+        owner: &ImageOwner,
+        id: &SageItemId,
+        data_url: &str,
+        runtime: &BackendRuntime,
+        pending: &mut PendingDecodes,
+    ) -> SentPicture {
+        let decoded = Self::lookup_or_queue_data_url(
+            budget,
+            owner,
+            format!("att-img-{}", id.as_str()),
+            data_url,
+            pending,
+        );
         if let Some(name) = self.names.get(id.as_str()) {
-            let name = name.clone();
-            return SentPicture { name, decoded };
+            return SentPicture {
+                name: name.clone(),
+                decoded,
+            };
         }
         let name = match &decoded {
             Some(image) => runtime.attached_image_name(image.bytes()),
@@ -140,15 +121,15 @@ impl ImageCache {
         SentPicture { name, decoded }
     }
 
-    /// The first pictures an agent looked at, and how many it looked at in all. An agent that
-    /// reads a file can also send the picture itself. Files that were not read before are added
-    /// to `unread`.
     fn viewed(
-        &mut self,
+        budget: &mut UnifiedImageBudget,
+        owner: &ImageOwner,
+        workspace_ctx: WorkspaceImageCtx<'_>,
         items: &[ItemProjection],
         sent: &[SageItemId],
-        unread: &mut Vec<(String, ResourceRef)>,
+        pending: &mut PendingDecodes,
     ) -> (Vec<LightboxImageItem>, usize) {
+        let (host, project_id, disk_version) = workspace_ctx;
         let mut viewed = Vec::new();
         let (mut pictures, mut files_seen) = (HashSet::new(), HashSet::new());
         let (mut copies_to_come, mut left_out) = (0_usize, 0);
@@ -170,10 +151,18 @@ impl ImageCache {
                     }
                     let ending = media_type.as_str().rsplit('/').next().unwrap_or("img");
                     let label = format!("image-{}.{ending}", viewed.len() + 1);
-                    let key = format!("img-item-{}", item.id.as_str());
-                    let decoded = self.decoded(key, data_url.as_str());
+                    let decoded = Self::lookup_or_queue_data_url(
+                        budget,
+                        owner,
+                        format!("img-item-{}", item.id.as_str()),
+                        data_url.as_str(),
+                        pending,
+                    );
                     if is_new(&decoded) {
-                        viewed.push(picture(label, "Viewed image".to_owned(), decoded));
+                        viewed.push(LightboxImageItem {
+                            data_url: Some(data_url.as_str().to_owned()),
+                            ..picture(label, "Viewed image".to_owned(), decoded)
+                        });
                     }
                 }
                 ItemContent::ToolCall {
@@ -188,8 +177,8 @@ impl ImageCache {
                     for file in files.filter(|f| format_of_file(&f.relative_path).is_some()) {
                         copies_to_come += 1;
                         let path = file.relative_path.as_str();
-                        let key = format!("img-res-{}:{path}", file.root_id);
-                        if !files_seen.insert(key.clone()) {
+                        let dedupe_key = format!("img-res-{}:{path}", file.root_id);
+                        if !files_seen.insert(dedupe_key) {
                             continue;
                         }
                         if viewed.len() >= MAX_VIEWED_IMAGES {
@@ -197,9 +186,15 @@ impl ImageCache {
                             continue;
                         }
                         let name = path.rsplit('/').next().unwrap_or(path).to_owned();
-                        let decoded = self.kept(&key).unwrap_or_else(|| {
-                            self.images.insert(key.clone(), None);
-                            unread.push((key, file.clone()));
+                        let decoded = project_id.and_then(|pid| {
+                            let cache_key =
+                                ImageCacheKey::for_workspace(host, pid, file.clone(), disk_version);
+                            if let Some(found) = budget.lookup(&cache_key, owner) {
+                                return found;
+                            }
+                            if budget.mark_pending(cache_key.clone(), owner.clone()) {
+                                pending.workspace.push((cache_key, file.clone()));
+                            }
                             None
                         });
                         if is_new(&decoded) {
@@ -219,60 +214,126 @@ impl ImageCache {
 }
 
 impl ChatPane {
-    /// The pictures of every loaded turn, oldest turn first.
+    /// The pictures of every loaded turn, oldest turn first, backed by `UnifiedImageBudget`.
     pub(super) fn turn_images(
         &mut self,
         chat_id: Option<&str>,
         project_id: Option<&str>,
         cx: &mut Context<Self>,
     ) -> Vec<TurnImages> {
-        let state = self.state.clone();
-        let state = state.read(cx);
-        let Some(chat) = chat_id.and_then(|id| state.chat_pages.get(id)) else {
+        let scope = self.scope();
+        if self.images.active_chat_id.as_deref() != chat_id {
+            self.images.active_chat_id = chat_id.map(str::to_owned);
+            self.images.names.clear();
+            release_image_scope(scope, chat_id, cx);
+        }
+        let Some(chat_id) = chat_id else {
             return Vec::new();
         };
-        let (cache, runtime) = (&mut self.images, state.runtime.clone());
-        cache.last_drawn = std::mem::take(&mut cache.images);
-        let mut unread = Vec::new();
-        let turns = self.earlier_turns.chronological_turns(chat).into_iter();
-        let turns = turns.map(|(vm, turn, _)| {
-            let (items, sent_ids) = (turn.items.as_slice(), vm.attachment_item_ids.as_slice());
-            let (viewed, viewed_in_all) = cache.viewed(items, sent_ids, &mut unread);
-            let sent = sent_ids.iter().filter_map(|id| {
-                let item = items.iter().find(|item| &item.id == id)?;
-                let ItemContent::Image { data_url, .. } = &item.content else {
-                    return None;
-                };
-                Some(cache.sent(id, data_url.as_str(), &runtime))
-            });
-            TurnImages {
-                sent: sent.collect(),
-                viewed,
-                viewed_in_all,
-            }
-        });
-        let turns = turns.collect();
-        cache.last_drawn.clear();
-        let Some(project_id) = project_id else {
-            return turns;
+        let (runtime, host, disk_version, turns_loaded) = {
+            let state = self.state.read(cx);
+            let Some(chat) = state.chat_pages.get(chat_id) else {
+                return Vec::new();
+            };
+            let runtime = state.runtime.clone();
+            let host = state.active_host_id();
+            let disk_version = Some((state.git_revision, Some(state.editor_save_revision as i64)));
+            let chrono = self.earlier_turns.chronological_turns(chat);
+            let extracted: Vec<_> = chrono
+                .into_iter()
+                .map(|(vm, turn, _)| (turn.items.clone(), vm.attachment_item_ids.clone()))
+                .collect();
+            (runtime, host, disk_version, extracted)
         };
-        for (key, file) in unread {
-            let (runtime, project_id) = (runtime.clone(), project_id.to_owned());
-            let read =
-                cx.background_spawn(
-                    async move { decode_workspace_image(&runtime, &project_id, &file) },
+        let owner = ImageOwner {
+            scope,
+            chat_id: chat_id.to_owned(),
+        };
+        let mut pending = PendingDecodes {
+            data_urls: Vec::new(),
+            workspace: Vec::new(),
+        };
+        let turns = {
+            let budget = cx.default_global::<UnifiedImageBudget>();
+            let mut out = Vec::with_capacity(turns_loaded.len());
+            for (items_box, sent_ids) in &turns_loaded {
+                let items = items_box.as_slice();
+                let (viewed, viewed_in_all) = ImageCache::viewed(
+                    budget,
+                    &owner,
+                    (host, project_id, disk_version),
+                    items,
+                    sent_ids.as_slice(),
+                    &mut pending,
                 );
+                let sent = sent_ids
+                    .iter()
+                    .filter_map(|id| {
+                        let item = items.iter().find(|item| &item.id == id)?;
+                        let ItemContent::Image { data_url, .. } = &item.content else {
+                            return None;
+                        };
+                        Some(self.images.sent(
+                            budget,
+                            &owner,
+                            id,
+                            data_url.as_str(),
+                            &runtime,
+                            &mut pending,
+                        ))
+                    })
+                    .collect();
+                out.push(TurnImages {
+                    sent,
+                    viewed,
+                    viewed_in_all,
+                });
+            }
+            out
+        };
+        for (key, data_url) in pending.data_urls {
+            let owner = owner.clone();
+            let read = cx.background_spawn(async move { decode_data_url_thumbnail(&data_url) });
             cx.spawn(async move |pane, cx| {
                 let image = read.await;
-                let _ = pane.update(cx, |pane, cx| {
-                    let image = pane.images.fitting(image);
-                    if let Entry::Occupied(mut entry) = pane.images.images.entry(key) {
-                        entry.insert(image);
-                        cx.notify();
-                    }
+                let _ = pane.update(cx, |_, cx| {
+                    let dropped = {
+                        let budget = cx.default_global::<UnifiedImageBudget>();
+                        budget.finish_job();
+                        budget.insert_decoded(key, owner, image, MAX_UNIFIED_IMAGE_DECODED_BYTES)
+                    };
+                    drop_budget_images(dropped, cx);
+                    cx.notify();
                 });
             })
             .detach();
+        }
+        if let Some(project_id) = project_id {
+            for (key, file) in pending.workspace {
+                let (runtime, project_id, owner) =
+                    (runtime.clone(), project_id.to_owned(), owner.clone());
+                let read = cx.background_spawn(async move {
+                    decode_workspace_thumbnail_for_host(&runtime, host, &project_id, &file)
+                });
+                cx.spawn(async move |pane, cx| {
+                    let image = read.await;
+                    let _ = pane.update(cx, |_, cx| {
+                        let dropped = {
+                            let budget = cx.default_global::<UnifiedImageBudget>();
+                            budget.finish_job();
+                            budget.insert_decoded(
+                                key,
+                                owner,
+                                image,
+                                MAX_UNIFIED_IMAGE_DECODED_BYTES,
+                            )
+                        };
+                        drop_budget_images(dropped, cx);
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
         }
         turns
     }

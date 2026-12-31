@@ -254,6 +254,43 @@ impl LspRuntime {
         self.snapshot().live_servers.clone()
     }
 
+    /// Zero-clone check whether `key` is currently live (`#1404`, `#1442`).
+    pub fn is_server_live(&self, key: &ServerKey) -> bool {
+        self.snapshot().live_servers.iter().any(|s| s.key == *key)
+    }
+
+    /// Zero-clone sync capability lookup for `key` (`#1404`, `#1442`).
+    pub fn server_sync_info(&self, key: &ServerKey) -> Option<sage_lsp::ServerSyncInfo> {
+        self.snapshot()
+            .live_servers
+            .iter()
+            .find(|s| s.key == *key)
+            .map(|s| sage_lsp::ServerSyncInfo {
+                sync_kind: s.sync_kind,
+                supports_did_save: s.supports_did_save,
+                save_include_text: s.save_include_text,
+            })
+    }
+
+    pub fn owner_memory_stat(&self) -> sage_resource_monitor::OwnerMemoryStat {
+        let snap = self.snapshot();
+        let rss: u64 = snap
+            .live_servers
+            .iter()
+            .filter_map(|s| s.rss_bytes)
+            .fold(0u64, u64::saturating_add);
+        sage_resource_monitor::OwnerMemoryStat {
+            owner_key: "runtime.lsp_servers".to_owned(),
+            class: sage_resource_monitor::OwnerRetentionClass::ActiveCommand,
+            live_bytes: rss,
+            live_count: snap.live_servers.len(),
+            cap_bytes: None,
+            cap_count: Some(sage_lsp::MAX_LIVE_LSP_SERVERS),
+            active_jobs: lock(&self.downloads).len(),
+            active_subscriptions: snap.live_servers.len(),
+        }
+    }
+
     pub fn server_status_for(&self, ws: Option<&Path>, id: ServerId) -> LspCatalogEntry {
         build_catalog_entry(&self.snapshot(), ws, id)
     }

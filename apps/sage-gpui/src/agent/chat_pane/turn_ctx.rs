@@ -7,7 +7,7 @@ use super::ChatPane;
 use super::annotations::ScopedAnnotationMarks;
 use super::find_cache::FindMatch;
 use super::image_cache::TurnImages;
-use super::shimmer::render_shimmer_text;
+use super::shimmer::{ShimmerClock, render_live_shimmer_text};
 use super::turn_actions::TurnMessageActions;
 use crate::mermaid::viewers::html_thumb_cache::HtmlThumbCache;
 use crate::theme::SagePalette;
@@ -31,7 +31,7 @@ pub(super) struct TurnRenderCtx<'a> {
     pub base_item_idx: usize,
     pub active_find: Option<FindMatch>,
     pub find_query: Option<&'a str>,
-    pub shimmer_phase: f32,
+    pub shimmer_clock: Option<&'a Entity<ShimmerClock>>,
     pub transcript_display: TranscriptDisplayPrefs,
     pub turn_actions: TurnMessageActions,
     pub images: &'a TurnImages,
@@ -44,10 +44,20 @@ pub(super) struct TurnRenderCtx<'a> {
 impl TurnRenderCtx<'_> {
     /// `text` in `color`, with light moving over it while `live`.
     pub(super) fn moving_text(&self, text: &str, live: bool, color: Hsla) -> Div {
-        div().text_color(color).child(render_shimmer_text(
+        use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+        let mut h = DefaultHasher::new();
+        text.hash(&mut h);
+        let key = format!(
+            "shimmer-txt-{}-{}-{:x}",
+            self.pane_ref.slot.tag(),
+            self.turn.id.as_str(),
+            h.finish()
+        );
+        div().text_color(color).child(render_live_shimmer_text(
+            key,
             text,
             live,
-            self.shimmer_phase,
+            self.shimmer_clock,
             color,
             self.palette,
         ))

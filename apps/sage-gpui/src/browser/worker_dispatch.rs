@@ -326,6 +326,8 @@ impl WorkerCtx {
                 self.frozen = next_frozen;
                 if next_frozen {
                     self.screencast_enabled = false;
+                    s.input_frame_due = None;
+                    let _ = s.stop_screencast();
                 } else {
                     (self.screencast_failures, self.screencast_retry_at) = (0, None);
                 }

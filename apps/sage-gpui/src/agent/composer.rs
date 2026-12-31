@@ -27,6 +27,7 @@ mod popover_router;
 mod popovers;
 mod project_menu;
 mod queued;
+mod render_key;
 mod render_view;
 mod state_ops;
 mod target;
@@ -46,6 +47,7 @@ use self::branch_ops::NewBranch;
 use self::carried_summary::CarriedEditor;
 use self::project_menu::project_matches_query;
 use self::queued::set_textarea_value_at_end;
+use self::render_key::composer_state_fingerprint;
 use self::target::{primary_git_root, slot_project, slot_repositories};
 use super::{ChatPane, ChatSlot, resolve_slot_chat_id, slot_chat_key};
 use crate::runtime::SlashCommandEntry;
@@ -121,6 +123,7 @@ pub(crate) struct ComposerView {
     pub(super) mention_project_id: Option<String>,
     pub(super) mention_walked_project_id: Option<String>,
     pub(super) last_observed_project_id: Option<String>,
+    last_state_fingerprint: Option<u64>,
     pub(super) mention_loading: bool,
     pub(super) mention_task: Option<Task<()>>,
     pub(super) voice_meter_task: Option<Task<()>>,
@@ -139,6 +142,7 @@ impl ComposerView {
     ) -> Self {
         let initial_key = slot_chat_key(state.read(cx), slot);
         let initial_pid = slot_project(state.read(cx), slot).map(|project| project.id);
+        let initial_fp = composer_state_fingerprint(state.read(cx), slot);
         let textarea = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(1, 6)
@@ -152,8 +156,10 @@ impl ComposerView {
         let new_branch_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("feat/my-branch"));
         let state_sub = cx.observe(&state, |this, st, cx| {
-            let pid = slot_project(st.read(cx), this.slot).map(|project| project.id);
-            if this.last_observed_project_id != pid {
+            let snap = st.read(cx);
+            let pid = slot_project(snap, this.slot).map(|project| project.id);
+            let project_changed = this.last_observed_project_id != pid;
+            if project_changed {
                 this.last_observed_project_id = pid;
                 this.mention_files.clear();
                 this.mention_project_id = None;
@@ -164,7 +170,14 @@ impl ComposerView {
                 this.branch_loading = false;
                 this.branch_task = None;
             }
-            cx.notify();
+            let next_fp = composer_state_fingerprint(snap, this.slot);
+            if !project_changed && next_fp == this.last_state_fingerprint {
+                return;
+            }
+            this.last_state_fingerprint = next_fp;
+            if next_fp.is_some() || project_changed {
+                cx.notify();
+            }
         });
         let filter_sub =
             cx.subscribe_in(
@@ -290,6 +303,7 @@ impl ComposerView {
             mention_project_id: None,
             mention_walked_project_id: None,
             last_observed_project_id: initial_pid,
+            last_state_fingerprint: initial_fp,
             mention_loading: false,
             mention_task: None,
             voice_meter_task: None,
@@ -352,75 +366,5 @@ impl ComposerView {
         if let Some(cid) = resolve_slot_chat_id(self.state.read(cx), self.slot) {
             self.state.update(cx, |s, cx| s.focus_visible_chat(cid, cx));
         }
-    }
-
-    pub(super) fn replace_draft(
-        &mut self,
-        text: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if text.is_empty() {
-            let old_key = self.active_chat_key.clone();
-            let cur_key = self.chat_key(cx);
-            self.active_chat_key = cur_key.clone();
-            self.state.update(cx, |s, _| {
-                s.composer_drafts.remove(&old_key);
-                s.composer_drafts.remove(&cur_key);
-            });
-            self.textarea
-                .update(cx, |ta, cx| ta.set_value("", window, cx));
-        } else {
-            set_textarea_value_at_end(&self.textarea, text.to_owned(), window, cx);
-        }
-        self.persist_current_draft(cx);
-    }
-
-    pub(crate) fn set_draft(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.replace_draft(text, window, cx);
-        self.close_popover(window, cx);
-    }
-
-    pub(super) fn set_model_flyout(
-        &mut self,
-        flyout: ModelFlyout,
-        from_hover: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let next_hover = from_hover && flyout != ModelFlyout::None;
-        if self.model_flyout != flyout || self.flyout_from_hover != next_hover {
-            self.model_flyout = flyout;
-            self.flyout_from_hover = next_hover;
-            cx.notify();
-        }
-    }
-
-    pub(super) fn close_popover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_popover_silent(cx);
-        self.focus_text(window, cx);
-    }
-
-    pub(super) fn close_popover_silent(&mut self, cx: &mut Context<Self>) {
-        self.reset_menus();
-        cx.notify();
-    }
-
-    fn reset_menus(&mut self) {
-        self.active_popover = None;
-        self.browsing_harness_id = None;
-        self.project_anchor_hero = false;
-        self.model_flyout = ModelFlyout::None;
-        self.flyout_from_hover = false;
-        self.confirm_full_access = false;
-        self.inline_selected_idx = 0;
-        self.inline_navigated = false;
-    }
-
-    pub(super) fn dismiss_popover_silent_if_open(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.active_popover.is_none() {
-            return false;
-        }
-        self.close_popover_silent(cx);
-        true
     }
 }

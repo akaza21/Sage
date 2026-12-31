@@ -4,7 +4,7 @@ use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Corners, Entity, FontWeight, Hsla, SharedString, Window, div, prelude::*, px,
+    AnyElement, App, Corners, Entity, FontWeight, SharedString, Window, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::chart::{BarChart, PieChart};
@@ -16,9 +16,8 @@ use super::csv_parse::CsvTable;
 use super::csv_stats::{CsvChartKind, CsvViewerState, build_csv_chart_series};
 use crate::theme::{SagePalette, ui_px};
 use crate::ui::{Labeled as _, words};
-use crate::widgets::export::export_chart_png;
-use crate::widgets::grouped_bar::{GroupedBarPlot, MultiBarGroup, widget_palette_color};
-use crate::widgets::line_area::{MultiLineAreaPlot, align_series_rows_ordered};
+use crate::widgets::grouped_bar::{GroupedBarPlot, widget_palette_color};
+use crate::widgets::line_area::MultiLineAreaPlot;
 
 const MAX_SERIES: usize = 4;
 
@@ -164,22 +163,32 @@ pub(super) fn render_csv_chart_view(
     }
 
     let mut ch = DefaultHasher::new();
-    (rows_hash, x_col, &active_y).hash(&mut ch);
-    let chart_key = SharedString::from(format!("{id}-csv-chart-{}", ch.finish()));
-    let chart_data = window
+    (rows_hash, x_col, &active_y, kind as u8, p.is_dark).hash(&mut ch);
+    let state_hash = ch.finish();
+    let chart_key = SharedString::from(format!("{id}-csv-chart-{state_hash}"));
+    let cached = window
         .use_keyed_state(chart_key, cx, |_, _| {
-            Arc::new(build_csv_chart_series(table, rows, x_col, &active_y))
+            let built = build_csv_chart_series(table, rows, x_col, &active_y);
+            let note = built.truncation_note();
+            let filled: Vec<ChartSeries> = built
+                .series
+                .into_iter()
+                .filter(|s| !s.data.is_empty())
+                .collect();
+            let snap = crate::widgets::chart_cache::CachedChartSnapshot::build(
+                state_hash,
+                rows_hash,
+                kind.widget_kind(),
+                filled,
+                &built.labels,
+                &p,
+            );
+            (snap, note)
         })
         .read(cx)
         .clone();
-    let series_data: Vec<(ChartSeries, Hsla)> = chart_data
-        .series
-        .iter()
-        .enumerate()
-        .filter(|(_, s)| !s.data.is_empty())
-        .map(|(si, s)| (s.clone(), widget_palette_color(&p, si)))
-        .collect();
-    if series_data.is_empty() {
+    let (snap, truncation_note) = cached;
+    if snap.plot_data.series.is_empty() {
         return v_flex()
             .w_full()
             .p(px(12.0))
@@ -199,27 +208,25 @@ pub(super) fn render_csv_chart_view(
             .into_any_element();
     }
 
-    let plot = build_csv_plot(id, kind, &series_data, &chart_data.labels, p);
-    let (export_series, export_labels, export_title, state) = (
-        series_data.clone(),
-        chart_data.labels.clone(),
-        file.title.clone(),
-        file.state.clone(),
-    );
+    let plot = build_csv_plot(id, kind, &snap, p);
+    let export_snap = Arc::clone(&snap);
+    let (export_title, state) = (file.title.clone(), file.state.clone());
     let png_btn = Button::new(SharedString::from(format!("{id}-csv-chart-png")))
         .xsmall()
         .ghost()
         .label("PNG")
         .tooltip("Export chart as PNG")
         .on_click(move |_, window, cx| {
-            export_chart_png(
-                kind.widget_kind(),
-                BarMode::Grouped,
-                0.52,
-                &export_title,
-                export_series.clone(),
-                export_labels.clone(),
-                p,
+            crate::widgets::export::export_chart_png_shared(
+                crate::widgets::export::ChartExportSpec {
+                    kind: kind.widget_kind(),
+                    bar_mode: BarMode::Grouped,
+                    inner_radius: 0.52,
+                    title: &export_title,
+                    palette: p,
+                },
+                &export_snap.plot_data,
+                &export_snap.series_colors,
                 state.clone(),
                 window,
                 cx,
@@ -231,21 +238,19 @@ pub(super) fn render_csv_chart_view(
         .justify_between()
         .gap(px(8.0))
         .child(
-            h_flex()
-                .flex_wrap()
-                .gap(px(10.0))
-                .children(series_data.iter().map(|(s, c)| {
-                    h_flex()
-                        .gap(px(5.0))
-                        .child(div().size(px(8.0)).rounded(px(2.0)).bg(*c))
-                        .child(words(11.0, p.text_secondary, s.name.clone()))
-                })),
+            h_flex().flex_wrap().gap(px(10.0)).children(
+                snap.series_names
+                    .iter()
+                    .zip(snap.series_colors.iter())
+                    .map(|(name, c)| {
+                        h_flex()
+                            .gap(px(5.0))
+                            .child(div().size(px(8.0)).rounded(px(2.0)).bg(*c))
+                            .child(words(11.0, p.text_secondary, name.clone()))
+                    }),
+            ),
         )
-        .children(
-            chart_data
-                .truncation_note()
-                .map(|note| words(10.5, p.text_muted, note)),
-        );
+        .children(truncation_note.map(|note| words(10.5, p.text_muted, note)));
     let bar = v_flex()
         .w_full()
         .gap(px(6.0))
@@ -289,13 +294,12 @@ pub(super) fn render_csv_chart_view(
 fn build_csv_plot(
     id: &str,
     kind: CsvChartKind,
-    series: &[(ChartSeries, Hsla)],
-    ordered_labels: &[String],
+    snap: &crate::widgets::chart_cache::CachedChartSnapshot,
     p: SagePalette,
 ) -> AnyElement {
-    match (kind, series) {
-        (CsvChartKind::Bar, [(first, color)]) => {
-            let color = *color;
+    match (kind, snap.plot_data.series.as_ref()) {
+        (CsvChartKind::Bar, [first]) => {
+            let color = snap.series_colors[0];
             BarChart::new(first.data.clone())
                 .id(SharedString::from(format!("{id}-csv-bar")))
                 .band(|pt| pt.label.clone())
@@ -308,38 +312,27 @@ fn build_csv_plot(
                 .appear(false)
                 .into_any_element()
         }
-        (CsvChartKind::Bar, multi) => {
-            let refs: Vec<&ChartSeries> = multi.iter().map(|(s, _)| s).collect();
-            let groups = align_series_rows_ordered(&refs, ordered_labels)
-                .into_iter()
-                .map(|(label, values)| MultiBarGroup {
-                    label: label.into(),
-                    values,
-                })
-                .collect();
-            GroupedBarPlot::new(
-                SharedString::from(format!("{id}-csv-gbar")),
-                groups,
-                multi.iter().map(|(s, _)| s.name.clone().into()).collect(),
-                multi.iter().map(|(_, c)| *c).collect(),
-                BarMode::Grouped,
-            )
-            .into_any_element()
-        }
-        (CsvChartKind::Line | CsvChartKind::Area, multi) => {
-            let refs: Vec<&ChartSeries> = multi.iter().map(|(s, _)| s).collect();
+        (CsvChartKind::Bar, _) => GroupedBarPlot::new(
+            SharedString::from(format!("{id}-csv-gbar")),
+            Arc::clone(&snap.multi_bar_groups),
+            Arc::clone(&snap.series_names),
+            Arc::clone(&snap.series_colors),
+            BarMode::Grouped,
+        )
+        .into_any_element(),
+        (CsvChartKind::Line | CsvChartKind::Area, _) => {
             let shade = if p.is_dark { 0.24 } else { 0.18 };
             MultiLineAreaPlot::new(
                 SharedString::from(format!("{id}-csv-area")),
-                align_series_rows_ordered(&refs, ordered_labels),
-                multi.iter().map(|(s, _)| s.name.clone().into()).collect(),
-                multi.iter().map(|(_, c)| *c).collect(),
+                Arc::clone(&snap.line_area_rows),
+                Arc::clone(&snap.series_names),
+                Arc::clone(&snap.series_colors),
                 kind == CsvChartKind::Area,
                 shade,
             )
             .into_any_element()
         }
-        (CsvChartKind::Pie, [(first, _), ..]) => {
+        (CsvChartKind::Pie, [first, ..]) => {
             let slices: Vec<_> = first
                 .data
                 .iter()

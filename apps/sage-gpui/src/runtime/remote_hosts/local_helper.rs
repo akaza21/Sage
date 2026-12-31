@@ -10,6 +10,8 @@ use sage_remote_transport::bootstrap::{
     LocalHelper, MAX_HOST_BINARY_BYTES, arch_slug, os_slug, sha256_hex,
 };
 
+use sage_remote_transport::helper_cache::HelperCache;
+
 type KnownFile = (u64, SystemTime, String);
 
 static KNOWN_FILES: LazyLock<Mutex<HashMap<PathBuf, KnownFile>>> = LazyLock::new(Mutex::default);
@@ -24,6 +26,47 @@ fn known_sha256(path: &Path, meta: &Metadata) -> std::io::Result<String> {
     let sha256 = sha256_hex(&std::fs::read(path)?);
     lock(&KNOWN_FILES).insert(path.to_owned(), (size, modified, sha256.clone()));
     Ok(sha256)
+}
+
+/// Computes a fast cached SHA-256 hint for the local helper binary matching this host's OS/arch
+/// (used to key verified remote helper probes without re-hashing unchanged binaries, `#1413`).
+pub(super) fn hint_local_helper_sha256(
+    profile_dir: &Path,
+    current_exe: Option<&Path>,
+    cache: &HelperCache,
+) -> Option<String> {
+    let os = sage_host_runtime::current_os_kind();
+    let arch = sage_host_runtime::current_arch();
+    let ending = if os == RemoteOsKind::Windows {
+        ".exe"
+    } else {
+        ""
+    };
+    let file_name = format!("sage-host-{}-{}{ending}", os_slug(os), arch_slug(arch));
+    let mut candidates = Vec::with_capacity(4);
+    if let Ok(explicit) = std::env::var(format!(
+        "SAGE_HOST_BIN_{}_{}",
+        os_slug(os).to_ascii_uppercase(),
+        arch_slug(arch).to_ascii_uppercase()
+    )) {
+        candidates.push(PathBuf::from(explicit));
+    }
+    candidates.push(profile_dir.join("remote-bins").join(&file_name));
+    if let Some(dir) = current_exe.and_then(|p| p.parent()) {
+        candidates.push(dir.join(&file_name));
+        candidates.push(dir.join(format!("sage-host{ending}")));
+    }
+    for path in candidates {
+        if let Ok(meta) = std::fs::metadata(&path)
+            && meta.is_file()
+            && meta.len() > 0
+            && (meta.len() as usize) <= MAX_HOST_BINARY_BYTES
+            && let Ok(sha) = cache.sha256_file(&path)
+        {
+            return Some(sha);
+        }
+    }
+    None
 }
 
 pub(super) fn find_local_helper(

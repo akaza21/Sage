@@ -260,7 +260,10 @@ impl ThreadsPage {
             1 => "1 thread".to_owned(),
             total => format!("{total} threads"),
         });
-        let error = self.state.read(cx).thread_list().error();
+        let list = self.state.read(cx).thread_list();
+        let error = list.error();
+        let has_more = list.has_more_pages();
+        let loading_more = list.is_loading_more();
         let hint = match error {
             Some(error) => format!("Could not refresh threads: {error}"),
             None if self.board.shown => self.board_hint(),
@@ -269,6 +272,23 @@ impl ThreadsPage {
                 keys_of(&OpenChatSearch, cx)
             ),
         };
+        let load_more = has_more.then(|| {
+            action_button(
+                "threads-load-more",
+                if loading_more {
+                    "Loading…"
+                } else {
+                    "Load more"
+                },
+                IconName::ChevronDown,
+                loading_more,
+                palette,
+                cx.listener(|this, _, _, cx| {
+                    this.state
+                        .update(cx, |state, cx| state.load_more_threads(cx));
+                }),
+            )
+        });
         h_flex()
             .h(px(44.0))
             .flex_shrink_0()
@@ -284,6 +304,7 @@ impl ThreadsPage {
                     .when(error.is_some(), |hint| hint.text_color(palette.danger))
                     .child(hint),
             )
+            .children(load_more)
             .children(count)
             .children(range.map(|range| {
                 h_flex()

@@ -8,6 +8,7 @@ use crate::state::{EditorSideAt, EditorTab, EditorTabKind, ShownEditorSide, edit
 use crate::theme::SagePalette;
 
 use super::DiffPlace;
+use super::EditorView;
 use super::code_document::{CodeDocument, DocumentEvent, MovedFile};
 use super::code_options::shows_side_by_side;
 use super::code_tab::{CodeTabEvent, CodeTabView};
@@ -19,7 +20,6 @@ use super::rail_search_model::SearchJumpTarget;
 use super::sides::SideTab;
 use super::status_bar::{ActiveTabMeta, render_empty_state};
 use super::welcome::render_welcome;
-use super::{EditorView, MAX_LIVE_CLEAN_VIEWS};
 use crate::ui::cached_unless_screen_reader;
 
 pub(super) const MAX_UNFINISHED_REVIEWS: usize = 32;
@@ -43,39 +43,7 @@ impl EditorView {
     }
 
     pub(super) fn enforce_live_view_budget(&mut self, cx: &mut Context<Self>) {
-        let asleep = self.editor_asleep;
-        let budget = if asleep { 0 } else { MAX_LIVE_CLEAN_VIEWS };
-        let visible = if asleep {
-            [None, None]
-        } else {
-            self.state.read(cx).visible_active_side_tabs()
-        };
-        let keys: Vec<_> = self
-            .code_tabs
-            .keys()
-            .chain(self.diff_tabs.keys())
-            .chain(self.image_tabs.keys())
-            .cloned()
-            .collect();
-        let (mut clean, mut evictable) = (0usize, Vec::new());
-        for key in keys {
-            if self.is_live_view_dirty(&key, cx) {
-                continue;
-            }
-            clean += 1;
-            let keep = !asleep && key.1 == EditorTab::REVIEW_ID
-                || visible.iter().flatten().any(|v| v == &key);
-            if !keep {
-                evictable.push((self.tab_last_used.get(&key.1).copied().unwrap_or(0), key));
-            }
-        }
-        if clean <= budget {
-            return;
-        }
-        evictable.sort_by_key(|(s, k)| (*s, k.1.clone(), k.0 as u8));
-        for (_, key) in evictable.into_iter().take(clean - budget) {
-            self.evict_live_view(&key, cx);
-        }
+        super::memory_budget::enforce_editor_memory_budget(self, cx);
     }
 
     pub(super) fn select_tab(&self, at: EditorSideAt, tab_id: String, cx: &mut Context<Self>) {

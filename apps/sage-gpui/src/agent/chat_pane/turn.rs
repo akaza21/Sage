@@ -23,10 +23,9 @@ use super::artifact_card::render_turn_artifact_cards;
 use super::display_prefs::should_collapse_turn_work;
 use super::error_format::{format_turn_error_for_turn_state, shows_terminal_banner};
 use super::file_edits::render_file_edits_card;
-use super::format::{format_work_duration, resolved_turn_work_bounds};
+use super::format::resolved_turn_work_bounds;
 use super::images_strip::render_viewed_images;
 use super::message_buttons::{button_row, copy_button, message_time};
-use super::shimmer::render_working_turn_indicator;
 use super::subagent_group::render_turn_subagents;
 use super::turn_ctx::TurnRenderCtx;
 use crate::state::SentPrompt;
@@ -154,14 +153,25 @@ pub(super) fn render_turn(
             first_prompt.map(|(_, _, item, text)| (item.id.as_str(), *text)),
         ))
     } else if vm.running && !work.shows_progress {
-        let (from, to) = resolved_turn_work_bounds(turn, sage_core::time::now_millis());
-        let text = format_work_duration(from, to).map_or_else(
-            || "Working…".to_owned(),
-            |time| format!("Working for {time}"),
+        let (from, _) = resolved_turn_work_bounds(turn, sage_core::time::now_millis());
+        let key = format!(
+            "shimmer-work-{}-{}",
+            ctx.pane_ref.slot.tag(),
+            turn.id.as_str()
         );
-        let phase = ctx.shimmer_phase;
-        let indicator = render_working_turn_indicator(&text, phase, palette);
-        Some(indicator.into_any_element())
+        let indicator = super::shimmer::render_live_working_indicator(
+            key,
+            super::shimmer::WorkingIndicatorSpec {
+                started_at_ms: from,
+                prefix: "Working for ",
+                suffix: "",
+                fallback: "Working…",
+                min_elapsed_ms: 1_000,
+            },
+            ctx.shimmer_clock,
+            palette,
+        );
+        Some(indicator)
     } else if ended_after_denial(turn) {
         let text = "You denied this action, and the agent stopped.";
         let line = words(12.5, palette.text_muted, text);

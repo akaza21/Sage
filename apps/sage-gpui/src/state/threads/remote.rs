@@ -29,7 +29,7 @@ impl WorkbenchState {
         };
         let rt = self.runtime.clone();
         cx.spawn(async move |this, cx| {
-            if read_remote_threads(&this, cx, &rt, iid, &project_id, vec![thread_id]).await
+            if read_remote_threads_batch(&this, cx, &rt, iid, vec![(project_id, thread_id)]).await
                 == Ok(true)
             {
                 let _ = this.update(cx, |s, cx| {
@@ -56,27 +56,27 @@ impl WorkbenchState {
         iid: HostInstanceId,
         cx: &mut Context<Self>,
     ) {
-        let mut unread: HashMap<String, Vec<String>> = HashMap::new();
+        let mut unread: Vec<(String, String)> = Vec::new();
         for row in self.hosts.cached_threads.get(&iid).into_iter().flatten() {
             if !row.loaded {
-                let threads = unread.entry(row.thread.project_id.clone()).or_default();
-                threads.push(row.thread.thread_id.clone());
+                unread.push((row.thread.project_id.clone(), row.thread.thread_id.clone()));
             }
         }
-        let mut pages = Vec::new();
-        for (project_id, threads) in unread {
-            let chunks = threads.chunks(MAX_THREADS_PER_CALL);
-            pages.extend(chunks.map(|page| (project_id.clone(), page.to_vec())));
+        if unread.is_empty() {
+            return;
         }
+        let mut pages: Vec<Vec<(String, String)>> = unread
+            .chunks(MAX_THREADS_PER_CALL)
+            .map(<[(String, String)]>::to_vec)
+            .collect();
         let rt = self.runtime.clone();
         let read = cx.spawn(async move |this, cx| {
             for failed_before in 0.. {
                 let mut failed = Vec::new();
-                for (project_id, page) in pages {
-                    let read =
-                        read_remote_threads(&this, cx, &rt, iid, &project_id, page.clone()).await;
+                for page in pages {
+                    let read = read_remote_threads_batch(&this, cx, &rt, iid, page.clone()).await;
                     if read.is_err() {
-                        failed.push((project_id, page));
+                        failed.push(page);
                     }
                 }
                 pages = failed;
@@ -94,11 +94,7 @@ impl WorkbenchState {
 
     pub(in crate::state) fn mark_remote_chat(&mut self, chat_id: &str, unread: bool) {
         self.async_refresh.threads.list.mark_chat(chat_id, unread);
-        let mut kept = self.hosts.cached_threads.values_mut().flatten();
-        let holds = |row: &&mut Arc<ThreadRow>| row.chat_ids.iter().any(|id| id == chat_id);
-        if let Some(row) = kept.find(holds) {
-            Arc::make_mut(row).mark_chat(chat_id, unread);
-        }
+        self.hosts.cached_threads.mark_chat(None, chat_id, unread);
     }
 
     pub(crate) fn update_cached_remote_thread_members(
@@ -107,50 +103,62 @@ impl WorkbenchState {
         members: &[ThreadMember],
         unread: &HashSet<String>,
     ) -> bool {
-        let Some(rows) = self.hosts.cached_threads.get_mut(&iid) else {
-            return false;
-        };
         let thread_ids: HashSet<&str> = members.iter().map(|m| m.thread_id.as_str()).collect();
-        let mut changed = false;
-        for row in rows.iter_mut() {
-            if !thread_ids.contains(row.thread.thread_id.as_str()) {
-                continue;
+        self.hosts.cached_threads.update_host_rows(iid, |rows| {
+            let mut changed = false;
+            for row in rows.iter_mut() {
+                if !thread_ids.contains(row.thread.thread_id.as_str()) {
+                    continue;
+                }
+                let matching: Vec<&ThreadMember> = members
+                    .iter()
+                    .filter(|m| m.thread_id == row.thread.thread_id)
+                    .collect();
+                if matching.is_empty() {
+                    continue;
+                }
+                let updated = row.with_member_refs(&matching, unread);
+                if updated != **row {
+                    *row = Arc::new(updated);
+                    changed = true;
+                }
             }
-            let matching: Vec<&ThreadMember> = members
-                .iter()
-                .filter(|m| m.thread_id == row.thread.thread_id)
-                .collect();
-            if matching.is_empty() {
-                continue;
-            }
-            let updated = row.with_member_refs(&matching, unread);
-            if updated != **row {
-                *row = Arc::new(updated);
-                changed = true;
-            }
-        }
-        changed
+            changed
+        })
     }
 }
 
-async fn read_remote_threads(
+async fn read_remote_threads_batch(
     state: &WeakEntity<WorkbenchState>,
     cx: &mut AsyncApp,
     runtime: &BackendRuntime,
     iid: HostInstanceId,
-    project_id: &str,
-    thread_ids: Vec<String>,
+    project_threads: Vec<(String, String)>,
 ) -> Result<bool, String> {
     let host_id = HostId::Remote(iid);
-    let members = runtime.load_thread_members_on_host(host_id, project_id, thread_ids);
-    let members = members.await?;
+    let snap_gen = state
+        .read_with(cx, |s, _| {
+            s.async_refresh.threads.list.read_marks.generation()
+        })
+        .unwrap_or(0);
+    let batch = runtime
+        .load_thread_members_batch_on_host(host_id, project_threads)
+        .await?;
+    let members = batch.members;
     let rt = runtime.clone();
     let marked = cx.background_executor().spawn(async move {
         let unread = unread_chats(&rt, &members)?;
         Ok::<_, String>((members, unread))
     });
-    let (members, unread) = marked.await?;
+    let (members, mut unread) = marked.await?;
     let updated = state.update(cx, |s, cx| {
+        s.async_refresh.threads.list.read_marks.reconcile_page(
+            host_id,
+            snap_gen,
+            &members,
+            &mut unread,
+            None,
+        );
         let changed = s.update_cached_remote_thread_members(iid, &members, &unread);
         if changed {
             s.async_refresh.threads.host_changed(host_id);
@@ -168,13 +176,13 @@ pub(in crate::state) fn thread_rows(
     before: &HashMap<String, Arc<ThreadRow>>,
 ) -> Vec<Arc<ThreadRow>> {
     let (threads, mut side_threads) = split_side_threads(listed);
-    let threads = threads
+    let mut rows: Vec<_> = threads
         .into_iter()
         .map(|thread| match before.get(&thread.thread_id) {
             Some(row) => row.relisted(thread),
             None => ThreadRow::unloaded_for_host(HostId::Remote(iid), thread),
-        });
-    let mut rows: Vec<_> = threads.collect();
+        })
+        .collect();
     side_threads.sort_by_key(|side| side.created_at);
     for side in side_threads {
         let parent = side.parent_chat_id.as_ref();

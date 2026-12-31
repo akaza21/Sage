@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::ops::Range;
 
 use gpui::{Context, Div, Window, prelude::*};
@@ -22,7 +22,6 @@ use super::file_options::PickFileOption;
 
 const MAX_UNDO_STEPS: usize = 100;
 const MAX_UNDO_BYTES: usize = 512 * 1024;
-const MAX_PARKED_TABS: usize = 64;
 const MAX_COALESCE_TEXT_BYTES: usize = 256;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -65,7 +64,7 @@ impl UndoStep {
 }
 
 #[derive(Default)]
-pub(super) struct TabUndoHistory {
+pub struct TabUndoHistory {
     undos: VecDeque<UndoStep>,
     redos: VecDeque<UndoStep>,
     total_bytes: usize,
@@ -74,8 +73,12 @@ pub(super) struct TabUndoHistory {
 }
 
 impl TabUndoHistory {
-    pub(super) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.undos.is_empty() && self.redos.is_empty()
+    }
+
+    pub fn total_bytes(&self) -> usize {
+        self.total_bytes
     }
 
     pub(super) fn validate_or_clear(&mut self, rope: &Rope) {
@@ -121,7 +124,7 @@ impl TabUndoHistory {
         }
     }
 
-    pub(super) fn record_edit(
+    pub fn record_edit(
         &mut self,
         old_rope: &Rope,
         new_rope: &Rope,
@@ -356,44 +359,6 @@ fn consume_matching_steps(
         src.push_back(step);
     }
     false
-}
-
-#[derive(Default)]
-pub(super) struct ParkedUndoMap {
-    entries: HashMap<String, (u64, TabUndoHistory)>,
-    seq: u64,
-}
-
-impl ParkedUndoMap {
-    pub(super) fn park(&mut self, tab_id: String, history: TabUndoHistory) {
-        if history.is_empty() {
-            self.entries.remove(&tab_id);
-            return;
-        }
-        self.seq = self.seq.wrapping_add(1);
-        self.entries.insert(tab_id, (self.seq, history));
-        while self.entries.len() > MAX_PARKED_TABS {
-            if let Some(k) = self
-                .entries
-                .iter()
-                .min_by_key(|e| e.1.0)
-                .map(|e| e.0.clone())
-            {
-                self.entries.remove(&k);
-            }
-        }
-    }
-
-    pub(super) fn take(&mut self, tab_id: &str) -> TabUndoHistory {
-        self.entries
-            .remove(tab_id)
-            .map(|(_, h)| h)
-            .unwrap_or_default()
-    }
-
-    pub(super) fn retain(&mut self, mut keep: impl FnMut(&str) -> bool) {
-        self.entries.retain(|id, _| keep(id));
-    }
 }
 
 pub(super) fn bind_code_tab_actions<V: CodeTabActions>(

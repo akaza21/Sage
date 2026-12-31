@@ -34,9 +34,11 @@ pub(super) fn map_host_event_to_backend(event: HostEvent) -> Option<BackendEvent
         HostEvent::ArtifactsChanged {
             project_id,
             chat_id,
+            artifact_id,
         } => Some(BackendEvent::ArtifactsChanged {
             project_id,
             chat_id,
+            artifact_id,
         }),
         HostEvent::ArtifactsNotice(notice) => Some(BackendEvent::ArtifactsNotice(
             wire_to_artifacts_notice(notice),

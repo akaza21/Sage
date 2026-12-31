@@ -1,7 +1,10 @@
+pub mod chart_cache;
 mod charts;
 mod charts_extra;
 mod controls;
 pub(crate) mod export;
+mod export_svg;
+mod format;
 pub(crate) mod grouped_bar;
 mod inputs;
 pub(crate) mod line_area;
@@ -17,11 +20,11 @@ use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{IconName, h_flex, v_flex};
 use sage_core::widget_spec::{WidgetNode, WidgetSpec, WidgetSpecError};
 
-pub use self::export::{build_chart_svg, supports_png_export};
+pub use self::chart_cache::{CachedChartSnapshot, CachedSankeyData};
+pub use self::export::{build_chart_svg, build_chart_svg_shared, supports_png_export};
 pub use self::line_area::{align_series_rows, align_series_rows_ordered, line_area_domain};
 use self::nodes::Painter;
-use self::state::WidgetLocalState;
-pub use self::state::parse_cell_num;
+pub use self::state::{ChartQuery, TableSort, WidgetLocalState, parse_cell_num};
 use crate::loading::loading_line;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;

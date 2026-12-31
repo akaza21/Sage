@@ -255,7 +255,15 @@ impl AgentRightPane {
     }
 
     pub(super) fn open_comments_on(&self, artifact_id: &str) -> usize {
-        self.artifact_annotations.open_count_for(artifact_id)
+        if self.db_artifacts.details.contains_key(artifact_id) {
+            self.artifact_annotations.open_count_for(artifact_id)
+        } else {
+            self.db_artifacts
+                .summary_unresolved_counts
+                .get(artifact_id)
+                .copied()
+                .unwrap_or_else(|| self.artifact_annotations.open_count_for(artifact_id))
+        }
     }
 
     pub(super) fn sync_artifacts_lens(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -265,6 +273,15 @@ impl AgentRightPane {
         if let Some((chat_id, art)) = self.resolve_active_artifact(cx)
             && !matches!(art.origin, ArtifactOrigin::Writing { .. })
         {
+            if art.from_db
+                && !self.artifact_explorer.open
+                && self.db_artifacts.needs_rehydrate(&art.id)
+            {
+                self.ensure_selected_artifact_hydrated(&art, cx);
+                if art.is_metadata_only() {
+                    return;
+                }
+            }
             let chat_changed = (self.artifact_editor.active_key.as_ref())
                 .is_some_and(|(previous, _)| *previous != chat_id);
             if chat_changed && self.selected_artifact_id.as_ref() != Some(&art.id) {

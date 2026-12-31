@@ -212,15 +212,14 @@ impl<'a> TurnWork<'a> {
         running: bool,
     ) -> Stateful<Div> {
         let palette = self.ctx.palette;
-        let (icon_color, text_color) = if running {
-            let wave = 0.5 + 0.5 * (self.ctx.shimmer_phase * std::f32::consts::TAU).sin();
-            let text_color = palette.text_secondary.opacity(0.7 + 0.3 * wave);
-            (palette.accent, text_color)
+        let icon_color = if running {
+            palette.accent
         } else {
-            (palette.text_muted, palette.text_muted)
+            palette.text_muted
         };
         let state = if open { "open" } else { "closed" };
         let selector = format!("turn-work-hdr:{state}:{label}");
+        let pulse_key = format!("shimmer-pulse-{key}");
         let header = fold_header(&key)
             .debug_selector(|| selector)
             .child(
@@ -228,12 +227,13 @@ impl<'a> TurnWork<'a> {
                     .size(px(13.5))
                     .text_color(icon_color),
             )
-            .child(
-                div()
-                    .text_size(ui_px(12.5))
-                    .text_color(text_color)
-                    .child(label),
-            )
+            .child(super::super::shimmer::render_live_pulse_label(
+                pulse_key,
+                label,
+                running,
+                self.ctx.shimmer_clock,
+                palette,
+            ))
             .child(fold_icon(open).size(px(11.0)).text_color(palette.text_dim));
         folds(header, key, self.ctx.pane, palette, |pane, key| {
             flip(&mut pane.expanded_turns, key);

@@ -1,6 +1,5 @@
 //! Cross-platform URL validation and cached loopback dev-server probing (`B2`, `R4`).
 
-use std::collections::HashMap;
 use std::net::{Ipv6Addr, SocketAddr, TcpStream};
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -105,55 +104,22 @@ pub fn cached_dev_servers_snapshot() -> Vec<u16> {
     }
 }
 
-type HostDevCache = Mutex<HashMap<HostId, (Vec<u16>, Instant)>>;
-
-fn host_dev_cache() -> &'static HostDevCache {
-    static CACHE: OnceLock<HostDevCache> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+/// Returns cached dev-server ports for `host_id` (`Local` or active `Remote` session generation, `#1440`).
+pub(crate) fn cached_dev_servers_snapshot_for_host(
+    host_id: HostId,
+    runtime: &crate::runtime::BackendRuntime,
+) -> Vec<u16> {
+    runtime.cached_dev_ports_for_host(host_id)
 }
 
-/// Returns cached dev-server ports for `host_id` (`Local` or `Remote`) within TTL.
-pub(crate) fn cached_dev_servers_snapshot_for_host(host_id: HostId) -> Vec<u16> {
-    if !host_id.is_remote() {
-        return cached_dev_servers_snapshot();
-    }
-    let guard = super::cdp_wire::lock(host_dev_cache());
-    guard
-        .get(&host_id)
-        .filter(|(_, ts)| ts.elapsed() < DEV_PROBE_CACHE_TTL)
-        .map(|(ports, _)| ports.clone())
-        .unwrap_or_default()
-}
-
-/// Updates the bounded per-host dev-port cache returned by `list_dev_ports_for_host`.
-pub(crate) fn update_host_dev_ports_cache(host_id: HostId, mut ports: Vec<u16>) {
-    if !host_id.is_remote() {
-        return;
-    }
-    ports.sort_unstable();
-    ports.dedup();
-    let mut guard = super::cdp_wire::lock(host_dev_cache());
-    if guard.len() >= 32 {
-        guard.clear();
-    }
-    guard.insert(host_id, (ports, Instant::now()));
-}
-
-/// Fetches NTP dev ports, host label, SOCKS5 port, and hydrated recent origins off UI thread (`M2b`).
-pub(crate) async fn fetch_ntp_refresh_data(
+/// Fetches NTP dev ports, host label, and idempotent SOCKS5 port concurrently (`#1440`).
+pub(crate) async fn fetch_ntp_dev_servers(
     host_id: HostId,
     runtime: &crate::runtime::BackendRuntime,
     force: bool,
-    svg: gpui::SvgRenderer,
     bg: &gpui::BackgroundExecutor,
-) -> (
-    Vec<u16>,
-    Option<String>,
-    Option<u16>,
-    Vec<super::ntp::RecentOriginEntry>,
-) {
-    let history = runtime.browsing_history();
-    let (ports, label, proxy_port) = match host_id {
+) -> (Vec<u16>, Option<String>, Option<u16>) {
+    match host_id {
         HostId::Local => {
             let ports = bg
                 .spawn(async move { cached_local_dev_servers(COMMON_DEV_PORTS, force) })
@@ -167,26 +133,53 @@ pub(crate) async fn fetch_ntp_refresh_data(
                     .find(|r| r.host_id == iid_str)
                     .map(|r| r.display_name)
             });
-            let mut ports: Vec<u16> = runtime
-                .list_dev_ports_for_host(host_id)
-                .await
+            let (ports_res, proxy_res) = tokio::join!(
+                runtime.list_dev_ports_cached_for_host(host_id, force),
+                runtime.open_socks_proxy_for_host(iid),
+            );
+            let mut ports: Vec<u16> = ports_res
                 .unwrap_or_default()
                 .into_iter()
                 .map(|p| p.port)
                 .collect();
             ports.sort_unstable();
             ports.dedup();
-            update_host_dev_ports_cache(host_id, ports.clone());
-            let proxy = runtime.open_socks_proxy_for_host(iid).await.ok();
-            (ports, label, proxy)
+            (ports, label, proxy_res.ok())
         }
-    };
-    let recent = bg
-        .spawn(async move {
-            super::favicons::hydrate_favicons_from_history(&history, &svg);
-            super::ntp::load_recent_origins(&history)
-        })
-        .await;
+    }
+}
+
+/// Hydrates local browsing history recent origins independently of remote port discovery (`#1440`).
+pub(crate) async fn fetch_ntp_recent_origins(
+    history: sage_browser::BrowsingHistory,
+    svg: gpui::SvgRenderer,
+    bg: &gpui::BackgroundExecutor,
+) -> Vec<super::ntp::RecentOriginEntry> {
+    bg.spawn(async move {
+        super::favicons::hydrate_favicons_from_history(&history, &svg);
+        super::ntp::load_recent_origins(&history)
+    })
+    .await
+}
+
+/// Fetches NTP dev ports, host label, SOCKS5 port, and hydrated recent origins concurrently (`#1440`).
+pub async fn fetch_ntp_refresh_data(
+    host_id: HostId,
+    runtime: &crate::runtime::BackendRuntime,
+    force: bool,
+    svg: gpui::SvgRenderer,
+    bg: &gpui::BackgroundExecutor,
+) -> (
+    Vec<u16>,
+    Option<String>,
+    Option<u16>,
+    Vec<super::ntp::RecentOriginEntry>,
+) {
+    let history = runtime.browsing_history();
+    let ((ports, label, proxy_port), recent) = tokio::join!(
+        fetch_ntp_dev_servers(host_id, runtime, force, bg),
+        fetch_ntp_recent_origins(history, svg, bg),
+    );
     (ports, label, proxy_port, recent)
 }
 

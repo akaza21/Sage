@@ -5,6 +5,7 @@ mod pull_requests;
 mod reply;
 mod shown;
 
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -13,12 +14,14 @@ use gpui::{
 use gpui_component::input::{InputEvent, TextareaState};
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::resource::ResourceRef;
+use sage_host_protocol::id::HostId;
 
 use self::answers::Reading;
 pub(super) use self::panel::width_beside_page;
+use self::pull_requests::request_missing_body_previews;
 use self::shown::Shown;
 use crate::requests::RequestChoice;
-use crate::state::{SurfacePage, WorkbenchState};
+use crate::state::{SurfacePage, ThreadKey, WorkbenchState};
 
 const QUICK_STEP: Duration = Duration::from_millis(150);
 const FADE_OUT: Duration = Duration::from_millis(70);
@@ -53,13 +56,21 @@ pub(super) struct Peek {
     slides: bool,
     slide_task: Option<Task<()>>,
     branch_task: Option<Task<()>>,
+    requested_pr_body_urls: HashSet<String>,
     _subscriptions: [Subscription; 2],
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct PeekedThread {
+    pub(super) host_id: HostId,
     pub(super) project_id: String,
     pub(super) thread_id: String,
+}
+
+impl PeekedThread {
+    pub(super) fn key(&self) -> ThreadKey {
+        ThreadKey::new(self.host_id, self.thread_id.clone())
+    }
 }
 
 impl EventEmitter<PeekEvent> for Peek {}
@@ -110,6 +121,7 @@ impl Peek {
             slides: false,
             slide_task: None,
             branch_task: None,
+            requested_pr_body_urls: HashSet::new(),
             _subscriptions: subscriptions,
         }
     }
@@ -140,6 +152,7 @@ impl Peek {
             return;
         }
         self.send_held_answers(cx);
+        self.requested_pr_body_urls.clear();
         let now = cx.background_executor().now();
         let was_open = self.thread.replace(thread.clone()).is_some();
         let fades = was_open && !cx.reduce_motion() && now - self.shown_at >= QUICK_STEP;
@@ -169,9 +182,13 @@ impl Peek {
 
     pub(super) fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.send_held_answers(cx);
+        self.requested_pr_body_urls.clear();
         if self.thread.take().is_none() {
             return;
         }
+        self.state.update(cx, |state, _| {
+            state.cancel_thread_detail_load();
+        });
         self.slide(cx);
         self.sync(window, cx);
         cx.notify();
@@ -184,7 +201,12 @@ impl Peek {
         };
         let shown = self.shown.as_ref().map(|shown| shown.opens.clone());
         self.state.update(cx, |state, cx| {
-            state.open_chat_in_agent(&thread.project_id, shown.unwrap_or(thread.thread_id), cx)
+            state.open_chat_of_host(
+                thread.host_id,
+                &thread.project_id,
+                shown.unwrap_or(thread.thread_id),
+                cx,
+            )
         })
     }
 
@@ -222,18 +244,22 @@ impl Peek {
     fn load(&self, cx: &mut Context<Self>) {
         if let Some(thread) = &self.thread {
             self.state.update(cx, |state, cx| {
-                state.ensure_threads([(&*thread.project_id, &*thread.thread_id)], cx);
+                state.request_thread_detail(
+                    thread.host_id,
+                    &thread.project_id,
+                    &thread.thread_id,
+                    cx,
+                );
             });
         }
     }
 
-    fn load_branch(&mut self, project_id: &str, cx: &Context<Self>) {
+    fn load_branch(&mut self, host_id: HostId, project_id: &str, cx: &Context<Self>) {
         let state = self.state.read(cx);
         if !state.sidebar_show_branches {
             self.branch_task = None;
             return;
         }
-        let host_id = state.active_host_id();
         let runtime = state.runtime.clone();
         let project_id = project_id.to_owned();
         let branch = cx.background_spawn(async move {
@@ -271,7 +297,7 @@ impl Peek {
         if !in_surface {
             return;
         }
-        let Some(thread) = &self.thread else {
+        let Some(thread) = self.thread.clone() else {
             self.state
                 .update(cx, |state, cx| state.set_peeked_chats(Vec::new(), cx));
             return;
@@ -279,10 +305,11 @@ impl Peek {
         self.load(cx);
         let state = self.state.read(cx);
         let show_branch = state.sidebar_show_branches;
-        let Some(mut shown) = Shown::new(state, &thread.thread_id) else {
+        let Some(mut shown) = Shown::new(state, thread.host_id, &thread.thread_id) else {
             cx.emit(PeekEvent::Close);
             return;
         };
+        request_missing_body_previews(&shown, &mut self.requested_pr_body_urls, state);
         self.aim_reply(&shown.opens, window, cx);
         self.show_draft(window, cx);
         let before = self.shown.as_ref();
@@ -302,7 +329,7 @@ impl Peek {
         if let Some(thread) = &mut self.thread {
             thread.project_id.clone_from(&shown.project_id);
         }
-        self.load_branch(&shown.project_id, cx);
+        self.load_branch(shown.host_id, &shown.project_id, cx);
         self.shown = Some(shown);
         self.state
             .update(cx, |state, cx| state.set_peeked_chats(chats, cx));

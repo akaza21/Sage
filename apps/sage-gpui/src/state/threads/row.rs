@@ -1,16 +1,71 @@
+use std::cmp::Ordering;
 use std::collections::HashSet;
 
 use sage_acp_store::{ListedThread, ThreadMember};
-use sage_host_protocol::id::HostId;
+use sage_host_protocol::id::{HostId, HostInstanceId};
 use sage_ui_model::{
     ChatRailStatusViewModel, RailAttention, RailSessionStatus, SubagentUiState,
     project_chat_rail_status,
 };
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ThreadKey {
+    pub host_id: HostId,
+    pub thread_id: String,
+}
+
+impl ThreadKey {
+    pub fn new(host_id: HostId, thread_id: impl Into<String>) -> Self {
+        Self {
+            host_id,
+            thread_id: thread_id.into(),
+        }
+    }
+
+    pub fn row_key(&self) -> String {
+        match self.host_id {
+            HostId::Local => format!("local:{}", self.thread_id),
+            HostId::Remote(iid) => format!("{iid}:{}", self.thread_id),
+        }
+    }
+}
+
+pub(crate) fn host_sort_key(host_id: HostId) -> (u8, Option<HostInstanceId>) {
+    match host_id {
+        HostId::Local => (0, None),
+        HostId::Remote(iid) => (1, Some(iid)),
+    }
+}
+
+impl Ord for ThreadKey {
+    fn cmp(&self, other: &Self) -> Ordering {
+        (host_sort_key(self.host_id), self.thread_id.as_str())
+            .cmp(&(host_sort_key(other.host_id), other.thread_id.as_str()))
+    }
+}
+
+impl PartialOrd for ThreadKey {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+pub(crate) fn thread_row_sort_cmp(a: &ThreadRow, b: &ThreadRow) -> Ordering {
+    (
+        b.settled_at,
+        b.thread.thread_id.as_str(),
+        host_sort_key(a.host_id),
+    )
+        .cmp(&(
+            a.settled_at,
+            a.thread.thread_id.as_str(),
+            host_sort_key(b.host_id),
+        ))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadRow {
     pub host_id: HostId,
-    pub offline_cached: bool,
     pub thread: ListedThread,
     pub chat_ids: Vec<String>,
     pub side_chats: Vec<SideChat>,
@@ -27,7 +82,6 @@ pub struct SideChat {
     pub chat_id: String,
     pub project_id: String,
     pub host_id: HostId,
-    pub offline_cached: bool,
     pub title: String,
     pub updated_at: i64,
     pub work: ChatWork,
@@ -41,6 +95,15 @@ pub struct ChatWork {
 }
 
 impl ChatWork {
+    fn estimated_bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + self
+                .chat_ids
+                .iter()
+                .map(|id| std::mem::size_of::<String>() + id.capacity())
+                .sum::<usize>()
+    }
+
     fn of_refs(chat_id: &str, members: &[&ThreadMember], unread: &HashSet<String>) -> Self {
         let works_for_chat = |member: &&&ThreadMember| {
             let mut worker: &ThreadMember = member;
@@ -66,11 +129,57 @@ impl ChatWork {
     }
 }
 
+impl SideChat {
+    pub fn key(&self) -> ThreadKey {
+        ThreadKey::new(self.host_id, self.chat_id.clone())
+    }
+
+    pub fn estimated_bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + self.chat_id.capacity()
+            + self.project_id.capacity()
+            + self.title.capacity()
+            + self.work.estimated_bytes()
+    }
+}
+
 fn member_chat_id(member: &ThreadMember) -> String {
     member.status.chat_id.as_str().to_owned()
 }
 
 impl ThreadRow {
+    pub fn key(&self) -> ThreadKey {
+        ThreadKey::new(self.host_id, self.thread.thread_id.clone())
+    }
+
+    pub fn estimated_bytes(&self) -> usize {
+        let listed_bytes = self.thread.project_id.capacity()
+            + self
+                .thread
+                .project_name
+                .as_ref()
+                .map_or(0, String::capacity)
+            + self.thread.thread_id.capacity()
+            + self.thread.title.capacity()
+            + self.thread.binding_id.as_ref().map_or(0, String::capacity)
+            + self
+                .thread
+                .parent_chat_id
+                .as_ref()
+                .map_or(0, String::capacity);
+        let chat_ids_bytes: usize = self
+            .chat_ids
+            .iter()
+            .map(|id| std::mem::size_of::<String>() + id.capacity())
+            .sum();
+        let side_bytes: usize = self.side_chats.iter().map(SideChat::estimated_bytes).sum();
+        std::mem::size_of::<Self>()
+            + listed_bytes
+            + chat_ids_bytes
+            + side_bytes
+            + self.main_chat.estimated_bytes()
+    }
+
     pub fn host_id_for_chat(&self, chat_id: &str) -> HostId {
         self.side_chats
             .iter()
@@ -100,10 +209,9 @@ impl ThreadRow {
         side_chats.any(|side| side.chat_id == chat_id && side.work.rail.is_some())
     }
 
-    pub(crate) fn unloaded_for_host(host_id: HostId, thread: ListedThread) -> Self {
+    pub fn unloaded_for_host(host_id: HostId, thread: ListedThread) -> Self {
         Self {
             host_id,
-            offline_cached: false,
             settled_at: thread.updated_at,
             chat_ids: vec![thread.thread_id.clone()],
             side_chats: Vec::new(),
@@ -126,7 +234,6 @@ impl ThreadRow {
             chat_id,
             project_id: self.thread.project_id.clone(),
             host_id: self.host_id,
-            offline_cached: self.offline_cached,
             title,
             updated_at: self.settled_at,
             work: ChatWork::default(),
@@ -149,15 +256,20 @@ impl ThreadRow {
         }
     }
 
-    pub(super) fn mark_chat(&mut self, chat_id: &str, unread: bool) {
+    pub(super) fn mark_chat(&mut self, chat_id: &str, unread: bool) -> bool {
+        let before = self.unread;
+        let main_before = self.main_chat.unread;
+        let mut side_changed = false;
         if self.thread.thread_id == chat_id {
             self.main_chat.unread = unread;
         }
         let mut side_chats = self.side_chats.iter_mut();
         if let Some(side) = side_chats.find(|side| side.chat_id == chat_id) {
+            side_changed = side.work.unread != unread;
             side.work.unread = unread;
         }
         self.unread = self.main_chat.unread || self.side_chats.iter().any(|side| side.work.unread);
+        self.unread != before || self.main_chat.unread != main_before || side_changed
     }
 
     pub(super) fn with_members(&self, members: &[ThreadMember], unread: &HashSet<String>) -> Self {
@@ -187,7 +299,6 @@ impl ThreadRow {
         side_chats.sort_by_key(|member| (member.created_at, member.status.chat_id.as_str()));
         Self {
             host_id: self.host_id,
-            offline_cached: self.offline_cached,
             thread: ListedThread {
                 updated_at: updated_at.max(Some(self.thread.updated_at)).unwrap_or(0),
                 ..self.thread.clone()
@@ -205,7 +316,6 @@ impl ThreadRow {
                         chat_id: member_chat_id(member),
                         project_id: self.thread.project_id.clone(),
                         host_id: self.host_id,
-                        offline_cached: self.offline_cached,
                         title: member.status.title.as_str().to_owned(),
                         updated_at,
                         work: ChatWork::of_refs(member.status.chat_id.as_str(), members, unread),

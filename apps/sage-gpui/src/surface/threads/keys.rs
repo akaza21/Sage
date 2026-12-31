@@ -132,14 +132,10 @@ impl ThreadsPage {
         else {
             return;
         };
-        let thread_id = self.table.threads[item.thread()]
-            .row
-            .thread
-            .thread_id
-            .clone();
+        let key = self.table.threads[item.thread()].row.key();
         if !expand && matches!(item, Item::SideThread { .. }) {
-            self.list.selected = Some(thread_id.clone());
+            self.list.selected = Some(self.table.row_key_for(key.host_id, &key.thread_id));
         }
-        self.set_expanded(&thread_id, expand, cx);
+        self.set_expanded(key, expand, cx);
     }
 }

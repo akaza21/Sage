@@ -20,6 +20,11 @@ pub use super::header_model::{lens_after_artifact, shown_tabs};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ArtifactOrigin {
     Db,
+    /// Metadata-only `artifacts.db` summary loaded with 0 body reads (`#1386`).
+    DbSummary {
+        unresolved_annotations: usize,
+        content_sha256: Option<String>,
+    },
     Writing {
         is_patch: bool,
     },

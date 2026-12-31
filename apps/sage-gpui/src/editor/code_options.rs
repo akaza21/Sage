@@ -314,6 +314,7 @@ pub(super) fn apply_parked_to_editor(
 
 pub(super) struct DiskSyncOutcome {
     pub(super) fast_unchanged: bool,
+    pub(super) unchanged_base: Option<sage_domain::editor::DocumentVersion>,
     pub(super) stat: Option<DiskFileStat>,
     pub(super) document: Option<EditorDocument>,
     pub(super) large_file: Option<LargeFileProfile>,
@@ -321,5 +322,5 @@ pub(super) struct DiskSyncOutcome {
     pub(super) is_deleted: bool,
     pub(super) unreadable: Option<String>,
     pub(super) was_not_read: bool,
-    pub(super) diff: Option<FileDiff>,
+    pub(super) diff: Option<Option<FileDiff>>,
 }

@@ -234,17 +234,7 @@ impl CodeTabView {
         cx: &mut Context<Self>,
     ) {
         self.in_document(cx, |d, cx| {
-            for key in stopped {
-                d.lsp.on_server_stopped(key);
-            }
-            if syms {
-                let mode = crate::runtime::LspRuntime::mode_from_editor_settings(
-                    &d.state.read(cx).editor_settings,
-                );
-                d.lsp
-                    .on_server_started(started, &d.text.0, d.large_file.plain_text, mode);
-                d.read_symbols(cx);
-            }
+            d.on_lsp_watcher_event(syms, started, stopped, cx)
         });
         self.sync_lsp_and_diagnostics(cx);
         cx.notify();
@@ -254,13 +244,14 @@ impl CodeTabView {
         let d = self.document.read(cx);
         let target = d.lsp.target().map(|target| (target, d.lsp.sync()));
         let (generation, plain) = (d.lsp_gen.clone(), d.large_file.plain_text);
+        let rev = (self.shown_load, self.synced_doc_revision);
         sync_editor_lsp_and_diagnostics(
             &self.editor,
             &mut self.lsp,
             target,
             &generation,
             plain,
-            (self.shown_load, self.synced_doc_revision),
+            rev,
             &self.state,
             cx,
         );

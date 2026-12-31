@@ -383,7 +383,7 @@ fn surface_host_switchers_grouping_and_saved_view_contracts(cx: &mut TestAppCont
         let rows = s.thread_list().rows();
         let summary: Vec<_> = rows
             .iter()
-            .map(|r| (&r.thread.thread_id, r.host_id, r.offline_cached))
+            .map(|r| (&r.thread.thread_id, r.host_id, s.is_row_offline_cached(r)))
             .collect();
         assert!(
             rows.iter()
@@ -393,7 +393,7 @@ fn surface_host_switchers_grouping_and_saved_view_contracts(cx: &mut TestAppCont
         assert!(
             rows.iter().any(|r| r.thread.thread_id == "rem-chat-1"
                 && r.host_id == remote
-                && r.offline_cached),
+                && s.is_row_offline_cached(r)),
             "missing remote {remote} in {summary:?}; records={:?}; cached_keys={:?}",
             s.hosts
                 .records
@@ -642,7 +642,11 @@ impl TransportConnector for MockRemoteConnector {
                                 let sw = Arc::clone(&sw);
                                 tokio::spawn(async move {
                                     let result = engine.dispatch("this-computer", payload).await;
-                                    let answer = WireFrame::RpcResponse { req_id, result };
+                                    let answer = WireFrame::RpcResponse {
+                                        req_id,
+                                        result,
+                                        trace_spans: None,
+                                    };
                                     let mut sw = sw.lock().await;
                                     let _ = write_ssh_wire_frame(&mut *sw, &answer, true).await;
                                 });
@@ -716,6 +720,7 @@ impl TransportConnector for MockRemoteConnector {
                                 &WireFrame::RpcResponse {
                                     req_id,
                                     result: whole_answer(is_repeated, res),
+                                    trace_spans: None,
                                 },
                                 true,
                             )
@@ -1816,7 +1821,8 @@ fn remote_threads_are_listed_as_cached_when_sage_starts_without_the_connection(
     let state = cx.new(|_| WorkbenchState::new(rt.clone()));
     state.update(cx, |s, cx| s.ensure_thread_list(cx));
     wait_for(cx, &state, "the thread is listed as cached", |s| {
-        s.thread_of_chat(chat).is_some_and(|row| row.offline_cached)
+        s.thread_of_chat(chat)
+            .is_some_and(|row| s.is_row_offline_cached(row))
     });
     cx.update(gpui_component::init);
     let (_view, vcx) =

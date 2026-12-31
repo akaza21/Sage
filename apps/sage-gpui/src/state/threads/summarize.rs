@@ -1,4 +1,4 @@
-//! Thread summary construction from local or remote chat turns.
+//! Thread summary construction from local or remote chat turns (`#1397`).
 
 use std::collections::{HashMap, HashSet};
 
@@ -8,25 +8,49 @@ use sage_acp_store::{
 };
 use sage_core::text::clip_utf8;
 use sage_host_protocol::id::HostId;
-use sage_ui_model::{project_chat_rail_status, transcript_subagents};
+use sage_ui_model::{ChatRailStatusViewModel, project_chat_rail_status, transcript_subagents};
 
 use super::row::thread_rail;
 use super::{MAX_FILES, MAX_NATIVE_SUBAGENTS, MAX_RESULT_BYTES, ThreadResult, ThreadSummary};
 use crate::agent::error_format::{
     TurnErrorSeverity, format_turn_error_for_turn_state, without_code,
 };
-use crate::runtime::{BackendRuntime, ThreadSummarySource};
+use crate::runtime::{BackendRuntime, ThreadSummaryInputs, ThreadSummarySource};
 use crate::state::changes::edited_files_in_turns;
 
-pub(super) fn summarize_thread(
+pub(super) fn summarize_thread_sync(
     runtime: &BackendRuntime,
     host_id: HostId,
     project_id: &str,
     thread_id: &str,
+    fallback_rail: Option<ChatRailStatusViewModel>,
 ) -> Result<Option<ThreadSummary>, String> {
     let Some(inputs) = runtime.summarize_thread_for_host(host_id, project_id, thread_id)? else {
         return Ok(None);
     };
+    Ok(Some(build_thread_summary(inputs, fallback_rail)))
+}
+
+pub(super) async fn summarize_thread_async(
+    runtime: &BackendRuntime,
+    host_id: HostId,
+    project_id: &str,
+    thread_id: &str,
+    fallback_rail: Option<ChatRailStatusViewModel>,
+) -> Result<Option<ThreadSummary>, String> {
+    let Some(inputs) = runtime
+        .summarize_thread_on_host(host_id, project_id, thread_id)
+        .await?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(build_thread_summary(inputs, fallback_rail)))
+}
+
+fn build_thread_summary(
+    inputs: ThreadSummaryInputs,
+    fallback_rail: Option<ChatRailStatusViewModel>,
+) -> ThreadSummary {
     let delegated_subagents = inputs.delegated_subagents;
     let delegated_ids: HashSet<String> = delegated_subagents
         .iter()
@@ -47,7 +71,7 @@ pub(super) fn summarize_thread(
             let deletions = changed_files.iter().filter_map(|file| file.deletions).sum();
             changed_files.truncate(MAX_FILES);
             let chat_results = per_chat_results(&chats);
-            Ok(Some(ThreadSummary {
+            ThreadSummary {
                 rail: thread_rail(chats.iter().map(|chat| &chat.member)),
                 started_at: chats
                     .iter()
@@ -67,7 +91,7 @@ pub(super) fn summarize_thread(
                 changed_files,
                 delegated_subagents,
                 native_subagents,
-            }))
+            }
         }
         ThreadSummarySource::Remote(page) => {
             let turns = || page.turns.as_slice().iter().map(|t| t.items.as_slice());
@@ -88,21 +112,24 @@ pub(super) fn summarize_thread(
                 interrupted_on_close: false,
                 terminal_reason: None,
             });
-            let result =
+            let result = remote_end_without_answer(&page, latest_turn.as_ref()).or_else(|| {
                 latest_result_text_in_page(&page).map(|(item, text, failed)| ThreadResult {
                     chat_id: item.chat_id.as_str().to_owned(),
                     text: clip_utf8(text, MAX_RESULT_BYTES).to_owned(),
                     failed,
                     created_at: item.created_at,
-                });
+                })
+            });
             let mut chat_results = HashMap::new();
             if let Some(res) = &result {
                 chat_results.insert(res.chat_id.clone(), res.clone());
             }
-            Ok(Some(ThreadSummary {
-                rail: latest_turn
-                    .as_ref()
-                    .map(|turn| project_chat_rail_status(Some(turn))),
+            let rail = latest_turn
+                .as_ref()
+                .map(|turn| project_chat_rail_status(Some(turn)))
+                .or(fallback_rail);
+            ThreadSummary {
+                rail,
                 started_at: page.turns.as_slice().iter().map(|t| t.created_at).max(),
                 result,
                 chat_results,
@@ -113,7 +140,7 @@ pub(super) fn summarize_thread(
                 changed_files,
                 delegated_subagents,
                 native_subagents,
-            }))
+            }
         }
     }
 }
@@ -187,6 +214,29 @@ fn latest_result(chats: &[ThreadChat]) -> Option<ThreadResult> {
         text: clip_utf8(text, MAX_RESULT_BYTES).to_owned(),
         failed,
         created_at: item.created_at,
+    })
+}
+
+fn remote_end_without_answer(
+    page: &AcpChatPage,
+    latest_turn: Option<&TurnStatus>,
+) -> Option<ThreadResult> {
+    let turn = latest_turn?;
+    let has_answer = latest_result_text_in_page(page)
+        .is_some_and(|(item, ..)| item.created_at >= turn.created_at);
+    if has_answer || !matches!(turn.state, TurnState::Failed | TurnState::Cancelled) {
+        return None;
+    }
+    let text = match turn.state {
+        TurnState::Failed => "Turn failed without a reply.",
+        TurnState::Cancelled => "Turn was cancelled.",
+        _ => return None,
+    };
+    Some(ThreadResult {
+        chat_id: page.chat_id.as_str().to_owned(),
+        text: text.to_owned(),
+        failed: turn.state == TurnState::Failed,
+        created_at: turn.terminal_at.unwrap_or(turn.updated_at),
     })
 }
 

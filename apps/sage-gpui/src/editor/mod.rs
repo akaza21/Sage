@@ -19,20 +19,25 @@ mod code_tab_follow;
 mod code_tab_io;
 mod code_tab_keys;
 mod code_tab_place;
+mod code_tab_save;
 mod code_tab_state;
 mod code_tab_sync;
 pub(crate) mod comment_box;
 pub mod cursor_highlights;
 mod diff_blocks;
+mod diff_chrome;
 pub(crate) mod diff_inline;
 mod diff_layout;
 pub mod diff_model;
+pub mod diff_patch;
+mod diff_project;
 pub(crate) mod diff_render;
 mod diff_runs;
 pub mod diff_surface;
 pub(crate) mod diff_syntax;
 pub(crate) mod diff_tab;
 pub mod dir_tree;
+mod dir_tree_refresh;
 mod file_menu;
 mod file_options;
 mod found_indent;
@@ -43,9 +48,11 @@ pub mod image_tab;
 pub(crate) mod line_comment;
 mod live_views;
 mod marks_lane;
+pub mod memory_budget;
 mod menu_commands;
 mod original_request;
 mod own_numbers;
+mod parked_undo;
 mod path_bar;
 mod rail;
 mod rail_activity;
@@ -96,6 +103,7 @@ mod review_popover;
 mod save_as;
 mod side_actions;
 mod sides;
+pub mod snapshot_cache;
 mod status_bar;
 pub mod symbols;
 mod tab_drag;
@@ -128,12 +136,12 @@ pub(crate) use self::code_tab_keys::{
     CODE_EDITOR_KEY_CONTEXT, CloseFindBar, FindNext, FindPrevious, GoToLine, GoToSymbol,
 };
 pub use self::code_tab_keys::{FindInFile, ReplaceAllInFile, ReplaceInFile, SaveFile};
-use self::code_tab_state::ParkedUndoMap;
 use self::diff_tab::DiffTabView;
 pub use self::dir_tree::select_visible_refresh_subtree;
 pub use self::file_options::{PickFileOption, format_line_ending_label};
 use self::frame::OpenSides;
 use self::image_tab::ImageTabView;
+use self::memory_budget::ParkedUndoMap;
 pub use self::menu_commands::EditorCommand;
 pub(crate) use self::rail::SIDE_BAR_KEY_CONTEXT;
 use self::rail::{EditorRail, EditorRailEvent};
@@ -165,17 +173,17 @@ pub struct EditorView {
     rail: Entity<EditorRail>,
     terminal_dock: Entity<TerminalDock>,
     review_popover: Entity<ReviewPopover>,
-    code_tabs: HashMap<SideTab, (Entity<CodeTabView>, Subscription)>,
+    pub(in crate::editor) code_tabs: HashMap<SideTab, (Entity<CodeTabView>, Subscription)>,
     recent_code_tabs: Vec<SideTab>,
     seen_in_visit: (u64, HashSet<SideTab>),
-    image_tabs: HashMap<SideTab, Entity<ImageTabView>>,
-    diff_tabs: HashMap<SideTab, Entity<DiffTabView>>,
-    unfinished_reviews: Vec<(String, Entity<DiffTabView>)>,
+    pub(in crate::editor) image_tabs: HashMap<SideTab, Entity<ImageTabView>>,
+    pub(in crate::editor) diff_tabs: HashMap<SideTab, Entity<DiffTabView>>,
+    pub(in crate::editor) unfinished_reviews: Vec<(String, Entity<DiffTabView>)>,
     tab_lru_seq: u64,
-    tab_last_used: HashMap<String, u64>,
-    parked_undo_history: ParkedUndoMap,
+    pub(in crate::editor) tab_last_used: HashMap<String, u64>,
+    pub(in crate::editor) parked_undo_history: ParkedUndoMap,
     parked_diff_places: HashMap<SideTab, DiffPlace>,
-    editor_asleep: bool,
+    pub(in crate::editor) editor_asleep: bool,
     review_chat: Option<String>,
     settings_tab: Option<Entity<EditorOptions>>,
     closing_tabs: Option<ClosingTabs>,
@@ -362,7 +370,18 @@ impl EditorView {
         });
         keep_views_of_moved_tabs(&mut self.parked_diff_places, is_open, |_, _| {});
         self.code_tabs.retain(|tab, _| is_open(tab));
-        self.diff_tabs.retain(|tab, _| is_open(tab));
+        self.recent_code_tabs
+            .retain(|tab| self.code_tabs.contains_key(tab));
+        self.seen_in_visit
+            .1
+            .retain(|tab| self.code_tabs.contains_key(tab));
+        self.diff_tabs.retain(|tab, view| {
+            let keep = is_open(tab);
+            if !keep {
+                view.update(cx, |diff, cx| diff.release_for_eviction(cx));
+            }
+            keep
+        });
         self.parked_diff_places.retain(|tab, _| is_open(tab));
         self.image_tabs.retain(|tab, view| {
             let keep = is_open(tab);

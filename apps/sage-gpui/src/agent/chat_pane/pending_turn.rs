@@ -1,65 +1,19 @@
 //! 0ms optimistic sent user bubble + live shimmering `Thinking…` indicator rendered
 //! immediately on Enter/Send while SQLite/ACP session activation completes.
 
-use std::time::Duration;
-
-use gpui::{App, AsyncApp, Context, Entity, IntoElement, ParentElement, Styled, px};
+use gpui::{App, Entity, IntoElement, ParentElement, Styled, px};
 use gpui_component::v_flex;
 use sage_domain::harness::HarnessDefinition;
 
 use super::ChatPane;
 use super::image_cache::picture;
 use super::md_view::FindHighlight;
-use super::shimmer::render_working_turn_indicator;
+use super::shimmer::{ShimmerClock, WorkingIndicatorSpec, render_live_working_indicator};
 use super::turn::render_reply_author;
 use super::user_bubble::UserBubble;
-use crate::agent::{ChatSlot, resolve_slot_chat_id};
-use crate::state::{DRAFT_CHAT_KEY, PendingSendTurn, WorkbenchState};
+use crate::agent::ChatSlot;
+use crate::state::{PendingSendTurn, WorkbenchState};
 use crate::theme::SagePalette;
-
-pub(super) async fn next_shimmer_frame(cx: &AsyncApp) {
-    let ms = cx.update(|cx| if cx.reduce_motion() { 1_000 } else { 60 });
-    let frame = Duration::from_millis(ms);
-    cx.background_executor().timer(frame).await;
-}
-
-/// Keeps the shimmer animation ticking smoothly at ~16fps while a `PendingSendTurn` is visible
-/// in Agent mode (even before `chat_pages` has a live ACP turn), and sleeps immediately once cleared.
-pub(super) fn sync_pending_shimmer_timer(
-    pane: &mut ChatPane,
-    has_pending: bool,
-    cx: &mut Context<ChatPane>,
-) {
-    if has_pending {
-        if pane.pending_shimmer_task.is_none() {
-            pane.pending_shimmer_task = Some(cx.spawn(async move |this, cx| {
-                loop {
-                    next_shimmer_frame(cx).await;
-                    let keep = this
-                        .update(cx, |pane, cx| {
-                            let s = pane.state.read(cx);
-                            let on_screen = pane.slot.is_on_screen(s);
-                            let cid = resolve_slot_chat_id(s, pane.slot);
-                            let key = cid.as_deref().unwrap_or(DRAFT_CHAT_KEY);
-                            let still_pending = on_screen && s.pending_send_turns.contains_key(key);
-                            if still_pending {
-                                cx.notify();
-                            } else {
-                                pane.pending_shimmer_task = None;
-                            }
-                            still_pending
-                        })
-                        .unwrap_or(false);
-                    if !keep {
-                        break;
-                    }
-                }
-            }));
-        }
-    } else {
-        pane.pending_shimmer_task = None;
-    }
-}
 
 /// Renders the optimistic sent user bubble (including attached image chips) plus a live
 /// shimmering `Thinking…` indicator directly below it.
@@ -67,7 +21,7 @@ pub(super) fn render_pending_send_turn(
     pane_ref: &ChatPane,
     pending: &PendingSendTurn,
     harness: Option<&HarnessDefinition>,
-    shimmer_phase: f32,
+    shimmer_clock: Option<&Entity<ShimmerClock>>,
     palette: &SagePalette,
     pane: &Entity<ChatPane>,
 ) -> impl IntoElement {
@@ -88,24 +42,27 @@ pub(super) fn render_pending_send_turn(
         buttons: Vec::new(),
     };
     let bubble = bubble.render();
-
-    let elapsed_ms = i64::try_from(pending.started_at.elapsed().as_millis()).unwrap_or(0);
-    let thinking_text = if elapsed_ms >= 2_000 {
-        super::format::format_work_duration(0, elapsed_ms)
-            .map_or_else(|| "Thinking…".to_owned(), |d| format!("Thinking for {d}…"))
-    } else {
-        "Thinking…".to_owned()
-    };
-
     let author = harness.map(|h| render_reply_author(h, palette));
+    let key = format!(
+        "shimmer-pending-{}-{}",
+        pane_ref.slot.tag(),
+        pending.client_intent_id
+    );
     v_flex()
         .gap(px(12.0))
         .w_full()
         .child(bubble)
         .children(author)
-        .child(render_working_turn_indicator(
-            &thinking_text,
-            shimmer_phase,
+        .child(render_live_working_indicator(
+            key,
+            WorkingIndicatorSpec {
+                started_at_ms: pending.created_at_ms,
+                prefix: "Thinking for ",
+                suffix: "…",
+                fallback: "Thinking…",
+                min_elapsed_ms: 2_000,
+            },
+            shimmer_clock,
             palette,
         ))
 }

@@ -102,7 +102,7 @@ impl LspRuntime {
             let mut map = lock(&self.downloads);
             let shown = self.snapshot().downloads.get(&id).cloned();
             if map.contains_key(&id) || shown.is_some_and(|s| s.downloading) {
-                return Err("Download already in progress.".into());
+                return Ok(());
             }
             if self.snapshot().removing.contains(&id) {
                 return Err("It is being removed. Try again in a moment.".into());

@@ -245,6 +245,38 @@ impl TerminalTabRegistry {
         ended
     }
 
+    pub fn reap_host(&mut self, host_id: HostId) -> Vec<usize> {
+        let ended: Vec<usize> = self
+            .started_then_starting
+            .iter()
+            .filter(|slot| slot.host_id == host_id)
+            .map(|slot| slot.tab_id)
+            .collect();
+        self.started_then_starting
+            .retain(|slot| slot.host_id != host_id);
+        self.active_tab_by_scope
+            .retain(|scope, _| scope.host_id != host_id);
+        ended
+    }
+
+    pub fn remote_hosts_with_tabs(&self) -> Vec<sage_host_protocol::id::HostInstanceId> {
+        let mut out = Vec::new();
+        for slot in &self.started_then_starting {
+            if let HostId::Remote(iid) = slot.host_id
+                && !out.contains(&iid)
+            {
+                out.push(iid);
+            }
+        }
+        out
+    }
+
+    pub fn tab_belongs_to(&self, tab_id: usize, host_id: HostId, project_id: &str) -> bool {
+        self.started_then_starting
+            .iter()
+            .any(|s| s.tab_id == tab_id && s.host_id == host_id && s.project_id == project_id)
+    }
+
     fn has_tab(&self, host_id: HostId, project_id: &str, tab_id: usize) -> bool {
         self.tabs_of_host(host_id, project_id)
             .any(|slot| slot.tab_id == tab_id)

@@ -1,5 +1,7 @@
-use std::collections::{BTreeMap, HashSet};
-use std::ops::Range;
+#[path = "table_patch.rs"]
+mod patch;
+
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -9,6 +11,7 @@ use sage_host_protocol::id::HostId;
 use sage_ui_model::HarnessMark;
 use sage_workbench_store::ThreadOrder;
 
+use self::patch::{collect_duplicate_ids, collect_hosts, collect_projects, push_thread_item};
 use super::super::host_filter::HostFilter;
 use super::super::row_details::RowDetails;
 use super::details::{ThreadDetails, one_line};
@@ -17,7 +20,7 @@ use super::order::arrange;
 use super::{Status, WorkbenchState};
 use crate::agent::thread_mark;
 use crate::shell::first_line;
-use crate::state::ThreadRow;
+use crate::state::{ThreadKey, ThreadRow};
 use crate::theme::SagePalette;
 use crate::ui::unread_dot;
 
@@ -30,7 +33,10 @@ pub(super) const HOST_HEADER_PX: f32 = 34.0;
 #[derive(Default)]
 pub(super) struct ThreadTable {
     pub(super) threads: Vec<TableThread>,
+    pub(super) thread_pos: HashMap<ThreadKey, usize>,
     pub(super) items: Vec<Item>,
+    pub(super) row_keys: Vec<String>,
+    pub(super) duplicate_ids: HashSet<String>,
     pub(super) counts: [usize; ThreadFilter::EACH.len()],
     pub(super) projects: Vec<(ProjectFilter, SharedString)>,
     pub(super) hosts: Vec<(HostId, SharedString, bool)>,
@@ -38,6 +44,7 @@ pub(super) struct ThreadTable {
 
 pub(in crate::surface) struct TableThread {
     pub(in crate::surface) row: Arc<ThreadRow>,
+    pub(in crate::surface) offline_cached: bool,
     pub(in crate::surface) title: SharedString,
     pub(in crate::surface) spoken_title: SharedString,
     pub(in crate::surface) project: SharedString,
@@ -56,6 +63,7 @@ impl TableThread {
         let thread = &row.thread;
         let status = state.listed_thread_status(row);
         Self {
+            offline_cached: state.is_row_offline_cached(row),
             title: state.listed_title(thread).into(),
             spoken_title: state.spoken_title(row).into(),
             project: project_label(thread).to_owned().into(),
@@ -89,7 +97,7 @@ impl TableThread {
         } else if let Some(known) = result() {
             known
         } else if state
-            .thread_load_error(&self.row.thread.thread_id)
+            .thread_load_error_on_host(self.row.host_id, &self.row.thread.thread_id)
             .is_some()
         {
             "Could not load the latest update".into()
@@ -198,62 +206,16 @@ impl ThreadTable {
     pub(super) fn build(
         state: &WorkbenchState,
         listing: &Listing<'_>,
-        expanded: &HashSet<String>,
+        expanded: &HashSet<ThreadKey>,
     ) -> Self {
         let rows = state.thread_list().rows();
-        let mut host_ids = vec![HostId::Local];
-        for h in state.all_known_hosts() {
-            if !host_ids.contains(&h) {
-                host_ids.push(h);
-            }
-        }
-        for row in rows {
-            if !host_ids.contains(&row.host_id) {
-                host_ids.push(row.host_id);
-            }
-            for side in &row.side_chats {
-                if !host_ids.contains(&side.host_id) {
-                    host_ids.push(side.host_id);
-                }
-            }
-        }
-        let hosts: Vec<(HostId, SharedString, bool)> = host_ids
-            .into_iter()
-            .map(|h| {
-                (
-                    h,
-                    SharedString::from(state.host_display_name(&h)),
-                    state.is_host_connected(&h),
-                )
-            })
-            .collect();
-        let named: BTreeMap<_, _> = rows
-            .iter()
-            .map(|row| {
-                let thread = &row.thread;
-                let id = thread.project_name.is_some().then_some(&thread.project_id);
-                ((project_label(thread), id), row.host_id)
-            })
-            .collect();
+        let hosts = collect_hosts(state, rows);
+        let projects = collect_projects(state, rows);
+        let duplicate_ids = collect_duplicate_ids(rows);
         let mut table = Self {
-            projects: named
-                .iter()
-                .map(|(&(name, id), host)| {
-                    let Some(id) = id else {
-                        return (ProjectFilter::NoProject, name.to_owned().into());
-                    };
-                    let is_elsewhere = named.iter().any(|(&(other, other_id), other_host)| {
-                        other == name && other_id.is_some() && other_host != host
-                    });
-                    let label = if is_elsewhere {
-                        format!("{name} · {}", state.host_display_name(host))
-                    } else {
-                        name.to_owned()
-                    };
-                    (ProjectFilter::Project(id.clone()), label.into())
-                })
-                .collect(),
+            projects,
             hosts,
+            duplicate_ids,
             ..Self::default()
         };
         let query = listing.query;
@@ -314,6 +276,7 @@ impl ThreadTable {
                     .iter()
                     .find(|(h, _, _)| *h == host_id)
                     .is_none_or(|(_, _, c)| *c);
+                table.row_keys.push(format!("host:{host_id}"));
                 table.items.push(Item::HostHeader {
                     host_id,
                     label,
@@ -354,50 +317,6 @@ impl ThreadTable {
     }
 
     pub(super) fn key(&self, index: usize) -> &str {
-        match &self.items[index] {
-            Item::HostHeader { label, .. } => label.as_str(),
-            Item::Thread { thread, .. } => &self.threads[*thread].row.thread.thread_id,
-            Item::SideThread { thread, side, .. } => {
-                &self.threads[*thread].row.side_chats[*side].chat_id
-            }
-        }
+        self.key_of_index(index)
     }
-
-    pub(super) fn threads_in(&self, items: Range<usize>) -> Vec<Arc<ThreadRow>> {
-        let end = items.end.min(self.items.len());
-        let mut threads: Vec<usize> = self.items[items.start.min(end)..end]
-            .iter()
-            .filter_map(Item::thread_opt)
-            .collect();
-        threads.dedup();
-        threads
-            .into_iter()
-            .map(|thread| self.threads[thread].row.clone())
-            .collect()
-    }
-}
-
-fn push_thread_item(
-    table: &mut ThreadTable,
-    state: &WorkbenchState,
-    row: &Arc<ThreadRow>,
-    expanded: &HashSet<String>,
-) {
-    let index = table.threads.len();
-    let side_count = row.side_chats.len();
-    let show_sides = expanded.contains(&row.thread.thread_id) && side_count > 0;
-    table.items.push(Item::Thread {
-        thread: index,
-        expanded: show_sides,
-    });
-    if show_sides {
-        table
-            .items
-            .extend((0..side_count).map(|side| Item::SideThread {
-                thread: index,
-                side,
-                last: side + 1 == side_count,
-            }));
-    }
-    table.threads.push(TableThread::new(state, row));
 }

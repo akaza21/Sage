@@ -13,7 +13,8 @@ use super::selection_scope::SelectionScope;
 use super::user_bubble_body::count_user_bubble_find_matches;
 use crate::mermaid::{MarkdownSegment, answer_segments};
 
-const MAX_FIND_PARSE_CACHE: usize = 512;
+const MAX_FIND_PARSE_CACHE: usize = 64;
+const MAX_FIND_PARSE_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct FindMatch {
@@ -39,6 +40,7 @@ pub(super) fn register_chat_find_invalidator(slot_tag: &str, cx: &mut Context<Ch
 struct ParsedItem {
     revision: u64,
     last_pass: u64,
+    bytes: usize,
     segments: Vec<(usize, Entity<TextViewState>)>,
     _subscriptions: Vec<Subscription>,
 }
@@ -47,6 +49,7 @@ struct ParsedItem {
 #[derive(Default)]
 pub(super) struct UnmountedFindParseCache {
     items: HashMap<String, ParsedItem>,
+    total_bytes: usize,
     pass: u64,
 }
 
@@ -70,6 +73,7 @@ impl FindMatch {
 impl UnmountedFindParseCache {
     pub(super) fn clear(&mut self) {
         self.items.clear();
+        self.total_bytes = 0;
     }
 
     fn views(&mut self, item: &str, revision: u64) -> Option<&[(usize, Entity<TextViewState>)]> {
@@ -89,6 +93,7 @@ impl UnmountedFindParseCache {
         scope: SelectionScope,
         cx: &mut App,
     ) -> Vec<FindMatch> {
+        let item_bytes = item.text.len().saturating_mul(4);
         let segments = answer_segments(&item.text).into_iter().enumerate();
         let segments: Vec<_> = segments
             .filter_map(|(ix, segment)| match segment {
@@ -105,10 +110,15 @@ impl UnmountedFindParseCache {
                 (item.at).all(*ix, count_text_view_find_matches(view, needle, cx))
             })
             .collect();
-        if self.items.len() >= MAX_FIND_PARSE_CACHE {
+        if self.items.len() >= MAX_FIND_PARSE_CACHE
+            || self.total_bytes.saturating_add(item_bytes) > MAX_FIND_PARSE_BYTES
+        {
             self.items.retain(|_, item| item.last_pass == self.pass);
+            self.total_bytes = self.items.values().map(|v| v.bytes).sum();
         }
-        if self.items.len() < MAX_FIND_PARSE_CACHE {
+        if self.items.len() < MAX_FIND_PARSE_CACHE
+            && self.total_bytes.saturating_add(item_bytes) <= MAX_FIND_PARSE_BYTES
+        {
             let subscriptions = (segments.iter())
                 .map(|(_, view)| {
                     let mut last = view.read(cx).rendered_text();
@@ -124,10 +134,14 @@ impl UnmountedFindParseCache {
             let parsed = ParsedItem {
                 revision: item.revision,
                 last_pass: self.pass,
+                bytes: item_bytes,
                 segments,
                 _subscriptions: subscriptions,
             };
-            self.items.insert(item.id, parsed);
+            if let Some(old) = self.items.insert(item.id, parsed) {
+                self.total_bytes = self.total_bytes.saturating_sub(old.bytes);
+            }
+            self.total_bytes = self.total_bytes.saturating_add(item_bytes);
         }
         found
     }

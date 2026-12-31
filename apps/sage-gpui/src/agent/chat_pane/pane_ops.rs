@@ -5,9 +5,8 @@ use gpui::{Context, Window};
 use super::ChatPane;
 use super::approval::deny_and_send_alternative;
 use super::find_registry::RenderedFindRegistry;
-use super::pending_turn::chat_has_live_work;
 use super::scroll_owner::TranscriptScrollOwner;
-use crate::agent::{ChatSlot, EDITOR_CHAT_WIDTH, resolve_slot_chat_id};
+use crate::agent::{ChatSlot, EDITOR_CHAT_WIDTH};
 use crate::state::{PermissionTarget, WorkbenchState};
 
 pub(super) fn resolve_pane_harness_brand(
@@ -42,41 +41,6 @@ impl ChatPane {
         }
     }
 
-    pub(super) fn sync_shimmer_timer(&mut self, live: bool, cx: &mut Context<Self>) {
-        if live {
-            if self.shimmer_task.is_none() {
-                self.shimmer_task = Some(cx.spawn(async move |this, cx| {
-                    loop {
-                        super::pending_turn::next_shimmer_frame(cx).await;
-                        let keep = this
-                            .update(cx, |pane, cx| {
-                                let s = pane.state.read(cx);
-                                let on_screen = pane.slot.is_on_screen(s);
-                                let cid = resolve_slot_chat_id(s, pane.slot);
-                                let still_live = on_screen
-                                    && cid
-                                        .as_deref()
-                                        .and_then(|id| s.chat_pages.get(id))
-                                        .is_some_and(chat_has_live_work);
-                                if still_live {
-                                    cx.notify();
-                                } else {
-                                    pane.shimmer_task = None;
-                                }
-                                still_live
-                            })
-                            .unwrap_or(false);
-                        if !keep {
-                            break;
-                        }
-                    }
-                }));
-            }
-        } else {
-            self.shimmer_task = None;
-        }
-    }
-
     pub(super) fn clear_transient_state(&mut self, cx: &mut Context<Self>) {
         self.answering.missing_answer = None;
         self.thought_overrides.clear();
@@ -90,10 +54,13 @@ impl ChatPane {
         self.images = Default::default();
         self.artifact_card_cache = Default::default();
         self.earlier_turns.clear();
+        self.prep_cache.clear();
         self.find.forget_chat();
         self.last_live_turn_id = None;
         self.had_pending_send = false;
         self.resize_anchor = Default::default();
+        let scope = self.scope();
+        self.turn_window.release_scope(scope, cx);
         self.turn_window = Default::default();
         self.question_choices.clear();
         self.question_inputs.clear();
@@ -104,7 +71,7 @@ impl ChatPane {
         self.selection.clear();
         self.follow_bottom.reset();
         self.room_below = Default::default();
-        let scope = self.scope();
+        super::image_budget::release_image_scope(scope, None, cx);
         TranscriptScrollOwner::clear_scope(scope, cx);
         RenderedFindRegistry::clear_scope(scope, cx);
     }

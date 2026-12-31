@@ -3,88 +3,29 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{App, Context, Entity, RenderImage, WeakEntity, Window};
-use sage_acp_protocol::intent::PageCursor;
-use sage_acp_store::{TurnPageCursor, TurnProjection};
-use sage_core::artifacts::ArtifactAnnotation;
+use sage_acp_store::TurnProjection;
 use sage_domain::repository::FileChange;
+use sage_workbench_store::content_sha256_hex;
 
 use crate::agent::chat_pane::selectable_md::{SelectionCapture, SelectionScope};
 use crate::browser::SandboxSelection;
 use crate::editor::image_tab::drop_render_image;
 use crate::mermaid::export::export_raw_bytes;
 use crate::mermaid::viewers::{HtmlLivePreview, HtmlThumbKey};
-use crate::runtime::BackendRuntime;
 use crate::state::{PendingArtifactFocus, WorkbenchState};
 use crate::ui::copy_and_toast;
 
 use super::AgentRightPane;
 use super::artifact_annotations::ArtifactAnnotationsState;
-use super::artifact_catalog::{push_edited_file_artifacts, record_to_chat_artifact};
+use super::artifact_catalog::push_edited_file_artifacts;
+pub(crate) use super::artifact_catalog_cache::{
+    OlderArtifactScanArgs, load_db_artifact_summaries, scan_older_page_artifacts_streaming,
+};
 use super::artifact_comments::{sandbox_marks, sandbox_marks_key};
 use super::artifact_model::{
     ArtifactOrigin, suggest_artifact_path_for, workspace_file_has_preview,
 };
 use super::artifacts::{ChatArtifact, collect_artifacts_from_turns};
-
-pub(crate) fn scan_older_page_artifacts(
-    runtime: &BackendRuntime,
-    chat: (&str, &str),
-    mut cursor: Option<PageCursor>,
-    stop_cursor: Option<&PageCursor>,
-    repo_changes: &[FileChange],
-    max_pages: usize,
-    cap: usize,
-) -> (Vec<ChatArtifact>, Option<PageCursor>) {
-    let (project_id, chat_id) = chat;
-    let mut turns = Vec::new();
-    let mut pages = 0usize;
-    while let Some(next) = cursor.take()
-        && pages < max_pages
-    {
-        if stop_cursor.is_some_and(|stop| stop.as_str() == next.as_str()) {
-            cursor = Some(next);
-            break;
-        }
-        let Ok(page_cursor) = TurnPageCursor::new("cursor", next.as_str()) else {
-            break;
-        };
-        let Ok(page) = runtime.load_chat_page_with_cursor(project_id, chat_id, Some(page_cursor))
-        else {
-            break;
-        };
-        if page.turns.as_slice().is_empty() {
-            break;
-        }
-        turns.extend(page.turns.as_slice().iter().cloned());
-        cursor = page.next_cursor;
-        pages += 1;
-    }
-    (
-        extract_older_turn_artifacts(&turns, repo_changes, cap),
-        cursor,
-    )
-}
-
-pub(crate) fn load_db_artifacts_and_annotations(
-    runtime: &BackendRuntime,
-    project_id: &str,
-    chat_id: &str,
-) -> Option<(Vec<ChatArtifact>, Vec<ArtifactAnnotation>)> {
-    let summaries = runtime.list_chat_artifacts(project_id, chat_id).ok()?;
-    let mut artifacts = Vec::with_capacity(summaries.len());
-    let mut seen_ids = HashSet::with_capacity(summaries.len());
-    let mut annotations: Vec<ArtifactAnnotation> = Vec::new();
-    for summary in summaries {
-        if seen_ids.insert(summary.id.clone())
-            && let Ok(record) =
-                runtime.read_artifact_with_versions(project_id, chat_id, &summary.id, None)
-        {
-            artifacts.push(record_to_chat_artifact(&record));
-            annotations.extend(record.annotations);
-        }
-    }
-    Some((artifacts, annotations))
-}
 
 pub fn extract_older_turn_artifacts(
     turns: &[TurnProjection],
@@ -169,12 +110,22 @@ impl AgentRightPane {
             let Some(focus) = s.pending_focus_artifact.as_ref() else {
                 return;
             };
+            let source_sha = match focus {
+                PendingArtifactFocus::DiagramSource(source) if !source.trim().is_empty() => {
+                    Some(content_sha256_hex(source.trim().as_bytes()))
+                }
+                _ => None,
+            };
             let hit = artifacts.iter().find(|art| match focus {
                 PendingArtifactFocus::All => false,
                 PendingArtifactFocus::Id(id) => art.id == *id,
                 PendingArtifactFocus::DiagramSource(source) => {
                     let source = source.trim();
-                    !source.is_empty() && art.markdown.trim() == source
+                    !source.is_empty()
+                        && ((!art.markdown.is_empty() && art.markdown.trim() == source)
+                            || source_sha
+                                .as_deref()
+                                .is_some_and(|sha| art.content_sha256() == Some(sha)))
                 }
             });
             let shows_all = *focus == PendingArtifactFocus::All;

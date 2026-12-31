@@ -3,10 +3,11 @@
 mod connecting;
 #[path = "host_switching_tabs.rs"]
 mod tabs;
+mod teardown;
 
 pub use self::tabs::validate_desktop_external_url;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use gpui::Context;
 use sage_acp_store::OpenRequest;
@@ -16,6 +17,7 @@ use sage_host_protocol::rpc::{RemoteBrowserTabState, ResyncSnapshot};
 use sage_host_runtime::edited_files::EarlierWork;
 
 use super::remote_browser_mcp::RemoteBrowserLease;
+use super::threads::thread_rows;
 use super::{RightPaneLens, WorkbenchState};
 use crate::runtime::read_error;
 
@@ -49,6 +51,15 @@ impl WorkbenchState {
         self.hosts.workspaces.insert(outgoing_id, outgoing_snap);
 
         self.hosts.active_host_id = target;
+        self.hosts.cached_threads.set_active_host(target);
+        if let HostId::Remote(iid) = target
+            && self.hosts.cached_threads.is_evicted(&iid)
+        {
+            let restored = self.runtime.kept_remote_threads(iid);
+            self.hosts
+                .cached_threads
+                .insert(iid, thread_rows(iid, restored, &HashMap::new()));
+        }
         let mut incoming = self.hosts.workspaces.take(&target).unwrap_or_default();
         let dirty_pages = std::mem::take(&mut incoming.dirty_chat_pages);
         let rail_dirty = std::mem::replace(&mut incoming.rail_dirty, false);
@@ -346,5 +357,11 @@ impl WorkbenchState {
                 },
             );
         }
+    }
+
+    pub(super) fn needs_resync_on_reconnect(&self, iid: HostInstanceId) -> bool {
+        !self.bootstrap_loaded
+            || self.bootstrap_error.is_some()
+            || self.runtime.remote_host_needs_resync_after_connect(iid)
     }
 }
