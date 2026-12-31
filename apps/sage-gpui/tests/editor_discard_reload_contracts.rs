@@ -23,7 +23,8 @@ use sage_repo_state::RefreshReason;
 use sage_test_support::TestTempDir;
 use tokio::sync::broadcast::error::RecvError;
 
-use crate::editor_steps::{click, settle, wait_until};
+mod editor_steps;
+use editor_steps::{click, settle, wait_until};
 
 fn git(repo: &Path, args: &[&str]) {
     let out = Command::new("git")

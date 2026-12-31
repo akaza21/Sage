@@ -69,26 +69,20 @@ The Cargo target directory is your choice and is never tracked: set
 
 ### Faster local builds and tests
 
-Integration contract suites in `apps/sage-gpui/tests/contracts/` (35 suites)
-and `crates/sage-workbench-store/tests/contracts/` (12 suites) compile into a
-single test binary per crate (`--test contracts`), avoiding dozens of separate
-link steps. Run a single suite by module filter:
+Integration contract suites under `apps/sage-gpui/tests/contracts/` and
+`crates/sage-workbench-store/tests/contracts/` compile into a single test
+binary per crate (`--test contracts`), avoiding dozens of separate link steps.
+Run a single suite by module filter:
 
 ```sh
 cargo test -p sage-gpui --test contracts <suite>::
 cargo test -p sage-workbench-store --test contracts <suite>::
 ```
 
-In `apps/sage-gpui`, 17 suites with `harness = false` or process-global state
-(`ui_a11y_contracts`, `voice_idle_contracts`, `editor_lsp_contracts`,
-`autofill_vault_path_contract`, `antigravity_probe_contracts`,
-`artifact_surface_contracts`, `browser_annotation_zoom_contracts`,
-`browser_downloads_contracts`, `browser_e2e_contracts`,
-`diagram_fit_contracts`, `diagram_viewers_contracts`,
-`discovery_settings_contracts`, `editor_ergonomics_contracts`,
-`html_artifact_roundtrip_contracts`, `keyboard_shortcuts_contracts`,
-`m3_round4_contracts`, and `pinned_browser_ux_contracts`) remain standalone
-test binaries.
+A suite with `harness = false`, or one that reads or mutates process-wide state
+(such as shared Chromium, downloads, shortcuts, pending editor writes, proxy
+state, daemon headless mode, cache totals, UI font size, or `PATH`), gets its
+own file directly in `tests/` instead of `tests/contracts/`.
 
 To check module cycles only for crates touched since a base ref (including
 staged, unstaged, untracked, and renamed files) while keeping the default full

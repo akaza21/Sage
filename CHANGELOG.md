@@ -117,7 +117,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- Consolidated 35 `apps/sage-gpui` and 12 `crates/sage-workbench-store` integration test suites into single `contracts` test binaries per crate (`--test contracts <suite>::`) to avoid repeated link steps (keeping `harness = false` and process-global suites standalone), added opt-in `--changed-since <git-ref>` / `SAGE_CYCLES_CHANGED_BASE` incremental mode to `scripts/rust-module-cycles.mjs` reusing `scripts/touched-crates.mjs`, and documented optional local `lld-link` and `sccache` setup in `CONTRIBUTING.md`.
+- Consolidated pure `apps/sage-gpui` and `crates/sage-workbench-store` integration test suites into single `contracts` test binaries per crate (`--test contracts <suite>::`) to avoid repeated link steps (keeping `harness = false` and process-global suites standalone), added opt-in `--changed-since <git-ref>` / `SAGE_CYCLES_CHANGED_BASE` incremental mode to `scripts/rust-module-cycles.mjs` reusing `scripts/touched-crates.mjs`, and documented optional local `lld-link` and `sccache` setup in `CONTRIBUTING.md`.
 - Removed the artificial per-project and global terminal limits so you can open as many terminals as you need while tab strips scroll cleanly.
 - Rounded the hover highlight on Surface > Now thread rows with balanced padding and inset dividers in Dark and Light themes.
 - Faster chat updates and history loading: long chats reuse unchanged turns instead of rereading the whole chat on every update.

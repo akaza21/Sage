@@ -500,35 +500,29 @@ test("changedFiles + selectChangedLibCrates handle staged, unstaged, untracked, 
     ];
     const check = () => selectChangedLibCrates(changedFiles(repo, "main"), entries);
 
-    // Unstaged edit in a
     writeFileSync(path.join(repo, "crates/a/src/lib.rs"), "pub fn a() { let _ = 1; }\n");
-    assert.deepEqual(check().crates, ["a"]);
+    assert.deepEqual(check().crates, ["a"], "unstaged edit in a");
 
-    // Staged edit in b
     git("checkout", "--", "crates/a/src/lib.rs");
     writeFileSync(path.join(repo, "crates/b/src/lib.rs"), "pub fn b() { let _ = 1; }\n");
     git("add", "crates/b/src/lib.rs");
-    assert.deepEqual(check().crates, ["b"]);
+    assert.deepEqual(check().crates, ["b"], "staged edit in b");
 
-    // Untracked file in a
     git("reset", "--hard", "main");
     writeFileSync(path.join(repo, "crates/a/src/untracked.rs"), "pub fn u() {}\n");
-    assert.deepEqual(check().crates, ["a"]);
+    assert.deepEqual(check().crates, ["a"], "untracked file in a");
     rmSync(path.join(repo, "crates/a/src/untracked.rs"));
 
-    // Rename from a to b selects both crates
     git("mv", "crates/a/src/moved.rs", "crates/b/src/moved.rs");
-    assert.deepEqual(check().crates, ["a", "b"]);
+    assert.deepEqual(check().crates, ["a", "b"], "rename from a to b selects both crates");
     git("reset", "--hard", "main");
 
-    // Non-ASCII filename in a
     writeFileSync(path.join(repo, "crates/a/src/café.rs"), "pub fn c() {}\n");
-    assert.deepEqual(check().crates, ["a"]);
+    assert.deepEqual(check().crates, ["a"], "non-ASCII filename in a");
     rmSync(path.join(repo, "crates/a/src/café.rs"));
 
-    // Uncommitted rust-toolchain.toml triggers full scan
     writeFileSync(path.join(repo, "rust-toolchain.toml"), "[toolchain]\n");
-    assert.equal(check().mode, "full");
+    assert.equal(check().mode, "full", "uncommitted rust-toolchain.toml triggers full scan");
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }
