@@ -132,7 +132,11 @@ pub(super) fn render_artifacts(
     {
         pane.media_live = None;
     }
-    pane.sync_html_ui_owner(is_html && mode == ArtifactViewMode::Preview, &slot_key);
+    super::artifact_media_live::sync_html_ui_owner(
+        &mut pane.html_ui,
+        is_html && mode == ArtifactViewMode::Preview,
+        &slot_key,
+    );
     if !keeps_live_html {
         let html_target = (is_html
             && mode == ArtifactViewMode::Preview

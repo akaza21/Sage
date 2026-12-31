@@ -189,6 +189,11 @@ fn save_as(
         .find(|filter| lower.ends_with(&format!(".{}", filter.default_ext)))
         .unwrap_or(ALL_FILES_SAVE_FILTER);
     let (folder, owner) = (default_export_dir(&state, cx), extract_win32_hwnd(window));
+    let shown = if label == "export" {
+        name.clone()
+    } else {
+        label.to_owned()
+    };
     cx.spawn(async move |cx| {
         let Some(path) = prompt_save_path_with_filter(owner, folder, name, filter, cx).await else {
             return;
@@ -197,11 +202,6 @@ fn save_as(
             std::fs::write(&path, bytes()?).map_err(|error| format!("Write failed: {error}"))?;
             Ok::<_, String>(path)
         });
-        let shown = if label == "export" {
-            name.as_str()
-        } else {
-            label
-        };
         let (message, failed) = match written.await {
             Ok(path) => (format!("Exported {shown} to {}", path.display()), false),
             Err(error) => (format!("Could not export {shown}: {error}"), true),

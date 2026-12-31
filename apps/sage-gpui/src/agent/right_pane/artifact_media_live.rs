@@ -270,26 +270,31 @@ impl AgentRightPane {
         self.media_live = Some(MediaLiveSlot::Loading { key, _task: task });
         cx.notify();
     }
+}
 
-    pub(super) fn sync_html_ui_owner(&mut self, active: bool, owner: &HtmlSlotKey) {
-        if !active {
-            self.html_ui = HtmlTransientState::default();
-            return;
-        }
-        if self.html_ui.spatial_owner.as_ref() != Some(owner) {
-            self.html_ui.spatial_comment_mode = false;
-            self.html_ui.spatial_owner = Some(owner.clone());
-        }
-        if self
-            .html_ui
-            .pending_export
-            .as_ref()
-            .is_some_and(|e| &e.owner != owner)
-        {
-            self.html_ui.pending_export = None;
-        }
+pub(super) fn sync_html_ui_owner(
+    html_ui: &mut HtmlTransientState,
+    active: bool,
+    owner: &HtmlSlotKey,
+) {
+    if !active {
+        *html_ui = HtmlTransientState::default();
+        return;
     }
+    if html_ui.spatial_owner.as_ref() != Some(owner) {
+        html_ui.spatial_comment_mode = false;
+        html_ui.spatial_owner = Some(owner.clone());
+    }
+    if html_ui
+        .pending_export
+        .as_ref()
+        .is_some_and(|e| &e.owner != owner)
+    {
+        html_ui.pending_export = None;
+    }
+}
 
+impl AgentRightPane {
     pub(super) fn clear_html_transient_state(&mut self) {
         self.html_ui = HtmlTransientState::default();
     }
