@@ -10,6 +10,7 @@ mod draft_commands;
 mod install_state;
 mod model_options;
 mod persisted_binding;
+mod prewarm;
 mod published_releases;
 mod updates;
 mod version_details;
@@ -22,6 +23,7 @@ use sage_domain::harness::HarnessInstallState;
 
 pub use catalog_definition::is_below;
 pub use draft_commands::record_draft_commands;
+pub use prewarm::HarnessProbeFingerprint;
 pub use updates::{PublishedRelease, UpdateSource, published_releases, update_sources};
 
 pub const SIMULATOR_DEFAULT_MODEL_ID: &str = "sim-fast";
@@ -43,6 +45,7 @@ pub struct HarnessCatalog {
     pub(crate) discovered: DiscoveryState,
     pub(crate) published: PublishedReleases,
     pub(crate) rediscovery: Arc<std::sync::Mutex<()>>,
+    pub(crate) revision: Arc<std::sync::atomic::AtomicU64>,
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) presence_override: Option<bool>,
 }

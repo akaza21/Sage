@@ -16,6 +16,10 @@ pub struct IdleEngine {
     pub prepares: Option<SageTurnId>,
     pub process_gone: bool,
     pub runs_command: bool,
+    pub terminals_recovery_required: bool,
+    pub fail_shutdown: bool,
+    pub stop_all_calls: Option<Arc<std::sync::atomic::AtomicUsize>>,
+    pub shutdown_calls: Option<Arc<std::sync::atomic::AtomicUsize>>,
     pub tree: Option<TreeLease>,
 }
 
@@ -25,13 +29,29 @@ impl RuntimeEngine for IdleEngine {
     }
     fn begin_native_rpc(
         &mut self,
-        _: &sage_acp_core::NativeRpcIntent,
+        intent: &sage_acp_core::NativeRpcIntent,
         _: Instant,
         completion: NativeRpcCompletionSink,
     ) -> Result<(), HostError> {
+        if matches!(
+            intent.request,
+            sage_acp_core::NativeRpcRequest::BackgroundTerminals(
+                sage_acp_core::TerminalAction::StopAll
+            )
+        ) {
+            if let Some(counter) = &self.stop_all_calls {
+                counter.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+            }
+            self.runs_command = false;
+            completion.complete(Ok(NativeRpcReply::TerminalsStopped));
+            return Ok(());
+        }
         match &self.answering {
             Some(pending) => {
                 *pending.lock().unwrap() = Some(completion);
+            }
+            None if self.terminals_recovery_required => {
+                completion.complete(Err(HostError::RecoveryRequired));
             }
             None if self.runs_command => {
                 completion.complete(Ok(NativeRpcReply::BackgroundTerminals(vec![
@@ -93,6 +113,12 @@ impl RuntimeEngine for IdleEngine {
         Ok(())
     }
     fn shutdown(&mut self, _: Instant) -> Result<(), HostError> {
+        if let Some(counter) = &self.shutdown_calls {
+            counter.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        }
+        if self.fail_shutdown {
+            return Err(HostError::RecoveryRequired);
+        }
         if let Some(tree) = self.tree.take() {
             let _ = tree.zero_process_converged();
         }

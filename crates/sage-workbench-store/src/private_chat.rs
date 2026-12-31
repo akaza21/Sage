@@ -193,21 +193,12 @@ pub fn set_project(
     drop(storage);
     match result {
         Ok((target_id, moved)) => {
-            for chat_id in &moved {
-                if let Err(err) =
-                    database
-                        .artifacts()
-                        .move_chat(&current.project_id, &target_id, chat_id)
-                {
-                    tracing::warn!(
-                        source_project = %current.project_id,
-                        target_project = %target_id,
-                        chat_id = %chat_id,
-                        error = %err,
-                        "failed to move artifacts with chat"
-                    );
-                }
-            }
+            crate::chat::move_chat::move_sidecars(
+                database,
+                &current.project_id,
+                &target_id,
+                &moved,
+            );
             cleanup_empty(database);
             Ok(())
         }

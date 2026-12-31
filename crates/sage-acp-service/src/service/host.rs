@@ -40,28 +40,75 @@ pub trait AcpHost: Send + Sync + 'static {
     fn emit_browser_agent_control(&self, tab: &str);
 }
 
+pub(crate) enum InstalledMcpListener {
+    RevokeOnly(Arc<AtomicBool>),
+    Callback {
+        revoked: Arc<AtomicBool>,
+        on_stop: Arc<dyn Fn() + Send + Sync>,
+    },
+    Agents(crate::delegation::mcp_transport::AgentsMcpStopHandle),
+    Artifacts(crate::artifacts_mcp::ArtifactsMcpStopHandle),
+}
+
+impl InstalledMcpListener {
+    pub(crate) fn stop(&self) {
+        match self {
+            Self::RevokeOnly(revoked) => revoked.store(true, Ordering::SeqCst),
+            Self::Callback { revoked, on_stop } => {
+                revoked.store(true, Ordering::SeqCst);
+                on_stop();
+            }
+            Self::Agents(handle) => handle.stop(),
+            Self::Artifacts(handle) => handle.stop(),
+        }
+    }
+
+    pub(crate) fn wait_stopped(&self, timeout: std::time::Duration) -> bool {
+        match self {
+            Self::RevokeOnly(_) | Self::Callback { .. } => true,
+            Self::Agents(handle) => handle.wait_stopped(timeout),
+            Self::Artifacts(handle) => handle.wait_stopped(timeout),
+        }
+    }
+}
+
 pub struct McpListenerGuard {
-    revoked: Arc<AtomicBool>,
-    stop_handle: Option<crate::delegation::mcp_transport::AgentsMcpStopHandle>,
+    listener: Option<InstalledMcpListener>,
     committed: bool,
 }
 
 impl McpListenerGuard {
     pub fn new(revoked: Arc<AtomicBool>) -> Self {
         Self {
-            revoked,
-            stop_handle: None,
+            listener: Some(InstalledMcpListener::RevokeOnly(revoked)),
             committed: false,
         }
     }
 
-    pub(crate) fn with_stop_handle(
+    pub fn with_stop_callback(
         revoked: Arc<AtomicBool>,
+        on_stop: Arc<dyn Fn() + Send + Sync>,
+    ) -> Self {
+        Self {
+            listener: Some(InstalledMcpListener::Callback { revoked, on_stop }),
+            committed: false,
+        }
+    }
+
+    pub(crate) fn with_agents_handle(
         stop_handle: crate::delegation::mcp_transport::AgentsMcpStopHandle,
     ) -> Self {
         Self {
-            revoked,
-            stop_handle: Some(stop_handle),
+            listener: Some(InstalledMcpListener::Agents(stop_handle)),
+            committed: false,
+        }
+    }
+
+    pub(crate) fn with_artifacts_handle(
+        stop_handle: crate::artifacts_mcp::ArtifactsMcpStopHandle,
+    ) -> Self {
+        Self {
+            listener: Some(InstalledMcpListener::Artifacts(stop_handle)),
             committed: false,
         }
     }
@@ -70,21 +117,18 @@ impl McpListenerGuard {
         self.committed = true;
     }
 
-    pub(super) fn take_stop_handle(
-        &mut self,
-    ) -> Option<crate::delegation::mcp_transport::AgentsMcpStopHandle> {
+    pub(super) fn take_installed(&mut self) -> Option<InstalledMcpListener> {
         self.committed = true;
-        self.stop_handle.take()
+        self.listener.take()
     }
 }
 
 impl Drop for McpListenerGuard {
     fn drop(&mut self) {
-        if !self.committed {
-            self.revoked.store(true, Ordering::SeqCst);
-            if let Some(handle) = &self.stop_handle {
-                handle.stop();
-            }
+        if !self.committed
+            && let Some(listener) = self.listener.take()
+        {
+            listener.stop();
         }
     }
 }
@@ -173,17 +217,22 @@ impl AcpService {
         )?;
         let server = Arc::new(crate::artifacts_mcp::ArtifactsMcpServer::new(port));
         let stop = Arc::new(AtomicBool::new(false));
-        let stop_thread = Arc::clone(&stop);
+        let stop_handle = host.stop_handle(Arc::clone(&stop));
+        let serve_handle = stop_handle.clone();
         let db = self.database.clone();
         let live_owner = owner.clone();
-        let _ = std::thread::Builder::new()
+        if std::thread::Builder::new()
             .name("sage-artifacts-mcp-host".into())
             .spawn(move || {
-                host.serve(server, stop_thread, move || {
+                host.serve_with_handle(server, serve_handle, move || {
                     session_is_alive(&db, &live_owner)
                 });
-            });
-        Some(McpListenerGuard::new(stop))
+            })
+            .is_ok()
+        {
+            stop_handle.mark_spawned();
+        }
+        Some(McpListenerGuard::with_artifacts_handle(stop_handle))
     }
 
     pub fn try_attach_agents_mcp(
@@ -223,14 +272,18 @@ impl AcpService {
         let serve_handle = stop_handle.clone();
         let db = self.database.clone();
         let live_owner = owner.clone();
-        let _ = std::thread::Builder::new()
+        if std::thread::Builder::new()
             .name("sage-agents-mcp-host".into())
             .spawn(move || {
                 host.serve_with_handle(server, serve_handle, move || {
                     session_is_alive(&db, &live_owner)
                 });
-            });
-        Some(McpListenerGuard::with_stop_handle(stop, stop_handle))
+            })
+            .is_ok()
+        {
+            stop_handle.mark_spawned();
+        }
+        Some(McpListenerGuard::with_agents_handle(stop_handle))
     }
 
     #[cfg(any(test, debug_assertions, feature = "test-support"))]

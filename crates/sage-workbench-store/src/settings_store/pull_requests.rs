@@ -13,7 +13,7 @@ use sage_db::error::SqliteResultExt;
 use sage_db::query::Query;
 use serde::{Deserialize, Serialize};
 
-pub(super) use self::migrate::{backup_before_migrate, migrate};
+pub(super) use self::migrate::{backup_before_migrate, migrate, needs_upgrade};
 use super::SettingsStore;
 
 const MAX_LINKS_PER_CHAT: i64 = 64;

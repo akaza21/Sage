@@ -1,5 +1,6 @@
 pub(crate) mod create;
 mod rail;
+pub use rail::MAX_BOOTSTRAP_RAIL_ARCHIVED;
 pub(crate) use rail::{MAX_RAIL_CHATS, rail_chat_ids};
 use sage_db::query::Query;
 pub(crate) mod seed;
@@ -142,11 +143,12 @@ impl ProjectRegistryStore for Database {
     }
 
     fn project_count(&self) -> AppResult<i64> {
-        self.connection()
+        self.read_connection()
             .value("SELECT COUNT(*) FROM projects WHERE kind='user'", [])
     }
 
     fn project_list(&self) -> AppResult<Vec<ProjectListItem>> {
+        crate::thread_summaries::ensure_thread_summaries_synced(self)?;
         load_project_list(&self.read_connection())
     }
 

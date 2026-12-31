@@ -66,33 +66,54 @@ pub(crate) fn persist_layout_in(
         .filter(|(_, value)| !value.is_null())
         .map(|(name, value)| (name.to_owned(), value))
         .collect();
-        transaction.run(
-            "INSERT INTO workbench_tabs
-             (id, project_id, kind, title, position, pinned, dirty, status,
-              metadata_json, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)
-             ON CONFLICT(id) DO UPDATE SET
-               kind = excluded.kind,
-               title = excluded.title,
-               position = excluded.position,
-               pinned = excluded.pinned,
-               dirty = excluded.dirty,
-               status = excluded.status,
-               metadata_json = CASE WHEN json_extract(workbench_tabs.metadata_json,'$.parentChatId') IS NOT NULL THEN workbench_tabs.metadata_json ELSE excluded.metadata_json END,
-               updated_at = excluded.updated_at",
+        let metadata_json = Value::Object(metadata).to_string();
+        let updated = transaction.run(
+            "UPDATE workbench_tabs
+             SET kind = ?2,
+                 title = ?3,
+                 position = ?4,
+                 pinned = ?5,
+                 dirty = ?6,
+                 status = ?7,
+                 metadata_json = CASE
+                   WHEN json_extract(metadata_json, '$.parentChatId') IS NOT NULL
+                     THEN metadata_json
+                   ELSE ?8
+                 END,
+                 updated_at = ?9
+             WHERE id = ?1",
             params![
                 tab.id,
-                request.project_id,
                 tab.kind,
                 title,
                 tab.position,
                 i64::from(tab.pinned),
                 i64::from(tab.dirty),
                 tab.status,
-                Value::Object(metadata).to_string(),
+                metadata_json,
                 now
             ],
         )?;
+        if updated == 0 {
+            transaction.run(
+                "INSERT INTO workbench_tabs
+                 (id, project_id, kind, title, position, pinned, dirty, status,
+                  metadata_json, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)",
+                params![
+                    tab.id,
+                    request.project_id,
+                    tab.kind,
+                    title,
+                    tab.position,
+                    i64::from(tab.pinned),
+                    i64::from(tab.dirty),
+                    tab.status,
+                    metadata_json,
+                    now
+                ],
+            )?;
+        }
         if tab.kind == "chat" {
             attach_chat_tab_in(transaction, &request.project_id, &tab.id, now)?;
         } else {

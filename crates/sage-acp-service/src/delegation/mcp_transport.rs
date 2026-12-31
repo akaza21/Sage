@@ -5,7 +5,7 @@ use std::net::{Shutdown, TcpStream};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
-    mpsc::{self, RecvTimeoutError, TrySendError},
+    mpsc::{self, TrySendError},
 };
 use std::time::Duration;
 
@@ -20,7 +20,9 @@ use super::mcp::{AgentsMcpServer, AgentsOrchestrationPort};
 use super::supervisor_wait::WaitCancelToken;
 use super::{AGENTS_MCP_ADDR_ENV, AGENTS_MCP_TOKEN_ENV};
 use crate::mcp_rpc::rpc_error;
-use crate::mcp_tcp::{LoopbackMcpListener, authenticate_connection, read_bounded_line};
+use crate::mcp_tcp::{
+    LoopbackMcpListener, LoopbackMcpStopHandle, authenticate_connection, read_bounded_line,
+};
 
 pub(super) const MAX_LINE_BYTES: usize = 131_072 + 1024;
 const MAX_CONCURRENT_CONNECTIONS: usize = 8;
@@ -29,16 +31,21 @@ const MAX_QUEUED_WAITS: usize = 4;
 
 #[derive(Clone)]
 pub struct AgentsMcpStopHandle {
-    addr: String,
-    stop: Arc<AtomicBool>,
+    inner: LoopbackMcpStopHandle,
     disconnect: Arc<WaitCancelToken>,
 }
 
 impl AgentsMcpStopHandle {
     pub fn stop(&self) {
-        self.stop.store(true, Ordering::SeqCst);
-        self.disconnect.cancel();
-        let _ = TcpStream::connect(&self.addr);
+        self.inner.stop();
+    }
+
+    pub fn wait_stopped(&self, timeout: Duration) -> bool {
+        self.inner.wait_stopped(timeout)
+    }
+
+    pub(crate) fn mark_spawned(&self) {
+        self.inner.mark_spawned();
     }
 }
 
@@ -62,11 +69,12 @@ impl AgentsMcpTcpHost {
     }
 
     pub fn stop_handle(&self, stop: Arc<AtomicBool>) -> AgentsMcpStopHandle {
-        AgentsMcpStopHandle {
-            addr: self.listener.addr.clone(),
-            stop,
-            disconnect: Arc::new(WaitCancelToken::new()),
-        }
+        let disconnect = Arc::new(WaitCancelToken::new());
+        let cancel_disconnect = Arc::clone(&disconnect);
+        let inner = self
+            .listener
+            .stop_handle(stop, Some(Arc::new(move || cancel_disconnect.cancel())));
+        AgentsMcpStopHandle { inner, disconnect }
     }
 
     pub fn child_env(&self) -> Vec<(String, String)> {
@@ -80,13 +88,14 @@ impl AgentsMcpTcpHost {
         stop_handle: AgentsMcpStopHandle,
         is_alive: impl Fn() -> bool + Send + 'static,
     ) {
-        let stop = stop_handle.stop;
-        let disconnect = stop_handle.disconnect;
+        let stop = Arc::clone(stop_handle.inner.stop_flag());
+        let disconnect = Arc::clone(&stop_handle.disconnect);
         let digest = self.listener.token_digest;
-        self.listener.serve(
+        self.listener.serve_with_handle(
             "sage-agents-mcp-conn",
             MAX_CONCURRENT_CONNECTIONS,
-            || !stop.load(Ordering::Acquire) && is_alive(),
+            stop_handle.inner,
+            is_alive,
             |stream| {
                 let server = Arc::clone(&server);
                 let stop = Arc::clone(&stop);
@@ -242,10 +251,10 @@ fn handle_tcp_connection<P: AgentsOrchestrationPort>(
     let mut pending_waits: VecDeque<(Value, String)> = VecDeque::new();
     while !stop.load(Ordering::Acquire) {
         reap_and_advance_wait(&mut active_wait, &mut pending_waits, &server, &writer, &tx);
-        let frame = match rx.recv_timeout(Duration::from_millis(200)) {
+        let frame = match rx.recv() {
             Ok(ReaderEvent::Frame(frame)) => frame,
-            Ok(ReaderEvent::WaitFinished) | Err(RecvTimeoutError::Timeout) => continue,
-            Ok(ReaderEvent::Eof) | Err(RecvTimeoutError::Disconnected) => break,
+            Ok(ReaderEvent::WaitFinished) => continue,
+            Ok(ReaderEvent::Eof) | Err(_) => break,
         };
         if stop.load(Ordering::Acquire) {
             break;

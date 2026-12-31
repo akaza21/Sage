@@ -300,18 +300,19 @@ impl Lane<'_> {
                 &tree_control,
             );
         }
-        if let Some(guard) = prepared.browser_mcp_guard.as_mut() {
-            guard.commit();
-        }
-        if let Some(guard) = prepared.agents_mcp_guard.as_mut() {
-            if let Some(handle) = guard.take_stop_handle() {
-                self.runtime.install_agents_listener(handle);
+        for guard in [
+            prepared.browser_mcp_guard.as_mut(),
+            prepared.agents_mcp_guard.as_mut(),
+            prepared.artifacts_mcp_guard.as_mut(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if let Some(installed) = guard.take_installed() {
+                self.runtime.install_mcp_listener(installed);
             } else {
                 guard.commit();
             }
-        }
-        if let Some(guard) = prepared.artifacts_mcp_guard.as_mut() {
-            guard.commit();
         }
         Ok(())
     }

@@ -1,10 +1,8 @@
-use std::cmp::Reverse;
 use std::sync::MutexGuard;
 
 use rusqlite::{Connection, OptionalExtension, params};
 use sage_acp_core::sanitize_device_name;
 use sage_acp_protocol::access_mode::SessionAccessMode;
-use sage_acp_store::ListedThread;
 use sage_core::error::{AppError, AppResult};
 use sage_db::error::SqliteResultExt;
 use serde::Serialize;
@@ -17,8 +15,6 @@ pub use super::remote_hosts_types::{
     SharingPreferences,
 };
 use super::remote_hosts_types::{MAX_CONNECT_TIMEOUT_SECS, MAX_ROUTES_PER_HOST};
-
-const MAX_KEPT_THREADS: usize = 500;
 
 pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
     connection
@@ -69,7 +65,7 @@ fn access_mode_str(mode: SessionAccessMode) -> AppResult<&'static str> {
     }
 }
 
-fn validate_host_id(raw: &str) -> AppResult<String> {
+pub(super) fn validate_host_id(raw: &str) -> AppResult<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.len() > 128 || trimmed.chars().any(char::is_control) {
         return Err(invalid("invalid remote host id"));
@@ -314,39 +310,6 @@ impl SettingsStore {
             params![host_id, last_seen_ms, os_kind.map(RemoteHostOsKind::as_str), arch.map(RemoteHostArch::as_str), summary_json],
         ).db()?;
         Ok(())
-    }
-
-    pub fn save_remote_host_threads(
-        &self,
-        host_id: &str,
-        mut threads: Vec<ListedThread>,
-    ) -> AppResult<()> {
-        threads.sort_by_key(|thread| Reverse(thread.updated_at));
-        threads.truncate(MAX_KEPT_THREADS);
-        self.lock_conn()
-            .execute(
-                "INSERT INTO remote_host_threads (host_id, threads_json)
-                 SELECT host_id, ?2 FROM remote_hosts WHERE host_id = ?1
-                 ON CONFLICT(host_id) DO UPDATE SET threads_json = excluded.threads_json",
-                params![validate_host_id(host_id)?, to_json(&threads)?],
-            )
-            .db()?;
-        Ok(())
-    }
-
-    pub fn remote_host_threads(&self, host_id: &str) -> AppResult<Vec<ListedThread>> {
-        let json: Option<String> = self
-            .lock_conn()
-            .query_row(
-                "SELECT threads_json FROM remote_host_threads WHERE host_id = ?1",
-                [validate_host_id(host_id)?],
-                |row| row.get(0),
-            )
-            .optional()
-            .db()?;
-        json.map_or(Ok(Vec::new()), |json| {
-            serde_json::from_str(&json).map_err(|e| AppError::InvalidRequest(e.to_string()))
-        })
     }
 
     pub fn remote_hosts_preferences(&self) -> AppResult<RemoteHostsPreferences> {

@@ -107,9 +107,45 @@ fn many_archived_chats_take_one_more() {
         );
     }
     archive(&store, &open).unwrap();
-    let archived = &store.snapshot().projects[0].rail_archived;
-    assert_eq!(archived.len(), 65);
-    assert_eq!(archived[0].id, open, "the newest is first");
+    let snapshot = store.snapshot();
+    let rail_archived = &snapshot.projects[0].rail_archived;
+    assert_eq!(rail_archived.len(), crate::MAX_BOOTSTRAP_RAIL_ARCHIVED);
+    assert_eq!(rail_archived[0].id, open, "the newest is first");
+    assert_eq!(
+        snapshot.archived_chats.len(),
+        crate::MAX_BOOTSTRAP_ARCHIVED_CHATS
+    );
+    assert_eq!(snapshot.archived_chats[0].id, open);
+
+    let total = crate::count_thread_summaries(
+        &store.database,
+        sage_acp_store::ThreadSummaryScope::Archived,
+        Some(&store.id),
+    )
+    .unwrap();
+    assert_eq!(total, 65);
+    let mut cursor = None;
+    let mut all_ids = Vec::new();
+    loop {
+        let page = crate::page_thread_summaries(
+            &store.database,
+            &sage_acp_store::ThreadSummaryQuery {
+                scope: sage_acp_store::ThreadSummaryScope::Archived,
+                project_id: Some(store.id.clone()),
+                cursor,
+                limit: 25,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        all_ids.extend(page.rows.into_iter().map(|r| r.chat_id));
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(all_ids.len(), 65);
+    assert_eq!(all_ids[0], open);
 }
 
 #[test]

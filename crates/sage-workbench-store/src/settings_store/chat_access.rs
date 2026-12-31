@@ -277,6 +277,7 @@ impl SettingsStore {
         let transaction = connection.transaction().db()?;
         let changed = change(&transaction)?;
         transaction.commit().db()?;
+        self.record_write();
         Ok(changed)
     }
 }

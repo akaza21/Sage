@@ -1,18 +1,24 @@
-//! Background quota probing across all admitted curated harnesses.
+//! Background quota probing across all admitted curated harnesses (`#1436`).
 //!
 //! Uses `BindingRegistry` metadata (`KNOWN_HARNESS_SPECS` -> `BindingRecord::probe_usage_outcome`)
-//! without branching protocol behavior on harness names. Publishes each harness incrementally as
-//! its probe finishes so fast harnesses never stall behind slower ones.
+//! without branching protocol behavior on harness names. Caps concurrent background probes at
+//! `MAX_SPECULATIVE_PROBES` (2), shares in-flight probes via single-flight + short TTL freshness
+//! checks, and publishes each harness incrementally so fast harnesses never stall behind slower ones.
 
-use std::collections::HashSet;
-use std::sync::mpsc;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::{Mutex, mpsc};
+use std::time::Duration;
 
 use sage_acp_core::{KNOWN_HARNESS_SPECS, KnownHarnessSpec};
 use sage_acp_protocol::usage::UsageProbeOutcome;
 use sage_core::error::AppResult;
+use sage_core::sync::lock;
+use sage_db::provider_usage::ProviderUsageSummary;
 
 use super::AcpService;
-use sage_db::provider_usage::ProviderUsageSummary;
+use super::probe_gate::{
+    HarnessProbeKey, MAX_SPECULATIVE_PROBES, ProbeCoordinatorStats, ProbeKind, ProbePriority,
+};
 
 /// Why a provider quota probe was requested (`W4`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +50,24 @@ pub fn should_probe_harness_quota(
 }
 
 impl AcpService {
+    /// Configures the freshness window for `QuotaProbeTrigger::Background` probes.
+    pub fn set_quota_probe_freshness_ttl(&self, ttl: Duration) {
+        self.quota_probes.set_ttl(ttl);
+    }
+
+    /// Invalidates cached quota probe entries (for one harness or all harnesses), e.g. on sign-in.
+    pub fn invalidate_quota_probe_cache(&self, harness_id: Option<&str>) {
+        match harness_id {
+            Some(id) => self.quota_probes.invalidate_harness(id),
+            None => self.quota_probes.invalidate_all(),
+        }
+    }
+
+    /// Read-only probe coordinator stats for provider quota probes.
+    pub fn quota_probe_stats(&self) -> ProbeCoordinatorStats {
+        self.quota_probes.stats()
+    }
+
     /// Refreshes live session quotas and probes only the admitted harness bindings admitted by
     /// [`should_probe_harness_quota`] for `trigger` and current window focus state (`W4`).
     pub fn probe_provider_quotas_with_trigger(
@@ -51,7 +75,7 @@ impl AcpService {
         trigger: &QuotaProbeTrigger,
     ) -> AppResult<ProviderUsageSummary> {
         let app_focused = !sage_acp_core::visibility::is_window_minimized();
-        if !app_focused {
+        if !app_focused || self.quota_probes.is_stopped() {
             return self.provider_usage();
         }
         let live_bindings: HashSet<String> = self.refresh_live_quotas();
@@ -59,32 +83,78 @@ impl AcpService {
             self.notify_quota_changed();
         }
         let registry = self.binding_registry();
+        let persisted_ages = self.persisted_quota_updated_at();
+        let now_ms = sage_core::time::now_millis();
+        let freshness_ms = i64::try_from(self.quota_probes.ttl().as_millis()).unwrap_or(i64::MAX);
+        let is_background = matches!(trigger, QuotaProbeTrigger::Background);
 
         let targets: Vec<_> = KNOWN_HARNESS_SPECS
             .iter()
             .filter(|spec| should_probe_harness_quota(spec, trigger, app_focused))
-            .filter_map(|spec| registry.for_harness(spec.id))
-            .filter(|record| {
+            .filter_map(|spec| {
+                registry
+                    .for_harness(spec.id)
+                    .map(|record| (spec.id, record))
+            })
+            .filter(|(_, record)| {
                 record.admission_available() && !live_bindings.contains(record.binding_id())
+            })
+            .filter(|(_, record)| {
+                if !is_background || freshness_ms <= 0 {
+                    return true;
+                }
+                !persisted_ages
+                    .get(record.binding_id())
+                    .is_some_and(|updated_at| now_ms.saturating_sub(*updated_at) < freshness_ms)
             })
             .collect();
 
-        if !targets.is_empty() {
+        if !targets.is_empty() && !self.quota_probes.is_stopped() {
+            let priority = match trigger {
+                QuotaProbeTrigger::Background => ProbePriority::Speculative,
+                QuotaProbeTrigger::OnDemand { .. } | QuotaProbeTrigger::ManualRefresh => {
+                    ProbePriority::Interactive
+                }
+            };
+            let force_refresh = matches!(
+                trigger,
+                QuotaProbeTrigger::ManualRefresh | QuotaProbeTrigger::OnDemand { .. }
+            );
             let expected = targets.len();
+            let workers = expected.min(MAX_SPECULATIVE_PROBES);
+            let queue = Mutex::new(VecDeque::from(targets));
             let (tx, rx) = mpsc::sync_channel::<(&'static str, UsageProbeOutcome)>(expected.max(1));
             std::thread::scope(|scope| {
-                for record in targets {
+                for _ in 0..workers {
                     let tx = tx.clone();
-                    let binding_id = record.binding_id();
+                    let queue = &queue;
                     scope.spawn(move || {
-                        let _ = tx.send((binding_id, record.probe_usage_outcome()));
+                        while !self.quota_probes.is_stopped() {
+                            let next = lock(queue).pop_front();
+                            let Some((harness_id, record)) = next else {
+                                break;
+                            };
+                            let binding_id = record.binding_id();
+                            let scope_key = registry.probe_scope_for(harness_id);
+                            let key = HarnessProbeKey::new(harness_id, ProbeKind::Quota, scope_key);
+                            let outcome = self.quota_probes.run_or_join(
+                                key,
+                                priority,
+                                force_refresh,
+                                |outcome| !matches!(outcome, UsageProbeOutcome::TransientFailure),
+                                || record.probe_usage_outcome(),
+                            );
+                            if let Some(outcome) = outcome {
+                                let _ = tx.send((binding_id, outcome));
+                            }
+                        }
                     });
                 }
                 drop(tx);
-                for _ in 0..expected {
-                    let Ok((binding_id, outcome)) = rx.recv() else {
+                for (binding_id, outcome) in rx {
+                    if self.quota_probes.is_stopped() {
                         break;
-                    };
+                    }
                     match outcome {
                         UsageProbeOutcome::Limits(snapshot) => {
                             if self.record_probed_quota(binding_id, &snapshot) {
@@ -102,6 +172,21 @@ impl AcpService {
         }
 
         self.provider_usage()
+    }
+
+    fn persisted_quota_updated_at(&self) -> HashMap<String, i64> {
+        let now_ms = sage_core::time::now_millis();
+        self.database
+            .provider_usage()
+            .query_summary(now_ms)
+            .map(|summary| {
+                summary
+                    .quotas
+                    .into_iter()
+                    .map(|q| (q.harness_id, q.updated_at_ms))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// Reads any cached in-memory probed usage snapshots for harnesses not yet persisted in SQLite

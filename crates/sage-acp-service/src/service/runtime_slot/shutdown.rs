@@ -1,27 +1,38 @@
+use std::time::{Duration, Instant};
+
 use super::*;
+use crate::service::host::InstalledMcpListener;
 use sage_core::sync::lock;
 
+const MAX_SLOT_MCP_LISTENERS: usize = 8;
+
 impl RuntimeSlot {
-    pub(crate) fn install_agents_listener(
-        &self,
-        handle: crate::delegation::mcp_transport::AgentsMcpStopHandle,
-    ) {
-        let prev = lock(&self.agents_listener).replace(handle);
-        if let Some(old) = prev {
-            old.stop();
+    pub(crate) fn install_mcp_listener(&self, listener: InstalledMcpListener) {
+        let mut listeners = lock(&self.mcp_listeners);
+        if listeners.len() >= MAX_SLOT_MCP_LISTENERS
+            && let Some(evicted) = listeners.first()
+        {
+            evicted.stop();
+            listeners.remove(0);
         }
+        listeners.push(listener);
     }
 
-    pub(crate) fn stop_agents_listener(&self) {
-        let prev = lock(&self.agents_listener).take();
-        if let Some(old) = prev {
-            old.stop();
-        }
+    pub(crate) fn installed_mcp_listener_count(&self) -> usize {
+        lock(&self.mcp_listeners).len()
     }
 
-    pub(crate) fn begin_shutdown(&self) -> Option<Arc<RuntimeHost>> {
+    pub(crate) fn stop_mcp_listeners(&self) -> Vec<InstalledMcpListener> {
+        let listeners = std::mem::take(&mut *lock(&self.mcp_listeners));
+        for listener in &listeners {
+            listener.stop();
+        }
+        listeners
+    }
+
+    pub(crate) fn begin_shutdown(&self) -> (Option<Arc<RuntimeHost>>, Vec<InstalledMcpListener>) {
         let mut state = self.lock();
-        self.stop_agents_listener();
+        let listeners = self.stop_mcp_listeners();
         self.config.clear_all();
         self.goal.clear_all();
         self.commands.clear_all();
@@ -31,13 +42,13 @@ impl RuntimeSlot {
         let (owner, host) = match &*state {
             State::Empty => (None, None),
             State::Held { owner, phase } => (Some(owner.clone()), phase.host().cloned()),
-            State::Stopping { .. } | State::Stopped => return None,
+            State::Stopping { .. } | State::Stopped => return (None, listeners),
         };
         *state = State::Stopping {
             owner,
             host: host.clone(),
         };
-        host
+        (host, listeners)
     }
 
     pub(crate) fn shutdown_failed(&self) -> Result<(), RuntimeSlotError> {
@@ -66,7 +77,7 @@ impl RuntimeSlot {
     }
 
     pub(super) fn clear_channels(&self, owner: &RuntimeOwner) {
-        self.stop_agents_listener();
+        let _ = self.stop_mcp_listeners();
         self.config.clear(owner);
         self.clear_reports(owner);
         self.set_launched_full_access(false);
@@ -80,8 +91,21 @@ impl RuntimeSlot {
     }
 }
 
+pub(crate) fn drain_mcp_listeners(listeners: &[InstalledMcpListener], deadline: Instant) -> bool {
+    let mut all_drained = true;
+    for listener in listeners {
+        let remaining = deadline
+            .saturating_duration_since(Instant::now())
+            .min(Duration::from_millis(500));
+        if !listener.wait_stopped(remaining) {
+            all_drained = false;
+        }
+    }
+    all_drained
+}
+
 impl Drop for RuntimeSlot {
     fn drop(&mut self) {
-        self.stop_agents_listener();
+        let _ = self.stop_mcp_listeners();
     }
 }

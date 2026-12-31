@@ -6602,6 +6602,7 @@ dependencies = [
  "sage-images",
  "sage-process",
  "sage-project",
+ "sage-terminal",
  "sage-test-support",
  "sage-workbench-store",
  "sage-workspace",

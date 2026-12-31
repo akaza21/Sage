@@ -11,6 +11,6 @@ pub fn mark_read(
     settings: &SettingsStore,
     mark: &ChatReadMark,
 ) -> AppResult<ChatReadMarkWrite> {
-    let retained = rail_chat_ids(&database.connection())?;
+    let retained = rail_chat_ids(&database.read_connection())?;
     settings.mark_chat_read(mark, &retained)
 }

@@ -7,6 +7,7 @@ use sage_acp_runtime::RuntimeHost;
 mod access;
 mod recovery;
 mod shutdown;
+pub(crate) use shutdown::drain_mcp_listeners;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub(super) enum RuntimeSlotError {
@@ -87,8 +88,7 @@ pub(super) struct RuntimeSlot {
     pub usage: Arc<sage_acp_protocol::usage::UsageChannel>,
     pub harness_access: super::harness_access::HarnessAccessSlot,
     pub(super) launched_full_access: std::sync::atomic::AtomicBool,
-    pub(super) agents_listener:
-        Mutex<Option<crate::delegation::mcp_transport::AgentsMcpStopHandle>>,
+    pub(super) mcp_listeners: Mutex<Vec<super::host::InstalledMcpListener>>,
 }
 
 impl RuntimeSlot {
@@ -102,7 +102,7 @@ impl RuntimeSlot {
             usage: Arc::default(),
             harness_access: Default::default(),
             launched_full_access: std::sync::atomic::AtomicBool::new(false),
-            agents_listener: Mutex::new(None),
+            mcp_listeners: Mutex::new(Vec::new()),
         }
     }
 

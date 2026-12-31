@@ -7,7 +7,16 @@ use sage_acp_runtime::RuntimeHost;
 
 impl AcpService {
     pub fn install_runtime_for_test(&self, owner: RuntimeOwner, runtime: Arc<RuntimeHost>) {
-        self.lane_at(0)
+        self.install_runtime_on_lane_for_test(0, owner, runtime);
+    }
+
+    pub fn install_runtime_on_lane_for_test(
+        &self,
+        lane_index: usize,
+        owner: RuntimeOwner,
+        runtime: Arc<RuntimeHost>,
+    ) {
+        self.lane_at(lane_index)
             .runtime
             .claim(owner, runtime)
             .expect("empty test slot");
@@ -17,10 +26,39 @@ impl AcpService {
         &self,
         owner: RuntimeOwner,
     ) -> sage_acp_protocol::scheduler::TreeLease {
-        self.lane_at(0)
+        self.reserve_tree_on_lane_for_test(0, owner)
+    }
+
+    pub fn reserve_tree_on_lane_for_test(
+        &self,
+        lane_index: usize,
+        owner: RuntimeOwner,
+    ) -> sage_acp_protocol::scheduler::TreeLease {
+        self.idle_release.note_owner_activated(&owner);
+        self.lane_at(lane_index)
             .scheduler
             .reserve_tree(owner)
             .expect("reserve test lane tree")
+    }
+
+    pub fn install_agents_mcp_stop_on_lane_for_test(
+        &self,
+        lane_index: usize,
+        handle: crate::delegation::mcp_transport::AgentsMcpStopHandle,
+    ) {
+        self.lane_at(lane_index)
+            .runtime
+            .install_mcp_listener(super::host::InstalledMcpListener::Agents(handle));
+    }
+
+    pub fn install_artifacts_mcp_stop_on_lane_for_test(
+        &self,
+        lane_index: usize,
+        handle: crate::artifacts_mcp::ArtifactsMcpStopHandle,
+    ) {
+        self.lane_at(lane_index)
+            .runtime
+            .install_mcp_listener(super::host::InstalledMcpListener::Artifacts(handle));
     }
 
     pub fn holds_lane_for_test(&self, owner: &RuntimeOwner) -> bool {

@@ -1,4 +1,5 @@
 mod profile;
+mod scale;
 mod turn;
 
 use std::io::Write as _;
@@ -10,7 +11,8 @@ fn main() -> ExitCode {
     let result = match arguments.as_slice() {
         [command, folder] if command == "create" => profile::create(Path::new(folder)),
         [command, folder] if command == "ask" => profile::ask(Path::new(folder)),
-        _ => Err("usage: sample_profile <create|ask> <folder>".into()),
+        [command, rest @ ..] if command == "scale" => scale::parse_and_run(rest),
+        _ => Err("usage: sample_profile <create|ask|scale> <folder> [options]".into()),
     };
     match result {
         Ok(done) => {

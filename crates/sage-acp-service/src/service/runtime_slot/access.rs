@@ -31,6 +31,10 @@ impl RuntimeSlot {
         matches!(&*self.lock(), State::Empty)
     }
 
+    pub(crate) fn is_stopped(&self) -> bool {
+        matches!(&*self.lock(), State::Stopped)
+    }
+
     pub(crate) fn launched_full_access(&self) -> bool {
         self.launched_full_access
             .load(std::sync::atomic::Ordering::Acquire)

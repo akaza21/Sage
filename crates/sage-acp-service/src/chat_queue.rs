@@ -130,6 +130,22 @@ fn stored_prompts(
     Ok(chats.remove(chat_id).unwrap_or_default())
 }
 
+pub(crate) fn has_pending_queued_prompts(
+    database: &Database,
+    project_id: &str,
+    chat_id: &str,
+) -> bool {
+    match stored_prompts(database, project_id, chat_id) {
+        Ok(prompts) => prompts.iter().any(|prompt| {
+            matches!(
+                prompt.status,
+                QueuedPromptStatus::Queued | QueuedPromptStatus::Sending
+            )
+        }),
+        Err(_) => true,
+    }
+}
+
 fn write_chat_queued_prompts_locked(
     database: &Database,
     project_id: &str,

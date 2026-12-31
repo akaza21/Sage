@@ -1,10 +1,28 @@
+use std::collections::HashMap;
+
 use rusqlite::{Connection, params};
+use sage_acp_store::{
+    ThreadSummaryQuery, ThreadSummaryScope, ThreadSummarySort, page_thread_summaries_in,
+};
 use sage_core::error::{AppError, AppResult, refuse};
-use sage_core::limits::LIMITS;
 use sage_db::query::Query;
 use sage_domain::chat::ArchivedChatSummary;
 
+use crate::thread_summaries::{map_store_error, summary_row_to_archived};
+
 const MAX_CHAT_ID_BYTES: usize = 512;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ProjectChatCounts {
+    pub active_chats: u64,
+    pub archived_chats: u64,
+}
+
+impl ProjectChatCounts {
+    pub(crate) fn total(self) -> u64 {
+        self.active_chats.saturating_add(self.archived_chats)
+    }
+}
 
 pub fn validate_chat_identifier(label: &str, value: &str) -> AppResult<()> {
     if value.is_empty() || value.len() > MAX_CHAT_ID_BYTES || value.chars().any(char::is_control) {
@@ -13,32 +31,56 @@ pub fn validate_chat_identifier(label: &str, value: &str) -> AppResult<()> {
     Ok(())
 }
 
-pub(crate) fn archived_chats_in(
+pub(crate) fn archived_chats_page_in(
     connection: &Connection,
     project_id: &str,
+    limit: usize,
 ) -> AppResult<Vec<ArchivedChatSummary>> {
-    connection.rows(
-        "SELECT c.id,c.title,c.updated_at
-         FROM chats c
-         WHERE c.project_id=?1
-           AND c.id NOT IN (SELECT id FROM workbench_tabs
-            WHERE json_extract(metadata_json,'$.ephemeral')=1)
-           AND NOT EXISTS(
-             SELECT 1 FROM chat_tabs a
-             WHERE a.project_id=c.project_id AND a.chat_id=c.id
-           )
-         ORDER BY c.updated_at DESC,c.ordinal DESC
-         LIMIT ?2",
-        params![project_id, LIMITS.durable.chats_per_project as i64],
-        |row| {
-            Ok(ArchivedChatSummary {
-                id: row.get(0)?,
-                title: row.get(1)?,
-                other_chats: 0,
-                updated_at: row.get(2)?,
-            })
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
+    let page = page_thread_summaries_in(
+        connection,
+        &ThreadSummaryQuery {
+            scope: ThreadSummaryScope::Archived,
+            project_id: Some(project_id.to_owned()),
+            title_contains: None,
+            sort: ThreadSummarySort::UpdatedAt,
+            cursor: None,
+            limit,
         },
     )
+    .map_err(map_store_error)?;
+    Ok(page.rows.into_iter().map(summary_row_to_archived).collect())
+}
+
+pub(crate) fn chat_counts_by_project_in(
+    connection: &Connection,
+) -> AppResult<HashMap<String, ProjectChatCounts>> {
+    let rows = connection.rows(
+        "SELECT c.project_id,
+                SUM(CASE WHEN EXISTS(
+                  SELECT 1 FROM chat_tabs t
+                  WHERE t.project_id = c.project_id AND t.chat_id = c.id
+                ) THEN 1 ELSE 0 END),
+                SUM(CASE WHEN NOT EXISTS(
+                  SELECT 1 FROM chat_tabs t
+                  WHERE t.project_id = c.project_id AND t.chat_id = c.id
+                ) THEN 1 ELSE 0 END)
+         FROM chats c
+         GROUP BY c.project_id",
+        [],
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                ProjectChatCounts {
+                    active_chats: u64::try_from(row.get::<_, i64>(1)?.max(0)).unwrap_or(0),
+                    archived_chats: u64::try_from(row.get::<_, i64>(2)?.max(0)).unwrap_or(0),
+                },
+            ))
+        },
+    )?;
+    Ok(rows.into_iter().collect())
 }
 
 pub(crate) fn next_tab_position(connection: &Connection, project_id: &str) -> AppResult<i64> {

@@ -17,7 +17,7 @@ use crate::{
 use sage_db::database::Database;
 use sage_domain::chat::MoveChatRequest;
 
-const MAX_CHATS_PER_PROJECT: i64 = 512;
+const MAX_CHATS_PER_PROJECT: i64 = sage_core::limits::LIMITS.durable.chats_per_project as i64;
 
 mod legacy_welcome;
 mod session_move;
@@ -34,22 +34,50 @@ pub fn move_chat(database: &Database, request: &MoveChatRequest) -> AppResult<()
     }
     crate::private_chat::require_empty_source(database, &request.project_id)?;
     let moved = database.change(|transaction| move_chat_in(transaction, request))?;
-    for chat_id in &moved {
+    move_sidecars(
+        database,
+        &request.project_id,
+        &request.target_project_id,
+        &moved,
+    );
+    Ok(())
+}
+
+pub(crate) fn move_sidecars(
+    database: &Database,
+    source_project_id: &str,
+    target_project_id: &str,
+    moved_chats: &[String],
+) {
+    for chat_id in moved_chats {
         if let Err(err) =
             database
                 .artifacts()
-                .move_chat(&request.project_id, &request.target_project_id, chat_id)
+                .move_chat(source_project_id, target_project_id, chat_id)
         {
             tracing::warn!(
-                source_project = %request.project_id,
-                target_project = %request.target_project_id,
+                source_project = %source_project_id,
+                target_project = %target_project_id,
                 chat_id = %chat_id,
                 error = %err,
                 "failed to move artifacts with chat"
             );
         }
+        if let Err(err) =
+            database
+                .chat_search_index()
+                .move_chat(source_project_id, target_project_id, chat_id)
+        {
+            tracing::warn!(
+                source_project = %source_project_id,
+                target_project = %target_project_id,
+                chat_id = %chat_id,
+                error = %err,
+                "failed to move search index entries with chat"
+            );
+        }
     }
-    Ok(())
+    database.bump_items_change_epoch();
 }
 
 pub(crate) fn move_chat_in(
@@ -75,6 +103,7 @@ pub(crate) fn move_chat_in(
     }
     move_one_chat_in(transaction, request)?;
     moved.push(request.chat_id.clone());
+    let _ = sage_acp_store::sync_dirty_thread_summaries_in(transaction, 64);
     Ok(moved)
 }
 

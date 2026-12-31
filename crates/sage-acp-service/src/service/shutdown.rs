@@ -1,65 +1,136 @@
 use sage_core::sync::lock;
 use std::time::{Duration, Instant};
 
+use super::runtime_slot::drain_mcp_listeners;
 use super::*;
+
+/// Structured outcome of a bounded `AcpService` shutdown drain (`#1443`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AcpShutdownReport {
+    pub lanes_stopped: usize,
+    pub lanes_failed: usize,
+    pub mcp_listeners_stopped: usize,
+    pub mcp_listeners_drained: bool,
+    pub background_terminals_stopped: usize,
+    pub terminal_sessions_closed: bool,
+    pub probes_cancelled: bool,
+    pub journal_drained: bool,
+    pub elapsed_ms: u64,
+}
 
 impl AcpService {
     pub fn shutdown_blocking(&self) -> Result<(), sage_acp_runtime::HostError> {
+        self.shutdown_blocking_within(sage_acp_core::close_budget())
+            .map(|_| ())
+    }
+
+    /// Deterministically drains delegation, idle sweeps, probe pools, native background
+    /// terminals, live lanes, MCP TCP listeners/connections, attached terminal sessions,
+    /// projection notifier, journal, and shared hosts within `budget` without early-returning
+    /// and stranding downstream subsystems (`#1443`).
+    pub fn shutdown_blocking_within(
+        &self,
+        budget: Duration,
+    ) -> Result<AcpShutdownReport, sage_acp_runtime::HostError> {
+        let started = Instant::now();
+        let deadline = started + budget;
         self.delegation.shutdown();
         self.idle_release.stop();
-        let started = Instant::now();
-        let budget = sage_acp_core::close_budget();
-        self.close_agent_tabs_for_shutdown(started + budget);
+        self.quota_probes.shutdown();
+        self.registry.shutdown_probes();
+        *lock(&self.quota_changed) = None;
+
+        let background_terminals_stopped = self.stop_all_background_terminals();
+        self.close_agent_tabs_for_shutdown(deadline);
         self.clear_lane_channels();
+
         let mut failure = None;
         if let Err(error) = self
             .codex_discovery
-            .shutdown(budget.saturating_sub(started.elapsed()))
+            .shutdown(deadline.saturating_duration_since(Instant::now()))
         {
-            failure = Some(map_discovery_shutdown(error));
+            failure.get_or_insert(map_discovery_shutdown(error));
         }
         self.codex_auth.invalidate();
-        self.shutdown_codex_recovery(started + budget)?;
-        let mut runtime_failure = None;
-        let runtimes: Vec<_> = self
-            .lanes()
-            .filter_map(|lane| lane.runtime.begin_shutdown().map(|runtime| (lane, runtime)))
-            .collect();
+        if let Err(error) = self.shutdown_codex_recovery(deadline) {
+            failure.get_or_insert(error);
+        }
+
+        let mut stopped_listeners = Vec::new();
+        let mut runtimes = Vec::new();
+        for lane in self.lanes() {
+            let (runtime, listeners) = lane.runtime.begin_shutdown();
+            stopped_listeners.extend(listeners);
+            if let Some(runtime) = runtime {
+                runtimes.push((lane, runtime));
+            }
+        }
         let outcomes =
-            sage_acp_core::close_all(&runtimes, |(_, runtime)| runtime.shutdown(started + budget));
+            sage_acp_core::close_all(&runtimes, |(_, runtime)| runtime.shutdown(deadline));
+        let mut lanes_stopped = 0usize;
+        let mut lanes_failed = 0usize;
+        let mut runtime_failure = None;
         let mut slot_failure = None;
         for ((lane, _), outcome) in runtimes.iter().zip(outcomes) {
-            if let Err(error) = outcome {
-                if lane.runtime.shutdown_failed().is_err() {
-                    slot_failure = Some(sage_acp_runtime::HostError::RecoveryRequired);
+            match outcome {
+                Ok(()) => lanes_stopped += 1,
+                Err(error) => {
+                    lanes_failed += 1;
+                    if lane.runtime.shutdown_failed().is_err() {
+                        slot_failure = Some(sage_acp_runtime::HostError::RecoveryRequired);
+                    }
+                    runtime_failure.get_or_insert(error);
                 }
-                runtime_failure.get_or_insert(error);
             }
         }
         if let Some(error) = slot_failure.or(runtime_failure) {
-            return Err(error);
+            failure.get_or_insert(error);
         }
-        let remaining = (started + budget).saturating_duration_since(Instant::now());
+
+        let mcp_listeners_stopped = stopped_listeners.len();
+        let mcp_listeners_drained = drain_mcp_listeners(&stopped_listeners, deadline);
+        let terminal_sessions_closed = self.shutdown_terminal_port();
+
+        let remaining = deadline.saturating_duration_since(Instant::now());
         if let Err(error) = self.stop_notifier(remaining) {
             failure.get_or_insert(error);
         }
         self.journal.close_when_drained();
-        if let Err(error) =
-            self.wait_journal((started + budget).saturating_duration_since(Instant::now()))
-        {
-            self.journal.shutdown();
-            failure.get_or_insert(error);
+        let journal_drained =
+            match self.wait_journal(deadline.saturating_duration_since(Instant::now())) {
+                Ok(()) => true,
+                Err(error) => {
+                    self.journal.shutdown();
+                    failure.get_or_insert(error);
+                    false
+                }
+            };
+        let mut unfinished = 0usize;
+        for lane in self.lanes() {
+            if lane.runtime.finish_shutdown().is_err() && !lane.runtime.is_stopped() {
+                unfinished += 1;
+            }
         }
-        let unfinished = self
-            .lanes()
-            .filter(|lane| lane.runtime.finish_shutdown().is_err())
-            .count();
         if unfinished != 0 {
             failure.get_or_insert(sage_acp_runtime::HostError::RecoveryRequired);
         }
-        self.codex_shared_hosts
-            .shutdown_all(Instant::now() + sage_acp_core::close_budget());
-        failure.map_or(Ok(()), Err)
+        self.codex_shared_hosts.shutdown_all(deadline);
+
+        let report = AcpShutdownReport {
+            lanes_stopped,
+            lanes_failed,
+            mcp_listeners_stopped,
+            mcp_listeners_drained,
+            background_terminals_stopped,
+            terminal_sessions_closed,
+            probes_cancelled: true,
+            journal_drained,
+            elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        };
+        match failure {
+            Some(error) => Err(error),
+            None => Ok(report),
+        }
     }
 
     fn clear_lane_channels(&self) {
@@ -106,6 +177,11 @@ impl AcpService {
 impl Drop for AcpService {
     fn drop(&mut self) {
         self.delegation.shutdown();
+        self.idle_release.stop();
+        self.quota_probes.shutdown();
+        self.registry.shutdown_probes();
+        *lock(&self.quota_changed) = None;
+        let _ = self.stop_all_background_terminals();
         self.browser_attachments.retire_all();
         self.clear_lane_channels();
         let started = Instant::now();
@@ -126,15 +202,15 @@ impl Drop for AcpService {
             .shutdown(budget.saturating_sub(started.elapsed()));
         self.codex_auth.invalidate();
         let mut runtime_stopped = vec![true; self.lanes.len()];
-        let runtimes: Vec<_> = self
-            .lanes()
-            .enumerate()
-            .filter_map(|(index, lane)| {
-                lane.runtime
-                    .begin_shutdown()
-                    .map(|runtime| (index, lane, runtime))
-            })
-            .collect();
+        let mut stopped_listeners = Vec::new();
+        let mut runtimes = Vec::new();
+        for (index, lane) in self.lanes().enumerate() {
+            let (runtime, listeners) = lane.runtime.begin_shutdown();
+            stopped_listeners.extend(listeners);
+            if let Some(runtime) = runtime {
+                runtimes.push((index, lane, runtime));
+            }
+        }
         let outcomes = sage_acp_core::close_all(&runtimes, |(_, _, runtime)| {
             runtime.shutdown(started + budget)
         });
@@ -144,6 +220,8 @@ impl Drop for AcpService {
                 runtime_stopped[*index] = false;
             }
         }
+        let _ = drain_mcp_listeners(&stopped_listeners, started + budget);
+        let _ = self.shutdown_terminal_port();
         let _ = self.stop_notifier(budget.saturating_sub(started.elapsed()));
         self.journal.close_when_drained();
         if self

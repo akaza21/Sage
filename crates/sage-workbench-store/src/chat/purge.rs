@@ -23,8 +23,15 @@ const BY_SESSION: &str = "session_id IN (SELECT id FROM agent_sessions
 const BY_CHAT_SESSION: &str =
     "session_id IN (SELECT id FROM agent_sessions WHERE project_id=?1 AND chat_id=?2)";
 
-const CHAT_ROWS: [(&str, &str); 16] = [
+const BY_CHILD_TRANSCRIPT: &str = "native_child_thread_id IN (
+            SELECT native_child_thread_id FROM acp_child_thread_transcripts
+            WHERE project_id=?1 AND chat_id=?2)";
+
+const CHAT_ROWS: [(&str, &str); 19] = [
     ("acp_child_thread_states", BY_OWNER),
+    ("acp_child_thread_items", BY_CHILD_TRANSCRIPT),
+    ("acp_child_thread_turns", BY_CHILD_TRANSCRIPT),
+    ("acp_child_thread_meta", BY_CHILD_TRANSCRIPT),
     ("acp_child_thread_transcripts", BY_OWNER),
     ("acp_child_thread_bindings", BY_OWNER),
     ("acp_child_thread_owners", BY_OWNER),
@@ -65,15 +72,59 @@ const SESSION_AND_CHAT_ROWS: [(&str, &str); 9] = [
     ("chats", "project_id=?1 AND id=?2"),
 ];
 
+pub(crate) struct CommittedPurge {
+    pub(crate) deleted_chats: Vec<String>,
+    pub(crate) image_ids: Vec<String>,
+}
+
 pub(crate) fn purge_chats(
     database: &Database,
     project: &str,
     chats: &[&str],
     admit: impl Fn(&Connection) -> AppResult<()>,
 ) -> AppResult<()> {
+    let committed = purge_chats_in_db(database, project, chats, admit)?;
+    cleanup_purged_sidecars(database, project, &committed);
+    crate::private_chat::cleanup_empty(database);
+    Ok(())
+}
+
+pub(crate) fn plan_purge_targets(
+    connection: &Connection,
+    project: &str,
+    chats: &[&str],
+) -> AppResult<Vec<(String, Vec<String>)>> {
+    let mut targets = Vec::new();
+    for chat in chats {
+        let descendants: Vec<String> = connection.values(
+            "SELECT child_chat_id FROM delegated_subthreads
+             WHERE project_id=?1 AND (parent_chat_id=?2 OR root_chat_id=?2)
+             ORDER BY depth DESC, created_at DESC",
+            params![project, chat],
+        )?;
+        for target in descendants
+            .into_iter()
+            .chain(std::iter::once((*chat).to_owned()))
+        {
+            let image_ids: Vec<String> = connection.values(
+                "SELECT id FROM chat_image_artifacts WHERE project_id=?1 AND chat_id=?2",
+                params![project, target],
+            )?;
+            targets.push((target, image_ids));
+        }
+    }
+    Ok(targets)
+}
+
+pub(crate) fn purge_chats_in_db(
+    database: &Database,
+    project: &str,
+    chats: &[&str],
+    admit: impl Fn(&Connection) -> AppResult<()>,
+) -> AppResult<CommittedPurge> {
     admit(&database.connection())?;
     history_guards(&database.connection())?;
-    let (images, deleted_chats) = database.change(|transaction| {
+    let (image_ids, deleted_chats) = database.change(|transaction| {
         admit(transaction)?;
         transaction
             .pragma_update(None, "defer_foreign_keys", true)
@@ -109,26 +160,43 @@ pub(crate) fn purge_chats(
         for (_, sql) in guards {
             transaction.script(&sql)?;
         }
+        let _ = sage_acp_store::sync_dirty_thread_summaries_in(transaction, 64);
         AppResult::Ok((images, deleted_chats))
     })?;
+    database.bump_items_change_epoch();
+    Ok(CommittedPurge {
+        deleted_chats,
+        image_ids,
+    })
+}
 
-    remove_image_files(database, &images);
-    for chat in &deleted_chats {
+pub(crate) fn cleanup_purged_sidecars(
+    database: &Database,
+    project: &str,
+    committed: &CommittedPurge,
+) {
+    remove_image_files(database, &committed.image_ids);
+    for chat in &committed.deleted_chats {
         let _ = database.chat_search_index().delete_chat(project, chat);
-        if let Err(err) = database.artifacts().purge_chat(project, chat) {
+    }
+    if !committed.deleted_chats.is_empty() {
+        let pairs: Vec<(&str, &str)> = committed
+            .deleted_chats
+            .iter()
+            .map(|chat| (project, chat.as_str()))
+            .collect();
+        if let Err(err) = database.artifacts().purge_chats(&pairs) {
             tracing::warn!(
                 project_id = %project,
-                chat_id = %chat,
+                chat_count = pairs.len(),
                 error = %err,
-                "failed to purge artifacts for deleted chat"
+                "failed to purge artifacts for deleted chats"
             );
         }
     }
-    crate::private_chat::cleanup_empty(database);
-    Ok(())
 }
 
-fn remove_image_files(database: &Database, ids: &[String]) {
+pub(crate) fn remove_image_files(database: &Database, ids: &[String]) {
     let Ok(root) = database.image_artifact_root() else {
         return;
     };

@@ -31,8 +31,11 @@ impl HarnessCatalog {
 
     pub fn record_probed_commands(&self, settings: &SettingsStore, harness_id: &str) -> bool {
         self.registry
-            .for_harness(harness_id)
-            .and_then(|record| record.probed_commands())
+            .probe_commands(
+                harness_id,
+                sage_acp_service::ProbePriority::Speculative,
+                false,
+            )
             .is_some_and(|commands| record_draft_commands(settings, harness_id, None, &commands))
     }
 }
