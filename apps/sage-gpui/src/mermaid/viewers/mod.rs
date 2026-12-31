@@ -41,12 +41,11 @@ pub use html::{
     build_sandbox_csp, inject_sandbox_csp_with_options, inject_sandbox_csp_with_theme,
     render_html_preview, validate_html_artifact,
 };
-pub(crate) use html_media::load_media_blob_for_source;
 pub use html_media::{
     ALLOWED_AUDIO_MIMES, ALLOWED_VIDEO_MIMES, MAX_MEDIA_BLOB_BYTES, MAX_MEDIA_RANGE_SLICE_BYTES,
     MediaBlob, MediaRangeResponse, allowlisted_media_mime, build_media_player_html,
     extension_for_media_mime, is_data_url_prefix, is_playable_media_source,
-    load_media_blob_from_path, parse_byte_range,
+    load_media_blob_for_source, parse_byte_range,
 };
 pub use html_runtime_assets::{
     CHARTS_ASSET, PREACT_HTM_ASSET, RUNTIME_ASSETS, RuntimeAsset, SANDBOX_LIB_FILES,

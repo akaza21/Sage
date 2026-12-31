@@ -15,12 +15,13 @@ use sage_gpui::mermaid::viewers::html::{
 };
 use sage_gpui::mermaid::viewers::html_media::{
     MediaBlob, MediaRangeResponse, build_media_player_html, is_data_url_prefix,
-    load_media_blob_from_path, parse_byte_range,
+    load_media_blob_for_source, parse_byte_range,
 };
 use sage_gpui::mermaid::viewers::html_runtime_assets::{
     SANDBOX_LIB_FILES, offline_runtime_total_bytes, resolve_runtime_asset,
 };
 use sage_gpui::mermaid::viewers::is_playable_media_source;
+use sage_gpui::runtime::BackendRuntime;
 
 fn http_get(url: &str, headers: &[(&str, &str)]) -> (u16, String, Vec<u8>) {
     http_request("GET", url, headers)
@@ -151,14 +152,19 @@ fn guarded_bridge_validates_sage_and_sep1865_frames() {
         .chars()
         .map(|c| char::from_u32(0xE0000 + (c as u32)).unwrap())
         .collect();
-    let smuggled = format!("Looks good, thanks!\u{200b}\u{202e}{hidden}");
-    assert_eq!(strip_invisible_unicode(&smuggled), "Looks good, thanks!");
+    let smuggled = format!(
+        "\u{fe0f}Looks good, thanks!\u{200b}\u{202e}\u{034f}\u{3164}\u{ffa0}\u{e0100}\u{fe01} \u{fe0f}\u{2764}\u{fe0f}\u{fe0f}{hidden}"
+    );
+    assert_eq!(
+        strip_invisible_unicode(&smuggled),
+        "Looks good, thanks! \u{2764}\u{fe0f}"
+    );
     assert_eq!(
         parse_sandbox_bridge_message(
             &serde_json::json!({"type":"sage:stage-prompt","text": smuggled}).to_string()
         ),
         Ok(SandboxBridgeEvent::StagePrompt {
-            text: "Looks good, thanks!".into()
+            text: "Looks good, thanks! \u{2764}\u{fe0f}".into()
         })
     );
     assert_eq!(
@@ -347,15 +353,19 @@ fn published_wav_manifest_is_playable_and_serves_bytes() {
     assert!(!is_data_url_prefix("https://example.test/a.wav"));
     let wav = b"RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x40\x1f\x00\x00\x80\x3e\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00";
     let dir = std::env::temp_dir().join(format!("sage-wav-test-{}", std::process::id()));
-    let _ = std::fs::create_dir_all(&dir);
-    let wav_path = dir.join("clip.wav");
-    std::fs::write(&wav_path, wav).unwrap();
+    let repo = dir.join("repo");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::write(repo.join("clip.wav"), wav).unwrap();
+    let runtime = BackendRuntime::open_in(dir.join("profile")).unwrap();
+    let project = runtime.create_project(&repo).unwrap().project.unwrap();
+    let root_id = &project.roots[0].id;
     let manifest_json = format!(
-        r#"{{"sageMedia":1,"source":"workspace","rootId":"main","relativePath":"clip.wav","mime":"audio/wav","bytes":{}}}"#,
+        r#"{{"sageMedia":1,"source":"workspace","rootId":"{root_id}","relativePath":"clip.wav","mime":"audio/wav","bytes":{}}}"#,
         wav.len()
     );
     assert!(is_playable_media_source(&manifest_json));
-    let blob = load_media_blob_from_path(&wav_path, "audio/wav").unwrap();
+    let blob = load_media_blob_for_source(&runtime, &project.id, &manifest_json).unwrap();
     let _guard = SERVER_COUNT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let server = EphemeralHtmlServer::start_media(blob, "Published clip", true).unwrap();
     let media_url = server.media_url.clone().unwrap();
@@ -366,5 +376,6 @@ fn published_wav_manifest_is_playable_and_serves_bytes() {
     assert_eq!(status, 200);
     assert_eq!(body, wav);
     drop(server);
+    drop(runtime);
     let _ = std::fs::remove_dir_all(&dir);
 }

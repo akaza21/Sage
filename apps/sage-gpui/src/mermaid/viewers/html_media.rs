@@ -125,22 +125,7 @@ pub fn is_playable_media_source(source: &str) -> bool {
     is_data_url_prefix(trimmed)
 }
 
-pub fn load_media_blob_from_path(path: &std::path::Path, mime: &str) -> Result<MediaBlob, String> {
-    let mime = allowlisted_media_mime(mime)
-        .ok_or_else(|| "Unsupported media format for sandbox playback.".to_owned())?;
-    let meta =
-        std::fs::metadata(path).map_err(|_| "Media file is not available locally.".to_owned())?;
-    if meta.len() > MAX_MEDIA_BLOB_BYTES as u64 {
-        return Err(format!(
-            "Media file exceeds the {} MiB sandbox limit.",
-            MAX_MEDIA_BLOB_BYTES / (1024 * 1024)
-        ));
-    }
-    let bytes = std::fs::read(path).map_err(|e| format!("Failed to read media file: {e}"))?;
-    MediaBlob::new(Arc::from(bytes), mime)
-}
-
-pub(crate) fn load_media_blob_for_source(
+pub fn load_media_blob_for_source(
     rt: &crate::runtime::BackendRuntime,
     pid: &str,
     source: &str,
