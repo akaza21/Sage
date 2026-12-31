@@ -8,7 +8,7 @@ use gpui::{
     Styled as _, Window, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{Sizable as _, h_flex, v_flex};
+use gpui_component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_core::artifacts::ArtifactMediaManifest;
 use url::Url;
