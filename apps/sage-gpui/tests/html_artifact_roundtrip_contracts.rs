@@ -1,11 +1,14 @@
+mod artifact_pane;
+mod project_with_chat;
+
 use std::time::{Duration, Instant};
 
-use crate::artifact_pane::*;
-use crate::project_with_chat::ProjectWithChat;
+use artifact_pane::*;
 use gpui::{
     ClipboardItem, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext,
     VisualTestContext, point, px,
 };
+use project_with_chat::ProjectWithChat;
 use sage_core::artifacts::{ArtifactAnnotation, ArtifactKind};
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_gpui::browser::viewport_hygiene::{

@@ -1,11 +1,12 @@
-use crate::chat_turns;
+mod artifact_pane;
+mod chat_turns;
+mod project_with_chat;
 
 use std::fs;
 use std::sync::Arc;
 
-use crate::artifact_pane::*;
-use crate::chat_turns::{loaded, turn};
-use crate::project_with_chat::ProjectWithChat;
+use artifact_pane::*;
+use chat_turns::{loaded, turn};
 use gpui::{
     AppContext as _, Context, Entity, IntoElement, KeyUpEvent, Keystroke, Modifiers, MouseButton,
     ParentElement as _, Pixels, Point, Render, ScrollDelta, ScrollEvent, Styled as _,
@@ -13,6 +14,7 @@ use gpui::{
 };
 use gpui_component::text::TextViewState;
 use gpui_component::{Root, h_flex};
+use project_with_chat::ProjectWithChat;
 use sage_acp_core::UnsavedArtifact;
 use sage_acp_protocol::contract::{BoundedVec, SafeText, SageRootId};
 use sage_acp_protocol::intent::{SafeResourceLocation, SafeResourceRef};

@@ -1,27 +1,23 @@
-mod artifact_pane;
+#[path = "../browser_pane/mod.rs"]
 mod browser_pane;
+#[path = "../chat_turns/mod.rs"]
 mod chat_turns;
 mod editor_steps;
+#[path = "../project_with_chat/mod.rs"]
 mod project_with_chat;
 mod repeated_reads;
+#[cfg(not(target_os = "macos"))]
 #[path = "../voice_models/mod.rs"]
 mod voice_models;
 
 mod agent_program_contracts;
 mod annotation_voice_contracts;
-mod antigravity_probe_contracts;
 mod artifact_inline_card_contracts;
-mod artifact_surface_contracts;
 mod browser_annotation_zoom_contracts;
-mod browser_downloads_contracts;
-mod browser_e2e_contracts;
 mod chat_choices_contracts;
 mod chat_transcript_contracts;
 mod chat_typing_contracts;
 mod composer_cite_contracts;
-mod diagram_fit_contracts;
-mod diagram_viewers_contracts;
-mod discovery_settings_contracts;
 mod editor_discard_reload_contracts;
 mod editor_ergonomics_contracts;
 mod editor_folder_tabs_contracts;
@@ -29,7 +25,6 @@ mod editor_multitab_sleep_contracts;
 mod editor_terminal_contracts;
 mod file_chat_contracts;
 mod git_and_save_contracts;
-mod html_artifact_roundtrip_contracts;
 mod keyboard_shortcuts_contracts;
 mod long_chat_contracts;
 mod m2b_remote_hosts_contracts;

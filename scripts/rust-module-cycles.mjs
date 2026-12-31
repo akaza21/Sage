@@ -4,6 +4,8 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
+import { changedFiles } from "./touched-crates.mjs";
+
 const BASELINE_FILE = "scripts/rust-module-cycles-baseline.json";
 
 const LIB_TARGET_KINDS = new Set([
@@ -145,6 +147,7 @@ export function compareCycleBaseline(currentPairs, baselinePairs) {
 const FULL_SCAN_FILES = new Set([
   "Cargo.toml",
   "Cargo.lock",
+  "rust-toolchain.toml",
   "scripts/rust-module-cycles.mjs",
   BASELINE_FILE,
 ]);
@@ -158,6 +161,7 @@ function isFullScanTrigger(relativePath) {
 }
 
 export function parseChangedSince(argv, env = process.env) {
+  const requireTool = argv.includes("--require-tool");
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg.startsWith("--changed-since=")) {
@@ -173,6 +177,7 @@ export function parseChangedSince(argv, env = process.env) {
       return next;
     }
   }
+  if (requireTool) return undefined;
   const fromEnv = env.SAGE_CYCLES_CHANGED_BASE?.trim();
   return fromEnv ? fromEnv : undefined;
 }
@@ -382,24 +387,19 @@ async function readBaseline(rootDir) {
   return baseline;
 }
 
-function readChangedFiles(rootDir, baseRef) {
-  const stdout = execFileSync(
-    "git",
-    ["diff", "--name-only", `${baseRef}...HEAD`],
-    {
-      cwd: rootDir,
-      encoding: "utf8",
-      maxBuffer: 16 * 1024 * 1024,
-      stdio: ["ignore", "pipe", "pipe"],
-    },
-  );
-  return stdout.split(/\r?\n/u).filter(Boolean);
-}
-
 async function main(argv) {
   const rootDir = process.cwd();
   const args = new Set(argv);
   const changedSince = parseChangedSince(argv);
+  if (
+    args.has("--require-tool") &&
+    !changedSince &&
+    process.env.SAGE_CYCLES_CHANGED_BASE?.trim()
+  ) {
+    console.log(
+      "rust-module-cycles: ignoring SAGE_CYCLES_CHANGED_BASE because --require-tool enforces a full scan",
+    );
+  }
   if (changedSince && args.has("--update")) {
     console.error(
       "rust-module-cycles: --changed-since cannot be combined with --update.",
@@ -443,16 +443,16 @@ async function main(argv) {
   let partial = false;
 
   if (changedSince) {
-    let changedFiles = null;
+    let diffFiles = null;
     try {
-      changedFiles = readChangedFiles(rootDir, changedSince);
+      diffFiles = changedFiles(rootDir, changedSince);
     } catch {
       console.log(
         `rust-module-cycles: --changed-since ${changedSince} failed to diff; falling back to full scan`,
       );
     }
-    if (changedFiles !== null) {
-      const selection = selectChangedLibCrates(changedFiles, libCrateEntries);
+    if (diffFiles !== null) {
+      const selection = selectChangedLibCrates(diffFiles, libCrateEntries);
       if (selection.mode === "full") {
         console.log(
           `rust-module-cycles: --changed-since ${changedSince} fell back to full scan (${selection.reason})`,

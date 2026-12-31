@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
+
+import { changedFiles } from "./touched-crates.mjs";
 
 import {
   CYCLE_SCAN_TARGETS,
@@ -457,8 +463,75 @@ test("parseChangedSince reads CLI flags and SAGE_CYCLES_CHANGED_BASE and rejects
     parseChangedSince([], { SAGE_CYCLES_CHANGED_BASE: " origin/main " }),
     "origin/main",
   );
+  assert.equal(
+    parseChangedSince(["--require-tool"], {
+      SAGE_CYCLES_CHANGED_BASE: "origin/main",
+    }),
+    undefined,
+  );
   assert.throws(() => parseChangedSince(["--changed-since"], {}), /git ref/u);
   assert.throws(() => parseChangedSince(["--changed-since="], {}), /git ref/u);
+});
+
+test("changedFiles + selectChangedLibCrates handle staged, unstaged, untracked, renamed, and non-ASCII paths", () => {
+  const repo = mkdtempSync(path.join(os.tmpdir(), "sage-cycles-"));
+  const git = (...args) =>
+    execFileSync("git", args, {
+      cwd: repo,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  try {
+    git("init", "-b", "main");
+    git("config", "user.email", "test@example.com");
+    git("config", "user.name", "Test");
+    for (const dir of ["crates/a/src", "crates/b/src"]) {
+      mkdirSync(path.join(repo, dir), { recursive: true });
+    }
+    writeFileSync(path.join(repo, "crates/a/src/lib.rs"), "pub fn a() {}\n");
+    writeFileSync(path.join(repo, "crates/a/src/moved.rs"), "pub fn m() {}\n");
+    writeFileSync(path.join(repo, "crates/b/src/lib.rs"), "pub fn b() {}\n");
+    git("add", ".");
+    git("commit", "-m", "init");
+
+    const entries = [
+      { name: "a", dir: "crates/a" },
+      { name: "b", dir: "crates/b" },
+    ];
+    const check = () => selectChangedLibCrates(changedFiles(repo, "main"), entries);
+
+    // Unstaged edit in a
+    writeFileSync(path.join(repo, "crates/a/src/lib.rs"), "pub fn a() { let _ = 1; }\n");
+    assert.deepEqual(check().crates, ["a"]);
+
+    // Staged edit in b
+    git("checkout", "--", "crates/a/src/lib.rs");
+    writeFileSync(path.join(repo, "crates/b/src/lib.rs"), "pub fn b() { let _ = 1; }\n");
+    git("add", "crates/b/src/lib.rs");
+    assert.deepEqual(check().crates, ["b"]);
+
+    // Untracked file in a
+    git("reset", "--hard", "main");
+    writeFileSync(path.join(repo, "crates/a/src/untracked.rs"), "pub fn u() {}\n");
+    assert.deepEqual(check().crates, ["a"]);
+    rmSync(path.join(repo, "crates/a/src/untracked.rs"));
+
+    // Rename from a to b selects both crates
+    git("mv", "crates/a/src/moved.rs", "crates/b/src/moved.rs");
+    assert.deepEqual(check().crates, ["a", "b"]);
+    git("reset", "--hard", "main");
+
+    // Non-ASCII filename in a
+    writeFileSync(path.join(repo, "crates/a/src/café.rs"), "pub fn c() {}\n");
+    assert.deepEqual(check().crates, ["a"]);
+    rmSync(path.join(repo, "crates/a/src/café.rs"));
+
+    // Uncommitted rust-toolchain.toml triggers full scan
+    writeFileSync(path.join(repo, "rust-toolchain.toml"), "[toolchain]\n");
+    assert.equal(check().mode, "full");
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
 });
 
 test("selectChangedLibCrates selects only changed lib crates and fails closed on manifests or tooling", () => {
@@ -512,6 +585,7 @@ test("selectChangedLibCrates selects only changed lib crates and fails closed on
   for (const trigger of [
     "Cargo.toml",
     "Cargo.lock",
+    "rust-toolchain.toml",
     "apps/sage-gpui/Cargo.toml",
     "scripts/rust-module-cycles.mjs",
     "scripts/rust-module-cycles-baseline.json",

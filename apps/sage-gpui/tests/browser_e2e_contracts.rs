@@ -1,4 +1,4 @@
-use crate::browser_pane;
+mod browser_pane;
 
 use std::collections::{HashMap, HashSet};
 use std::io::{Read as _, Write as _};
@@ -10,8 +10,8 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
-use crate::browser_pane::*;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use browser_pane::*;
 use gpui::{
     AppContext as _, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px,
 };

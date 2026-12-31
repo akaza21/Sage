@@ -69,7 +69,7 @@ The Cargo target directory is your choice and is never tracked: set
 
 ### Faster local builds and tests
 
-Integration contract suites in `apps/sage-gpui/tests/contracts/` (48 suites)
+Integration contract suites in `apps/sage-gpui/tests/contracts/` (40 suites)
 and `crates/sage-workbench-store/tests/contracts/` (12 suites) compile into a
 single test binary per crate (`--test contracts`), avoiding dozens of separate
 link steps. Run a single suite by module filter:
@@ -79,21 +79,28 @@ cargo test -p sage-gpui --test contracts <suite>::
 cargo test -p sage-workbench-store --test contracts <suite>::
 ```
 
-In `apps/sage-gpui`, `ui_a11y_contracts`, `voice_idle_contracts`,
-`editor_lsp_contracts` (`harness = false`), and `autofill_vault_path_contract`
-(mutates process `PATH`) remain standalone test binaries.
+In `apps/sage-gpui`, suites with `harness = false` or process-global state
+(`ui_a11y_contracts`, `voice_idle_contracts`, `editor_lsp_contracts`,
+`autofill_vault_path_contract`, `antigravity_probe_contracts`,
+`artifact_surface_contracts`, `browser_downloads_contracts`,
+`browser_e2e_contracts`, `diagram_fit_contracts`, `diagram_viewers_contracts`,
+`discovery_settings_contracts`, and `html_artifact_roundtrip_contracts`) remain
+standalone test binaries.
 
-To check module cycles only for crates touched since a base ref while keeping
-the default full workspace scan unchanged for CI and release gates:
+To check module cycles only for crates touched since a base ref (including
+staged, unstaged, untracked, and renamed files) while keeping the default full
+workspace scan unchanged for CI and release gates:
 
 ```sh
 node scripts/rust-module-cycles.mjs --changed-since origin/main
 SAGE_CYCLES_CHANGED_BASE=origin/main node scripts/rust-module-cycles.mjs
 ```
 
-Changes to `Cargo.toml`, `Cargo.lock`, any member `Cargo.toml`,
-`scripts/rust-module-cycles.mjs`, or `scripts/rust-module-cycles-baseline.json`
-automatically fall back to the full workspace scan.
+Changes to `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, any member
+`Cargo.toml`, `scripts/rust-module-cycles.mjs`, or
+`scripts/rust-module-cycles-baseline.json` automatically fall back to the full
+workspace scan. Passing `--require-tool` ignores `SAGE_CYCLES_CHANGED_BASE` so
+enforcing CI lanes always scan the full workspace.
 
 `[profile.dev]` already enables `incremental = true` and
 `debug = "line-tables-only"`. For faster local links and rebuilds on your
@@ -103,10 +110,12 @@ in your untracked `.cargo/config.toml` or environment:
 - **Windows (`lld-link`):** install LLVM `lld-link`, then set
   `[target.x86_64-pc-windows-msvc]` `linker = "lld-link"`.
 - **Shared compilation cache (`sccache`):** install `sccache`, then set
-  `RUSTC_WRAPPER=sccache` (or `[build]` `rustc-wrapper = "sccache"`). Note
-  that Cargo incremental compilation is automatically disabled when `sccache`
-  is active; prefer `sccache` across multiple worktrees and `incremental = true`
-  inside a single long-lived checkout.
+  `RUSTC_WRAPPER=sccache` (or `[build]` `rustc-wrapper = "sccache"`). `sccache`
+  does not disable Cargo incremental compilation automatically; incremental
+  crates are skipped by default and `CARGO_INCREMENTAL=1` makes `sccache` exit
+  with an error. Set `CARGO_INCREMENTAL=0` whenever `sccache` is active (for
+  example across multiple worktrees), and keep `incremental = true` only when
+  `sccache` is not active.
 
 ## Pull requests
 
