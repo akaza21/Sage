@@ -53,7 +53,9 @@ async fn staged_and_unstaged_content_stay_separate() {
         write(path, "indexed\n");
     }
     git(&root, &["add", "."]);
-    crate::status(&workspace).await.unwrap();
+    crate::status::status_without_index_refresh(&workspace)
+        .await
+        .unwrap();
     write("edited.txt", "working\n");
     fs::remove_file(root.join("deleted.txt")).unwrap();
     let both = [("removed", "base"), ("added", "working")];

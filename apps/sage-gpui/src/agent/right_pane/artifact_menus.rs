@@ -3,15 +3,17 @@ use gpui::{
     Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Icon, IconName};
+use gpui_component::{Icon, IconName, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::popover::{closing, popover_menu_row_shell, popover_surface, render_anchored_popover};
 use crate::theme::{SagePalette, ui_px};
-use crate::ui::{MenuRow, toast, words};
+use crate::ui::{Labeled as _, MenuRow, words};
 
 use super::AgentRightPane;
-use super::artifact_model::{ArtifactMenuKind, extract_markdown_headings, is_media};
+use super::artifact_model::{
+    ArtifactMenuKind, ArtifactViewMode, extract_markdown_headings, is_media,
+};
 use super::artifact_toolbar::{ArtifactHeader, HeaderTier, artifact_pane_width, header_tier};
 use super::artifacts::ChatArtifact;
 
@@ -201,8 +203,15 @@ fn render_versions_menu(
     });
     menu_card("rp-art-versions-menu", 180.0, p)
         .max_w(max_w)
-        .overflow_y_scrollbar()
-        .children(rows)
+        .child(
+            v_flex()
+                .id("rp-art-versions-list")
+                .w_full()
+                .max_h(px(272.0))
+                .gap(px(2.0))
+                .overflow_y_scrollbar()
+                .children(rows),
+        )
         .into_any_element()
 }
 
@@ -216,15 +225,18 @@ fn render_toc_menu(
     let rows = headings.iter().enumerate().map(|(idx, heading)| {
         let indent = f32::from(heading.level.saturating_sub(1)) * 10.0;
         let line = format!("L{}", heading.line);
-        let found = format!("Section {line}: {}", heading.text);
+        let target_line = heading.line;
         popover_menu_row_shell(("rp-art-toc-item", idx), p)
+            .debug_selector(move || format!("rp-art-toc-item-{idx}"))
+            .labeled(heading.text.clone())
             .h_auto()
             .w_full()
             .pl(px(8.0 + indent))
             .py(px(4.0))
             .on_click(cx.listener(move |t, _, _, cx| {
                 t.artifact_editor.open_menu = None;
-                toast(&t.state, found.clone(), false, cx);
+                t.artifact_editor.mode = ArtifactViewMode::Preview;
+                t.reading.jump_to_heading(target_line);
                 cx.notify();
             }))
             .child(
@@ -246,14 +258,21 @@ fn render_toc_menu(
         .child("No Markdown headings in this artifact.");
     menu_card("rp-art-toc-menu", 248.0, p)
         .max_w(max_w)
-        .overflow_y_scrollbar()
         .child(
             words(10.5, p.text_muted, "Outline")
                 .px(px(8.0))
                 .py(px(4.0))
                 .font_weight(FontWeight::SEMIBOLD),
         )
-        .children(rows)
-        .when(headings.is_empty(), |card| card.child(empty))
+        .child(
+            v_flex()
+                .id("rp-art-toc-list")
+                .w_full()
+                .max_h(px(248.0))
+                .gap(px(2.0))
+                .overflow_y_scrollbar()
+                .children(rows)
+                .when(headings.is_empty(), |list| list.child(empty)),
+        )
         .into_any_element()
 }

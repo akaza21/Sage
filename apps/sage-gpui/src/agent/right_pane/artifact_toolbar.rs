@@ -38,7 +38,7 @@ impl ArtifactHeader {
     ) -> Self {
         let draft = pane.artifact_editor.draft_for(chat_id, &sel.id);
         let is_dirty = draft.is_some_and(|d| d.is_dirty());
-        let comments = pane.open_comments_on(chat_id, &sel.id);
+        let comments = pane.open_comments_on(&sel.id);
         let version = version.max(1);
         let has_versions = sel.version_count.max(version) > 1;
         Self {

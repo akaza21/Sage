@@ -104,7 +104,7 @@ fn is_extra_default_ignorable(c: char) -> bool {
     matches!(c, '\u{034f}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}')
         || matches!(
             c,
-            '\u{180b}'..='\u{180d}' | '\u{180f}' | '\u{3164}' | '\u{ffa0}'
+            '\u{180b}'..='\u{180d}' | '\u{180f}' | '\u{2065}' | '\u{3164}' | '\u{ffa0}'
         )
         || matches!(c, '\u{fe00}'..='\u{fe0e}' | '\u{fff0}'..='\u{fff8}' | '\u{e0000}'..='\u{e0fff}')
 }

@@ -9,7 +9,7 @@ use std::{
 use sage_core::error::{AppError, AppResult, GitCredentialHelperFailure};
 use tokio::{process::Command, time::timeout};
 
-use crate::budget;
+use crate::{budget, status_cache::INDEX_REFRESH};
 
 mod cancellation;
 #[cfg(any(test, feature = "test-support"))]
@@ -251,7 +251,7 @@ fn configured_command(
     is_clone: bool,
 ) -> Command {
     let mut command = Command::new(git_program());
-    if args.first() != Some(&"update-index") {
+    if args != INDEX_REFRESH {
         command.arg("--no-optional-locks");
     }
     if !args

@@ -71,6 +71,15 @@ impl LocalHostEngine {
             .list_artifacts(project_id, chat_id)
     }
 
+    pub fn search_artifacts(&self, query: &str, limit: usize) -> AppResult<Vec<ArtifactSummary>> {
+        let db = self.database();
+        let listed = sage_workbench_store::listed_chat_keys(db)?;
+        db.artifacts()
+            .search_artifacts_filtered(query, limit, |p, c| {
+                listed.contains(&(p.to_owned(), c.to_owned()))
+            })
+    }
+
     pub fn read_artifact_blob(
         &self,
         sha256: &str,
@@ -208,6 +217,20 @@ impl LocalHostEngine {
             } => {
                 let items = self
                     .list_chat_artifacts(&project_id, &chat_id)
+                    .map_err(map_app_error)?;
+                let items_json = items
+                    .iter()
+                    .map(|item| {
+                        serde_json::to_value(item).map_err(|err| HostRpcError::InvalidRequest {
+                            message: err.to_string(),
+                        })
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(ArtifactOpResponse::List { items_json })
+            }
+            ArtifactOpRequest::Search { query, limit } => {
+                let items = self
+                    .search_artifacts(&query, limit)
                     .map_err(map_app_error)?;
                 let items_json = items
                     .iter()

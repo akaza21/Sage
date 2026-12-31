@@ -153,17 +153,14 @@ pub fn sort_and_filter_rows(table: &CsvTable, filter: &str, sort: Option<CsvSort
 }
 
 pub(crate) fn compare_cells(a: &str, b: &str) -> Ordering {
-    let (a, b) = (a.trim().to_ascii_lowercase(), b.trim().to_ascii_lowercase());
-    match (number_in(&a), number_in(&b)) {
+    let (at, bt) = (a.trim(), b.trim());
+    match (
+        crate::widgets::state::parse_cell_num(at),
+        crate::widgets::state::parse_cell_num(bt),
+    ) {
         (Some(a), Some(b)) => a.total_cmp(&b),
-        (Some(_), None) if !b.is_empty() => Ordering::Less,
-        (None, Some(_)) if !a.is_empty() => Ordering::Greater,
-        _ => a.cmp(&b),
+        (Some(_), None) if !bt.is_empty() => Ordering::Less,
+        (None, Some(_)) if !at.is_empty() => Ordering::Greater,
+        _ => at.to_ascii_lowercase().cmp(&bt.to_ascii_lowercase()),
     }
-}
-
-fn number_in(cell: &str) -> Option<f64> {
-    let number = cell.trim_start_matches(['$', '€', '£', '+']);
-    let number = number.trim_end_matches('%').replace(',', "").parse();
-    number.ok().filter(|number: &f64| number.is_finite())
 }

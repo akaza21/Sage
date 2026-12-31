@@ -1,7 +1,7 @@
 use gpui::{AnyElement, FontWeight, SharedString, div, prelude::*, px, relative};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Sizable as _, h_flex, v_flex};
-use sage_core::widget_spec::{ActionVariant, ChecklistItem, TextStyle, WidgetTone};
+use sage_core::widget_spec::{ActionVariant, ChecklistItem, KpiCompute, TextStyle, WidgetTone};
 
 use super::nodes::Painter;
 use super::state::write_prompt_to_composer;
@@ -15,9 +15,18 @@ impl Painter<'_> {
         value: &str,
         delta: Option<&str>,
         tone: WidgetTone,
+        compute: Option<&KpiCompute>,
+        path: &str,
     ) -> AnyElement {
         let p = self.p;
-        let value = words(20.0, p.text_primary, value.to_owned()).font_weight(FontWeight::BOLD);
+        let shown = compute.map_or_else(
+            || value.to_owned(),
+            |c| self.local.read(self.cx).eval_kpi(c),
+        );
+        let sel = format!("widget-kpi-{path}");
+        let val_el = words(20.0, p.text_primary, shown)
+            .debug_selector(move || sel)
+            .font_weight(FontWeight::BOLD);
         self.panel()
             .p(px(10.0))
             .gap(px(4.0))
@@ -30,7 +39,7 @@ impl Painter<'_> {
                     .items_baseline()
                     .justify_between()
                     .gap(px(6.0))
-                    .child(value)
+                    .child(val_el)
                     .children(delta.map(|delta| {
                         words(10.5, self.tone_color(tone), delta.to_owned())
                             .px(px(6.0))

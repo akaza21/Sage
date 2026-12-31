@@ -182,12 +182,14 @@ pub(super) fn render_html_spatial_overlay(
                     let anchor_label =
                         format_spatial_anchor(u64::from(active_version.max(1)), doc_x, doc_y);
                     let quote = format!("Canvas point ({doc_x:.0}px, {doc_y:.0}px)");
+                    let pos =
+                        crate::agent::chat_pane::annotations::point_in_pane(ev.position, bounds);
                     this.html_ui.spatial_comment_mode = false;
-                    this.open_canvas_pin_comment(
+                    this.open_comment_composer(
                         &art_for_click,
                         active_version,
-                        (anchor_label, quote),
-                        ev.position,
+                        (quote, anchor_label.clone(), anchor_label, pos),
+                        None,
                         window,
                         cx,
                     );

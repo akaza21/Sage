@@ -93,34 +93,23 @@ impl TerminalDock {
     }
 
     pub(crate) fn auto_start_session(&mut self, focus_after: bool, cx: &mut Context<Self>) {
+        const MAX_AUTO_STARTED_TERMINALS: usize = 8;
         let scope_key = self.project_authority.active_scope_key();
-        if !self.auto_started_projects.insert(scope_key.clone())
+        if self.auto_started_projects.contains(&scope_key)
             || self
                 .registry
                 .project_count_for_host(scope_key.host_id, &scope_key.value)
                 > 0
+            || self.registry.total_count() >= MAX_AUTO_STARTED_TERMINALS
         {
             return;
         }
-        match self.make_room() {
-            Ok(()) => self.spawn_session(None, focus_after, cx),
-            Err(limit) => self.refuse(limit, false),
-        }
+        self.auto_started_projects.insert(scope_key);
+        self.spawn_session(None, focus_after, cx);
     }
 
     pub(crate) fn open_tab(&mut self, cx: &mut Context<Self>) {
-        let host_id = self.active_host_id();
-        let count = self
-            .registry
-            .project_count_for_host(host_id, &self.active_project_key());
-        match self.make_room() {
-            Ok(()) => self.spawn_session(None, true, cx),
-            Err(limit) if count == 0 => self.refuse(limit, true),
-            Err(limit) => {
-                self.pending_focus = true;
-                self.say_limit_once(limit, cx);
-            }
-        }
+        self.spawn_session(None, true, cx);
         cx.notify();
     }
 

@@ -2,9 +2,6 @@ use std::fmt;
 
 use sage_acp_protocol::contract::{ProjectGeneration, SageChatId, SageProjectId};
 
-pub const MAX_PER_CHAT: usize = 4;
-pub const MAX_PER_PROJECT: usize = 16;
-pub const MAX_GLOBAL: usize = 16;
 pub const OUTPUT_BYTES: usize = 1_048_576;
 pub const OUTPUT_LINES: usize = 65_536;
 pub const INPUT_BYTES: usize = 4_096;

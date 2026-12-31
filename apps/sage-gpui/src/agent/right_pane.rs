@@ -1,5 +1,6 @@
 //! Agent Mode right pane (`Files & preview`): `R01–R07`, `R12`.
 
+mod artifact_annotation_targets;
 mod artifact_annotations;
 mod artifact_body;
 pub(super) mod artifact_catalog;

@@ -178,27 +178,47 @@ pub fn set_project(
         } else {
             target.expect("target or allocation")
         };
-        move_chat_in(
+        let target_id = target.to_owned();
+        let moved = move_chat_in(
             transaction,
             &MoveChatRequest {
                 project_id: current.project_id.clone(),
                 chat_id: chat.into(),
-                target_project_id: target.into(),
+                target_project_id: target_id.clone(),
                 current_layout: current.clone(),
             },
-        )
+        )?;
+        Ok((target_id, moved))
     });
     drop(storage);
-    if result.is_err()
-        && let Some((_, folder)) = allocation
-    {
-        let _ = fs::remove_dir(folder);
-        cleanup_empty(database);
+    match result {
+        Ok((target_id, moved)) => {
+            for chat_id in &moved {
+                if let Err(err) =
+                    database
+                        .artifacts()
+                        .move_chat(&current.project_id, &target_id, chat_id)
+                {
+                    tracing::warn!(
+                        source_project = %current.project_id,
+                        target_project = %target_id,
+                        chat_id = %chat_id,
+                        error = %err,
+                        "failed to move artifacts with chat"
+                    );
+                }
+            }
+            cleanup_empty(database);
+            Ok(())
+        }
+        Err(err) => {
+            if let Some((_, folder)) = allocation {
+                let _ = fs::remove_dir(folder);
+                cleanup_empty(database);
+            }
+            Err(err)
+        }
     }
-    if result.is_ok() {
-        cleanup_empty(database);
-    }
-    result
 }
 
 pub(crate) fn require_empty_source(database: &Database, project: &str) -> AppResult<()> {

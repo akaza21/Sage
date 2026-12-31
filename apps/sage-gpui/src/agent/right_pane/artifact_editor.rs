@@ -8,13 +8,12 @@ use crate::agent::chat_pane::selectable_md::SelectionCapture;
 use super::AgentRightPane;
 use super::artifact_menus::artifact_menu_popover_id;
 pub(super) use super::artifact_model::{
-    ArtifactComment, ArtifactMenuKind, ArtifactViewMode, CommentSide, MAX_DIFF_DISPLAY_LINES,
+    ArtifactMenuKind, ArtifactViewMode, CommentSide, MAX_DIFF_DISPLAY_LINES,
 };
 use super::artifact_model::{ArtifactOrigin, suggest_artifact_path_for};
 use crate::popover::PopoverDismissRegistry;
 use crate::ui::toast;
 
-pub(super) const MAX_COMMENTS: usize = 32;
 const MAX_DRAFTS: usize = 16;
 pub(super) const DRAFT_CAP_ERR: &str =
     "Too many unsent artifact drafts (max 16). Send or reset one first.";
@@ -27,7 +26,6 @@ pub(super) struct ArtifactDraft {
     pub(super) source_markdown: String,
     pub(super) original: String,
     pub(super) edited: String,
-    pub(super) comments: Vec<ArtifactComment>,
     unsaved_comment: (Option<(CommentSide, usize)>, SharedString),
 }
 
@@ -42,7 +40,7 @@ impl ArtifactDraft {
     }
 
     pub(super) fn has_feedback(&self) -> bool {
-        self.is_dirty() || !self.comments.is_empty()
+        self.is_dirty()
     }
 }
 
@@ -64,7 +62,6 @@ pub(super) struct ArtifactEditorState {
     pub(super) save_form_open: bool,
     pub(super) pending_overwrite_path: Option<String>,
     pub(super) save_task: Option<Task<()>>,
-    pub(super) next_comment_id: u64,
     pub(super) pending_sync_editor: Option<String>,
     pub(super) pending_sync_save_path: Option<String>,
     pub(super) pending_sync_comment: Option<SharedString>,
@@ -120,7 +117,6 @@ impl ArtifactEditorState {
                     source_markdown: markdown.to_owned(),
                     original: markdown.to_owned(),
                     edited: markdown.to_owned(),
-                    comments: Vec::new(),
                     unsaved_comment: Default::default(),
                 };
                 self.drafts.insert(key.clone(), draft);
@@ -258,10 +254,8 @@ impl AgentRightPane {
         cx.notify();
     }
 
-    pub(super) fn open_comments_on(&self, chat_id: &str, artifact_id: &str) -> usize {
-        let draft = self.artifact_editor.draft_for(chat_id, artifact_id);
-        draft.map_or(0, |d| d.comments.len())
-            + self.artifact_annotations.open_count_for(artifact_id)
+    pub(super) fn open_comments_on(&self, artifact_id: &str) -> usize {
+        self.artifact_annotations.open_count_for(artifact_id)
     }
 
     pub(super) fn sync_artifacts_lens(&mut self, window: &mut Window, cx: &mut Context<Self>) {

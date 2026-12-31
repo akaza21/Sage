@@ -159,6 +159,25 @@ impl ArtifactStore {
         Ok(items)
     }
 
+    pub fn search_artifacts(&self, query: &str, limit: usize) -> AppResult<Vec<ArtifactSummary>> {
+        self.search_artifacts_filtered(query, limit, |_, _| true)
+    }
+
+    pub fn search_artifacts_filtered(
+        &self,
+        query: &str,
+        limit: usize,
+        keep: impl Fn(&str, &str) -> bool,
+    ) -> AppResult<Vec<ArtifactSummary>> {
+        let connection = self.lock()?;
+        let mut items = read::search_artifacts_filtered(&connection, query, limit, keep)?;
+        for item in &mut items {
+            item.file_path =
+                self.existing_file_path(&item.project_id, &item.chat_id, &item.id, item.kind)?;
+        }
+        Ok(items)
+    }
+
     pub fn read_artifact(
         &self,
         project_id: &str,
@@ -258,6 +277,28 @@ impl ArtifactStore {
             schema::remove_chat_mirror_dir(root, project_id, chat_id)?;
         }
         Ok(deleted)
+    }
+
+    pub fn move_chat(
+        &self,
+        source_project_id: &str,
+        target_project_id: &str,
+        chat_id: &str,
+    ) -> AppResult<usize> {
+        let mut connection = self.lock()?;
+        let moved = queries::move_chat(
+            &mut connection,
+            source_project_id,
+            target_project_id,
+            chat_id,
+        )?;
+        drop(connection);
+        if moved > 0
+            && let Some(root) = &self.files_root
+        {
+            schema::move_chat_mirror_dir(root, source_project_id, target_project_id, chat_id)?;
+        }
+        Ok(moved)
     }
 
     fn lock(&self) -> AppResult<MutexGuard<'_, Connection>> {

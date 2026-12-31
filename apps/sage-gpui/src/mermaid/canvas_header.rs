@@ -13,6 +13,7 @@ use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 
 use super::card::{DiagramEntryState, make_diagram_cache_key, retry_cached_diagram};
 use super::highlight::{highlighted_code, render_highlighted_code_list};
+use super::node_annotations::{DiagramNodeHooks, render_annotate_toggle_button};
 use super::raster::DiagramRasterSpec;
 use crate::agent::chat_pane::selectable_md::SelectionScope;
 use crate::popover::{BoundsCell, PopoverDismissRegistry, bounds_tracker};
@@ -39,6 +40,7 @@ pub struct DiagramCanvasOptions {
     pub(super) fill_pane_height: bool,
     pub(super) stem: String,
     pub(super) scrolls_in: Option<(SelectionScope, ScrollHandle)>,
+    pub(super) node_hooks: Option<DiagramNodeHooks>,
 }
 
 impl DiagramCanvasOptions {
@@ -68,11 +70,17 @@ impl DiagramCanvasOptions {
             fill_pane_height: false,
             stem: stem.to_owned(),
             scrolls_in: None,
+            node_hooks: None,
         }
     }
 
     pub fn with_fill_pane_height(mut self) -> Self {
         self.fill_pane_height = true;
+        self
+    }
+
+    pub fn with_node_annotations(mut self, hooks: DiagramNodeHooks) -> Self {
+        self.node_hooks = Some(hooks);
         self
     }
 
@@ -84,6 +92,7 @@ impl DiagramCanvasOptions {
 pub(super) struct DiagramCanvasState {
     pub mode: DiagramMode,
     pub menu_open: bool,
+    pub annotate_mode: bool,
     pub bounds: BoundsCell,
     pub more_btn_bounds: BoundsCell,
     pub was_visible: Rc<Cell<bool>>,
@@ -134,7 +143,16 @@ impl DiagramCard<'_> {
     pub(super) fn render_controls(&self, group: SharedString, cx: &App) -> AnyElement {
         let (opts, id, p) = (self.opts, &self.opts.id, self.palette);
         let canvas = self.canvas.read(cx);
-        let menu_open = canvas.menu_open;
+        let (menu_open, annotate_mode) = (canvas.menu_open, canvas.annotate_mode);
+        let annotate_btn = opts.node_hooks.is_some().then(|| {
+            let ent = self.canvas.clone();
+            render_annotate_toggle_button(id, annotate_mode, p, move |_, cx| {
+                ent.update(cx, |st, cx| {
+                    st.annotate_mode = !st.annotate_mode;
+                    cx.notify();
+                });
+            })
+        });
         let (menu_id, toggled) = (self.menu_id(), self.canvas.clone());
         let more = menu_button(
             format!("{id}-more"),
@@ -194,9 +212,10 @@ impl DiagramCard<'_> {
                 .border_color(p.hairline_strong)
                 .shadow_sm()
         };
-        bar.when(!menu_open, |bar| {
+        bar.when(!menu_open && !annotate_mode, |bar| {
             bar.invisible().group_hover(group, |bar| bar.visible())
         })
+        .children(annotate_btn)
         .child(
             more.rounded_full()
                 .when(menu_open, |more| more.bg(p.row_selected)),

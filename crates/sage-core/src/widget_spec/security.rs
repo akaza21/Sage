@@ -2,6 +2,46 @@
 
 use super::types::WidgetSpecError;
 
+pub(super) fn bounds(field: &'static str, message: impl Into<String>) -> WidgetSpecError {
+    WidgetSpecError::BoundsViolation {
+        field,
+        message: message.into(),
+    }
+}
+
+pub(super) fn validate_opt_text(
+    field: &'static str,
+    value: Option<&str>,
+    max: usize,
+) -> Result<(), WidgetSpecError> {
+    match value {
+        Some(v) => validate_text(field, v, max),
+        None => Ok(()),
+    }
+}
+
+pub(super) fn validate_req_text(
+    field: &'static str,
+    value: &str,
+    max: usize,
+) -> Result<(), WidgetSpecError> {
+    if value.trim().is_empty() {
+        return Err(bounds(field, "must not be empty"));
+    }
+    validate_text(field, value, max)
+}
+
+pub(super) fn validate_text(
+    field: &'static str,
+    value: &str,
+    max: usize,
+) -> Result<(), WidgetSpecError> {
+    if value.chars().count() > max {
+        return Err(bounds(field, format!("exceeds {max} characters")));
+    }
+    check_safe_string(field, value)
+}
+
 pub(super) fn check_safe_string(field: &'static str, value: &str) -> Result<(), WidgetSpecError> {
     if value.contains('\0') {
         return Err(WidgetSpecError::UnsafeContent {

@@ -14,8 +14,9 @@ use sage_gpui::browser::{
 use sage_gpui::mermaid::export::ensure_save_extension;
 use sage_gpui::mermaid::highlight::{HScrollHeight, ScrollbarMode, axis_locked_hscroll_box};
 use sage_gpui::mermaid::viewers::{
-    ARTIFACT_TOKEN_HEADER, CsvSort, EphemeralHtmlServer, SortDirection,
-    inject_sandbox_csp_with_theme, parse_csv, sort_and_filter_rows, validate_safe_media_url,
+    ARTIFACT_TOKEN_HEADER, CsvSort, EphemeralHtmlServer, SortDirection, build_csv_chart_series,
+    compute_numeric_stats, detect_csv_chart_defaults, inject_sandbox_csp_with_theme, parse_csv,
+    serialize_csv_as_json, sort_and_filter_rows, validate_safe_media_url,
 };
 use sage_gpui::mermaid::{
     DiagramCache, DiagramEntryState, DiagramId, DiagramRasterSpec, MarkdownSegment, ViewportKey,
@@ -114,6 +115,117 @@ fn a_table_file_keeps_quoted_cells_and_sorts_numbers_as_numbers() {
     );
     let tabs = parse_csv("k\tv\nalpha\t1\n", None);
     assert_eq!(tabs.rows[0], ["alpha", "1"]);
+
+    let saas = parse_csv(
+        "quarter,ending_arr,customers\nQ1,1680000,1200\nQ2,1920000,1370\nQ3,2160000,1530\nQ4,2640000,1800\n",
+        None,
+    );
+    let all_rows: Vec<usize> = (0..saas.rows.len()).collect();
+    assert_eq!(detect_csv_chart_defaults(&saas, &all_rows), (0, vec![1, 2]));
+    let stats = compute_numeric_stats(&saas, &all_rows);
+    assert_eq!(stats.len(), 2);
+    assert_eq!(
+        (
+            stats[0].name.as_str(),
+            stats[0].min,
+            stats[0].max,
+            stats[0].sum
+        ),
+        ("ending_arr", 1_680_000.0, 2_640_000.0, 8_400_000.0)
+    );
+    let exported: serde_json::Value =
+        serde_json::from_slice(&serialize_csv_as_json(&saas, &all_rows)).unwrap();
+    assert_eq!(exported.as_array().unwrap().len(), 4);
+    assert_eq!(exported[3]["quarter"], "Q4");
+
+    let repeated = parse_csv("region,val\nNA,100\nNA,40\nEU,70\nNA,-20\nAPAC,\n", None);
+    let rep_rows: Vec<usize> = (0..repeated.rows.len()).collect();
+    let chart = build_csv_chart_series(&repeated, &rep_rows, 0, &[1]);
+    let pts: Vec<(&str, f64)> = chart.series[0]
+        .data
+        .iter()
+        .map(|pt| (pt.label.as_str(), pt.value))
+        .collect();
+    assert_eq!(pts, [("NA", 120.0), ("EU", 70.0)]);
+    assert!(chart.truncation_note().is_none());
+
+    let mut long_csv = String::from("k,v\n");
+    for i in 0..205 {
+        long_csv.push_str(&format!("R{i},{i}\n"));
+    }
+    let long_tbl = parse_csv(&long_csv, None);
+    let long_rows: Vec<usize> = (0..long_tbl.rows.len()).collect();
+    let long_chart = build_csv_chart_series(&long_tbl, &long_rows, 0, &[1]);
+    assert_eq!(
+        long_chart.truncation_note().as_deref(),
+        Some("First 200 of 205 rows")
+    );
+
+    let tricky = parse_csv(
+        "zip,tag,id,price,score,score\n00123,5m,123456789012345678901,1.50,42,2.75\n",
+        None,
+    );
+    let tricky_json: serde_json::Value =
+        serde_json::from_slice(&serialize_csv_as_json(&tricky, &[0])).unwrap();
+    assert_eq!(tricky_json[0]["zip"], json!("00123"));
+    assert_eq!(tricky_json[0]["tag"], json!("5m"));
+    assert_eq!(tricky_json[0]["id"], json!("123456789012345678901"));
+    assert_eq!(tricky_json[0]["price"], json!("1.50"));
+    assert_eq!(tricky_json[0]["score"], json!(42));
+    assert_eq!(tricky_json[0]["score_2"], json!(2.75));
+
+    let accounting = parse_csv(
+        "item,duration,refund\na,5m,-$40.00\nb,12m,(300)\nc,30m,100\nd,8m,n/a\n",
+        None,
+    );
+    let acc_rows: Vec<usize> = (0..accounting.rows.len()).collect();
+    let acc_stats = compute_numeric_stats(&accounting, &acc_rows);
+    assert_eq!(acc_stats.len(), 1);
+    assert_eq!(
+        (
+            acc_stats[0].name.as_str(),
+            acc_stats[0].sum,
+            acc_stats[0].skipped
+        ),
+        ("refund", -240.0, 1)
+    );
+    let acc_sorted = sort_and_filter_rows(
+        &accounting,
+        "",
+        Some(CsvSort {
+            col: 2,
+            dir: SortDirection::Asc,
+        }),
+    );
+    assert_eq!(acc_sorted[..3], [1, 0, 2]);
+    let sparse_csv = parse_csv("month,a,b\nJan,,10\nFeb,20,30\nMar,40,50\n", None);
+    let sparse_chart = build_csv_chart_series(&sparse_csv, &[0, 1, 2], 0, &[1, 2]);
+    assert_eq!(sparse_chart.labels, ["Jan", "Feb", "Mar"]);
+    let sparse_refs: Vec<_> = sparse_chart.series.iter().collect();
+    assert_eq!(
+        sage_gpui::widgets::align_series_rows_ordered(&sparse_refs, &sparse_chart.labels),
+        vec![
+            ("Jan".into(), vec![None, Some(10.0)]),
+            ("Feb".into(), vec![Some(20.0), Some(30.0)]),
+            ("Mar".into(), vec![Some(40.0), Some(50.0)]),
+        ]
+    );
+
+    let hit = render_mermaid(
+        "flowchart LR\nFilterNode[認証] -->|再試行| CalcNode[処理]\nCalcNode -->|再試行| FilterNode",
+        true,
+    )
+    .unwrap()
+    .hit_index
+    .expect("flowchart must build hit index");
+    assert!(hit.boxes.iter().any(|b| b.node_id == "FilterNode"));
+    let retries: Vec<&str> = hit
+        .boxes
+        .iter()
+        .filter(|b| b.title == "再試行")
+        .map(|b| b.node_id.as_str())
+        .collect();
+    assert_eq!(retries, ["再試行", "再試行-2"]);
 }
 
 fn send(address: &str, request: &str, headers: &str) -> String {

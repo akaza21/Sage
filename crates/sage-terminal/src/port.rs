@@ -14,9 +14,8 @@ use crate::{
     backend::{TerminalFactory, TerminalProcess, TerminalSpawnFailure},
     output::TerminalOutputBuffer,
     types::{
-        CreatedTerminal, INPUT_BYTES, MAX_GLOBAL, MAX_PER_CHAT, MAX_PER_PROJECT, TerminalError,
-        TerminalHandle, TerminalOutputPage, TerminalRevision, TerminalScope, TerminalSessionId,
-        validate_dimensions,
+        CreatedTerminal, INPUT_BYTES, TerminalError, TerminalHandle, TerminalOutputPage,
+        TerminalRevision, TerminalScope, TerminalSessionId, validate_dimensions,
     },
 };
 
@@ -111,21 +110,6 @@ impl TerminalSessionPort {
         Ok(sessions.len())
     }
 
-    fn admits(&self, scope: &TerminalScope) -> Result<bool, TerminalError> {
-        let sessions = self.sessions.lock().map_err(|_| TerminalError::Backend)?;
-        let (project, chat) = sessions.values().fold((0, 0), |(project, chat), session| {
-            let same_project = session.scope.project == scope.project;
-            let same_chat = scope.chat.is_some() && session.scope == *scope;
-            (
-                project + usize::from(same_project),
-                chat + usize::from(same_chat),
-            )
-        });
-        Ok(sessions.len() < MAX_GLOBAL
-            && project < MAX_PER_PROJECT
-            && (scope.chat.is_none() || chat < MAX_PER_CHAT))
-    }
-
     pub async fn create(
         &self,
         authority: &dyn TerminalAuthority,
@@ -136,9 +120,6 @@ impl TerminalSessionPort {
     ) -> Result<CreatedTerminal, TerminalError> {
         validate_dimensions(columns, rows)?;
         let (_lease, root) = authority.resolve_launch_root(scope).await?;
-        if !self.admits(scope)? {
-            return Err(TerminalError::Capacity);
-        }
         // Spawning a shell can take a while (ConPTY on Windows), so the
         // session table stays unlocked for reads, writes and resizes of the
         // other terminals meanwhile. `_lease` holds the project transition

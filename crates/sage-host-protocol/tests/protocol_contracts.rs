@@ -299,4 +299,6 @@ fn a_repeated_read_sends_only_what_changed() {
             "{what}"
         );
     }
+    let old_caps: sage_host_protocol::frame::HostCapabilities = serde_json::from_str("{}").unwrap();
+    assert!(!old_caps.artifact_search);
 }

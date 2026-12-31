@@ -18,14 +18,12 @@ use super::artifact_body::{
     build_media_artifact_context, render_artifact_body, render_reference_button, render_save_bar,
     resolve_viewer_kind,
 };
-use super::artifact_diff::{render_comments_drawer, render_diff_mode};
+use super::artifact_diff::render_diff_mode;
 use super::artifact_explorer::render_artifact_explorer;
 use super::artifact_list::render_artifact_list;
 use super::artifact_media_live::render_code_mode;
 use super::artifact_menus::render_header_menu_overlay;
-use super::artifact_model::{
-    ArtifactComment, ArtifactOrigin, ArtifactViewMode, hash_artifact_text, is_media,
-};
+use super::artifact_model::{ArtifactOrigin, ArtifactViewMode, hash_artifact_text, is_media};
 use super::artifact_sync::{HtmlLiveTarget, HtmlSlotKey, sync_html_live};
 use super::artifact_toolbar::{ArtifactHeader, pane_bounds_tracker, render_artifact_header};
 use super::artifact_writing::render_unsaved_text;
@@ -88,7 +86,6 @@ pub(super) fn render_artifacts(
     let draft = pane.artifact_editor.draft_for(&chat_id, &sel.id);
     let original = draft.map(|d| d.original.as_str()).unwrap_or(&sel.markdown);
     let current = draft.map(|d| d.edited.as_str()).unwrap_or(&sel.markdown);
-    let comments: &[ArtifactComment] = draft.map(|d| d.comments.as_slice()).unwrap_or(&[]);
     let is_dirty = draft.is_some_and(|d| d.is_dirty());
     let active_version = pane.artifact_editor.selected_version.unwrap_or(sel.version);
     let header = ArtifactHeader::new(pane, sel, &chat_id, active_version);
@@ -219,33 +216,33 @@ pub(super) fn render_artifacts(
             p,
             cx,
         ),
-        ArtifactViewMode::Code => render_code_mode(pane, current, is_dirty, comments, p, cx),
-        ArtifactViewMode::Diff => {
-            render_diff_mode(pane, original, current, is_dirty, comments, p, cx)
+        ArtifactViewMode::Code => {
+            render_code_mode(pane, sel, active_version, current, is_dirty, p, cx)
         }
+        ArtifactViewMode::Diff => render_diff_mode(
+            pane,
+            sel,
+            active_version,
+            original,
+            current,
+            is_dirty,
+            p,
+            cx,
+        ),
     };
     let comments_drawer = pane.artifact_editor.comments_open.then(|| {
-        let empty_hint = if matches!(
-            viewer_kind,
-            ArtifactViewerKind::Markdown | ArtifactViewerKind::Html
-        ) {
-            SELECT_TEXT_COMMENT_HINT
-        } else if viewer_kind == ArtifactViewerKind::Image {
-            "Click Comment on the image to drop a pin or drag a region."
-        } else {
-            "Use Code \u{2192} Line comments to comment on specific lines."
+        let empty_hint = match viewer_kind {
+            ArtifactViewerKind::Markdown | ArtifactViewerKind::Html => SELECT_TEXT_COMMENT_HINT,
+            ArtifactViewerKind::Mermaid | ArtifactViewerKind::Svg => {
+                "Click Annotate (or right-click any node) to comment on diagram nodes."
+            }
+            ArtifactViewerKind::Image => {
+                "Click Comment on the image to drop a pin or drag a region."
+            }
+            _ => "Use Code \u{2192} Line comments to comment on specific lines.",
         };
         let send_label = header.send_label.as_deref();
-        let notes = pane.render_comments_drawer(sel, empty_hint, send_label, p, cx);
-        if comments.is_empty() {
-            return notes;
-        }
-        v_flex()
-            .w_full()
-            .flex_shrink_0()
-            .child(notes)
-            .child(render_comments_drawer(comments, p, cx))
-            .into_any_element()
+        pane.render_comments_drawer(sel, empty_hint, send_label, p, cx)
     });
 
     let active = format!("rp-artifact-active-{}", sel.id);
@@ -331,6 +328,8 @@ fn render_preview_mode(
         .flatten();
     let body = if let Some(fallback) = ws_fallback {
         return render_reading(pane, fallback, None, p);
+    } else if is_unsaved && sel.kind == "Widget" {
+        crate::widgets::render_streaming_widget_artifact(&sel.id, current, pane.state.clone(), p)
     } else if is_unsaved && sel.kind != "Markdown" {
         render_unsaved_text(pane, sel, p)
     } else if matches!(
@@ -348,7 +347,16 @@ fn render_preview_mode(
             cx,
         )
     } else {
-        render_artifact_body(pane, sel, current, media_ctx, on_selection.clone(), p, cx)
+        render_artifact_body(
+            pane,
+            sel,
+            current,
+            active_version,
+            media_ctx,
+            on_selection.clone(),
+            p,
+            cx,
+        )
     };
     if is_unsaved {
         let reading = render_reading(pane, body, None, p);

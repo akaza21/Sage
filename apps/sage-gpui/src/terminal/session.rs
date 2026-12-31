@@ -18,10 +18,9 @@ use super::cells::GridSize;
 use super::events::{
     TerminalEventListener, TerminalUiEvent, admit_osc52_clipboard_write, friendly_shell_name,
 };
-use super::header_menu::HeaderMenu;
 use super::links::RemoteOsc7Scanner;
 use super::pty::{PtyClient, ShellAccess, SpawnedShell, spawn_shell};
-use super::registry::{TerminalCapacityError, TerminalSlot};
+use super::registry::TerminalSlot;
 use super::{TerminalDock, TerminalStatus, is_terminal_visible_in_ui};
 use crate::ui::copy_and_toast;
 
@@ -118,46 +117,6 @@ impl TerminalDock {
         self.sync_problems_active(cx);
     }
 
-    pub(super) fn make_room(&mut self) -> Result<(), TerminalCapacityError> {
-        let host_id = self.active_host_id();
-        let project = self.active_project_key();
-        let mut room = self.registry.can_spawn_for_host(host_id, &project);
-        if room == Err(TerminalCapacityError::GlobalLimit)
-            && let Some(tab_id) = self
-                .registry
-                .reap_oldest_exited_background_for_host(host_id, &project)
-        {
-            self.sessions.remove(&tab_id);
-            room = self.registry.can_spawn_for_host(host_id, &project);
-        }
-        room
-    }
-
-    pub(super) fn refuse(&mut self, limit: TerminalCapacityError, offers_others: bool) {
-        let host_id = self.active_host_id();
-        let project = self.active_project_key();
-        if offers_others
-            && limit == TerminalCapacityError::GlobalLimit
-            && !self
-                .registry
-                .tabs_outside_host(host_id, &project)
-                .is_empty()
-        {
-            self.header_menu = Some(HeaderMenu::OtherProjects);
-        }
-        self.status = Some(TerminalStatus::Error(limit.message().to_owned()));
-    }
-
-    pub(super) fn say_limit_once(&self, limit: TerminalCapacityError, cx: &mut Context<Self>) {
-        self.state.update(cx, |state, cx| {
-            let mut said = state.message_list.messages.iter();
-            if let Some(id) = said.find_map(|it| (it.message == limit.message()).then_some(it.id)) {
-                state.forget_message(id, cx);
-            }
-            state.push_toast(limit.message(), false);
-        });
-    }
-
     pub(super) fn spawn_shell(
         &mut self,
         chosen_shell: Option<String>,
@@ -174,17 +133,9 @@ impl TerminalDock {
         };
         let host_id = self.active_host_id();
         let is_idle = queued_command.is_none();
-        let begun = self.make_room().and_then(|()| {
-            self.registry
-                .begin_spawn_for_host(host_id, &scope, queued_command)
-        });
-        let tab_id = match begun {
-            Ok(tab_id) => tab_id,
-            Err(limit) => {
-                self.refuse(limit, true);
-                return self.say_limit_once(limit, cx);
-            }
-        };
+        let tab_id = self
+            .registry
+            .begin_spawn_for_host(host_id, &scope, queued_command);
         let state = self.state.read(cx);
         let os_kind = state.active_host_os();
         let shell = chosen_shell.or_else(|| match state.editor_settings.get("terminal.shell")? {

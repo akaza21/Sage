@@ -18,7 +18,6 @@ use crate::ui::{toast, words};
 
 use super::AgentRightPane;
 use super::artifact_diff::render_code_comment_gutter;
-use super::artifact_model::ArtifactComment;
 use super::artifact_sync::HtmlSlotKey;
 use super::artifacts::ChatArtifact;
 
@@ -267,9 +266,10 @@ impl AgentRightPane {
 
 pub(super) fn render_code_mode(
     pane: &AgentRightPane,
+    sel: &ChatArtifact,
+    active_version: u32,
     current: &str,
     is_dirty: bool,
-    comments: &[ArtifactComment],
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
@@ -312,7 +312,7 @@ pub(super) fn render_code_mode(
         )
         .child(stats);
     let body = if gutter_open {
-        render_code_comment_gutter(pane, current, comments, p, cx)
+        render_code_comment_gutter(pane, sel, active_version, current, p, cx)
     } else {
         let ta = Textarea::new(&pane.artifact_editor.editor_input)
             .h(relative(1.0))

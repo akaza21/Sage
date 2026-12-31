@@ -21,12 +21,18 @@ pub(super) struct ArtifactReading {
     artifact_id: String,
     pub(super) text_id: String,
     pub(super) scroll: ScrollHandle,
+    pub(super) toc_jump: Option<(usize, u64)>,
+    toc_jump_nonce: u64,
     end: Pixels,
     shows_unsaved: bool,
     is_patch: bool,
 }
 
 impl ArtifactReading {
+    pub(super) fn jump_to_heading(&mut self, line: usize) {
+        self.toc_jump_nonce = self.toc_jump_nonce.wrapping_add(1).max(1);
+        self.toc_jump = Some((line, self.toc_jump_nonce));
+    }
     pub(super) fn follow(&mut self, newest_unsaved: Option<String>) -> Option<String> {
         if self.newest_unsaved == newest_unsaved {
             return None;

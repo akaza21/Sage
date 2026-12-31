@@ -13,6 +13,10 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Sandboxed HTML artifacts can load built-in offline helpers for components, charts, and theme-matched styling with zero external network access, and can use a guarded bridge for theme sync, drafting prompts into chat, and confirmed file/clipboard exports.
 - Interactive HTML and canvas artifacts now support pinning comments directly onto a spot on the canvas; pins persist across reloads and open in the Comments drawer.
 - Audio and video artifacts stay at zero idle decoding memory until you press Play, stream lazily over a token-scoped local byte-range server, stop cleanly when hidden or switched away, and keep an Open in System Player fallback for unsupported codecs.
+- Interactive widgets now support grouped and stacked bars, line, area, pie and donut charts with a center total, radar, candlestick, and Sankey flow charts, along with local dropdown, slider, toggle, and search controls that filter charts, KPIs, and virtualized tables (up to 2,000 rows) directly in the app. Completed widget sections appear while an agent is still writing, tables export to CSV, and bar, line, area, and pie charts export to PNG.
+- Inline artifact cards in chat now show compact previews before you open them: live KPI numbers, mini bars, and filter counts for widgets, page thumbnails for HTML, sample rows for CSV tables, code and document snippets, and diagram previews. Clicking any card opens that artifact in the right pane.
+- CSV and TSV artifacts now have a `Table | Chart` switch with bar, line, area, and pie quick charts, column selectors, numeric summary stats, and JSON or PNG export. Markdown outline entries jump directly to the chosen heading, Code and Diff line comments and diagram node comments are saved across restarts, and diagrams can be copied directly to the clipboard as images.
+- Global `Ctrl+K` Search now filters by `All`, `Threads`, `Artifacts`, `Projects`, and `Messages` (click a filter or press `Tab` / `Shift+Tab`), searches saved artifacts across local and connected computers by title, kind, language, and summary, and opens any selected artifact directly in its chat's right pane.
 - Agents can publish pictures, audio, video, documents, and web pages from the project as artifacts without copying large files into the chat.
 - Files an agent creates or edits can be previewed beside the chat with an **Open in Editor** button, while files without a preview such as PDFs open directly in the Editor. Pictures have a zoom menu (`25%`–`200%` and `Fit`), a hover transparency grid with `Checker`, `Dark`, and `Light` backgrounds, a `Canvas` gallery of the chat's pictures, play/pause for animated GIF and WebP files that pauses when hidden, real image copy to the clipboard, pin and region comments that send feedback to the chat, and drag-and-drop into the composer.
 - Surface > Threads now lists threads and their side threads with a Host column across all tabs and Board view, while subagents stay inside Agent mode. Expanding a thread groups the parent and its side threads in one card, and clicking a side thread opens it directly in Agent mode. Side threads can also be started on another connected computer from the thread's sidebar, keeping each side thread's own host and status under the parent thread.
@@ -117,6 +121,8 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Removed the artificial per-project and global terminal limits so you can open as many terminals as you need while tab strips scroll cleanly.
+- Rounded the hover highlight on Surface > Now thread rows with balanced padding and inset dividers in Dark and Light themes.
 - Faster chat updates and history loading: long chats reuse unchanged turns instead of rereading the whole chat on every update.
 - When the computer runs low on memory, idle agents stop after 30 seconds in hidden chats (or 3 minutes in shown chats) instead of 2 and 5 minutes, idle language servers and file indexes clear after 30 seconds, and cached Git status is released.
 - A chat on a remote host sends only what changed: a 20-second answer in a chat of 20 turns took 47 KB instead of 6.4 MB. SSH connections are compressed.
@@ -148,6 +154,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- In a large repository, a Git command in a terminal or by an agent now rarely meets the `index.lock` of Sage's own background refresh. Before, it failed when it ran in that half second or longer.
 - Unsaved words for a line in `Code` stay with their line and their artifact. Before, they moved to the next artifact or chat, where `Save comment` would have stored them.
 - Unsaved words in a comment box on an artifact stay when you send feedback to the chat or open another chat. Before, they were lost without a notice. Sage keeps up to 16 of these boxes.
 - A comment that you only spoke is no longer lost when you open a comment box on another artifact, and dictation stops when you leave the artifact, the `Artifacts` tab or the side pane.

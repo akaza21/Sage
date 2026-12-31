@@ -1,5 +1,7 @@
 use gpui::{App, Entity};
-use sage_core::artifacts::{ArtifactAnnotation, CreateAnnotationInput, SpatialAnchor};
+use sage_core::artifacts::{
+    ArtifactAnnotation, CreateAnnotationInput, SpatialAnchor, format_anchor_badge,
+};
 use sage_core::text::counted;
 
 use crate::state::citation_format::{sanitize_multiline_bounded, sanitize_single_line_bounded};
@@ -160,7 +162,8 @@ pub fn compose_annotations_feedback(
         format!("Review feedback on \"{title}\" ({count}):\n")
     };
     for (idx, note) in open.into_iter().enumerate() {
-        let (anchor, version) = (note.anchor.trim(), format!("v{}", note.version));
+        let badge = format_anchor_badge(&note.anchor);
+        let (anchor, version) = (badge.trim(), format!("v{}", note.version));
         let spatial = SpatialAnchor::parse(&note.anchor_kind, note.anchor_json.as_deref());
         let spatial_label = spatial.map(|s| format!("{} {}", s.kind_str(), s.format_label()));
         let names_version = anchor

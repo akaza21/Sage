@@ -33,13 +33,29 @@ pub fn move_chat(database: &Database, request: &MoveChatRequest) -> AppResult<()
         return refuse("Chat already belongs to that Project");
     }
     crate::private_chat::require_empty_source(database, &request.project_id)?;
-    database.change(|transaction| move_chat_in(transaction, request))
+    let moved = database.change(|transaction| move_chat_in(transaction, request))?;
+    for chat_id in &moved {
+        if let Err(err) =
+            database
+                .artifacts()
+                .move_chat(&request.project_id, &request.target_project_id, chat_id)
+        {
+            tracing::warn!(
+                source_project = %request.project_id,
+                target_project = %request.target_project_id,
+                chat_id = %chat_id,
+                error = %err,
+                "failed to move artifacts with chat"
+            );
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn move_chat_in(
     transaction: &rusqlite::Transaction<'_>,
     request: &MoveChatRequest,
-) -> AppResult<()> {
+) -> AppResult<Vec<String>> {
     let side_threads = transaction.values::<String>(
         "SELECT id FROM workbench_tabs
              WHERE project_id=?1 AND kind='chat'
@@ -48,14 +64,18 @@ pub(crate) fn move_chat_in(
              ORDER BY position",
         params![request.project_id, request.chat_id],
     )?;
+    let mut moved = Vec::with_capacity(side_threads.len() + 1);
     for chat_id in side_threads {
         let side_thread = MoveChatRequest {
-            chat_id,
+            chat_id: chat_id.clone(),
             ..request.clone()
         };
         move_one_chat_in(transaction, &side_thread)?;
+        moved.push(chat_id);
     }
-    move_one_chat_in(transaction, request)
+    move_one_chat_in(transaction, request)?;
+    moved.push(request.chat_id.clone());
+    Ok(moved)
 }
 
 fn has_history(

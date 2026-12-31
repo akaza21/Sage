@@ -11,6 +11,105 @@ use sage_core::artifacts::{
     MAX_SEGMENT_BYTES, MAX_VERSIONS_PER_ARTIFACT,
 };
 
+pub(super) const MAX_SEARCH_ARTIFACTS: usize = 50;
+
+fn map_summary_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ArtifactSummary> {
+    let kind_str: String = row.get(5)?;
+    let kind = ArtifactKind::parse(&kind_str).map_err(|err| {
+        rusqlite::Error::FromSqlConversionFailure(
+            5,
+            rusqlite::types::Type::Text,
+            Box::new(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                err.to_string(),
+            )),
+        )
+    })?;
+    Ok(ArtifactSummary {
+        id: row.get(0)?,
+        project_id: row.get(1)?,
+        chat_id: row.get(2)?,
+        turn_id: row.get(3)?,
+        title: row.get(4)?,
+        kind,
+        language: row.get(6)?,
+        summary: row.get(7)?,
+        actionable: row.get::<_, i64>(8)? != 0,
+        version: row.get(9)?,
+        unresolved_annotation_count: 0,
+        resolved_annotation_count: 0,
+        created_at: row.get(10)?,
+        updated_at: row.get(11)?,
+        file_path: None,
+    })
+}
+
+pub(super) fn search_artifacts_filtered(
+    connection: &Connection,
+    query: &str,
+    limit: usize,
+    keep: impl Fn(&str, &str) -> bool,
+) -> AppResult<Vec<ArtifactSummary>> {
+    let cap = limit.clamp(1, MAX_SEARCH_ARTIFACTS);
+    let needle = query.trim().to_lowercase();
+    let mut stmt = connection
+        .prepare(
+            "SELECT id, project_id, chat_id, turn_id, title, kind, language, summary, actionable, version, created_at, updated_at
+             FROM chat_artifacts
+             ORDER BY updated_at DESC, rowid DESC",
+        )
+        .db()?;
+    let rows = stmt.query_map([], map_summary_row).db()?;
+    let mut title_hits: Vec<ArtifactSummary> = Vec::new();
+    let mut other_hits: Vec<ArtifactSummary> = Vec::new();
+    for row in rows {
+        let item = row.db()?;
+        if !keep(&item.project_id, &item.chat_id) {
+            continue;
+        }
+        if needle.is_empty() {
+            title_hits.push(item);
+            if title_hits.len() >= cap {
+                break;
+            }
+            continue;
+        }
+        if item.title.to_lowercase().contains(&needle) {
+            title_hits.push(item);
+            if title_hits.len() >= cap {
+                break;
+            }
+            continue;
+        }
+        if other_hits.len() < cap {
+            let matched = item.kind.as_str().contains(&needle)
+                || item.summary.to_lowercase().contains(&needle)
+                || item.id.to_lowercase().contains(&needle)
+                || item
+                    .language
+                    .as_deref()
+                    .is_some_and(|lang| lang.to_lowercase().contains(&needle));
+            if matched {
+                other_hits.push(item);
+            }
+        }
+    }
+    if !needle.is_empty() {
+        let sort_hits = |hits: &mut Vec<ArtifactSummary>| {
+            hits.sort_by(|a, b| {
+                b.updated_at
+                    .cmp(&a.updated_at)
+                    .then_with(|| a.id.cmp(&b.id))
+            });
+        };
+        sort_hits(&mut title_hits);
+        sort_hits(&mut other_hits);
+        let remaining = cap.saturating_sub(title_hits.len());
+        title_hits.extend(other_hits.into_iter().take(remaining));
+    }
+    Ok(title_hits)
+}
+
 pub(super) fn list_artifacts(
     connection: &Connection,
     project_id: &str,
