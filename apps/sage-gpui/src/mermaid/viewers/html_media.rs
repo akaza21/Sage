@@ -147,15 +147,37 @@ pub(crate) fn load_media_blob_for_source(
 ) -> Result<MediaBlob, String> {
     let trimmed = source.trim();
     if let Some(m) = sage_core::artifacts::ArtifactMediaManifest::parse(trimmed) {
-        if m.bytes > MAX_MEDIA_BLOB_BYTES as u64 {
+        if m.bytes > sage_core::artifacts::MAX_ARTIFACT_BLOB_BYTES as u64 {
             return Err(format!(
                 "Media file exceeds the {} MiB sandbox limit.",
-                MAX_MEDIA_BLOB_BYTES / (1024 * 1024)
+                sage_core::artifacts::MAX_ARTIFACT_BLOB_BYTES / (1024 * 1024)
             ));
         }
-        let path = super::media_load::resolve_manifest_local_path(rt, pid, &m)
-            .ok_or_else(|| "Media file is not available locally.".to_owned())?;
-        return load_media_blob_from_path(&path, &m.mime);
+        let mime = allowlisted_media_mime(&m.mime)
+            .ok_or_else(|| "Unsupported media format for sandbox playback.".to_owned())?;
+        let bytes = match m.source {
+            sage_core::artifacts::ArtifactMediaSource::Blob => {
+                let sha = m.sha256.as_deref().ok_or("Missing sha256")?;
+                let ext = m.ext.as_deref().ok_or("Missing ext")?;
+                let (b, _) = rt
+                    .read_artifact_blob_all(pid, sha, ext)
+                    .map_err(|e| e.public_message())?;
+                b
+            }
+            sage_core::artifacts::ArtifactMediaSource::Workspace => {
+                let root_id = m.root_id.clone().ok_or("Missing rootId")?;
+                let relative_path = m.relative_path.clone().ok_or("Missing relativePath")?;
+                let res = sage_domain::resource::ResourceRef {
+                    root_id,
+                    relative_path,
+                };
+                let (b, _, _) = rt
+                    .read_workspace_preview_all(pid, &res)
+                    .map_err(|e| e.public_message())?;
+                b
+            }
+        };
+        return MediaBlob::new(Arc::from(bytes), mime);
     }
     MediaBlob::from_data_url(trimmed)
 }

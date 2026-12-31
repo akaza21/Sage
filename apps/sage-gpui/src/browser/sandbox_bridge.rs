@@ -100,8 +100,42 @@ pub fn sanitize_export_filename(raw: &str, mime: &str) -> String {
     }
 }
 
+fn is_invisible_format_char(c: char) -> bool {
+    matches!(
+        c,
+        '\u{ad}'
+            | '\u{600}'..='\u{605}'
+            | '\u{61c}'
+            | '\u{6dd}'
+            | '\u{70f}'
+            | '\u{890}'..='\u{891}'
+            | '\u{8e2}'
+            | '\u{180e}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{feff}'
+            | '\u{fff9}'..='\u{fffb}'
+            | '\u{110bd}'
+            | '\u{110cd}'
+            | '\u{13430}'..='\u{1343f}'
+            | '\u{1bca0}'..='\u{1bca3}'
+            | '\u{1d173}'..='\u{1d17a}'
+            | '\u{e0000}'..='\u{e007f}'
+    )
+}
+
+pub fn strip_invisible_unicode(raw: &str) -> String {
+    let clean = sage_acp_core::neutralized(raw, true);
+    clean
+        .chars()
+        .filter(|&c| !is_invisible_format_char(c))
+        .collect()
+}
+
 fn clamp_text(raw: &str, max_chars: usize) -> String {
-    raw.trim()
+    strip_invisible_unicode(raw)
+        .trim()
         .chars()
         .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
         .take(max_chars)

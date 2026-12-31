@@ -249,6 +249,7 @@ pub(crate) fn render_media_card_with_slot(
     file: &ArtifactFile,
     is_audio: bool,
     live: Option<&MediaLivePreview>,
+    is_loading: bool,
     on_toggle_play: Option<MediaPlayToggle>,
 ) -> AnyElement {
     let p = file.palette;
@@ -275,17 +276,27 @@ pub(crate) fn render_media_card_with_slot(
     } else {
         "Video artifact · Zero idle RAM"
     };
-    let play_btn = on_toggle_play.filter(|_| is_playable || playing).map(|cb| {
-        Button::new(SharedString::from(format!("{}-media-play", file.id)))
-            .debug_selector({
-                let id = file.id.clone();
-                move || format!("{id}-media-play")
-            })
-            .xsmall()
-            .primary()
-            .label(if playing { "Stop" } else { "Play" })
-            .on_click(move |_, window, cx| cb(window, cx))
-    });
+    let play_btn = on_toggle_play
+        .filter(|_| is_playable || playing || is_loading)
+        .map(|cb| {
+            let label = if playing {
+                "Stop"
+            } else if is_loading {
+                "Loading\u{2026}"
+            } else {
+                "Play"
+            };
+            Button::new(SharedString::from(format!("{}-media-play", file.id)))
+                .debug_selector({
+                    let id = file.id.clone();
+                    move || format!("{id}-media-play")
+                })
+                .xsmall()
+                .primary()
+                .disabled(is_loading)
+                .label(label)
+                .on_click(move |_, window, cx| cb(window, cx))
+        });
     let open = if let Some(m) = manifest.clone() {
         let state = file.state.clone();
         Some(
@@ -400,5 +411,5 @@ pub(crate) fn render_media_card_with_slot(
 }
 
 pub(super) fn render_media_card(file: &ArtifactFile, is_audio: bool) -> AnyElement {
-    render_media_card_with_slot(file, is_audio, None, None)
+    render_media_card_with_slot(file, is_audio, None, false, None)
 }

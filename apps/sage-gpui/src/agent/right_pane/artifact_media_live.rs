@@ -82,10 +82,11 @@ pub(super) struct PendingHtmlExport {
 }
 
 pub(super) fn visible_staged_prompt(raw: &str) -> (String, Vec<String>) {
+    let cleaned = crate::browser::strip_invisible_unicode(raw);
     let mut lines: Vec<String> = Vec::new();
     let mut used_chars = 0usize;
     let mut prev_empty = true;
-    for raw_line in raw.lines() {
+    for raw_line in cleaned.lines() {
         if lines.len() >= MAX_STAGED_PROMPT_LINES {
             break;
         }
@@ -179,11 +180,10 @@ impl AgentRightPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self
-            .media_live
-            .as_ref()
-            .is_some_and(|slot| slot.key() == &key)
-        {
+        if let Some(slot) = self.media_live.as_ref().filter(|slot| slot.key() == &key) {
+            if matches!(slot, MediaLiveSlot::Loading { .. }) {
+                return;
+            }
             self.media_live = None;
             cx.notify();
             return;
@@ -356,11 +356,9 @@ pub(super) fn render_av_media_body(
         version: active_version,
         content_hash,
     };
-    let live = pane
-        .media_live
-        .as_ref()
-        .filter(|slot| slot.key() == &key)
-        .and_then(MediaLiveSlot::playing);
+    let matching_slot = pane.media_live.as_ref().filter(|slot| slot.key() == &key);
+    let is_loading = matches!(matching_slot, Some(MediaLiveSlot::Loading { .. }));
+    let live = matching_slot.and_then(MediaLiveSlot::playing);
     let ent = cx.entity().downgrade();
     let title = sel.title.clone();
     let source = current.to_owned();
@@ -377,6 +375,7 @@ pub(super) fn render_av_media_body(
         &file,
         is_audio,
         live,
+        is_loading,
         Some(Rc::new(move |window, cx| {
             let (key, title, source) = (key.clone(), title.clone(), source.clone());
             let _ = ent.update(cx, |pane, cx| {

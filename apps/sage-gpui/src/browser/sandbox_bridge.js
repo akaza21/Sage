@@ -87,7 +87,7 @@
     requestTheme: () => sendRaw({ type: 'sage:theme-request' }),
     stagePrompt: (text) => {
       if (typeof text !== 'string' || !text.trim()) return false;
-      return sendRaw({ type: 'sage:stage-prompt', text: text.slice(0, 1000) });
+      return sendRaw({ type: 'sage:stage-prompt', text: Array.from(text).slice(0, 1000).join('') });
     },
     exportFile: (filename, mime, content) => {
       if (typeof filename !== 'string' || typeof content !== 'string') return false;

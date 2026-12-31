@@ -10,7 +10,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Sandboxed HTML artifacts now update smoothly in place when revised from v1 to v2 without restarting the isolated browser preview, while still releasing all preview memory when hidden, closed, or switched away.
-- Sandboxed HTML artifacts can load built-in offline helpers for components, charts, and theme-matched styling with zero external network access, and can use a guarded bridge for theme sync, height reporting, drafting prompts into chat, and confirmed file/clipboard exports.
+- Sandboxed HTML artifacts can load built-in offline helpers for components, charts, and theme-matched styling with zero external network access, and can use a guarded bridge for theme sync, drafting prompts into chat, and confirmed file/clipboard exports.
 - Interactive HTML and canvas artifacts now support pinning comments directly onto a spot on the canvas; pins persist across reloads and open in the Comments drawer.
 - Audio and video artifacts stay at zero idle decoding memory until you press Play, stream lazily over a token-scoped local byte-range server, stop cleanly when hidden or switched away, and keep an Open in System Player fallback for unsupported codecs.
 - Agents can publish pictures, audio, video, documents, and web pages from the project as artifacts without copying large files into the chat.
