@@ -19,6 +19,7 @@ use sage_workbench_store::{
     WorkspaceMode, create_delegated_subthread,
 };
 
+use crate::editor_steps::wait_until;
 use crate::project_with_chat::ProjectWithChat;
 
 fn draw(vcx: &mut VisualTestContext) {
@@ -57,6 +58,9 @@ fn open_window<'a>(
 
 fn follow_link(state: &Entity<WorkbenchState>, vcx: &mut VisualTestContext) {
     vcx.update(|_, cx| handle_markdown_link_click("src/sample.rs#L1", state, cx));
+    wait_until(vcx, "the linked file", |vcx| {
+        state.read_with(vcx, |s, _| s.window_mode == WorkbenchWindowMode::Editor)
+    });
     draw(vcx);
 }
 
