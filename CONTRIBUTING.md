@@ -67,6 +67,47 @@ list above.
 The Cargo target directory is your choice and is never tracked: set
 `CARGO_TARGET_DIR`, or create an untracked `.cargo/config.toml`.
 
+### Faster local builds and tests
+
+Integration contract suites in `apps/sage-gpui/tests/contracts/` (48 suites)
+and `crates/sage-workbench-store/tests/contracts/` (12 suites) compile into a
+single test binary per crate (`--test contracts`), avoiding dozens of separate
+link steps. Run a single suite by module filter:
+
+```sh
+cargo test -p sage-gpui --test contracts <suite>::
+cargo test -p sage-workbench-store --test contracts <suite>::
+```
+
+In `apps/sage-gpui`, `ui_a11y_contracts`, `voice_idle_contracts`,
+`editor_lsp_contracts` (`harness = false`), and `autofill_vault_path_contract`
+(mutates process `PATH`) remain standalone test binaries.
+
+To check module cycles only for crates touched since a base ref while keeping
+the default full workspace scan unchanged for CI and release gates:
+
+```sh
+node scripts/rust-module-cycles.mjs --changed-since origin/main
+SAGE_CYCLES_CHANGED_BASE=origin/main node scripts/rust-module-cycles.mjs
+```
+
+Changes to `Cargo.toml`, `Cargo.lock`, any member `Cargo.toml`,
+`scripts/rust-module-cycles.mjs`, or `scripts/rust-module-cycles-baseline.json`
+automatically fall back to the full workspace scan.
+
+`[profile.dev]` already enables `incremental = true` and
+`debug = "line-tables-only"`. For faster local links and rebuilds on your
+machine without requiring those tools for other contributors, configure them
+in your untracked `.cargo/config.toml` or environment:
+
+- **Windows (`lld-link`):** install LLVM `lld-link`, then set
+  `[target.x86_64-pc-windows-msvc]` `linker = "lld-link"`.
+- **Shared compilation cache (`sccache`):** install `sccache`, then set
+  `RUSTC_WRAPPER=sccache` (or `[build]` `rustc-wrapper = "sccache"`). Note
+  that Cargo incremental compilation is automatically disabled when `sccache`
+  is active; prefer `sccache` across multiple worktrees and `incremental = true`
+  inside a single long-lived checkout.
+
 ## Pull requests
 
 - Keep production modules focused and ordinarily below 400 non-comment lines.

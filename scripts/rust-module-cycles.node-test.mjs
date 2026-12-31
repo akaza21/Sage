@@ -9,7 +9,10 @@ import {
   compareCycleBaseline,
   compareWorkspaceCycles,
   discoverWorkspaceLibCrates,
+  discoverWorkspaceLibCratesWithPaths,
   findTwoWayModuleCycles,
+  parseChangedSince,
+  selectChangedLibCrates,
   unionTargetPairs,
 } from "./rust-module-cycles.mjs";
 
@@ -436,4 +439,120 @@ test("a pair present on both targets counts once, so a single-host scan reads as
   assert.deepEqual(linuxOnly.crateResults["sage-core"].resolved, [
     "sage_core::shared <-> sage_core::windows_only",
   ]);
+});
+
+test("parseChangedSince reads CLI flags and SAGE_CYCLES_CHANGED_BASE and rejects empty values", () => {
+  assert.equal(parseChangedSince([], {}), undefined);
+  assert.equal(
+    parseChangedSince(["--changed-since", "origin/main"], {}),
+    "origin/main",
+  );
+  assert.equal(
+    parseChangedSince(["--changed-since=abc123"], {
+      SAGE_CYCLES_CHANGED_BASE: "origin/main",
+    }),
+    "abc123",
+  );
+  assert.equal(
+    parseChangedSince([], { SAGE_CYCLES_CHANGED_BASE: " origin/main " }),
+    "origin/main",
+  );
+  assert.throws(() => parseChangedSince(["--changed-since"], {}), /git ref/u);
+  assert.throws(() => parseChangedSince(["--changed-since="], {}), /git ref/u);
+});
+
+test("selectChangedLibCrates selects only changed lib crates and fails closed on manifests or tooling", () => {
+  const entries = discoverWorkspaceLibCratesWithPaths(
+    {
+      workspace_members: ["id-gpui", "id-core", "id-bin"],
+      packages: [
+        {
+          id: "id-gpui",
+          name: "sage-gpui",
+          manifest_path: "/repo/apps/sage-gpui/Cargo.toml",
+          targets: [{ name: "sage_gpui", kind: ["lib"] }],
+        },
+        {
+          id: "id-core",
+          name: "sage-core",
+          manifest_path: "/repo/crates/sage-core/Cargo.toml",
+          targets: [{ name: "sage_core", kind: ["lib"] }],
+        },
+        {
+          id: "id-bin",
+          name: "sage-cli",
+          manifest_path: "/repo/apps/sage-cli/Cargo.toml",
+          targets: [{ name: "sage-cli", kind: ["bin"] }],
+        },
+      ],
+    },
+    "/repo",
+  );
+
+  assert.deepEqual(
+    selectChangedLibCrates(
+      [
+        "docs/dev.md",
+        "apps/sage-gpui/tests/contracts/main.rs",
+        "crates/sage-core/tests/foo.rs",
+      ],
+      entries,
+    ),
+    { mode: "changed", reason: null, crates: [] },
+  );
+
+  assert.deepEqual(
+    selectChangedLibCrates(
+      ["apps\\sage-gpui\\src\\lib.rs", "apps/sage-gpui/build.rs"],
+      entries,
+    ),
+    { mode: "changed", reason: null, crates: ["sage-gpui"] },
+  );
+
+  for (const trigger of [
+    "Cargo.toml",
+    "Cargo.lock",
+    "apps/sage-gpui/Cargo.toml",
+    "scripts/rust-module-cycles.mjs",
+    "scripts/rust-module-cycles-baseline.json",
+  ]) {
+    const selection = selectChangedLibCrates(
+      ["crates/sage-core/src/lib.rs", trigger],
+      entries,
+    );
+    assert.equal(selection.mode, "full", trigger);
+    assert.deepEqual(selection.crates, ["sage-core", "sage-gpui"], trigger);
+  }
+});
+
+test("compareWorkspaceCycles with partial mode checks only scanned crates against baseline", () => {
+  const baseline = buildWorkspaceBaseline({
+    "sage-gpui": ["gpui::a <-> gpui::b"],
+    "sage-core": ["core::x <-> core::y"],
+  });
+
+  const ok = compareWorkspaceCycles(
+    { "sage-gpui": ["gpui::a <-> gpui::b"] },
+    baseline,
+    { partial: true },
+  );
+  assert.equal(ok.failed, false);
+  assert.equal(ok.totalCurrent, 1);
+  assert.equal(ok.totalBaseline, 1);
+
+  const regressed = compareWorkspaceCycles(
+    { "sage-gpui": ["gpui::a <-> gpui::b", "gpui::c <-> gpui::d"] },
+    baseline,
+    { partial: true },
+  );
+  assert.equal(regressed.failed, true);
+  assert.deepEqual(regressed.crateResults["sage-gpui"].added, [
+    "gpui::c <-> gpui::d",
+  ]);
+
+  const stale = compareWorkspaceCycles({ "sage-gpui": [] }, baseline, {
+    partial: true,
+  });
+  assert.equal(stale.failed, true);
+  assert.equal(stale.crateResults["sage-gpui"].stale, true);
 });
