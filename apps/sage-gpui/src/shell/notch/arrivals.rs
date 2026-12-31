@@ -66,7 +66,7 @@ impl Seen {
             search_label: if mode == WorkbenchWindowMode::Editor {
                 editor_command_center_label(state)
             } else {
-                "Search threads".to_owned()
+                "Search".to_owned()
             },
         }
     }

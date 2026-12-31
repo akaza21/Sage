@@ -13,7 +13,7 @@ use gpui_component::plot::tooltip::{PlotHover, Tooltip, TooltipState};
 use gpui_component::plot::{Plot, PlotElement, PlotLabel, origin_point};
 use sage_core::widget_spec::ChartSeries;
 
-use super::charts::rows_by_label;
+use super::line_area::align_series_rows;
 use super::nodes::Painter;
 use super::state::format_compact_number;
 
@@ -28,7 +28,8 @@ struct Candle {
 
 impl Painter<'_> {
     pub(super) fn radar(&self, filled: &[(&ChartSeries, Hsla)], key: &str) -> AnyElement {
-        let rows = rows_by_label(filled);
+        let refs: Vec<&ChartSeries> = filled.iter().map(|(s, _)| *s).collect();
+        let rows = align_series_rows(&refs);
         let shade = if self.p.is_dark { 0.28 } else { 0.20 };
         let chart = RadarChart::new(rows)
             .id(SharedString::from(format!("widget-radar-{key}")))
@@ -42,7 +43,7 @@ impl Painter<'_> {
             .enumerate()
             .fold(chart, |chart, (place, (series, color))| {
                 chart
-                    .value(move |(_, values)| values[place])
+                    .value(move |(_, values)| values[place].unwrap_or(0.0))
                     .stroke(*color)
                     .fill(color.opacity(shade))
                     .name(series.name.clone())

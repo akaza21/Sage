@@ -136,13 +136,17 @@ impl RenderOnce for WidgetSelectControl {
                     .children(active.then(|| tinted_icon(IconName::Check, 12.0, p.accent)))
             });
             let card = popover_surface(&p)
-                .id(SharedString::from(format!("{pop_id}-card")))
                 .w(px(220.0))
-                .max_h(px(240.0))
                 .p(px(4.0))
-                .gap(px(2.0))
-                .overflow_y_scrollbar()
-                .children(items)
+                .child(
+                    v_flex()
+                        .id(SharedString::from(format!("{pop_id}-list")))
+                        .w_full()
+                        .max_h(px(240.0))
+                        .gap(px(2.0))
+                        .overflow_y_scrollbar()
+                        .children(items),
+                )
                 .into_any_element();
             render_popover_at(
                 pop_id,

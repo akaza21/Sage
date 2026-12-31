@@ -1,8 +1,10 @@
+mod artifacts;
 mod branches;
 mod entries;
 mod file_options;
 mod files;
 mod layout;
+mod scope;
 mod threads;
 mod view;
 
@@ -19,12 +21,12 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_workspace::search::SearchControl;
 
 use self::branches::BranchList;
-use self::entries::{Entry, EntryIcon, MAX_ROWS, Rails, Run};
+use self::entries::{Entry, Rails, Run};
+use self::scope::{ArtifactSearchHit, SearchScope, open_artifact, open_project};
 use crate::editor::symbols::DocumentSymbol;
 use crate::editor::{ActiveCode, EditorView};
 use crate::runtime::next_file_search;
 use crate::shell::chat_search::ChatSearchState;
-use crate::shell::chat_search_text::find_case_insensitive_match_ranges;
 use crate::shell::commands::CommandPlaces;
 use crate::state::{ActiveOverlay, WorkbenchState, prompt_clone_folder};
 
@@ -57,6 +59,12 @@ pub(super) struct QuickOpen {
     warm_project: Option<String>,
     text_search: SearchControl,
     chats: ChatSearchState,
+    scope: SearchScope,
+    artifacts: Vec<ArtifactSearchHit>,
+    artifacts_loaded_for: Option<String>,
+    artifacts_pending: usize,
+    artifact_control: SearchControl,
+    artifact_tasks: Vec<Task<()>>,
     rails: Rails,
     task: Option<Task<()>>,
     enter_when_found: Option<bool>,
@@ -64,7 +72,7 @@ pub(super) struct QuickOpen {
     recent_commands: VecDeque<&'static str>,
     cached_symbols: Option<(String, Arc<[DocumentSymbol]>)>,
     pub(super) width: f32,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl QuickOpen {
@@ -75,8 +83,10 @@ impl QuickOpen {
         cx: &mut Context<Self>,
     ) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(SEARCH_HINT));
+        let tab_sub = Self::intercept_scope_tab(artifacts::tab_focus_of(&input, cx), window, cx);
         let subscriptions =
             [
+                tab_sub,
                 cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
                     match event {
                         InputEvent::PressEnter { secondary, .. } => {
@@ -112,6 +122,12 @@ impl QuickOpen {
             warm_project: None,
             text_search: SearchControl::default(),
             chats: ChatSearchState::default(),
+            scope: SearchScope::default(),
+            artifacts: Vec::new(),
+            artifacts_loaded_for: None,
+            artifacts_pending: 0,
+            artifact_control: SearchControl::default(),
+            artifact_tasks: Vec::new(),
             rails: Rails::new(),
             task: None,
             enter_when_found: None,
@@ -136,6 +152,10 @@ impl QuickOpen {
         self.warm_project = None;
         self.cached_symbols = None;
         self.entries.clear();
+        self.scope = SearchScope::All;
+        self.artifacts.clear();
+        self.artifacts_loaded_for = None;
+        self.cancel_artifact_search();
         self.rails.clear();
         self.branches = BranchList::default();
         self.retype(prefix_of(overlay), window, cx);
@@ -159,6 +179,7 @@ impl QuickOpen {
     pub(super) fn close(&mut self) {
         self.task = None;
         self.text_search.cancel();
+        self.cancel_artifact_search();
         self.enter_when_found = None;
     }
 
@@ -194,7 +215,7 @@ impl QuickOpen {
             ActiveOverlay::FileOption(option) => file_options::hint(option).into(),
             ActiveOverlay::CloneRepository => "Type the address of a Git repository".into(),
             ActiveOverlay::CustomizeLayout => "Type to find a part".into(),
-            ActiveOverlay::ChatSearch => "Search threads, projects and messages".into(),
+            ActiveOverlay::ChatSearch => "Search threads, artifacts, projects, and messages".into(),
             _ => SEARCH_HINT.into(),
         };
         self.input
@@ -240,46 +261,6 @@ impl QuickOpen {
             open_file: self.active_code(cx).map(|code| code.focus).filter(shown),
             window: root,
         })
-    }
-
-    fn find_cached_symbols(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(code) = self.active_code(cx) else {
-            self.note = Some("Open a file in the Editor first to see its symbols.");
-            return;
-        };
-        let symbols = if let Some(cached) = code.symbols {
-            self.cached_symbols = Some((code.path, Arc::clone(&cached)));
-            cached
-        } else if let Some((path, cached)) = &self.cached_symbols
-            && *path == code.path
-        {
-            Arc::clone(cached)
-        } else {
-            return self.find_symbols(query.to_owned(), window, cx);
-        };
-        let group = format!("symbols ({})", symbols.len());
-        let wanted = query.to_lowercase();
-        let mut entries: Vec<Entry> = symbols
-            .iter()
-            .filter(|symbol| symbol.name.to_lowercase().contains(&wanted))
-            .take(MAX_ROWS)
-            .map(|symbol| Entry {
-                icon: Some(EntryIcon::Symbol {
-                    is_type: symbol.is_type(),
-                }),
-                matches: find_case_insensitive_match_ranges(&symbol.name, query),
-                detail: symbol.kind.to_owned(),
-                indent: if query.is_empty() { symbol.depth } else { 0 },
-                run: Some(Run::GoToLine(symbol.line)),
-                label: symbol.name.clone(),
-                ..Default::default()
-            })
-            .collect();
-        if let Some(first) = entries.first_mut() {
-            first.group = Some(group.into());
-        }
-        self.entries = entries;
-        self.is_listing = false;
     }
 
     pub(super) fn active_code(&self, cx: &Context<Self>) -> Option<ActiveCode> {
@@ -349,6 +330,24 @@ impl QuickOpen {
                 Run::OpenThread { project, chat } => {
                     state.open_chat_in_agent(project, chat.clone(), cx);
                 }
+                Run::OpenArtifact {
+                    host_id,
+                    project_id,
+                    chat_id,
+                    artifact_id,
+                } => open_artifact(
+                    state,
+                    *host_id,
+                    project_id,
+                    chat_id.clone(),
+                    artifact_id.clone(),
+                    cx,
+                ),
+                Run::OpenProject {
+                    host_id,
+                    project_id,
+                    chat_id,
+                } => open_project(state, *host_id, project_id, chat_id.clone(), cx),
                 _ => {}
             };
             if beside && matches!(run, Run::OpenFile(..) | Run::OpenMatch(..)) {

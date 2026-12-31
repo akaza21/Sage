@@ -310,20 +310,35 @@ pub(super) fn is_all_filter(val: &str) -> bool {
     low.is_empty() || low == "all" || low.starts_with("all ")
 }
 
-pub(crate) fn parse_cell_num(cell: &str) -> Option<f64> {
-    let s = cell.trim().trim_start_matches(['$', '€', '£', '+']);
-    let mult = if s.ends_with(['M', 'm']) {
-        1_000_000.0
-    } else if s.ends_with(['K', 'k']) {
-        1_000.0
+pub fn parse_cell_num(cell: &str) -> Option<f64> {
+    let raw = cell.trim();
+    let (neg, rest) = if let Some(inner) = raw.strip_prefix('(').and_then(|s| s.strip_suffix(')')) {
+        (true, inner.trim())
+    } else if let Some(after) = raw.strip_prefix('-') {
+        (true, after.trim_start())
     } else {
-        1.0
+        (false, raw.strip_prefix('+').map_or(raw, str::trim_start))
     };
-    let core = s
-        .trim_end_matches(['%', 'M', 'm', 'K', 'k'])
-        .replace(',', "");
+    let s = rest.trim_start_matches(['$', '€', '£']);
+    if neg && s.starts_with(['-', '+']) {
+        return None;
+    }
+    let (neg, s) = match (neg, s.strip_prefix('-'), s.strip_prefix('+')) {
+        (false, Some(after), _) => (true, after.trim_start()),
+        (false, _, Some(after)) => (false, after.trim_start()),
+        _ => (neg, s),
+    };
+    let (mult, body) = if let Some(b) = s.strip_suffix('M') {
+        (1_000_000.0, b)
+    } else if let Some(b) = s.strip_suffix(['K', 'k']) {
+        (1_000.0, b)
+    } else {
+        (1.0, s.strip_suffix('%').unwrap_or(s))
+    };
+    let core = body.trim().replace(',', "");
     let n = core.parse::<f64>().ok()?;
-    (n * mult).is_finite().then_some(n * mult)
+    let val = if neg { -n.abs() } else { n } * mult;
+    (!core.is_empty() && val.is_finite()).then_some(val)
 }
 
 pub(crate) fn format_compact_number(v: f64, decimals: Option<u8>) -> String {

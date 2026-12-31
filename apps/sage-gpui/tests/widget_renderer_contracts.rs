@@ -9,7 +9,8 @@ use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::state::WorkbenchState;
 use sage_gpui::theme::SagePalette;
 use sage_gpui::widgets::{
-    build_chart_svg, render_streaming_widget_artifact, render_widget_artifact, supports_png_export,
+    align_series_rows, build_chart_svg, parse_cell_num, render_streaming_widget_artifact,
+    render_widget_artifact, supports_png_export,
 };
 use sage_test_support::TestTempDir;
 use serde_json::json;
@@ -326,4 +327,52 @@ fn widget_v2_renders_all_seven_charts_virtual_table_reactive_filters_and_streami
     settle(svcx);
     assert!(shown(svcx, "rp-widget-streaming"));
     assert!(!shown(svcx, "rp-widget-error"));
+
+    let s_a = ChartSeries {
+        name: "A".into(),
+        data: vec![pt("Jan", 10.0), pt("Feb", 20.0), pt("Apr", 40.0)],
+        tone: None,
+        group: None,
+        optional: None,
+    };
+    let s_b = ChartSeries {
+        name: "B".into(),
+        data: vec![
+            pt("Jan", 30.0),
+            pt("Feb", 35.0),
+            pt("Mar", 38.0),
+            pt("Apr", 42.0),
+        ],
+        tone: None,
+        group: None,
+        optional: None,
+    };
+    assert_eq!(
+        align_series_rows(&[&s_a, &s_b]),
+        vec![
+            ("Jan".into(), vec![Some(10.0), Some(30.0)]),
+            ("Feb".into(), vec![Some(20.0), Some(35.0)]),
+            ("Mar".into(), vec![None, Some(38.0)]),
+            ("Apr".into(), vec![Some(40.0), Some(42.0)]),
+        ]
+    );
+    let dup = ChartSeries {
+        name: "D".into(),
+        data: vec![pt("Mon", 10.0), pt("Mon", 5.0)],
+        tone: None,
+        group: None,
+        optional: None,
+    };
+    assert_eq!(
+        align_series_rows(&[&dup]),
+        vec![("Mon".into(), vec![Some(15.0)])]
+    );
+    for (raw, want) in [
+        ("5m", None),
+        ("5M", Some(5_000_000.0)),
+        ("-$40.00", Some(-40.0)),
+        ("(300)", Some(-300.0)),
+    ] {
+        assert_eq!(parse_cell_num(raw), want, "{raw}");
+    }
 }

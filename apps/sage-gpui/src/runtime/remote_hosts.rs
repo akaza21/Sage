@@ -175,6 +175,12 @@ impl BackendRuntime {
             .is_some_and(|entry| entry.session.capabilities().agent_login)
     }
 
+    pub fn remote_host_searches_artifacts(&self, host_id: HostInstanceId) -> bool {
+        lock(&self.inner.remote_hosts.by_instance)
+            .get(&host_id)
+            .is_some_and(|entry| entry.session.capabilities().artifact_search)
+    }
+
     pub fn remote_host_machine_name(&self, host_id: HostInstanceId) -> Option<String> {
         lock(&self.inner.remote_hosts.by_instance)
             .get(&host_id)

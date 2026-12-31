@@ -5,10 +5,11 @@ use sage_core::error::AppResult;
 use sage_workspace::path_index::query::Outcome;
 use sage_workspace::search::SearchControl;
 
-use super::entries::{Entry, MAX_ROWS, split_line};
+use super::entries::{Entry, MAX_ROWS};
 use super::{MORE_ROWS, QuickOpen, TYPING_PAUSE};
 use crate::editor::symbols::document_symbols;
 use crate::runtime::{FileQuery, next_file_search};
+use crate::shell::chat_search_text::find_case_insensitive_match_ranges;
 
 const MAX_FILES: usize = 12;
 const FILES_AFTER_RECENT: usize = 4;
@@ -118,6 +119,51 @@ impl QuickOpen {
         self.list_found(cx);
     }
 
+    pub(super) fn find_cached_symbols(
+        &mut self,
+        query: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(code) = self.active_code(cx) else {
+            self.note = Some("Open a file in the Editor first to see its symbols.");
+            return;
+        };
+        let symbols = if let Some(cached) = code.symbols {
+            self.cached_symbols = Some((code.path, std::sync::Arc::clone(&cached)));
+            cached
+        } else if let Some((path, cached)) = &self.cached_symbols
+            && *path == code.path
+        {
+            std::sync::Arc::clone(cached)
+        } else {
+            return self.find_symbols(query.to_owned(), window, cx);
+        };
+        let group = format!("symbols ({})", symbols.len());
+        let wanted = query.to_lowercase();
+        let mut entries: Vec<Entry> = symbols
+            .iter()
+            .filter(|symbol| symbol.name.to_lowercase().contains(&wanted))
+            .take(MAX_ROWS)
+            .map(|symbol| Entry {
+                icon: Some(super::entries::EntryIcon::Symbol {
+                    is_type: symbol.is_type(),
+                }),
+                matches: find_case_insensitive_match_ranges(&symbol.name, query),
+                detail: symbol.kind.to_owned(),
+                indent: if query.is_empty() { symbol.depth } else { 0 },
+                run: Some(super::entries::Run::GoToLine(symbol.line)),
+                label: symbol.name.clone(),
+                ..Default::default()
+            })
+            .collect();
+        if let Some(first) = entries.first_mut() {
+            first.group = Some(group.into());
+        }
+        self.entries = entries;
+        self.is_listing = false;
+    }
+
     pub(super) fn find_symbols(
         &mut self,
         query: String,
@@ -186,5 +232,18 @@ impl QuickOpen {
                 this.finish_listing(window, cx);
             });
         }));
+    }
+}
+
+fn split_line(text: &str) -> (&str, Option<usize>) {
+    let Some((name, place)) = text.split_once(':') else {
+        return (text, None);
+    };
+    match place.split(':').next().map(str::trim) {
+        Some("") => (name, None),
+        line => match line.and_then(|line| line.parse().ok()) {
+            Some(line) => (name, Some(line)),
+            None => (text, None),
+        },
     }
 }

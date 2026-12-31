@@ -174,6 +174,22 @@ fn a_table_file_keeps_quoted_cells_and_sorts_numbers_as_numbers() {
     assert_eq!(tricky_json[0]["score"], json!(42));
     assert_eq!(tricky_json[0]["score_2"], json!(2.75));
 
+    let accounting = parse_csv(
+        "item,duration,refund\na,5m,-$40.00\nb,12m,(300)\nc,30m,100\nd,8m,n/a\n",
+        None,
+    );
+    let acc_rows: Vec<usize> = (0..accounting.rows.len()).collect();
+    let acc_stats = compute_numeric_stats(&accounting, &acc_rows);
+    assert_eq!(acc_stats.len(), 1);
+    assert_eq!(
+        (
+            acc_stats[0].name.as_str(),
+            acc_stats[0].sum,
+            acc_stats[0].skipped
+        ),
+        ("refund", -240.0, 1)
+    );
+
     let hit = render_mermaid(
         "flowchart LR\nFilterNode[認証] -->|再試行| CalcNode[処理]\nCalcNode -->|再試行| FilterNode",
         true,

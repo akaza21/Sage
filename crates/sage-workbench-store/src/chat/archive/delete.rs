@@ -53,6 +53,25 @@ pub fn is_in_archived_thread(database: &Database, chat: &str) -> AppResult<bool>
     )
 }
 
+pub fn listed_chat_keys(
+    database: &Database,
+) -> AppResult<std::collections::HashSet<(String, String)>> {
+    let rows = database.connection().rows(
+        "SELECT c.project_id, c.id
+         FROM chats c
+         WHERE EXISTS(
+             SELECT 1 FROM chat_tabs t
+             WHERE t.chat_id = COALESCE(
+                 (SELECT d.root_chat_id FROM delegated_subthreads d WHERE d.child_chat_id = c.id),
+                 c.id
+             )
+         )",
+        [],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+    )?;
+    Ok(rows.into_iter().collect())
+}
+
 pub(super) fn has_running_turn(
     connection: &Connection,
     project: &str,

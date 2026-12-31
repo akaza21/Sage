@@ -1,11 +1,6 @@
-use std::collections::HashMap;
-
-use gpui::{
-    AnyElement, Corners, Div, FontWeight, Hsla, SharedString, div, prelude::*, px,
-    transparent_black,
-};
+use gpui::{AnyElement, Corners, Div, FontWeight, Hsla, SharedString, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::chart::{AreaChart, BarChart, LineChart, PieChart};
+use gpui_component::chart::{BarChart, LineChart, PieChart};
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 use sage_core::widget_spec::{
     BarMode, ChartKind, ChartPoint, ChartSeries, DEFAULT_CHART_HEIGHT_PX, WidgetTone,
@@ -13,6 +8,7 @@ use sage_core::widget_spec::{
 
 use super::export::{export_chart_png, supports_png_export};
 use super::grouped_bar::{GroupedBarPlot, MultiBarGroup, widget_palette_color};
+use super::line_area::{MultiLineAreaPlot, align_series_rows};
 use super::nodes::{ChartSpecRef, Painter};
 use super::state::format_compact_number;
 use crate::ui::{tinted_icon, words};
@@ -145,20 +141,24 @@ impl Painter<'_> {
     }
 
     fn single_bars(&self, series: &ChartSeries, base_color: Hsla, key: &str) -> AnyElement {
-        let bars: Vec<SingleBar> = series
-            .data
-            .iter()
-            .map(|pt| {
-                let color = pt
-                    .tone
-                    .filter(|t| *t != WidgetTone::Neutral)
-                    .map_or(base_color, |t| self.tone_color(t));
-                SingleBar {
-                    point: pt.clone(),
-                    color,
-                }
-            })
-            .collect();
+        let mut bars: Vec<SingleBar> = Vec::new();
+        for pt in &series.data {
+            if !pt.value.is_finite() {
+                continue;
+            }
+            if let Some(existing) = bars.iter_mut().find(|b| b.point.label == pt.label) {
+                existing.point.value += pt.value;
+                continue;
+            }
+            let color = pt
+                .tone
+                .filter(|t| *t != WidgetTone::Neutral)
+                .map_or(base_color, |t| self.tone_color(t));
+            bars.push(SingleBar {
+                point: pt.clone(),
+                color,
+            });
+        }
         BarChart::new(bars)
             .id(SharedString::from(format!("widget-bar-{key}")))
             .band(|bar| bar.point.label.clone())
@@ -173,7 +173,8 @@ impl Painter<'_> {
     }
 
     fn multi_bars(&self, filled: &[(&ChartSeries, Hsla)], mode: BarMode, key: &str) -> AnyElement {
-        let groups: Vec<MultiBarGroup> = rows_by_label(filled)
+        let refs: Vec<&ChartSeries> = filled.iter().map(|(s, _)| *s).collect();
+        let groups: Vec<MultiBarGroup> = align_series_rows(&refs)
             .into_iter()
             .map(|(label, values)| MultiBarGroup {
                 label: label.into(),
@@ -193,30 +194,17 @@ impl Painter<'_> {
     }
 
     fn areas(&self, is_filled: bool, filled: &[(&ChartSeries, Hsla)], key: &str) -> AnyElement {
-        let chart = AreaChart::new(rows_by_label(filled))
-            .id(SharedString::from(format!("widget-area-{key}")))
-            .x(|(label, _)| label.clone())
-            .y_axis(true)
-            .grid(true)
-            .appear(false);
+        let refs: Vec<&ChartSeries> = filled.iter().map(|(s, _)| *s).collect();
         let shade = if self.p.is_dark { 0.24 } else { 0.18 };
-        filled
-            .iter()
-            .enumerate()
-            .fold(chart, |chart, (place, (series, color))| {
-                let fill = if is_filled {
-                    color.opacity(shade)
-                } else {
-                    transparent_black()
-                };
-                chart
-                    .y(move |(_, values)| values[place])
-                    .stroke(*color)
-                    .fill(fill)
-                    .natural()
-                    .name(series.name.clone())
-            })
-            .into_any_element()
+        MultiLineAreaPlot::new(
+            SharedString::from(format!("widget-area-{key}")),
+            align_series_rows(&refs),
+            filled.iter().map(|(s, _)| s.name.clone().into()).collect(),
+            filled.iter().map(|(_, c)| *c).collect(),
+            is_filled,
+            shade,
+        )
+        .into_any_element()
     }
 
     fn pie(
@@ -304,19 +292,4 @@ fn line(series: &ChartSeries, color: Hsla, key: &str) -> AnyElement {
 
 fn swatch(color: Hsla) -> Div {
     div().size(px(8.0)).rounded(px(2.0)).bg(color)
-}
-
-pub(super) fn rows_by_label(filled: &[(&ChartSeries, Hsla)]) -> Vec<(String, Vec<f64>)> {
-    let mut rows: Vec<(String, Vec<f64>)> = Vec::new();
-    let mut places = HashMap::new();
-    for (column, (series, _)) in filled.iter().enumerate() {
-        for point in &series.data {
-            let place = *places.entry(&point.label).or_insert_with(|| {
-                rows.push((point.label.clone(), vec![0.0; filled.len()]));
-                rows.len() - 1
-            });
-            rows[place].1[column] = point.value;
-        }
-    }
-    rows
 }

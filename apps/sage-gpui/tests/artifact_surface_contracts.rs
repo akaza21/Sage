@@ -1448,6 +1448,35 @@ fn markdown_toc_scrolls_and_code_line_comments_persist_in_artifacts_db(cx: &mut 
         "TOC click on second duplicate heading must jump past first: before={before_y:?} after={after_y:?}"
     );
 
+    let many_md: String = (0..31)
+        .map(|i| format!("# Heading {i}\n\nText.\n\n"))
+        .collect();
+    save_artifact(&saved, "many-headings", ArtifactKind::Markdown, &many_md);
+    open_artifact(vcx, &state, "many-headings");
+    click(vcx, "rp-art-export-toggle");
+    click(vcx, "rp-art-export-toc");
+    let toc_box = vcx.debug_bounds("rp-art-toc-menu").unwrap();
+    let item_last_before = vcx.debug_bounds("rp-art-toc-item-30");
+    assert!(
+        item_last_before.is_none_or(|b| b.top() >= toc_box.bottom()),
+        "31st heading should start below the visible TOC viewport"
+    );
+    vcx.simulate_event(ScrollEvent {
+        position: toc_box.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-2400.))),
+        modifiers: Modifiers::none(),
+        touch_phase: gpui::TouchPhase::Moved,
+    });
+    settle(vcx);
+    let item_last = vcx.debug_bounds("rp-art-toc-item-30").unwrap();
+    assert!(
+        item_last.bottom() <= toc_box.bottom() + px(4.),
+        "wheel scroll must reach 31st heading: item={item_last:?} menu={toc_box:?}"
+    );
+    click(vcx, "rp-art-toc-item-30");
+    settle(vcx);
+    assert!(!shown(vcx, "rp-art-toc-menu"));
+
     open_artifact(vcx, &state, "code-note");
     click(vcx, "rp-art-mode-code");
     click(vcx, "rp-art-code-gutter-toggle");

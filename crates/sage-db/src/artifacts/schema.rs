@@ -253,3 +253,32 @@ pub(super) fn remove_chat_mirror_dir(
     }
     Ok(())
 }
+
+pub(super) fn move_chat_mirror_dir(
+    root: &Path,
+    source_project_id: &str,
+    target_project_id: &str,
+    chat_id: &str,
+) -> AppResult<()> {
+    validate_path_segment("project_id", source_project_id, MAX_SEGMENT_BYTES)?;
+    validate_path_segment("project_id", target_project_id, MAX_SEGMENT_BYTES)?;
+    validate_path_segment("chat_id", chat_id, MAX_SEGMENT_BYTES)?;
+    if source_project_id == target_project_id {
+        return Ok(());
+    }
+    reject_path_alias(root)?;
+    let source_dir = root.join(source_project_id).join(chat_id);
+    reject_path_alias(&root.join(source_project_id))?;
+    reject_path_alias(&source_dir)?;
+    if !source_dir.exists() {
+        return Ok(());
+    }
+    let target_project = root.join(target_project_id);
+    ensure_directory_no_alias(&target_project)?;
+    let target_dir = target_project.join(chat_id);
+    reject_path_alias(&target_dir)?;
+    if !target_dir.exists() {
+        fs::rename(&source_dir, &target_dir)?;
+    }
+    Ok(())
+}

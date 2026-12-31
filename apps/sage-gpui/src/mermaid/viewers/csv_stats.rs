@@ -73,6 +73,7 @@ pub struct CsvNumericStats {
     pub col: usize,
     pub name: String,
     pub count: usize,
+    pub skipped: usize,
     pub min: f64,
     pub max: f64,
     pub avg: f64,
@@ -129,10 +130,15 @@ pub fn compute_numeric_stats(table: &CsvTable, rows: &[usize]) -> Vec<CsvNumeric
     (0..table.headers.len())
         .filter(|&c| is_numeric_column(table, rows, c))
         .filter_map(|col| {
-            let (mut count, mut min, mut max, mut sum) =
-                (0usize, f64::INFINITY, f64::NEG_INFINITY, 0.0_f64);
+            let (mut count, mut skipped, mut min, mut max, mut sum) =
+                (0usize, 0usize, f64::INFINITY, f64::NEG_INFINITY, 0.0_f64);
             for &r in rows {
-                let Some(v) = table.rows[r].get(col).and_then(|s| parse_cell_num(s)) else {
+                let raw = table.rows[r].get(col).map_or("", String::as_str).trim();
+                if raw.is_empty() {
+                    continue;
+                }
+                let Some(v) = parse_cell_num(raw) else {
+                    skipped += 1;
                     continue;
                 };
                 count += 1;
@@ -144,6 +150,7 @@ pub fn compute_numeric_stats(table: &CsvTable, rows: &[usize]) -> Vec<CsvNumeric
                 col,
                 name: table.headers[col].clone(),
                 count,
+                skipped,
                 min,
                 max,
                 avg: sum / count as f64,
@@ -309,7 +316,7 @@ pub(super) fn render_stats_footer(stats: &[CsvNumericStats], p: SagePalette) -> 
         return None;
     }
     let chips = stats.iter().take(6).map(|st| {
-        let text = format!(
+        let mut text = format!(
             "{}: min {} · max {} · avg {} · sum {}",
             st.name,
             format_compact_number(st.min, Some(1)),
@@ -317,6 +324,9 @@ pub(super) fn render_stats_footer(stats: &[CsvNumericStats], p: SagePalette) -> 
             format_compact_number(st.avg, Some(1)),
             format_compact_number(st.sum, Some(1)),
         );
+        if st.skipped > 0 {
+            text.push_str(&format!(" ({} skipped)", st.skipped));
+        }
         words(10.5, p.text_muted, text)
             .px(px(6.0))
             .py(px(2.0))

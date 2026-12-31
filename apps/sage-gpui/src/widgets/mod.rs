@@ -4,6 +4,7 @@ mod controls;
 pub(crate) mod export;
 pub(crate) mod grouped_bar;
 mod inputs;
+pub(crate) mod line_area;
 mod nodes;
 pub(crate) mod state;
 mod table;
@@ -17,8 +18,10 @@ use gpui_component::{IconName, h_flex, v_flex};
 use sage_core::widget_spec::{WidgetNode, WidgetSpec, WidgetSpecError};
 
 pub use self::export::{build_chart_svg, supports_png_export};
+pub use self::line_area::align_series_rows;
 use self::nodes::Painter;
 use self::state::WidgetLocalState;
+pub use self::state::parse_cell_num;
 use crate::loading::loading_line;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;

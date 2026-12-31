@@ -3,7 +3,7 @@ use gpui::{
     Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Icon, IconName};
+use gpui_component::{Icon, IconName, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::popover::{closing, popover_menu_row_shell, popover_surface, render_anchored_popover};
@@ -203,8 +203,15 @@ fn render_versions_menu(
     });
     menu_card("rp-art-versions-menu", 180.0, p)
         .max_w(max_w)
-        .overflow_y_scrollbar()
-        .children(rows)
+        .child(
+            v_flex()
+                .id("rp-art-versions-list")
+                .w_full()
+                .max_h(px(272.0))
+                .gap(px(2.0))
+                .overflow_y_scrollbar()
+                .children(rows),
+        )
         .into_any_element()
 }
 
@@ -251,14 +258,21 @@ fn render_toc_menu(
         .child("No Markdown headings in this artifact.");
     menu_card("rp-art-toc-menu", 248.0, p)
         .max_w(max_w)
-        .overflow_y_scrollbar()
         .child(
             words(10.5, p.text_muted, "Outline")
                 .px(px(8.0))
                 .py(px(4.0))
                 .font_weight(FontWeight::SEMIBOLD),
         )
-        .children(rows)
-        .when(headings.is_empty(), |card| card.child(empty))
+        .child(
+            v_flex()
+                .id("rp-art-toc-list")
+                .w_full()
+                .max_h(px(248.0))
+                .gap(px(2.0))
+                .overflow_y_scrollbar()
+                .children(rows)
+                .when(headings.is_empty(), |list| list.child(empty)),
+        )
         .into_any_element()
 }

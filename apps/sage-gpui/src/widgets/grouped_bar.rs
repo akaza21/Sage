@@ -43,7 +43,7 @@ pub(crate) fn widget_palette_color(p: &SagePalette, place: usize) -> Hsla {
 #[derive(Clone)]
 pub(crate) struct MultiBarGroup {
     pub(crate) label: SharedString,
-    pub(crate) values: Vec<f64>,
+    pub(crate) values: Vec<Option<f64>>,
 }
 
 pub(crate) struct GroupedBarPlot {
@@ -78,14 +78,26 @@ impl GroupedBarPlot {
         for g in &self.groups {
             match self.mode {
                 BarMode::Grouped => {
-                    for &v in &g.values {
+                    for &v in g.values.iter().flatten() {
                         lo = lo.min(v);
                         hi = hi.max(v);
                     }
                 }
                 BarMode::Stacked => {
-                    let pos: f64 = g.values.iter().copied().filter(|&v| v > 0.0).sum();
-                    let neg: f64 = g.values.iter().copied().filter(|&v| v < 0.0).sum();
+                    let pos: f64 = g
+                        .values
+                        .iter()
+                        .copied()
+                        .flatten()
+                        .filter(|&v| v > 0.0)
+                        .sum();
+                    let neg: f64 = g
+                        .values
+                        .iter()
+                        .copied()
+                        .flatten()
+                        .filter(|&v| v < 0.0)
+                        .sum();
                     lo = lo.min(neg);
                     hi = hi.max(pos);
                 }
@@ -203,8 +215,9 @@ impl Plot for GroupedBarPlot {
                 let mut rects = Vec::with_capacity(self.groups.len() * series_len);
                 for g in &self.groups {
                     let Some(gx) = x.tick(&g.label) else { continue };
-                    for (si, &val) in g.values.iter().enumerate() {
-                        let Some(end) = y.tick(&val) else { continue };
+                    for (si, val) in g.values.iter().enumerate() {
+                        let Some(val) = val else { continue };
+                        let Some(end) = y.tick(val) else { continue };
                         let sx = gx + offset + si as f32 * (sub_w + SUB_BAR_GAP);
                         rects.push(BarRect {
                             x: sx,
@@ -223,7 +236,8 @@ impl Plot for GroupedBarPlot {
                 for g in &self.groups {
                     let Some(gx) = x.tick(&g.label) else { continue };
                     let (mut pos_acc, mut neg_acc) = (0.0_f64, 0.0_f64);
-                    for (si, &val) in g.values.iter().enumerate() {
+                    for (si, val) in g.values.iter().enumerate() {
+                        let Some(val) = *val else { continue };
                         let (lo_v, hi_v) = if val >= 0.0 {
                             let start = pos_acc;
                             pos_acc += val;
@@ -327,12 +341,14 @@ impl Plot for GroupedBarPlot {
                     .span(TOP_PAD, (height - TOP_PAD).max(1.0)),
             );
         for (si, name) in self.series_names.iter().enumerate() {
-            let val = group.values.get(si).copied().unwrap_or(0.0);
+            let Some(val) = group.values.get(si).copied().flatten() else {
+                continue;
+            };
             let color = self.series_colors[si % self.series_colors.len()];
             tip = tip.row(color, name.clone(), format_compact_number(val, Some(2)));
         }
         if self.mode == BarMode::Stacked && self.series_names.len() > 1 {
-            let total: f64 = group.values.iter().sum();
+            let total: f64 = group.values.iter().copied().flatten().sum();
             tip = tip.row(
                 cx.theme().foreground,
                 "Total",

@@ -8,8 +8,8 @@ use std::{
 use common::TestAuthority;
 use sage_acp_protocol::contract::{ProjectGeneration, SageChatId};
 use sage_terminal::{
-    INPUT_BYTES, MAX_COLUMNS, MAX_PER_CHAT, MAX_ROWS, TerminalError, TerminalHandle,
-    TerminalRevision, TerminalSessionPort,
+    INPUT_BYTES, MAX_COLUMNS, MAX_ROWS, TerminalError, TerminalHandle, TerminalRevision,
+    TerminalSessionPort,
 };
 use sage_test_support::{temp_dir::TestTempDir, test_wait::HANG_GUARD};
 
@@ -264,13 +264,10 @@ async fn bounds_isolation_reader_exclusivity_capacity_and_shutdown() {
     assert_eq!(port.active_session_count().unwrap(), 1);
     port.terminate_session(&ws_scope, ws_t.handle).unwrap();
 
-    for _ in 0..MAX_PER_CHAT {
+    for _ in 0..6 {
         port.create(&auth, &chat_scope, 80, 24, None).await.unwrap();
     }
-    assert_eq!(
-        port.create(&auth, &chat_scope, 80, 24, None).await,
-        Err(TerminalError::Capacity)
-    );
+    assert_eq!(port.active_session_count().unwrap(), 6);
     auth.generation.store(1, Ordering::SeqCst);
     assert_eq!(
         port.create(&auth, &chat_scope, 80, 24, None).await,

@@ -1,15 +1,13 @@
 //! Native GPUI Quick Charts (`Bar | Line | Area | Pie`) and stats footer for CSV/TSV artifacts.
 
-use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Corners, Entity, FontWeight, Hsla, SharedString, Window, div, prelude::*, px,
-    transparent_black,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::chart::{AreaChart, BarChart, LineChart, PieChart};
+use gpui_component::chart::{BarChart, LineChart, PieChart};
 use gpui_component::{Sizable as _, h_flex, v_flex};
 use sage_core::widget_spec::{BarMode, ChartSeries};
 
@@ -20,6 +18,7 @@ use crate::theme::{SagePalette, ui_px};
 use crate::ui::{Labeled as _, words};
 use crate::widgets::export::export_chart_png;
 use crate::widgets::grouped_bar::{GroupedBarPlot, MultiBarGroup, widget_palette_color};
+use crate::widgets::line_area::{MultiLineAreaPlot, align_series_rows};
 
 const MAX_SERIES: usize = 4;
 
@@ -282,21 +281,6 @@ pub(super) fn render_csv_chart_view(
         .into_any_element()
 }
 
-fn multi_rows(multi: &[(ChartSeries, Hsla)]) -> Vec<(String, Vec<f64>)> {
-    let mut rows: Vec<(String, Vec<f64>)> = Vec::new();
-    let mut places = HashMap::new();
-    for (si, (series, _)) in multi.iter().enumerate() {
-        for pt in &series.data {
-            let at = *places.entry(&pt.label).or_insert_with(|| {
-                rows.push((pt.label.clone(), vec![0.0; multi.len()]));
-                rows.len() - 1
-            });
-            rows[at].1[si] = pt.value;
-        }
-    }
-    rows
-}
-
 fn build_csv_plot(
     id: &str,
     kind: CsvChartKind,
@@ -319,7 +303,8 @@ fn build_csv_plot(
                 .into_any_element()
         }
         (CsvChartKind::Bar, multi) => {
-            let groups = multi_rows(multi)
+            let refs: Vec<&ChartSeries> = multi.iter().map(|(s, _)| s).collect();
+            let groups = align_series_rows(&refs)
                 .into_iter()
                 .map(|(label, values)| MultiBarGroup {
                     label: label.into(),
@@ -348,30 +333,17 @@ fn build_csv_plot(
             .appear(false)
             .into_any_element(),
         (CsvChartKind::Line | CsvChartKind::Area, multi) => {
-            let filled = kind == CsvChartKind::Area;
+            let refs: Vec<&ChartSeries> = multi.iter().map(|(s, _)| s).collect();
             let shade = if p.is_dark { 0.24 } else { 0.18 };
-            let chart = AreaChart::new(multi_rows(multi))
-                .id(SharedString::from(format!("{id}-csv-area")))
-                .x(|(l, _)| l.clone())
-                .y_axis(true)
-                .grid(true)
-                .appear(false);
-            multi
-                .iter()
-                .enumerate()
-                .fold(chart, |c, (si, (s, color))| {
-                    let fill = if filled {
-                        color.opacity(shade)
-                    } else {
-                        transparent_black()
-                    };
-                    c.y(move |(_, vals)| vals[si])
-                        .stroke(*color)
-                        .fill(fill)
-                        .natural()
-                        .name(s.name.clone())
-                })
-                .into_any_element()
+            MultiLineAreaPlot::new(
+                SharedString::from(format!("{id}-csv-area")),
+                align_series_rows(&refs),
+                multi.iter().map(|(s, _)| s.name.clone().into()).collect(),
+                multi.iter().map(|(_, c)| *c).collect(),
+                kind == CsvChartKind::Area,
+                shade,
+            )
+            .into_any_element()
         }
         (CsvChartKind::Pie, [(first, _), ..]) => {
             let slices: Vec<_> = first
