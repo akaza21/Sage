@@ -1424,6 +1424,10 @@ fn markdown_toc_scrolls_and_code_line_comments_persist_in_artifacts_db(cx: &mut 
         "# Linux\n\nInstall\n\n## Install\n\n{filler}# Windows\n\n## Install\n\nWindows install details.\n"
     );
     save_artifact(&saved, "long-doc", ArtifactKind::Markdown, &md);
+    let many_md: String = (0..31)
+        .map(|i| format!("# Heading {i}\n\nText.\n\n"))
+        .collect();
+    save_artifact(&saved, "many-headings", ArtifactKind::Markdown, &many_md);
     save_artifact(
         &saved,
         "code-note",
@@ -1448,14 +1452,11 @@ fn markdown_toc_scrolls_and_code_line_comments_persist_in_artifacts_db(cx: &mut 
         "TOC click on second duplicate heading must jump past first: before={before_y:?} after={after_y:?}"
     );
 
-    let many_md: String = (0..31)
-        .map(|i| format!("# Heading {i}\n\nText.\n\n"))
-        .collect();
-    save_artifact(&saved, "many-headings", ArtifactKind::Markdown, &many_md);
     open_artifact(vcx, &state, "many-headings");
     click(vcx, "rp-art-export-toggle");
     click(vcx, "rp-art-export-toc");
     let toc_box = vcx.debug_bounds("rp-art-toc-menu").unwrap();
+    let item_0_before = vcx.debug_bounds("rp-art-toc-item-0").unwrap().top();
     let item_last_before = vcx.debug_bounds("rp-art-toc-item-30");
     assert!(
         item_last_before.is_none_or(|b| b.top() >= toc_box.bottom()),
@@ -1468,6 +1469,11 @@ fn markdown_toc_scrolls_and_code_line_comments_persist_in_artifacts_db(cx: &mut 
     });
     settle(vcx);
     let item_last = vcx.debug_bounds("rp-art-toc-item-30").unwrap();
+    let item_0_after = vcx.debug_bounds("rp-art-toc-item-0").map(|b| b.top());
+    assert!(
+        item_0_after.is_none_or(|y| y < item_0_before),
+        "wheel scroll must move heading 0 upward"
+    );
     assert!(
         item_last.bottom() <= toc_box.bottom() + px(4.),
         "wheel scroll must reach 31st heading: item={item_last:?} menu={toc_box:?}"
