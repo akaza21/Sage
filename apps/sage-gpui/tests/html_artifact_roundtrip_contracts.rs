@@ -487,7 +487,7 @@ fn live_html_revision_updates_in_place_across_streaming_write(cx: &mut TestAppCo
             .sample()
             .processes
             .into_iter()
-            .filter(|p| p.command.contains("--remote-debugging-pipe"))
+            .filter(|p| p.pid != std::process::id() && !p.command.contains("--type="))
             .map(|p| p.pid)
             .collect()
     };
@@ -514,6 +514,23 @@ fn live_html_revision_updates_in_place_across_streaming_write(cx: &mut TestAppCo
     assert!(!shown(vcx, "rp-artifact-writing"));
     assert!(shown(vcx, "browser-live-frame"));
     assert_eq!(EphemeralHtmlServer::live_count(), servers_before);
+
+    click(vcx, "rp-art-spatial-toggle");
+    wait_for(vcx, "pin capture layer during write", |vcx| {
+        shown(vcx, "rp-art-spatial-capture")
+    });
+    let at = on_page(vcx, (100., 80.));
+    vcx.simulate_click(at, Modifiers::none());
+    wait_for(vcx, "pin comment popover during write", |vcx| {
+        shown(vcx, "ann-comment-popover")
+    });
+    vcx.simulate_input("pin during write");
+    vcx.simulate_keystrokes("enter");
+    wait_for(vcx, "v1 pin stored during v2 write", |_| {
+        notes(&saved)
+            .iter()
+            .any(|n| n.comment == "pin during write" && n.version == 1)
+    });
 
     save_artifact_at(&saved, "page", ArtifactKind::Html, v2, 2000);
     let finished = BackendEvent::ArtifactsNotice(ArtifactsNotice {

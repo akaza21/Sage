@@ -242,12 +242,12 @@ impl EphemeralHtmlServer {
                 while !worker_state.stop.load(Ordering::Relaxed)
                     && worker_state.served_this_rev.load(Ordering::Relaxed) < max_requests
                 {
+                    if active_conns.load(Ordering::Relaxed) >= 8 {
+                        std::thread::sleep(Duration::from_millis(5));
+                        continue;
+                    }
                     match listener.accept() {
                         Ok((mut stream, _)) => {
-                            if active_conns.load(Ordering::Relaxed) >= 8 {
-                                std::thread::sleep(Duration::from_millis(5));
-                                continue;
-                            }
                             worker_state.served_this_rev.fetch_add(1, Ordering::Relaxed);
                             active_conns.fetch_add(1, Ordering::Relaxed);
                             let conn_state = Arc::clone(&worker_state);

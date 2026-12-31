@@ -251,7 +251,7 @@ pub(super) fn render_html_spatial_overlay(
                                 export_raw_bytes(
                                     save_exp.content.clone().into_bytes(),
                                     &save_exp.filename,
-                                    "export",
+                                    &save_exp.filename,
                                     this.state.clone(),
                                     window,
                                     cx,

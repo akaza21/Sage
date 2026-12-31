@@ -98,7 +98,11 @@ pub(super) fn render_artifacts(
     let original = draft.map(|d| d.original.as_str()).unwrap_or(&sel.markdown);
     let current = draft.map(|d| d.edited.as_str()).unwrap_or(&sel.markdown);
     let is_dirty = draft.is_some_and(|d| d.is_dirty());
-    let active_version = pane.artifact_editor.selected_version.unwrap_or(sel.version);
+    let shown_ver = sel
+        .version
+        .saturating_sub(u32::from(keeps_live_html))
+        .max(1);
+    let active_version = pane.artifact_editor.selected_version.unwrap_or(shown_ver);
     let header = ArtifactHeader::new(pane, sel, &chat_id, active_version);
     let mode = match pane.artifact_editor.mode {
         ArtifactViewMode::Diff if !header.show_diff => ArtifactViewMode::Preview,
@@ -169,9 +173,10 @@ pub(super) fn render_artifacts(
     }
 
     let editor = &pane.artifact_editor;
-    let save_bar = editor.save_form_open.then(|| render_save_bar(pane, p, cx));
+    let save_bar = (!is_writing && editor.save_form_open).then(|| render_save_bar(pane, p, cx));
     let menu = editor
         .open_menu
+        .filter(|_| !is_writing)
         .map(|menu| render_header_menu_overlay(pane, menu, sel, current, &header, p, cx));
     let body = match mode {
         ArtifactViewMode::Preview if is_html => {
