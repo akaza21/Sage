@@ -21,6 +21,14 @@ const INDEX_REFRESH_COOLDOWN: Duration = Duration::from_secs(5);
 /// The refresh locks the index, which makes another program's Git command fail, so it waits until
 /// the repository has not changed for this long.
 const INDEX_REFRESH_QUIET: Duration = Duration::from_secs(3);
+/// `git update-index --refresh` holds the lock while it looks at every file. `git status` takes it
+/// only to save what it found.
+pub(crate) const INDEX_REFRESH: [&str; 4] = [
+    "status",
+    "--porcelain",
+    "--no-renames",
+    "--untracked-files=no",
+];
 
 #[derive(Clone)]
 pub(crate) struct CachedRefMetadata {
@@ -328,7 +336,7 @@ pub(crate) fn maybe_refresh_index(root: &Path, status_elapsed: Duration, current
             state.last_refresh_at = None;
             return;
         }
-        let _ = crate::run_git(&root_owned, &["update-index", "-q", "--refresh"], 4096).await;
+        let _ = crate::run_git(&root_owned, &INDEX_REFRESH, 4096).await;
         let refreshed_stamp = tokio::task::spawn_blocking({
             let root = root_owned.clone();
             move || change_stamp(&root)

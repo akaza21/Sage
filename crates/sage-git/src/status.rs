@@ -411,7 +411,7 @@ mod tests {
         commit_file(&root, "tracked.txt", "before\n");
         let workspace = Workspace::open("project-test", "root-test", root.path()).unwrap();
         let counts = crate::process::GitCommandCounts::observe(&root);
-        let foreground = || counts.total() - counts.count("update-index");
+        let foreground = || counts.total() - counts.count("index refresh");
 
         std::fs::write(root.join("tracked.txt"), "after\n").unwrap();
         let first = status(&workspace).await.unwrap();
