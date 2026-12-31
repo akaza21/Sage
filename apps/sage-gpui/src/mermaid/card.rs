@@ -261,7 +261,7 @@ pub(super) fn retry_cached_diagram(key: DiagramCacheKey, cx: &mut App) {
     drop_all(dropped, cx);
 }
 
-pub(super) fn cached_diagram(
+pub(crate) fn cached_diagram(
     src: &str,
     dark: bool,
     raw: bool,

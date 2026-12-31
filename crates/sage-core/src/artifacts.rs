@@ -199,3 +199,62 @@ pub struct CreateAnnotationInput {
     pub comment: String,
     pub now_ms: i64,
 }
+
+/// Structured anchor persisted inside `artifact_annotations.anchor` for line-level code/diff
+/// comments and diagram node annotations.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StructuredArtifactAnchor {
+    Line { line: usize, is_old: bool },
+    Node { node_id: String },
+}
+
+pub fn format_line_anchor(line: usize, is_old: bool) -> String {
+    let side = if is_old { "old" } else { "new" };
+    format!(r#"{{"anchor_kind":"line","anchor_json":{{"line":{line},"side":"{side}"}}}}"#)
+}
+
+pub fn format_node_anchor(node_id: &str) -> String {
+    let clean: String = node_id
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(120)
+        .collect();
+    let encoded = serde_json::to_string(clean.trim()).unwrap_or_else(|_| "\"node\"".into());
+    format!(r#"{{"anchor_kind":"node","anchor_json":{{"nodeId":{encoded}}}}}"#)
+}
+
+pub fn parse_structured_anchor(anchor: &str) -> Option<StructuredArtifactAnchor> {
+    let trimmed = anchor.trim();
+    if !trimmed.starts_with('{') {
+        return None;
+    }
+    let val: serde_json::Value = serde_json::from_str(trimmed).ok()?;
+    let kind = val.get("anchor_kind")?.as_str()?;
+    let json = val.get("anchor_json")?;
+    match kind {
+        "line" => {
+            let line = usize::try_from(json.get("line")?.as_u64()?).ok()?;
+            let is_old = json.get("side").and_then(serde_json::Value::as_str) == Some("old");
+            Some(StructuredArtifactAnchor::Line { line, is_old })
+        }
+        "node" => {
+            let node_id = json.get("nodeId")?.as_str()?.trim();
+            (!node_id.is_empty()).then(|| StructuredArtifactAnchor::Node {
+                node_id: node_id.to_owned(),
+            })
+        }
+        _ => None,
+    }
+}
+
+pub fn format_anchor_badge(anchor: &str) -> String {
+    match parse_structured_anchor(anchor) {
+        Some(StructuredArtifactAnchor::Line { line, is_old: true }) => format!("-L{line}"),
+        Some(StructuredArtifactAnchor::Line {
+            line,
+            is_old: false,
+        }) => format!("L{line}"),
+        Some(StructuredArtifactAnchor::Node { node_id }) => format!("Node: {node_id}"),
+        None => anchor.trim().to_owned(),
+    }
+}

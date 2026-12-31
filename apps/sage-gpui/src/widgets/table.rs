@@ -1,24 +1,103 @@
-use gpui::{AnyElement, FontWeight, div, prelude::*, px};
-use gpui_component::{h_flex, v_flex};
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+use std::sync::Arc;
 
+use gpui::{AnyElement, FontWeight, SharedString, div, prelude::*, px, uniform_list};
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::{Sizable as _, h_flex, v_flex};
+use sage_core::widget_spec::TableFilterBinding;
+
+use super::export::export_table_csv;
 use super::nodes::Painter;
-use super::state::TableSort;
+use super::state::{CachedTableView, TableSort, WidgetLocalState};
 use crate::mermaid::highlight::{HScrollHeight, ScrollbarMode, axis_locked_hscroll_box};
 use crate::mermaid::viewers::compare_cells;
 use crate::theme::ui_px;
 use crate::ui::words;
 
+const ROW_H: f32 = 26.0;
+const MAX_TABLE_BODY_H: f32 = 360.0;
+
+impl WidgetLocalState {
+    fn table_view_fingerprint(
+        &self,
+        rows_len: usize,
+        filter_by: &[TableFilterBinding],
+        search_key: Option<&str>,
+        sort: Option<TableSort>,
+    ) -> u64 {
+        let mut h = DefaultHasher::new();
+        (rows_len, sort).hash(&mut h);
+        if let Some(k) = search_key {
+            self.strings.get(k).hash(&mut h);
+        }
+        for b in filter_by {
+            b.bind_key.hash(&mut h);
+            self.strings.get(&b.bind_key).hash(&mut h);
+            self.numbers
+                .get(&b.bind_key)
+                .map(|v| v.to_bits())
+                .hash(&mut h);
+            self.bools.get(&b.bind_key).hash(&mut h);
+        }
+        h.finish()
+    }
+
+    fn cached_table_view(
+        &self,
+        path: &str,
+        columns: &[String],
+        rows: &[Vec<String>],
+        filter_by: &[TableFilterBinding],
+        search_key: Option<&str>,
+        sort: Option<TableSort>,
+    ) -> (Arc<Vec<Vec<String>>>, Arc<Vec<usize>>) {
+        let fp = self.table_view_fingerprint(rows.len(), filter_by, search_key, sort);
+        let mut cache = self.table_cache.borrow_mut();
+        if let Some(entry) = cache.get(path)
+            && entry.state_hash == fp
+            && entry.rows.len() == rows.len()
+        {
+            return (Arc::clone(&entry.rows), Arc::clone(&entry.shown));
+        }
+        let rows_arc = cache
+            .get(path)
+            .filter(|e| e.rows.len() == rows.len())
+            .map(|e| Arc::clone(&e.rows))
+            .unwrap_or_else(|| Arc::new(rows.to_vec()));
+        let filtered = self.filter_table_rows(columns, &rows_arc, filter_by, search_key);
+        let shown = Arc::new(sorted_rows(&rows_arc, filtered, sort));
+        cache.insert(
+            path.to_owned(),
+            CachedTableView {
+                state_hash: fp,
+                rows: Arc::clone(&rows_arc),
+                shown: Arc::clone(&shown),
+            },
+        );
+        (rows_arc, shown)
+    }
+}
+
 impl Painter<'_> {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "table renderer mirrors Table WidgetNode fields and filter bindings"
+    )]
     pub(super) fn table(
         &self,
         columns: &[String],
         rows: &[Vec<String>],
         sortable: bool,
         caption: Option<&str>,
+        filter_by: &[TableFilterBinding],
+        search_key: Option<&str>,
         path: &str,
     ) -> AnyElement {
         let p = self.p;
-        let sort = self.local.read(self.cx).sorted.get(path).copied();
+        let local = self.local.read(self.cx);
+        let sort = local.sorted.get(path).copied();
+        let (rows_arc, shown) =
+            local.cached_table_view(path, columns, rows, filter_by, search_key, sort);
         let column_width = px(if columns.len() <= 3 { 84.0 } else { 72.0 });
         let header = columns.iter().enumerate().map(|(column, name)| {
             let arrow = match sort.filter(|sort| sort.column == column) {
@@ -53,25 +132,102 @@ impl Painter<'_> {
             .child(div().truncate().child(format!("{name}{arrow}")))
             .into_any_element()
         });
-        let shown = sorted_rows(rows, sort).into_iter().enumerate();
-        let body = shown.map(|(place, row)| {
-            let selector = format!("widget-tbl-{path}-r{place}-src-{row}");
-            let cells = rows[row].iter().map(|cell| {
-                words(12.0, p.text_body, cell.clone())
-                    .flex_1()
-                    .min_w(column_width)
-                    .px(px(8.0))
-                    .py(px(5.0))
-                    .truncate()
+
+        let export_cols = columns.to_vec();
+        let (export_rows, export_shown) = (Arc::clone(&rows_arc), Arc::clone(&shown));
+        let export_title = caption.unwrap_or("widget-table").to_owned();
+        let state = self.state.clone();
+        let export_btn = Button::new(SharedString::from(format!("widget-tbl-csv-{path}")))
+            .xsmall()
+            .ghost()
+            .label("CSV")
+            .tooltip("Export visible table rows as CSV")
+            .on_click(move |_, window, cx| {
+                let refs: Vec<&[String]> = export_shown
+                    .iter()
+                    .filter_map(|&idx| export_rows.get(idx).map(Vec::as_slice))
+                    .collect();
+                export_table_csv(
+                    &export_title,
+                    &export_cols,
+                    &refs,
+                    state.clone(),
+                    window,
+                    cx,
+                );
             });
+
+        let count = if shown.len() == rows.len() {
+            format!("{} rows", rows.len())
+        } else {
+            format!("{} / {} rows", shown.len(), rows.len())
+        };
+        let top_bar = h_flex()
+            .w_full()
+            .justify_between()
+            .gap(px(8.0))
+            .px(px(10.0))
+            .py(px(5.0))
+            .border_b_1()
+            .border_color(p.hairline)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(self.title(12.0, caption.unwrap_or("Table")).truncate()),
+            )
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .gap(px(6.0))
+                    .child(words(10.5, p.text_muted, count).debug_selector({
+                        let sel = format!("widget-tbl-count-{path}-{}", shown.len());
+                        move || sel
+                    }))
+                    .child(export_btn),
+            );
+
+        let body_el: AnyElement = if shown.is_empty() {
             h_flex()
-                .debug_selector(move || selector)
                 .w_full()
-                .border_b_1()
-                .border_color(p.hairline)
-                .when(place % 2 == 1, |row| row.bg(p.fill_soft))
-                .children(cells)
-        });
+                .h(px(64.0))
+                .justify_center()
+                .child(words(12.0, p.text_muted, "No matching rows."))
+                .into_any_element()
+        } else {
+            let body_h = (shown.len() as f32 * ROW_H + 2.0).clamp(ROW_H, MAX_TABLE_BODY_H);
+            let rows_owned = Arc::clone(&rows_arc);
+            let shown_list = Arc::clone(&shown);
+            let path_owned = path.to_owned();
+            let list_id =
+                SharedString::from(format!("widget-tbl-list-{}-{path}", self.artifact_id));
+            let list = uniform_list(list_id, shown.len(), move |range, _, _| {
+                range
+                    .map(|place| {
+                        let row = shown_list[place];
+                        let selector = format!("widget-tbl-{path_owned}-r{place}-src-{row}");
+                        let cells = rows_owned[row].iter().map(|cell| {
+                            words(12.0, p.text_body, cell.clone())
+                                .flex_1()
+                                .min_w(column_width)
+                                .px(px(8.0))
+                                .truncate()
+                        });
+                        h_flex()
+                            .debug_selector(move || selector)
+                            .w_full()
+                            .h(px(ROW_H))
+                            .border_b_1()
+                            .border_color(p.hairline)
+                            .when(place % 2 == 1, |r| r.bg(p.fill_soft))
+                            .children(cells)
+                    })
+                    .collect()
+            })
+            .size_full();
+            div().w_full().h(px(body_h)).child(list).into_any_element()
+        };
+
         let grid = v_flex()
             .w_full()
             .min_w(column_width * columns.len() as f32)
@@ -83,21 +239,10 @@ impl Painter<'_> {
                     .border_color(p.hairline)
                     .children(header),
             )
-            .children(body);
+            .child(body_el);
         self.panel()
             .overflow_hidden()
-            .children(caption.map(|caption| {
-                let count = format!("{} rows", rows.len());
-                h_flex()
-                    .w_full()
-                    .justify_between()
-                    .px(px(10.0))
-                    .py(px(6.0))
-                    .border_b_1()
-                    .border_color(p.hairline)
-                    .child(self.title(12.0, caption).truncate())
-                    .child(words(10.5, p.text_muted, count).flex_shrink_0())
-            }))
+            .child(top_bar)
             .child(axis_locked_hscroll_box(
                 format!("widget-tbl-scroll-{path}"),
                 HScrollHeight::Auto,
@@ -110,12 +255,11 @@ impl Painter<'_> {
     }
 }
 
-fn sorted_rows(rows: &[Vec<String>], sort: Option<TableSort>) -> Vec<usize> {
-    let mut shown: Vec<_> = (0..rows.len()).collect();
+fn sorted_rows(rows: &[Vec<String>], mut shown: Vec<usize>, sort: Option<TableSort>) -> Vec<usize> {
     if let Some(TableSort { column, ascending }) = sort {
         let cell = |row: usize| rows[row].get(column).map_or("", String::as_str);
         shown.sort_by(|&a, &b| {
-            let order = compare_cells(cell(a), cell(b));
+            let order = compare_cells(cell(a), cell(b)).then(a.cmp(&b));
             if ascending { order } else { order.reverse() }
         });
     }

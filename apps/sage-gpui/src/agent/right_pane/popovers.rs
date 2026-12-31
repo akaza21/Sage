@@ -4,17 +4,15 @@ use gpui::{
     AnyElement, Context, Div, FontWeight, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
-use gpui_component::{IconName, h_flex, v_flex};
+use gpui_component::{IconName, h_flex};
 
 use crate::popover::{closing, popover_menu_row_shell, popover_surface, render_anchored_popover};
-use crate::theme::{MONO_FONT_FAMILY, SagePalette, ui_px};
+use crate::theme::SagePalette;
 
 use super::AgentRightPane;
-use super::artifact_model::{ArtifactComment, CommentSide};
 use super::header_model::{ChangeScope, collect_changes};
 use crate::ui::{
-    MenuRow, ghost_icon_button, menu_caption, menu_separator, menu_width, switch_track,
-    tinted_icon, words,
+    MenuRow, menu_caption, menu_separator, menu_width, switch_track, tinted_icon, words,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -154,57 +152,4 @@ pub(super) fn pill_badge(label: String, p: &SagePalette) -> Div {
         .bg(p.accent_surface)
         .font_weight(FontWeight::SEMIBOLD)
         .flex_shrink_0()
-}
-
-pub(super) fn render_comment_refs(
-    comments: &[&ArtifactComment],
-    id_prefix: &'static str,
-    p: &SagePalette,
-    cx: &Context<AgentRightPane>,
-) -> AnyElement {
-    let rows = comments.iter().map(|comment| {
-        let id = comment.id;
-        let badge = match comment.side {
-            CommentSide::Old => format!("-L{}", comment.line),
-            CommentSide::New => format!("L{}", comment.line),
-        };
-        let quote = (!comment.quote.is_empty()).then(|| {
-            words(10.5, p.text_dim, comment.quote.clone())
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .font_family(MONO_FONT_FAMILY)
-        });
-        let meta = h_flex()
-            .flex_1()
-            .min_w_0()
-            .gap(px(6.0))
-            .child(pill_badge(badge, p))
-            .children(quote);
-        let remove_id = SharedString::from(format!("rp-art-rm-{id_prefix}-{id}"));
-        let remove = ghost_icon_button(remove_id, IconName::Close, "Remove comment")
-            .on_click(cx.listener(move |pane, _, _, cx| pane.remove_artifact_comment(id, cx)));
-        let body = div().text_size(ui_px(12.0)).text_color(p.text_primary);
-        v_flex()
-            .w_full()
-            .p(px(8.0))
-            .gap(px(4.0))
-            .rounded(px(7.0))
-            .bg(p.subcard)
-            .border_1()
-            .border_color(p.hairline_strong)
-            .child(
-                h_flex()
-                    .justify_between()
-                    .gap(px(6.0))
-                    .child(meta)
-                    .child(remove),
-            )
-            .child(body.child(comment.body.clone()))
-    });
-    v_flex()
-        .w_full()
-        .gap(px(5.0))
-        .children(rows)
-        .into_any_element()
 }

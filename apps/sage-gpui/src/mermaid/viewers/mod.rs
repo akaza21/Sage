@@ -1,6 +1,8 @@
 mod code;
 mod csv;
+mod csv_chart;
 mod csv_parse;
+mod csv_stats;
 pub mod html;
 mod html_sandbox;
 pub mod html_thumb_cache;
@@ -33,6 +35,10 @@ use crate::ui::{copy_and_toast, ghost_icon_button, words};
 
 pub(crate) use csv_parse::compare_cells;
 pub use csv_parse::{CsvSort, CsvTable, SortDirection, parse_csv, sort_and_filter_rows};
+pub use csv_stats::{
+    CsvChartData, CsvNumericStats, MAX_CSV_CHART_ROWS, build_csv_chart_series,
+    compute_numeric_stats, detect_csv_chart_defaults, serialize_csv_as_json,
+};
 pub use html::{
     ARTIFACT_TOKEN_HEADER, EphemeralHtmlServer, HtmlLivePreview, inject_sandbox_csp_with_theme,
     render_html_preview, validate_html_artifact,
@@ -156,8 +162,9 @@ impl ArtifactFile {
         let p = self.palette;
         h_flex()
             .w_full()
+            .flex_wrap()
             .justify_between()
-            .gap(px(8.0))
+            .gap(px(6.0))
             .px(px(10.0))
             .py(px(6.0))
             .border_b_1()
@@ -165,9 +172,9 @@ impl ArtifactFile {
             .child(
                 h_flex()
                     .gap(px(6.0))
-                    .min_w_0()
+                    .flex_shrink_0()
                     .child(self.badge(badge))
-                    .child(words(11.0, p.text_muted, facts).truncate()),
+                    .child(words(11.0, p.text_muted, facts)),
             )
             .child(tools.flex_shrink_0())
     }

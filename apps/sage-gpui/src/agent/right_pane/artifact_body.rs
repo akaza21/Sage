@@ -1,7 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, Context, Div, Entity, IntoElement, ParentElement, Styled, div, prelude::*, px,
+    AnyElement, Context, Div, Entity, IntoElement, ParentElement, ScrollHandle, Styled, div,
+    prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
@@ -41,10 +42,15 @@ pub(super) fn resolve_viewer_kind(kind: &str, lang: &str) -> ArtifactViewerKind 
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "artifact body renderer threads preview marks, scroll, TOC jump, and node hooks"
+)]
 pub(super) fn render_artifact_body(
     pane: &AgentRightPane,
     sel: &ChatArtifact,
     current: &str,
+    active_version: u32,
     media_ctx: Option<MediaArtifactContext>,
     on_selection: SelectionCaptureCallback,
     p: &SagePalette,
@@ -52,6 +58,8 @@ pub(super) fn render_artifact_body(
 ) -> AnyElement {
     let text_id = &pane.reading.text_id;
     let marks = pane.artifact_annotation_marks(&sel.id, cx);
+    let scroll = pane.reading.scroll.clone();
+    let toc_jump = pane.reading.toc_jump;
     let state = pane.state.clone();
     let is_widget = sel.kind == "Widget";
     let viewer_kind = resolve_viewer_kind(sel.kind, sel.lang.as_str());
@@ -61,13 +69,15 @@ pub(super) fn render_artifact_body(
         viewer_kind,
         ArtifactViewerKind::Mermaid | ArtifactViewerKind::Svg
     ) {
-        let opts = DiagramCanvasOptions::artifact_pane(
+        let mut opts = DiagramCanvasOptions::artifact_pane(
             format!("rp-art-v-{}", sel.id),
             current,
             viewer_kind == ArtifactViewerKind::Svg,
             &sel.title,
         )
         .with_fill_pane_height();
+        let node_hooks = pane.diagram_node_hooks(sel, active_version, cx);
+        opts = opts.with_node_annotations(node_hooks);
         render_diagram_canvas_with_options(opts, state, p)
     } else if viewer_kind != ArtifactViewerKind::Markdown {
         let file = ArtifactFile {
@@ -81,7 +91,17 @@ pub(super) fn render_artifact_body(
         };
         file.render(viewer_kind)
     } else {
-        render_markdown_artifact_body(sel, text_id, current, marks, state, on_selection, p)
+        render_markdown_artifact_body(
+            sel,
+            text_id,
+            current,
+            marks,
+            scroll,
+            toc_jump,
+            state,
+            on_selection,
+            p,
+        )
     };
     let Some(summary) = sel.summary.as_deref().filter(|s| !s.trim().is_empty()) else {
         return content;
@@ -102,17 +122,51 @@ pub(super) fn render_artifact_body(
         .into_any_element()
 }
 
+fn segment_local_line(
+    full: &str,
+    cursor: &mut usize,
+    part: &str,
+    toc_jump: Option<(usize, u64)>,
+) -> Option<(usize, u64)> {
+    let start_byte = full[*cursor..].find(part).map(|rel| *cursor + rel);
+    let start_line = match start_byte {
+        Some(at) => {
+            *cursor = at + part.len();
+            full[..at].bytes().filter(|&b| b == b'\n').count() + 1
+        }
+        None => {
+            full[..(*cursor).min(full.len())]
+                .bytes()
+                .filter(|&b| b == b'\n')
+                .count()
+                + 1
+        }
+    };
+    let line_count = part.split('\n').count().max(1);
+    let (target_line, nonce) = toc_jump?;
+    (target_line >= start_line && target_line < start_line + line_count)
+        .then_some((target_line - start_line + 1, nonce))
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "markdown body threads marks, scroll, TOC jump, and selection callback"
+)]
 fn render_markdown_artifact_body(
     sel: &ChatArtifact,
     id: &str,
     current: &str,
     marks: AnnotationMarks,
+    scroll: ScrollHandle,
+    toc_jump: Option<(usize, u64)>,
     state: Entity<WorkbenchState>,
     on_selection: SelectionCaptureCallback,
     p: &SagePalette,
 ) -> AnyElement {
-    let text = |id: String, md: String, on_selection, marks| {
+    let text = |id: String, md: String, on_selection, marks, jump| {
         SelectableMarkdown::new(id, md, SelectionScope::ArtifactPane)
+            .reveal_in(scroll.clone())
+            .jump_to_heading(jump)
             .on_selection_change(on_selection)
             .annotation_marks(marks)
     };
@@ -120,7 +174,14 @@ fn render_markdown_artifact_body(
         .then(|| split_mermaid_blocks(current))
         .filter(|segments| needs_segments(segments));
     let Some(segments) = segments else {
-        return text(id.to_owned(), current.to_owned(), on_selection, marks).into_any_element();
+        return text(
+            id.to_owned(),
+            current.to_owned(),
+            on_selection,
+            marks,
+            toc_jump,
+        )
+        .into_any_element();
     };
     let prose = segments.iter().filter_map(|segment| match segment {
         MarkdownSegment::Prose(md) | MarkdownSegment::Drawing(md) => Some(md.clone()),
@@ -128,6 +189,7 @@ fn render_markdown_artifact_body(
     });
     let parts: Rc<[String]> = prose.collect();
     let mut marks_of = marks_in_parts(&marks, &parts).into_iter().enumerate();
+    let mut cursor = 0usize;
     let children = segments
         .into_iter()
         .enumerate()
@@ -136,6 +198,7 @@ fn render_markdown_artifact_body(
             let (tag, source, is_svg) = match segment {
                 MarkdownSegment::Prose(md) | MarkdownSegment::Drawing(md) => {
                     let (part, marks) = marks_of.next()?;
+                    let local_jump = segment_local_line(current, &mut cursor, &md, toc_jump);
                     let (parts, report) = (Rc::clone(&parts), on_selection.clone());
                     let on_selection: SelectionCaptureCallback = Rc::new(move |mut cap, w, cx| {
                         if let Some(c) = cap.as_mut() {
@@ -145,7 +208,7 @@ fn render_markdown_artifact_body(
                         }
                         report(cap, w, cx);
                     });
-                    let text = text(format!("{id}-p{idx}"), md, on_selection, marks);
+                    let text = text(format!("{id}-p{idx}"), md, on_selection, marks, local_jump);
                     return Some(text.keep_lines(keeps_lines).into_any_element());
                 }
                 MarkdownSegment::Mermaid(source) => ("m", source, false),

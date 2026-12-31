@@ -125,6 +125,10 @@ impl AnnotationComposerView {
         self.input.read(cx).value().to_string()
     }
 
+    pub fn focus_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.input.update(cx, |input, cx| input.focus(window, cx));
+    }
+
     pub fn is_unused(&self, cx: &App) -> bool {
         !self.was_dictated && self.input.read(cx).value().trim().is_empty()
     }

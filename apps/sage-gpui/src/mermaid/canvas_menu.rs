@@ -70,6 +70,12 @@ impl DiagramMenu {
         let copy = Rc::new(move |_: &Window, cx: &mut App| {
             copy_and_toast(&toasts, copied.clone(), message, cx);
         });
+        let copy_image = self.picture.clone().map(|picture| {
+            let wb = state.clone();
+            let run: WindowAction =
+                Rc::new(move |window, cx| picture.copy_image(p.is_dark, &wb, window, cx));
+            row("copy-img", "Copy as image", IconName::Copy, run)
+        });
         let download = self.picture.map(|picture| {
             let (stem, wb, shown) = (self.stem.clone(), state.clone(), picture.clone());
             let save: WindowAction =
@@ -115,6 +121,7 @@ impl DiagramMenu {
             .w(px(menu_width(MENU_WIDTH_PX)))
             .p(px(4.0))
             .child(row("copy", self.copy_label, IconName::Copy, copy))
+            .children(copy_image)
             .children(download)
             .when(has_lower, |card| card.child(menu_separator(&p)))
             .children(mode)

@@ -219,7 +219,6 @@ impl AgentRightPane {
                 active_version,
                 &d.original,
                 &d.edited,
-                &d.comments,
             )
         });
         let prompt = match (draft_feedback, note_feedback) {
@@ -276,7 +275,6 @@ impl AgentRightPane {
             }
         }
         if let Some(draft) = self.artifact_editor.drafts.get_mut(&key) {
-            draft.comments.clear();
             draft.original = draft.edited.clone();
         }
         let typed = self.artifact_editor.comment_input.read(cx).value();
@@ -376,7 +374,6 @@ impl AgentRightPane {
         };
         draft.original.clone_from(&draft.source_markdown);
         draft.edited.clone_from(&draft.source_markdown);
-        draft.comments.clear();
         editor.pending_sync_editor = Some(draft.source_markdown.clone());
         editor.commenting_target = None;
         self.artifact_editor.comments_open = false;

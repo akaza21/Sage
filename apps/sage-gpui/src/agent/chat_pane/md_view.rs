@@ -20,6 +20,7 @@ use super::md_style::{
     ShownFind, chat_text_view, scroll_handle_reveal_bounds, sync_retained_markdown,
     text_drawing_view,
 };
+use super::scroll_owner::{RevealIntercept, ScrollWriteKind, TranscriptScrollOwner, offset_after};
 use super::selection_scope::{
     ActiveSelectionScope, SelectionCaptureCallback, SelectionScope, scope_container,
 };
@@ -70,6 +71,7 @@ pub struct SelectableMarkdown {
     state: Option<Entity<WorkbenchState>>,
     item: Option<(SharedString, usize)>,
     find: Option<ShownFind>,
+    jump_heading: Option<(usize, u64)>,
     reveal_scroll: Option<ScrollHandle>,
     on_selection_change: Option<SelectionCaptureCallback>,
     marks: Option<AnnotationMarks>,
@@ -91,10 +93,17 @@ impl SelectableMarkdown {
             state: None,
             item: None,
             find: None,
+            jump_heading: None,
             reveal_scroll: None,
             on_selection_change: None,
             marks: None,
         }
+    }
+
+    /// Scrolls the enclosing `reveal_scroll` to the heading at 1-based source line once per nonce.
+    pub fn jump_to_heading(mut self, target: Option<(usize, u64)>) -> Self {
+        self.jump_heading = target;
+        self
     }
 
     /// Shows a single fenced text drawing unwrapped, with a scrollbar below it.
@@ -177,6 +186,48 @@ impl RenderOnce for SelectableMarkdown {
             window,
             cx,
         );
+        if let Some((target_line, nonce)) = self.jump_heading.filter(|(_, n)| *n != 0) {
+            let jumped = window.use_keyed_state(
+                SharedString::from(format!("smd-toc/{}", self.id)),
+                cx,
+                |_, _| 0u64,
+            );
+            if *jumped.read(cx) != nonce {
+                let rendered = tv_state.read(cx).rendered_text();
+                if let Some(src_range) = source_line_range(rendered.source(), target_line)
+                    && let Some(range) = rendered.range_for_source(src_range)
+                {
+                    jumped.update(cx, |n, _| *n = nonce);
+                    let scope = self.scope;
+                    TranscriptScrollOwner::set_intercept(
+                        scope,
+                        RevealIntercept {
+                            restore: None,
+                            run: Box::new(move |handle, line_bounds, window, cx| {
+                                let view = handle.bounds();
+                                if view.size.height > px(1.0) {
+                                    let delta = line_bounds.top() - (view.top() + px(12.0));
+                                    let next_y = offset_after(handle, delta);
+                                    if TranscriptScrollOwner::apply_offset(
+                                        scope,
+                                        handle,
+                                        ScrollWriteKind::ExplicitJump,
+                                        next_y,
+                                        cx,
+                                    ) {
+                                        window.refresh();
+                                    }
+                                }
+                            }),
+                        },
+                        cx,
+                    );
+                    tv_state.update(cx, |view, cx| {
+                        let _ = view.reveal_range(range, cx);
+                    });
+                }
+            }
+        }
         if let Some((item_id, segment)) = self.item {
             RenderedFindRegistry::register_view(
                 self.scope,
@@ -289,4 +340,17 @@ fn connect_text_view(
             })
         })
         .into_any_element()
+}
+
+fn source_line_range(source: &str, line_1based: usize) -> Option<std::ops::Range<usize>> {
+    let target = line_1based.checked_sub(1)?;
+    let mut offset = 0usize;
+    for (idx, line) in source.split('\n').enumerate() {
+        let end = offset + line.len();
+        if idx == target {
+            return (offset < end).then_some(offset..end);
+        }
+        offset = end + 1;
+    }
+    None
 }

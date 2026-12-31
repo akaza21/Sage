@@ -3,12 +3,29 @@ use gpui::{
     px,
 };
 use gpui_component::{h_flex, v_flex};
-use sage_core::widget_spec::{StackDirection, WidgetNode, WidgetTab, WidgetTone};
+use sage_core::widget_spec::{
+    BarMode, ChartKind, ChartSeries, StackDirection, WidgetNode, WidgetTab, WidgetTone,
+};
 
 use super::state::WidgetLocalState;
 use crate::state::WorkbenchState;
 use crate::theme::{SagePalette, ui_px};
 use crate::ui::words;
+
+pub(super) struct ChartSpecRef<'a> {
+    pub(super) kind: ChartKind,
+    pub(super) bar_mode: BarMode,
+    pub(super) inner_radius: Option<f32>,
+    pub(super) center_label: Option<&'a str>,
+    pub(super) title: Option<&'a str>,
+    pub(super) height: Option<u16>,
+    pub(super) series: &'a [ChartSeries],
+    pub(super) shows_legend: bool,
+    pub(super) filter_key: Option<&'a str>,
+    pub(super) toggle_series_key: Option<&'a str>,
+    pub(super) scale_key: Option<&'a str>,
+    pub(super) min_value_key: Option<&'a str>,
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct Painter<'a> {
@@ -89,7 +106,15 @@ impl Painter<'_> {
                 value,
                 delta,
                 tone,
-            } => self.kpi(label, value, delta.as_deref(), *tone),
+                compute,
+            } => self.kpi(
+                label,
+                value,
+                delta.as_deref(),
+                *tone,
+                compute.as_ref(),
+                path,
+            ),
             WidgetNode::Progress {
                 label,
                 value,
@@ -98,35 +123,81 @@ impl Painter<'_> {
             } => self.progress(label, *value, *tone, detail.as_deref()),
             WidgetNode::Badge { label, tone } => self.badge(label, *tone),
             WidgetNode::Text { content, style } => self.text(content, *style),
+            WidgetNode::Select {
+                bind_key,
+                label,
+                options,
+                default,
+            } => self.select_control(bind_key, label.as_deref(), options, default.as_deref()),
+            WidgetNode::Slider {
+                bind_key,
+                label,
+                min,
+                max,
+                step,
+                default,
+                unit,
+            } => self.slider_control(
+                bind_key,
+                label,
+                *min,
+                *max,
+                *step,
+                *default,
+                unit.as_deref(),
+            ),
+            WidgetNode::Toggle {
+                bind_key,
+                label,
+                default,
+            } => self.toggle_control(bind_key, label, *default),
+            WidgetNode::Search { bind_key, .. } => self.search_control(bind_key),
             WidgetNode::Table {
                 columns,
                 rows,
                 sortable,
                 caption,
+                filter_by,
+                search_key,
             } => self.table(
                 columns,
                 rows,
                 sortable.unwrap_or(true),
                 caption.as_deref(),
+                filter_by,
+                search_key.as_deref(),
                 path,
             ),
             WidgetNode::Chart {
                 chart_type,
+                bar_mode,
+                inner_radius,
+                center_label,
                 title,
                 height,
                 series,
                 show_legend,
-            } => {
-                let shows_legend = show_legend.unwrap_or(true);
-                self.chart(
-                    *chart_type,
-                    title.as_deref(),
-                    *height,
+                filter_key,
+                toggle_series_key,
+                scale_key,
+                min_value_key,
+            } => self.chart(
+                ChartSpecRef {
+                    kind: *chart_type,
+                    bar_mode: bar_mode.unwrap_or_default(),
+                    inner_radius: *inner_radius,
+                    center_label: center_label.as_deref(),
+                    title: title.as_deref(),
+                    height: *height,
                     series,
-                    shows_legend,
-                    path,
-                )
-            }
+                    shows_legend: show_legend.unwrap_or(true),
+                    filter_key: filter_key.as_deref(),
+                    toggle_series_key: toggle_series_key.as_deref(),
+                    scale_key: scale_key.as_deref(),
+                    min_value_key: min_value_key.as_deref(),
+                },
+                path,
+            ),
             WidgetNode::Checklist { title, items } => {
                 self.checklist(title.as_deref().unwrap_or("Checklist"), items, path)
             }
@@ -144,8 +215,10 @@ impl Painter<'_> {
         path: &str,
     ) -> impl Iterator<Item = AnyElement> + use<'_, 'n> {
         let (painter, path) = (*self, path.to_owned());
-        let nodes = nodes.iter().enumerate();
-        nodes.map(move |(place, node)| painter.node(node, &format!("{path}.{place}")))
+        nodes
+            .iter()
+            .enumerate()
+            .map(move |(place, node)| painter.node(node, &format!("{path}.{place}")))
     }
 
     fn tabs(&self, tabs: &[WidgetTab], default_tab: usize, path: &str) -> AnyElement {

@@ -27,14 +27,14 @@ use sage_acp_store::{
 use sage_core::artifacts::ArtifactKind;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_gpui::agent::artifact_surface::{
-    ArtifactComment, ArtifactGroup, ArtifactOrigin, ChatArtifact, CommentSide, SaveOutcome,
-    artifact_group_for_path, compose_revision_prompt, extract_older_turn_artifacts,
+    ArtifactGroup, ArtifactOrigin, ChatArtifact, SaveOutcome, artifact_group_for_path,
+    artifact_voice_target_id, compose_revision_prompt, extract_older_turn_artifacts,
     merge_chat_artifacts, validate_relative_artifact_path, write_artifact_file,
 };
 use sage_gpui::agent::selectable_md::{
     ActiveSelectionScope, AnnotationMark, AnnotationMarks, ChatScopeSlot, SelectableMarkdown,
-    SelectionScope, link_annotation_marks, mark_ranges, marks_in_parts, occurrence_index_for_range,
-    scope_container,
+    SelectionScope, format_selection_anchor, link_annotation_marks, mark_ranges, marks_in_parts,
+    occurrence_index_for_range, scope_container,
 };
 use sage_gpui::mermaid::viewers::EphemeralHtmlServer;
 use sage_gpui::mermaid::{
@@ -112,41 +112,20 @@ fn text_is_selected_in_the_chat_or_in_the_artifact_never_in_both(cx: &mut TestAp
 
 #[test]
 fn a_revision_request_carries_the_edit_and_the_comments() {
-    assert!(compose_revision_prompt(Some("doc-1"), "Doc", "Doc", 2, "same", "same", &[]).is_none());
-    let comment = |id, side, line, quote: &str| ArtifactComment {
-        id,
-        side,
-        line,
-        quote: quote.into(),
-        body: format!("comment {id}"),
-    };
-    let comments = [
-        comment(1, CommentSide::New, 2, "new"),
-        comment(2, CommentSide::Old, 2, "old line"),
-    ];
-    let prompt = compose_revision_prompt(
-        Some("doc-1"),
-        "Doc",
-        "Doc",
-        2,
-        "a\nold line\n",
-        "a\nnew\n",
-        &comments,
-    )
-    .unwrap();
+    assert!(compose_revision_prompt(Some("doc-1"), "Doc", "Doc", 2, "same", "same").is_none());
+    let prompt =
+        compose_revision_prompt(Some("doc-1"), "Doc", "Doc", 2, "a\nold line\n", "a\nnew\n")
+            .unwrap();
     for part in [
         "artifact_id=\"doc-1\"",
         "v2",
         "sage_patch_artifact",
         "Do NOT create a new artifact",
         "```diff",
-        "[L2] `new` — comment 1",
-        "[Removed L2] `old line` — comment 2",
     ] {
         assert!(prompt.contains(part), "{part} in {prompt}");
     }
-    let unsaved =
-        compose_revision_prompt(None, "Flowchart", "Diagram", 1, "a\n", "b\n", &[]).unwrap();
+    let unsaved = compose_revision_prompt(None, "Flowchart", "Diagram", 1, "a\n", "b\n").unwrap();
     assert!(!unsaved.contains("artifact_id="), "{unsaved}");
     assert!(!unsaved.contains("sage_patch_artifact"), "{unsaved}");
 }
@@ -456,8 +435,6 @@ fn the_catalog_lists_documents_once_in_order_and_no_source_code() {
     assert_eq!(readme.title, "README.md");
     assert_eq!(readme.origin_turn, Some(("turn-2".into(), 3)));
 
-    // Explicit same-title diagrams coalesce across turns; unnamed fallback titles stay separate;
-    // saved DB artifacts never drop a chat diagram with different content.
     let page2 = empty_page(&saved);
     let t1 = finished_turn(
         &page2,
@@ -764,9 +741,9 @@ fn comments_are_edited_sent_once_and_kept_after_a_restart(cx: &mut TestAppContex
     assert!(shown(vcx, "ann-focused-card-note-2"));
 }
 
-fn write_comment(vcx: &mut VisualTestContext, text: &str) {
+fn write_comment_at(vcx: &mut VisualTestContext, y: f32, text: &str) -> String {
     let line = vcx.debug_bounds("rp-artifact-preview").unwrap().origin;
-    let [start, end] = [18., 90.].map(|x| line + point(px(x), px(64.)));
+    let [start, end] = [18., 90.].map(|x| line + point(px(x), px(y)));
     vcx.simulate_mouse_move(start, None, Modifiers::none());
     settle(vcx);
     vcx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
@@ -775,9 +752,17 @@ fn write_comment(vcx: &mut VisualTestContext, text: &str) {
     settle(vcx);
     vcx.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
     settle(vcx);
+    let captured = vcx.read(|cx| ActiveSelectionScope::last_capture(cx).unwrap());
+    let anchor = format_selection_anchor(1, captured.occurrence.unwrap_or(0));
+    let place_key = format!("{anchor}\0{}", captured.selected_text);
     click(vcx, "rp-art-sel-comment");
     vcx.simulate_input(text);
     settle(vcx);
+    place_key
+}
+
+fn write_comment(vcx: &mut VisualTestContext, text: &str) {
+    write_comment_at(vcx, 64., text);
 }
 
 #[gpui::test]
@@ -839,10 +824,9 @@ fn a_spoken_comment_is_kept_and_the_microphone_stops_out_of_view(cx: &mut TestAp
         save_artifact(&saved, id, ArtifactKind::Markdown, "Ship it on Friday.");
     }
     let (state, vcx) = open_artifacts_pane(cx, saved.runtime.clone(), &saved);
-    let target = format!("artifact-{}-plan", saved.chat);
-    let dictate = |vcx: &mut VisualTestContext| {
+    let dictate = |vcx: &mut VisualTestContext, target: &str| {
         state.update(vcx, |state, cx| {
-            state.annotation_voice.active_target_id = Some(target.clone());
+            state.annotation_voice.active_target_id = Some(target.to_owned());
             cx.notify();
         });
         settle(vcx);
@@ -850,8 +834,11 @@ fn a_spoken_comment_is_kept_and_the_microphone_stops_out_of_view(cx: &mut TestAp
     let is_recording =
         |vcx: &VisualTestContext| state.read_with(vcx, |state, _| state.is_recording());
     open_artifact(vcx, &state, "plan");
-    write_comment(vcx, "");
-    dictate(vcx);
+    let place = write_comment_at(vcx, 64., "");
+    let target = artifact_voice_target_id(&saved.chat, "plan", &place);
+    let other_place_target = artifact_voice_target_id(&saved.chat, "plan", "node:other");
+    assert_ne!(other_place_target, target);
+    dictate(vcx, &target);
     assert!(is_recording(vcx));
     open_artifact(vcx, &state, "other");
     assert!(!is_recording(vcx), "another artifact is shown");
@@ -869,12 +856,12 @@ fn a_spoken_comment_is_kept_and_the_microphone_stops_out_of_view(cx: &mut TestAp
     };
     state.update(vcx, |state, cx| state.handle_backend_event(spoken, cx));
     open_artifact(vcx, &state, "plan");
-    dictate(vcx);
+    dictate(vcx, &target);
     state.update(vcx, |state, cx| state.set_right_pane(false, false, cx));
     settle(vcx);
     assert!(!is_recording(vcx), "the pane is closed");
     open_artifact(vcx, &state, "plan");
-    dictate(vcx);
+    dictate(vcx, &target);
     state.update(vcx, |state, cx| {
         state.right_pane_lens = RightPaneLens::Files;
         cx.notify();
@@ -928,14 +915,17 @@ fn words_for_a_line_stay_with_their_artifact(cx: &mut TestAppContext) {
     }
     state.read_with(vcx, |state, _| {
         let chips = state.context_chips_for(&saved.chat);
-        for (artifact, line, words) in [
-            ("plan", "[L1] `One`", "first"),
-            ("other", "[L2] `Two`", "second"),
+        for (artifact, line, quote, words) in [
+            ("plan", "L1", "One", "first"),
+            ("other", "L2", "Two", "second"),
         ] {
             let title = format!("\"{artifact}\"");
             let mut sent = chips.iter().map(|chip| &chip.payload);
             let sent = sent.find(|sent| sent.contains(&title)).unwrap();
-            assert!(sent.contains(line) && sent.contains(words), "{sent}");
+            assert!(
+                sent.contains(line) && sent.contains(quote) && sent.contains(words),
+                "{sent}"
+            );
             assert_eq!(sent.contains("first"), words == "first", "{sent}");
         }
     });
@@ -1184,7 +1174,6 @@ fn right_pane_wide_diagram_fills_stage_at_readable_scale(cx: &mut TestAppContext
             });
         }
     };
-    // Stream starts small (fitted) without user zoom, then grows wide: must recompute legible 100% open view.
     pump(vcx, 6);
     view.update(vcx, |v, cx| {
         v.1 = wide;
@@ -1225,6 +1214,15 @@ fn right_pane_wide_diagram_fills_stage_at_readable_scale(cx: &mut TestAppContext
         (after_w - fitted_w).abs() < 40.0,
         "zoom reset after version update: {fitted_w} -> {after_w}"
     );
+    let center = vcx.debug_bounds("rp-art-v-wide-stage").unwrap().center();
+    vcx.simulate_event(ScrollEvent {
+        position: center,
+        delta: ScrollDelta::Lines(point(0., -3.)),
+        modifiers: Modifiers::control(),
+        ..Default::default()
+    });
+    pump(vcx, 3);
+    assert!(f32::from(vcx.debug_bounds("rp-art-v-wide-stage").unwrap().size.height) >= 180.0);
     vcx.update(|window, cx| {
         release_all_viewport_rasters(cx);
         window.remove_window();
@@ -1416,6 +1414,186 @@ fn a_chosen_zoom_is_kept_after_an_edit_and_a_look_elsewhere(cx: &mut TestAppCont
     assert_eq!(picture(vcx).height, chosen.height, "after an edit");
 }
 
+#[gpui::test]
+fn markdown_toc_scrolls_and_code_line_comments_persist_in_artifacts_db(cx: &mut TestAppContext) {
+    let saved = ProjectWithChat::new();
+    let filler: String = (0..45)
+        .map(|i| format!("Paragraph {i} describing architecture details and telemetry.\n\n"))
+        .collect();
+    let md = format!(
+        "# Linux\n\nInstall\n\n## Install\n\n{filler}# Windows\n\n## Install\n\nWindows install details.\n"
+    );
+    save_artifact(&saved, "long-doc", ArtifactKind::Markdown, &md);
+    let many_md: String = (0..31)
+        .map(|i| format!("# Heading {i}\n\nText.\n\n"))
+        .collect();
+    save_artifact(&saved, "many-headings", ArtifactKind::Markdown, &many_md);
+    save_artifact(
+        &saved,
+        "code-note",
+        ArtifactKind::Code,
+        "fn alpha() {}\nfn beta() {}\nfn gamma() {}\n",
+    );
+
+    let (state, vcx) = open_artifacts_pane(cx, saved.runtime.clone(), &saved);
+    open_artifact(vcx, &state, "long-doc");
+    let before_y = vcx.debug_bounds("rp-art-reference").unwrap().top();
+    click(vcx, "rp-art-export-toggle");
+    click(vcx, "rp-art-export-toc");
+    assert!(
+        shown(vcx, "rp-art-toc-item-3"),
+        "TOC must list duplicate second Install heading"
+    );
+    click(vcx, "rp-art-toc-item-3");
+    settle(vcx);
+    let after_y = vcx.debug_bounds("rp-art-reference").unwrap().top();
+    assert!(
+        after_y < before_y - px(400.),
+        "TOC click on second duplicate heading must jump past first: before={before_y:?} after={after_y:?}"
+    );
+
+    open_artifact(vcx, &state, "many-headings");
+    click(vcx, "rp-art-export-toggle");
+    click(vcx, "rp-art-export-toc");
+    let toc_box = vcx.debug_bounds("rp-art-toc-menu").unwrap();
+    let item_0_before = vcx.debug_bounds("rp-art-toc-item-0").unwrap().top();
+    let item_last_before = vcx.debug_bounds("rp-art-toc-item-30");
+    assert!(
+        item_last_before.is_none_or(|b| b.top() >= toc_box.bottom()),
+        "31st heading should start below the visible TOC viewport"
+    );
+    vcx.simulate_event(ScrollEvent {
+        position: toc_box.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-2400.))),
+        ..Default::default()
+    });
+    settle(vcx);
+    let item_last = vcx.debug_bounds("rp-art-toc-item-30").unwrap();
+    let item_0_after = vcx.debug_bounds("rp-art-toc-item-0").map(|b| b.top());
+    assert!(
+        item_0_after.is_none_or(|y| y < item_0_before),
+        "wheel scroll must move heading 0 upward"
+    );
+    assert!(
+        item_last.bottom() <= toc_box.bottom() + px(4.),
+        "wheel scroll must reach 31st heading: item={item_last:?} menu={toc_box:?}"
+    );
+    click(vcx, "rp-art-toc-item-30");
+    settle(vcx);
+    assert!(!shown(vcx, "rp-art-toc-menu"));
+
+    open_artifact(vcx, &state, "code-note");
+    click(vcx, "rp-art-mode-code");
+    click(vcx, "rp-art-code-gutter-toggle");
+    click(vcx, "rp-art-code-ln-2");
+    vcx.simulate_input("Check beta error path");
+    settle(vcx);
+    click(vcx, "rp-art-note-submit");
+    let expected_anchor = sage_core::artifacts::format_line_anchor(2, false);
+    wait_for(vcx, "line comment persisted in artifacts.db", |_| {
+        saved
+            .runtime
+            .read_artifact_with_versions(&saved.project.id, &saved.chat, "code-note", None)
+            .ok()
+            .is_some_and(|r| {
+                r.annotations
+                    .iter()
+                    .any(|n| n.anchor == expected_anchor && n.comment == "Check beta error path")
+            })
+    });
+    let other_chat = saved.runtime.create_chat(&saved.project.id).unwrap();
+    state.update(vcx, |s, cx| {
+        s.active_chat_id = Some(other_chat.clone());
+        cx.notify();
+    });
+    settle(vcx);
+    state.update(vcx, |s, cx| {
+        s.active_chat_id = Some(saved.chat.clone());
+        cx.notify();
+    });
+    settle(vcx);
+    open_artifact(vcx, &state, "code-note");
+    let persisted = saved
+        .runtime
+        .read_artifact_with_versions(&saved.project.id, &saved.chat, "code-note", None)
+        .unwrap();
+    assert_eq!(persisted.annotations.len(), 1);
+    assert_eq!(persisted.annotations[0].anchor, expected_anchor);
+    let note_sel: &'static str = format!("rp-art-line-note-{}", persisted.annotations[0].id).leak();
+
+    save_artifact(
+        &saved,
+        "code-note",
+        ArtifactKind::Code,
+        "fn intro() {}\nfn setup() {}\nfn alpha() {}\nfn beta() {}\nfn gamma() {}\n",
+    );
+    state.update(vcx, |s, cx| {
+        s.handle_backend_events(vec![artifacts_changed(&saved)], cx);
+    });
+    settle(vcx);
+    open_artifact(vcx, &state, "code-note");
+    assert!(shown(vcx, note_sel));
+
+    save_artifact(
+        &saved,
+        "code-note",
+        ArtifactKind::Code,
+        "fn alpha() {}\nfn gamma() {}\n",
+    );
+    state.update(vcx, |s, cx| {
+        s.handle_backend_events(vec![artifacts_changed(&saved)], cx);
+    });
+    settle(vcx);
+    open_artifact(vcx, &state, "code-note");
+    assert!(!shown(vcx, note_sel));
+
+    save_artifact(
+        &saved,
+        "flow-note",
+        ArtifactKind::Mermaid,
+        "flowchart LR\nLeftNode[Left] --> RightNode[Right]\n",
+    );
+    state.update(vcx, |s, cx| {
+        s.handle_backend_events(vec![artifacts_changed(&saved)], cx);
+    });
+    settle(vcx);
+    open_artifact(vcx, &state, "flow-note");
+    click(vcx, "rp-art-mode-preview");
+    wait_for(vcx, "mermaid stage image", |vcx| {
+        shown(vcx, "rp-art-v-flow-note-stage-img")
+    });
+    let img = vcx.debug_bounds("rp-art-v-flow-note-stage-img").unwrap();
+    let left_pt = point(img.left() + img.size.width * 0.16, img.center().y);
+    let right_pt = point(img.right() - img.size.width * 0.16, img.center().y);
+    let right_click = |vcx: &mut VisualTestContext, at: Point<Pixels>| {
+        vcx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+        vcx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+        settle(vcx);
+    };
+    right_click(vcx, left_pt);
+    vcx.simulate_input("Keep left words");
+    settle(vcx);
+    right_click(vcx, right_pt);
+    vcx.simulate_input("Keep right words");
+    settle(vcx);
+    right_click(vcx, left_pt);
+    vcx.simulate_keystrokes("enter");
+    settle(vcx);
+    let left_anchor = sage_core::artifacts::format_node_anchor("LeftNode");
+    wait_for(vcx, "left node comment preserved and saved", |_| {
+        saved
+            .runtime
+            .read_artifact_with_versions(&saved.project.id, &saved.chat, "flow-note", None)
+            .ok()
+            .is_some_and(|r| {
+                r.annotations
+                    .iter()
+                    .any(|n| n.anchor == left_anchor && n.comment == "Keep left words")
+            })
+    });
+    vcx.update(|_, cx| release_all_viewport_rasters(cx));
+}
+
 fn solid_png(width: u32, height: u32) -> Vec<u8> {
     let bgra = vec![180u8; (width * height * 4) as usize];
     sage_workbench_store::encode_bgra_png(width, height, &bgra).unwrap()
@@ -1494,9 +1672,15 @@ fn image_viewer_handles_menus_spatial_comments_workspace_reload_and_drop(cx: &mu
     let pin_pt2 = cap.origin + point(cap.size.width * 0.70, cap.size.height * 0.25);
     vcx.simulate_click(pin_pt2, Modifiers::none());
     settle(vcx);
+    vcx.simulate_input("Second pin");
+    settle(vcx);
     click(vcx, "ann-comp-save");
-    wait_for(vcx, "pin marker rendered", |vcx| {
+    wait_for(vcx, "second pin marker rendered", |vcx| {
         shown(vcx, "rp-art-v-logo-spatial-pin-1")
+    });
+    click(vcx, "ann-comp-save");
+    wait_for(vcx, "first pin marker rendered", |vcx| {
+        shown(vcx, "rp-art-v-logo-spatial-pin-2")
     });
 
     let rect_a = cap.origin + point(cap.size.width * 0.45, cap.size.height * 0.40);
@@ -1506,18 +1690,24 @@ fn image_viewer_handles_menus_spatial_comments_workspace_reload_and_drop(cx: &mu
     settle(vcx);
     click(vcx, "ann-comp-save");
     wait_for(vcx, "rect marker rendered", |vcx| {
-        shown(vcx, "rp-art-v-logo-spatial-rect-2")
+        shown(vcx, "rp-art-v-logo-spatial-rect-3")
     });
     let notes = saved
         .runtime
         .read_artifact_with_versions(&saved.project.id, &saved.chat, "logo", None)
         .unwrap()
         .annotations;
-    assert_eq!(notes.len(), 2);
-    assert_eq!(notes[0].comment, "Pin badge");
+    assert_eq!(notes.len(), 3);
     assert_eq!(
-        (notes[0].anchor_kind.as_str(), notes[1].anchor_kind.as_str()),
-        ("pin", "rect")
+        notes.iter().map(|n| n.comment.as_str()).collect::<Vec<_>>(),
+        ["Second pin", "Pin badge", "Rect region"]
+    );
+    assert_eq!(
+        notes
+            .iter()
+            .map(|n| n.anchor_kind.as_str())
+            .collect::<Vec<_>>(),
+        ["pin", "pin", "rect"]
     );
 
     click(vcx, "rp-art-v-logo-zoom-trigger");
