@@ -66,9 +66,22 @@ pub enum ProjectOp {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum PullRequestAction {
-    ShowBranch { project_id: Option<String> },
-    WindowFocus { is_focused: bool },
-    LinkToChat { chat_id: String, urls: Vec<String> },
-    AskForChat { chat_id: String },
+    ShowBranch {
+        project_id: Option<String>,
+    },
+    WindowFocus {
+        is_focused: bool,
+    },
+    LinkToChat {
+        chat_id: String,
+        urls: Vec<String>,
+    },
+    AskForChat {
+        chat_id: String,
+    },
     AskForBranch,
+    /// Detail-demand body preview fetch for Peek (`#1434`).
+    LoadBodyPreview {
+        urls: Vec<String>,
+    },
 }

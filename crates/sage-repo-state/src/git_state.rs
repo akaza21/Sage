@@ -6,124 +6,24 @@
 
 use sage_core::sync::lock;
 use std::{
-    collections::{HashMap, hash_map::DefaultHasher},
-    hash::Hasher,
-    path::PathBuf,
+    collections::HashMap,
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
     },
-    time::{Duration, SystemTime},
 };
 
 use sage_domain::repository::ProjectRepositoryStatus;
-use sage_git::change_stamp::{change_stamp, repo_stamps};
-use sage_workspace::Workspace;
 use tokio::{sync::watch, time::Instant};
 
+pub use crate::git_compute::{ProjectRepoSnapshot, RefreshReason};
 use crate::{
     BranchHint, Inner, RepoStateEvent, RepoStateService, branch_hint,
-    branch_hint::{collect_pre_status_child_stamps, dir_mtime, fold_repo_stamps},
+    git_compute::{self, Due, SnapshotStamps},
 };
 
 /// Matches `sage-git`'s status cache (`MAX_CACHED_REPOS`).
 const MAX_PROJECTS: usize = 32;
-/// Watcher and edit bursts settle before one status run: it starts this long after the last one.
-const BURST_DEBOUNCE: Duration = Duration::from_millis(250);
-/// A burst that never settles still gets a status run this long after it began.
-const LONGEST_BURST: Duration = Duration::from_secs(2);
-/// Requests that land together (a turn ending while a rail action re-reads) share one run.
-const COALESCE_WINDOW: Duration = Duration::from_millis(10);
-
-/// One project's Git status as of `generation`.
-#[derive(Debug)]
-pub struct ProjectRepoSnapshot {
-    pub project_id: String,
-    pub generation: u64,
-    pub status: ProjectRepositoryStatus,
-    /// `change_stamp` of each root, taken just before the status run.
-    stamps: Vec<(String, u64)>,
-    /// `change_stamp` of each discovered depth-1 child repo.
-    child_stamps: Vec<(PathBuf, u64)>,
-    /// Directory mtime of `notRepository` roots so added/removed child repos revalidate.
-    parent_mtimes: Vec<(PathBuf, Option<SystemTime>)>,
-    ref_stamp: u64,
-    stash_stamp: u64,
-}
-
-impl ProjectRepoSnapshot {
-    pub fn from_status(
-        project_id: String,
-        generation: u64,
-        status: ProjectRepositoryStatus,
-    ) -> Self {
-        Self {
-            project_id,
-            generation,
-            status,
-            stamps: Vec::new(),
-            child_stamps: Vec::new(),
-            parent_mtimes: Vec::new(),
-            ref_stamp: 0,
-            stash_stamp: 0,
-        }
-    }
-}
-
-/// Why a refresh was asked for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RefreshReason {
-    ProjectActivated,
-    TurnSettled,
-    GitMutation,
-    /// A file save or Explorer create/rename/trash inside Sage.
-    WorkspaceEdit,
-    FileWatch,
-    Focus,
-    UserRefresh,
-}
-
-impl RefreshReason {
-    fn debounce(self) -> Duration {
-        if self.comes_in_bursts() {
-            BURST_DEBOUNCE
-        } else {
-            COALESCE_WINDOW
-        }
-    }
-
-    fn comes_in_bursts(self) -> bool {
-        matches!(self, Self::FileWatch | Self::WorkspaceEdit)
-    }
-}
-
-#[derive(Clone, Copy)]
-struct Due {
-    at: Instant,
-    latest: Instant,
-}
-
-impl Due {
-    fn new(reason: RefreshReason) -> Self {
-        let now = Instant::now();
-        let at = now + reason.debounce();
-        let latest = if reason.comes_in_bursts() {
-            now + LONGEST_BURST
-        } else {
-            at
-        };
-        Self { at, latest }
-    }
-
-    fn ask_again(&mut self, reason: RefreshReason) {
-        let next = Self::new(reason);
-        if reason.comes_in_bursts() {
-            self.at = next.at.min(self.latest);
-        } else if next.at < self.at {
-            *self = next;
-        }
-    }
-}
 
 enum Phase {
     Idle,
@@ -183,12 +83,13 @@ impl RepoStateService {
 
     /// Combined ref-only stamp of `project_id`'s latest snapshot (excludes index and `refs/stash`).
     pub fn ref_stamp(&self, project_id: &str) -> Option<u64> {
-        self.snapshot(project_id).map(|snap| snap.ref_stamp)
+        self.snapshot(project_id).map(|snap| snap.stamps.ref_stamp)
     }
 
     /// Combined `refs/stash` stamp of `project_id`'s latest snapshot.
     pub fn stash_stamp(&self, project_id: &str) -> Option<u64> {
-        self.snapshot(project_id).map(|snap| snap.stash_stamp)
+        self.snapshot(project_id)
+            .map(|snap| snap.stamps.stash_stamp)
     }
 
     /// True while a status run for `project_id` is queued or running.
@@ -227,31 +128,25 @@ impl RepoStateService {
         self.snapshot(project_id)
     }
 
-    /// Refreshes only when a root's `change_stamp` moved since the last
-    /// snapshot (a spawn-free check). Returns whether a refresh ran.
+    /// Refreshes only when a root's `change_stamp` or watcher Git generation
+    /// moved since the last snapshot (a spawn-free check). Returns whether a refresh ran.
     pub async fn revalidate(&self, project_id: &str) -> bool {
         let inner = Arc::clone(self.inner());
         let id = project_id.to_owned();
+        let cur_watch_gen = inner.watch.git_watch_generation(&id);
         let changed = tokio::task::spawn_blocking(move || {
             let Some(snapshot) = inner.git.snapshot(&id) else {
                 return true;
             };
-            let Ok(roots) = (inner.roots)(&id) else {
-                return false;
-            };
-            roots.len() != snapshot.stamps.len()
-                || roots.iter().any(|root| {
-                    let held = snapshot.stamps.iter().find(|(rid, _)| *rid == root.root_id);
-                    held.map(|(_, stamp)| *stamp) != Some(change_stamp(&root.path))
-                })
-                || snapshot
-                    .child_stamps
-                    .iter()
-                    .any(|(path, stamp)| change_stamp(path) != *stamp)
-                || snapshot
-                    .parent_mtimes
-                    .iter()
-                    .any(|(path, mtime)| dir_mtime(path) != *mtime)
+            if snapshot.has_unavailable_root() {
+                return true;
+            }
+            if let Some(cur_gen) = cur_watch_gen
+                && snapshot.watch_git_gen != Some(cur_gen)
+            {
+                return true;
+            }
+            git_compute::stamps_unchanged_sync(&inner, &id, &snapshot.stamps) == Some(false)
         })
         .await
         .unwrap_or(false);
@@ -339,119 +234,159 @@ async fn wait_until_due(inner: &Inner, project_id: &str) {
     }
 }
 
+fn store_snapshot(
+    inner: &Inner,
+    entry: &mut Entry,
+    project_id: &str,
+    status: ProjectRepositoryStatus,
+    stamps: SnapshotStamps,
+    watch_git_gen: Option<u64>,
+) -> u64 {
+    let generation = inner.git.generation.fetch_add(1, Ordering::AcqRel) + 1;
+    entry.snapshot = Some(Arc::new(ProjectRepoSnapshot {
+        project_id: project_id.to_owned(),
+        generation,
+        status,
+        stamps,
+        watch_git_gen,
+    }));
+    generation
+}
+
+fn finish_run(
+    inner: &Inner,
+    project_id: &str,
+    update: Option<(ProjectRepositoryStatus, SnapshotStamps, Option<u64>)>,
+    discard_if_rerun: bool,
+) -> (Option<u64>, Option<Due>) {
+    let mut entries = inner.git.lock();
+    let Some(entry) = entries.get_mut(project_id) else {
+        return (None, None);
+    };
+    let rerun = match entry.phase {
+        Phase::Running { rerun } => rerun,
+        _ => None,
+    };
+    let generation = match update {
+        Some((status, stamps, watch_git_gen)) if !(discard_if_rerun && rerun.is_some()) => Some(
+            store_snapshot(inner, entry, project_id, status, stamps, watch_git_gen),
+        ),
+        _ => None,
+    };
+    entry.runs.send_modify(|done| *done += 1);
+    entry.phase = rerun.map_or(Phase::Idle, Phase::Queued);
+    (generation, rerun)
+}
+
 async fn run(inner: Arc<Inner>, project_id: String) {
     let mut held = inner.git.held.subscribe();
     loop {
         wait_until_due(&inner, &project_id).await;
         let _ = held.wait_for(|held| !held.contains_key(&project_id)).await;
-        if let Some(entry) = inner.git.lock().get_mut(&project_id) {
+        let (force_git, existing_snapshot) = {
+            let mut entries = inner.git.lock();
+            let Some(entry) = entries.get_mut(&project_id) else {
+                return;
+            };
+            let force_git = match entry.phase {
+                Phase::Queued(due) => due.force_git,
+                _ => true,
+            };
             entry.phase = Phase::Running { rerun: None };
-        }
-        let computed = compute(&inner, &project_id).await;
-        let mut entries = inner.git.lock();
-        let Some(entry) = entries.get_mut(&project_id) else {
-            return;
+            (force_git, entry.snapshot.clone())
         };
-        let generation = computed.map(
-            |(status, stamps, (child_stamps, parent_mtimes), ref_stamp, stash_stamp)| {
-                let generation = inner.git.generation.fetch_add(1, Ordering::AcqRel) + 1;
-                entry.snapshot = Some(Arc::new(ProjectRepoSnapshot {
+
+        let pre_watch_gen = inner.watch.git_watch_generation(&project_id);
+        if !force_git
+            && let Some(cur_gen) = pre_watch_gen
+            && let Some(snap) = existing_snapshot.as_ref()
+            && snap.watch_git_gen == Some(cur_gen)
+            && !snap.has_unavailable_root()
+            && git_compute::stamps_unchanged(&inner, &project_id, snap.stamps.clone()).await
+            && inner.watch.git_watch_generation(&project_id) == Some(cur_gen)
+        {
+            if finish_run(&inner, &project_id, None, false).1.is_none() {
+                return;
+            }
+            continue;
+        }
+
+        let Some(computed) = git_compute::compute_staged(&inner, &project_id).await else {
+            let (_, rerun) = finish_run(&inner, &project_id, None, false);
+            inner.emit(RepoStateEvent::GitUnavailable {
+                project_id: project_id.clone(),
+            });
+            if rerun.is_none() {
+                return;
+            }
+            continue;
+        };
+
+        if !computed.staged.has_deferred() {
+            let (generation, rerun) = finish_run(
+                &inner,
+                &project_id,
+                Some((computed.staged.status, computed.stamps, pre_watch_gen)),
+                false,
+            );
+            if let Some(generation) = generation {
+                inner.emit(RepoStateEvent::GitChanged {
                     project_id: project_id.clone(),
                     generation,
-                    status,
-                    stamps,
-                    child_stamps,
-                    parent_mtimes,
-                    ref_stamp,
-                    stash_stamp,
-                }));
-                generation
-            },
-        );
-        entry.runs.send_modify(|done| *done += 1);
-        let rerun = match entry.phase {
-            Phase::Running { rerun } => rerun,
-            _ => None,
-        };
-        entry.phase = rerun.map_or(Phase::Idle, Phase::Queued);
-        drop(entries);
-        let project_id = project_id.clone();
-        inner.emit(match generation {
-            Some(generation) => RepoStateEvent::GitChanged {
-                project_id,
+                });
+            }
+            if rerun.is_none() {
+                return;
+            }
+            continue;
+        }
+
+        let fast_status = computed.staged.status.clone();
+        let (gen1, superseded) = {
+            let mut entries = inner.git.lock();
+            let Some(entry) = entries.get_mut(&project_id) else {
+                return;
+            };
+            let generation = store_snapshot(
+                &inner,
+                entry,
+                &project_id,
+                computed.staged.status,
+                computed.stamps.clone(),
+                pre_watch_gen,
+            );
+            (
                 generation,
-            },
-            None => RepoStateEvent::GitUnavailable { project_id },
+                matches!(entry.phase, Phase::Running { rerun: Some(_) }),
+            )
+        };
+        inner.emit(RepoStateEvent::GitChanged {
+            project_id: project_id.clone(),
+            generation: gen1,
         });
+        if superseded {
+            if finish_run(&inner, &project_id, None, false).1.is_none() {
+                return;
+            }
+            continue;
+        }
+
+        let enriched =
+            sage_git::complete_project_deferred_status(fast_status, computed.staged.deferred).await;
+        let (gen2, rerun) = finish_run(
+            &inner,
+            &project_id,
+            Some((enriched, computed.stamps, pre_watch_gen)),
+            true,
+        );
+        if let Some(generation) = gen2 {
+            inner.emit(RepoStateEvent::GitChanged {
+                project_id: project_id.clone(),
+                generation,
+            });
+        }
         if rerun.is_none() {
             return;
         }
     }
-}
-
-type RootPairs = Vec<(String, Result<Workspace, String>)>;
-type ExtraStamps = (Vec<(PathBuf, u64)>, Vec<(PathBuf, Option<SystemTime>)>);
-type ComputedGit = (
-    ProjectRepositoryStatus,
-    Vec<(String, u64)>,
-    ExtraStamps,
-    u64,
-    u64,
-);
-
-async fn compute(inner: &Arc<Inner>, project_id: &str) -> Option<ComputedGit> {
-    let (resolver, id) = (Arc::clone(&inner.roots), project_id.to_owned());
-    let (pairs, stamps, child_stamps, raw_parent_mtimes, ref_stamp, stash_stamp) =
-        tokio::task::spawn_blocking(move || {
-            let roots = resolver(&id).ok()?;
-            let (mut ref_h, mut stash_h) = (DefaultHasher::new(), DefaultHasher::new());
-            let mut stamps = Vec::with_capacity(roots.len());
-            let mut child_stamps = Vec::new();
-            let mut raw_parent_mtimes = Vec::new();
-            let mut pairs: RootPairs = Vec::with_capacity(roots.len());
-            for root in roots {
-                let s = repo_stamps(&root.path);
-                stamps.push((root.root_id.clone(), s.change));
-                fold_repo_stamps(&root.root_id, s, &mut ref_h, &mut stash_h);
-                collect_pre_status_child_stamps(
-                    &root.root_id,
-                    &root.path,
-                    &mut ref_h,
-                    &mut stash_h,
-                    &mut child_stamps,
-                    &mut raw_parent_mtimes,
-                );
-                let ws = Workspace::open(&id, &root.root_id, &root.path)
-                    .map_err(|error| error.public_message());
-                pairs.push((root.root_id, ws));
-            }
-            Some((
-                pairs,
-                stamps,
-                child_stamps,
-                raw_parent_mtimes,
-                ref_h.finish(),
-                stash_h.finish(),
-            ))
-        })
-        .await
-        .ok()??;
-    let status = sage_git::project_status(pairs).await;
-    let parent_mtimes = raw_parent_mtimes
-        .into_iter()
-        .filter(|(rid, _, _)| {
-            status
-                .roots
-                .iter()
-                .any(|r| r.root_id == *rid && r.state == "notRepository" && r.message.is_none())
-        })
-        .map(|(_, path, mtime)| (path, mtime))
-        .collect();
-    Some((
-        status,
-        stamps,
-        (child_stamps, parent_mtimes),
-        ref_stamp,
-        stash_stamp,
-    ))
 }

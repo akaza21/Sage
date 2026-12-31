@@ -13,13 +13,14 @@ use sage_workbench_store::{PullRequestRecord, SettingsStore};
 
 use crate::{
     BranchPullRequestTotal, Inner, RepoStateEvent, RepoStateService,
-    forge::{ForgeStatus, PrKey, parse_pr_url, parse_remote_url},
+    forge::{ForgeStatus, PrKey, parse_pr_url},
+    pr_apply::restore,
+    pr_branches,
+    pr_dedup::BranchCacheKey,
     pr_refresh,
     prs::{
-        BranchSlot, BranchTarget, MAX_BATCHES_PER_TICK, MAX_BRANCH_TARGETS, MAX_LINKS_PER_CHAT,
-        MAX_URLS_PER_LINK, TICK, placeholder, restore,
+        BranchSlot, MAX_BATCHES_PER_TICK, MAX_LINKS_PER_CHAT, MAX_URLS_PER_LINK, TICK, placeholder,
     },
-    remote_url,
 };
 
 /// Serialized FIFO writer so back-to-back link calls commit to SQLite in exact
@@ -195,8 +196,25 @@ impl RepoStateService {
     /// Re-asks for the current branch's pull requests at once (after a push), plus due links.
     pub fn refresh_branch_pull_requests(&self) {
         self.inner().forge.expire_unready(now_millis());
-        for slot in &mut self.inner().prs.lock().branches {
-            slot.due = None;
+        {
+            let mut guard = self.inner().prs.lock();
+            let state = &mut *guard;
+            let mut keys_to_invalidate = Vec::new();
+            for slot in &mut state.branches {
+                slot.due = None;
+                if let Some(id) = state.dedup.current_identity(&slot.target.remote.host) {
+                    keys_to_invalidate.push(BranchCacheKey::new(
+                        &slot.target.remote.host,
+                        &slot.target.remote.owner,
+                        &slot.target.remote.repo,
+                        id,
+                        &slot.target.branch,
+                    ));
+                }
+            }
+            for key in keys_to_invalidate {
+                state.dedup.invalidate_branch(&key);
+            }
         }
         pr_refresh::refresh_due(self.inner(), usize::MAX, false);
     }
@@ -204,7 +222,20 @@ impl RepoStateService {
     /// Re-fetches every linked pull request and the branch query (Refresh button).
     pub fn refresh_all_pull_requests(&self) {
         self.inner().forge.expire_unready(now_millis());
+        self.inner().prs.lock().dedup.clear_branches();
         pr_refresh::refresh_due(self.inner(), usize::MAX, true);
+    }
+
+    /// Fetches `bodyText` previews on explicit detail demand (Surface Peek) ONLY
+    /// for keys that lack a body preview and are not already fetched/in-flight/blocked.
+    pub fn ensure_pull_request_body_previews(&self, keys: &[PrKey]) {
+        pr_refresh::ensure_body_previews(self.inner(), keys);
+    }
+
+    /// Convenience wrapper over [`Self::ensure_pull_request_body_previews`] for PR URLs.
+    pub fn ensure_pull_request_body_previews_for_urls(&self, urls: &[String]) {
+        let keys: Vec<PrKey> = urls.iter().filter_map(|u| parse_pr_url(u)).collect();
+        self.ensure_pull_request_body_previews(&keys);
     }
 
     /// The tick fetches due pull requests only while the window is focused.
@@ -315,122 +346,7 @@ impl RepoStateService {
     /// Shows `project_id`'s current-branch pull requests while subscribed
     /// (`None` unsubscribes). The query rides the next batched window.
     pub fn subscribe_branch_pull_requests(&self, project_id: Option<&str>) {
-        let inner = Arc::clone(self.inner());
-        let (generation, was_subscribed) = {
-            let mut state = inner.prs.lock();
-            state.branch_sub_gen = state.branch_sub_gen.wrapping_add(1);
-            state.branch_desired_project = project_id.map(str::to_owned);
-            let was_subscribed = !state.branches.is_empty();
-            if project_id.is_none() {
-                state.branches.clear();
-            }
-            (state.branch_sub_gen, was_subscribed)
-        };
-        let Some(project_id) = project_id.map(str::to_owned) else {
-            if was_subscribed {
-                inner.emit(RepoStateEvent::PullRequestsChanged);
-            }
-            return;
-        };
-        let snapshot = self.snapshot(&project_id);
-        self.inner().runtime.spawn_blocking(move || {
-            let targets = snapshot
-                .map(|snap| branch_targets(&inner, &snap))
-                .unwrap_or_default();
-            let has_targets = !targets.is_empty();
-            let (changed, needs_refresh) = {
-                let mut state = inner.prs.lock();
-                if state.branch_sub_gen != generation {
-                    return;
-                }
-                let changed = !state.branches.iter().map(|s| &s.target).eq(targets.iter());
-                let mut added_new = false;
-                if changed {
-                    let mut old = std::mem::take(&mut state.branches);
-                    state.branches = targets
-                        .into_iter()
-                        .map(|target| {
-                            if let Some(i) = old.iter().position(|s| s.target == target) {
-                                old.swap_remove(i)
-                            } else {
-                                added_new = true;
-                                BranchSlot::new(target)
-                            }
-                        })
-                        .collect();
-                }
-                (changed, added_new && has_targets)
-            };
-            if changed {
-                inner.emit(RepoStateEvent::PullRequestsChanged);
-                if needs_refresh {
-                    pr_refresh::refresh_due(&inner, MAX_BATCHES_PER_TICK, false);
-                }
-            }
-        });
+        let snapshot = project_id.and_then(|id| self.snapshot(id));
+        pr_branches::subscribe_branch(Arc::clone(self.inner()), project_id, snapshot);
     }
-}
-
-fn branch_targets(inner: &Inner, snapshot: &crate::ProjectRepoSnapshot) -> Vec<BranchTarget> {
-    let Ok(roots) = (inner.roots)(&snapshot.project_id) else {
-        return Vec::new();
-    };
-    let mut targets: Vec<BranchTarget> = Vec::new();
-    for status in snapshot
-        .status
-        .roots
-        .iter()
-        .chain(&snapshot.status.child_repos)
-    {
-        if targets.len() >= MAX_BRANCH_TARGETS {
-            break;
-        }
-        let Some(branch) = status
-            .branch
-            .as_deref()
-            .filter(|b| !b.is_empty() && !b.ends_with(" (detached)"))
-        else {
-            continue;
-        };
-        let is_child_repo = status.state == sage_git::CHILD_REPOSITORY_STATE;
-        let path = if is_child_repo {
-            let Some((parent_id, child)) = sage_git::parse_child_root_id(&status.root_id) else {
-                continue;
-            };
-            let Some(root) = roots.iter().find(|r| r.root_id == parent_id) else {
-                continue;
-            };
-            root.path.join(child)
-        } else {
-            let Some(root) = roots.iter().find(|r| r.root_id == status.root_id) else {
-                continue;
-            };
-            root.path.clone()
-        };
-        let remote_name = status
-            .upstream
-            .as_deref()
-            .and_then(|u| u.split('/').next())
-            .unwrap_or("origin");
-        let Some(remote) = remote_url(&path, remote_name)
-            .or_else(|| remote_url(&path, "origin"))
-            .and_then(|u| parse_remote_url(&u))
-        else {
-            continue;
-        };
-        let target = BranchTarget {
-            project_id: snapshot.project_id.clone(),
-            root_id: status.root_id.clone(),
-            is_child_repo,
-            remote,
-            branch: branch.to_owned(),
-        };
-        if !targets
-            .iter()
-            .any(|t| t.remote == target.remote && t.branch == target.branch)
-        {
-            targets.push(target);
-        }
-    }
-    targets
 }

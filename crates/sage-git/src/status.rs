@@ -1,19 +1,22 @@
-use std::{sync::Arc, time::Instant};
+use std::time::Instant;
 
 use sage_core::error::{AppError, AppResult};
+use sage_domain::repository::{FileChange, RootRepositoryStatus};
+use sage_workspace::Workspace;
 
 use crate::{
     RepositoryBoundary,
+    branches::LocalBranchList,
     change_stamp::{RepoStamps, repo_stamps},
-    diff::untracked_line_counts,
     ensure_success,
-    parse::{MAX_CHANGES, Need, NumstatByPath, ParsedStatus, change_need, parse_status},
-    repository_boundary, repository_diff_base, run_git,
-    status_cache::{self, CachedRefMetadata},
-    status_numstat::{is_unreadable, numstat_for_paths, tracked_numstat_paths},
+    parse::{MAX_CHANGES, NumstatByPath, ParsedStatus, parse_status},
+    repository_boundary, run_git, status_cache,
+    status_coalesce::{
+        DeferredStatusWork, FastStatusResult, StatusEnrichment, apply_status_enrichment,
+        coalesce_deferred, coalesce_fast,
+    },
+    status_numstat::complete_deferred_inner,
 };
-use sage_domain::repository::{FileChange, ProjectRepositoryStatus, RootRepositoryStatus};
-use sage_workspace::Workspace;
 
 pub(crate) const STATUS_ARGUMENTS: [&str; 5] = [
     "status",
@@ -24,17 +27,76 @@ pub(crate) const STATUS_ARGUMENTS: [&str; 5] = [
 ];
 const MAX_ALL_CHANGES_BYTES: usize = 16 * 1024 * 1024;
 const MAX_STATUS_BYTES: usize = 4 * 1024 * 1024;
-const MAX_CONCURRENT_ROOTS: usize = 4;
 pub(crate) type StatusCounts = (NumstatByPath, NumstatByPath);
 
 pub async fn status(workspace: &Workspace) -> AppResult<RootRepositoryStatus> {
-    status_inner(workspace, true).await
+    let started = Instant::now();
+    let (mut fast, deferred) = status_fast(workspace).await?;
+    if let Some(work) = deferred {
+        let enrichment = complete_deferred_status(workspace, &work).await?;
+        apply_status_enrichment(&mut fast, enrichment);
+        fast.elapsed_ms = started.elapsed().as_millis() as u64;
+    }
+    Ok(fast)
+}
+
+pub async fn status_fast(
+    workspace: &Workspace,
+) -> AppResult<(RootRepositoryStatus, Option<DeferredStatusWork>)> {
+    let ws = workspace.clone();
+    let fast = coalesce_fast(workspace.root(), workspace.root_id(), move || async move {
+        status_fast_inner(&ws, true).await
+    })
+    .await?;
+    Ok((fast.status, fast.deferred))
+}
+
+pub async fn complete_deferred_status(
+    workspace: &Workspace,
+    work: &DeferredStatusWork,
+) -> AppResult<StatusEnrichment> {
+    let ws = workspace.clone();
+    let owned = work.clone();
+    coalesce_deferred(workspace.root(), work, move || async move {
+        complete_deferred_inner(&ws, &owned).await
+    })
+    .await
+}
+
+pub(crate) async fn status_fast_no_index_refresh(
+    workspace: &Workspace,
+) -> AppResult<FastStatusResult> {
+    let ws = workspace.clone();
+    coalesce_fast(workspace.root(), workspace.root_id(), move || async move {
+        status_fast_inner(&ws, false).await
+    })
+    .await
+}
+
+pub(crate) async fn status_no_index_refresh_coalesced(
+    workspace: &Workspace,
+) -> AppResult<RootRepositoryStatus> {
+    let started = Instant::now();
+    let mut fast = status_fast_no_index_refresh(workspace).await?;
+    if let Some(work) = fast.deferred {
+        let enrichment = complete_deferred_status(workspace, &work).await?;
+        apply_status_enrichment(&mut fast.status, enrichment);
+        fast.status.elapsed_ms = started.elapsed().as_millis() as u64;
+    }
+    Ok(fast.status)
 }
 
 pub(crate) async fn status_without_index_refresh(
     workspace: &Workspace,
 ) -> AppResult<RootRepositoryStatus> {
-    status_inner(workspace, false).await
+    let started = Instant::now();
+    let mut fast = status_fast_inner(workspace, false).await?;
+    if let Some(work) = fast.deferred {
+        let enrichment = complete_deferred_inner(workspace, &work).await?;
+        apply_status_enrichment(&mut fast.status, enrichment);
+        fast.status.elapsed_ms = started.elapsed().as_millis() as u64;
+    }
+    Ok(fast.status)
 }
 
 pub(crate) fn name_as_on_disk(workspace: &Workspace, changes: &mut [FileChange]) {
@@ -75,16 +137,16 @@ pub(crate) async fn all_changes_as_git_names_them(
     Ok(parsed)
 }
 
-pub(crate) async fn status_inner(
+async fn status_fast_inner(
     workspace: &Workspace,
     allow_index_refresh: bool,
-) -> AppResult<RootRepositoryStatus> {
+) -> AppResult<FastStatusResult> {
     let started = Instant::now();
     match repository_boundary(workspace.root()).await? {
         RepositoryBoundary::Exact => {}
         boundary => {
             let elapsed_ms = started.elapsed().as_millis() as u64;
-            return Ok(match (unusable_git_entry(workspace.root()), boundary) {
+            let status = match (unusable_git_entry(workspace.root()), boundary) {
                 (Some(message), _) => RootRepositoryStatus {
                     message: Some(message.into()),
                     ..RootRepositoryStatus::not_repository(workspace.root_id(), elapsed_ms)
@@ -93,6 +155,10 @@ pub(crate) async fn status_inner(
                     RootRepositoryStatus::repository_subdirectory(workspace.root_id(), elapsed_ms)
                 }
                 (None, _) => RootRepositoryStatus::not_repository(workspace.root_id(), elapsed_ms),
+            };
+            return Ok(FastStatusResult {
+                status,
+                deferred: None,
             });
         }
     }
@@ -140,98 +206,107 @@ pub(crate) async fn status_inner(
     let worktree_stat_hash =
         status_cache::enrich_blob_hashes_and_stat_key(workspace.root(), &mut changes).await;
 
-    let metadata = if let Some(cached) = status_cache::get_ref_metadata(
+    let cached_meta = status_cache::get_ref_metadata(
         workspace.root(),
         ref_stamp,
         branch_oid.as_deref(),
         branch.as_deref(),
-    ) {
-        cached
-    } else {
-        let (listed, history, remotes, in_progress, diff_base) = tokio::try_join!(
-            crate::branches::list_local_branches(workspace),
-            recent_commits_for_head(workspace, branch_oid.as_deref()),
-            crate::remotes::list_remotes(workspace),
-            crate::in_progress::in_progress(workspace),
-            diff_base_for_head(workspace, branch_oid.as_deref()),
-        )?;
-        let fresh = CachedRefMetadata {
-            ref_stamp,
-            branch_oid: branch_oid.clone(),
-            branch: branch.clone(),
-            branches: listed,
-            history,
-            remotes,
-            in_progress,
-            diff_base,
-        };
-        status_cache::put_ref_metadata(workspace.root(), fresh.clone());
-        fresh
+    );
+    let needs_ref_metadata = cached_meta.is_none();
+    let (listed, history, remotes, in_progress, cached_diff_base) = match cached_meta {
+        Some(meta) => (
+            crate::branches::compose_current_named_branch(meta.branches, branch.as_deref()),
+            meta.history,
+            meta.remotes,
+            meta.in_progress,
+            Some(meta.diff_base),
+        ),
+        None => (
+            crate::branches::compose_current_named_branch(
+                LocalBranchList {
+                    names: Vec::new(),
+                    truncated: false,
+                },
+                branch.as_deref(),
+            ),
+            crate::history::RecentCommitList {
+                commits: Vec::new(),
+                truncated: false,
+            },
+            crate::remotes::RemoteList {
+                names: Vec::new(),
+                truncated: false,
+            },
+            crate::in_progress::in_progress(workspace).await?,
+            None,
+        ),
     };
 
-    let numstat_paths = tracked_numstat_paths(&changes);
-    let ((tracked, untracked), numstat_truncated) = if changes.is_empty() {
-        Default::default()
-    } else {
-        let numstat_key = (ref_stamp, status_hash, worktree_stat_hash);
-        if let Some(cached) = status_cache::get_numstat(workspace.root(), numstat_key) {
-            cached
-        } else {
-            let base = &metadata.diff_base;
-            let (new_files, numstat_res) = tokio::join!(
-                untracked_line_counts(workspace.clone(), changes.clone()),
-                numstat_for_paths(workspace, base, &numstat_paths),
-            );
-            match numstat_res? {
-                Some((stats, truncated)) => {
-                    let stats = (stats, new_files);
-                    status_cache::put_numstat(workspace.root(), numstat_key, &stats, truncated);
-                    (stats, truncated)
-                }
-                None => {
-                    let mut readable = numstat_paths;
-                    readable.retain(|path| !is_unreadable(&workspace.root().join(path)));
-                    let counted = numstat_for_paths(workspace, base, &readable).await?;
-                    let (stats, truncated) = counted.unwrap_or_default();
-                    ((stats, new_files), truncated)
-                }
+    let numstat_key = (ref_stamp, status_hash, worktree_stat_hash);
+    let (needs_numstat, numstat_truncated) = if changes.is_empty() {
+        (false, false)
+    } else if let Some(((tracked, untracked), truncated)) =
+        status_cache::get_numstat(workspace.root(), numstat_key)
+    {
+        for change in &mut changes {
+            let stats = if change.worktree_status == "untracked" {
+                &untracked
+            } else {
+                &tracked
+            };
+            if let Some((additions, deletions)) = stats.get(&change.resource.relative_path) {
+                change.additions = *additions;
+                change.deletions = *deletions;
             }
         }
+        (false, truncated)
+    } else {
+        (true, false)
     };
-    for change in &mut changes {
-        let is_untracked = change.worktree_status == "untracked";
-        let stats = if is_untracked { &untracked } else { &tracked };
-        if let Some((additions, deletions)) = stats.get(&change.resource.relative_path) {
-            change.additions = *additions;
-            change.deletions = *deletions;
-        }
-    }
-    let listed =
-        crate::branches::compose_current_named_branch(metadata.branches, branch.as_deref());
+
+    let deferred = (needs_ref_metadata || needs_numstat).then(|| DeferredStatusWork {
+        root_id: workspace.root_id().into(),
+        ref_stamp,
+        status_hash,
+        worktree_stat_hash,
+        branch: branch.clone(),
+        branch_oid,
+        needs_ref_metadata,
+        cached_diff_base,
+        needs_numstat,
+        changes: if needs_numstat {
+            changes.clone()
+        } else {
+            Vec::new()
+        },
+    });
     let has_named_branch = crate::branches::named_branch(branch.as_deref()).is_some();
 
-    Ok(RootRepositoryStatus {
-        root_id: workspace.root_id().into(),
-        state: "repository".into(),
-        branch,
-        upstream: has_named_branch.then_some(upstream).flatten(),
-        ahead: if has_named_branch { ahead } else { 0 },
-        behind: if has_named_branch { behind } else { 0 },
-        branches: listed.names,
-        branches_truncated: listed.truncated,
-        recent_commits: metadata.history.commits,
-        recent_commits_truncated: metadata.history.truncated,
-        remotes: metadata.remotes.names,
-        remotes_truncated: metadata.remotes.truncated,
-        merge_in_progress: metadata.in_progress.merge,
-        rebase_in_progress: metadata.in_progress.rebase,
-        cherry_pick_in_progress: metadata.in_progress.cherry_pick,
-        revert_in_progress: metadata.in_progress.revert,
-        changes,
-        truncated: parser_truncated || numstat_truncated,
-        changes_overflowed,
-        elapsed_ms: started.elapsed().as_millis() as u64,
-        message: None,
+    Ok(FastStatusResult {
+        status: RootRepositoryStatus {
+            root_id: workspace.root_id().into(),
+            state: "repository".into(),
+            branch,
+            upstream: has_named_branch.then_some(upstream).flatten(),
+            ahead: if has_named_branch { ahead } else { 0 },
+            behind: if has_named_branch { behind } else { 0 },
+            branches: listed.names,
+            branches_truncated: listed.truncated,
+            recent_commits: history.commits,
+            recent_commits_truncated: history.truncated,
+            remotes: remotes.names,
+            remotes_truncated: remotes.truncated,
+            merge_in_progress: in_progress.merge,
+            rebase_in_progress: in_progress.rebase,
+            cherry_pick_in_progress: in_progress.cherry_pick,
+            revert_in_progress: in_progress.revert,
+            changes,
+            truncated: parser_truncated || numstat_truncated,
+            changes_overflowed,
+            elapsed_ms: started.elapsed().as_millis() as u64,
+            message: None,
+        },
+        deferred,
     })
 }
 
@@ -251,150 +326,6 @@ fn unusable_git_entry(root: &std::path::Path) -> Option<&'static str> {
         "This folder's .git directory is not a Git repository Git can open: it may be \
          damaged or owned by another user. Repair it, or remove it to use Source Control."
     })
-}
-
-async fn recent_commits_for_head(
-    workspace: &Workspace,
-    branch_oid: Option<&str>,
-) -> AppResult<crate::history::RecentCommitList> {
-    if branch_oid.is_none() {
-        return Ok(crate::history::RecentCommitList {
-            commits: Vec::new(),
-            truncated: false,
-        });
-    }
-    crate::history::list_recent_commits(workspace).await
-}
-
-async fn diff_base_for_head(workspace: &Workspace, branch_oid: Option<&str>) -> AppResult<String> {
-    if branch_oid.is_some() {
-        return Ok("HEAD".into());
-    }
-    repository_diff_base(workspace.root()).await
-}
-
-pub async fn project_status(
-    roots: Vec<(String, Result<Workspace, String>)>,
-) -> ProjectRepositoryStatus {
-    let started = Instant::now();
-    let mut results: Vec<Option<(RootRepositoryStatus, Vec<RootRepositoryStatus>)>> =
-        vec![None; roots.len()];
-    let mut tasks = Vec::with_capacity(roots.len());
-    let semaphore = Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_ROOTS));
-    for (index, (root_id, workspace)) in roots.into_iter().enumerate() {
-        match workspace {
-            Ok(workspace) => {
-                let semaphore = Arc::clone(&semaphore);
-                tasks.push((
-                    index,
-                    root_id,
-                    tokio::spawn(async move {
-                        let permit = Arc::clone(&semaphore).acquire_owned().await;
-                        let res = status(&workspace).await;
-                        drop(permit);
-                        match res {
-                            Ok(st) if st.state == "notRepository" && st.message.is_none() => {
-                                let children = crate::child_repos::discover_child_statuses(
-                                    &workspace, &semaphore,
-                                )
-                                .await;
-                                Ok((st, children))
-                            }
-                            other => other.map(|st| (st, Vec::new())),
-                        }
-                    }),
-                ));
-            }
-            Err(message) => {
-                results[index] = Some((
-                    RootRepositoryStatus::unavailable(root_id, message),
-                    Vec::new(),
-                ))
-            }
-        }
-    }
-    for (index, root_id, task) in tasks {
-        results[index] = Some(match task.await {
-            Ok(Ok(pair)) => pair,
-            Ok(Err(error)) => (
-                RootRepositoryStatus::unavailable(root_id, error.public_message()),
-                Vec::new(),
-            ),
-            Err(error) => (
-                RootRepositoryStatus::unavailable(
-                    root_id,
-                    format!("Git status task failed: {error}"),
-                ),
-                Vec::new(),
-            ),
-        });
-    }
-    let mut roots = Vec::with_capacity(results.len());
-    let mut child_repos = Vec::new();
-    for (root, children) in results.into_iter().flatten() {
-        roots.push(root);
-        child_repos.extend(children);
-    }
-    share_change_budget(&mut roots, &mut child_repos);
-    ProjectRepositoryStatus {
-        truncated: roots.iter().chain(&child_repos).any(|root| root.truncated),
-        roots,
-        child_repos,
-        elapsed_ms: started.elapsed().as_millis() as u64,
-    }
-}
-
-fn share_change_budget(
-    roots: &mut [RootRepositoryStatus],
-    child_repos: &mut [RootRepositoryStatus],
-) {
-    let count = |root: &RootRepositoryStatus, wanted: fn(Need) -> bool| {
-        let needs = root.changes.iter().map(change_need);
-        needs.filter(|need| wanted(*need)).count()
-    };
-    let conflicts: Vec<_> = roots
-        .iter()
-        .chain(child_repos.iter())
-        .map(|root| count(root, |need| need == Need::Conflict))
-        .collect();
-    let others: Vec<_> = roots
-        .iter()
-        .chain(child_repos.iter())
-        .map(|root| count(root, |need| need != Need::Conflict))
-        .collect();
-    let conflicts = fair_shares(&conflicts, MAX_CHANGES);
-    let others = fair_shares(&others, MAX_CHANGES - conflicts.iter().sum::<usize>());
-    for ((root, conflicts), others) in roots
-        .iter_mut()
-        .chain(child_repos.iter_mut())
-        .zip(conflicts)
-        .zip(others)
-    {
-        let staged = count(root, |need| need == Need::Staged).min(others);
-        let mut left = [conflicts, staged, others - staged];
-        let before = root.changes.len();
-        root.changes.retain(|change| {
-            let left = &mut left[change_need(change) as usize];
-            let is_kept = *left > 0;
-            *left -= usize::from(is_kept);
-            is_kept
-        });
-        if root.changes.len() < before {
-            root.truncated = true;
-            root.changes_overflowed = true;
-        }
-    }
-}
-
-fn fair_shares(wanted: &[usize], mut budget: usize) -> Vec<usize> {
-    let mut order: Vec<_> = (0..wanted.len()).collect();
-    order.sort_by_key(|place| wanted[*place]);
-    let mut shares = vec![0; wanted.len()];
-    for (done, place) in order.into_iter().enumerate() {
-        shares[place] = wanted[place].min(budget.div_ceil(wanted.len() - done));
-        budget -= shares[place];
-    }
-    shares
 }
 
 #[cfg(test)]

@@ -123,7 +123,7 @@ pub(super) fn blocked(state: &QueueState, envelope: &Envelope) -> bool {
     })
 }
 
-fn owner(mutation: &StoreMutation) -> Option<(&SageProjectId, &SageChatId)> {
+pub(super) fn owner(mutation: &StoreMutation) -> Option<(&SageProjectId, &SageChatId)> {
     let owner = match mutation {
         StoreMutation::StartSession(c) => return Some((&c.project_id, &c.chat_id)),
         StoreMutation::RecoverAfterRestart { .. } => return None,

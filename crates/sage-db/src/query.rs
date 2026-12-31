@@ -29,6 +29,10 @@ pub trait Query {
         read: impl FnMut(&Row<'_>) -> Result<T>,
     ) -> AppResult<Vec<T>>;
 
+    #[cfg_attr(
+        not(any(test, feature = "store-sql", feature = "test-support")),
+        expect(dead_code, reason = "used by store crates under store-sql")
+    )]
     fn value<T: FromSql>(&self, sql: &str, params: impl Params) -> AppResult<T> {
         self.one(sql, params, |row| row.get(0))
     }

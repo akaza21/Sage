@@ -12,8 +12,8 @@ use sage_domain::resource::ResourceRef;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    file_scan::{LineMatches, one_based},
     literal_match::{LiteralQuery, search_query},
+    preview::{LineMatches, one_based},
     types::{MAX_QUERY_BYTES, MAX_SEARCH_PREVIEW_CHARS, WorkspaceSearchMatch},
 };
 

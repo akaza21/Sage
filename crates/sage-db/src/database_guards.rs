@@ -1,15 +1,30 @@
 use std::{
     ops::{Deref, DerefMut},
-    sync::MutexGuard,
+    sync::{
+        MutexGuard,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Instant,
 };
 
 use rusqlite::Connection;
 
-use crate::{physical_storage::PhysicalStorage, read_pool::ReadPool};
+use crate::{metrics::DbMetrics, physical_storage::PhysicalStorage, read_pool::ReadPool};
 
 pub struct WriteConnection<'a> {
     pub(crate) connection: MutexGuard<'a, Connection>,
     pub(crate) physical_storage: &'a PhysicalStorage,
+    pub(crate) metrics: &'a DbMetrics,
+    pub(crate) write_generation: &'a AtomicU64,
+    pub(crate) acquired_at: Instant,
+    pub(crate) start_total_changes: u64,
+    pub(crate) generation_bumped: bool,
+}
+
+impl WriteConnection<'_> {
+    pub(crate) fn mark_generation_bumped(&mut self) {
+        self.generation_bumped = true;
+    }
 }
 
 impl Deref for WriteConnection<'_> {
@@ -27,11 +42,20 @@ impl DerefMut for WriteConnection<'_> {
 
 impl Drop for WriteConnection<'_> {
     fn drop(&mut self) {
-        self.physical_storage.observe_after_write(&self.connection);
+        if !self.generation_bumped && self.connection.total_changes() != self.start_total_changes {
+            self.write_generation.fetch_add(1, Ordering::AcqRel);
+        }
+        self.physical_storage
+            .observe_after_write(&self.connection, self.metrics);
+        self.metrics.record_write_hold(self.acquired_at.elapsed());
     }
 }
 
-pub struct ReadConnection<'a>(pub(crate) ReadConnectionInner<'a>);
+pub struct ReadConnection<'a> {
+    pub(crate) inner: ReadConnectionInner<'a>,
+    pub(crate) metrics: &'a DbMetrics,
+    pub(crate) acquired_at: Instant,
+}
 
 pub(crate) enum ReadConnectionInner<'a> {
     Pooled {
@@ -44,7 +68,7 @@ pub(crate) enum ReadConnectionInner<'a> {
 impl Deref for ReadConnection<'_> {
     type Target = Connection;
     fn deref(&self) -> &Connection {
-        match &self.0 {
+        match &self.inner {
             ReadConnectionInner::Pooled { connection, .. } => {
                 connection.as_ref().expect("pooled connection present")
             }
@@ -55,11 +79,12 @@ impl Deref for ReadConnection<'_> {
 
 impl Drop for ReadConnection<'_> {
     fn drop(&mut self) {
-        if let ReadConnectionInner::Pooled { pool, connection } = &mut self.0
+        if let ReadConnectionInner::Pooled { pool, connection } = &mut self.inner
             && let Some(connection) = connection.take()
         {
             pool.release(connection);
         }
+        self.metrics.record_read_hold(self.acquired_at.elapsed());
     }
 }
 

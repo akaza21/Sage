@@ -38,7 +38,7 @@ pub fn load_unstarted_continuation(
     chat: &str,
     earlier: &str,
 ) -> Result<Option<SessionMutation>, StoreError> {
-    crate::unstarted_continuation(&database.connection(), project, chat, earlier)
+    crate::unstarted_continuation(&database.read_connection(), project, chat, earlier)
 }
 
 pub fn store_session_config_choice(
@@ -86,7 +86,7 @@ pub fn load_stored_session_config_choices(
     database: &Database,
     session: &SageAgentSessionId,
 ) -> AppResult<Vec<ConfigMutation>> {
-    crate::load_session_config_choices(&database.connection(), session).db()
+    crate::load_session_config_choices(&database.read_connection(), session).db()
 }
 
 pub fn load_rewind_target(
@@ -96,19 +96,19 @@ pub fn load_rewind_target(
     session: &str,
     turn: &str,
 ) -> Result<ConversationTarget, StoreError> {
-    crate::rewind_target(&database.connection(), project, chat, session, turn)
+    crate::rewind_target(&database.read_connection(), project, chat, session, turn)
 }
 
 pub fn load_pending_thread_rewind(
     database: &Database,
     session: &str,
 ) -> Result<Option<ThreadRewind>, StoreError> {
-    crate::pending_thread_rewind(&database.connection(), session)
+    crate::pending_thread_rewind(&database.read_connection(), session)
 }
 
 pub fn load_unapplied_thread_rewind(
     database: &Database,
     session: &str,
 ) -> Result<Option<ThreadRewind>, StoreError> {
-    crate::unapplied_thread_rewind(&database.connection(), session)
+    crate::unapplied_thread_rewind(&database.read_connection(), session)
 }

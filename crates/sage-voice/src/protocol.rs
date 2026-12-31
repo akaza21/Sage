@@ -32,6 +32,12 @@ pub enum WorkerCommand {
         session_id: String,
         flush: bool,
     },
+    /// Releases the loaded model from memory when idle (or as soon as the active session ends).
+    Unload,
+    /// Configures automatic idle model release after `timeout_ms` ms without an active session.
+    SetIdleTimeout {
+        timeout_ms: Option<u64>,
+    },
     Shutdown,
 }
 

@@ -2,20 +2,49 @@ use std::{
     collections::BTreeSet,
     path::PathBuf,
     sync::{
-        Arc,
+        Arc, Mutex, MutexGuard,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
 };
 
-use super::arena::PathArena;
+use crate::{dir_cache, file_walk::MAX_WORKSPACE_FILES};
+
+use super::{arena::PathArena, walker::on_walker};
 
 pub const MAX_CACHED_INDEX_PROJECTS: usize = 6;
 pub const MAX_CACHED_INDEX_BYTES: usize = 64 * 1024 * 1024;
+pub(super) const MAX_INDEXED_FILES: usize = MAX_WORKSPACE_FILES as usize;
+pub(super) const TRIM_FROM: usize = 1 << 20;
 pub(super) const DEFAULT_IDLE_EVICT_AFTER: Duration = Duration::from_secs(180);
 pub(super) const PRESSURE_IDLE_EVICT_AFTER: Duration = Duration::from_secs(30);
 pub(super) const UNWATCHED_TTL: Duration = Duration::from_secs(2);
 const MAX_FORGOTTEN_PROJECTS: usize = 32;
+
+pub(super) static INDEX: Mutex<Slot> = Mutex::new(Slot::new());
+
+pub(super) fn lock_index() -> MutexGuard<'static, Slot> {
+    sage_core::sync::lock(&INDEX)
+}
+
+pub(super) fn free_on_walker(index: Arc<ProjectIndex>) {
+    on_walker(Box::new(move || {
+        let large = index.heap_bytes() >= TRIM_FROM;
+        drop(index);
+        large
+    }));
+}
+
+pub(super) fn invalidate_project_slot(project_id: &str) {
+    dir_cache::invalidate_project(project_id);
+    let mut slot = lock_index();
+    slot.stop_walks(|id| id == project_id);
+    let dropped = slot.take_project(project_id);
+    drop(slot);
+    if let Some(index) = dropped {
+        free_on_walker(index);
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IndexInputs {
@@ -28,7 +57,7 @@ pub struct IndexInputs {
 
 pub(super) struct IndexedRoot {
     pub(super) root_id: String,
-    pub(super) arena: PathArena,
+    pub(super) arena: Arc<PathArena>,
     pub(super) truncated: bool,
 }
 
@@ -144,6 +173,35 @@ impl Slot {
         entry.last_used = now;
         self.projects.push(entry);
         Some(self.projects.len() - 1)
+    }
+
+    pub(super) fn has_active_walk(&self, project_id: &str) -> bool {
+        self.walks.iter().any(|(id, _)| id == project_id)
+    }
+
+    pub(super) fn find_project(&self, project_id: &str) -> Option<Arc<ProjectIndex>> {
+        self.projects
+            .iter()
+            .find(|entry| entry.index.inputs.project_id == project_id)
+            .map(|entry| Arc::clone(&entry.index))
+    }
+
+    pub(super) fn replace_if_same(
+        &mut self,
+        expected: &Arc<ProjectIndex>,
+        updated: Arc<ProjectIndex>,
+        now: Instant,
+    ) -> Option<Vec<Arc<ProjectIndex>>> {
+        let pos = self
+            .projects
+            .iter()
+            .position(|entry| Arc::ptr_eq(&entry.index, expected))?;
+        let old = std::mem::replace(&mut self.projects[pos].index, updated);
+        self.projects[pos].built_at = now;
+        self.projects[pos].last_used = now;
+        let mut evicted = vec![old];
+        evicted.extend(self.enforce_caps());
+        Some(evicted)
     }
 
     pub(super) fn insert_project(

@@ -144,6 +144,32 @@ impl LspManager {
         sent
     }
 
+    async fn bump_open_doc_version(
+        &self,
+        workspace_root: &Path,
+        server_id: ServerId,
+        file_path: &Path,
+    ) -> Result<(Arc<crate::client::LspClient>, i32, lsp_types::Uri)> {
+        let key = ServerKey::new(workspace_root, server_id);
+        let uri = path_to_uri_in_roots(file_path, &[workspace_root])?;
+        let uri_key = canonical_uri_key(&uri);
+        let mut st = self.state.lock().await;
+        let seq = self.next_seq();
+        let entry = st.servers.get_mut(&key).ok_or(LspError::ServerNotRunning {
+            server: server_id.id(),
+        })?;
+        entry.last_used_seq = seq;
+        let doc = entry
+            .open_docs
+            .get_mut(&uri_key)
+            .ok_or(LspError::InvalidUri(format!(
+                "document not open in {}: {uri_key}",
+                server_id.id()
+            )))?;
+        doc.version = doc.version.saturating_add(1);
+        Ok((Arc::clone(&entry.client), doc.version, doc.uri.clone()))
+    }
+
     pub async fn change_document(
         &self,
         workspace_root: &Path,
@@ -154,28 +180,9 @@ impl LspManager {
         if let Some(full) = &change.full_text {
             Self::admit_document(full)?;
         }
-        let key = ServerKey::new(workspace_root, server_id);
-        let uri = path_to_uri_in_roots(file_path, &[workspace_root])?;
-        let uri_key = canonical_uri_key(&uri);
-
-        let (client, version, norm_uri) = {
-            let mut st = self.state.lock().await;
-            let seq = self.next_seq();
-            let entry = st.servers.get_mut(&key).ok_or(LspError::ServerNotRunning {
-                server: server_id.id(),
-            })?;
-            entry.last_used_seq = seq;
-            let doc = entry
-                .open_docs
-                .get_mut(&uri_key)
-                .ok_or(LspError::InvalidUri(format!(
-                    "document not open in {}: {uri_key}",
-                    server_id.id()
-                )))?;
-            doc.version = doc.version.saturating_add(1);
-            (Arc::clone(&entry.client), doc.version, doc.uri.clone())
-        };
-
+        let (client, version, norm_uri) = self
+            .bump_open_doc_version(workspace_root, server_id, file_path)
+            .await?;
         let event = match (client.sync_kind(), change.range, change.full_text) {
             (TextDocumentSyncKind::INCREMENTAL, Some(range), _) => TextDocumentContentChangeEvent {
                 range: Some(range),
@@ -196,6 +203,53 @@ impl LspManager {
         client.did_change(norm_uri, version, vec![event]).await
     }
 
+    /// Sends an ordered batch of incremental edits in one `didChange` notification
+    /// (single version increment) for `INCREMENTAL` servers, or falls back to
+    /// `full_text` for `FULL`-sync servers (#1404).
+    pub async fn change_document_edits(
+        &self,
+        workspace_root: &Path,
+        server_id: ServerId,
+        file_path: &Path,
+        batch: crate::manager_types::DocumentChangeBatch,
+    ) -> Result<()> {
+        if let Some(full) = &batch.full_text {
+            Self::admit_document(full)?;
+        }
+        if batch.incremental_edits.is_empty() && batch.full_text.is_none() {
+            return Ok(());
+        }
+        let (client, version, norm_uri) = self
+            .bump_open_doc_version(workspace_root, server_id, file_path)
+            .await?;
+        let events = if client.sync_kind() == TextDocumentSyncKind::INCREMENTAL
+            && !batch.incremental_edits.is_empty()
+        {
+            batch
+                .incremental_edits
+                .into_iter()
+                .map(|edit| TextDocumentContentChangeEvent {
+                    range: Some(edit.range),
+                    range_length: None,
+                    text: edit.text,
+                })
+                .collect()
+        } else if let Some(full) = batch.full_text {
+            vec![TextDocumentContentChangeEvent {
+                range: None,
+                range_length: None,
+                text: full,
+            }]
+        } else {
+            return Err(LspError::Rpc {
+                code: -32602,
+                message: "full_text is required when server does not advertise incremental sync"
+                    .to_owned(),
+            });
+        };
+        client.did_change(norm_uri, version, events).await
+    }
+
     pub async fn save_document(
         &self,
         workspace_root: &Path,
@@ -206,7 +260,11 @@ impl LspManager {
         let key = ServerKey::new(workspace_root, server_id);
         let uri = path_to_uri_in_roots(file_path, &[workspace_root])?;
         let client = self.running_client(&key).await?;
-        client.did_save(uri, text).await
+        let (supports_save, include_text) = client.save_options();
+        if !supports_save {
+            return Ok(());
+        }
+        client.did_save(uri, text.filter(|_| include_text)).await
     }
 
     pub async fn close_document(

@@ -16,7 +16,7 @@ use sage_core::sync::lock;
 use crate::error::SqliteResultExt;
 use crate::query::Query;
 
-use queries::{prune_quota_harnesses, prune_spend_rows};
+use queries::prune_quota_harnesses;
 use schema::{configure_connection, reject_sidecar_aliases};
 
 pub use types::{
@@ -27,11 +27,12 @@ pub use types::{
     provider_display_label,
 };
 
-use types::{clamp_percent, normalize_provider_alias, sanitize_cap, sanitize_usd, truncate_utf8};
+use types::{clamp_percent, normalize_provider_alias, sanitize_cap, truncate_utf8};
 
 #[derive(Debug, Clone)]
 pub struct ProviderUsageStore {
     connection: Arc<Mutex<Connection>>,
+    is_disk: bool,
 }
 
 impl ProviderUsageStore {
@@ -52,6 +53,7 @@ impl ProviderUsageStore {
         configure_connection(&connection)?;
         Ok(Self {
             connection: Arc::new(Mutex::new(connection)),
+            is_disk: true,
         })
     }
 
@@ -60,6 +62,7 @@ impl ProviderUsageStore {
         configure_connection(&connection)?;
         Ok(Self {
             connection: Arc::new(Mutex::new(connection)),
+            is_disk: false,
         })
     }
 
@@ -215,111 +218,52 @@ impl ProviderUsageStore {
     }
 
     pub fn record_turn_spend(&self, spend: &TurnSpendInput) -> AppResult<()> {
-        let session_id = truncate_utf8(&spend.session_id, 256);
-        let turn_id = truncate_utf8(&spend.turn_id, 256);
-        let harness_id = truncate_utf8(&spend.harness_id, 128);
-        if session_id.is_empty() || turn_id.is_empty() || harness_id.is_empty() {
-            return Ok(());
-        }
-        let model_id = spend
-            .model_id
-            .as_deref()
-            .map(|value| truncate_utf8(value, 256))
-            .filter(|value| !value.is_empty());
-        let provider_id = derive_provider_from_model(
-            model_id.as_deref(),
-            spend.provider_hint.as_deref(),
-            Some(&harness_id),
-        );
-        let recorded_at_ms = spend.recorded_at_ms.max(0);
         let mut conn = self.lock();
         let tx = conn.transaction().db()?;
-        tx.run(
-            "INSERT INTO provider_turn_spend(
-               session_id, runtime_epoch, turn_id, harness_id, provider_id, model_id,
-               input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-               cost_usd, recorded_at_ms
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
-             ON CONFLICT(session_id, runtime_epoch, turn_id) DO UPDATE SET
-               harness_id = excluded.harness_id,
-               provider_id = CASE
-                 WHEN excluded.cost_usd > 0.0 OR provider_turn_spend.cost_usd <= 0.0
-                   THEN excluded.provider_id
-                 ELSE provider_turn_spend.provider_id
-               END,
-               model_id = COALESCE(excluded.model_id, provider_turn_spend.model_id),
-               input_tokens = CASE
-                 WHEN (excluded.cache_read_tokens > 0 OR excluded.cache_write_tokens > 0 OR excluded.cost_usd > 0.0)
-                      AND provider_turn_spend.cache_read_tokens = 0
-                      AND provider_turn_spend.cache_write_tokens = 0
-                      AND provider_turn_spend.cost_usd <= 0.0
-                   THEN excluded.input_tokens
-                 WHEN (provider_turn_spend.cache_read_tokens > 0 OR provider_turn_spend.cache_write_tokens > 0 OR provider_turn_spend.cost_usd > 0.0)
-                      AND excluded.cache_read_tokens = 0
-                      AND excluded.cache_write_tokens = 0
-                      AND excluded.cost_usd <= 0.0
-                   THEN provider_turn_spend.input_tokens
-                 ELSE MAX(provider_turn_spend.input_tokens, excluded.input_tokens)
-               END,
-               output_tokens = CASE
-                 WHEN (excluded.cache_read_tokens > 0 OR excluded.cache_write_tokens > 0 OR excluded.cost_usd > 0.0)
-                      AND provider_turn_spend.cache_read_tokens = 0
-                      AND provider_turn_spend.cache_write_tokens = 0
-                      AND provider_turn_spend.cost_usd <= 0.0
-                   THEN excluded.output_tokens
-                 WHEN (provider_turn_spend.cache_read_tokens > 0 OR provider_turn_spend.cache_write_tokens > 0 OR provider_turn_spend.cost_usd > 0.0)
-                      AND excluded.cache_read_tokens = 0
-                      AND excluded.cache_write_tokens = 0
-                      AND excluded.cost_usd <= 0.0
-                   THEN provider_turn_spend.output_tokens
-                 ELSE MAX(provider_turn_spend.output_tokens, excluded.output_tokens)
-               END,
-               cache_read_tokens = MAX(provider_turn_spend.cache_read_tokens, excluded.cache_read_tokens),
-               cache_write_tokens = MAX(provider_turn_spend.cache_write_tokens, excluded.cache_write_tokens),
-               cost_usd = CASE
-                 WHEN excluded.cost_usd > 0.0 THEN excluded.cost_usd
-                 ELSE provider_turn_spend.cost_usd
-               END,
-               recorded_at_ms = MAX(provider_turn_spend.recorded_at_ms, excluded.recorded_at_ms)",
-            params![
-                session_id,
-                spend.runtime_epoch.max(0),
-                turn_id,
-                harness_id,
-                provider_id,
-                model_id,
-                spend.input_tokens.max(0),
-                spend.output_tokens.max(0),
-                spend.cache_read_tokens.max(0),
-                spend.cache_write_tokens.max(0),
-                sanitize_usd(spend.cost_usd),
-                recorded_at_ms
-            ],
-        )?;
-        prune_spend_rows(&tx, recorded_at_ms)?;
+        queries::record_turn_spend_in_tx(&tx, spend)?;
         tx.commit().db()
     }
 
+    pub(crate) fn has_recorded_spend(&self) -> AppResult<bool> {
+        let existing: i64 =
+            self.lock()
+                .one("SELECT COUNT(*) FROM provider_turn_spend", [], |row| {
+                    row.get(0)
+                })?;
+        Ok(existing > 0)
+    }
+
+    pub(crate) fn collect_backfill_inputs_from(
+        sage_conn: &Connection,
+        now_ms: i64,
+    ) -> AppResult<Vec<TurnSpendInput>> {
+        queries::collect_backfill_inputs(sage_conn, now_ms)
+    }
+
+    pub(crate) fn apply_backfill_inputs(&self, collected: &[TurnSpendInput]) -> AppResult<usize> {
+        if collected.is_empty() {
+            return Ok(0);
+        }
+        let mut conn = self.lock();
+        let tx = conn.transaction().db()?;
+        for spend in collected {
+            queries::record_turn_spend_in_tx(&tx, spend)?;
+        }
+        tx.commit().db()?;
+        Ok(collected.len())
+    }
+
+    #[cfg(test)]
     pub(crate) fn backfill_from_sage_connection(
         &self,
         sage_conn: &Connection,
         now_ms: i64,
     ) -> AppResult<usize> {
-        {
-            let existing: i64 =
-                self.lock()
-                    .one("SELECT COUNT(*) FROM provider_turn_spend", [], |row| {
-                        row.get(0)
-                    })?;
-            if existing > 0 {
-                return Ok(0);
-            }
+        if self.has_recorded_spend()? {
+            return Ok(0);
         }
-        let collected = queries::collect_backfill_inputs(sage_conn, now_ms)?;
-        for spend in &collected {
-            self.record_turn_spend(spend)?;
-        }
-        Ok(collected.len())
+        let collected = Self::collect_backfill_inputs_from(sage_conn, now_ms)?;
+        self.apply_backfill_inputs(&collected)
     }
 
     pub fn set_budget(&self, input: &SpendBudgetInput) -> AppResult<()> {
@@ -370,6 +314,23 @@ impl ProviderUsageStore {
     pub fn query_summary(&self, now_ms: i64) -> AppResult<ProviderUsageSummary> {
         let conn = self.lock();
         queries::query_summary_in(&conn, now_ms)
+    }
+
+    /// Checkpoints and truncates `provider-usage.db`'s WAL and switches to
+    /// DELETE mode for clean shutdown. Returns `true` when checkpoint was not busy.
+    pub fn checkpoint_and_close(&self) -> bool {
+        if !self.is_disk {
+            return true;
+        }
+        let conn = self.lock();
+        let busy = conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .map(|flag| flag != 0)
+            .unwrap_or(true);
+        let _ = conn.pragma_update(None, "journal_mode", "DELETE");
+        !busy
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Connection> {

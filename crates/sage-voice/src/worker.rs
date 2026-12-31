@@ -1,20 +1,18 @@
 use std::io;
+use std::path::PathBuf;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use crate::capture::{AudioCapture, OpenSoundSource, open_microphone};
-use crate::engine::VoiceEngine;
+use crate::engine::load_voice_engine;
 use crate::error::VoiceError;
-use crate::pipeline::PreLoadBuffer;
 use crate::protocol::{VOICE_WORKER_ARG, WorkerCommand, WorkerEvent, read_frame, write_frame};
-use crate::segmenter::{SegmentAction, SpeechSegmenter};
-use crate::stabilizer::{LocalAgreementStabilizer, StabilizedPartial};
-use crate::worker_loader::{LoaderState, emit_event as emit};
+use crate::worker_loader::{LoaderState, OpenModelLoader, emit_event as emit};
+use crate::worker_session::{ActiveSession, dispatch_segment_actions, flush_session_on_stop};
 
 const TICK_INTERVAL: Duration = Duration::from_millis(16);
 const LEVEL_EMIT_INTERVAL: Duration = Duration::from_millis(33);
-const STOP_LOAD_WAIT_BUDGET: Duration = Duration::from_millis(1200);
-const STOP_DRAIN_SETTLE: Duration = Duration::from_millis(24);
+const SHUTDOWN_LOAD_BUDGET: Duration = Duration::from_millis(250);
 const COMMAND_QUEUE_CAP: usize = 16;
 
 pub fn run_stdio_worker_if_requested() {
@@ -22,10 +20,21 @@ pub fn run_stdio_worker_if_requested() {
 }
 
 pub fn run_stdio_worker_with_source_if_requested(open: OpenSoundSource) {
+    run_stdio_worker_inner(open, load_voice_engine);
+}
+
+pub fn run_stdio_worker_with_harness_if_requested(
+    open: OpenSoundSource,
+    open_model: OpenModelLoader,
+) {
+    run_stdio_worker_inner(open, open_model);
+}
+
+fn run_stdio_worker_inner(open: OpenSoundSource, open_model: OpenModelLoader) {
     if std::env::args_os().nth(1).as_deref() != Some(std::ffi::OsStr::new(VOICE_WORKER_ARG)) {
         return;
     }
-    let code = match run_worker_loop(open) {
+    let code = match run_worker_loop(open, open_model) {
         Ok(()) => 0,
         Err(err) => {
             let _ = write_frame(
@@ -41,16 +50,54 @@ pub fn run_stdio_worker_with_source_if_requested(open: OpenSoundSource) {
     std::process::exit(code);
 }
 
-struct ActiveSession {
-    session_id: String,
-    capture: AudioCapture,
-    pre_load: PreLoadBuffer,
-    segmenter: SpeechSegmenter,
-    stabilizer: LocalAgreementStabilizer,
-    last_partial_emitted: Option<(u64, StabilizedPartial)>,
+#[derive(Clone)]
+struct LoadSpec {
+    model_id: String,
+    model_dir: PathBuf,
+    ort_lib_path: PathBuf,
 }
 
-fn run_worker_loop(open: OpenSoundSource) -> Result<(), VoiceError> {
+fn next_command(
+    cmd_rx: &mpsc::Receiver<Option<WorkerCommand>>,
+    session_active: bool,
+    loader: &mut LoaderState,
+    idle_timeout: Option<Duration>,
+    idle_since: &mut Option<Instant>,
+) -> Option<Option<WorkerCommand>> {
+    if session_active || loader.is_loading() {
+        return match cmd_rx.recv_timeout(TICK_INTERVAL) {
+            Ok(Some(cmd)) => Some(Some(cmd)),
+            Err(RecvTimeoutError::Timeout) => Some(None),
+            Ok(None) | Err(RecvTimeoutError::Disconnected) => None,
+        };
+    }
+    if loader.is_ready()
+        && let Some(ttl) = idle_timeout
+    {
+        let started = *idle_since.get_or_insert_with(Instant::now);
+        let remaining = ttl.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            loader.unload();
+            *idle_since = None;
+            return Some(None);
+        }
+        return match cmd_rx.recv_timeout(remaining) {
+            Ok(Some(cmd)) => Some(Some(cmd)),
+            Err(RecvTimeoutError::Timeout) => {
+                loader.unload();
+                *idle_since = None;
+                Some(None)
+            }
+            Ok(None) | Err(RecvTimeoutError::Disconnected) => None,
+        };
+    }
+    match cmd_rx.recv() {
+        Ok(Some(cmd)) => Some(Some(cmd)),
+        Ok(None) | Err(_) => None,
+    }
+}
+
+fn run_worker_loop(open: OpenSoundSource, open_model: OpenModelLoader) -> Result<(), VoiceError> {
     let (cmd_tx, cmd_rx) = mpsc::sync_channel::<Option<WorkerCommand>>(COMMAND_QUEUE_CAP);
     std::thread::Builder::new()
         .name("sage-voice-stdin".into())
@@ -69,56 +116,84 @@ fn run_worker_loop(open: OpenSoundSource) -> Result<(), VoiceError> {
     let mut session: Option<ActiveSession> = None;
     let mut drain_buf = vec![0.0f32; 4096];
     let mut last_level_emit = Instant::now();
+    let mut last_load: Option<LoadSpec> = None;
+    let mut idle_timeout: Option<Duration> = None;
+    let mut idle_since: Option<Instant> = None;
+    let mut unload_after_session = false;
 
-    loop {
-        let cmd = if session.is_some() || loader.is_loading() {
-            match cmd_rx.recv_timeout(TICK_INTERVAL) {
-                Ok(Some(cmd)) => Some(cmd),
-                Err(RecvTimeoutError::Timeout) => None,
-                Ok(None) | Err(RecvTimeoutError::Disconnected) => break,
-            }
-        } else {
-            match cmd_rx.recv() {
-                Ok(Some(cmd)) => Some(cmd),
-                Ok(None) | Err(_) => break,
-            }
-        };
-
+    while let Some(cmd) = next_command(
+        &cmd_rx,
+        session.is_some(),
+        &mut loader,
+        idle_timeout,
+        &mut idle_since,
+    ) {
         if let Some(cmd) = cmd {
             match cmd {
                 WorkerCommand::Shutdown => {
                     drop(session);
+                    loader.shutdown_bounded(SHUTDOWN_LOAD_BUDGET);
                     break;
+                }
+                WorkerCommand::Unload => {
+                    if session.is_some() {
+                        // Never discard an active dictation session; release on finish.
+                        unload_after_session = true;
+                    } else {
+                        loader.unload();
+                        idle_since = None;
+                    }
+                }
+                WorkerCommand::SetIdleTimeout { timeout_ms } => {
+                    idle_timeout = timeout_ms.map(Duration::from_millis);
+                    if session.is_none() && loader.is_ready() {
+                        idle_since.get_or_insert_with(Instant::now);
+                    }
                 }
                 WorkerCommand::Load {
                     model_id,
                     model_dir,
                     ort_lib_path,
                 } => {
-                    loader.start_load(model_id, model_dir, ort_lib_path)?;
+                    unload_after_session = false;
+                    last_load = Some(LoadSpec {
+                        model_id: model_id.clone(),
+                        model_dir: model_dir.clone(),
+                        ort_lib_path: ort_lib_path.clone(),
+                    });
+                    loader.start_load(open_model, model_id, model_dir, ort_lib_path)?;
+                    if session.is_none() && loader.is_ready() {
+                        idle_since = Some(Instant::now());
+                    }
                 }
                 WorkerCommand::StartSession {
                     session_id,
                     device_id,
                 } => {
+                    idle_since = None;
+                    unload_after_session = false;
                     if let Some(prev) = session.take() {
                         emit(&WorkerEvent::SessionEnded {
                             session_id: prev.session_id,
                             reason: "replaced".into(),
                         })?;
                     }
+                    // Cold-to-warm wake if the model was unloaded during a prior idle window.
+                    if loader.is_idle()
+                        && let Some(spec) = last_load.clone()
+                    {
+                        loader.start_load(
+                            open_model,
+                            spec.model_id,
+                            spec.model_dir,
+                            spec.ort_lib_path,
+                        )?;
+                    }
                     // Open microphone at 0 ms before/while ONNX loads so initial speech buffers
                     // cleanly into `PreLoadBuffer` and is never dropped.
                     match AudioCapture::start(open, device_id.as_deref()) {
                         Ok(capture) => {
-                            session = Some(ActiveSession {
-                                session_id,
-                                capture,
-                                pre_load: PreLoadBuffer::new(),
-                                segmenter: SpeechSegmenter::new(),
-                                stabilizer: LocalAgreementStabilizer::new(),
-                                last_partial_emitted: None,
-                            });
+                            session = Some(ActiveSession::new(session_id, capture));
                             last_level_emit = Instant::now();
                         }
                         Err(err) => {
@@ -130,6 +205,9 @@ fn run_worker_loop(open: OpenSoundSource) -> Result<(), VoiceError> {
                                 session_id,
                                 reason: "error".into(),
                             })?;
+                            if loader.is_ready() {
+                                idle_since = Some(Instant::now());
+                            }
                         }
                     }
                 }
@@ -143,6 +221,11 @@ fn run_worker_loop(open: OpenSoundSource) -> Result<(), VoiceError> {
                                 session_id,
                                 reason: if flush { "stopped" } else { "cancelled" }.into(),
                             })?;
+                            finish_idle_transition(
+                                &mut loader,
+                                &mut unload_after_session,
+                                &mut idle_since,
+                            );
                         } else {
                             session = Some(active);
                         }
@@ -151,7 +234,9 @@ fn run_worker_loop(open: OpenSoundSource) -> Result<(), VoiceError> {
             }
         }
 
-        let _ = loader.poll_ready()?;
+        if loader.poll_ready()? && session.is_none() {
+            finish_idle_transition(&mut loader, &mut unload_after_session, &mut idle_since);
+        }
 
         let mut ended_reason: Option<(String, &'static str)> = None;
         if let Some(active) = session.as_mut() {
@@ -188,137 +273,24 @@ fn run_worker_loop(open: OpenSoundSource) -> Result<(), VoiceError> {
                 session_id: id,
                 reason: reason.into(),
             })?;
+            finish_idle_transition(&mut loader, &mut unload_after_session, &mut idle_since);
         }
     }
 
+    loader.shutdown_bounded(SHUTDOWN_LOAD_BUDGET);
     Ok(())
 }
 
-fn flush_session_on_stop(
-    active: &mut ActiveSession,
+fn finish_idle_transition(
     loader: &mut LoaderState,
-    drain_buf: &mut [f32],
-) -> Result<(), VoiceError> {
-    std::thread::sleep(STOP_DRAIN_SETTLE);
-    while let read @ 1.. = active.capture.drain(drain_buf) {
-        active.pre_load.push_slice(&drain_buf[..read]);
-    }
-    // Release mic handle before ONNX decode so CoreAudio stops immediately.
-    active.capture.stop();
-    if loader.is_loading() {
-        let _ = loader.wait_ready_bounded(STOP_LOAD_WAIT_BUDGET)?;
-    }
-    let Some(eng) = loader.engine_mut() else {
-        return Ok(());
-    };
-    let mut actions = active.segmenter.push_samples(&active.pre_load.drain_all());
-    actions.extend(active.segmenter.flush());
-    for action in actions {
-        if let SegmentAction::Final {
-            utterance_id,
-            audio,
-        } = action
-        {
-            emit_final(active, eng, utterance_id, &audio)?;
-        }
-    }
-    Ok(())
-}
-
-fn dispatch_segment_actions(
-    active: &mut ActiveSession,
-    eng: &mut VoiceEngine,
-    actions: Vec<SegmentAction>,
-) -> Result<Option<(String, &'static str)>, VoiceError> {
-    let mut latest_partial: Option<(u64, Vec<f32>)> = None;
-    let mut ended_reason = None;
-    for action in actions {
-        match action {
-            SegmentAction::Partial {
-                utterance_id,
-                audio,
-            } => {
-                latest_partial = Some((utterance_id, audio));
-            }
-            SegmentAction::Final {
-                utterance_id,
-                audio,
-            } => {
-                latest_partial = None;
-                emit_final(active, eng, utterance_id, &audio)?;
-            }
-            SegmentAction::SessionCapReached => {
-                ended_reason = Some((active.session_id.clone(), "duration_cap"));
-            }
-        }
-    }
-    if ended_reason.is_none()
-        && let Some((utterance_id, audio)) = latest_partial
-    {
-        emit_partial(active, eng, utterance_id, &audio)?;
-    }
-    Ok(ended_reason)
-}
-
-fn emit_partial(
-    active: &mut ActiveSession,
-    engine: &mut VoiceEngine,
-    utterance_id: u64,
-    audio: &[f32],
-) -> Result<(), VoiceError> {
-    match engine.transcribe(audio) {
-        Ok(text) if !text.is_empty() => {
-            let stabilized = active.stabilizer.update(&text);
-            if active
-                .last_partial_emitted
-                .as_ref()
-                .is_some_and(|(id, prev)| *id == utterance_id && prev == &stabilized)
-            {
-                return Ok(());
-            }
-            active.last_partial_emitted = Some((utterance_id, stabilized.clone()));
-            emit(&WorkerEvent::Partial {
-                session_id: active.session_id.clone(),
-                utterance_id,
-                text: stabilized.full_text,
-                stable_text: stabilized.stable_text,
-                unstable_tail: stabilized.unstable_tail,
-            })
-        }
-        Ok(_) => Ok(()),
-        Err(err) => emit(&WorkerEvent::Error {
-            session_id: Some(active.session_id.clone()),
-            message: err.to_string(),
-        }),
-    }
-}
-
-fn emit_final(
-    active: &mut ActiveSession,
-    engine: &mut VoiceEngine,
-    utterance_id: u64,
-    audio: &[f32],
-) -> Result<(), VoiceError> {
-    active.last_partial_emitted = None;
-    match engine.transcribe(audio) {
-        Ok(raw_text) => {
-            let text = active.stabilizer.finalize(&raw_text);
-            if text.is_empty() {
-                Ok(())
-            } else {
-                emit(&WorkerEvent::Final {
-                    session_id: active.session_id.clone(),
-                    utterance_id,
-                    text,
-                })
-            }
-        }
-        Err(err) => {
-            active.stabilizer.reset();
-            emit(&WorkerEvent::Error {
-                session_id: Some(active.session_id.clone()),
-                message: err.to_string(),
-            })
-        }
+    unload_after_session: &mut bool,
+    idle_since: &mut Option<Instant>,
+) {
+    if *unload_after_session {
+        loader.unload();
+        *unload_after_session = false;
+        *idle_since = None;
+    } else if loader.is_ready() {
+        *idle_since = Some(Instant::now());
     }
 }

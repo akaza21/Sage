@@ -83,7 +83,7 @@ pub fn chat_projection_revision(
     project_id: &str,
     chat_id: &str,
 ) -> Result<Option<i64>, StoreError> {
-    Ok(database.connection().maybe(
+    Ok(database.read_connection().maybe(
         "SELECT projection_revision FROM chats WHERE project_id=?1 AND id=?2",
         params![project_id, chat_id],
     )?)
@@ -95,7 +95,7 @@ pub fn durable_session_row(
     chat_id: &str,
     session_id: &str,
 ) -> Result<Option<DurableSessionRow>, StoreError> {
-    Ok(database.connection().maybe(
+    Ok(database.read_connection().maybe(
         "SELECT s.binding_id,s.binding_digest,s.harness_version,s.model_id,
                 s.external_session_id,s.state,s.residency,earlier.external_session_id
          FROM agent_sessions s
@@ -109,7 +109,7 @@ pub fn session_binding_and_external(
     database: &Database,
     session_id: &str,
 ) -> Result<Option<(String, String)>, StoreError> {
-    Ok(database.connection().maybe(
+    Ok(database.read_connection().maybe(
         "SELECT binding_id,external_session_id FROM agent_sessions WHERE id=?1",
         [session_id],
     )?)
@@ -125,7 +125,7 @@ pub fn load_cold_rewind_plan<E>(
     before: &str,
     validate: impl FnOnce(&str) -> Result<(), E>,
 ) -> Result<Result<ColdRewindPlan, E>, StoreError> {
-    let connection = database.connection();
+    let connection = database.read_connection();
     crate::store::turn_undo::intent::ensure_settled_in(&connection, project_id, chat_id)?;
     let Some((capabilities_json, binding_id, external_session_id)): Option<(
         String,
@@ -160,7 +160,7 @@ pub fn load_cold_rewind_plan<E>(
 }
 
 pub fn session_max_runtime_epoch(database: &Database, session_id: &str) -> Result<i64, StoreError> {
-    Ok(database.connection().one(
+    Ok(database.read_connection().one(
         "SELECT COALESCE(MAX(runtime_epoch),0) FROM session_runtime_epochs WHERE session_id=?1",
         [session_id],
     )?)
@@ -171,7 +171,7 @@ pub fn session_runtime_has_completed_turn(
     session_id: &str,
     runtime_epoch: i64,
 ) -> Result<bool, StoreError> {
-    Ok(database.connection().one(
+    Ok(database.read_connection().one(
         "SELECT EXISTS(SELECT 1 FROM turns WHERE session_id=?1 AND runtime_epoch=?2 AND state='completed')",
         params![session_id, runtime_epoch],
     )?)

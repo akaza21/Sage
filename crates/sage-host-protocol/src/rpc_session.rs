@@ -77,6 +77,27 @@ pub enum SessionOpRequest {
     },
 }
 
+impl SessionOpRequest {
+    pub const fn method_name(&self) -> &'static str {
+        match self {
+            Self::RenameChat { .. } => "sessionOp.renameChat",
+            Self::TogglePin { .. } => "sessionOp.togglePin",
+            Self::SetAccessMode { .. } => "sessionOp.setAccessMode",
+            Self::ChangeGoal { .. } => "sessionOp.changeGoal",
+            Self::StopActivity { .. } => "sessionOp.stopActivity",
+            Self::ListBackgroundTerminals { .. } => "sessionOp.listBackgroundTerminals",
+            Self::StopBackgroundTerminal { .. } => "sessionOp.stopBackgroundTerminal",
+            Self::ReadChildTranscript { .. } => "sessionOp.readChildTranscript",
+            Self::ReadSentTurn { .. } => "sessionOp.readSentTurn",
+            Self::StartHarnessSignIn { .. } => "sessionOp.startHarnessSignIn",
+            Self::StartHarnessLogin { .. } => "sessionOp.startHarnessLogin",
+            Self::FinishHarnessLogin { .. } => "sessionOp.finishHarnessLogin",
+            Self::CancelHarnessLogin { .. } => "sessionOp.cancelHarnessLogin",
+            Self::Project { .. } => "sessionOp.project",
+        }
+    }
+}
+
 /// The code a person pastes to finish a sign-in. It never appears in debug output.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]

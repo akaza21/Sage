@@ -31,7 +31,8 @@ pub struct LspManager {
     pub(crate) stopped_by_hand: Mutex<HashSet<ServerKey>>,
     pub(crate) state: Arc<AsyncMutex<ManagerState>>,
     pub(crate) editor_left_at: RwLock<Option<Instant>>,
-    spawn_gate: AsyncMutex<()>,
+    pub(crate) spawn_gates: Mutex<HashMap<ServerKey, Arc<AsyncMutex<()>>>>,
+    pub(crate) shutdown_gen: AtomicU64,
     seq: AtomicU64,
     pub(crate) diagnostics: Arc<DiagnosticsStore>,
     pub(crate) lint_runner: Arc<LintRunner>,
@@ -55,7 +56,8 @@ impl LspManager {
                 servers: HashMap::new(),
             })),
             editor_left_at: RwLock::default(),
-            spawn_gate: AsyncMutex::new(()),
+            spawn_gates: Mutex::default(),
+            shutdown_gen: AtomicU64::new(0),
             seq: AtomicU64::new(1),
             diagnostics: Arc::new(DiagnosticsStore::new()),
             lint_runner: Arc::new(LintRunner::new()),
@@ -192,7 +194,21 @@ impl LspManager {
         if let Some(entry) = entry {
             self.stop_entry(key, entry).await;
         }
+        self.prune_idle_spawn_gates();
         Ok(())
+    }
+
+    pub(crate) fn spawn_gate_for(&self, key: &ServerKey) -> Arc<AsyncMutex<()>> {
+        let mut gates = lock(&self.spawn_gates);
+        Arc::clone(
+            gates
+                .entry(key.clone())
+                .or_insert_with(|| Arc::new(AsyncMutex::new(()))),
+        )
+    }
+
+    pub(crate) fn prune_idle_spawn_gates(&self) {
+        lock(&self.spawn_gates).retain(|_, gate| Arc::strong_count(gate) > 1);
     }
 
     pub(crate) fn next_seq(&self) -> u64 {
@@ -262,25 +278,36 @@ impl LspManager {
                 server: key.server_id.id(),
             });
         }
-        let _gate = self.spawn_gate.lock().await;
+        let gate = self.spawn_gate_for(key);
+        let _guard = gate.lock().await;
         if let Some(client) = self.take_live_or_evict_dead(key, user_initiated).await {
             return Ok(client);
         }
+        let start_shutdown_gen = self.shutdown_gen.load(Ordering::SeqCst);
         let project_allowed = self.is_project_tool_enabled(&key.workspace_root, key.server_id);
         let mut launch = self.resolve_launch(key.server_id)?;
         if runs_project_code(key.server_id) && !project_allowed {
             limit_launch(&mut launch, key).await?;
         }
-        self.evict_lru_to_capacity().await;
+        self.evict_lru_to_capacity_except(None).await;
         let started = self
-            .spawn_and_insert_entry(key, launch, project_allowed, user_initiated)
+            .spawn_and_insert_entry(
+                key,
+                launch,
+                project_allowed,
+                user_initiated,
+                start_shutdown_gen,
+            )
             .await;
-        if let Err(err) = &started {
-            let _ = self.events_tx.send(LspEvent::ServerNotStarted {
-                key: key.clone(),
-                reason: err.to_string(),
-                is_program_unusable: err.is_program_unusable(),
-            });
+        match &started {
+            Ok(_) => self.evict_lru_to_capacity_except(Some(key)).await,
+            Err(err) => {
+                let _ = self.events_tx.send(LspEvent::ServerNotStarted {
+                    key: key.clone(),
+                    reason: err.to_string(),
+                    is_program_unusable: err.is_program_unusable(),
+                });
+            }
         }
         started
     }

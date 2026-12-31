@@ -5,7 +5,7 @@
 
 use sage_core::sync::lock;
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::BTreeSet,
     path::PathBuf,
     sync::{
         Arc, Mutex, Weak,
@@ -20,21 +20,17 @@ use sage_workspace_notify::{
 use serde_json::json;
 use tokio::sync::broadcast;
 
-use crate::files_on_disk::{FilesOnDisk, OnDisk};
-use crate::{Inner, RefreshReason, RepoStateEvent, RepoStateService};
+use crate::{
+    Inner, RefreshReason, RepoStateEvent, RepoStateService,
+    files_on_disk::{FilesOnDisk, OnDisk},
+    watch_tracker::{
+        WatchDirtyDirs, WatchTracker, batch_invalidates_path_index, batch_is_git_relevant,
+    },
+};
 
 /// The `sage-workspace-notify` root cap.
 const MAX_WATCHED_ROOTS: usize = 8;
-const MAX_DIRTY_EXPLORER_DIRS: usize = 64;
-const MAX_DIRTY_PROJECTS: usize = 8;
 const MAX_KEPT_WATCHES: usize = 4;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum WatchDirtyDirs {
-    None,
-    FullResync,
-    Dirs(BTreeSet<(String, String)>),
-}
 
 #[derive(Default)]
 struct Slot {
@@ -49,12 +45,37 @@ pub(crate) struct WatchState {
     slot: Mutex<Slot>,
     on_disk: OnDisk,
     leaves_git_alone: AtomicBool,
-    dirty_explorer: Mutex<HashMap<String, WatchDirtyDirs>>,
+    tracker: WatchTracker,
 }
 
 impl WatchState {
     fn lock(&self) -> std::sync::MutexGuard<'_, Slot> {
         lock(&self.slot)
+    }
+
+    pub(crate) fn is_watching_complete(&self, project_id: &str) -> bool {
+        let generation = {
+            let slot = self.lock();
+            slot.active
+                .iter()
+                .find(|(id, _)| id == project_id)
+                .map(|(_, generation)| *generation)
+        };
+        generation.is_some_and(|generation| is_watch_complete(project_id, generation))
+    }
+
+    pub(crate) fn git_watch_generation(&self, project_id: &str) -> Option<u64> {
+        if !self.is_watching_complete(project_id) {
+            return None;
+        }
+        self.tracker.git_gen(project_id)
+    }
+
+    pub(crate) fn explorer_dir_generation(&self, project_id: &str) -> Option<u64> {
+        if !self.is_watching_complete(project_id) {
+            return None;
+        }
+        self.tracker.explorer_gen(project_id)
     }
 
     pub(crate) fn stop(&self) {
@@ -66,96 +87,8 @@ impl WatchState {
         for (project_id, generation) in watches {
             let _ = apply_unwatch_if_generation(&project_id, generation);
         }
-        lock(&self.dirty_explorer).clear();
+        self.tracker.clear_all();
     }
-
-    fn record_batch(&self, project_id: &str, batch: &WorkspaceNotifyBatch) {
-        let mut dirty = lock(&self.dirty_explorer);
-        if !dirty.contains_key(project_id) && dirty.len() >= MAX_DIRTY_PROJECTS {
-            dirty.clear();
-        }
-        let entry = dirty
-            .entry(project_id.to_owned())
-            .or_insert(WatchDirtyDirs::None);
-        for notice in &batch.notices {
-            if matches!(entry, WatchDirtyDirs::FullResync) {
-                break;
-            }
-            if is_gitignore(&notice.relative_path) {
-                *entry = WatchDirtyDirs::FullResync;
-                break;
-            }
-            match notice.kind.as_str() {
-                "resync" => *entry = WatchDirtyDirs::FullResync,
-                "created" | "deleted" => {
-                    push_dirty_dir(
-                        entry,
-                        notice.root_id.clone(),
-                        parent_dir(&notice.relative_path),
-                    );
-                    push_dirty_dir(entry, notice.root_id.clone(), notice.relative_path.clone());
-                }
-                "ignored" => {
-                    push_dirty_dir(entry, notice.root_id.clone(), notice.relative_path.clone());
-                    push_dirty_dir(
-                        entry,
-                        notice.root_id.clone(),
-                        parent_dir(&notice.relative_path),
-                    );
-                }
-                _ => {}
-            }
-        }
-    }
-
-    pub(crate) fn has_dirty_explorer_dirs(&self, project_id: &str) -> bool {
-        !matches!(
-            lock(&self.dirty_explorer).get(project_id),
-            None | Some(WatchDirtyDirs::None)
-        )
-    }
-
-    fn take_dirty_explorer_dirs(&self, project_id: &str) -> WatchDirtyDirs {
-        lock(&self.dirty_explorer)
-            .remove(project_id)
-            .unwrap_or(WatchDirtyDirs::None)
-    }
-}
-
-fn push_dirty_dir(slot: &mut WatchDirtyDirs, root_id: String, rel_dir: String) {
-    match slot {
-        WatchDirtyDirs::FullResync => {}
-        WatchDirtyDirs::None => {
-            let mut dirs = BTreeSet::new();
-            dirs.insert((root_id, rel_dir));
-            *slot = WatchDirtyDirs::Dirs(dirs);
-        }
-        WatchDirtyDirs::Dirs(dirs) => {
-            if dirs.len() >= MAX_DIRTY_EXPLORER_DIRS
-                && !dirs.contains(&(root_id.clone(), rel_dir.clone()))
-            {
-                *slot = WatchDirtyDirs::FullResync;
-            } else {
-                dirs.insert((root_id, rel_dir));
-            }
-        }
-    }
-}
-
-fn parent_dir(relative_path: &str) -> String {
-    relative_path
-        .rsplit_once('/')
-        .map_or_else(String::new, |(parent, _)| parent.to_owned())
-}
-
-fn is_gitignore(relative_path: &str) -> bool {
-    relative_path.rsplit('/').next().is_some_and(|name| {
-        if cfg!(windows) {
-            name.eq_ignore_ascii_case(".gitignore")
-        } else {
-            name == ".gitignore"
-        }
-    })
 }
 
 impl RepoStateService {
@@ -202,11 +135,11 @@ impl RepoStateService {
         for stale in invalidate_list {
             sage_workspace::path_index::set_watched(&stale, false);
             sage_workspace::path_index::invalidate_project(&stale);
-            lock(&inner.watch.dirty_explorer).remove(&stale);
+            inner.watch.tracker.clear_project(&stale);
         }
         for (stale, generation) in unwatch_list {
             let _ = apply_unwatch_if_generation(&stale, generation);
-            lock(&inner.watch.dirty_explorer).remove(&stale);
+            inner.watch.tracker.clear_project(&stale);
         }
         if let Some(project_id) = spawn_target {
             let weak = Arc::downgrade(inner);
@@ -218,14 +151,17 @@ impl RepoStateService {
 
     /// True when `project_id` has an active, complete (non-truncated) workspace watcher.
     pub fn is_watching_complete(&self, project_id: &str) -> bool {
-        let generation = {
-            let slot = self.inner().watch.lock();
-            slot.active
-                .iter()
-                .find(|(id, _)| id == project_id)
-                .map(|(_, generation)| *generation)
-        };
-        generation.is_some_and(|generation| is_watch_complete(project_id, generation))
+        self.inner().watch.is_watching_complete(project_id)
+    }
+
+    /// Monotone Git watch generation for `project_id` when its watcher is complete.
+    pub fn git_watch_generation(&self, project_id: &str) -> Option<u64> {
+        self.inner().watch.git_watch_generation(project_id)
+    }
+
+    /// Monotone Explorer directory generation for `project_id` when its watcher is complete.
+    pub fn explorer_dir_generation(&self, project_id: &str) -> Option<u64> {
+        self.inner().watch.explorer_dir_generation(project_id)
     }
 
     /// With `refreshes` off, outside changes are only reported and Git is not read.
@@ -248,12 +184,18 @@ impl RepoStateService {
 
     /// True when watcher notices recorded dirty Explorer directories for `project_id`.
     pub fn has_dirty_explorer_dirs(&self, project_id: &str) -> bool {
-        self.inner().watch.has_dirty_explorer_dirs(project_id)
+        self.inner()
+            .watch
+            .tracker
+            .has_dirty_explorer_dirs(project_id)
     }
 
     /// Returns and clears the dirty Explorer directories recorded for `project_id`.
     pub fn take_dirty_explorer_dirs(&self, project_id: &str) -> WatchDirtyDirs {
-        self.inner().watch.take_dirty_explorer_dirs(project_id)
+        self.inner()
+            .watch
+            .tracker
+            .take_dirty_explorer_dirs(project_id)
     }
 
     /// Stops this service's active watch and drains all `sage-workspace-notify` watchers.
@@ -305,19 +247,21 @@ fn start(weak: Weak<Inner>, project_id: String) {
         let Some(inner) = sink.upgrade() else {
             return;
         };
-        if batch
-            .notices
-            .iter()
-            .any(|n| matches!(n.kind.as_str(), "created" | "deleted" | "resync"))
-        {
+        if batch_invalidates_path_index(&batch) {
             sage_workspace::path_index::invalidate_project(&target);
+        }
+        let relevant = batch_is_git_relevant(&batch);
+        if relevant {
+            inner.watch.tracker.bump_git_gen(&target);
+        }
+        let explorer_changed = inner.watch.tracker.record_batch(&target, &batch);
+        if explorer_changed {
+            inner.watch.tracker.bump_explorer_gen(&target);
         }
         inner.watch.on_disk.tell(&told_roots, &batch);
         if inner.watch.lock().desired.as_deref() != Some(target.as_str()) {
             return;
         }
-        inner.watch.record_batch(&target, &batch);
-        let relevant = batch.notices.iter().any(|n| n.git_relevant != Some(false));
         let listing_batch = !batch.notices.is_empty()
             && batch.notices.iter().any(|n| n.git_relevant == Some(false));
         if relevant {
@@ -328,7 +272,7 @@ fn start(weak: Weak<Inner>, project_id: String) {
             } else {
                 RepoStateService { inner }.refresh(&target, RefreshReason::FileWatch);
             }
-        } else if listing_batch && inner.watch.has_dirty_explorer_dirs(&target) {
+        } else if listing_batch && inner.watch.tracker.has_dirty_explorer_dirs(&target) {
             inner.emit(RepoStateEvent::FilesChanged {
                 project_id: target.clone(),
             });
@@ -352,9 +296,12 @@ fn start(weak: Weak<Inner>, project_id: String) {
             };
             for (stale, generation) in evict {
                 let _ = apply_unwatch_if_generation(&stale, generation);
-                lock(&inner.watch.dirty_explorer).remove(&stale);
+                inner.watch.tracker.clear_project(&stale);
             }
-            if !keep {
+            if keep {
+                inner.watch.tracker.bump_git_gen(&project_id);
+                inner.watch.tracker.bump_explorer_gen(&project_id);
+            } else {
                 let _ = apply_unwatch_if_generation(&project_id, generation);
             }
         }

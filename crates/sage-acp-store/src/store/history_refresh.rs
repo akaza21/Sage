@@ -62,7 +62,7 @@ pub(super) fn classify_reusable_turns<'a>(
     let mut terminal_candidates: Vec<(&'a TurnRow, &'a TurnProjection, usize)> = Vec::new();
     let mut live_reuse: Option<(usize, &'a TurnProjection)> = None;
     let can_reuse_terminal =
-        prev.sessions_and_children_unchanged && prev.sizes.turn_bytes.len() == prev_turns.len();
+        prev.sessions_and_children_unchanged && !prev.sizes.turn_bytes.is_empty();
 
     for (row_idx, row) in rows.iter().enumerate() {
         if row.item_before.is_some() {
@@ -71,7 +71,7 @@ pub(super) fn classify_reusable_turns<'a>(
         let Some(&(prev_idx, prev_turn)) = prev_by_id.get(row.id.as_str()) else {
             continue;
         };
-        if prev_has_before_item && prev_idx + 1 == prev_turns.len() {
+        if prev_has_before_item && prev_idx + 1 == prev.sizes.turn_bytes.len() {
             continue;
         }
         if prev_turn.session_id.as_str() != row.session_id
@@ -92,6 +92,9 @@ pub(super) fn classify_reusable_turns<'a>(
         if !can_reuse_terminal {
             continue;
         }
+        let Some(&cached_bytes) = prev.sizes.turn_bytes.get(prev_idx) else {
+            continue;
+        };
         if prev_turn.terminal_at != row.terminal_at
             || prev_turn.revision.get() as i64 != row.revision
             || prev_turn.updated_at != row.updated_at
@@ -121,7 +124,7 @@ pub(super) fn classify_reusable_turns<'a>(
         {
             continue;
         }
-        terminal_candidates.push((row, prev_turn, prev.sizes.turn_bytes[prev_idx]));
+        terminal_candidates.push((row, prev_turn, cached_bytes));
     }
 
     let candidate_rows: Vec<&TurnRow> = terminal_candidates.iter().map(|(r, _, _)| *r).collect();
@@ -310,12 +313,16 @@ pub(super) fn load_live_turn_incremental(
     let mut item_sizes = Vec::with_capacity(accepted.len());
     let mut items_bytes = 0_usize;
     let mut last_accepted_ordinal = None;
+    let mut reused_items = 0_usize;
     for (id, _, reusable) in accepted {
-        let (projection, raw_bytes) = match reusable {
-            Some((item, bytes)) => (item.clone(), bytes),
-            None => fetched
-                .remove(&id)
-                .ok_or(StoreError::Corrupt("fetched item"))?,
+        let (projection, raw_bytes, was_reused) = match reusable {
+            Some((item, bytes)) => (item.clone(), bytes, true),
+            None => {
+                let (item, bytes) = fetched
+                    .remove(&id)
+                    .ok_or(StoreError::Corrupt("fetched item"))?;
+                (item, bytes, false)
+            }
         };
         let item_delta = raw_bytes + usize::from(!items.is_empty());
         if used.saturating_add(item_delta) > page_limit {
@@ -325,6 +332,9 @@ pub(super) fn load_live_turn_incremental(
         *used += item_delta;
         items_bytes += item_delta;
         *page_item_count += 1;
+        if was_reused {
+            reused_items += 1;
+        }
         last_accepted_ordinal = Some(
             i64::try_from(projection.ordinal).map_err(|_| StoreError::Corrupt("item ordinal"))?,
         );
@@ -353,5 +363,6 @@ pub(super) fn load_live_turn_incremental(
         item_sizes,
         enriched,
         more_before,
+        reused_items,
     })
 }

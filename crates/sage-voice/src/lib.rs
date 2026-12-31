@@ -1,7 +1,9 @@
 mod capture;
 mod decoder;
 mod download;
+mod download_gate;
 mod download_http;
+mod download_resume;
 mod engine;
 mod error;
 mod manifest;
@@ -18,11 +20,18 @@ mod shared_folder;
 mod stabilizer;
 mod worker;
 mod worker_loader;
+mod worker_session;
 
 pub use capture::{
     CaptureFeed, OpenSoundSource, SoundSource, capture_stream_error, list_input_devices,
 };
+#[cfg(any(test, feature = "test-support"))]
+pub use download::download_model_with_policy;
 pub use download::{VoiceDownloadProgress, delete_model, delete_unused_engine, download_model};
+#[cfg(any(test, feature = "test-support"))]
+pub use download_gate::{active_download_count, active_download_count_for_root};
+pub use download_http::DownloadPolicy;
+pub use engine::VoiceTranscriber;
 pub use error::VoiceError;
 pub use manifest::{
     OrtRuntimeSpec, VoicePaths, current_ort_runtime_spec, file_matches_size, hex_lower,
@@ -51,4 +60,8 @@ pub use segmenter::{
 };
 pub use shared_folder::check_shared_folder;
 pub use stabilizer::{LocalAgreementStabilizer, StabilizedPartial};
-pub use worker::{run_stdio_worker_if_requested, run_stdio_worker_with_source_if_requested};
+pub use worker::{
+    run_stdio_worker_if_requested, run_stdio_worker_with_harness_if_requested,
+    run_stdio_worker_with_source_if_requested,
+};
+pub use worker_loader::OpenModelLoader;

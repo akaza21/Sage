@@ -1,8 +1,12 @@
 mod annotations;
 mod blobs;
+mod catalog;
+mod cleanup;
+mod cleanup_orphan;
 mod queries;
 mod read;
 mod schema;
+mod store_ext;
 #[cfg(test)]
 mod tests;
 mod types;
@@ -10,24 +14,39 @@ mod types;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use rusqlite::Connection;
 use sage_core::error::{AppError, AppResult};
 
-pub use self::blobs::BlobReadChunk;
+pub use self::blobs::{BlobRangeChunk, BlobReadChunk};
+pub use self::catalog::{ArtifactListCursor, ArtifactListPage, ChatArtifactOverview};
+pub use self::cleanup::ArtifactCleanupPreview;
+pub use self::cleanup_orphan::OrphanReconcileReport;
 use crate::error::SqliteResultExt;
 pub use sage_core::artifacts::{
     ArtifactAnnotation, ArtifactKind, ArtifactMediaManifest, ArtifactRecord, ArtifactSummary,
     ArtifactVersionSummary, CreateAnnotationInput, CreateArtifactInput, UpdateArtifactInput,
 };
 
+/// Counts of performed vs skipped on-disk mirror writes on `ArtifactStore` (#1389).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ArtifactMirrorStats {
+    pub writes: u64,
+    pub skips: u64,
+}
+
 #[derive(Debug, Clone)]
 pub struct ArtifactStore {
     connection: Arc<Mutex<Connection>>,
     files_root: Option<Arc<PathBuf>>,
     in_memory_blobs: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    mirror_writes: Arc<AtomicU64>,
+    mirror_skips: Arc<AtomicU64>,
 }
 
 impl ArtifactStore {
@@ -52,6 +71,8 @@ impl ArtifactStore {
             connection: Arc::new(Mutex::new(connection)),
             files_root: Some(Arc::new(files_root)),
             in_memory_blobs: Arc::new(Mutex::new(HashMap::new())),
+            mirror_writes: Arc::new(AtomicU64::new(0)),
+            mirror_skips: Arc::new(AtomicU64::new(0)),
         })
     }
 
@@ -62,7 +83,16 @@ impl ArtifactStore {
             connection: Arc::new(Mutex::new(connection)),
             files_root: None,
             in_memory_blobs: Arc::new(Mutex::new(HashMap::new())),
+            mirror_writes: Arc::new(AtomicU64::new(0)),
+            mirror_skips: Arc::new(AtomicU64::new(0)),
         })
+    }
+
+    pub fn mirror_write_stats(&self) -> ArtifactMirrorStats {
+        ArtifactMirrorStats {
+            writes: self.mirror_writes.load(Ordering::Relaxed),
+            skips: self.mirror_skips.load(Ordering::Relaxed),
+        }
     }
 
     pub fn store_media_blob(
@@ -81,6 +111,24 @@ impl ArtifactStore {
         max_bytes: usize,
     ) -> AppResult<BlobReadChunk> {
         blobs::read_media_blob(
+            self.files_root(),
+            &self.in_memory_blobs,
+            sha256,
+            ext,
+            offset,
+            max_bytes,
+        )
+    }
+
+    /// Reads a single validated byte range with a `version_tag` without assembling the whole blob.
+    pub fn read_media_blob_range(
+        &self,
+        sha256: &str,
+        ext: &str,
+        offset: u64,
+        max_bytes: usize,
+    ) -> AppResult<BlobRangeChunk> {
+        blobs::read_media_blob_range(
             self.files_root(),
             &self.in_memory_blobs,
             sha256,
@@ -193,79 +241,10 @@ impl ArtifactStore {
         Ok(record)
     }
 
-    pub fn list_annotations(
-        &self,
-        project_id: &str,
-        chat_id: &str,
-        artifact_id: &str,
-    ) -> AppResult<Vec<ArtifactAnnotation>> {
-        let connection = self.lock()?;
-        annotations::list_annotations(&connection, project_id, chat_id, artifact_id)
-    }
-
-    pub fn create_annotation(
-        &self,
-        input: &CreateAnnotationInput,
-    ) -> AppResult<ArtifactAnnotation> {
-        let mut connection = self.lock()?;
-        annotations::create_annotation(&mut connection, input)
-    }
-
-    pub fn update_annotation_comment(
-        &self,
-        project_id: &str,
-        chat_id: &str,
-        artifact_id: &str,
-        annotation_id: &str,
-        comment: &str,
-    ) -> AppResult<bool> {
-        let connection = self.lock()?;
-        annotations::update_annotation_comment(
-            &connection,
-            project_id,
-            chat_id,
-            artifact_id,
-            annotation_id,
-            comment,
-        )
-    }
-
-    pub fn set_annotation_resolved(
-        &self,
-        project_id: &str,
-        chat_id: &str,
-        artifact_id: &str,
-        annotation_id: &str,
-        resolved: bool,
-        now_ms: i64,
-    ) -> AppResult<bool> {
-        let connection = self.lock()?;
-        annotations::set_annotation_resolved(
-            &connection,
-            project_id,
-            chat_id,
-            artifact_id,
-            annotation_id,
-            resolved,
-            now_ms,
-        )
-    }
-
-    pub fn delete_annotation(
-        &self,
-        project_id: &str,
-        chat_id: &str,
-        artifact_id: &str,
-        annotation_id: &str,
-    ) -> AppResult<bool> {
-        let connection = self.lock()?;
-        annotations::delete_annotation(&connection, project_id, chat_id, artifact_id, annotation_id)
-    }
-
     pub fn purge_chat(&self, project_id: &str, chat_id: &str) -> AppResult<usize> {
-        let connection = self.lock()?;
+        let mut connection = self.lock()?;
         let blob_keys = blobs::collect_chat_blob_keys(&connection, project_id, chat_id)?;
-        let deleted = queries::purge_chat(&connection, project_id, chat_id)?;
+        let deleted = queries::purge_chat(&mut connection, project_id, chat_id)?;
         blobs::prune_unreferenced_blobs(
             &connection,
             self.files_root.as_deref().map(PathBuf::as_path),
@@ -301,7 +280,26 @@ impl ArtifactStore {
         Ok(moved)
     }
 
-    fn lock(&self) -> AppResult<MutexGuard<'_, Connection>> {
+    /// Checkpoints and truncates `artifacts.db`'s WAL and switches to DELETE mode
+    /// on clean exit. Returns `true` when checkpoint completed with `busy == 0`.
+    pub fn checkpoint_and_close(&self) -> bool {
+        if self.files_root.is_none() {
+            return true;
+        }
+        let Ok(conn) = self.lock() else {
+            return false;
+        };
+        let busy = conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .map(|flag| flag != 0)
+            .unwrap_or(true);
+        let _ = conn.pragma_update(None, "journal_mode", "DELETE");
+        !busy
+    }
+
+    pub(super) fn lock(&self) -> AppResult<MutexGuard<'_, Connection>> {
         self.connection
             .lock()
             .map_err(|_| AppError::InvalidRequest("artifact store lock poisoned".into()))
@@ -311,7 +309,7 @@ impl ArtifactStore {
         let Some(root) = &self.files_root else {
             return Ok(());
         };
-        let path = schema::write_artifact_mirror(
+        let outcome = schema::write_artifact_mirror(
             root,
             &record.summary.project_id,
             &record.summary.chat_id,
@@ -319,11 +317,16 @@ impl ArtifactStore {
             record.summary.kind,
             &record.content,
         )?;
-        record.summary.file_path = Some(path.to_string_lossy().into_owned());
+        if outcome.wrote {
+            self.mirror_writes.fetch_add(1, Ordering::Relaxed);
+        } else {
+            self.mirror_skips.fetch_add(1, Ordering::Relaxed);
+        }
+        record.summary.file_path = Some(outcome.path.to_string_lossy().into_owned());
         Ok(())
     }
 
-    fn existing_file_path(
+    pub(super) fn existing_file_path(
         &self,
         project_id: &str,
         chat_id: &str,

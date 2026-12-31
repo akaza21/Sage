@@ -211,31 +211,73 @@ impl IgnoreRules {
     }
 
     pub fn chain_for(&self, relative: &str, files: RuleFiles) -> (FolderChain, bool) {
+        self.chain_for_from(
+            None,
+            FolderChain::default(),
+            relative,
+            Some(files),
+            |_, _, _, _, _| {},
+        )
+    }
+
+    /// Walks only uncached suffix segments starting after `start_prefix` (or from
+    /// the root when `None`), invoking `on_step(path, files, chain, ignored, probed)`
+    /// for each visited directory so callers can cache chains and negative probes.
+    pub(crate) fn chain_for_from(
+        &self,
+        start_prefix: Option<&str>,
+        mut chain: FolderChain,
+        relative: &str,
+        leaf_files: Option<RuleFiles>,
+        mut on_step: impl FnMut(&str, RuleFiles, &FolderChain, bool, bool),
+    ) -> (FolderChain, bool) {
         if !self.enabled {
             return (FolderChain::default(), false);
         }
-        let components = relative
-            .split('/')
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>();
-        let files_of = |index: usize, path: &str| {
-            if index == components.len() {
-                files
-            } else {
-                RuleFiles::probe(&self.root.join(path))
+        let mut path = String::new();
+        let remaining: &str = match start_prefix {
+            None => {
+                let (files, probed) = if relative.is_empty()
+                    && let Some(files) = leaf_files
+                {
+                    (files, false)
+                } else {
+                    (RuleFiles::probe(&self.root), true)
+                };
+                chain = self.enter(&FolderChain::default(), "", files);
+                on_step("", files, &chain, false, probed);
+                relative
+            }
+            Some("") => relative,
+            Some(prefix) => {
+                path.push_str(prefix);
+                relative
+                    .strip_prefix(prefix)
+                    .and_then(|rest| rest.strip_prefix('/'))
+                    .unwrap_or("")
             }
         };
-        let mut chain = self.enter(&FolderChain::default(), "", files_of(0, ""));
-        let mut path = String::new();
+        let components: Vec<&str> = remaining
+            .split('/')
+            .filter(|part| !part.is_empty())
+            .collect();
         for (index, component) in components.iter().enumerate() {
             if !path.is_empty() {
                 path.push('/');
             }
             path.push_str(component);
             if self.is_ignored(&chain, &path, true) {
+                on_step(&path, RuleFiles::default(), &chain, true, false);
                 return (chain, true);
             }
-            chain = self.enter(&chain, &path, files_of(index + 1, &path));
+            let is_leaf = index + 1 == components.len();
+            let (files, probed) = if is_leaf && let Some(files) = leaf_files {
+                (files, false)
+            } else {
+                (RuleFiles::probe(&self.root.join(&path)), true)
+            };
+            chain = self.enter(&chain, &path, files);
+            on_step(&path, files, &chain, false, probed);
         }
         (chain, false)
     }

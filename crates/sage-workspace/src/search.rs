@@ -2,6 +2,7 @@ use sage_core::error::{AppError, AppResult};
 
 use crate::Workspace;
 
+mod classify;
 mod contained_dir;
 mod contained_file;
 mod control;
@@ -14,11 +15,12 @@ mod flat_scan;
 mod listing_deadline_tests;
 mod literal_match;
 mod path_filter;
+mod preview;
 pub mod replace;
 pub mod types;
 
 pub use contained_file::handle_contract_relative;
-pub use control::SearchControl;
+pub use control::{SearchCancelledFuture, SearchControl};
 pub use path_filter::search_globs;
 pub use types::{SearchLimitReason, WorkspaceSearchMatch, WorkspaceSearchOutcome};
 

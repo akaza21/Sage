@@ -34,15 +34,26 @@ mergeable commits(last:1){nodes{commit{\
 statusCheckRollup{contexts{checkRunCountsByState{state count} \
 statusContextCountsByState{state count}}}}}}}";
 
+/// Which GraphQL fragment fields a batch requests.
+/// `Summary` omits `bodyText` completely (0 body bytes); `BodyPreview` is used
+/// only on explicit detail demand (Surface Peek).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+pub(crate) enum PrFieldSet {
+    #[default]
+    Summary,
+    BodyPreview,
+}
+
 /// One repository's refresh window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BatchRequest {
     pub host: String,
     pub owner: String,
     pub repo: String,
+    pub account_identity: u64,
     pub numbers: Vec<u64>,
     pub branch: Option<String>,
-    pub include_body: bool,
+    pub fields: PrFieldSet,
 }
 
 /// Per-PR GraphQL alias result: confirmed state, confirmed `NOT_FOUND`, or transient failure.
@@ -106,10 +117,9 @@ impl BatchRequest {
                  orderBy:{{field:UPDATED_AT,direction:DESC}}){{nodes{{isCrossRepository ...F}}}}"
             ));
         }
-        let fields = if self.include_body {
-            FIELDS_WITH_BODY
-        } else {
-            FIELDS_META
+        let fields = match self.fields {
+            PrFieldSet::Summary => FIELDS_META,
+            PrFieldSet::BodyPreview => FIELDS_WITH_BODY,
         };
         let query =
             format!("query({params}){{repository(owner:$o,name:$r){{{selections}}}}} {fields}");
@@ -145,9 +155,9 @@ impl BatchRequest {
             Err(err) => return Some(Err(err)),
         };
         let mut compact_fallback = false;
-        if output.stdout_truncated && self.include_body {
+        if output.stdout_truncated && self.fields == PrFieldSet::BodyPreview {
             let mut compact = self.clone();
-            compact.include_body = false;
+            compact.fields = PrFieldSet::Summary;
             if let Some(compact_args) = compact.args() {
                 compact_fallback = true;
                 output = match run_gh(gh, &compact_args).await {

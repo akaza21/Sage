@@ -1,7 +1,7 @@
 use std::{
     collections::VecDeque,
     sync::{Arc, Condvar, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use sage_acp_store::{AcpStore, StoreError, StoreMutation};
@@ -15,13 +15,17 @@ use super::journal_support::{
 };
 
 const CONTROL_MESSAGE_BYTES: usize = 32 * 1024;
-const MAX_GROUP_COMMIT_ENVELOPES: usize = 16;
+const MAX_GROUP_COMMIT_ENVELOPES: usize = 32;
 
 mod ack;
 mod execution;
+mod metrics;
+mod reservation;
 mod workspace_capture;
 use ack::Acknowledgement;
 pub use ack::JournalTicket;
+use metrics::JournalMetrics;
+use reservation::Reservation;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JournalLane {
@@ -68,6 +72,7 @@ pub struct JournalBatchBuilder {
 struct Queue {
     state: Mutex<QueueState>,
     ready: Condvar,
+    metrics: JournalMetrics,
 }
 
 #[derive(Debug, Default)]
@@ -90,6 +95,7 @@ struct Envelope {
     workspace_database: Option<sage_db::database::Database>,
     workspace_result: Option<Result<(), StoreError>>,
     sequence: u64,
+    enqueued_at: Instant,
     deadline_millis: u64,
     priority_deadline_millis: u64,
     mutations: Arc<Vec<StoreMutation>>,
@@ -97,12 +103,10 @@ struct Envelope {
     acknowledgement: Arc<Acknowledgement>,
 }
 
-#[derive(Debug)]
-struct Reservation {
-    queue: Arc<Queue>,
-    lane: JournalLane,
-    bytes: usize,
-    released: bool,
+impl Envelope {
+    fn retained_bytes(&self) -> usize {
+        self.reservation.as_ref().map_or(0, |r| r.bytes)
+    }
 }
 
 impl JournalHandle {
@@ -113,6 +117,7 @@ impl JournalHandle {
                 ..QueueState::default()
             }),
             ready: Condvar::new(),
+            metrics: JournalMetrics::default(),
         });
         (
             Self {
@@ -188,6 +193,46 @@ impl JournalHandle {
         drop(reservations);
     }
 
+    pub fn envelopes_enqueued(&self) -> u64 {
+        self.queue.metrics.envelopes_enqueued()
+    }
+
+    pub fn envelopes_committed(&self) -> u64 {
+        self.queue.metrics.envelopes_committed()
+    }
+
+    pub fn envelopes_failed(&self) -> u64 {
+        self.queue.metrics.envelopes_failed()
+    }
+
+    pub fn group_commits(&self) -> u64 {
+        self.queue.metrics.group_commits()
+    }
+
+    pub fn coalesced_envelopes(&self) -> u64 {
+        self.queue.metrics.coalesced_envelopes()
+    }
+
+    pub fn control_preemptions(&self) -> u64 {
+        self.queue.metrics.control_preemptions()
+    }
+
+    pub fn queue_wait_us_total(&self) -> u64 {
+        self.queue.metrics.queue_wait_us_total()
+    }
+
+    pub fn queue_wait_us_max(&self) -> u64 {
+        self.queue.metrics.queue_wait_us_max()
+    }
+
+    pub fn commit_us_total(&self) -> u64 {
+        self.queue.metrics.commit_us_total()
+    }
+
+    pub fn commit_us_max(&self) -> u64 {
+        self.queue.metrics.commit_us_max()
+    }
+
     #[cfg(test)]
     pub(super) fn retained_counts(&self) -> (usize, usize) {
         let state = lock(&self.queue.state);
@@ -249,6 +294,7 @@ impl JournalBatchBuilder {
             workspace_database: self.workspace_database.clone(),
             workspace_result: None,
             sequence,
+            enqueued_at: Instant::now(),
             deadline_millis,
             priority_deadline_millis,
             mutations: Arc::new(mutations),
@@ -259,6 +305,7 @@ impl JournalBatchBuilder {
             JournalLane::Data => state.data.push_back(envelope),
             JournalLane::Control => state.control.push(envelope),
         }
+        self.queue.metrics.record_enqueued();
         drop(state);
         self.queue.ready.notify_one();
         Ok(JournalTicket::new(acknowledgement, deadline_millis))
@@ -277,7 +324,7 @@ impl<S: AcpStore + 'static> JournalRunner<S> {
 
     fn run_with_workspace_capture(mut self, prepare: Arc<workspace_capture::Prepare>) {
         loop {
-            let envelopes = next_envelopes(&self.queue);
+            let envelopes = execution::next_envelopes(&self.queue);
             if envelopes.is_empty() {
                 break;
             }
@@ -294,118 +341,4 @@ impl Drop for Envelope {
 
 pub(super) fn now_millis() -> u64 {
     u64::try_from(sage_core::time::now_millis()).unwrap_or(0)
-}
-
-impl Reservation {
-    fn acquire(queue: Arc<Queue>, lane: JournalLane) -> Result<Self, JournalError> {
-        let mut state = lock(&queue.state);
-        if state.closed {
-            return Err(JournalError::Closed);
-        }
-        let (count, limit) = match lane {
-            JournalLane::Data => (state.data_count, data_count_limit()),
-            JournalLane::Control => (state.control_count, control_count_limit()),
-        };
-        if count >= limit {
-            return Err(JournalError::Capacity {
-                lane: lane_name(lane),
-            });
-        }
-        match lane {
-            JournalLane::Data => state.data_count += 1,
-            JournalLane::Control => state.control_count += 1,
-        }
-        drop(state);
-        Ok(Self {
-            queue,
-            lane,
-            bytes: 0,
-            released: false,
-        })
-    }
-
-    fn reserve_bytes(&mut self, added: usize) -> Result<(), JournalError> {
-        let mut state = lock(&self.queue.state);
-        let (retained, limit) = match self.lane {
-            JournalLane::Data => (state.data_bytes, data_byte_limit()),
-            JournalLane::Control => (state.control_bytes, control_byte_limit()),
-        };
-        if retained.checked_add(added).is_none_or(|next| next > limit) {
-            return Err(JournalError::Capacity {
-                lane: lane_name(self.lane),
-            });
-        }
-        match self.lane {
-            JournalLane::Data => state.data_bytes += added,
-            JournalLane::Control => state.control_bytes += added,
-        }
-        self.bytes += added;
-        Ok(())
-    }
-}
-
-impl Drop for Reservation {
-    fn drop(&mut self) {
-        if self.released {
-            return;
-        }
-        let mut state = lock(&self.queue.state);
-        match self.lane {
-            JournalLane::Data => {
-                state.data_count = state.data_count.saturating_sub(1);
-                state.data_bytes = state.data_bytes.saturating_sub(self.bytes);
-            }
-            JournalLane::Control => {
-                state.control_count = state.control_count.saturating_sub(1);
-                state.control_bytes = state.control_bytes.saturating_sub(self.bytes);
-            }
-        }
-        self.released = true;
-    }
-}
-
-fn next_envelopes(queue: &Queue) -> Vec<Envelope> {
-    let mut state = lock(&queue.state);
-    loop {
-        if let Some(index) = state
-            .control
-            .iter()
-            .enumerate()
-            .filter(|(_, envelope)| !workspace_capture::blocked(&state, envelope))
-            .min_by_key(|(_, envelope)| (envelope.priority_deadline_millis, envelope.sequence))
-            .map(|(index, _)| index)
-        {
-            let envelope = state.control.swap_remove(index);
-            workspace_capture::resume(&mut state, &envelope);
-            return vec![envelope];
-        }
-        if let Some(index) = state
-            .data
-            .iter()
-            .position(|envelope| !workspace_capture::blocked(&state, envelope))
-        {
-            let first = state.data.remove(index).expect("selected data envelope");
-            workspace_capture::resume(&mut state, &first);
-            let mut batch = vec![first];
-            if execution::can_group_commit(&batch[0]) {
-                while batch.len() < MAX_GROUP_COMMIT_ENVELOPES {
-                    let Some(next_idx) = state.data.iter().position(|envelope| {
-                        !workspace_capture::blocked(&state, envelope)
-                            && execution::can_group_commit(envelope)
-                    }) else {
-                        break;
-                    };
-                    batch.push(state.data.remove(next_idx).expect("selected data envelope"));
-                }
-            }
-            return batch;
-        }
-        if state.aborted || (state.closed && state.workspace_inflight.is_empty()) {
-            return Vec::new();
-        }
-        state = queue
-            .ready
-            .wait(state)
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-    }
 }

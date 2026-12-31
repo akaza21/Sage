@@ -8,6 +8,7 @@ mod downloads;
 mod element;
 mod error;
 mod favicon;
+mod frame_gate;
 mod mcp;
 mod navigation;
 mod passwords;
@@ -92,6 +93,7 @@ pub use element::{
     redacted as redacted_element, render_prompt as render_element_prompt,
 };
 pub use favicon::MAX_FAVICON_BYTES;
+pub use frame_gate::{FrameGateStats, TabFrameGate};
 pub use mcp::transport::tcp::BrowserMcpTcpHost;
 #[cfg(windows)]
 pub use mcp::transport::windows::BrowserMcpPipeHost;

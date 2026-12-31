@@ -31,6 +31,10 @@ impl DiagnosticRings {
         };
     }
 
+    pub fn buffered_entry_count(&self) -> usize {
+        self.console.entries.len() + self.network.entries.len()
+    }
+
     pub fn clear_console(&mut self) {
         self.console.entries.clear();
     }

@@ -33,7 +33,7 @@ pub fn turn_is_terminal(
     session_id: &SageAgentSessionId,
     turn_id: &SageTurnId,
 ) -> Result<bool, StoreError> {
-    let state: Option<String> = database.connection().maybe(
+    let state: Option<String> = database.read_connection().maybe(
         "SELECT state FROM turns
              WHERE id=?1 AND project_id=?2 AND chat_id=?3 AND session_id=?4",
         params![

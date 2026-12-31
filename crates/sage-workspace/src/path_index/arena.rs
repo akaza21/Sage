@@ -79,6 +79,17 @@ impl PathArena {
         })
     }
 
+    pub(super) fn iter(&self) -> impl Iterator<Item = &str> {
+        self.entries.iter().map(|entry| {
+            let start = entry.start as usize;
+            &self.text[start..start + entry.len as usize]
+        })
+    }
+
+    pub(super) fn text_bytes(&self) -> usize {
+        self.text.len()
+    }
+
     pub(super) fn heap_bytes(&self) -> usize {
         self.text.capacity() + self.entries.capacity() * std::mem::size_of::<Entry>()
     }

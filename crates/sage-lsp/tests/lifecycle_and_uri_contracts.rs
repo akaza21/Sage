@@ -3,13 +3,16 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use lsp_types::{Diagnostic, DiagnosticSeverity, FileChangeType, Position, Range};
+use lsp_types::{
+    Diagnostic, DiagnosticSeverity, FileChangeType, Position, Range, TextDocumentSyncKind,
+};
 use sage_lsp::catalog::{archive_format_for_url, curated_release_asset_for};
 use sage_lsp::download::parse_sha256_for_asset;
 use sage_lsp::transport::{MAX_FRAME_BYTES, read_lsp_frame, write_lsp_frame};
 use sage_lsp::{
     ArchiveFormat::*,
-    CancelHandle, DiagnosticSource, DocumentChange, LspActivationMode as Mode,
+    CancelHandle, DiagnosticSource, DocumentChange, DocumentChangeBatch, IncrementalEdit,
+    LspActivationMode as Mode,
     LspError::{self, *},
     LspEvent, LspManager, LspManagerConfig, MAX_LIVE_LSP_SERVERS, ServerId as Srv, ServerOverride,
     canonical_uri_str_key, path_to_uri, uri_to_path,
@@ -125,6 +128,7 @@ fn main() {
             contract_transport_frame_caps_and_uri_security, contract_stop_restart_race_and_hung_channel_reap,
             contract_project_code_needs_permission, contract_failed_start_tells_the_reason,
             contract_server_learns_of_files_on_disk_and_of_a_second_open,
+            contract_concurrent_spawn_dedup_incremental_edits_and_save_options,
         );
         report(&format!("\ntest result: ok. {n} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"));
     });
@@ -570,6 +574,215 @@ async fn contract_server_learns_of_files_on_disk_and_of_a_second_open() {
     c.finish().await;
 }
 
+async fn contract_concurrent_spawn_dedup_incremental_edits_and_save_options() {
+    // 1. 12 concurrent opens in ws1 spawn exactly 1 server, isolated from ws2; idle reap leaves 0 live.
+    let c = Ctx::new("dedup_inc", Some(60));
+    let ws1 = c.1.join("ws1");
+    let ws2 = c.1.join("ws2");
+    let files1: Vec<PathBuf> = (0..12)
+        .map(|i| c.file(&format!("ws1/f_{i}.rs"), "fn f() {}\n"))
+        .collect();
+    let f2 = c.file("ws2/other.rs", "fn g() {}\n");
+
+    let mgr = std::sync::Arc::new(c.0);
+    let mut joins = Vec::new();
+    for f in &files1 {
+        let (m, ws, fp) = (std::sync::Arc::clone(&mgr), ws1.clone(), f.clone());
+        joins.push(tokio::spawn(async move {
+            m.open_document(
+                &ws,
+                RA,
+                Mode::Auto,
+                false,
+                &fp,
+                "rust",
+                "fn f() {}\n".into(),
+            )
+            .await
+            .unwrap();
+        }));
+    }
+    let (m2, ws2_c, f2_c) = (std::sync::Arc::clone(&mgr), ws2.clone(), f2.clone());
+    joins.push(tokio::spawn(async move {
+        m2.open_document(
+            &ws2_c,
+            RA,
+            Mode::Auto,
+            false,
+            &f2_c,
+            "rust",
+            "fn g() {}\n".into(),
+        )
+        .await
+        .unwrap();
+    }));
+    for j in joins {
+        j.await.unwrap();
+    }
+    assert_eq!(mgr.live_server_count().await, 2);
+    assert!(mgr.is_server_live(&ws1, RA).await);
+    assert!(mgr.is_server_live(&ws2, RA).await);
+
+    // Default `textDocumentSync: 2` reports incremental, supports_did_save=true, save_include_text=false.
+    let sync_info = mgr.server_sync_info(&ws1, RA).await.expect("sync info");
+    assert_eq!(sync_info.sync_kind, TextDocumentSyncKind::INCREMENTAL);
+    assert!(sync_info.supports_did_save);
+    assert!(!sync_info.save_include_text);
+    let live_info = mgr
+        .live_servers()
+        .await
+        .into_iter()
+        .find(|s| s.key.workspace_root == ws1)
+        .expect("ws1 live");
+    assert!(live_info.supports_did_save && !live_info.save_include_text);
+    let ws1_pid = live_info.pid.expect("pid");
+
+    // Multi-edit incremental batch sends 2 edits in 1 version bump (v1 -> v2).
+    let batch = DocumentChangeBatch::incremental(vec![
+        IncrementalEdit {
+            range: Range::new(Position::new(0, 0), Position::new(0, 2)),
+            text: "pub fn".into(),
+        },
+        IncrementalEdit {
+            range: Range::new(Position::new(0, 6), Position::new(0, 7)),
+            text: "h".into(),
+        },
+    ]);
+    mgr.change_document_edits(&ws1, RA, &files1[0], batch)
+        .await
+        .unwrap();
+    let f0_uri = path_to_uri(&files1[0]).unwrap();
+    let dl = Instant::now() + Duration::from_secs(5);
+    loop {
+        let msgs: Vec<_> = mgr
+            .diagnostics()
+            .file_diagnostics(&ws1, &f0_uri)
+            .into_iter()
+            .map(|d| d.diagnostic.message)
+            .collect();
+        if msgs.iter().any(|m| m == "change:2:2:true") {
+            break;
+        }
+        assert!(Instant::now() < dl, "missing multi-edit diag, saw {msgs:?}");
+        tokio::time::sleep(Duration::from_millis(15)).await;
+    }
+
+    // `save_document` strips text when `save_include_text == false`.
+    mgr.save_document(&ws1, RA, &files1[0], Some("SHOULD_NOT_SEND".into()))
+        .await
+        .unwrap();
+    let dl2 = Instant::now() + Duration::from_secs(5);
+    loop {
+        let msgs: Vec<_> = mgr
+            .diagnostics()
+            .file_diagnostics(&ws1, &f0_uri)
+            .into_iter()
+            .map(|d| d.diagnostic.message)
+            .collect();
+        if msgs.iter().any(|m| m == "save:false") {
+            break;
+        }
+        assert!(Instant::now() < dl2, "expected save:false, saw {msgs:?}");
+        tokio::time::sleep(Duration::from_millis(15)).await;
+    }
+
+    // Close all 12 files in ws1 + 1 in ws2, reap idle servers, verify 0 live & dead PID.
+    for f in &files1 {
+        mgr.close_document(&ws1, RA, f).await.unwrap();
+    }
+    mgr.close_document(&ws2, RA, &f2).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(90)).await;
+    assert_eq!(mgr.reap_idle_servers().await, 2);
+    assert_eq!(mgr.live_server_count().await, 0);
+    wait_pid_dead(ws1_pid);
+
+    // 2. Full-sync server with `save: { includeText: true }` falls back to `full_text` and sends save text.
+    let mut full_ov = ov();
+    full_ov.args.push("--sync-mode=full_save_text".into());
+    mgr.set_server_override(RA, Some(full_ov), true);
+    mgr.open_document(
+        &ws1,
+        RA,
+        Mode::Auto,
+        false,
+        &files1[0],
+        "rust",
+        "fn a() {}\n".into(),
+    )
+    .await
+    .unwrap();
+    let full_info = mgr
+        .server_sync_info(&ws1, RA)
+        .await
+        .expect("full sync info");
+    assert_eq!(full_info.sync_kind, TextDocumentSyncKind::FULL);
+    assert!(full_info.supports_did_save && full_info.save_include_text);
+
+    let full_batch = DocumentChangeBatch::incremental_with_fallback(
+        vec![IncrementalEdit {
+            range: Range::new(Position::new(0, 0), Position::new(0, 2)),
+            text: "pub fn".into(),
+        }],
+        Some("FULL_FALLBACK".into()),
+    );
+    mgr.change_document_edits(&ws1, RA, &files1[0], full_batch)
+        .await
+        .unwrap();
+    let dl3 = Instant::now() + Duration::from_secs(5);
+    loop {
+        let msgs: Vec<_> = mgr
+            .diagnostics()
+            .file_diagnostics(&ws1, &f0_uri)
+            .into_iter()
+            .map(|d| d.diagnostic.message)
+            .collect();
+        if msgs.iter().any(|m| m == "change:2:1:false") {
+            break;
+        }
+        assert!(Instant::now() < dl3, "expected full fallback, saw {msgs:?}");
+        tokio::time::sleep(Duration::from_millis(15)).await;
+    }
+    mgr.save_document(&ws1, RA, &files1[0], Some("FULL_FALLBACK".into()))
+        .await
+        .unwrap();
+    let dl4 = Instant::now() + Duration::from_secs(5);
+    loop {
+        let msgs: Vec<_> = mgr
+            .diagnostics()
+            .file_diagnostics(&ws1, &f0_uri)
+            .into_iter()
+            .map(|d| d.diagnostic.message)
+            .collect();
+        if msgs.iter().any(|m| m == "save:true") {
+            break;
+        }
+        assert!(Instant::now() < dl4, "expected save:true, saw {msgs:?}");
+        tokio::time::sleep(Duration::from_millis(15)).await;
+    }
+    mgr.stop_server(&ws1, RA).await.unwrap();
+
+    // 3. Server with `save: false` reports `supports_did_save == false`.
+    let mut no_save_ov = ov();
+    no_save_ov.args.push("--sync-mode=inc_no_save".into());
+    mgr.set_server_override(RA, Some(no_save_ov), true);
+    mgr.open_document(
+        &ws1,
+        RA,
+        Mode::Auto,
+        false,
+        &files1[0],
+        "rust",
+        "fn a() {}\n".into(),
+    )
+    .await
+    .unwrap();
+    let ns_info = mgr.server_sync_info(&ws1, RA).await.expect("no-save info");
+    assert_eq!(ns_info.sync_kind, TextDocumentSyncKind::INCREMENTAL);
+    assert!(!ns_info.supports_did_save && !ns_info.save_include_text);
+    mgr.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&c.1);
+}
+
 fn is_pid_alive(pid: u32) -> bool {
     let (t, mut sys) = (Pid::from_u32(pid), System::new());
     sys.refresh_processes_specifics(
@@ -630,8 +843,20 @@ fn run_fixture_lsp_server() {
                     &msg["params"]["capabilities"]["textDocument"]["completion"]["completionItem"];
                 options = plain(&msg["params"]["initializationOptions"]);
                 snippet_support = c["snippetSupport"].as_bool().unwrap_or(true);
-                let caps = r#"{"capabilities":{"textDocumentSync":2,"hoverProvider":true,"definitionProvider":true,"completionProvider":{},"codeActionProvider":true,"documentSymbolProvider":true}}"#;
-                rjson(&mut w, &id, caps);
+                let sync_mode = std::env::args()
+                    .find_map(|a| a.strip_prefix("--sync-mode=").map(str::to_owned))
+                    .unwrap_or_default();
+                let sync_json = match sync_mode.as_str() {
+                    "full_save_text" => {
+                        r#"{"openClose":true,"change":1,"save":{"includeText":true}}"#
+                    }
+                    "inc_no_save" => r#"{"openClose":true,"change":2,"save":false}"#,
+                    _ => "2",
+                };
+                let caps = format!(
+                    r#"{{"capabilities":{{"textDocumentSync":{sync_json},"hoverProvider":true,"definitionProvider":true,"completionProvider":{{}},"codeActionProvider":true,"documentSymbolProvider":true}}}}"#
+                );
+                rjson(&mut w, &id, &caps);
             }
             "$/cancelRequest" => {
                 if let Some(cid) = msg["params"]["id"].as_i64() {
@@ -644,17 +869,35 @@ fn run_fixture_lsp_server() {
                         std::thread::sleep(Duration::from_secs(60));
                     }
                 }
-                if msg["params"]["contentChanges"][0]["text"]
+                let changes = msg["params"]["contentChanges"].as_array();
+                let count = changes.map_or(0, Vec::len);
+                let first_text = msg["params"]["contentChanges"][0]["text"]
                     .as_str()
-                    .unwrap_or("")
-                    .contains("DIAG_TRIGGER")
-                {
+                    .unwrap_or("");
+                let has_range = msg["params"]["contentChanges"][0].get("range").is_some();
+                let version = msg["params"]["textDocument"]["version"]
+                    .as_i64()
+                    .unwrap_or(0);
+                if first_text.contains("DIAG_TRIGGER") {
                     let d = r#"{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":5}},"severity":1,"message":"fixture-diag"}"#;
                     let s = format!(
                         r#"{{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{{"uri":"{uri}","diagnostics":[{d}]}}}}"#
                     );
                     send_frame(&mut w, s.as_bytes());
+                } else if count > 1 || first_text == "FULL_FALLBACK" {
+                    let m = format!("change:{version}:{count}:{has_range}");
+                    let s = format!(
+                        r#"{{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{{"uri":"{uri}","diagnostics":[{{"range":{{"start":{{"line":0,"character":0}},"end":{{"line":0,"character":1}}}},"severity":1,"message":"{m}"}}]}}}}"#
+                    );
+                    send_frame(&mut w, s.as_bytes());
                 }
+            }
+            "textDocument/didSave" => {
+                let has_text = msg["params"].get("text").is_some_and(|v| !v.is_null());
+                let s = format!(
+                    r#"{{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{{"uri":"{uri}","diagnostics":[{{"range":{{"start":{{"line":0,"character":0}},"end":{{"line":0,"character":1}}}},"severity":1,"message":"save:{has_text}"}}]}}}}"#
+                );
+                send_frame(&mut w, s.as_bytes());
             }
             "workspace/didChangeWatchedFiles" => {
                 let change = &msg["params"]["changes"][0];

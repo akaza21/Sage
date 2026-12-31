@@ -20,7 +20,7 @@ pub fn registered_project_roots(
     database: &Database,
     max_registered_roots: i64,
 ) -> AppResult<Option<Vec<(String, String)>>> {
-    registered_project_roots_in(&database.connection(), max_registered_roots)
+    registered_project_roots_in(&database.read_connection(), max_registered_roots)
 }
 
 fn registered_project_roots_in(

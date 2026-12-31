@@ -47,7 +47,7 @@ pub(crate) struct PendingUndo {
 }
 
 pub fn ensure_settled(database: &Database, project: &str, chat: &str) -> Result<(), StoreError> {
-    ensure_settled_in(&database.connection(), project, chat)
+    ensure_settled_in(&database.read_connection(), project, chat)
 }
 
 pub(crate) fn ensure_settled_in(

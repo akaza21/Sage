@@ -78,6 +78,11 @@ impl ForgeHosts {
         hosts.insert(host.to_owned(), (status, Instant::now()));
     }
 
+    /// Clears cached probe/auth/rate-limit state for `host` after an account switch.
+    pub(crate) fn clear_host(&self, host: &str) {
+        self.lock().remove(host);
+    }
+
     /// Forgets results that may have changed so the next need probes again
     /// (window focus), keeping a 60s cooldown on `GhMissing` / `NotAuthenticated`
     /// across Alt-Tabs and holding rate limits until their reset.

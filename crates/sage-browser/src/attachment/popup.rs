@@ -8,7 +8,7 @@ pub(super) const AGENT_ACTION_WINDOW: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
 pub(super) struct AgentActivity {
-    in_flight: u32,
+    pub(super) in_flight: u32,
     ended: Option<Instant>,
 }
 

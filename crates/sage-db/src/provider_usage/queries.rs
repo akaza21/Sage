@@ -10,7 +10,7 @@ use super::types::{
     DAY_MS, HarnessQuotaSummary, MAX_BACKFILL_ROWS, MAX_PROVIDER_SUMMARIES, MAX_QUOTA_HARNESSES,
     MAX_QUOTA_WINDOWS_PER_HARNESS, MAX_SPEND_BUDGETS, ProviderSpendSummary, ProviderUsageSummary,
     QuotaWindowSummary, SPEND_RETENTION_MS, SpendWindowTotals, TurnSpendInput, WEEK_MS,
-    provider_display_label,
+    derive_provider_from_model, provider_display_label, sanitize_usd, truncate_utf8,
 };
 
 pub(super) fn prune_quota_harnesses(tx: &Connection) -> AppResult<()> {
@@ -26,7 +26,90 @@ pub(super) fn prune_quota_harnesses(tx: &Connection) -> AppResult<()> {
     Ok(())
 }
 
-pub(super) fn prune_spend_rows(tx: &Connection, now_ms: i64) -> AppResult<()> {
+pub(super) fn record_turn_spend_in_tx(tx: &Connection, spend: &TurnSpendInput) -> AppResult<()> {
+    let session_id = truncate_utf8(&spend.session_id, 256);
+    let turn_id = truncate_utf8(&spend.turn_id, 256);
+    let harness_id = truncate_utf8(&spend.harness_id, 128);
+    if session_id.is_empty() || turn_id.is_empty() || harness_id.is_empty() {
+        return Ok(());
+    }
+    let model_id = spend
+        .model_id
+        .as_deref()
+        .map(|value| truncate_utf8(value, 256))
+        .filter(|value| !value.is_empty());
+    let provider_id = derive_provider_from_model(
+        model_id.as_deref(),
+        spend.provider_hint.as_deref(),
+        Some(&harness_id),
+    );
+    let recorded_at_ms = spend.recorded_at_ms.max(0);
+    tx.run(
+        "INSERT INTO provider_turn_spend(
+           session_id, runtime_epoch, turn_id, harness_id, provider_id, model_id,
+           input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+           cost_usd, recorded_at_ms
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+         ON CONFLICT(session_id, runtime_epoch, turn_id) DO UPDATE SET
+           harness_id = excluded.harness_id,
+           provider_id = CASE
+             WHEN excluded.cost_usd > 0.0 OR provider_turn_spend.cost_usd <= 0.0
+               THEN excluded.provider_id
+             ELSE provider_turn_spend.provider_id
+           END,
+           model_id = COALESCE(excluded.model_id, provider_turn_spend.model_id),
+           input_tokens = CASE
+             WHEN (excluded.cache_read_tokens > 0 OR excluded.cache_write_tokens > 0 OR excluded.cost_usd > 0.0)
+                  AND provider_turn_spend.cache_read_tokens = 0
+                  AND provider_turn_spend.cache_write_tokens = 0
+                  AND provider_turn_spend.cost_usd <= 0.0
+               THEN excluded.input_tokens
+             WHEN (provider_turn_spend.cache_read_tokens > 0 OR provider_turn_spend.cache_write_tokens > 0 OR provider_turn_spend.cost_usd > 0.0)
+                  AND excluded.cache_read_tokens = 0
+                  AND excluded.cache_write_tokens = 0
+                  AND excluded.cost_usd <= 0.0
+               THEN provider_turn_spend.input_tokens
+             ELSE MAX(provider_turn_spend.input_tokens, excluded.input_tokens)
+           END,
+           output_tokens = CASE
+             WHEN (excluded.cache_read_tokens > 0 OR excluded.cache_write_tokens > 0 OR excluded.cost_usd > 0.0)
+                  AND provider_turn_spend.cache_read_tokens = 0
+                  AND provider_turn_spend.cache_write_tokens = 0
+                  AND provider_turn_spend.cost_usd <= 0.0
+               THEN excluded.output_tokens
+             WHEN (provider_turn_spend.cache_read_tokens > 0 OR provider_turn_spend.cache_write_tokens > 0 OR provider_turn_spend.cost_usd > 0.0)
+                  AND excluded.cache_read_tokens = 0
+                  AND excluded.cache_write_tokens = 0
+                  AND excluded.cost_usd <= 0.0
+               THEN provider_turn_spend.output_tokens
+             ELSE MAX(provider_turn_spend.output_tokens, excluded.output_tokens)
+           END,
+           cache_read_tokens = MAX(provider_turn_spend.cache_read_tokens, excluded.cache_read_tokens),
+           cache_write_tokens = MAX(provider_turn_spend.cache_write_tokens, excluded.cache_write_tokens),
+           cost_usd = CASE
+             WHEN excluded.cost_usd > 0.0 THEN excluded.cost_usd
+             ELSE provider_turn_spend.cost_usd
+           END,
+           recorded_at_ms = MAX(provider_turn_spend.recorded_at_ms, excluded.recorded_at_ms)",
+        params![
+            session_id,
+            spend.runtime_epoch.max(0),
+            turn_id,
+            harness_id,
+            provider_id,
+            model_id,
+            spend.input_tokens.max(0),
+            spend.output_tokens.max(0),
+            spend.cache_read_tokens.max(0),
+            spend.cache_write_tokens.max(0),
+            sanitize_usd(spend.cost_usd),
+            recorded_at_ms
+        ],
+    )?;
+    prune_spend_rows(tx, recorded_at_ms)
+}
+
+fn prune_spend_rows(tx: &Connection, now_ms: i64) -> AppResult<()> {
     let min_keep_ms = now_ms.saturating_sub(SPEND_RETENTION_MS);
     tx.run(
         "DELETE FROM provider_turn_spend WHERE recorded_at_ms < ?1",

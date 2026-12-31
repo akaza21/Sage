@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct JsonPatch(Vec<Edit>);
 
@@ -44,6 +44,14 @@ enum Items {
 pub struct PatchMismatch;
 
 impl JsonPatch {
+    pub const fn empty() -> Self {
+        Self(Vec::new())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     pub fn whole(value: Value) -> Self {
         Self(vec![Edit {
             at: Vec::new(),

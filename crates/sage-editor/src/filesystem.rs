@@ -19,7 +19,10 @@ use sage_workspace::{
 mod direct;
 
 pub use self::direct::DiskFileStat;
-pub(crate) use self::direct::{PreSwapCheck, stat_disk_document, stat_from_metadata};
+pub(crate) use self::direct::{
+    ConditionalDiskRead, PreSwapCheck, TrustedDiskHint, read_disk_document_if_changed,
+    stat_disk_document, stat_from_metadata,
+};
 pub(super) use self::platform::HeldParent;
 
 /// One byte past the editor cap, so a read that fills it proves the file is
@@ -142,8 +145,16 @@ pub(super) fn disk_document_from_bytes(
     metadata: &fs::Metadata,
     bytes: Vec<u8>,
 ) -> AppResult<DiskDocument> {
-    let byte_len = bytes.len() as u64;
     let disk_fingerprint = fingerprint(&bytes);
+    disk_document_from_bytes_with_fp(metadata, bytes, disk_fingerprint)
+}
+
+pub(super) fn disk_document_from_bytes_with_fp(
+    metadata: &fs::Metadata,
+    bytes: Vec<u8>,
+    disk_fingerprint: String,
+) -> AppResult<DiskDocument> {
+    let byte_len = bytes.len() as u64;
     let (raw_content, encoding) = decode_text(bytes)?;
     let text_fingerprint = if encoding == TextEncoding::Utf8 {
         disk_fingerprint.clone()

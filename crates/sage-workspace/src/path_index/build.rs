@@ -14,6 +14,8 @@ use std::{
 };
 
 use crate::{
+    RootIdentity,
+    dir_cache::{DirCache, MAX_CACHED_CHAINS_PER_ROOT, RootCacheKey, is_sage_atomic_temp_name},
     directory_skip::skip_workspace_directory_name,
     ignore_rules::{FolderChain, IgnoreRules, RuleFiles},
     path_glob::PathGlobs,
@@ -39,6 +41,14 @@ struct Folder {
 pub(super) struct Walked {
     pub(super) arena: PathArena,
     pub(super) truncated: bool,
+    pub(super) dirs_walked: usize,
+}
+
+pub(super) struct WalkCache<'a> {
+    pub(super) cache: &'a DirCache,
+    pub(super) key: RootCacheKey,
+    pub(super) root_identity: RootIdentity,
+    pub(super) ignore_gen: u64,
 }
 
 pub(super) struct Walk<'a> {
@@ -48,28 +58,62 @@ pub(super) struct Walk<'a> {
     pub(super) room: usize,
     /// Paths and bytes the root held last time, to size the arena once.
     pub(super) expect: (usize, usize),
+    pub(super) cache: Option<WalkCache<'a>>,
 }
 
 #[derive(Default)]
 struct Progress {
     files: usize,
     folders: usize,
+    dirs_walked: usize,
     full: bool,
     queue: VecDeque<Folder>,
     entries: Vec<(DirEntry, OsString)>,
     relative: String,
+    recorded_chains: Vec<(String, RuleFiles, FolderChain, bool)>,
 }
 
 impl Walk<'_> {
     pub(super) fn run(&self, root: &Path) -> Option<Walked> {
+        self.run_subtree(root, "", FolderChain::default(), 0)
+    }
+
+    pub(super) fn run_subtree(
+        &self,
+        root: &Path,
+        start_relative: &str,
+        start_chain: FolderChain,
+        start_depth: usize,
+    ) -> Option<Walked> {
+        let start_path = if start_relative.is_empty() {
+            root.to_path_buf()
+        } else {
+            root.join(start_relative)
+        };
+        if !start_relative.is_empty() {
+            let Ok(meta) = fs::symlink_metadata(&start_path) else {
+                return Some(Walked {
+                    arena: PathArena::default(),
+                    truncated: false,
+                    dirs_walked: 0,
+                });
+            };
+            if meta.file_type().is_symlink() || !meta.is_dir() {
+                return Some(Walked {
+                    arena: PathArena::default(),
+                    truncated: false,
+                    dirs_walked: 0,
+                });
+            }
+        }
         let (paths, bytes) = self.expect;
         let mut arena = PathArena::with_capacity(paths + paths / 16, bytes + bytes / 16);
         let mut progress = Progress {
             queue: VecDeque::from([Folder {
-                path: root.to_path_buf(),
-                relative: String::new(),
-                chain: FolderChain::default(),
-                depth: 0,
+                path: start_path,
+                relative: start_relative.to_owned(),
+                chain: start_chain,
+                depth: start_depth,
             }]),
             ..Progress::default()
         };
@@ -85,10 +129,21 @@ impl Walk<'_> {
                 break;
             }
         }
+        if let Some(wc) = &self.cache
+            && !progress.recorded_chains.is_empty()
+        {
+            wc.cache.record_folder_chains(
+                &wc.key,
+                wc.root_identity,
+                wc.ignore_gen,
+                std::mem::take(&mut progress.recorded_chains),
+            );
+        }
         arena.trim_slack();
         Some(Walked {
             arena,
             truncated: progress.full,
+            dirs_walked: progress.dirs_walked,
         })
     }
 
@@ -100,6 +155,7 @@ impl Walk<'_> {
         let Ok(listing) = fs::read_dir(&folder.path) else {
             return;
         };
+        progress.dirs_walked += 1;
         let remaining = self.room - progress.files;
         let entry_cap = remaining
             .saturating_add(FOLDER_ENTRY_SLACK)
@@ -124,9 +180,29 @@ impl Walk<'_> {
         } else {
             rule_files
         };
-        let chain = self
-            .rules
-            .enter(&folder.chain, &folder.relative, rule_files);
+        let chain = if let Some(wc) = &self.cache
+            && let Some(cached) = wc.cache.cached_folder_enter(
+                &wc.key,
+                wc.root_identity,
+                wc.ignore_gen,
+                &folder.relative,
+                rule_files,
+            ) {
+            cached
+        } else {
+            let entered = self
+                .rules
+                .enter(&folder.chain, &folder.relative, rule_files);
+            if self.cache.is_some() && progress.recorded_chains.len() < MAX_CACHED_CHAINS_PER_ROOT {
+                progress.recorded_chains.push((
+                    folder.relative.clone(),
+                    rule_files,
+                    entered.clone(),
+                    false,
+                ));
+            }
+            entered
+        };
         for (entry, name) in entries.drain(..) {
             if self.stop.load(Ordering::Relaxed)
                 || !self.admit(&folder, &chain, &entry, &name, found, progress)
@@ -167,7 +243,7 @@ impl Walk<'_> {
         let Some(name) = name.to_str() else {
             return true;
         };
-        if name.contains('/') || name.contains('\\') {
+        if name.contains('/') || name.contains('\\') || is_sage_atomic_temp_name(name) {
             return true;
         }
         let relative = &mut progress.relative;

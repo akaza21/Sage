@@ -49,4 +49,29 @@ impl<Port> AttachmentLanes<Port> {
         };
         Ok(&mut self.entries[index].3)
     }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Drops any worker lanes attached to `tab_id` immediately on tab unload.
+    pub fn remove_tab(&mut self, tab_id: u64) -> usize {
+        let before = self.entries.len();
+        self.entries
+            .retain(|(scope, _, _, _)| scope.tab_id != tab_id);
+        before - self.entries.len()
+    }
+
+    /// Reaps every lane whose lease has ended or rotated resource generations.
+    pub fn reap_inactive(&mut self) -> usize {
+        let before = self.entries.len();
+        self.entries.retain(|(_, lease, generation, _)| {
+            lease.is_live() && lease.resource_generation() == *generation
+        });
+        before - self.entries.len()
+    }
 }

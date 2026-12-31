@@ -169,6 +169,39 @@ pub enum WireBlockAction {
     Undo,
 }
 
+impl GitOpRequest {
+    pub const fn method_name(&self) -> &'static str {
+        match self {
+            Self::Status { .. } => "gitOp.status",
+            Self::WatchProject { .. } => "gitOp.watchProject",
+            Self::RefreshIfChanged { .. } => "gitOp.refreshIfChanged",
+            Self::Diff { .. } => "gitOp.diff",
+            Self::Stage { .. } => "gitOp.stage",
+            Self::Unstage { .. } => "gitOp.unstage",
+            Self::Discard { .. } => "gitOp.discard",
+            Self::DiscardShown { .. } => "gitOp.discardShown",
+            Self::ChangeAll { .. } => "gitOp.changeAll",
+            Self::StageAllToCommit { .. } => "gitOp.stageAllToCommit",
+            Self::Commit { .. } => "gitOp.commit",
+            Self::Branches { .. } => "gitOp.branches",
+            Self::CreateBranch { .. } => "gitOp.createBranch",
+            Self::CheckoutBranch { .. } => "gitOp.checkoutBranch",
+            Self::Fetch { .. } => "gitOp.fetch",
+            Self::Pull { .. } => "gitOp.pull",
+            Self::Push { .. } => "gitOp.push",
+            Self::Sync { .. } => "gitOp.sync",
+            Self::Worktrees { .. } => "gitOp.worktrees",
+            Self::Clone { .. } => "gitOp.clone",
+            Self::CancelClone { .. } => "gitOp.cancelClone",
+            Self::FileHistory { .. } => "gitOp.fileHistory",
+            Self::ChangeBlock { .. } => "gitOp.changeBlock",
+            Self::ResolveConflict { .. } => "gitOp.resolveConflict",
+            Self::PullRequests { .. } => "gitOp.pullRequests",
+            Self::Repository { .. } => "gitOp.repository",
+        }
+    }
+}
+
 impl PartialEq for GitOpRequest {
     fn eq(&self, other: &Self) -> bool {
         serde_json::to_value(self).ok() == serde_json::to_value(other).ok()
@@ -213,6 +246,9 @@ impl PartialEq for GitOpResponse {
 
 impl Eq for GitOpResponse {}
 
+/// Maximum ordered input payload bytes admitted in a single `TerminalOpRequest::WriteBatch` (`#1417`).
+pub const MAX_REMOTE_WRITE_BATCH_BYTES: usize = 65_536;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum TerminalOpRequest {
@@ -225,6 +261,13 @@ pub enum TerminalOpRequest {
     },
     Write {
         handle: u64,
+        data: Vec<u8>,
+    },
+    /// Negotiated base64-encoded ordered write batch up to `MAX_REMOTE_WRITE_BATCH_BYTES` (`#1417`).
+    WriteBatch {
+        handle: u64,
+        seq: u64,
+        #[serde(with = "crate::b64_bytes")]
         data: Vec<u8>,
     },
     Resize {
@@ -240,6 +283,19 @@ pub enum TerminalOpRequest {
     Close {
         handle: u64,
     },
+}
+
+impl TerminalOpRequest {
+    pub const fn method_name(&self) -> &'static str {
+        match self {
+            Self::Open { .. } => "terminalOp.open",
+            Self::Write { .. } => "terminalOp.write",
+            Self::WriteBatch { .. } => "terminalOp.writeBatch",
+            Self::Resize { .. } => "terminalOp.resize",
+            Self::Attach { .. } => "terminalOp.attach",
+            Self::Close { .. } => "terminalOp.close",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

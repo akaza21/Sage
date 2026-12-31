@@ -148,6 +148,23 @@ impl DownloadRegistry {
             .collect()
     }
 
+    pub fn has_active_downloads_for_tab(&self, tab_id: &str) -> bool {
+        self.entries
+            .values()
+            .any(|entry| entry.tab_id == tab_id && is_active(entry.state))
+    }
+
+    pub fn active_download_count_for_tab(&self, tab_id: &str) -> usize {
+        self.entries
+            .values()
+            .filter(|entry| entry.tab_id == tab_id && is_active(entry.state))
+            .count()
+    }
+
+    pub fn has_any_active_downloads(&self) -> bool {
+        self.entries.values().any(|entry| is_active(entry.state))
+    }
+
     fn entry(
         &mut self,
         id: u64,

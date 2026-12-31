@@ -1,19 +1,26 @@
 use std::{
     fs::{self, OpenOptions},
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
 };
 
 use rusqlite::Connection;
+use sage_core::artifacts::{ArtifactKind, MAX_SEGMENT_BYTES};
 use sage_core::error::{AppError, AppResult};
+use sage_core::files::{open_read_no_follow, reject_path_alias};
 
-use crate::columns::has_column;
+use crate::columns::{add_column, has_column};
 use crate::error::SqliteResultExt;
 use crate::query::Query;
-use sage_core::files::reject_path_alias;
 
 use super::types::{validate_artifact_id, validate_path_segment};
-use sage_core::artifacts::{ArtifactKind, MAX_SEGMENT_BYTES};
+
+pub(super) const ARTIFACTS_SCHEMA_VERSION: i32 = 2;
+
+pub(super) struct MirrorWriteOutcome {
+    pub path: PathBuf,
+    pub wrote: bool,
+}
 
 pub(super) const SCHEMA_SQL: &str = "
 CREATE TABLE IF NOT EXISTS chat_artifacts (
@@ -29,11 +36,25 @@ CREATE TABLE IF NOT EXISTS chat_artifacts (
     version INTEGER NOT NULL DEFAULT 1 CHECK(version >= 1 AND version <= 200),
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
+    content_sha256 TEXT,
     PRIMARY KEY (project_id, chat_id, id)
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS idx_chat_artifacts_chat_updated
     ON chat_artifacts (project_id, chat_id, updated_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_chat_artifacts_cursor
+    ON chat_artifacts (project_id, chat_id, updated_at DESC, id ASC);
+
+CREATE TABLE IF NOT EXISTS artifact_payloads (
+    id INTEGER PRIMARY KEY,
+    sha256 TEXT NOT NULL,
+    byte_len INTEGER NOT NULL CHECK(byte_len >= 0),
+    content TEXT NOT NULL
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_artifact_payloads_sha
+    ON artifact_payloads (sha256, byte_len);
 
 CREATE TABLE IF NOT EXISTS artifact_versions (
     project_id TEXT NOT NULL,
@@ -44,6 +65,7 @@ CREATE TABLE IF NOT EXISTS artifact_versions (
     summary TEXT NOT NULL,
     content TEXT NOT NULL,
     created_at INTEGER NOT NULL,
+    payload_id INTEGER REFERENCES artifact_payloads (id),
     PRIMARY KEY (project_id, chat_id, artifact_id, version),
     FOREIGN KEY (project_id, chat_id, artifact_id)
         REFERENCES chat_artifacts (project_id, chat_id, id)
@@ -84,14 +106,38 @@ pub(super) fn configure_connection(connection: &Connection) -> AppResult<()> {
              PRAGMA wal_autocheckpoint = 256;
              PRAGMA journal_size_limit = 8388608;",
     )?;
+    let user_version: i32 = connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .db()?;
+    if user_version > ARTIFACTS_SCHEMA_VERSION {
+        return Err(AppError::Unsupported(format!(
+            "artifacts.db schema version {user_version} is newer than supported version {ARTIFACTS_SCHEMA_VERSION}"
+        )));
+    }
+    let has_core_table = connection
+        .maybe(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='chat_artifacts'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )?
+        .is_some();
+    if user_version == ARTIFACTS_SCHEMA_VERSION && has_core_table {
+        return Ok(());
+    }
     connection.script(SCHEMA_SQL)?;
     upgrade_schema_if_needed(connection)?;
+    connection.script(
+        "CREATE INDEX IF NOT EXISTS idx_artifact_versions_payload
+             ON artifact_versions (payload_id);",
+    )?;
+    connection
+        .pragma_update(None, "user_version", ARTIFACTS_SCHEMA_VERSION)
+        .db()?;
     Ok(())
 }
 
-/// Upgrades legacy artifact databases whose `chat_artifacts` table has either
-/// the old `version <= 20` cap, the old 3-kind `CHECK` constraint, or lacks
-/// the optional `language` column.
+/// Upgrades legacy artifact databases whose `chat_artifacts` table has the old
+/// `version <= 20` cap, old kind `CHECK` constraint, or lacks v2 columns/indexes.
 fn upgrade_schema_if_needed(connection: &Connection) -> AppResult<()> {
     let table_sql: String = connection.one(
         "SELECT sql FROM sqlite_master WHERE type='table' AND name='chat_artifacts'",
@@ -99,26 +145,42 @@ fn upgrade_schema_if_needed(connection: &Connection) -> AppResult<()> {
         |row| row.get(0),
     )?;
     let has_language = has_column(connection, "chat_artifacts", "language")?;
+    let has_content_sha = has_column(connection, "chat_artifacts", "content_sha256")?;
     let has_anchor_kind = has_column(connection, "artifact_annotations", "anchor_kind")?;
     let has_anchor_json = has_column(connection, "artifact_annotations", "anchor_json")?;
     let needs_rebuild = table_sql.contains("version <= 20)")
         || !table_sql.contains("'mermaid'")
         || !table_sql.contains("'widget'");
     if !needs_rebuild {
-        if !has_language {
-            connection.script("ALTER TABLE chat_artifacts ADD COLUMN language TEXT;")?;
-        }
-        if !has_anchor_kind {
-            connection.script(
-                "ALTER TABLE artifact_annotations ADD COLUMN anchor_kind TEXT NOT NULL DEFAULT 'text';",
-            )?;
-        }
-        if !has_anchor_json {
-            connection.script("ALTER TABLE artifact_annotations ADD COLUMN anchor_json TEXT;")?;
-        }
+        add_column(connection, "chat_artifacts", "language", "TEXT")?;
+        add_column(connection, "chat_artifacts", "content_sha256", "TEXT")?;
+        add_column(
+            connection,
+            "artifact_versions",
+            "payload_id",
+            "INTEGER REFERENCES artifact_payloads (id)",
+        )?;
+        add_column(
+            connection,
+            "artifact_annotations",
+            "anchor_kind",
+            "TEXT NOT NULL DEFAULT 'text'",
+        )?;
+        add_column(connection, "artifact_annotations", "anchor_json", "TEXT")?;
+        connection.script(
+            "CREATE INDEX IF NOT EXISTS idx_chat_artifacts_cursor
+                 ON chat_artifacts (project_id, chat_id, updated_at DESC, id ASC);
+             CREATE INDEX IF NOT EXISTS idx_artifact_versions_payload
+                 ON artifact_versions (payload_id);",
+        )?;
         return Ok(());
     }
     let language_expr = if has_language { "language" } else { "NULL" };
+    let content_sha_expr = if has_content_sha {
+        "content_sha256"
+    } else {
+        "NULL"
+    };
     let anchor_kind_expr = if has_anchor_kind {
         "anchor_kind"
     } else {
@@ -131,12 +193,15 @@ fn upgrade_schema_if_needed(connection: &Connection) -> AppResult<()> {
     };
     let copy_sql = format!(
         "INSERT INTO chat_artifacts
-             (id, project_id, chat_id, turn_id, title, kind, language, summary, actionable, version, created_at, updated_at)
+             (id, project_id, chat_id, turn_id, title, kind, language, summary, actionable, version, created_at, updated_at, content_sha256)
          SELECT id, project_id, chat_id, turn_id, title,
                 CASE WHEN kind = 'diagram' THEN 'mermaid' ELSE kind END,
-                {language_expr}, summary, actionable, version, created_at, updated_at
+                {language_expr}, summary, actionable, version, created_at, updated_at, {content_sha_expr}
          FROM chat_artifacts_old;
-         INSERT INTO artifact_versions SELECT * FROM artifact_versions_old;
+         INSERT INTO artifact_versions
+             (project_id, chat_id, artifact_id, version, title, summary, content, created_at)
+         SELECT project_id, chat_id, artifact_id, version, title, summary, content, created_at
+         FROM artifact_versions_old;
          INSERT INTO artifact_annotations
              (id, project_id, chat_id, artifact_id, version, quote, anchor, anchor_kind, anchor_json, comment, resolved, created_at, resolved_at)
          SELECT id, project_id, chat_id, artifact_id, version, quote, anchor, {anchor_kind_expr}, {anchor_json_expr}, comment, resolved, created_at, resolved_at
@@ -154,6 +219,8 @@ fn upgrade_schema_if_needed(connection: &Connection) -> AppResult<()> {
              ALTER TABLE artifact_versions RENAME TO artifact_versions_old;
              ALTER TABLE artifact_annotations RENAME TO artifact_annotations_old;
              DROP INDEX IF EXISTS idx_chat_artifacts_chat_updated;
+             DROP INDEX IF EXISTS idx_chat_artifacts_cursor;
+             DROP INDEX IF EXISTS idx_artifact_versions_payload;
              DROP INDEX IF EXISTS idx_artifact_annotations_unresolved;",
         )?;
         connection.execute_batch(SCHEMA_SQL)?;
@@ -205,6 +272,8 @@ pub(super) fn resolve_artifact_path(
         .join(format!("{id}.{}", kind.extension())))
 }
 
+/// Writes the artifact mirror file atomically, skipping the staging write and
+/// `sync_all` when the existing non-alias regular file is already byte-identical.
 pub(super) fn write_artifact_mirror(
     root: &Path,
     project_id: &str,
@@ -212,7 +281,7 @@ pub(super) fn write_artifact_mirror(
     id: &str,
     kind: ArtifactKind,
     content: &str,
-) -> AppResult<PathBuf> {
+) -> AppResult<MirrorWriteOutcome> {
     let target = resolve_artifact_path(root, project_id, chat_id, id, kind)?;
     ensure_directory_no_alias(root)?;
     let project_dir = root.join(project_id);
@@ -220,6 +289,13 @@ pub(super) fn write_artifact_mirror(
     let chat_dir = project_dir.join(chat_id);
     ensure_directory_no_alias(&chat_dir)?;
     reject_path_alias(&target)?;
+
+    if mirror_matches_bytes(&target, content.as_bytes())? {
+        return Ok(MirrorWriteOutcome {
+            path: target,
+            wrote: false,
+        });
+    }
 
     let staging = chat_dir.join(format!(".tmp.{id}.{}", kind.extension()));
     reject_path_alias(&staging)?;
@@ -233,7 +309,31 @@ pub(super) fn write_artifact_mirror(
     drop(file);
     reject_path_alias(&target)?;
     fs::rename(&staging, &target)?;
-    Ok(target)
+    Ok(MirrorWriteOutcome {
+        path: target,
+        wrote: true,
+    })
+}
+
+fn mirror_matches_bytes(target: &Path, expected: &[u8]) -> AppResult<bool> {
+    reject_path_alias(target)?;
+    let meta = match fs::symlink_metadata(target) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(err.into()),
+    };
+    if !meta.is_file() || meta.len() != expected.len() as u64 {
+        return Ok(false);
+    }
+    let file = open_read_no_follow(target)?;
+    let file_meta = file.metadata()?;
+    if !file_meta.is_file() || file_meta.len() != expected.len() as u64 {
+        return Ok(false);
+    }
+    let mut existing = Vec::with_capacity(expected.len());
+    file.take(expected.len() as u64 + 1)
+        .read_to_end(&mut existing)?;
+    Ok(existing.as_slice() == expected)
 }
 
 pub(super) fn remove_chat_mirror_dir(

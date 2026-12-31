@@ -34,10 +34,7 @@ impl DiagnosticScope {
             .state
             .lock()
             .map_err(|_| BrowserFailure::Unavailable)?;
-        if self
-            .lease
-            .upgrade()
-            .is_none_or(|lease| lease.ended.load(Ordering::Acquire))
+        if self.lease.upgrade().is_none_or(|lease| !lease.is_live())
             || resources.generation.load(Ordering::Acquire) != self.lane
             || state.wake != self.wake
         {
@@ -91,6 +88,9 @@ impl AttachmentLease {
     }
 
     pub fn begin_diagnostic_operation(&self) -> Result<DiagnosticOperation, crate::BrowserFailure> {
+        if !self.is_live() {
+            return Err(crate::BrowserFailure::Denied);
+        }
         let mut state = self
             .resources
             .state
@@ -109,7 +109,31 @@ impl AttachmentLease {
         self.resources.generation.load(Ordering::Acquire)
     }
 
+    pub fn has_bound_resources(&self) -> bool {
+        self.resources
+            .state
+            .lock()
+            .is_ok_and(|state| state.release.is_some())
+    }
+
+    pub fn has_registered_diagnostics(&self) -> bool {
+        self.resources
+            .state
+            .lock()
+            .is_ok_and(|state| state.diagnostics.is_some())
+    }
+
+    pub fn active_diagnostic_operations(&self) -> usize {
+        self.resources
+            .state
+            .lock()
+            .map_or(0, |state| state.diagnostic_operations)
+    }
+
     pub fn diagnostic_scope(&self) -> Option<DiagnosticScope> {
+        if !self.is_live() {
+            return None;
+        }
         let state = self.resources.state.lock().ok()?;
         Some(DiagnosticScope {
             lease: Arc::downgrade(&self.state),
@@ -220,8 +244,53 @@ impl Drop for Resources {
 impl BrowserAttachments {
     pub fn suspend_tab(&self, label: &str) {
         self.each(
-            |tab| tab.shows(label),
+            |tab| tab.shows(label) || tab.opened_from(label),
             |lease| lease.sleep_diagnostics(None),
         );
+    }
+
+    /// Releases bound worker and diagnostic resources for `label` (and its joined popups)
+    /// without revoking the attachment entry itself.
+    pub fn release_tab_resources(&self, label: &str) {
+        self.each(
+            |tab| tab.shows(label) || tab.opened_from(label),
+            |lease| lease.release_resources(),
+        );
+    }
+
+    /// Unloads a tab cleanly, stopping live authorities, running all worker/diagnostic
+    /// release callbacks, ending developer mode, and purging popup/action metadata.
+    pub fn unload_tab(&self, label: &str) {
+        self.revoke_tab(label);
+    }
+
+    /// Reports whether `label` (or a popup opened from it) has an active, non-user-controlled
+    /// agent automation lease, active diagnostic operation, or in-flight agent action.
+    pub fn has_active_automation_for_tab(&self, label: &str) -> bool {
+        let action_in_flight = self
+            .agent_actions
+            .lock()
+            .is_ok_and(|actions| actions.get(label).is_some_and(|a| a.in_flight > 0));
+        if action_in_flight {
+            return true;
+        }
+        self.any(|tab| {
+            (tab.shows(label) || tab.opened_from(label))
+                && tab.lease.is_live()
+                && !tab.lease.user_controls()
+                && (!tab.is_users()
+                    || tab.lease.has_live_authority()
+                    || tab.lease.active_diagnostic_operations() > 0)
+        })
+    }
+
+    pub fn has_live_lease_for_tab(&self, label: &str) -> bool {
+        self.any(|tab| tab.shows(label) && tab.lease.is_live())
+    }
+
+    pub fn active_lease_count(&self) -> usize {
+        self.tabs
+            .lock()
+            .map_or(0, |tabs| tabs.iter().filter(|t| t.lease.is_live()).count())
     }
 }

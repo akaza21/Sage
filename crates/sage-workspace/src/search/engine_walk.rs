@@ -7,9 +7,11 @@ use crate::{
 };
 
 use super::{
+    classify::{ClassifiedFolder, WalkContext, classify_directory},
     contained_dir::open_contained_dir,
     engine::{RootSearchParams, SearchBudget, SearchEngine},
-    file_prefetch::{ClassifiedFolder, Prefetch, QueuedFolder, WalkContext, classify_directory},
+    file_prefetch::{Prefetch, QueuedFolder},
+    file_scan::{FileScan, ScanScratch},
     types::{SearchLimitReason, WorkspaceSearchMatch},
 };
 
@@ -21,6 +23,10 @@ impl SearchEngine {
         matches: &mut Vec<WorkspaceSearchMatch>,
         budget: &mut SearchBudget,
     ) {
+        if self.control.is_cancelled() {
+            budget.truncated = true;
+            return;
+        }
         let rules = IgnoreRules::load(
             workspace.root(),
             params.use_ignore_files,
@@ -51,6 +57,7 @@ impl SearchEngine {
             filter,
             query,
         };
+        let mut scratch = ScanScratch::new();
         std::thread::scope(|scope| {
             let mut prefetch = Prefetch::start(scope, context);
             let mut directories = VecDeque::from([QueuedFolder {
@@ -62,6 +69,10 @@ impl SearchEngine {
             let mut front = 0_u64;
 
             loop {
+                if self.control.is_cancelled() {
+                    budget.truncated = true;
+                    break;
+                }
                 if let Some(prefetch) = prefetch.as_mut() {
                     let deadline = budget.started_at.checked_add(self.limits.max_duration);
                     let bytes_left = self
@@ -142,7 +153,19 @@ impl SearchEngine {
                                 .limits
                                 .max_total_bytes
                                 .saturating_sub(budget.bytes_scanned);
-                            let scan = scans.take(idx, workspace, self, query, bytes_left, wake);
+                            let scan = scans.take(
+                                idx,
+                                workspace,
+                                self,
+                                query,
+                                bytes_left,
+                                wake,
+                                &mut scratch,
+                            );
+                            if matches!(scan, FileScan::Cancelled) {
+                                budget.truncated = true;
+                                break;
+                            }
                             budget.files_seen += 1;
                             self.apply_scan(scan, matches, budget);
                         }
@@ -216,7 +239,12 @@ impl SearchEngine {
                         &name,
                         query,
                         bytes_left,
+                        &mut scratch,
                     );
+                    if matches!(scan, FileScan::Cancelled) {
+                        budget.truncated = true;
+                        break;
+                    }
                     budget.files_seen += 1;
                     self.apply_scan(scan, matches, budget);
                 }

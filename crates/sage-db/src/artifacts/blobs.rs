@@ -31,6 +31,17 @@ pub struct BlobReadChunk {
     pub eof: bool,
 }
 
+/// Versioned single-range byte slice of a Tier 3 media blob (#1419).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlobRangeChunk {
+    pub bytes: Vec<u8>,
+    pub offset: u64,
+    pub total_bytes: u64,
+    pub mime: String,
+    pub version_tag: String,
+    pub eof: bool,
+}
+
 fn validate_key(sha256: &str, ext: &str) -> AppResult<String> {
     let ext = ext.trim().trim_start_matches('.').to_ascii_lowercase();
     if !is_valid_sha256_hex(sha256) || !is_allowed_media_blob_ext(&ext) {
@@ -39,6 +50,11 @@ fn validate_key(sha256: &str, ext: &str) -> AppResult<String> {
         ));
     }
     Ok(ext)
+}
+
+pub(super) fn validate_blob_filename(name: &str) -> Option<(&str, &str)> {
+    let (sha, ext) = name.split_once('.')?;
+    (is_valid_sha256_hex(sha) && is_allowed_media_blob_ext(ext)).then_some((sha, ext))
 }
 
 pub(super) fn store_media_blob(
@@ -100,7 +116,7 @@ pub(super) fn store_media_blob(
     Ok(manifest)
 }
 
-fn manifest_blob_key(content: &str) -> Option<(String, String)> {
+pub(super) fn manifest_blob_key(content: &str) -> Option<(String, String)> {
     let m = ArtifactMediaManifest::parse(content)?;
     if m.source != ArtifactMediaSource::Blob {
         return None;
@@ -114,8 +130,11 @@ pub(super) fn collect_chat_blob_keys(
     chat_id: &str,
 ) -> AppResult<Vec<(String, String)>> {
     let contents: Vec<String> = connection.rows(
-        "SELECT DISTINCT content FROM artifact_versions
-         WHERE project_id = ?1 AND chat_id = ?2 AND content LIKE '%\"sageMedia\"%'",
+        "SELECT DISTINCT COALESCE(p.content, v.content)
+         FROM artifact_versions v
+         LEFT JOIN artifact_payloads p ON p.id = v.payload_id
+         WHERE v.project_id = ?1 AND v.chat_id = ?2
+           AND COALESCE(p.content, v.content) LIKE '%\"sageMedia\"%'",
         params![project_id, chat_id],
         |row| row.get(0),
     )?;
@@ -143,7 +162,10 @@ pub(super) fn prune_unreferenced_blobs(
         };
         let pattern = format!("%\"{sha256}\"%");
         let remaining: Vec<String> = connection.rows(
-            "SELECT content FROM artifact_versions WHERE content LIKE ?1",
+            "SELECT COALESCE(p.content, v.content)
+             FROM artifact_versions v
+             LEFT JOIN artifact_payloads p ON p.id = v.payload_id
+             WHERE COALESCE(p.content, v.content) LIKE ?1",
             params![pattern],
             |row| row.get(0),
         )?;
@@ -179,12 +201,35 @@ pub(super) fn read_media_blob(
     offset: u64,
     max_bytes: usize,
 ) -> AppResult<BlobReadChunk> {
+    let chunk = read_media_blob_range(files_root, in_memory, sha256, ext, offset, max_bytes)?;
+    Ok(BlobReadChunk {
+        bytes: chunk.bytes,
+        total_bytes: chunk.total_bytes,
+        mime: chunk.mime,
+        eof: chunk.eof,
+    })
+}
+
+pub(super) fn read_media_blob_range(
+    files_root: Option<&Path>,
+    in_memory: &Mutex<HashMap<String, Vec<u8>>>,
+    sha256: &str,
+    ext: &str,
+    offset: u64,
+    max_bytes: usize,
+) -> AppResult<BlobRangeChunk> {
+    if max_bytes == 0 {
+        return Err(AppError::InvalidRequest(
+            "malformed byte range: max_bytes must be greater than zero".into(),
+        ));
+    }
     let ext = validate_key(sha256, ext)?;
     let mime = mime_for_media_ext(&ext)
         .unwrap_or("application/octet-stream")
         .to_owned();
-    let cap = max_bytes.clamp(1, MAX_ARTIFACT_BLOB_CHUNK_BYTES);
+    let cap = max_bytes.min(MAX_ARTIFACT_BLOB_CHUNK_BYTES);
     let name = format!("{sha256}.{ext}");
+    let version_tag = sha256.to_owned();
     let Some(root) = files_root else {
         let map = in_memory
             .lock()
@@ -192,12 +237,20 @@ pub(super) fn read_media_blob(
         let all = map
             .get(&name)
             .ok_or_else(|| AppError::InvalidRequest("media blob not found".into()))?;
-        let start = usize::try_from(offset).unwrap_or(all.len()).min(all.len());
+        let total_bytes = all.len() as u64;
+        if offset > total_bytes {
+            return Err(AppError::InvalidRequest(
+                "malformed byte range: offset exceeds blob size".into(),
+            ));
+        }
+        let start = usize::try_from(offset).unwrap_or(all.len());
         let end = start.saturating_add(cap).min(all.len());
-        return Ok(BlobReadChunk {
+        return Ok(BlobRangeChunk {
             bytes: all[start..end].to_vec(),
-            total_bytes: all.len() as u64,
+            offset,
+            total_bytes,
             mime,
+            version_tag,
             eof: end >= all.len(),
         });
     };
@@ -210,10 +263,17 @@ pub(super) fn read_media_blob(
         cap,
         MAX_ARTIFACT_BLOB_BYTES as u64,
     )?;
-    Ok(BlobReadChunk {
+    if offset > total_bytes {
+        return Err(AppError::InvalidRequest(
+            "malformed byte range: offset exceeds blob size".into(),
+        ));
+    }
+    Ok(BlobRangeChunk {
         bytes,
+        offset,
         total_bytes,
         mime,
+        version_tag,
         eof,
     })
 }

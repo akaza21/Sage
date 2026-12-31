@@ -238,8 +238,10 @@ pub(super) fn read_artifact(
     }
     let content: String = connection
         .maybe(
-            "SELECT content FROM artifact_versions
-             WHERE project_id = ?1 AND chat_id = ?2 AND artifact_id = ?3 AND version = ?4",
+            "SELECT COALESCE(p.content, v.content)
+             FROM artifact_versions v
+             LEFT JOIN artifact_payloads p ON p.id = v.payload_id
+             WHERE v.project_id = ?1 AND v.chat_id = ?2 AND v.artifact_id = ?3 AND v.version = ?4",
             params![project_id, chat_id, artifact_id, requested_version],
             |row| row.get(0),
         )?

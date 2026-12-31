@@ -294,7 +294,7 @@ pub fn next_completion(
          AND ordinal >= (SELECT ordinal FROM turns WHERE id=?3)
          ORDER BY ordinal DESC LIMIT 1"
     };
-    let next: Option<String> = database.connection().maybe(
+    let next: Option<String> = database.read_connection().maybe(
         sql,
         params![
             attempt.owner.session_id.as_str(),
@@ -338,7 +338,7 @@ fn anchor_valid(connection: &Connection, attempt: &TitleAttempt) -> Result<bool,
 }
 
 pub fn valid(database: &Database, attempt: &TitleAttempt) -> Result<bool, StoreError> {
-    valid_in(&database.connection(), attempt)
+    valid_in(&database.read_connection(), attempt)
 }
 
 fn valid_in(connection: &Connection, attempt: &TitleAttempt) -> Result<bool, StoreError> {

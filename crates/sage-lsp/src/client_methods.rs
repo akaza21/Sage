@@ -6,7 +6,8 @@ use lsp_types::{
     DidOpenTextDocumentParams, DidSaveTextDocumentParams, DocumentSymbolParams,
     DocumentSymbolResponse, GotoDefinitionParams, GotoDefinitionResponse, Hover, HoverParams,
     Position, Range, TextDocumentContentChangeEvent, TextDocumentIdentifier, TextDocumentItem,
-    TextDocumentPositionParams, Uri, VersionedTextDocumentIdentifier,
+    TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind,
+    TextDocumentSyncSaveOptions, Uri, VersionedTextDocumentIdentifier,
 };
 
 use crate::client::{CancelHandle, LspClient};
@@ -15,6 +16,31 @@ use crate::error::Result;
 const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 
 impl LspClient {
+    /// Returns `(supports_did_save, save_include_text)` derived from `InitializeResult`.
+    pub fn save_options(&self) -> (bool, bool) {
+        match &self.capabilities().text_document_sync {
+            Some(TextDocumentSyncCapability::Options(opts)) => match &opts.save {
+                Some(TextDocumentSyncSaveOptions::Supported(supported)) => (*supported, false),
+                Some(TextDocumentSyncSaveOptions::SaveOptions(save)) => {
+                    (true, save.include_text.unwrap_or(false))
+                }
+                None => (false, false),
+            },
+            Some(TextDocumentSyncCapability::Kind(TextDocumentSyncKind::NONE)) | None => {
+                (false, false)
+            }
+            Some(TextDocumentSyncCapability::Kind(_)) => (true, false),
+        }
+    }
+
+    pub fn supports_did_save(&self) -> bool {
+        self.save_options().0
+    }
+
+    pub fn save_include_text(&self) -> bool {
+        self.save_options().1
+    }
+
     pub async fn did_open(
         &self,
         uri: Uri,

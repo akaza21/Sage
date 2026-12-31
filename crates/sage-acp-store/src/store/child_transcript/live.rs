@@ -1,23 +1,24 @@
-use std::collections::HashSet;
-
-use sage_core::encoded_len::encoded_len;
-
 use rusqlite::{Transaction, params};
-
-use crate::store::{
-    AdapterStoreOwner, ChildLiveItemCommand, StoreError, facts::owner_params, rows::Rows,
-    store_error::require,
-};
 use sage_acp_protocol::{
     codex_protocol::{
-        ChildItem, ChildTranscriptSnapshot, ChildTurn, MAX_ITEMS, MAX_SNAPSHOT_BYTES, MAX_TURNS,
+        ChildItem, MAX_ITEMS, MAX_TURNS, encoded_envelope_bytes, encoded_item_bytes,
+        encoded_turn_framing_bytes,
     },
-    intent::ExternalId,
-    lifecycle::TurnState,
+    lifecycle::ToolState,
 };
 
-use super::settled::{Observed, record_child_state, turn_state};
-use super::{ChildTranscriptScope, ChildTranscriptStoreError, write_snapshot_in};
+use super::ChildTranscriptScope;
+use super::binding::{SNAPSHOT_BUDGET, open_child_binding, store_error};
+use super::incremental::{
+    ChildMeta, has_item_anywhere, load_item, load_turn_skeleton, role_to_str, turn_info,
+};
+use super::incremental_write::{
+    bump_updated_at, ensure_normalized, mark_retention_limited, upsert_meta, upsert_stub_header,
+};
+use super::settled::{Observed, record_child_state};
+use crate::store::{AdapterStoreOwner, ChildLiveItemCommand, StoreError};
+
+pub use super::turn_status::persist_turn_status_in;
 
 /// A changed child snapshot advances the chat's child projection epoch (its
 /// newest live `updated_at`, see `child_projection_epoch`). It moves the
@@ -29,18 +30,24 @@ pub fn persist_live_item_in(
     owner: &AdapterStoreOwner,
     command: &ChildLiveItemCommand,
 ) -> Result<bool, StoreError> {
-    let (scope, recorded_turn, mut snapshot) =
-        open_child(transaction, owner, &command.child_thread_id)?;
-    // A turn that is the recorded one, or that the transcript holds, was
-    // recorded when it first arrived, so its later deltas leave the record
-    // alone. The recorded turn covers a transcript too full to hold it.
+    let (scope, recorded_turn) = open_child_binding(transaction, owner, &command.child_thread_id)?;
+    let meta_opt = ensure_normalized(transaction, &scope).map_err(store_error)?;
     let turn = command.child_turn_id.as_str();
-    if recorded_turn.as_deref() != Some(turn) && !snapshot.turns.iter().any(|held| held.id == turn)
-    {
+    let existing_turn = match meta_opt {
+        Some(_) => turn_info(transaction, &scope.child_thread_id, turn).map_err(store_error)?,
+        None => None,
+    };
+    if recorded_turn.as_deref() != Some(turn) && existing_turn.is_none() {
+        let skeleton = load_turn_skeleton(
+            transaction,
+            &scope,
+            meta_opt.is_some_and(|meta| meta.retention_limited),
+        )
+        .map_err(store_error)?;
         record_child_state(
             transaction,
             &scope,
-            &snapshot,
+            &skeleton,
             Observed {
                 turn,
                 state: "running",
@@ -49,13 +56,12 @@ pub fn persist_live_item_in(
             command.now_millis,
         )?;
     }
-    let mut candidate = snapshot.clone();
-    if snapshot.retention_limited
-        && !snapshot.turns.iter().any(|turn| {
-            turn.items
-                .iter()
-                .any(|item| item.id == command.item_id.as_str())
-        })
+    if meta_opt.is_some_and(|meta| meta.retention_limited)
+        && !has_item_anywhere(
+            transaction,
+            &scope.child_thread_id,
+            command.item_id.as_str(),
+        )?
     {
         transaction.execute(
             "UPDATE acp_child_thread_transcripts SET updated_at=MAX(updated_at,?2)
@@ -64,239 +70,183 @@ pub fn persist_live_item_in(
         )?;
         return Ok(false);
     }
-    match apply_live_item(&mut candidate, command) {
-        Ok(true) => {
-            write_snapshot_in(transaction, &scope, &candidate, command.now_millis, true)
-                .map_err(store_error)?;
-            Ok(true)
-        }
-        Ok(false) => Ok(false),
-        Err(StoreError::Capacity { .. }) if !snapshot.retention_limited => {
-            snapshot.retention_limited = true;
-            write_snapshot_in(transaction, &scope, &snapshot, command.now_millis, true)
-                .map_err(store_error)?;
-            Ok(true)
-        }
-        Err(StoreError::Capacity { .. }) => Ok(false),
-        Err(error) => Err(error),
-    }
+    apply_live_item_incremental(transaction, &scope, meta_opt, existing_turn, command)
 }
 
-/// The child bound to `owner`, the turn its state was recorded from, and its
-/// stored transcript, empty when nothing arrived yet.
-fn open_child(
+fn apply_live_item_incremental(
     transaction: &Transaction<'_>,
-    owner: &AdapterStoreOwner,
-    child: &ExternalId,
-) -> Result<
-    (
-        ChildTranscriptScope,
-        Option<String>,
-        ChildTranscriptSnapshot,
-    ),
-    StoreError,
-> {
-    let (item_id, recorded_turn): (String, Option<String>) = transaction
-        .maybe(
-            "SELECT b.item_id,s.turn_id FROM acp_child_thread_bindings b
-             JOIN acp_child_thread_owners o ON o.native_child_thread_id=b.native_child_thread_id
-             LEFT JOIN acp_child_thread_states s ON s.native_child_thread_id=b.native_child_thread_id
-             WHERE b.native_child_thread_id=?1 AND b.project_id=?2 AND b.chat_id=?3
-               AND b.session_id=?4 AND b.runtime_epoch=?5
-               AND o.project_id=b.project_id AND o.chat_id=b.chat_id
-               AND o.session_id=b.session_id AND o.runtime_epoch=b.runtime_epoch
-               AND o.parent_thread_id=?6 AND length(o.source) > 0",
-            owner_params![[child.as_str()], owner.owner, owner.external_session_id.as_str()],
-        )?
-        .ok_or(StoreError::Conflict("childTranscriptOwner"))?;
-    let scope = ChildTranscriptScope {
-        owner: owner.owner.clone(),
-        item_id,
-        child_thread_id: child.as_str().to_owned(),
-        parent_thread_id: owner.external_session_id.as_str().to_owned(),
-    };
-    let snapshot = super::load_snapshot_in(transaction, &scope)
-        .map_err(store_error)?
-        .unwrap_or_else(|| ChildTranscriptSnapshot {
-            child_thread_id: scope.child_thread_id.clone(),
-            parent_thread_id: scope.parent_thread_id.clone(),
-            turns: Vec::new(),
-            retention_limited: false,
-        });
-    Ok((scope, recorded_turn, snapshot))
-}
-
-fn apply_live_item(
-    snapshot: &mut ChildTranscriptSnapshot,
+    scope: &ChildTranscriptScope,
+    meta_opt: Option<ChildMeta>,
+    existing_turn: Option<(i64, String, usize)>,
     command: &ChildLiveItemCommand,
 ) -> Result<bool, StoreError> {
-    let turn_id = command.child_turn_id.as_str();
-    let total_items = snapshot
-        .turns
-        .iter()
-        .map(|turn| turn.items.len())
-        .sum::<usize>();
-    let next_sequence = snapshot
-        .turns
-        .iter()
-        .flat_map(|turn| &turn.items)
-        .filter_map(|item| item.observed_sequence)
-        .max()
-        .unwrap_or(0)
-        .saturating_add(1);
-    let position = snapshot.turns.iter().position(|turn| turn.id == turn_id);
-    let index = position.unwrap_or(snapshot.turns.len());
-    if index == MAX_TURNS {
-        return Err(capacity());
+    let turn = command.child_turn_id.as_str();
+    let item_id = command.item_id.as_str();
+    let existing_item = if existing_turn.is_some() {
+        load_item(transaction, &scope.child_thread_id, turn, item_id).map_err(store_error)?
+    } else {
+        None
+    };
+
+    let base_meta = match meta_opt {
+        Some(meta) => meta,
+        None => ChildMeta {
+            retention_limited: false,
+            turn_count: 0,
+            item_count: 0,
+            next_sequence: 1,
+            logical_bytes: encoded_envelope_bytes(
+                &scope.child_thread_id,
+                &scope.parent_thread_id,
+                false,
+            )
+            .map_err(|_| StoreError::Corrupt("childTranscript"))?,
+        },
+    };
+
+    if let Some((held, old_bytes)) = existing_item {
+        let settled = held.lifecycle.is_terminal() && !command.lifecycle.is_terminal();
+        let next = ChildItem {
+            id: item_id.to_owned(),
+            role: command.role.or(held.role),
+            observed_sequence: held.observed_sequence.or(Some(base_meta.next_sequence)),
+            lifecycle: command.lifecycle,
+            tool_state: command.tool_state,
+            payload: command.payload.clone(),
+        };
+        if settled || held == next {
+            return Ok(false);
+        }
+        let new_bytes =
+            encoded_item_bytes(&next).map_err(|_| StoreError::Corrupt("childTranscript"))?;
+        let new_logical =
+            (base_meta.logical_bytes as isize) + (new_bytes as isize) - (old_bytes as isize);
+        if new_logical < 0 || new_logical as usize > SNAPSHOT_BUDGET {
+            return mark_retention_limited(transaction, scope, meta_opt, command.now_millis)
+                .map_err(store_error);
+        }
+        let payload_json = serde_json::to_string(&next.payload)
+            .map_err(|_| StoreError::Corrupt("childTranscript"))?;
+        transaction
+            .prepare_cached(
+                "UPDATE acp_child_thread_items
+                 SET role=?4, observed_sequence=?5, lifecycle=?6, tool_state=?7,
+                     payload_json=?8, encoded_bytes=?9
+                 WHERE native_child_thread_id=?1 AND turn_id=?2 AND item_id=?3",
+            )?
+            .execute(params![
+                scope.child_thread_id,
+                turn,
+                item_id,
+                role_to_str(next.role),
+                next.observed_sequence.map(|v| v as i64),
+                next.lifecycle.as_str(),
+                next.tool_state.map(ToolState::as_str),
+                payload_json,
+                new_bytes as i64,
+            ])?;
+        let mut updated_meta = base_meta;
+        updated_meta.logical_bytes = new_logical as usize;
+        if held.observed_sequence.is_none() {
+            updated_meta.next_sequence = updated_meta.next_sequence.saturating_add(1);
+        }
+        if updated_meta.logical_bytes != base_meta.logical_bytes
+            || updated_meta.next_sequence != base_meta.next_sequence
+        {
+            upsert_meta(transaction, &scope.child_thread_id, updated_meta)?;
+        }
+        bump_updated_at(transaction, scope, command.now_millis).map_err(store_error)?;
+        return Ok(true);
     }
-    if position.is_none() {
-        snapshot.turns.push(ChildTurn {
-            id: turn_id.to_owned(),
-            status: "inProgress".into(),
-            items: Vec::new(),
-        });
+
+    let is_new_turn = existing_turn.is_none();
+    if (is_new_turn && base_meta.turn_count >= MAX_TURNS) || base_meta.item_count >= MAX_ITEMS {
+        return mark_retention_limited(transaction, scope, meta_opt, command.now_millis)
+            .map_err(store_error);
     }
-    let turn = &mut snapshot.turns[index];
-    let held = turn
-        .items
-        .iter_mut()
-        .find(|item| item.id == command.item_id.as_str());
-    let mut next = ChildItem {
-        id: command.item_id.as_str().to_owned(),
+    let next = ChildItem {
+        id: item_id.to_owned(),
         role: command.role,
-        observed_sequence: held
-            .as_ref()
-            .and_then(|item| item.observed_sequence)
-            .or(Some(next_sequence)),
+        observed_sequence: Some(base_meta.next_sequence),
         lifecycle: command.lifecycle,
         tool_state: command.tool_state,
         payload: command.payload.clone(),
     };
-    let changed = match held {
-        Some(item) => {
-            let settled = item.lifecycle.is_terminal() && !next.lifecycle.is_terminal();
-            let changed = !settled && *item != next;
-            if changed {
-                next.role = next.role.or(item.role);
-                *item = next;
-            }
-            changed
-        }
-        None if total_items == MAX_ITEMS => return Err(capacity()),
-        None => {
-            turn.items.push(next);
-            true
-        }
-    };
-    validate_bounds(snapshot).map_err(store_error)?;
-    Ok(changed)
-}
-
-pub fn persist_turn_status_in(
-    transaction: &Transaction<'_>,
-    owner: &AdapterStoreOwner,
-    child_thread_id: &ExternalId,
-    child_turn_id: &ExternalId,
-    status: TurnState,
-    now_millis: i64,
-) -> Result<bool, StoreError> {
-    let (status, is_running) = match status {
-        TurnState::Running => ("inProgress", true),
-        TurnState::Completed => ("completed", false),
-        TurnState::Interrupted | TurnState::Cancelled => ("interrupted", false),
-        TurnState::Failed => ("failed", false),
-        _ => {
-            return Err(StoreError::Conflict("childTurnStatus"));
-        }
-    };
-    let (scope, _, mut snapshot) = open_child(transaction, owner, child_thread_id)?;
-    record_child_state(
-        transaction,
-        &scope,
-        &snapshot,
-        Observed {
-            turn: child_turn_id.as_str(),
-            state: turn_state(status),
-            ended_at: (!is_running).then_some(now_millis),
-        },
-        now_millis,
-    )?;
-    let retained = snapshot.clone();
-    let position = snapshot
-        .turns
-        .iter()
-        .position(|turn| turn.id == child_turn_id.as_str());
-    if let Some(index) = position {
-        let turn = &mut snapshot.turns[index];
-        if turn.status == status || (is_running && turn.status != "inProgress") {
-            return Ok(false);
-        }
-        require(turn.status == "inProgress", "childTurnStatus")?;
-        turn.status = status.into();
+    let new_item_bytes =
+        encoded_item_bytes(&next).map_err(|_| StoreError::Corrupt("childTranscript"))?;
+    let turn_delta = if is_new_turn {
+        encoded_turn_framing_bytes(turn, "inProgress")
+            .map_err(|_| StoreError::Corrupt("childTranscript"))?
+            + usize::from(base_meta.turn_count > 0)
     } else {
-        if snapshot.retention_limited {
-            return Ok(false);
-        }
-        if snapshot.turns.len() == MAX_TURNS {
-            snapshot.retention_limited = true;
-            write_snapshot_in(transaction, &scope, &snapshot, now_millis, true)
-                .map_err(store_error)?;
-            return Ok(true);
-        }
-        snapshot.turns.push(ChildTurn {
-            id: child_turn_id.as_str().to_owned(),
-            status: status.into(),
-            items: Vec::new(),
-        });
+        0
+    };
+    let turn_item_count = existing_turn.as_ref().map_or(0, |(_, _, count)| *count);
+    let item_delta = new_item_bytes + usize::from(turn_item_count > 0);
+    let new_logical = base_meta
+        .logical_bytes
+        .saturating_add(turn_delta)
+        .saturating_add(item_delta);
+    if new_logical > SNAPSHOT_BUDGET {
+        return mark_retention_limited(transaction, scope, meta_opt, command.now_millis)
+            .map_err(store_error);
     }
-    match write_snapshot_in(transaction, &scope, &snapshot, now_millis, true) {
-        Ok(()) => Ok(true),
-        Err(ChildTranscriptStoreError::Capacity) if !retained.retention_limited => {
-            let mut limited = retained;
-            limited.retention_limited = true;
-            write_snapshot_in(transaction, &scope, &limited, now_millis, true)
-                .map_err(store_error)?;
-            Ok(true)
-        }
-        Err(ChildTranscriptStoreError::Capacity) => Ok(false),
-        Err(error) => Err(store_error(error)),
-    }
-}
 
-/// A transcript within its bounds that names each turn once, so it has one
-/// order.
-pub(super) fn validate_bounds(
-    snapshot: &ChildTranscriptSnapshot,
-) -> Result<(), ChildTranscriptStoreError> {
-    let mut ids = HashSet::with_capacity(snapshot.turns.len());
-    if !snapshot
-        .turns
-        .iter()
-        .all(|turn| ids.insert(turn.id.as_str()))
-    {
-        return Err(ChildTranscriptStoreError::Corrupt);
+    if meta_opt.is_none() {
+        upsert_stub_header(transaction, scope, false, command.now_millis, true)
+            .map_err(store_error)?;
     }
-    let items: usize = snapshot.turns.iter().map(|turn| turn.items.len()).sum();
-    let bytes = encoded_len(snapshot).map_err(|_| ChildTranscriptStoreError::Corrupt)?;
-    if snapshot.turns.len() > MAX_TURNS || items > MAX_ITEMS || bytes > MAX_SNAPSHOT_BYTES - 64 {
-        return Err(ChildTranscriptStoreError::Capacity);
+    if is_new_turn {
+        transaction
+            .prepare_cached(
+                "INSERT INTO acp_child_thread_turns
+                 (native_child_thread_id, turn_ordinal, turn_id, status, item_count)
+                 VALUES (?1, ?2, ?3, 'inProgress', 1)",
+            )?
+            .execute(params![
+                scope.child_thread_id,
+                base_meta.turn_count as i64,
+                turn
+            ])?;
+    } else {
+        transaction
+            .prepare_cached(
+                "UPDATE acp_child_thread_turns SET item_count = item_count + 1
+                 WHERE native_child_thread_id=?1 AND turn_id=?2",
+            )?
+            .execute(params![scope.child_thread_id, turn])?;
     }
-    Ok(())
-}
-
-fn capacity() -> StoreError {
-    StoreError::Capacity {
-        resource: "childTranscript",
-        limit: MAX_SNAPSHOT_BYTES as u64,
+    let payload_json =
+        serde_json::to_string(&next.payload).map_err(|_| StoreError::Corrupt("childTranscript"))?;
+    transaction
+        .prepare_cached(
+            "INSERT INTO acp_child_thread_items
+             (native_child_thread_id, turn_id, item_id, item_ordinal, role,
+              observed_sequence, lifecycle, tool_state, payload_json, encoded_bytes)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        )?
+        .execute(params![
+            scope.child_thread_id,
+            turn,
+            item_id,
+            turn_item_count as i64,
+            role_to_str(next.role),
+            next.observed_sequence.map(|v| v as i64),
+            next.lifecycle.as_str(),
+            next.tool_state.map(ToolState::as_str),
+            payload_json,
+            new_item_bytes as i64,
+        ])?;
+    let updated_meta = ChildMeta {
+        retention_limited: base_meta.retention_limited,
+        turn_count: base_meta.turn_count + usize::from(is_new_turn),
+        item_count: base_meta.item_count + 1,
+        next_sequence: base_meta.next_sequence.saturating_add(1),
+        logical_bytes: new_logical,
+    };
+    upsert_meta(transaction, &scope.child_thread_id, updated_meta)?;
+    if meta_opt.is_some() {
+        bump_updated_at(transaction, scope, command.now_millis).map_err(store_error)?;
     }
-}
-
-fn store_error(error: ChildTranscriptStoreError) -> StoreError {
-    match error {
-        ChildTranscriptStoreError::Stale => StoreError::Conflict("childTranscriptOwner"),
-        ChildTranscriptStoreError::Storage(error) => StoreError::Database(error),
-        ChildTranscriptStoreError::Corrupt => StoreError::Corrupt("childTranscript"),
-        ChildTranscriptStoreError::Capacity => capacity(),
-        ChildTranscriptStoreError::Projection(error) => error,
-    }
+    Ok(true)
 }

@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use lsp_types::Diagnostic;
 
-use crate::catalog::{LspPaths, ServerId, resolve_binary, spec_for};
+use crate::catalog::{ServerId, spec_for};
+use crate::catalog_paths::{LspPaths, resolve_binary};
 use crate::diagnostics::{DiagnosticSource, DiagnosticsStore};
 use crate::error::{LspError, Result};
 pub use crate::lint_parsers::{

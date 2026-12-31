@@ -1,29 +1,44 @@
+#[cfg(any(test, feature = "store-sql", feature = "test-support"))]
+use std::time::Instant;
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
-use rusqlite::{Connection, Transaction};
-use sage_core::error::{AppError, AppResult};
+use rusqlite::Connection;
+#[cfg(any(test, feature = "store-sql", feature = "test-support"))]
+use rusqlite::Transaction;
+#[cfg(any(test, feature = "store-sql", feature = "test-support"))]
+use sage_core::error::AppError;
+use sage_core::error::AppResult;
+#[cfg(any(test, feature = "store-sql", feature = "test-support"))]
 use sage_core::sync::lock;
 
+#[cfg(any(test, feature = "store-sql", feature = "test-support"))]
+use crate::database_guards::ReadConnectionInner;
+#[cfg(any(test, feature = "store-sql", feature = "test-support"))]
+pub use crate::database_guards::{ReadConnection, SearchReaderGuard, WriteConnection};
+pub use crate::database_lifecycle::ShutdownCheckpointReport;
+use crate::database_lifecycle::{self, ShutdownContext};
+#[cfg(any(test, feature = "store-sql", feature = "test-support"))]
+use crate::error::SqliteResultExt;
 pub use crate::read_pool::PathAnchor;
 #[cfg(any(test, feature = "store-sql", feature = "test-support"))]
 pub use crate::read_pool::READ_POOL_ACQUIRE_TIMEOUT;
 #[cfg(any(test, feature = "store-sql", feature = "test-support"))]
 use crate::read_pool::READ_POOL_SIZE;
 use crate::read_pool::ReadPool;
-
-#[cfg(any(test, feature = "store-sql", feature = "test-support"))]
-use crate::database_guards::ReadConnectionInner;
-#[cfg(any(test, feature = "store-sql", feature = "test-support"))]
-pub use crate::database_guards::{ReadConnection, SearchReaderGuard, WriteConnection};
 use crate::{
-    error::SqliteResultExt,
-    physical_storage::{PhysicalStorage, StorageLimits},
-    query::Query,
+    metrics::{DbMetrics, DbMetricsSnapshot},
+    physical_storage::{PhysicalDbSnapshot, PhysicalStorage, StorageLimits},
 };
+
+/// Default bounded wait for active pooled readers to finish before final WAL truncate.
+pub const DEFAULT_SHUTDOWN_READER_DRAIN_TIMEOUT: Duration = Duration::from_millis(250);
 
 /// How `Database::open` sets up the connections it hands out.
 #[derive(Debug, Clone, Copy)]
@@ -44,6 +59,10 @@ pub struct Database {
     provider_usage: Arc<crate::provider_usage::ProviderUsageStore>,
     artifacts: Arc<crate::artifacts::ArtifactStore>,
     chat_search_index: Arc<crate::chat_search_index::ChatSearchIndex>,
+    write_generation: Arc<AtomicU64>,
+    items_change_epoch: Arc<AtomicU64>,
+    metrics: Arc<DbMetrics>,
+    last_shutdown: Arc<Mutex<Option<(u64, ShutdownCheckpointReport)>>>,
 }
 
 impl Database {
@@ -124,6 +143,10 @@ impl Database {
             provider_usage,
             artifacts,
             chat_search_index,
+            write_generation: Arc::new(AtomicU64::new(0)),
+            items_change_epoch: Arc::new(AtomicU64::new(0)),
+            metrics: Arc::new(DbMetrics::default()),
+            last_shutdown: Arc::new(Mutex::new(None)),
         })
     }
 
@@ -162,107 +185,184 @@ impl Database {
             })
     }
 
-    /// Closes all pooled read-only connections and checkpoints/truncates the WAL
-    /// before switching to DELETE mode so clean app exit leaves no `sage.db-wal`.
+    /// Monotonic counter incremented on every committed mutation through `Database::change`
+    /// or mutating `WriteConnection` drop (used by remote Bootstrap fast-path validation).
+    pub fn write_generation(&self) -> u64 {
+        self.write_generation.load(Ordering::Acquire)
+    }
+
+    /// Explicitly advances `write_generation` for callers mutating via raw handles.
+    pub fn bump_write_generation(&self) -> u64 {
+        self.write_generation.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    /// Monotonic counter bumped when chat-searchable item rows change.
+    pub fn items_change_epoch(&self) -> u64 {
+        self.items_change_epoch.load(Ordering::Acquire)
+    }
+
+    pub fn bump_items_change_epoch(&self) -> u64 {
+        self.items_change_epoch.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    pub fn metrics(&self) -> &DbMetrics {
+        &self.metrics
+    }
+
+    pub fn metrics_snapshot(&self) -> DbMetricsSnapshot {
+        self.metrics.snapshot()
+    }
+
+    /// Returns a read-only physical page, freelist, and file-size snapshot without
+    /// acquiring the writer mutex when a pooled reader is available.
+    pub fn physical_snapshot(&self) -> AppResult<PhysicalDbSnapshot> {
+        database_lifecycle::with_read_only_connection(
+            &self.connection,
+            self.read_pool.as_deref(),
+            &self.physical_storage,
+            self.live_path_anchor.as_ref(),
+            |conn| self.physical_storage.snapshot(conn),
+        )
+    }
+
+    /// Drains pooled read-only connections and checkpoints/truncates the WAL on
+    /// `sage.db` and all sidecar databases before switching to DELETE mode.
     pub fn checkpoint_and_close(&self) -> AppResult<()> {
-        if let Some(pool) = &self.read_pool {
-            pool.close();
-        }
-        if let Some(reader) = &self.search_reader {
-            let mut guard = lock(reader);
-            guard.take();
-        }
-        if self.physical_storage.path().is_some() {
-            self.chat_search_index.checkpoint_and_close();
-            let connection = self.lock_connection();
-            let _: (i64, i64, i64) =
-                connection.one("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.try_into())?;
-            // Switching journal_mode to DELETE removes `-wal` and `-shm`
-            // immediately while the writer handle is still open. Next launch
-            // re-enables WAL in `Database::open`.
-            let _ = connection.pragma_update(None, "journal_mode", "DELETE");
-        }
+        self.checkpoint_and_close_within(DEFAULT_SHUTDOWN_READER_DRAIN_TIMEOUT)?;
         Ok(())
     }
 
+    /// Coalesced shutdown checkpoint helper with an explicit bounded reader-drain
+    /// timeout, returning per-database busy/frame telemetry.
+    pub fn checkpoint_and_close_within(
+        &self,
+        reader_drain_timeout: Duration,
+    ) -> AppResult<ShutdownCheckpointReport> {
+        database_lifecycle::checkpoint_and_close_within(
+            ShutdownContext {
+                connection: &self.connection,
+                read_pool: self.read_pool.as_deref(),
+                search_reader: self.search_reader.as_deref(),
+                physical_storage: &self.physical_storage,
+                provider_usage: &self.provider_usage,
+                artifacts: &self.artifacts,
+                chat_search_index: &self.chat_search_index,
+                write_generation: &self.write_generation,
+                metrics: &self.metrics,
+                last_shutdown: &self.last_shutdown,
+            },
+            reader_drain_timeout,
+        )
+    }
+
+    /// Backfills `provider-usage.db` from `sage.db` without holding a long-lived
+    /// read transaction open across writes (preventing WAL checkpoint pinning).
     pub fn backfill_provider_usage(&self, now_ms: i64) {
-        let Ok(pinned) = self.open_pinned_connection() else {
+        if self.provider_usage.has_recorded_spend().unwrap_or(true) {
+            return;
+        }
+        let Ok(collected) = database_lifecycle::with_read_only_connection(
+            &self.connection,
+            self.read_pool.as_deref(),
+            &self.physical_storage,
+            self.live_path_anchor.as_ref(),
+            |conn| {
+                crate::provider_usage::ProviderUsageStore::collect_backfill_inputs_from(
+                    conn, now_ms,
+                )
+            },
+        ) else {
             return;
         };
-        let guard;
-        let conn = match &pinned {
-            Some(reader) => reader,
-            None => {
-                guard = self.lock_connection();
-                &*guard
-            }
-        };
-        let _ = self
-            .provider_usage
-            .backfill_from_sage_connection(conn, now_ms);
-    }
-
-    fn open_pinned_connection(&self) -> AppResult<Option<Connection>> {
-        let Some(path) = self.physical_storage.path() else {
-            return Ok(None);
-        };
-        self.live_path_anchor.verify_path(path)?;
-        let reader = Connection::open_with_flags(
-            path,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )
-        .db()?;
-        self.live_path_anchor.verify_path(path)?;
-        reader.script("BEGIN; SELECT count(*) FROM sqlite_schema;")?;
-        Ok(Some(reader))
-    }
-
-    fn lock_connection(&self) -> std::sync::MutexGuard<'_, Connection> {
-        lock(&self.connection)
+        if !collected.is_empty() {
+            let _ = self.provider_usage.apply_backfill_inputs(&collected);
+        }
     }
 }
 
 #[cfg(any(test, feature = "store-sql", feature = "test-support"))]
 impl Database {
+    fn lock_connection(&self) -> std::sync::MutexGuard<'_, Connection> {
+        lock(&self.connection)
+    }
+
     pub fn connection(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.lock_connection()
     }
 
     pub fn read_connection(&self) -> ReadConnection<'_> {
+        let start = Instant::now();
         if let Some(pool) = self.read_pool.as_deref()
             && let Ok(Some(connection)) = pool.acquire_within(READ_POOL_ACQUIRE_TIMEOUT)
         {
-            return ReadConnection(ReadConnectionInner::Pooled {
-                pool,
-                connection: Some(connection),
-            });
+            self.metrics.record_read_acquire(start.elapsed(), false);
+            return ReadConnection {
+                inner: ReadConnectionInner::Pooled {
+                    pool,
+                    connection: Some(connection),
+                },
+                metrics: &self.metrics,
+                acquired_at: Instant::now(),
+            };
         }
-        ReadConnection(ReadConnectionInner::Fallback(self.lock_connection()))
+        let guard = self.lock_connection();
+        self.metrics.record_read_acquire(start.elapsed(), true);
+        ReadConnection {
+            inner: ReadConnectionInner::Fallback(guard),
+            metrics: &self.metrics,
+            acquired_at: Instant::now(),
+        }
     }
 
     /// Acquires a pooled read-only connection within `timeout`, returning a clean
     /// `ResourceLimit` busy error instead of waiting indefinitely when the pool is saturated.
     pub fn read_connection_timeout(&self, timeout: Duration) -> AppResult<ReadConnection<'_>> {
-        if let Some(pool) = self.read_pool.as_deref()
-            && let Some(connection) = pool.acquire_within(timeout)?
-        {
-            return Ok(ReadConnection(ReadConnectionInner::Pooled {
-                pool,
-                connection: Some(connection),
-            }));
+        let start = Instant::now();
+        if let Some(pool) = self.read_pool.as_deref() {
+            match pool.acquire_within(timeout) {
+                Ok(Some(connection)) => {
+                    self.metrics.record_read_acquire(start.elapsed(), false);
+                    return Ok(ReadConnection {
+                        inner: ReadConnectionInner::Pooled {
+                            pool,
+                            connection: Some(connection),
+                        },
+                        metrics: &self.metrics,
+                        acquired_at: Instant::now(),
+                    });
+                }
+                Ok(None) => {}
+                Err(err) => {
+                    self.metrics.record_read_timeout(start.elapsed());
+                    return Err(err);
+                }
+            }
         }
-        Ok(ReadConnection(ReadConnectionInner::Fallback(
-            self.lock_connection(),
-        )))
+        let guard = self.lock_connection();
+        self.metrics.record_read_acquire(start.elapsed(), true);
+        Ok(ReadConnection {
+            inner: ReadConnectionInner::Fallback(guard),
+            metrics: &self.metrics,
+            acquired_at: Instant::now(),
+        })
     }
 
     pub fn try_pooled_read_connection(&self) -> Option<ReadConnection<'_>> {
         let pool = self.read_pool.as_deref()?;
         let connection = pool.try_acquire()?;
-        Some(ReadConnection(ReadConnectionInner::Pooled {
-            pool,
-            connection: Some(connection),
-        }))
+        self.metrics.record_read_acquire(Duration::ZERO, false);
+        Some(ReadConnection {
+            inner: ReadConnectionInner::Pooled {
+                pool,
+                connection: Some(connection),
+            },
+            metrics: &self.metrics,
+            acquired_at: Instant::now(),
+        })
+    }
+
+    pub fn checked_out_read_connections(&self) -> usize {
+        self.read_pool.as_deref().map_or(0, ReadPool::checked_out)
     }
 
     pub fn chat_search_reader(&self) -> Option<SearchReaderGuard<'_>> {
@@ -273,11 +373,20 @@ impl Database {
     }
 
     pub fn write_connection(&self) -> AppResult<WriteConnection<'_>> {
+        let lock_start = Instant::now();
         let connection = self.lock_connection();
-        self.physical_storage.admit_write(&connection)?;
+        self.metrics.record_write_acquire(lock_start.elapsed());
+        self.physical_storage
+            .admit_write(&connection, &self.metrics)?;
+        let start_total_changes = connection.total_changes();
         Ok(WriteConnection {
             connection,
             physical_storage: &self.physical_storage,
+            metrics: &self.metrics,
+            write_generation: &self.write_generation,
+            acquired_at: Instant::now(),
+            start_total_changes,
+            generation_bumped: false,
         })
     }
 
@@ -286,9 +395,17 @@ impl Database {
         change: impl FnOnce(&Transaction<'_>) -> Result<T, E>,
     ) -> Result<T, E> {
         let mut connection = self.write_connection()?;
+        // `Database::change` owns generation advancement so a rolled-back
+        // transaction does not spuriously bump `write_generation` on guard drop.
+        connection.mark_generation_bumped();
+        let exec_start = Instant::now();
         let transaction = connection.transaction().db()?;
         let changed = change(&transaction)?;
+        self.metrics.record_sql_exec(exec_start.elapsed());
+        let commit_start = Instant::now();
         transaction.commit().db()?;
+        self.metrics.record_commit(commit_start.elapsed());
+        self.write_generation.fetch_add(1, Ordering::AcqRel);
         Ok(changed)
     }
 }
