@@ -1,7 +1,9 @@
+mod browser_pane;
+
 use std::fs;
 use std::time::{Duration, Instant};
 
-use crate::browser_pane::*;
+use browser_pane::*;
 use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, px, size};
 use gpui_component::Root;
 use sage_domain::chat::WorkbenchWindowMode;

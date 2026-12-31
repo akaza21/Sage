@@ -16,7 +16,8 @@ use sage_gpui::{
 };
 use sage_workbench_store::{EditorValue, ProjectRegistryStore as _, SettingsStore};
 
-use crate::editor_steps::{click, settle, wait_until};
+mod editor_steps;
+use editor_steps::{click, settle, wait_until};
 
 static SERIAL: Mutex<()> = Mutex::new(());
 type St = Entity<WorkbenchState>;
