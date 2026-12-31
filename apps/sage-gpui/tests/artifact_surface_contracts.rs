@@ -1464,8 +1464,7 @@ fn markdown_toc_scrolls_and_code_line_comments_persist_in_artifacts_db(cx: &mut 
     vcx.simulate_event(ScrollEvent {
         position: toc_box.center(),
         delta: ScrollDelta::Pixels(point(px(0.), px(-2400.))),
-        modifiers: Modifiers::none(),
-        touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
     });
     settle(vcx);
     let item_last = vcx.debug_bounds("rp-art-toc-item-30").unwrap();
