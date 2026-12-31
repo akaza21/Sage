@@ -81,7 +81,7 @@ pub(super) struct PendingHtmlExport {
     pub content: String,
 }
 
-pub fn visible_staged_prompt(raw: &str) -> (String, Vec<String>) {
+pub(super) fn visible_staged_prompt(raw: &str) -> (String, Vec<String>) {
     let mut lines: Vec<String> = Vec::new();
     let mut used_chars = 0usize;
     let mut prev_empty = true;
