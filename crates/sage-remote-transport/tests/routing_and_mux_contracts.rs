@@ -227,10 +227,7 @@ impl TransportConnector for DuplexConnector {
                             if hold_rpc {
                                 held.push(req_id);
                             } else {
-                                let resp = WireFrame::RpcResponse {
-                                    req_id,
-                                    result: Ok(HostResponse::Ack),
-                                };
+                                let resp = WireFrame::rpc_response(req_id, Ok(HostResponse::Ack));
                                 let _ = write_ssh_wire_frame(&mut sw, &resp, true).await;
                             }
                         }
@@ -664,10 +661,7 @@ impl TransportConnector for MultiModeConnector {
                             };
                             let _ = write_ssh_wire_frame(
                                 &mut sw,
-                                &WireFrame::RpcResponse {
-                                    req_id,
-                                    result: resp,
-                                },
+                                &WireFrame::rpc_response(req_id, resp),
                                 true,
                             )
                             .await;
@@ -905,10 +899,10 @@ fn slow_mid_frame_pause_survives_heartbeat_tick_and_tailscale_null_fields_parse(
                     let _ = write_ssh_wire_frame(&mut sw, &ack, true).await;
                     while let Ok(Some(frame)) = read_ssh_wire_frame(&mut sr, &mut asm).await {
                         if let WireFrame::RpcRequest { req_id, .. } = frame {
-                            let bytes = encode_length_prefixed(&WireFrame::RpcResponse {
+                            let bytes = encode_length_prefixed(&WireFrame::rpc_response(
                                 req_id,
-                                result: Ok(HostResponse::Ack),
-                            })
+                                Ok(HostResponse::Ack),
+                            ))
                             .unwrap();
                             let mid = bytes.len() / 2;
                             let _ = sw.write_all(&bytes[..mid]).await;

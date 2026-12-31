@@ -119,6 +119,7 @@ impl Daemon {
                 client_capabilities: ClientCapabilities {
                     frame_parts_48k: true,
                     browser_mcp: false,
+                    ..ClientCapabilities::default()
                 },
                 last_event_log_id: None,
                 last_event_seq: 0,
@@ -151,15 +152,11 @@ impl Daemon {
     async fn call(&mut self, payload: HostRequest) -> Result<HostResponse, ControlError> {
         self.last_req_id += 1;
         let asked = self.last_req_id;
-        let request = WireFrame::RpcRequest {
-            req_id: asked,
-            lane: RpcLane::Control,
-            payload,
-        };
+        let request = WireFrame::rpc_request(asked, RpcLane::Control, payload);
         write_wire_frame(&mut self.stream, &request, true).await?;
         loop {
             match self.next_frame().await? {
-                WireFrame::RpcResponse { req_id, result } if req_id == asked => {
+                WireFrame::RpcResponse { req_id, result, .. } if req_id == asked => {
                     return Ok(result?);
                 }
                 WireFrame::Ping { nonce } => {

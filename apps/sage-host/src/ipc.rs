@@ -1,16 +1,13 @@
 //! Local IPC listener/client (0600 Unix socket or Windows current-user named pipe)
 //! and length-prefixed `WireFrame` framing with 48 KiB multipart support.
 
+use std::io::IoSlice;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
-use sage_host_protocol::codec::{
-    CodecError, FramePartAssembler, decode_frame_bytes, decode_length_prefixed_header,
-    encode_frame, split_frame_parts, validate_frame_len,
-};
-use sage_host_protocol::frame::{MAX_UPLOAD_FRAME_BYTES, SOCKET_FRAME_PART_BYTES, WireFrame};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
+use sage_host_protocol::codec::CodecError;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 #[derive(Debug, thiserror::Error)]
 pub enum IpcError {
@@ -61,6 +58,32 @@ impl AsyncWrite for LocalStream {
             Self::PipeClient(s) => Pin::new(s).poll_write(cx, buf),
             #[cfg(windows)]
             Self::PipeServer(s) => Pin::new(s).poll_write(cx, buf),
+        }
+    }
+
+    fn poll_write_vectored(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[IoSlice<'_>],
+    ) -> Poll<std::io::Result<usize>> {
+        match self.get_mut() {
+            #[cfg(unix)]
+            Self::Unix(s) => Pin::new(s).poll_write_vectored(cx, bufs),
+            #[cfg(windows)]
+            Self::PipeClient(s) => Pin::new(s).poll_write_vectored(cx, bufs),
+            #[cfg(windows)]
+            Self::PipeServer(s) => Pin::new(s).poll_write_vectored(cx, bufs),
+        }
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        match self {
+            #[cfg(unix)]
+            Self::Unix(s) => s.is_write_vectored(),
+            #[cfg(windows)]
+            Self::PipeClient(s) => s.is_write_vectored(),
+            #[cfg(windows)]
+            Self::PipeServer(s) => s.is_write_vectored(),
         }
     }
 
@@ -223,92 +246,14 @@ pub async fn connect_local(profile_dir: &Path) -> Result<LocalStream, IpcError> 
     }
 }
 
-pub async fn read_wire_frame<R: AsyncRead + Unpin>(
-    reader: &mut R,
-    assembler: &mut FramePartAssembler,
-) -> Result<Option<WireFrame>, IpcError> {
-    loop {
-        let mut header = [0_u8; 4];
-        match reader.read_exact(&mut header).await {
-            Ok(_) => {}
-            Err(err) if err.kind() == std::io::ErrorKind::UnexpectedEof => {
-                if assembler.is_in_progress() {
-                    return Err(IpcError::Codec(CodecError::Truncated));
-                }
-                return Ok(None);
-            }
-            Err(err) => return Err(IpcError::Io(err)),
-        }
-        let len = decode_length_prefixed_header(header, MAX_UPLOAD_FRAME_BYTES)?;
-        let mut payload = vec![0_u8; len];
-        reader.read_exact(&mut payload).await?;
-        let Some(completed) = assembler.push_part(&payload)? else {
-            continue;
-        };
-        let frame = decode_frame_bytes(&completed, MAX_UPLOAD_FRAME_BYTES)?;
-        validate_frame_len(
-            u32::try_from(completed.len()).unwrap_or(u32::MAX),
-            frame.max_frame_bytes(),
-        )?;
-        return Ok(Some(frame));
-    }
-}
+#[path = "ipc_wire.rs"]
+mod wire;
 
-pub async fn write_wire_frame<W: AsyncWrite + Unpin>(
-    writer: &mut W,
-    frame: &WireFrame,
-    allow_48k_parts: bool,
-) -> Result<(), IpcError> {
-    let json = encode_frame(frame)?;
-    write_encoded(writer, &json, allow_48k_parts).await
-}
-
-pub(crate) async fn write_encoded<W: AsyncWrite + Unpin>(
-    writer: &mut W,
-    json: &str,
-    allow_48k_parts: bool,
-) -> Result<(), IpcError> {
-    if allow_48k_parts && json.len() > SOCKET_FRAME_PART_BYTES {
-        for part in split_frame_parts(json)? {
-            write_raw_packet(writer, &part).await?;
-        }
-    } else {
-        write_raw_packet(writer, json.as_bytes()).await?;
-    }
-    writer.flush().await?;
-    Ok(())
-}
-
-pub async fn read_raw_packet<R: AsyncRead + Unpin>(
-    reader: &mut R,
-    max_bytes: usize,
-) -> Result<Option<Vec<u8>>, IpcError> {
-    let mut header = [0_u8; 4];
-    match reader.read_exact(&mut header).await {
-        Ok(_) => {}
-        Err(err) if err.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
-        Err(err) => return Err(IpcError::Io(err)),
-    }
-    let len = decode_length_prefixed_header(header, max_bytes)?;
-    let mut payload = vec![0_u8; len];
-    reader.read_exact(&mut payload).await?;
-    Ok(Some(payload))
-}
-
-pub async fn write_raw_packet<W: AsyncWrite + Unpin>(
-    writer: &mut W,
-    payload: &[u8],
-) -> Result<(), IpcError> {
-    let len = u32::try_from(payload.len()).map_err(|_| {
-        IpcError::Codec(CodecError::FrameTooLarge {
-            len: payload.len(),
-            max_bytes: MAX_UPLOAD_FRAME_BYTES,
-        })
-    })?;
-    writer.write_all(&len.to_be_bytes()).await?;
-    writer.write_all(payload).await?;
-    Ok(())
-}
+pub(crate) use wire::write_encoded_measured;
+pub use wire::{
+    read_raw_packet, read_wire_frame, read_wire_frame_measured, write_raw_packet, write_wire_frame,
+    write_wire_frame_measured,
+};
 
 #[cfg(windows)]
 #[path = "ipc_windows.rs"]

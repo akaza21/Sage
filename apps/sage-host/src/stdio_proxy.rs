@@ -4,15 +4,19 @@
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use sage_host_protocol::codec::decode_length_prefixed_header;
 use sage_host_protocol::frame::MAX_UPLOAD_FRAME_BYTES;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 
+use crate::byte_queue::byte_bounded_channel;
 use crate::ipc::{IpcError, LocalStream, connect_local, read_raw_packet, write_raw_packet};
 
 pub const DEFAULT_ON_DEMAND_IDLE_EXIT_SECS: u64 = 1800;
+/// Maximum queued bytes per direction inside `--stdio-proxy` (`#1411`).
+pub const STDIO_PROXY_MAX_QUEUED_BYTES: usize = 16 * 1024 * 1024;
 const DAEMON_START_TIMEOUT: Duration = Duration::from_secs(8);
 const DAEMON_RESPAWN_AFTER: Duration = Duration::from_secs(1);
 const OF_THIS_CONNECTION_ONLY: [&str; 5] = [
@@ -24,6 +28,65 @@ const OF_THIS_CONNECTION_ONLY: [&str; 5] = [
 ];
 const STDIO_CHANNEL_CAP: usize = 64;
 
+#[derive(Debug, Default)]
+pub struct ProxyRelayStats {
+    c2s_packets: AtomicU64,
+    c2s_payload_bytes: AtomicU64,
+    c2s_framed_bytes: AtomicU64,
+    s2c_packets: AtomicU64,
+    s2c_payload_bytes: AtomicU64,
+    s2c_framed_bytes: AtomicU64,
+    peak_c2s_queued_bytes: AtomicUsize,
+    peak_s2c_queued_bytes: AtomicUsize,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ProxyRelaySnapshot {
+    pub c2s_packets: u64,
+    pub c2s_payload_bytes: u64,
+    pub c2s_framed_bytes: u64,
+    pub s2c_packets: u64,
+    pub s2c_payload_bytes: u64,
+    pub s2c_framed_bytes: u64,
+    pub peak_c2s_queued_bytes: usize,
+    pub peak_s2c_queued_bytes: usize,
+}
+
+impl ProxyRelayStats {
+    pub fn snapshot(&self) -> ProxyRelaySnapshot {
+        ProxyRelaySnapshot {
+            c2s_packets: self.c2s_packets.load(Ordering::Acquire),
+            c2s_payload_bytes: self.c2s_payload_bytes.load(Ordering::Acquire),
+            c2s_framed_bytes: self.c2s_framed_bytes.load(Ordering::Acquire),
+            s2c_packets: self.s2c_packets.load(Ordering::Acquire),
+            s2c_payload_bytes: self.s2c_payload_bytes.load(Ordering::Acquire),
+            s2c_framed_bytes: self.s2c_framed_bytes.load(Ordering::Acquire),
+            peak_c2s_queued_bytes: self.peak_c2s_queued_bytes.load(Ordering::Acquire),
+            peak_s2c_queued_bytes: self.peak_s2c_queued_bytes.load(Ordering::Acquire),
+        }
+    }
+
+    fn record_c2s(&self, payload_len: usize, peak_queued: usize) {
+        self.c2s_packets.fetch_add(1, Ordering::Relaxed);
+        self.c2s_payload_bytes
+            .fetch_add(payload_len as u64, Ordering::Relaxed);
+        self.c2s_framed_bytes
+            .fetch_add((payload_len + 4) as u64, Ordering::Relaxed);
+        self.peak_c2s_queued_bytes
+            .fetch_max(peak_queued, Ordering::AcqRel);
+    }
+
+    fn record_s2c(&self, payload_len: usize, peak_queued: usize) {
+        self.s2c_packets.fetch_add(1, Ordering::Relaxed);
+        self.s2c_payload_bytes
+            .fetch_add(payload_len as u64, Ordering::Relaxed);
+        self.s2c_framed_bytes
+            .fetch_add((payload_len + 4) as u64, Ordering::Relaxed);
+        self.peak_s2c_queued_bytes
+            .fetch_max(peak_queued, Ordering::AcqRel);
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ProxyError {
     #[error("IPC error: {0}")]
@@ -34,25 +97,112 @@ pub enum ProxyError {
     StartTimeout,
 }
 
+/// Relays length-prefixed packets between a client stream pair and a daemon stream pair
+/// through byte-bounded RAII channels with optional wire traffic accounting (`#1384`, `#1411`).
+pub async fn relay_streams<R1, W1, R2, W2>(
+    mut client_read: R1,
+    mut client_write: W1,
+    mut daemon_read: R2,
+    mut daemon_write: W2,
+    max_queued_bytes: usize,
+    stats: Option<&ProxyRelayStats>,
+) -> Result<(), ProxyError>
+where
+    R1: AsyncRead + Unpin,
+    W1: AsyncWrite + Unpin,
+    R2: AsyncRead + Unpin,
+    W2: AsyncWrite + Unpin,
+{
+    let (in_tx, mut in_rx) = byte_bounded_channel::<Vec<u8>>(STDIO_CHANNEL_CAP, max_queued_bytes);
+    let (out_tx, mut out_rx) = byte_bounded_channel::<Vec<u8>>(STDIO_CHANNEL_CAP, max_queued_bytes);
+
+    let c2s = async {
+        let reader = async {
+            while let Some(pkt) = read_raw_packet(&mut client_read, MAX_UPLOAD_FRAME_BYTES).await? {
+                let len = pkt.len();
+                if in_tx.send(pkt, len).await.is_err() {
+                    break;
+                }
+                if let Some(s) = stats {
+                    s.record_c2s(len, in_tx.peak_queued_bytes());
+                }
+            }
+            drop(in_tx);
+            Ok::<(), ProxyError>(())
+        };
+        let writer = async {
+            while let Some(item) = in_rx.recv().await {
+                let (pkt, _guard) = item.into_value_and_guard();
+                write_raw_packet(&mut daemon_write, &pkt).await?;
+                daemon_write.flush().await?;
+            }
+            let _ = daemon_write.shutdown().await;
+            Ok::<(), ProxyError>(())
+        };
+        let (r, w) = tokio::join!(reader, writer);
+        r?;
+        w
+    };
+
+    let s2c = async {
+        let reader = async {
+            while let Some(pkt) = read_raw_packet(&mut daemon_read, MAX_UPLOAD_FRAME_BYTES).await? {
+                let len = pkt.len();
+                if out_tx.send(pkt, len).await.is_err() {
+                    break;
+                }
+                if let Some(s) = stats {
+                    s.record_s2c(len, out_tx.peak_queued_bytes());
+                }
+            }
+            drop(out_tx);
+            Ok::<(), ProxyError>(())
+        };
+        let writer = async {
+            while let Some(item) = out_rx.recv().await {
+                let (pkt, _guard) = item.into_value_and_guard();
+                write_raw_packet(&mut client_write, &pkt).await?;
+                client_write.flush().await?;
+            }
+            let _ = client_write.shutdown().await;
+            Ok::<(), ProxyError>(())
+        };
+        let (r, w) = tokio::join!(reader, writer);
+        r?;
+        w
+    };
+
+    tokio::select! {
+        res = c2s => res,
+        res = s2c => res,
+    }
+}
+
 pub async fn run_stdio_proxy(profile_dir: &Path, idle_exit_secs: u64) -> Result<(), ProxyError> {
     let stream = ensure_connected(profile_dir, idle_exit_secs).await?;
     let (mut sock_read, mut sock_write) = tokio::io::split(stream);
-    let (in_tx, mut in_rx) =
-        tokio::sync::mpsc::channel::<Result<Vec<u8>, ProxyError>>(STDIO_CHANNEL_CAP);
-    let (out_tx, mut out_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(STDIO_CHANNEL_CAP);
+    let (in_tx, mut in_rx) = byte_bounded_channel::<Result<Vec<u8>, ProxyError>>(
+        STDIO_CHANNEL_CAP,
+        STDIO_PROXY_MAX_QUEUED_BYTES,
+    );
+    let (out_tx, mut out_rx) =
+        byte_bounded_channel::<Vec<u8>>(STDIO_CHANNEL_CAP, STDIO_PROXY_MAX_QUEUED_BYTES);
+    let rt_in = tokio::runtime::Handle::current();
+    let rt_out = rt_in.clone();
 
     tokio::task::spawn_blocking(move || {
         let mut stdin = std::io::stdin().lock();
         loop {
             match read_std_packet(&mut stdin, MAX_UPLOAD_FRAME_BYTES) {
                 Ok(Some(pkt)) => {
-                    if in_tx.blocking_send(Ok(pkt)).is_err() {
+                    let len = pkt.len();
+                    if rt_in.block_on(in_tx.send(Ok(pkt), len)).is_err() {
                         break;
                     }
                 }
                 Ok(None) => break,
                 Err(err) => {
-                    let _ = in_tx.blocking_send(Err(err));
+                    let _ = rt_in.block_on(in_tx.send(Err(err), 1));
                     break;
                 }
             }
@@ -61,7 +211,8 @@ pub async fn run_stdio_proxy(profile_dir: &Path, idle_exit_secs: u64) -> Result<
 
     tokio::task::spawn_blocking(move || {
         let mut stdout = std::io::stdout().lock();
-        while let Some(pkt) = out_rx.blocking_recv() {
+        while let Some(item) = rt_out.block_on(out_rx.recv()) {
+            let (pkt, _guard) = item.into_value_and_guard();
             if write_std_packet(&mut stdout, &pkt).is_err() {
                 break;
             }
@@ -69,7 +220,8 @@ pub async fn run_stdio_proxy(profile_dir: &Path, idle_exit_secs: u64) -> Result<
     });
 
     let c2s = async {
-        while let Some(next) = in_rx.recv().await {
+        while let Some(item) = in_rx.recv().await {
+            let (next, _guard) = item.into_value_and_guard();
             let pkt = next?;
             write_raw_packet(&mut sock_write, &pkt).await?;
             sock_write.flush().await?;
@@ -80,7 +232,8 @@ pub async fn run_stdio_proxy(profile_dir: &Path, idle_exit_secs: u64) -> Result<
 
     let s2c = async {
         while let Some(pkt) = read_raw_packet(&mut sock_read, MAX_UPLOAD_FRAME_BYTES).await? {
-            if out_tx.send(pkt).await.is_err() {
+            let len = pkt.len();
+            if out_tx.send(pkt, len).await.is_err() {
                 break;
             }
         }

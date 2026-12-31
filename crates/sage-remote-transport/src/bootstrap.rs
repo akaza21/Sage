@@ -4,16 +4,18 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
 
-use sage_host_protocol::frame::{HelperInTheWay, PROTOCOL_VERSION};
+use sage_host_protocol::frame::HelperInTheWay;
 use sage_host_protocol::id::{RemoteArch, RemoteOsKind};
 use sage_host_protocol::route::{BootstrapStage, HostConnectError};
-use sha2::{Digest, Sha256};
 
 use crate::TransportError;
-pub use crate::bootstrap_checks::{validate_sha256_hex, validate_version_token};
+use crate::bootstrap_checks::remote_download_install_script_checked;
+pub use crate::bootstrap_checks::{
+    MAX_HOST_BINARY_BYTES, arch_slug, host_version_line, os_slug, remote_stdin_install_script,
+    sha256_hex, validate_sha256_hex, validate_version_token, verify_sha256,
+};
 use crate::bootstrap_windows::{reported_error, windows_install_script, windows_probe_script};
-
-pub const MAX_HOST_BINARY_BYTES: usize = 64 * 1024 * 1024;
+use crate::helper_cache::{HelperCache, RemoteHelperKey, VerifiedRemoteHelper};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReleaseChecksum {
@@ -78,22 +80,6 @@ pub trait RemoteBootstrapExecutor: Send + Sync {
         script: &'a str,
         payload: &'a [u8],
     ) -> RemoteExecFuture<'a, ()>;
-}
-
-pub fn verify_sha256(bytes: &[u8], expected_hex: &str) -> Result<(), HostConnectError> {
-    if bytes.is_empty() || bytes.len() > MAX_HOST_BINARY_BYTES {
-        return Err(HostConnectError::BinaryVerifyFailed);
-    }
-    let expected = validate_sha256_hex(expected_hex)?;
-    let actual: [u8; 32] = Sha256::digest(bytes).into();
-    let mut diff = 0_u8;
-    for (&lhs, &rhs) in actual.iter().zip(expected.iter()) {
-        diff |= std::hint::black_box(lhs ^ rhs);
-    }
-    if std::hint::black_box(diff) != 0 {
-        return Err(HostConnectError::BinaryVerifyFailed);
-    }
-    Ok(())
 }
 
 pub fn remote_probe_script(version: &str) -> Result<String, TransportError> {
@@ -173,63 +159,79 @@ pub fn parse_remote_probe(
     })
 }
 
-pub fn host_version_line(version: &str) -> String {
-    format!("sage-host {version} (protocol {PROTOCOL_VERSION})")
-}
-
-const REPLACE_WHEN_IDLE: &str = "BIN=\"$HOME/.sage/bin/sage-host-$V\"; \
-     if [ -x \"$BIN\" ]; then NEW=--new-build; else NEW=; fi; \
-     \"$TMP\" --make-way $NEW </dev/null >/dev/null; \
-     mv -f \"$TMP\" \"$BIN\"";
-
 pub fn remote_download_install_script(
     version: &str,
     checksum: &ReleaseChecksum,
 ) -> Result<String, TransportError> {
-    validate_version_token(version)?;
-    validate_sha256_hex(checksum.sha256_hex).map_err(TransportError::Connect)?;
-    if !checksum.download_url.starts_with("https://")
-        || checksum
-            .download_url
-            .chars()
-            .any(|c| c.is_control() || c.is_whitespace() || c == '\'' || c == '"')
-    {
-        return Err(TransportError::InsecureSchemeRefused);
-    }
-    let hex = checksum.sha256_hex.to_ascii_lowercase();
-    let url = checksum.download_url;
-    Ok(format!(
-        "set -eu; mkdir -p \"$HOME/.sage/bin\"; \
-         TMP=\"$HOME/.sage/bin/.sage-host.tmp.$$\"; \
-         cleanup() {{ rm -f \"$TMP\"; }}; trap cleanup EXIT; \
-         umask 077; \
-         if command -v curl >/dev/null 2>&1; then curl -fsSL '{url}' -o \"$TMP\"; \
-         elif command -v wget >/dev/null 2>&1; then wget -qO \"$TMP\" '{url}'; \
-         else exit 12; fi; \
-         GOT=$( (sha256sum \"$TMP\" 2>/dev/null || shasum -a 256 \"$TMP\") | awk '{{print $1}}' | tr 'A-F' 'a-f' ); \
-         if [ \"$GOT\" != '{hex}' ]; then rm -f \"$TMP\"; exit 42; fi; \
-         chmod 0755 \"$TMP\"; \
-         V='{version}'; {REPLACE_WHEN_IDLE}"
-    ))
+    remote_download_install_script_checked(version, checksum.sha256_hex, checksum.download_url)
 }
 
-pub fn remote_stdin_install_script(
-    version: &str,
-    expected_sha256_hex: &str,
-) -> Result<String, TransportError> {
-    validate_version_token(version)?;
-    validate_sha256_hex(expected_sha256_hex).map_err(TransportError::Connect)?;
-    let hex = expected_sha256_hex.to_ascii_lowercase();
-    Ok(format!(
-        "set -eu; mkdir -p \"$HOME/.sage/bin\"; \
-         TMP=\"$HOME/.sage/bin/.sage-host.tmp.$$\"; \
-         cleanup() {{ rm -f \"$TMP\"; }}; trap cleanup EXIT; \
-         umask 077; cat > \"$TMP\"; \
-         GOT=$( (sha256sum \"$TMP\" 2>/dev/null || shasum -a 256 \"$TMP\") | awk '{{print $1}}' | tr 'A-F' 'a-f' ); \
-         if [ \"$GOT\" != '{hex}' ]; then rm -f \"$TMP\"; exit 42; fi; \
-         chmod 0755 \"$TMP\"; \
-         V='{version}'; {REPLACE_WHEN_IDLE}"
-    ))
+#[derive(Debug, Clone, Copy)]
+pub struct CachedBootstrapTarget<'a> {
+    pub version: &'a str,
+    pub route_key: &'a str,
+    pub expected_host_id: Option<sage_host_protocol::id::HostInstanceId>,
+    pub local_sha256_hint: Option<&'a str>,
+    pub checksum: Option<&'a ReleaseChecksum>,
+}
+
+/// Checks `cache` for a verified remote helper matching `(route_key, expected_host_id, version, local_sha256)`
+/// before running an SSH probe or binary upload, strictly invalidating on any failure (`#1413`).
+pub async fn ensure_remote_binary_cached<E, F>(
+    executor: &E,
+    target: CachedBootstrapTarget<'_>,
+    cache: &HelperCache,
+    resolve_local: F,
+    on_stage: &mut (dyn FnMut(BootstrapStage) + Send),
+) -> Result<BootstrappedBinary, TransportError>
+where
+    E: RemoteBootstrapExecutor,
+    F: FnOnce(RemoteOsKind, RemoteArch) -> Result<LocalHelper, String> + Send + 'static,
+{
+    let cache_key = target.local_sha256_hint.map(|sha| RemoteHelperKey {
+        route_key: target.route_key.to_owned(),
+        expected_host_id: target.expected_host_id,
+        version: target.version.to_owned(),
+        local_sha256: sha.to_owned(),
+    });
+    if let Some(key) = &cache_key
+        && let Some(hit) = cache.get_verified_remote(key)
+    {
+        return Ok(BootstrappedBinary {
+            remote_path: hit.remote_path,
+            os: hit.os,
+            arch: hit.arch,
+            used_existing: true,
+        });
+    }
+    let result = ensure_remote_binary(
+        executor,
+        target.version,
+        target.checksum,
+        resolve_local,
+        on_stage,
+    )
+    .await;
+    match result {
+        Ok(bin) => {
+            if let Some(key) = cache_key {
+                cache.record_verified_remote(
+                    key,
+                    VerifiedRemoteHelper {
+                        remote_path: bin.remote_path.clone(),
+                        os: bin.os,
+                        arch: bin.arch,
+                        verified_at: std::time::Instant::now(),
+                    },
+                );
+            }
+            Ok(bin)
+        }
+        Err(err) => {
+            cache.invalidate_on_error(target.route_key, target.expected_host_id, &err);
+            Err(err)
+        }
+    }
 }
 
 pub async fn ensure_remote_binary<E, F>(
@@ -362,29 +364,4 @@ fn leaves_helper_usable(err: &TransportError) -> bool {
             | TransportError::Connect(HostConnectError::BinaryVerifyFailed)
             | TransportError::HelperInTheWay(HelperInTheWay::InUse)
     )
-}
-
-pub fn os_slug(os: RemoteOsKind) -> &'static str {
-    match os {
-        RemoteOsKind::Linux => "linux",
-        RemoteOsKind::MacOs => "macos",
-        RemoteOsKind::Windows => "windows",
-    }
-}
-
-pub fn arch_slug(arch: RemoteArch) -> &'static str {
-    match arch {
-        RemoteArch::X86_64 => "x86_64",
-        RemoteArch::Aarch64 => "aarch64",
-    }
-}
-
-pub fn sha256_hex(bytes: &[u8]) -> String {
-    let digest: [u8; 32] = Sha256::digest(bytes).into();
-    let mut out = String::with_capacity(64);
-    for b in digest {
-        use std::fmt::Write as _;
-        let _ = write!(out, "{b:02x}");
-    }
-    out
 }

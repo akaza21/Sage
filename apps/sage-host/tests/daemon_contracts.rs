@@ -54,6 +54,7 @@ async fn connect_ready(profile: &std::path::Path, client_id: &str) -> sage_host:
                 client_capabilities: ClientCapabilities {
                     frame_parts_48k: true,
                     browser_mcp: false,
+                    ..ClientCapabilities::default()
                 },
                 last_event_log_id: None,
                 last_event_seq: 0,
@@ -163,11 +164,7 @@ fn daemon_control_preemption_graceful_stop_conflict_and_lock_fail_closed() {
         for i in 1..=32_u64 {
             let _ = write_wire_frame(
                 &mut s1,
-                &WireFrame::RpcRequest {
-                    req_id: i,
-                    lane: RpcLane::Data,
-                    payload: HostRequest::HostStatus,
-                },
+                &WireFrame::rpc_request(i, RpcLane::Data, HostRequest::HostStatus),
                 true,
             )
             .await;
@@ -188,11 +185,11 @@ fn daemon_control_preemption_graceful_stop_conflict_and_lock_fail_closed() {
         // GracefulStop(force = false) refuses with HostBusy while s2 is connected.
         write_wire_frame(
             &mut s1,
-            &WireFrame::RpcRequest {
-                req_id: 900,
-                lane: RpcLane::Control,
-                payload: HostRequest::GracefulStop { force: false },
-            },
+            &WireFrame::rpc_request(
+                900,
+                RpcLane::Control,
+                HostRequest::GracefulStop { force: false },
+            ),
             true,
         )
         .await
@@ -201,6 +198,7 @@ fn daemon_control_preemption_graceful_stop_conflict_and_lock_fail_closed() {
             if let WireFrame::RpcResponse {
                 req_id: 900,
                 result,
+                ..
             } = read_wire_frame(&mut s1, &mut asm1).await.unwrap().unwrap()
             {
                 break result;
@@ -212,11 +210,11 @@ fn daemon_control_preemption_graceful_stop_conflict_and_lock_fail_closed() {
         drop(s2);
         write_wire_frame(
             &mut s1,
-            &WireFrame::RpcRequest {
-                req_id: 901,
-                lane: RpcLane::Control,
-                payload: HostRequest::GracefulStop { force: true },
-            },
+            &WireFrame::rpc_request(
+                901,
+                RpcLane::Control,
+                HostRequest::GracefulStop { force: true },
+            ),
             true,
         )
         .await
@@ -225,6 +223,7 @@ fn daemon_control_preemption_graceful_stop_conflict_and_lock_fail_closed() {
             if let WireFrame::RpcResponse {
                 req_id: 901,
                 result,
+                ..
             } = read_wire_frame(&mut s1, &mut asm1).await.unwrap().unwrap()
             {
                 break result;
@@ -340,18 +339,19 @@ fn reconnect_survival_in_flight_cap_and_rpc_cancel_contract() {
 
         drop(s_old);
         tokio::time::sleep(Duration::from_millis(100)).await;
-        let stop = WireFrame::RpcRequest {
-            req_id: 1,
-            lane: RpcLane::Control,
-            payload: HostRequest::GracefulStop { force: false },
-        };
+        let stop = WireFrame::rpc_request(
+            1,
+            RpcLane::Control,
+            HostRequest::GracefulStop { force: false },
+        );
         write_wire_frame(&mut s_obs, &stop, true).await.unwrap();
         let stop_res = loop {
-            if let WireFrame::RpcResponse { req_id: 1, result } =
-                read_wire_frame(&mut s_obs, &mut asm_obs)
-                    .await
-                    .unwrap()
-                    .unwrap()
+            if let WireFrame::RpcResponse {
+                req_id: 1, result, ..
+            } = read_wire_frame(&mut s_obs, &mut asm_obs)
+                .await
+                .unwrap()
+                .unwrap()
             {
                 break result;
             }
@@ -392,13 +392,13 @@ fn reconnect_survival_in_flight_cap_and_rpc_cancel_contract() {
                 .expect("run git setup");
             assert!(st.success(), "git {args:?} failed");
         }
-        let create_proj = WireFrame::RpcRequest {
-            req_id: 5000,
-            lane: RpcLane::Data,
-            payload: HostRequest::CreateProject {
+        let create_proj = WireFrame::rpc_request(
+            5000,
+            RpcLane::Data,
+            HostRequest::CreateProject {
                 folder: RemotePath::new(repo_dir.to_string_lossy().into_owned()).unwrap(),
             },
-        };
+        );
         write_wire_frame(&mut s_new, &create_proj, true)
             .await
             .unwrap();
@@ -406,6 +406,7 @@ fn reconnect_survival_in_flight_cap_and_rpc_cancel_contract() {
             if let WireFrame::RpcResponse {
                 req_id: 5000,
                 result,
+                ..
             } = read_wire_frame(&mut s_new, &mut asm_new)
                 .await
                 .unwrap()
@@ -451,14 +452,14 @@ fn reconnect_survival_in_flight_cap_and_rpc_cancel_contract() {
         let total_burst = (MAX_IN_FLIGHT_RPCS + overflow) as u64;
         let batch: Vec<u8> = (1..=total_burst)
             .flat_map(|req_id| {
-                encode_length_prefixed(&WireFrame::RpcRequest {
+                encode_length_prefixed(&WireFrame::rpc_request(
                     req_id,
-                    lane: RpcLane::Data,
-                    payload: HostRequest::GitOp(GitOpRequest::Pull {
+                    RpcLane::Data,
+                    HostRequest::GitOp(GitOpRequest::Pull {
                         project_id: project_id.clone(),
                         root_id: root_id.clone(),
                     }),
-                })
+                ))
                 .unwrap()
             })
             .collect();
@@ -490,17 +491,9 @@ fn reconnect_survival_in_flight_cap_and_rpc_cancel_contract() {
         let _ = acceptor.await;
 
         let cancel_batch: Vec<u8> = [
-            WireFrame::RpcRequest {
-                req_id: 9001,
-                lane: RpcLane::Data,
-                payload: HostRequest::ListDevPorts,
-            },
+            WireFrame::rpc_request(9001, RpcLane::Data, HostRequest::ListDevPorts),
             WireFrame::RpcCancel { req_id: 9001 },
-            WireFrame::RpcRequest {
-                req_id: 9002,
-                lane: RpcLane::Reply,
-                payload: HostRequest::HostStatus,
-            },
+            WireFrame::rpc_request(9002, RpcLane::Reply, HostRequest::HostStatus),
         ]
         .into_iter()
         .flat_map(|f| encode_length_prefixed(&f).unwrap())
@@ -510,6 +503,7 @@ fn reconnect_survival_in_flight_cap_and_rpc_cancel_contract() {
             if let WireFrame::RpcResponse {
                 req_id: 9002,
                 result,
+                ..
             } = read_wire_frame(&mut s_new, &mut asm_new)
                 .await
                 .unwrap()
@@ -521,11 +515,11 @@ fn reconnect_survival_in_flight_cap_and_rpc_cancel_contract() {
         assert!(matches!(status_resp, Ok(HostResponse::HostStatus(_))));
 
         drop(s_new);
-        let force_stop = WireFrame::RpcRequest {
-            req_id: 2,
-            lane: RpcLane::Control,
-            payload: HostRequest::GracefulStop { force: true },
-        };
+        let force_stop = WireFrame::rpc_request(
+            2,
+            RpcLane::Control,
+            HostRequest::GracefulStop { force: true },
+        );
         write_wire_frame(&mut s_obs, &force_stop, true)
             .await
             .unwrap();
@@ -584,7 +578,7 @@ async fn answer_like_the_first_protocol(listener: &mut LocalListener, turns: u32
             };
             let stopped = result == Ok(HostResponse::Ack);
             let refused = result.is_err();
-            let response = WireFrame::RpcResponse { req_id, result };
+            let response = WireFrame::rpc_response(req_id, result);
             write_wire_frame(&mut stream, &response, true)
                 .await
                 .unwrap();
@@ -758,18 +752,15 @@ async fn rpc_call(
 ) -> Result<HostResponse, HostRpcError> {
     write_wire_frame(
         stream,
-        &WireFrame::RpcRequest {
-            req_id,
-            lane: RpcLane::Control,
-            payload,
-        },
+        &WireFrame::rpc_request(req_id, RpcLane::Control, payload),
         true,
     )
     .await
     .unwrap();
     loop {
-        if let WireFrame::RpcResponse { req_id: id, result } =
-            read_wire_frame(stream, asm).await.unwrap().unwrap()
+        if let WireFrame::RpcResponse {
+            req_id: id, result, ..
+        } = read_wire_frame(stream, asm).await.unwrap().unwrap()
             && id == req_id
         {
             return result;
@@ -981,6 +972,7 @@ fn reconnect_replay_and_loopback_tunnel_contract() {
                     client_capabilities: ClientCapabilities {
                         frame_parts_48k: true,
                         browser_mcp: false,
+                        ..ClientCapabilities::default()
                     },
                     last_event_log_id: None,
                     last_event_seq: 0,
@@ -1030,10 +1022,10 @@ fn reconnect_replay_and_loopback_tunnel_contract() {
             let mut obs2 = connect_local(&profile).await.unwrap();
             write_wire_frame(
                 &mut s1,
-                &WireFrame::RpcRequest {
-                    req_id: 23,
-                    lane: RpcLane::Control,
-                    payload: HostRequest::ArtifactOp(ArtifactOpRequest::Upsert {
+                &WireFrame::rpc_request(
+                    23,
+                    RpcLane::Control,
+                    HostRequest::ArtifactOp(ArtifactOpRequest::Upsert {
                         project_id: pid,
                         chat_id: cid,
                         turn_id: None,
@@ -1045,7 +1037,7 @@ fn reconnect_replay_and_loopback_tunnel_contract() {
                         summary: "s".into(),
                         actionable: false,
                     }),
-                },
+                ),
                 true,
             )
             .await
@@ -1059,6 +1051,7 @@ fn reconnect_replay_and_loopback_tunnel_contract() {
                     client_capabilities: ClientCapabilities {
                         frame_parts_48k: true,
                         browser_mcp: false,
+                        ..ClientCapabilities::default()
                     },
                     last_event_log_id: Some(event_log_id),
                     last_event_seq: base_seq,
@@ -1276,9 +1269,9 @@ fn large_chat_page_unicast_seq_and_quiet_pty_detach_contract() {
         };
         // Seed a >2 MiB turn in sage.db using sage-db/rusqlite via LocalHostEngine? No,
         // verify 2 MiB ChatPage round-trip through WireFrame 48 KiB multipart codec directly.
-        let big_frame = WireFrame::RpcResponse {
-            req_id: 99,
-            result: Ok(HostResponse::ChatPage(
+        let big_frame = WireFrame::rpc_response(
+            99,
+            Ok(HostResponse::ChatPage(
                 sage_host_protocol::rpc::RemoteChatPage {
                     project_id: pid.clone(),
                     chat_id: chat_id.clone(),
@@ -1287,7 +1280,7 @@ fn large_chat_page_unicast_seq_and_quiet_pty_detach_contract() {
                     access_binding_id: None,
                 },
             )),
-        };
+        );
         let (mut tx, mut rx) = tokio::io::duplex(256 * 1024);
         let write_task = tokio::spawn(async move {
             write_wire_frame(&mut tx, &big_frame, true).await.unwrap();

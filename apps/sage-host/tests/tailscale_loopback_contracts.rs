@@ -237,6 +237,7 @@ fn tailscale_loopback_rejects_non_loopback_bind_header_spoof_and_serves_wss_rpc(
                 client_capabilities: ClientCapabilities {
                     frame_parts_48k: true,
                     browser_mcp: false,
+                    ..ClientCapabilities::default()
                 },
                 last_event_log_id: None,
                 last_event_seq: 0,
@@ -434,11 +435,7 @@ fn an_open_app_is_shared_until_the_device_is_removed() {
         write_wire_frame(&mut over_ssh, &hello, true).await.unwrap();
         shared.disconnect_devices();
         ends(session).await;
-        let ask = WireFrame::RpcRequest {
-            req_id: 1,
-            lane: RpcLane::Control,
-            payload: open_terminal(),
-        };
+        let ask = WireFrame::rpc_request(1, RpcLane::Control, open_terminal());
         write_wire_frame(&mut over_ssh, &ask, true).await.unwrap();
         let mut parts = FramePartAssembler::new(1 << 20);
         while !matches!(
@@ -493,11 +490,7 @@ fn an_open_app_keeps_its_window_and_ends_what_other_computers_started() {
             last_event_seq: 0,
         };
         let ask = async |stream: &mut LocalStream, payload: HostRequest| {
-            let request = WireFrame::RpcRequest {
-                req_id: 1,
-                lane: RpcLane::Data,
-                payload,
-            };
+            let request = WireFrame::rpc_request(1, RpcLane::Data, payload);
             let mut parts = FramePartAssembler::new(1 << 20);
             write_wire_frame(stream, &request, true).await.unwrap();
             loop {

@@ -78,10 +78,8 @@ async fn ctrl_c_ends_the_program_in_a_terminal(profile: &Path) {
         auth_proof: None,
     };
     write_wire_frame(&mut stream, &hello, false).await.unwrap();
-    let ask = |req_id, request| WireFrame::RpcRequest {
-        req_id,
-        lane: RpcLane::Control,
-        payload: HostRequest::TerminalOp(request),
+    let ask = |req_id, request| {
+        WireFrame::rpc_request(req_id, RpcLane::Control, HostRequest::TerminalOp(request))
     };
     let open = TerminalOpRequest::Open {
         project_id: String::new(),

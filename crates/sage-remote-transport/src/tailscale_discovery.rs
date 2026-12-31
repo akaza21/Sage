@@ -202,9 +202,195 @@ pub fn verify_tailscale_serve_target(
     Ok(())
 }
 
+pub const TAILSCALE_DISCOVERY_CACHE_TTL: Duration = Duration::from_secs(5);
+
+#[derive(Clone)]
+enum CachedProbeError {
+    Tailscale(TailscaleCliError),
+    Timeout,
+    CapacityExceeded(usize),
+    Other(String),
+}
+
+impl From<&TransportError> for CachedProbeError {
+    fn from(err: &TransportError) -> Self {
+        match err {
+            TransportError::Tailscale { kind } => Self::Tailscale(*kind),
+            TransportError::Timeout => Self::Timeout,
+            TransportError::CapacityExceeded { max } => Self::CapacityExceeded(*max),
+            other => Self::Other(other.to_string()),
+        }
+    }
+}
+
+impl From<CachedProbeError> for TransportError {
+    fn from(err: CachedProbeError) -> Self {
+        match err {
+            CachedProbeError::Tailscale(kind) => Self::Tailscale { kind },
+            CachedProbeError::Timeout => Self::Timeout,
+            CachedProbeError::CapacityExceeded(max) => Self::CapacityExceeded { max },
+            CachedProbeError::Other(msg) => Self::Io(std::io::Error::other(msg)),
+        }
+    }
+}
+
+type ProbeWatchRx = tokio::sync::watch::Receiver<Option<Result<TailscaleStatus, CachedProbeError>>>;
+
+struct DiscoveryCacheInner {
+    cached: Option<(std::time::Instant, TailscaleStatus)>,
+    in_flight: Option<(u64, ProbeWatchRx)>,
+    epoch: u64,
+    ttl: Duration,
+}
+
+pub struct TailscaleDiscoveryCache {
+    inner: std::sync::Mutex<DiscoveryCacheInner>,
+}
+
+impl TailscaleDiscoveryCache {
+    pub fn new(ttl: Duration) -> Self {
+        Self {
+            inner: std::sync::Mutex::new(DiscoveryCacheInner {
+                cached: None,
+                in_flight: None,
+                epoch: 0,
+                ttl,
+            }),
+        }
+    }
+
+    pub fn invalidate(&self) {
+        let mut guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.cached = None;
+        guard.in_flight = None;
+        guard.epoch = guard.epoch.wrapping_add(1);
+    }
+
+    pub async fn probe_with<F, Fut>(&self, probe_fn: F) -> Result<TailscaleStatus, TransportError>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = Result<TailscaleStatus, TransportError>>,
+    {
+        let (wait_rx, start_epoch, tx) = {
+            let mut guard = self
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let now = std::time::Instant::now();
+            if let Some((at, status)) = &guard.cached
+                && now.saturating_duration_since(*at) < guard.ttl
+            {
+                return Ok(status.clone());
+            }
+            if let Some((_, rx)) = &guard.in_flight {
+                (Some(rx.clone()), guard.epoch, None)
+            } else {
+                let (tx, rx) = tokio::sync::watch::channel(None);
+                let epoch = guard.epoch;
+                guard.in_flight = Some((epoch, rx));
+                (None, epoch, Some(tx))
+            }
+        };
+
+        if let Some(mut rx) = wait_rx {
+            loop {
+                if let Some(res) = rx.borrow().clone() {
+                    return res.map_err(TransportError::from);
+                }
+                if rx.changed().await.is_err() {
+                    return Err(TransportError::Closed);
+                }
+            }
+        }
+
+        struct FlightCleanup<'a> {
+            cache: &'a TailscaleDiscoveryCache,
+            epoch: u64,
+            settled: bool,
+        }
+        impl Drop for FlightCleanup<'_> {
+            fn drop(&mut self) {
+                if !self.settled {
+                    let mut guard = self
+                        .cache
+                        .inner
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if guard
+                        .in_flight
+                        .as_ref()
+                        .is_some_and(|(e, _)| *e == self.epoch)
+                    {
+                        guard.in_flight = None;
+                    }
+                }
+            }
+        }
+
+        let mut cleanup = FlightCleanup {
+            cache: self,
+            epoch: start_epoch,
+            settled: false,
+        };
+        let outcome = probe_fn().await;
+        let broadcast_val = match &outcome {
+            Ok(status) => Ok(status.clone()),
+            Err(err) => Err(CachedProbeError::from(err)),
+        };
+        {
+            let mut guard = self
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if guard
+                .in_flight
+                .as_ref()
+                .is_some_and(|(e, _)| *e == start_epoch)
+            {
+                guard.in_flight = None;
+            }
+            if guard.epoch == start_epoch
+                && let Ok(status) = &outcome
+            {
+                guard.cached = Some((std::time::Instant::now(), status.clone()));
+            }
+        }
+        cleanup.settled = true;
+        if let Some(tx) = tx {
+            let _ = tx.send(Some(broadcast_val));
+        }
+        outcome
+    }
+}
+
+static GLOBAL_TAILSCALE_DISCOVERY_CACHE: std::sync::OnceLock<TailscaleDiscoveryCache> =
+    std::sync::OnceLock::new();
+
+fn global_discovery_cache() -> &'static TailscaleDiscoveryCache {
+    GLOBAL_TAILSCALE_DISCOVERY_CACHE
+        .get_or_init(|| TailscaleDiscoveryCache::new(TAILSCALE_DISCOVERY_CACHE_TTL))
+}
+
+/// Clears the cached `probe_tailscale_peers` snapshot (call on auth, tailnet, or route errors).
+pub fn invalidate_tailscale_discovery_cache() {
+    global_discovery_cache().invalidate();
+}
+
 pub async fn probe_tailscale_peers() -> Result<TailscaleStatus, TransportError> {
-    let output = run_tailscale(&["status", "--json"], TAILSCALE_PROBE_TIMEOUT).await?;
-    parse_tailscale_status_json(&output)
+    global_discovery_cache()
+        .probe_with(|| async {
+            let output = run_tailscale(&["status", "--json"], TAILSCALE_PROBE_TIMEOUT).await?;
+            parse_tailscale_status_json(&output)
+        })
+        .await
+}
+
+pub async fn probe_tailscale_peers_fresh() -> Result<TailscaleStatus, TransportError> {
+    invalidate_tailscale_discovery_cache();
+    probe_tailscale_peers().await
 }
 
 fn parse_tailscale_os(raw: &str) -> Option<RemoteOsKind> {

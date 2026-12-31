@@ -1,12 +1,17 @@
 //! `HostManager`: `HostInstanceId`-keyed deduplication across SSH + Tailscale
 //! routes, `HostIdentityMismatch` abort, and loopback fallback refusal.
 
+use std::any::Any;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use sage_host_protocol::id::{HostInstanceId, RemoteArch, RemoteOsKind};
 use sage_host_protocol::route::{HostConnectError, HostConnectionState, RouteKind};
 
+pub use crate::connect_gate::{
+    ConnectAttemptContext, ConnectDedupeKey, ConnectPhaseTimings, SharedConnectGate,
+    fingerprint_routes,
+};
 use crate::route_manager::{RouteDialer, RouteSelector, validate_remote_route};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,11 +42,14 @@ impl HostRecord {
     }
 }
 
+type SharedConnectResult = (HostRecord, Arc<dyn Any + Send + Sync>);
+
 #[derive(Default)]
 pub struct HostManager {
-    records: Mutex<HashMap<HostInstanceId, HostRecord>>,
+    records: Arc<Mutex<HashMap<HostInstanceId, HostRecord>>>,
     pending_routes: Mutex<HashMap<String, Vec<RouteKind>>>,
     selector: RouteSelector,
+    connect_gate: SharedConnectGate<SharedConnectResult>,
 }
 
 #[derive(Debug, Clone)]
@@ -183,6 +191,67 @@ impl HostManager {
             rtt_ms: None,
         };
         Ok((rec.clone(), handle))
+    }
+
+    /// Single-flight connection attempt keyed by `(host_id, routes, credential_fingerprint)`.
+    /// Concurrent matching callers join the in-flight dial instead of launching parallel dials (`#1413`).
+    pub async fn connect_host_shared<T: Clone + Send + Sync + 'static>(
+        &self,
+        host_id: HostInstanceId,
+        credential_fingerprint: u64,
+        may_ask: bool,
+        dialer: Arc<dyn RouteDialer<T>>,
+    ) -> Result<(HostRecord, T, bool), HostConnectError> {
+        let (routes, last_working) = {
+            let records = self.records.lock().unwrap_or_else(PoisonError::into_inner);
+            let rec = records
+                .get(&host_id)
+                .ok_or_else(|| HostConnectError::Transport("unknown host id".into()))?;
+            (rec.routes.clone(), rec.last_working_route.clone())
+        };
+        let key = ConnectDedupeKey {
+            host_key: host_id.to_string(),
+            route_fingerprint: fingerprint_routes(&routes),
+            credential_fingerprint,
+        };
+        let selector = self.selector.clone();
+        let records_arc = Arc::clone(&self.records);
+        let ((record, erased), joined) = self
+            .connect_gate
+            .join_or_start(key, may_ask, move |ctx| async move {
+                let (_, cancel_rx) = ctx.into_parts();
+                let dial_fut =
+                    selector.race_connect(&routes, last_working.as_ref(), Some(host_id), dialer);
+                let (chosen_route, ack_id, handle) = tokio::select! {
+                    res = dial_fut => res?,
+                    _ = cancel_rx => return Err(HostConnectError::SignInCancelled),
+                };
+                let mut records = records_arc.lock().unwrap_or_else(PoisonError::into_inner);
+                let rec = records.get_mut(&ack_id).ok_or_else(|| {
+                    HostConnectError::Transport("host record removed during connect".into())
+                })?;
+                rec.last_working_route = Some(chosen_route.clone());
+                rec.state = HostConnectionState::Connected {
+                    active_route: chosen_route,
+                    rtt_ms: None,
+                };
+                Ok((rec.clone(), Arc::new(handle) as Arc<dyn Any + Send + Sync>))
+            })
+            .await?;
+
+        let typed = erased
+            .downcast_ref::<T>()
+            .cloned()
+            .ok_or_else(|| HostConnectError::Transport("shared connection type mismatch".into()))?;
+        Ok((record, typed, joined))
+    }
+
+    pub fn cancel_connect(&self, host_id: HostInstanceId) -> usize {
+        self.connect_gate.cancel_host(&host_id.to_string())
+    }
+
+    pub fn in_flight_connects(&self) -> usize {
+        self.connect_gate.in_flight_count()
     }
 
     pub fn list_hosts(&self) -> Vec<HostRecord> {
