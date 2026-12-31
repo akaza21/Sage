@@ -411,7 +411,7 @@ mod tests {
         commit_file(&root, "tracked.txt", "before\n");
         let workspace = Workspace::open("project-test", "root-test", root.path()).unwrap();
         let counts = crate::process::GitCommandCounts::observe(&root);
-        let foreground = || counts.total() - counts.count("update-index");
+        let foreground = || counts.total() - counts.count("index refresh");
 
         std::fs::write(root.join("tracked.txt"), "after\n").unwrap();
         let first = status(&workspace).await.unwrap();
@@ -436,6 +436,24 @@ mod tests {
         counts.reset();
         let _ = crate::in_progress::in_progress(&workspace).await.unwrap();
         assert_eq!(counts.total(), 0);
+    }
+
+    #[tokio::test]
+    async fn an_index_without_a_checksum_is_locked_for_the_whole_refresh() {
+        let root = TestTempDir::new_canonical("sage-index-refresh");
+        init(&root);
+        commit_file(&root, "tracked.txt", "text");
+        let index = root.join(".git/index");
+        let mut without_checksum = std::fs::read(&index).unwrap();
+        let end = without_checksum.len() - 20;
+        without_checksum[end..].fill(0);
+        let counts = crate::process::GitCommandCounts::observe(&root);
+        let ran = || (counts.count("index refresh"), counts.count("update-index"));
+        status_cache::refresh_index(&root).await;
+        assert_eq!(ran(), (1, 0));
+        std::fs::write(&index, without_checksum).unwrap();
+        status_cache::refresh_index(&root).await;
+        assert_eq!(ran(), (1, 1));
     }
 
     #[cfg(target_os = "linux")]

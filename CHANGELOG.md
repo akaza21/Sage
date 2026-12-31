@@ -150,6 +150,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- In a large repository, a Git command in a terminal or by an agent now rarely meets the `index.lock` of Sage's own background refresh. Before, it failed when it ran in that half second or longer.
 - Unsaved words for a line in `Code` stay with their line and their artifact. Before, they moved to the next artifact or chat, where `Save comment` would have stored them.
 - Unsaved words in a comment box on an artifact stay when you send feedback to the chat or open another chat. Before, they were lost without a notice. Sage keeps up to 16 of these boxes.
 - A comment that you only spoke is no longer lost when you open a comment box on another artifact, and dictation stops when you leave the artifact, the `Artifacts` tab or the side pane.
