@@ -75,12 +75,27 @@ pub(super) fn render_html_spatial_overlay(
     let (pw, ph) = pane.artifact_annotations.preview_size();
     let (sx, sy) = scroll;
     let art_for_click = sel.clone();
+    let chat_id = pane
+        .state
+        .read(cx)
+        .active_chat_id
+        .clone()
+        .unwrap_or_default();
+    let owner_key = super::artifact_sync::HtmlSlotKey {
+        chat_id,
+        artifact_id: sel.id.clone(),
+    };
+    let export_ref = pane
+        .html_ui
+        .pending_export
+        .as_ref()
+        .filter(|e| e.owner == owner_key);
     let toggle = h_flex()
         .id("rp-art-spatial-toggle")
         .debug_selector(|| "rp-art-spatial-toggle".into())
         .absolute()
-        .top(px(8.0))
-        .right(px(8.0))
+        .bottom(px(if export_ref.is_some() { 54.0 } else { 10.0 }))
+        .right(px(20.0))
         .h(px(26.0))
         .px(px(9.0))
         .gap(px(5.0))
@@ -196,92 +211,77 @@ pub(super) fn render_html_spatial_overlay(
                 }),
             )
     });
-    let chat_id = pane
-        .state
-        .read(cx)
-        .active_chat_id
-        .clone()
-        .unwrap_or_default();
-    let owner_key = super::artifact_sync::HtmlSlotKey {
-        chat_id,
-        artifact_id: sel.id.clone(),
-    };
-    let export_bar = pane
-        .html_ui
-        .pending_export
-        .as_ref()
-        .filter(|e| e.owner == owner_key)
-        .map(|exp| {
-            let save_exp = exp.clone();
-            let copy_exp = exp.clone();
-            let summary = format!(
-                "Export ready: {} ({})",
-                exp.filename,
-                format_byte_size(exp.content.len())
-            );
-            h_flex()
-                .id("rp-art-export-confirm")
-                .debug_selector(|| "rp-art-export-confirm".into())
-                .absolute()
-                .bottom(px(10.0))
-                .left(px(10.0))
-                .right(px(10.0))
-                .px(px(10.0))
-                .py(px(7.0))
-                .gap(px(8.0))
-                .justify_between()
-                .rounded(px(8.0))
-                .bg(p.composer)
-                .border_1()
-                .border_color(p.accent)
-                .shadow_sm()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(words(11.5, p.text_primary, summary).truncate())
-                .child(
-                    h_flex()
-                        .gap(px(4.0))
-                        .flex_shrink_0()
-                        .child(
-                            Button::new("rp-art-export-save")
-                                .xsmall()
-                                .primary()
-                                .label("Save")
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.html_ui.pending_export = None;
-                                    export_raw_bytes(
-                                        save_exp.content.clone().into_bytes(),
-                                        &save_exp.filename,
-                                        "export",
-                                        this.state.clone(),
-                                        window,
-                                        cx,
-                                    );
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            Button::new("rp-art-export-copy")
-                                .xsmall()
-                                .label("Copy")
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.html_ui.pending_export = None;
-                                    let msg = format!("Copied {}", copy_exp.filename);
-                                    copy_and_toast(&this.state, copy_exp.content.clone(), &msg, cx);
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            Button::new("rp-art-export-dismiss")
-                                .xsmall()
-                                .ghost()
-                                .label("Dismiss")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.html_ui.pending_export = None;
-                                    cx.notify();
-                                })),
-                        ),
-                )
-        });
+    let export_bar = export_ref.map(|exp| {
+        let save_exp = exp.clone();
+        let copy_exp = exp.clone();
+        let summary = format!(
+            "Export ready: {} ({})",
+            exp.filename,
+            format_byte_size(exp.content.len())
+        );
+        h_flex()
+            .id("rp-art-export-confirm")
+            .debug_selector(|| "rp-art-export-confirm".into())
+            .absolute()
+            .bottom(px(10.0))
+            .left(px(10.0))
+            .right(px(10.0))
+            .px(px(10.0))
+            .py(px(7.0))
+            .gap(px(8.0))
+            .justify_between()
+            .rounded(px(8.0))
+            .bg(p.composer)
+            .border_1()
+            .border_color(p.accent)
+            .shadow_sm()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(words(11.5, p.text_primary, summary).truncate())
+            .child(
+                h_flex()
+                    .gap(px(4.0))
+                    .flex_shrink_0()
+                    .child(
+                        Button::new("rp-art-export-save")
+                            .xsmall()
+                            .primary()
+                            .label("Save")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.html_ui.pending_export = None;
+                                export_raw_bytes(
+                                    save_exp.content.clone().into_bytes(),
+                                    &save_exp.filename,
+                                    "export",
+                                    this.state.clone(),
+                                    window,
+                                    cx,
+                                );
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("rp-art-export-copy")
+                            .xsmall()
+                            .label("Copy")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.html_ui.pending_export = None;
+                                let msg = format!("Copied {}", copy_exp.filename);
+                                copy_and_toast(&this.state, copy_exp.content.clone(), &msg, cx);
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("rp-art-export-dismiss")
+                            .xsmall()
+                            .ghost()
+                            .label("Dismiss")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.html_ui.pending_export = None;
+                                cx.notify();
+                            })),
+                    ),
+            )
+    });
     div()
         .absolute()
         .inset_0()

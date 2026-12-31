@@ -265,16 +265,11 @@ pub(crate) fn render_media_card_with_slot(
     } else {
         render_poster(p)
     };
-    let note = if playing {
-        if is_audio {
-            "Playing audio via loopback range stream"
-        } else {
-            "Playing video via loopback range stream"
-        }
-    } else if is_audio {
-        "Audio artifact · Zero idle RAM"
-    } else {
-        "Video artifact · Zero idle RAM"
+    let note = match (playing, is_audio) {
+        (true, true) => "Playing audio via loopback range stream",
+        (true, false) => "Playing video via loopback range stream",
+        (false, true) => "Audio artifact · Zero idle RAM",
+        (false, false) => "Video artifact · Zero idle RAM",
     };
     let play_btn = on_toggle_play
         .filter(|_| is_playable || playing || is_loading)
@@ -381,7 +376,29 @@ pub(crate) fn render_media_card_with_slot(
                 .font_weight(FontWeight::SEMIBOLD)
                 .truncate(),
         );
-    let row = || h_flex().justify_between().gap(px(8.0));
+    let row = || h_flex().w_full().min_w_0().justify_between().gap(px(8.0));
+    let footer = h_flex()
+        .w_full()
+        .min_w_0()
+        .flex_wrap()
+        .justify_between()
+        .gap(px(6.0))
+        .child(words(11.0, p.text_dim, note).min_w_0().truncate())
+        .child(
+            h_flex()
+                .flex_shrink_0()
+                .max_w_full()
+                .flex_wrap()
+                .gap(px(4.0))
+                .children(play_btn)
+                .children(open)
+                .child(file.copy_button(
+                    "media",
+                    "Copy reference",
+                    reference.into(),
+                    "Copied media reference",
+                )),
+        );
     file.card()
         .p(px(12.0))
         .gap(px(10.0))
@@ -393,20 +410,7 @@ pub(crate) fn render_media_card_with_slot(
             )
         }))
         .child(visual)
-        .child(
-            row().child(words(11.0, p.text_dim, note)).child(
-                h_flex()
-                    .gap(px(4.0))
-                    .children(play_btn)
-                    .children(open)
-                    .child(file.copy_button(
-                        "media",
-                        "Copy reference",
-                        reference.into(),
-                        "Copied media reference",
-                    )),
-            ),
-        )
+        .child(footer)
         .into_any_element()
 }
 
