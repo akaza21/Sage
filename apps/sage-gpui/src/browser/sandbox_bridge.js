@@ -49,7 +49,9 @@
     }
   } catch (_) {}
 
+  let lastUpdate = null;
   const applyUpdate = (detail) => {
+    lastUpdate = detail;
     for (const cb of updateListeners) {
       try { cb(detail); } catch (_) {}
     }
@@ -62,18 +64,18 @@
     } catch (_) {}
   };
 
-  let scrollTimer = null;
-  const sendScroll = () => {
-    scrollTimer = null;
-    sendRaw({
-      type: 'sage:scroll',
-      x: Math.max(0, Number(window.scrollX || 0)),
-      y: Math.max(0, Number(window.scrollY || 0)),
-    });
+  const EXPORT_MIMES = new Set([
+    'text/plain',
+    'text/csv',
+    'text/markdown',
+    'text/html',
+    'application/json',
+    'image/svg+xml',
+  ]);
+  const MAX_EXPORT_BYTES = 48 * 1024;
+  const utf8Len = (s) => {
+    try { return new TextEncoder().encode(s).length; } catch (_) { return s.length; }
   };
-  window.addEventListener('scroll', () => {
-    if (!scrollTimer) scrollTimer = setTimeout(sendScroll, 50);
-  }, { passive: true });
 
   const api = Object.freeze({
     version: 1,
@@ -82,7 +84,12 @@
       if (typeof cb === 'function' && themeListeners.length < 16) themeListeners.push(cb);
     },
     onUpdate: (cb) => {
-      if (typeof cb === 'function' && updateListeners.length < 16) updateListeners.push(cb);
+      if (typeof cb !== 'function' || updateListeners.length >= 16) return;
+      updateListeners.push(cb);
+      if (lastUpdate !== null) {
+        const snap = lastUpdate;
+        queueMicrotask(() => { try { cb(snap); } catch (_) {} });
+      }
     },
     requestTheme: () => sendRaw({ type: 'sage:theme-request' }),
     stagePrompt: (text) => {
@@ -91,10 +98,21 @@
     },
     exportFile: (filename, mime, content) => {
       if (typeof filename !== 'string' || typeof content !== 'string') return false;
+      const baseMime = (typeof mime === 'string' ? mime : 'text/plain').trim().toLowerCase().split(';')[0].trim();
+      if (!EXPORT_MIMES.has(baseMime)) {
+        sendRaw({ type: 'sage:export-refused', message: 'This page offered a blocked file type.' });
+        return false;
+      }
+      const bytes = utf8Len(content);
+      if (bytes > MAX_EXPORT_BYTES) {
+        const kb = Math.ceil(bytes / 1024);
+        sendRaw({ type: 'sage:export-refused', message: `This page offered a file that is too large (${kb} KB, limit 48 KB).` });
+        return false;
+      }
       return sendRaw({
         type: 'sage:export',
         filename: filename.slice(0, 128),
-        mime: typeof mime === 'string' ? mime : 'text/plain',
+        mime: baseMime,
         content,
       });
     },

@@ -61,7 +61,18 @@ pub(super) fn render_artifacts(
         .clone()
         .unwrap_or_default();
     pane.reading.open(&sel.id);
-    if let ArtifactOrigin::Writing { is_patch } = sel.origin {
+    let is_writing = matches!(sel.origin, ArtifactOrigin::Writing { .. });
+    let viewer_kind = resolve_viewer_kind(sel.kind, &sel.lang);
+    let is_html = viewer_kind == ArtifactViewerKind::Html;
+    let keeps_live_html = is_writing
+        && is_html
+        && pane
+            .html_live
+            .as_ref()
+            .is_some_and(|(k, r)| r.is_ok() && k.chat_id == chat_id && k.artifact_id == sel.id);
+    if let ArtifactOrigin::Writing { is_patch } = sel.origin
+        && !keeps_live_html
+    {
         pane.reading.show_unsaved(is_patch);
         pane.drop_html_live_capturing_thumb(cx);
         let header = ArtifactHeader::new(pane, sel, &chat_id, sel.version);
@@ -93,13 +104,11 @@ pub(super) fn render_artifacts(
         ArtifactViewMode::Diff if !header.show_diff => ArtifactViewMode::Preview,
         mode => mode,
     };
-    let viewer_kind = resolve_viewer_kind(sel.kind, &sel.lang);
-    let is_html = viewer_kind == ArtifactViewerKind::Html;
     let is_av_media = matches!(
         viewer_kind,
         ArtifactViewerKind::Audio | ArtifactViewerKind::Video
     );
-    let content_hash = if is_html || is_av_media {
+    let content_hash = if (is_html && !keeps_live_html) || is_av_media {
         hash_artifact_text(current)
     } else {
         0
@@ -123,23 +132,11 @@ pub(super) fn render_artifacts(
     {
         pane.media_live = None;
     }
-    if is_html && mode == ArtifactViewMode::Preview {
-        if pane.html_ui.spatial_owner.as_ref() != Some(&slot_key) {
-            pane.html_ui.spatial_comment_mode = false;
-            pane.html_ui.spatial_owner = Some(slot_key.clone());
-        }
-        if pane
-            .html_ui
-            .pending_export
-            .as_ref()
-            .is_some_and(|e| e.owner != slot_key)
-        {
-            pane.html_ui.pending_export = None;
-        }
-    } else {
-        pane.html_ui = Default::default();
-    }
-    let html_target = (is_html && mode == ArtifactViewMode::Preview && !current.trim().is_empty())
+    pane.sync_html_ui_owner(is_html && mode == ArtifactViewMode::Preview, &slot_key);
+    if !keeps_live_html {
+        let html_target = (is_html
+            && mode == ArtifactViewMode::Preview
+            && !current.trim().is_empty())
         .then(|| HtmlLiveTarget {
             slot_key,
             source: current,
@@ -155,16 +152,17 @@ pub(super) fn render_artifacts(
                 is_dark: p.is_dark,
             },
         });
-    let ent = cx.entity().downgrade();
-    sync_html_live(
-        &mut pane.html_live,
-        html_target,
-        &pane.artifact_annotations,
-        &pane.state,
-        ent,
-        window,
-        cx,
-    );
+        let ent = cx.entity().downgrade();
+        sync_html_live(
+            &mut pane.html_live,
+            html_target,
+            &pane.artifact_annotations,
+            &pane.state,
+            ent,
+            window,
+            cx,
+        );
+    }
 
     let editor = &pane.artifact_editor;
     let save_bar = editor.save_form_open.then(|| render_save_bar(pane, p, cx));
@@ -194,7 +192,7 @@ pub(super) fn render_artifacts(
                         .child(code)
                 });
                 let scroll = match &pane.html_live {
-                    Some((_, Ok(preview))) => preview.scroll_offset(),
+                    Some((_, Ok(preview))) => preview.scroll_offset(cx),
                     _ => (0.0, 0.0),
                 };
                 let spatial = render_html_spatial_overlay(pane, sel, active_version, scroll, p, cx);

@@ -8,7 +8,6 @@ pub const SANDBOX_BRIDGE_JS: &str = include_str!("sandbox_bridge.js");
 pub const MAX_BRIDGE_PAYLOAD_BYTES: usize = 64 * 1024;
 pub const MAX_BRIDGE_TEXT_CHARS: usize = 4000;
 pub const MAX_BRIDGE_EXPORT_BYTES: usize = 48 * 1024;
-pub const MAX_BRIDGE_SCROLL_PX: f32 = 50_000.0;
 pub(super) const MAX_BRIDGE_MSGS_PER_BATCH: usize = 16;
 
 const ALLOWED_EXPORT_MIMES: &[&str] = &[
@@ -23,10 +22,6 @@ const ALLOWED_EXPORT_MIMES: &[&str] = &[
 #[derive(Debug, Clone, PartialEq)]
 pub enum SandboxBridgeEvent {
     ThemeRequest,
-    Scroll {
-        x: f32,
-        y: f32,
-    },
     StagePrompt {
         text: String,
     },
@@ -34,6 +29,9 @@ pub enum SandboxBridgeEvent {
         filename: String,
         mime: String,
         content: String,
+    },
+    ExportRefused {
+        message: String,
     },
     McpInitialize {
         id: Value,
@@ -173,20 +171,14 @@ pub fn parse_sandbox_bridge_message(raw: &str) -> Result<SandboxBridgeEvent, Bri
         .ok_or(BridgeRejectReason::InvalidPayload)?;
     match kind {
         "sage:theme-request" => Ok(SandboxBridgeEvent::ThemeRequest),
-        "sage:scroll" => {
-            let x = obj
-                .get("x")
-                .and_then(Value::as_f64)
-                .filter(|v| v.is_finite())
-                .map(|v| (v as f32).clamp(0.0, MAX_BRIDGE_SCROLL_PX))
-                .ok_or(BridgeRejectReason::InvalidPayload)?;
-            let y = obj
-                .get("y")
-                .and_then(Value::as_f64)
-                .filter(|v| v.is_finite())
-                .map(|v| (v as f32).clamp(0.0, MAX_BRIDGE_SCROLL_PX))
-                .ok_or(BridgeRejectReason::InvalidPayload)?;
-            Ok(SandboxBridgeEvent::Scroll { x, y })
+        "sage:export-refused" => {
+            let message = obj
+                .get("message")
+                .and_then(Value::as_str)
+                .map(|s| clamp_text(s, 200))
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "This page offered a file that could not be exported.".into());
+            Ok(SandboxBridgeEvent::ExportRefused { message })
         }
         "sage:stage-prompt" => {
             let text = obj
@@ -278,45 +270,25 @@ pub(super) fn build_host_bridge_js(payload: &Value) -> String {
 }
 
 pub fn theme_bridge_payload(dark: bool) -> Value {
-    json!({
-        "type": "sage:theme",
-        "isDark": dark,
-        "scheme": if dark { "dark" } else { "light" },
-    })
+    let scheme = if dark { "dark" } else { "light" };
+    json!({ "type": "sage:theme", "isDark": dark, "scheme": scheme })
 }
 
 pub fn mcp_init_reply_payload(id: Value, dark: bool) -> Value {
-    json!({
-        "jsonrpc": "2.0",
-        "id": id,
-        "result": {
-            "protocolVersion": "2026-01-26",
-            "hostInfo": { "name": "Sage", "version": env!("CARGO_PKG_VERSION") },
-            "hostContext": {
-                "theme": if dark { "dark" } else { "light" },
-                "displayMode": "inline",
-            },
-            "hostCapabilities": {
-                "message": { "text": {} }
-            }
-        }
-    })
+    let theme = if dark { "dark" } else { "light" };
+    let host = json!({ "name": "Sage", "version": env!("CARGO_PKG_VERSION") });
+    let ctx = json!({ "theme": theme, "displayMode": "inline" });
+    let caps = json!({ "message": { "text": {} } });
+    let res = json!({ "protocolVersion": "2026-01-26", "hostInfo": host, "hostContext": ctx, "hostCapabilities": caps });
+    json!({ "jsonrpc": "2.0", "id": id, "result": res })
 }
 
 pub fn mcp_message_reply_payload(id: Value) -> Value {
-    json!({
-        "jsonrpc": "2.0",
-        "id": id,
-        "result": { "isError": false }
-    })
+    json!({ "jsonrpc": "2.0", "id": id, "result": { "isError": false } })
 }
 
 pub fn mcp_error_reply_payload(id: Value, code: i64, message: &str) -> Value {
-    json!({
-        "jsonrpc": "2.0",
-        "id": id,
-        "error": { "code": code, "message": message }
-    })
+    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
 }
 
 pub fn rejected_mcp_request_reply(raw: &str) -> Option<Value> {
@@ -332,10 +304,17 @@ pub fn rejected_mcp_request_reply(raw: &str) -> Option<Value> {
 }
 
 pub fn update_bridge_payload(version: u64, title: &str) -> Value {
-    json!({
-        "type": "sage:update",
-        "detail": { "version": version, "title": title },
-    })
+    json!({ "type": "sage:update", "detail": { "version": version, "title": title } })
+}
+
+fn refused_export_message(reason: BridgeRejectReason) -> Option<&'static str> {
+    match reason {
+        BridgeRejectReason::BlockedMime => Some("This page offered a blocked file type."),
+        BridgeRejectReason::Oversized => {
+            Some("This page offered a file that exceeds the 48 KB limit.")
+        }
+        _ => None,
+    }
 }
 
 impl super::BrowserPane {
@@ -386,6 +365,14 @@ impl super::BrowserPane {
         self.last_live_frame.as_ref().map(|f| f.url.as_str())
     }
 
+    pub fn latest_frame_scroll_offset(&self) -> (f32, f32) {
+        self.last_live_frame
+            .as_ref()
+            .and_then(|f| f.scroll_offset)
+            .map(|(x, y)| (x.max(0.0) as f32, y.max(0.0) as f32))
+            .unwrap_or((0.0, 0.0))
+    }
+
     pub(super) fn apply_sandbox_bridge_messages(
         &mut self,
         msgs: Vec<String>,
@@ -399,11 +386,19 @@ impl super::BrowserPane {
         };
         let dark = self.last_dark_mode;
         for raw in msgs {
-            let Ok(event) = parse_sandbox_bridge_message(&raw) else {
-                if let Some(reply) = rejected_mcp_request_reply(&raw) {
-                    self.push_sandbox_bridge_payload(reply);
+            let event = match parse_sandbox_bridge_message(&raw) {
+                Ok(ev) => ev,
+                Err(reason) => {
+                    if let Some(reply) = rejected_mcp_request_reply(&raw) {
+                        self.push_sandbox_bridge_payload(reply);
+                    } else if let Some(msg) = refused_export_message(reason) {
+                        let ev = SandboxBridgeEvent::ExportRefused {
+                            message: msg.to_owned(),
+                        };
+                        handler(ev, cx);
+                    }
+                    continue;
                 }
-                continue;
             };
             match &event {
                 SandboxBridgeEvent::ThemeRequest => {

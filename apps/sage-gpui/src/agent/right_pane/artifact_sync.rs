@@ -228,6 +228,9 @@ impl AgentRightPane {
         }
         let dropped_placeholder = preview.clear_placeholder_thumb(cx);
         let awaiting_rev = preview.is_awaiting_revision_frame(cx);
+        if !awaiting_rev {
+            preview.flush_pending_update(cx);
+        }
         let new_picture = !awaiting_rev
             && preview.is_surface_live(cx)
             && preview

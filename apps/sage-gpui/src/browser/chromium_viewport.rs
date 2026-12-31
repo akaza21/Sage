@@ -66,8 +66,22 @@ impl ChromiumSession {
         self.capture_frame()
     }
 
+    fn collect_bridge_event(&mut self, msg: &Value) {
+        if self.sandbox.is_some()
+            && msg["method"].as_str() == Some("Runtime.bindingCalled")
+            && msg.pointer("/params/name").and_then(Value::as_str)
+                == Some(super::sandbox_bridge::SANDBOX_BRIDGE_BINDING)
+            && let Some(raw) = msg.pointer("/params/payload").and_then(Value::as_str)
+            && self.pending_bridge_msgs.len() < super::sandbox_bridge::MAX_BRIDGE_MSGS_PER_BATCH
+            && raw.len() <= super::sandbox_bridge::MAX_BRIDGE_PAYLOAD_BYTES
+        {
+            self.pending_bridge_msgs.push(raw.to_owned());
+        }
+    }
+
     pub(super) fn handle_session_event(&mut self, msg: &Value) {
         self.record_console_event_if_subscribed(msg);
+        self.collect_bridge_event(msg);
         self.audio
             .handle_event(&self.bus, self.sandbox.is_some(), msg);
     }

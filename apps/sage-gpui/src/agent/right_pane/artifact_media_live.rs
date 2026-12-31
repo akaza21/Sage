@@ -85,17 +85,21 @@ pub(super) fn visible_staged_prompt(raw: &str) -> (String, Vec<String>) {
     let mut lines: Vec<String> = Vec::new();
     let mut used_chars = 0usize;
     let mut prev_empty = true;
+    let mut omitted_lines = 0usize;
     for raw_line in cleaned.lines() {
-        if lines.len() >= MAX_STAGED_PROMPT_LINES {
-            break;
-        }
         let trimmed = raw_line.trim_end();
+        if lines.len() >= MAX_STAGED_PROMPT_LINES {
+            if !trimmed.is_empty() {
+                omitted_lines += 1;
+            }
+            continue;
+        }
         if trimmed.is_empty() {
             if prev_empty {
                 continue;
             }
             if used_chars + 1 > MAX_STAGED_PROMPT_CHARS {
-                break;
+                continue;
             }
             used_chars += 1;
             lines.push(String::new());
@@ -105,7 +109,8 @@ pub(super) fn visible_staged_prompt(raw: &str) -> (String, Vec<String>) {
         let sep = usize::from(!lines.is_empty());
         let rem = MAX_STAGED_PROMPT_CHARS.saturating_sub(used_chars + sep);
         if rem == 0 {
-            break;
+            omitted_lines += 1;
+            continue;
         }
         let clipped: String = trimmed.chars().take(rem).collect();
         used_chars += sep + clipped.chars().count();
@@ -116,7 +121,16 @@ pub(super) fn visible_staged_prompt(raw: &str) -> (String, Vec<String>) {
         lines.pop();
     }
     let payload = lines.join("\n");
-    (payload, lines)
+    let mut details = lines;
+    if omitted_lines > 0 {
+        let noun = if omitted_lines == 1 {
+            "line was"
+        } else {
+            "lines were"
+        };
+        details.push(format!("{omitted_lines} more {noun} left out"));
+    }
+    (payload, details)
 }
 
 impl AgentRightPane {
@@ -127,9 +141,6 @@ impl AgentRightPane {
         window_title: String,
         cx: &mut Context<Self>,
     ) {
-        if let Some((_, Ok(preview))) = self.html_live.as_mut() {
-            preview.handle_bridge_event(&event);
-        }
         match event {
             SandboxBridgeEvent::StagePrompt { text }
             | SandboxBridgeEvent::McpMessage { text, .. } => {
@@ -163,7 +174,8 @@ impl AgentRightPane {
                     content,
                 });
             }
-            SandboxBridgeEvent::MediaCodecError { message } => {
+            SandboxBridgeEvent::MediaCodecError { message }
+            | SandboxBridgeEvent::ExportRefused { message } => {
                 toast(&self.state, message, true, cx);
             }
             _ => {}
@@ -257,6 +269,25 @@ impl AgentRightPane {
         });
         self.media_live = Some(MediaLiveSlot::Loading { key, _task: task });
         cx.notify();
+    }
+
+    pub(super) fn sync_html_ui_owner(&mut self, active: bool, owner: &HtmlSlotKey) {
+        if !active {
+            self.html_ui = HtmlTransientState::default();
+            return;
+        }
+        if self.html_ui.spatial_owner.as_ref() != Some(owner) {
+            self.html_ui.spatial_comment_mode = false;
+            self.html_ui.spatial_owner = Some(owner.clone());
+        }
+        if self
+            .html_ui
+            .pending_export
+            .as_ref()
+            .is_some_and(|e| &e.owner != owner)
+        {
+            self.html_ui.pending_export = None;
+        }
     }
 
     pub(super) fn clear_html_transient_state(&mut self) {

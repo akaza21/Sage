@@ -197,9 +197,14 @@ fn save_as(
             std::fs::write(&path, bytes()?).map_err(|error| format!("Write failed: {error}"))?;
             Ok::<_, String>(path)
         });
+        let shown = if label == "export" {
+            name.as_str()
+        } else {
+            label
+        };
         let (message, failed) = match written.await {
-            Ok(path) => (format!("Exported {label} to {}", path.display()), false),
-            Err(error) => (format!("Could not export {label}: {error}"), true),
+            Ok(path) => (format!("Exported {shown} to {}", path.display()), false),
+            Err(error) => (format!("Could not export {shown}: {error}"), true),
         };
         cx.update(|cx| toast(&state, message, failed, cx));
     })

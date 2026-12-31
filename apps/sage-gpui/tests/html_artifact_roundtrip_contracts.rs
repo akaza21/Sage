@@ -398,3 +398,117 @@ fn a_live_html_artifact_works_and_keeps_its_comments_after_a_restart(cx: &mut Te
     leave_page(vcx, &state);
     wait_until_chromium_is_gone(vcx);
 }
+
+#[gpui::test]
+fn scrolled_html_pin_keeps_offset_and_independent_boxes(cx: &mut TestAppContext) {
+    let saved = ProjectWithChat::new();
+    let tall = "<!doctype html><style>body{margin:0;height:2400px;background:#fff;color:#111}</style>\
+<div style='padding:20px'>Tall page</div>";
+    save_artifact(&saved, "page", ArtifactKind::Html, tall);
+    let (state, vcx) = open_page(cx, saved.runtime.clone(), &saved);
+    let center = on_page(vcx, (180., 160.));
+    for _ in 0..4 {
+        vcx.simulate_event(gpui::ScrollWheelEvent {
+            position: center,
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-240.))),
+            modifiers: Modifiers::none(),
+            touch_phase: gpui::TouchPhase::Moved,
+        });
+        std::thread::sleep(Duration::from_millis(80));
+        settle(vcx);
+    }
+    let pin_at = |vcx: &mut VisualTestContext, spot: (f32, f32), text: &str| {
+        click(vcx, "rp-art-spatial-toggle");
+        wait_for(vcx, "pin capture layer", |vcx| {
+            shown(vcx, "rp-art-spatial-capture")
+        });
+        let at = on_page(vcx, spot);
+        vcx.simulate_click(at, Modifiers::none());
+        wait_for(vcx, "pin comment popover", |vcx| {
+            shown(vcx, "ann-comment-popover")
+        });
+        vcx.simulate_input(text);
+    };
+    pin_at(vcx, (100., 120.), "first pin draft");
+    pin_at(vcx, (220., 220.), "second pin");
+    vcx.simulate_keystrokes("enter");
+    let mut stored = None;
+    wait_for(vcx, "second pin saved", |_| {
+        stored = notes(&saved)
+            .into_iter()
+            .find(|n| n.comment == "second pin");
+        stored.is_some()
+    });
+    let anchor = stored.unwrap().anchor;
+    let y_px: f32 = anchor
+        .split("y=")
+        .nth(1)
+        .and_then(|s| s.strip_suffix("px"))
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0.0);
+    assert!(y_px > 260.0, "expected scrolled y > 260px, got {anchor}");
+    leave_page(vcx, &state);
+    wait_until_chromium_is_gone(vcx);
+}
+
+#[gpui::test]
+fn live_html_revision_updates_in_place_across_streaming_write(cx: &mut TestAppContext) {
+    use sage_acp_protocol::{ArtifactChange, ArtifactsNotice, BackendEvent, UnsavedArtifact};
+    let saved = ProjectWithChat::new();
+    let v1 = "<!doctype html><style>body{margin:0;color:#111}</style><p id='v' style='user-select:all'>ver-one</p>";
+    let v2 = "<!doctype html><style>body{margin:0;color:#111}</style><p id='v' style='user-select:all'>ver-two</p>";
+    save_artifact(&saved, "page", ArtifactKind::Html, v1);
+    let (state, vcx) = open_page(cx, saved.runtime.clone(), &saved);
+    let monitor = sage_resource_monitor::ResourceMonitor::new();
+    let pids = || -> std::collections::BTreeSet<u32> {
+        monitor
+            .sample()
+            .processes
+            .into_iter()
+            .filter(|p| p.command.contains("--remote-debugging-pipe"))
+            .map(|p| p.pid)
+            .collect()
+    };
+    let pids_before = pids();
+    assert!(!pids_before.is_empty());
+    let servers_before = EphemeralHtmlServer::live_count();
+
+    let writing = BackendEvent::ArtifactsNotice(ArtifactsNotice {
+        project_id: saved.project.id.clone(),
+        chat_id: saved.chat.clone(),
+        change: ArtifactChange::Writing(UnsavedArtifact {
+            tool_call_id: "call-v2".into(),
+            artifact_id: Some("page".into()),
+            title: Some("page".into()),
+            kind: Some(ArtifactKind::Html),
+            language: None,
+            content: "<!doctype html><p>streaming-incomplete".into(),
+            open: true,
+            is_patch: false,
+        }),
+    });
+    state.update(vcx, |s, cx| s.handle_backend_events(vec![writing], cx));
+    settle(vcx);
+    assert!(!shown(vcx, "rp-artifact-writing"));
+    assert!(shown(vcx, "browser-live-frame"));
+    assert_eq!(EphemeralHtmlServer::live_count(), servers_before);
+
+    save_artifact_at(&saved, "page", ArtifactKind::Html, v2, 2000);
+    let finished = BackendEvent::ArtifactsNotice(ArtifactsNotice {
+        project_id: saved.project.id.clone(),
+        chat_id: saved.chat.clone(),
+        change: ArtifactChange::Saved {
+            artifact_id: "page".into(),
+            version: 2,
+            open: true,
+        },
+    });
+    state.update(vcx, |s, cx| s.handle_backend_events(vec![finished], cx));
+    wait_for(vcx, "v2 hot-swapped", |vcx| {
+        copy_from_page(vcx, (30., 16.)) == "ver-two"
+    });
+    assert_eq!(EphemeralHtmlServer::live_count(), servers_before);
+    assert_eq!(pids(), pids_before, "Chromium worker must stay the same");
+    leave_page(vcx, &state);
+    wait_until_chromium_is_gone(vcx);
+}

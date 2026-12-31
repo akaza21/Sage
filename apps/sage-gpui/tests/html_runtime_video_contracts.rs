@@ -216,8 +216,12 @@ fn guarded_bridge_validates_sage_and_sep1865_frames() {
         })
     );
     assert_eq!(
-        parse_sandbox_bridge_message(r#"{"type":"sage:scroll","x":12,"y":240}"#),
-        Ok(SandboxBridgeEvent::Scroll { x: 12.0, y: 240.0 })
+        parse_sandbox_bridge_message(
+            r#"{"type":"sage:export-refused","message":"This page offered a blocked file type."}"#
+        ),
+        Ok(SandboxBridgeEvent::ExportRefused {
+            message: "This page offered a blocked file type.".into()
+        })
     );
     let init_reply = mcp_init_reply_payload(serde_json::json!(7), false);
     assert_eq!(init_reply["result"]["protocolVersion"], "2026-01-26");
@@ -292,13 +296,26 @@ fn media_server_streams_bounded_byte_ranges_and_isolates_tokens() {
     let data: Vec<u8> = (0u8..64).collect();
     let blob = MediaBlob::new(Arc::from(data.as_slice()), "video/mp4").unwrap();
     let player_html = build_media_player_html(false, "/media/x/y", "<bad>");
-    assert!(player_html.contains("&lt;bad&gt;") && player_html.contains("<video"));
+    assert!(
+        player_html.contains("&lt;bad&gt;")
+            && player_html.contains("<video")
+            && player_html.contains("html{margin:0;height:100%}body{")
+    );
 
     let _guard = SERVER_COUNT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let before = EphemeralHtmlServer::live_count();
     let server = EphemeralHtmlServer::start_media(blob, "Demo clip", true).unwrap();
     let media_url = server.media_url.clone().unwrap();
     let tok = server.auth_token.as_str();
+
+    {
+        let rest = media_url.strip_prefix("http://").unwrap();
+        let (host_port, _) = rest.split_once('/').unwrap();
+        let mut idle = TcpStream::connect(host_port).unwrap();
+        let mut reply = Vec::new();
+        idle.read_to_end(&mut reply).unwrap();
+        assert!(reply.is_empty(), "empty preconnect must close silently");
+    }
 
     let (status, head, body) = http_get(&media_url, &[(ARTIFACT_TOKEN_HEADER, tok)]);
     assert_eq!(status, 200);

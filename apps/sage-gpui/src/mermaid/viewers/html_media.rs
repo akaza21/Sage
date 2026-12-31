@@ -241,7 +241,7 @@ pub fn build_media_player_html(is_audio: bool, media_url: &str, title: &str) -> 
     let media_class = if is_audio { "sage-audio" } else { "sage-video" };
     format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><title>{escaped_title}</title>\
-<style>html,body{{margin:0;height:100%;background:var(--sage-bg);color:var(--sage-fg);font:13px/1.4 var(--sage-font-sans);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:12px;box-sizing:border-box}}\
+<style>html{{margin:0;height:100%}}body{{margin:0;min-height:100%;background:var(--sage-bg);color:var(--sage-fg);font:13px/1.4 var(--sage-font-sans);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:12px;box-sizing:border-box}}\
 .sage-video{{width:100%;max-height:100%;border-radius:8px;background:#000}}\
 .sage-audio{{width:100%;max-width:460px}}\
 #err{{display:none;color:var(--sage-danger);font-size:12px;text-align:center}}</style></head>\

@@ -12,8 +12,8 @@ pub use super::html_sandbox::{
 };
 use super::html_thumb_cache::{HtmlThumbKey, decode_jpeg_render_image};
 use crate::browser::{
-    BrowserPane, SandboxAnnotationMark, SandboxBridgeEvent, SandboxBridgeHandler,
-    SandboxSelectionHandler, theme_bridge_payload, update_bridge_payload,
+    BrowserPane, SandboxAnnotationMark, SandboxBridgeHandler, SandboxSelectionHandler,
+    theme_bridge_payload, update_bridge_payload,
 };
 use crate::editor::image_tab::drop_render_image;
 use crate::state::WorkbenchState;
@@ -35,8 +35,8 @@ pub struct HtmlLivePreview {
     marks_key: u64,
     thumb_key: HtmlThumbKey,
     theme_dark: bool,
-    scroll_offset: (f32, f32),
     awaiting_revision_url: Option<String>,
+    pending_update: Option<(u64, String)>,
     placeholder_thumb: Option<Arc<RenderImage>>,
     placeholder_owned: bool,
     captured_theme_dark: Option<bool>,
@@ -101,8 +101,8 @@ impl HtmlLivePreview {
             marks_key: initial_marks_key,
             thumb_key,
             theme_dark: dark,
-            scroll_offset: (0.0, 0.0),
             awaiting_revision_url: None,
+            pending_update: None,
             placeholder_thumb,
             placeholder_owned: false,
             captured_theme_dark: None,
@@ -124,12 +124,11 @@ impl HtmlLivePreview {
             self.thumb_key = update.thumb_key;
             self.theme_dark = update.dark;
             self.captured_theme_dark = None;
-            self.scroll_offset = (0.0, 0.0);
             self.awaiting_revision_url = Some(next_url.clone());
+            self.pending_update = Some((update.version, update.title.to_owned()));
             self.marks_key = update.marks_key;
             self.browser.update(cx, |b, cx| {
                 b.load_sandbox_revision(next_url, cx);
-                b.push_sandbox_bridge_payload(update_bridge_payload(update.version, update.title));
                 if update.marks_key != 0 {
                     b.sync_sandbox_marks(update.marks);
                 }
@@ -148,9 +147,11 @@ impl HtmlLivePreview {
         Ok(false)
     }
 
-    pub fn handle_bridge_event(&mut self, event: &SandboxBridgeEvent) {
-        if let SandboxBridgeEvent::Scroll { x, y } = event {
-            self.scroll_offset = (*x, *y);
+    pub fn flush_pending_update(&mut self, cx: &App) {
+        if let Some((ver, title)) = self.pending_update.take() {
+            self.browser
+                .read(cx)
+                .push_sandbox_bridge_payload(update_bridge_payload(ver, &title));
         }
     }
 
@@ -166,8 +167,8 @@ impl HtmlLivePreview {
         }
     }
 
-    pub const fn scroll_offset(&self) -> (f32, f32) {
-        self.scroll_offset
+    pub fn scroll_offset(&self, cx: &App) -> (f32, f32) {
+        self.browser.read(cx).latest_frame_scroll_offset()
     }
 
     pub const fn marks_key(&self) -> u64 {

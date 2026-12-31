@@ -118,7 +118,7 @@ pub struct AgentRightPane {
     artifact_annotations: artifact_annotations::ArtifactAnnotationsState,
     artifact_editor: artifact_editor::ArtifactEditorState,
     artifact_explorer: artifact_explorer::ArtifactExplorerState,
-    /// Live HTML sandbox (keyed by chat, artifact, and content) while an HTML artifact is in
+    /// Live HTML sandbox (keyed by chat and artifact) while an HTML artifact is in
     /// Preview; `None` whenever it is not visible, so its server and browser hold no idle RAM.
     html_live: artifact_sync::HtmlLiveSlot,
     media_live: Option<artifact_media_live::MediaLiveSlot>,

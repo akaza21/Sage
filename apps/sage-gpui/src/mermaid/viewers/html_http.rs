@@ -51,6 +51,9 @@ pub(super) fn answer(
     let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
     let mut buf = [0u8; 4096];
     let len = stream.read(&mut buf).unwrap_or(0);
+    if len == 0 {
+        return Ok(());
+    }
     let request = String::from_utf8_lossy(&buf[..len]);
     let mut lines = request.lines();
     let mut words = lines.next().unwrap_or("").split_whitespace();

@@ -235,6 +235,7 @@ impl EphemeralHtmlServer {
         } else {
             MAX_MEDIA_REQUESTS
         };
+        let active_conns = Arc::new(AtomicUsize::new(0));
         std::thread::Builder::new()
             .name("sage-html-preview".into())
             .spawn(move || {
@@ -243,8 +244,24 @@ impl EphemeralHtmlServer {
                 {
                     match listener.accept() {
                         Ok((mut stream, _)) => {
+                            if active_conns.load(Ordering::Relaxed) >= 8 {
+                                std::thread::sleep(Duration::from_millis(5));
+                                continue;
+                            }
                             worker_state.served_this_rev.fetch_add(1, Ordering::Relaxed);
-                            let _ = answer(&mut stream, &worker_state, &csp_header);
+                            active_conns.fetch_add(1, Ordering::Relaxed);
+                            let conn_state = Arc::clone(&worker_state);
+                            let conn_csp = csp_header.clone();
+                            let conn_count = Arc::clone(&active_conns);
+                            let spawned = std::thread::Builder::new()
+                                .name("sage-html-req".into())
+                                .spawn(move || {
+                                    let _ = answer(&mut stream, &conn_state, &conn_csp);
+                                    conn_count.fetch_sub(1, Ordering::Relaxed);
+                                });
+                            if spawned.is_err() {
+                                active_conns.fetch_sub(1, Ordering::Relaxed);
+                            }
                         }
                         Err(error) if error.kind() == ErrorKind::WouldBlock => {
                             std::thread::sleep(Duration::from_millis(15));

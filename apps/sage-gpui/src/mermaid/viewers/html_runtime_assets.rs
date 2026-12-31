@@ -30,10 +30,24 @@ const setup=(el,h)=>{
   const dpr=Math.min(window.devicePixelRatio||1,2);
   let cv=target.querySelector('canvas[data-sage-chart]');
   if(!cv){cv=document.createElement('canvas');cv.setAttribute('data-sage-chart','1');target.innerHTML='';target.appendChild(cv);}
+  cv.style.display='block';
   cv.style.width=w+'px';cv.style.height=ht+'px';
   cv.width=Math.round(w*dpr);cv.height=Math.round(ht*dpr);
   const ctx=cv.getContext('2d');ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,ht);
   return {ctx,w,h:ht,cv};
+};
+const observe=(el,fn,data,opts)=>{
+  const target=typeof el==='string'?document.querySelector(el):el;
+  if(!target||typeof ResizeObserver!=='function')return;
+  target.__sageLastDraw=()=>fn(target,data,opts);
+  if(!target.__sageRO){
+    let lastW=Math.floor(target.clientWidth||0);
+    target.__sageRO=new ResizeObserver(()=>{
+      const w=Math.floor(target.clientWidth||0);
+      if(w>0&&w!==lastW){lastW=w;if(target.__sageLastDraw)target.__sageLastDraw();}
+    });
+    target.__sageRO.observe(target);
+  }
 };
 const seriesOf=(data)=>{
   if(Array.isArray(data.series)&&data.series.length)return data.series;
@@ -131,7 +145,8 @@ const sparkline=(el,values=[],opts={})=>{
   vs.forEach((v,i)=>{const x=(w-4)*(vs.length===1?0.5:i/(vs.length-1))+2;const y=h-4-(h-8)*((v-min)/(max-min));i?ctx.lineTo(x,y):ctx.moveTo(x,y);});
   ctx.stroke();
 };
-g.SageCharts={bar,line:(el,d)=>lineOrArea(el,d,false),area:(el,d)=>lineOrArea(el,d,true),pie,donut:(el,d)=>pie(el,{...d,donut:true}),sparkline};
+const wrap=(fn)=>(el,d,o)=>{fn(el,d,o);observe(el,fn,d,o);};
+g.SageCharts={bar:wrap(bar),line:wrap((el,d)=>lineOrArea(el,d,false)),area:wrap((el,d)=>lineOrArea(el,d,true)),pie:wrap(pie),donut:wrap((el,d)=>pie(el,{...d,donut:true})),sparkline:wrap(sparkline)};
 })(window);"#;
 
 const SAGE_UI_CSS: &str = r#"*,*::before,*::after{box-sizing:border-box}

@@ -237,7 +237,9 @@ pub(super) fn build_chromium_launch_args_full(
             Some(hp) => format!("--proxy-bypass-list=<-loopback>;{hp}"),
             None => "--proxy-bypass-list=<-loopback>".to_owned(),
         };
-        if !sandbox_allow_audio {
+        if sandbox_allow_audio {
+            args.push("--autoplay-policy=no-user-gesture-required".to_owned());
+        } else {
             args.push("--mute-audio".to_owned());
         }
         args.extend([
