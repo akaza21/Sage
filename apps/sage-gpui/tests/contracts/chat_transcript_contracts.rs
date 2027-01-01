@@ -1,17 +1,14 @@
-mod chat_turns;
-mod project_with_chat;
-
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use crate::chat_turns::{loaded, turn};
+use crate::project_with_chat::ProjectWithChat;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use chat_turns::{loaded, turn};
 use gpui::{
     AppContext as _, Entity, Hsla, Modifiers, TestAppContext, VisualTestContext, point, px,
 };
 use gpui_component::text::TextViewState;
-use project_with_chat::ProjectWithChat;
 use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode as M};
 use sage_acp_protocol::contract::{
     BoundedVec, EntityRevision, ProjectionRevision, RequiredText, RuntimeEpoch, SafeText,

@@ -336,11 +336,7 @@ fn run_worker(
             ctx.out
                 .push(|b| extend_capped(&mut b.adopted_popups, 4, adopted));
         }
-        if !ctx.frozen
-            && let Some(meta) = session.take_nav_meta_update()
-        {
-            ctx.out.push(|b| b.nav_meta = Some(meta));
-        }
+        ctx.flush_meta_and_bridge(&mut session);
         if !ctx.is_sandbox && !ctx.frozen && ctx.frame_gate.admit_tick() {
             let console_evs = session.take_console_events();
             if !console_evs.is_empty() {

@@ -12,8 +12,7 @@ use sage_gpui::state::{PendingTerminalCommand, RightPaneLens, WorkbenchState};
 use sage_gpui::terminal::{TabPhase, TerminalDock, TerminalProjectAuthority, TerminalTabRegistry};
 use sage_test_support::TestTempDir;
 
-mod editor_steps;
-use editor_steps::{click, settle, wait_until};
+use crate::editor_steps::{click, settle, wait_until};
 
 #[gpui::test]
 fn editor_dock_sleeps_idle_shells_and_keeps_used_and_agent_shells(cx: &mut TestAppContext) {

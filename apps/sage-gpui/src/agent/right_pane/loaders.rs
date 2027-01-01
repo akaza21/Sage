@@ -90,6 +90,7 @@ impl AgentRightPane {
         if let Some((_, Ok(mut preview))) = self.html_live.take() {
             preview.clear_placeholder_thumb(cx);
         }
+        self.media_live = None;
         self.state.update(cx, |s, cx| s.html_thumb_cache.clear(cx));
     }
 

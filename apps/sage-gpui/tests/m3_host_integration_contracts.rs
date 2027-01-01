@@ -2744,14 +2744,14 @@ fn a_computer_that_still_looks_for_its_agents_is_not_loaded_over_and_over(cx: &m
             s.handle_host_event_envelope(HostEventEnvelope { host_id, event }, cx);
         });
     }
-    wait_for(cx, &state, "the answers", |_| true);
-    let asked = computers.recorded.lock().unwrap();
     let count = |is_it: fn(&HostRequest) -> bool| {
+        let asked = computers.recorded.lock().unwrap();
         let reads = asked.iter().map(|request| the_read(request.clone()).1);
         reads.filter(is_it).count()
     };
-    let loads = count(|it| matches!(it, HostRequest::ResyncSnapshot { .. }));
-    assert_eq!(loads, 2, "once, and once for what changed meanwhile");
+    let loads = || count(|it| matches!(it, HostRequest::ResyncSnapshot { .. }));
+    wait_for(cx, &state, "both loads", |_| loads() >= 2);
+    assert_eq!(loads(), 2, "once, and once for what changed meanwhile");
     let searches = count(|it| matches!(it, HostRequest::DiscoverHarnesses { .. }));
     assert_eq!(searches, 0, "that host already looks");
 }

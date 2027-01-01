@@ -146,7 +146,7 @@ pub fn display<const MAX: usize>(field: &'static str, text: &str) -> Option<Safe
 
 /// Unicode format characters (general category Cf): bidi controls,
 /// zero-width characters, tags and the like.
-fn is_format(character: char) -> bool {
+pub fn is_format(character: char) -> bool {
     matches!(
         character,
         '\u{ad}'

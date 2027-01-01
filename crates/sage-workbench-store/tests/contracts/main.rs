@@ -1,0 +1,17 @@
+mod common;
+
+mod appearance_accent_contracts;
+mod capacity_admission_contracts;
+mod cleanup_and_shutdown_contracts;
+mod data_cleanup_search_purge_contracts;
+mod delegation_store_contracts;
+mod device_and_sidebar_contracts;
+mod pinned_apps_contracts;
+mod pull_request_store_contracts;
+mod remote_hosts_contracts;
+mod review_snapshot_contracts;
+mod saved_thread_views_contracts;
+mod settings_read_pool_contracts;
+mod storage_paging_and_search_contracts;
+mod voice_preferences_contracts;
+mod workbench_layout_contracts;

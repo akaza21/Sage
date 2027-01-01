@@ -224,12 +224,8 @@ impl BrowserPane {
             return;
         }
         if batch.ephemeral_profile_warning {
-            toast(
-                &self.state,
-                super::profile::PROFILE_LOCK_FALLBACK_TOAST,
-                false,
-                cx,
-            );
+            let notice = super::profile::PROFILE_LOCK_FALLBACK_TOAST;
+            toast(&self.state, notice, false, cx);
         }
         if let Some(dialog) = batch.page_dialog {
             self.page_dialog = dialog;
@@ -351,6 +347,7 @@ impl BrowserPane {
         for (intent, text) in batch.sandbox_selections {
             self.apply_sandbox_selection(intent, text, cx);
         }
+        self.apply_sandbox_bridge_messages(batch.sandbox_bridge_msgs, cx);
         if !batch.adopted_popups.is_empty() || !batch.new_tab_urls.is_empty() {
             self.apply_popup_and_new_tabs(batch.adopted_popups, batch.new_tab_urls, cx);
         }

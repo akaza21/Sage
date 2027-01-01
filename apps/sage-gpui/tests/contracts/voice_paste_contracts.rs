@@ -19,10 +19,8 @@ use sage_gpui::state::{
     compose_prompt,
 };
 
-mod chat_turns;
-mod project_with_chat;
-use chat_turns::{loaded, turn};
-use project_with_chat::ProjectWithChat;
+use crate::chat_turns::{loaded, turn};
+use crate::project_with_chat::ProjectWithChat;
 
 const SMALL_PNG: &[u8] = &[
     0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,

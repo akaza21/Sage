@@ -22,8 +22,7 @@ use sage_workbench_store::{
     EditorBufferStore as _, EditorPlace, SavedEditorSide, SavedEditorTab, SavedEditorTabs,
 };
 
-mod editor_steps;
-use editor_steps::{click, settle, wait_until};
+use crate::editor_steps::{click, settle, wait_until};
 
 struct Folder {
     path: PathBuf,

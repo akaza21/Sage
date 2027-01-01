@@ -45,7 +45,7 @@ pub(super) fn wait_for_next_work<'a>(
     last_audio_poll: Instant,
 ) -> MutexGuard<'a, Slot> {
     let mut s = lock(&shared.0);
-    if ctx.frozen || ctx.frame_gate.is_frozen() || ctx.is_sandbox {
+    if ctx.frozen || ctx.frame_gate.is_frozen() {
         while s.is_idle() {
             s = shared.1.wait(s).unwrap_or_else(|e| e.into_inner());
         }
@@ -59,20 +59,30 @@ pub(super) fn wait_for_next_work<'a>(
             .unwrap_or_else(|e| e.into_inner())
             .0;
     }
-    if !ctx.screencast_enabled && s.is_idle() {
-        let wait = if let Some(wait) = ctx.answer_poll(session) {
-            wait
-        } else {
-            let audio_wait = Duration::from_secs(1)
-                .saturating_sub(last_audio_poll.elapsed())
-                .max(Duration::from_millis(50));
-            session.clamp_title_wait(audio_wait)
-        };
-        s = shared
-            .1
-            .wait_timeout(s, wait)
-            .unwrap_or_else(|e| e.into_inner())
-            .0;
+    if !ctx.screencast_enabled {
+        while s.is_idle() {
+            if let Some(wait) = ctx.answer_poll(session) {
+                s = shared
+                    .1
+                    .wait_timeout(s, wait)
+                    .unwrap_or_else(|e| e.into_inner())
+                    .0;
+                break;
+            } else if ctx.is_sandbox {
+                s = shared.1.wait(s).unwrap_or_else(|e| e.into_inner());
+            } else {
+                let audio_wait = Duration::from_secs(1)
+                    .saturating_sub(last_audio_poll.elapsed())
+                    .max(Duration::from_millis(50));
+                let wait = session.clamp_title_wait(audio_wait);
+                s = shared
+                    .1
+                    .wait_timeout(s, wait)
+                    .unwrap_or_else(|e| e.into_inner())
+                    .0;
+                break;
+            }
+        }
     }
     s
 }

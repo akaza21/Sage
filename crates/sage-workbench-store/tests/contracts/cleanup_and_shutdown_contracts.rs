@@ -12,11 +12,9 @@
 //!   closes `unsent_work`, leaves 0-byte `-wal` across all DBs, and recovers cleanly on reopen.
 //! - `#1398`: `save_remote_host_threads` enforces `MAX_KEPT_THREADS_JSON_BYTES`.
 
-mod common;
-
 use std::{fs, path::Path, time::Duration};
 
-use common::TestStore;
+use crate::common::TestStore;
 use sage_acp_store::{ListedThread, open_migrated_database};
 use sage_core::artifacts::{ArtifactKind, CreateArtifactInput};
 use sage_db::{

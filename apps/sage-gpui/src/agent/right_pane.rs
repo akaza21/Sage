@@ -12,6 +12,7 @@ pub(crate) mod artifact_drag;
 mod artifact_editor;
 mod artifact_explorer;
 mod artifact_list;
+mod artifact_media_live;
 mod artifact_menus;
 pub(crate) mod artifact_model;
 mod artifact_render;
@@ -32,6 +33,7 @@ mod file_list;
 mod file_tree;
 mod file_tree_view;
 mod header_model;
+mod html_spatial_comments;
 mod keyboard;
 mod loaders;
 mod new_tab;
@@ -127,10 +129,11 @@ pub struct AgentRightPane {
     artifact_annotations: artifact_annotations::ArtifactAnnotationsState,
     artifact_editor: artifact_editor::ArtifactEditorState,
     artifact_explorer: artifact_explorer::ArtifactExplorerState,
-    /// Live HTML sandbox (keyed by chat, artifact, and content) while an HTML artifact is in
+    /// Live HTML sandbox (keyed by chat and artifact) while an HTML artifact is in
     /// Preview; `None` whenever it is not visible, so its server and browser hold no idle RAM.
     html_live: artifact_sync::HtmlLiveSlot,
-    /// Lazily mounted read-only host for Subagent tabs; dropped once no Subagent tab remains.
+    media_live: Option<artifact_media_live::MediaLiveSlot>,
+    html_ui: artifact_media_live::HtmlTransientState,
     subagent_pane: Option<Entity<ChatPane>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -186,44 +189,6 @@ impl AgentRightPane {
                 },
             ),
             file_tree::RightPaneFileTree::subscribe_filter(&file_tree.filter_input, window, cx),
-            cx.subscribe_in(
-                &artifact_editor.editor_input,
-                window,
-                |this, input, ev: &InputEvent, _, cx| {
-                    if matches!(ev, InputEvent::Change)
-                        && !this.artifact_editor.suppress_editor_sync
-                    {
-                        this.pin_active_artifact(cx);
-                        this.artifact_editor
-                            .update_active_edited(input.read(cx).value().to_string());
-                        cx.notify();
-                    }
-                },
-            ),
-            cx.subscribe_in(
-                &artifact_editor.comment_input,
-                window,
-                |this, _, ev: &InputEvent, w, cx| {
-                    if matches!(ev, InputEvent::PressEnter { .. }) {
-                        this.submit_artifact_comment(w, cx);
-                    }
-                },
-            ),
-            cx.subscribe_in(
-                &artifact_editor.save_path_input,
-                window,
-                |this, _, ev: &InputEvent, _, cx| match ev {
-                    InputEvent::Change
-                        if this.artifact_editor.pending_overwrite_path.take().is_some() =>
-                    {
-                        cx.notify()
-                    }
-                    InputEvent::PressEnter { .. } => {
-                        this.save_artifact_to_workspace_with_overwrite(false, cx)
-                    }
-                    _ => {}
-                },
-            ),
             Self::subscribe_annotation_edit_input(&artifact_annotations.edit_input, window, cx),
             cx.subscribe_in(
                 &artifact_explorer.search_input,
@@ -237,6 +202,8 @@ impl AgentRightPane {
                 },
             ),
         ];
+        let mut subscriptions = subscriptions;
+        subscriptions.extend(artifact_editor.subscribe_inputs(window, cx));
 
         let (focus_tracker, start_on_new_tab) = {
             let s = state.read(cx);
@@ -293,6 +260,8 @@ impl AgentRightPane {
             artifact_editor,
             artifact_explorer,
             html_live: None,
+            media_live: None,
+            html_ui: Default::default(),
             subagent_pane: None,
             _subscriptions: subscriptions,
         };

@@ -8,15 +8,13 @@
 //! 3. Real production v45 admission of a 10,000-root distributed profile (10,301 chats)
 //!    reopened via `open_migrated_database` without any oversized fixture bypass.
 
-mod common;
-
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
 };
 use std::time::Duration;
 
-use common::TestStore;
+use crate::common::TestStore;
 use rusqlite::{
     hooks::{AuthAction, AuthContext, Authorization},
     params,

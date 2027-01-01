@@ -286,6 +286,7 @@ pub(super) enum WorkerCommand {
     AnswerPicker(Option<serde_json::Value>),
     ReadSelection(SelectionIntent),
     SyncSandboxMarks(Vec<SandboxAnnotationMark>),
+    PushSandboxEvent(serde_json::Value),
     Find {
         query: String,
         step: i32,
@@ -376,6 +377,7 @@ pub(super) struct WorkerBatch {
     pub nav_history: Option<super::context_menu::NavHistoryMenu>,
     pub page_context_hit: Option<((f32, f32), super::context_menu::PageContextHit)>,
     pub sandbox_selections: Vec<(SelectionIntent, String)>,
+    pub sandbox_bridge_msgs: Vec<String>,
     pub console_events: Vec<(String, String)>,
     pub downloads_rev: Option<u64>,
     pub new_tab_urls: Vec<String>,

@@ -284,10 +284,7 @@ fn an_html_preview_serves_only_its_own_page_and_leaves_to_no_other(cx: &mut Test
     let outside = TcpListener::bind("127.0.0.1:0").unwrap();
     outside.set_nonblocking(true).unwrap();
     let port = outside.local_addr().unwrap().port();
-    let config = ArtifactSandboxConfig {
-        allowed_url: server.url.clone(),
-        auth_token: server.auth_token.clone(),
-    };
+    let config = ArtifactSandboxConfig::for_html(server.url.clone(), server.auth_token.clone());
     let mode = BrowserPaneMode::ArtifactSandbox(config.clone());
     let decide = |method, url: &str| {
         let request = json!({ "requestId": "r1", "request": { "url": url, "method": method } });

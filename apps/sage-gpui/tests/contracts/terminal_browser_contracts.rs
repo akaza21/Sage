@@ -19,8 +19,7 @@ use sage_gpui::terminal::{TerminalDock, TerminalProjectAuthority, TerminalTabReg
 use sage_terminal::TerminalError;
 use sage_test_support::TestTempDir;
 
-mod editor_steps;
-use editor_steps::{click, settle, wait_until};
+use crate::editor_steps::{click, settle, wait_until};
 
 #[test]
 fn shells_run_on_in_their_project_until_it_is_removed() {

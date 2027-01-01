@@ -13,8 +13,6 @@
 //! - `#1423`: Purging a chat removes normalized `043` `acp_child_thread_{meta,turns,items}` rows
 //!   and batched artifacts cleanly with 0 orphans or foreign-key violations.
 
-mod common;
-
 use std::{
     collections::HashSet,
     fs,
@@ -24,7 +22,7 @@ use std::{
     },
 };
 
-use common::TestStore;
+use crate::common::TestStore;
 use rusqlite::params;
 use sage_acp_core::Prompt;
 use sage_acp_store::{ThreadSummaryQuery, ThreadSummaryScope, hex_digest};

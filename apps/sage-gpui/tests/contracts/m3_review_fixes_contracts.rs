@@ -7,15 +7,13 @@
 //!    in-flight `pending_sends` for background `SendFailed` recovery; remote `ResyncSnapshot` never steals
 //!    colliding local browser tab IDs.
 
-mod repeated_reads;
-
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::repeated_reads::{the_read, whole_answer};
 use gpui::{AppContext as _, TestAppContext};
-use repeated_reads::{the_read, whole_answer};
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 use sage_domain::project::{AgentRailChat, BootstrapSnapshot, ProjectListItem};

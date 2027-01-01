@@ -43,6 +43,7 @@ mod preview;
 mod preview_fallback;
 mod profile;
 mod remote_cdp;
+mod sandbox_bridge;
 mod sandbox_selection;
 mod session;
 mod session_sync;
@@ -116,6 +117,13 @@ pub use profile::{
     host_browser_profile_dir, prepare_browser_profile, prepare_host_browser_profile,
 };
 pub(crate) use remote_cdp::execute_remote_browser_command;
+pub use sandbox_bridge::{
+    BridgeRejectReason, MAX_BRIDGE_EXPORT_BYTES, MAX_BRIDGE_PAYLOAD_BYTES, MAX_BRIDGE_TEXT_CHARS,
+    SANDBOX_BRIDGE_BINDING, SANDBOX_BRIDGE_JS, SandboxBridgeEvent, SandboxBridgeHandler,
+    mcp_error_reply_payload, mcp_init_reply_payload, mcp_message_reply_payload,
+    parse_sandbox_bridge_message, rejected_mcp_request_reply, sanitize_bridge_filename,
+    sanitize_export_filename, strip_invisible_unicode, theme_bridge_payload, update_bridge_payload,
+};
 pub use sandbox_selection::{
     MAX_SANDBOX_MARKS, MAX_SANDBOX_SELECTION_CHARS, ParsedSandboxSelection, SandboxAnnotationMark,
     SandboxSelection, SandboxSelectionHandler, clamp_sandbox_selection, encode_sandbox_marks_json,
@@ -269,6 +277,7 @@ pub struct BrowserPane {
     ntp: ntp::NtpState,
     pub(super) mode: BrowserPaneMode,
     sandbox_selection: Option<SandboxSelectionHandler>,
+    sandbox_bridge: Option<SandboxBridgeHandler>,
     pub(crate) browser_tab_id: Option<u64>,
     _subscriptions: Vec<Subscription>,
 }

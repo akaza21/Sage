@@ -239,3 +239,37 @@ pub(super) fn render_code_mode(
         .child(body)
         .into_any_element()
 }
+
+pub(super) fn render_reading(
+    pane: &AgentRightPane,
+    body: AnyElement,
+    on_selection: Option<crate::agent::chat_pane::selectable_md::SelectionCaptureCallback>,
+    p: &SagePalette,
+) -> AnyElement {
+    use crate::agent::chat_pane::selectable_md::pane_scope_container;
+    use crate::theme::ui_px;
+    use gpui::{
+        InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
+        div,
+    };
+    use gpui_component::scroll::ScrollableElement as _;
+
+    let scroller = div()
+        .id("rp-artifact-preview")
+        .debug_selector(|| "rp-artifact-preview".into())
+        .size_full()
+        .p(px(14.0))
+        .text_size(ui_px(13.5))
+        .line_height(ui_px(22.0))
+        .text_color(p.text_primary)
+        .overflow_y_scroll()
+        .track_scroll(&pane.reading.scroll)
+        .child(body);
+    let scope = SelectionScope::ArtifactPane;
+    pane_scope_container("rp-artifact-preview-scope", scope, on_selection)
+        .size_full()
+        .relative()
+        .child(scroller)
+        .vertical_scrollbar(&pane.reading.scroll)
+        .into_any_element()
+}

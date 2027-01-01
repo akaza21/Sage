@@ -1,14 +1,11 @@
-mod chat_turns;
-mod project_with_chat;
-
 use std::time::{Duration, Instant};
 
-use chat_turns::{loaded, turn};
+use crate::chat_turns::{loaded, turn};
+use crate::project_with_chat::ProjectWithChat;
 use gpui::{
     AppContext as _, Context, Entity, IntoElement, Modifiers, ParentElement as _, Render,
     Styled as _, TestAppContext, VisualTestContext, Window, div, point, px, size,
 };
-use project_with_chat::ProjectWithChat;
 use sage_acp_protocol::contract::{BoundedVec, RequiredText, SafeText};
 use sage_acp_protocol::intent::SafeResourceLocation;
 use sage_acp_protocol::intent::session_event::{

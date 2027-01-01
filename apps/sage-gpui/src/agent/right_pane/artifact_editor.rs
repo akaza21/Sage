@@ -1,7 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 
-use gpui::{Context, Entity, SharedString, Task, Window};
-use gpui_component::input::{InputState, TextareaState};
+use gpui::{Context, Entity, SharedString, Subscription, Task, Window};
+use gpui_component::input::{InputEvent, InputState, TextareaState};
 
 use crate::agent::chat_pane::selectable_md::SelectionCapture;
 
@@ -325,5 +325,54 @@ impl AgentRightPane {
         if std::mem::take(&mut ed.focus_editor_pending) {
             ed.editor_input.update(cx, |ta, cx| ta.focus(window, cx));
         }
+    }
+}
+
+impl ArtifactEditorState {
+    pub(super) fn subscribe_inputs(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<AgentRightPane>,
+    ) -> [Subscription; 3] {
+        [
+            cx.subscribe_in(
+                &self.editor_input,
+                window,
+                |this, input, ev: &InputEvent, _, cx| {
+                    if matches!(ev, InputEvent::Change)
+                        && !this.artifact_editor.suppress_editor_sync
+                    {
+                        this.pin_active_artifact(cx);
+                        this.artifact_editor
+                            .update_active_edited(input.read(cx).value().to_string());
+                        cx.notify();
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &self.comment_input,
+                window,
+                |this, _, ev: &InputEvent, w, cx| {
+                    if matches!(ev, InputEvent::PressEnter { .. }) {
+                        this.submit_artifact_comment(w, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &self.save_path_input,
+                window,
+                |this, _, ev: &InputEvent, _, cx| match ev {
+                    InputEvent::Change
+                        if this.artifact_editor.pending_overwrite_path.take().is_some() =>
+                    {
+                        cx.notify()
+                    }
+                    InputEvent::PressEnter { .. } => {
+                        this.save_artifact_to_workspace_with_overwrite(false, cx)
+                    }
+                    _ => {}
+                },
+            ),
+        ]
     }
 }

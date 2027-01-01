@@ -15,7 +15,7 @@ use sage_gpui::state::{VoiceTarget, WorkbenchState};
 use sage_test_support::TestTempDir;
 
 #[cfg(not(target_os = "macos"))]
-mod voice_models;
+use crate::voice_models;
 
 fn dictated(session_id: &str, target: VoiceTarget, text: &str, is_final: bool) -> BackendEvent {
     BackendEvent::VoiceDictationEvent {
