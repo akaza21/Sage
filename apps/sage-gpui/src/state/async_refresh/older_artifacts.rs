@@ -31,6 +31,23 @@ impl OverviewArtifactsState {
         listed.truncate(MAX_OLDER_ARTIFACTS);
         self.older_revision = self.older_revision.wrapping_add(1);
     }
+
+    pub(super) fn should_continue_local_scan(
+        &self,
+        host_id: HostId,
+        prepend_gap: bool,
+        overview_open: bool,
+    ) -> bool {
+        let reached_cap = self
+            .older
+            .as_ref()
+            .is_some_and(|(_, _, _, items)| items.len() >= MAX_OLDER_ARTIFACTS);
+        host_id.is_local()
+            && !prepend_gap
+            && overview_open
+            && !reached_cap
+            && self.next_older_cursor.is_some()
+    }
 }
 
 impl WorkbenchState {

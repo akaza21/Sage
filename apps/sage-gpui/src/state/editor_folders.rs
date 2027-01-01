@@ -48,7 +48,7 @@ pub(super) struct EditorFolders {
     pub branch_repository: Option<String>,
     pub selected_pr_url: Option<String>,
     lost_at_quit: HashSet<String>,
-    park_unsaved_gen: u64,
+    pub(in crate::state) park_unsaved_gen: u64,
     asked_for_unsaved: bool,
 }
 

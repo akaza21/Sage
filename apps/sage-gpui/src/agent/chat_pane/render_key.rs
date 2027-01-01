@@ -234,11 +234,18 @@ fn hash_chat_transcript_state(
     {
         jump.turn_id.hash(h);
     }
-    if let Some(cid) = chat_id
-        && let Some(row) = state.thread_of_chat(cid)
-    {
-        row.thread.thread_id.hash(h);
-        row.chat_ids.len().hash(h);
+    if let Some(cid) = chat_id {
+        let row = state.thread_of_chat(cid);
+        let thread_id = row.map_or(cid, |r| r.thread.thread_id.as_str());
+        state.done_chat_ids.contains(thread_id).hash(h);
+        state
+            .chat_status(cid)
+            .map(|status| std::mem::discriminant(&status))
+            .hash(h);
+        if let Some(row) = row {
+            row.thread.thread_id.hash(h);
+            row.chat_ids.len().hash(h);
+        }
     }
 }
 

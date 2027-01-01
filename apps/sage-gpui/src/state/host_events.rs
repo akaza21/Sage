@@ -66,14 +66,18 @@ impl WorkbenchState {
                     self.ensure_thread_list(cx);
                     // On steady-state gap reconnect (`bootstrap_loaded && bootstrap_error.is_none()`),
                     // `session_handshake` emits `HostEvent::Resync` directly; avoid firing a second
-                    // `ResyncSnapshot` from `ConnectionChanged` (`#1414`).
+                    // `ResyncSnapshot` from `ConnectionChanged` (`#1414`), while still retrying any
+                    // visible chats that failed to load while disconnected.
                     if let HostId::Remote(iid) = self.active_host_id()
                         && self.runtime.is_remote_host_connected(iid)
-                        && self.needs_resync_on_reconnect(iid)
-                        && (!self.bootstrap_loaded || self.bootstrap_error.is_some())
-                        && resynced_in_batch.insert(iid)
                     {
-                        self.spawn_remote_resync(iid, cx);
+                        self.reload_failed_chats(cx);
+                        if self.needs_resync_on_reconnect(iid)
+                            && (!self.bootstrap_loaded || self.bootstrap_error.is_some())
+                            && resynced_in_batch.insert(iid)
+                        {
+                            self.spawn_remote_resync(iid, cx);
+                        }
                     }
                     redraw = true;
                 }
@@ -389,27 +393,6 @@ impl WorkbenchState {
                 s.async_refresh.threads.host_changed(HostId::Local);
                 s.ensure_thread_list(cx);
                 cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    pub(super) fn refresh_background_local_open_requests(&self, cx: &mut Context<Self>) {
-        let rt = self.runtime.clone();
-        cx.spawn(async move |this, cx| {
-            let loaded = cx
-                .background_executor()
-                .spawn(async move { rt.open_requests_for_host(HostId::Local) })
-                .await;
-            let _ = this.update(cx, |s, cx| {
-                if s.active_host_id() != HostId::Local
-                    && let Ok(reqs) = loaded
-                {
-                    s.apply_background_local_open_requests(reqs);
-                    s.async_refresh.threads.host_changed(HostId::Local);
-                    s.ensure_thread_list(cx);
-                    cx.notify();
-                }
             });
         })
         .detach();

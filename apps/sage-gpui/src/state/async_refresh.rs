@@ -399,7 +399,11 @@ impl WorkbenchState {
                     extra,
                     req.prepend_gap,
                 );
+                let more = oa.should_continue_local_scan(host_id, req.prepend_gap, s.overview_open);
                 cx.notify();
+                if more {
+                    s.load_more_older_artifacts_async(cx);
+                }
             });
         }));
     }

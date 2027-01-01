@@ -255,9 +255,6 @@ impl WorkbenchState {
         cx: &mut Context<Self>,
     ) {
         let host_id = self.active_host_id();
-        if host_id.is_remote() && !self.is_host_connected(&host_id) {
-            return;
-        }
         let trace_guard =
             super::async_refresh::overview_artifacts::PendingPerfAction::begin_chat_switch(host_id);
         let trace_action_id = trace_guard.action_id();

@@ -261,14 +261,15 @@ impl ChatPane {
                 }
                 WindowChange::AddedBelow => return,
             };
-            TranscriptScrollOwner::apply_offset(
+            let moved = TranscriptScrollOwner::apply_offset(
                 pane.scope(),
                 &pane.scroll_handle,
                 ScrollWriteKind::WindowingCompensate,
                 next_y,
                 cx,
             );
-            if has_trimmed {
+            if has_trimmed || moved {
+                pane.transcript.update(cx, |_, cx| cx.notify());
                 cx.notify();
             }
         });

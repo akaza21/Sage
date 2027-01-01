@@ -21,7 +21,9 @@ impl WorkbenchState {
             self.runtime
                 .engine()
                 .set_preferred_harness_id(self.selected_harness_id.clone());
-            self.park_folders_with_unsaved_text_async(cx);
+            if self.editor_folders.park_unsaved_gen == 0 {
+                self.park_folders_with_unsaved_text_async(cx);
+            }
         }
         if self.active_repo_project().is_some()
             && self.async_refresh.repo_project != self.active_repo_project()

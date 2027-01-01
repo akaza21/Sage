@@ -228,9 +228,10 @@ impl WorkbenchView {
             s.refresh_open_requests(cx);
         });
         let startup = state.clone();
-        window.on_next_frame(move |_, cx| {
-            startup.update(cx, WorkbenchState::finish_deferred_startup)
-        });
+        cx.spawn(async move |_, cx| {
+            startup.update(cx, WorkbenchState::finish_deferred_startup);
+        })
+        .detach();
         crate::browser::remove_legacy_profile(&state, cx);
         let quit_persist_sub = cx.on_app_quit(|this, cx| {
             let (unfinished, tokio, guard) = this.state.update(cx, |s, _| {

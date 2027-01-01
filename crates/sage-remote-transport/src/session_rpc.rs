@@ -185,9 +185,11 @@ async fn execute_repeated_read(
                         }
                     }
                 };
-                if await_on_tokio(tokio_handle, tokio::time::timeout_at(deadline_at, wait))
-                    .await
-                    .is_err()
+                if await_on_tokio(tokio_handle, async move {
+                    tokio::time::timeout_at(deadline_at, wait).await
+                })
+                .await
+                .is_err()
                 {
                     return Err(HostRpcError::unsent_timeout());
                 }
@@ -371,7 +373,10 @@ pub(crate) async fn send_rpc_on_inner(
     inner.request_sent.notify_one();
 
     let wire_span = perf_trace::enter_stage(wire_action_id, TraceStage::TransportWire);
-    let wait_res = await_on_tokio(tokio_handle, tokio::time::timeout_at(deadline_at, rx)).await;
+    let wait_res = await_on_tokio(tokio_handle, async move {
+        tokio::time::timeout_at(deadline_at, rx).await
+    })
+    .await;
     match wait_res {
         Ok(Ok(reply)) => {
             guard.disarm();
