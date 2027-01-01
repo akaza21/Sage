@@ -1,8 +1,6 @@
-mod common;
-
 use std::time::{Duration, Instant};
 
-use common::TestStore;
+use crate::common::TestStore;
 use rusqlite::params;
 use sage_acp_core::Prompt;
 use sage_acp_protocol::{

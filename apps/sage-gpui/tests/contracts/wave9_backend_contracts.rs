@@ -1,9 +1,7 @@
-mod project_with_chat;
-
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use project_with_chat::ProjectWithChat;
+use crate::project_with_chat::ProjectWithChat;
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::contract::{
     ClientIntentId, RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId,

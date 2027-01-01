@@ -1,11 +1,10 @@
-mod chat_turns;
-mod project_with_chat;
+use crate::chat_turns;
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::project_with_chat::ProjectWithChat;
 use gpui::{AppContext as _, Context, IntoElement, Render, TestAppContext, Window};
-use project_with_chat::ProjectWithChat;
 use sage_acp_core::ProjectionChangedV1;
 use sage_acp_protocol::contract::{
     ProjectionRevision, SafeText, SageAgentSessionId, SageChatId, SageProjectId,
