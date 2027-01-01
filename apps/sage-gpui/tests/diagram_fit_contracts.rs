@@ -260,7 +260,7 @@ fn labels_that_lie_on_each_other_keep_their_text_size() {
     let (_, overlay) = split_shapes_and_text_runs(&drawn.svg, &drawn.text_boxes, &text).unwrap();
     assert!(overlay.runs.iter().any(|run| run.text == "expired"));
     for run in overlay.runs {
-        let room = run.max_width_svg.unwrap_or(f32::MAX);
+        let room = run.max_width_svg.unwrap();
         let needed = run.text.len() as f32 * run.font_size * 0.5;
         assert!(room >= needed, "{}: {room} of {needed}", run.text);
     }
@@ -486,11 +486,12 @@ fn a_zoomed_diagram_leaves_room_for_the_next_one(cx: &mut TestAppContext) {
     };
     for next in ["second", "first"] {
         open(vcx, Some(("first", drawing(527, 415))));
-        while viewport_raster_pool_bytes() < MAX_CACHE_BYTES * 2 / 3 {
+        for _ in 0..7 {
             let zoom_in = vcx.debug_bounds("first-zin").unwrap().center();
             vcx.simulate_click(zoom_in, Modifiers::none());
             frames(vcx, 3);
         }
+        assert!(viewport_raster_pool_bytes() > MAX_CACHE_BYTES * 2 / 3);
         open(vcx, Some((next, drawing(589, 1311))));
         let picture = ["second-stage-img", "first-stage-img"].map(|id| vcx.debug_bounds(id));
         assert!(picture.iter().any(Option::is_some), "{next} is not drawn");
