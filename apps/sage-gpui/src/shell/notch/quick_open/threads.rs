@@ -11,6 +11,7 @@ use sage_workspace::search::SearchControl;
 
 use super::QuickOpen;
 use super::entries::{Entry, Rails};
+use super::recent_searches::render_recent_searches;
 use super::scope::{
     SearchScope, artifact_entries, project_entries, render_scope_chips, result_key,
 };
@@ -161,83 +162,62 @@ impl QuickOpen {
                 }
                 out.extend(items);
             };
+            let empty = trimmed.is_empty();
+            let pick = |when_empty: &'static str, when_query: &'static str| {
+                if empty { when_empty } else { when_query }
+            };
             match self.scope {
                 SearchScope::All => {
-                    let title = if trimmed.is_empty() {
-                        "Recent threads"
-                    } else {
-                        "Threads"
-                    };
                     let threads = Entry::threads(
                         &hits[..hits.len().min(MAX_THREADS)],
                         query,
                         &self.rails,
                         state,
                     );
-                    push_group(&mut all, threads, title);
-                    if !trimmed.is_empty() {
+                    push_group(&mut all, threads, pick("Recent threads", "Threads"));
+                    if !empty {
                         let mut projects = project_entries(state, trimmed);
                         projects.truncate(MAX_ALL_PROJECTS);
                         push_group(&mut all, projects, "Projects");
                     }
-                    let art_cap = if trimmed.is_empty() {
+                    let art_cap = if empty {
                         MAX_ALL_RECENT_ARTIFACTS
                     } else {
                         MAX_ALL_ARTIFACTS
-                    };
-                    let art_title = if trimmed.is_empty() {
-                        "Recent artifacts"
-                    } else {
-                        "Artifacts"
                     };
                     let arts = artifact_entries(
                         &self.artifacts[..self.artifacts.len().min(art_cap)],
                         trimmed,
                         show_host,
                     );
-                    push_group(&mut all, arts, art_title);
+                    push_group(&mut all, arts, pick("Recent artifacts", "Artifacts"));
                 }
-                SearchScope::Threads => {
-                    let title = if trimmed.is_empty() {
-                        "Recent threads"
-                    } else {
-                        "Threads"
-                    };
-                    push_group(
-                        &mut all,
-                        Entry::threads(hits, query, &self.rails, state),
-                        title,
-                    );
-                }
-                SearchScope::Artifacts => {
-                    let title = if trimmed.is_empty() {
-                        "Recent artifacts"
-                    } else {
-                        "Artifacts"
-                    };
-                    push_group(
-                        &mut all,
-                        artifact_entries(&self.artifacts, trimmed, show_host),
-                        title,
-                    );
-                }
+                SearchScope::Threads => push_group(
+                    &mut all,
+                    Entry::threads(hits, query, &self.rails, state),
+                    pick("Recent threads", "Threads"),
+                ),
+                SearchScope::Artifacts => push_group(
+                    &mut all,
+                    artifact_entries(&self.artifacts, trimmed, show_host),
+                    pick("Recent artifacts", "Artifacts"),
+                ),
                 SearchScope::Projects => {
                     push_group(&mut all, project_entries(state, trimmed), "Projects");
                 }
-                SearchScope::Messages => {
+                SearchScope::Messages if !empty => {
                     let msgs: Vec<_> = hits
                         .iter()
                         .filter(|hit| hit.snippet.is_some())
                         .cloned()
                         .collect();
-                    if !trimmed.is_empty() {
-                        push_group(
-                            &mut all,
-                            Entry::threads(&msgs, query, &self.rails, state),
-                            "Messages",
-                        );
-                    }
+                    push_group(
+                        &mut all,
+                        Entry::threads(&msgs, query, &self.rails, state),
+                        "Messages",
+                    );
                 }
+                SearchScope::Messages => {}
             }
             all
         };
@@ -384,11 +364,38 @@ impl QuickOpen {
         let chips = render_scope_chips(self.scope, palette, move |scope, _: &mut Window, cx| {
             let _ = weak.update(cx, |this, cx| this.set_scope(scope, cx));
         });
+        let recent = (query.is_empty() && !self.recent_searches.items().is_empty()).then(|| {
+            let (w_pick, w_rm, w_clr) = (cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
+            render_recent_searches(
+                self.recent_searches.items(),
+                palette,
+                move |q, window, cx| {
+                    let _ = w_pick.update(cx, |this, cx| this.retype_text(&q, window, cx));
+                },
+                move |q, _, cx| {
+                    let _ = w_rm.update(cx, |this, cx| {
+                        let profile = this.state.read(cx).runtime.profile_dir().to_path_buf();
+                        if this.recent_searches.remove_and_persist(&q, profile) {
+                            cx.notify();
+                        }
+                    });
+                },
+                move |_, cx| {
+                    let _ = w_clr.update(cx, |this, cx| {
+                        let profile = this.state.read(cx).runtime.profile_dir().to_path_buf();
+                        if this.recent_searches.clear_and_persist(profile) {
+                            cx.notify();
+                        }
+                    });
+                },
+            )
+        });
         v_flex()
             .px(px(6.0))
             .pb(px(8.0))
             .child(field)
             .child(chips)
+            .children(recent)
             .child(list)
             .children(pending.then(|| render_chat_search_loading(palette)))
             .children(partial.then(|| line(PARTLY_SEARCHED.to_owned())))

@@ -14,10 +14,13 @@ use sage_gpui::runtime::{
     default_os_sage_profile_dir,
 };
 use sage_gpui::shell::close_guard::{
-    ensure_window_visible_on_launch_with_state, handle_explicit_quit, handle_window_should_close,
-    restore_window_from_tray,
+    enable_shutdown_stall_guard, ensure_window_visible_on_launch_with_state,
+    finish_pending_update_swap, handle_explicit_quit, handle_replace_request,
+    handle_window_should_close, restore_window_from_tray, take_pending_update_apply,
 };
-use sage_gpui::shell::single_instance::{SingleInstanceStatus, try_acquire_or_activate};
+use sage_gpui::shell::single_instance::{
+    SingleInstanceStatus, clear_running_instance_for_profile, try_acquire_or_activate,
+};
 use sage_gpui::shell::tray::{SystemTray, TrayCommand, TrayController, extract_window_hwnd};
 use sage_gpui::shell::window_placement::load_startup_window_options;
 use sage_gpui::shell::{WorkbenchView, load_shortcuts, register_keybindings};
@@ -107,6 +110,8 @@ fn main() {
             return;
         }
     };
+    let owns_profile_lock = _instance_guard.owns_lock();
+    enable_shutdown_stall_guard();
 
     let logs_dir = profile_dir.join("logs");
     logging::install_logging_and_panic_hook(&logs_dir);
@@ -161,6 +166,54 @@ fn main() {
             // Bridge live Tokio broadcast events into GPUI's foreground executor
             // BEFORE post-first-frame background discovery starts.
             let mut rx = runtime.subscribe_runtime_events();
+            if sage_gpui::updater::staging::read_install_receipt(runtime.profile_dir()).is_some() {
+                let rec_profile = runtime.profile_dir().to_path_buf();
+                let rec_state = state.downgrade();
+                cx.spawn(async move |cx| {
+                    let notice = sage_core::rt::spawn_blocking(move || {
+                        let current = sage_gpui::updater::CurrentBuild::detect();
+                        sage_gpui::updater::staging::reconcile_startup_install_receipt(
+                            &rec_profile,
+                            &current,
+                        )
+                    })
+                    .await
+                    .ok()
+                    .flatten();
+                    if let Some(notice) = notice {
+                        cx.update(|cx| {
+                            if let Some(ent) = rec_state.upgrade() {
+                                ent.update(cx, |s, cx| match notice {
+                                    sage_gpui::updater::UpdateStartupNotice::Succeeded {
+                                        version,
+                                    } => {
+                                        s.push_toast(format!("Updated Sage to {version}."), false);
+                                        cx.notify();
+                                    }
+                                    sage_gpui::updater::UpdateStartupNotice::Failed {
+                                        target_version,
+                                        detail,
+                                    } => {
+                                        s.push_toast(
+                                            format!(
+                                                "Update to {target_version} did not complete: {detail}"
+                                            ),
+                                            true,
+                                        );
+                                        cx.notify();
+                                    }
+                                });
+                            }
+                        });
+                    }
+                })
+                .detach();
+            } else {
+                let prune_profile = runtime.profile_dir().to_path_buf();
+                sage_core::rt::spawn_blocking(move || {
+                    sage_gpui::updater::staging::prune_stale_staged_dirs(&prune_profile);
+                });
+            }
             let runtime_idle = runtime.clone();
             runtime.tokio_handle().spawn(async move {
                 let mut tick = tokio::time::interval(std::time::Duration::from_secs(15));
@@ -283,25 +336,38 @@ fn main() {
                 })
                 .unwrap_or(0);
             let initial_active = state.read(cx).active_turn_count();
-            let tray = SystemTray::start(runtime.profile_dir(), main_hwnd, initial_active, tray_tx);
+            let tray = SystemTray::start(
+                runtime.profile_dir(),
+                main_hwnd,
+                initial_active,
+                owns_profile_lock,
+                tray_tx,
+            );
             cx.set_global(TrayController(tray.clone()));
             let tray_quit = tray.clone();
+            let quit_profile_dir = runtime.profile_dir().to_path_buf();
             cx.on_app_quit(move |_| {
                 tray_quit.shutdown();
+                clear_running_instance_for_profile(&quit_profile_dir);
                 async {}
             })
             .detach();
             // Register runtime teardown AFTER window/shell quit hooks and await all
             // tracked QuitFlushGuard holders before closing remote hosts & SQLite (#1443).
             let runtime_quit = runtime.clone();
-            cx.on_app_quit(move |_| {
+            cx.on_app_quit(move |cx| {
                 let rt = runtime_quit.clone();
+                let pending_update = take_pending_update_apply(cx);
+                let profile = rt.profile_dir().to_path_buf();
                 async move {
                     let _ = rt.await_quit_flushes().await;
                     rt.flush_durable_writers();
                     rt.repo_state().shutdown_watches();
                     rt.lsp().shutdown_all_blocking();
                     rt.shutdown_background_workers();
+                    if let Some(staged) = pending_update {
+                        finish_pending_update_swap(&profile, staged);
+                    }
                 }
             })
             .detach();
@@ -314,7 +380,12 @@ fn main() {
                             restore_window_from_tray(window);
                             tray_state.update(cx, |state, cx| state.open_notified_chat(cx));
                         }
-                        TrayCommand::RequestQuit => handle_explicit_quit(&tray_state, window, cx),
+                        TrayCommand::RequestQuit => {
+                            handle_explicit_quit(&tray_state, window, cx)
+                        }
+                        TrayCommand::RequestReplace => {
+                            handle_replace_request(&tray_state, window, cx)
+                        }
                     });
                 }
             })

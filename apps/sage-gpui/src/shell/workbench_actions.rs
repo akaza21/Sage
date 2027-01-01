@@ -157,7 +157,10 @@ impl WorkbenchView {
                 s.complete_onboarding(cx);
                 return true;
             }
-            if s.overlay.take().is_some() {
+            if let Some(prev) = s.overlay.take() {
+                if prev == ActiveOverlay::ConfirmQuit {
+                    super::close_guard::clear_pending_update_apply(cx);
+                }
                 cx.notify();
                 return true;
             }

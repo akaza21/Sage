@@ -19,6 +19,46 @@ use crate::theme::{SagePalette, harness_mark, ui_px};
 use crate::ui::{first_click, key_caps, status_mark, tinted_icon, words};
 
 impl QuickOpen {
+    pub(super) fn retype_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.input.update(cx, |input, cx| {
+            input.set_value(text.to_owned(), window, cx);
+            input.set_selected_range(text.len()..text.len(), cx);
+        });
+        self.find(window, cx);
+    }
+
+    pub(super) fn retype(
+        &mut self,
+        text: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.retype_text(text, window, cx);
+    }
+
+    pub(super) fn finish_listing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.is_listing = false;
+        if let Some(beside) = self.enter_when_found.take() {
+            self.enter(beside, window, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn pick(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.picked = index;
+        self.scroll.scroll_to_item(index);
+        cx.notify();
+    }
+
+    pub(super) fn move_pick(&mut self, down: bool, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        let count = self.entries.len();
+        if count > 0 {
+            let step = if down { 1 } else { count - 1 };
+            self.pick((self.picked + step) % count, cx);
+        }
+    }
+
     fn title(&self) -> Option<&'static str> {
         (self.overlay == ActiveOverlay::CustomizeLayout).then_some("Customize Layout")
     }
@@ -169,7 +209,12 @@ impl Render for QuickOpen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = self.state.read(cx).palette();
         let threads = self.searches_threads();
-        let (most, room_below): (f32, f32) = if threads {
+        let has_recent = threads
+            && self.chats.query.trim().is_empty()
+            && !self.recent_searches.items().is_empty();
+        let (most, room_below): (f32, f32) = if has_recent {
+            (300.0, 232.0)
+        } else if threads {
             (300.0, 160.0)
         } else {
             (330.0, 90.0)

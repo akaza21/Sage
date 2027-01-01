@@ -10,7 +10,8 @@ use super::RenderedDiagram;
 use super::finished::{DiagramId, render_diagram};
 use super::hit_index::DiagramHitIndex;
 use super::normalize::{
-    ViewportRasterPlan, ViewportRasterSpec, compute_inline_display_size, compute_inline_raster_size,
+    MAX_INLINE_DISPLAY_EDGE, MAX_INLINE_RASTER_PIXELS, ViewportRasterPlan, ViewportRasterSpec,
+    compute_inline_display_size, compute_inline_raster_size,
 };
 use super::svg_safe::{Rect, parse_svg_locked, render_image_byte_size, render_parsed_locked};
 use super::svg_theme::diagram_theme_hex;
@@ -266,7 +267,19 @@ fn draw_inline_size(
     renderer: &SvgRenderer,
 ) -> Result<Arc<RenderImage>, String> {
     let size = compute_inline_raster_size(drawn.width, drawn.height, scale_factor);
-    render_parsed_locked(&parse_svg_locked(svg, renderer)?, size, renderer)
+    let tree = parse_svg_locked(svg, renderer)?;
+    let (twice_w, twice_h) = (size.0 as f32 * 2.0, size.1 as f32 * 2.0);
+    if twice_w.max(twice_h) <= MAX_INLINE_DISPLAY_EDGE
+        && twice_w * twice_h <= MAX_INLINE_RASTER_PIXELS
+        && let Ok(twice) = render_parsed_locked(&tree, (size.0 * 2, size.1 * 2), renderer)
+        && let Some(bgra) = twice
+            .as_bytes(0)
+            .and_then(|bgra| downsample_bgra_2x(bgra, size.0 as usize, size.1 as usize))
+        && let Some(image) = bgra_to_render_image(size, &bgra, renderer.clone())
+    {
+        return Ok(image);
+    }
+    render_parsed_locked(&tree, size, renderer)
 }
 
 fn downsample_bgra_2x(src: &[u8], dst_w: usize, dst_h: usize) -> Option<Vec<u8>> {

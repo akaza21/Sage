@@ -96,6 +96,7 @@ jobs:
     timeout-minutes: 15
     env:
       SAGE_ALLOW_LOC_INCREASE: ${{ contains(github.event.pull_request.labels.*.name, 'loc-increase') && '1' || '0' }}
+      SAGE_ALLOW_BASELINE_INCREASE: ${{ contains(github.event.pull_request.labels.*.name, 'baseline-increase') && '1' || '0' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -104,7 +105,11 @@ jobs:
         with:
           node-version: "22.13.0"
           cache: npm
-      - run: npm ci
+      - name: Install Node dependencies for fallback policy checks
+        if: >-
+          github.event_name == 'schedule' ||
+          (github.event_name == 'pull_request' && github.event.pull_request.draft)
+        run: npm ci
       - name: Install the pinned Rust toolchain
         run: |
           rustup toolchain install
@@ -116,9 +121,13 @@ jobs:
         run: cargo deny check
       - run: npm audit --omit=dev --audit-level=moderate
       - run: npm audit --audit-level=critical
-      # Schedules and draft PRs run only this job, so it enforces the policy
-      # and crate-layering checks on those triggers.
+      # Schedules and draft PRs skip the `policy` job, so `security` enforces
+      # policy and crate layering only on those triggers to avoid duplicating
+      # `policy` on normal PRs and pushes to main.
       - name: Check policy and crate layering
+        if: >-
+          github.event_name == 'schedule' ||
+          (github.event_name == 'pull_request' && github.event.pull_request.draft)
         run: npm run check:policy && node scripts/cargo-layering-policy.mjs
 
   policy:

@@ -143,6 +143,7 @@ impl LocalHostEngine {
         }
         let before = self.harness_definitions();
         self.inner.harness_version_cache.clear();
+        self.inner.harnesses.invalidate_probe_caches();
         self.rediscover_harnesses_inner(true);
         self.harness_definitions()
             .into_iter()

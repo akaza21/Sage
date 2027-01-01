@@ -64,6 +64,10 @@ const REVIEWED_SPAWN_MODULES = new Map([
     "apps/sage-gpui/src/runtime/voice.rs",
     "Out-of-process offline Parakeet voice dictation worker (`--voice-worker`) with CREATE_NO_WINDOW and drop/shutdown cleanup",
   ],
+  [
+    "apps/sage-gpui/src/updater/apply.rs",
+    "Detached cross-OS desktop self-updater swapper passing paths exclusively via env vars with PID-wait, .prev rollback, and --replace-running relaunch",
+  ],
   ["crates/sage-git/src/process.rs", "Git CLI execution boundary"],
   [
     "crates/sage-host-runtime/src/harness_login.rs",

@@ -29,7 +29,9 @@ use windows::core::PCWSTR;
 
 use super::{TrayCommand, restore_native_window};
 use crate::shell::close_guard::{tray_status_menu_label, tray_tooltip_text};
-use crate::shell::single_instance::{TRAY_WINDOW_CLASS, WM_SAGE_ACTIVATE, to_wide_null};
+use crate::shell::single_instance::{
+    TRAY_WINDOW_CLASS, WM_SAGE_ACTIVATE, WM_SAGE_REPLACE, to_wide_null,
+};
 
 const WM_SAGE_TRAY: u32 = WM_APP + 1;
 pub(super) const WM_SAGE_UPDATE_STATUS: u32 = WM_APP + 3;
@@ -361,6 +363,10 @@ unsafe extern "system" fn tray_wnd_proc(
             WM_SAGE_ACTIVATE => {
                 restore_native_window(st.main_hwnd);
                 let _ = st.tx.try_send(TrayCommand::RestoreWindow);
+                return LRESULT(0);
+            }
+            WM_SAGE_REPLACE => {
+                let _ = st.tx.try_send(TrayCommand::RequestReplace);
                 return LRESULT(0);
             }
             WM_SAGE_UPDATE_STATUS => {
