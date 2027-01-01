@@ -3,13 +3,13 @@ use mermaid_rs_renderer::Graph;
 use super::svg_safe::Rect;
 
 pub(super) const MAX_INLINE_DISPLAY_EDGE: f32 = 4096.0;
-const MAX_INLINE_RASTER_PIXELS: f32 = 4_000_000.0;
+pub(super) const MAX_INLINE_RASTER_PIXELS: f32 = 4_000_000.0;
 const MAX_LIGHTBOX_RASTER_EDGE: f32 = 4096.0;
 pub const MAX_LIGHTBOX_RASTER_PIXELS: f32 = 8_000_000.0;
-const SUPERSAMPLE_SCALE_THRESHOLD: f32 = 0.85;
+const SUPERSAMPLE_SCALE_THRESHOLD: f32 = 1.05;
 pub const BOLD_SMALL_TEXT_SCALE_THRESHOLD: f32 = 0.75;
-pub const DIAGRAM_NATURAL_FONT_PX: f32 = 14.0;
-pub(super) const MIN_READABLE_FONT_PX: f32 = 12.0;
+pub const DIAGRAM_NATURAL_FONT_PX: f32 = 12.5;
+pub(super) const MIN_READABLE_FONT_PX: f32 = 9.0;
 pub(super) const MIN_ZOOM: f32 = 0.25;
 pub(super) const MAX_ZOOM: f32 = 4.0;
 pub(super) const STAGE_PAD_PX: f32 = 12.0;

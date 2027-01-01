@@ -11,6 +11,7 @@ use sage_workspace::search::SearchControl;
 
 use super::QuickOpen;
 use super::entries::{Entry, Rails};
+use super::recent_searches::render_recent_searches;
 use super::scope::{
     SearchScope, artifact_entries, project_entries, render_scope_chips, result_key,
 };
@@ -370,11 +371,38 @@ impl QuickOpen {
         let chips = render_scope_chips(self.scope, palette, move |scope, _: &mut Window, cx| {
             let _ = weak.update(cx, |this, cx| this.set_scope(scope, cx));
         });
+        let recent = (query.is_empty() && !self.recent_searches.items().is_empty()).then(|| {
+            let (w_pick, w_rm, w_clr) = (cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
+            render_recent_searches(
+                self.recent_searches.items(),
+                palette,
+                move |q, window, cx| {
+                    let _ = w_pick.update(cx, |this, cx| this.retype_text(&q, window, cx));
+                },
+                move |q, _, cx| {
+                    let _ = w_rm.update(cx, |this, cx| {
+                        let profile = this.state.read(cx).runtime.profile_dir().to_path_buf();
+                        if this.recent_searches.remove_and_persist(&q, profile) {
+                            cx.notify();
+                        }
+                    });
+                },
+                move |_, cx| {
+                    let _ = w_clr.update(cx, |this, cx| {
+                        let profile = this.state.read(cx).runtime.profile_dir().to_path_buf();
+                        if this.recent_searches.clear_and_persist(profile) {
+                            cx.notify();
+                        }
+                    });
+                },
+            )
+        });
         v_flex()
             .px(px(6.0))
             .pb(px(8.0))
             .child(field)
             .child(chips)
+            .children(recent)
             .child(list)
             .children(pending.then(|| render_chat_search_loading(palette)))
             .children(partial.then(|| line(PARTLY_SEARCHED.to_owned())))
