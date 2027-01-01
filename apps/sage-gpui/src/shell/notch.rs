@@ -26,8 +26,10 @@ use self::quick_open::QuickOpen;
 pub(crate) use self::shape::NotchRoom;
 use self::shape::{REST_HEIGHT, Shape};
 use crate::editor::EditorView;
+use crate::platform::{TargetPlatform, titlebar_chrome};
 use crate::popover::BoundsCell;
 use crate::requests::{RequestCard, RequestTextBox};
+use crate::shell::editor_menus::ALL_TITLES_VIEWPORT;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 use crate::ui::{GROW_HEIGHT, GROW_WIDTH, SETTLE, SHRINK_WIDTH};
@@ -202,10 +204,24 @@ impl Notch {
     }
 }
 
-pub(super) fn notch_room(buttons: &BoundsCell, window: &Window) -> NotchRoom {
+pub(super) fn notch_room(
+    snap: &WorkbenchState,
+    buttons: &BoundsCell,
+    window: &Window,
+) -> NotchRoom {
+    use sage_domain::chat::WorkbenchWindowMode;
+
     let viewport = f32::from(window.viewport_size().width);
+    let left_inset = titlebar_chrome(TargetPlatform::CURRENT).left_inset_px;
+    let base_floor = match snap.window_mode {
+        WorkbenchWindowMode::Surface => 300.0,
+        WorkbenchWindowMode::Agent => 455.0,
+        WorkbenchWindowMode::Editor if viewport >= ALL_TITLES_VIEWPORT => 655.0,
+        WorkbenchWindowMode::Editor => 335.0,
+    };
     NotchRoom {
         viewport,
+        left_floor: left_inset + base_floor,
         buttons_left: buttons
             .get()
             .map_or(viewport, |bounds| f32::from(bounds.left())),
@@ -214,7 +230,7 @@ pub(super) fn notch_room(buttons: &BoundsCell, window: &Window) -> NotchRoom {
 
 impl Render for Notch {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let room = notch_room(&self.buttons, window);
+        let room = notch_room(self.state.read(cx), &self.buttons, window);
         let target = self.aim(room);
         let playback = if self.room.replace(room) == Some(room) {
             SpringPlayback::Running

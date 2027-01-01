@@ -1691,12 +1691,36 @@ fn titlebar_places_mode_pill_left_settings_right_and_search_remembers_five_queri
     assert!(editor.right() <= back.left());
     assert!(right_pane.right() <= settings.left());
 
+    // Settings gear opens Surface Settings from both Agent and Editor.
     bench.click("titlebar-settings");
     assert_eq!(
         bench.read(|s| (s.window_mode, s.surface_page)),
         (WorkbenchWindowMode::Surface, SurfacePage::Settings)
     );
+    bench.click("mode-toggle-editor");
+    bench.vcx.simulate_resize(size(px(1240.0), px(800.0)));
+    bench.settle();
+    let notch = bench.vcx.debug_bounds("notch").unwrap();
+    let ed_fwd = bench.vcx.debug_bounds("titlebar-nav-forward").unwrap();
+    assert!(
+        ed_fwd.right() <= notch.left(),
+        "Editor menus and Back/Forward must clear notch at 1240px: {ed_fwd:?} vs {notch:?}"
+    );
+    bench.click("titlebar-settings");
+    assert_eq!(
+        bench.read(|s| (s.window_mode, s.surface_page)),
+        (WorkbenchWindowMode::Surface, SurfacePage::Settings)
+    );
+
     bench.click("mode-toggle-agent");
+    bench.vcx.simulate_resize(size(px(900.0), px(800.0)));
+    bench.click("titlebar-toggle-sidebar");
+    let notch_900 = bench.vcx.debug_bounds("notch").unwrap();
+    let new_chat = bench.vcx.debug_bounds("titlebar-new-chat").unwrap();
+    assert!(
+        new_chat.right() <= notch_900.left(),
+        "Collapsed Agent controls must clear notch at 900px: {new_chat:?} vs {notch_900:?}"
+    );
 
     for q in ["alpha", "beta", "gamma", "delta", "epsilon", "zeta"] {
         bench.state.update(bench.vcx, |s, cx| {
@@ -1724,6 +1748,11 @@ fn titlebar_places_mode_pill_left_settings_right_and_search_remembers_five_queri
     bench.click("quick-open-recent-search-0");
     assert!(!bench.shows("quick-open-recent-searches"));
 
+    bench.state.update(bench.vcx, |s, cx| {
+        s.overlay = None;
+        cx.notify();
+    });
+    bench.settle();
     bench.state.update(bench.vcx, |s, cx| {
         s.show_overlay(ActiveOverlay::ChatSearch, cx);
     });

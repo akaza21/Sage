@@ -23,29 +23,46 @@ pub(super) struct Shape {
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct NotchRoom {
     pub viewport: f32,
+    pub left_floor: f32,
     pub buttons_left: f32,
 }
 
 impl NotchRoom {
     pub(super) fn shows_only_icon(self) -> bool {
-        self.viewport < COMPACT_VIEWPORT
+        self.viewport < COMPACT_VIEWPORT || self.rest(0).width < 120.0
     }
 
     pub(super) fn shows_shortcut(self, waiting: usize) -> bool {
-        self.viewport >= FULL_VIEWPORT || (!self.shows_only_icon() && waiting == 0)
+        let rest_w = self.rest(waiting).width;
+        (self.viewport >= FULL_VIEWPORT && rest_w >= 220.0)
+            || (!self.shows_only_icon() && waiting == 0 && rest_w >= 180.0)
     }
 
     pub(super) fn rest(self, waiting: usize) -> Shape {
-        let width = match self.viewport {
+        let preferred = match self.viewport {
             w if w >= FULL_VIEWPORT => 280.0,
             w if w >= COMPACT_VIEWPORT => 200.0,
             _ => waiting
                 .checked_ilog10()
                 .map_or(32.0, |tens| 72.0 + 7.0 * tens as f32),
         };
-        let clear_of_buttons = self.buttons_left - GAP_TO_BUTTONS - width / 2.0;
+        let min_center = self.left_floor + GAP_TO_TITLE + preferred / 2.0;
+        let max_center = self.buttons_left - GAP_TO_BUTTONS - preferred / 2.0;
+        let (width, center) = if max_center >= min_center {
+            (
+                preferred,
+                (self.viewport / 2.0).clamp(min_center, max_center),
+            )
+        } else {
+            let room =
+                (self.buttons_left - GAP_TO_BUTTONS - self.left_floor - GAP_TO_TITLE).max(32.0);
+            let width = room.min(preferred);
+            let right_max = self.buttons_left - GAP_TO_BUTTONS - width / 2.0;
+            let left_min = self.left_floor + GAP_TO_TITLE + width / 2.0;
+            (width, left_min.min(right_max))
+        };
         Shape {
-            center: clear_of_buttons.min(self.viewport / 2.0),
+            center,
             width,
             height: REST_HEIGHT,
         }

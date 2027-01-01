@@ -1,11 +1,15 @@
-use std::fs;
-use std::path::Path;
+use std::fs::{self, File};
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{LazyLock, Mutex};
 
 use gpui::{
     AnyElement, InteractiveElement as _, IntoElement as _, ParentElement as _, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
+use sage_core::sync::lock;
 
 use crate::theme::{SagePalette, ui_px};
 use crate::ui::{first_click, tinted_icon, words};
@@ -14,6 +18,9 @@ pub(super) const MAX_RECENT_SEARCHES: usize = 5;
 const MAX_QUERY_CHARS: usize = 128;
 const MAX_FILE_BYTES: u64 = 16 * 1024;
 const RECENT_SEARCHES_FILE: &str = "recent-searches.json";
+
+static SAVE_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+static SAVE_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Default)]
 pub(super) struct RecentSearches {
@@ -38,18 +45,19 @@ impl RecentSearches {
         self.items = load_recent_searches(profile_dir);
     }
 
-    pub(super) fn persist(&self, profile: std::path::PathBuf) {
+    pub(super) fn persist(&self, profile: PathBuf) {
         let items = self.items.clone();
-        sage_core::rt::spawn_blocking(move || save_recent_searches(&profile, &items));
+        let seq = SAVE_SEQ.fetch_add(1, Ordering::AcqRel) + 1;
+        sage_core::rt::spawn_blocking(move || save_recent_searches(&profile, &items, seq));
     }
 
-    pub(super) fn record_and_persist(&mut self, raw: &str, profile: std::path::PathBuf) {
+    pub(super) fn record_and_persist(&mut self, raw: &str, profile: PathBuf) {
         if self.record(raw) {
             self.persist(profile);
         }
     }
 
-    pub(super) fn remove_and_persist(&mut self, query: &str, profile: std::path::PathBuf) -> bool {
+    pub(super) fn remove_and_persist(&mut self, query: &str, profile: PathBuf) -> bool {
         if self.remove(query) {
             self.persist(profile);
             true
@@ -58,7 +66,7 @@ impl RecentSearches {
         }
     }
 
-    pub(super) fn clear_and_persist(&mut self, profile: std::path::PathBuf) -> bool {
+    pub(super) fn clear_and_persist(&mut self, profile: PathBuf) -> bool {
         if self.clear() {
             self.persist(profile);
             true
@@ -105,50 +113,57 @@ fn sanitize_query(raw: &str) -> Option<String> {
     (!clean.is_empty()).then_some(clean)
 }
 
-pub fn load_recent_searches(profile_dir: &Path) -> Vec<String> {
+fn load_recent_searches(profile_dir: &Path) -> Vec<String> {
     let path = profile_dir.join(RECENT_SEARCHES_FILE);
-    let Ok(meta) = fs::metadata(&path) else {
+    let Ok(file) = File::open(&path) else {
         return Vec::new();
     };
-    if meta.len() > MAX_FILE_BYTES {
+    let mut raw = Vec::new();
+    if file.take(MAX_FILE_BYTES + 1).read_to_end(&mut raw).is_err()
+        || raw.len() as u64 > MAX_FILE_BYTES
+    {
         return Vec::new();
     }
-    let Ok(raw) = fs::read_to_string(&path) else {
-        return Vec::new();
-    };
-    let Ok(parsed) = serde_json::from_str::<Vec<String>>(&raw) else {
+    let Ok(parsed) = serde_json::from_slice::<Vec<String>>(&raw) else {
         return Vec::new();
     };
     let mut out = Vec::with_capacity(MAX_RECENT_SEARCHES);
+    let mut seen_lower = Vec::with_capacity(MAX_RECENT_SEARCHES);
     for entry in parsed {
-        if let Some(clean) = sanitize_query(&entry)
-            && !out
-                .iter()
-                .any(|it: &String| it.eq_ignore_ascii_case(&clean))
-        {
-            out.push(clean);
-            if out.len() >= MAX_RECENT_SEARCHES {
-                break;
+        if let Some(clean) = sanitize_query(&entry) {
+            let lower = clean.to_lowercase();
+            if !seen_lower.contains(&lower) {
+                seen_lower.push(lower);
+                out.push(clean);
+                if out.len() >= MAX_RECENT_SEARCHES {
+                    break;
+                }
             }
         }
     }
     out
 }
 
-pub fn save_recent_searches(profile_dir: &Path, items: &[String]) {
+fn save_recent_searches(profile_dir: &Path, items: &[String], seq: u64) {
+    let _guard = lock(&SAVE_LOCK);
+    if SAVE_SEQ.load(Ordering::Acquire) > seq {
+        return;
+    }
     let Ok(json) = serde_json::to_vec(items) else {
         return;
     };
+    let _ = fs::create_dir_all(profile_dir);
     let path = profile_dir.join(RECENT_SEARCHES_FILE);
     let tmp = profile_dir.join(format!(
-        ".{RECENT_SEARCHES_FILE}.tmp.{}",
+        ".{RECENT_SEARCHES_FILE}.{}.{seq}.tmp",
         std::process::id()
     ));
-    if fs::write(&tmp, json).is_ok() {
-        if fs::rename(&tmp, &path).is_err() {
-            let _ = fs::write(&path, fs::read(&tmp).unwrap_or_default());
-            let _ = fs::remove_file(&tmp);
-        }
+    if fs::write(&tmp, &json).is_err() {
+        let _ = fs::remove_file(&tmp);
+        return;
+    }
+    if fs::rename(&tmp, &path).is_err() {
+        let _ = fs::remove_file(&tmp);
     }
 }
 

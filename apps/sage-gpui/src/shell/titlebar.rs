@@ -225,7 +225,7 @@ fn render_right(
         },
     )
     .when(in_settings, |btn| btn.bg(palette.row_hover))
-    .on_click(picks(state, |s, _, cx| s.open_settings(cx)));
+    .on_click(picks(state, |s, _, cx| s.open_settings_page(cx)));
     let controls = h_flex()
         .relative()
         .flex_shrink_0()
@@ -349,7 +349,7 @@ pub(crate) fn render_titlebar(
 ) -> impl IntoElement {
     let snap = state.read(cx);
     let palette = snap.palette();
-    let room = notch_room(buttons, window);
+    let room = notch_room(snap, buttons, window);
     let title_right = room.title_right(notch.read(cx).count());
     let chrome = titlebar_chrome(TargetPlatform::CURRENT);
     h_flex()

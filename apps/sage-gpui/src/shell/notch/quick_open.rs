@@ -72,7 +72,7 @@ pub(super) struct QuickOpen {
     enter_when_found: Option<bool>,
     return_focus: Option<FocusHandle>,
     recent_commands: VecDeque<&'static str>,
-    pub(super) recent_searches: RecentSearches,
+    recent_searches: RecentSearches,
     cached_symbols: Option<(String, Arc<[DocumentSymbol]>)>,
     pub(super) width: f32,
     _subscriptions: [Subscription; 3],
