@@ -1680,6 +1680,8 @@ fn typing_goes_on_after_every_change_of_level(cx: &mut TestAppContext) {
 fn titlebar_places_mode_pill_left_settings_right_and_search_remembers_five_queries(
     cx: &mut TestAppContext,
 ) {
+    use sage_gpui::state::ActiveOverlay;
+
     let mut bench = open_bench(cx);
     let sidebar = bench.vcx.debug_bounds("titlebar-toggle-sidebar").unwrap();
     let surface = bench.vcx.debug_bounds("mode-toggle-surface").unwrap();
@@ -1744,6 +1746,22 @@ fn titlebar_places_mode_pill_left_settings_right_and_search_remembers_five_queri
     assert!(bench.shows("quick-open-recent-search-0"));
     assert!(bench.shows("quick-open-recent-search-4"));
     assert!(!bench.shows("quick-open-recent-search-5"));
+    let saved_path = bench.rt.profile_dir().join("recent-searches.json");
+    let expected = vec!["zeta", "epsilon", "delta", "gamma", "beta"];
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    let mut saved: Vec<String> = Vec::new();
+    while std::time::Instant::now() < deadline {
+        if let Ok(raw) = std::fs::read_to_string(&saved_path)
+            && let Ok(parsed) = serde_json::from_str::<Vec<String>>(&raw)
+        {
+            saved = parsed;
+            if saved == expected {
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(saved, expected);
 
     bench.click("quick-open-recent-search-0");
     assert!(!bench.shows("quick-open-recent-searches"));

@@ -33,7 +33,9 @@ fn render_left(
     state: &Entity<WorkbenchState>,
     snap: &WorkbenchState,
     palette: SagePalette,
+    notch: &Entity<Notch>,
     menus: &Entity<EditorMenus>,
+    left_bounds: &BoundsCell,
     room: NotchRoom,
     max_width: f32,
     cx: &App,
@@ -72,6 +74,7 @@ fn render_left(
         .pl(px(8.0))
         .child(
             h_flex()
+                .relative()
                 .flex_shrink_0()
                 .gap(px(2.0))
                 .occlude()
@@ -109,7 +112,8 @@ fn render_left(
                         )
                         .on_click(picks(state, |s, _, cx| s.create_new_chat(cx))),
                     )
-                }),
+                })
+                .child(track_buttons(notch, left_bounds)),
         )
         .when(is_editor, |this| {
             this.when(room.viewport >= ALL_TITLES_VIEWPORT, |row| {
@@ -214,10 +218,15 @@ fn render_right(
     } else {
         "Show files & preview"
     };
+    let settings_label = if mode == WorkbenchWindowMode::Editor {
+        "Sage Settings".to_owned()
+    } else {
+        with_keys("Settings", &OpenSettings, cx)
+    };
     let settings_btn = bar_button(
         "titlebar-settings",
         Icon::new(IconName::Settings).size(px(15.0)),
-        with_keys("Settings", &OpenSettings, cx),
+        settings_label,
         if in_settings {
             palette.text_primary
         } else {
@@ -343,7 +352,7 @@ pub(crate) fn render_titlebar(
     state: &Entity<WorkbenchState>,
     notch: &Entity<Notch>,
     menus: &Entity<EditorMenus>,
-    buttons: &BoundsCell,
+    buttons: &(BoundsCell, BoundsCell),
     window: &Window,
     cx: &App,
 ) -> impl IntoElement {
@@ -383,7 +392,9 @@ pub(crate) fn render_titlebar(
                     state,
                     snap,
                     palette,
+                    notch,
                     menus,
+                    &buttons.0,
                     room,
                     title_right - chrome.left_inset_px,
                     cx,
@@ -393,7 +404,7 @@ pub(crate) fn render_titlebar(
                     snap,
                     palette,
                     notch,
-                    buttons,
+                    &buttons.1,
                     room.viewport,
                     cx,
                 )),

@@ -39,12 +39,13 @@ impl NotchRoom {
     }
 
     pub(super) fn rest(self, waiting: usize) -> Shape {
+        let min_width = waiting
+            .checked_ilog10()
+            .map_or(32.0, |tens| 72.0 + 7.0 * tens as f32);
         let preferred = match self.viewport {
             w if w >= FULL_VIEWPORT => 280.0,
             w if w >= COMPACT_VIEWPORT => 200.0,
-            _ => waiting
-                .checked_ilog10()
-                .map_or(32.0, |tens| 72.0 + 7.0 * tens as f32),
+            _ => min_width,
         };
         let min_center = self.left_floor + GAP_TO_TITLE + preferred / 2.0;
         let max_center = self.buttons_left - GAP_TO_BUTTONS - preferred / 2.0;
@@ -54,8 +55,8 @@ impl NotchRoom {
                 (self.viewport / 2.0).clamp(min_center, max_center),
             )
         } else {
-            let room =
-                (self.buttons_left - GAP_TO_BUTTONS - self.left_floor - GAP_TO_TITLE).max(32.0);
+            let room = (self.buttons_left - GAP_TO_BUTTONS - self.left_floor - GAP_TO_TITLE)
+                .max(min_width);
             let width = room.min(preferred);
             let right_max = self.buttons_left - GAP_TO_BUTTONS - width / 2.0;
             let left_min = self.left_floor + GAP_TO_TITLE + width / 2.0;

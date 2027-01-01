@@ -88,7 +88,7 @@ pub(crate) struct Notch {
     kept_replies: HashMap<String, KeptReply>,
     focus: FocusHandle,
     return_focus: Option<FocusHandle>,
-    buttons: BoundsCell,
+    buttons: (BoundsCell, BoundsCell),
     drawn: Rc<Cell<Shape>>,
     target: Shape,
     room: Option<NotchRoom>,
@@ -102,7 +102,7 @@ impl Notch {
     pub(super) fn new(
         state: Entity<WorkbenchState>,
         editor: Entity<EditorView>,
-        buttons: BoundsCell,
+        buttons: (BoundsCell, BoundsCell),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -206,23 +206,34 @@ impl Notch {
 
 pub(super) fn notch_room(
     snap: &WorkbenchState,
-    buttons: &BoundsCell,
+    buttons: &(BoundsCell, BoundsCell),
     window: &Window,
 ) -> NotchRoom {
     use sage_domain::chat::WorkbenchWindowMode;
 
     let viewport = f32::from(window.viewport_size().width);
     let left_inset = titlebar_chrome(TargetPlatform::CURRENT).left_inset_px;
-    let base_floor = match snap.window_mode {
-        WorkbenchWindowMode::Surface => 300.0,
-        WorkbenchWindowMode::Agent => 455.0,
-        WorkbenchWindowMode::Editor if viewport >= ALL_TITLES_VIEWPORT => 655.0,
-        WorkbenchWindowMode::Editor => 335.0,
+    let fallback_left = left_inset
+        + match snap.window_mode {
+            WorkbenchWindowMode::Surface => 300.0,
+            WorkbenchWindowMode::Agent => 325.0,
+            WorkbenchWindowMode::Editor if viewport >= ALL_TITLES_VIEWPORT => 610.0,
+            WorkbenchWindowMode::Editor => 265.0,
+        };
+    let measured_left = buttons
+        .0
+        .get()
+        .map_or(fallback_left, |bounds| f32::from(bounds.right()));
+    let extra = match snap.window_mode {
+        WorkbenchWindowMode::Surface => 0.0,
+        WorkbenchWindowMode::Agent => 130.0,
+        WorkbenchWindowMode::Editor => 76.0,
     };
     NotchRoom {
         viewport,
-        left_floor: left_inset + base_floor,
+        left_floor: measured_left + extra,
         buttons_left: buttons
+            .1
             .get()
             .map_or(viewport, |bounds| f32::from(bounds.left())),
     }
