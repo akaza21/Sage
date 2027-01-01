@@ -1,9 +1,16 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum ArtifactOpRequest {
     List {
+        project_id: String,
+        chat_id: String,
+    },
+    /// Zero-body `artifact_id -> content_sha256` digest map for diagram deduplication and HTML thumbs (`#1386`).
+    ListDigests {
         project_id: String,
         chat_id: String,
     },
@@ -82,6 +89,7 @@ impl ArtifactOpRequest {
     pub const fn method_name(&self) -> &'static str {
         match self {
             Self::List { .. } => "artifactOp.list",
+            Self::ListDigests { .. } => "artifactOp.listDigests",
             Self::Search { .. } => "artifactOp.search",
             Self::SearchChat { .. } => "artifactOp.searchChat",
             Self::Read { .. } => "artifactOp.read",
@@ -100,6 +108,10 @@ impl ArtifactOpRequest {
 pub enum ArtifactOpResponse {
     List {
         items_json: Vec<serde_json::Value>,
+    },
+    /// Zero-body `artifact_id -> content_sha256` digests returned by `ArtifactOpRequest::ListDigests` (`#1386`).
+    Digests {
+        digests: BTreeMap<String, String>,
     },
     /// Matching artifact IDs returned by `ArtifactOpRequest::SearchChat` (`#1386`).
     Ids {

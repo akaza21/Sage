@@ -6,7 +6,9 @@ use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use sage_domain::repository::FileChange;
 
 use crate::agent::widgets::open_in_editor_button;
-use crate::editor::diff_render::{DiffListChrome, render_diff_body};
+use crate::editor::diff_render::{
+    DEFAULT_DIFF_LINE_HEIGHT_PX, DiffListChrome, render_patch_body_with_line_height,
+};
 use crate::loading::loading_line;
 use crate::theme::{SagePalette, ui_px};
 
@@ -32,7 +34,7 @@ pub(super) fn render_diff_panel(
         .diff_cache
         .as_ref()
         .and_then(|(_, r)| r.as_ref().ok())
-        .and_then(|d| d.hunks.first())
+        .and_then(|p| p.file_diff().hunks.first())
         .map(|h| h.header.clone());
 
     let header_path = pane
@@ -81,12 +83,13 @@ pub(super) fn render_diff_panel(
         code_px: CODE_PX,
         bottom_pad: 64.0,
     };
-    let body = render_diff_body(
+    let body = render_patch_body_with_line_height(
         pane,
         cx.entity(),
         pane.diff_cache.as_ref().map(|(_, r)| r),
         NO_HUNKS,
         chrome,
+        DEFAULT_DIFF_LINE_HEIGHT_PX,
         *p,
         mono,
     );

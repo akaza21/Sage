@@ -89,9 +89,29 @@ fn ensure_staging_dir(dir: &Path) -> Result<(), HostRpcError> {
     Ok(())
 }
 
+const MAX_TRACKED_OPEN_RANGES: usize = 512;
+
+fn merge_covered_range(ranges: &mut Vec<(u64, u64)>, start: u64, end: u64) {
+    if start >= end || ranges.len() >= MAX_TRACKED_OPEN_RANGES {
+        return;
+    }
+    let pos = ranges.partition_point(|&(s, _)| s < start);
+    ranges.insert(pos, (start, end));
+    let mut i = pos.saturating_sub(1);
+    while i + 1 < ranges.len() {
+        if ranges[i].1 >= ranges[i + 1].0 {
+            ranges[i].1 = ranges[i].1.max(ranges[i + 1].1);
+            ranges.remove(i + 1);
+        } else {
+            i += 1;
+        }
+    }
+}
+
 pub(super) struct OpenTransfer {
     pub(super) spill: TempSpillFile,
     pub(super) total_bytes: u64,
+    pub(super) read_ranges: Vec<(u64, u64)>,
 }
 
 pub(super) struct SaveTransfer {
@@ -252,7 +272,11 @@ impl EditorTransferStore {
             ActiveTransfer {
                 client_id: client_id.to_owned(),
                 expires_at,
-                kind: TransferKind::Open(OpenTransfer { spill, total_bytes }),
+                kind: TransferKind::Open(OpenTransfer {
+                    spill,
+                    total_bytes,
+                    read_ranges: Vec::new(),
+                }),
             },
         );
         Ok(WorkspaceOpResponse::EditorOpenTransferReady {
@@ -291,7 +315,7 @@ impl EditorTransferStore {
                 message: "editor open transfer does not belong to this client".into(),
             });
         }
-        let TransferKind::Open(open) = &entry.kind else {
+        let TransferKind::Open(open) = &mut entry.kind else {
             return Err(HostRpcError::InvalidRequest {
                 message: "transfer ID refers to a save transfer, not an open transfer".into(),
             });
@@ -316,8 +340,11 @@ impl EditorTransferStore {
                     message: format!("failed to read editor transfer chunk: {err}"),
                 })?;
         }
-        let eof = offset.saturating_add(bytes.len() as u64) >= open.total_bytes;
-        if eof {
+        let end = offset.saturating_add(bytes.len() as u64);
+        let eof = end >= open.total_bytes;
+        merge_covered_range(&mut open.read_ranges, offset, end);
+        let all_read = open.total_bytes == 0 || open.read_ranges == [(0, open.total_bytes)];
+        if all_read {
             state.transfers.remove(transfer_id);
         }
         Ok(WorkspaceOpResponse::EditorTransferChunk { offset, bytes, eof })

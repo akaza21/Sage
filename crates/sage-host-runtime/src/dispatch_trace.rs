@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use sage_acp_service::{AcpResourceStats, AcpShutdownReport};
 use sage_core::perf_trace::{
-    ActionId, MAX_SPANS_PER_ACTION, TraceStage, WireTraceSpan, current_thread_cpu_us,
+    ActionId, MAX_SPANS_PER_ACTION, ThreadCpuMark, TraceStage, WireTraceSpan,
 };
 use sage_host_protocol::frame::HostCapabilities;
 use sage_host_protocol::id::{RemoteArch, RemoteOsKind};
@@ -101,7 +101,7 @@ pub(crate) fn record_rpc_span(span: WireTraceSpan) {
 }
 
 pub(crate) struct RpcStageTimer {
-    inner: Option<(TraceStage, Instant, Option<u64>)>,
+    inner: Option<(TraceStage, Instant, Option<ThreadCpuMark>)>,
 }
 
 impl RpcStageTimer {
@@ -111,7 +111,7 @@ impl RpcStageTimer {
             return Self { inner: None };
         }
         Self {
-            inner: Some((stage, Instant::now(), current_thread_cpu_us())),
+            inner: Some((stage, Instant::now(), ThreadCpuMark::now())),
         }
     }
 
@@ -119,10 +119,7 @@ impl RpcStageTimer {
     pub(crate) fn finish(mut self, logical_bytes: u64) {
         if let Some((stage, started, cpu_start)) = self.inner.take() {
             let elapsed_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
-            let cpu_us = match (cpu_start, current_thread_cpu_us()) {
-                (Some(before), Some(after)) => Some(after.saturating_sub(before)),
-                _ => None,
-            };
+            let cpu_us = cpu_start.and_then(ThreadCpuMark::elapsed_us);
             record_rpc_span(WireTraceSpan {
                 stage,
                 elapsed_us,
@@ -138,10 +135,7 @@ impl Drop for RpcStageTimer {
     fn drop(&mut self) {
         if let Some((stage, started, cpu_start)) = self.inner.take() {
             let elapsed_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
-            let cpu_us = match (cpu_start, current_thread_cpu_us()) {
-                (Some(before), Some(after)) => Some(after.saturating_sub(before)),
-                _ => None,
-            };
+            let cpu_us = cpu_start.and_then(ThreadCpuMark::elapsed_us);
             record_rpc_span(WireTraceSpan {
                 stage,
                 elapsed_us,
@@ -174,13 +168,10 @@ where
     let _guard = ActiveTraceGuard;
     let spans = Arc::new(Mutex::new(Vec::<WireTraceSpan>::with_capacity(4)));
     let started = Instant::now();
-    let cpu_start = current_thread_cpu_us();
+    let cpu_start = ThreadCpuMark::now();
     let output = RPC_TRACE_SPANS.scope(Arc::clone(&spans), fut).await;
     let elapsed_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
-    let cpu_us = match (cpu_start, current_thread_cpu_us()) {
-        (Some(before), Some(after)) => Some(after.saturating_sub(before)),
-        _ => None,
-    };
+    let cpu_us = cpu_start.and_then(ThreadCpuMark::elapsed_us);
     let logical_bytes = measure_logical_bytes(&output);
     let collected = {
         let mut guard = spans.lock().unwrap_or_else(PoisonError::into_inner);

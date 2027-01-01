@@ -214,8 +214,10 @@ impl AgentRightPane {
             self.selected_artifact_id = Some(id);
             self.artifact_editor.selected_version = None;
         }
-        let resolved = self.resolved_artifacts(self.state.read(cx));
-        self.consume_pending_artifact_focus(&resolved, cx);
+        if self.state.read(cx).pending_focus_artifact.is_some() {
+            let resolved = self.resolved_artifacts(self.state.read(cx));
+            self.consume_pending_artifact_focus(&resolved, cx);
+        }
     }
 
     /// Hydrates a single DB artifact's body, version list, and annotations on demand (`#1386`).
@@ -303,7 +305,12 @@ impl AgentRightPane {
         }));
     }
 
-    pub(super) fn resolved_artifacts(&self, s: &WorkbenchState) -> Vec<ChatArtifact> {
+    /// Returns a copy-on-write `Arc`-shared resolved artifact list (`#1388`): untouched items reuse
+    /// `Arc::clone` with zero `ChatArtifact` body clones; only hydrated/previewed overlays clone.
+    pub(super) fn resolved_artifacts(
+        &self,
+        s: &WorkbenchState,
+    ) -> Vec<std::sync::Arc<ChatArtifact>> {
         let shared = s.active_chat_artifact_catalog_keeping_shared(|id| {
             let chat_id = s.active_chat_id.as_deref().unwrap_or_default();
             self.artifact_editor
@@ -311,13 +318,39 @@ impl AgentRightPane {
                 .is_some_and(|d| d.has_feedback())
                 || self.artifact_editor.selected_version.is_some()
         });
-        let mut catalog: Vec<ChatArtifact> = shared.iter().map(|a| (**a).clone()).collect();
+        let host_id = s.active_host_id();
         let git_rev = s.git_revision;
-        for art in &mut catalog {
-            if art.from_db
-                && art.is_metadata_only()
-                && let Some(detail) = self.db_artifacts.details.get(&art.id)
-            {
+        let selected_idx = match &self.selected_artifact_id {
+            Some(id) => shared.iter().position(|art| art.id == *id),
+            None => (!shared.is_empty()).then_some(0),
+        };
+        let mut catalog = Vec::with_capacity(shared.len());
+        for (idx, shared_art) in shared.iter().enumerate() {
+            let hydrated = (shared_art.from_db && shared_art.is_metadata_only())
+                .then(|| self.db_artifacts.details.get(&shared_art.id))
+                .flatten();
+            let ws_overlay = match &shared_art.origin {
+                ArtifactOrigin::WorkspaceFile { resource, .. } => {
+                    if matches!(shared_art.kind, "Image" | "Audio" | "Video") {
+                        workspace_media_manifest_json(resource, &shared_art.lang)
+                    } else {
+                        self.workspace_previews
+                            .get(host_id, resource, git_rev)
+                            .and_then(|res| res.as_ref().ok().cloned())
+                    }
+                }
+                _ => None,
+            };
+            let version_override = self
+                .artifact_editor
+                .selected_version
+                .filter(|_| selected_idx == Some(idx));
+            if hydrated.is_none() && ws_overlay.is_none() && version_override.is_none() {
+                catalog.push(std::sync::Arc::clone(shared_art));
+                continue;
+            }
+            let mut art = (**shared_art).clone();
+            if let Some(detail) = hydrated {
                 art.markdown.clone_from(&detail.content);
                 art.version = detail.version;
                 art.version_count = detail.version_count;
@@ -326,40 +359,29 @@ impl AgentRightPane {
                 }
                 art.origin = ArtifactOrigin::Db;
             }
-            let ArtifactOrigin::WorkspaceFile { resource, .. } = &art.origin else {
-                continue;
-            };
-            if matches!(art.kind, "Image" | "Audio" | "Video") {
-                if let Some(manifest) = workspace_media_manifest_json(resource, &art.lang) {
-                    art.markdown = manifest;
-                }
-            } else if let Some(Ok(text)) = self.workspace_previews.get(resource, git_rev) {
-                art.markdown = text.clone();
+            if let Some(text) = ws_overlay {
+                art.markdown = text;
             }
-        }
-        let selected = match &self.selected_artifact_id {
-            Some(id) => catalog.iter_mut().find(|art| art.id == *id),
-            None => catalog.first_mut(),
-        };
-        if let Some(version) = self.artifact_editor.selected_version
-            && let Some(art) = selected
-            && (1..=art.version_count).contains(&version)
-        {
-            if art.from_db {
-                if let Some((content, summary)) =
-                    self.db_artifacts.versions.get(&(art.id.clone(), version))
-                {
-                    art.markdown.clone_from(content);
-                    art.version = version;
-                    if summary.is_some() {
-                        art.summary.clone_from(summary);
+            if let Some(version) = version_override
+                && (1..=art.version_count).contains(&version)
+            {
+                if art.from_db {
+                    if let Some((content, summary)) =
+                        self.db_artifacts.versions.get(&(art.id.clone(), version))
+                    {
+                        art.markdown.clone_from(content);
+                        art.version = version;
+                        if summary.is_some() {
+                            art.summary.clone_from(summary);
+                        }
+                        art.origin = ArtifactOrigin::Db;
                     }
-                    art.origin = ArtifactOrigin::Db;
+                } else if let Some(content) = art.version_content(version).map(str::to_owned) {
+                    art.markdown = content;
+                    art.version = version;
                 }
-            } else if let Some(content) = art.version_content(version).map(str::to_owned) {
-                art.markdown = content;
-                art.version = version;
             }
+            catalog.push(std::sync::Arc::new(art));
         }
         catalog
     }

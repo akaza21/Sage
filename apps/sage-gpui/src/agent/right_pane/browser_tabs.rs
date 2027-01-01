@@ -3,6 +3,7 @@
 //! hover pre-thaw (frozen only), per-tab mute, and cached loopback dev-server discovery.
 
 mod keep_alive;
+mod lifecycle_bridge;
 mod pinned_ux;
 
 pub(super) use pinned_ux::RailHoverPrewarmState;
@@ -17,6 +18,8 @@ use crate::browser::{BrowserPane, BrowserTabState, LifecycleAction, shared_host_
 use crate::state::{BrowserTabMetaPatch, RightPaneLens};
 
 use super::AgentRightPane;
+
+const TAB_HOVER_PRETHAW_MAX_DURATION: Duration = Duration::from_secs(15);
 
 impl AgentRightPane {
     pub(super) fn mount_browser_tab(
@@ -85,11 +88,13 @@ impl AgentRightPane {
         cx: &mut Context<Self>,
     ) {
         let now = Instant::now();
+        let minimized = sage_acp_core::visibility::is_window_minimized();
         let (navs, unloads, tabs, active, hover_sig, pinned_rev) =
             self.state.update(cx, |state, _| {
                 let in_agent = state.window_mode == WorkbenchWindowMode::Agent
                     && state.right_pane_open
-                    && !state.is_covered();
+                    && !state.is_covered()
+                    && !minimized;
                 let active = match state.right_pane_lens {
                     RightPaneLens::Browser(id) if in_agent => Some(id),
                     _ => None,
@@ -113,14 +118,13 @@ impl AgentRightPane {
             self.browser_hover.last_context_sig = Some(hover_sig);
             self.dismiss_browser_tab_hover(cx);
         }
-        // W7 (P2-5): route crash/stop/teardown unloads through BrowserTabLifecycle::mark_unloaded.
-        // Keep the active visible pane mounted (e.g. Fallback or Stopped UI) so it never loops;
-        // drop hidden unloaded panes so re-selecting them wakes cleanly from meta.url.
+        // W7 (P2-5) / #1439: route crash/stop/teardown unloads through mark_unloaded + full teardown.
         for dead_id in unloads {
             self.browser_lifecycle.mark_unloaded(dead_id);
-            if Some(dead_id) != active && self.browsers.remove(&dead_id).is_some() {
-                self.state
-                    .update(cx, |s, _| s.browser_panes.unregister(dead_id));
+            if Some(dead_id) != active
+                && let Some(browser) = self.browsers.remove(&dead_id)
+            {
+                self.teardown_and_unregister_browser(dead_id, browser, cx);
             }
         }
         let open_ids: HashSet<u64> = tabs.iter().map(|tab| tab.id).collect();
@@ -148,18 +152,31 @@ impl AgentRightPane {
                 self.capture_browser_tab_thumbnail_async(left, cx);
             }
         }
-        let lifecycle = &mut self.browser_lifecycle;
-        self.browsers.retain(|id, _| {
-            let keep = open_ids.contains(id)
-                && (Some(*id) == active || lifecycle.state(*id) != BrowserTabState::Unloaded);
-            if !keep {
-                self.state
-                    .update(cx, |s, _| s.browser_panes.unregister(*id));
+        let drop_ids: Vec<u64> = self
+            .browsers
+            .keys()
+            .copied()
+            .filter(|id| {
+                !open_ids.contains(id)
+                    || (Some(*id) != active
+                        && self.browser_lifecycle.state(*id) == BrowserTabState::Unloaded)
+            })
+            .collect();
+        for id in drop_ids {
+            if let Some(browser) = self.browsers.remove(&id) {
+                self.teardown_and_unregister_browser(id, browser, cx);
             }
-            keep
-        });
+        }
+        let protections: Vec<(u64, bool, bool)> = tabs
+            .iter()
+            .map(|tab| {
+                let (downloads, automation) = self.tab_activity_protections(tab.id, cx);
+                (tab.id, downloads, automation)
+            })
+            .collect();
+        let lifecycle = &mut self.browser_lifecycle;
         lifecycle.retain_ids(&open_ids);
-        for tab in &tabs {
+        for (tab, &(_, downloads, automation)) in tabs.iter().zip(&protections) {
             let state = if self.browsers.contains_key(&tab.id) {
                 BrowserTabState::Awake
             } else {
@@ -167,6 +184,7 @@ impl AgentRightPane {
             };
             lifecycle.register(tab.id, state);
             lifecycle.set_audio_state(tab.id, tab.audible, tab.muted, now);
+            lifecycle.set_activity_protections(tab.id, downloads, automation, now);
         }
         let addresses: Vec<_> = tabs.iter().map(keep_alive::comparable_address).collect();
         let compared = tabs.iter().zip(&addresses).map(|(tab, (url, origin))| {
@@ -236,6 +254,7 @@ impl AgentRightPane {
                     if let Some(browser) = self.browsers.get(&id) {
                         browser.update(cx, |b, cx| b.set_frozen(true, cx));
                     }
+                    self.suspend_browser_tab_attachment(id, cx);
                     self.set_tab_state(id, BrowserTabState::Frozen, cx);
                     changed = true;
                 }
@@ -245,21 +264,19 @@ impl AgentRightPane {
                         lifecycle_state: Some(BrowserTabState::Unloaded),
                         ..Default::default()
                     };
-                    let removed = self.browsers.remove(&id);
-                    if let Some(ref browser) = removed {
+                    if let Some(browser) = self.browsers.remove(&id) {
                         let b = browser.read(cx);
                         changed = true;
                         patch.url = b.current_url().map(str::to_owned);
                         patch.title = b.tab_title();
                         patch.audible = Some(false);
                         patch.loading = Some(false);
+                        self.teardown_and_unregister_browser(id, browser, cx);
+                    } else {
+                        self.unload_browser_tab_attachment(id, cx);
                     }
-                    self.state.update(cx, |s, cx| {
-                        if removed.is_some() {
-                            s.browser_panes.unregister(id);
-                        }
-                        s.apply_browser_tab_patch(id, patch, cx);
-                    });
+                    self.state
+                        .update(cx, |s, cx| s.apply_browser_tab_patch(id, patch, cx));
                 }
                 LifecycleAction::PreThaw(id) => {
                     if let Some(browser) = self.browsers.get(&id) {
@@ -350,9 +367,24 @@ impl AgentRightPane {
             id,
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(delay).await;
+                let prethawed = this
+                    .update(cx, |pane, cx| {
+                        if let Some(action) = pane.browser_lifecycle.on_hover_rest(id) {
+                            pane.apply_lifecycle_actions(vec![action], Instant::now(), None, cx);
+                            return true;
+                        }
+                        false
+                    })
+                    .unwrap_or(false);
+                if !prethawed {
+                    return;
+                }
+                cx.background_executor()
+                    .timer(TAB_HOVER_PRETHAW_MAX_DURATION)
+                    .await;
                 let _ = this.update(cx, |pane, cx| {
-                    pane.browser_hover.hover_task = None;
-                    if let Some(action) = pane.browser_lifecycle.on_hover_rest(id) {
+                    pane.browser_hover.hover_task.take_if(|(tid, _)| *tid == id);
+                    if let Some(action) = pane.browser_lifecycle.on_hover_leave(id) {
                         pane.apply_lifecycle_actions(vec![action], Instant::now(), None, cx);
                     }
                 });

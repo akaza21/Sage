@@ -82,6 +82,11 @@ impl LocalHostEngine {
             self.profile_dir().join("pi-bridge"),
         );
         self.forget_old_unsaved_text();
+        if let Err(error) =
+            sage_workbench_store::reconcile_purged_sidecars(self.database(), Some(self.settings()))
+        {
+            tracing::warn!(%error, "deferred sidecar purge reconciliation failed");
+        }
         self.inner
             .deferred_maintenance_completed
             .store(true, Ordering::Release);

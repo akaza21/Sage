@@ -1,13 +1,16 @@
+#[path = "recents_archive.rs"]
+mod archive_link;
+
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
     AnyElement, Context, Div, Entity, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
-    Window, div, prelude::FluentBuilder as _, px,
+    ParentElement as _, Render, Styled as _, Subscription, Task, Window, div,
+    prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, h_flex};
+use gpui_component::h_flex;
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_core::time::now_millis;
 
@@ -16,14 +19,13 @@ use super::page::{page_column, page_error, page_frame, page_note, row_text, thre
 use super::page_keyboard::keep_keyboard;
 use super::row_details::RowDetails;
 use super::row_list::{ListPage, RowList};
-use super::row_parts::selectable_row;
 use super::thread_menu::{MENU_W, open_in_agent, thread_menu, toggle_pin};
 use super::threads::Inputs;
 use super::threads::details::{ThreadDetails, refresh_details};
 use super::threads::table::{TableThread, thread_title};
 use crate::loading::{DelayedLoadTracker, render_delayed_loading_box};
 use crate::state::{SurfacePage, ThreadRow, WorkbenchState};
-use crate::theme::{SagePalette, harness_mark, ui_px};
+use crate::theme::{SagePalette, harness_mark};
 use crate::ui::{menu_width, section_heading, status_mark, words};
 
 const ROW_PX: f32 = 67.0;
@@ -37,7 +39,9 @@ pub(super) struct RecentsPage {
     items: Vec<Item>,
     opened: Option<Vec<String>>,
     opened_error: Option<String>,
-    load_opened: Option<Task<()>>,
+    loading_opened: bool,
+    archived_count: Option<usize>,
+    load_task: Option<Task<()>>,
     details: HashMap<String, Rc<ThreadDetails>>,
     drawn_from: Option<(Inputs, u64)>,
     host: HostChoice,
@@ -70,7 +74,9 @@ impl RecentsPage {
             items: Vec::new(),
             opened: None,
             opened_error: None,
-            load_opened: None,
+            loading_opened: false,
+            archived_count: None,
+            load_task: None,
             details: HashMap::new(),
             drawn_from: None,
             host: HostChoice::default(),
@@ -88,56 +94,66 @@ impl RecentsPage {
             return;
         }
         if opened {
-            self.load_opened(cx);
+            self.load_background(true, cx);
         }
         let threads: Vec<Arc<ThreadRow>> =
             self.threads().map(|thread| thread.row.clone()).collect();
         self.state.update(cx, |state, cx| {
             state.ensure_thread_list(cx);
-            state.ensure_threads(
-                threads
-                    .iter()
-                    .map(|row| (&*row.thread.project_id, &*row.thread.thread_id)),
-                cx,
-            );
         });
         let state = self.state.read(cx);
         let changed = refresh_details(&mut self.details, &threads, |_| false, state);
         let list = state.thread_list();
-        let loading = (!list.loaded() && list.error().is_none()) || self.load_opened.is_some();
+        let loading = (!list.loaded() && list.error().is_none()) || self.loading_opened;
         let current = self.drawn_from.as_ref().is_some_and(|(inputs, revision)| {
             *revision == state.rail_revision && inputs.still_match(state)
         });
         self.loading
             .sync(loading, None, cx, |this| &mut this.loading);
         if !current {
+            if !opened {
+                self.load_background(false, cx);
+            }
             self.rebuild(cx);
         } else if changed {
             cx.notify();
         }
     }
 
-    fn load_opened(&mut self, cx: &mut Context<Self>) {
-        let runtime = self.state.read(cx).runtime.clone();
-        self.load_opened = Some(cx.spawn(async move |this, cx| {
-            let marks = cx
+    fn load_background(&mut self, fetch_opened: bool, cx: &mut Context<Self>) {
+        let (runtime, targets) = {
+            let s = self.state.read(cx);
+            (s.runtime.clone(), s.archived_count_targets())
+        };
+        if fetch_opened {
+            self.loading_opened = true;
+        }
+        self.load_task = Some(cx.spawn(async move |this, cx| {
+            let (marks, total) = cx
                 .background_executor()
-                .spawn(async move { runtime.settings().chat_read_marks() })
+                .spawn(async move {
+                    let marks = fetch_opened.then(|| runtime.settings().chat_read_marks());
+                    let total = runtime.count_archived_threads_across_hosts(targets);
+                    (marks, total)
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                this.load_opened = None;
-                this.opened_error = marks.as_ref().err().map(ToString::to_string);
-                match marks {
-                    Ok(marks) => {
-                        let opened = marks.marks.into_iter().map(|mark| mark.chat_id);
-                        this.opened = Some(opened.collect());
-                    }
-                    Err(_) => {
+                this.load_task = None;
+                let mut changed = this.archived_count.replace(total) != Some(total);
+                if let Some(marks) = marks {
+                    this.loading_opened = false;
+                    this.opened_error = marks.as_ref().err().map(ToString::to_string);
+                    if let Ok(marks) = marks {
+                        this.opened = Some(marks.marks.into_iter().map(|m| m.chat_id).collect());
+                    } else {
                         this.opened.get_or_insert_default();
                     }
+                    changed = true;
                 }
-                this.rebuild(cx);
-                this.sync(cx);
+                if changed {
+                    this.rebuild(cx);
+                    this.sync(cx);
+                }
             });
         }));
     }
@@ -145,11 +161,11 @@ impl RecentsPage {
     fn rebuild(&mut self, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
         self.drawn_from = Some((Inputs::capture(state), state.rail_revision));
-        let rows = match self.opened {
-            Some(_) => state.thread_list().rows(),
-            None => &[],
-        };
-        let rows = || (rows.iter()).filter(|row| self.host.shown.shows_row(row));
+        let rows = self
+            .opened
+            .as_ref()
+            .map_or(&[][..], |_| state.thread_list().rows());
+        let rows = || rows.iter().filter(|row| self.host.shown.shows_row(row));
         let by_chat: HashMap<&str, &Arc<ThreadRow>> = rows()
             .flat_map(|row| row.chat_ids.iter().map(move |id| (id.as_str(), row)))
             .collect();
@@ -168,12 +184,13 @@ impl RecentsPage {
             .filter(|row| row.thread.pinned)
             .map(|row| Item::Thread(TableThread::new(state, row)))
             .collect();
-        let archived = state
-            .all_known_hosts()
-            .into_iter()
-            .flat_map(|host_id| state.chat_containers_on(host_id))
-            .map(|container| container.rail_archived.len())
-            .sum();
+        let archived = self.archived_count.unwrap_or_else(|| {
+            state
+                .archived_count_targets()
+                .into_iter()
+                .map(|t| t.2)
+                .sum()
+        });
         self.items.clear();
         for (heading, threads) in [("Pinned", pinned), ("Recently opened", recent)] {
             if !threads.is_empty() {
@@ -220,8 +237,11 @@ impl RecentsPage {
             .child(div().min_w_0().truncate().child(place.clone()))
             .children(mark.map(|mark| harness_mark(&mark, 12.0, &palette)))
             .when(!update.is_empty(), |line| {
-                let alone = place.is_empty() && mark.is_none();
-                let dot = if alone { "" } else { "· " };
+                let dot = if place.is_empty() && mark.is_none() {
+                    ""
+                } else {
+                    "· "
+                };
                 line.child(
                     div()
                         .flex_1()
@@ -256,38 +276,6 @@ impl RecentsPage {
                     .text_color(pin_color),
                 )
                 .child(self.more_button(id, cx)),
-        )
-    }
-
-    fn render_archive_link(
-        &self,
-        count: usize,
-        palette: SagePalette,
-        window: &Window,
-        cx: &Context<Self>,
-    ) -> Div {
-        let (selected, focused) = self.list.highlight_of(ARCHIVE_KEY, window);
-        let icon = |icon: Icon| icon.size(px(14.0)).text_color(palette.text_muted);
-        h_flex().h(px(ARCHIVE_PX)).pt(px(16.0)).child(
-            selectable_row(
-                "surface-archive-link".to_owned(),
-                "Archived threads",
-                32.0,
-                selected,
-                focused,
-                palette,
-            )
-            .w_auto()
-            .px(px(8.0))
-            .ml(px(-8.0))
-            .gap(px(7.0))
-            .text_size(ui_px(13.0))
-            .text_color(palette.text_muted)
-            .on_click(cx.listener(|this, _, _, cx| this.activate(ARCHIVE_KEY, cx)))
-            .child(icon(Icon::new(AssetIcon::Archive)))
-            .child("Archived threads")
-            .child(count.to_string())
-            .child(icon(Icon::new(IconName::ChevronRight))),
         )
     }
 }
@@ -367,10 +355,10 @@ impl Render for RecentsPage {
                 message,
                 palette,
                 move |cx| {
-                    let _ = page.update(cx, Self::load_opened);
+                    let _ = page.update(cx, |this, cx| this.load_background(true, cx));
                 },
             ))
-        } else if empty && self.load_opened.is_none() && threads.loaded() {
+        } else if empty && !self.loading_opened && threads.loaded() {
             let line = match self.host.shown {
                 HostFilter::All => "No threads yet. Start a chat and it shows up here.",
                 HostFilter::Host(_) => "No threads on this host.",

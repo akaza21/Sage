@@ -2,10 +2,14 @@
 //! `Resize`, and reliable batched terminal credit replenishment (`#1418`).
 
 use std::collections::HashMap;
+use std::future::Future;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
+use std::time::Duration;
 
 use sage_core::sync::lock;
 use sage_host_protocol::frame::WireFrame;
+use sage_host_protocol::route::HostConnectionState;
 use sage_host_protocol::rpc::{
     HostRequest, HostRpcError, MAX_REMOTE_WRITE_BATCH_BYTES, TerminalOpRequest,
 };
@@ -19,6 +23,88 @@ pub use crate::session_terminal_types::{
     LEGACY_TERMINAL_WRITE_CHUNK_BYTES, TERMINAL_CREDIT_BATCH_BYTES, TerminalResizeSender,
     next_utf8_safe_slice,
 };
+
+const MAX_WRITE_BUSY_RETRIES: u32 = 6;
+const RESIZE_RETRY_INITIAL_MS: u64 = 25;
+const RESIZE_RETRY_MAX_MS: u64 = 1_000;
+
+fn is_terminal_resize_error(err: &HostRpcError) -> bool {
+    matches!(
+        err,
+        HostRpcError::NotFound { .. }
+            | HostRpcError::InvalidRequest { .. }
+            | HostRpcError::PermissionDenied { .. }
+            | HostRpcError::Unsupported { .. }
+    )
+}
+
+/// Spawns a watch-coalesced resize sender backed by a caller-supplied async dispatcher and
+/// reconnect waiter so callers (such as GPUI) can resolve the current live `RemoteHostSession`
+/// dynamically across manual disconnect/reconnect cycles without busy-spinning (`#1417`).
+pub fn spawn_dynamic_terminal_resize_coalescer<F, Fut, W, WFut>(
+    tokio_handle: &tokio::runtime::Handle,
+    resize_fn: F,
+    mut wait_reconnect: W,
+) -> TerminalResizeSender
+where
+    F: Fn(u16, u16) -> Fut + Send + 'static,
+    Fut: Future<Output = Result<(), HostRpcError>> + Send + 'static,
+    W: FnMut() -> WFut + Send + 'static,
+    WFut: Future<Output = bool> + Send + 'static,
+{
+    let (tx, mut rx) = watch::channel::<Option<(u16, u16)>>(None);
+    let task = tokio_handle.spawn(async move {
+        let mut last_sent: Option<(u16, u16)> = None;
+        let mut backoff_ms = RESIZE_RETRY_INITIAL_MS;
+        loop {
+            let desired = *rx.borrow_and_update();
+            if let Some((cols, rows)) = desired
+                && last_sent != Some((cols, rows))
+            {
+                match resize_fn(cols, rows).await {
+                    Ok(()) => {
+                        last_sent = Some((cols, rows));
+                        backoff_ms = RESIZE_RETRY_INITIAL_MS;
+                        continue;
+                    }
+                    Err(err) if is_terminal_resize_error(&err) => break,
+                    Err(HostRpcError::Disconnected { .. }) => {
+                        tokio::select! {
+                            res = rx.changed() => {
+                                if res.is_err() {
+                                    break;
+                                }
+                            }
+                            alive = wait_reconnect() => {
+                                if !alive {
+                                    break;
+                                }
+                            }
+                        }
+                        backoff_ms = RESIZE_RETRY_INITIAL_MS;
+                        continue;
+                    }
+                    Err(_) => {
+                        tokio::select! {
+                            res = rx.changed() => {
+                                if res.is_err() {
+                                    break;
+                                }
+                            }
+                            () = tokio::time::sleep(Duration::from_millis(backoff_ms)) => {}
+                        }
+                        backoff_ms = (backoff_ms * 2).min(RESIZE_RETRY_MAX_MS);
+                        continue;
+                    }
+                }
+            }
+            if rx.changed().await.is_err() {
+                break;
+            }
+        }
+    });
+    TerminalResizeSender::from_parts(tx, task)
+}
 
 /// The open terminals of a session, by handle, with the last output each one has had.
 pub type OpenTerminals = HashMap<u64, (broadcast::Sender<TerminalStreamEvent>, u64)>;
@@ -149,7 +235,18 @@ impl RemoteHostSession {
                     data: chunk.to_vec(),
                 })
             };
-            self.call(client_id, req).await?;
+            let mut busy_retries = 0_u32;
+            loop {
+                match self.call(client_id, req.clone()).await {
+                    Ok(_) => break,
+                    Err(HostRpcError::HostBusy { .. }) if busy_retries < MAX_WRITE_BUSY_RETRIES => {
+                        busy_retries += 1;
+                        tokio::time::sleep(Duration::from_millis(10 * u64::from(busy_retries)))
+                            .await;
+                    }
+                    Err(err) => return Err(err),
+                }
+            }
             rpc_rounds += 1;
             offset += chunk.len();
         }
@@ -157,35 +254,113 @@ impl RemoteHostSession {
     }
 
     /// Spawns a decoupled, watch-coalesced resize sender that dispatches `TerminalOpRequest::Resize`
-    /// on `RpcLane::Control` without blocking behind bulk writes (`#1417`).
+    /// on `RpcLane::Control` without blocking behind bulk writes or busy-spinning on errors (`#1417`).
     pub fn spawn_terminal_resize_coalescer(
         self: &Arc<Self>,
         client_id: impl Into<String>,
         handle: u64,
-    ) -> crate::session_terminal_types::TerminalResizeSender {
+    ) -> TerminalResizeSender {
         let (tx, mut rx) = watch::channel::<Option<(u16, u16)>>(None);
         let session = Arc::clone(self);
         let client_id = client_id.into();
+        let mut conn_rx = session.watch_connection();
         let task = self.tokio_handle.spawn(async move {
             let mut last_sent: Option<(u16, u16)> = None;
+            let mut backoff_ms = RESIZE_RETRY_INITIAL_MS;
             loop {
+                if session.inner.closed.load(Ordering::Acquire) {
+                    break;
+                }
                 let desired = *rx.borrow_and_update();
                 if let Some((cols, rows)) = desired
                     && last_sent != Some((cols, rows))
                 {
                     let req =
                         HostRequest::TerminalOp(TerminalOpRequest::Resize { handle, cols, rows });
-                    if session.call(&client_id, req).await.is_ok() {
-                        last_sent = Some((cols, rows));
+                    match session.call(&client_id, req).await {
+                        Ok(_) => {
+                            last_sent = Some((cols, rows));
+                            backoff_ms = RESIZE_RETRY_INITIAL_MS;
+                            continue;
+                        }
+                        Err(err) if is_terminal_resize_error(&err) => break,
+                        Err(HostRpcError::Disconnected { .. }) => {
+                            if session.inner.closed.load(Ordering::Acquire) {
+                                break;
+                            }
+                            if !matches!(
+                                *conn_rx.borrow_and_update(),
+                                HostConnectionState::Connected { .. }
+                            ) {
+                                let reconnected = loop {
+                                    let wake = session.inner.reconnect_now.notified();
+                                    tokio::pin!(wake);
+                                    wake.as_mut().enable();
+                                    if session.inner.closed.load(Ordering::Acquire) {
+                                        break false;
+                                    }
+                                    if matches!(
+                                        *conn_rx.borrow_and_update(),
+                                        HostConnectionState::Connected { .. }
+                                    ) {
+                                        break true;
+                                    }
+                                    tokio::select! {
+                                        res = rx.changed() => if res.is_err() { break false; },
+                                        res = conn_rx.changed() => if res.is_err() { break false; },
+                                        () = &mut wake => {}
+                                    }
+                                };
+                                if !reconnected {
+                                    break;
+                                }
+                                backoff_ms = RESIZE_RETRY_INITIAL_MS;
+                                continue;
+                            }
+                            let wake = session.inner.reconnect_now.notified();
+                            tokio::pin!(wake);
+                            wake.as_mut().enable();
+                            if session.inner.closed.load(Ordering::Acquire) {
+                                break;
+                            }
+                            tokio::select! {
+                                res = rx.changed() => if res.is_err() { break; },
+                                () = &mut wake => {}
+                                () = tokio::time::sleep(Duration::from_millis(backoff_ms)) => {}
+                            }
+                            backoff_ms = (backoff_ms * 2).min(RESIZE_RETRY_MAX_MS);
+                            continue;
+                        }
+                        Err(_) => {
+                            let wake = session.inner.reconnect_now.notified();
+                            tokio::pin!(wake);
+                            wake.as_mut().enable();
+                            if session.inner.closed.load(Ordering::Acquire) {
+                                break;
+                            }
+                            tokio::select! {
+                                res = rx.changed() => if res.is_err() { break; },
+                                () = &mut wake => {}
+                                () = tokio::time::sleep(Duration::from_millis(backoff_ms)) => {}
+                            }
+                            backoff_ms = (backoff_ms * 2).min(RESIZE_RETRY_MAX_MS);
+                            continue;
+                        }
                     }
-                    continue;
                 }
-                if rx.changed().await.is_err() {
+                let wake = session.inner.reconnect_now.notified();
+                tokio::pin!(wake);
+                wake.as_mut().enable();
+                if session.inner.closed.load(Ordering::Acquire) {
                     break;
+                }
+                tokio::select! {
+                    res = rx.changed() => if res.is_err() { break; },
+                    () = &mut wake => {}
                 }
             }
         });
-        crate::session_terminal_types::TerminalResizeSender::from_parts(tx, task)
+        TerminalResizeSender::from_parts(tx, task)
     }
 
     /// Reliably awaits `control_tx` capacity to replenish terminal flow-control credit (`#1418`).

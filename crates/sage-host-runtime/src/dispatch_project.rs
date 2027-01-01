@@ -1,6 +1,8 @@
 //! Requests of a remote window about the chats and files of a project.
 
 use std::collections::HashSet;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use sage_acp_protocol::contract::{
@@ -9,7 +11,8 @@ use sage_acp_protocol::contract::{
 use sage_core::error::{AppError, AppResult};
 use sage_host_protocol::rpc::{HostRpcError, ProjectOp, SessionOpResponse};
 use sage_workbench_store::{
-    EditorBufferStore as _, ProjectChatSearchRequest, SearchedTexts, search_project_chats,
+    EditorBufferStore as _, ProjectChatSearchRequest, SearchedTexts, catchup_project_chat_search,
+    search_project_chats_cancellable,
 };
 
 use crate::acp_session::invalid_request;
@@ -33,6 +36,48 @@ fn answer<T: serde::Serialize>(result: AppResult<T>) -> Result<SessionOpResponse
 }
 
 impl LocalHostEngine {
+    /// Spawns a deduplicated background FTS catch-up worker for `project_id` so backlogged
+    /// projects converge in bounded 512-item batches after `SearchedTexts::Indexing` (#1427).
+    pub fn spawn_chat_search_catchup(&self, project_id: String) {
+        if self.inner.is_quitting.load(Ordering::Acquire) {
+            return;
+        }
+        {
+            let mut active = sage_core::sync::lock(&self.inner.search_catchup_in_flight);
+            if !active.insert(project_id.clone()) {
+                return;
+            }
+        }
+        struct CatchupGuard {
+            inner: Arc<crate::local_engine::EngineInner>,
+            project_id: String,
+        }
+        impl Drop for CatchupGuard {
+            fn drop(&mut self) {
+                sage_core::sync::lock(&self.inner.search_catchup_in_flight)
+                    .remove(&self.project_id);
+            }
+        }
+        let guard = CatchupGuard {
+            inner: Arc::clone(&self.inner),
+            project_id: project_id.clone(),
+        };
+        let engine = self.clone();
+        self.tokio_handle().spawn_blocking(move || {
+            let _guard = guard;
+            while !engine.inner.is_quitting.load(Ordering::Acquire) {
+                match catchup_project_chat_search(engine.database(), &project_id, 0) {
+                    Ok(progress) if progress.complete => break,
+                    Ok(_) => std::thread::yield_now(),
+                    Err(error) => {
+                        tracing::warn!(%error, project_id = %project_id, "background chat search catch-up stopped");
+                        break;
+                    }
+                }
+            }
+        });
+    }
+
     pub(crate) fn handle_project_op(
         &self,
         op: ProjectOp,
@@ -45,8 +90,12 @@ impl LocalHostEngine {
             } => answer(self.ensure_chat_pinned(&project_id, &chat_id)),
             ProjectOp::SearchChats { project_ids, query } => {
                 let started = Instant::now();
+                let cancel = Arc::new(AtomicBool::new(false));
                 let found = project_ids.into_iter().map(|project_id| {
-                    if started.elapsed() > MAX_CHAT_SEARCH {
+                    if self.inner.is_quitting.load(Ordering::Acquire)
+                        || started.elapsed() > MAX_CHAT_SEARCH
+                    {
+                        cancel.store(true, Ordering::Release);
                         return (project_id, (Vec::new(), SearchedTexts::OutOfTime));
                     }
                     let request = ProjectChatSearchRequest {
@@ -55,10 +104,14 @@ impl LocalHostEngine {
                         expected_transition_epoch: 0,
                         query: query.clone(),
                     };
-                    let found = search_project_chats(database, &request).map_or_else(
-                        |_| (Vec::new(), SearchedTexts::Failed),
-                        |found| (found.results, found.searched),
-                    );
+                    let found = search_project_chats_cancellable(database, &request, Some(&cancel))
+                        .map_or_else(
+                            |_| (Vec::new(), SearchedTexts::Failed),
+                            |found| (found.results, found.searched),
+                        );
+                    if found.1 == SearchedTexts::Indexing {
+                        self.spawn_chat_search_catchup(request.project_id.clone());
+                    }
                     (request.project_id, found)
                 });
                 answer(Ok(found.collect::<Vec<_>>()))

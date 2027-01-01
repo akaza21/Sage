@@ -63,15 +63,15 @@ fn kept_picture(
         let opened = state.read(cx);
         let project_id = opened.active_project.as_ref()?.id.clone();
         let chat_id = chat_id_for_scope(opened, scope)?;
-        (
-            opened.active_host_id(),
-            project_id,
-            chat_id,
-            Some((
-                opened.git_revision,
-                Some(opened.editor_save_revision as i64),
-            )),
-        )
+        let host = opened.active_host_id();
+        let ver = opened.runtime.image_disk_version_for_host(
+            host,
+            &project_id,
+            &file,
+            opened.git_revision,
+            opened.editor_save_revision,
+        );
+        (host, project_id, chat_id, ver)
     };
     let owner = ImageOwner { scope, chat_id };
     let key = ImageCacheKey::for_workspace(host, project_id.clone(), file.clone(), disk_version);
@@ -100,15 +100,32 @@ fn read_picture(
     });
     let state = state.downgrade();
     cx.spawn(async move |cx| {
-        let image = read.await;
-        let _ = state.update(cx, |_, cx| {
+        let (image, stat_ver) = read.await;
+        cx.update(|cx| {
+            let still_active = state.upgrade().is_some_and(|st| {
+                chat_id_for_scope(st.read(cx), owner.scope).as_deref()
+                    == Some(owner.chat_id.as_str())
+            });
+            if !still_active {
+                let mut dropped = Vec::new();
+                if let Some(old) = cx
+                    .default_global::<UnifiedImageBudget>()
+                    .cancel_pending_job(&key, &owner)
+                {
+                    dropped.push(old);
+                }
+                dropped.extend(image);
+                drop_budget_images(dropped, cx);
+                return;
+            }
+            let final_key = key.with_disk_version(stat_ver);
             let dropped = {
                 let budget = cx.default_global::<UnifiedImageBudget>();
                 budget.finish_job();
-                budget.insert_decoded(key, owner, image, MAX_UNIFIED_IMAGE_DECODED_BYTES)
+                budget.insert_decoded(final_key, owner, image, MAX_UNIFIED_IMAGE_DECODED_BYTES)
             };
             drop_budget_images(dropped, cx);
-            cx.notify();
+            let _ = state.update(cx, |_, cx| cx.notify());
         });
     })
     .detach();

@@ -353,8 +353,8 @@ fn matches_query(
         .any(|text| text.to_ascii_lowercase().contains(query))
 }
 
-pub(super) fn build_artifact_catalog_page<'a>(
-    items: &'a [ChatArtifact],
+pub(super) fn build_artifact_catalog_page<'a, T: std::borrow::Borrow<ChatArtifact>>(
+    items: &'a [T],
     group_filter: Option<ArtifactGroup>,
     query: &str,
     page_limit: usize,
@@ -364,6 +364,7 @@ pub(super) fn build_artifact_catalog_page<'a>(
     let mut groups = ArtifactGroup::ALL.map(|group| (group, Vec::new()));
     for art in items
         .iter()
+        .map(std::borrow::Borrow::borrow)
         .filter(|art| matches_query(art, &query, db_search_hits))
     {
         groups[group_of(art) as usize].1.push(art);

@@ -284,4 +284,28 @@ impl BackendRuntime {
             .map(|a| a.id)
             .collect())
     }
+
+    pub(super) fn remote_list_chat_artifact_content_digests(
+        &self,
+        host: HostId,
+        project_id: &str,
+        chat_id: &str,
+    ) -> AppResult<std::collections::HashMap<String, String>> {
+        match self.call_host_blocking(
+            host,
+            HostRequest::ArtifactOp(ArtifactOpRequest::ListDigests {
+                project_id: project_id.to_owned(),
+                chat_id: chat_id.to_owned(),
+            }),
+        ) {
+            Ok(HostResponse::ArtifactOp(ArtifactOpResponse::Digests { digests })) => {
+                Ok(digests.into_iter().collect())
+            }
+            Ok(_) => Err(AppError::InvalidRequest(
+                "unexpected ArtifactOp::ListDigests".into(),
+            )),
+            Err(AppError::InvalidRequest(_)) => Ok(std::collections::HashMap::new()),
+            Err(err) => Err(err),
+        }
+    }
 }

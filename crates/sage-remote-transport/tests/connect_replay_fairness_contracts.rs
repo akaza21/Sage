@@ -17,12 +17,15 @@ use sage_host_protocol::event::HostEvent;
 use sage_host_protocol::frame::{HostCapabilities, PROTOCOL_VERSION, RpcLane, WireFrame};
 use sage_host_protocol::id::{HostInstanceId, RemoteArch, RemoteOsKind, RemoteServerKind};
 use sage_host_protocol::route::{HostConnectError, RouteKind, SshTarget};
-use sage_host_protocol::rpc::{HostRequest, HostResponse, TerminalOpRequest, TerminalOpResponse};
+use sage_host_protocol::rpc::{
+    HostRequest, HostResponse, HostRpcError, TerminalOpRequest, TerminalOpResponse,
+};
 use sage_host_runtime::backend::{HostBackend, TerminalStreamEvent};
 use sage_remote_transport::TransportError;
 use sage_remote_transport::bootstrap::{
     CachedBootstrapTarget, LocalHelper, RemoteBootstrapExecutor, RemoteExecFuture, RemoteShell,
-    ensure_remote_binary_cached, host_version_line, sha256_hex,
+    ensure_remote_binary_cached, ensure_remote_binary_cached_measured, host_version_line,
+    sha256_hex,
 };
 use sage_remote_transport::helper_cache::HelperCache;
 use sage_remote_transport::host_manager::{ConnectDedupeKey, HostManager, SharedConnectGate};
@@ -797,4 +800,435 @@ async fn replay_coalescing_terminal_batch_resize_tunnel_credit_and_socks_teardow
     assert_eq!(proxy.active_connections(), 0);
     assert_eq!(proxy.active_count(), 0);
     assert!(TcpStream::connect(addr).await.is_err());
+}
+
+#[tokio::test]
+async fn reconnect_delivers_missed_pty_chunks_and_resize_coalescer_exits_cleanly() {
+    let host_id = HostInstanceId::new();
+    let event_log_id = Uuid::new_v4();
+    let cut_first = Arc::new(Notify::new());
+    let resize_calls = Arc::new(AtomicUsize::new(0));
+    let write_calls = Arc::new(AtomicUsize::new(0));
+    let resize_mode = Arc::new(AtomicUsize::new(0)); // 0=busy-once-then-ok, 1=not-found
+
+    struct TermRegressConnector {
+        host_id: HostInstanceId,
+        event_log_id: Uuid,
+        attempts: AtomicUsize,
+        cut_first: Arc<Notify>,
+        resize_calls: Arc<AtomicUsize>,
+        write_calls: Arc<AtomicUsize>,
+        resize_mode: Arc<AtomicUsize>,
+    }
+
+    impl TransportConnector for TermRegressConnector {
+        fn connect(&self) -> BoxFuture<'_, Result<WireTransportStream, TransportError>> {
+            let idx = self.attempts.fetch_add(1, Ordering::AcqRel);
+            let (host_id, event_log_id) = (self.host_id, self.event_log_id);
+            let cut_first = Arc::clone(&self.cut_first);
+            let resize_calls = Arc::clone(&self.resize_calls);
+            let write_calls = Arc::clone(&self.write_calls);
+            let resize_mode = Arc::clone(&self.resize_mode);
+            Box::pin(async move {
+                let (client_io, server_io) = tokio::io::duplex(256 * 1024);
+                let (mut sr, mut sw) = tokio::io::split(server_io);
+                tokio::spawn(async move {
+                    let mut asm = FramePartAssembler::new(4 * 1024 * 1024);
+                    let Some(WireFrame::Hello { .. }) =
+                        read_ssh_wire_frame(&mut sr, &mut asm).await.ok().flatten()
+                    else {
+                        return;
+                    };
+                    let _ = write_ssh_wire_frame(
+                        &mut sw,
+                        &WireFrame::HelloAck {
+                            protocol_version: PROTOCOL_VERSION,
+                            host_id,
+                            event_log_id,
+                            host_name: "term-box".into(),
+                            os: RemoteOsKind::Linux,
+                            arch: RemoteArch::X86_64,
+                            always_on: true,
+                            daemon_owned_by_us: true,
+                            host_version: "0.2.0".into(),
+                            daemon_pid: 99,
+                            remote_server_kind: RemoteServerKind::Daemon,
+                            capabilities: HostCapabilities {
+                                frame_parts_48k: true,
+                                terminal_write_batch: true,
+                                ..HostCapabilities::default()
+                            },
+                            resume_event_seq: 0,
+                            replay_available: true,
+                        },
+                        true,
+                    )
+                    .await;
+
+                    let serve = async {
+                        while let Ok(Some(frame)) = read_ssh_wire_frame(&mut sr, &mut asm).await {
+                            let (req_id, payload) = match frame {
+                                WireFrame::Ping { nonce } => {
+                                    let _ = write_ssh_wire_frame(
+                                        &mut sw,
+                                        &WireFrame::Pong { nonce },
+                                        true,
+                                    )
+                                    .await;
+                                    continue;
+                                }
+                                WireFrame::RpcRequest {
+                                    req_id, payload, ..
+                                } => (req_id, payload),
+                                _ => continue,
+                            };
+                            match payload {
+                                HostRequest::TerminalOp(TerminalOpRequest::Open { .. }) => {
+                                    let _ = write_ssh_wire_frame(
+                                        &mut sw,
+                                        &WireFrame::rpc_response(
+                                            req_id,
+                                            Ok(HostResponse::TerminalOp(
+                                                TerminalOpResponse::Opened {
+                                                    handle: 9,
+                                                    cwd: None,
+                                                },
+                                            )),
+                                        ),
+                                        true,
+                                    )
+                                    .await;
+                                    for seq in 1..=2_u64 {
+                                        let _ = write_ssh_wire_frame(
+                                            &mut sw,
+                                            &WireFrame::TerminalData {
+                                                handle: 9,
+                                                stream_seq: seq,
+                                                chunk: format!("chunk-{seq}|").into_bytes(),
+                                            },
+                                            true,
+                                        )
+                                        .await;
+                                    }
+                                }
+                                HostRequest::TerminalOp(TerminalOpRequest::Attach {
+                                    handle,
+                                    last_stream_seq,
+                                }) => {
+                                    assert_eq!(idx, 1, "Attach must run on reconnect");
+                                    assert_eq!(last_stream_seq, 2);
+                                    // Host sends Attached(latest=5) FIRST, then replays missed 3..=5 (#1418).
+                                    let _ = write_ssh_wire_frame(
+                                        &mut sw,
+                                        &WireFrame::rpc_response(
+                                            req_id,
+                                            Ok(HostResponse::TerminalOp(
+                                                TerminalOpResponse::Attached {
+                                                    latest_stream_seq: 5,
+                                                    gap: false,
+                                                },
+                                            )),
+                                        ),
+                                        true,
+                                    )
+                                    .await;
+                                    for seq in [2_u64, 3, 4, 5] {
+                                        let _ = write_ssh_wire_frame(
+                                            &mut sw,
+                                            &WireFrame::TerminalData {
+                                                handle,
+                                                stream_seq: seq,
+                                                chunk: format!("chunk-{seq}|").into_bytes(),
+                                            },
+                                            true,
+                                        )
+                                        .await;
+                                    }
+                                }
+                                HostRequest::TerminalOp(TerminalOpRequest::WriteBatch {
+                                    ..
+                                }) => {
+                                    let n = write_calls.fetch_add(1, Ordering::AcqRel);
+                                    let resp = if n == 0 {
+                                        Err(HostRpcError::HostBusy {
+                                            message: "pty busy".into(),
+                                        })
+                                    } else {
+                                        Ok(HostResponse::Ack)
+                                    };
+                                    let _ = write_ssh_wire_frame(
+                                        &mut sw,
+                                        &WireFrame::rpc_response(req_id, resp),
+                                        true,
+                                    )
+                                    .await;
+                                }
+                                HostRequest::TerminalOp(TerminalOpRequest::Resize { .. }) => {
+                                    let n = resize_calls.fetch_add(1, Ordering::AcqRel);
+                                    let resp = if resize_mode.load(Ordering::Acquire) == 1 {
+                                        Err(HostRpcError::NotFound {
+                                            message: "terminal closed".into(),
+                                        })
+                                    } else if n == 0 {
+                                        Err(HostRpcError::HostBusy {
+                                            message: "resize busy".into(),
+                                        })
+                                    } else {
+                                        Ok(HostResponse::Ack)
+                                    };
+                                    let _ = write_ssh_wire_frame(
+                                        &mut sw,
+                                        &WireFrame::rpc_response(req_id, resp),
+                                        true,
+                                    )
+                                    .await;
+                                }
+                                _ => {
+                                    let _ = write_ssh_wire_frame(
+                                        &mut sw,
+                                        &WireFrame::rpc_response(req_id, Ok(HostResponse::Ack)),
+                                        true,
+                                    )
+                                    .await;
+                                }
+                            }
+                        }
+                    };
+                    if idx == 0 {
+                        tokio::select! {
+                            () = serve => {}
+                            () = cut_first.notified() => {}
+                        }
+                    } else {
+                        serve.await;
+                    }
+                });
+                let (cr, cw) = tokio::io::split(client_io);
+                Ok(WireTransportStream {
+                    reader: Box::new(LengthPrefixedReader(cr)),
+                    writer: Box::new(LengthPrefixedWriter(cw)),
+                    route: RouteKind::DirectSsh {
+                        target: SshTarget::new(None, "term.lan", None, None, None).unwrap(),
+                    },
+                    guard: None,
+                    sign_in: None,
+                })
+            })
+        }
+    }
+
+    let sess = RemoteHostSession::connect_once(
+        Arc::new(TermRegressConnector {
+            host_id,
+            event_log_id,
+            attempts: AtomicUsize::new(0),
+            cut_first: Arc::clone(&cut_first),
+            resize_calls: Arc::clone(&resize_calls),
+            write_calls: Arc::clone(&write_calls),
+            resize_mode: Arc::clone(&resize_mode),
+        }),
+        SessionConfig {
+            client_id: "c-term".into(),
+            client_version: "0.2.0".into(),
+            expected_host_id: Some(host_id),
+            auth_proof: None,
+        },
+    )
+    .await
+    .unwrap();
+
+    // Sync driver start before subscribing so idx==0 completes its initial reattach check cleanly.
+    let _ = sess.call("c-term", HostRequest::HostStatus).await.unwrap();
+    let mut term_rx = sess.subscribe_terminal(9).unwrap();
+    let _ = sess
+        .call(
+            "c-term",
+            HostRequest::TerminalOp(TerminalOpRequest::Open {
+                project_id: String::new(),
+                cwd: None,
+                cols: 80,
+                rows: 24,
+                initial_command: None,
+            }),
+        )
+        .await
+        .unwrap();
+
+    let mut got_initial = Vec::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while got_initial.len() < 2 {
+        assert!(tokio::time::Instant::now() < deadline);
+        if let Ok(TerminalStreamEvent::Data { stream_seq, .. }) =
+            tokio::time::timeout(Duration::from_millis(200), term_rx.recv())
+                .await
+                .unwrap()
+        {
+            got_initial.push(stream_seq);
+        }
+    }
+    assert_eq!(got_initial, vec![1, 2]);
+    assert_eq!(sess.last_terminal_seq(9), 2);
+
+    // #1418: Reconnect replays missed seqs 3..=5 after Attached(latest=5); duplicate 2 is dropped.
+    cut_first.notify_one();
+    let mut replayed = Vec::new();
+    let replay_deadline = tokio::time::Instant::now() + Duration::from_secs(4);
+    while replayed.len() < 3 {
+        assert!(
+            tokio::time::Instant::now() < replay_deadline,
+            "missed PTY chunks dropped after Attach! got {replayed:?}"
+        );
+        sess.check_connection();
+        if let Ok(Ok(TerminalStreamEvent::Data { stream_seq, .. })) =
+            tokio::time::timeout(Duration::from_millis(50), term_rx.recv()).await
+        {
+            replayed.push(stream_seq);
+        }
+    }
+    assert_eq!(replayed, vec![3, 4, 5]);
+    assert_eq!(sess.last_terminal_seq(9), 5);
+
+    // #1417: write_terminal_input retries transient HostBusy and succeeds cleanly.
+    let rounds = sess.write_terminal_input("c-term", 9, b"hi").await.unwrap();
+    assert_eq!(rounds, 1);
+    assert_eq!(write_calls.load(Ordering::Acquire), 2);
+
+    // #1417: Resize coalescer retries transient HostBusy with backoff, then exits on NotFound (0 spin).
+    let resizer = sess.spawn_terminal_resize_coalescer("c-term", 9);
+    resizer.resize(100, 30);
+    let busy_deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while resize_calls.load(Ordering::Acquire) < 2 {
+        assert!(tokio::time::Instant::now() < busy_deadline);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    assert_eq!(resize_calls.load(Ordering::Acquire), 2);
+
+    resize_mode.store(1, Ordering::Release);
+    resizer.resize(110, 35);
+    let nf_deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while resize_calls.load(Ordering::Acquire) < 3 {
+        assert!(tokio::time::Instant::now() < nf_deadline);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    resizer.resize(120, 40);
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    assert_eq!(
+        resize_calls.load(Ordering::Acquire),
+        3,
+        "NotFound must terminate resize coalescer immediately with 0 spin"
+    );
+
+    // Shutdown exits a live resize coalescer cleanly without busy-spinning.
+    let resizer2 = sess.spawn_terminal_resize_coalescer("c-term", 9);
+    sess.shutdown();
+    resizer2.resize(130, 45);
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    assert_eq!(resize_calls.load(Ordering::Acquire), 3);
+}
+
+#[tokio::test]
+async fn bootstrap_cold_cross_os_measures_caches_and_invalidates_on_version_mismatch() {
+    let dir = std::env::temp_dir().join(format!("sage-helper-cold-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let linux_bin = dir.join("sage-host-linux-x86_64");
+    let bytes = b"linux-remote-helper-payload";
+    std::fs::write(&linux_bin, bytes).unwrap();
+    let linux_sha = sha256_hex(bytes);
+
+    let probe_stdout = format!(
+        "Linux\nx86_64\nBIN=/home/u/.sage/bin/sage-host-0.2.0\nVER={}\nSUM={linux_sha}\nWAY=0\n",
+        host_version_line("0.2.0")
+    );
+    let exec = CountingBootstrapExec {
+        probe_stdout,
+        probes: AtomicUsize::new(0),
+        uploads: AtomicUsize::new(0),
+    };
+    let cache = HelperCache::new();
+    let host_id = HostInstanceId::new();
+
+    // Cold connect with local_sha256_hint=None probes once and caches the resolved remote helper.
+    let bin_path = linux_bin.clone();
+    let sha_c = linux_sha.clone();
+    let (_cold_bin, cold_report) = ensure_remote_binary_cached_measured(
+        &exec,
+        CachedBootstrapTarget {
+            version: "0.2.0",
+            route_key: "ssh:u@linux-box:22",
+            expected_host_id: Some(host_id),
+            local_sha256_hint: None,
+            checksum: None,
+        },
+        &cache,
+        move |os, arch| {
+            assert_eq!((os, arch), (RemoteOsKind::Linux, RemoteArch::X86_64));
+            Ok(LocalHelper {
+                path: bin_path,
+                sha256_hex: sha_c,
+            })
+        },
+        &mut |_| {},
+    )
+    .await
+    .unwrap();
+    assert!(!cold_report.reused_cached_helper);
+    assert_eq!(cold_report.subprocess_count, 1);
+    assert_eq!(exec.probes.load(Ordering::Acquire), 1);
+
+    // Warm reconnect using target remote (Linux, x86_64) SHA-256 hits cache with 0 subprocesses.
+    let (_warm_bin, warm_report) = ensure_remote_binary_cached_measured(
+        &exec,
+        CachedBootstrapTarget {
+            version: "0.2.0",
+            route_key: "ssh:u@linux-box:22",
+            expected_host_id: Some(host_id),
+            local_sha256_hint: Some(&linux_sha),
+            checksum: None,
+        },
+        &cache,
+        |_, _| Err("should not resolve local helper on warm hit".into()),
+        &mut |_| {},
+    )
+    .await
+    .unwrap();
+    assert!(warm_report.reused_cached_helper);
+    assert_eq!(warm_report.subprocess_count, 0);
+    assert_eq!(exec.probes.load(Ordering::Acquire), 1);
+
+    // Handshake VersionMismatch strictly invalidates the cached helper so next connect re-probes.
+    cache.invalidate_on_error(
+        "ssh:u@linux-box:22",
+        Some(host_id),
+        &TransportError::Rpc(HostRpcError::VersionMismatch {
+            client_version: 2,
+            host_version: 1,
+        }),
+    );
+    let bin_path2 = linux_bin.clone();
+    let sha_c2 = linux_sha.clone();
+    let (_post_inv, inv_report) = ensure_remote_binary_cached_measured(
+        &exec,
+        CachedBootstrapTarget {
+            version: "0.2.0",
+            route_key: "ssh:u@linux-box:22",
+            expected_host_id: Some(host_id),
+            local_sha256_hint: Some(&linux_sha),
+            checksum: None,
+        },
+        &cache,
+        move |_, _| {
+            Ok(LocalHelper {
+                path: bin_path2,
+                sha256_hex: sha_c2,
+            })
+        },
+        &mut |_| {},
+    )
+    .await
+    .unwrap();
+    assert!(!inv_report.reused_cached_helper);
+    assert_eq!(exec.probes.load(Ordering::Acquire), 2);
+    let _ = std::fs::remove_dir_all(&dir);
 }

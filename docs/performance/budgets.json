@@ -970,15 +970,28 @@
     "maxLeakedDescendantPids": 0,
     "requireSeededLeakNegativeControlFail": true,
     "trackedOwners": [
-      "chat_pages",
-      "editor_live_views",
-      "editor_parked_undo",
-      "diff_views",
-      "diagram_rasters",
-      "browser_tabs",
-      "terminal_buffers",
-      "remote_host_caches",
-      "remote_tunnels"
+      "state.chat_pages",
+      "state.host_workspaces",
+      "state.remote_browser_leases",
+      "hosts.cached_threads",
+      "surface.threads",
+      "editor.clean_views",
+      "editor.dirty_views",
+      "editor.parked_undo",
+      "runtime.shared_diff_cache",
+      "runtime.lsp_servers",
+      "runtime.kept_reads",
+      "runtime.remote_terminal_streams",
+      "runtime.remote_hosts_cache",
+      "runtime.remote_tunnels",
+      "terminal.dock",
+      "browser.tabs",
+      "agent.image_cache",
+      "agent.markdown_offscreen",
+      "agent.find_parse_cache",
+      "mermaid.diagram_cache",
+      "mermaid.viewport_pool",
+      "mermaid.html_thumb_cache"
     ]
   }
 }

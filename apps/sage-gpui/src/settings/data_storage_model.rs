@@ -80,11 +80,14 @@ impl AggregatedCleanupPreview {
             out.sessions_freed = out.sessions_freed.saturating_add(p.sessions_freed);
             out.turns_freed = out.turns_freed.saturating_add(p.turns_freed);
             out.items_freed = out.items_freed.saturating_add(p.items_freed);
+            // `acp_session_usage.payload_bytes` already includes `item_bytes + fact_bytes`
+            // (see `sage-acp-store/src/store/usage.rs`); never add them twice (#1431).
+            let session_logical_bytes = p
+                .payload_bytes_freed
+                .max(p.item_bytes_freed.saturating_add(p.fact_bytes_freed));
             out.logical_bytes_freed = out
                 .logical_bytes_freed
-                .saturating_add(p.item_bytes_freed)
-                .saturating_add(p.fact_bytes_freed)
-                .saturating_add(p.payload_bytes_freed)
+                .saturating_add(session_logical_bytes)
                 .saturating_add(p.child_snapshot_bytes_freed);
             out.prompt_image_files = out.prompt_image_files.saturating_add(p.prompt_image_files);
             out.prompt_image_bytes = out.prompt_image_bytes.saturating_add(p.prompt_image_bytes);

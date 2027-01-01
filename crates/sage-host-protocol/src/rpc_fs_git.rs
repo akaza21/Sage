@@ -67,6 +67,8 @@ pub enum WorkspaceOpRequest {
         project_id: String,
         root_id: String,
         relative_path: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        force_refresh: bool,
     },
     Create {
         project_id: String,

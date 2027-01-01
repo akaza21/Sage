@@ -140,10 +140,11 @@ impl AgentRightPane {
             input.update(cx, |input, cx| input.set_value(unsent.text, window, cx));
             self.diff_surface.comment = Some(unsent.comment);
             let resource = &unsent.file.resource;
-            if let Some((key, Ok(diff))) = &self.diff_cache
+            if let Some((key, Ok(patch))) = &self.diff_cache
                 && (&key.1, &key.2) == (&resource.root_id, &resource.relative_path)
             {
-                self.diff_surface.follow_comment(None, Some(diff));
+                self.diff_surface
+                    .follow_comment_patch(None, Some(patch.file_diff()));
                 self.diff_surface.prepared = None;
             }
             self.unsent.open_in = Some(unsent.file);

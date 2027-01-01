@@ -126,15 +126,6 @@ impl WatchTracker {
     }
 }
 
-pub(crate) fn batch_invalidates_path_index(batch: &WorkspaceNotifyBatch) -> bool {
-    batch.notices.iter().any(|n| {
-        n.kind == "resync"
-            || is_ignore_or_repo_rule(&n.relative_path)
-            || (matches!(n.kind.as_str(), "created" | "deleted")
-                && !is_sage_atomic_temp(&n.relative_path))
-    })
-}
-
 pub(crate) fn batch_is_git_relevant(batch: &WorkspaceNotifyBatch) -> bool {
     batch
         .notices

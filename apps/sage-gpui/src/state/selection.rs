@@ -368,6 +368,11 @@ impl WorkbenchState {
             self.selected_model_id = cached_default;
             self.selected_effort = None;
             self.selected_access_mode = next_access;
+            if self.active_host_id().is_local() {
+                self.runtime
+                    .engine()
+                    .set_preferred_harness_id(Some(harness_id.clone()));
+            }
         }
         cx.notify();
         self.refresh_usage_of(&harness_id);

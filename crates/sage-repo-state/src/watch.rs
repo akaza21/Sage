@@ -5,7 +5,7 @@
 
 use sage_core::sync::lock;
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::PathBuf,
     sync::{
         Arc, Mutex, Weak,
@@ -24,7 +24,8 @@ use crate::{
     Inner, RefreshReason, RepoStateEvent, RepoStateService,
     files_on_disk::{FilesOnDisk, OnDisk},
     watch_tracker::{
-        WatchDirtyDirs, WatchTracker, batch_invalidates_path_index, batch_is_git_relevant,
+        WatchDirtyDirs, WatchTracker, batch_is_git_relevant, is_ignore_or_repo_rule,
+        is_sage_atomic_temp,
     },
 };
 
@@ -247,9 +248,7 @@ fn start(weak: Weak<Inner>, project_id: String) {
         let Some(inner) = sink.upgrade() else {
             return;
         };
-        if batch_invalidates_path_index(&batch) {
-            sage_workspace::path_index::invalidate_project(&target);
-        }
+        apply_watch_batch_to_workspace_caches(&target, &told_roots, &batch);
         let relevant = batch_is_git_relevant(&batch);
         if relevant {
             inner.watch.tracker.bump_git_gen(&target);
@@ -309,6 +308,95 @@ fn start(weak: Weak<Inner>, project_id: String) {
             tracing::debug!(code = error.code(), "repository watch unavailable");
             sage_workspace::path_index::set_watched(&project_id, false);
             sage_workspace::path_index::invalidate_project(&project_id);
+        }
+    }
+}
+
+fn apply_watch_batch_to_workspace_caches(
+    project_id: &str,
+    roots: &[(String, PathBuf)],
+    batch: &WorkspaceNotifyBatch,
+) {
+    if batch.notices.iter().any(|n| n.kind == "resync") {
+        sage_workspace::path_index::invalidate_project(project_id);
+        return;
+    }
+    let mut paths_by_root: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    let mut root_dirty: BTreeSet<&str> = BTreeSet::new();
+    let mut ignored_dirs_by_root: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for notice in &batch.notices {
+        if is_ignore_or_repo_rule(&notice.relative_path) {
+            paths_by_root
+                .entry(notice.root_id.as_str())
+                .or_default()
+                .push(notice.relative_path.clone());
+            continue;
+        }
+        match notice.kind.as_str() {
+            "created" | "deleted" => {
+                if is_sage_atomic_temp(&notice.relative_path) {
+                    continue;
+                }
+                if notice.relative_path.is_empty() {
+                    root_dirty.insert(notice.root_id.as_str());
+                } else {
+                    paths_by_root
+                        .entry(notice.root_id.as_str())
+                        .or_default()
+                        .push(notice.relative_path.clone());
+                }
+            }
+            "ignored" => {
+                let dirs = ignored_dirs_by_root
+                    .entry(notice.root_id.as_str())
+                    .or_default();
+                dirs.push(notice.relative_path.clone());
+                dirs.push(
+                    notice
+                        .relative_path
+                        .rsplit_once('/')
+                        .map_or_else(String::new, |(parent, _)| parent.to_owned()),
+                );
+            }
+            _ => {}
+        }
+    }
+    for (root_id, dirs) in ignored_dirs_by_root {
+        sage_workspace::dir_cache::invalidate_dirs(project_id, root_id, &dirs);
+    }
+    for (root_id, paths) in paths_by_root {
+        let root_path = roots
+            .iter()
+            .find(|(id, _)| id == root_id)
+            .map(|(_, path)| path.as_path());
+        let has_symlink = root_path.is_some_and(|root| {
+            paths.len() <= sage_workspace::path_index::MAX_TARGETED_PATCH_DIRS
+                && paths.iter().any(|rel| {
+                    std::fs::symlink_metadata(root.join(rel))
+                        .is_ok_and(|meta| meta.file_type().is_symlink())
+                })
+        });
+        let outcome = sage_workspace::path_index::notify_paths_changed(
+            project_id,
+            root_id,
+            &paths,
+            has_symlink,
+        );
+        if matches!(
+            outcome,
+            sage_workspace::path_index::PatchOutcome::Invalidated
+        ) {
+            return;
+        }
+    }
+    for root_id in root_dirty {
+        let outcome =
+            sage_workspace::path_index::patch_dirty_dirs(project_id, root_id, &[String::new()]);
+        if matches!(
+            outcome,
+            sage_workspace::path_index::PatchOutcome::Invalidated
+        ) {
+            return;
         }
     }
 }

@@ -122,6 +122,15 @@ impl EditorPersistence for DbEditorStore<'_> {
 
 impl LocalHostEngine {
     pub fn workspace_for_root(&self, project_id: &str, root_id: &str) -> AppResult<Workspace> {
+        self.ensure_root_save_recovery(project_id, root_id);
+        self.workspace_for_root_raw(project_id, root_id)
+    }
+
+    pub(crate) fn workspace_for_root_raw(
+        &self,
+        project_id: &str,
+        root_id: &str,
+    ) -> AppResult<Workspace> {
         let roots = self.database().root_records(project_id)?;
         let record = roots
             .into_iter()

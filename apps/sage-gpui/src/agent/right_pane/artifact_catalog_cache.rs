@@ -55,7 +55,7 @@ pub(crate) fn load_db_artifact_summaries(
     Some((Arc::from(artifacts), digests, total_count, unresolved_total))
 }
 
-pub(crate) struct OlderArtifactScanArgs<'a> {
+pub struct OlderArtifactScanArgs<'a> {
     pub host_id: HostId,
     pub project_id: &'a str,
     pub chat_id: &'a str,
@@ -71,7 +71,7 @@ pub(crate) struct OlderArtifactScanArgs<'a> {
 ///
 /// Retains at most 1 page of turns in memory at a time and preserves the continuation cursor
 /// whenever stopped by `max_pages`, `cap`, `stop_cursor`, cancellation, or transient read error.
-pub(crate) fn scan_older_page_artifacts_streaming(
+pub fn scan_older_page_artifacts_streaming(
     runtime: &BackendRuntime,
     args: OlderArtifactScanArgs<'_>,
 ) -> (Vec<ChatArtifact>, Option<PageCursor>, bool) {
@@ -104,12 +104,16 @@ pub(crate) fn scan_older_page_artifacts_streaming(
         let Ok(page_cursor) = TurnPageCursor::new("cursor", next.as_str()) else {
             break;
         };
-        let Ok(page) = runtime.load_chat_page_with_cursor_for_host(
+        let Ok(page) = runtime.load_chat_page_with_cursor_for_host_cancellable(
             host_id,
             project_id,
             chat_id,
             Some(page_cursor),
+            cancel,
         ) else {
+            if cancel.load(Ordering::Acquire) {
+                return (out, Some(next), true);
+            }
             cursor = Some(next);
             break;
         };
@@ -148,8 +152,11 @@ pub struct ArtifactCatalogKey {
     pub git_revision: u64,
     pub older_revision: u64,
     pub unsaved_revision: u64,
-    pub repo_changes_len: usize,
+    pub repo_changes_sig: u64,
+    pub db_items_ptr: usize,
+    pub db_items_len: usize,
     pub page_turns_len: usize,
+    pub page_projection_revision: u64,
 }
 
 /// Cached immutable `Arc<[Arc<ChatArtifact>]>` catalog snapshot shared across Overview,

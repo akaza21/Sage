@@ -92,6 +92,21 @@ impl SettingsStore {
         self.remember_harness_models_inner(harness_id, models, now_millis, fp)
     }
 
+    /// Clears the persisted probe fingerprint for `harness_id` while retaining the last known
+    /// model list as an instant UI fallback, forcing the next prewarm after sign-in to re-probe (#1436).
+    pub fn invalidate_harness_model_fingerprint(&self, harness_id: &str) -> AppResult<()> {
+        if harness_id.is_empty() || harness_id.len() > MAX_HARNESS_ID_BYTES {
+            return Ok(());
+        }
+        self.change(|transaction| {
+            transaction.run(
+                "UPDATE harness_model_listings SET fingerprint = NULL WHERE harness_id = ?1",
+                [harness_id],
+            )?;
+            Ok(())
+        })
+    }
+
     fn remember_harness_models_inner(
         &self,
         harness_id: &str,

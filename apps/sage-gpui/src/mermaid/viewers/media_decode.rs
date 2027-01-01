@@ -1,21 +1,22 @@
-//! Cancellable range-read and off-thread decode helpers for media artifacts (`#1419`).
+//! Cancellable range-read, header-only probing, and off-thread decode helpers for media artifacts (`#1419`, `#1391`).
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::{Image, ImageFormat, RenderImage, SvgRenderer};
-use sage_core::artifacts::{
-    ArtifactMediaManifest, ArtifactMediaSource, MAX_ARTIFACT_BLOB_BYTES,
-    MAX_ARTIFACT_BLOB_CHUNK_BYTES,
-};
+use sage_core::artifacts::{ArtifactMediaManifest, ArtifactMediaSource};
+use sage_core::error::AppError;
+use sage_core::limits::THUMBNAIL_PREVIEW_MAX_EDGE_PX;
 use sage_domain::resource::ResourceRef;
+use sage_workbench_store::probe_image_header;
 
 use crate::agent::chat_pane::decode_data_url_image;
 use crate::editor::image_tab::{decode_render_image, image_format_for_path};
 use crate::runtime::BackendRuntime;
 
 pub(super) const THUMB_MAX_EDGE_PX: u32 = 320;
+const MAX_REMOTE_THUMB_SOURCE_BYTES: u64 = 8 * 1024 * 1024;
 
 #[derive(Clone)]
 pub(super) struct LoadedMediaImage {
@@ -51,47 +52,15 @@ pub(super) fn resolve_manifest_local_path(
     }
 }
 
-fn read_blob_range_cancellable(
-    rt: &BackendRuntime,
-    pid: &str,
-    sha: &str,
-    ext: &str,
-    cancel: &AtomicBool,
-) -> Result<Vec<u8>, String> {
-    let mut out = Vec::new();
-    let mut offset = 0u64;
-    let mut expected_tag: Option<String> = None;
-    for _ in 0..8 {
-        if cancel.load(Ordering::Acquire) {
-            return Err("Image load cancelled.".into());
-        }
-        let chunk = rt
-            .read_artifact_blob_range(pid, sha, ext, offset, MAX_ARTIFACT_BLOB_CHUNK_BYTES)
-            .map_err(|e| e.public_message())?;
-        if chunk.total_bytes > MAX_ARTIFACT_BLOB_BYTES as u64 {
-            return Err("Image payload exceeds 16 MiB.".into());
-        }
-        if out.is_empty() && chunk.total_bytes > 0 {
-            out.reserve(chunk.total_bytes as usize);
-        }
-        if let Some(tag) = &expected_tag {
-            if tag != &chunk.version_tag {
-                return Err("Image changed while reading.".into());
-            }
-        } else {
-            expected_tag = Some(chunk.version_tag);
-        }
-        let len = chunk.bytes.len() as u64;
-        out.extend_from_slice(&chunk.bytes);
-        if out.len() > MAX_ARTIFACT_BLOB_BYTES {
-            return Err("Image payload exceeds 16 MiB.".into());
-        }
-        offset = offset.saturating_add(len);
-        if chunk.eof || len == 0 {
-            break;
-        }
+fn validate_raster_header(bytes: &[u8], fmt: ImageFormat) -> Result<(), String> {
+    if fmt == ImageFormat::Svg {
+        return Ok(());
     }
-    Ok(out)
+    match probe_image_header(bytes) {
+        Ok(_) => Ok(()),
+        Err(AppError::ResourceLimit(msg)) => Err(msg),
+        Err(_) => Ok(()),
+    }
 }
 
 pub(crate) fn load_media_image_raw_cancellable(
@@ -100,17 +69,31 @@ pub(crate) fn load_media_image_raw_cancellable(
     text: &str,
     cancel: &AtomicBool,
 ) -> Result<(Arc<Image>, bool, Option<PathBuf>), String> {
+    let (img, alpha, local, _) = load_media_image_raw_with_version(rt, pid, text, cancel)?;
+    Ok((img, alpha, local))
+}
+
+type RawMediaWithVersion = (Arc<Image>, bool, Option<PathBuf>, Option<String>);
+
+pub(super) fn load_media_image_raw_with_version(
+    rt: &BackendRuntime,
+    pid: &str,
+    text: &str,
+    cancel: &AtomicBool,
+) -> Result<RawMediaWithVersion, String> {
     if cancel.load(Ordering::Acquire) {
         return Err("Image load cancelled.".into());
     }
     if let Some(m) = ArtifactMediaManifest::parse(text) {
         let local = resolve_manifest_local_path(rt, pid, &m);
-        let (bytes, hint) = match m.source {
+        let (bytes, hint, version_tag) = match m.source {
             ArtifactMediaSource::Blob => {
                 let sha = m.sha256.as_deref().ok_or("Missing sha256")?;
                 let ext = m.ext.as_deref().ok_or("Missing ext")?;
-                let b = read_blob_range_cancellable(rt, pid, sha, ext, cancel)?;
-                (b, format!("x.{ext}"))
+                let (b, _, ver) = rt
+                    .read_artifact_blob_all_cancellable(pid, sha, ext, cancel)
+                    .map_err(|e| e.public_message())?;
+                (b, format!("x.{ext}"), ver)
             }
             ArtifactMediaSource::Workspace => {
                 let root_id = m.root_id.ok_or("Missing rootId")?;
@@ -119,23 +102,29 @@ pub(crate) fn load_media_image_raw_cancellable(
                     root_id,
                     relative_path,
                 };
-                let (b, _, _) = rt
-                    .read_workspace_preview_all(pid, &res)
+                let (b, _, _, ver) = rt
+                    .read_workspace_preview_all_cancellable(pid, &res, cancel)
                     .map_err(|e| e.public_message())?;
-                (b, res.relative_path)
+                (b, res.relative_path, ver)
             }
         };
         let fmt = image_format_for_path(&hint).ok_or("Unsupported image format.")?;
+        validate_raster_header(&bytes, fmt)?;
         let alpha =
             m.has_alpha || matches!(fmt, ImageFormat::Png | ImageFormat::Webp | ImageFormat::Gif);
-        return Ok((Arc::new(Image::from_bytes(fmt, bytes)), alpha, local));
+        return Ok((
+            Arc::new(Image::from_bytes(fmt, bytes)),
+            alpha,
+            local,
+            version_tag,
+        ));
     }
     let img = decode_data_url_image(text).ok_or("Image preview unavailable.")?;
     let alpha = matches!(
         img.format(),
         ImageFormat::Png | ImageFormat::Webp | ImageFormat::Gif
     );
-    Ok((img, alpha, None))
+    Ok((img, alpha, None, None))
 }
 
 pub(crate) fn load_media_image_raw(
@@ -175,38 +164,124 @@ pub(super) fn load_and_decode(
     })
 }
 
+/// Loads and decodes a bounded thumbnail after a 64 KiB header-only probe so oversized (>8192px
+/// or >8 MiB) remote images fail fast in 1 range RPC instead of downloading 16 MiB (`#1419`, `#1391`).
 pub(super) fn load_and_decode_thumbnail(
     rt: &BackendRuntime,
     pid: &str,
     text: &str,
     svg: SvgRenderer,
-) -> Result<Arc<RenderImage>, String> {
-    let (raw, _, _) = load_media_image_raw(rt, pid, text)?;
-    if let Some((is_png, thumb)) =
-        sage_workbench_store::encode_image_thumbnail(raw.bytes(), THUMB_MAX_EDGE_PX)
-    {
+    cancel: &AtomicBool,
+) -> Result<(Arc<RenderImage>, usize, Option<String>), String> {
+    if cancel.load(Ordering::Acquire) {
+        return Err("Thumbnail load cancelled.".into());
+    }
+    let (raw, version_tag) = load_thumbnail_source_bytes(rt, pid, text, cancel)?;
+    if cancel.load(Ordering::Acquire) {
+        return Err("Thumbnail load cancelled.".into());
+    }
+    let edge = THUMB_MAX_EDGE_PX.min(THUMBNAIL_PREVIEW_MAX_EDGE_PX);
+    if let Some((is_png, thumb)) = sage_workbench_store::encode_image_thumbnail(raw.bytes(), edge) {
         let fmt = if is_png {
             ImageFormat::Png
         } else {
             ImageFormat::Jpeg
         };
-        return Image::from_bytes(fmt, thumb)
+        let rendered = Image::from_bytes(fmt, thumb)
             .to_image_data(svg)
-            .map_err(|e| e.to_string());
+            .map_err(|e| e.to_string())?;
+        return Ok((rendered.clone(), render_image_bytes(&rendered), version_tag));
     }
     let (decoded, _, _) = decode_render_image(raw.format(), raw.bytes().to_vec(), svg.clone())?;
     let sz = decoded.size(0);
     let (Ok(w), Ok(h)) = (u32::try_from(sz.width.0), u32::try_from(sz.height.0)) else {
-        return Ok(decoded);
+        let bytes = render_image_bytes(&decoded);
+        return Ok((decoded, bytes, version_tag));
     };
     let Some(bytes) = decoded.as_bytes(0) else {
-        return Ok(decoded);
+        let sz_bytes = render_image_bytes(&decoded);
+        return Ok((decoded, sz_bytes, version_tag));
     };
-    let thumb_png = sage_workbench_store::encode_bgra_thumbnail_png(w, h, bytes, THUMB_MAX_EDGE_PX)
+    let thumb_png = sage_workbench_store::encode_bgra_thumbnail_png(w, h, bytes, edge)
         .map_err(|e| e.public_message())?;
-    Image::from_bytes(ImageFormat::Png, thumb_png)
+    let rendered = Image::from_bytes(ImageFormat::Png, thumb_png)
         .to_image_data(svg)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    let sz_bytes = render_image_bytes(&rendered);
+    Ok((rendered, sz_bytes, version_tag))
+}
+
+fn load_thumbnail_source_bytes(
+    rt: &BackendRuntime,
+    pid: &str,
+    text: &str,
+    cancel: &AtomicBool,
+) -> Result<(Arc<Image>, Option<String>), String> {
+    if let Some(m) = ArtifactMediaManifest::parse(text) {
+        match m.source {
+            ArtifactMediaSource::Blob => {
+                let sha = m.sha256.as_deref().ok_or("Missing sha256")?;
+                let ext = m.ext.as_deref().ok_or("Missing ext")?;
+                let fmt = image_format_for_path(&format!("x.{ext}"))
+                    .ok_or("Unsupported image format.")?;
+                let head = rt
+                    .probe_artifact_blob_header(pid, sha, ext)
+                    .map_err(|e| e.public_message())?;
+                validate_raster_header(&head.bytes, fmt)?;
+                if head.eof {
+                    return Ok((
+                        Arc::new(Image::from_bytes(fmt, head.bytes)),
+                        Some(head.version_tag),
+                    ));
+                }
+                if head.total_bytes > MAX_REMOTE_THUMB_SOURCE_BYTES {
+                    return Err("Image too large for canvas thumbnail preview.".into());
+                }
+                let (all, _, ver) = rt
+                    .read_artifact_blob_all_cancellable(pid, sha, ext, cancel)
+                    .map_err(|e| e.public_message())?;
+                return Ok((Arc::new(Image::from_bytes(fmt, all)), ver));
+            }
+            ArtifactMediaSource::Workspace => {
+                let root_id = m.root_id.ok_or("Missing rootId")?;
+                let relative_path = m.relative_path.ok_or("Missing relativePath")?;
+                let fmt =
+                    image_format_for_path(&relative_path).ok_or("Unsupported image format.")?;
+                let res = ResourceRef {
+                    root_id,
+                    relative_path,
+                };
+                let head = rt
+                    .probe_workspace_preview_header(pid, &res)
+                    .map_err(|e| e.public_message())?;
+                validate_raster_header(&head.bytes, fmt)?;
+                if head.eof {
+                    return Ok((
+                        Arc::new(Image::from_bytes(fmt, head.bytes)),
+                        head.version_tag,
+                    ));
+                }
+                if head.total_bytes > MAX_REMOTE_THUMB_SOURCE_BYTES {
+                    return Err("Image too large for canvas thumbnail preview.".into());
+                }
+                let (all, _, _, ver) = rt
+                    .read_workspace_preview_all_cancellable(pid, &res, cancel)
+                    .map_err(|e| e.public_message())?;
+                return Ok((Arc::new(Image::from_bytes(fmt, all)), ver));
+            }
+        }
+    }
+    let (raw, _, _, ver) = load_media_image_raw_with_version(rt, pid, text, cancel)?;
+    Ok((raw, ver))
+}
+
+fn render_image_bytes(image: &RenderImage) -> usize {
+    let sz = image.size(0);
+    usize::try_from(sz.width.0)
+        .unwrap_or(0)
+        .saturating_mul(usize::try_from(sz.height.0).unwrap_or(0))
+        .saturating_mul(4)
+        .saturating_mul(image.frame_count().max(1))
 }
 
 fn first_frame_png(animated: &RenderImage, svg: SvgRenderer) -> Option<Arc<RenderImage>> {

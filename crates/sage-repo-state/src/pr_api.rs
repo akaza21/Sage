@@ -42,20 +42,60 @@ pub(crate) fn spawn_link_writer(
     });
 }
 
-/// Loads persisted links off the caller's thread, then starts the TTL tick.
+/// Loads persisted links off the caller's thread, scrubbing any host whose `gh`
+/// account switched while Sage was closed, then starts the TTL tick.
 pub(crate) fn load_persisted(inner: &Arc<Inner>) {
     let weak = Arc::downgrade(inner);
     inner.runtime.spawn(async move {
-        let settings = weak.upgrade().and_then(|inner| inner.settings.clone());
-        if let Some(settings) = settings {
-            let rows = tokio::task::spawn_blocking(move || settings.load_chat_pull_request_links())
-                .await
-                .ok()
-                .and_then(Result::ok)
-                .unwrap_or_default();
-            if let Some(inner) = weak.upgrade() {
-                restore(&inner, rows);
-            }
+        let loaded = if let Some(inner) = weak.upgrade()
+            && let Some(settings) = inner.settings.clone()
+        {
+            let gh = inner.gh();
+            let inner_for_gate = Arc::clone(&inner);
+            tokio::task::spawn_blocking(move || {
+                let _gate = sage_core::sync::lock(&inner_for_gate.prs.persist_gate);
+                let mut rows = settings.load_chat_pull_request_links().unwrap_or_default();
+                let stored = settings.pull_request_host_identities().unwrap_or_default();
+                let mut hosts: Vec<String> = rows
+                    .iter()
+                    .map(|(_, r)| r.host.trim().to_ascii_lowercase())
+                    .filter(|h| !h.is_empty())
+                    .collect();
+                hosts.sort();
+                hosts.dedup();
+                let mut purged_hosts = std::collections::HashSet::new();
+                let mut live_identities = HashMap::with_capacity(hosts.len());
+                for host in hosts {
+                    let live = gh.account_identity_fingerprint(&host);
+                    live_identities.insert(host.clone(), live);
+                    if stored.get(&host).is_some_and(|&prev| prev != live) {
+                        let _ = settings.clear_pull_request_metadata_for_host(&host);
+                        let _ = settings.set_pull_request_host_identity(&host, live);
+                        purged_hosts.insert(host);
+                    }
+                }
+                if !purged_hosts.is_empty() {
+                    for (_, record) in &mut rows {
+                        let host = record.host.trim().to_ascii_lowercase();
+                        if purged_hosts.contains(&host)
+                            && let Some(key) =
+                                PrKey::from_parts(&record.host, &record.repo, record.number)
+                        {
+                            *record = placeholder(&key);
+                        }
+                    }
+                }
+                (rows, live_identities)
+            })
+            .await
+            .ok()
+        } else {
+            None
+        };
+        if let Some((rows, live_identities)) = loaded
+            && let Some(inner) = weak.upgrade()
+        {
+            restore(&inner, rows, &live_identities);
         }
         tick(weak).await;
     });

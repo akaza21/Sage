@@ -15,7 +15,6 @@ use sage_host_protocol::frame::{
 use sage_host_protocol::id::HostId;
 use sage_host_protocol::rpc::{
     EditorSaveReceipt, EditorSaveTransferMode, TextRangeEdit, WorkspaceOpRequest,
-    WorkspaceOpResponse,
 };
 use sage_repo_state::RefreshReason;
 
@@ -145,7 +144,7 @@ impl BackendRuntime {
                     return Ok(EditorConditionalOpen::Unchanged {
                         disk: known.clone(),
                         base: known.clone(),
-                        line_ending: "\n".to_owned(),
+                        line_ending: "lf".to_owned(),
                         encoding: TextEncoding::Utf8,
                         stat: Some(current),
                     });
@@ -209,18 +208,10 @@ impl BackendRuntime {
                 edits: range.edits.clone(),
             };
             match self.remote_workspace_op(host_id, range_req) {
-                Ok(WorkspaceOpResponse::EditorSaveReceipt(receipt)) => {
+                Ok(resp) => {
+                    let outcome = self.decode_save_wire_response(host_id, resp)?;
                     self.after_remote_editor_save(host_id, project_id, &sub.resource);
-                    return Ok(EditorSaveOutcome::CompactReceipt(receipt));
-                }
-                Ok(WorkspaceOpResponse::EditorSave(saved)) => {
-                    self.after_remote_editor_save(host_id, project_id, &sub.resource);
-                    return Ok(EditorSaveOutcome::Full(saved));
-                }
-                Ok(_) => {
-                    return Err(AppError::InvalidRequest(
-                        "unexpected EditorSaveRanges response".into(),
-                    ));
+                    return Ok(outcome);
                 }
                 Err(AppError::InvalidRequest(_)) => {}
                 Err(err) => return Err(err),
@@ -278,7 +269,7 @@ impl BackendRuntime {
             content: sub.content.to_string(),
             revision: sub.revision,
         };
-        match self.remote_workspace_op(
+        let resp = self.remote_workspace_op(
             host_id,
             WorkspaceOpRequest::EditorSave {
                 project_id: project_id.to_owned(),
@@ -286,19 +277,10 @@ impl BackendRuntime {
                 as_typed: sub.as_typed,
                 compact_receipt,
             },
-        )? {
-            WorkspaceOpResponse::EditorSaveReceipt(receipt) => {
-                self.after_remote_editor_save(host_id, project_id, &sub.resource);
-                Ok(EditorSaveOutcome::CompactReceipt(receipt))
-            }
-            WorkspaceOpResponse::EditorSave(saved) => {
-                self.after_remote_editor_save(host_id, project_id, &sub.resource);
-                Ok(EditorSaveOutcome::Full(saved))
-            }
-            _ => Err(AppError::InvalidRequest(
-                "unexpected EditorSave response".into(),
-            )),
-        }
+        )?;
+        let outcome = self.decode_save_wire_response(host_id, resp)?;
+        self.after_remote_editor_save(host_id, project_id, &sub.resource);
+        Ok(outcome)
     }
 
     pub(super) fn remote_save_as_checked(
@@ -337,15 +319,38 @@ impl BackendRuntime {
                 &content,
             )?;
             self.after_remote_editor_save(host_id, project_id, &resource);
-            return Ok(match outcome {
-                EditorSaveOutcome::Full(saved) => saved,
-                EditorSaveOutcome::CompactReceipt(receipt) => receipt.into_save_result(content),
-            });
+            return self.resolve_save_outcome(host_id, project_id, &resource, outcome, content);
         }
         let saved = self.remote_save_editor_text_as(host_id, project_id, request)?;
         self.shared_diff_cache()
             .invalidate_resource(host_id, project_id, &resource);
         Ok(saved)
+    }
+
+    pub(super) fn resolve_save_outcome(
+        &self,
+        host_id: HostId,
+        project_id: &str,
+        expected_resource: &ResourceRef,
+        outcome: EditorSaveOutcome,
+        content: String,
+    ) -> AppResult<EditorSaveResult> {
+        match outcome {
+            EditorSaveOutcome::Full(saved) => Ok(saved),
+            EditorSaveOutcome::CompactReceipt(receipt) => {
+                if receipt.resource == *expected_resource
+                    && receipt.buffer_byte_len == content.len() as u64
+                {
+                    return Ok(receipt.into_save_result(content));
+                }
+                let document =
+                    self.remote_open_editor_document(host_id, project_id, expected_resource)?;
+                Ok(EditorSaveResult {
+                    outcome: receipt.outcome,
+                    document,
+                })
+            }
+        }
     }
 
     fn after_remote_editor_save(&self, host_id: HostId, project_id: &str, resource: &ResourceRef) {

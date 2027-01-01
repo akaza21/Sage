@@ -328,11 +328,13 @@ impl StagedUploadRegistry {
 
     pub(crate) fn take_staged(
         &mut self,
+        client_id: &str,
         ids: &[String],
     ) -> Result<Vec<(ImageMediaType, Vec<u8>)>, HostRpcError> {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
+        self.verify_owner(client_id, ids)?;
         let mut seen = HashSet::with_capacity(ids.len());
         for id in ids {
             if !seen.insert(id.as_str()) {

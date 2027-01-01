@@ -40,7 +40,7 @@ pub(super) fn upsert_catchup_batch(
            END,
            max_updated_at = MAX(chat_search_watermarks.max_updated_at, excluded.max_updated_at),
            complete = excluded.complete,
-           indexed_epoch = MAX(chat_search_watermarks.indexed_epoch, excluded.indexed_epoch)",
+           indexed_epoch = excluded.indexed_epoch",
         params![
             project_id,
             cursor.max_rowid,
@@ -106,13 +106,18 @@ where
     let mut next = batch.next_watermark;
     next.complete = !batch.has_more;
     if next.complete {
-        next.indexed_epoch = next.indexed_epoch.max(target_epoch);
+        next.indexed_epoch = target_epoch;
     }
     let indexed_items = batch.entries.len();
-    let writes = if !batch.entries.is_empty() || next != current {
+    let watermark_changed = next.max_rowid != current.max_rowid
+        || next.max_updated_at != current.max_updated_at
+        || next.max_edited_rowid != current.max_edited_rowid
+        || next.complete != current.complete;
+    let writes = if !batch.entries.is_empty() || watermark_changed {
         upsert_catchup_batch(index, project_id, next, &batch.entries)?;
         1
     } else {
+        index.mark_synced_for_epoch(project_id, target_epoch, next.complete);
         0
     };
     Ok(CatchUpProgress {

@@ -14,20 +14,6 @@ use super::diff_patch::PreparedPatch;
 const LINES_AROUND: usize = 2;
 const FOLLOW_TIME_LIMIT: Duration = Duration::from_millis(20);
 
-enum CommentDiffSnapshot {
-    Owned(FileDiff),
-    Shared(Arc<PreparedPatch>),
-}
-
-impl CommentDiffSnapshot {
-    fn as_file_diff(&self) -> &FileDiff {
-        match self {
-            Self::Owned(diff) => diff,
-            Self::Shared(patch) => patch.file_diff(),
-        }
-    }
-}
-
 fn number_on(side: DiffSide, line: &DiffLine) -> Option<u32> {
     match side {
         DiffSide::Old => line.old_line,
@@ -56,7 +42,7 @@ pub(crate) struct LineComment {
     side: DiffSide,
     code: String,
     seen: String,
-    last_diff: Option<CommentDiffSnapshot>,
+    last_diff: Option<Arc<PreparedPatch>>,
     followed: bool,
 }
 
@@ -128,25 +114,11 @@ impl LineComment {
     }
 
     /// Finds the commented line of `old` in `new`. A line that is gone leaves the comment where
-    /// it stood.
-    pub(crate) fn follow(&mut self, old: Option<FileDiff>, new: Option<&FileDiff>) {
-        let snapshot = old
-            .filter(has_lines)
-            .map(CommentDiffSnapshot::Owned)
-            .or_else(|| self.last_diff.take());
-        self.follow_snapshot(snapshot, new);
-    }
-
-    /// Zero-clone variant of [`Self::follow`] for callers holding `Arc<PreparedPatch>`.
+    /// it stood. Zero-clone over `Arc<PreparedPatch>`.
     pub(crate) fn follow_patch(&mut self, old: Option<Arc<PreparedPatch>>, new: Option<&FileDiff>) {
-        let snapshot = old
+        let old = old
             .filter(|patch| has_lines(patch.file_diff()))
-            .map(CommentDiffSnapshot::Shared)
             .or_else(|| self.last_diff.take());
-        self.follow_snapshot(snapshot, new);
-    }
-
-    fn follow_snapshot(&mut self, old: Option<CommentDiffSnapshot>, new: Option<&FileDiff>) {
         let Some(old) = old else {
             return;
         };
@@ -156,7 +128,7 @@ impl LineComment {
             self.last_diff = Some(old);
             return;
         };
-        let before = lines_of(self.side, old.as_file_diff());
+        let before = lines_of(self.side, old.file_diff());
         let at = |line: &&DiffLine| number_on(self.side, line) == Some(self.line);
         let Some(index) = before.iter().position(at) else {
             return;

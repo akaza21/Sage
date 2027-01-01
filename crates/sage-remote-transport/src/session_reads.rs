@@ -13,6 +13,7 @@ use tokio::sync::{oneshot, watch};
 use tokio::time::Instant;
 
 pub const DEFAULT_KEPT_ANSWERS_MAX_BYTES: usize = 16 * 1024 * 1024;
+const MAX_PINNED_BASES: usize = 64;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct KeptAnswersStats {
@@ -27,13 +28,16 @@ pub struct KeptAnswersStats {
 
 struct CachedAnswer {
     version: u64,
-    json: Value,
+    json: Arc<Value>,
     decoded: Arc<HostResponse>,
     byte_size: usize,
 }
 
+type PinnedBase = (RepeatedReadKey, u64, Arc<Value>, Arc<HostResponse>);
+
 struct KeptInner {
     entries: VecDeque<(RepeatedReadKey, CachedAnswer)>,
+    pinned_bases: VecDeque<PinnedBase>,
     total_bytes: usize,
     max_entries: usize,
     max_bytes: usize,
@@ -58,6 +62,7 @@ impl KeptAnswers {
         Self {
             inner: Mutex::new(KeptInner {
                 entries: VecDeque::new(),
+                pinned_bases: VecDeque::new(),
                 total_bytes: 0,
                 max_entries: max_entries.max(1),
                 max_bytes,
@@ -70,12 +75,20 @@ impl KeptAnswers {
     }
 
     pub(crate) fn current_version(&self, key: &RepeatedReadKey) -> Option<u64> {
-        let guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        guard
+        let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        let snap = guard
             .entries
             .iter()
             .find(|(k, _)| k == key)
-            .map(|(_, entry)| entry.version)
+            .map(|(_, e)| (e.version, Arc::clone(&e.json), Arc::clone(&e.decoded)))?;
+        guard.pinned_bases.retain(|(k, _, _, _)| k != key);
+        if guard.pinned_bases.len() >= MAX_PINNED_BASES {
+            guard.pinned_bases.pop_front();
+        }
+        guard
+            .pinned_bases
+            .push_back((key.clone(), snap.0, snap.1, snap.2));
+        Some(snap.0)
     }
 
     pub(crate) fn apply_changed_read(
@@ -85,30 +98,52 @@ impl KeptAnswers {
         read: ChangedRead,
     ) -> Result<Arc<HostResponse>, HostRpcError> {
         let unreadable = |message: String| HostRpcError::InvalidRequest { message };
-
-        if read.changes.is_empty() {
+        let pinned = {
             let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some(pos) = guard.entries.iter().position(|(k, _)| k == key) {
-                let version_matches = guard.entries[pos].1.version == read.version
-                    || expected_since == Some(guard.entries[pos].1.version);
-                if version_matches {
-                    let mut entry = guard.entries.remove(pos).expect("position in bounds");
-                    entry.1.version = read.version;
-                    let decoded = Arc::clone(&entry.1.decoded);
-                    guard.entries.push_back(entry);
+            let popped = guard
+                .pinned_bases
+                .iter()
+                .position(|(k, _, _, _)| k == key)
+                .and_then(|pos| guard.pinned_bases.remove(pos));
+            if read.changes.is_empty() {
+                if let Some(pos) = guard.entries.iter().position(|(k, _)| k == key) {
+                    let v = guard.entries[pos].1.version;
+                    if v == read.version || expected_since == Some(v) {
+                        let mut entry = guard.entries.remove(pos).expect("position in bounds");
+                        entry.1.version = read.version;
+                        let decoded = Arc::clone(&entry.1.decoded);
+                        guard.entries.push_back(entry);
+                        guard.empty_patch_hits = guard.empty_patch_hits.saturating_add(1);
+                        return Ok(decoded);
+                    }
+                }
+                if let Some((_, pin_v, _, pin_dec)) = &popped
+                    && (*pin_v == read.version || expected_since == Some(*pin_v))
+                {
                     guard.empty_patch_hits = guard.empty_patch_hits.saturating_add(1);
-                    return Ok(decoded);
+                    return Ok(Arc::clone(pin_dec));
                 }
             }
-        }
+            popped
+        };
 
         let mut base = {
             let guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-            guard
+            let from_cache = guard
                 .entries
                 .iter()
-                .find(|(k, _)| k == key)
-                .map_or(Value::Null, |(_, e)| e.json.clone())
+                .find(|(k, e)| k == key && expected_since.is_none_or(|s| s == e.version))
+                .map(|(_, e)| Arc::clone(&e.json));
+            drop(guard);
+            let arc = from_cache.or_else(|| {
+                pinned
+                    .filter(|(_, pin_v, _, _)| expected_since == Some(*pin_v))
+                    .map(|(_, _, json, _)| json)
+            });
+            match arc {
+                Some(a) => Arc::try_unwrap(a).unwrap_or_else(|shared| (*shared).clone()),
+                None => Value::Null,
+            }
         };
 
         read.changes
@@ -117,6 +152,7 @@ impl KeptAnswers {
         let response =
             Arc::new(HostResponse::deserialize(&base).map_err(|e| unreadable(e.to_string()))?);
         let byte_size = estimate_json_bytes(&base);
+        let base_arc = Arc::new(base);
 
         let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         guard.full_decodes = guard.full_decodes.saturating_add(1);
@@ -130,7 +166,7 @@ impl KeptAnswers {
                 key.clone(),
                 CachedAnswer {
                     version: read.version,
-                    json: base,
+                    json: base_arc,
                     decoded: Arc::clone(&response),
                     byte_size,
                 },
@@ -152,6 +188,7 @@ impl KeptAnswers {
     pub(crate) fn clear(&self) {
         let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         guard.entries.clear();
+        guard.pinned_bases.clear();
         guard.total_bytes = 0;
     }
 
@@ -227,18 +264,21 @@ pub(crate) struct ReadFlightLeader {
     completed: bool,
 }
 
+fn remove_matching_flight(
+    flights: &Mutex<HashMap<RepeatedReadKey, ActiveFlight>>,
+    key: &RepeatedReadKey,
+    flight_id: u64,
+) {
+    let mut map = flights.lock().unwrap_or_else(PoisonError::into_inner);
+    if map.get(key).is_some_and(|f| f.flight_id == flight_id) {
+        map.remove(key);
+    }
+}
+
 impl ReadFlightLeader {
     pub(crate) fn finish(mut self, outcome: FlightOutcome) {
         self.completed = true;
-        {
-            let mut map = self.flights.lock().unwrap_or_else(PoisonError::into_inner);
-            if map
-                .get(&self.key)
-                .is_some_and(|f| f.flight_id == self.flight_id)
-            {
-                map.remove(&self.key);
-            }
-        }
+        remove_matching_flight(&self.flights, &self.key, self.flight_id);
         let _ = self.tx.send(Some(outcome));
     }
 }
@@ -246,15 +286,7 @@ impl ReadFlightLeader {
 impl Drop for ReadFlightLeader {
     fn drop(&mut self) {
         if !self.completed {
-            {
-                let mut map = self.flights.lock().unwrap_or_else(PoisonError::into_inner);
-                if map
-                    .get(&self.key)
-                    .is_some_and(|f| f.flight_id == self.flight_id)
-                {
-                    map.remove(&self.key);
-                }
-            }
+            remove_matching_flight(&self.flights, &self.key, self.flight_id);
             let _ = self.tx.send(Some(Err(HostRpcError::Disconnected {
                 message: "in-flight read cancelled".into(),
             })));
@@ -291,15 +323,10 @@ impl ReadFlightWaiter {
         };
         match tokio::time::timeout_at(deadline_at, wait_fut).await {
             Ok(res) => res,
-            Err(_) => {
-                if !self.sent.load(Ordering::Acquire) {
-                    Err(HostRpcError::unsent_timeout())
-                } else {
-                    Err(HostRpcError::Timeout {
-                        message: "shared remote read timed out".into(),
-                    })
-                }
-            }
+            Err(_) if !self.sent.load(Ordering::Acquire) => Err(HostRpcError::unsent_timeout()),
+            Err(_) => Err(HostRpcError::Timeout {
+                message: "shared remote read timed out".into(),
+            }),
         }
     }
 }
@@ -307,14 +334,7 @@ impl ReadFlightWaiter {
 impl Drop for ReadFlightWaiter {
     fn drop(&mut self) {
         if self.waiters.fetch_sub(1, Ordering::AcqRel) == 1 {
-            let mut map = self.flights.lock().unwrap_or_else(PoisonError::into_inner);
-            if map
-                .get(&self.key)
-                .is_some_and(|f| f.flight_id == self.flight_id)
-            {
-                map.remove(&self.key);
-            }
-            drop(map);
+            remove_matching_flight(&self.flights, &self.key, self.flight_id);
             if let Some(tx) = self
                 .cancel_tx
                 .lock()

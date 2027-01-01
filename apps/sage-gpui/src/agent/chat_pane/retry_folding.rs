@@ -31,6 +31,7 @@ pub(super) struct LoadedChatBodyProps {
     pub active_find: Option<FindMatch>,
     pub find_query: Option<String>,
     pub shimmer_clock: Option<Entity<ShimmerClock>>,
+    pub transcript_sig: u64,
 }
 
 fn render_failed_attempts_disclosure(

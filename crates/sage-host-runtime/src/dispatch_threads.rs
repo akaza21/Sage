@@ -53,6 +53,7 @@ fn listed_to_wire(thread: ListedThread) -> WireListedThread {
         binding_id: thread.binding_id,
         created_at: thread.created_at,
         parent_chat_id: thread.parent_chat_id,
+        other_chats: None,
     }
 }
 
@@ -155,6 +156,7 @@ impl LocalHostEngine {
         only: Option<Vec<String>>,
         cursor: Option<WireThreadListCursor>,
         limit: Option<u32>,
+        archived: Option<bool>,
     ) -> Result<HostResponse, HostRpcError> {
         let event_seq = self.event_seq();
         if let Some(requested) = only {
@@ -178,6 +180,7 @@ impl LocalHostEngine {
                     missing_ids: Vec::new(),
                     next_cursor: None,
                     event_seq,
+                    total_roots: None,
                 }));
             }
             let listed = store_list_threads(self.database(), Some(&unique))
@@ -194,12 +197,58 @@ impl LocalHostEngine {
                 missing_ids,
                 next_cursor: None,
                 event_seq,
+                total_roots: None,
             }));
         }
 
         let page_limit = limit
             .unwrap_or(DEFAULT_LIST_THREADS_LIMIT)
             .clamp(1, MAX_LIST_THREADS_LIMIT) as usize;
+        let parsed_cursor = cursor.map(|c| ThreadSummaryCursor {
+            sort_at: c.updated_at,
+            chat_id: c.thread_id,
+        });
+        if archived == Some(true) {
+            let page = sage_workbench_store::page_archived_threads(
+                self.database(),
+                self.settings(),
+                None,
+                None,
+                parsed_cursor,
+                page_limit,
+            )
+            .map_err(crate::local_engine::map_app_error)?;
+            let threads = page
+                .items
+                .into_iter()
+                .map(|item| {
+                    let updated_at = item.summary.updated_at.unwrap_or(0);
+                    WireListedThread {
+                        project_id: item.project_id,
+                        project_name: item.project_name,
+                        thread_id: item.summary.id,
+                        title: item.summary.title,
+                        updated_at,
+                        pinned: false,
+                        binding_id: None,
+                        created_at: updated_at,
+                        parent_chat_id: None,
+                        other_chats: Some(item.summary.other_chats),
+                    }
+                })
+                .collect();
+            let next_cursor = page.next_cursor.map(|c| WireThreadListCursor {
+                updated_at: c.sort_at,
+                thread_id: c.chat_id,
+            });
+            return Ok(HostResponse::ThreadList(WireThreadListPage {
+                threads,
+                missing_ids: Vec::new(),
+                next_cursor,
+                event_seq,
+                total_roots: Some(page.total_roots),
+            }));
+        }
         let page = page_thread_summaries(
             self.database(),
             &ThreadSummaryQuery {
@@ -207,10 +256,7 @@ impl LocalHostEngine {
                 project_id: None,
                 title_contains: None,
                 sort: ThreadSummarySort::UpdatedAt,
-                cursor: cursor.map(|c| ThreadSummaryCursor {
-                    sort_at: c.updated_at,
-                    chat_id: c.thread_id,
-                }),
+                cursor: parsed_cursor,
                 limit: page_limit,
             },
         )
@@ -229,6 +275,7 @@ impl LocalHostEngine {
             missing_ids: Vec::new(),
             next_cursor,
             event_seq,
+            total_roots: None,
         }))
     }
 

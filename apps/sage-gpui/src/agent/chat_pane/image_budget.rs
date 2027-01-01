@@ -1,26 +1,25 @@
 //! Unified 2-pane CPU + GPU decoded image & thumbnail budget (`#1391`, `#1385`).
 //!
-//! Tracks decoded RGBA8 memory (not compressed payload length) across both visible split panes
-//! and answer pictures under a single `MAX_UNIFIED_IMAGE_DECODED_BYTES` cap, keyed by host,
-//! project, resource, and disk version so cross-host paths never collide and split panes never
-//! evict each other on unrelated chat switches.
+//! Tracks decoded RGBA8 memory across both visible split panes and answer pictures under a
+//! single `MAX_UNIFIED_IMAGE_DECODED_BYTES` cap, keyed by host, project, resource, and disk stat.
 
 use std::collections::{HashMap, VecDeque};
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::sync::Arc;
 
-use gpui::{App, Global, Image, ImageFormat};
+use gpui::{App, Global, Image};
 use sage_domain::resource::ResourceRef;
 use sage_host_protocol::id::HostId;
 use sage_resource_monitor::{OwnerMemoryStat, OwnerRetentionClass};
 
+pub use super::image_decode::{
+    THUMB_MAX_EDGE_PX, downscale_thumbnail_image, estimate_decoded_rgba_bytes,
+};
 use super::selectable_md::SelectionScope;
 
-/// Strict total CPU + decoded RGBA8 GPU budget across both visible chat panes and answer pictures.
 pub const MAX_UNIFIED_IMAGE_DECODED_BYTES: usize = 128 * 1024 * 1024;
 pub const MAX_UNIFIED_IMAGE_ENTRIES: usize = 128;
-pub const THUMB_MAX_EDGE_PX: u32 = 384;
-const MAX_SINGLE_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+const PENDING_DECODE_RESERVE_BYTES: usize = 512 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ImageCacheKey {
@@ -57,6 +56,26 @@ impl ImageCacheKey {
             project_id: project_id.into(),
             resource,
             disk_version,
+        }
+    }
+
+    pub(super) fn with_disk_version(self, next: Option<(u64, Option<i64>)>) -> Self {
+        match (self, next) {
+            (
+                Self::Workspace {
+                    host,
+                    project_id,
+                    resource,
+                    ..
+                },
+                Some(ver),
+            ) => Self::Workspace {
+                host,
+                project_id,
+                resource,
+                disk_version: Some(ver),
+            },
+            (other, _) => other,
         }
     }
 
@@ -100,44 +119,16 @@ struct BudgetEntry {
     image: Option<Arc<Image>>,
     encoded_bytes: usize,
     decoded_rgba_bytes: usize,
+    reserved_bytes: usize,
     owners: Vec<ImageOwner>,
 }
 
 impl BudgetEntry {
     fn total_bytes(&self) -> usize {
-        self.encoded_bytes.saturating_add(self.decoded_rgba_bytes)
+        self.encoded_bytes
+            .saturating_add(self.decoded_rgba_bytes)
+            .saturating_add(self.reserved_bytes)
     }
-}
-
-/// Estimates decoded RGBA8 texture footprint from image headers without full pixel decode.
-pub fn estimate_decoded_rgba_bytes(encoded: &[u8]) -> usize {
-    super::image_cache::probe_header_dimensions(encoded)
-        .and_then(|(w, h)| {
-            usize::try_from(u64::from(w).saturating_mul(u64::from(h)).saturating_mul(4)).ok()
-        })
-        .unwrap_or_else(|| encoded.len().saturating_mul(4))
-}
-
-/// Downscales an image off the UI thread to thumbnail dimensions when larger than `THUMB_MAX_EDGE_PX`.
-pub fn downscale_thumbnail_image(format: ImageFormat, bytes: Vec<u8>) -> Option<Arc<Image>> {
-    if bytes.is_empty() || bytes.len() > MAX_SINGLE_IMAGE_BYTES {
-        return None;
-    }
-    let needs_downscale = super::image_cache::probe_header_dimensions(&bytes)
-        .map(|(w, h)| w > THUMB_MAX_EDGE_PX || h > THUMB_MAX_EDGE_PX)
-        .unwrap_or(bytes.len() > 256 * 1024);
-    if needs_downscale
-        && let Some((is_png, thumb)) =
-            sage_workbench_store::encode_image_thumbnail(&bytes, THUMB_MAX_EDGE_PX)
-    {
-        let thumb_fmt = if is_png {
-            ImageFormat::Png
-        } else {
-            ImageFormat::Jpeg
-        };
-        return Some(Arc::new(Image::from_bytes(thumb_fmt, thumb)));
-    }
-    Some(Arc::new(Image::from_bytes(format, bytes)))
 }
 
 #[derive(Default)]
@@ -146,6 +137,7 @@ pub struct UnifiedImageBudget {
     order: VecDeque<ImageCacheKey>,
     cpu_encoded_bytes: usize,
     decoded_rgba_bytes: usize,
+    reserved_bytes: usize,
     in_flight_jobs: usize,
     evictions: u64,
     gpu_removals: u64,
@@ -173,8 +165,7 @@ impl UnifiedImageBudget {
         Some(image)
     }
 
-    /// Marks `key` as pending so duplicate background decodes are coalesced.
-    /// Returns `true` if the caller should spawn a decode job.
+    /// Marks `key` as pending with a pre-decode byte reservation to coalesce duplicate jobs.
     pub fn mark_pending(&mut self, key: ImageCacheKey, owner: ImageOwner) -> bool {
         if let Some(entry) = self.entries.get_mut(&key) {
             if !entry.owners.contains(&owner) {
@@ -188,9 +179,13 @@ impl UnifiedImageBudget {
                 image: None,
                 encoded_bytes: 0,
                 decoded_rgba_bytes: 0,
+                reserved_bytes: PENDING_DECODE_RESERVE_BYTES,
                 owners: vec![owner],
             },
         );
+        self.reserved_bytes = self
+            .reserved_bytes
+            .saturating_add(PENDING_DECODE_RESERVE_BYTES);
         self.order.push_back(key);
         self.in_flight_jobs = self.in_flight_jobs.saturating_add(1);
         true
@@ -200,8 +195,28 @@ impl UnifiedImageBudget {
         self.in_flight_jobs = self.in_flight_jobs.saturating_sub(1);
     }
 
-    /// Stores a decoded image under the unified CPU + decoded RGBA8 budget, evicting LRU entries
-    /// and returning any evicted `Arc<Image>` handles so the caller drops their GPU textures.
+    /// Cancels an obsolete async decode after chat switch or pane drop without re-inserting it.
+    pub fn cancel_pending_job(
+        &mut self,
+        key: &ImageCacheKey,
+        owner: &ImageOwner,
+    ) -> Option<Arc<Image>> {
+        self.finish_job();
+        let should_remove = if let Some(entry) = self.entries.get_mut(key) {
+            self.reserved_bytes = self.reserved_bytes.saturating_sub(entry.reserved_bytes);
+            entry.reserved_bytes = 0;
+            entry.owners.retain(|o| o != owner);
+            entry.owners.is_empty() && entry.image.is_none()
+        } else {
+            false
+        };
+        if should_remove {
+            return self.remove_entry(key);
+        }
+        None
+    }
+
+    /// Stores a decoded image under the unified CPU + decoded RGBA8 budget, evicting LRU entries.
     pub fn insert_decoded(
         &mut self,
         key: ImageCacheKey,
@@ -210,7 +225,6 @@ impl UnifiedImageBudget {
         cap_bytes: usize,
     ) -> Vec<Arc<Image>> {
         let mut dropped = Vec::new();
-        // Supersede older disk versions of the same (host, project, resource).
         if let ImageCacheKey::Workspace {
             host,
             ref project_id,
@@ -234,14 +248,10 @@ impl UnifiedImageBudget {
             let b = img.bytes();
             (b.len(), estimate_decoded_rgba_bytes(b))
         });
-        let incoming = enc.saturating_add(dec);
-        let fits = incoming <= cap_bytes;
-        let stored_image = if fits {
+        let stored_image = if enc.saturating_add(dec) <= cap_bytes {
             image
         } else {
-            if let Some(img) = image {
-                dropped.push(img);
-            }
+            dropped.extend(image);
             None
         };
         let (enc, dec) = if stored_image.is_some() {
@@ -256,12 +266,12 @@ impl UnifiedImageBudget {
             self.decoded_rgba_bytes = self
                 .decoded_rgba_bytes
                 .saturating_sub(existing.decoded_rgba_bytes);
-            if let Some(old) = existing.image.take() {
-                dropped.push(old);
-            }
+            self.reserved_bytes = self.reserved_bytes.saturating_sub(existing.reserved_bytes);
+            dropped.extend(existing.image.take());
             existing.image = stored_image;
             existing.encoded_bytes = enc;
             existing.decoded_rgba_bytes = dec;
+            existing.reserved_bytes = 0;
             if !existing.owners.contains(&owner) {
                 existing.owners.push(owner);
             }
@@ -272,6 +282,7 @@ impl UnifiedImageBudget {
                     image: stored_image,
                     encoded_bytes: enc,
                     decoded_rgba_bytes: dec,
+                    reserved_bytes: 0,
                     owners: vec![owner],
                 },
             );
@@ -283,7 +294,6 @@ impl UnifiedImageBudget {
         dropped
     }
 
-    /// Releases one pane scope's ownership without evicting entries still owned by another split pane.
     pub fn release_scope(
         &mut self,
         scope: SelectionScope,
@@ -298,13 +308,10 @@ impl UnifiedImageBudget {
                 unowned.push(key.clone());
             }
         }
-        let mut dropped = Vec::new();
-        for key in unowned {
-            if let Some(img) = self.remove_entry(&key) {
-                dropped.push(img);
-            }
-        }
-        dropped
+        unowned
+            .into_iter()
+            .filter_map(|key| self.remove_entry(&key))
+            .collect()
     }
 
     pub fn evict_over_budget(
@@ -322,9 +329,7 @@ impl UnifiedImageBudget {
                 })
                 .or_else(|| self.order.iter().find(|k| protect != Some(*k)))
                 .cloned();
-            let Some(victim) = candidate else {
-                break;
-            };
+            let Some(victim) = candidate else { break };
             if let Some(img) = self.remove_entry(&victim) {
                 dropped.push(img);
             }
@@ -339,6 +344,7 @@ impl UnifiedImageBudget {
         self.decoded_rgba_bytes = self
             .decoded_rgba_bytes
             .saturating_sub(removed.decoded_rgba_bytes);
+        self.reserved_bytes = self.reserved_bytes.saturating_sub(removed.reserved_bytes);
         if removed.total_bytes() > 0 {
             self.evictions = self.evictions.saturating_add(1);
         }
@@ -348,6 +354,7 @@ impl UnifiedImageBudget {
     pub fn total_bytes(&self) -> usize {
         self.cpu_encoded_bytes
             .saturating_add(self.decoded_rgba_bytes)
+            .saturating_add(self.reserved_bytes)
     }
 
     pub fn snapshot(&self) -> ImageBudgetSnapshot {

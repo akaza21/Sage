@@ -1,49 +1,29 @@
 use gpui::{
     AnyElement, App, Context, Entity, IntoElement, ParentElement as _, Render, StyleRefinement,
-    Styled as _, Subscription, Task, WeakEntity, Window, div,
+    Styled as _, WeakEntity, Window, div,
 };
 
 use super::ChatPane;
 use super::return_banner::{LoadedChatBodyProps, render_transcript};
-use crate::surface::AGES_CHANGE_AFTER;
 use crate::ui::cached_unless_screen_reader;
 
+/// Isolated transcript view (`#1422`).
+///
+/// Does NOT blindly observe `ChatPane` or run a full-transcript 60s age timer:
+/// - `ChatPane` notifies `Transcript` strictly when `LoadedChatBodyProps` (including
+///   `transcript_sig`) changes, so approval-input typing, composer edits, peer split-pane
+///   streaming, and header-only updates trigger 0 `Transcript::render` passes.
+/// - Relative message ages update in isolated `RelativeAgeLeaf` views driven by `AgeClock`.
 pub(super) struct Transcript {
     pane: WeakEntity<ChatPane>,
     pub(super) props: LoadedChatBodyProps,
-    _pane_changes: Subscription,
-    _ages: Task<()>,
 }
 
 impl Transcript {
-    pub(super) fn new(pane: &Entity<ChatPane>, cx: &mut Context<Self>) -> Self {
-        let weak_pane = pane.downgrade();
+    pub(super) fn new(pane: &Entity<ChatPane>) -> Self {
         Self {
-            pane: weak_pane.clone(),
+            pane: pane.downgrade(),
             props: LoadedChatBodyProps::default(),
-            _pane_changes: cx.observe(pane, |_, _, cx| cx.notify()),
-            _ages: cx.spawn(async move |transcript, cx| {
-                loop {
-                    cx.background_executor().timer(AGES_CHANGE_AFTER).await;
-                    let should_notify = weak_pane
-                        .read_with(cx, |pane, cx| {
-                            let s = pane.state.read(cx);
-                            pane.slot.is_on_screen(s)
-                                && !s.is_covered()
-                                && pane.last_chat_id.is_some()
-                        })
-                        .ok();
-                    match should_notify {
-                        None => return,
-                        Some(false) => continue,
-                        Some(true) => {
-                            if transcript.update(cx, |_, cx| cx.notify()).is_err() {
-                                return;
-                            }
-                        }
-                    }
-                }
-            }),
         }
     }
 }

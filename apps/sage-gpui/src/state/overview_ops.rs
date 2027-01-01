@@ -93,7 +93,7 @@ impl WorkbenchState {
         let expected_gen = lb.hi_res_gen_live.fetch_add(1, Ordering::AcqRel) + 1;
         let expected_index = key.0;
         let weak = cx.entity().downgrade();
-        let _ = request_lightbox_viewport_raster(
+        let sync_hit = request_lightbox_viewport_raster(
             LightboxRasterRequest {
                 stage_id: LIGHTBOX_STAGE_ID,
                 src: &source,
@@ -122,11 +122,17 @@ impl WorkbenchState {
             },
             cx,
         );
+        if let Some(diagram) = sync_hit {
+            self.set_lightbox_hi_res(LightboxHiResDiagram { key, diagram }, cx);
+        }
     }
 
     pub fn set_lightbox_hi_res(&mut self, drawn: LightboxHiResDiagram, cx: &mut Context<Self>) {
         if let Some(lb) = &mut self.lightbox {
-            if let Some(old) = lb.hi_res_diagram.replace(drawn) {
+            let incoming = Arc::clone(&drawn.diagram.render_image);
+            if let Some(old) = lb.hi_res_diagram.replace(drawn)
+                && !Arc::ptr_eq(&old.diagram.render_image, &incoming)
+            {
                 drop_render_image(old.diagram.render_image, cx);
             }
             cx.notify();

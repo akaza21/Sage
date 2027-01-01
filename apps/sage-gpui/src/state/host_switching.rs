@@ -78,6 +78,7 @@ impl WorkbenchState {
         self.return_thread = None;
         self.overview_terminals.clear();
         self.overview_terminals_chat_id = None;
+        self.overview_artifacts.clear();
         self.async_refresh.repo_project = None;
         self.async_refresh.repo_generation = 0;
 
@@ -363,5 +364,27 @@ impl WorkbenchState {
         !self.bootstrap_loaded
             || self.bootstrap_error.is_some()
             || self.runtime.remote_host_needs_resync_after_connect(iid)
+    }
+
+    /// Collects `(host_id, is_connected, fallback_rail_archived_count)` for Surface Recents (`#1426`).
+    pub(crate) fn archived_count_targets(&self) -> Vec<(HostId, bool, usize)> {
+        self.all_known_hosts()
+            .into_iter()
+            .map(|host_id| {
+                let fallback = self
+                    .chat_containers_on(host_id)
+                    .map(|c| c.rail_archived.len())
+                    .sum();
+                let connected = host_id.is_local() || self.is_host_connected(&host_id);
+                (host_id, connected, fallback)
+            })
+            .collect()
+    }
+
+    /// Reports whether `tab_id` has an active remote agent automation lease (`#1439`).
+    pub(crate) fn remote_browser_tab_has_active_automation(&self, tab_id: u64) -> bool {
+        self.remote_browser_leases
+            .get(&tab_id)
+            .is_some_and(|lease| !lease.user_control)
     }
 }

@@ -112,6 +112,13 @@ BEGIN
   INSERT OR IGNORE INTO thread_summary_dirty(chat_id) VALUES (NEW.parent_chat_id);
 END;
 
+CREATE TRIGGER trg_ts_lineage_del
+AFTER DELETE ON chat_lineage
+BEGIN
+  INSERT OR IGNORE INTO thread_summary_dirty(chat_id) VALUES (OLD.child_chat_id);
+  INSERT OR IGNORE INTO thread_summary_dirty(chat_id) VALUES (OLD.parent_chat_id);
+END;
+
 CREATE TRIGGER trg_ts_delegated_ins
 AFTER INSERT ON delegated_subthreads
 BEGIN

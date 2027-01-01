@@ -434,3 +434,76 @@ fn watch_git_gen_short_circuits_and_invalidates_with_staged_enrichment() {
     );
     svc.watch_project(None);
 }
+
+#[test]
+fn watch_patches_path_index_incrementally_and_preserves_untouched_dirs() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let root = repo("repo-state-watch-patch");
+    std::fs::create_dir_all(root.join("keep")).unwrap();
+    std::fs::create_dir_all(root.join("work")).unwrap();
+    std::fs::write(root.join("keep/steady.txt"), "keep\n").unwrap();
+    std::fs::write(root.join("work/old.txt"), "old\n").unwrap();
+
+    let (svc, _) = service(&runtime, &root);
+    let pid = "watch-patch";
+    svc.watch_project(Some(pid));
+    test_wait::until("complete watch generation ready", || {
+        svc.explorer_dir_generation(pid).is_some()
+    });
+
+    let inputs = sage_workspace::path_index::IndexInputs {
+        project_id: pid.to_owned(),
+        roots: vec![("root".into(), root.clone())],
+        use_ignore_files: true,
+        global_excludes: None,
+        files_exclude: Vec::new(),
+    };
+    let query = |text: &str| {
+        let q = sage_workspace::path_index::query::QuickOpenQuery {
+            text,
+            limit: 64,
+            generation: None,
+            session: 0,
+            recent: &[],
+            browse: false,
+        };
+        let ticket = sage_workspace::path_index::ticket();
+        let sage_workspace::path_index::query::Outcome::Ready {
+            results, readied, ..
+        } = sage_workspace::path_index::query::run(&inputs, &q, ticket)
+        else {
+            panic!("expected ready path index query");
+        };
+        let paths: Vec<String> = results.into_iter().map(|r| r.relative_path).collect();
+        (paths, readied.built)
+    };
+
+    let (initial, built_initial) = query("txt");
+    assert!(built_initial);
+    assert!(initial.iter().any(|p| p == "keep/steady.txt"));
+    assert!(initial.iter().any(|p| p == "work/old.txt"));
+
+    // Rename inside `work/`: watcher must patch PathIndex in place without forcing a full rebuild.
+    std::fs::rename(root.join("work/old.txt"), root.join("work/renamed.txt")).unwrap();
+    test_wait::until("renamed file patched into warm PathIndex", || {
+        let (paths, built) = query("renamed");
+        !built && paths.iter().any(|p| p == "work/renamed.txt")
+    });
+    let (after_rename, rebuilt_after_rename) = query("txt");
+    assert!(
+        !rebuilt_after_rename,
+        "targeted watch patch must keep PathIndex warm without full rebuild"
+    );
+    assert!(after_rename.iter().any(|p| p == "keep/steady.txt"));
+    assert!(after_rename.iter().any(|p| p == "work/renamed.txt"));
+    assert!(!after_rename.iter().any(|p| p == "work/old.txt"));
+
+    // Editing `.gitignore` must trigger safe invalidation and hide newly ignored files.
+    std::fs::write(root.join(".gitignore"), "work/renamed.txt\n").unwrap();
+    test_wait::until(".gitignore edit hides newly ignored file", || {
+        let (paths, _) = query("renamed");
+        !paths.iter().any(|p| p == "work/renamed.txt")
+    });
+    svc.watch_project(None);
+    sage_workspace::path_index::forget_project(pid);
+}

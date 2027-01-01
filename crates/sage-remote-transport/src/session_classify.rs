@@ -102,6 +102,7 @@ pub(crate) fn is_mutating_request(req: &HostRequest) -> bool {
             | HostRequest::TerminalOp(_)
             | HostRequest::ArtifactOp(
                 ArtifactOpRequest::List { .. }
+                    | ArtifactOpRequest::ListDigests { .. }
                     | ArtifactOpRequest::Search { .. }
                     | ArtifactOpRequest::SearchChat { .. }
                     | ArtifactOpRequest::Read { .. }

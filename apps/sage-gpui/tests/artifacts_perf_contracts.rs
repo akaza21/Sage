@@ -66,14 +66,30 @@ fn zero_body_summary_and_shared_catalog_cache_contracts() {
     assert!(db_diagram.markdown.is_empty());
     assert_eq!(db_diagram.summary_unresolved_annotations(), 3);
 
-    // Inline ArtifactCardMeta must not hash empty markdown for metadata-only HTML summaries.
-    let db_html =
+    // Inline ArtifactCardMeta must not hash empty markdown when digest is absent, and must derive
+    // the exact HtmlThumbKey content hash from content_sha256 when digest is present (#1386).
+    let html_body = "<!doctype html><html><body><h1>Live Report</h1></body></html>";
+    let html_digest = content_sha256_hex(html_body.as_bytes());
+    let db_html_no_digest =
         summary_to_chat_artifact(&sample_summary("art-html", ArtifactKind::Html, 1), None);
-    let card_meta = ArtifactCardMeta::from_chat_artifact(&db_html);
+    let card_meta = ArtifactCardMeta::from_chat_artifact(&db_html_no_digest);
     assert_eq!(card_meta.kind, "HTML");
     assert_eq!(card_meta.version, Some(2));
     assert_eq!(card_meta.html_content_hash, None);
     assert!(card_meta.preview.is_none());
+
+    let db_html = summary_to_chat_artifact(
+        &sample_summary("art-html-dig", ArtifactKind::Html, 0),
+        Some(html_digest),
+    );
+    let card_meta_dig = ArtifactCardMeta::from_chat_artifact(&db_html);
+    assert_eq!(
+        card_meta_dig.html_content_hash,
+        Some(sage_gpui::agent::artifact_surface::hash_artifact_text(
+            html_body
+        )),
+        "metadata-only HTML summary with SHA-256 digest must match full-body HtmlThumbKey hash"
+    );
 
     // Zero-body DB Mermaid diagram deduplicates against identical older transcript Mermaid source.
     let transcript_dup = sage_gpui::agent::artifact_surface::ChatArtifact {
@@ -109,7 +125,7 @@ fn zero_body_summary_and_shared_catalog_cache_contracts() {
     assert_eq!(merged[0].id, "art-mmd");
     assert_eq!(merged[0].origin_anchor.as_deref(), Some("anchor-1"));
 
-    // SharedArtifactCatalog reuses the exact Arc slice across unchanged frames and rebuilds on rev bump.
+    // SharedArtifactCatalog reuses the exact Arc slice across unchanged frames and rebuilds on rev/sig changes.
     let slot = RefCell::new(None);
     let db_arc = vec![Arc::new(db_diagram), Arc::new(db_html)];
     let key1 = ArtifactCatalogKey {
@@ -120,8 +136,11 @@ fn zero_body_summary_and_shared_catalog_cache_contracts() {
         git_revision: 1,
         older_revision: 0,
         unsaved_revision: 0,
-        repo_changes_len: 0,
+        repo_changes_sig: 0,
+        db_items_ptr: db_arc.as_ptr() as usize,
+        db_items_len: db_arc.len(),
         page_turns_len: 0,
+        page_projection_revision: 0,
     };
     let first = SharedArtifactCatalog::get_or_build(&slot, key1.clone(), &db_arc, None, &[], &[]);
     for _ in 0..50 {
@@ -132,12 +151,18 @@ fn zero_body_summary_and_shared_catalog_cache_contracts() {
     assert_eq!(slot.borrow().as_ref().unwrap().build_count(), 1);
 
     let key2 = ArtifactCatalogKey {
-        artifacts_revision: 2,
-        ..key1
+        unsaved_revision: 42,
+        ..key1.clone()
     };
     let rebuilt = SharedArtifactCatalog::get_or_build(&slot, key2, &db_arc, None, &[], &[]);
     assert!(!Arc::ptr_eq(&first, &rebuilt));
     assert_eq!(slot.borrow().as_ref().unwrap().build_count(), 2);
+
+    // #1387: initial older-artifact discovery must be capped to <= 1 page.
+    assert!(
+        sage_gpui::state::WorkbenchState::initial_older_artifact_page_limit() <= 1,
+        "initial older-artifact scan must never fetch > 1 page eagerly"
+    );
 }
 
 #[test]
@@ -322,11 +347,23 @@ fn widget_chart_sankey_and_table_cache_contracts() {
     assert_eq!(s2.as_ref(), &[0, 1]);
 }
 
-#[test]
-fn diagram_and_html_thumb_owner_memory_stats_contracts() {
+#[gpui::test]
+fn diagram_and_html_thumb_owner_memory_stats_contracts(cx: &mut gpui::TestAppContext) {
     let diag_stat = diagram_cache_memory_stat();
     assert_eq!(diag_stat.owner_key, "mermaid.diagram_cache");
-    assert!(diag_stat.cap_bytes.is_some());
+    assert_eq!(
+        diag_stat.cap_bytes,
+        Some(sage_gpui::mermaid::MAX_CACHE_BYTES as u64)
+    );
+    assert!(diag_stat.live_bytes <= diag_stat.cap_bytes.unwrap());
+    assert_eq!(diag_stat.active_subscriptions, 0);
+
+    cx.update(|cx| {
+        let vp_stat = sage_gpui::mermaid::viewport_raster_memory_stat(cx);
+        assert_eq!(vp_stat.owner_key, "mermaid.viewport_pool");
+        assert_eq!(vp_stat.active_subscriptions, 0);
+        assert!(vp_stat.live_bytes <= vp_stat.cap_bytes.unwrap());
+    });
 
     let mut thumbs = HtmlThumbCache::default();
     let key = HtmlThumbKey {

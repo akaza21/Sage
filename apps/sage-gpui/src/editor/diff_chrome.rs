@@ -3,7 +3,6 @@
 use std::sync::Arc;
 
 use gpui::{AnyElement, Div, Entity, Hsla, SharedString, div, prelude::*, px};
-use sage_domain::editor::FileDiff;
 
 use crate::theme::{SagePalette, ui_px};
 
@@ -42,21 +41,6 @@ fn render_diff_notice_inner<V: DiffHost>(
         empty_notice(message, palette, is_error),
         palette,
     ))
-}
-
-pub(crate) fn render_diff_notice<V: DiffHost>(
-    host: &V,
-    ent: &Entity<V>,
-    diff: Option<&Result<FileDiff, String>>,
-    empty_msg: &'static str,
-    palette: SagePalette,
-) -> Option<AnyElement> {
-    let state = diff.map(|res| {
-        res.as_ref()
-            .map(|d| (d.binary, d.hunks.is_empty()))
-            .map_err(String::as_str)
-    });
-    render_diff_notice_inner(host, ent, state, empty_msg, palette)
 }
 
 pub(crate) fn render_patch_notice<V: DiffHost>(

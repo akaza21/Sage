@@ -18,11 +18,12 @@ use older_artifacts::MAX_OLDER_ARTIFACTS;
 
 pub(super) const RAIL_REFRESH_MIN_INTERVAL: Duration = Duration::from_millis(250);
 
-const MAX_INITIAL_OLDER_ARTIFACT_PAGES: usize = 32;
-const MAX_EXTRA_OLDER_ARTIFACT_PAGES: usize = 16;
-const MAX_GAP_OLDER_ARTIFACT_PAGES: usize = 4;
+const MAX_INITIAL_OLDER_ARTIFACT_PAGES: usize = 1;
+const MAX_EXTRA_OLDER_ARTIFACT_PAGES: usize = 4;
+const MAX_GAP_OLDER_ARTIFACT_PAGES: usize = 2;
 
 struct OlderArtifactScan {
+    host_id: HostId,
     project_id: String,
     chat_id: String,
     start_cursor: PageCursor,
@@ -196,6 +197,7 @@ impl WorkbenchState {
             return;
         };
         let host_id = self.active_host_id();
+        self.sync_overview_artifact_summary_async(cx);
         let key = (
             host_id,
             project_id.clone(),
@@ -253,7 +255,7 @@ impl WorkbenchState {
             return;
         };
         let next_cursor = loaded.page.next_cursor.clone();
-        let chat_key = (project_id.clone(), chat_id.clone());
+        let chat_key = (host_id, project_id.clone(), chat_id.clone());
         if self.overview_artifacts.older_loaded_chat.as_ref() != Some(&chat_key) {
             self.overview_artifacts.cancel_older_scan();
             let oa = &mut self.overview_artifacts;
@@ -263,6 +265,7 @@ impl WorkbenchState {
             if let Some(start_cursor) = next_cursor {
                 self.spawn_older_artifacts_scan(
                     OlderArtifactScan {
+                        host_id,
                         project_id,
                         chat_id,
                         start_cursor,
@@ -280,6 +283,7 @@ impl WorkbenchState {
             if stop_cursor.as_ref().map(PageCursor::as_str) != Some(start_cursor.as_str()) {
                 self.spawn_older_artifacts_scan(
                     OlderArtifactScan {
+                        host_id,
                         project_id,
                         chat_id,
                         start_cursor,
@@ -297,6 +301,7 @@ impl WorkbenchState {
         if self.overview_artifacts.loading_older {
             return;
         }
+        let host_id = self.active_host_id();
         let (Some(project_id), Some(chat_id), Some(start_cursor)) = (
             self.active_project.as_ref().map(|p| p.id.clone()),
             self.active_chat_id.clone(),
@@ -305,6 +310,7 @@ impl WorkbenchState {
             return;
         };
         let req = OlderArtifactScan {
+            host_id,
             project_id,
             chat_id,
             start_cursor,
@@ -316,7 +322,9 @@ impl WorkbenchState {
     }
 
     fn spawn_older_artifacts_scan(&mut self, req: OlderArtifactScan, cx: &mut Context<Self>) {
+        let host_id = req.host_id;
         let req_key = (
+            host_id,
             req.project_id.clone(),
             req.chat_id.clone(),
             Some(req.start_cursor.clone()),
@@ -325,7 +333,6 @@ impl WorkbenchState {
             return;
         }
         self.overview_artifacts.cancel_older_scan();
-        let host_id = self.active_host_id();
         let runtime = self.runtime.clone();
         let repo_changes = self.flattened_repo_changes();
         let (pid_bg, cid_bg, cur_bg, stop_bg) = (
@@ -387,7 +394,11 @@ impl WorkbenchState {
                     oa.older_head_cursor.get_or_insert(req.start_cursor);
                     oa.next_older_cursor = next_cur;
                 }
-                oa.add_older((req.project_id, req.chat_id), extra, req.prepend_gap);
+                oa.add_older(
+                    (host_id, req.project_id, req.chat_id),
+                    extra,
+                    req.prepend_gap,
+                );
                 cx.notify();
             });
         }));
@@ -395,6 +406,10 @@ impl WorkbenchState {
 }
 
 impl super::WorkbenchState {
+    pub const fn initial_older_artifact_page_limit() -> usize {
+        MAX_INITIAL_OLDER_ARTIFACT_PAGES
+    }
+
     pub(crate) fn mcp_servers_rev(&self) -> u64 {
         self.async_refresh.mcp_servers_rev
     }

@@ -70,6 +70,55 @@ pub fn preview_cleanup(
     project: &str,
     scope: CleanupScope,
 ) -> AppResult<CleanupPreview> {
+    let (mut preview, expanded_ids) = collect_project_preview(database, project, scope)?;
+    if !expanded_ids.is_empty() {
+        let scope_pairs: Vec<(&str, &str)> = expanded_ids
+            .iter()
+            .map(|chat_id| (project, chat_id.as_str()))
+            .collect();
+        preview.artifacts = database
+            .artifacts()
+            .preview_reclaimable_for_chats(&scope_pairs)?;
+    }
+    Ok(preview)
+}
+
+/// Previews reclaimable storage across all projects matching `scope`, evaluating
+/// shared media blobs and artifact payloads across the combined multi-project
+/// scope so blobs shared exclusively among eligible projects are counted as
+/// reclaimable instead of double-counted as retained (#1431).
+pub fn preview_cleanup_across_projects(
+    database: &Database,
+    scope: CleanupScope,
+) -> AppResult<Vec<CleanupPreview>> {
+    let projects = stale_projects(database, scope)?;
+    let mut collected: Vec<(CleanupPreview, Vec<String>)> = Vec::with_capacity(projects.len());
+    for project in projects {
+        collected.push(collect_project_preview(database, &project, scope)?);
+    }
+    let scope_pairs: Vec<(&str, &str)> = collected
+        .iter()
+        .flat_map(|(preview, ids)| {
+            ids.iter()
+                .map(move |chat_id| (preview.project_id.as_str(), chat_id.as_str()))
+        })
+        .collect();
+    if !scope_pairs.is_empty() {
+        let combined = database
+            .artifacts()
+            .preview_reclaimable_for_chats(&scope_pairs)?;
+        if let Some((first, _)) = collected.iter_mut().find(|(_, ids)| !ids.is_empty()) {
+            first.artifacts = combined;
+        }
+    }
+    Ok(collected.into_iter().map(|(preview, _)| preview).collect())
+}
+
+fn collect_project_preview(
+    database: &Database,
+    project: &str,
+    scope: CleanupScope,
+) -> AppResult<(CleanupPreview, Vec<String>)> {
     validate_chat_identifier("Project ID", project)?;
     let connection = database.read_connection();
     let mut preview = CleanupPreview {
@@ -83,7 +132,7 @@ pub fn preview_cleanup(
         collect_eligible_chats(&connection, project, scope, &mut preview)?;
     preview.pages_scanned = pages_scanned;
     if eligible_ids.is_empty() {
-        return Ok(preview);
+        return Ok((preview, Vec::new()));
     }
 
     // Include delegated descendants that purge_chats cascades alongside eligible parents.
@@ -93,29 +142,7 @@ pub fn preview_cleanup(
 
     accumulate_logical_usage(&connection, project, &expanded_ids, &mut preview)?;
     accumulate_prompt_images(database, &connection, project, &expanded_ids, &mut preview)?;
-
-    drop(connection);
-    let scope_pairs: Vec<(&str, &str)> = expanded_ids
-        .iter()
-        .map(|chat_id| (project, chat_id.as_str()))
-        .collect();
-    preview.artifacts = database
-        .artifacts()
-        .preview_reclaimable_for_chats(&scope_pairs)?;
-    Ok(preview)
-}
-
-/// Previews reclaimable storage across all projects matching `scope` (#1431).
-pub fn preview_cleanup_across_projects(
-    database: &Database,
-    scope: CleanupScope,
-) -> AppResult<Vec<CleanupPreview>> {
-    let projects = stale_projects(database, scope)?;
-    let mut out = Vec::with_capacity(projects.len());
-    for project in projects {
-        out.push(preview_cleanup(database, &project, scope)?);
-    }
-    Ok(out)
+    Ok((preview, expanded_ids))
 }
 
 struct CandidateRow {

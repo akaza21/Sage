@@ -93,6 +93,7 @@ impl BackendRuntime {
                             thread_id: c.chat_id,
                         }),
                         limit: limit.map(|l| l.min(u32::MAX as usize) as u32),
+                        archived: None,
                     };
                     let resp = self
                         .call_host_blocking(host_id, req)

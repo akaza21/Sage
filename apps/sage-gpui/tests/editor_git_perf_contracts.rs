@@ -318,6 +318,7 @@ fn editor_view_diff_theme_switch_sleep_and_memory_stats_contracts(cx: &mut TestA
     let (shell, vcx): (_, &mut VisualTestContext) =
         cx.add_window_view(move |w, cx| WorkbenchView::new(shown, w, cx));
     vcx.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(800.0)));
+    vcx.update(|window, cx| window.simulate_next_frame(cx));
     settle(vcx);
     let ev: Entity<EditorView> = shell.read_with(vcx, |s, _| s.editor_view().clone());
 
@@ -352,6 +353,55 @@ fn editor_view_diff_theme_switch_sleep_and_memory_stats_contracts(cx: &mut TestA
         reloads_before
     );
 
+    // Wait until WorkbenchState has synced repo changes & active chat page before opening Agent Changes.
+    let target_app = res(&rid, "app.rs");
+    wait_until(vcx, "repo changes & chat page ready", |v| {
+        st.read_with(v, |s, _| {
+            s.repositories
+                .roots
+                .iter()
+                .flat_map(|r| &r.changes)
+                .any(|c| c.resource == target_app)
+                && s.active_chat_id
+                    .as_ref()
+                    .is_none_or(|id| s.chat_pages.contains_key(id))
+        })
+    });
+
+    // Agent right pane Changes lens reuses PreparedPatch via SharedDiffCache with 0 word-diff
+    // recomputations across Unified <-> Split layout toggles (`#1433`).
+    st.update(vcx, |s, cx| {
+        s.pending_right_pane_diff = Some(target_app.clone());
+        s.open_right_pane_lens(sage_gpui::state::RightPaneLens::Changes, cx);
+        s.right_pane_expanded = true;
+        cx.notify();
+    });
+    wait_until(vcx, "agent right pane split diff rendered", |v| {
+        v.debug_bounds("rp-chg-0").is_some()
+            && v.debug_bounds("diff-sbs-1").is_some()
+            && !rt.shared_diff_cache().is_empty()
+    });
+    let words_after_agent = word_diff_compute_count();
+    st.update(vcx, |s, cx| {
+        s.right_pane_expanded = false;
+        cx.notify();
+    });
+    wait_until(vcx, "agent right pane unified diff rendered", |v| {
+        v.debug_bounds("diff-uni-1").is_some()
+    });
+    st.update(vcx, |s, cx| {
+        s.right_pane_expanded = true;
+        cx.notify();
+    });
+    wait_until(vcx, "agent right pane re-expanded split diff", |v| {
+        v.debug_bounds("diff-sbs-1").is_some()
+    });
+    assert_eq!(
+        word_diff_compute_count(),
+        words_after_agent,
+        "Agent right-pane Unified <-> Split layout switch must perform 0 word-diff rebuilds"
+    );
+
     // Owner memory stats report clean view bytes, and sleep releases both live views & diff cache.
     let awake_stats = ev.read_with(vcx, |e, cx| e.editor_owner_memory_stats(cx));
     let clean = awake_stats
@@ -362,7 +412,8 @@ fn editor_view_diff_theme_switch_sleep_and_memory_stats_contracts(cx: &mut TestA
     assert!(clean.live_bytes > 0);
 
     st.update(vcx, |s, cx| {
-        s.set_window_mode(sage_domain::chat::WorkbenchWindowMode::Agent, cx)
+        s.right_pane_open = false;
+        cx.notify();
     });
     ev.update(vcx, |e, cx| e.sleep_clean_views(cx));
     settle(vcx);
@@ -374,4 +425,235 @@ fn editor_view_diff_theme_switch_sleep_and_memory_stats_contracts(cx: &mut TestA
     assert_eq!(clean_asleep.live_count, 0);
     assert_eq!(clean_asleep.live_bytes, 0);
     assert_eq!(rt.shared_diff_cache().len(), 0);
+}
+
+fn write_incremental_lsp_fixture(dir: &Path, trace_path: &Path) -> String {
+    let script_path = dir.join("fixture_lsp.mjs");
+    let trace_json = serde_json::to_string(&trace_path.to_string_lossy().to_string()).unwrap();
+    let script = format!(
+        r#"#!/usr/bin/env node
+import fs from "node:fs";
+const TRACE = {trace_json};
+const docs = new Map();
+function send(msg) {{
+  const body = Buffer.from(JSON.stringify(msg), "utf8");
+  process.stdout.write(`Content-Length: ${{body.length}}\r\n\r\n`);
+  process.stdout.write(body);
+}}
+function utf16Offset(text, pos) {{
+  let line = 0, i = 0;
+  while (line < pos.line && i < text.length) {{
+    if (text.charCodeAt(i) === 10) line++;
+    i++;
+  }}
+  return Math.min(text.length, i + pos.character);
+}}
+function applyChanges(uri, changes) {{
+  let text = docs.get(uri) ?? "";
+  for (const ch of changes) {{
+    if (!ch.range) {{ text = ch.text; continue; }}
+    const start = utf16Offset(text, ch.range.start);
+    const end = utf16Offset(text, ch.range.end);
+    text = text.slice(0, start) + ch.text + text.slice(end);
+  }}
+  docs.set(uri, text);
+  return text;
+}}
+let buf = Buffer.alloc(0);
+process.stdin.on("data", (chunk) => {{
+  buf = Buffer.concat([buf, chunk]);
+  for (;;) {{
+    const sep = buf.indexOf("\r\n\r\n");
+    if (sep < 0) return;
+    const hdr = buf.slice(0, sep).toString("ascii");
+    const m = /Content-Length:\s*(\d+)/i.exec(hdr);
+    if (!m) {{ buf = buf.slice(sep + 4); continue; }}
+    const len = Number(m[1]);
+    if (buf.length < sep + 4 + len) return;
+    const msg = JSON.parse(buf.slice(sep + 4, sep + 4 + len).toString("utf8"));
+    buf = buf.slice(sep + 4 + len);
+    if (msg.method === "initialize") {{
+      send({{ jsonrpc: "2.0", id: msg.id, result: {{ capabilities: {{
+        textDocumentSync: {{ openClose: true, change: 2, save: {{ includeText: false }} }}
+      }} }} }});
+    }} else if (msg.method === "shutdown") {{
+      send({{ jsonrpc: "2.0", id: msg.id, result: null }});
+    }} else if (msg.method === "exit") {{
+      process.exit(0);
+    }} else if (msg.method === "textDocument/didOpen") {{
+      docs.set(msg.params.textDocument.uri, msg.params.textDocument.text);
+    }} else if (msg.method === "textDocument/didChange") {{
+      const text = applyChanges(msg.params.textDocument.uri, msg.params.contentChanges);
+      fs.appendFileSync(TRACE, JSON.stringify({{ m: "didChange", n: msg.params.contentChanges.length, text }}) + "\n");
+    }} else if (msg.method === "textDocument/didSave") {{
+      const text = docs.get(msg.params.textDocument.uri) ?? "";
+      fs.appendFileSync(TRACE, JSON.stringify({{ m: "didSave", hasText: msg.params.text !== undefined, text }}) + "\n");
+    }} else if (msg.id !== undefined) {{
+      send({{ jsonrpc: "2.0", id: msg.id, result: null }});
+    }}
+  }}
+}});
+"#
+    );
+    fs::write(&script_path, script).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&script_path, fs::Permissions::from_mode(0o755)).unwrap();
+        script_path.to_string_lossy().into_owned()
+    }
+    #[cfg(windows)]
+    {
+        let cmd_path = dir.join("fixture_lsp.cmd");
+        fs::write(
+            &cmd_path,
+            "@echo off\r\nnode \"%~dp0fixture_lsp.mjs\" %*\r\n",
+        )
+        .unwrap();
+        cmd_path.to_string_lossy().into_owned()
+    }
+}
+
+/// Locks in `#1404` GPUI `LspDocStream` contracts:
+/// 1. Multiple non-adjacent edits within the 150 ms debounce (including UTF-16 astral emoji)
+///    flush in ONE batched `textDocument/didChange` RPC and keep server text exact.
+/// 2. Typing trailing spaces + immediate save (`<150 ms`) with save-formatting enabled resets
+///    `pending_edits` to `FallbackDiff` so the LSP server receives the formatted text before
+///    `textDocument/didSave` (omitting `text` when `save.includeText` is false).
+#[gpui::test]
+fn lsp_doc_stream_incremental_batch_and_save_format_sync_contracts(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        sage_gpui::shell::register_keybindings(cx);
+    });
+    let base = sage_test_support::TestTempDir::new("sage-lsp-stream-contracts");
+    let rt = BackendRuntime::open_in(base.join("profile")).unwrap();
+    let ws = base.join("ws");
+    fs::create_dir_all(ws.join("src")).unwrap();
+    fs::write(
+        ws.join("src/sample.ts"),
+        "const emoji = \"🦀\";\nconst tail = 1;",
+    )
+    .unwrap();
+    let trace_path = base.join("lsp_trace.jsonl");
+    let fixture_exe = write_incremental_lsp_fixture(base.path(), &trace_path);
+
+    let cfg = BTreeMap::from([
+        ("workbench.startupEditor".into(), "none".into()),
+        ("editor.lsp.mode".into(), "auto".into()),
+        (
+            "files.trimTrailingWhitespace".into(),
+            serde_json::Value::Bool(true),
+        ),
+        (
+            "files.insertFinalNewline".into(),
+            serde_json::Value::Bool(true),
+        ),
+    ]);
+    rt.settings().set_editor_settings(&cfg).unwrap();
+    rt.lsp()
+        .set_server_override(sage_lsp::ServerId::Vtsls, Some(&fixture_exe), true)
+        .unwrap();
+
+    let project = rt.create_project(&ws).unwrap().project.unwrap();
+    let (pid, rid) = (project.id.clone(), project.roots[0].id.clone());
+    let st: Entity<WorkbenchState> = cx.new(|_| {
+        let mut s = WorkbenchState::new(rt.clone());
+        s.window_mode = Editor;
+        s.overlay = None;
+        s.show_startup_editor();
+        s
+    });
+    let shown = st.clone();
+    let (shell, vcx): (_, &mut VisualTestContext) =
+        cx.add_window_view(move |w, cx| WorkbenchView::new(shown, w, cx));
+    vcx.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(800.0)));
+    settle(vcx);
+
+    st.update(vcx, |s, cx| {
+        s.create_chat_in_project(&pid, cx);
+        s.open_file_tab(res(&rid, "src/sample.ts"), cx);
+    });
+    let ev: Entity<EditorView> = shell.read_with(vcx, |s, _| s.editor_view().clone());
+    wait_until(vcx, "file opened in incremental LSP", |v| {
+        v.debug_bounds("code-tab-editor-body").is_some()
+            && ev.read_with(v, |e, cx| e.active_editor_state(cx)).is_some()
+            && rt
+                .lsp()
+                .live_servers_sync()
+                .iter()
+                .any(|s| s.key.server_id == sage_lsp::ServerId::Vtsls && s.open_documents == 1)
+    });
+
+    // Contract 1: Two non-adjacent edits within 150 ms flush in 1 batched didChange RPC.
+    click(vcx, "code-tab-editor-body");
+    let ed = ev
+        .read_with(vcx, |e, cx| e.active_editor_state(cx))
+        .expect("active editor");
+    ed.update_in(vcx, |e, w, cx| {
+        let line0_end = "const emoji = \"🦀\";".len();
+        e.set_selected_range(line0_end..line0_end, cx);
+        e.replace(" /*a*/".to_owned(), w, cx);
+    });
+    ed.update_in(vcx, |e, w, cx| {
+        let line1_end = e.text().len();
+        e.set_selected_range(line1_end..line1_end, cx);
+        e.replace(" //b".to_owned(), w, cx);
+    });
+    wait_until(vcx, "batched didChange recorded", |_| {
+        fs::read_to_string(&trace_path).is_ok_and(|s| s.contains("\"didChange\""))
+    });
+    let batch_lines: Vec<serde_json::Value> = fs::read_to_string(&trace_path)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(
+        batch_lines.len(),
+        1,
+        "non-adjacent burst must send 1 batched didChange RPC, got {batch_lines:?}"
+    );
+    assert!(
+        batch_lines[0]["n"].as_u64().unwrap_or(0) >= 2,
+        "batched didChange must carry multiple incremental edits: {batch_lines:?}"
+    );
+    assert_eq!(
+        batch_lines[0]["text"].as_str(),
+        Some("const emoji = \"🦀\"; /*a*/\nconst tail = 1; //b")
+    );
+
+    // Contract 2: Typing trailing spaces + immediate save (<150 ms) with formatting enabled
+    // must sync the formatted document to LSP before didSave (no desync, omit didSave text).
+    fs::write(&trace_path, "").unwrap();
+    ed.update_in(vcx, |e, w, cx| {
+        let end = e.text().len();
+        e.set_selected_range(end..end, cx);
+        e.replace("   ".to_owned(), w, cx);
+    });
+    vcx.simulate_keystrokes("secondary-s");
+    wait_until(vcx, "didSave recorded after formatted save", |_| {
+        fs::read_to_string(&trace_path).is_ok_and(|s| s.contains("\"didSave\""))
+    });
+    let save_lines: Vec<serde_json::Value> = fs::read_to_string(&trace_path)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let did_save = save_lines
+        .iter()
+        .find(|v| v["m"] == "didSave")
+        .expect("didSave event");
+    assert_eq!(did_save["hasText"], serde_json::json!(false));
+    let expected_formatted = "const emoji = \"🦀\"; /*a*/\nconst tail = 1; //b\n";
+    assert_eq!(
+        did_save["text"].as_str(),
+        Some(expected_formatted),
+        "LSP server text must match formatted document after rapid typing + save"
+    );
+    assert_eq!(
+        fs::read_to_string(ws.join("src/sample.ts")).unwrap(),
+        expected_formatted
+    );
+    rt.lsp().shutdown_all_blocking();
 }

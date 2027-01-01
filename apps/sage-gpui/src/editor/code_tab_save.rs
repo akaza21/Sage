@@ -9,6 +9,7 @@ use gpui::{AppContext as _, Context, SharedString};
 use gpui_component::Rope;
 use sage_core::error::AppError;
 use sage_domain::editor::DocumentVersion;
+use sage_domain::resource::ResourceRef;
 use sage_editor::ABSENT_FINGERPRINT;
 
 use crate::runtime::EditorSaveOutcome;
@@ -106,6 +107,7 @@ impl CodeDocument {
     pub(super) fn apply_save_outcome(
         &mut self,
         outcome: Result<EditorSaveOutcome, String>,
+        saved_to: &ResourceRef,
         submitted: Arc<str>,
         saved_edit_seq: u64,
         reason: SaveReason,
@@ -125,7 +127,7 @@ impl CodeDocument {
                 );
             }
             Ok(EditorSaveOutcome::CompactReceipt(receipt)) => {
-                if receipt.resource != self.resource
+                if receipt.resource != *saved_to
                     || receipt.buffer_byte_len != submitted.len() as u64
                 {
                     self.read_again(cx);

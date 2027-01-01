@@ -79,17 +79,11 @@ pub(crate) fn spawn_reattach_active_terminals(inner: &Arc<MuxInner>) {
                 break;
             }
             match rx.await {
-                Ok(Ok(HostResponse::TerminalOp(TerminalOpResponse::Attached {
-                    latest_stream_seq,
-                    ..
-                }))) => {
-                    inner_c
-                        .terminal_seqs
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .entry(handle)
-                        .and_modify(|s| *s = (*s).max(latest_stream_seq))
-                        .or_insert(latest_stream_seq);
+                Ok(Ok(HostResponse::TerminalOp(TerminalOpResponse::Attached { .. }))) => {
+                    // Do NOT pre-bump `terminal_seqs[handle]` to `latest_stream_seq`: the host
+                    // sends `Attached` before spawning `forward_terminal_stream` to deliver missed
+                    // chunks `last_stream_seq+1..=latest_stream_seq`, so `session_inbound` must
+                    // advance `terminal_seqs` naturally as each replayed chunk arrives (`#1418`).
                 }
                 Ok(Err(HostRpcError::NotFound { .. })) => {
                     inner_c

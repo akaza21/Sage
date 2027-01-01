@@ -13,8 +13,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use sage_core::perf_trace::{
-    ActionKind, ActionOutcome, ActionTraceRecorder, HostLocality, MAX_SPANS_PER_ACTION, SpanRecord,
-    TRACE_REPORT_SCHEMA_VERSION, TraceReport, TraceStage, WireTraceSpan, current_thread_cpu_us,
+    ActionKind, ActionOutcome, ActionTraceRecorder, HostLocality, MAX_IN_FLIGHT_ACTIONS,
+    MAX_SPANS_PER_ACTION, SpanRecord, TRACE_REPORT_SCHEMA_VERSION, ThreadCpuMark, TraceReport,
+    TraceStage, WireTraceSpan, current_thread_cpu_us,
 };
 
 #[test]
@@ -91,6 +92,77 @@ fn disabled_gate_and_bounded_lifecycle_guards_hold() {
     assert_eq!(missing_frame.outcome, ActionOutcome::MissingFrame);
     assert_eq!(missing_frame.spans.len(), MAX_SPANS_PER_ACTION);
     assert_eq!(missing_frame.dropped_spans, 5);
+}
+
+#[test]
+fn in_flight_order_stays_bounded_and_cross_thread_cpu_is_omitted() {
+    let rec = Arc::new(ActionTraceRecorder::new(64));
+
+    // Anchor one oldest action while completing > MAX_IN_FLIGHT_ACTIONS * 4 newer actions
+    // out-of-order so VecDeque compaction is exercised (prevents unbounded in_flight_order leak).
+    let anchor = rec
+        .begin_action(ActionKind::StartupBoot, HostLocality::Local)
+        .expect("anchor");
+    let mut peak_order_len = 0usize;
+    for _ in 0..(MAX_IN_FLIGHT_ACTIONS * 4) {
+        let id = rec
+            .begin_action(ActionKind::ChatSwitch, HostLocality::Local)
+            .expect("action");
+        assert!(rec.complete_at_first_frame(id));
+        peak_order_len = peak_order_len.max(rec.in_flight_order_len());
+    }
+    assert!(
+        peak_order_len <= MAX_IN_FLIGHT_ACTIONS * 2,
+        "in_flight_order leaked beyond compaction cap: peak={peak_order_len}"
+    );
+    assert!(rec.complete_at_first_frame(anchor));
+    assert_eq!(rec.in_flight_count(), 0);
+    assert_eq!(rec.in_flight_order_len(), 0);
+
+    // Same-thread span attributes CPU time on Unix/Windows; cross-thread migration omits cpu_us.
+    let aid = rec
+        .begin_action(ActionKind::SyntheticTurn, HostLocality::Remote)
+        .expect("action");
+    let same_thread_span = rec.enter_stage(aid, TraceStage::Input);
+    same_thread_span.finish(64, 0);
+
+    let cross_span = rec.enter_stage(aid, TraceStage::HostWorker);
+    let mark = ThreadCpuMark::now();
+    let cross_elapsed = std::thread::spawn(move || {
+        cross_span.finish(128, 256);
+        mark.and_then(ThreadCpuMark::elapsed_us)
+    })
+    .join()
+    .expect("worker thread");
+    assert_eq!(
+        cross_elapsed, None,
+        "cross-thread ThreadCpuMark must return None"
+    );
+    assert!(rec.complete_at_first_frame(aid));
+
+    let report = rec.snapshot_report();
+    let rec_action = report
+        .actions
+        .iter()
+        .find(|a| a.action_id == aid)
+        .expect("synthetic turn action");
+    let input_span = rec_action
+        .spans
+        .iter()
+        .find(|s| s.stage == TraceStage::Input)
+        .expect("input span");
+    let worker_span = rec_action
+        .spans
+        .iter()
+        .find(|s| s.stage == TraceStage::HostWorker)
+        .expect("host worker span");
+    #[cfg(any(unix, windows))]
+    assert!(input_span.cpu_us.is_some());
+    assert_eq!(
+        worker_span.cpu_us, None,
+        "migrated span must omit cross-thread cpu_us"
+    );
+    assert_eq!(worker_span.wire_bytes, 256);
 }
 
 #[test]

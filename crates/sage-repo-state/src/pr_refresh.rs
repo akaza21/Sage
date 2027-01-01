@@ -27,7 +27,7 @@ use crate::{
 type RepoIdentityGroup = (String, String, String, u64);
 
 /// Synchronizes observed `GhConfig` account identities for `hosts`, purging
-/// cached PR/branch/forge state for any host whose account switched.
+/// cached PR/branch/forge state (both RAM and SQLite) for any host whose account switched.
 pub(crate) fn sync_identities_for_hosts(
     inner: &Arc<Inner>,
     hosts: &[String],
@@ -44,22 +44,44 @@ pub(crate) fn sync_identities_for_hosts(
         let mut state = inner.prs.lock();
         for (host, &identity) in &identities {
             if state.ensure_host_identity(host, identity) {
-                switched.push(host.clone());
+                switched.push((host.clone(), identity));
             }
         }
     }
-    for host in &switched {
-        inner.forge.clear_host(host);
-    }
     if !switched.is_empty() {
+        if let Some(settings) = inner.settings.as_ref() {
+            let _gate = sage_core::sync::lock(&inner.prs.persist_gate);
+            for (host, identity) in &switched {
+                let _ = settings.clear_pull_request_metadata_for_host(host);
+                let _ = settings.set_pull_request_host_identity(host, *identity);
+            }
+        }
+        for (host, _) in &switched {
+            inner.forge.clear_host(host);
+        }
         inner.emit(RepoStateEvent::PullRequestsChanged);
     }
     identities
 }
 
-/// Synchronizes every host currently tracked in the registry (e.g. after `set_gh_config`).
+/// Synchronizes every host currently tracked in memory or persisted in SQLite
+/// (e.g. after `set_gh_config`).
 pub(crate) fn sync_all_identities(inner: &Arc<Inner>) {
-    let hosts = inner.prs.lock().tracked_hosts();
+    let mut hosts = inner.prs.lock().tracked_hosts();
+    if let Some(settings) = inner.settings.as_ref()
+        && let Ok(persisted) = settings.pull_request_host_identities()
+        && !persisted.is_empty()
+    {
+        let mut state = inner.prs.lock();
+        for (host, stored_id) in persisted {
+            if state.dedup.current_identity(&host).is_none() {
+                let _ = state.dedup.sync_host_identity(&host, stored_id);
+            }
+            if !hosts.contains(&host) {
+                hosts.push(host);
+            }
+        }
+    }
     if !hosts.is_empty() {
         let _ = sync_identities_for_hosts(inner, &hosts);
     }

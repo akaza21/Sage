@@ -31,6 +31,17 @@ impl LocalHostEngine {
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok(ArtifactOpResponse::List { items_json })
             }
+            ArtifactOpRequest::ListDigests {
+                project_id,
+                chat_id,
+            } => {
+                let digests = self
+                    .list_chat_artifact_content_digests(&project_id, &chat_id)
+                    .map_err(map_app_error)?
+                    .into_iter()
+                    .collect();
+                Ok(ArtifactOpResponse::Digests { digests })
+            }
             ArtifactOpRequest::Search { query, limit } => {
                 let items = self
                     .search_artifacts(&query, limit)

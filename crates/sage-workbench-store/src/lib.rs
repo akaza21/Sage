@@ -125,7 +125,8 @@ pub use project_registry::{
     MAX_BOOTSTRAP_RAIL_ARCHIVED, ProjectRegistryStore, active_project_id, folder_name, root_records,
 };
 pub use sage_images::{
-    encode_bgra_png, encode_bgra_snapshot_jpeg, encode_bgra_thumbnail_png, encode_image_thumbnail,
+    ImageHeaderInfo, encode_bgra_png, encode_bgra_snapshot_jpeg, encode_bgra_thumbnail_png,
+    encode_image_thumbnail, probe_image_header, probe_media_prefix,
 };
 pub use settings_store::agent_panel_preferences::{AgentPanelPreferences, SubagentOpenTarget};
 pub use settings_store::agent_rail_view::{AgentRailOrdering, AgentRailOrganize, AgentRailView};

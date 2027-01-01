@@ -158,12 +158,6 @@ impl DiffSurface {
         self.sync_list_len();
     }
 
-    pub(crate) fn follow_comment(&mut self, old: Option<FileDiff>, new: Option<&FileDiff>) {
-        if let Some(comment) = &mut self.comment {
-            comment.follow(old, new);
-        }
-    }
-
     pub(crate) fn follow_comment_patch(
         &mut self,
         old: Option<std::sync::Arc<super::diff_patch::PreparedPatch>>,

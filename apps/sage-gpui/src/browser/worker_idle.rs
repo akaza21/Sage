@@ -45,7 +45,7 @@ pub(super) fn wait_for_next_work<'a>(
     last_audio_poll: Instant,
 ) -> MutexGuard<'a, Slot> {
     let mut s = lock(&shared.0);
-    if ctx.frozen || ctx.is_sandbox {
+    if ctx.frozen || ctx.frame_gate.is_frozen() || ctx.is_sandbox {
         while s.is_idle() {
             s = shared.1.wait(s).unwrap_or_else(|e| e.into_inner());
         }

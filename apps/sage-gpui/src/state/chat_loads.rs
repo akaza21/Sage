@@ -317,7 +317,10 @@ impl WorkbenchState {
                             prev.flatten(),
                             cached_oldest,
                         );
-                        sql_span.finish(0, 0);
+                        let logical_bytes = trace_action_id
+                            .and_then(|_| loaded.as_ref().ok())
+                            .map_or(0, |(m, _)| measured_page_logical_bytes(m));
+                        sql_span.finish(logical_bytes, 0);
                         loaded
                     })
                     .await
@@ -356,6 +359,8 @@ impl WorkbenchState {
                             trace_action_id,
                             sage_core::perf_trace::TraceStage::UiApply,
                         );
+                        let apply_bytes =
+                            trace_action_id.map_or(0, |_| measured_page_logical_bytes(&measured));
                         match in_oldest_turn {
                             Ok(work) => {
                                 if s.keep_earlier_edits(&cid, &measured.page, work, cx) {
@@ -381,14 +386,15 @@ impl WorkbenchState {
                         if shows_send {
                             s.drain_queued_prompt_if_idle(&cid, cx);
                         }
-                        apply_span.finish(0, 0);
+                        apply_span.finish(apply_bytes, 0);
                         if let Some(aid) = trace_guard.take() {
                             if s.async_refresh.pending_perf_frame_actions.len() < 128 {
                                 s.async_refresh.pending_perf_frame_actions.push(aid);
+                                cx.notify();
                             } else {
                                 sage_core::perf_trace::complete_action(
                                     Some(aid),
-                                    sage_core::perf_trace::ActionOutcome::Completed,
+                                    sage_core::perf_trace::ActionOutcome::MissingFrame,
                                 );
                             }
                         }
@@ -403,5 +409,14 @@ impl WorkbenchState {
             });
         })
         .detach();
+    }
+}
+
+fn measured_page_logical_bytes(measured: &MeasuredChatPage) -> u64 {
+    let cached: u64 = measured.sizes.turn_bytes.iter().map(|&b| b as u64).sum();
+    if cached > 0 {
+        cached
+    } else {
+        sage_core::encoded_len::encoded_len(&measured.page).unwrap_or(0) as u64
     }
 }

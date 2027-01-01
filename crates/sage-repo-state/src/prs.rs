@@ -100,6 +100,7 @@ pub(crate) struct PrState {
 
 pub(crate) struct PrRegistry {
     state: Mutex<PrState>,
+    pub(crate) persist_gate: Mutex<()>,
     pub(crate) gh_slots: Semaphore,
     pub(crate) focused: AtomicBool,
 }
@@ -108,6 +109,7 @@ impl Default for PrRegistry {
     fn default() -> Self {
         Self {
             state: Mutex::default(),
+            persist_gate: Mutex::default(),
             gh_slots: Semaphore::new(MAX_GH_PROCESSES),
             focused: AtomicBool::new(true),
         }

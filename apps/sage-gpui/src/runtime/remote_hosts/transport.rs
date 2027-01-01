@@ -46,6 +46,7 @@ pub struct HostTestOutcome {
 pub(crate) struct ActiveRemoteSession {
     pub(crate) instance_id: HostInstanceId,
     pub(crate) generation: u64,
+    pub(crate) connect_started_at: Instant,
     pub(crate) session: Arc<RemoteHostSession>,
     pub(crate) socks_proxy: tokio::sync::Mutex<Option<Arc<LocalSocks5Proxy>>>,
     pub(crate) dev_ports: RemoteDevPortsCache,
@@ -78,6 +79,7 @@ pub(crate) struct RemoteHostClientState {
     pub(crate) transient: Mutex<HashMap<String, HostConnectionState>>,
     pub(crate) connect_gate: Arc<SharedConnectGate<ConnectedRemoteHost>>,
     pub(crate) last_connect_timings: Mutex<HashMap<String, ConnectPhaseTimings>>,
+    pub(crate) session_changed: tokio::sync::Notify,
     pub(crate) next_session_gen: AtomicU64,
     pub(crate) root_paths_cache: Mutex<RemoteRootPathsCache>,
     pub(crate) repo_snapshots: Mutex<RemoteRepoSnapshotsCache>,
@@ -103,6 +105,7 @@ impl RemoteHostClientState {
             transient: Mutex::new(HashMap::new()),
             connect_gate: Arc::new(SharedConnectGate::new()),
             last_connect_timings: Mutex::new(HashMap::new()),
+            session_changed: tokio::sync::Notify::new(),
             next_session_gen: AtomicU64::new(1),
             root_paths_cache: Mutex::new(HashMap::new()),
             repo_snapshots: Mutex::new(HashMap::new()),
@@ -193,6 +196,21 @@ pub fn to_store_arch(arch: RemoteArch) -> RemoteHostArch {
     match arch {
         RemoteArch::X86_64 => RemoteHostArch::X86_64,
         RemoteArch::Aarch64 => RemoteHostArch::Aarch64,
+    }
+}
+
+pub(super) fn from_store_os(os: RemoteHostOsKind) -> RemoteOsKind {
+    match os {
+        RemoteHostOsKind::Linux => RemoteOsKind::Linux,
+        RemoteHostOsKind::MacOs => RemoteOsKind::MacOs,
+        RemoteHostOsKind::Windows => RemoteOsKind::Windows,
+    }
+}
+
+pub(super) fn from_store_arch(arch: RemoteHostArch) -> RemoteArch {
+    match arch {
+        RemoteHostArch::X86_64 => RemoteArch::X86_64,
+        RemoteHostArch::Aarch64 => RemoteArch::Aarch64,
     }
 }
 

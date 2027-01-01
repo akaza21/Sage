@@ -141,7 +141,7 @@ impl LocalHostEngine {
                         .staged_uploads
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner);
-                    match staged.take_staged(&staged_attachment_ids) {
+                    match staged.take_staged(client_id, &staged_attachment_ids) {
                         Ok(imgs) => imgs,
                         Err(err) => return Err(reservation.fail(err)),
                     }
@@ -191,7 +191,7 @@ impl LocalHostEngine {
                     .staged_uploads
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
-                    .take_staged(&staged_attachment_ids)?;
+                    .take_staged(client_id, &staged_attachment_ids)?;
                 let req = crate::acp_ops::SteerTurnRequest {
                     project_id,
                     chat_id,

@@ -1,8 +1,35 @@
+use std::thread::ThreadId;
 use std::time::Duration;
 
 #[inline]
 pub(super) fn duration_us(duration: Duration) -> u64 {
     u64::try_from(duration.as_micros()).unwrap_or(u64::MAX)
+}
+
+/// Captures a thread's CPU clock together with its `ThreadId` so spans crossing
+/// multi-threaded `.await` points omit CPU time instead of computing garbage deltas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ThreadCpuMark {
+    thread_id: ThreadId,
+    cpu_us: u64,
+}
+
+impl ThreadCpuMark {
+    #[inline]
+    pub fn now() -> Option<Self> {
+        Some(Self {
+            thread_id: std::thread::current().id(),
+            cpu_us: current_thread_cpu_us()?,
+        })
+    }
+
+    #[inline]
+    pub fn elapsed_us(self) -> Option<u64> {
+        if std::thread::current().id() != self.thread_id {
+            return None;
+        }
+        Some(current_thread_cpu_us()?.saturating_sub(self.cpu_us))
+    }
 }
 
 /// Returns the calling thread's accumulated CPU time in microseconds, or `None`

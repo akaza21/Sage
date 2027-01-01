@@ -239,7 +239,7 @@ impl TerminalSessionPort {
     }
 
     /// Writes up to `MAX_REMOTE_WRITE_BATCH_BYTES` in order, splitting on UTF-8
-    /// boundaries into `<= INPUT_BYTES` host PTY slices.
+    /// boundaries into `<= INPUT_BYTES` host PTY slices with bounded backpressure retry on `Busy`.
     pub async fn write_input_batch(
         &self,
         authority: &dyn TerminalAuthority,
@@ -250,9 +250,22 @@ impl TerminalSessionPort {
         if data.is_empty() || data.len() > MAX_REMOTE_WRITE_BATCH_BYTES {
             return Err(TerminalError::InvalidInput);
         }
+        const MAX_BUSY_RETRIES: u32 = 8;
         for chunk in split_input_chunks(data, INPUT_BYTES) {
-            self.with_session(authority, scope, handle, |s| s.process.write(chunk))
-                .await?;
+            let mut attempt = 0_u32;
+            loop {
+                match self
+                    .with_session(authority, scope, handle, |s| s.process.write(chunk))
+                    .await
+                {
+                    Ok(()) => break,
+                    Err(TerminalError::Busy) if attempt < MAX_BUSY_RETRIES => {
+                        attempt += 1;
+                        tokio::time::sleep(Duration::from_millis(5 * u64::from(attempt))).await;
+                    }
+                    Err(err) => return Err(err),
+                }
+            }
         }
         Ok(())
     }

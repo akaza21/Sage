@@ -4,10 +4,12 @@ use gpui::App;
 use sage_core::sync::lock;
 use sage_resource_monitor::{OwnerMemoryStat, OwnerRetentionClass};
 
-use super::super::card::{MAX_CACHE_BYTES, diagram_cache_bytes, inline_diagram_count};
+use super::super::card::{MAX_CACHE_BYTES, diagram_cache_bytes};
 use super::super::raster::queued_raster_buffer_bytes;
 use super::super::viewport_raster::parsed_svg_tree_bytes;
 use super::{MAX_VIEWPORT_POOL_ENTRIES, VIEWPORT_POOL};
+
+const PARSED_SVG_CAP_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RasterMemoryStats {
@@ -51,19 +53,17 @@ pub fn viewport_raster_memory_stat(cx: &App) -> OwnerMemoryStat {
     let stats = viewport_raster_memory_stats(cx);
     let live_bytes = stats
         .viewport_texture_bytes
-        .saturating_add(stats.inline_texture_bytes)
         .saturating_add(stats.parsed_tree_bytes)
         .saturating_add(stats.queued_buffer_bytes);
-    let subs = lock(&VIEWPORT_POOL).observed_workbenches.len();
     OwnerMemoryStat {
         owner_key: "mermaid.viewport_pool".to_owned(),
         class: OwnerRetentionClass::IntentionalWarmCache,
         live_bytes: live_bytes as u64,
-        live_count: stats.stage_entries.saturating_add(inline_diagram_count()),
-        cap_bytes: Some(MAX_CACHE_BYTES as u64),
+        live_count: stats.stage_entries,
+        cap_bytes: Some(MAX_CACHE_BYTES.saturating_add(PARSED_SVG_CAP_BYTES) as u64),
         cap_count: Some(MAX_VIEWPORT_POOL_ENTRIES),
         active_jobs: stats.active_jobs.saturating_add(stats.queued_replacements),
-        active_subscriptions: subs,
+        active_subscriptions: 0,
     }
 }
 

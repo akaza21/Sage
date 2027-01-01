@@ -82,7 +82,7 @@ impl BackendRuntime {
                 .inner
                 .engine
                 .list_chat_artifact_content_digests(project_id, chat_id),
-            HostId::Remote(_) => Ok(HashMap::new()),
+            remote => self.remote_list_chat_artifact_content_digests(remote, project_id, chat_id),
         }
     }
 
@@ -156,5 +156,43 @@ impl BackendRuntime {
                 .map_err(|e| AppError::InvalidRequest(e.to_string())),
             HostId::Remote(_) => Ok(true),
         }
+    }
+
+    /// Cancellable chat-page reader for background older-artifact discovery (`#1387`).
+    /// Drops in-flight remote `LoadChatPage` futures promptly when `cancel` fires.
+    pub fn load_chat_page_with_cursor_for_host_cancellable(
+        &self,
+        host_id: HostId,
+        project_id: &str,
+        chat_id: &str,
+        cursor: Option<sage_acp_store::TurnPageCursor>,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> AppResult<sage_acp_store::AcpChatPage> {
+        use std::sync::atomic::Ordering;
+        if cancel.load(Ordering::Acquire) {
+            return Err(AppError::TaskInterrupted("page scan cancelled".into()));
+        }
+        if host_id.is_local() {
+            return self
+                .inner
+                .engine
+                .load_chat_page_with_cursor(project_id, chat_id, cursor);
+        }
+        self.tokio_handle().block_on(async {
+            let rpc = self.load_chat_page_with_cursor_on_host(host_id, project_id, chat_id, cursor);
+            let wait_cancel = async {
+                loop {
+                    if cancel.load(Ordering::Acquire) {
+                        return;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+            };
+            tokio::select! {
+                biased;
+                () = wait_cancel => Err(AppError::TaskInterrupted("page scan cancelled".into())),
+                resp = rpc => resp,
+            }
+        })
     }
 }

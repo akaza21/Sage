@@ -133,7 +133,12 @@ pub(super) fn render_turn(
             .child(copy)
             .children(retry)
             .children(ctx.fork_button("fork-a"))
-            .children(message_time(ended_at, palette));
+            .children(message_time(
+                format!("age-a-{slot_tag}-{id}"),
+                ended_at,
+                &pane_ref.age_clock,
+                palette,
+            ));
         let answer = v_flex().w_full().gap(px(6.0)).child(answer);
         Some(answer.children(vm.terminal.then_some(buttons)))
     });

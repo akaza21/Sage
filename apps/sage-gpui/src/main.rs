@@ -120,7 +120,7 @@ fn main() {
             std::process::exit(1);
         }
     };
-    drop(open_span);
+    open_span.finish(0, 0);
     if let Some(open_path) = std::env::var_os("SAGE_OPEN_PROJECT") {
         let _ = runtime.create_project(std::path::Path::new(&open_path));
     }
@@ -156,22 +156,11 @@ fn main() {
                 (s.theme, s.dark_preset)
             };
             apply_sage_theme_preset(initial_theme, initial_preset, None, cx);
-            drop(state_span);
+            state_span.finish(0, 0);
 
             // Bridge live Tokio broadcast events into GPUI's foreground executor
             // BEFORE post-first-frame background discovery starts.
             let mut rx = runtime.subscribe_runtime_events();
-            let runtime_quit = runtime.clone();
-            cx.on_app_quit(move |_| {
-                let rt = runtime_quit.clone();
-                async move {
-                    rt.flush_durable_writers();
-                    rt.repo_state().shutdown_watches();
-                    rt.lsp().shutdown_all_blocking();
-                    rt.shutdown_background_workers();
-                }
-            })
-            .detach();
             let runtime_idle = runtime.clone();
             runtime.tokio_handle().spawn(async move {
                 let mut tick = tokio::time::interval(std::time::Duration::from_secs(15));
@@ -277,6 +266,10 @@ fn main() {
                             ActionOutcome::Completed,
                         );
                         POST_FIRST_FRAME.call_once(|| {
+                            post_frame_state.update(cx, |s, cx| {
+                                s.finish_deferred_startup(cx);
+                                s.start_auto_connect_saved_hosts(cx);
+                            });
                             post_frame_rt.spawn_deferred_startup_maintenance();
                             post_frame_rt.spawn_harness_discovery();
                             let last_run = post_frame_rt.clone();
@@ -284,8 +277,6 @@ fn main() {
                                 sage_acp_core::load_folders_beside_home();
                                 last_run.finish_interrupted_saves();
                             });
-                            post_frame_state
-                                .update(cx, |s, cx| s.start_auto_connect_saved_hosts(cx));
                         });
                     });
                     extract_window_hwnd(window)
@@ -298,6 +289,20 @@ fn main() {
             cx.on_app_quit(move |_| {
                 tray_quit.shutdown();
                 async {}
+            })
+            .detach();
+            // Register runtime teardown AFTER window/shell quit hooks and await all
+            // tracked QuitFlushGuard holders before closing remote hosts & SQLite (#1443).
+            let runtime_quit = runtime.clone();
+            cx.on_app_quit(move |_| {
+                let rt = runtime_quit.clone();
+                async move {
+                    let _ = rt.await_quit_flushes().await;
+                    rt.flush_durable_writers();
+                    rt.repo_state().shutdown_watches();
+                    rt.lsp().shutdown_all_blocking();
+                    rt.shutdown_background_workers();
+                }
             })
             .detach();
             let tray_state = state.clone();

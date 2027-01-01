@@ -141,7 +141,12 @@ impl UserBubble<'_> {
             .max_w_full()
             .flex_wrap()
             .justify_end()
-            .children(message_time(self.sent_at, palette))
+            .children(message_time(
+                format!("age-u-{}-{}", self.pane_ref.slot.tag(), self.item_id),
+                self.sent_at,
+                &self.pane_ref.age_clock,
+                palette,
+            ))
             .child(copy)
             .children(self.buttons);
         v_flex()

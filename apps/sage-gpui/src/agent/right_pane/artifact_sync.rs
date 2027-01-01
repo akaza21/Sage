@@ -18,9 +18,7 @@ use crate::ui::copy_and_toast;
 use super::AgentRightPane;
 use super::artifact_annotations::ArtifactAnnotationsState;
 use super::artifact_catalog::push_edited_file_artifacts;
-pub(crate) use super::artifact_catalog_cache::{
-    OlderArtifactScanArgs, load_db_artifact_summaries, scan_older_page_artifacts_streaming,
-};
+pub(crate) use super::artifact_catalog_cache::load_db_artifact_summaries;
 use super::artifact_comments::{sandbox_marks, sandbox_marks_key};
 use super::artifact_model::{
     ArtifactOrigin, suggest_artifact_path_for, workspace_file_has_preview,
@@ -102,7 +100,7 @@ impl AgentRightPane {
 
     pub(super) fn consume_pending_artifact_focus(
         &mut self,
-        artifacts: &[ChatArtifact],
+        artifacts: &[Arc<ChatArtifact>],
         cx: &mut Context<Self>,
     ) {
         let found = {

@@ -161,6 +161,7 @@ impl TurnWindow {
             cx.background_executor().timer(SETTLE_TIME).await;
             let _ = pane.update(cx, |pane, cx| {
                 pane.turn_window.settling = None;
+                pane.transcript_local_rev = pane.transcript_local_rev.wrapping_add(1);
                 cx.notify();
             });
         }));

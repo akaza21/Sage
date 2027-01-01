@@ -215,8 +215,13 @@ impl CodeDocument {
         self.save_task = Some(self.file_work(
             move |runtime, project_id, resource| {
                 let content = materialize_rope_snapshot(&captured);
-                let is_remote = runtime.host_for_project(&project_id).is_remote();
-                let range_edits = (is_remote && can_range)
+                let supports_range = match runtime.host_for_project(&project_id) {
+                    sage_host_protocol::id::HostId::Remote(iid) => runtime
+                        .remote_host_capabilities(iid)
+                        .is_some_and(|c| c.editor_range_save),
+                    sage_host_protocol::id::HostId::Local => false,
+                };
+                let range_edits = (supports_range && can_range)
                     .then(|| base_edits.build_submission(&saved_content_base, &content))
                     .flatten();
                 let submission = EditorSaveSubmission {
@@ -258,7 +263,7 @@ impl CodeDocument {
                 }
                 view.copy.exists = !is_saved;
                 let outcome = outcome.map_err(|err| err.public_message());
-                view.apply_save_outcome(outcome, submitted, saved_edit_seq, reason, cx);
+                view.apply_save_outcome(outcome, &saved_to, submitted, saved_edit_seq, reason, cx);
                 if is_saved && same_resource {
                     view.last_disk_stat = stat;
                 }

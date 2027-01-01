@@ -109,7 +109,7 @@ fn small_button(id: impl Into<SharedString>, label: impl Into<SharedString>) -> 
 
 pub(super) fn render_artifact_explorer(
     pane: &mut AgentRightPane,
-    artifacts: &[ChatArtifact],
+    artifacts: &[std::sync::Arc<ChatArtifact>],
     has_previewable: bool,
     p: &SagePalette,
     cx: &mut Context<AgentRightPane>,

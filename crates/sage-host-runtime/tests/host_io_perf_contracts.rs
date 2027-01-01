@@ -237,6 +237,7 @@ fn targeted_threads_cross_project_batch_and_on_demand_outcome() {
             ]),
             cursor: None,
             limit: None,
+            archived: None,
         },
     ))
     .expect("ListThreads targeted");
@@ -253,6 +254,7 @@ fn targeted_threads_cross_project_batch_and_on_demand_outcome() {
             only: None,
             cursor: None,
             limit: Some(2),
+            archived: None,
         },
     ))
     .expect("ListThreads page 1");
@@ -267,6 +269,7 @@ fn targeted_threads_cross_project_batch_and_on_demand_outcome() {
             only: None,
             cursor: first.next_cursor,
             limit: Some(2),
+            archived: None,
         },
     ))
     .expect("ListThreads page 2");
@@ -862,4 +865,312 @@ fn conditional_open_search_cancel_range_preview_and_unsaved_coalesce() {
         pr_resp,
         HostResponse::GitOp(GitOpResponse::Value { .. })
     ));
+}
+
+/// Locks in Wave 4C regressions:
+/// 1. `#1401`: 2x in-flight pipelined >8 MiB open where final EOF chunk runs BEFORE/concurrently
+///    with penultimate chunk never hits `NotFound` and cleans up spill files once all bytes are read.
+/// 2. `#1399`: Oversized >8 MiB save with save-formatting (`content_transformed == true`) NEVER
+///    returns `EditorSaveReceipt`; it stages `EditorOpenTransferReady` matching disk byte-for-byte.
+/// 3. `#1432`: Unwatched remote host (`git_watch_generation == None`) never serves stale cached
+///    `GitOpRequest::Status { refresh: false }` after an external disk edit.
+/// 4. `#1406`: Wire `WorkspaceOpRequest::Browse { force_refresh: true }` reflects new disk entries.
+#[test]
+fn pipelined_open_race_oversized_transformed_save_and_unwatched_git_contracts() {
+    let host = TestHost::new("wave4c-io");
+    let big_res = host.resource("big_fmt.txt");
+    let raw_big = format!("{}tail   ", "alpha_beta_gamma   \n".repeat(520_000)); // ~10.4 MiB raw, ~8.8 MiB trimmed > 7 MiB
+    assert!(exceeds_single_editor_frame(&raw_big));
+    fs::write(host.ws_dir.0.join("big_fmt.txt"), &raw_big).expect("seed >8 MiB file");
+
+    // 1. #1401: Pipelined >8 MiB open reading EOF chunk BEFORE & concurrently with earlier chunks.
+    let begin = run_async(host.backend.call(
+        "c-pipe",
+        HostRequest::WorkspaceOp(WorkspaceOpRequest::EditorOpenTransferBegin {
+            project_id: host.project_id.clone(),
+            resource: big_res.clone(),
+            known_version: None,
+        }),
+    ))
+    .expect("begin pipelined open");
+    let HostResponse::WorkspaceOp(WorkspaceOpResponse::EditorOpenTransferReady {
+        transfer_id,
+        meta,
+        total_bytes,
+        sha256,
+        max_chunk_bytes,
+    }) = begin
+    else {
+        panic!("expected EditorOpenTransferReady");
+    };
+    let step = max_chunk_bytes as u64;
+    let mut offsets: Vec<(u64, u32)> = Vec::new();
+    let mut off = 0u64;
+    while off < total_bytes {
+        let len = (total_bytes - off).min(step) as u32;
+        offsets.push((off, len));
+        off += len as u64;
+    }
+    assert!(offsets.len() >= 3, "need >=3 chunks to test EOF-first race");
+    let (eof_off, eof_len) = offsets.pop().unwrap();
+    let (penult_off, penult_len) = offsets.pop().unwrap();
+
+    // Send final EOF chunk FIRST, then concurrently verify penultimate + earlier chunks still work.
+    let eof_resp = run_async(host.backend.call(
+        "c-pipe",
+        HostRequest::WorkspaceOp(WorkspaceOpRequest::EditorOpenTransferChunk {
+            transfer_id: transfer_id.clone(),
+            offset: eof_off,
+            max_bytes: eof_len,
+        }),
+    ))
+    .expect("EOF chunk first must succeed");
+    assert!(matches!(
+        eof_resp,
+        HostResponse::WorkspaceOp(WorkspaceOpResponse::EditorTransferChunk { eof: true, .. })
+    ));
+    assert_eq!(
+        host.engine.active_editor_transfer_count(),
+        1,
+        "transfer must stay alive until earlier unread ranges complete"
+    );
+
+    let mut assembled = vec![0u8; total_bytes as usize];
+    if let HostResponse::WorkspaceOp(WorkspaceOpResponse::EditorTransferChunk {
+        offset,
+        bytes,
+        ..
+    }) = eof_resp
+    {
+        assembled[offset as usize..offset as usize + bytes.len()].copy_from_slice(&bytes);
+    }
+    offsets.push((penult_off, penult_len));
+    let remaining_chunks = run_async(async {
+        let mut out = Vec::new();
+        for pair in offsets.chunks(2) {
+            if pair.len() == 2 {
+                let (a, b) = tokio::join!(
+                    host.backend.call(
+                        "c-pipe",
+                        HostRequest::WorkspaceOp(WorkspaceOpRequest::EditorOpenTransferChunk {
+                            transfer_id: transfer_id.clone(),
+                            offset: pair[0].0,
+                            max_bytes: pair[0].1,
+                        }),
+                    ),
+                    host.backend.call(
+                        "c-pipe",
+                        HostRequest::WorkspaceOp(WorkspaceOpRequest::EditorOpenTransferChunk {
+                            transfer_id: transfer_id.clone(),
+                            offset: pair[1].0,
+                            max_bytes: pair[1].1,
+                        }),
+                    ),
+                );
+                out.push(a.expect("pipelined chunk A"));
+                out.push(b.expect("pipelined chunk B"));
+            } else {
+                let a = host
+                    .backend
+                    .call(
+                        "c-pipe",
+                        HostRequest::WorkspaceOp(WorkspaceOpRequest::EditorOpenTransferChunk {
+                            transfer_id: transfer_id.clone(),
+                            offset: pair[0].0,
+                            max_bytes: pair[0].1,
+                        }),
+                    )
+                    .await
+                    .expect("pipelined tail chunk");
+                out.push(a);
+            }
+        }
+        out
+    });
+    for resp in remaining_chunks {
+        let HostResponse::WorkspaceOp(WorkspaceOpResponse::EditorTransferChunk {
+            offset,
+            bytes,
+            ..
+        }) = resp
+        else {
+            panic!("expected EditorTransferChunk");
+        };
+        assembled[offset as usize..offset as usize + bytes.len()].copy_from_slice(&bytes);
+    }
+    assert_eq!(content_fingerprint(&assembled), sha256);
+    assert_eq!(assembled.as_slice(), raw_big.as_bytes());
+    assert_eq!(
+        host.engine.active_editor_transfer_count(),
+        0,
+        "transfer must clean up once all ranges are read"
+    );
+
+    // 2. #1399: Oversized transformed save MUST return EditorOpenTransferReady (never EditorSaveReceipt).
+    let fmt_settings = std::collections::BTreeMap::from([
+        (
+            "files.trimTrailingWhitespace".into(),
+            serde_json::Value::Bool(true),
+        ),
+        (
+            "files.insertFinalNewline".into(),
+            serde_json::Value::Bool(true),
+        ),
+    ]);
+    host.engine
+        .settings()
+        .set_editor_settings(&fmt_settings)
+        .expect("enable save formatting");
+
+    let save_begin = run_async(host.backend.call(
+        "c-fmt",
+        HostRequest::WorkspaceOp(WorkspaceOpRequest::EditorSaveTransferBegin {
+            project_id: host.project_id.clone(),
+            resource: big_res.clone(),
+            base: meta.disk.clone(),
+            line_ending: "lf".into(),
+            encoding: TextEncoding::Utf8,
+            revision: 1,
+            as_typed: false,
+            mode: EditorSaveTransferMode::Save,
+            total_bytes: raw_big.len() as u64,
+            sha256: content_fingerprint(raw_big.as_bytes()),
+        }),
+    ))
+    .expect("begin oversized formatted save");
+    let HostResponse::WorkspaceOp(WorkspaceOpResponse::EditorSaveTransferAccepted {
+        transfer_id: save_id,
+        max_chunk_bytes: save_step,
+    }) = save_begin
+    else {
+        panic!("expected EditorSaveTransferAccepted");
+    };
+    let step_usize = (save_step as usize).min(MAX_EDITOR_TRANSFER_CHUNK_RAW_BYTES as usize);
+    for (idx, chunk) in raw_big.as_bytes().chunks(step_usize).enumerate() {
+        run_async(host.backend.call(
+            "c-fmt",
+            HostRequest::WorkspaceOp(WorkspaceOpRequest::EditorSaveTransferChunk {
+                transfer_id: save_id.clone(),
+                offset: (idx * step_usize) as u64,
+                bytes: chunk.to_vec(),
+            }),
+        ))
+        .expect("upload formatted save chunk");
+    }
+    let commit = run_async(host.backend.call(
+        "c-fmt",
+        HostRequest::WorkspaceOp(WorkspaceOpRequest::EditorSaveTransferCommit {
+            transfer_id: save_id,
+            compact_receipt: true,
+        }),
+    ))
+    .expect("commit oversized formatted save");
+    let HostResponse::WorkspaceOp(WorkspaceOpResponse::EditorOpenTransferReady {
+        transfer_id: dl_id,
+        total_bytes: dl_total,
+        sha256: dl_sha,
+        max_chunk_bytes: dl_step,
+        ..
+    }) = commit
+    else {
+        panic!("oversized transformed save must return EditorOpenTransferReady");
+    };
+    let mut formatted_dl = Vec::with_capacity(dl_total as usize);
+    let mut dl_off = 0u64;
+    while dl_off < dl_total {
+        let resp = run_async(host.backend.call(
+            "c-fmt",
+            HostRequest::WorkspaceOp(WorkspaceOpRequest::EditorOpenTransferChunk {
+                transfer_id: dl_id.clone(),
+                offset: dl_off,
+                max_bytes: dl_step,
+            }),
+        ))
+        .expect("download transformed save chunk");
+        let HostResponse::WorkspaceOp(WorkspaceOpResponse::EditorTransferChunk {
+            bytes, eof, ..
+        }) = resp
+        else {
+            panic!("expected EditorTransferChunk");
+        };
+        dl_off += bytes.len() as u64;
+        formatted_dl.extend_from_slice(&bytes);
+        if eof {
+            break;
+        }
+    }
+    let on_disk = fs::read(host.ws_dir.0.join("big_fmt.txt")).expect("read formatted disk file");
+    assert_eq!(content_fingerprint(&formatted_dl), dl_sha);
+    assert_eq!(formatted_dl, on_disk);
+    assert!(formatted_dl.ends_with(b"tail\n"));
+    assert_eq!(host.engine.active_editor_transfer_count(), 0);
+
+    // 3. #1432: Unwatched host (git_watch_generation == None) must NOT serve stale Git status.
+    let run_git = |args: &[&str]| {
+        assert!(
+            std::process::Command::new("git")
+                .current_dir(&host.ws_dir.0)
+                .args(args)
+                .status()
+                .expect("run git")
+                .success()
+        );
+    };
+    fs::write(host.ws_dir.0.join("tracked.txt"), "v1\n").expect("seed tracked");
+    run_git(&["init", "-b", "main"]);
+    run_git(&["config", "user.name", "Sage"]);
+    run_git(&["config", "user.email", "test@sage.local"]);
+    run_git(&["add", "tracked.txt"]);
+    run_git(&["commit", "-m", "init"]);
+    assert!(
+        host.engine
+            .repo_state()
+            .git_watch_generation(&host.project_id)
+            .is_none()
+    );
+    let _seed_status = run_async(host.backend.call(
+        "c-git",
+        HostRequest::GitOp(GitOpRequest::Status {
+            project_id: host.project_id.clone(),
+            refresh: false,
+        }),
+    ))
+    .expect("initial status");
+    fs::write(host.ws_dir.0.join("tracked.txt"), "v2 modified\n").expect("modify tracked");
+    let fresh_status = run_async(host.backend.call(
+        "c-git",
+        HostRequest::GitOp(GitOpRequest::Status {
+            project_id: host.project_id.clone(),
+            refresh: false,
+        }),
+    ))
+    .expect("fresh unwatched status");
+    let HostResponse::GitOp(GitOpResponse::Status(status)) = fresh_status else {
+        panic!("expected GitOpResponse::Status");
+    };
+    assert!(
+        status
+            .roots
+            .iter()
+            .flat_map(|r| &r.changes)
+            .any(|c| c.resource.relative_path == "tracked.txt"),
+        "unwatched remote host must not serve stale cached Git status"
+    );
+
+    // 4. #1406: Remote Browse with force_refresh: true returns newly created file immediately.
+    fs::write(host.ws_dir.0.join("brand_new.txt"), "hi\n").expect("create brand_new");
+    let browse = run_async(host.backend.call(
+        "c-git",
+        HostRequest::WorkspaceOp(WorkspaceOpRequest::Browse {
+            project_id: host.project_id.clone(),
+            root_id: host.root_id.clone(),
+            relative_path: String::new(),
+            force_refresh: true,
+        }),
+    ))
+    .expect("Browse force_refresh");
+    let HostResponse::WorkspaceOp(WorkspaceOpResponse::Browse(listing)) = browse else {
+        panic!("expected Browse listing");
+    };
+    assert!(listing.entries.iter().any(|e| e.name == "brand_new.txt"));
 }

@@ -50,6 +50,7 @@ pub(crate) struct ArtifactCardCatalogCache {
     entries: SavedArtifacts,
     loading: Option<(CatalogKey, Task<()>)>,
     cards: RefCell<ArtifactCardCache>,
+    pub(super) revision: u64,
 }
 
 /// Zero-body metadata-only artifact card loader (`#1386`, 0 `read_artifact_with_versions` calls).
@@ -62,11 +63,28 @@ fn load_saved_artifacts(
     let saved = runtime
         .list_chat_artifacts_for_host(host_id, project_id, chat_id)
         .ok()?;
+    let has_html = saved
+        .iter()
+        .any(|artifact| normalize_artifact_kind(artifact.kind.as_str()) == "HTML");
+    let digests = if has_html {
+        runtime
+            .list_chat_artifact_content_digests_for_host(host_id, project_id, chat_id)
+            .unwrap_or_default()
+    } else {
+        HashMap::new()
+    };
     let saved = saved.into_iter().map(|artifact| {
         let kind = normalize_artifact_kind(artifact.kind.as_str());
         let language = artifact.language.filter(|it| !it.trim().is_empty());
+        let html_content_hash = (kind == "HTML")
+            .then(|| {
+                digests
+                    .get(&artifact.id)
+                    .and_then(|sha| crate::agent::artifact_surface::hash_artifact_sha256_hex(sha))
+            })
+            .flatten();
         let meta = ArtifactCardMeta {
-            html_content_hash: None,
+            html_content_hash,
             preview: None,
             id: artifact.id,
             title: artifact.title,
@@ -121,11 +139,13 @@ impl ChatPane {
                 .iter()
                 .map(|a| (a.id.clone(), ArtifactCardMeta::from_chat_artifact(a)))
                 .collect();
+            let next_rev = cache.revision.wrapping_add(1);
             *cache = ArtifactCardCatalogCache {
                 key: Some(key),
                 entries,
                 loading: None,
                 cards: RefCell::default(),
+                revision: next_rev,
             };
             return;
         }
@@ -144,6 +164,8 @@ impl ChatPane {
                     pane.artifact_card_cache.entries = entries;
                     pane.artifact_card_cache.key = Some(loaded);
                     pane.artifact_card_cache.cards.get_mut().clear();
+                    pane.artifact_card_cache.revision =
+                        pane.artifact_card_cache.revision.wrapping_add(1);
                     cx.notify();
                 }
             });

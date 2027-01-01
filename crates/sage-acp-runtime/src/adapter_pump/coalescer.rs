@@ -6,7 +6,14 @@ use sage_acp_protocol::{
 };
 use sage_core::limits::LIMITS;
 
+mod child;
 mod split;
+
+pub(crate) use child::prepare_child_replacement;
+use child::{
+    CommittedChildSummary, committed_child_delta, matches_committed_child,
+    record_committed_children, replaceable_child_index,
+};
 
 use super::{
     error::AdapterPumpError, events::DurableAdapterEvent,
@@ -48,7 +55,9 @@ fn event_chat_visible(event: &DurableAdapterEvent) -> bool {
     match event {
         DurableAdapterEvent::Item { scope, .. }
         | DurableAdapterEvent::UsageSnapshot { scope, .. }
-        | DurableAdapterEvent::ChildThreadItem { scope, .. } => {
+        | DurableAdapterEvent::ChildThreadItem { scope, .. }
+        | DurableAdapterEvent::ChildLiveItem { scope, .. }
+        | DurableAdapterEvent::ChildTurnStatus { scope, .. } => {
             sage_acp_core::visibility::is_chat_visible(scope.owner.chat_id.as_str())
         }
         DurableAdapterEvent::Session { scope, .. } => {
@@ -93,6 +102,7 @@ pub(super) struct PendingIngress {
     pending_delta_bytes: usize,
     actual_bytes: usize,
     committed_items: HashMap<String, CommittedItemSummary>,
+    committed_child_items: HashMap<(String, String, String), CommittedChildSummary>,
 }
 
 impl PendingIngress {
@@ -156,6 +166,9 @@ impl PendingIngress {
         for mut fact in facts {
             if let Some(index) = self.replaceable_index(&fact.event) {
                 let old = &mut self.facts[index];
+                if !prepare_child_replacement(&mut old.event, &mut fact.event) {
+                    continue;
+                }
                 if same_item_state(old, &fact) {
                     continue;
                 }
@@ -191,7 +204,20 @@ impl PendingIngress {
     }
 
     pub(super) fn take(&mut self) -> Result<(Vec<DurableAdapterEvent>, usize), AdapterPumpError> {
-        split::take_bounded_chunk(self)
+        let has_child = self
+            .facts
+            .iter()
+            .any(|fact| matches!(fact.event, DurableAdapterEvent::ChildLiveItem { .. }));
+        let child_bytes: Vec<usize> = if has_child {
+            self.facts.iter().map(|fact| fact.payload_bytes).collect()
+        } else {
+            Vec::new()
+        };
+        let (events, actual_bytes) = split::take_bounded_chunk(self)?;
+        if has_child {
+            record_committed_children(&mut self.committed_child_items, &events, &child_bytes);
+        }
+        Ok((events, actual_bytes))
     }
 
     pub(super) fn clear(&mut self) {
@@ -199,6 +225,9 @@ impl PendingIngress {
     }
 
     fn matches_committed_item(&self, fact: &mut NormalizedFact) -> Result<bool, AdapterPumpError> {
+        if matches_committed_child(&self.committed_child_items, &fact.event) {
+            return Ok(true);
+        }
         let DurableAdapterEvent::Item {
             external_item_id,
             lifecycle,
@@ -234,6 +263,11 @@ impl PendingIngress {
     }
 
     fn committed_item_delta(&self, fact: &NormalizedFact) -> usize {
+        if let Some(delta) =
+            committed_child_delta(&self.committed_child_items, &fact.event, fact.payload_bytes)
+        {
+            return delta;
+        }
         if let DurableAdapterEvent::Item {
             external_item_id,
             payload,
@@ -252,29 +286,46 @@ impl PendingIngress {
         let mut same_turn = queued
             .clone()
             .take_while(|(_, fact)| !matches!(fact.event, DurableAdapterEvent::Turn { .. }));
-        let found = match event {
+        match event {
             DurableAdapterEvent::Item {
                 external_item_id,
                 payload,
                 ..
-            } if !is_pair_anchor(payload) => same_turn.find(|(_, fact)| {
-                matches!(&fact.event, DurableAdapterEvent::Item {
-                    external_item_id: candidate, payload, ..
-                } if candidate == external_item_id && !is_pair_anchor(payload))
-            }),
-            DurableAdapterEvent::UsageSnapshot { scope, .. } => same_turn.find(|(_, fact)| {
-                matches!(&fact.event, DurableAdapterEvent::UsageSnapshot {
-                    scope: candidate, ..
-                } if candidate.owner == scope.owner && candidate.turn_id == scope.turn_id)
-            }),
-            DurableAdapterEvent::Session { event, .. } => queued.clone().find(|(_, fact)| {
-                matches!(&fact.event, DurableAdapterEvent::Session {
-                    event: candidate, ..
-                } if candidate.superseded_by(event))
-            }),
+            } if !is_pair_anchor(payload) => same_turn
+                .find(|(_, fact)| {
+                    matches!(&fact.event, DurableAdapterEvent::Item {
+                        external_item_id: candidate, payload, ..
+                    } if candidate == external_item_id && !is_pair_anchor(payload))
+                })
+                .map(|(index, _)| index),
+            DurableAdapterEvent::ChildLiveItem {
+                child_thread_id,
+                child_turn_id,
+                item_id,
+                ..
+            } => replaceable_child_index(
+                same_turn.map(|(index, fact)| (index, &fact.event)),
+                child_thread_id.as_str(),
+                child_turn_id.as_str(),
+                item_id.as_str(),
+            ),
+            DurableAdapterEvent::UsageSnapshot { scope, .. } => same_turn
+                .find(|(_, fact)| {
+                    matches!(&fact.event, DurableAdapterEvent::UsageSnapshot {
+                        scope: candidate, ..
+                    } if candidate.owner == scope.owner && candidate.turn_id == scope.turn_id)
+                })
+                .map(|(index, _)| index),
+            DurableAdapterEvent::Session { event, .. } => queued
+                .clone()
+                .find(|(_, fact)| {
+                    matches!(&fact.event, DurableAdapterEvent::Session {
+                        event: candidate, ..
+                    } if candidate.superseded_by(event))
+                })
+                .map(|(index, _)| index),
             _ => None,
-        };
-        found.map(|(index, _)| index)
+        }
     }
 }
 
@@ -301,6 +352,35 @@ fn same_item_state(left: &NormalizedFact, right: &NormalizedFact) -> bool {
             },
         ) => {
             if left_lifecycle != right_lifecycle || left_tool != right_tool {
+                return false;
+            }
+            if !left_digest.is_empty() && !right_digest.is_empty() {
+                return left_digest == right_digest;
+            }
+            left.payload_bytes == right.payload_bytes && left_payload == right_payload
+        }
+        (
+            DurableAdapterEvent::ChildLiveItem {
+                role: left_role,
+                lifecycle: left_lifecycle,
+                tool_state: left_tool,
+                payload: left_payload,
+                payload_digest: left_digest,
+                ..
+            },
+            DurableAdapterEvent::ChildLiveItem {
+                role: right_role,
+                lifecycle: right_lifecycle,
+                tool_state: right_tool,
+                payload: right_payload,
+                payload_digest: right_digest,
+                ..
+            },
+        ) => {
+            if left_role != right_role
+                || left_lifecycle != right_lifecycle
+                || left_tool != right_tool
+            {
                 return false;
             }
             if !left_digest.is_empty() && !right_digest.is_empty() {

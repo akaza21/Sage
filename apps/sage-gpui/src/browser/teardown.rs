@@ -4,13 +4,22 @@ use gpui::Context;
 
 use super::{BrowserPane, EngineSurface};
 
-/// Reports whether the browser download manager currently holds an active download
-/// (protects hidden tabs from freeze/eviction until downloads settle, `#1439`).
-pub fn has_active_browser_downloads_for_tab(_tab_key: &str) -> bool {
-    super::downloads::has_active_downloads()
+/// Reports whether `tab_key` (or the shared host download stream) currently holds an active
+/// download protecting hidden tabs from freeze/eviction until downloads settle (`#1439`).
+pub fn has_active_browser_downloads_for_tab(tab_key: &str) -> bool {
+    let g = super::downloads::lock_downloads();
+    g.registry.has_active_downloads_for_tab(tab_key)
+        || g.registry
+            .has_active_downloads_for_tab(super::downloads::HOST_DOWNLOAD_TAB_ID)
+        || g.meta.values().any(|m| m.publishing)
 }
 
 impl BrowserPane {
+    /// Returns live [`sage_browser::FrameGateStats`] for this pane's worker, if running (`#1439`).
+    pub fn frame_gate_stats(&self) -> Option<sage_browser::FrameGateStats> {
+        self.worker.as_ref().map(|w| w.frame_gate().stats())
+    }
+
     /// Returns whether this browser pane currently has an active download protecting it from freeze/unload.
     pub fn has_active_downloads(&self) -> bool {
         if self.mode.is_artifact_sandbox() {
@@ -18,7 +27,7 @@ impl BrowserPane {
         }
         let key = self
             .browser_tab_id
-            .map_or_else(String::new, |id| format!("browser-tab-{id}"));
+            .map_or_else(String::new, |id| format!("browser-{id}"));
         has_active_browser_downloads_for_tab(&key)
     }
 

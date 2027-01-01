@@ -3,7 +3,7 @@
 #[path = "archive_rows.rs"]
 mod rows;
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::ops::Range;
 
 use gpui::{
@@ -15,10 +15,14 @@ use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{Icon, IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_store::ThreadSummaryCursor;
-use sage_host_protocol::id::HostId;
+use sage_host_protocol::id::{HostId, HostInstanceId};
 use sage_workbench_store::ArchivedThreadSummaryItem;
 
-use self::rows::{ArchivedChat, build_archived_rows};
+use self::rows::{
+    ArchivedChat, ArchivedFetchPlan, RemoteArchivedHostPage, append_unique_archived,
+    build_archived_rows, collect_remote_fetch_targets, matching_local_project_ids,
+    run_archived_fetch,
+};
 use super::host_filter::{HostChoice, HostFilter, HostFiltered};
 use super::page::{page_column, page_frame, page_note, row_text, search_field};
 use super::page_keyboard::keep_keyboard;
@@ -37,6 +41,7 @@ pub(super) struct ArchivePage {
     local_items: Vec<ArchivedThreadSummaryItem>,
     local_cursor: Option<ThreadSummaryCursor>,
     local_total: u64,
+    remote_pages: HashMap<HostInstanceId, RemoteArchivedHostPage>,
     loading_more: bool,
     load_gen: u64,
     load_task: Option<Task<()>>,
@@ -62,7 +67,7 @@ impl ArchivePage {
             cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.deleting = None;
-                    this.reload_local_pages(cx);
+                    this.reload_pages(cx);
                 }
             }),
         ];
@@ -71,6 +76,7 @@ impl ArchivePage {
             local_items: Vec::new(),
             local_cursor: None,
             local_total: 0,
+            remote_pages: HashMap::new(),
             loading_more: false,
             load_gen: 0,
             load_task: None,
@@ -99,57 +105,74 @@ impl ArchivePage {
             *revision == state.rail_revision && inputs.still_match(state)
         });
         if opened || !is_current {
-            self.reload_local_pages(cx);
+            self.reload_pages(cx);
         }
     }
 
-    fn reload_local_pages(&mut self, cx: &mut Context<Self>) {
+    fn has_more_pages(&self) -> bool {
+        self.local_cursor.is_some() || self.remote_pages.values().any(|p| p.next_cursor.is_some())
+    }
+
+    fn total_archived_roots(&self) -> u64 {
+        let remote: u64 = self.remote_pages.values().map(|p| p.total_roots).sum();
+        self.local_total.saturating_add(remote)
+    }
+
+    fn reload_pages(&mut self, cx: &mut Context<Self>) {
         self.load_gen = self.load_gen.wrapping_add(1);
         self.local_cursor = None;
+        self.remote_pages.clear();
         self.loading_more = false;
         self.load_task = None;
         if !self.host.shown.shows(HostId::Local) {
             self.local_items.clear();
             self.local_total = 0;
-            self.rebuild(cx);
-            return;
         }
-        self.fetch_local_page(None, false, cx);
+        self.fetch_pages(false, cx);
         self.rebuild(cx);
     }
 
-    fn load_more_local(&mut self, cx: &mut Context<Self>) {
-        if self.loading_more {
+    fn load_more(&mut self, cx: &mut Context<Self>) {
+        if self.loading_more || !self.has_more_pages() {
             return;
         }
-        let Some(cursor) = self.local_cursor.clone() else {
-            return;
-        };
-        self.fetch_local_page(Some(cursor), true, cx);
+        self.fetch_pages(true, cx);
     }
 
-    fn fetch_local_page(
-        &mut self,
-        cursor: Option<ThreadSummaryCursor>,
-        append: bool,
-        cx: &mut Context<Self>,
-    ) {
+    fn fetch_pages(&mut self, append: bool, cx: &mut Context<Self>) {
         let generation = self.load_gen;
         let query = self.search.read(cx).value().trim().to_owned();
-        let query_opt = (!query.is_empty()).then_some(query);
-        let runtime = self.state.read(cx).runtime.clone();
+        let plan = {
+            let state = self.state.read(cx);
+            let fetch_local =
+                self.host.shown.shows(HostId::Local) && (!append || self.local_cursor.is_some());
+            ArchivedFetchPlan {
+                runtime: state.runtime.clone(),
+                fetch_local,
+                local_projects: if fetch_local {
+                    matching_local_project_ids(state, &query)
+                } else {
+                    Vec::new()
+                },
+                local_cursor: append.then(|| self.local_cursor.clone()).flatten(),
+                remote_targets: collect_remote_fetch_targets(
+                    state,
+                    self.host.shown,
+                    &self.remote_pages,
+                    append,
+                ),
+                query: (!query.is_empty()).then_some(query),
+                page_size: ARCHIVED_PAGE_SIZE,
+            }
+        };
+        if !plan.fetch_local && plan.remote_targets.is_empty() {
+            return;
+        }
         self.loading_more = true;
         self.load_task = Some(cx.spawn(async move |this, cx| {
-            let page = cx
+            let (local, remotes) = cx
                 .background_executor()
-                .spawn(async move {
-                    runtime.page_archived_threads(
-                        None,
-                        query_opt.as_deref(),
-                        cursor,
-                        ARCHIVED_PAGE_SIZE,
-                    )
-                })
+                .spawn(async move { run_archived_fetch(plan) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.load_gen != generation {
@@ -157,23 +180,24 @@ impl ArchivePage {
                 }
                 this.loading_more = false;
                 this.load_task = None;
-                if let Ok(page) = page {
+                let mut changed = false;
+                if let Some(Ok(page)) = local {
                     this.local_total = page.total_roots;
                     this.local_cursor = page.next_cursor;
-                    if append {
-                        let existing: HashSet<String> = this
-                            .local_items
-                            .iter()
-                            .map(|item| item.summary.id.clone())
-                            .collect();
-                        for item in page.items {
-                            if !existing.contains(&item.summary.id) {
-                                this.local_items.push(item);
-                            }
-                        }
-                    } else {
-                        this.local_items = page.items;
+                    append_unique_archived(&mut this.local_items, page.items, append);
+                    changed = true;
+                }
+                for (iid, page) in remotes {
+                    if let Ok(page) = page {
+                        let entry = this.remote_pages.entry(iid).or_default();
+                        entry.total_roots = page.total_roots;
+                        entry.next_cursor = page.next_cursor;
+                        entry.paged = true;
+                        append_unique_archived(&mut entry.items, page.items, append);
+                        changed = true;
                     }
+                }
+                if changed {
                     this.rebuild(cx);
                 }
                 cx.notify();
@@ -185,7 +209,13 @@ impl ArchivePage {
         let state = self.state.read(cx);
         self.drawn_from = Some((Inputs::capture(state), state.rail_revision));
         let query = self.search.read(cx).value().trim().to_lowercase();
-        self.chats = build_archived_rows(state, self.host.shown, &self.local_items, &query);
+        self.chats = build_archived_rows(
+            state,
+            self.host.shown,
+            &self.local_items,
+            &self.remote_pages,
+            &query,
+        );
         let keys: Vec<_> = self.chats.iter().map(|chat| chat.id.clone()).collect();
         self.set_rows(keys.into_iter().map(|key| (Some(key), ROW_PX)), cx);
     }
@@ -205,7 +235,7 @@ impl ArchivePage {
             self.search
                 .update(cx, |search, cx| search.set_value("", window, cx));
             self.take_keyboard(cx);
-            self.reload_local_pages(cx);
+            self.reload_pages(cx);
         } else {
             return;
         }
@@ -236,13 +266,13 @@ impl ListPage for ArchivePage {
 
     fn rows_drawn(&mut self, range: Range<usize>, cx: &mut Context<Self>) {
         if !self.chats.is_empty()
-            && self.local_cursor.is_some()
+            && self.has_more_pages()
             && !self.loading_more
             && range.end + LOAD_MORE_LOOKAHEAD >= self.chats.len()
         {
             let page = cx.weak_entity();
             cx.defer(move |cx| {
-                let _ = page.update(cx, |this, cx| this.load_more_local(cx));
+                let _ = page.update(cx, |this, cx| this.load_more(cx));
             });
         }
     }
@@ -307,7 +337,7 @@ impl HostFiltered for ArchivePage {
     fn show_host(&mut self, shown: HostFilter, cx: &mut Context<Self>) {
         self.host.shown = shown;
         self.deleting = None;
-        self.reload_local_pages(cx);
+        self.reload_pages(cx);
     }
 }
 
@@ -349,9 +379,9 @@ impl Render for ArchivePage {
                 "No archived threads match."
             }
         });
-        let footer = self.local_cursor.is_some().then(|| {
+        let footer = self.has_more_pages().then(|| {
             let shown_count = self.chats.len();
-            let total = self.local_total.max(shown_count as u64);
+            let total = self.total_archived_roots().max(shown_count as u64);
             page_column(
                 h_flex()
                     .h(px(44.0))
@@ -372,7 +402,7 @@ impl Render for ArchivePage {
                         IconName::ChevronDown,
                         self.loading_more,
                         palette,
-                        cx.listener(|this, _, _, cx| this.load_more_local(cx)),
+                        cx.listener(|this, _, _, cx| this.load_more(cx)),
                     )),
             )
             .flex_shrink_0()

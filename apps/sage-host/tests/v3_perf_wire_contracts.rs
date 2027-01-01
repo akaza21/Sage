@@ -988,6 +988,7 @@ fn editor_wire_compact_receipt_range_save_conditional_open_and_chunked_transfer_
                     project_id: pid.clone(),
                     root_id,
                     relative_path: String::new(),
+                    force_refresh: false,
                 }),
                 None,
             )

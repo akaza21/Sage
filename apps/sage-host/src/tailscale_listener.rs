@@ -23,7 +23,9 @@ use uuid::Uuid;
 
 use crate::daemon_client::handle_ws_client;
 use crate::daemon_queue::{DaemonState, HandshakeGuard};
-use crate::device_access::{TicketStore, WS_TICKET_TTL, end_terminals_of_forgotten, until_cut_off};
+use crate::device_access::{
+    TicketStore, WS_TICKET_TTL, end_terminals_of_forgotten, resolve_attachment_owner, until_cut_off,
+};
 use crate::pair::{approve_pairing_code, sha256_hex, verify_paired_token};
 
 const MAX_HTTP_HEAD_BYTES: usize = 16_384;
@@ -296,16 +298,24 @@ async fn handle_attachment(
     tickets: &Arc<Mutex<TicketStore>>,
     head: &ParsedRequestHead,
 ) {
-    let authorized = head.bearer_token().is_some_and(|tok| {
-        verify_paired_token(state.engine.profile_dir(), tok)
-            || tickets
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .is_valid(tok)
+    let device = paired_device_of(state, head).or_else(|| {
+        let tok = head.bearer_token()?;
+        tickets
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .device_for(tok)
     });
-    if !authorized {
+    let Some(device) = device else {
         return drop(write_err(stream, 401, "Unauthorized").await);
-    }
+    };
+    let owner = match resolve_attachment_owner(
+        state,
+        &device,
+        head.param("x-sage-client-id", "clientId"),
+    ) {
+        Ok(owner) => owner,
+        Err((code, msg)) => return drop(write_err(stream, code, msg).await),
+    };
     let body = match read_exact_body(stream, head, MAX_UPLOAD_FRAME_BYTES).await {
         Ok(b) => b,
         Err((code, msg)) => return drop(write_err(stream, code, msg).await),
@@ -328,7 +338,7 @@ async fn handle_attachment(
             .unwrap_or_default(),
         data: body,
     };
-    match state.engine.dispatch("tailscale-upload", req).await {
+    match state.engine.dispatch(&owner, req).await {
         Ok(HostResponse::AttachmentStaged {
             upload_id,
             complete,
@@ -398,6 +408,7 @@ async fn write_json(
         200 => "OK",
         400 => "Bad Request",
         401 => "Unauthorized",
+        403 => "Forbidden",
         404 => "Not Found",
         411 => "Length Required",
         413 => "Payload Too Large",

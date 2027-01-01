@@ -5,9 +5,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use sage_core::encoded_len::encoded_len;
-use sage_core::perf_trace::{TraceStage, WireTraceSpan, current_thread_cpu_us};
+use sage_core::perf_trace::{ThreadCpuMark, TraceStage, WireTraceSpan};
 use sage_host_protocol::event::HostEvent;
-use sage_host_protocol::frame::{MAX_IN_FLIGHT_RPCS, RpcLane, WireFrame};
+use sage_host_protocol::frame::{MAX_IN_FLIGHT_RPCS, RpcLane, SOCKET_FRAME_PART_BYTES, WireFrame};
 use sage_host_protocol::rpc::{
     HostRequest, HostResponse, HostRpcError, TerminalOpRequest, TerminalOpResponse,
 };
@@ -190,26 +190,34 @@ pub(crate) fn cancel_all_rpcs(in_flight: &InFlightRpcs) {
     }
 }
 
+fn framed_wire_bytes(json_bytes: u64) -> u64 {
+    let limit = SOCKET_FRAME_PART_BYTES as u64;
+    if json_bytes > limit {
+        let parts = json_bytes.div_ceil(limit - 2);
+        json_bytes.saturating_add(parts.saturating_mul(6))
+    } else {
+        json_bytes.saturating_add(4)
+    }
+}
+
 fn finish_daemon_trace(
-    started: Option<(Instant, Option<u64>)>,
+    started: Option<(Instant, Option<ThreadCpuMark>, u64)>,
     result: &Result<HostResponse, HostRpcError>,
 ) -> Option<Vec<WireTraceSpan>> {
-    let (started_at, cpu_start) = started?;
+    let (started_at, cpu_start, req_wire) = started?;
     let elapsed_us = u64::try_from(started_at.elapsed().as_micros()).unwrap_or(u64::MAX);
-    let cpu_us = match (cpu_start, current_thread_cpu_us()) {
-        (Some(before), Some(after)) => Some(after.saturating_sub(before)),
-        _ => None,
-    };
+    let cpu_us = cpu_start.and_then(ThreadCpuMark::elapsed_us);
     let logical_bytes = match result {
         Ok(resp) => encoded_len(resp).unwrap_or(0) as u64,
         Err(_) => 0,
     };
+    let wire_bytes = req_wire.saturating_add(framed_wire_bytes(logical_bytes));
     Some(vec![WireTraceSpan {
         stage: TraceStage::HostWorker,
         elapsed_us,
         cpu_us,
         logical_bytes,
-        wire_bytes: 0,
+        wire_bytes,
     }])
 }
 
@@ -226,7 +234,9 @@ async fn execute_daemon_rpc(
     Option<Vec<WireTraceSpan>>,
     Option<PostResponseStream>,
 ) {
-    let trace_start = || action_id.map(|_| (Instant::now(), current_thread_cpu_us()));
+    let req_wire = action_id.map(|_| framed_wire_bytes(encoded_len(&payload).unwrap_or(0) as u64));
+    let trace_start =
+        || action_id.map(|_| (Instant::now(), ThreadCpuMark::now(), req_wire.unwrap_or(0)));
     match payload {
         HostRequest::TerminalOp(TerminalOpRequest::Open {
             project_id,
@@ -354,10 +364,19 @@ async fn execute_daemon_rpc(
             (result, spans, None)
         }
         other => {
-            let (result, spans) = state
+            let (result, mut spans) = state
                 .engine
                 .dispatch_traced(client_id, other, action_id)
                 .await;
+            if let Some(spans_vec) = spans.as_mut() {
+                let req_bytes = req_wire.unwrap_or(0);
+                for span in spans_vec.iter_mut() {
+                    if span.stage == TraceStage::HostWorker && span.wire_bytes == 0 {
+                        span.wire_bytes =
+                            req_bytes.saturating_add(framed_wire_bytes(span.logical_bytes));
+                    }
+                }
+            }
             (result, spans, None)
         }
     }

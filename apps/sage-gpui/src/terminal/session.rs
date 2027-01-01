@@ -125,7 +125,7 @@ impl TerminalDock {
             cap_bytes: None,
             cap_count: None,
             active_jobs: live_ptys,
-            active_subscriptions: self.sessions.len(),
+            active_subscriptions: 0,
         }
     }
 

@@ -177,7 +177,7 @@ pub fn editor_owner_memory_stats(view: &EditorView, cx: &App) -> Vec<OwnerMemory
             cap_bytes: None,
             cap_count: None,
             active_jobs: snap.active_jobs,
-            active_subscriptions: snap.active_subscriptions,
+            active_subscriptions: 0,
         },
         OwnerMemoryStat {
             owner_key: "editor.parked_undo".to_owned(),

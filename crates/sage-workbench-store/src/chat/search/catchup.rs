@@ -311,7 +311,7 @@ pub(super) fn reconcile_foreground_tail(
     if fits_completely {
         let mut next = current;
         next.complete = true;
-        next.indexed_epoch = next.indexed_epoch.max(epoch);
+        next.indexed_epoch = epoch;
         let mut entries = Vec::with_capacity(edited.len() + created.len());
         for row in edited {
             let (u, r) = advance_equal_ms_cursor(
@@ -336,8 +336,14 @@ pub(super) fn reconcile_foreground_tail(
                 entries.push(entry);
             }
         }
-        if !entries.is_empty() || next != current {
+        let watermark_changed = next.max_rowid != current.max_rowid
+            || next.max_updated_at != current.max_updated_at
+            || next.max_edited_rowid != current.max_edited_rowid
+            || next.complete != current.complete;
+        if !entries.is_empty() || watermark_changed {
             index.upsert_catchup_batch(project_id, next, &entries)?;
+        } else {
+            index.mark_synced_for_epoch(project_id, epoch, true);
         }
         return Ok(true);
     }

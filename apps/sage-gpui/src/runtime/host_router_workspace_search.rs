@@ -343,7 +343,9 @@ impl BackendRuntime {
                 relative_path,
                 force_refresh,
             ),
-            host => self.remote_list_directory(host, project_id, root_id, relative_path),
+            host => {
+                self.remote_list_directory(host, project_id, root_id, relative_path, force_refresh)
+            }
         }
     }
 
@@ -363,7 +365,7 @@ impl BackendRuntime {
                 .iter()
                 .map(|(root_id, rel)| {
                     let res = self
-                        .remote_list_directory(host, project_id, root_id, rel)
+                        .remote_list_directory(host, project_id, root_id, rel, force_refresh)
                         .map_err(sage_host_runtime::dir_list_error);
                     ((root_id.clone(), rel.clone()), res)
                 })

@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use super::cpu::{current_thread_cpu_us, duration_us};
+use super::cpu::{ThreadCpuMark, duration_us};
 use super::report::{TraceReport, build_report, encode_report_json, write_report_json};
 use super::state::{GuardSpanInput, InFlightAction, RecorderState, finalize_in_flight};
 use super::types::{
@@ -58,6 +58,22 @@ impl ActionTraceRecorder {
             .clone()
     }
 
+    pub fn in_flight_count(&self) -> usize {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .in_flight
+            .len()
+    }
+
+    pub fn in_flight_order_len(&self) -> usize {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .in_flight_order
+            .len()
+    }
+
     pub fn reset(&self) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let max_actions = state.max_actions;
@@ -74,7 +90,7 @@ impl ActionTraceRecorder {
         }
         let id = ActionId(self.next_id.fetch_add(1, Ordering::Relaxed));
         let now = Instant::now();
-        let cpu_start_us = current_thread_cpu_us();
+        let cpu_start = ThreadCpuMark::now();
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         state.evict_excess_in_flight(now);
         let started_offset_us = duration_us(now.saturating_duration_since(state.epoch));
@@ -87,7 +103,7 @@ impl ActionTraceRecorder {
                 locality,
                 started_at: now,
                 started_offset_us,
-                cpu_start_us,
+                cpu_start,
                 first_frame_us: None,
                 logical_bytes: 0,
                 wire_bytes: 0,
@@ -126,7 +142,7 @@ impl ActionTraceRecorder {
             action_id,
             stage,
             started_at: Some(Instant::now()),
-            cpu_start_us: current_thread_cpu_us(),
+            cpu_start: ThreadCpuMark::now(),
             finished: false,
         }
     }
@@ -199,12 +215,12 @@ impl ActionTraceRecorder {
             return false;
         }
         let now = Instant::now();
-        let cpu_end_us = current_thread_cpu_us();
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let Some(entry) = state.in_flight.remove(&action_id) else {
             return false;
         };
-        let record = finalize_in_flight(entry, outcome, now, cpu_end_us);
+        state.prune_in_flight_order();
+        let record = finalize_in_flight(entry, outcome, now, true);
         state.push_completed(record);
         true
     }
@@ -222,17 +238,17 @@ impl ActionTraceRecorder {
             return false;
         }
         let now = Instant::now();
-        let cpu_end_us = current_thread_cpu_us();
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let Some(entry) = state.in_flight.remove(&action_id) else {
             return false;
         };
+        state.prune_in_flight_order();
         let outcome = if entry.first_frame_us.is_some() {
             ActionOutcome::Completed
         } else {
             ActionOutcome::MissingFrame
         };
-        let record = finalize_in_flight(entry, outcome, now, cpu_end_us);
+        let record = finalize_in_flight(entry, outcome, now, true);
         state.push_completed(record);
         true
     }
@@ -256,10 +272,7 @@ impl ActionTraceRecorder {
 
     fn record_guard_span(&self, input: GuardSpanInput) {
         let now = Instant::now();
-        let cpu_us = match (input.cpu_start_us, current_thread_cpu_us()) {
-            (Some(start), Some(end)) => Some(end.saturating_sub(start)),
-            _ => None,
-        };
+        let cpu_us = input.cpu_start.and_then(ThreadCpuMark::elapsed_us);
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let Some(action_started) = state.in_flight.get(&input.action_id).map(|e| e.started_at)
         else {
@@ -287,7 +300,7 @@ pub struct ActionSpanGuard {
     action_id: ActionId,
     stage: TraceStage,
     started_at: Option<Instant>,
-    cpu_start_us: Option<u64>,
+    cpu_start: Option<ThreadCpuMark>,
     finished: bool,
 }
 
@@ -298,7 +311,7 @@ impl ActionSpanGuard {
             action_id: ActionId(0),
             stage: TraceStage::Input,
             started_at: None,
-            cpu_start_us: None,
+            cpu_start: None,
             finished: true,
         }
     }
@@ -310,7 +323,7 @@ impl ActionSpanGuard {
                 action_id: self.action_id,
                 stage: self.stage,
                 started_at,
-                cpu_start_us: self.cpu_start_us,
+                cpu_start: self.cpu_start,
                 logical_bytes,
                 wire_bytes,
                 cancelled: false,
@@ -328,7 +341,7 @@ impl Drop for ActionSpanGuard {
                 action_id: self.action_id,
                 stage: self.stage,
                 started_at,
-                cpu_start_us: self.cpu_start_us,
+                cpu_start: self.cpu_start,
                 logical_bytes: 0,
                 wire_bytes: 0,
                 cancelled: true,

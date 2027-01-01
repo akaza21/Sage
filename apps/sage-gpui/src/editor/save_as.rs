@@ -127,9 +127,11 @@ impl CodeDocument {
                 match saved {
                     Ok(saved) if saved.outcome != "conflict" => {
                         document.encoding = encoding;
+                        let saved_to = file.clone();
                         document.move_to(file, cx);
                         document.apply_save_outcome(
                             Ok(crate::runtime::EditorSaveOutcome::Full(saved)),
+                            &saved_to,
                             submitted,
                             saved_edit_seq,
                             reason,

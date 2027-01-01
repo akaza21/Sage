@@ -1,11 +1,13 @@
-//! Off-thread media loader, bounded Canvas thumbnail LRU cache, and animated frame-0 pause.
+//! Off-thread media loader, byte-bounded Canvas thumbnail LRU cache, and animated frame-0 pause (`#1391`, `#1419`).
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::{App, Context, Entity, FocusHandle, Global, RenderImage, Task};
 use sage_core::artifacts::{ArtifactMediaManifest, ArtifactMediaSource};
+use sage_core::limits::THUMBNAIL_CACHE_MAX_BYTES;
 
 use super::super::chosen_zoom::StagePlace;
 pub(crate) use super::media_decode::load_media_image_raw;
@@ -95,7 +97,7 @@ pub(super) struct MediaImageState {
     source_key: Option<u64>,
     pub loaded: Option<LoadedMediaImage>,
     pub error: Option<String>,
-    cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
+    cancel: Option<Arc<AtomicBool>>,
     task: Option<Task<()>>,
 }
 
@@ -103,7 +105,7 @@ impl MediaImageState {
     pub(super) fn new(cx: &mut Context<Self>) -> Self {
         cx.on_release(|t, cx| {
             if let Some(cancel) = t.cancel.take() {
-                cancel.store(true, std::sync::atomic::Ordering::Release);
+                cancel.store(true, Ordering::Release);
             }
             t.task = None;
             t.drop_images(cx);
@@ -148,21 +150,22 @@ impl MediaImageState {
             return;
         }
         if let Some(prev) = self.cancel.take() {
-            prev.store(true, std::sync::atomic::Ordering::Release);
+            prev.store(true, Ordering::Release);
         }
         let same_source = self.source_key == Some(source_key);
         (self.key, self.source_key, self.error) = (Some(key), Some(source_key), None);
         if !same_source {
             self.drop_images(cx);
         }
-        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let cancel = Arc::new(AtomicBool::new(false));
         self.cancel = Some(Arc::clone(&cancel));
         let pid = pid.to_owned();
         let (svg, text) = (cx.svg_renderer(), trimmed.to_owned());
         self.task = Some(cx.spawn(async move |this, cx| {
             let job = async move { load_and_decode(&rt, &pid, &text, svg, &cancel) };
-            let res = cx.background_executor().spawn(job).await;
-            let _ = this.update(cx, |this, cx| {
+            let mut res = Some(cx.background_executor().spawn(job).await);
+            let updated = this.update(cx, |this, cx| {
+                let Some(res) = res.take() else { return };
                 if this.key != Some(key) {
                     if let Ok(ok) = res {
                         drop_loaded(ok, cx);
@@ -178,36 +181,53 @@ impl MediaImageState {
                 };
                 cx.notify();
             });
+            if updated.is_err()
+                && let Some(Ok(ok)) = res
+            {
+                cx.update(|cx| drop_loaded(ok, cx));
+            }
         }));
     }
 }
 
+struct CachedThumbEntry {
+    image: Arc<RenderImage>,
+    bytes: usize,
+    _version_tag: Option<String>,
+}
+
 pub(super) struct CanvasThumbCache {
-    thumbs: HashMap<u64, Arc<RenderImage>>,
+    thumbs: HashMap<u64, CachedThumbEntry>,
     order: VecDeque<u64>,
+    total_bytes: usize,
     pending: HashSet<u64>,
     failed: HashSet<u64>,
+    cancel: Arc<AtomicBool>,
 }
 
 impl CanvasThumbCache {
     pub(super) fn new(cx: &mut Context<Self>) -> Self {
         cx.on_release(|t, cx| {
-            for (_, img) in t.thumbs.drain() {
-                drop_render_image(img, cx);
+            t.cancel.store(true, Ordering::Release);
+            for (_, entry) in t.thumbs.drain() {
+                drop_render_image(entry.image, cx);
             }
             t.order.clear();
+            t.total_bytes = 0;
         })
         .detach();
         Self {
             thumbs: HashMap::new(),
             order: VecDeque::new(),
+            total_bytes: 0,
             pending: HashSet::new(),
             failed: HashSet::new(),
+            cancel: Arc::new(AtomicBool::new(false)),
         }
     }
 
     pub(super) fn get(&self, key: u64) -> Option<Arc<RenderImage>> {
-        self.thumbs.get(&key).cloned()
+        self.thumbs.get(&key).map(|entry| entry.image.clone())
     }
 
     pub(super) fn ensure(
@@ -235,23 +255,38 @@ impl CanvasThumbCache {
         self.pending.insert(key);
         let pid = pid.to_owned();
         let (svg, text) = (cx.svg_renderer(), trimmed.to_owned());
+        let cancel = Arc::clone(&self.cancel);
         cx.spawn(async move |this, cx| {
-            let job = async move { load_and_decode_thumbnail(&rt, &pid, &text, svg) };
-            let res = cx.background_executor().spawn(job).await;
-            let _ = this.update(cx, |cache, cx| {
+            let job = async move { load_and_decode_thumbnail(&rt, &pid, &text, svg, &cancel) };
+            let mut res = Some(cx.background_executor().spawn(job).await);
+            let updated = this.update(cx, |cache, cx| {
+                let Some(res) = res.take() else { return };
                 cache.pending.remove(&key);
                 match res {
-                    Ok(thumb) => {
-                        if let Some(old) = cache.thumbs.insert(key, thumb) {
-                            drop_render_image(old, cx);
+                    Ok((thumb, bytes, version_tag)) => {
+                        if let Some(old) = cache.thumbs.insert(
+                            key,
+                            CachedThumbEntry {
+                                image: thumb,
+                                bytes,
+                                _version_tag: version_tag,
+                            },
+                        ) {
+                            cache.total_bytes = cache.total_bytes.saturating_sub(old.bytes);
+                            drop_render_image(old.image, cx);
                         }
+                        cache.total_bytes = cache.total_bytes.saturating_add(bytes);
                         cache.order.retain(|k| *k != key);
                         cache.order.push_back(key);
-                        while cache.thumbs.len() > MAX_CANVAS_THUMBS {
+                        while (cache.thumbs.len() > MAX_CANVAS_THUMBS
+                            || cache.total_bytes > THUMBNAIL_CACHE_MAX_BYTES)
+                            && cache.order.len() > 1
+                        {
                             if let Some(evicted) = cache.order.pop_front()
-                                && let Some(img) = cache.thumbs.remove(&evicted)
+                                && let Some(old) = cache.thumbs.remove(&evicted)
                             {
-                                drop_render_image(img, cx);
+                                cache.total_bytes = cache.total_bytes.saturating_sub(old.bytes);
+                                drop_render_image(old.image, cx);
                             }
                         }
                     }
@@ -264,6 +299,11 @@ impl CanvasThumbCache {
                 }
                 cx.notify();
             });
+            if updated.is_err()
+                && let Some(Ok((thumb, _, _))) = res
+            {
+                cx.update(|cx| drop_render_image(thumb, cx));
+            }
         })
         .detach();
         key

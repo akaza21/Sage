@@ -31,9 +31,13 @@ pub(super) fn drive_stage_worker(
             let next_job = cx.update(|cx| {
                 match result {
                     Some(diagram) => {
-                        if let Some(installed) =
-                            store(current.want, current.generation, diagram, cx)
-                        {
+                        if let Some(installed) = store(
+                            current.want,
+                            current.generation,
+                            &live_generation,
+                            diagram,
+                            cx,
+                        ) {
                             (current.on_ready)(installed, cx);
                         } else {
                             let mut pool = lock(&VIEWPORT_POOL);
@@ -47,7 +51,9 @@ pub(super) fn drive_stage_worker(
                     }
                 }
                 let mut pool = lock(&VIEWPORT_POOL);
-                if let Some(entry) = pool.entries.iter_mut().find(|e| e.stage_id == stage_id) {
+                if let Some(entry) = pool.entries.iter_mut().find(|e| {
+                    e.stage_id == stage_id && Arc::ptr_eq(&e.generation, &live_generation)
+                }) {
                     if let Some(next) = entry.replacement.take() {
                         pool.jobs_started = pool.jobs_started.saturating_add(1);
                         return Some(next);
@@ -68,12 +74,16 @@ pub(super) fn drive_stage_worker(
 fn store(
     want: StageKey,
     generation: u64,
+    live_generation: &Arc<AtomicU64>,
     diagram: CachedDiagram,
     cx: &mut App,
 ) -> Option<CachedDiagram> {
     let find = |pool: &ViewportRasterPool| {
         let mut entries = pool.entries.iter();
-        entries.position(|entry| entry.generation.load(Ordering::Acquire) == generation)
+        entries.position(|entry| {
+            Arc::ptr_eq(&entry.generation, live_generation)
+                && entry.generation.load(Ordering::Acquire) == generation
+        })
     };
     let other_bytes = {
         let pool = lock(&VIEWPORT_POOL);

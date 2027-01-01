@@ -10,8 +10,8 @@ use crate::state::{EditorTab, WorkbenchState};
 use crate::theme::{SagePalette, ui_px};
 
 use super::code_options::{CodeOptions, shows_side_by_side};
+pub(crate) use super::diff_chrome::render_patch_notice;
 pub(super) use super::diff_chrome::{line_num, section_row};
-pub(crate) use super::diff_chrome::{render_diff_notice, render_patch_notice};
 use super::diff_model::{DIFF_CHUNK_STEP, PreparedDiff};
 use super::diff_syntax::{DiffSyntax, LoadedDiff, load_diff};
 use super::diff_tab::{DiffTabView, revisions};

@@ -37,6 +37,12 @@ pub(crate) fn persisted_probe_fingerprint(fp: &HarnessProbeFingerprint) -> Strin
     format!("v1:h:{}:{hash:032x}", fp.harness_id)
 }
 
+fn probe_auth_epoch(fp: &HarnessProbeFingerprint) -> &str {
+    fp.scope_key
+        .rsplit_once("|auth=")
+        .map_or("0", |(_, epoch)| epoch)
+}
+
 impl LocalHostEngine {
     pub fn set_preferred_harness_id(&self, harness_id: Option<String>) {
         *lock(&self.inner.preferred_harness_id) = harness_id;
@@ -44,6 +50,31 @@ impl LocalHostEngine {
 
     pub fn preferred_harness_id(&self) -> Option<String> {
         lock(&self.inner.preferred_harness_id).clone()
+    }
+
+    /// Persists freshly probed models together with the harness's current probe fingerprint
+    /// and records the in-process auth epoch so warm reopens skip redundant probes (`#1436`).
+    pub fn remember_probed_harness_models(
+        &self,
+        harness_id: &str,
+        models: &[sage_domain::harness::ModelOption],
+    ) {
+        if models.is_empty() {
+            return;
+        }
+        let now = sage_core::time::now_millis();
+        if let Some(fp) = self.inner.harnesses.probe_fingerprint(harness_id) {
+            let fp_key = persisted_probe_fingerprint(&fp);
+            let _ = self
+                .settings()
+                .remember_harness_models_with_fingerprint(harness_id, models, now, &fp_key);
+            lock(&self.inner.last_persisted_harness_auth)
+                .insert(harness_id.to_owned(), probe_auth_epoch(&fp).to_owned());
+        } else {
+            let _ = self
+                .settings()
+                .remember_harness_models(harness_id, models, now);
+        }
     }
 
     pub fn spawn_prewarm_available_harnesses(&self) {
@@ -59,7 +90,7 @@ impl LocalHostEngine {
 
     /// Runs prioritized, concurrency-capped (`MAX_SPECULATIVE_PROBES = 2`), single-flight
     /// prewarming synchronously, skipping unchanged fingerprint-cached harnesses unless
-    /// `force_refresh` is true (`#1436`).
+    /// `force_refresh` is true or in-process auth changed (`#1436`).
     pub fn prewarm_available_harnesses_blocking(
         &self,
         preferred_harness_id: Option<&str>,
@@ -74,6 +105,15 @@ impl LocalHostEngine {
                 let Some(fp) = fp_opt else {
                     return true;
                 };
+                let auth_epoch = probe_auth_epoch(fp);
+                if auth_epoch != "0"
+                    && lock(&self.inner.last_persisted_harness_auth)
+                        .get(hid)
+                        .map(String::as_str)
+                        != Some(auth_epoch)
+                {
+                    return true;
+                }
                 let fp_key = persisted_probe_fingerprint(fp);
                 match self
                     .settings()
@@ -90,15 +130,7 @@ impl LocalHostEngine {
                 }
             },
             |hid, models| {
-                let now = sage_core::time::now_millis();
-                if let Some(fp) = self.inner.harnesses.probe_fingerprint(hid) {
-                    let fp_key = persisted_probe_fingerprint(&fp);
-                    let _ = self
-                        .settings()
-                        .remember_harness_models_with_fingerprint(hid, &models, now, &fp_key);
-                } else {
-                    let _ = self.settings().remember_harness_models(hid, &models, now);
-                }
+                self.remember_probed_harness_models(hid, &models);
                 self.emit(HostEvent::HarnessModelsReady {
                     harness_id: hid.to_owned(),
                     models,
@@ -108,6 +140,17 @@ impl LocalHostEngine {
                 }
             },
         );
+    }
+
+    /// Re-runs prewarm after sign-in without letting an earlier in-flight prewarm drop it;
+    /// unchanged harnesses still hit SQLite fingerprint cache while the signed-in harness re-probes.
+    pub(crate) fn spawn_prewarm_after_sign_in(&self, harness_id: String) {
+        let engine = self.clone();
+        let _ = std::thread::Builder::new()
+            .name("sage-harness-prewarm".to_owned())
+            .spawn(move || {
+                engine.prewarm_available_harnesses_blocking(Some(&harness_id), false);
+            });
     }
 
     pub(crate) fn spawn_prewarm_available_harnesses_inner(

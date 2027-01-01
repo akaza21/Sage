@@ -1,6 +1,9 @@
 //! Chats, agent edits, and unsaved text of a project, read from the computer it is on.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use sage_acp_protocol::contract::{SageChatId, SageProjectId, SageTurnId};
 use sage_acp_store::{FileEdit, SentMessage, load_sent_messages};
@@ -14,7 +17,7 @@ use sage_host_protocol::rpc::{
 use sage_host_runtime::edited_files::{EarlierWork, EditedLines};
 use sage_workbench_store::{
     EditorBufferStore as _, ProjectChatSearchRequest, ProjectChatSearchResult, SearchedTexts,
-    search_project_chats,
+    search_project_chats_cancellable,
 };
 use serde::de::DeserializeOwned;
 
@@ -64,24 +67,75 @@ impl BackendRuntime {
         project_ids: Vec<String>,
         query: &str,
     ) -> AppResult<Vec<(String, ChatTextMatches)>> {
-        if host_id.is_remote() {
-            let query = query.to_owned();
-            return self.project_op(host_id, ProjectOp::SearchChats { project_ids, query });
+        self.search_chat_texts_cancellable(host_id, project_ids, query, None)
+    }
+
+    /// Searches chat texts cooperatively with cancellation and triggers background
+    /// FTS catch-up whenever any project reports `SearchedTexts::Indexing` (#1427).
+    pub fn search_chat_texts_cancellable(
+        &self,
+        host_id: HostId,
+        project_ids: Vec<String>,
+        query: &str,
+        cancel: Option<&Arc<AtomicBool>>,
+    ) -> AppResult<Vec<(String, ChatTextMatches)>> {
+        if cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+            return Ok(Vec::new());
         }
-        let found = project_ids.into_iter().map(|project_id| {
+        if host_id.is_remote() {
+            let project = ProjectOp::SearchChats {
+                project_ids,
+                query: query.to_owned(),
+            };
+            let Some(flag) = cancel.cloned() else {
+                return self.project_op(host_id, project);
+            };
+            let req = HostRequest::SessionOp(SessionOpRequest::Project { project });
+            let rt = self.clone();
+            return self.tokio_handle().block_on(async move {
+                let wait_cancel = async move {
+                    while !flag.load(Ordering::Acquire) {
+                        tokio::time::sleep(Duration::from_millis(15)).await;
+                    }
+                };
+                tokio::select! {
+                    biased;
+                    () = wait_cancel => Ok(Vec::new()),
+                    res = rt.call_host(host_id, req) => {
+                        match res? {
+                            sage_host_protocol::rpc::HostResponse::SessionOp(Reply::Value { json }) => {
+                                serde_json::from_value(json).map_err(unreadable)
+                            }
+                            _ => Err(unexpected()),
+                        }
+                    }
+                }
+            });
+        }
+        let mut out = Vec::with_capacity(project_ids.len());
+        for project_id in project_ids {
+            if cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+                break;
+            }
             let request = ProjectChatSearchRequest {
                 project_id,
                 project_generation: 0,
                 expected_transition_epoch: 0,
                 query: query.to_owned(),
             };
-            let found = search_project_chats(self.database(), &request).map_or_else(
-                |_| (Vec::new(), SearchedTexts::Failed),
-                |found| (found.results, found.searched),
-            );
-            (request.project_id, found)
-        });
-        Ok(found.collect())
+            let found = search_project_chats_cancellable(self.database(), &request, cancel)
+                .map_or_else(
+                    |_| (Vec::new(), SearchedTexts::Failed),
+                    |found| (found.results, found.searched),
+                );
+            if found.1 == SearchedTexts::Indexing {
+                self.inner
+                    .engine
+                    .spawn_chat_search_catchup(request.project_id.clone());
+            }
+            out.push((request.project_id, found));
+        }
+        Ok(out)
     }
 
     pub fn file_edits(

@@ -1,9 +1,10 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui::{App, AppContext as _, Context, Entity, Subscription};
+use gpui::{App, AppContext as _, Context, Entity, Global, Subscription};
 use gpui_component::text::TextViewState;
 use sage_acp_store::{ItemContent, TextRole, TurnProjection};
+use sage_resource_monitor::{OwnerMemoryStat, OwnerRetentionClass};
 use sage_ui_model::TurnViewModel;
 
 use super::ChatPane;
@@ -13,11 +14,55 @@ use super::selection_scope::SelectionScope;
 use super::user_bubble_body::count_user_bubble_find_matches;
 use crate::mermaid::{MarkdownSegment, answer_segments};
 
-const MAX_FIND_PARSE_CACHE: usize = 64;
-const MAX_FIND_PARSE_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_FIND_PARSE_CACHE: usize = 64;
+pub const MAX_FIND_PARSE_BYTES: usize = 4 * 1024 * 1024;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct FindMatch {
+#[derive(Default)]
+struct ScopeFindParseStats {
+    bytes: usize,
+    items: usize,
+}
+
+#[derive(Default)]
+struct FindParseCacheRegistry {
+    scopes: HashMap<SelectionScope, ScopeFindParseStats>,
+}
+
+impl Global for FindParseCacheRegistry {}
+
+/// `#1385` / `#1421` memory owner stat for unmounted Find Markdown parse caches across panes.
+pub fn find_parse_memory_stat(cx: &App) -> OwnerMemoryStat {
+    let (bytes, items) = cx
+        .try_global::<FindParseCacheRegistry>()
+        .map_or((0, 0), |reg| {
+            reg.scopes.values().fold((0usize, 0usize), |(b, c), s| {
+                (b.saturating_add(s.bytes), c.saturating_add(s.items))
+            })
+        });
+    OwnerMemoryStat {
+        owner_key: "agent.find_parse_cache".to_owned(),
+        class: OwnerRetentionClass::IntentionalWarmCache,
+        live_bytes: bytes as u64,
+        live_count: items,
+        cap_bytes: Some(MAX_FIND_PARSE_BYTES as u64),
+        cap_count: Some(MAX_FIND_PARSE_CACHE),
+        active_jobs: 0,
+        active_subscriptions: 0,
+    }
+}
+
+fn sync_scope_stats(scope: SelectionScope, bytes: usize, items: usize, cx: &mut App) {
+    let reg = cx.default_global::<FindParseCacheRegistry>();
+    if bytes == 0 && items == 0 {
+        reg.scopes.remove(&scope);
+    } else {
+        reg.scopes
+            .insert(scope, ScopeFindParseStats { bytes, items });
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct FindMatch {
     pub turn_idx: usize,
     pub item_idx: usize,
     pub seg_idx: usize,
@@ -40,24 +85,27 @@ pub(super) fn register_chat_find_invalidator(slot_tag: &str, cx: &mut Context<Ch
 struct ParsedItem {
     revision: u64,
     last_pass: u64,
+    last_used_seq: u64,
     bytes: usize,
     segments: Vec<(usize, Entity<TextViewState>)>,
     _subscriptions: Vec<Subscription>,
 }
 
 /// The parsed text of answers that are not drawn, so that Find counts what they would show.
+/// Bounded by both `MAX_FIND_PARSE_CACHE` entries and `MAX_FIND_PARSE_BYTES` with intra-pass LRU.
 #[derive(Default)]
-pub(super) struct UnmountedFindParseCache {
+pub struct UnmountedFindParseCache {
     items: HashMap<String, ParsedItem>,
     total_bytes: usize,
     pass: u64,
+    use_seq: u64,
 }
 
-pub(super) struct UnreadItem {
-    at: FindMatch,
-    id: String,
-    revision: u64,
-    text: String,
+pub struct UnreadItem {
+    pub at: FindMatch,
+    pub id: String,
+    pub revision: u64,
+    pub text: String,
 }
 
 impl FindMatch {
@@ -71,9 +119,34 @@ impl FindMatch {
 }
 
 impl UnmountedFindParseCache {
-    pub(super) fn clear(&mut self) {
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    pub fn total_bytes(&self) -> usize {
+        self.total_bytes
+    }
+
+    pub fn contains_item(&self, item_id: &str) -> bool {
+        self.items.contains_key(item_id)
+    }
+
+    pub fn clear(&mut self) {
         self.items.clear();
         self.total_bytes = 0;
+    }
+
+    pub fn clear_scope(&mut self, scope: SelectionScope, cx: &mut App) {
+        self.clear();
+        if cx.has_global::<FindParseCacheRegistry>() {
+            cx.global_mut::<FindParseCacheRegistry>()
+                .scopes
+                .remove(&scope);
+        }
     }
 
     fn views(&mut self, item: &str, revision: u64) -> Option<&[(usize, Entity<TextViewState>)]> {
@@ -81,12 +154,43 @@ impl UnmountedFindParseCache {
         if item.revision != revision {
             return None;
         }
+        self.use_seq = self.use_seq.wrapping_add(1);
         item.last_pass = self.pass;
+        item.last_used_seq = self.use_seq;
         Some(&item.segments)
     }
 
-    /// Parses an item as the chat would draw it. It is kept unless this search needs all the room.
-    pub(super) fn find_in(
+    fn evict_for(&mut self, incoming_bytes: usize) {
+        if self.items.len() < MAX_FIND_PARSE_CACHE
+            && self.total_bytes.saturating_add(incoming_bytes) <= MAX_FIND_PARSE_BYTES
+        {
+            return;
+        }
+        // Phase 1: drop items from previous passes first.
+        self.items.retain(|_, item| item.last_pass == self.pass);
+        self.total_bytes = self.items.values().map(|v| v.bytes).sum();
+
+        // Phase 2: intra-pass LRU eviction so trailing items in large passes still fit.
+        while (self.items.len() >= MAX_FIND_PARSE_CACHE
+            || self.total_bytes.saturating_add(incoming_bytes) > MAX_FIND_PARSE_BYTES)
+            && !self.items.is_empty()
+        {
+            let Some(oldest_key) = self
+                .items
+                .iter()
+                .min_by_key(|(_, item)| item.last_used_seq)
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            if let Some(removed) = self.items.remove(&oldest_key) {
+                self.total_bytes = self.total_bytes.saturating_sub(removed.bytes);
+            }
+        }
+    }
+
+    /// Parses an item as the chat would draw it. Keeps it under strict count + byte LRU caps.
+    pub fn find_in(
         &mut self,
         item: UnreadItem,
         needle: &str,
@@ -110,39 +214,40 @@ impl UnmountedFindParseCache {
                 (item.at).all(*ix, count_text_view_find_matches(view, needle, cx))
             })
             .collect();
-        if self.items.len() >= MAX_FIND_PARSE_CACHE
-            || self.total_bytes.saturating_add(item_bytes) > MAX_FIND_PARSE_BYTES
-        {
-            self.items.retain(|_, item| item.last_pass == self.pass);
-            self.total_bytes = self.items.values().map(|v| v.bytes).sum();
+        if let Some(existing) = self.items.remove(&item.id) {
+            self.total_bytes = self.total_bytes.saturating_sub(existing.bytes);
         }
-        if self.items.len() < MAX_FIND_PARSE_CACHE
-            && self.total_bytes.saturating_add(item_bytes) <= MAX_FIND_PARSE_BYTES
-        {
-            let subscriptions = (segments.iter())
-                .map(|(_, view)| {
-                    let mut last = view.read(cx).rendered_text();
-                    cx.observe(view, move |view, cx| {
-                        let shown = view.read(cx).rendered_text();
-                        if shown != last {
-                            last = shown;
-                            RenderedFindRegistry::notify_scope_dirty(scope, cx);
-                        }
+        if item_bytes <= MAX_FIND_PARSE_BYTES {
+            self.evict_for(item_bytes);
+            if self.items.len() < MAX_FIND_PARSE_CACHE
+                && self.total_bytes.saturating_add(item_bytes) <= MAX_FIND_PARSE_BYTES
+            {
+                let subscriptions = (segments.iter())
+                    .map(|(_, view)| {
+                        let mut last = view.read(cx).rendered_text();
+                        cx.observe(view, move |view, cx| {
+                            let shown = view.read(cx).rendered_text();
+                            if shown != last {
+                                last = shown;
+                                RenderedFindRegistry::notify_scope_dirty(scope, cx);
+                            }
+                        })
                     })
-                })
-                .collect();
-            let parsed = ParsedItem {
-                revision: item.revision,
-                last_pass: self.pass,
-                bytes: item_bytes,
-                segments,
-                _subscriptions: subscriptions,
-            };
-            if let Some(old) = self.items.insert(item.id, parsed) {
-                self.total_bytes = self.total_bytes.saturating_sub(old.bytes);
+                    .collect();
+                self.use_seq = self.use_seq.wrapping_add(1);
+                let parsed = ParsedItem {
+                    revision: item.revision,
+                    last_pass: self.pass,
+                    last_used_seq: self.use_seq,
+                    bytes: item_bytes,
+                    segments,
+                    _subscriptions: subscriptions,
+                };
+                self.items.insert(item.id, parsed);
+                self.total_bytes = self.total_bytes.saturating_add(item_bytes);
             }
-            self.total_bytes = self.total_bytes.saturating_add(item_bytes);
         }
+        sync_scope_stats(scope, self.total_bytes, self.items.len(), cx);
         found
     }
 }

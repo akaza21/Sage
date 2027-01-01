@@ -19,7 +19,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
-pub use self::cpu::current_thread_cpu_us;
+pub use self::cpu::{ThreadCpuMark, current_thread_cpu_us};
 pub use self::recorder::{ActionLifecycleGuard, ActionSpanGuard, ActionTraceRecorder};
 pub use self::report::{KindSummary, StageStats, TraceReport};
 pub use self::types::{

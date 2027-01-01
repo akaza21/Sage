@@ -30,6 +30,8 @@ pub struct WireListedThread {
     pub binding_id: Option<String>,
     pub created_at: i64,
     pub parent_chat_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_chats: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,6 +43,8 @@ pub struct WireThreadListPage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<WireThreadListCursor>,
     pub event_seq: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_roots: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

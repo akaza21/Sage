@@ -287,7 +287,7 @@ impl LspRuntime {
             cap_bytes: None,
             cap_count: Some(sage_lsp::MAX_LIVE_LSP_SERVERS),
             active_jobs: lock(&self.downloads).len(),
-            active_subscriptions: snap.live_servers.len(),
+            active_subscriptions: 0,
         }
     }
 

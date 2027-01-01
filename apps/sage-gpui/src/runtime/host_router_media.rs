@@ -4,6 +4,7 @@
 //! issuing trailing chunk RPCs as soon as `cancel` fires, preallocates once to validated
 //! `total_bytes`, and detects mid-read file mutation or silent truncation.
 
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -11,6 +12,7 @@ use sage_core::artifacts::{
     MAX_ARTIFACT_BLOB_BYTES, MAX_ARTIFACT_BLOB_CHUNK_BYTES, MAX_WORKSPACE_PREVIEW_BYTES,
 };
 use sage_core::error::{AppError, AppResult};
+use sage_core::limits::{MEDIA_HEADER_PROBE_BYTES, validate_media_byte_range};
 use sage_db::artifacts::BlobRangeChunk;
 use sage_domain::resource::ResourceRef;
 use sage_editor::DiskFileStat;
@@ -32,6 +34,15 @@ struct ChunkResponse<M> {
 }
 
 impl BackendRuntime {
+    /// Converts a local `DiskFileStat` into a deterministic cache version key (`#1391`).
+    pub fn disk_stat_version(stat: &DiskFileStat) -> (u64, Option<i64>) {
+        let mut h = DefaultHasher::new();
+        stat.byte_len.hash(&mut h);
+        stat.modified_nanos.hash(&mut h);
+        stat.identity.hash(&mut h);
+        (h.finish(), stat.modified_nanos.map(|ns| ns as i64))
+    }
+
     pub fn resolve_artifact_blob_path(
         &self,
         project_id: &str,
@@ -53,11 +64,12 @@ impl BackendRuntime {
         offset: u64,
         max_bytes: usize,
     ) -> AppResult<BlobRangeChunk> {
-        if max_bytes == 0 {
-            return Err(AppError::InvalidRequest(
-                "malformed byte range: max_bytes must be greater than zero".into(),
-            ));
-        }
+        let _ = validate_media_byte_range(
+            offset,
+            max_bytes,
+            MAX_ARTIFACT_BLOB_BYTES as u64,
+            MAX_ARTIFACT_BLOB_BYTES,
+        )?;
         let capped = max_bytes.min(MAX_ARTIFACT_BLOB_CHUNK_BYTES);
         match self.host_for_project(project_id) {
             HostId::Local => self
@@ -79,14 +91,22 @@ impl BackendRuntime {
                     mime,
                     eof,
                     version_tag,
-                }) => Ok(BlobRangeChunk {
-                    bytes,
-                    offset,
-                    total_bytes,
-                    mime,
-                    eof,
-                    version_tag: version_tag.unwrap_or_else(|| sha256.to_owned()),
-                }),
+                }) => {
+                    let _ = validate_media_byte_range(
+                        offset,
+                        capped,
+                        total_bytes,
+                        MAX_ARTIFACT_BLOB_BYTES,
+                    )?;
+                    Ok(BlobRangeChunk {
+                        bytes,
+                        offset,
+                        total_bytes,
+                        mime,
+                        eof,
+                        version_tag: version_tag.unwrap_or_else(|| sha256.to_owned()),
+                    })
+                }
                 _ => Err(AppError::InvalidRequest("unexpected ReadBlob".into())),
             },
         }
@@ -100,11 +120,12 @@ impl BackendRuntime {
         offset: u64,
         max_bytes: usize,
     ) -> AppResult<WorkspacePreviewChunk> {
-        if max_bytes == 0 {
-            return Err(AppError::InvalidRequest(
-                "malformed byte range: max_bytes must be greater than zero".into(),
-            ));
-        }
+        let _ = validate_media_byte_range(
+            offset,
+            max_bytes,
+            MAX_WORKSPACE_PREVIEW_BYTES as u64,
+            MAX_WORKSPACE_PREVIEW_BYTES,
+        )?;
         let capped = max_bytes.min(MAX_ARTIFACT_BLOB_CHUNK_BYTES);
         match self.host_for_project(project_id) {
             HostId::Local => self
@@ -127,17 +148,44 @@ impl BackendRuntime {
                     is_text,
                     eof,
                     version_tag,
-                } => Ok(WorkspacePreviewChunk {
-                    bytes,
-                    total_bytes,
-                    mime,
-                    is_text,
-                    eof,
-                    version_tag,
-                }),
+                } => {
+                    let _ = validate_media_byte_range(
+                        offset,
+                        capped,
+                        total_bytes,
+                        MAX_WORKSPACE_PREVIEW_BYTES,
+                    )?;
+                    Ok(WorkspacePreviewChunk {
+                        bytes,
+                        total_bytes,
+                        mime,
+                        is_text,
+                        eof,
+                        version_tag,
+                    })
+                }
                 _ => Err(AppError::InvalidRequest("unexpected ReadPreview".into())),
             },
         }
+    }
+
+    /// Reads only the leading 64 KiB header slice of an artifact blob (`#1419`).
+    pub fn probe_artifact_blob_header(
+        &self,
+        project_id: &str,
+        sha256: &str,
+        ext: &str,
+    ) -> AppResult<BlobRangeChunk> {
+        self.read_artifact_blob_range(project_id, sha256, ext, 0, MEDIA_HEADER_PROBE_BYTES)
+    }
+
+    /// Reads only the leading 64 KiB header slice of a workspace preview file (`#1419`).
+    pub fn probe_workspace_preview_header(
+        &self,
+        project_id: &str,
+        resource: &ResourceRef,
+    ) -> AppResult<WorkspacePreviewChunk> {
+        self.read_workspace_preview_range(project_id, resource, 0, MEDIA_HEADER_PROBE_BYTES)
     }
 
     pub fn read_artifact_blob_all(
@@ -221,6 +269,27 @@ impl BackendRuntime {
             },
         )?;
         Ok((bytes, mime, is_text, version_tag))
+    }
+
+    /// Computes a host+disk-stat cache version for workspace images so untracked/external
+    /// file replacements invalidate stale cached pixels even without a git revision bump (`#1391`).
+    pub fn image_disk_version_for_host(
+        &self,
+        host: HostId,
+        project_id: &str,
+        resource: &ResourceRef,
+        git_revision: u64,
+        editor_save_revision: u64,
+    ) -> Option<(u64, Option<i64>)> {
+        if host.is_local()
+            && let Ok(Some(stat)) = self
+                .inner
+                .engine
+                .stat_editor_file_on_disk(project_id, resource)
+        {
+            return Some(Self::disk_stat_version(&stat));
+        }
+        Some((git_revision, Some(editor_save_revision as i64)))
     }
 
     /// Reads an image file along with its local disk stat (when local) for host+version cache keys (`#1391`).

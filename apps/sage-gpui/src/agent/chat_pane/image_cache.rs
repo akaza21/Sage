@@ -15,17 +15,17 @@ use super::image_budget::{
     ImageCacheKey, ImageOwner, MAX_UNIFIED_IMAGE_DECODED_BYTES, UnifiedImageBudget,
     drop_budget_images, release_image_scope,
 };
+pub(super) use super::image_decode::format_of_file;
 pub(crate) use super::image_decode::{
     decode_data_url_image, decode_data_url_thumbnail, decode_workspace_image,
     decode_workspace_thumbnail_for_host,
 };
-pub(super) use super::image_decode::{format_of_file, probe_header_dimensions};
 use crate::runtime::BackendRuntime;
 use crate::state::LightboxImageItem;
 
 const MAX_VIEWED_IMAGES: usize = 16;
 const MAX_NAMES: usize = 256;
-type WorkspaceImageCtx<'a> = (HostId, Option<&'a str>, Option<(u64, Option<i64>)>);
+type WorkspaceImageCtx<'a> = (&'a BackendRuntime, HostId, Option<&'a str>, u64, u64);
 
 pub(super) fn picture(
     label: String,
@@ -63,6 +63,7 @@ pub(super) struct TurnImages {
 pub(super) struct ImageCache {
     active_chat_id: Option<String>,
     names: HashMap<String, Option<String>>,
+    pub(super) revision: u64,
 }
 
 struct PendingDecodes {
@@ -129,7 +130,7 @@ impl ImageCache {
         sent: &[SageItemId],
         pending: &mut PendingDecodes,
     ) -> (Vec<LightboxImageItem>, usize) {
-        let (host, project_id, disk_version) = workspace_ctx;
+        let (runtime, host, project_id, git_rev, save_rev) = workspace_ctx;
         let mut viewed = Vec::new();
         let (mut pictures, mut files_seen) = (HashSet::new(), HashSet::new());
         let (mut copies_to_come, mut left_out) = (0_usize, 0);
@@ -187,6 +188,8 @@ impl ImageCache {
                         }
                         let name = path.rsplit('/').next().unwrap_or(path).to_owned();
                         let decoded = project_id.and_then(|pid| {
+                            let disk_version = runtime
+                                .image_disk_version_for_host(host, pid, &file, git_rev, save_rev);
                             let cache_key =
                                 ImageCacheKey::for_workspace(host, pid, file.clone(), disk_version);
                             if let Some(found) = budget.lookup(&cache_key, owner) {
@@ -230,20 +233,25 @@ impl ChatPane {
         let Some(chat_id) = chat_id else {
             return Vec::new();
         };
-        let (runtime, host, disk_version, turns_loaded) = {
+        let (runtime, host, git_rev, save_rev, turns_loaded) = {
             let state = self.state.read(cx);
             let Some(chat) = state.chat_pages.get(chat_id) else {
                 return Vec::new();
             };
             let runtime = state.runtime.clone();
             let host = state.active_host_id();
-            let disk_version = Some((state.git_revision, Some(state.editor_save_revision as i64)));
             let chrono = self.earlier_turns.chronological_turns(chat);
             let extracted: Vec<_> = chrono
                 .into_iter()
                 .map(|(vm, turn, _)| (turn.items.clone(), vm.attachment_item_ids.clone()))
                 .collect();
-            (runtime, host, disk_version, extracted)
+            (
+                runtime,
+                host,
+                state.git_revision,
+                state.editor_save_revision,
+                extracted,
+            )
         };
         let owner = ImageOwner {
             scope,
@@ -261,7 +269,7 @@ impl ChatPane {
                 let (viewed, viewed_in_all) = ImageCache::viewed(
                     budget,
                     &owner,
-                    (host, project_id, disk_version),
+                    (&runtime, host, project_id, git_rev, save_rev),
                     items,
                     sent_ids.as_slice(),
                     &mut pending,
@@ -296,14 +304,32 @@ impl ChatPane {
             let read = cx.background_spawn(async move { decode_data_url_thumbnail(&data_url) });
             cx.spawn(async move |pane, cx| {
                 let image = read.await;
-                let _ = pane.update(cx, |_, cx| {
+                cx.update(|cx| {
+                    let still_same_chat = pane.upgrade().is_some_and(|p| {
+                        p.read(cx).images.active_chat_id.as_deref() == Some(owner.chat_id.as_str())
+                    });
+                    if !still_same_chat {
+                        let mut dropped = Vec::new();
+                        if let Some(old) = cx
+                            .default_global::<UnifiedImageBudget>()
+                            .cancel_pending_job(&key, &owner)
+                        {
+                            dropped.push(old);
+                        }
+                        dropped.extend(image);
+                        drop_budget_images(dropped, cx);
+                        return;
+                    }
                     let dropped = {
                         let budget = cx.default_global::<UnifiedImageBudget>();
                         budget.finish_job();
                         budget.insert_decoded(key, owner, image, MAX_UNIFIED_IMAGE_DECODED_BYTES)
                     };
                     drop_budget_images(dropped, cx);
-                    cx.notify();
+                    let _ = pane.update(cx, |pane, cx| {
+                        pane.images.revision = pane.images.revision.wrapping_add(1);
+                        cx.notify();
+                    });
                 });
             })
             .detach();
@@ -316,20 +342,40 @@ impl ChatPane {
                     decode_workspace_thumbnail_for_host(&runtime, host, &project_id, &file)
                 });
                 cx.spawn(async move |pane, cx| {
-                    let image = read.await;
-                    let _ = pane.update(cx, |_, cx| {
+                    let (image, stat_ver) = read.await;
+                    cx.update(|cx| {
+                        let still_same_chat = pane.upgrade().is_some_and(|p| {
+                            p.read(cx).images.active_chat_id.as_deref()
+                                == Some(owner.chat_id.as_str())
+                        });
+                        if !still_same_chat {
+                            let mut dropped = Vec::new();
+                            if let Some(old) = cx
+                                .default_global::<UnifiedImageBudget>()
+                                .cancel_pending_job(&key, &owner)
+                            {
+                                dropped.push(old);
+                            }
+                            dropped.extend(image);
+                            drop_budget_images(dropped, cx);
+                            return;
+                        }
+                        let final_key = key.with_disk_version(stat_ver);
                         let dropped = {
                             let budget = cx.default_global::<UnifiedImageBudget>();
                             budget.finish_job();
                             budget.insert_decoded(
-                                key,
+                                final_key,
                                 owner,
                                 image,
                                 MAX_UNIFIED_IMAGE_DECODED_BYTES,
                             )
                         };
                         drop_budget_images(dropped, cx);
-                        cx.notify();
+                        let _ = pane.update(cx, |pane, cx| {
+                            pane.images.revision = pane.images.revision.wrapping_add(1);
+                            cx.notify();
+                        });
                     });
                 })
                 .detach();

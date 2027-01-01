@@ -8,7 +8,7 @@ use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use sage_domain::repository::FileChange;
 
 use crate::editor::diff_render::{
-    DiffListChrome, render_diff_list, render_diff_notice, render_diff_row,
+    DiffListChrome, render_diff_list, render_diff_row, render_patch_notice,
 };
 use crate::editor::diff_surface::DiffSurface;
 use crate::loading::loading_line;
@@ -202,8 +202,8 @@ pub(super) fn render_change_list(
                 let ent = cx.entity();
                 return render_diff_row(pane, &ent, row - diff_rows.start, CODE_PX, palette, &mono);
             } else {
-                let diff = pane.diff_cache.as_ref().map(|(_, diff)| diff);
-                let notice = render_diff_notice(pane, &cx.entity(), diff, NO_HUNKS, palette);
+                let patch = pane.diff_cache.as_ref().map(|(_, patch)| patch);
+                let notice = render_patch_notice(pane, &cx.entity(), patch, NO_HUNKS, palette);
                 return in_view(pane, notice.unwrap_or_else(|| div().into_any_element()));
             };
             changes.get(file).map_or_else(

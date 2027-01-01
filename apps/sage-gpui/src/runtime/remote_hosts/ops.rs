@@ -2,6 +2,7 @@
 //! and remote project root/download lookup.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use sage_core::error::{AppError, AppResult};
 use sage_core::perf_trace::ActionId;
@@ -10,7 +11,8 @@ use sage_host_protocol::event::{HostEvent, HostEventEnvelope};
 use sage_host_protocol::id::{HostId, HostInstanceId, RemotePath};
 use sage_host_protocol::route::HostConnectionState;
 use sage_host_protocol::rpc::{
-    ClassifiedWorkspacePath, HostRequest, HostResponse, WorkspaceOpRequest, WorkspaceOpResponse,
+    ClassifiedWorkspacePath, HostRequest, HostResponse, HostRpcError, TerminalOpRequest,
+    WorkspaceOpRequest, WorkspaceOpResponse,
 };
 use sage_host_runtime::HostBackend as _;
 use sage_remote_transport::session_mux::RemoteHostSession;
@@ -138,6 +140,7 @@ impl BackendRuntime {
                 let entry = self
                     .active_remote_by_instance(iid)
                     .map_err(AppError::ComputerDidNotAnswer)?;
+                let connect_started_at = entry.connect_started_at;
                 let handle = self.tokio_handle().spawn(async move {
                     entry
                         .session
@@ -145,10 +148,71 @@ impl BackendRuntime {
                         .await
                 });
                 let _abort_on_drop = AbortOnDrop(handle.abort_handle());
-                handle
+                let resp = handle
                     .await
                     .map_err(|e| AppError::InvalidRequest(e.to_string()))?
-                    .map_err(map_rpc_err)
+                    .map_err(map_rpc_err)?;
+                if matches!(
+                    resp,
+                    HostResponse::ResyncSnapshot(_)
+                        | HostResponse::Bootstrap(_)
+                        | HostResponse::ThreadList(_)
+                        | HostResponse::ChatPage(_)
+                ) {
+                    self.note_first_usable_thread_loaded(iid, connect_started_at);
+                }
+                Ok(resp)
+            }
+        }
+    }
+
+    fn note_first_usable_thread_loaded(&self, iid: HostInstanceId, started_at: Instant) {
+        let key = iid.to_string();
+        let mut timings = lock(&self.inner.remote_hosts.last_connect_timings);
+        if let Some(entry) = timings.get_mut(&key)
+            && entry.first_usable_thread_ms.is_none()
+        {
+            entry.first_usable_thread_ms =
+                Some(u64::try_from(started_at.elapsed().as_millis()).unwrap_or(u64::MAX));
+        }
+    }
+
+    pub(crate) async fn resize_remote_terminal_rpc(
+        &self,
+        iid: HostInstanceId,
+        handle: u64,
+        cols: u16,
+        rows: u16,
+    ) -> Result<(), HostRpcError> {
+        let entry = self
+            .active_remote_by_instance(iid)
+            .map_err(|message| HostRpcError::Disconnected { message })?;
+        let client_id = self.inner.remote_hosts.client_id.clone();
+        let req = HostRequest::TerminalOp(TerminalOpRequest::Resize { handle, cols, rows });
+        entry.session.call(&client_id, req).await.map(|_| ())
+    }
+
+    pub(crate) async fn wait_remote_host_connected(&self, iid: HostInstanceId) -> bool {
+        let mut events = self.subscribe_runtime_events();
+        if self.is_remote_host_connected(iid) {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            return true;
+        }
+        loop {
+            let session_notify = self.inner.remote_hosts.session_changed.notified();
+            tokio::pin!(session_notify);
+            session_notify.as_mut().enable();
+            if self.is_remote_host_connected(iid) {
+                return true;
+            }
+            tokio::select! {
+                () = &mut session_notify => {}
+                ev = events.recv() => match ev {
+                    Ok(RuntimeEvent::ConnectionChanged)
+                    | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                    Ok(_) => {}
+                    Err(broadcast::error::RecvError::Closed) => return false,
+                }
             }
         }
     }

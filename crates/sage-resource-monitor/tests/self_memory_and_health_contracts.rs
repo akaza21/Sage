@@ -75,6 +75,13 @@ fn process_health_sampler_reads_current_process_and_detects_seeded_soak_leaks() 
     {
         assert!(sample.private_bytes.is_some_and(|b| b > 0));
         assert!(sample.open_handles.is_some_and(|h| h > 0));
+        let second = sampler.sample_current();
+        if let (Some(h1), Some(h2)) = (sample.open_handles, second.open_handles) {
+            assert!(
+                h2 <= h1 + 2,
+                "ProcessHealthSampler must not retain /proc/*/stat FDs across samples: h1={h1} h2={h2}"
+            );
+        }
     }
     match &sample.gpu_memory {
         GpuMemoryStatus::Available { .. } => {}

@@ -262,7 +262,7 @@ fn with_selection_layer(
 
 fn render_preview_mode(
     pane: &AgentRightPane,
-    artifacts: &[ChatArtifact],
+    artifacts: &[std::sync::Arc<ChatArtifact>],
     sel: &ChatArtifact,
     active_version: u32,
     current: &str,
@@ -278,8 +278,15 @@ fn render_preview_mode(
         });
     });
     let is_unsaved = matches!(sel.origin, ArtifactOrigin::Writing { .. });
-    let media_ctx = (!is_unsaved)
-        .then(|| build_media_artifact_context(pane, artifacts, sel, active_version, cx))
+    let media_ctx = (!is_unsaved && sel.kind == "Image")
+        .then(|| {
+            let images: Vec<ChatArtifact> = artifacts
+                .iter()
+                .filter(|a| a.kind == "Image")
+                .map(|a| (**a).clone())
+                .collect();
+            build_media_artifact_context(pane, &images, sel, active_version, cx)
+        })
         .flatten();
     let ws_fallback = (!is_unsaved)
         .then(|| render_workspace_preview_fallback(pane, sel, p, cx))

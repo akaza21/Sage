@@ -147,18 +147,30 @@ async fn load_threads_of(
 ) -> Result<(), String> {
     let closed = |_| "Sage closed".to_owned();
     let is_targeted = only.is_some();
-    let mut cursor: Option<ThreadSummaryCursor> = None;
-    let mut append_page = false;
-    let mut total_listed = 0usize;
-    let mut failed = None;
-    let mut unanswered = Vec::new();
+    let mut chunks: std::collections::VecDeque<Vec<String>> = only
+        .map(|ids| {
+            ids.chunks(sage_host_protocol::rpc::MAX_LIST_THREADS_ONLY)
+                .map(<[String]>::to_vec)
+                .collect()
+        })
+        .unwrap_or_default();
+    let (mut cursor, mut append_page, mut total_listed) = (None, false, 0usize);
+    let (mut failed, mut unanswered) = (None, Vec::new());
     loop {
+        let chunk = if is_targeted {
+            match chunks.pop_front() {
+                Some(next) => Some(next),
+                None => break,
+            }
+        } else {
+            None
+        };
         let limit = (!is_targeted).then_some(if append_page {
             PAGE_THREADS
         } else {
             FIRST_VISIBLE_PAGE
         });
-        let (rt, ids, req_cursor) = (runtime.clone(), only.clone(), cursor.clone());
+        let (rt, ids, req_cursor) = (runtime.clone(), chunk.clone(), cursor.clone());
         let page = cx
             .background_executor()
             .spawn(async move {
@@ -168,9 +180,9 @@ async fn load_threads_of(
         let page = match page {
             Ok(page) => page,
             Err(error) => {
-                if host_id.is_remote() && !append_page {
+                if host_id.is_remote() && (is_targeted || !append_page) {
                     state
-                        .update(cx, |state, cx| state.retry_reading(host_id, only, cx))
+                        .update(cx, |state, cx| state.retry_reading(host_id, chunk, cx))
                         .map_err(closed)?;
                 }
                 return Err(error);
@@ -182,7 +194,7 @@ async fn load_threads_of(
             state,
             host_id,
             epoch,
-            only.as_deref(),
+            chunk.as_deref(),
             append_page,
             page,
             cx,
@@ -200,11 +212,13 @@ async fn load_threads_of(
             unanswered: &mut unanswered,
         };
         hydrate_members_pages(&mut hydrate, &threads, cx).await?;
-        if is_targeted || next_cursor.is_none() || total_listed >= AUTO_HYDRATE_LIMIT {
-            break;
+        if !is_targeted {
+            if next_cursor.is_none() || total_listed >= AUTO_HYDRATE_LIMIT {
+                break;
+            }
+            cursor = next_cursor;
+            append_page = true;
         }
-        cursor = next_cursor;
-        append_page = true;
     }
     if host_id.is_remote() {
         state

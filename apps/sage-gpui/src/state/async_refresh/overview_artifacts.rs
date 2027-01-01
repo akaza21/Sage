@@ -1,7 +1,8 @@
-//! Zero-body Overview artifact summary state, `SharedArtifactCatalog` cache (`#1386`, `#1388`),
+//! Zero-body Overview artifact summary state, `SharedArtifactCatalog` cache (`#1386`-`#1388`),
 //! and state owner memory accounting (`#1385`).
 
 use std::cell::RefCell;
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -27,9 +28,10 @@ pub(crate) struct DbArtifactsEntry {
     pub items: Arc<[Arc<ChatArtifact>]>,
 }
 
-/// Metadata-only Overview artifact summary entry (zero artifact body reads, `#1386`).
+/// Metadata-only Overview artifact summary entry scoped by `HostId` (zero body reads, `#1386`).
 #[derive(Debug, Clone)]
 pub(crate) struct OverviewArtifactOverviewEntry {
+    pub host_id: HostId,
     pub project_id: String,
     pub chat_id: String,
     pub rev: u64,
@@ -42,16 +44,17 @@ pub(crate) struct OverviewArtifactOverviewEntry {
 pub(crate) struct OverviewArtifactsState {
     pub unsaved: crate::state::unsaved_artifacts::UnsavedArtifacts,
     pub overview: Option<OverviewArtifactOverviewEntry>,
-    pub overview_requested: Option<(String, String, u64)>,
+    pub overview_requested: Option<(HostId, String, String, u64)>,
     pub overview_task: Option<gpui::Task<()>>,
     pub db: Option<DbArtifactsEntry>,
     pub dirty_artifact_ids: Vec<(HostId, String, String, Option<String>)>,
-    pub older: Option<(String, String, Vec<Arc<ChatArtifact>>)>,
+    pub older: Option<(HostId, String, String, Vec<Arc<ChatArtifact>>)>,
     pub older_revision: u64,
     pub older_head_cursor: Option<sage_acp_protocol::intent::PageCursor>,
     pub next_older_cursor: Option<sage_acp_protocol::intent::PageCursor>,
-    pub older_loaded_chat: Option<(String, String)>,
+    pub older_loaded_chat: Option<(HostId, String, String)>,
     pub older_requested_key: Option<(
+        HostId,
         String,
         String,
         Option<sage_acp_protocol::intent::PageCursor>,
@@ -161,12 +164,16 @@ impl WorkbenchState {
             self.overview_artifacts.overview_task = None;
             return;
         };
-        let key = (project_id.clone(), chat_id.clone(), self.artifacts_revision);
-        let fresh = self
-            .overview_artifacts
-            .overview
-            .as_ref()
-            .is_some_and(|e| e.project_id == key.0 && e.chat_id == key.1 && e.rev == key.2);
+        let host = self.active_host_id();
+        let key = (
+            host,
+            project_id.clone(),
+            chat_id.clone(),
+            self.artifacts_revision,
+        );
+        let fresh = self.overview_artifacts.overview.as_ref().is_some_and(|e| {
+            e.host_id == key.0 && e.project_id == key.1 && e.chat_id == key.2 && e.rev == key.3
+        });
         if fresh || self.overview_artifacts.overview_requested.as_ref() == Some(&key) {
             return;
         }
@@ -174,12 +181,11 @@ impl WorkbenchState {
             .overview_artifacts
             .overview
             .as_ref()
-            .is_some_and(|e| e.project_id != key.0 || e.chat_id != key.1)
+            .is_some_and(|e| e.host_id != key.0 || e.project_id != key.1 || e.chat_id != key.2)
         {
             self.overview_artifacts.overview = None;
         }
         self.overview_artifacts.overview_requested = Some(key.clone());
-        let host = self.active_host_id();
         let (runtime, pid_bg, cid_bg) = (self.runtime.clone(), project_id, chat_id);
         self.overview_artifacts.overview_task = Some(cx.spawn(async move |this, cx| {
             let loaded = cx
@@ -200,13 +206,15 @@ impl WorkbenchState {
                 if s.overview_artifacts.overview_requested.as_ref() == Some(&key) {
                     s.overview_artifacts.overview_requested = None;
                 }
-                let same = s.active_project.as_ref().is_some_and(|p| p.id == key.0)
-                    && s.active_chat_id.as_deref() == Some(key.1.as_str());
+                let same = s.active_host_id() == key.0
+                    && s.active_project.as_ref().is_some_and(|p| p.id == key.1)
+                    && s.active_chat_id.as_deref() == Some(key.2.as_str());
                 if same && let Some(overview) = loaded {
                     s.overview_artifacts.overview = Some(OverviewArtifactOverviewEntry {
-                        project_id: key.0.clone(),
-                        chat_id: key.1.clone(),
-                        rev: key.2,
+                        host_id: key.0,
+                        project_id: key.1.clone(),
+                        chat_id: key.2.clone(),
+                        rev: key.3,
                         overview,
                     });
                     cx.notify();
@@ -242,8 +250,8 @@ impl WorkbenchState {
             .overview_artifacts
             .older
             .as_ref()
-            .filter(|(p, c, _)| pid == Some(p.as_str()) && c == cid)
-            .map_or(&[][..], |(_, _, items)| items.as_slice());
+            .filter(|(h, p, c, _)| *h == host_id && pid == Some(p.as_str()) && c == cid)
+            .map_or(&[][..], |(_, _, _, items)| items.as_slice());
         let repo_changes = self.flattened_repo_changes();
         let unsaved = self.unsaved_artifacts();
         let key = ArtifactCatalogKey {
@@ -253,9 +261,12 @@ impl WorkbenchState {
             artifacts_revision: self.artifacts_revision,
             git_revision: self.git_revision,
             older_revision: self.overview_artifacts.older_revision,
-            unsaved_revision: unsaved.len() as u64,
-            repo_changes_len: repo_changes.len(),
+            unsaved_revision: unsaved_signature(unsaved),
+            repo_changes_sig: repo_changes_signature(&repo_changes),
+            db_items_ptr: db.as_ptr() as usize,
+            db_items_len: db.len(),
             page_turns_len: loaded.map_or(0, |l| l.page.turns.as_slice().len()),
+            page_projection_revision: loaded.map_or(0, |l| l.page.projection_revision.get()),
         };
         let base = SharedArtifactCatalog::get_or_build(
             &self.overview_artifacts.catalog_cache,
@@ -276,12 +287,13 @@ impl WorkbenchState {
     pub fn active_chat_artifact_overview(
         &self,
     ) -> Option<&sage_db::artifacts::ChatArtifactOverview> {
+        let host = self.active_host_id();
         let pid = self.active_project.as_ref().map(|p| p.id.as_str())?;
         let cid = self.active_chat_id.as_deref()?;
         self.overview_artifacts
             .overview
             .as_ref()
-            .filter(|e| e.project_id == pid && e.chat_id == cid)
+            .filter(|e| e.host_id == host && e.project_id == pid && e.chat_id == cid)
             .map(|e| &e.overview)
     }
 
@@ -326,9 +338,9 @@ impl WorkbenchState {
                 live_bytes: chat_page_bytes,
                 live_count: self.chat_pages.len() + ws_chat_pages,
                 cap_bytes: None,
-                cap_count: Some(2),
+                cap_count: Some(2 * (ws_count + 1)),
                 active_jobs: self.async_refresh.remote_page_reads.len(),
-                active_subscriptions: self.chat_pages.len(),
+                active_subscriptions: 0,
             },
             OwnerMemoryStat {
                 owner_key: "state.host_workspaces".to_owned(),
@@ -338,7 +350,7 @@ impl WorkbenchState {
                 cap_bytes: None,
                 cap_count: None,
                 active_jobs: resync_count,
-                active_subscriptions: ws_count,
+                active_subscriptions: 0,
             },
             OwnerMemoryStat {
                 owner_key: "state.remote_browser_leases".to_owned(),
@@ -352,4 +364,29 @@ impl WorkbenchState {
             },
         ]
     }
+}
+
+fn unsaved_signature(unsaved: &[sage_acp_core::UnsavedArtifact]) -> u64 {
+    let mut h = DefaultHasher::new();
+    unsaved.len().hash(&mut h);
+    for item in unsaved {
+        item.tool_call_id.hash(&mut h);
+        item.artifact_id.hash(&mut h);
+        item.title.hash(&mut h);
+        item.content.len().hash(&mut h);
+        item.open.hash(&mut h);
+        item.is_patch.hash(&mut h);
+    }
+    h.finish()
+}
+
+fn repo_changes_signature(changes: &[sage_domain::repository::FileChange]) -> u64 {
+    let mut h = DefaultHasher::new();
+    changes.len().hash(&mut h);
+    for ch in changes {
+        ch.resource.hash(&mut h);
+        ch.additions.hash(&mut h);
+        ch.deletions.hash(&mut h);
+    }
+    h.finish()
 }

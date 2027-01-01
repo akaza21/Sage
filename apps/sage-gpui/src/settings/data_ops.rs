@@ -209,11 +209,13 @@ impl SettingsView {
     ) {
         let generation = self.data_storage.archived_load_gen;
         let project_id = self.archived_scope.clone();
+        let host_id = self.state.read(cx).active_host_id();
         self.data_storage.archived_loading = true;
         self.data_storage.archived_load_task = self.in_background(
             cx,
             move |runtime| {
-                runtime.page_archived_threads(
+                runtime.page_archived_threads_for_host(
+                    host_id,
                     project_id.as_deref(),
                     None,
                     cursor,

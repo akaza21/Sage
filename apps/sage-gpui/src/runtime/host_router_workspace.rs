@@ -150,6 +150,7 @@ impl BackendRuntime {
         project_id: &str,
         root_id: &str,
         relative_path: &str,
+        force_refresh: bool,
     ) -> AppResult<DirectoryListing> {
         match self.remote_workspace_op(
             host_id,
@@ -157,6 +158,7 @@ impl BackendRuntime {
                 project_id: project_id.to_owned(),
                 root_id: root_id.to_owned(),
                 relative_path: relative_path.to_owned(),
+                force_refresh,
             },
         )? {
             WorkspaceOpResponse::Browse(listing) => Ok(listing),
@@ -253,35 +255,19 @@ impl BackendRuntime {
     ) -> AppResult<EditorSaveResult> {
         let resource = request.resource.clone();
         let content_for_receipt = request.content.clone();
-        let compact_receipt = match host_id {
-            HostId::Remote(iid) => self
-                .remote_host_capabilities(iid)
-                .is_some_and(|c| c.compact_editor_save),
-            HostId::Local => false,
+        let sub = super::EditorSaveSubmission {
+            resource: request.resource,
+            base: request.base,
+            line_ending: request.line_ending,
+            encoding: request.encoding,
+            content: std::sync::Arc::from(request.content),
+            revision: request.revision,
+            as_typed,
+            rebase_overwrite: false,
+            range_edits: None,
         };
-        let saved = match self.remote_workspace_op(
-            host_id,
-            WorkspaceOpRequest::EditorSave {
-                project_id: project_id.to_owned(),
-                request,
-                as_typed,
-                compact_receipt,
-            },
-        )? {
-            WorkspaceOpResponse::EditorSave(saved) => saved,
-            WorkspaceOpResponse::EditorSaveReceipt(receipt) => {
-                receipt.into_save_result(content_for_receipt)
-            }
-            _ => {
-                return Err(AppError::InvalidRequest(
-                    "unexpected EditorSave response".into(),
-                ));
-            }
-        };
-        self.shared_diff_cache()
-            .invalidate_resource(host_id, project_id, &resource);
-        self.refresh_repo_state(host_id, project_id, RefreshReason::WorkspaceEdit);
-        Ok(saved)
+        let outcome = self.remote_save_submission(host_id, project_id, sub)?;
+        self.resolve_save_outcome(host_id, project_id, &resource, outcome, content_for_receipt)
     }
 
     pub(super) fn remote_save_editor_text_as(
@@ -290,15 +276,15 @@ impl BackendRuntime {
         project_id: &str,
         request: BufferRebaseRequest,
     ) -> AppResult<EditorSaveResult> {
+        let resource = request.resource.clone();
+        let content = request.content.clone();
         let op = WorkspaceOpRequest::EditorSaveAs {
             project_id: project_id.to_owned(),
             request,
         };
-        let WorkspaceOpResponse::EditorSave(saved) = self.remote_workspace_op(host_id, op)? else {
-            return Err(AppError::InvalidRequest(
-                "unexpected EditorSaveAs response".into(),
-            ));
-        };
+        let resp = self.remote_workspace_op(host_id, op)?;
+        let outcome = self.decode_save_wire_response(host_id, resp)?;
+        let saved = self.resolve_save_outcome(host_id, project_id, &resource, outcome, content)?;
         self.refresh_repo_state(host_id, project_id, RefreshReason::WorkspaceEdit);
         Ok(saved)
     }
@@ -338,21 +324,19 @@ impl BackendRuntime {
         project_id: &str,
         request: BufferRebaseRequest,
     ) -> AppResult<EditorSaveResult> {
-        match self.remote_workspace_op(
+        let resource = request.resource.clone();
+        let content = request.content.clone();
+        let resp = self.remote_workspace_op(
             host_id,
             WorkspaceOpRequest::EditorRebase {
                 project_id: project_id.to_owned(),
                 request,
             },
-        )? {
-            WorkspaceOpResponse::EditorRebase(saved) => {
-                self.refresh_repo_state(host_id, project_id, RefreshReason::WorkspaceEdit);
-                Ok(saved)
-            }
-            _ => Err(AppError::InvalidRequest(
-                "unexpected EditorRebase response".into(),
-            )),
-        }
+        )?;
+        let outcome = self.decode_save_wire_response(host_id, resp)?;
+        let saved = self.resolve_save_outcome(host_id, project_id, &resource, outcome, content)?;
+        self.refresh_repo_state(host_id, project_id, RefreshReason::WorkspaceEdit);
+        Ok(saved)
     }
 
     pub(super) fn remote_create_workspace_entry(

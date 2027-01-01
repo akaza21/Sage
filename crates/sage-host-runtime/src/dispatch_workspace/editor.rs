@@ -70,6 +70,8 @@ fn map_conditional_open_single_frame(
 }
 
 pub(super) fn encode_save_outcome(
+    engine: &LocalHostEngine,
+    client_id: &str,
     outcome: DirectSaveOutcome,
     compact_receipt: bool,
     is_rebase: bool,
@@ -89,14 +91,10 @@ pub(super) fn encode_save_outcome(
                 message: "editor save detected a disk conflict on an oversized file; reopen via chunked transfer".into(),
             });
         }
-        if compact_receipt {
-            return Ok(WorkspaceOpResponse::EditorSaveReceipt(
-                EditorSaveReceipt::from_save_result(&result),
-            ));
-        }
-        return Err(HostRpcError::CapacityExceeded {
-            message: "editor save response exceeds single-frame limit; use compact receipt or chunked transfer".into(),
-        });
+        return engine
+            .inner
+            .editor_transfers
+            .begin_open(client_id, result.document);
     }
     if is_rebase {
         Ok(WorkspaceOpResponse::EditorRebase(result))
@@ -145,6 +143,7 @@ fn build_range_conflict_response(
 
 pub(super) fn handle_editor_workspace_op(
     engine: &LocalHostEngine,
+    client_id: &str,
     op: WorkspaceOpRequest,
 ) -> Result<WorkspaceOpResponse, HostRpcError> {
     match op {
@@ -158,7 +157,14 @@ pub(super) fn handle_editor_workspace_op(
             request,
             as_typed,
             compact_receipt,
-        } => handle_editor_save_wire(engine, &project_id, request, as_typed, compact_receipt),
+        } => handle_editor_save_wire(
+            engine,
+            client_id,
+            &project_id,
+            request,
+            as_typed,
+            compact_receipt,
+        ),
         WorkspaceOpRequest::EditorSaveRanges {
             project_id,
             resource,
@@ -173,6 +179,7 @@ pub(super) fn handle_editor_workspace_op(
             edits,
         } => handle_editor_save_ranges_wire(
             engine,
+            client_id,
             SaveRangesWireInput {
                 project_id,
                 resource,
@@ -199,6 +206,12 @@ pub(super) fn handle_editor_workspace_op(
                 .inner
                 .editor_open_cache
                 .invalidate_resource(&project_id, &resource);
+            if exceeds_single_editor_frame(&saved.document.buffer.content) {
+                return engine
+                    .inner
+                    .editor_transfers
+                    .begin_open(client_id, saved.document);
+            }
             Ok(WorkspaceOpResponse::EditorSave(saved))
         }
         WorkspaceOpRequest::EditorFileOnDisk {
@@ -222,6 +235,12 @@ pub(super) fn handle_editor_workspace_op(
                 .inner
                 .editor_open_cache
                 .invalidate_resource(&project_id, &resource);
+            if exceeds_single_editor_frame(&saved.document.buffer.content) {
+                return engine
+                    .inner
+                    .editor_transfers
+                    .begin_open(client_id, saved.document);
+            }
             Ok(WorkspaceOpResponse::EditorRebase(saved))
         }
         WorkspaceOpRequest::EditorDiscard {
@@ -266,6 +285,7 @@ fn handle_editor_open_wire(
 
 fn handle_editor_save_wire(
     engine: &LocalHostEngine,
+    client_id: &str,
     project_id: &str,
     request: BufferSnapshotRequest,
     as_typed: bool,
@@ -274,11 +294,12 @@ fn handle_editor_save_wire(
     let outcome = engine
         .save_editor_document_checked(project_id, request, as_typed)
         .map_err(map_app_error)?;
-    encode_save_outcome(outcome, compact_receipt, false)
+    encode_save_outcome(engine, client_id, outcome, compact_receipt, false)
 }
 
 fn handle_editor_save_ranges_wire(
     engine: &LocalHostEngine,
+    client_id: &str,
     input: SaveRangesWireInput,
 ) -> Result<WorkspaceOpResponse, HostRpcError> {
     let payload_bytes: usize = input.edits.iter().map(|edit| edit.text.len()).sum();
@@ -311,7 +332,9 @@ fn handle_editor_save_ranges_wire(
         .save_editor_ranges_checked(&input.project_id, req, input.as_typed)
         .map_err(map_app_error)?;
     match outcome {
-        RangeSaveOutcome::Saved(saved) => encode_save_outcome(*saved, input.compact_receipt, false),
+        RangeSaveOutcome::Saved(saved) => {
+            encode_save_outcome(engine, client_id, *saved, input.compact_receipt, false)
+        }
         RangeSaveOutcome::BaseConflict { disk, deleted } => {
             Ok(build_range_conflict_response(input, disk, deleted))
         }

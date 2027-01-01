@@ -64,18 +64,29 @@ impl QuickOpen {
         self.text_search = control.clone();
         self.task = Some(cx.spawn(async move |this, cx| {
             loop {
+                let mut retry_delay = None;
                 if rounds > 0 {
-                    let (runtime, control) = (runtime.clone(), control.clone());
+                    if control.is_cancelled() {
+                        return;
+                    }
+                    let (runtime, bg_control) = (runtime.clone(), control.clone());
                     let (projects, query) = (projects.clone(), query.clone());
                     let found = cx
                         .background_spawn(async move {
-                            search_chats_for_host(&runtime, host_id, &projects, &query, &control)
+                            search_chats_for_host(&runtime, host_id, &projects, &query, &bg_control)
                         })
                         .await;
-                    rounds = match found.1 {
-                        SearchedTexts::OutOfTime => rounds - 1,
-                        _ => 0,
-                    };
+                    if control.is_cancelled() {
+                        return;
+                    }
+                    match found.1 {
+                        SearchedTexts::OutOfTime => rounds -= 1,
+                        SearchedTexts::Indexing => {
+                            rounds -= 1;
+                            retry_delay = Some(std::time::Duration::from_millis(80));
+                        }
+                        _ => rounds = 0,
+                    }
                     let _ = this.update(cx, |this, cx| {
                         this.chats.show(found, rounds > 0);
                         this.list_found(cx);
@@ -91,8 +102,11 @@ impl QuickOpen {
                         .await;
                     let _ = this.update(cx, |this, cx| this.add_statuses(rails, cx));
                 }
-                if rounds == 0 {
+                if rounds == 0 || control.is_cancelled() {
                     return;
+                }
+                if let Some(delay) = retry_delay {
+                    cx.background_executor().timer(delay).await;
                 }
             }
         }));

@@ -73,9 +73,10 @@ impl LocalHostEngine {
                 only,
                 cursor,
                 limit,
+                archived,
             } => {
                 let timer = RpcStageTimer::start(TraceStage::SqliteRead);
-                let resp = self.handle_list_threads(only, cursor, limit);
+                let resp = self.handle_list_threads(only, cursor, limit, archived);
                 timer.finish(0);
                 resp
             }

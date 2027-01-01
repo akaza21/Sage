@@ -102,17 +102,29 @@ fn build_thread_summary(
             let additions = changed_files.iter().filter_map(|file| file.additions).sum();
             let deletions = changed_files.iter().filter_map(|file| file.deletions).sum();
             changed_files.truncate(MAX_FILES);
-            let latest_turn = page.turns.as_slice().first().map(|t| TurnStatus {
-                state: t.state,
-                updated_at: t.updated_at,
-                created_at: t.created_at,
-                terminal_at: t.terminal_at,
-                sign_in: false,
-                background: false,
-                interrupted_on_close: false,
-                terminal_reason: None,
+            let latest_proj = page
+                .turns
+                .as_slice()
+                .iter()
+                .max_by_key(|t| (t.created_at, t.updated_at, t.ordinal));
+            let latest_turn = latest_proj.map(|t| {
+                let reason = t.terminal_reason.as_ref().map(|r| r.kind);
+                TurnStatus {
+                    state: t.state,
+                    updated_at: t.updated_at,
+                    created_at: t.created_at,
+                    terminal_at: t.terminal_at,
+                    sign_in: t.state == TurnState::Failed
+                        && reason
+                            == Some(sage_acp_protocol::lifecycle::TurnTerminalReason::AuthRequired),
+                    background: false,
+                    interrupted_on_close: t.state == TurnState::Failed
+                        && reason
+                            == Some(sage_acp_protocol::lifecycle::TurnTerminalReason::AppClosed),
+                    terminal_reason: reason,
+                }
             });
-            let result = remote_end_without_answer(&page, latest_turn.as_ref()).or_else(|| {
+            let result = remote_end_without_answer(&page, latest_proj).or_else(|| {
                 latest_result_text_in_page(&page).map(|(item, text, failed)| ThreadResult {
                     chat_id: item.chat_id.as_str().to_owned(),
                     text: clip_utf8(text, MAX_RESULT_BYTES).to_owned(),
@@ -219,23 +231,25 @@ fn latest_result(chats: &[ThreadChat]) -> Option<ThreadResult> {
 
 fn remote_end_without_answer(
     page: &AcpChatPage,
-    latest_turn: Option<&TurnStatus>,
+    latest_turn: Option<&sage_acp_store::TurnProjection>,
 ) -> Option<ThreadResult> {
     let turn = latest_turn?;
     let has_answer = latest_result_text_in_page(page)
         .is_some_and(|(item, ..)| item.created_at >= turn.created_at);
-    if has_answer || !matches!(turn.state, TurnState::Failed | TurnState::Cancelled) {
+    if has_answer || !turn.state.is_terminal() || turn.state == TurnState::Completed {
         return None;
     }
-    let text = match turn.state {
-        TurnState::Failed => "Turn failed without a reply.",
-        TurnState::Cancelled => "Turn was cancelled.",
-        _ => return None,
-    };
+    let shown = format_turn_error_for_turn_state(
+        Some(turn.state),
+        turn.terminal_reason.as_ref(),
+        None,
+        0,
+        None,
+    );
     Some(ThreadResult {
         chat_id: page.chat_id.as_str().to_owned(),
-        text: text.to_owned(),
-        failed: turn.state == TurnState::Failed,
+        text: shown.title,
+        failed: shown.severity != TurnErrorSeverity::Interrupted,
         created_at: turn.terminal_at.unwrap_or(turn.updated_at),
     })
 }

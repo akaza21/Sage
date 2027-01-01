@@ -7,7 +7,6 @@ use gpui::{
     prelude::*, px,
 };
 use gpui_component::{h_flex, v_flex};
-use sage_domain::editor::FileDiff;
 
 use crate::theme::SagePalette;
 
@@ -18,8 +17,8 @@ use super::diff_blocks::{
 use super::diff_inline::{
     TRUNCATED_LINE_SUFFIX, change_sign, copy_line_chip, render_prepared_spans,
 };
+pub(crate) use super::diff_layout::render_patch_notice;
 use super::diff_layout::{line_num, section_row};
-pub(crate) use super::diff_layout::{render_diff_notice, render_patch_notice};
 use super::diff_model::{
     DiffLineKind, MAX_DIFF_RENDER_LINE_CHARS, PreparedDiffRow, PreparedSplitCell,
 };
@@ -36,47 +35,6 @@ pub(crate) struct DiffListChrome {
     pub(crate) bg: Option<Hsla>,
     pub(crate) code_px: f32,
     pub(crate) bottom_pad: f32,
-}
-
-/// Shared diff body: a skeleton until the first load lands, notices for load errors, binary
-/// files, and empty diffs, else the virtual row list.
-pub(crate) fn render_diff_body<V: DiffHost>(
-    host: &V,
-    ent: Entity<V>,
-    diff: Option<&Result<FileDiff, String>>,
-    empty_msg: &'static str,
-    chrome: DiffListChrome,
-    palette: SagePalette,
-    mono: SharedString,
-) -> AnyElement {
-    render_diff_body_with_line_height(
-        host,
-        ent,
-        diff,
-        empty_msg,
-        chrome,
-        DEFAULT_DIFF_LINE_HEIGHT_PX,
-        palette,
-        mono,
-    )
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Shared diff body renderer with explicit line height"
-)]
-pub(crate) fn render_diff_body_with_line_height<V: DiffHost>(
-    host: &V,
-    ent: Entity<V>,
-    diff: Option<&Result<FileDiff, String>>,
-    empty_msg: &'static str,
-    chrome: DiffListChrome,
-    line_height_px: f32,
-    palette: SagePalette,
-    mono: SharedString,
-) -> AnyElement {
-    render_diff_notice(host, &ent, diff, empty_msg, palette)
-        .unwrap_or_else(|| render_diff_body_rows(host, ent, chrome, line_height_px, palette, mono))
 }
 
 #[expect(

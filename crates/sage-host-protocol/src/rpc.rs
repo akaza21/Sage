@@ -38,7 +38,7 @@ pub enum HostRequest {
         project_id: String,
         thread_ids: Vec<String>,
     },
-    /// Targeted or keyset-paged remote thread summary read (`#1396`).
+    /// Targeted or keyset-paged remote thread summary read (`#1396`, `#1426`).
     ListThreads {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         only: Option<Vec<String>>,
@@ -46,6 +46,8 @@ pub enum HostRequest {
         cursor: Option<WireThreadListCursor>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        archived: Option<bool>,
     },
     /// Cross-project batched thread member load enforcing total 128-root ceiling (`#1396`).
     LoadThreadMembersBatch {

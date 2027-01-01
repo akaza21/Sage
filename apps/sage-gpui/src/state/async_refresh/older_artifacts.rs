@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use sage_acp_store::AcpChatPage;
+use sage_host_protocol::id::HostId;
 
 use crate::agent::artifact_surface::{ChatArtifact, extract_older_turn_artifacts};
 use crate::state::{OverviewArtifactsState, WorkbenchState};
@@ -11,12 +12,13 @@ pub(super) const MAX_OLDER_ARTIFACTS: usize = 256;
 impl OverviewArtifactsState {
     pub(super) fn add_older(
         &mut self,
-        (project_id, chat_id): (String, String),
+        (host_id, project_id, chat_id): (HostId, String, String),
         incoming: Vec<ChatArtifact>,
         are_newer: bool,
     ) {
         let mut incoming: Vec<Arc<ChatArtifact>> = incoming.into_iter().map(Arc::new).collect();
-        let (_, _, listed) = (self.older).get_or_insert_with(|| (project_id, chat_id, Vec::new()));
+        let (_, _, _, listed) =
+            (self.older).get_or_insert_with(|| (host_id, project_id, chat_id, Vec::new()));
         if are_newer {
             std::mem::swap(listed, &mut incoming);
         }
@@ -37,8 +39,11 @@ impl WorkbenchState {
         chat_id: &str,
         next: &AcpChatPage,
     ) {
+        let host_id = self.active_host_id();
         let older = &self.overview_artifacts;
-        let Some(chat) = (older.older_loaded_chat.clone()).filter(|(_, id)| id == chat_id) else {
+        let Some(chat) =
+            (older.older_loaded_chat.clone()).filter(|(h, _, id)| *h == host_id && id == chat_id)
+        else {
             return;
         };
         let Some(shown) = self.chat_pages.get(chat_id).map(|loaded| &loaded.page) else {

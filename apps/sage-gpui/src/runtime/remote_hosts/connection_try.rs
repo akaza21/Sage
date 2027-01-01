@@ -4,6 +4,7 @@ use std::path::Path;
 
 use sage_host_protocol::id::HostInstanceId;
 use sage_host_protocol::route::RouteKind;
+use sage_remote_transport::bootstrap::sha256_hex;
 use sage_remote_transport::host_manager::ConnectDedupeKey;
 use sage_remote_transport::tailscale_transport::{CredentialStore, cred_store_dir};
 use sage_workbench_store::RemoteHostRecord;
@@ -35,7 +36,7 @@ pub(crate) fn build_connect_dedupe_key(
                     "cred:{}:{}:{}",
                     cred.wss_url,
                     cred.tailnet_name.as_deref().unwrap_or(""),
-                    cred.token.len()
+                    sha256_hex(cred.token.as_bytes()),
                 )
             },
         );

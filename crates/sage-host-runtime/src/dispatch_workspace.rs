@@ -66,9 +66,15 @@ impl LocalHostEngine {
                 project_id,
                 root_id,
                 relative_path,
+                force_refresh,
             } => {
                 let listing = self
-                    .list_directory(&project_id, &root_id, &relative_path)
+                    .list_directory_with_refresh(
+                        &project_id,
+                        &root_id,
+                        &relative_path,
+                        force_refresh,
+                    )
                     .map_err(map_app_error)?;
                 Ok(WorkspaceOpResponse::Browse(listing))
             }
@@ -171,7 +177,7 @@ impl LocalHostEngine {
             | WorkspaceOpRequest::EditorFileOnDisk { .. }
             | WorkspaceOpRequest::EditorRebase { .. }
             | WorkspaceOpRequest::EditorDiscard { .. }) => {
-                self::editor::handle_editor_workspace_op(self, op)
+                self::editor::handle_editor_workspace_op(self, client_id, op)
             }
             op @ (WorkspaceOpRequest::EditorOpenTransferBegin { .. }
             | WorkspaceOpRequest::EditorOpenTransferChunk { .. }

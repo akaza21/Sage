@@ -55,7 +55,7 @@ impl BrowserTabLifecycle {
             cap_bytes: Some(self.policy.max_memory_bytes),
             cap_count: Some(self.policy.max_frozen_tabs + stats.awake_tabs.max(1)),
             active_jobs: stats.protected_download_tabs + stats.protected_automation_tabs,
-            active_subscriptions: active_workers,
+            active_subscriptions: 0,
         }
     }
 }

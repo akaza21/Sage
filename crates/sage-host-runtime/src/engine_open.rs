@@ -210,6 +210,11 @@ impl LocalHostEngine {
             emit,
             idle_release_abort: Mutex::new(None),
             under_memory_pressure: AtomicBool::new(false),
+            save_recovery_done: AtomicBool::new(false),
+            save_recovery_pending: Mutex::new(None),
+            save_recovery_locks: Mutex::default(),
+            last_persisted_harness_auth: Mutex::default(),
+            search_catchup_in_flight: Mutex::default(),
         });
 
         if let Some(host) = &headless_host {

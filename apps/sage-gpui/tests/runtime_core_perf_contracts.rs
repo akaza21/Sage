@@ -304,6 +304,7 @@ fn backend_runtime_startup_facades_range_cancel_and_bounded_shutdown() {
         "runtime.lsp_servers",
         "runtime.kept_reads",
         "runtime.remote_hosts_cache",
+        "runtime.remote_tunnels",
     ] {
         assert!(
             stats.iter().any(|s| s.owner_key == expected),
@@ -346,4 +347,295 @@ fn backend_runtime_startup_facades_range_cancel_and_bounded_shutdown() {
     assert!(!report.timed_out);
 
     let _ = std::fs::remove_dir_all(&profile);
+}
+
+struct IpcTestConnector {
+    profile_dir: std::path::PathBuf,
+}
+
+impl sage_remote_transport::session_wire::TransportConnector for IpcTestConnector {
+    fn connect(
+        &self,
+    ) -> sage_remote_transport::session_wire::BoxFuture<
+        '_,
+        Result<
+            sage_remote_transport::session_wire::WireTransportStream,
+            sage_remote_transport::TransportError,
+        >,
+    > {
+        let dir = self.profile_dir.clone();
+        Box::pin(async move {
+            let stream = sage_host::ipc::connect_local(&dir).await.map_err(|e| {
+                sage_remote_transport::TransportError::Connect(
+                    sage_host_protocol::route::HostConnectError::Transport(e.to_string()),
+                )
+            })?;
+            let (r, w) = tokio::io::split(stream);
+            Ok(sage_remote_transport::session_wire::WireTransportStream {
+                reader: Box::new(sage_remote_transport::session_wire::LengthPrefixedReader(r)),
+                writer: Box::new(sage_remote_transport::session_wire::LengthPrefixedWriter(w)),
+                route: sage_host_protocol::route::RouteKind::DirectSsh {
+                    target: sage_host_protocol::route::SshTarget {
+                        user: None,
+                        host: "trace-ipc.local".into(),
+                        port: None,
+                        identity_file: None,
+                        proxy_jump: None,
+                    },
+                },
+                guard: None,
+                sign_in: None,
+            })
+        })
+    }
+}
+
+fn remote_host_record(iid: HostInstanceId, name: &str) -> sage_workbench_store::RemoteHostRecord {
+    sage_workbench_store::RemoteHostRecord {
+        host_id: iid.to_string(),
+        display_name: name.to_owned(),
+        routes: vec![sage_workbench_store::RemoteHostRoute::DirectSsh {
+            target: sage_workbench_store::RemoteHostSshTarget {
+                user: None,
+                host: "trace-ipc.local".into(),
+                port: Some(22),
+                identity_file: None,
+                proxy_jump: None,
+            },
+        }],
+        preferred_route_kind: Some("directSsh".into()),
+        os_kind: Some(sage_workbench_store::RemoteHostOsKind::Linux),
+        arch: None,
+        tailnet_name: None,
+        always_on: false,
+        auto_connect: false,
+        idle_shutdown_policy: sage_workbench_store::IdleShutdownPolicy::Exit30m,
+        max_access_mode: sage_acp_protocol::access_mode::SessionAccessMode::WorkspaceWrite,
+        connect_timeout_secs: 30,
+        last_seen_ms: None,
+        cached_summary: None,
+    }
+}
+
+fn drive_frame(vcx: &mut gpui::VisualTestContext) {
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+    });
+    vcx.run_until_parked();
+}
+
+/// Locks in `#1383` inside the real GPUI shell (`WorkbenchView` + `WorkbenchState` + `SharedComputer`):
+/// 1. Disabled tracing records 0 actions across switches; enabled tracing records 100 real GPUI
+///    chat switches (50 local + 50 remote) with `first_frame_us.is_some()`, non-zero `logical_bytes`
+///    and remote `wire_bytes`, and `0` leaked `in_flight_order` entries.
+/// 2. `ActionKind::SyntheticTurn` records `Input` -> `ProviderWait` -> `UiApply` -> `FirstGpuiFrame`
+///    with strict privacy redaction (no paths, hostnames, or tokens in exported JSON).
+#[gpui::test]
+fn gpui_hundred_chat_switches_and_synthetic_turn_action_trace_contract(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::AppContext as _;
+    use sage_core::perf_trace::{self, ActionKind, ActionOutcome, HostLocality, TraceStage};
+    use sage_domain::chat::WorkbenchWindowMode;
+    use sage_gpui::shell::WorkbenchView;
+    use sage_gpui::state::WorkbenchState;
+
+    cx.background_executor.allow_parking();
+    cx.update(gpui_component::init);
+
+    let base = sage_test_support::TestTempDir::new("sage-gpui-trace-1383");
+    let local_profile = base.join("local-profile");
+    let local_repo = base.join("local-repo");
+    let remote_profile = base.join("remote-profile");
+    let remote_repo = base.join("remote-repo");
+    std::fs::create_dir_all(&local_repo).unwrap();
+    std::fs::create_dir_all(&remote_repo).unwrap();
+
+    let rt = BackendRuntime::open_in(local_profile).unwrap();
+    let local_pid = rt.create_project(&local_repo).unwrap().project.unwrap().id;
+    let local_chats: Vec<String> = (0..4)
+        .map(|_| rt.create_chat(&local_pid).unwrap())
+        .collect();
+
+    let far_engine = Arc::new(
+        sage_host_runtime::local_engine::LocalHostEngine::open_in(
+            remote_profile.clone(),
+            sage_host_runtime::backend::HostRunMode::InProcess,
+        )
+        .unwrap(),
+    );
+    let far_pid = far_engine
+        .create_project(&remote_repo)
+        .unwrap()
+        .project
+        .unwrap()
+        .id;
+    let far_chats: Vec<String> = (0..4)
+        .map(|_| far_engine.create_chat(&far_pid).unwrap())
+        .collect();
+    let far_iid = far_engine.host_instance_id();
+    let far_bootstrap = far_engine.bootstrap().unwrap();
+
+    let shared = rt
+        .tokio_handle()
+        .block_on(sage_host::share::SharedComputer::start(Arc::clone(
+            &far_engine,
+        )))
+        .expect("start remote SharedComputer");
+    let rec = remote_host_record(far_iid, "Trace Remote");
+    rt.upsert_remote_host(rec.clone()).unwrap();
+    let conn = Arc::new(IpcTestConnector {
+        profile_dir: remote_profile,
+    });
+    rt.tokio_handle()
+        .block_on(rt.connect_test_remote_session(rec, conn))
+        .expect("connect remote session");
+
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    let (_shell, vcx) =
+        cx.add_window_view(|window, cx| WorkbenchView::new(state.clone(), window, cx));
+    vcx.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(800.0)));
+    state.update(vcx, |s, cx| {
+        s.complete_onboarding(cx);
+        s.set_window_mode(WorkbenchWindowMode::Agent, cx);
+        s.cache_remote_bootstrap(far_iid, &far_bootstrap);
+    });
+    drive_frame(vcx);
+
+    // 1. Disabled tracing must record zero actions across chat switches.
+    perf_trace::disable_global();
+    perf_trace::global_recorder().reset();
+    for i in 0..4 {
+        let cid = local_chats[i % local_chats.len()].clone();
+        state.update(vcx, |s, cx| {
+            s.select_chat_in_project(&local_pid, cid, cx);
+        });
+        drive_frame(vcx);
+    }
+    assert_eq!(
+        perf_trace::global_recorder().snapshot_report().action_count,
+        0
+    );
+
+    // 2. Enabled tracing: 50 local + 50 remote real GPUI chat switches (100 switches total).
+    perf_trace::enable_global_in_memory();
+    perf_trace::global_recorder().reset();
+    for i in 0..50 {
+        let cid = local_chats[i % local_chats.len()].clone();
+        state.update(vcx, |s, cx| {
+            s.select_chat_in_project(&local_pid, cid, cx);
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            drive_frame(vcx);
+            if perf_trace::global_recorder().in_flight_count() == 0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    state.update(vcx, |s, cx| {
+        s.switch_host(HostId::Remote(far_iid), cx);
+    });
+    drive_frame(vcx);
+    for i in 0..50 {
+        let cid = far_chats[i % far_chats.len()].clone();
+        state.update(vcx, |s, cx| {
+            s.select_chat_in_project(&far_pid, cid, cx);
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            drive_frame(vcx);
+            if perf_trace::global_recorder().in_flight_count() == 0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    // 3. SyntheticTurn end-to-end traced lifecycle through FirstGpuiFrame.
+    let turn_aid =
+        perf_trace::begin_action(ActionKind::SyntheticTurn, HostLocality::Local).expect("aid");
+    {
+        let input = perf_trace::enter_stage(Some(turn_aid), TraceStage::Input);
+        input.finish(64, 0);
+        let wait = perf_trace::enter_stage(Some(turn_aid), TraceStage::ProviderWait);
+        wait.finish(512, 0);
+        let ui = perf_trace::enter_stage(Some(turn_aid), TraceStage::UiApply);
+        ui.finish(512, 0);
+    }
+    assert!(perf_trace::mark_first_frame(Some(turn_aid)).is_some());
+    assert!(perf_trace::complete_action(
+        Some(turn_aid),
+        ActionOutcome::Completed
+    ));
+
+    let json = perf_trace::global_recorder()
+        .export_json()
+        .expect("export trace json");
+    let report = perf_trace::global_recorder().snapshot_report();
+    assert_eq!(perf_trace::global_recorder().in_flight_count(), 0);
+    assert_eq!(perf_trace::global_recorder().in_flight_order_len(), 0);
+    perf_trace::disable_global();
+
+    let local_switches: Vec<_> = report
+        .actions
+        .iter()
+        .filter(|a| {
+            a.kind == ActionKind::ChatSwitch
+                && a.locality == HostLocality::Local
+                && a.outcome == ActionOutcome::Completed
+        })
+        .collect();
+    let remote_switches: Vec<_> = report
+        .actions
+        .iter()
+        .filter(|a| {
+            a.kind == ActionKind::ChatSwitch
+                && a.locality == HostLocality::Remote
+                && a.outcome == ActionOutcome::Completed
+        })
+        .collect();
+    assert!(
+        local_switches.len() >= 50,
+        "expected >=50 completed local chat switches, got {}",
+        local_switches.len()
+    );
+    assert!(
+        remote_switches.len() >= 50,
+        "expected >=50 completed remote chat switches, got {}",
+        remote_switches.len()
+    );
+    assert!(
+        local_switches.iter().all(|a| a.first_frame_us.is_some()),
+        "every completed local ChatSwitch must have first_frame_us"
+    );
+    assert!(
+        remote_switches
+            .iter()
+            .all(|a| a.first_frame_us.is_some() && a.wire_bytes > 0),
+        "every completed remote ChatSwitch must have first_frame_us and wire_bytes > 0"
+    );
+    assert!(
+        report.actions.iter().any(|a| {
+            a.kind == ActionKind::SyntheticTurn
+                && a.outcome == ActionOutcome::Completed
+                && a.first_frame_us.is_some()
+                && a.spans.iter().any(|s| s.stage == TraceStage::ProviderWait)
+        }),
+        "SyntheticTurn action with ProviderWait + FirstGpuiFrame missing"
+    );
+
+    // Closed-enum privacy redaction: no paths, hostnames, or auth tokens in trace JSON.
+    for forbidden in ["local-repo", "remote-repo", "trace-ipc.local", "Bearer "] {
+        assert!(!json.contains(forbidden), "trace leaked {forbidden}");
+    }
+
+    let _ = rt.disconnect_remote_host(&far_iid.to_string());
+    rt.tokio_handle().block_on(shared.stop());
+    far_engine.shutdown_blocking();
+    rt.shutdown_background_workers();
 }

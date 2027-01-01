@@ -30,7 +30,7 @@ pub(super) fn shimmer_phase_now() -> f32 {
 
 /// Isolated animation clock owned by `ChatPane` (`#1422`).
 /// Ticking notifies ONLY subscribed live shimmer leaf views, never `ChatPane`, `Transcript`, or `ComposerView`.
-pub(super) struct ShimmerClock {
+pub struct ShimmerClock {
     phase: f32,
     active: bool,
     task: Option<Task<()>>,
@@ -38,7 +38,7 @@ pub(super) struct ShimmerClock {
 }
 
 impl ShimmerClock {
-    pub(super) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             phase: 0.0,
             active: false,
@@ -47,22 +47,38 @@ impl ShimmerClock {
         }
     }
 
-    pub(super) fn is_active(&self) -> bool {
+    pub fn is_active(&self) -> bool {
         self.active
     }
 
-    pub(super) fn phase(&self) -> f32 {
+    pub fn phase(&self) -> f32 {
         self.phase
     }
 
-    pub(super) fn sync(&mut self, active: bool, cx: &mut Context<Self>) {
+    pub fn tick_count(&self) -> u64 {
+        self.ticks
+    }
+
+    pub fn tick_now(&mut self, cx: &mut Context<Self>) {
+        if !self.active {
+            return;
+        }
+        self.phase = if cx.reduce_motion() {
+            0.0
+        } else {
+            shimmer_phase_now()
+        };
+        self.ticks = self.ticks.saturating_add(1);
+        cx.notify();
+    }
+
+    pub fn sync(&mut self, active: bool, cx: &mut Context<Self>) {
         if self.active == active && (!active || self.task.is_some()) {
             return;
         }
         self.active = active;
         if !active {
-            self.task = None;
-            self.phase = 0.0;
+            (self.task, self.phase) = (None, 0.0);
             return;
         }
         self.phase = if cx.reduce_motion() {
@@ -83,13 +99,7 @@ impl ShimmerClock {
                                 clock.task = None;
                                 return false;
                             }
-                            clock.phase = if cx.reduce_motion() {
-                                0.0
-                            } else {
-                                shimmer_phase_now()
-                            };
-                            clock.ticks = clock.ticks.saturating_add(1);
-                            cx.notify();
+                            clock.tick_now(cx);
                             true
                         })
                         .unwrap_or(false);
@@ -99,6 +109,12 @@ impl ShimmerClock {
                 }
             }));
         }
+    }
+}
+
+impl Default for ShimmerClock {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -354,6 +370,18 @@ pub(super) fn render_shimmer_text(
     let mut highlights: Vec<(Range<usize>, HighlightStyle)> = Vec::with_capacity(12);
     let mut active: Option<(usize, usize, u8)> = None;
 
+    let push_run = |out: &mut Vec<(Range<usize>, HighlightStyle)>, start, end, prev: u8| {
+        if prev > 0 {
+            let color = lerp_hsla(base, glow, f32::from(prev) / (QUANT_STEPS as f32));
+            out.push((
+                start..end,
+                HighlightStyle {
+                    color: Some(color),
+                    ..HighlightStyle::default()
+                },
+            ));
+        }
+    };
     for (ci, (byte_idx, ch)) in text.char_indices().take(MAX_SHIMMER_CHARS).enumerate() {
         let u = (ci as f32) / denom;
         let dist = (u - center).abs();
@@ -365,36 +393,16 @@ pub(super) fn render_shimmer_text(
         let step = (intensity * (QUANT_STEPS as f32)).round() as u8;
         let byte_end = byte_idx + ch.len_utf8();
         match active {
-            Some((start, _, prev)) if prev == step => {
-                active = Some((start, byte_end, step));
-            }
+            Some((start, _, prev)) if prev == step => active = Some((start, byte_end, step)),
             Some((start, end, prev)) => {
-                if prev > 0 {
-                    let color = lerp_hsla(base, glow, f32::from(prev) / (QUANT_STEPS as f32));
-                    highlights.push((
-                        start..end,
-                        HighlightStyle {
-                            color: Some(color),
-                            ..HighlightStyle::default()
-                        },
-                    ));
-                }
+                push_run(&mut highlights, start, end, prev);
                 active = Some((byte_idx, byte_end, step));
             }
             None => active = Some((byte_idx, byte_end, step)),
         }
     }
-    if let Some((start, end, prev)) = active
-        && prev > 0
-    {
-        let color = lerp_hsla(base, glow, f32::from(prev) / (QUANT_STEPS as f32));
-        highlights.push((
-            start..end,
-            HighlightStyle {
-                color: Some(color),
-                ..HighlightStyle::default()
-            },
-        ));
+    if let Some((start, end, prev)) = active {
+        push_run(&mut highlights, start, end, prev);
     }
     StyledText::new(text.to_owned())
         .with_highlights(highlights)

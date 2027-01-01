@@ -9,7 +9,9 @@ use std::time::Duration;
 use sage_host_protocol::id::{HostId, RemoteOsKind, RemotePath};
 use sage_host_protocol::rpc::MAX_REMOTE_WRITE_BATCH_BYTES;
 use sage_host_runtime::TerminalStreamEvent;
-use sage_remote_transport::session_terminals::{TerminalCreditBatcher, TerminalResizeSender};
+use sage_remote_transport::session_terminals::{
+    TERMINAL_CREDIT_BATCH_BYTES, TerminalResizeSender, spawn_dynamic_terminal_resize_coalescer,
+};
 use tokio::sync::{broadcast, mpsc};
 
 use crate::runtime::{BackendEvent, BackendRuntime};
@@ -17,6 +19,7 @@ use crate::runtime::{BackendEvent, BackendRuntime};
 use super::cells::GridSize;
 
 const CREDIT_IDLE_FLUSH_INTERVAL: Duration = Duration::from_millis(10);
+const CREDIT_RETRY_MAX_INTERVAL: Duration = Duration::from_millis(500);
 const DISCONNECTED_INPUT_NOTICE: &str = "Connection lost during terminal input; some typed or pasted text may not have reached the remote shell.";
 
 pub(super) struct RemoteOpened {
@@ -74,7 +77,8 @@ pub(super) async fn open_remote_pty(
 }
 
 /// Spawns the decoupled remote write worker (batching queued writes up to 64 KiB and
-/// discarding unsent bytes honestly on disconnect) and independent coalesced resize sender (`#1417`).
+/// discarding unsent bytes honestly on disconnect) and independent coalesced resize sender
+/// resolving the live `RemoteHostSession` dynamically across manual reconnects (`#1417`).
 pub(super) fn spawn_remote_workers(
     runtime: &BackendRuntime,
     host_id: HostId,
@@ -115,14 +119,29 @@ pub(super) fn spawn_remote_workers(
     });
 
     let resize_sender = match host_id {
-        HostId::Remote(iid) => runtime.spawn_terminal_resize_coalescer(iid, handle).ok(),
+        HostId::Remote(iid) => {
+            let resize_rt = runtime.clone();
+            let wait_rt = runtime.clone();
+            Some(spawn_dynamic_terminal_resize_coalescer(
+                &runtime.tokio_handle(),
+                move |cols, rows| {
+                    let rt = resize_rt.clone();
+                    async move { rt.resize_remote_terminal_rpc(iid, handle, cols, rows).await }
+                },
+                move || {
+                    let rt = wait_rt.clone();
+                    async move { rt.wait_remote_host_connected(iid).await }
+                },
+            ))
+        }
         HostId::Local => None,
     };
     (write_tx, resize_sender)
 }
 
 /// Pumps remote PTY output into the terminal tab using reliable batched credit replenishment
-/// with a 10 ms idle flush so small residual tails never cause stuck credits (`#1418`).
+/// resolved dynamically through `BackendRuntime` (surviving manual disconnect/reconnect) with
+/// a 10 ms idle flush so small residual tails never cause stuck credits (`#1418`).
 pub(super) async fn pump_remote_output(
     runtime: BackendRuntime,
     host_id: HostId,
@@ -131,21 +150,15 @@ pub(super) async fn pump_remote_output(
     output_tx: mpsc::Sender<Vec<u8>>,
     ended_cleanly: Arc<AtomicBool>,
 ) {
-    let mut batcher: Option<TerminalCreditBatcher> = match host_id {
-        HostId::Remote(iid) => runtime.new_terminal_credit_batcher(iid, handle).ok(),
-        HostId::Local => None,
-    };
-    let mut fallback_unacked: u32 = 0;
+    let mut unacked: u32 = 0;
+    let mut flush_delay = CREDIT_IDLE_FLUSH_INTERVAL;
 
     loop {
-        let has_unacked = batcher
-            .as_ref()
-            .map_or(fallback_unacked > 0, |b| b.unacked_bytes() > 0);
-        let next = if has_unacked {
+        let next = if unacked > 0 {
             tokio::select! {
                 biased;
                 ev = stream.recv() => Some(ev),
-                () = tokio::time::sleep(CREDIT_IDLE_FLUSH_INTERVAL) => None,
+                () = tokio::time::sleep(flush_delay) => None,
             }
         } else {
             Some(stream.recv().await)
@@ -153,35 +166,17 @@ pub(super) async fn pump_remote_output(
 
         match next {
             None => {
-                flush_credit(
-                    &runtime,
-                    host_id,
-                    handle,
-                    &mut batcher,
-                    &mut fallback_unacked,
-                )
-                .await;
+                flush_credit(&runtime, host_id, handle, &mut unacked, &mut flush_delay).await;
             }
             Some(Ok(TerminalStreamEvent::Data { chunk, .. })) => {
                 let len = chunk.len();
                 if output_tx.send(chunk).await.is_err() {
                     return;
                 }
-                if let Some(b) = batcher.as_mut() {
-                    let _ = b.note_received(len).await;
-                } else {
-                    fallback_unacked =
-                        fallback_unacked.saturating_add(u32::try_from(len).unwrap_or(u32::MAX));
-                    if fallback_unacked >= 65_536 {
-                        flush_credit(
-                            &runtime,
-                            host_id,
-                            handle,
-                            &mut batcher,
-                            &mut fallback_unacked,
-                        )
-                        .await;
-                    }
+                unacked = unacked.saturating_add(u32::try_from(len).unwrap_or(u32::MAX));
+                flush_delay = CREDIT_IDLE_FLUSH_INTERVAL;
+                if unacked >= TERMINAL_CREDIT_BATCH_BYTES {
+                    flush_credit(&runtime, host_id, handle, &mut unacked, &mut flush_delay).await;
                 }
             }
             Some(Ok(TerminalStreamEvent::Ended)) => {
@@ -206,19 +201,21 @@ async fn flush_credit(
     runtime: &BackendRuntime,
     host_id: HostId,
     handle: u64,
-    batcher: &mut Option<TerminalCreditBatcher>,
-    fallback_unacked: &mut u32,
+    unacked: &mut u32,
+    flush_delay: &mut Duration,
 ) {
-    if let Some(b) = batcher.as_mut() {
-        let _ = b.flush().await;
-    } else if *fallback_unacked > 0 {
-        let amount = std::mem::take(fallback_unacked);
-        if runtime
-            .add_terminal_credit_reliable_for_host(host_id, handle, amount)
-            .await
-            .is_err()
-        {
-            *fallback_unacked = amount;
-        }
+    if *unacked == 0 {
+        return;
+    }
+    let amount = std::mem::take(unacked);
+    if runtime
+        .add_terminal_credit_reliable_for_host(host_id, handle, amount)
+        .await
+        .is_ok()
+    {
+        *flush_delay = CREDIT_IDLE_FLUSH_INTERVAL;
+    } else {
+        *unacked = amount;
+        *flush_delay = (*flush_delay * 2).min(CREDIT_RETRY_MAX_INTERVAL);
     }
 }

@@ -35,6 +35,7 @@ impl WorkbenchView {
                 let _ = complete_action(Some(aid), ActionOutcome::Completed);
             }
         });
+        window.refresh();
     }
 
     pub(super) fn on_editor_sleep(&mut self, cx: &mut Context<Self>) {
@@ -50,7 +51,7 @@ impl WorkbenchView {
     }
 
     /// Aggregates per-owner live memory and job counts across runtime, state, editor,
-    /// agent caches, mermaid, and terminal dock for `#1385` memory churn / soak evaluation.
+    /// agent caches, mermaid, browser tabs, and terminal dock for `#1385` memory churn / soak evaluation.
     pub fn collect_owner_memory_stats(&self, cx: &App) -> Vec<OwnerMemoryStat> {
         let state = self.state.read(cx);
         let mut stats = state.runtime.runtime_owner_memory_stats();
@@ -59,9 +60,18 @@ impl WorkbenchView {
         stats.push(state.threads_owner_memory_stat());
         stats.extend(self.editor_view.read(cx).editor_owner_memory_stats(cx));
         stats.push(self.terminal_dock.read(cx).owner_memory_stat());
+        stats.push(
+            self.agent_view
+                .read(cx)
+                .right_pane()
+                .read(cx)
+                .browser_tabs_owner_memory_stat(),
+        );
         stats.push(crate::agent::image_budget::image_cache_memory_stat(cx));
         stats.push(crate::agent::markdown_offscreen_memory_stat(cx));
+        stats.push(crate::agent::find_parse_memory_stat(cx));
         stats.push(crate::mermaid::diagram_cache_memory_stat());
+        stats.push(crate::mermaid::viewport_raster_memory_stat(cx));
         stats.push(state.html_thumb_cache.memory_stat());
         stats
     }

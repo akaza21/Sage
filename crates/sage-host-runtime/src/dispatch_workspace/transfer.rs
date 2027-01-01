@@ -150,7 +150,7 @@ fn handle_save_transfer_commit(
                     verified.as_typed,
                 )
                 .map_err(map_app_error)?;
-            encode_save_outcome(outcome, compact_receipt, false)
+            encode_save_outcome(engine, client_id, outcome, compact_receipt, false)
         }
         EditorSaveTransferMode::SaveAs => {
             let outcome = engine
@@ -167,7 +167,7 @@ fn handle_save_transfer_commit(
                     verified.as_typed,
                 )
                 .map_err(map_app_error)?;
-            encode_save_outcome(outcome, compact_receipt, false)
+            encode_save_outcome(engine, client_id, outcome, compact_receipt, false)
         }
         EditorSaveTransferMode::Rebase => {
             let outcome = engine
@@ -184,7 +184,7 @@ fn handle_save_transfer_commit(
                     verified.as_typed,
                 )
                 .map_err(map_app_error)?;
-            encode_save_outcome(outcome, compact_receipt, true)
+            encode_save_outcome(engine, client_id, outcome, compact_receipt, true)
         }
     }
 }

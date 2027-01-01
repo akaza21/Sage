@@ -688,3 +688,209 @@ async fn zero_copy_multipart_round_trip_short_writes_and_assembler_shrink() {
         assert!(asm.buffer_capacity() <= ASSEMBLER_RETAIN_CAPACITY_BYTES);
     }
 }
+
+#[tokio::test]
+async fn mid_flight_lru_eviction_preserves_delta_patch_base() {
+    let host_id = HostInstanceId::new();
+    let event_log_id = Uuid::new_v4();
+    let release_delta = Arc::new(Notify::new());
+    let delta_arrived = Arc::new(Notify::new());
+    let boot_count = Arc::new(AtomicUsize::new(0));
+
+    struct EvictServer {
+        host_id: HostInstanceId,
+        event_log_id: Uuid,
+        release_delta: Arc<Notify>,
+        delta_arrived: Arc<Notify>,
+        boot_count: Arc<AtomicUsize>,
+    }
+
+    impl TransportConnector for EvictServer {
+        fn connect(&self) -> BoxFuture<'_, Result<WireTransportStream, TransportError>> {
+            let (host_id, event_log_id) = (self.host_id, self.event_log_id);
+            let release = Arc::clone(&self.release_delta);
+            let arrived = Arc::clone(&self.delta_arrived);
+            let boots = Arc::clone(&self.boot_count);
+            Box::pin(async move {
+                let (client_io, server_io) = shaped_duplex_pair(ShapedLinkProfile::local_ipc());
+                let (mut sr, mut sw) = tokio::io::split(server_io);
+                tokio::spawn(async move {
+                    let mut asm = FramePartAssembler::new(8 * 1024 * 1024);
+                    let Some(WireFrame::Hello { .. }) =
+                        read_ssh_wire_frame(&mut sr, &mut asm).await.ok().flatten()
+                    else {
+                        return;
+                    };
+                    let _ = write_ssh_wire_frame(
+                        &mut sw,
+                        &WireFrame::HelloAck {
+                            protocol_version: PROTOCOL_VERSION,
+                            host_id,
+                            event_log_id,
+                            host_name: "evict-box".into(),
+                            os: RemoteOsKind::Linux,
+                            arch: RemoteArch::X86_64,
+                            always_on: true,
+                            daemon_owned_by_us: true,
+                            host_version: "0.2.0".into(),
+                            daemon_pid: 42,
+                            remote_server_kind: RemoteServerKind::Daemon,
+                            capabilities: full_caps(),
+                            resume_event_seq: 0,
+                            replay_available: true,
+                        },
+                        true,
+                    )
+                    .await;
+                    let v1 = sample_read_response("v1");
+                    let v2 = sample_read_response("v2");
+                    let resync_val = sample_read_response("evictor");
+                    let sw = Arc::new(tokio::sync::Mutex::new(sw));
+                    while let Ok(Some(WireFrame::RpcRequest {
+                        req_id, payload, ..
+                    })) = read_ssh_wire_frame(&mut sr, &mut asm).await
+                    {
+                        let sw_c = Arc::clone(&sw);
+                        let rel = Arc::clone(&release);
+                        let arr = Arc::clone(&arrived);
+                        let boots_c = Arc::clone(&boots);
+                        let (v1_c, v2_c, rv_c) = (v1.clone(), v2.clone(), resync_val.clone());
+                        tokio::spawn(async move {
+                            let resp = match payload {
+                                HostRequest::ReadChanges { since, read }
+                                    if matches!(*read, HostRequest::Bootstrap) =>
+                                {
+                                    let n = boots_c.fetch_add(1, Ordering::AcqRel) + 1;
+                                    match n {
+                                        1 => Ok(HostResponse::ChangedSince(ChangedRead {
+                                            version: 1,
+                                            changes: JsonPatch::whole(v1_c),
+                                        })),
+                                        2 => {
+                                            assert_eq!(since, Some(1));
+                                            arr.notify_one();
+                                            rel.notified().await;
+                                            Ok(HostResponse::ChangedSince(ChangedRead {
+                                                version: 2,
+                                                changes: JsonPatch::between(&v1_c, &v2_c),
+                                            }))
+                                        }
+                                        _ => {
+                                            assert_eq!(since, Some(2));
+                                            arr.notify_one();
+                                            rel.notified().await;
+                                            Ok(HostResponse::ChangedSince(ChangedRead {
+                                                version: 2,
+                                                changes: JsonPatch::empty(),
+                                            }))
+                                        }
+                                    }
+                                }
+                                HostRequest::ReadChanges { .. } => {
+                                    Ok(HostResponse::ChangedSince(ChangedRead {
+                                        version: 9,
+                                        changes: JsonPatch::whole(rv_c),
+                                    }))
+                                }
+                                _ => Ok(HostResponse::Ack),
+                            };
+                            let mut guard = sw_c.lock().await;
+                            let _ = write_ssh_wire_frame(
+                                &mut *guard,
+                                &WireFrame::rpc_response(req_id, resp),
+                                true,
+                            )
+                            .await;
+                        });
+                    }
+                });
+                let (cr, cw) = tokio::io::split(client_io);
+                Ok(WireTransportStream {
+                    reader: Box::new(LengthPrefixedReader(cr)),
+                    writer: Box::new(LengthPrefixedWriter(cw)),
+                    route: RouteKind::DirectSsh {
+                        target: SshTarget::new(None, "evict.lan", None, None, None).unwrap(),
+                    },
+                    guard: None,
+                    sign_in: None,
+                })
+            })
+        }
+    }
+
+    let sess = RemoteHostSession::connect_once_with_options(
+        Arc::new(EvictServer {
+            host_id,
+            event_log_id,
+            release_delta: Arc::clone(&release_delta),
+            delta_arrived: Arc::clone(&delta_arrived),
+            boot_count: Arc::clone(&boot_count),
+        }),
+        SessionConfig {
+            client_id: "c-evict".into(),
+            client_version: "0.2.0".into(),
+            expected_host_id: Some(host_id),
+            auth_proof: None,
+        },
+        // Fit 1 sample_read_response (~485 B) so a 2nd distinct key evicts the 1st!
+        SessionOptions::default().with_kept_answers_max_bytes(640),
+    )
+    .await
+    .unwrap();
+
+    // 1. Prime Bootstrap v1 in KeptAnswers.
+    let HostResponse::ChatIds { chat_ids } =
+        sess.call("c-evict", HostRequest::Bootstrap).await.unwrap()
+    else {
+        panic!("expected ChatIds");
+    };
+    assert_eq!(chat_ids[0], "v1");
+
+    // 2. Start Bootstrap #2 (sends since=Some(1)), then evict Bootstrap via ResyncSnapshot mid-flight.
+    let sess_c = Arc::clone(&sess);
+    let boot2 = tokio::spawn(async move { sess_c.call("c-evict", HostRequest::Bootstrap).await });
+    delta_arrived.notified().await;
+    let _ = sess
+        .call(
+            "c-evict",
+            HostRequest::ResyncSnapshot {
+                active_project_id: Some("p1".into()),
+                visible_chat_ids: Vec::new(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(
+        sess.kept_answers_stats().evictions >= 1,
+        "ResyncSnapshot must evict Bootstrap while Bootstrap #2 is in flight"
+    );
+    release_delta.notify_one();
+    let HostResponse::ChatIds { chat_ids } = boot2.await.unwrap().unwrap() else {
+        panic!("expected patched ChatIds after mid-flight LRU eviction");
+    };
+    assert_eq!(chat_ids[0], "v2");
+
+    // 3. Also verify empty JsonPatch succeeds after mid-flight LRU eviction with 0 extra decodes.
+    let sess_c2 = Arc::clone(&sess);
+    let boot3 = tokio::spawn(async move { sess_c2.call("c-evict", HostRequest::Bootstrap).await });
+    delta_arrived.notified().await;
+    let _ = sess
+        .call(
+            "c-evict",
+            HostRequest::ResyncSnapshot {
+                active_project_id: Some("p2".into()),
+                visible_chat_ids: Vec::new(),
+            },
+        )
+        .await
+        .unwrap();
+    let decodes_before = sess.kept_answers_stats().full_decodes;
+    release_delta.notify_one();
+    let HostResponse::ChatIds { chat_ids } = boot3.await.unwrap().unwrap() else {
+        panic!("expected empty-patch ChatIds after mid-flight LRU eviction");
+    };
+    assert_eq!(chat_ids[0], "v2");
+    assert_eq!(sess.kept_answers_stats().full_decodes, decodes_before);
+    assert!(sess.kept_answers_stats().empty_patch_hits >= 1);
+    sess.shutdown();
+}

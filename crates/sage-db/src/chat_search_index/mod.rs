@@ -168,16 +168,19 @@ impl ChatSearchIndex {
         })
     }
 
-    /// Returns `true` when `project_id` has completed catch-up through `items_change_epoch`,
-    /// avoiding sync writes on unchanged repeated queries.
+    /// Returns `true` when `project_id` has been verified caught up through
+    /// `items_change_epoch` within this process, avoiding sync writes on unchanged
+    /// repeated queries without trusting a stale pre-restart persisted epoch (#1427).
     pub fn is_up_to_date(&self, project_id: &str, items_change_epoch: u64) -> AppResult<bool> {
-        if let Some(&(epoch, complete)) = lock(&self.synced_epochs).get(project_id) {
-            return Ok(complete && epoch >= items_change_epoch);
-        }
-        let state = self.watermark_state(project_id)?;
-        lock(&self.synced_epochs)
-            .insert(project_id.to_owned(), (state.indexed_epoch, state.complete));
-        Ok(state.complete && state.indexed_epoch >= items_change_epoch)
+        Ok(lock(&self.synced_epochs)
+            .get(project_id)
+            .is_some_and(|&(epoch, complete)| complete && epoch >= items_change_epoch))
+    }
+
+    /// Records in-process that `project_id` has been verified against `items`
+    /// through `epoch` without performing a SQLite write when watermarks match (#1427).
+    pub fn mark_synced_for_epoch(&self, project_id: &str, epoch: u64, complete: bool) {
+        lock(&self.synced_epochs).insert(project_id.to_owned(), (epoch, complete));
     }
 
     pub fn mark_project_dirty(&self, project_id: &str) {

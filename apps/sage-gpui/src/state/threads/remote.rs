@@ -5,7 +5,7 @@ use gpui::{AsyncApp, Context, WeakEntity};
 use sage_acp_store::{ListedThread, ThreadMember};
 use sage_host_protocol::id::{HostId, HostInstanceId};
 
-use super::list::{retry_wait, unread_chats};
+use super::list::{compute_unread_from_map, retry_wait};
 use super::{MAX_THREADS_PER_CALL, ThreadRow};
 use crate::runtime::{BackendRuntime, split_side_threads};
 use crate::state::WorkbenchState;
@@ -83,6 +83,9 @@ impl WorkbenchState {
                 let host_id = HostId::Remote(iid);
                 let connected = this.read_with(cx, |s, _| s.is_host_connected(&host_id));
                 if pages.is_empty() || !connected.unwrap_or(false) {
+                    let _ = this.update(cx, |s, _| {
+                        s.hosts.thread_reads.remove(&iid);
+                    });
                     return;
                 }
                 let wait = retry_wait(failed_before);
@@ -93,8 +96,14 @@ impl WorkbenchState {
     }
 
     pub(in crate::state) fn mark_remote_chat(&mut self, chat_id: &str, unread: bool) {
-        self.async_refresh.threads.list.mark_chat(chat_id, unread);
-        self.hosts.cached_threads.mark_chat(None, chat_id, unread);
+        let host_id = self.host_id_for_chat(chat_id);
+        self.async_refresh
+            .threads
+            .list
+            .mark_chat_on_host(Some(host_id), chat_id, unread);
+        self.hosts
+            .cached_threads
+            .mark_chat(Some(host_id), chat_id, unread);
     }
 
     pub(crate) fn update_cached_remote_thread_members(
@@ -136,28 +145,43 @@ async fn read_remote_threads_batch(
     project_threads: Vec<(String, String)>,
 ) -> Result<bool, String> {
     let host_id = HostId::Remote(iid);
-    let snap_gen = state
+    let (snap_gen, baseline) = state
         .read_with(cx, |s, _| {
-            s.async_refresh.threads.list.read_marks.generation()
+            s.async_refresh.threads.list.read_marks.snapshot()
         })
-        .unwrap_or(0);
+        .unwrap_or((0, None));
     let batch = runtime
         .load_thread_members_batch_on_host(host_id, project_threads)
         .await?;
     let members = batch.members;
     let rt = runtime.clone();
     let marked = cx.background_executor().spawn(async move {
-        let unread = unread_chats(&rt, &members)?;
-        Ok::<_, String>((members, unread))
+        let (fetched_baseline, unread) = match baseline {
+            Some(marks) => (None, compute_unread_from_map(&marks, &members)),
+            None => {
+                let marks = rt
+                    .settings()
+                    .chat_read_marks()
+                    .map_err(|err| err.to_string())?;
+                let map: HashMap<String, i64> = marks
+                    .marks
+                    .into_iter()
+                    .map(|mark| (mark.chat_id, mark.read_through))
+                    .collect();
+                let unread = compute_unread_from_map(&map, &members);
+                (Some(Arc::new(map)), unread)
+            }
+        };
+        Ok::<_, String>((members, unread, fetched_baseline))
     });
-    let (members, mut unread) = marked.await?;
+    let (members, mut unread, mut fetched_baseline) = marked.await?;
     let updated = state.update(cx, |s, cx| {
         s.async_refresh.threads.list.read_marks.reconcile_page(
             host_id,
             snap_gen,
             &members,
             &mut unread,
-            None,
+            fetched_baseline.take(),
         );
         let changed = s.update_cached_remote_thread_members(iid, &members, &unread);
         if changed {

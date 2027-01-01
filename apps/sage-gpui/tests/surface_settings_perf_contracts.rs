@@ -461,3 +461,417 @@ fn storage_headroom_cleanup_preview_verified_export_and_keyset_paging_contracts(
 
     rt.shutdown_background_workers();
 }
+
+/// Wave 4C contracts locked in:
+/// 1. `#1443`: `begin_quit_flush` holds `await_quit_flushes_within` until dropped (bounded timeout
+///    returns `false` while held; releasing the guard wakes immediately and returns `true`).
+/// 2. `#1435`: `workspace_for_root` reconciles a root's crash-interrupted `.tmp` save BEFORE
+///    deferred `finish_interrupted_saves()` runs, preserving the target file & unsaved buffer.
+/// 3. `#1427`: Reopening `ChatSearchIndex` never trusts a stale pre-restart persisted `indexed_epoch`;
+///    pre-cancelled `search_chat_texts_cancellable` aborts cleanly without stale results.
+/// 4. `#1431`: `AggregatedCleanupPreview::from_previews` never double-counts `item_bytes + fact_bytes`
+///    on top of `payload_bytes_freed`, and `preview_cleanup_across_projects` counts media blobs shared
+///    exclusively across two eligible archived projects as reclaimable (not retained).
+#[test]
+fn wave4c_quit_barrier_save_recovery_restart_search_and_cleanup_contracts() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+
+    use sage_core::artifacts::{ArtifactKind, CreateArtifactInput};
+    use sage_db::chat_search_index::{
+        CatchUpBatch, ChatSearchIndex, ChatSearchWatermark, IndexedChatItem,
+    };
+    use sage_domain::editor::{BufferSnapshotRequest, DocumentVersion, TextEncoding};
+    use sage_domain::resource::ResourceRef;
+    use sage_workbench_store::{CleanupPreview, EditorBufferStore as _};
+
+    let base = TestTempDir::new("sage-wave4c-core");
+    let repo_a = base.join("repo-alpha");
+    let repo_b = base.join("repo-beta");
+    std::fs::create_dir_all(&repo_a).unwrap();
+    std::fs::create_dir_all(&repo_b).unwrap();
+    std::fs::write(repo_a.join("notes.txt"), "original-content").unwrap();
+
+    let profile = base.join("profile");
+    let rt = BackendRuntime::open_in(profile.clone()).unwrap();
+    let proj_a = rt.create_project(&repo_a).unwrap().project.unwrap();
+    let proj_b = rt.create_project(&repo_b).unwrap().project.unwrap();
+
+    // 1. `#1443`: QuitFlushGuard blocks teardown drain until released, within bounded budget.
+    let guard = rt.begin_quit_flush();
+    assert_eq!(rt.active_quit_flushes(), 1);
+    let timed_out = rt
+        .tokio_handle()
+        .block_on(rt.await_quit_flushes_within(Duration::from_millis(30)));
+    assert!(!timed_out, "must wait while quit flush guard is still held");
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(20));
+        drop(guard);
+    });
+    let drained = rt
+        .tokio_handle()
+        .block_on(rt.await_quit_flushes_within(Duration::from_secs(1)));
+    release.join().unwrap();
+    assert!(
+        drained,
+        "await_quit_flushes_within must resolve once guard drops"
+    );
+    assert_eq!(rt.active_quit_flushes(), 0);
+
+    // 2. `#1435`: Per-root recovery barrier reconciles stray `.tmp` on first `workspace_for_root`
+    // even before deferred `finish_interrupted_saves()` is called.
+    let root_id = proj_a.roots[0].id.clone();
+    let res = ResourceRef {
+        root_id: root_id.clone(),
+        relative_path: "notes.txt".to_owned(),
+    };
+    let snap_req = BufferSnapshotRequest {
+        resource: res.clone(),
+        revision: 1,
+        base: DocumentVersion {
+            fingerprint: sage_workspace::content_fingerprint(b"original-content"),
+            byte_len: 16,
+            modified_at: Some(1),
+        },
+        content: "unsaved-edit".to_owned(),
+        line_ending: "lf".to_owned(),
+        encoding: TextEncoding::Utf8,
+    };
+    let unsaved_fp = sage_workspace::content_fingerprint(b"unsaved-edit");
+    rt.engine()
+        .database()
+        .persist_editor_buffer(&proj_a.id, &snap_req, "unsaved-edit", &unsaved_fp)
+        .unwrap();
+    let stray = ".notes.txt.sage-cut-off.tmp";
+    std::fs::write(repo_a.join(stray), "half-write").unwrap();
+    rt.engine()
+        .database()
+        .set_editor_pending_temp(&proj_a.id, &res, stray)
+        .unwrap();
+    rt.shutdown_background_workers();
+
+    // Reopen fresh runtime (simulating launch before deferred `finish_interrupted_saves()` runs).
+    let rt = BackendRuntime::open_in(profile).unwrap();
+    assert!(repo_a.join(stray).exists());
+    let _ws = rt
+        .engine()
+        .workspace_for_root(&proj_a.id, &root_id)
+        .unwrap();
+    assert!(
+        !repo_a.join(stray).exists(),
+        "per-root barrier must clean up stray temp file before editor I/O"
+    );
+    assert_eq!(
+        std::fs::read_to_string(repo_a.join("notes.txt")).unwrap(),
+        "original-content"
+    );
+    assert!(
+        rt.engine()
+            .database()
+            .roots_with_interrupted_saves()
+            .unwrap()
+            .is_empty()
+    );
+
+    // 3. `#1427`: Reopening `ChatSearchIndex` never trusts a stale pre-restart persisted epoch.
+    let fts_dir = TestTempDir::new("sage-wave4c-fts");
+    let fts_db_path = fts_dir.join("sage.db");
+    {
+        let idx1 = ChatSearchIndex::open_for_database_path(&fts_db_path).unwrap();
+        idx1.upsert_catchup_batch(
+            "p1",
+            ChatSearchWatermark {
+                max_rowid: 10,
+                max_updated_at: 1000,
+                max_edited_rowid: 10,
+                complete: true,
+                indexed_epoch: 500,
+            },
+            &[],
+        )
+        .unwrap();
+        assert!(idx1.is_up_to_date("p1", 500).unwrap());
+    }
+    let idx2 = ChatSearchIndex::open_for_database_path(&fts_db_path).unwrap();
+    assert!(
+        !idx2.is_up_to_date("p1", 10).unwrap(),
+        "reopened index must not trust pre-restart persisted indexed_epoch=500 for post-restart epoch=10"
+    );
+    let progress = idx2
+        .run_incremental_catchup("p1", 16, 10, |wm, _| {
+            Ok(CatchUpBatch {
+                entries: vec![IndexedChatItem {
+                    item_id: "i-11".into(),
+                    project_id: "p1".into(),
+                    chat_id: "c-11".into(),
+                    session_id: "s-1".into(),
+                    turn_id: "t-1".into(),
+                    created_at: 2000,
+                    ordinal: 1,
+                    content: "post_restart_unique_needle".into(),
+                }],
+                next_watermark: ChatSearchWatermark {
+                    max_rowid: 11,
+                    max_updated_at: 2000,
+                    max_edited_rowid: 11,
+                    complete: true,
+                    indexed_epoch: wm.indexed_epoch,
+                },
+                has_more: false,
+            })
+        })
+        .unwrap();
+    assert!(progress.complete);
+    assert_eq!(
+        idx2.query("p1", "post_restart_unique_needle", 5)
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(idx2.is_up_to_date("p1", 10).unwrap());
+
+    let cancelled = Arc::new(AtomicBool::new(true));
+    assert!(
+        rt.search_chat_texts_cancellable(
+            HostId::Local,
+            vec![proj_a.id.clone()],
+            "anything",
+            Some(&cancelled),
+        )
+        .unwrap()
+        .is_empty()
+    );
+    cancelled.store(false, Ordering::Release);
+
+    // 4. `#1431`: Zero logical-byte double-counting & cross-project shared-blob reclamation.
+    let agg = AggregatedCleanupPreview::from_previews(&[CleanupPreview {
+        item_bytes_freed: 1_000,
+        fact_bytes_freed: 500,
+        payload_bytes_freed: 1_500,
+        child_snapshot_bytes_freed: 250,
+        ..CleanupPreview::default()
+    }]);
+    assert_eq!(
+        agg.logical_bytes_freed, 1_750,
+        "must not double-count item_bytes + fact_bytes already inside payload_bytes_freed"
+    );
+
+    const PNG_1X1: &[u8] = &[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F,
+        0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00,
+        0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
+        0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+    let arch_a = rt.create_chat(&proj_a.id).unwrap();
+    let arch_b = rt.create_chat(&proj_b.id).unwrap();
+    let manifest = rt
+        .engine()
+        .database()
+        .artifacts()
+        .store_media_blob(PNG_1X1, Some("png"))
+        .unwrap();
+    for (pid, cid, aid) in [
+        (&proj_a.id, &arch_a, "art-a"),
+        (&proj_b.id, &arch_b, "art-b"),
+    ] {
+        rt.engine()
+            .database()
+            .artifacts()
+            .create_artifact(&CreateArtifactInput {
+                project_id: pid.clone(),
+                chat_id: cid.clone(),
+                turn_id: None,
+                id: aid.to_owned(),
+                kind: ArtifactKind::Image,
+                title: "Shared".into(),
+                summary: "Shared".into(),
+                language: None,
+                content: serde_json::to_string(&manifest).unwrap(),
+                actionable: false,
+                now_ms: 100,
+            })
+            .unwrap();
+        rt.archive_chat(pid, cid).unwrap();
+    }
+    let cross_previews = rt
+        .preview_cleanup_across_projects(CleanupScope::Archived)
+        .unwrap();
+    let cross_agg = AggregatedCleanupPreview::from_previews(&cross_previews);
+    assert_eq!(
+        cross_agg.reclaimable_blob_bytes,
+        PNG_1X1.len() as u64,
+        "blob shared exclusively across two eligible projects must count as reclaimable"
+    );
+    assert_eq!(cross_agg.shared_retained_blob_count, 0);
+
+    rt.shutdown_background_workers();
+}
+
+/// Wave 4C contracts locked in:
+/// 1. `#1426`: `HostRequest::ListThreads { archived: Some(true) }` keyset-pages archived roots
+///    with exact `total_roots` and zero overlap; `page_local_archived_threads_matching` matches
+///    project names as well as chat titles; `044` `chat_lineage` DELETE trigger marks dirty rows.
+/// 2. `#1436`: Sign-in invalidation clears SQLite model fingerprint (preserving fallback listing)
+///    and updates `preferred_harness_id`.
+/// 3. `#1439` / `#1385`: `AcpService` browser attachment suspend/unload/automation hooks, per-tab
+///    download helper, and `runtime.remote_tunnels` / `runtime.remote_hosts_cache` soak stats work.
+#[test]
+fn wave4c_remote_archived_paging_signin_invalidation_and_browser_lifecycle_contracts() {
+    use sage_db::query::Query as _;
+    use sage_domain::harness::ModelOption;
+    use sage_host_protocol::rpc::{HostRequest, HostResponse};
+
+    let base = TestTempDir::new("sage-wave4c-remote-arch");
+    let repo = base.join("alpha-workspace");
+    std::fs::create_dir_all(&repo).unwrap();
+    let rt = BackendRuntime::open_in(base.join("profile")).unwrap();
+    let proj = rt.create_project(&repo).unwrap().project.unwrap();
+
+    for i in 0..5 {
+        let cid = rt.create_chat(&proj.id).unwrap();
+        rt.rename_chat(&proj.id, &cid, &format!("Unrelated title {i}"))
+            .unwrap();
+        rt.archive_chat(&proj.id, &cid).unwrap();
+    }
+
+    // 1. `#1426`: Remote `ListThreads { archived: Some(true) }` pages cleanly with exact `total_roots`.
+    let engine = Arc::clone(rt.engine());
+    let (p1, p2) = rt.tokio_handle().block_on(async move {
+        let r1 = engine
+            .dispatch(
+                "client-1",
+                HostRequest::ListThreads {
+                    only: None,
+                    cursor: None,
+                    limit: Some(3),
+                    archived: Some(true),
+                },
+            )
+            .await
+            .unwrap();
+        let HostResponse::ThreadList(p1) = r1 else {
+            panic!("expected ThreadList");
+        };
+        let r2 = engine
+            .dispatch(
+                "client-1",
+                HostRequest::ListThreads {
+                    only: None,
+                    cursor: p1.next_cursor.clone(),
+                    limit: Some(3),
+                    archived: Some(true),
+                },
+            )
+            .await
+            .unwrap();
+        let HostResponse::ThreadList(p2) = r2 else {
+            panic!("expected ThreadList");
+        };
+        (p1, p2)
+    });
+    assert_eq!(p1.total_roots, Some(5));
+    assert_eq!(p1.threads.len(), 3);
+    assert_eq!(p2.threads.len(), 2);
+    assert!(p2.next_cursor.is_none());
+    let p1_ids: HashSet<&str> = p1.threads.iter().map(|t| t.thread_id.as_str()).collect();
+    assert!(
+        p2.threads
+            .iter()
+            .all(|t| !p1_ids.contains(t.thread_id.as_str()))
+    );
+
+    // Local archive search matching project name ("alpha-workspace") returns all 5 archived chats.
+    let by_proj = rt
+        .page_local_archived_threads_matching(
+            std::slice::from_ref(&proj.id),
+            Some("alpha"),
+            None,
+            10,
+        )
+        .unwrap();
+    assert_eq!(by_proj.items.len(), 5);
+
+    // `044` `trg_ts_lineage_del` trigger exists on migrated DB.
+    let has_del_trigger: i64 = rt
+        .engine()
+        .database()
+        .read_connection()
+        .one(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name = 'trg_ts_lineage_del'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(has_del_trigger, 1);
+
+    // 2. `#1436`: Sign-in invalidates SQLite fingerprint while preserving UI fallback listing.
+    let sample = vec![ModelOption {
+        id: "m1".into(),
+        name: "Model One".into(),
+        description: None,
+        is_default: Some(true),
+        context_window: None,
+        effort_levels: None,
+    }];
+    rt.settings()
+        .remember_harness_models_with_fingerprint(
+            "claude-code",
+            &sample,
+            100,
+            "v1:h:claude-code:abc",
+        )
+        .unwrap();
+    assert!(
+        rt.settings()
+            .remembered_harness_models_for_fingerprint("claude-code", "v1:h:claude-code:abc")
+            .unwrap()
+            .is_some()
+    );
+    rt.engine().harness_signed_in("claude-code");
+    assert_eq!(
+        rt.engine().preferred_harness_id().as_deref(),
+        Some("claude-code")
+    );
+    assert!(
+        rt.settings()
+            .remembered_harness_models_for_fingerprint("claude-code", "v1:h:claude-code:abc")
+            .unwrap()
+            .is_none(),
+        "sign-in must invalidate persisted probe fingerprint"
+    );
+    assert_eq!(
+        rt.settings()
+            .remembered_harness_models("claude-code")
+            .unwrap()
+            .len(),
+        1,
+        "UI fallback model listing must stay available until fresh probe completes"
+    );
+
+    // 3. `#1439` + `#1385`: Browser attachment hooks, download check, and remote_tunnels soak stats.
+    assert!(
+        !rt.engine()
+            .acp()
+            .has_active_browser_automation("browser-99")
+    );
+    rt.engine().acp().suspend_browser_tab("browser-99");
+    rt.engine().acp().unload_browser_tab("browser-99");
+    assert!(!sage_gpui::browser::has_active_browser_downloads_for_tab(
+        "browser-99"
+    ));
+
+    let stats = rt.runtime_owner_memory_stats();
+    assert!(
+        stats
+            .iter()
+            .any(|s| s.owner_key == "runtime.remote_tunnels")
+    );
+    let host_cache = stats
+        .iter()
+        .find(|s| s.owner_key == "runtime.remote_hosts_cache")
+        .expect("runtime.remote_hosts_cache stat");
+    assert_eq!(host_cache.active_subscriptions, 0);
+
+    rt.shutdown_background_workers();
+}

@@ -11,6 +11,7 @@ use super::subagent_group::{is_grouped_subagent_item, turn_subagents};
 pub(super) struct RetryFolding {
     pub without_row: Vec<bool>,
     pub prior_attempts: Vec<Vec<usize>>,
+    pub folded_into_next: Vec<bool>,
 }
 
 pub(super) fn turn_first_prompt_trimmed<'a>(
@@ -65,20 +66,57 @@ pub(super) fn compute_retry_folding(
     turns: &[(&TurnViewModel, &TurnProjection, bool)],
     prefs: TranscriptDisplayPrefs,
 ) -> RetryFolding {
+    compute_retry_folding_incremental(turns, prefs, None, 0)
+}
+
+/// Incremental variant of [`compute_retry_folding`] that reuses `prev[..reuse_prefix]` when
+/// `reuse_prefix == 0 || !prev.folded_into_next[reuse_prefix - 1]` (guaranteeing an empty
+/// pending retry chain entering `reuse_prefix`).
+pub(super) fn compute_retry_folding_incremental(
+    turns: &[(&TurnViewModel, &TurnProjection, bool)],
+    prefs: TranscriptDisplayPrefs,
+    prev: Option<&RetryFolding>,
+    reuse_prefix: usize,
+) -> RetryFolding {
     let len = turns.len();
-    let mut without_row: Vec<_> = turns
-        .iter()
-        .map(|(vm, turn, _)| shows_nothing(vm, turn, prefs))
-        .collect();
-    let mut prior_attempts = vec![Vec::new(); len];
+    let start = match prev {
+        Some(prev)
+            if reuse_prefix > 0
+                && reuse_prefix <= len
+                && reuse_prefix <= prev.without_row.len()
+                && !prev.folded_into_next[reuse_prefix - 1] =>
+        {
+            reuse_prefix
+        }
+        _ => 0,
+    };
+    let mut without_row = Vec::with_capacity(len);
+    let mut prior_attempts = Vec::with_capacity(len);
+    let mut folded_into_next = Vec::with_capacity(len);
+    if let Some(prev) = prev
+        && start > 0
+    {
+        without_row.extend_from_slice(&prev.without_row[..start]);
+        prior_attempts.extend(prev.prior_attempts[..start].iter().cloned());
+        folded_into_next.extend_from_slice(&prev.folded_into_next[..start]);
+    }
+    without_row.extend(
+        turns[start..]
+            .iter()
+            .map(|(vm, turn, _)| shows_nothing(vm, turn, prefs)),
+    );
+    prior_attempts.resize_with(len, Vec::new);
+    folded_into_next.resize(len, false);
+
     let mut pending_chain: Vec<usize> = Vec::new();
-    for i in 0..len {
+    for i in start..len {
         let prompt_i = turn_first_prompt_trimmed(turns[i].0, turns[i].1);
         let next_same = i + 1 < len
             && prompt_i.is_some()
             && prompt_i == turn_first_prompt_trimmed(turns[i + 1].0, turns[i + 1].1);
         if next_same && is_foldable_failed_attempt(turns[i].0, turns[i].1) {
             without_row[i] = true;
+            folded_into_next[i] = true;
             pending_chain.push(i);
         } else if !pending_chain.is_empty() {
             prior_attempts[i] = std::mem::take(&mut pending_chain);
@@ -87,6 +125,7 @@ pub(super) fn compute_retry_folding(
     RetryFolding {
         without_row,
         prior_attempts,
+        folded_into_next,
     }
 }
 

@@ -35,7 +35,7 @@ pub(crate) fn handle_git_op(
                     !snap.status.roots.iter().any(|r| r.state == "unavailable")
                         && match repo_state.git_watch_generation(&project_id) {
                             Some(cur_gen) => snap.watch_git_gen() == Some(cur_gen),
-                            None => true,
+                            None => false,
                         }
                 });
             let reason = if refresh {

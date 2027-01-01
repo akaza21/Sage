@@ -41,6 +41,8 @@ pub use crate::local_engine_helpers::{HostEngineError, Picture, map_app_error};
 pub(crate) use crate::remote_browser_state::{PendingBrowserCall, RemoteBrowserState};
 
 pub(crate) type ColdActivationLocks = HashMap<(String, String), Arc<tokio::sync::Mutex<()>>>;
+pub(crate) type SaveRecoveryPending = Mutex<Option<HashSet<(String, String)>>>;
+pub(crate) type SaveRecoveryLocks = Mutex<HashMap<(String, String), Arc<Mutex<()>>>>;
 
 pub(crate) struct EngineInner {
     pub(crate) profile_dir: PathBuf,
@@ -104,6 +106,11 @@ pub(crate) struct EngineInner {
     pub(crate) emit: Arc<dyn Fn(HostEvent) + Send + Sync>,
     pub(crate) idle_release_abort: Mutex<Option<AbortHandle>>,
     pub(crate) under_memory_pressure: AtomicBool,
+    pub(crate) save_recovery_done: AtomicBool,
+    pub(crate) save_recovery_pending: SaveRecoveryPending,
+    pub(crate) save_recovery_locks: SaveRecoveryLocks,
+    pub(crate) last_persisted_harness_auth: Mutex<HashMap<String, String>>,
+    pub(crate) search_catchup_in_flight: Mutex<HashSet<String>>,
 }
 
 #[derive(Clone)]

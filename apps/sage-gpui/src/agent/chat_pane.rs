@@ -1,5 +1,6 @@
 //! Agent Mode chat pane (`sage-ui-refresh` `C01`, `C09–C14`): entity, Find cache, render root.
 
+pub(crate) mod age_clock;
 pub mod annotations;
 pub(crate) mod answer_parts;
 mod answer_pictures;
@@ -18,7 +19,7 @@ mod error_match;
 mod far_part;
 mod file_edits;
 mod find;
-mod find_cache;
+pub(crate) mod find_cache;
 pub(crate) mod find_registry;
 mod finished_work;
 mod folded_attempts;
@@ -44,9 +45,10 @@ mod pending_turn;
 mod picture_links;
 mod pinned_request;
 pub(crate) mod plan_card;
-mod prep_cache;
+pub(crate) mod prep_cache;
 mod proposed_plan;
 mod question_card;
+pub(crate) mod render_key;
 mod request_answers;
 mod request_frame;
 mod resize_anchor;
@@ -59,7 +61,7 @@ pub mod selectable_md;
 mod selection_overlay;
 mod selection_scope;
 mod shell_card;
-mod shimmer;
+pub(crate) mod shimmer;
 mod subagent_center;
 mod subagent_group;
 mod subagent_project;
@@ -92,9 +94,10 @@ use gpui::{
     Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription, Window,
     prelude::*, px,
 };
-use gpui_component::input::{InputEvent, InputState};
+use gpui_component::input::InputState;
 use gpui_component::v_flex;
 
+use self::age_clock::AgeClock;
 pub use self::approval::{ApprovalOptionSpec, build_approval_options};
 pub(crate) use self::approval::{choice_replaces_text, text_replaces_choice, texts_to_send};
 pub use self::approval_ui::format_resolved_approval_summary;
@@ -168,6 +171,9 @@ pub(crate) struct ChatPane {
     message_marks: Entity<message_marks::MessageMarks>,
     resize_anchor: resize_anchor::ResizeScrollTracker,
     shimmer_clock: Entity<ShimmerClock>,
+    pub(super) age_clock: Entity<AgeClock>,
+    last_state_sig: Option<u64>,
+    pub(super) transcript_local_rev: u64,
     pub(super) chat_load_delay: crate::loading::DelayedLoadTracker,
     pub(super) crumb_overflow_open: bool,
     pub(super) rewind_menu_turn_id: Option<String>,
@@ -190,39 +196,12 @@ impl ChatPane {
             InputState::new(window, cx).placeholder("Or tell the agent what to do instead…")
         });
         let shimmer_clock = cx.new(|_| ShimmerClock::new());
+        let age_clock = cx.new(|_| AgeClock::new());
         selection_overlay::wire_composer_citation_edit(&composer, cx);
         draft::register_chat_selection_listener(slot.tag(), cx);
         register_chat_find_invalidator(slot.tag(), cx);
 
-        let release_sub = cx.on_release(|this, cx| {
-            let scope = this.scope();
-            this.shimmer_clock
-                .update(cx, |clock, cx| clock.sync(false, cx));
-            this.turn_window.release_scope(scope, cx);
-            image_budget::release_image_scope(scope, None, cx);
-            scroll_owner::TranscriptScrollOwner::clear_scope(scope, cx);
-            RenderedFindRegistry::release_scope(scope, cx);
-        });
-        let state_sub = cx.observe_in(&state, window, |this, st, win, cx| {
-            let snap = st.read(cx);
-            if !this.slot.is_on_screen(snap) {
-                this.shimmer_clock
-                    .update(cx, |clock, cx| clock.sync(false, cx));
-                return;
-            }
-            this.sync_find_open(this.find_is_shown(cx), win, cx);
-            cx.notify();
-        });
-        let focus_sub = cx.on_focus_lost(window, Self::keep_transcript_focus);
-        let approval_sub = cx.subscribe_in(
-            &approval_input,
-            window,
-            |this, _, ev: &InputEvent, w, cx| match ev {
-                InputEvent::Change => cx.notify(),
-                InputEvent::PressEnter { .. } => this.submit_pending_approval_alternative(w, cx),
-                _ => {}
-            },
-        );
+        let subscriptions = Self::wire_subscriptions(&state, &approval_input, window, cx);
 
         Self {
             message_marks: message_marks::MessageMarks::beside(&pane, &state, slot, cx),
@@ -255,16 +234,19 @@ impl ChatPane {
             last_live_turn_id: None,
             had_pending_send: false,
             turn_window: Default::default(),
-            transcript: cx.new(|cx| transcript::Transcript::new(&pane, cx)),
+            transcript: cx.new(|_| transcript::Transcript::new(&pane)),
             resize_anchor: resize_anchor::ResizeScrollTracker::default(),
             shimmer_clock,
+            age_clock,
+            last_state_sig: None,
+            transcript_local_rev: 0,
             chat_load_delay: crate::loading::DelayedLoadTracker::default(),
             crumb_overflow_open: false,
             rewind_menu_turn_id: None,
             subagent_ctx: subagent_row::SubagentRenderCtx::default(),
             artifact_card_cache: Default::default(),
             selection: selection_overlay::ChatSelectionState::new(cx),
-            _subscriptions: vec![release_sub, state_sub, approval_sub, focus_sub],
+            _subscriptions: subscriptions,
         }
     }
 }
@@ -277,12 +259,20 @@ impl Render for ChatPane {
         }
         let slot_tag = self.slot.tag();
         let viewport_w = f32::from(window.viewport_size().width);
-        let (chat_id, revision, is_split, pane_w, show_find) = {
+        let (chat_id, revision, is_split, pane_w, show_find, is_covered, is_on_screen) = {
             let s = self.state.read(cx);
             let cid = resolve_slot_chat_id(s, self.slot);
             let (split, pw) = pane_ops::slot_width(s, self.slot, viewport_w);
             let find = self.find_is_shown(cx);
-            (cid, s.projection_revision, split, pw, find)
+            (
+                cid,
+                s.projection_revision,
+                split,
+                pw,
+                find,
+                s.is_covered(),
+                self.slot.is_on_screen(s),
+            )
         };
         sync_render_lifecycle(
             self,
@@ -296,9 +286,12 @@ impl Render for ChatPane {
         );
         let (has_live_turn, has_pending_send, has_messages) =
             pending_turn::pane_activity_flags(self.state.read(cx), self.slot, chat_id.as_deref());
-        let shimmer_active = has_live_turn || has_pending_send;
+        let shimmer_active = (has_live_turn || has_pending_send) && is_on_screen && !is_covered;
         self.shimmer_clock
             .update(cx, |clock, cx| clock.sync(shimmer_active, cx));
+        let age_active = has_messages && is_on_screen && !is_covered && chat_id.is_some();
+        self.age_clock
+            .update(cx, |clock, cx| clock.sync(age_active, cx));
         let snap = ChatPaneRenderSnapshot::capture(
             &self.state,
             SnapshotCaptureArgs {
@@ -321,6 +314,7 @@ impl Render for ChatPane {
             render_subagent_transcript_view(self, &sub, &pane, &palette, window, cx)
         } else if has_messages || has_pending_send {
             self.chat_load_delay.reset();
+            let transcript_sig = self.transcript_signature(chat_id.as_deref(), show_find, cx);
             let props = LoadedChatBodyProps {
                 chat_id: chat_id.clone(),
                 harness_brand: snap.harness_brand,
@@ -328,6 +322,7 @@ impl Render for ChatPane {
                 active_find: self.find.current(),
                 find_query: self.find.query().filter(|_| show_find),
                 shimmer_clock: Some(self.shimmer_clock.clone()),
+                transcript_sig,
             };
             render_loaded_chat_body(self, props, &palette, &pane, window, cx)
         } else {

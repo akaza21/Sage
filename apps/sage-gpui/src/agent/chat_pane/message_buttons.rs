@@ -1,23 +1,29 @@
 //! The buttons below a message: Copy, Retry, Fork and Rewind.
 
-use gpui::{Div, Entity, InteractiveElement as _, Stateful, Styled as _, px};
+use gpui::{
+    AnyElement, Div, Entity, InteractiveElement as _, SharedString, Stateful, Styled as _, px,
+};
 use gpui_component::button::Button;
 use gpui_component::{Disableable as _, Icon, IconName, Placement, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
-use super::format::format_relative_clock;
+use super::age_clock::{AgeClock, render_relative_age};
 use super::turn_ctx::TurnRenderCtx;
 use crate::state::{SentPrompt, WorkbenchState};
 use crate::theme::SagePalette;
-use crate::ui::{KeyboardStop as _, copy_and_toast, ghost_icon_button, words};
+use crate::ui::{KeyboardStop as _, copy_and_toast, ghost_icon_button};
 
 pub(super) fn button_row(id: &'static str) -> Stateful<Div> {
     h_flex().id(id).show_when_reached().gap(px(6.0))
 }
 
-pub(super) fn message_time(at: i64, palette: &SagePalette) -> Option<Div> {
-    let label = format_relative_clock(at);
-    (!label.is_empty()).then(|| words(11.0, palette.text_muted, label))
+pub(super) fn message_time(
+    key: impl Into<SharedString>,
+    at: i64,
+    clock: &Entity<AgeClock>,
+    palette: &SagePalette,
+) -> Option<AnyElement> {
+    render_relative_age(key, at, clock, palette.text_muted)
 }
 
 pub(super) fn icon_button(id: String, icon: impl Into<Icon>, tip: &'static str) -> Button {

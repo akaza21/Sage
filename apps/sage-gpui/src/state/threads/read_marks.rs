@@ -213,11 +213,3 @@ pub(super) fn load_page(
         fetched_baseline,
     })
 }
-
-pub(in crate::state::threads) fn unread_chats(
-    runtime: &crate::runtime::BackendRuntime,
-    members: &[ThreadMember],
-) -> Result<HashSet<String>, String> {
-    let map = load_read_marks_map(runtime)?;
-    Ok(compute_unread_from_map(&map, members))
-}

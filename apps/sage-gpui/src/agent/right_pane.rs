@@ -26,6 +26,7 @@ mod change_list;
 mod changes;
 mod comments_drawer;
 mod diff_actions;
+mod diff_loader;
 mod diff_view;
 mod file_list;
 mod file_tree;
@@ -44,6 +45,7 @@ pub(super) mod workspace_preview_cache;
 
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
     Context, Entity, FocusHandle, IntoElement, ParentElement, Render, Styled, Subscription, Task,
@@ -51,11 +53,11 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::v_flex;
-use sage_domain::editor::FileDiff;
 use sage_workbench_store::PinnedAppRecord;
 
 use crate::browser::BrowserPane;
 use crate::editor::comment_box::comment_enter_subscription;
+use crate::editor::diff_patch::PreparedPatch;
 use crate::editor::diff_surface::DiffSurface;
 use crate::state::deleted_chats::ChatForgotten;
 use crate::state::{RightPaneLens, WorkbenchState};
@@ -68,8 +70,15 @@ use super::chat_pane::ChatPane;
 
 pub(super) const MAX_DIFF_LINES: usize = 800;
 
-/// Cache key incorporating `(project_id, root_id, relative_path, revision, scope_tag)`.
-pub(super) type CacheKey = (String, String, String, u64, u8, Option<loaders::ChatTurn>);
+/// Cache key: `(project_id, root_id, relative_path, (git_rev, save_rev), scope_tag, chat)`.
+pub(super) type CacheKey = (
+    String,
+    String,
+    String,
+    (u64, u64),
+    u8,
+    Option<loaders::ChatTurn>,
+);
 
 pub struct AgentRightPane {
     pub(super) state: Entity<WorkbenchState>,
@@ -93,8 +102,9 @@ pub struct AgentRightPane {
     open_file: change_list::OpenFile,
     pub(super) selected_change_idx: usize,
     pub(super) last_change_count: usize,
-    pub(super) diff_cache: Option<(CacheKey, Result<FileDiff, String>)>,
+    pub(super) diff_cache: Option<(CacheKey, Result<Arc<PreparedPatch>, String>)>,
     pub(super) diff_surface: DiffSurface,
+    diff_prepare: diff_loader::DiffPrepareSlot,
     unsent: unsent_comments::UnsentComments,
     pub(super) diff_requested_key: Option<CacheKey>,
     pub(super) diff_loading: bool,
@@ -142,14 +152,7 @@ impl AgentRightPane {
         let artifact_explorer = artifact_explorer::ArtifactExplorerState::new(window, cx);
 
         let subscriptions = vec![
-            cx.on_release(|this, cx| {
-                this.browser_hover.drop_all_thumbnails(cx);
-                this.rail_hover_prewarm.drop_predecoded(cx);
-                if let Some((_, Ok(mut preview))) = this.html_live.take() {
-                    preview.clear_placeholder_thumb(cx);
-                }
-                this.state.update(cx, |s, cx| s.html_thumb_cache.clear(cx));
-            }),
+            cx.on_release(|this, cx| this.release_on_drop(cx)),
             cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() {
                     this.dismiss_browser_tab_hover(cx);
@@ -157,6 +160,7 @@ impl AgentRightPane {
                 }
             }),
             cx.observe_in(&state, window, |this, s, w, cx| {
+                this.release_hidden_diff_cache(&s, cx);
                 this.on_workbench_state_changed(&s, w, cx);
             }),
             cx.subscribe(&state, |this, _, ChatForgotten(chat), _| {
@@ -265,6 +269,7 @@ impl AgentRightPane {
             last_change_count: 0,
             diff_cache: None,
             diff_surface,
+            diff_prepare: Default::default(),
             unsent: Default::default(),
             diff_requested_key: None,
             diff_loading: false,

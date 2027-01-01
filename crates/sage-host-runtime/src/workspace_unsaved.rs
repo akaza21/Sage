@@ -211,23 +211,92 @@ impl LocalHostEngine {
         }
     }
 
-    pub fn finish_interrupted_saves(&self) {
-        let roots = self.database().roots_with_interrupted_saves();
-        let roots = roots.unwrap_or_else(|err| {
-            tracing::warn!(%err, "failed to look for interrupted saves");
-            Vec::new()
-        });
-        for (project_id, root_id) in roots {
-            let _turn = self.one_save_or_move();
-            let finished = self
-                .workspace_for_root(&project_id, &root_id)
-                .and_then(|workspace| {
-                    recover_pending_saves(&DbEditorStore(self.database()), &workspace)
-                });
-            if let Err(err) = finished {
-                tracing::warn!(%err, "failed to clean up after an interrupted save");
+    /// Ensures any crash-interrupted temp-file save on `(project_id, root_id)` is
+    /// reconciled before an open/edit/save proceeds on that root, even when startup
+    /// `finish_interrupted_saves()` is deferred post-first-frame (`#1435`).
+    pub(crate) fn ensure_root_save_recovery(&self, project_id: &str, root_id: &str) {
+        if self.inner.save_recovery_done.load(Ordering::Acquire) {
+            return;
+        }
+        let key = (project_id.to_owned(), root_id.to_owned());
+        let needs_root = {
+            let mut pending_guard = sage_core::sync::lock(&self.inner.save_recovery_pending);
+            let pending = pending_guard.get_or_insert_with(|| {
+                self.database()
+                    .roots_with_interrupted_saves()
+                    .unwrap_or_else(|err| {
+                        tracing::warn!(%err, "failed to look for interrupted saves");
+                        Vec::new()
+                    })
+                    .into_iter()
+                    .collect()
+            });
+            if pending.is_empty() {
+                self.inner.save_recovery_done.store(true, Ordering::Release);
+                return;
+            }
+            pending.contains(&key)
+        };
+        if !needs_root {
+            return;
+        }
+        let root_lock = {
+            let mut locks = sage_core::sync::lock(&self.inner.save_recovery_locks);
+            std::sync::Arc::clone(locks.entry(key.clone()).or_default())
+        };
+        let _guard = sage_core::sync::lock(&root_lock);
+        let still_pending = sage_core::sync::lock(&self.inner.save_recovery_pending)
+            .as_ref()
+            .is_some_and(|set| set.contains(&key));
+        if !still_pending {
+            return;
+        }
+        self.recover_root_interrupted_saves(project_id, root_id);
+        let mut pending_guard = sage_core::sync::lock(&self.inner.save_recovery_pending);
+        if let Some(pending) = pending_guard.as_mut() {
+            pending.remove(&key);
+            if pending.is_empty() {
+                self.inner.save_recovery_done.store(true, Ordering::Release);
             }
         }
+        sage_core::sync::lock(&self.inner.save_recovery_locks).remove(&key);
+    }
+
+    fn recover_root_interrupted_saves(&self, project_id: &str, root_id: &str) {
+        let finished = self
+            .workspace_for_root_raw(project_id, root_id)
+            .and_then(|workspace| {
+                recover_pending_saves(&DbEditorStore(self.database()), &workspace)
+            });
+        if let Err(err) = finished {
+            tracing::warn!(%err, "failed to clean up after an interrupted save");
+        }
+    }
+
+    pub fn finish_interrupted_saves(&self) {
+        let roots = self
+            .database()
+            .roots_with_interrupted_saves()
+            .unwrap_or_else(|err| {
+                tracing::warn!(%err, "failed to look for interrupted saves");
+                Vec::new()
+            });
+        for (project_id, root_id) in roots {
+            let key = (project_id.clone(), root_id.clone());
+            let root_lock = {
+                let mut locks = sage_core::sync::lock(&self.inner.save_recovery_locks);
+                std::sync::Arc::clone(locks.entry(key.clone()).or_default())
+            };
+            let _guard = sage_core::sync::lock(&root_lock);
+            self.recover_root_interrupted_saves(&project_id, &root_id);
+            if let Some(pending) = sage_core::sync::lock(&self.inner.save_recovery_pending).as_mut()
+            {
+                pending.remove(&key);
+            }
+            sage_core::sync::lock(&self.inner.save_recovery_locks).remove(&key);
+        }
+        *sage_core::sync::lock(&self.inner.save_recovery_pending) = Some(HashSet::new());
+        self.inner.save_recovery_done.store(true, Ordering::Release);
     }
 
     pub fn discard_editor_document(

@@ -324,6 +324,15 @@ pub(crate) async fn send_rpc_on_inner(
         payload: req,
         action_id: wire_action_id.map(ActionId::raw),
     };
+    let req_bytes = wire_action_id.map(|_| {
+        let logical = sage_core::encoded_len::encoded_len(&frame).unwrap_or(0) as u64;
+        let allow_48k = inner
+            .capabilities
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .frame_parts_48k;
+        (logical, framed_wire_bytes(logical, allow_48k), allow_48k)
+    });
     let target = match lane {
         RpcLane::Control => control_tx.clone(),
         RpcLane::Reply => reply_tx,
@@ -337,7 +346,7 @@ pub(crate) async fn send_rpc_on_inner(
         })
         .await;
         match send_res {
-            Ok(()) => queue_span.finish(0, 0),
+            Ok(()) => queue_span.finish(req_bytes.map_or(0, |b| b.0), 0),
             Err(LaneSendError::Timeout) => return Err(HostRpcError::unsent_timeout()),
             Err(LaneSendError::Closed) => {
                 return Err(HostRpcError::Disconnected {
@@ -366,7 +375,18 @@ pub(crate) async fn send_rpc_on_inner(
     match wait_res {
         Ok(Ok(reply)) => {
             guard.disarm();
-            wire_span.finish(0, 0);
+            let (resp_logical, total_wire) = if let Some((_, req_wire, allow_48k)) = req_bytes {
+                let logical = reply
+                    .as_ref()
+                    .ok()
+                    .and_then(|r| sage_core::encoded_len::encoded_len(r).ok())
+                    .unwrap_or(0) as u64;
+                let resp_wire = framed_wire_bytes(logical.saturating_add(48), allow_48k);
+                (logical, req_wire.saturating_add(resp_wire))
+            } else {
+                (0, 0)
+            };
+            wire_span.finish(resp_logical, total_wire);
             reply
         }
         Ok(Err(_)) => Err(HostRpcError::Disconnected {
@@ -375,6 +395,16 @@ pub(crate) async fn send_rpc_on_inner(
         Err(_) => Err(HostRpcError::Timeout {
             message: format!("RPC {req_id} timed out after {}ms", deadline.as_millis()),
         }),
+    }
+}
+
+fn framed_wire_bytes(json_bytes: u64, allow_48k: bool) -> u64 {
+    let limit = sage_host_protocol::frame::SOCKET_FRAME_PART_BYTES as u64;
+    if allow_48k && json_bytes > limit {
+        let parts = json_bytes.div_ceil(limit - 2);
+        json_bytes.saturating_add(parts.saturating_mul(6))
+    } else {
+        json_bytes.saturating_add(4)
     }
 }
 

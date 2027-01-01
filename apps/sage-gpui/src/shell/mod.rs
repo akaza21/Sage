@@ -160,61 +160,44 @@ impl WorkbenchView {
                 cx.notify();
             }
         });
-        let state_sub =
-            cx.observe_in(&state, window, |this, state, window, cx| {
-                let (
-                    focus,
-                    overview_chat,
-                    proj_rev,
-                    tray_turn_sig,
-                    next_shell_sig,
-                    popover_sig,
-                    mode,
-                ) = {
-                    let snap = state.read(cx);
-                    (
-                        FocusTransition::capture(snap),
-                        (snap.window_mode == WorkbenchWindowMode::Agent)
-                            .then(|| snap.active_chat_id.clone())
-                            .flatten(),
-                        snap.projection_revision,
-                        (
-                            snap.projection_revision,
-                            snap.rail_revision,
-                            snap.pending_send_turns.len(),
-                        ),
-                        ShellRenderSig::capture(snap),
-                        crate::popover::PopoverContextSig::capture(snap),
-                        snap.window_mode,
-                    )
-                };
-                if this.last_window_mode != mode {
-                    if mode == WorkbenchWindowMode::Editor {
-                        this.editor_sleep_task = None;
-                    } else if this.last_window_mode == WorkbenchWindowMode::Editor {
-                        this.editor_sleep_task = Some(cx.spawn(async move |this, cx| {
+        let state_sub = cx.observe_in(&state, window, |this, state, window, cx| {
+            let snap = state.read(cx);
+            let focus = FocusTransition::capture(snap);
+            let mode = snap.window_mode;
+            let overview_chat = (mode == WorkbenchWindowMode::Agent)
+                .then(|| snap.active_chat_id.clone())
+                .flatten();
+            let proj_rev = snap.projection_revision;
+            let tray_sig = (proj_rev, snap.rail_revision, snap.pending_send_turns.len());
+            let next_shell_sig = ShellRenderSig::capture(snap);
+            let popover_sig = crate::popover::PopoverContextSig::capture(snap);
+            if this.last_window_mode != mode {
+                this.editor_sleep_task = (this.last_window_mode == WorkbenchWindowMode::Editor)
+                    .then(|| {
+                        cx.spawn(async move |this, cx| {
                             cx.background_executor().timer(EDITOR_SLEEP_DELAY).await;
                             let _ = this.update(cx, |shell, cx| shell.on_editor_sleep(cx));
-                        }));
-                    }
-                    this.last_window_mode = mode;
-                }
-                crate::popover::PopoverDismissRegistry::sync_context(popover_sig, cx);
-                this.show_active_turns_in_tray(tray_turn_sig, cx);
-                if overview_chat.is_some()
-                    && (this.last_overview_chat_id != overview_chat
-                        || this.last_overview_proj_rev != proj_rev)
-                {
-                    overview_actions::refresh_overview_terminals(&state, cx);
-                    this.last_overview_proj_rev = proj_rev;
-                }
-                this.sync_focus_transitions(focus, window, cx);
-                this.last_overview_chat_id = overview_chat;
-                if this.last_shell_sig != next_shell_sig {
-                    this.last_shell_sig = next_shell_sig;
-                    cx.notify();
-                }
-            });
+                        })
+                    });
+                this.last_window_mode = mode;
+            }
+            crate::popover::PopoverDismissRegistry::sync_context(popover_sig, cx);
+            this.show_active_turns_in_tray(tray_sig, cx);
+            if overview_chat.is_some()
+                && (this.last_overview_chat_id != overview_chat
+                    || this.last_overview_proj_rev != proj_rev)
+            {
+                overview_actions::refresh_overview_terminals(&state, cx);
+                this.last_overview_proj_rev = proj_rev;
+            }
+            this.sync_focus_transitions(focus, window, cx);
+            this.last_overview_chat_id = overview_chat;
+            this.schedule_perf_frame_completion(window, cx);
+            if this.last_shell_sig != next_shell_sig {
+                this.last_shell_sig = next_shell_sig;
+                cx.notify();
+            }
+        });
         let keys_sub = note_typed_keys(&state, window, cx);
         let focus_sub = cx.on_focus_lost(window, Self::replace_lost_place);
         let terminal_dock = cx.new(|cx| TerminalDock::new(state.clone(), window, cx));
@@ -244,16 +227,24 @@ impl WorkbenchView {
             s.keep_unsent_work(cx);
             s.refresh_open_requests(cx);
         });
+        let startup = state.clone();
+        window.on_next_frame(move |_, cx| {
+            startup.update(cx, WorkbenchState::finish_deferred_startup)
+        });
         crate::browser::remove_legacy_profile(&state, cx);
         let quit_persist_sub = cx.on_app_quit(|this, cx| {
-            let (unfinished, tokio) = this.state.update(cx, |s, _| {
+            let (unfinished, tokio, guard) = this.state.update(cx, |s, _| {
                 s.send_held_answers_before_quit();
                 s.flush_browser_tab_persistence();
                 s.flush_editor_tabs();
                 s.runtime.flush_durable_writers();
-                (s.keep_unfinished_texts(), s.runtime.tokio_handle())
+                let (tokio, guard) = (s.runtime.tokio_handle(), s.runtime.begin_quit_flush());
+                (s.keep_unfinished_texts(), tokio, guard)
             });
-            perf_lifecycle::await_unfinished_within(tokio, unfinished)
+            async move {
+                perf_lifecycle::await_unfinished_within(tokio, unfinished).await;
+                drop(guard);
+            }
         });
 
         Self {

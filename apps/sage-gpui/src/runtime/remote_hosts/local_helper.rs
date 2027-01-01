@@ -1,42 +1,15 @@
-use std::collections::HashMap;
-use std::fs::Metadata;
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex};
-use std::time::SystemTime;
 
-use sage_core::sync::lock;
 use sage_host_protocol::id::{RemoteArch, RemoteOsKind};
-use sage_remote_transport::bootstrap::{
-    LocalHelper, MAX_HOST_BINARY_BYTES, arch_slug, os_slug, sha256_hex,
-};
+use sage_remote_transport::bootstrap::{LocalHelper, MAX_HOST_BINARY_BYTES, arch_slug, os_slug};
+use sage_remote_transport::helper_cache::{HelperCache, global_helper_cache};
 
-use sage_remote_transport::helper_cache::HelperCache;
-
-type KnownFile = (u64, SystemTime, String);
-
-static KNOWN_FILES: LazyLock<Mutex<HashMap<PathBuf, KnownFile>>> = LazyLock::new(Mutex::default);
-
-fn known_sha256(path: &Path, meta: &Metadata) -> std::io::Result<String> {
-    let (size, modified) = (meta.len(), meta.modified()?);
-    if let Some((known_size, known_modified, sha256)) = lock(&KNOWN_FILES).get(path)
-        && (*known_size, *known_modified) == (size, modified)
-    {
-        return Ok(sha256.clone());
-    }
-    let sha256 = sha256_hex(&std::fs::read(path)?);
-    lock(&KNOWN_FILES).insert(path.to_owned(), (size, modified, sha256.clone()));
-    Ok(sha256)
-}
-
-/// Computes a fast cached SHA-256 hint for the local helper binary matching this host's OS/arch
-/// (used to key verified remote helper probes without re-hashing unchanged binaries, `#1413`).
-pub(super) fn hint_local_helper_sha256(
+fn helper_candidates(
     profile_dir: &Path,
     current_exe: Option<&Path>,
-    cache: &HelperCache,
-) -> Option<String> {
-    let os = sage_host_runtime::current_os_kind();
-    let arch = sage_host_runtime::current_arch();
+    os: RemoteOsKind,
+    arch: RemoteArch,
+) -> (Vec<PathBuf>, PathBuf) {
     let ending = if os == RemoteOsKind::Windows {
         ".exe"
     } else {
@@ -51,11 +24,30 @@ pub(super) fn hint_local_helper_sha256(
     )) {
         candidates.push(PathBuf::from(explicit));
     }
-    candidates.push(profile_dir.join("remote-bins").join(&file_name));
+    let in_profile = profile_dir.join("remote-bins").join(&file_name);
+    candidates.push(in_profile.clone());
     if let Some(dir) = current_exe.and_then(|p| p.parent()) {
         candidates.push(dir.join(&file_name));
-        candidates.push(dir.join(format!("sage-host{ending}")));
+        let same_target =
+            os == sage_host_runtime::current_os_kind() && arch == sage_host_runtime::current_arch();
+        if same_target {
+            candidates.push(dir.join(format!("sage-host{ending}")));
+        }
     }
+    (candidates, in_profile)
+}
+
+/// Computes a fast cached SHA-256 hint for the local helper binary matching the **target remote
+/// host's** `(os, arch)` (never the client's OS/arch), returning `None` when the remote target
+/// is not yet known so bootstrap probes authoritatively (`#1413`).
+pub(super) fn hint_local_helper_sha256(
+    profile_dir: &Path,
+    current_exe: Option<&Path>,
+    target: Option<(RemoteOsKind, RemoteArch)>,
+    cache: &HelperCache,
+) -> Option<String> {
+    let (os, arch) = target?;
+    let (candidates, _) = helper_candidates(profile_dir, current_exe, os, arch);
     for path in candidates {
         if let Ok(meta) = std::fs::metadata(&path)
             && meta.is_file()
@@ -75,30 +67,8 @@ pub(super) fn find_local_helper(
     os: RemoteOsKind,
     arch: RemoteArch,
 ) -> Result<LocalHelper, String> {
-    let ending = if os == RemoteOsKind::Windows {
-        ".exe"
-    } else {
-        ""
-    };
-    let file_name = format!("sage-host-{}-{}{ending}", os_slug(os), arch_slug(arch));
-    let mut candidates = Vec::new();
-    if let Ok(explicit) = std::env::var(format!(
-        "SAGE_HOST_BIN_{}_{}",
-        os_slug(os).to_ascii_uppercase(),
-        arch_slug(arch).to_ascii_uppercase()
-    )) {
-        candidates.push(PathBuf::from(explicit));
-    }
-    let in_profile = profile_dir.join("remote-bins").join(&file_name);
-    candidates.push(in_profile.clone());
-    if let Some(dir) = current_exe.and_then(|p| p.parent()) {
-        candidates.push(dir.join(&file_name));
-        let same_target =
-            os == sage_host_runtime::current_os_kind() && arch == sage_host_runtime::current_arch();
-        if same_target {
-            candidates.push(dir.join(format!("sage-host{ending}")));
-        }
-    }
+    let (candidates, in_profile) = helper_candidates(profile_dir, current_exe, os, arch);
+    let cache = global_helper_cache();
     let mut oversized_note: Option<String> = None;
     for path in candidates {
         let Ok(meta) = std::fs::metadata(&path) else {
@@ -117,7 +87,7 @@ pub(super) fn find_local_helper(
             ));
             continue;
         }
-        if let Ok(sha256_hex) = known_sha256(&path, &meta) {
+        if let Ok(sha256_hex) = cache.sha256_file(&path) {
             return Ok(LocalHelper { path, sha256_hex });
         }
     }

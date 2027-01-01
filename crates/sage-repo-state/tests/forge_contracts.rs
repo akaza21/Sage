@@ -1011,8 +1011,8 @@ fn gh_config_account_switch_partitions_and_purges_cached_prs() {
     let svc = service_with(
         &runtime,
         &settings,
-        gh_a,
-        HashMap::from([("p".into(), root)]),
+        gh_a.clone(),
+        HashMap::from([("p".into(), root.clone())]),
     );
     runtime.block_on(svc.refresh_and_wait("p", RefreshReason::ProjectActivated));
 
@@ -1026,27 +1026,107 @@ fn gh_config_account_switch_partitions_and_purges_cached_prs() {
             && numbers(&svc.branch_pull_requests("p")) == [11]
     });
     svc.ensure_pull_request_body_previews_for_urls(&url);
-    wait_until("account A body fetched", || {
+    wait_until("account A body fetched and persisted", || {
         svc.chat_pull_requests("chat")
             .first()
             .is_some_and(|r| r.body_preview.as_deref() == Some("body"))
+            && settings
+                .list_chat_pull_requests("chat")
+                .unwrap()
+                .first()
+                .is_some_and(|r| r.body_preview.as_deref() == Some("body"))
     });
 
-    // Switch to account B: private PR metadata and branch cache from account A
-    // must be purged immediately so nothing leaks across accounts.
-    svc.set_gh_config(gh_b);
+    // Live switch to account B: private PR metadata and branch cache from account A
+    // must be purged immediately in BOTH RAM and SQLite so nothing leaks across restart.
+    svc.set_gh_config(gh_b.clone());
     let purged = svc.chat_pull_requests("chat").remove(0);
     assert_eq!(purged.state, PullRequestState::Unknown);
     assert_eq!(purged.title, None);
     assert_eq!(purged.body_preview, None);
     assert!(svc.branch_pull_requests("p").is_empty());
+    let persisted_after_switch = settings.list_chat_pull_requests("chat").unwrap().remove(0);
+    assert_eq!(persisted_after_switch.state, PullRequestState::Unknown);
+    assert_eq!(persisted_after_switch.title, None);
+    assert_eq!(persisted_after_switch.body_preview, None);
+
+    // Restarting under account B before any refresh must NOT reload account A's private PR.
+    drop(svc);
+    let restarted_b = service_with(
+        &runtime,
+        &settings,
+        gh_b.clone(),
+        HashMap::from([("p".into(), root.clone())]),
+    );
+    wait_until("restarted account B restored placeholder link", || {
+        !restarted_b.chat_pull_requests("chat").is_empty()
+    });
+    let restored_after_live = restarted_b.chat_pull_requests("chat").remove(0);
+    assert_eq!(restored_after_live.state, PullRequestState::Unknown);
+    assert_eq!(restored_after_live.title, None);
+    assert_eq!(restored_after_live.body_preview, None);
 
     // Refreshing under account B fetches account B's own view (no leak of PR #42 / #11).
-    svc.refresh_all_pull_requests();
+    runtime.block_on(restarted_b.refresh_and_wait("p", RefreshReason::ProjectActivated));
+    restarted_b.subscribe_branch_pull_requests(Some("p"));
+    restarted_b.refresh_all_pull_requests();
     wait_until("account B branch loaded", || {
-        numbers(&svc.branch_pull_requests("p")) == [99]
+        numbers(&restarted_b.branch_pull_requests("p")) == [99]
     });
-    let after_b = svc.chat_pull_requests("chat").remove(0);
+    let after_b = restarted_b.chat_pull_requests("chat").remove(0);
     assert_eq!(after_b.title, None);
     assert_eq!(after_b.body_preview, None);
+    drop(restarted_b);
+
+    // Offline account switch: Account A persists private PR #42 and shuts down cleanly,
+    // then user switches gh credentials externally and restarts under Account B.
+    let offline_settings = SettingsStore::open(&dir_b.path().join("settings-offline.db")).unwrap();
+    let svc_a = service_with(
+        &runtime,
+        &offline_settings,
+        gh_a,
+        HashMap::from([("p".into(), root.clone())]),
+    );
+    svc_a.link_chat_pull_requests("chat", &url);
+    wait_until("offline test account A persisted", || {
+        svc_a
+            .chat_pull_requests("chat")
+            .first()
+            .is_some_and(|r| r.title.is_some())
+            && offline_settings
+                .list_chat_pull_requests("chat")
+                .unwrap()
+                .first()
+                .is_some_and(|r| r.title.is_some())
+    });
+    svc_a.ensure_pull_request_body_previews_for_urls(&url);
+    wait_until("offline test account A body persisted", || {
+        offline_settings
+            .list_chat_pull_requests("chat")
+            .unwrap()
+            .first()
+            .is_some_and(|r| r.body_preview.as_deref() == Some("body"))
+    });
+    drop(svc_a);
+
+    let svc_b = service_with(
+        &runtime,
+        &offline_settings,
+        gh_b,
+        HashMap::from([("p".into(), root)]),
+    );
+    wait_until("offline switch scrubbed persisted PRs on boot", || {
+        svc_b
+            .chat_pull_requests("chat")
+            .first()
+            .is_some_and(|r| r.state == PullRequestState::Unknown)
+            && offline_settings
+                .list_chat_pull_requests("chat")
+                .unwrap()
+                .first()
+                .is_some_and(|r| r.title.is_none() && r.body_preview.is_none())
+    });
+    let scrubbed = svc_b.chat_pull_requests("chat").remove(0);
+    assert_eq!(scrubbed.title, None);
+    assert_eq!(scrubbed.body_preview, None);
 }

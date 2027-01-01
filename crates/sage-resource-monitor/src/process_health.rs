@@ -67,11 +67,10 @@ pub struct SoakGrowthAssessment {
     pub passed: bool,
 }
 
-/// Reusable current-process health sampler keeping a single `sysinfo::System`
-/// across repeated soak-cycle measurements.
-pub struct ProcessHealthSampler {
-    system: System,
-}
+/// Current-process health sampler reporting RSS, private bytes, open handles,
+/// and descendant PID counts without retaining `/proc/*/stat` file descriptors
+/// between samples (`#1385`).
+pub struct ProcessHealthSampler;
 
 impl Default for ProcessHealthSampler {
     fn default() -> Self {
@@ -81,9 +80,7 @@ impl Default for ProcessHealthSampler {
 
 impl ProcessHealthSampler {
     pub fn new() -> Self {
-        Self {
-            system: System::new(),
-        }
+        Self
     }
 
     pub fn sample_current(&mut self) -> ProcessHealthSample {
@@ -95,16 +92,16 @@ impl ProcessHealthSampler {
         } else {
             ProcessRefreshKind::nothing()
         };
-        self.system
-            .refresh_processes_specifics(ProcessesToUpdate::All, true, refresh_kind);
+        let mut system = System::new();
+        system.refresh_processes_specifics(ProcessesToUpdate::All, true, refresh_kind);
 
         let rss_bytes = counters.rss_bytes.unwrap_or_else(|| {
-            self.system
+            system
                 .process(Pid::from_u32(root_pid))
                 .map_or(0, |proc| proc.memory())
         });
         let (child_process_count, descendant_pids) =
-            count_descendants(&self.system, root_pid, MAX_REPORTED_PROCESSES);
+            count_descendants(&system, root_pid, MAX_REPORTED_PROCESSES);
 
         ProcessHealthSample {
             pid: root_pid,

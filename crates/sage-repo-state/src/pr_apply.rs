@@ -205,7 +205,12 @@ pub(crate) fn apply_batch_outcome(
         successes.retain(|(key, _)| state.is_linked(key));
         failures.retain(|(key, _)| state.is_linked(key));
     }
-    persist(inner, successes, failures);
+    persist(
+        inner,
+        (request.host.clone(), request.account_identity),
+        successes,
+        failures,
+    );
     inner.emit(RepoStateEvent::PullRequestsChanged);
     ApplyFollowUp {
         body_previews: follow_up_bodies,
@@ -268,6 +273,7 @@ fn retry_after(error: &ForgeError, failures: u32, now_ms: i64) -> Duration {
 
 fn persist(
     inner: &Arc<Inner>,
+    host_identity: (String, u64),
     successes: Vec<(PrKey, PullRequestRecord)>,
     failures: Vec<(PrKey, PullRequestRecord)>,
 ) {
@@ -277,18 +283,35 @@ fn persist(
     if successes.is_empty() && failures.is_empty() {
         return;
     }
+    let inner_ref = Arc::clone(inner);
     inner.runtime.spawn_blocking(move || {
+        let (host, identity) = host_identity;
+        let _gate = sage_core::sync::lock(&inner_ref.prs.persist_gate);
+        if inner_ref.prs.lock().dedup.current_identity(&host) != Some(identity) {
+            return;
+        }
+        let _ = settings.set_pull_request_host_identity(&host, identity);
         for (_, record) in successes {
+            if inner_ref.prs.lock().dedup.current_identity(&host) != Some(identity) {
+                return;
+            }
             let _ = settings.upsert_pull_request(&record);
         }
         for (_, record) in failures {
+            if inner_ref.prs.lock().dedup.current_identity(&host) != Some(identity) {
+                return;
+            }
             let error = record.last_error.clone().unwrap_or_default();
             let _ = settings.record_pull_request_error(&record, &error);
         }
     });
 }
 
-pub(crate) fn restore(inner: &Inner, rows: Vec<(String, PullRequestRecord)>) {
+pub(crate) fn restore(
+    inner: &Inner,
+    rows: Vec<(String, PullRequestRecord)>,
+    live_identities: &std::collections::HashMap<String, u64>,
+) {
     let now = Instant::now();
     let mut state = inner.prs.lock();
     let mut pre_existing: Vec<(u64, String, PrKey)> = Vec::new();
@@ -301,10 +324,21 @@ pub(crate) fn restore(inner: &Inner, rows: Vec<(String, PullRequestRecord)>) {
     }
     pre_existing.sort_by_key(|(ts, _, _)| *ts);
     let mut admitted: Vec<(String, PrKey)> = Vec::new();
-    for (chat_id, record) in rows {
+    for (chat_id, mut record) in rows {
         let Some(key) = PrKey::from_parts(&record.host, &record.repo, record.number) else {
             continue;
         };
+        if let Some(&live_id) = live_identities.get(&key.host) {
+            match state.dedup.current_identity(&key.host) {
+                None => {
+                    let _ = state.dedup.sync_host_identity(&key.host, live_id);
+                }
+                Some(active_id) if active_id != live_id => {
+                    record = crate::prs::placeholder(&key);
+                }
+                Some(_) => {}
+            }
+        }
         if !state.links.contains_key(&chat_id) && state.links.len() >= crate::prs::MAX_LINKED_CHATS
         {
             continue;

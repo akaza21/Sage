@@ -18,7 +18,7 @@ pub use self::index::ThreadListChange;
 use self::index::ThreadListIndex;
 use self::page::{load_more_for_host, load_threads};
 pub use self::read_marks::ReadMarksCache;
-pub(super) use self::read_marks::unread_chats;
+pub(super) use self::read_marks::compute_unread_from_map;
 use super::{SideChat, ThreadKey, ThreadRow};
 use crate::state::WorkbenchState;
 use crate::ui::Status;
@@ -209,10 +209,6 @@ impl ThreadList {
         self.read_marks
             .record_override(host_id, chat_id, unread, sage_core::time::now_millis());
         self.index.mark_chat(host_id, chat_id, unread, &self.drafts)
-    }
-
-    pub(super) fn mark_chat(&mut self, chat_id: &str, unread: bool) -> bool {
-        self.mark_chat_on_host(None, chat_id, unread)
     }
 
     pub fn flip_pin_on_host(&mut self, host_id: Option<HostId>, thread_id: &str) -> bool {
@@ -419,6 +415,7 @@ impl WorkbenchState {
             cx.background_executor().timer(wait).await;
             let _ = this.update(cx, |state, cx| {
                 let list = &mut state.async_refresh.threads.list;
+                list.retry = None;
                 let unanswered = std::mem::take(&mut list.unanswered);
                 list.stale.hosts.extend(unanswered.hosts);
                 list.stale.threads.extend(unanswered.threads);

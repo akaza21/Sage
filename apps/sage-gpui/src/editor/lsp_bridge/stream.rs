@@ -110,26 +110,19 @@ impl LspDocSync {
         };
         let is_incremental =
             sync_info.is_some_and(|info| info.sync_kind == TextDocumentSyncKind::INCREMENTAL);
-        if is_incremental {
+        let ok = if is_incremental {
             let incremental = match edits {
                 PendingLspEdits::Exact(list) if !list.is_empty() => list,
                 _ => vec![fallback_incremental_edit(&old_r, &new_r)],
             };
-            for edit in incremental {
-                if mgr
-                    .change_document_edits(
-                        &t.workspace_root,
-                        t.server_id,
-                        &t.file_path,
-                        DocumentChangeBatch::incremental(vec![edit]),
-                    )
-                    .await
-                    .is_err()
-                {
-                    return false;
-                }
-            }
-            true
+            mgr.change_document_edits(
+                &t.workspace_root,
+                t.server_id,
+                &t.file_path,
+                DocumentChangeBatch::incremental(incremental),
+            )
+            .await
+            .is_ok()
         } else {
             let full_text = snapshot
                 .as_ref()
@@ -143,7 +136,14 @@ impl LspDocSync {
             )
             .await
             .is_ok()
+        };
+        if !ok {
+            let mut st = lock(&self.inner);
+            if st.target.as_ref() == Some(&t) {
+                st.pending_edits = PendingLspEdits::FallbackDiff;
+            }
         }
+        ok
     }
 }
 
@@ -330,9 +330,11 @@ impl LspDocStream {
             if rope_len <= LSP_MAX_FILE_BYTES
                 && ((st.opened && (st.pending.is_some() || st.synced.as_ref() != Some(rope)))
                     || st.opening)
+                && st.pending.as_ref() != Some(rope)
             {
                 st.pending = Some(rope.clone());
                 st.pending_snapshot = Some(snapshot.clone());
+                st.pending_edits = PendingLspEdits::FallbackDiff;
             }
             (st.opened, st.target.clone())
         };

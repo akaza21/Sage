@@ -2,7 +2,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::time::Instant;
 
-use super::cpu::duration_us;
+use super::cpu::{ThreadCpuMark, duration_us};
 use super::types::{
     ActionId, ActionKind, ActionOutcome, ActionTraceRecord, HostLocality, MAX_IN_FLIGHT_ACTIONS,
     MAX_SPANS_PER_ACTION, MAX_TRACE_ACTIONS, SpanRecord, TraceStage,
@@ -14,7 +14,7 @@ pub(super) struct InFlightAction {
     pub(super) locality: HostLocality,
     pub(super) started_at: Instant,
     pub(super) started_offset_us: u64,
-    pub(super) cpu_start_us: Option<u64>,
+    pub(super) cpu_start: Option<ThreadCpuMark>,
     pub(super) first_frame_us: Option<u64>,
     pub(super) logical_bytes: u64,
     pub(super) wire_bytes: u64,
@@ -26,7 +26,7 @@ pub(super) struct GuardSpanInput {
     pub(super) action_id: ActionId,
     pub(super) stage: TraceStage,
     pub(super) started_at: Instant,
-    pub(super) cpu_start_us: Option<u64>,
+    pub(super) cpu_start: Option<ThreadCpuMark>,
     pub(super) logical_bytes: u64,
     pub(super) wire_bytes: u64,
     pub(super) cancelled: bool,
@@ -65,13 +65,31 @@ impl RecorderState {
         self.completed.push_back(record);
     }
 
+    pub(super) fn prune_in_flight_order(&mut self) {
+        while self
+            .in_flight_order
+            .front()
+            .is_some_and(|id| !self.in_flight.contains_key(id))
+        {
+            self.in_flight_order.pop_front();
+        }
+        if self.in_flight_order.len() > MAX_IN_FLIGHT_ACTIONS * 2 {
+            self.in_flight_order
+                .retain(|id| self.in_flight.contains_key(id));
+            if self.in_flight_order.capacity() > MAX_IN_FLIGHT_ACTIONS * 4 {
+                self.in_flight_order.shrink_to(MAX_IN_FLIGHT_ACTIONS * 2);
+            }
+        }
+    }
+
     pub(super) fn evict_excess_in_flight(&mut self, now: Instant) {
+        self.prune_in_flight_order();
         while self.in_flight.len() >= MAX_IN_FLIGHT_ACTIONS {
             let Some(stale_id) = self.in_flight_order.pop_front() else {
                 break;
             };
             if let Some(stale) = self.in_flight.remove(&stale_id) {
-                let record = finalize_in_flight(stale, ActionOutcome::MissingFrame, now, None);
+                let record = finalize_in_flight(stale, ActionOutcome::MissingFrame, now, false);
                 self.push_completed(record);
             }
         }
@@ -96,12 +114,13 @@ pub(super) fn finalize_in_flight(
     entry: InFlightAction,
     outcome: ActionOutcome,
     now: Instant,
-    cpu_end_us: Option<u64>,
+    measure_cpu: bool,
 ) -> ActionTraceRecord {
     let total_elapsed_us = duration_us(now.saturating_duration_since(entry.started_at));
-    let total_cpu_us = match (entry.cpu_start_us, cpu_end_us) {
-        (Some(start), Some(end)) => Some(end.saturating_sub(start)),
-        _ => None,
+    let total_cpu_us = if measure_cpu {
+        entry.cpu_start.and_then(ThreadCpuMark::elapsed_us)
+    } else {
+        None
     };
     ActionTraceRecord {
         action_id: entry.action_id,
