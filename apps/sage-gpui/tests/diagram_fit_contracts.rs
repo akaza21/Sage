@@ -248,6 +248,24 @@ fn text_is_drawn_apart_from_the_shapes_or_stays_in_them() {
     assert!(split_shapes_and_text_runs(too_many.as_bytes(), &[], &dark).is_none());
 }
 
+#[test]
+fn labels_that_lie_on_each_other_keep_their_text_size() {
+    let source = "stateDiagram-v2\n  [*] --> New\n  New --> Closed: a rule blocks it, final\n  \
+        New --> Done: ready now and allowed\n  New --> Waiting: ready later, or held\n  \
+        Waiting --> Check: due time, slot frees, or resume\n  Check --> Done: still allowed\n  \
+        Check --> Waiting: held again\n  Check --> Closed: opted out, left, repeated or expired\n  \
+        Waiting --> Closed: a person handled it\n  Done --> [*]\n  Closed --> [*]\n";
+    let drawn = render_mermaid_svg(source, true).unwrap();
+    let text = diagram_theme_hex(true).text;
+    let (_, overlay) = split_shapes_and_text_runs(&drawn.svg, &drawn.text_boxes, &text).unwrap();
+    assert!(overlay.runs.iter().any(|run| run.text == "expired"));
+    for run in overlay.runs {
+        let room = run.max_width_svg.unwrap_or(f32::MAX);
+        let needed = run.text.len() as f32 * run.font_size * 0.5;
+        assert!(room >= needed, "{}: {room} of {needed}", run.text);
+    }
+}
+
 struct DiagramWithText(CachedDiagram);
 
 impl Render for DiagramWithText {
@@ -343,6 +361,7 @@ fn the_artifact_pane_and_the_chat_share_one_picture_budget(cx: &mut TestAppConte
     show(cx, RightPaneLens::Artifacts);
     let request = |stage_id, src, spec: ViewportRasterSpec| ViewportRasterRequest {
         stage_id,
+        canvas: state.entity_id(),
         src,
         raw: false,
         dark: true,
@@ -432,6 +451,52 @@ fn the_artifact_pane_and_the_chat_share_one_picture_budget(cx: &mut TestAppConte
         release_all_viewport_rasters(cx);
         window.remove_window();
     });
+}
+
+struct OpenArtifact(Entity<WorkbenchState>, Option<(&'static str, String)>);
+
+impl Render for OpenArtifact {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = self.0.read(cx).palette();
+        let open = self.1.as_ref().map(|(id, source)| {
+            let options = DiagramCanvasOptions::artifact_pane(*id, source, true, "Drawing");
+            render_diagram_canvas_with_options(options, self.0.clone(), &palette)
+        });
+        div().size_full().children(open)
+    }
+}
+
+#[gpui::test]
+fn a_zoomed_diagram_leaves_room_for_the_next_one(cx: &mut TestAppContext) {
+    let _pictures = claim_pictures();
+    let folder = TestTempDir::new("sage-next-diagram");
+    let state = open_state(cx, &folder);
+    state.update(cx, |state, _| {
+        state.window_mode = WorkbenchWindowMode::Agent;
+        state.right_pane_open = true;
+        state.right_pane_lens = RightPaneLens::Artifacts;
+    });
+    let drawing = |w, h| {
+        format!("<svg width=\"{w}\" height=\"{h}\"><rect width=\"{w}\" height=\"{h}\"/></svg>")
+    };
+    let (pane, vcx) = cx.add_window_view(|_, _| OpenArtifact(state, None));
+    let open = |vcx: &mut VisualTestContext, artifact| {
+        pane.update(vcx, |pane, _| pane.1 = artifact);
+        frames(vcx, 8);
+    };
+    for next in ["second", "first"] {
+        open(vcx, Some(("first", drawing(527, 415))));
+        while viewport_raster_pool_bytes() < MAX_CACHE_BYTES * 2 / 3 {
+            let zoom_in = vcx.debug_bounds("first-zin").unwrap().center();
+            vcx.simulate_click(zoom_in, Modifiers::none());
+            frames(vcx, 3);
+        }
+        open(vcx, Some((next, drawing(589, 1311))));
+        let picture = ["second-stage-img", "first-stage-img"].map(|id| vcx.debug_bounds(id));
+        assert!(picture.iter().any(Option::is_some), "{next} is not drawn");
+        open(vcx, None);
+        assert_eq!(viewport_raster_pool_bytes(), 0, "{next} is closed");
+    }
 }
 
 struct OnePicture(Entity<WorkbenchState>, &'static str, usize);

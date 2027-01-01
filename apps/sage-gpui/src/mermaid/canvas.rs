@@ -18,7 +18,7 @@ use super::normalize::{
 use super::raster::{CachedDiagram, DiagramRasterSpec};
 use super::text_overlay::{ViewportImageCrop, render_image_with_optional_overlay};
 use super::viewport_pool::{
-    ViewportRasterRequest, compute_artifact_stage_plan, release_viewport_raster,
+    ViewportRasterRequest, compute_artifact_stage_plan, release_viewport_rasters_of,
     viewport_raster_for_stage,
 };
 use super::zoom_pan::stage_height;
@@ -75,7 +75,10 @@ impl RenderOnce for DiagramCanvasView {
         let keyed = |name: &str| SharedString::from(format!("dc-{name}-{id}"));
         let viewport = window.viewport_size();
         let viewport_h = f32::from(viewport.height);
-        let canvas = window.use_keyed_state(keyed("mode"), cx, |_, _| {
+        let canvas = window.use_keyed_state(keyed("mode"), cx, |_, cx| {
+            let canvas = cx.entity_id();
+            cx.on_release(move |_, cx| release_viewport_rasters_of(canvas, cx))
+                .detach();
             let size = super::known_diagram_size(&opts.source, raw, p.is_dark);
             DiagramCanvasState {
                 mode: DiagramMode::Diagram,
@@ -106,14 +109,14 @@ impl RenderOnce for DiagramCanvasView {
             scale_factor: window.scale_factor(),
         };
 
-        if !frameless && !shows_diagram {
-            release_viewport_raster(id, cx);
-        }
         let entry = if shows_diagram {
             cached_diagram(&opts.source, p.is_dark, raw, spec, &self.state, cx)
         } else {
             DiagramEntryState::Pending
         };
+        if !frameless && entry.drawn().is_none() {
+            release_viewport_rasters_of(canvas.entity_id(), cx);
+        }
         let (waiting_h, shown_h) = canvas.update(cx, |canvas, _| {
             let waiting_h = canvas.last_height_px;
             let drawn = entry.drawn();
@@ -310,6 +313,7 @@ impl DiagramCard<'_> {
         let shown = viewport_raster_for_stage(
             ViewportRasterRequest {
                 stage_id: id,
+                canvas: self.canvas.entity_id(),
                 src: &opts.source,
                 raw: opts.is_raw_svg,
                 dark,

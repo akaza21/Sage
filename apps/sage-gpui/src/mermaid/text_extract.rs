@@ -60,8 +60,6 @@ pub(super) fn around((x, y): (f32, f32), w: f32, h: f32) -> Rect {
 pub(super) fn extract_layout_text_bounds(layout: &Layout) -> Vec<Rect> {
     let nodes = layout.nodes.values().filter(|node| !node.hidden);
     let mut boxes: Vec<Rect> = nodes.map(|n| (n.x, n.y, n.width, n.height)).collect();
-    let labels = layout.edges.iter().flat_map(edge_labels);
-    boxes.extend(labels.map(|(label, at)| around(at, label.width + 12.0, label.height + 12.0)));
     match &layout.diagram {
         DiagramData::Graph { state_notes } => {
             boxes.extend(state_notes.iter().map(|n| (n.x, n.y, n.width, n.height)));
@@ -98,6 +96,7 @@ pub fn split_shapes_and_text_runs(
     let mut runs = Vec::new();
     let mut groups = vec![GroupState::root(default_color)];
     let (mut opaque_depth, mut rest) = (0usize, text);
+    let mut label_width = None;
 
     while let Some(at) = rest.find('<') {
         shapes.push_str(&rest[..at]);
@@ -117,6 +116,11 @@ pub fn split_shapes_and_text_runs(
             let tag = Tag::read(rest)?;
             len = tag.len;
             let opens = |name| !tag.closes_itself() && tag.name.eq_ignore_ascii_case(name);
+            if extract_attr(tag.attrs, "data-label-kind").is_some()
+                && tag.name.eq_ignore_ascii_case("rect")
+            {
+                label_width = extract_attr(tag.attrs, "width").and_then(|w| w.parse().ok());
+            }
             if opens("style") {
                 len += find_close_tag(&rest[len..], "style")?;
             } else if opens("g") {
@@ -130,8 +134,14 @@ pub fn split_shapes_and_text_runs(
                 if body.to_ascii_lowercase().contains("<text") {
                     return None;
                 }
+                let group = groups.last()?;
+                let room = if group.edge_label {
+                    TextRoom::Label(label_width)
+                } else {
+                    TextRoom::Inside(layout_boxes)
+                };
                 let found = (opaque_depth == 0)
-                    .then(|| text_runs(tag.attrs, body, groups.last()?, layout_boxes))
+                    .then(|| text_runs(tag.attrs, body, group, room))
                     .flatten();
                 if let Some(mut found) = found.filter(|found| !found.is_empty()) {
                     runs.append(&mut found);
@@ -151,11 +161,39 @@ pub fn split_shapes_and_text_runs(
         .then(|| (shapes.into_bytes(), DiagramTextOverlay { viewbox, runs }))
 }
 
+#[derive(Clone, Copy)]
+enum TextRoom<'a> {
+    Label(Option<f32>),
+    Inside(&'a [Rect]),
+}
+
+impl TextRoom<'_> {
+    fn width(self, (x, y): (f32, f32), anchor: TextAnchor) -> Option<f32> {
+        let boxes = match self {
+            Self::Label(width) => return width,
+            Self::Inside(boxes) => boxes,
+        };
+        let inside = boxes
+            .iter()
+            .filter(|&&(left, top, w, h)| x >= left && x <= left + w && y >= top && y <= top + h);
+        let smallest = inside.min_by(|a, b| (a.2 * a.3).total_cmp(&(b.2 * b.3)));
+        smallest.map(|&(left, _, w, _)| {
+            let (before, after) = (x - left, (left + w) - x);
+            let room = match anchor {
+                TextAnchor::Start => after - 4.0,
+                TextAnchor::End => before - 4.0,
+                TextAnchor::Middle => 2.0 * before.min(after) - 8.0,
+            };
+            room.clamp(16.0, (w - 8.0).max(16.0))
+        })
+    }
+}
+
 fn text_runs(
     attrs: &str,
     body: &str,
     group: &GroupState,
-    boxes: &[Rect],
+    room: TextRoom<'_>,
 ) -> Option<Vec<DiagramTextRun>> {
     let props = group.text_props(attrs)?;
     let length = |attrs, name, em| match extract_attr(attrs, name) {
@@ -171,7 +209,7 @@ fn text_runs(
     let mut add = |x, y, props, raw| {
         let text = plain_text(raw);
         if !text.is_empty() {
-            runs.push(text_run((x, y), props, text, boxes));
+            runs.push(text_run((x, y), props, text, room));
         }
     };
     if !body.contains('<') {
@@ -213,20 +251,7 @@ fn text_runs(
     Some(runs)
 }
 
-fn text_run((x, y): (f32, f32), p: TextProps, text: String, boxes: &[Rect]) -> DiagramTextRun {
-    let max_width_svg = boxes
-        .iter()
-        .filter(|&&(left, top, w, h)| x >= left && x <= left + w && y >= top && y <= top + h)
-        .min_by(|a, b| (a.2 * a.3).total_cmp(&(b.2 * b.3)))
-        .map(|&(left, _, w, _)| {
-            let (before, after) = (x - left, (left + w) - x);
-            let room = match p.anchor {
-                TextAnchor::Start => after - 4.0,
-                TextAnchor::End => before - 4.0,
-                TextAnchor::Middle => 2.0 * before.min(after) - 8.0,
-            };
-            room.clamp(16.0, (w - 8.0).max(16.0))
-        });
+fn text_run((x, y): (f32, f32), p: TextProps, text: String, room: TextRoom<'_>) -> DiagramTextRun {
     DiagramTextRun {
         x,
         y,
@@ -237,6 +262,6 @@ fn text_run((x, y): (f32, f32), p: TextProps, text: String, boxes: &[Rect]) -> D
         baseline: p.baseline,
         color: p.color.opacity(p.opacity),
         text: text.into(),
-        max_width_svg,
+        max_width_svg: room.width((x, y), p.anchor),
     }
 }
