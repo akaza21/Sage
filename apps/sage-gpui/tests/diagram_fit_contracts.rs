@@ -608,3 +608,24 @@ fn clicks_and_drags_move_the_diagram_as_expected(cx: &mut TestAppContext) {
     assert!((double_click(vcx, middle) - fitted).abs() < px(1.));
     assert!(double_click(vcx, node) > fitted * 1.5);
 }
+
+#[test]
+fn diagrams_use_compact_layout_auto_fit_and_2x_supersampling() {
+    let source = "flowchart LR\nA[Client] --> B[Gateway] --> C[Auth] --> D[Worker] --> E[Store]";
+    let drawn = render_mermaid(source, true).unwrap();
+    let plan_1x = compute_viewport_raster_plan(drawn.width, drawn.height, zoomed(1.0));
+    assert!(
+        plan_1x.supersample_2x,
+        "100% diagram within pixel budget should 2x-supersample strokes"
+    );
+    let fitted_stage = ViewportRasterSpec {
+        stage_w: 520.0,
+        stage_h: 420.0,
+        fit_mode: true,
+        zoom: 1.0,
+        ..ViewportRasterSpec::default_fit(1.0)
+    };
+    let plan_fit = compute_viewport_raster_plan(drawn.width, drawn.height, fitted_stage);
+    assert!(plan_fit.supersample_2x);
+    assert!(plan_fit.display_w <= 520.0);
+}

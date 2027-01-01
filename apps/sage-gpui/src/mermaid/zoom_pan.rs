@@ -11,7 +11,7 @@ const WHEEL_LINE_PX: f32 = 48.0;
 
 type Pair = (f32, f32);
 
-const MIN_ARTIFACT_FIT_SCALE: f32 = 0.70;
+const MIN_ARTIFACT_FIT_SCALE: f32 = 0.40;
 
 pub fn compute_lightbox_open_view(w: f32, h: f32, stage_w: f32, stage_h: f32) -> ZoomPanState {
     open_view(

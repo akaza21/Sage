@@ -1675,3 +1675,59 @@ fn typing_goes_on_after_every_change_of_level(cx: &mut TestAppContext) {
     bench.press(agent);
     assert_eq!(typed(&mut bench, &chat), "aaaa", "left on a button");
 }
+
+#[gpui::test]
+fn titlebar_places_mode_pill_left_settings_right_and_search_remembers_five_queries(
+    cx: &mut TestAppContext,
+) {
+    let mut bench = open_bench(cx);
+    let sidebar = bench.vcx.debug_bounds("titlebar-toggle-sidebar").unwrap();
+    let surface = bench.vcx.debug_bounds("mode-toggle-surface").unwrap();
+    let editor = bench.vcx.debug_bounds("mode-toggle-editor").unwrap();
+    let back = bench.vcx.debug_bounds("titlebar-nav-back").unwrap();
+    let right_pane = bench.vcx.debug_bounds("titlebar-right-pane").unwrap();
+    let settings = bench.vcx.debug_bounds("titlebar-settings").unwrap();
+    assert!(sidebar.right() <= surface.left());
+    assert!(editor.right() <= back.left());
+    assert!(right_pane.right() <= settings.left());
+
+    bench.click("titlebar-settings");
+    assert_eq!(
+        bench.read(|s| (s.window_mode, s.surface_page)),
+        (WorkbenchWindowMode::Surface, SurfacePage::Settings)
+    );
+    bench.click("mode-toggle-agent");
+
+    for q in ["alpha", "beta", "gamma", "delta", "epsilon", "zeta"] {
+        bench.state.update(bench.vcx, |s, cx| {
+            s.show_overlay(ActiveOverlay::ChatSearch, cx);
+        });
+        bench.settle();
+        bench.vcx.simulate_input(q);
+        bench.settle();
+        bench.press("enter");
+        bench.state.update(bench.vcx, |s, cx| {
+            s.overlay = None;
+            cx.notify();
+        });
+        bench.settle();
+    }
+    bench.state.update(bench.vcx, |s, cx| {
+        s.show_overlay(ActiveOverlay::ChatSearch, cx);
+    });
+    bench.settle();
+    assert!(bench.shows("quick-open-recent-searches"));
+    assert!(bench.shows("quick-open-recent-search-0"));
+    assert!(bench.shows("quick-open-recent-search-4"));
+    assert!(!bench.shows("quick-open-recent-search-5"));
+
+    bench.click("quick-open-recent-search-0");
+    assert!(!bench.shows("quick-open-recent-searches"));
+
+    bench.state.update(bench.vcx, |s, cx| {
+        s.show_overlay(ActiveOverlay::ChatSearch, cx);
+    });
+    bench.settle();
+    bench.click("quick-open-recent-searches-clear");
+    assert!(!bench.shows("quick-open-recent-searches"));
+}

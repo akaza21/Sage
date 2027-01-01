@@ -12,7 +12,9 @@ use sage_ui_model::EditorChatPopoverMode;
 
 use crate::platform::{TargetPlatform, titlebar_chrome};
 use crate::popover::BoundsCell;
-use crate::shell::{NewChat, OpenChatSearch, ToggleRightPane, ToggleTerminal, with_keys};
+use crate::shell::{
+    NewChat, OpenChatSearch, OpenSettings, ToggleRightPane, ToggleTerminal, with_keys,
+};
 use crate::state::{ActiveOverlay, SurfacePage, WorkbenchState};
 use crate::theme::{SagePalette, sage_icon, ui_px};
 use crate::ui::{Labeled as _, picks, tinted_icon};
@@ -38,6 +40,7 @@ fn render_left(
 ) -> impl IntoElement {
     let is_agent = snap.window_mode == WorkbenchWindowMode::Agent;
     let is_editor = snap.window_mode == WorkbenchWindowMode::Editor;
+    let has_threads = snap.has_threads();
     let collapsed = !snap.sidebar_open();
     let shows_split = (snap
         .resolve_agent_layout_with_overrides(room.viewport, None, None)
@@ -73,11 +76,15 @@ fn render_left(
                 .gap(px(2.0))
                 .occlude()
                 .map(|row| {
+                    let mode_pill =
+                        render_mode_toggle(state, snap.window_mode, has_threads, palette, cx);
                     if is_editor {
                         row.child(h_flex().w(px(28.0)).justify_center().child(sage_icon(16.0)))
+                            .child(mode_pill)
                             .child(menus.clone())
                     } else {
                         row.child(sidebar_button(state, snap, palette, cx))
+                            .child(mode_pill)
                             .children(history_buttons(state, snap, true, palette, cx))
                     }
                 })
@@ -195,8 +202,9 @@ fn render_right(
     let mode = snap.window_mode;
     let shows_layout_buttons =
         mode == WorkbenchWindowMode::Editor && viewport >= LAYOUT_BUTTONS_VIEWPORT;
-    let has_threads = snap.has_threads();
     let is_agent = mode == WorkbenchWindowMode::Agent;
+    let in_settings =
+        mode == WorkbenchWindowMode::Surface && snap.surface_page == SurfacePage::Settings;
     let right_open = snap.right_pane_open;
     let has_res = !snap.active_chat_edited_files(false).is_empty();
     let shows_new_thread =
@@ -206,6 +214,18 @@ fn render_right(
     } else {
         "Show files & preview"
     };
+    let settings_btn = bar_button(
+        "titlebar-settings",
+        Icon::new(IconName::Settings).size(px(15.0)),
+        with_keys("Settings", &OpenSettings, cx),
+        if in_settings {
+            palette.text_primary
+        } else {
+            palette.text_secondary
+        },
+    )
+    .when(in_settings, |btn| btn.bg(palette.row_hover))
+    .on_click(picks(state, |s, _, cx| s.open_settings(cx)));
     let controls = h_flex()
         .relative()
         .flex_shrink_0()
@@ -215,30 +235,6 @@ fn render_right(
         .occlude()
         .when(snap.is_recording(), |this| {
             this.child(render_recording_sign(state, palette))
-        })
-        .when(is_agent, |this| {
-            this.child(
-                div()
-                    .relative()
-                    .child(right_side_button(
-                        "titlebar-right-pane",
-                        pane_label,
-                        right_open,
-                        state,
-                        palette,
-                    ))
-                    .when(!right_open && has_res, |wrap| {
-                        wrap.child(
-                            div()
-                                .absolute()
-                                .top(px(4.0))
-                                .right(px(4.0))
-                                .size(px(6.0))
-                                .rounded_full()
-                                .bg(palette.accent),
-                        )
-                    }),
-            )
         })
         .when(shows_layout_buttons, |this| {
             let layout = bar_button(
@@ -295,7 +291,31 @@ fn render_right(
                     .on_click(picks(state, |s, _, cx| s.create_new_chat(cx))),
             )
         })
-        .child(render_mode_toggle(state, mode, has_threads, palette, cx))
+        .when(is_agent, |this| {
+            this.child(
+                div()
+                    .relative()
+                    .child(right_side_button(
+                        "titlebar-right-pane",
+                        pane_label,
+                        right_open,
+                        state,
+                        palette,
+                    ))
+                    .when(!right_open && has_res, |wrap| {
+                        wrap.child(
+                            div()
+                                .absolute()
+                                .top(px(4.0))
+                                .right(px(4.0))
+                                .size(px(6.0))
+                                .rounded_full()
+                                .bg(palette.accent),
+                        )
+                    }),
+            )
+        })
+        .child(settings_btn)
         .child(track_buttons(notch, buttons));
 
     // Keep the outer spacer non-occluding so the empty right half of the
