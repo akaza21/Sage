@@ -15,6 +15,7 @@ use sage_host_protocol::frame::{HostCapabilities, WireFrame};
 use sage_host_protocol::id::{HostInstanceId, RemoteArch, RemoteOsKind, RemoteServerKind};
 use sage_host_protocol::route::{HostConnectionState, RouteKind};
 use sage_host_protocol::rpc::{HostRequest, HostResponse, HostRpcError};
+use sage_host_protocol::wire_turbo::WireCodecConfig;
 use sage_host_runtime::backend::TerminalStreamEvent;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{Notify, broadcast, oneshot, watch};
@@ -29,7 +30,10 @@ use crate::session_replay::{ReconnectReplayStatus, ReplayTracker};
 use crate::session_tunnel_entry::{FlowControlCounters, TunnelEntry};
 use crate::sign_in::SignInPrompts;
 use crate::ssh_wire::{read_ssh_wire_frame, write_ssh_wire_frame};
-pub use crate::ssh_wire::{read_ssh_wire_frame_measured, write_ssh_wire_frame_measured};
+pub use crate::ssh_wire::{
+    read_ssh_wire_frame_configured, read_ssh_wire_frame_measured, write_ssh_wire_frame_configured,
+    write_ssh_wire_frame_measured,
+};
 use crate::wire_metrics::WireMetricsRecorder;
 
 pub(crate) const EVENT_BROADCAST_CAP: usize = 512;
@@ -276,6 +280,14 @@ pub trait FrameReader: Send {
             Ok(frame.map(|f| (f, stats)))
         })
     }
+
+    fn read_frame_configured<'a>(
+        &'a mut self,
+        assembler: &'a mut FramePartAssembler,
+        _cfg: WireCodecConfig,
+    ) -> BoxFuture<'a, Result<Option<(WireFrame, WireFrameBytes)>, TransportError>> {
+        self.read_frame_measured(assembler)
+    }
 }
 
 pub trait FrameWriter: Send {
@@ -299,6 +311,14 @@ pub trait FrameWriter: Send {
             })
         })
     }
+
+    fn write_frame_configured<'a>(
+        &'a mut self,
+        frame: &'a WireFrame,
+        cfg: WireCodecConfig,
+    ) -> BoxFuture<'a, Result<WireFrameBytes, TransportError>> {
+        self.write_frame_measured(frame, cfg.allow_48k_parts)
+    }
 }
 
 pub struct LengthPrefixedReader<R>(pub R);
@@ -317,6 +337,14 @@ impl<R: AsyncRead + Unpin + Send> FrameReader for LengthPrefixedReader<R> {
         assembler: &'a mut FramePartAssembler,
     ) -> BoxFuture<'a, Result<Option<(WireFrame, WireFrameBytes)>, TransportError>> {
         Box::pin(read_ssh_wire_frame_measured(&mut self.0, assembler))
+    }
+
+    fn read_frame_configured<'a>(
+        &'a mut self,
+        assembler: &'a mut FramePartAssembler,
+        cfg: WireCodecConfig,
+    ) -> BoxFuture<'a, Result<Option<(WireFrame, WireFrameBytes)>, TransportError>> {
+        Box::pin(read_ssh_wire_frame_configured(&mut self.0, assembler, cfg))
     }
 }
 
@@ -339,6 +367,14 @@ impl<W: AsyncWrite + Unpin + Send> FrameWriter for LengthPrefixedWriter<W> {
             frame,
             allow_48k_parts,
         ))
+    }
+
+    fn write_frame_configured<'a>(
+        &'a mut self,
+        frame: &'a WireFrame,
+        cfg: WireCodecConfig,
+    ) -> BoxFuture<'a, Result<WireFrameBytes, TransportError>> {
+        Box::pin(write_ssh_wire_frame_configured(&mut self.0, frame, cfg))
     }
 }
 

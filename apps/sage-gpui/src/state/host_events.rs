@@ -1,6 +1,8 @@
 //! Multi-host `RuntimeEvent` / `HostEventEnvelope` routing so background events from
 //! inactive hosts update their scoped `HostWorkspaceMap` without mutating the active host.
 
+#[path = "chat_stream_delta.rs"]
+mod chat_stream_delta;
 #[path = "host_events_map.rs"]
 mod map;
 
@@ -44,18 +46,21 @@ impl WorkbenchState {
                     if let HostEvent::ProjectionChanged {
                         ref project_id,
                         ref chat_id,
+                        text_delta_only,
                         ..
                     } = envelope.event
                     {
-                        if !seen_proj.insert((
-                            envelope.host_id,
-                            project_id.clone(),
-                            chat_id.clone(),
-                        )) {
+                        let key = (envelope.host_id, project_id.clone(), chat_id.clone());
+                        if (text_delta_only && seen_proj.contains(&key))
+                            || (!text_delta_only && !seen_proj.insert(key))
+                        {
                             continue;
                         }
                         redraw |= is_surface;
-                    } else if !matches!(envelope.event, HostEvent::OpenRequestsChanged) {
+                    } else if !matches!(
+                        envelope.event,
+                        HostEvent::OpenRequestsChanged | HostEvent::ChatStreamDelta(_)
+                    ) {
                         redraw = true;
                     }
                     self.apply_host_event_envelope(envelope, &mut resynced_in_batch, cx);
@@ -145,6 +150,20 @@ impl WorkbenchState {
         }
         if host_id == self.active_host_id() {
             match event {
+                HostEvent::ChatStreamDelta(delta) => {
+                    self.apply_chat_stream_delta(host_id, delta, cx);
+                }
+                HostEvent::ProjectionChanged {
+                    project_id,
+                    chat_id,
+                    projection_revision,
+                    text_delta_only: true,
+                } => self.apply_text_delta_projection_changed(
+                    project_id,
+                    chat_id,
+                    projection_revision,
+                    cx,
+                ),
                 HostEvent::Resync => {
                     if !matches!(host_id, HostId::Remote(iid) if !resynced.insert(iid)) {
                         self.resync_single_host(host_id, cx);
@@ -349,54 +368,5 @@ impl WorkbenchState {
                 cx.notify();
             });
         }));
-    }
-
-    fn apply_background_local_open_requests(
-        &mut self,
-        reqs: std::sync::Arc<[sage_acp_store::OpenRequest]>,
-    ) {
-        let entry = self.hosts.workspaces.entry_mut(HostId::Local);
-        let changed = *entry.open_requests.list() != reqs;
-        entry.open_requests.replace_list(reqs);
-        if changed {
-            self.hosts.open_requests_revision = self.hosts.open_requests_revision.wrapping_add(1);
-        }
-    }
-
-    pub(super) fn refresh_background_local_snapshot(&self, cx: &mut Context<Self>) {
-        let rt = self.runtime.clone();
-        cx.spawn(async move |this, cx| {
-            let loaded = cx
-                .background_executor()
-                .spawn(async move {
-                    (
-                        rt.bootstrap_for_host(HostId::Local),
-                        rt.open_requests_for_host(HostId::Local),
-                        rt.harness_definitions(),
-                    )
-                })
-                .await;
-            let _ = this.update(cx, |s, cx| {
-                if s.active_host_id() == HostId::Local {
-                    return;
-                }
-                if let Ok(snap) = loaded.0 {
-                    let entry = s.hosts.workspaces.entry_mut(HostId::Local);
-                    entry.projects = snap.projects;
-                    entry.unscoped_chats = snap.unscoped_chats;
-                    entry.active_project = snap.project;
-                    entry.bootstrap_loaded = true;
-                    entry.bootstrap_error = None;
-                }
-                if let Ok(reqs) = loaded.1 {
-                    s.apply_background_local_open_requests(reqs);
-                }
-                s.hosts.workspaces.entry_mut(HostId::Local).harnesses = loaded.2;
-                s.async_refresh.threads.host_changed(HostId::Local);
-                s.ensure_thread_list(cx);
-                cx.notify();
-            });
-        })
-        .detach();
     }
 }

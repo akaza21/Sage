@@ -128,6 +128,7 @@ fn remote_hosts_crud_bounds_and_promotion_dedupe_contract() {
         auto_import_ssh_config: true,
         default_idle_policy: IdleShutdownPolicy::KeepAlive,
         default_connect_timeout_secs: 60,
+        ..RemoteHostsPreferences::default()
     };
     store.set_remote_hosts_preferences(prefs.clone()).unwrap();
     assert!(!store.sharing_preferences().unwrap().is_shared);

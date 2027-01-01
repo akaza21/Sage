@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use sage_host_protocol::frame::WireFrame;
 use sage_host_protocol::rpc::HostRpcError;
+use sage_host_protocol::wire_turbo::BIN_TAG_TUNNEL_DATA;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
@@ -15,7 +16,7 @@ use tokio::sync::{Notify, mpsc};
 use tokio::task::AbortHandle;
 
 use crate::byte_queue::ByteBoundedSender;
-use crate::daemon_lanes::encode_outbound_frame;
+use crate::daemon_lanes::{OutboundFrame, encode_outbound_frame, encode_stream_outbound_frame};
 
 const MAX_CLIENT_TUNNELS: usize = 32;
 const INITIAL_TUNNEL_CREDIT: u64 = 262_144;
@@ -58,7 +59,8 @@ pub(crate) struct PendingTunnelRead {
     credit_notify: Arc<Notify>,
     flow_stats: Arc<TunnelFlowStats>,
     open_halves: Arc<AtomicU8>,
-    tunnel_data_tx: ByteBoundedSender<String>,
+    tunnel_data_tx: ByteBoundedSender<OutboundFrame>,
+    allow_binary_streams: bool,
 }
 
 impl PendingTunnelRead {
@@ -94,8 +96,9 @@ impl ClientTunnels {
         self: &Arc<Self>,
         target_host: &str,
         target_port: u16,
-        control_tx: ByteBoundedSender<String>,
-        tunnel_data_tx: ByteBoundedSender<String>,
+        control_tx: ByteBoundedSender<OutboundFrame>,
+        tunnel_data_tx: ByteBoundedSender<OutboundFrame>,
+        allow_binary_streams: bool,
     ) -> Result<(u64, PendingTunnelRead), HostRpcError> {
         let addr = validate_loopback_target(target_host, target_port)?;
         if self.lock_entries().len() >= MAX_CLIENT_TUNNELS {
@@ -151,6 +154,7 @@ impl ClientTunnels {
             flow_stats,
             open_halves,
             tunnel_data_tx,
+            allow_binary_streams,
         };
         Ok((tunnel_id, pending))
     }
@@ -226,12 +230,32 @@ fn validate_loopback_target(host: &str, port: u16) -> Result<SocketAddr, HostRpc
     }
 }
 
-async fn send_encoded_on(tx: &ByteBoundedSender<String>, frame: WireFrame) -> bool {
-    let Some(json) = encode_outbound_frame(frame) else {
+async fn send_encoded_on(tx: &ByteBoundedSender<OutboundFrame>, frame: WireFrame) -> bool {
+    let Some(outbound) = encode_outbound_frame(frame) else {
         return true;
     };
-    let len = json.len();
-    tx.send(json, len).await.is_ok()
+    let len = outbound.byte_len();
+    tx.send(outbound, len).await.is_ok()
+}
+
+async fn send_tunnel_data(
+    tx: &ByteBoundedSender<OutboundFrame>,
+    tunnel_id: u64,
+    stream_seq: u64,
+    chunk: Vec<u8>,
+    allow_binary_streams: bool,
+) -> bool {
+    let Some(outbound) = encode_stream_outbound_frame(
+        BIN_TAG_TUNNEL_DATA,
+        tunnel_id,
+        stream_seq,
+        chunk,
+        allow_binary_streams,
+    ) else {
+        return true;
+    };
+    let len = outbound.byte_len();
+    tx.send(outbound, len).await.is_ok()
 }
 
 async fn pump_tcp_to_wire(mut p: PendingTunnelRead) {
@@ -274,13 +298,12 @@ async fn pump_tcp_to_wire(mut p: PendingTunnelRead) {
         match read_res {
             Ok(0) | Err(_) => {
                 stream_seq = stream_seq.saturating_add(1);
-                let _ = send_encoded_on(
+                let _ = send_tunnel_data(
                     &p.tunnel_data_tx,
-                    WireFrame::TunnelData {
-                        tunnel_id: p.tunnel_id,
-                        stream_seq,
-                        chunk: Vec::new(),
-                    },
+                    p.tunnel_id,
+                    stream_seq,
+                    Vec::new(),
+                    p.allow_binary_streams,
                 )
                 .await;
                 break;
@@ -293,12 +316,15 @@ async fn pump_tcp_to_wire(mut p: PendingTunnelRead) {
                         Some(c.saturating_sub(delta))
                     });
                 stream_seq = stream_seq.saturating_add(1);
-                let frame = WireFrame::TunnelData {
-                    tunnel_id: p.tunnel_id,
+                if !send_tunnel_data(
+                    &p.tunnel_data_tx,
+                    p.tunnel_id,
                     stream_seq,
-                    chunk: buf[..n].to_vec(),
-                };
-                if !send_encoded_on(&p.tunnel_data_tx, frame).await {
+                    buf[..n].to_vec(),
+                    p.allow_binary_streams,
+                )
+                .await
+                {
                     break;
                 }
             }
@@ -313,7 +339,7 @@ async fn pump_wire_to_tcp(
     mut tcp_write: OwnedWriteHalf,
     mut write_rx: mpsc::Receiver<Vec<u8>>,
     open_halves: Arc<AtomicU8>,
-    control_tx: ByteBoundedSender<String>,
+    control_tx: ByteBoundedSender<OutboundFrame>,
 ) {
     let mut unacked = 0_u32;
     loop {

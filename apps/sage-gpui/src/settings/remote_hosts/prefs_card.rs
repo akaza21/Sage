@@ -1,7 +1,7 @@
 //! Global defaults & discovery preferences card for `Settings -> Remote Hosts` (`M2b`).
 
 use gpui::{AnyElement, Context, IntoElement, ParentElement};
-use sage_workbench_store::IdleShutdownPolicy;
+use sage_workbench_store::{IdleShutdownPolicy, TerminalLocalEchoMode};
 
 use crate::settings::{SettingsView, ui};
 use crate::theme::SagePalette;
@@ -18,6 +18,7 @@ pub(super) fn render_global_prefs(
     let p_ts = prefs.clone();
     let p_idle = prefs.clone();
     let p_to = prefs.clone();
+    let p_echo = prefs.clone();
 
     ui::card_section(
         "Defaults & Discovery",
@@ -122,6 +123,36 @@ pub(super) fn render_global_prefs(
                                 }),
                             )
                         }),
+                ),
+            ))
+            .child(ui::divider(p))
+            .child(ui::setting_row(
+                "Remote terminal local echo",
+                "Show typed characters immediately in high-latency remote terminals while waiting for host echo. Pauses on password prompts and full-screen apps.",
+                p,
+                ui::segmented_bar(p).children(
+                    [
+                        (TerminalLocalEchoMode::Off, "Off"),
+                        (TerminalLocalEchoMode::Auto, "Auto (>100 ms)"),
+                        (TerminalLocalEchoMode::Always, "Always"),
+                    ]
+                    .into_iter()
+                    .map(|(mode, lbl)| {
+                        let next_prefs = p_echo.clone();
+                        ui::segment_pill(
+                            format!("remote-pref-local-echo-{}", mode.as_str()),
+                            lbl,
+                            None,
+                            prefs.terminal_local_echo == mode,
+                            ui::SegmentSize::Regular,
+                            p,
+                            cx.listener(move |this, _, _, cx| {
+                                let mut next = next_prefs.clone();
+                                next.terminal_local_echo = mode;
+                                this.save_remote_hosts_prefs(next, cx);
+                            }),
+                        )
+                    }),
                 ),
             )),
         p,

@@ -4,6 +4,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use sage_acp_core::sanitize_device_name;
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_core::error::{AppError, AppResult};
+use sage_db::columns::add_column;
 use sage_db::error::SqliteResultExt;
 use serde::Serialize;
 use uuid::Uuid;
@@ -12,9 +13,21 @@ use super::SettingsStore;
 pub use super::remote_hosts_types::{
     IdleShutdownPolicy, MAX_REMOTE_HOSTS, RemoteHostArch, RemoteHostOsKind, RemoteHostRecord,
     RemoteHostRoute, RemoteHostSshTarget, RemoteHostSummaryCache, RemoteHostsPreferences,
-    SharingPreferences,
+    SharingPreferences, TerminalLocalEchoMode,
 };
 use super::remote_hosts_types::{MAX_CONNECT_TIMEOUT_SECS, MAX_ROUTES_PER_HOST};
+
+const TERMINAL_LOCAL_ECHO_COL_DEF: &str =
+    "TEXT NOT NULL DEFAULT 'auto' CHECK (terminal_local_echo IN ('off', 'auto', 'always'))";
+
+fn ensure_terminal_local_echo_column(connection: &Connection) -> AppResult<()> {
+    add_column(
+        connection,
+        "remote_hosts_preferences",
+        "terminal_local_echo",
+        TERMINAL_LOCAL_ECHO_COL_DEF,
+    )
+}
 
 pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
     connection
@@ -33,7 +46,8 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
                auto_discover_tailscale INTEGER NOT NULL DEFAULT 1 CHECK (auto_discover_tailscale IN (0, 1)),
                auto_import_ssh_config INTEGER NOT NULL DEFAULT 1 CHECK (auto_import_ssh_config IN (0, 1)),
                default_idle_policy TEXT NOT NULL DEFAULT 'exit30m' CHECK (default_idle_policy IN ('exit30m', 'keepAlive')),
-               default_connect_timeout_secs INTEGER NOT NULL DEFAULT 15
+               default_connect_timeout_secs INTEGER NOT NULL DEFAULT 15,
+               terminal_local_echo TEXT NOT NULL DEFAULT 'auto' CHECK (terminal_local_echo IN ('off', 'auto', 'always'))
              ) STRICT;
              CREATE TABLE IF NOT EXISTS sharing_preferences (
                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -46,6 +60,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
              ) STRICT;",
         )
         .db()?;
+    ensure_terminal_local_echo_column(connection)?;
     Ok(())
 }
 
@@ -313,10 +328,17 @@ impl SettingsStore {
     }
 
     pub fn remote_hosts_preferences(&self) -> AppResult<RemoteHostsPreferences> {
-        let row: Option<(i64, i64, String, i64)> = self.lock_conn()
-            .query_row("SELECT auto_discover_tailscale, auto_import_ssh_config, default_idle_policy, default_connect_timeout_secs FROM remote_hosts_preferences WHERE singleton = 1", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
-            .optional().db()?;
-        let Some((ts, ssh, policy, timeout)) = row else {
+        let conn = self.lock_conn();
+        ensure_terminal_local_echo_column(&conn)?;
+        let row: Option<(i64, i64, String, i64, String)> = conn
+            .query_row(
+                "SELECT auto_discover_tailscale, auto_import_ssh_config, default_idle_policy, default_connect_timeout_secs, terminal_local_echo FROM remote_hosts_preferences WHERE singleton = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .optional()
+            .db()?;
+        let Some((ts, ssh, policy, timeout, local_echo)) = row else {
             return Ok(RemoteHostsPreferences::default());
         };
         Ok(RemoteHostsPreferences {
@@ -324,6 +346,7 @@ impl SettingsStore {
             auto_import_ssh_config: ssh != 0,
             default_idle_policy: IdleShutdownPolicy::parse(&policy).unwrap_or_default(),
             default_connect_timeout_secs: timeout.clamp(1, MAX_CONNECT_TIMEOUT_SECS) as u16,
+            terminal_local_echo: TerminalLocalEchoMode::parse(&local_echo).unwrap_or_default(),
         })
     }
 
@@ -363,11 +386,22 @@ impl SettingsStore {
         prefs.default_connect_timeout_secs = prefs
             .default_connect_timeout_secs
             .clamp(1, MAX_CONNECT_TIMEOUT_SECS as u16);
-        self.lock_conn().execute(
-            "INSERT INTO remote_hosts_preferences (singleton, auto_discover_tailscale, auto_import_ssh_config, default_idle_policy, default_connect_timeout_secs) VALUES (1, ?1, ?2, ?3, ?4)
-             ON CONFLICT(singleton) DO UPDATE SET auto_discover_tailscale=excluded.auto_discover_tailscale, auto_import_ssh_config=excluded.auto_import_ssh_config, default_idle_policy=excluded.default_idle_policy, default_connect_timeout_secs=excluded.default_connect_timeout_secs",
-            params![i64::from(prefs.auto_discover_tailscale), i64::from(prefs.auto_import_ssh_config), prefs.default_idle_policy.as_str(), i64::from(prefs.default_connect_timeout_secs)],
-        ).db()?;
+        let conn = self.lock_conn();
+        ensure_terminal_local_echo_column(&conn)?;
+        conn.execute(
+            "INSERT INTO remote_hosts_preferences (singleton, auto_discover_tailscale, auto_import_ssh_config, default_idle_policy, default_connect_timeout_secs, terminal_local_echo) VALUES (1, ?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(singleton) DO UPDATE SET auto_discover_tailscale=excluded.auto_discover_tailscale, auto_import_ssh_config=excluded.auto_import_ssh_config, default_idle_policy=excluded.default_idle_policy, default_connect_timeout_secs=excluded.default_connect_timeout_secs, terminal_local_echo=excluded.terminal_local_echo",
+            params![
+                i64::from(prefs.auto_discover_tailscale),
+                i64::from(prefs.auto_import_ssh_config),
+                prefs.default_idle_policy.as_str(),
+                i64::from(prefs.default_connect_timeout_secs),
+                prefs.terminal_local_echo.as_str(),
+            ],
+        )
+        .db()?;
+        drop(conn);
+        self.record_write();
         Ok(prefs)
     }
 }

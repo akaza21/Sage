@@ -111,7 +111,7 @@ async fn drive_active_connection(
     channels: PreparedChannels,
 ) -> Option<HandshakenConn> {
     let HandshakenConn {
-        stream, allow_48k, ..
+        stream, wire_cfg, ..
     } = conn;
     let _guard = stream.guard;
     let mut reader = stream.reader;
@@ -155,7 +155,7 @@ async fn drive_active_connection(
                 WireFrame::RpcRequest { payload, .. } => Some(payload.method_name()),
                 _ => None,
             };
-            match writer.write_frame_measured(&queued.frame, allow_48k).await {
+            match writer.write_frame_configured(&queued.frame, wire_cfg).await {
                 Ok(stats) => {
                     inner_writer
                         .sent_bytes
@@ -184,7 +184,7 @@ async fn drive_active_connection(
     let _reader_abort = AbortOnDrop(tokio::spawn(async move {
         let mut assembler = FramePartAssembler::new(MAX_UPLOAD_FRAME_BYTES);
         loop {
-            let res = reader.read_frame_measured(&mut assembler).await;
+            let res = reader.read_frame_configured(&mut assembler, wire_cfg).await;
             inner_reader
                 .received_bytes
                 .fetch_add(assembler.take_received_bytes(), Ordering::Relaxed);

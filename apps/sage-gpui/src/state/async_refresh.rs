@@ -1,5 +1,6 @@
 //! Coalesced background refresh tasks for sidebar snapshots and streaming chat projections.
 
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use gpui::Context;
@@ -34,7 +35,7 @@ struct OlderArtifactScan {
 
 #[derive(Default)]
 pub(super) struct BgRailRefresh {
-    pub last: Option<std::time::Instant>,
+    pub last: Option<Instant>,
     pub in_flight: bool,
     pub changed_during_read: bool,
     pub task: Option<gpui::Task<()>>,
@@ -43,37 +44,38 @@ pub(super) struct BgRailRefresh {
 #[derive(Default)]
 pub(super) struct AsyncRefreshState {
     pub(super) marked_done: super::marked_done::MarkedDone,
-    pub last_rail_refresh: Option<std::time::Instant>,
+    pub last_rail_refresh: Option<Instant>,
     pub rail_refresh_task: Option<gpui::Task<()>>,
     pub rail_refresh_gen: u64,
     pub rail_refresh_in_flight: bool,
     pub rail_changed_during_read: bool,
-    pub bg_rail_refresh: std::collections::HashMap<sage_host_protocol::id::HostId, BgRailRefresh>,
+    pub bg_rail_refresh: HashMap<HostId, BgRailRefresh>,
     /// The active project and generation of the Git snapshot held in `repositories`.
     pub repo_project: Option<String>,
     pub repo_generation: u64,
     pub mcp_servers_rev: u64,
     pub threads: super::threads::Threads,
-    pub missing_folders: std::collections::HashSet<String>,
-    pub last_chat_page_refresh: std::collections::HashMap<String, std::time::Instant>,
-    pub earlier_edits: std::collections::HashMap<String, super::changes::EarlierEdits>,
-    pub chat_lines: std::collections::HashMap<String, super::changes::ChatLines>,
-    pub chat_page_load_gen: std::collections::HashMap<String, u64>,
+    pub missing_folders: HashSet<String>,
+    pub last_chat_page_refresh: HashMap<String, Instant>,
+    pub earlier_edits: HashMap<String, super::changes::EarlierEdits>,
+    pub chat_lines: HashMap<String, super::changes::ChatLines>,
+    pub chat_page_load_gen: HashMap<String, u64>,
+    pub stream_delta_applied_rev: HashMap<String, u64>,
     pub pending_visible_chat_loads: Vec<(String, String)>,
-    pub pending_chat_page_reloads: std::collections::HashMap<String, String>,
+    pub pending_chat_page_reloads: HashMap<String, String>,
     pub chat_page_reload_task: Option<gpui::Task<()>>,
-    pub remote_page_reads: std::collections::HashMap<String, usize>,
-    pub resyncs: std::collections::HashMap<HostInstanceId, bool>,
-    pub dirty_browser_tab_ids: std::collections::HashSet<u64>,
-    pub pending_browser_tab_ops: std::collections::VecDeque<super::browser_tab_writer::PersistOp>,
-    pub browser_tab_persist_first_dirty: Option<std::time::Instant>,
+    pub remote_page_reads: HashMap<String, usize>,
+    pub resyncs: HashMap<HostInstanceId, bool>,
+    pub dirty_browser_tab_ids: HashSet<u64>,
+    pub pending_browser_tab_ops: VecDeque<super::browser_tab_writer::PersistOp>,
+    pub browser_tab_persist_first_dirty: Option<Instant>,
     pub browser_tab_persist_task: Option<gpui::Task<()>>,
     pub browser_tab_writer: Option<super::browser_tab_writer::BrowserTabWriter>,
     pub pending_browser_unloads: Vec<u64>,
-    pub pending_browser_popups: std::collections::HashMap<u64, crate::browser::AdoptedPopupHandle>,
+    pub pending_browser_popups: HashMap<u64, crate::browser::AdoptedPopupHandle>,
     pub quitting: quitting::Quitting,
     pub unsent: super::unsent_work::UnsentWork,
-    pub failed_send_intents: std::collections::HashMap<String, (String, String)>,
+    pub failed_send_intents: HashMap<String, (String, String)>,
     pub chat_of_draft: Option<String>,
     pub notified_chat: Option<(String, String)>,
     pub harness_toast_id: Option<u64>,
@@ -82,10 +84,8 @@ pub(super) struct AsyncRefreshState {
     pub(crate) pending_perf_frame_actions: Vec<sage_core::perf_trace::ActionId>,
     pub(super) archive_restore_gen: u64,
     pub(in crate::state) local_project_switch_gen: u64,
-    pub(in crate::state) remote_project_ops: std::collections::HashMap<
-        sage_host_protocol::id::HostId,
-        super::navigation::RemoteProjectOpQueue,
-    >,
+    pub(in crate::state) remote_project_ops:
+        HashMap<HostId, super::navigation::RemoteProjectOpQueue>,
 }
 
 impl AsyncRefreshState {
@@ -96,6 +96,7 @@ impl AsyncRefreshState {
             replaced_read.detach();
         }
         self.last_rail_refresh = Some(Instant::now());
+        self.stream_delta_applied_rev.clear();
         self.threads.host_changed(host_id);
     }
 }

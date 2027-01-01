@@ -13,7 +13,29 @@ use tokio::{sync::Notify, task::JoinHandle};
 
 use super::TurnNotice;
 use sage_acp_core::ProjectionChangedV1;
-use sage_acp_protocol::contract::ProjectionRevision;
+use sage_acp_protocol::contract::{
+    EntityRevision, ProjectionRevision, SageChatId, SageItemId, SageProjectId, SageTurnId,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StreamTextDeltaKind {
+    AssistantText,
+    ThoughtSummary,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StreamTextDelta {
+    pub project_id: SageProjectId,
+    pub chat_id: SageChatId,
+    pub turn_id: SageTurnId,
+    pub item_id: SageItemId,
+    pub kind: StreamTextDeltaKind,
+    pub base_revision: EntityRevision,
+    pub item_revision: EntityRevision,
+    pub projection_revision: ProjectionRevision,
+    pub base_byte_len: Option<u32>,
+    pub delta_text: String,
+}
 
 pub type NotificationSinkFuture<'a> =
     Pin<Box<dyn Future<Output = Result<(), NotificationError>> + Send + 'a>>;
@@ -21,8 +43,16 @@ pub type NotificationSinkFuture<'a> =
 pub trait NotificationSink: Send + Sync + 'static {
     fn observe_committed_projection(&self, _event: &ProjectionChangedV1) {}
     fn observe_turn_notice(&self, _event: &ProjectionChangedV1) {}
+    fn observe_stream_delta(&self, _delta: StreamTextDelta) {}
     fn observe_recovery_required(&self, _reason: NotificationRecovery) {}
     fn publish<'a>(&'a self, event: ProjectionChangedV1) -> NotificationSinkFuture<'a>;
+    fn publish_with_delta_hint<'a>(
+        &'a self,
+        event: ProjectionChangedV1,
+        _text_delta_only: bool,
+    ) -> NotificationSinkFuture<'a> {
+        self.publish(event)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -72,10 +102,10 @@ enum Lifecycle {
 #[derive(Debug)]
 struct State {
     lifecycle: Lifecycle,
-    active_project: Option<sage_acp_protocol::contract::SageProjectId>,
-    active_stream_project: Option<sage_acp_protocol::contract::SageProjectId>,
+    active_project: Option<SageProjectId>,
+    active_stream_project: Option<SageProjectId>,
     greatest_revisions: BTreeMap<TupleKey, (ProjectionRevision, u64)>,
-    pending: BTreeMap<TupleKey, ProjectionChangedV1>,
+    pending: BTreeMap<TupleKey, (ProjectionChangedV1, bool)>,
     in_flight: bool,
     bootstrap_ack_pending: bool,
     wake_scheduled: bool,
@@ -132,6 +162,13 @@ impl ProjectionNotifier {
         }
     }
 
+    pub fn publish_stream_delta(&self, delta: StreamTextDelta) {
+        let running = lock(&self.inner.state).lifecycle == Lifecycle::Running;
+        if running {
+            self.inner.sink.observe_stream_delta(delta);
+        }
+    }
+
     pub fn publish_committed(
         &self,
         event: ProjectionChangedV1,
@@ -143,6 +180,15 @@ impl ProjectionNotifier {
         &self,
         event: ProjectionChangedV1,
         turn_notice: TurnNotice,
+    ) -> Result<PublishOutcome, PublishError> {
+        self.publish_committed_with_delta_hint(event, turn_notice, false)
+    }
+
+    pub fn publish_committed_with_delta_hint(
+        &self,
+        event: ProjectionChangedV1,
+        turn_notice: TurnNotice,
+        text_delta_only: bool,
     ) -> Result<PublishOutcome, PublishError> {
         if event.projection_revision == ProjectionRevision::ZERO {
             return Err(PublishError::InvalidRevision);
@@ -199,10 +245,16 @@ impl ProjectionNotifier {
                                     .retain(|k, _| pending.contains_key(k));
                             }
                             state.greatest_revisions.insert(key.clone(), incoming);
-                            if state.pending.insert(key, event).is_some() {
-                                PublishOutcome::Coalesced
-                            } else {
-                                PublishOutcome::Scheduled
+                            match state.pending.get_mut(&key) {
+                                Some((prev_event, prev_delta_only)) => {
+                                    *prev_event = event;
+                                    *prev_delta_only = *prev_delta_only && text_delta_only;
+                                    PublishOutcome::Coalesced
+                                }
+                                None => {
+                                    state.pending.insert(key, (event, text_delta_only));
+                                    PublishOutcome::Scheduled
+                                }
                             }
                         }
                     };
@@ -226,7 +278,7 @@ impl ProjectionNotifier {
         Ok(outcome)
     }
 
-    pub fn set_active_project(&self, project_id: sage_acp_protocol::contract::SageProjectId) {
+    pub fn set_active_project(&self, project_id: SageProjectId) {
         let mut state = lock(&self.inner.state);
         state.active_project = Some(project_id.clone());
         if state
@@ -297,16 +349,16 @@ async fn run(inner: Arc<Inner>) {
     loop {
         inner.wake.notified().await;
         loop {
-            let event = {
+            let next = {
                 let mut state = lock(&inner.state);
                 if state.lifecycle == Lifecycle::Shutdown {
                     return;
                 }
                 if state.lifecycle == Lifecycle::Running {
                     match state.pending.pop_first() {
-                        Some((_, event)) => {
+                        Some((_, entry)) => {
                             state.in_flight = true;
-                            Some(event)
+                            Some(entry)
                         }
                         None => {
                             state.in_flight = false;
@@ -320,8 +372,13 @@ async fn run(inner: Arc<Inner>) {
                     None
                 }
             };
-            let Some(event) = event else { break };
-            let result = inner.sink.publish(event).await;
+            let Some((event, text_delta_only)) = next else {
+                break;
+            };
+            let result = inner
+                .sink
+                .publish_with_delta_hint(event, text_delta_only)
+                .await;
             let mut state = lock(&inner.state);
             state.in_flight = false;
             if result.is_err() {

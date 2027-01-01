@@ -255,17 +255,63 @@ fn dispatch_sequenced_event(state: &DaemonState, seq_ev: SequencedHostEvent) {
         }
         return;
     }
+    // Streaming text deltas are ephemeral (`seq = 0`), never enter `EventRingBuffer`,
+    // and deliver strictly to delta-capable clients currently showing `chat_id`.
+    if let HostEvent::ChatStreamDelta(ref delta) = seq_ev.event {
+        if delta.delta_text.is_empty()
+            || delta.delta_text.len() > sage_host_protocol::event::MAX_STREAM_DELTA_BYTES
+        {
+            return;
+        }
+        let clients = state.clients.lock().unwrap_or_else(PoisonError::into_inner);
+        for client in clients.values() {
+            if client.supports_stream_delta && client.shows_chat(&delta.chat_id) {
+                client
+                    .events
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(seq_ev.clone());
+                client.event_notify.notify_one();
+            }
+        }
+        return;
+    }
     let mut ring = state.ring.lock().unwrap_or_else(PoisonError::into_inner);
     ring.push(seq_ev.clone());
     let clients = state.clients.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut legacy_proj: Option<SequencedHostEvent> = None;
     for client in clients.values() {
+        let outgoing = if !client.supports_stream_delta
+            && matches!(seq_ev.event, HostEvent::ProjectionChanged { .. })
+        {
+            legacy_proj
+                .get_or_insert_with(|| strip_projection_delta_fields(&seq_ev))
+                .clone()
+        } else {
+            seq_ev.clone()
+        };
         client
             .events
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push(seq_ev.clone());
+            .push(outgoing);
         client.event_notify.notify_one();
     }
     drop(clients);
     drop(ring);
+}
+
+fn strip_projection_delta_fields(seq_ev: &SequencedHostEvent) -> SequencedHostEvent {
+    match &seq_ev.event {
+        HostEvent::ProjectionChanged {
+            project_id,
+            chat_id,
+            ..
+        } => SequencedHostEvent {
+            event_log_id: seq_ev.event_log_id,
+            seq: seq_ev.seq,
+            event: HostEvent::projection_changed(project_id.clone(), chat_id.clone()),
+        },
+        _ => seq_ev.clone(),
+    }
 }

@@ -252,6 +252,9 @@ impl crate::state::WorkbenchState {
         cx: &mut gpui::Context<Self>,
     ) {
         self.runtime.acknowledge_projection_bootstrap(host_id);
+        if self.active_host_id() == host_id {
+            self.async_refresh.stream_delta_applied_rev.clear();
+        }
         match host_id {
             sage_host_protocol::id::HostId::Local => {
                 if self.active_host_id() == sage_host_protocol::id::HostId::Local {
@@ -306,6 +309,66 @@ impl crate::state::WorkbenchState {
                     s.ensure_thread_list(cx);
                     cx.notify();
                 }
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn apply_background_local_open_requests(
+        &mut self,
+        reqs: std::sync::Arc<[sage_acp_store::OpenRequest]>,
+    ) {
+        let entry = self
+            .hosts
+            .workspaces
+            .entry_mut(sage_host_protocol::id::HostId::Local);
+        let changed = *entry.open_requests.list() != reqs;
+        entry.open_requests.replace_list(reqs);
+        if changed {
+            self.hosts.open_requests_revision = self.hosts.open_requests_revision.wrapping_add(1);
+        }
+    }
+
+    pub(in crate::state) fn refresh_background_local_snapshot(&self, cx: &mut gpui::Context<Self>) {
+        let rt = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            let loaded = cx
+                .background_executor()
+                .spawn(async move {
+                    (
+                        rt.bootstrap_for_host(sage_host_protocol::id::HostId::Local),
+                        rt.open_requests_for_host(sage_host_protocol::id::HostId::Local),
+                        rt.harness_definitions(),
+                    )
+                })
+                .await;
+            let _ = this.update(cx, |s, cx| {
+                if s.active_host_id() == sage_host_protocol::id::HostId::Local {
+                    return;
+                }
+                if let Ok(snap) = loaded.0 {
+                    let entry = s
+                        .hosts
+                        .workspaces
+                        .entry_mut(sage_host_protocol::id::HostId::Local);
+                    entry.projects = snap.projects;
+                    entry.unscoped_chats = snap.unscoped_chats;
+                    entry.active_project = snap.project;
+                    entry.bootstrap_loaded = true;
+                    entry.bootstrap_error = None;
+                }
+                if let Ok(reqs) = loaded.1 {
+                    s.apply_background_local_open_requests(reqs);
+                }
+                s.hosts
+                    .workspaces
+                    .entry_mut(sage_host_protocol::id::HostId::Local)
+                    .harnesses = loaded.2;
+                s.async_refresh
+                    .threads
+                    .host_changed(sage_host_protocol::id::HostId::Local);
+                s.ensure_thread_list(cx);
+                cx.notify();
             });
         })
         .detach();

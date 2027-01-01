@@ -174,6 +174,27 @@ impl BackendRuntime {
             })
     }
 
+    /// Live RTT in milliseconds for a connected remote host, seeded immediately from the
+    /// `Hello`/`HelloAck` handshake before the first Ping/Pong probe completes.
+    pub fn remote_host_rtt_ms(&self, host_id: HostInstanceId) -> Option<u32> {
+        let entry = lock(&self.inner.remote_hosts.by_instance)
+            .get(&host_id)
+            .cloned()?;
+        match entry.session.connection_state() {
+            HostConnectionState::Connected { rtt_ms, .. } => rtt_ms.or_else(|| {
+                entry
+                    .session
+                    .hello_rtt_ms()
+                    .map(|ms| u32::try_from(ms.max(1)).unwrap_or(u32::MAX))
+            }),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn remote_settings_write_generation(&self) -> u64 {
+        self.settings().write_generation()
+    }
+
     pub fn remote_host_signs_agents_in(&self, host_id: HostInstanceId) -> bool {
         lock(&self.inner.remote_hosts.by_instance)
             .get(&host_id)

@@ -47,7 +47,7 @@ pub use journal::{
 pub use mailbox::{MailboxError, ProjectionMailbox, PublishDisposition};
 pub use notifier::{
     NotificationError, NotificationRecovery, NotificationSink, NotificationSinkFuture,
-    ProjectionNotifier, PublishError, PublishOutcome,
+    ProjectionNotifier, PublishError, PublishOutcome, StreamTextDelta, StreamTextDeltaKind,
 };
 pub(crate) use process_driver::ReaderTerminal;
 pub use process_driver::{

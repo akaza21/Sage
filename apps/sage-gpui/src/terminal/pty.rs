@@ -44,6 +44,7 @@ enum PtyBackend {
         stream: Mutex<Option<StreamToTab>>,
         output_rx: Mutex<Option<mpsc::Receiver<Vec<u8>>>>,
         ended_cleanly: Arc<AtomicBool>,
+        echo_reset_flag: Arc<AtomicBool>,
     },
 }
 
@@ -92,7 +93,9 @@ impl PtyClient {
         stream: Option<broadcast::Receiver<TerminalStreamEvent>>,
     ) -> Self {
         let (output_tx, output_rx) = mpsc::channel(OUTPUT_CHANNEL_CAP);
-        let (writes, resizes) = spawn_remote_workers(&runtime, host_id, handle);
+        let echo_reset_flag = Arc::new(AtomicBool::new(false));
+        let (writes, resizes) =
+            spawn_remote_workers(&runtime, host_id, handle, Arc::clone(&echo_reset_flag));
         Self {
             backend: PtyBackend::Remote {
                 writes,
@@ -103,8 +106,18 @@ impl PtyClient {
                 stream: Mutex::new(stream.map(|stream| (stream, output_tx))),
                 output_rx: Mutex::new(Some(output_rx)),
                 ended_cleanly: Arc::new(AtomicBool::new(false)),
+                echo_reset_flag,
             },
             cleared_rows: Arc::default(),
+        }
+    }
+
+    pub(super) fn echo_reset_flag(&self) -> Option<Arc<AtomicBool>> {
+        match &self.backend {
+            PtyBackend::Local { .. } => None,
+            PtyBackend::Remote {
+                echo_reset_flag, ..
+            } => Some(Arc::clone(echo_reset_flag)),
         }
     }
 

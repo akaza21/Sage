@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use sage_acp_core::ProjectionChangedV1;
-use sage_acp_runtime::{NotificationRecovery, NotificationSink, NotificationSinkFuture};
+use sage_acp_runtime::{
+    NotificationRecovery, NotificationSink, NotificationSinkFuture, StreamTextDelta,
+};
 use tokio::time::Instant;
 
 use super::supervisor_handle::DelegationHandle;
@@ -71,11 +73,23 @@ impl NotificationSink for DelegationObserver {
         self.inner.observe_turn_notice(event);
     }
 
+    fn observe_stream_delta(&self, delta: StreamTextDelta) {
+        self.inner.observe_stream_delta(delta);
+    }
+
     fn observe_recovery_required(&self, reason: NotificationRecovery) {
         self.inner.observe_recovery_required(reason);
     }
 
     fn publish<'a>(&'a self, event: ProjectionChangedV1) -> NotificationSinkFuture<'a> {
         self.inner.publish(event)
+    }
+
+    fn publish_with_delta_hint<'a>(
+        &'a self,
+        event: ProjectionChangedV1,
+        text_delta_only: bool,
+    ) -> NotificationSinkFuture<'a> {
+        self.inner.publish_with_delta_hint(event, text_delta_only)
     }
 }

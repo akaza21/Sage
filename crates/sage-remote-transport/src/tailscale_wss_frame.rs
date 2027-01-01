@@ -5,11 +5,15 @@ use futures_util::{
     stream::{SplitSink, SplitStream},
 };
 use sage_host_protocol::codec::{
-    ASSEMBLER_RETAIN_CAPACITY_BYTES, CodecError, FramePartAssembler, WireFrameBytes,
-    decode_frame_bytes, encode_frame, iter_socket_frame_parts, validate_frame_len,
+    ASSEMBLER_RETAIN_CAPACITY_BYTES, CodecError, FramePartAssembler, WireFrameBytes, encode_frame,
+    iter_socket_frame_parts,
 };
-use sage_host_protocol::frame::{MAX_UPLOAD_FRAME_BYTES, SOCKET_FRAME_PART_BYTES, WireFrame};
+use sage_host_protocol::frame::{SOCKET_FRAME_PART_BYTES, WireFrame};
 use sage_host_protocol::route::HostConnectError;
+use sage_host_protocol::wire_turbo::{
+    DeflatedWireFrame, WireCodecConfig, as_binary_stream_frame, encode_binary_stream_frame,
+    is_compressible_frame, push_ws_binary_frame, push_ws_text_frame, try_compress_json_for_wire,
+};
 use tokio::net::TcpStream as TokioTcpStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
@@ -40,20 +44,26 @@ impl TailscaleWssReader {
         &mut self,
         assembler: &mut FramePartAssembler,
     ) -> Result<Option<(WireFrame, WireFrameBytes)>, TransportError> {
+        self.read_frame_configured(assembler, WireCodecConfig::handshake(true))
+            .await
+    }
+
+    pub async fn read_frame_configured(
+        &mut self,
+        assembler: &mut FramePartAssembler,
+        cfg: WireCodecConfig,
+    ) -> Result<Option<(WireFrame, WireFrameBytes)>, TransportError> {
         loop {
             match self.0.next().await {
                 Some(Ok(Message::Text(text))) => {
-                    let Some((completed, stats)) =
-                        assembler.push_part_measured(text.as_bytes(), 0)?
-                    else {
-                        continue;
-                    };
-                    let frame = decode_frame_bytes(&completed, MAX_UPLOAD_FRAME_BYTES)?;
-                    validate_frame_len(
-                        u32::try_from(completed.len()).unwrap_or(u32::MAX),
-                        frame.max_frame_bytes(),
-                    )?;
-                    return Ok(Some((frame, stats)));
+                    if let Some(decoded) = push_ws_text_frame(assembler, text.as_str())? {
+                        return Ok(Some(decoded));
+                    }
+                }
+                Some(Ok(Message::Binary(bytes))) => {
+                    if let Some(decoded) = push_ws_binary_frame(assembler, bytes.as_ref(), cfg)? {
+                        return Ok(Some(decoded));
+                    }
                 }
                 Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
                 Some(Ok(Message::Close(_))) | None => {
@@ -64,7 +74,7 @@ impl TailscaleWssReader {
                         Ok(None)
                     };
                 }
-                Some(Ok(Message::Binary(_) | Message::Frame(_))) => {
+                Some(Ok(Message::Frame(_))) => {
                     assembler.reset();
                     return Err(CodecError::InvalidFramePart.into());
                 }
@@ -92,8 +102,37 @@ impl TailscaleWssWriter {
         frame: &WireFrame,
         allow_48k_parts: bool,
     ) -> Result<WireFrameBytes, TransportError> {
+        self.write_frame_configured(frame, WireCodecConfig::handshake(allow_48k_parts))
+            .await
+    }
+
+    pub async fn write_frame_configured(
+        &mut self,
+        frame: &WireFrame,
+        cfg: WireCodecConfig,
+    ) -> Result<WireFrameBytes, TransportError> {
+        if cfg.allow_binary_streams
+            && let Some((tag, id, stream_seq, chunk)) = as_binary_stream_frame(frame)
+        {
+            let encoded = encode_binary_stream_frame(tag, id, stream_seq, chunk)?;
+            let framed = encoded.len() as u64;
+            self.sink
+                .send(Message::Binary(encoded.into()))
+                .await
+                .map_err(map_ws_err)?;
+            return Ok(WireFrameBytes {
+                logical: chunk.len() as u64,
+                framed,
+                parts: 1,
+            });
+        }
         let json = encode_frame(frame)?;
-        if allow_48k_parts && json.len() > SOCKET_FRAME_PART_BYTES {
+        if let Some(deflated) =
+            try_compress_json_for_wire(&json, is_compressible_frame(frame), cfg)?
+        {
+            return self.send_deflated_ws(deflated, json.len()).await;
+        }
+        if cfg.allow_48k_parts && json.len() > SOCKET_FRAME_PART_BYTES {
             let mut stats = WireFrameBytes::default();
             for part in iter_socket_frame_parts(&json)? {
                 self.scratch.clear();
@@ -131,6 +170,36 @@ impl TailscaleWssWriter {
             })
         }
     }
+
+    async fn send_deflated_ws(
+        &mut self,
+        deflated: DeflatedWireFrame,
+        logical_len: usize,
+    ) -> Result<WireFrameBytes, TransportError> {
+        let stats = deflated.measure_wire_bytes(logical_len, 0);
+        match deflated {
+            DeflatedWireFrame::Single(raw) => {
+                self.sink
+                    .send(Message::Binary(raw.into()))
+                    .await
+                    .map_err(map_ws_err)?;
+            }
+            DeflatedWireFrame::Multipart { .. } => {
+                for part in deflated.iter_parts() {
+                    let mut buf = Vec::with_capacity(part.wire_len());
+                    if let Some(tag) = part.prefix {
+                        buf.push(tag);
+                    }
+                    buf.extend_from_slice(part.payload);
+                    self.sink
+                        .send(Message::Binary(buf.into()))
+                        .await
+                        .map_err(map_ws_err)?;
+                }
+            }
+        }
+        Ok(stats)
+    }
 }
 
 impl FrameReader for TailscaleWssReader {
@@ -146,6 +215,16 @@ impl FrameReader for TailscaleWssReader {
         assembler: &'a mut FramePartAssembler,
     ) -> BoxFuture<'a, Result<Option<(WireFrame, WireFrameBytes)>, TransportError>> {
         Box::pin(TailscaleWssReader::read_frame_measured(self, assembler))
+    }
+
+    fn read_frame_configured<'a>(
+        &'a mut self,
+        assembler: &'a mut FramePartAssembler,
+        cfg: WireCodecConfig,
+    ) -> BoxFuture<'a, Result<Option<(WireFrame, WireFrameBytes)>, TransportError>> {
+        Box::pin(TailscaleWssReader::read_frame_configured(
+            self, assembler, cfg,
+        ))
     }
 }
 
@@ -172,6 +251,14 @@ impl FrameWriter for TailscaleWssWriter {
             frame,
             allow_48k_parts,
         ))
+    }
+
+    fn write_frame_configured<'a>(
+        &'a mut self,
+        frame: &'a WireFrame,
+        cfg: WireCodecConfig,
+    ) -> BoxFuture<'a, Result<WireFrameBytes, TransportError>> {
+        Box::pin(TailscaleWssWriter::write_frame_configured(self, frame, cfg))
     }
 }
 

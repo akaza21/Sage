@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use gpui::{
     Context, ElementInputHandler, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, canvas, div,
@@ -27,10 +29,11 @@ use super::{
 };
 
 pub(super) fn render_dock(
-    dock: &TerminalDock,
+    dock: &mut TerminalDock,
     window: &mut Window,
     cx: &mut Context<TerminalDock>,
 ) -> impl IntoElement {
+    dock.sync_active_local_echo(cx);
     let state = dock.state.read(cx);
     let palette = state.palette();
     let embedded = state.window_mode == WorkbenchWindowMode::Agent;
@@ -204,7 +207,9 @@ fn render_grid(
 ) -> impl IntoElement {
     let focused = dock.focus_handle.is_focused(window);
     let (matches, active) = (&dock.find_matches, dock.find_active_idx);
-    let snapshot = extract_grid_snapshot(&tab.term, palette, focused, matches, active);
+    let mut snapshot = extract_grid_snapshot(&tab.term, palette, focused, matches, active);
+    tab.local_echo
+        .apply_overlay(&mut snapshot, palette, focused);
     let marked = dock.ime_marked_text.clone().filter(|_| !tab.ended);
     let marked = marked.map(|marked| {
         let at = cell.cursor_place(&tab.term);
@@ -298,4 +303,86 @@ fn render_status(
                 .label("Retry")
                 .on_click(cx.listener(|dock, _, _, cx| dock.open_tab(cx))),
         )
+}
+
+impl TerminalDock {
+    fn sync_active_local_echo(&mut self, cx: &mut Context<Self>) {
+        let runtime = self.state.read(cx).runtime.clone();
+        let (ime, now) = (self.ime_marked_text.is_some(), Instant::now());
+        if let Some(tab) = self.active_tab_mut() {
+            let ctx = tab
+                .local_echo
+                .context_from_runtime(&runtime, tab.host_id, tab.ended, ime);
+            tab.local_echo.sync_before_render(&tab.term, ctx, now);
+        }
+    }
+
+    pub(super) fn reconcile_local_echo_output(
+        &mut self,
+        tab_id: usize,
+        bytes: &[u8],
+        now: Instant,
+        cx: &mut Context<Self>,
+    ) {
+        let runtime = self.state.read(cx).runtime.clone();
+        let ime = self.ime_marked_text.is_some();
+        if let Some(tab) = self.sessions.get_mut(&tab_id) {
+            let ctx = tab
+                .local_echo
+                .context_from_runtime(&runtime, tab.host_id, tab.ended, ime);
+            tab.local_echo.reconcile_output(&tab.term, bytes, ctx, now);
+        }
+    }
+
+    pub(super) fn record_local_echo_input(&mut self, bytes: &[u8], cx: &mut Context<Self>) -> bool {
+        let Some(tab_id) = self.active_tab_id() else {
+            return false;
+        };
+        let runtime = self.state.read(cx).runtime.clone();
+        let (ime, now) = (self.ime_marked_text.is_some(), Instant::now());
+        let (changed, delay) = {
+            let Some(tab) = self.sessions.get_mut(&tab_id) else {
+                return false;
+            };
+            let ctx = tab
+                .local_echo
+                .context_from_runtime(&runtime, tab.host_id, tab.ended, ime);
+            let changed = tab.local_echo.record_input(&tab.term, bytes, ctx, now);
+            let delay = tab.local_echo.arm_stale_timer(ctx.rtt_ms, now, false);
+            (changed, delay)
+        };
+        if let Some(delay) = delay {
+            self.schedule_local_echo_timeout(tab_id, delay, cx);
+        }
+        changed
+    }
+
+    fn schedule_local_echo_timeout(&self, tab_id: usize, delay: Duration, cx: &mut Context<Self>) {
+        cx.spawn(async move |dock, cx| {
+            cx.background_executor().timer(delay).await;
+            dock.update(cx, |dock, cx| {
+                let runtime = dock.state.read(cx).runtime.clone();
+                let (ime, now) = (dock.ime_marked_text.is_some(), Instant::now());
+                let (changed, next_delay) = {
+                    let Some(tab) = dock.sessions.get_mut(&tab_id) else {
+                        return;
+                    };
+                    let ctx =
+                        tab.local_echo
+                            .context_from_runtime(&runtime, tab.host_id, tab.ended, ime);
+                    let changed = tab.local_echo.sync_before_render(&tab.term, ctx, now);
+                    let next_delay = tab.local_echo.arm_stale_timer(ctx.rtt_ms, now, true);
+                    (changed, next_delay)
+                };
+                if let Some(next_delay) = next_delay {
+                    dock.schedule_local_echo_timeout(tab_id, next_delay, cx);
+                }
+                if changed {
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
 }

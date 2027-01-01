@@ -295,6 +295,7 @@ impl TerminalDock {
     pub(crate) fn clear_active(&mut self, cx: &mut Context<Self>) {
         if let Some(tab) = self.active_tab_mut() {
             tab.term.selection = None;
+            tab.local_echo.reset();
             if !tab.term.mode().contains(TermMode::ALT_SCREEN) {
                 let prompt = tab.term.line_search_left(tab.term.grid().cursor.point);
                 let above = usize::try_from(prompt.line.0).unwrap_or_default();
@@ -363,10 +364,15 @@ impl TerminalDock {
         if let Some(tab_id) = self.active_tab_id() {
             self.mark_tab_used(tab_id);
         }
+        let echoed = self.record_local_echo_input(&bytes, cx);
         if let Some(tab) = self.input_tab_mut()
             && tab.pty.as_ref().is_some_and(|pty| !pty.write_bytes(bytes))
         {
+            tab.local_echo.reset();
             toast(&self.state, "Terminal input buffer full", true, cx);
+            cx.notify();
+        } else if echoed {
+            cx.notify();
         }
     }
 
