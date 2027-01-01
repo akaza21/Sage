@@ -75,9 +75,15 @@ pub(super) fn fork_source_in(
         return Err(StoreError::Conflict("forkCapability"));
     }
     super::turn_undo::intent::ensure_settled_in(connection, project_id.as_str(), chat_id.as_str())?;
-    let next_turn_id = next_visible_turn_after_completed(connection, &session, turn_id)?;
+    let (turn_session_id, next_turn_id) = next_visible_turn_after_completed(
+        connection,
+        project_id.as_str(),
+        chat_id.as_str(),
+        &session,
+        turn_id,
+    )?;
     let target = match next_turn_id {
-        None => super::turn_undo::pending_thread_rewind(connection, &session)?.map(|undone| {
+        None => super::turn_undo::unapplied_thread_rewind(connection, &session)?.map(|undone| {
             ConversationTarget {
                 turn_id: undone.turn_id,
                 native_turn_id: None,
@@ -103,7 +109,7 @@ pub(super) fn fork_source_in(
             let inclusive_raw: Option<String> = connection.maybe(
                 "SELECT json_extract(payload_json,'$.nativeTurnId') FROM session_facts
                      WHERE session_id=?1 AND turn_id=?2 AND kind='nativeTurnTarget' LIMIT 1",
-                params![&session, turn_id.as_str()],
+                params![&turn_session_id, turn_id.as_str()],
             )?;
             t.inclusive_native_turn_id = inclusive_raw
                 .map(|id| {
@@ -126,36 +132,44 @@ pub(super) fn fork_source_in(
     })
 }
 
-/// Validates that `turn_id` is a visible completed Turn of `session`, and
-/// returns the next visible Turn id if an earlier Turn was chosen (so `ForkAt`
-/// cuts before that next Turn and keeps `turn_id` inclusive).
+/// Validates that `turn_id` is a visible completed Turn in the head session's
+/// continuation chain, and returns `(turn_session_id, next_visible_turn_id)` if
+/// an earlier Turn was chosen (so `ForkAt` cuts before that next Turn and keeps
+/// `turn_id` inclusive).
 fn next_visible_turn_after_completed(
     connection: &Connection,
-    session: &str,
+    project: &str,
+    chat: &str,
+    head_session: &str,
     turn_id: &SageTurnId,
-) -> Result<Option<String>, StoreError> {
-    let current: Option<(i64, String)> = connection.maybe(
+) -> Result<(String, Option<String>), StoreError> {
+    let current: Option<(String, i64, i64, String)> = connection.maybe(
         concat!(
-            "SELECT t.ordinal,t.state FROM turns t WHERE t.session_id=?1 AND t.id=?2 AND ",
+            super::rewind::chain_cte!(),
+            "SELECT t.session_id,c.ordinal,t.ordinal,t.state
+             FROM turns t JOIN chain c ON c.id=t.session_id
+             WHERE t.project_id=?1 AND t.chat_id=?2 AND t.id=?4 AND ",
             super::turn_undo::visible_turn!("t.session_id", "t.id"),
             " LIMIT 1"
         ),
-        params![session, turn_id.as_str()],
+        params![project, chat, head_session, turn_id.as_str()],
     )?;
-    let Some((ordinal, state)) = current else {
+    let Some((turn_session, session_ordinal, turn_ordinal, state)) = current else {
         return Err(StoreError::Conflict("forkTurn"));
     };
     require(state == "completed", "forkTurn")?;
-    connection
-        .maybe(
-            concat!(
-                "SELECT t.id FROM turns t WHERE t.session_id=?1 AND t.ordinal>?2 AND ",
-                super::turn_undo::visible_turn!("t.session_id", "t.id"),
-                " ORDER BY t.ordinal ASC LIMIT 1"
-            ),
-            params![session, ordinal],
-        )
-        .map_err(Into::into)
+    let next: Option<String> = connection.maybe(
+        concat!(
+            super::rewind::chain_cte!(),
+            "SELECT t.id
+             FROM turns t JOIN chain c ON c.id=t.session_id
+             WHERE (c.ordinal>?4 OR (c.ordinal=?4 AND t.ordinal>?5)) AND ",
+            super::turn_undo::visible_turn!("t.session_id", "t.id"),
+            " ORDER BY c.ordinal ASC,t.ordinal ASC LIMIT 1"
+        ),
+        params![project, chat, head_session, session_ordinal, turn_ordinal],
+    )?;
+    Ok((turn_session, next))
 }
 
 /// Installs the fork's head session (cold, `ready`, bound to the native fork
@@ -187,6 +201,16 @@ pub fn install_fork(
          FROM agent_sessions WHERE id=?1",
         [source.owner.session_id.as_str()],
     )?;
+    let lineage_source_session: String = transaction
+        .maybe(
+            "SELECT session_id FROM turns WHERE project_id=?1 AND chat_id=?2 AND id=?3 LIMIT 1",
+            params![
+                source.owner.project_id.as_str(),
+                source.owner.chat_id.as_str(),
+                source.turn_id.as_str()
+            ],
+        )?
+        .ok_or(StoreError::Conflict("forkSource"))?;
     let change = ChatChange::begin(
         transaction,
         &source.owner.project_id,
@@ -214,7 +238,7 @@ pub fn install_fork(
         "parentChatId": source.owner.chat_id.as_str(),
         "sourceTurnId": source.turn_id.as_str(),
         "beforePrompt": false,
-        "sourceSequence": transaction.query_row("SELECT COALESCE(MAX(sequence),0) FROM session_facts WHERE session_id=?1",[source.owner.session_id.as_str()],|r|r.get::<_,i64>(0))?,
+        "sourceSequence": transaction.query_row("SELECT COALESCE(MAX(sequence),0) FROM session_facts WHERE session_id=?1",[&lineage_source_session],|r|r.get::<_,i64>(0))?,
     });
     change.record(&session_id, "sessionForked", "committed", payload)?;
     change.publish()?;
@@ -228,7 +252,7 @@ pub fn install_fork(
                 source.owner.project_id.as_str(),
                 child_chat_id.as_str(),
                 source.owner.chat_id.as_str(),
-                source.owner.session_id.as_str(),
+                &lineage_source_session,
                 source.turn_id.as_str(),
                 now_millis
             ],

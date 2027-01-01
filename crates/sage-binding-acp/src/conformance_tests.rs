@@ -262,7 +262,8 @@ fn observed_event(event: &AdapterEvent) -> Option<Value> {
         | AdapterEvent::ChildThreadItem { .. }
         | AdapterEvent::ChildLiveItem { .. }
         | AdapterEvent::ChildTurnStatus { .. }
-        | AdapterEvent::Session(_) => None,
+        | AdapterEvent::Session(_)
+        | AdapterEvent::NativeTurn(_) => None,
     }
 }
 

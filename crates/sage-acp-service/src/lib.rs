@@ -2,6 +2,7 @@ pub mod artifacts_mcp;
 mod attached_context;
 mod attached_context_artifact;
 mod chat_queue;
+pub mod checkpoint_rewind;
 mod delegation;
 mod error;
 mod ipc;
@@ -81,7 +82,6 @@ pub use service::browser_permission::{
     BrowserPermissionDecisionResponse, BrowserPermissionOwner, ServiceBrowserPermissionDecider,
     is_browser_request_kind,
 };
-pub use service::checkpoint_rewind;
 pub use service::file_rewind::FileRewindPreview;
 pub use service::import_parsers;
 pub use service::probe_gate::{

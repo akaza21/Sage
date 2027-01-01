@@ -52,9 +52,17 @@ fn capabilities(
         prompt_resources: true,
         prompt_images: true,
         rewind: sage_acp_protocol::intent::RewindCapability {
+            effects: sage_acp_protocol::intent::RewindEffects {
+                conversation: true,
+                files: false,
+                file_preview: false,
+            },
             targets: sage_acp_protocol::intent::RewindTargets::AnyUserMessage,
             fork_at: true,
-            ..Default::default()
+            on_resume: false,
+            runtime_checkpoint: false,
+            fork_latest: false,
+            fork_rebind: true,
         },
         native_session_compact: true,
         active_turn_steer: true,

@@ -36,13 +36,11 @@ pub(super) fn render_harness_row(
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
     let card_state = classify_harness_readiness(harness);
-    let supported = card_state != HarnessCardState::NotSupported;
     let enabled = view.ui_appearance.is_harness_enabled(&harness.id);
     let (saved_bin, saved_cfg) = view.saved_override(&harness.id);
     let is_custom_bin = harness.binary_source == Some(HarnessBinarySource::Override);
     let has_custom_cfg = saved_cfg.is_some();
-    let configurable = (supported || saved_bin.is_some() || has_custom_cfg)
-        && sage_acp_core::known_harness_spec(&harness.id).is_some();
+    let configurable = sage_acp_core::known_harness_spec(&harness.id).is_some();
     let expanded = configurable && view.expanded_harness_id.as_deref() == Some(harness.id.as_str());
     let unusable_choice = view
         .unusable_harness_paths
@@ -87,6 +85,7 @@ pub(super) fn render_harness_row(
         _ => None,
     };
 
+    let row_hid = harness.id.clone();
     let hid = harness.id.clone();
     let toggle_hid = harness.id.clone();
     let set_default_hid = harness.id.clone();
@@ -129,6 +128,7 @@ pub(super) fn render_harness_row(
     let dimmed = (!enabled || card_state == HarnessCardState::NotInstalled) && !expanded;
 
     v_flex()
+        .debug_selector(move || format!("hc-row-{row_hid}"))
         .w_full()
         .min_w_0()
         .when(dimmed, |el| el.opacity(0.76))
@@ -283,38 +283,37 @@ pub(super) fn render_harness_row(
                                         }),
                                     ))
                                 })
-                                .when(supported, |row| {
-                                    row.child(div().pl(px(4.0)).child({
-                                        // S-019 / N-014: uninstalled or NeedsSetup harnesses show toggle OFF and disabled.
-                                        let unavailable = matches!(
-                                            card_state,
-                                            HarnessCardState::NotInstalled
-                                                | HarnessCardState::NeedsSetup
-                                        );
-                                        let sw_on = !unavailable && enabled;
-                                        let toggled_name = harness.name.clone();
-                                        let sw = switch_control(
-                                            format!("hc-enable-{}", harness.id),
-                                            format!("Use {}", harness.name),
-                                            sw_on,
-                                            palette,
-                                            cx.listener(move |this, _, _, cx| {
-                                                if !unavailable {
-                                                    this.toggle_harness_enabled(
-                                                        toggle_hid.clone(),
-                                                        &toggled_name,
-                                                        cx,
-                                                    );
-                                                }
-                                            }),
-                                        );
-                                        if unavailable {
-                                            div().opacity(0.45).child(sw).into_any_element()
-                                        } else {
-                                            sw.into_any_element()
-                                        }
-                                    }))
-                                }),
+                                .child(div().pl(px(4.0)).child({
+                                    // S-019 / N-014: uninstalled or NeedsSetup harnesses show toggle OFF and disabled.
+                                    let unavailable = matches!(
+                                        card_state,
+                                        HarnessCardState::NotInstalled
+                                            | HarnessCardState::NeedsSetup
+                                            | HarnessCardState::NotSupported
+                                    );
+                                    let sw_on = !unavailable && enabled;
+                                    let toggled_name = harness.name.clone();
+                                    let sw = switch_control(
+                                        format!("hc-enable-{}", harness.id),
+                                        format!("Use {}", harness.name),
+                                        sw_on,
+                                        palette,
+                                        cx.listener(move |this, _, _, cx| {
+                                            if !unavailable {
+                                                this.toggle_harness_enabled(
+                                                    toggle_hid.clone(),
+                                                    &toggled_name,
+                                                    cx,
+                                                );
+                                            }
+                                        }),
+                                    );
+                                    if unavailable {
+                                        div().opacity(0.45).child(sw).into_any_element()
+                                    } else {
+                                        sw.into_any_element()
+                                    }
+                                })),
                         ),
                 )
                 .when(has_strip, |el| {

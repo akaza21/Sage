@@ -917,6 +917,7 @@ fn fork_and_rewind_are_offered_only_where_they_can_work() {
         turn_is_latest: true,
         turn_has_file_changes: true,
         turn_has_command_changes: false,
+        turn_has_file_checkpoint: false,
         session_is_hot: true,
         session_can_resume: true,
         harness_available: true,

@@ -228,8 +228,13 @@ pub fn resolve_undo(
     session: &str,
     turn: &str,
 ) -> Result<Option<String>, TranscriptError> {
-    let prompt = super::bridge::message_uuid(turn).ok_or(TranscriptError::ParentChain)?;
+    let prompt = resolve_prompt_uuid(turn).ok_or(TranscriptError::ParentChain)?;
     let session = super::fork::claude_session(session);
     let path = transcript(config, session).ok_or(TranscriptError::Unreadable)?;
     cut_at(&path, &prompt)
+}
+
+fn resolve_prompt_uuid(turn: &str) -> Option<String> {
+    super::bridge::message_uuid(turn)
+        .or_else(|| parse_uuid(turn).map(|id| id.hyphenated().to_string()))
 }

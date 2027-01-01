@@ -1,6 +1,7 @@
 //! `HostId`-scoped session import and 1-click curated harness installation RPC routing.
+//! Local calls offload onto Tokio's blocking pool so GPUI's foreground thread never stalls.
 
-use sage_core::error::AppResult;
+use sage_core::error::{AppError, AppResult};
 use sage_host_protocol::id::HostId;
 use sage_host_protocol::rpc::{
     SessionOpRequest as Op, SessionOpResponse as Reply, WireHarnessInstallStatus,
@@ -10,6 +11,10 @@ use sage_host_protocol::rpc::{
 use super::BackendRuntime;
 use super::host_router_session::unexpected;
 
+fn bg_stopped() -> AppError {
+    AppError::InvalidRequest("Background operation stopped unexpectedly.".into())
+}
+
 impl BackendRuntime {
     pub async fn scan_importable_sessions(
         &self,
@@ -18,10 +23,12 @@ impl BackendRuntime {
         project_ids: Option<Vec<String>>,
     ) -> AppResult<WireImportScanSummary> {
         if host_id.is_local() {
+            let engine = self.inner.engine.clone();
             return self
-                .inner
-                .engine
-                .scan_importable_sessions(harnesses, project_ids);
+                .tokio_handle()
+                .spawn_blocking(move || engine.scan_importable_sessions(harnesses, project_ids))
+                .await
+                .map_err(|_| bg_stopped())?;
         }
         match self
             .session_op_async(
@@ -47,12 +54,19 @@ impl BackendRuntime {
         include_deleted: bool,
     ) -> AppResult<WireSessionImportStatus> {
         if host_id.is_local() {
-            return self.inner.engine.start_session_import(
-                harnesses,
-                project_ids,
-                create_missing_projects,
-                include_deleted,
-            );
+            let engine = self.inner.engine.clone();
+            return self
+                .tokio_handle()
+                .spawn_blocking(move || {
+                    engine.start_session_import(
+                        harnesses,
+                        project_ids,
+                        create_missing_projects,
+                        include_deleted,
+                    )
+                })
+                .await
+                .map_err(|_| bg_stopped())?;
         }
         match self
             .session_op_async(
@@ -76,7 +90,12 @@ impl BackendRuntime {
         host_id: HostId,
     ) -> AppResult<WireSessionImportStatus> {
         if host_id.is_local() {
-            return Ok(self.inner.engine.session_import_status());
+            let engine = self.inner.engine.clone();
+            return self
+                .tokio_handle()
+                .spawn_blocking(move || engine.session_import_status())
+                .await
+                .map_err(|_| bg_stopped());
         }
         match self
             .session_op_async(host_id, Op::GetSessionImportStatus)
@@ -93,7 +112,12 @@ impl BackendRuntime {
         job_id: String,
     ) -> AppResult<WireSessionImportStatus> {
         if host_id.is_local() {
-            return Ok(self.inner.engine.cancel_session_import(&job_id));
+            let engine = self.inner.engine.clone();
+            return self
+                .tokio_handle()
+                .spawn_blocking(move || engine.cancel_session_import(&job_id))
+                .await
+                .map_err(|_| bg_stopped());
         }
         match self
             .session_op_async(host_id, Op::CancelSessionImport { job_id })
@@ -110,7 +134,12 @@ impl BackendRuntime {
         harness_id: String,
     ) -> AppResult<WireHarnessInstallStatus> {
         if host_id.is_local() {
-            return self.inner.engine.install_harness(&harness_id);
+            let engine = self.inner.engine.clone();
+            return self
+                .tokio_handle()
+                .spawn_blocking(move || engine.install_harness(&harness_id))
+                .await
+                .map_err(|_| bg_stopped())?;
         }
         match self
             .session_op_async(host_id, Op::InstallHarness { harness_id })
@@ -127,8 +156,12 @@ impl BackendRuntime {
         install_id: String,
     ) -> AppResult<()> {
         if host_id.is_local() {
-            self.inner.engine.cancel_harness_install(&install_id);
-            return Ok(());
+            let engine = self.inner.engine.clone();
+            return self
+                .tokio_handle()
+                .spawn_blocking(move || engine.cancel_harness_install(&install_id))
+                .await
+                .map_err(|_| bg_stopped());
         }
         self.session_op_async(host_id, Op::CancelHarnessInstall { install_id })
             .await

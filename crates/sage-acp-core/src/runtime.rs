@@ -156,6 +156,8 @@ impl HarnessAdapter for NativeRuntime {
             &mut self,
             control: &SessionControl,
         ) -> AdapterResult<AdapterEgress>;
+        fn turn_id_is_native_target(&self) -> bool;
+        fn take_turn_native_target(&mut self) -> Option<ExternalId>;
         fn prepare_goal_command(
             &mut self,
             action: &GoalAction,

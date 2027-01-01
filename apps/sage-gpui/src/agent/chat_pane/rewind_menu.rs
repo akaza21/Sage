@@ -1,4 +1,4 @@
-//! The Rewind button of a message, and the choice it asks for when more than this turn would go.
+//! The Rewind button of a message, its inline choice menu, and user-edit conflict warning.
 
 use std::rc::Rc;
 
@@ -12,8 +12,9 @@ use super::ChatPane;
 use super::message_buttons::icon_button;
 use super::turn_ctx::TurnRenderCtx;
 use crate::popover::{PopoverDismissRegistry, closing};
+use crate::state::WorkbenchState;
 use crate::theme::ui_px;
-use crate::ui::{ghost_icon_button, words};
+use crate::ui::{ghost_icon_button, tinted_icon, words};
 
 const MENU: &str = "rewind-menu";
 
@@ -23,7 +24,14 @@ fn close(pane: &mut ChatPane) -> bool {
 
 impl ChatPane {
     pub(super) fn dismiss_rewind_menu_overlay(&mut self, cx: &mut Context<Self>) {
-        if close(self) {
+        let closed_menu = close(self);
+        let cleared_conflict = self.last_chat_id.as_deref().is_some_and(|chat_id| {
+            WorkbenchState::set_rewind_file_conflict(self.state.entity_id(), chat_id, None)
+        });
+        if closed_menu || cleared_conflict {
+            if cleared_conflict {
+                self.transcript_local_rev = self.transcript_local_rev.wrapping_add(1);
+            }
             cx.notify();
         } else {
             cx.propagate();
@@ -46,6 +54,21 @@ impl TurnRenderCtx<'_> {
             let button = button.loading(actions.in_flight).disabled(true);
             return Some(button.into_any_element());
         }
+        let state = self.pane_ref.state.clone();
+        let state_id = state.entity_id();
+        let conflict = WorkbenchState::rewind_file_conflict_for(state_id, &chat, &turn);
+        let rewind = {
+            let (chat, turn) = (chat.clone(), turn.clone());
+            move |restore_files: bool, cx: &mut App| {
+                let (chat, session, turn) = (chat.clone(), session.clone(), turn.clone());
+                state.update(cx, |s, cx| {
+                    s.rewind_chat_to_turn(chat, session, turn, restore_files, None, cx);
+                });
+            }
+        };
+        if let Some(conflict_msg) = conflict {
+            return Some(self.rewind_conflict_warning(&id, &chat, conflict_msg, rewind));
+        }
         let has_unloaded = self.pane_ref.earlier_turns.has_newer_unloaded();
         let needs_choice = actions.can_rewind_files
             || actions.files_stay_changed
@@ -58,21 +81,18 @@ impl TurnRenderCtx<'_> {
                 if !PopoverDismissRegistry::should_open_on_toggle(MENU, false, window, cx) {
                     return;
                 }
+                let cleared = WorkbenchState::set_rewind_file_conflict(state_id, &chat, None);
                 PopoverDismissRegistry::register(MENU, Rc::new(closing(&pane, close)), cx);
                 pane.update(cx, |pane, cx| {
+                    if cleared {
+                        pane.transcript_local_rev = pane.transcript_local_rev.wrapping_add(1);
+                    }
                     pane.rewind_menu_turn_id = Some(turn.clone());
                     cx.notify();
                 });
             });
             return Some(button.into_any_element());
         }
-        let state = self.pane_ref.state.clone();
-        let rewind = move |restore_files: bool, cx: &mut App| {
-            let (chat, session, turn) = (chat.clone(), session.clone(), turn.clone());
-            state.update(cx, |s, cx| {
-                s.rewind_chat_to_turn(chat, session, turn, restore_files, None, cx);
-            });
-        };
         if needs_choice {
             return Some(self.rewind_choice(&id, has_unloaded, rewind));
         }
@@ -161,6 +181,89 @@ impl TurnRenderCtx<'_> {
             .child(keep)
             .children(restore)
             .child(cancel.on_click(move |_, _, cx| close_menu(cx)))
+            .into_any_element()
+    }
+
+    fn rewind_conflict_warning(
+        &self,
+        id: &str,
+        chat_id: &str,
+        conflict_msg: String,
+        rewind: impl Fn(bool, &mut App) + 'static,
+    ) -> AnyElement {
+        let palette = self.palette;
+        let place = format!("{}-{}", self.pane_ref.slot.tag(), self.turn.id.as_str());
+        let state_id = self.pane_ref.state.entity_id();
+        let pane = self.pane.clone();
+        let chat_clear = chat_id.to_owned();
+        let clear_conflict = move |cx: &mut App| {
+            let cleared = WorkbenchState::set_rewind_file_conflict(state_id, &chat_clear, None);
+            pane.update(cx, |pane, cx| {
+                let closed = close(pane);
+                if cleared || closed {
+                    pane.transcript_local_rev = pane.transcript_local_rev.wrapping_add(1);
+                    cx.notify();
+                }
+            });
+        };
+        let conv_clear = clear_conflict.clone();
+        let conv_hover = palette.row_hover;
+        let conv_selector = format!("rewind-conflict-conv-{place}");
+        let conv_only = div()
+            .id(SharedString::from(format!("{id}-conflict-conv")))
+            .debug_selector(|| conv_selector)
+            .px(px(7.0))
+            .py(px(2.0))
+            .rounded(px(5.0))
+            .cursor_pointer()
+            .text_size(ui_px(11.0))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(palette.warning)
+            .hover(move |btn| btn.bg(conv_hover))
+            .on_click(move |_, _, cx| {
+                conv_clear(cx);
+                rewind(false, cx);
+            })
+            .child("Conversation only");
+        let dismiss_clear = clear_conflict.clone();
+        let dismiss_selector = format!("rewind-conflict-dismiss-{place}");
+        let dismiss = ghost_icon_button(
+            format!("{id}-conflict-dismiss"),
+            IconName::Close,
+            "Dismiss warning",
+        )
+        .debug_selector(|| dismiss_selector)
+        .on_click(move |_, _, cx| dismiss_clear(cx));
+        let box_selector = format!("rewind-conflict-{place}");
+        h_flex()
+            .id(SharedString::from(format!("{id}-conflict")))
+            .debug_selector(|| box_selector)
+            .min_w_0()
+            .max_w_full()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.0))
+            .px(px(8.0))
+            .py(px(4.0))
+            .rounded(px(6.0))
+            .bg(palette.surface_elevated)
+            .border_1()
+            .border_color(palette.warning.opacity(0.45))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down_out(move |_, _, cx| clear_conflict(cx))
+            .child(div().flex_shrink_0().child(tinted_icon(
+                IconName::TriangleAlert,
+                12.0,
+                palette.warning,
+            )))
+            .child(
+                words(11.0, palette.text_primary, conflict_msg)
+                    .min_w_0()
+                    .max_w_full()
+                    .whitespace_normal(),
+            )
+            .child(conv_only)
+            .child(dismiss)
             .into_any_element()
     }
 }

@@ -47,7 +47,6 @@ pub use native_read::NativeReadError;
 pub use permission::{PermissionDecisionIntent, PermissionDecisionResponse};
 pub(crate) mod catalog_capabilities;
 mod chat_fork;
-pub mod checkpoint_rewind;
 mod child_transcript;
 mod cut_off_turn;
 #[cfg(test)]
@@ -109,7 +108,7 @@ use runtime_slot::RuntimeSlot;
 
 pub struct AcpService {
     pub file_stage_reader: Arc<tokio::sync::Mutex<()>>,
-    database: Database,
+    pub(crate) database: Database,
     journal: JournalHandle,
     journal_thread: Mutex<Option<BoundedThread>>,
     session_starts: SessionCoordinator,

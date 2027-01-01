@@ -1,6 +1,7 @@
 //! Capability-driven per-message Fork / Rewind / Retry actions (`H1`, `O4`, `P1-2`, `CC6`).
 //!
-//! Driven by `RewindCapability` (zero harness-name branching); unsupported Fork is disabled, Rewind hidden.
+//! Driven strictly by `RewindCapability`, `TurnProjection.has_file_checkpoint`, and continuation
+//! session residency (zero harness-name branching); unsupported Fork is disabled, Rewind hidden.
 
 use sage_acp_protocol::intent::{RewindCapability, RewindTargets};
 use sage_acp_protocol::lifecycle::TurnState;
@@ -16,6 +17,7 @@ pub struct TurnActionInput {
     pub turn_in_current_session: bool,
     pub turn_has_file_changes: bool,
     pub turn_has_command_changes: bool,
+    pub turn_has_file_checkpoint: bool,
     pub turns_removed: usize,
     pub session_is_hot: bool,
     pub session_can_resume: bool,
@@ -41,7 +43,8 @@ pub struct TurnMessageActions {
 }
 
 /// Computes which Fork / Rewind / Retry-in-place controls are valid for a turn strictly from
-/// its session's declared `RewindCapability` and residency (never by harness name).
+/// its session's declared `RewindCapability`, checkpoint availability, and residency
+/// (never by harness name).
 pub fn resolve_turn_message_actions(input: TurnActionInput) -> TurnMessageActions {
     if input.read_only || input.chat_running || !input.turn_state.is_terminal() {
         return TurnMessageActions::default();
@@ -79,16 +82,25 @@ pub fn resolve_turn_message_actions(input: TurnActionInput) -> TurnMessageAction
     let rewinds = rewind.effects.conversation && has_rewind_target;
     let rewind_disabled_reason = (rewinds && inherited)
         .then_some("Rewind is only available for messages in the agent's current session.");
+    let can_wake_for_rewind =
+        input.session_can_resume && (!rewinds_latest_only || !rewind.runtime_checkpoint);
     let can_rewind_conversation = rewinds
         && !inherited
-        && (input.session_is_hot || (rewind.on_resume && !rewinds_latest_only));
-    // CC6 + P3-1: offer Restore files ONLY when the harness supports file_preview AND
-    // the cut range actually changed at least one file.
+        && (input.session_is_hot
+            || can_wake_for_rewind
+            || (rewind.on_resume && !rewinds_latest_only));
+    let has_any_changes = input.turn_has_file_changes || input.turn_has_command_changes;
+    let native_file_rewind =
+        rewind.effects.files && rewind.effects.file_preview && input.turn_has_file_changes;
+    let checkpoint_file_rewind = input.turn_has_file_checkpoint && has_any_changes;
+    // Offer Restore files when either native file preview covers tool edits OR a durable Git
+    // turn checkpoint covers tool/command edits on a hot or resumable session.
     let can_rewind_files = can_rewind_conversation
         && (input.session_is_hot || input.session_can_resume)
-        && rewind.effects.files
-        && rewind.effects.file_preview
-        && input.turn_has_file_changes;
+        && (native_file_rewind || checkpoint_file_rewind);
+    let files_stay_changed = can_rewind_conversation
+        && !(checkpoint_file_rewind && can_rewind_files)
+        && (input.turn_has_command_changes || (input.turn_has_file_changes && !can_rewind_files));
     // P1-2: Retry-in-place rewinds ONLY on the latest turn so older turns never delete later turns.
     let retry_uses_rewind = can_rewind_conversation && input.turn_is_latest;
     TurnMessageActions {
@@ -97,9 +109,7 @@ pub fn resolve_turn_message_actions(input: TurnActionInput) -> TurnMessageAction
         can_rewind_conversation,
         rewind_disabled_reason,
         can_rewind_files,
-        files_stay_changed: can_rewind_conversation
-            && (input.turn_has_command_changes
-                || (input.turn_has_file_changes && !can_rewind_files)),
+        files_stay_changed,
         retry_uses_rewind,
         turns_removed: if can_rewind_conversation {
             input.turns_removed.max(1)

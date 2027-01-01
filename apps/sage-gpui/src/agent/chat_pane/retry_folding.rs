@@ -1,10 +1,12 @@
 //! The rows of a chat: one for each turn, with the failed attempts before it folded.
 
+use std::collections::HashMap;
+
 use gpui::{AnyElement, App, Entity, InteractiveElement, IntoElement, ParentElement, Styled, px};
 use gpui_component::{h_flex, v_flex};
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::lifecycle::{Residency, TurnState, TurnTerminalReason};
-use sage_acp_store::TurnProjection;
+use sage_acp_store::{SessionProjection, TurnProjection};
 use sage_core::text::counted;
 use sage_domain::harness::{HarnessBrand, HarnessDefinition, HarnessInstallState};
 use sage_ui_model::TurnViewModel;
@@ -13,7 +15,7 @@ use super::ChatPane;
 use super::find_cache::FindMatch;
 use super::folds::{flip, fold_header, folds};
 use super::image_cache::TurnImages;
-use super::prep_cache::PreparedTranscript;
+use super::prep_cache::{PreparedTranscript, head_continuation_chain};
 use super::shimmer::ShimmerClock;
 use super::turn::render_turn;
 use super::turn_actions::{TurnActionInput, resolve_turn_message_actions};
@@ -133,12 +135,27 @@ pub(super) fn render_chronological_turn_rows(
     });
     let in_flight = chat_id.is_some_and(|id| args.state_snap.fork_rewind_in_flight.contains(id));
     let parent_chat_exists = args.prepared.parent_chat_exists;
+    let page = &args.chat.page;
+    let mut session_by_id: HashMap<&str, &SessionProjection> = HashMap::new();
+    for session in std::iter::once(page.as_ref())
+        .chain(pane_ref.earlier_turns.pages.iter().map(|entry| &entry.page))
+        .flat_map(|p| p.sessions.as_slice())
+    {
+        session_by_id.entry(session.id.as_str()).or_insert(session);
+    }
+    let head_chain = head_continuation_chain(
+        page.current_session_id.as_ref().map(|id| id.as_str()),
+        session_by_id.values().copied(),
+    );
+    let head_session = page.current_session();
     let actions_of = |idx: usize, is_latest: bool| {
         let (turn, removed) = (chrono_turns[idx].1, removed[idx]);
-        let page = &args.chat.page;
-        let mut sessions = page.sessions.as_slice().iter();
-        let session = sessions.find(|session| session.id == turn.session_id)?;
-        let in_current_session = page.current_session_id.as_ref() == Some(&turn.session_id);
+        let in_current_session = head_chain.contains(turn.session_id.as_str());
+        let session = if in_current_session {
+            head_session.or_else(|| session_by_id.get(turn.session_id.as_str()).copied())
+        } else {
+            session_by_id.get(turn.session_id.as_str()).copied()
+        }?;
         let turn_is_latest = if in_current_session {
             is_latest && !pane_ref.earlier_turns.has_newer_unloaded()
         } else {
@@ -153,6 +170,7 @@ pub(super) fn render_chronological_turn_rows(
             turn_in_current_session: in_current_session,
             turn_has_file_changes: removed.has_file_changes,
             turn_has_command_changes: removed.has_command_changes,
+            turn_has_file_checkpoint: turn.has_file_checkpoint,
             turns_removed: removed.turns,
             session_is_hot: session.residency == Residency::Hot,
             session_can_resume: session.next_runtime_epoch.is_some()

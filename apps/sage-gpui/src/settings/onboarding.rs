@@ -1,6 +1,9 @@
 mod harnesses;
+mod import;
 mod launch;
 mod welcome;
+
+use std::rc::Rc;
 
 use gpui::{
     AppContext as _, Context, Div, Entity, FocusHandle, InteractiveElement as _, IntoElement,
@@ -12,8 +15,9 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
-use sage_workbench_store::UiAppearance;
+use sage_workbench_store::{HarnessOverride, UiAppearance};
 
+use super::add_harness_modal::{AddHarnessModal, AddHarnessTab, CloseModalCallback};
 use super::nav::SettingsSection;
 use super::rows::row_title;
 use super::ui::{action_button, card_surface};
@@ -24,15 +28,17 @@ use crate::theme::{SagePalette, sage_icon, ui_px};
 use crate::ui::{first_click, outlined_button};
 
 #[derive(Clone, Copy, PartialEq, PartialOrd)]
-enum Step {
+pub(super) enum Step {
     Welcome,
     Harnesses,
+    Import,
     Launch,
 }
 
-const STEPS: [(Step, &str); 3] = [
+const STEPS: [(Step, &str); 4] = [
     (Step::Welcome, "Welcome"),
     (Step::Harnesses, "Harnesses"),
+    (Step::Import, "Import"),
     (Step::Launch, "Launch"),
 ];
 
@@ -42,6 +48,8 @@ pub(crate) struct OnboardingView {
     step: Step,
     device_input: Entity<InputState>,
     ui_appearance: UiAppearance,
+    harness_overrides: Vec<HarnessOverride>,
+    add_harness_modal: Option<Entity<AddHarnessModal>>,
     theme_grid_cols: u16,
     voice_probe: Option<VoiceRuntimeStatus>,
     last_voice_status_rev: u64,
@@ -79,6 +87,8 @@ impl OnboardingView {
             step: Step::Welcome,
             device_input,
             ui_appearance: UiAppearance::default(),
+            harness_overrides: Vec::new(),
+            add_harness_modal: None,
             theme_grid_cols: 3,
             voice_probe: None,
             last_voice_status_rev,
@@ -93,19 +103,52 @@ impl OnboardingView {
         self.step = Step::Welcome;
         self.voice_probe = None;
         self.voice_task = None;
+        self.add_harness_modal = None;
         let state = self.state.read(cx);
         self.ui_appearance = state.runtime.settings().ui_appearance().unwrap_or_default();
+        self.harness_overrides = state.runtime.harness_overrides();
         let name = state.local_device_name().to_owned();
         self.device_input
             .update(cx, |input, cx| input.set_value(name, window, cx));
         cx.notify();
     }
 
-    fn set_step(&mut self, step: Step, cx: &mut Context<Self>) {
+    pub(super) fn set_step(&mut self, step: Step, cx: &mut Context<Self>) {
         self.step = step;
-        if step == Step::Launch && self.voice_probe.is_none() {
+        if step == Step::Import {
+            self.state
+                .update(cx, |state, cx| state.ensure_import_scan_loaded(cx));
+        } else if step == Step::Launch && self.voice_probe.is_none() {
             self.probe_voice(cx);
         }
+        cx.notify();
+    }
+
+    pub(super) fn open_add_harness_modal(
+        &mut self,
+        tab: AddHarnessTab,
+        initial_harness_id: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let weak = cx.weak_entity();
+        let on_close: CloseModalCallback = Rc::new(move |_, cx| {
+            let _ = weak.update(cx, |this, cx| {
+                this.add_harness_modal = None;
+                this.harness_overrides = this.state.read(cx).runtime.harness_overrides();
+                cx.notify();
+            });
+        });
+        self.add_harness_modal = Some(cx.new(|cx| {
+            AddHarnessModal::new(
+                self.state.clone(),
+                tab,
+                initial_harness_id,
+                on_close,
+                window,
+                cx,
+            )
+        }));
         cx.notify();
     }
 
@@ -147,6 +190,7 @@ impl OnboardingView {
         };
         h_flex()
             .id(("onboard-step", number))
+            .debug_selector(move || format!("onboard-step-{number}"))
             .h(px(26.0))
             .px(px(9.0))
             .gap(px(6.0))
@@ -280,6 +324,7 @@ impl Render for OnboardingView {
         let step = match self.step {
             Step::Welcome => self.render_welcome(palette, cx),
             Step::Harnesses => self.render_harnesses(palette, cx),
+            Step::Import => self.render_import(palette, cx),
             Step::Launch => self.render_launch(palette, cx),
         };
         v_flex()
@@ -306,6 +351,7 @@ impl Render for OnboardingView {
                 ),
             )
             .child(self.render_footer(palette, cx))
+            .children(self.add_harness_modal.clone())
             .focus_trap("onboarding-focus", &self.focus)
     }
 }

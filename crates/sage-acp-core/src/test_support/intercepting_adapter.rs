@@ -134,6 +134,12 @@ impl<A: HarnessAdapter> HarnessAdapter for InterceptingAdapter<A> {
     fn take_native_rpc_reply(&mut self) -> Option<NativeRpcReply> {
         self.inner.take_native_rpc_reply()
     }
+    fn turn_id_is_native_target(&self) -> bool {
+        self.inner.turn_id_is_native_target()
+    }
+    fn take_turn_native_target(&mut self) -> Option<sage_acp_protocol::intent::ExternalId> {
+        self.inner.take_turn_native_target()
+    }
     fn usage(&self) -> Option<std::sync::Arc<sage_acp_protocol::usage::UsageCell>> {
         self.inner.usage()
     }

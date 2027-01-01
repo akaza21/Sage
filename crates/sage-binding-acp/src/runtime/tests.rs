@@ -100,6 +100,7 @@ fn initialize_advertises_what_sage_implements_and_reads_the_agent() {
         json!({
             "fs": {"readTextFile": false, "writeTextFile": true},
             "auth": {"terminal": true},
+            "session": {"cursors": {}},
             "terminal": false,
             "elicitation": {"form": {}, "url": {}}
         })

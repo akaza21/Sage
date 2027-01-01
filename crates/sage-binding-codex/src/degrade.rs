@@ -233,11 +233,13 @@ mod tests {
                 snapshot.active_turn_steer,
                 snapshot.child_transcript_read,
                 snapshot.rewind.fork_at,
+                snapshot.rewind.effects.conversation,
                 snapshot.native_session_import,
                 models,
             ] {
                 assert_eq!(optional, proven, "{build:?}: {snapshot:?}");
             }
+            assert!(!snapshot.rewind.on_resume && !snapshot.rewind.fork_rebind);
             assert!(!snapshot.close_session && !snapshot.load_session);
         }
     }

@@ -3,6 +3,10 @@
 
 use sage_db::provider_usage::ProviderUsageSummary;
 use sage_domain::harness::{HarnessCharacterisation, HarnessDefinition, HarnessUnavailableReason};
+use sage_workbench_store::HarnessOverride;
+
+pub const CURATED_INSTALL_ORDER: [&str; 5] =
+    ["claude-code", "codex", "antigravity", "pi", "opencode"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HarnessAuthDisplay {
@@ -36,11 +40,8 @@ impl HarnessSummaryCounts {
             };
             parts.push(format!("{} {verb} setup or sign-in", self.needs_attention));
         }
-        if self.not_installed > 0 {
-            parts.push(format!("{} not installed", self.not_installed));
-        }
         if parts.is_empty() {
-            "No agents found yet".to_owned()
+            "No agents installed yet".to_owned()
         } else {
             parts.join(" · ")
         }
@@ -241,6 +242,118 @@ pub fn visible_harnesses_grouped(
         }
     }
     (ready, needs_attention, not_installed, not_supported)
+}
+
+fn has_saved_override(harness_id: &str, overrides: &[HarnessOverride]) -> bool {
+    overrides.iter().any(|ov| {
+        ov.harness_id == harness_id && (ov.binary_path.is_some() || ov.config_dir.is_some())
+    })
+}
+
+fn is_supported_curated_spec(harness: &HarnessDefinition) -> bool {
+    harness.unavailable_reason != Some(HarnessUnavailableReason::ObservationOnly)
+        && sage_acp_core::known_harness_spec(&harness.id)
+            .is_some_and(|spec| spec.binding_id.is_some())
+}
+
+fn curated_order_key(harness: &HarnessDefinition) -> (usize, String) {
+    let rank = CURATED_INSTALL_ORDER
+        .iter()
+        .position(|id| *id == harness.id)
+        .unwrap_or(CURATED_INSTALL_ORDER.len());
+    (rank, harness.name.to_ascii_lowercase())
+}
+
+/// True only when a harness is installed/detected, needs sign-in/setup, is a custom ACP agent,
+/// or has a user-saved override — strictly hiding uninstalled and `ObservationOnly` noise.
+pub fn is_discovered_or_configured(
+    harness: &HarnessDefinition,
+    overrides: &[HarnessOverride],
+) -> bool {
+    if !is_harness_visible_in_settings(harness) {
+        return false;
+    }
+    if harness.source == "custom" {
+        return true;
+    }
+    match classify_harness_readiness(harness) {
+        HarnessCardState::Ready
+        | HarnessCardState::Detecting
+        | HarnessCardState::NeedsSignIn
+        | HarnessCardState::NeedsSetup => true,
+        HarnessCardState::NotInstalled => {
+            harness.unavailable_reason != Some(HarnessUnavailableReason::ObservationOnly)
+                && has_saved_override(&harness.id, overrides)
+        }
+        HarnessCardState::NotSupported => false,
+    }
+}
+
+/// Groups strictly discovered or user-configured harnesses into `(installed_or_detecting, needs_attention)`.
+pub fn discovered_harnesses_grouped<'a>(
+    harnesses: &'a [HarnessDefinition],
+    overrides: &[HarnessOverride],
+) -> (Vec<&'a HarnessDefinition>, Vec<&'a HarnessDefinition>) {
+    let mut ready = Vec::new();
+    let mut needs_attention = Vec::new();
+    let mut discovered: Vec<_> = harnesses
+        .iter()
+        .filter(|h| is_discovered_or_configured(h, overrides))
+        .collect();
+    discovered.sort_by_cached_key(|h| curated_order_key(h));
+    for harness in discovered {
+        match classify_harness_readiness(harness) {
+            HarnessCardState::Ready | HarnessCardState::Detecting => ready.push(harness),
+            HarnessCardState::NeedsSignIn
+            | HarnessCardState::NeedsSetup
+            | HarnessCardState::NotInstalled => needs_attention.push(harness),
+            HarnessCardState::NotSupported => {}
+        }
+    }
+    (ready, needs_attention)
+}
+
+/// Curated, supported harnesses currently in `NotInstalled` state, ordered for the installer UI.
+/// Never includes `ObservationOnly` harnesses (Cursor Agent, Gemini CLI, Oh My Pi).
+pub fn installable_missing_harnesses(harnesses: &[HarnessDefinition]) -> Vec<&HarnessDefinition> {
+    let mut missing: Vec<_> = harnesses
+        .iter()
+        .filter(|h| {
+            is_harness_visible_in_settings(h)
+                && classify_harness_readiness(h) == HarnessCardState::NotInstalled
+                && is_supported_curated_spec(h)
+                && sage_acp_core::known_harness_spec(&h.id)
+                    .is_some_and(|spec| spec.install_command.is_some())
+        })
+        .collect();
+    missing.sort_by_cached_key(|h| curated_order_key(h));
+    missing
+}
+
+/// Curated, supported harnesses eligible for the `Locate binary…` picker in `AddHarnessModal`.
+pub fn locatable_curated_harnesses(harnesses: &[HarnessDefinition]) -> Vec<&HarnessDefinition> {
+    let mut list: Vec<_> = harnesses
+        .iter()
+        .filter(|h| {
+            is_harness_visible_in_settings(h)
+                && h.source != "custom"
+                && is_supported_curated_spec(h)
+        })
+        .collect();
+    list.sort_by_cached_key(|h| curated_order_key(h));
+    list
+}
+
+/// True only when zero harnesses are discovered/configured (and none are currently detecting)
+/// and at least one curated installer is available.
+pub fn should_auto_expand_installer(
+    harnesses: &[HarnessDefinition],
+    overrides: &[HarnessOverride],
+) -> bool {
+    !harnesses
+        .iter()
+        .any(|h| is_discovered_or_configured(h, overrides))
+        && !installable_missing_harnesses(harnesses).is_empty()
 }
 
 pub fn card_status_summary(harness: &HarnessDefinition, state: HarnessCardState) -> String {

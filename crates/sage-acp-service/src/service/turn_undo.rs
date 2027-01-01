@@ -81,6 +81,44 @@ impl AcpService {
 
         let undo = if let Rewind::Conversation { files } = mode {
             let rewind = self.session_rewind(owner)?;
+            if rewind.fork_rebind {
+                if !rewind.effects.conversation
+                    || (files && !file_rewind::offers_file_rewind(rewind))
+                {
+                    return Err(SessionControlError::Unavailable);
+                }
+                let (fork_cmd, summary) =
+                    self.prepare_fork_rebind_rewind(owner, turn_id, &mut |control| {
+                        self.session_control_reply(owner.clone(), control)
+                    })?;
+                drop(claim);
+                if let Err(refusal) = self
+                    .release_chat_runtime_until(
+                        &owner.project_id,
+                        &owner.chat_id,
+                        super::explicit_close_deadline(),
+                        || true,
+                    )
+                    .await
+                {
+                    tracing::warn!(
+                        ?refusal,
+                        "fork-rewound runtime was not parked before rebind"
+                    );
+                }
+                let recorded = sage_acp_store::record_fork_rewind(&self.database, &fork_cmd)
+                    .map_err(|_| SessionControlError::RecoveryRequired(None))?;
+                if let Some(projection_revision) = recorded.published {
+                    let _ = self.publisher.publish_committed(ProjectionChangedV1 {
+                        project_id: owner.project_id.clone(),
+                        chat_id: owner.chat_id.clone(),
+                        session_id: recorded.new_session_id,
+                        projection_revision,
+                        child_projection_epoch: 0,
+                    });
+                }
+                return Ok(summary);
+            }
             if rewind.targets == sage_acp_protocol::intent::RewindTargets::LatestTurn {
                 if !files {
                     mode = Rewind::Undo { keep_files: false };
@@ -102,10 +140,19 @@ impl AcpService {
                 .ok_or(SessionControlError::RecoveryRequired(None))?;
         let binding = sage_acp_protocol::intent::BindingId::new("bindingId", binding)
             .map_err(|_| SessionControlError::RecoveryRequired(None))?;
+        let native_cut_key = sage_acp_store::load_native_turn_id(
+            &self.database,
+            owner.project_id.as_str(),
+            owner.chat_id.as_str(),
+            turn_id.as_str(),
+        )
+        .ok()
+        .flatten();
         let resolve_cut = || {
+            let key = native_cut_key.as_deref().unwrap_or(turn_id.as_str());
             self.resolve_session_binding(&binding)
                 .map_err(|_| "The conversation transcript is unavailable.".to_owned())?
-                .undo_cut(&external, turn_id.as_str())
+                .undo_cut(&external, key)
                 .map_err(|error| error.to_string())
         };
         let (command, summary, restored) = self

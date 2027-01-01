@@ -113,12 +113,18 @@ impl LocalHostEngine {
             sage_acp_store::fork_lineage_for_child(self.database(), project_id, child_chat_id)
                 .map_err(invalid_request)?
                 .ok_or_else(|| invalid_request(NOT_REOPENED))?;
-        self.wake_session(
+        let wake_sid = sage_acp_store::resolve_fork_lineage_chat(
+            self.database(),
             project_id,
             &lineage.parent_chat_id,
-            &lineage.source_session_id,
+            &lineage.source_turn_id,
         )
-        .await?;
+        .ok()
+        .flatten()
+        .map(|(_, sid)| sid)
+        .unwrap_or_else(|| lineage.source_session_id.clone());
+        self.wake_session(project_id, &lineage.parent_chat_id, &wake_sid)
+            .await?;
         let source = sage_acp_store::fork_source(
             self.database(),
             project_id,
@@ -294,21 +300,70 @@ impl LocalHostEngine {
         let cid = SageChatId::parse(chat_id).map_err(invalid_request)?;
         let sid = SageAgentSessionId::parse(session_id).map_err(invalid_request)?;
         let tid = SageTurnId::parse(turn_id).map_err(invalid_request)?;
+        let _rewinding = self.hold_sends(chat_id);
         let page = self.fresh_page(&pid, &cid)?;
-        let summary = if restore_files || hot_epoch(&page, &sid).is_some() {
-            let owner = self.wake_session(&pid, &cid, &sid).await?;
+        let head_sid = page.current_session_id.clone().unwrap_or(sid);
+        let head_rewind = page
+            .session(&head_sid)
+            .map(|s| s.capabilities.rewind)
+            .unwrap_or_default();
+        let checkpoint_summary = if restore_files
+            && let Ok(Some(cp)) =
+                sage_acp_store::load_turn_checkpoint(self.database(), tid.as_str())
+            && let Ok(ws) = self
+                .workspace_for_root_raw(project_id, &cp.root_id)
+                .or_else(|_| self.primary_workspace(project_id))
+            && let Some(preview) = self
+                .inner
+                .acp
+                .restore_checkpoint_files(&pid, &cid, &tid, &ws)
+                .await
+                .map_err(control_err)?
+        {
+            Some(sage_acp_service::checkpoint_rewind::restored_files_summary(
+                &preview,
+            ))
+        } else {
+            None
+        };
+        let native_files = restore_files && checkpoint_summary.is_none();
+        let need_live = native_files
+            || hot_epoch(&page, &head_sid).is_some()
+            || (head_rewind.effects.conversation && !head_rewind.on_resume);
+        let conv = if need_live {
+            let owner = self.wake_session(&pid, &cid, &head_sid).await?;
             self.inner
                 .acp
-                .rewind_conversation(&owner, tid, restore_files)
+                .rewind_conversation(&owner, tid, native_files)
                 .await
         } else {
             self.inner
                 .acp
-                .rewind_conversation_cold(&pid, &cid, &sid, tid)
-        }
-        .map_err(control_err)?;
+                .rewind_conversation_cold(&pid, &cid, &head_sid, tid)
+        };
+        let conv_summary = match conv {
+            Ok(summary) => summary,
+            Err(_) if checkpoint_summary.is_some() => {
+                return Err(invalid_request(
+                    "Files were restored, but the conversation was not rewound.",
+                ));
+            }
+            Err(err) => return Err(control_err(err)),
+        };
+        let summary = checkpoint_summary.flatten().or(conv_summary);
         self.chat_changed(project_id, chat_id);
         let refreshed = self.load_chat_page(project_id, chat_id).ok();
+        if let Some(new_sid) = refreshed
+            .as_ref()
+            .and_then(|p| p.current_session_id.as_ref())
+            && new_sid != &head_sid
+        {
+            let _ = self.settings().carry_chat_access(
+                head_sid.as_str(),
+                new_sid.as_str(),
+                sage_core::time::now_millis(),
+            );
+        }
         Ok((summary.map(|s| s.as_str().to_owned()), refreshed))
     }
 
@@ -330,9 +385,15 @@ impl LocalHostEngine {
             .ok_or_else(|| sage_host_protocol::rpc::HostRpcError::NotFound {
                 message: "chat has no active session to rewind".into(),
             })?;
-        let access_mode = self.turn_access(&sid, target_turn_id).ok().flatten();
+        let turn_sid = page
+            .turns
+            .as_slice()
+            .iter()
+            .find(|t| t.id.as_str() == target_turn_id)
+            .map_or(sid.as_str(), |t| t.session_id.as_str());
+        let access_mode = self.turn_access(turn_sid, target_turn_id).ok().flatten();
         let pictures = message_id
-            .and_then(|mid| self.pictures_sent_with_message(&sid, mid).ok())
+            .and_then(|mid| self.pictures_sent_with_message(turn_sid, mid).ok())
             .unwrap_or_default()
             .into_iter()
             .map(|(mt, bytes)| sage_host_protocol::rpc::WireRewoundPicture {

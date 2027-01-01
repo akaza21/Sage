@@ -99,6 +99,7 @@ pub(super) fn classify_reusable_turns<'a>(
             || prev_turn.revision.get() as i64 != row.revision
             || prev_turn.updated_at != row.updated_at
             || prev_turn.access_mode.is_some()
+            || prev_turn.has_file_checkpoint != row.has_file_checkpoint
             || TurnState::stored(&row.state)? != prev_turn.state
         {
             continue;

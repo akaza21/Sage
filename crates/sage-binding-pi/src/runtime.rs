@@ -2,8 +2,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 use sage_acp_core::{
     AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterRuntimeError,
-    EgressResolution, EgressToken, Frame, HarnessAdapter, OrAdapterError, ResourceMapper,
-    request_payload_digest,
+    EgressResolution, EgressToken, Frame, HarnessAdapter, ResourceMapper, request_payload_digest,
 };
 use sage_acp_protocol::{
     contract::{RequiredText, RuntimeEpoch, SageAgentSessionId},
@@ -214,6 +213,14 @@ impl HarnessAdapter for PiRuntime {
         self.native_rpc_reply.take()
     }
 
+    fn turn_id_is_native_target(&self) -> bool {
+        false
+    }
+
+    fn take_turn_native_target(&mut self) -> Option<ExternalId> {
+        self.capture_turn_entry_id()
+    }
+
     fn usage(&self) -> Option<std::sync::Arc<sage_acp_protocol::usage::UsageCell>> {
         Some(std::sync::Arc::clone(&self.usage))
     }
@@ -283,21 +290,7 @@ impl HarnessAdapter for PiRuntime {
                 prompt,
                 client_message_id,
                 access_mode,
-            } => {
-                self.require_bridge_ready()?;
-                if self.external_session.is_none() || self.active_turn.is_some() {
-                    return Err(AdapterRuntimeError::Operation);
-                }
-                let external_id =
-                    ExternalId::new("piTurnId", client_message_id.as_str().to_owned())
-                        .or_operation()?;
-                let egress = self.begin_prompt(&prompt, external_id.as_str())?;
-                self.commands_discovered = false;
-                self.chrome.clear_offer();
-                self.active_turn = Some(TurnIntent::new(external_id, client_message_id));
-                self.begin_bridge_turn(access_mode);
-                Ok(egress)
-            }
+            } => self.command_prompt(prompt, client_message_id, access_mode),
             AdapterCommand::Cancel if self.active_turn.is_some() => {
                 if let Some(reply) = self.cancel_question_turn()? {
                     return Ok(reply);

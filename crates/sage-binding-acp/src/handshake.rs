@@ -42,6 +42,10 @@ impl StandardAcpHandshake {
         self.mcp.has_http_or_sse()
     }
 
+    pub(crate) fn mcp_servers_value(&self) -> Value {
+        json!(self.mcp.wire())
+    }
+
     pub fn initialize(&mut self) -> Result<Value, StandardAcpHandshakeError> {
         if self.stage != Stage::New {
             return Err(StandardAcpHandshakeError::Operation);
@@ -54,6 +58,9 @@ impl StandardAcpHandshake {
             },
             "auth": {
                 "terminal": true
+            },
+            "session": {
+                "cursors": {}
             }
         });
         if self.profile.elicitation {

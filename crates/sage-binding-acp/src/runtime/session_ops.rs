@@ -82,11 +82,33 @@ pub(super) fn negotiate_initialize_capabilities(
         .and_then(|caps| caps.get("additionalDirectories"))
         .is_some_and(Value::is_object);
 
+    let supports_fork = ceiling.fork_session
+        && session_caps
+            .and_then(|caps| caps.get("fork"))
+            .is_some_and(Value::is_object);
+    let rewind = if supports_fork {
+        sage_acp_protocol::intent::RewindCapability {
+            effects: sage_acp_protocol::intent::RewindEffects {
+                conversation: true,
+                files: false,
+                file_preview: false,
+            },
+            targets: sage_acp_protocol::intent::RewindTargets::AnyTurn,
+            fork_at: true,
+            on_resume: false,
+            runtime_checkpoint: false,
+            fork_latest: false,
+            fork_rebind: true,
+        }
+    } else {
+        sage_acp_protocol::intent::RewindCapability::default()
+    };
+
     let capabilities = CapabilitySnapshotV1 {
         resume_session,
         load_session,
         close_session,
-        rewind: sage_acp_protocol::intent::RewindCapability::latest_fork(false),
+        rewind,
         native_session_import,
         active_turn_steer: ceiling.active_turn_steer,
         child_transcript_read: ceiling.collaboration_event_projection,

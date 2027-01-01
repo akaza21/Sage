@@ -1,4 +1,4 @@
-use std::{sync::Arc, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 #[cfg(any(test, feature = "test-support"))]
 use super::{containment, test_support};
@@ -9,6 +9,8 @@ pub(crate) type CloneProgress = Arc<dyn Fn(&str) + Send + Sync>;
 #[derive(Clone)]
 pub struct GitProcessPolicy {
     pub(super) stdin: Option<Vec<u8>>,
+    pub(super) index_file: Option<PathBuf>,
+    pub(super) checkpoint_identity: bool,
     pub(super) command_timeout: Duration,
     pub(super) admission_timeout: Duration,
     pub(super) reap_timeout: Option<Duration>,
@@ -33,9 +35,25 @@ impl GitProcessPolicy {
         self
     }
 
+    pub(crate) fn with_index_file(mut self, path: PathBuf) -> Self {
+        self.index_file = Some(path);
+        self
+    }
+
+    pub(crate) fn checkpoint_mutation(command_timeout: Duration) -> Self {
+        Self {
+            checkpoint_identity: true,
+            visible_effect: false,
+            high_priority: false,
+            ..Self::mutation(command_timeout)
+        }
+    }
+
     pub fn mutation(command_timeout: Duration) -> Self {
         Self {
             stdin: None,
+            index_file: None,
+            checkpoint_identity: false,
             command_timeout,
             admission_timeout: budget::ADMISSION,
             reap_timeout: Some(budget::REAP),
