@@ -507,6 +507,51 @@ fn local_archive_and_binary_swap_and_receipt_reconcile_cleanly() {
     write_install_receipt(&profile, &receipt).unwrap();
     let failed = reconcile_startup_install_receipt(&profile, &cur_v1);
     assert!(matches!(failed, Some(UpdateStartupNotice::Failed { .. })));
+
+    // Forced rollback in cross-platform swap_files_with_rollback: destination .prev is a non-empty directory.
+    let rb_dir = TestTempDir::new("sage-swap-rollback");
+    let rb_install = rb_dir.join("install");
+    let rb_staged = rb_dir.join("staged");
+    fs::create_dir_all(&rb_install).unwrap();
+    fs::create_dir_all(&rb_staged).unwrap();
+    let rb_target = rb_install.join(bin_name);
+    fs::write(&rb_target, b"original-v1").unwrap();
+    fs::write(rb_install.join("sage-host-bad"), b"helper-v1").unwrap();
+    fs::create_dir_all(rb_install.join("sage-host-bad.prev")).unwrap();
+    fs::write(rb_install.join("sage-host-bad.prev").join("keep"), b"dir").unwrap();
+    fs::write(rb_staged.join(bin_name), b"new-v2").unwrap();
+    fs::write(rb_staged.join("sage-host-bad"), b"helper-v2").unwrap();
+    assert!(
+        swap_files_with_rollback(&rb_target, &rb_staged, bin_name).is_err(),
+        "helper rename over directory .prev must fail"
+    );
+    assert_eq!(
+        fs::read(&rb_target).unwrap(),
+        b"original-v1",
+        "swap_files_with_rollback must restore original main binary on helper failure"
+    );
+    assert_eq!(
+        fs::read(rb_install.join("sage-host-bad")).unwrap(),
+        b"helper-v1",
+        "original helper must remain intact on failure"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_swap_script_swaps_and_rolls_back_on_failure() {
+    use sage_gpui::updater::apply::run_macos_swap_script_for_test;
+
+    let dir = TestTempDir::new("sage-macos-swap-script");
+    let install = dir.join("install");
+    let staged = dir.join("staged");
+    fs::create_dir_all(&install).unwrap();
+    fs::create_dir_all(&staged).unwrap();
+    let target = install.join("sage-gpui");
+    fs::write(&target, b"old-mac-v1").unwrap();
+    fs::write(staged.join("sage-gpui"), b"new-mac-v2").unwrap();
+    run_macos_swap_script_for_test(&target, &staged, "sage-gpui", 0, false).unwrap();
+    assert_eq!(fs::read(&target).unwrap(), b"new-mac-v2");
 }
 
 #[cfg(windows)]

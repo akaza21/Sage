@@ -29,14 +29,22 @@ function Restore-All {
   for ($i = $swappedHelpers.Count - 1; $i -ge 0; $i--) {
     $pair = $swappedHelpers[$i]
     if (Test-Path -LiteralPath $pair.Tmp) { Remove-Item -LiteralPath $pair.Tmp -Force -ErrorAction SilentlyContinue }
-    if (Test-Path -LiteralPath $pair.Dst) { Remove-Item -LiteralPath $pair.Dst -Force -ErrorAction SilentlyContinue }
-    if ($pair.HadOrig -and (Test-Path -LiteralPath $pair.Prev)) {
+    if ($pair.Swapped -and (Test-Path -LiteralPath $pair.Dst)) { Remove-Item -LiteralPath $pair.Dst -Force -ErrorAction SilentlyContinue }
+    if ($pair.MovedOrig -and (Test-Path -LiteralPath $pair.Prev)) {
       Move-Item -LiteralPath $pair.Prev -Destination $pair.Dst -Force -ErrorAction SilentlyContinue
     }
   }
   if ($movedPrev -and (Test-Path -LiteralPath $prevMain)) {
-    if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue }
-    Move-Item -LiteralPath $prevMain -Destination $target -Force -ErrorAction SilentlyContinue
+    $restoreDeadline = (Get-Date).AddSeconds(3)
+    while ((Get-Date) -lt $restoreDeadline) {
+      try {
+        if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Force -ErrorAction Stop }
+        Move-Item -LiteralPath $prevMain -Destination $target -Force -ErrorAction Stop
+        break
+      } catch {
+        Start-Sleep -Milliseconds 150
+      }
+    }
   }
 }
 
@@ -62,24 +70,30 @@ try {
     $dstPrev = "$dst.prev"
     $dstTmp = Join-Path $targetDir ".$($_.Name).new.$PID"
     $hadOrig = Test-Path -LiteralPath $dst
+    $rec = [pscustomobject]@{ Dst = $dst; Prev = $dstPrev; Tmp = $dstTmp; MovedOrig = $false; Swapped = $false }
+    $swappedHelpers.Add($rec)
     Copy-Item -LiteralPath $_.FullName -Destination $dstTmp -Force
     if (Test-Path -LiteralPath $dstPrev) { Remove-Item -LiteralPath $dstPrev -Force -ErrorAction SilentlyContinue }
-    if ($hadOrig) { Move-Item -LiteralPath $dst -Destination $dstPrev -Force }
-    $swappedHelpers.Add([pscustomobject]@{ Dst = $dst; Prev = $dstPrev; Tmp = $dstTmp; HadOrig = $hadOrig })
+    if ($hadOrig) {
+      Move-Item -LiteralPath $dst -Destination $dstPrev -Force
+      $rec.MovedOrig = $true
+    }
     Move-Item -LiteralPath $dstTmp -Destination $dst -Force
+    $rec.Swapped = $true
   }
 } catch {
   Restore-All
 } finally {
   Remove-Item Env:SAGE_SWAP_* -ErrorAction SilentlyContinue
-  if (-not $noRelaunch -and (Test-Path -LiteralPath $target)) {
-    Start-Process -FilePath $target -ArgumentList $replaceArg -WorkingDirectory $targetDir | Out-Null
+  $launchExe = if (Test-Path -LiteralPath $target) { $target } elseif (Test-Path -LiteralPath $prevMain) { $prevMain } else { $null }
+  if (-not $noRelaunch -and $launchExe) {
+    Start-Process -FilePath $launchExe -ArgumentList $replaceArg -WorkingDirectory $targetDir | Out-Null
   }
 }
 "#;
 
-#[cfg(target_os = "linux")]
-pub(super) const LINUX_RELAUNCH_SCRIPT: &str = r#"
+#[cfg(unix)]
+pub(super) const UNIX_RELAUNCH_SCRIPT: &str = r#"
 i=0
 while [ "$i" -lt 600 ]; do
   if ! kill -0 "$SAGE_SWAP_PID" 2>/dev/null; then

@@ -14,25 +14,36 @@ use crate::loading::busy_button;
 use crate::theme::{SagePalette, ui_px};
 use crate::updater::{UpdateState, short_hash};
 
+fn upd_btn(
+    id: &'static str,
+    label: &'static str,
+    icon: IconName,
+    p: SagePalette,
+    f: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> AnyElement {
+    action_button(id, label, icon, false, p, f).into_any_element()
+}
+
 fn state_view(
     state: &UpdateState,
     p: SagePalette,
     cx: &mut Context<SettingsView>,
 ) -> (&'static str, Hsla, Option<(String, Hsla)>, Vec<AnyElement>) {
-    let btn = |id, label, icon, f| action_button(id, label, icon, false, p, f).into_any_element();
     let check = |label, cx: &mut Context<SettingsView>| {
-        btn(
+        upd_btn(
             "settings-updates-check",
             label,
             IconName::Search,
+            p,
             cx.listener(|t: &mut SettingsView, _, _, cx| t.check_for_app_updates(cx)),
         )
     };
     let cancel = |cx: &mut Context<SettingsView>| {
-        btn(
+        upd_btn(
             "settings-updates-cancel",
             "Cancel",
             IconName::Close,
+            p,
             cx.listener(|t: &mut SettingsView, _, _, cx| t.cancel_app_update(cx)),
         )
     };
@@ -69,10 +80,11 @@ fn state_view(
         ),
         UpdateState::Available(offer) => {
             let dl_offer = offer.clone();
-            let dl = btn(
+            let dl = upd_btn(
                 "settings-updates-download",
                 "Download update",
                 IconName::ArrowDown,
+                p,
                 cx.listener(move |t, _, _, cx| t.download_app_update(dl_offer.clone(), cx)),
             );
             let detail = format!(
@@ -101,10 +113,11 @@ fn state_view(
             vec![cancel(cx)],
         ),
         UpdateState::ReadyToInstall(staged) => {
-            let restart = btn(
+            let restart = upd_btn(
                 "settings-updates-restart",
                 "Restart to update",
                 IconName::ArrowUp,
+                p,
                 cx.listener(|t, _, w, cx| t.restart_to_apply_update(w, cx)),
             );
             let detail = format!(

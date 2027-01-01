@@ -392,7 +392,7 @@ fn read_exact_or_eof(reader: &mut impl io::Read, buf: &mut [u8]) -> Result<bool,
 }
 
 fn discard_exact(
-    reader: &mut impl io::Read,
+    reader: &mut (impl io::Read + ?Sized),
     mut rem: u64,
     cancel: &AtomicBool,
 ) -> Result<(), UpdateError> {

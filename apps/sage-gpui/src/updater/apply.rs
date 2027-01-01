@@ -60,8 +60,9 @@ pub fn swap_files_with_rollback(
         }
         let _ = fs::remove_file(&prev);
         let had_orig = dst.exists();
-        if had_orig {
-            fs::rename(dst, &prev)?;
+        if had_orig && let Err(err) = fs::rename(dst, &prev) {
+            let _ = fs::remove_file(&tmp);
+            return Err(err.into());
         }
         if let Err(err) = fs::rename(&tmp, dst) {
             let _ = fs::remove_file(&tmp);
@@ -180,6 +181,92 @@ fn build_windows_swap_cmd(
     cmd
 }
 
+pub fn relaunch_after_swap_error(target_exe: &Path, current_pid: u32) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+        const ERROR_ACCESS_DENIED: i32 = 5;
+        let _ = current_pid;
+        let build = || {
+            let mut cmd = Command::new(target_exe);
+            cmd.arg(REPLACE_RUNNING_ARG)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            cmd
+        };
+        if let Err(err) = build()
+            .creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB)
+            .spawn()
+            && err.raw_os_error() == Some(ERROR_ACCESS_DENIED)
+        {
+            let _ = build().creation_flags(CREATE_NEW_PROCESS_GROUP).spawn();
+        }
+    }
+    #[cfg(unix)]
+    {
+        let mut sh = Command::new("/bin/sh");
+        sh.args(["-c", super::scripts::UNIX_RELAUNCH_SCRIPT])
+            .env("SAGE_SWAP_PID", current_pid.to_string())
+            .env("SAGE_SWAP_TARGET_EXE", target_exe)
+            .env("SAGE_SWAP_REPLACE_ARG", REPLACE_RUNNING_ARG)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        detach_unix_command(&mut sh);
+        if sh.spawn().is_err() {
+            let mut direct = Command::new(target_exe);
+            direct
+                .arg(REPLACE_RUNNING_ARG)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            detach_unix_command(&mut direct);
+            let _ = direct.spawn();
+        }
+    }
+}
+
+#[cfg(windows)]
+fn spawn_windows_swap_child(
+    target_exe: &Path,
+    staged_dir: &Path,
+    binary_name: &str,
+    current_pid: u32,
+    relaunch: bool,
+    retry_secs: Option<u32>,
+) -> Result<std::process::Child, UpdateError> {
+    use std::os::windows::process::CommandExt as _;
+    // Omit DETACHED_PROCESS: Windows PowerShell 5.1 exits 0 without running -Command when detached from a console.
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+    const ERROR_ACCESS_DENIED: i32 = 5;
+
+    let build = || {
+        build_windows_swap_cmd(
+            target_exe,
+            staged_dir,
+            binary_name,
+            current_pid,
+            relaunch,
+            retry_secs,
+        )
+    };
+    match build()
+        .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB)
+        .spawn()
+    {
+        Ok(child) => Ok(child),
+        Err(err) if err.raw_os_error() == Some(ERROR_ACCESS_DENIED) => Ok(build()
+            .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
+            .spawn()?),
+        Err(err) => Err(err.into()),
+    }
+}
+
 #[cfg(windows)]
 fn spawn_windows_swapper(
     target_exe: &Path,
@@ -187,46 +274,20 @@ fn spawn_windows_swapper(
     current_pid: u32,
     relaunch: bool,
 ) -> Result<(), UpdateError> {
-    use std::os::windows::process::CommandExt as _;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    const DETACHED_PROCESS: u32 = 0x0000_0008;
-    const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
-    const ERROR_ACCESS_DENIED: i32 = 5;
-
     let binary_name = staged
         .staged_binary
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("sage-gpui.exe");
-    let mut cmd = build_windows_swap_cmd(
+    let _child = spawn_windows_swap_child(
         target_exe,
         &staged.staged_dir,
         binary_name,
         current_pid,
         relaunch,
         None,
-    );
-    match cmd
-        .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB)
-        .spawn()
-    {
-        Ok(_) => Ok(()),
-        Err(err) if err.raw_os_error() == Some(ERROR_ACCESS_DENIED) => {
-            let mut fallback = build_windows_swap_cmd(
-                target_exe,
-                &staged.staged_dir,
-                binary_name,
-                current_pid,
-                relaunch,
-                None,
-            );
-            fallback
-                .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
-                .spawn()?;
-            Ok(())
-        }
-        Err(err) => Err(err.into()),
-    }
+    )?;
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -238,15 +299,15 @@ pub fn run_windows_swap_script_for_test(
     relaunch: bool,
     retry_secs: u32,
 ) -> Result<(), UpdateError> {
-    let mut cmd = build_windows_swap_cmd(
+    let mut child = spawn_windows_swap_child(
         target_exe,
         staged_dir,
         binary_name,
         wait_pid,
         relaunch,
         Some(retry_secs),
-    );
-    let status = cmd.status()?;
+    )?;
+    let status = child.wait()?;
     if status.success() {
         Ok(())
     } else {
@@ -281,7 +342,7 @@ fn apply_and_spawn_linux(
         .unwrap_or("sage-gpui");
     let swapped = swap_files_with_rollback(target_exe, &staged.staged_dir, binary_name)?;
     let mut cmd = Command::new("/bin/sh");
-    cmd.args(["-c", super::scripts::LINUX_RELAUNCH_SCRIPT])
+    cmd.args(["-c", super::scripts::UNIX_RELAUNCH_SCRIPT])
         .env("SAGE_SWAP_PID", current_pid.to_string())
         .env("SAGE_SWAP_TARGET_EXE", target_exe)
         .env("SAGE_SWAP_REPLACE_ARG", REPLACE_RUNNING_ARG)
@@ -297,43 +358,13 @@ fn apply_and_spawn_linux(
 }
 
 #[cfg(target_os = "macos")]
-fn spawn_macos_swapper(
-    target_exe: &Path,
-    staged: &StagedUpdate,
-    current_pid: u32,
-    relaunch: bool,
-) -> Result<(), UpdateError> {
-    let binary_name = staged
-        .staged_binary
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("sage-gpui");
-    let mut cmd = Command::new("/bin/sh");
-    cmd.args(["-c", super::scripts::MACOS_SWAP_SCRIPT])
-        .env("SAGE_SWAP_PID", current_pid.to_string())
-        .env("SAGE_SWAP_TARGET_EXE", target_exe)
-        .env("SAGE_SWAP_STAGED_DIR", &staged.staged_dir)
-        .env("SAGE_SWAP_BIN_NAME", binary_name)
-        .env("SAGE_SWAP_REPLACE_ARG", REPLACE_RUNNING_ARG)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    if !relaunch {
-        cmd.env("SAGE_SWAP_NO_RELAUNCH", "1");
-    }
-    detach_unix_command(&mut cmd);
-    cmd.spawn()?;
-    Ok(())
-}
-
-#[cfg(target_os = "macos")]
-pub fn run_macos_swap_script_for_test(
+fn build_macos_swap_cmd(
     target_exe: &Path,
     staged_dir: &Path,
     binary_name: &str,
     wait_pid: u32,
     relaunch: bool,
-) -> Result<(), UpdateError> {
+) -> Command {
     let mut cmd = Command::new("/bin/sh");
     cmd.args(["-c", super::scripts::MACOS_SWAP_SCRIPT])
         .env("SAGE_SWAP_PID", wait_pid.to_string())
@@ -347,7 +378,43 @@ pub fn run_macos_swap_script_for_test(
     if !relaunch {
         cmd.env("SAGE_SWAP_NO_RELAUNCH", "1");
     }
-    let status = cmd.status()?;
+    cmd
+}
+
+#[cfg(target_os = "macos")]
+fn spawn_macos_swapper(
+    target_exe: &Path,
+    staged: &StagedUpdate,
+    current_pid: u32,
+    relaunch: bool,
+) -> Result<(), UpdateError> {
+    let binary_name = staged
+        .staged_binary
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("sage-gpui");
+    let mut cmd = build_macos_swap_cmd(
+        target_exe,
+        &staged.staged_dir,
+        binary_name,
+        current_pid,
+        relaunch,
+    );
+    detach_unix_command(&mut cmd);
+    cmd.spawn()?;
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+pub fn run_macos_swap_script_for_test(
+    target_exe: &Path,
+    staged_dir: &Path,
+    binary_name: &str,
+    wait_pid: u32,
+    relaunch: bool,
+) -> Result<(), UpdateError> {
+    let status =
+        build_macos_swap_cmd(target_exe, staged_dir, binary_name, wait_pid, relaunch).status()?;
     if status.success() {
         Ok(())
     } else {

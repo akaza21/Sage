@@ -150,6 +150,7 @@ pub fn finish_pending_update_swap(profile_dir: &std::path::Path, staged: StagedU
         tracing::error!("cannot determine current executable for update swap");
         return;
     };
+    let pid = std::process::id();
     let receipt = InstallReceipt {
         from_version: env!("CARGO_PKG_VERSION").to_owned(),
         target_version: staged.version.clone(),
@@ -160,15 +161,15 @@ pub fn finish_pending_update_swap(profile_dir: &std::path::Path, staged: StagedU
     };
     if let Err(err) = crate::updater::staging::write_install_receipt(profile_dir, &receipt) {
         tracing::error!("failed writing update install receipt: {err}");
+        crate::updater::apply::relaunch_after_swap_error(&target_exe, pid);
         return;
     }
-    if let Err(err) = crate::updater::apply::spawn_detached_update_swapper(
-        &target_exe,
-        &staged,
-        std::process::id(),
-    ) {
+    if let Err(err) =
+        crate::updater::apply::spawn_detached_update_swapper(&target_exe, &staged, pid)
+    {
         tracing::error!("failed launching detached update swapper: {err}");
-        let _ = std::fs::remove_file(profile_dir.join(crate::updater::INSTALL_RECEIPT_FILE));
+        // Keep the install receipt so the relaunched process reconciles the failed update into a toast.
+        crate::updater::apply::relaunch_after_swap_error(&target_exe, pid);
     }
 }
 
