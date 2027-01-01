@@ -1,32 +1,14 @@
 //! Cross-OS atomic swap-and-relaunch helper (Windows PID-wait PowerShell swapper,
 //! Linux atomic rename + detached PID-wait relaunch, macOS PID-wait /bin/sh swapper).
 
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::shell::single_instance::REPLACE_RUNNING_ARG;
 
+pub use super::scripts::{current_exe_for_update, ensure_install_dir_writable};
 use super::{StagedUpdate, UpdateError};
-
-pub fn ensure_install_dir_writable(target_exe: &Path) -> Result<(), UpdateError> {
-    let parent = target_exe.parent().ok_or_else(|| {
-        UpdateError::ReadOnlyInstall("Cannot determine Sage install directory.".to_owned())
-    })?;
-    let probe = parent.join(format!(".sage-update-probe-{}", std::process::id()));
-    let created = OpenOptions::new().write(true).create_new(true).open(&probe);
-    match created {
-        Ok(file) => {
-            drop(file);
-            let _ = fs::remove_file(&probe);
-            Ok(())
-        }
-        Err(err) => Err(UpdateError::ReadOnlyInstall(format!(
-            "Sage's install directory ({}) is not writable ({err}). Install the update manually or move Sage to a writable folder.",
-            parent.display()
-        ))),
-    }
-}
 
 pub fn swap_files_with_rollback(
     target_exe: &Path,
@@ -161,14 +143,15 @@ fn build_windows_swap_cmd(
         "Bypass",
         "-WindowStyle",
         "Hidden",
-        "-Command",
-        super::scripts::WINDOWS_SWAP_SCRIPT,
+        "-EncodedCommand",
+        &super::scripts::encode_windows_swap_script(),
     ])
     .env("SAGE_SWAP_PID", current_pid.to_string())
     .env("SAGE_SWAP_TARGET_EXE", target_exe)
     .env("SAGE_SWAP_STAGED_DIR", staged_dir)
     .env("SAGE_SWAP_BIN_NAME", binary_name)
     .env("SAGE_SWAP_REPLACE_ARG", REPLACE_RUNNING_ARG)
+    .env_remove("PSModulePath")
     .stdin(Stdio::null())
     .stdout(Stdio::null())
     .stderr(Stdio::null());

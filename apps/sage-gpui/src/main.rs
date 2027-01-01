@@ -173,7 +173,7 @@ fn main() {
                     .ok()
                     .flatten();
                     if let Some(notice) = notice {
-                        let _ = cx.update(|cx| {
+                        cx.update(|cx| {
                             if let Some(ent) = rec_state.upgrade() {
                                 ent.update(cx, |s, cx| match notice {
                                     sage_gpui::updater::UpdateStartupNotice::Succeeded {

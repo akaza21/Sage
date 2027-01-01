@@ -1,4 +1,50 @@
-//! Embedded cross-OS detached swap scripts (all paths passed via env vars, zero interpolation).
+//! Embedded cross-OS detached swap scripts and install-path helpers
+//! (all paths passed via env vars, zero shell interpolation).
+
+use std::fs::{self, OpenOptions};
+use std::path::{Path, PathBuf};
+
+use super::UpdateError;
+
+pub fn current_exe_for_update() -> Result<PathBuf, UpdateError> {
+    let exe = std::env::current_exe()?;
+    #[cfg(target_os = "linux")]
+    if !exe.exists()
+        && let Some(clean) = exe.to_str().and_then(|s| s.strip_suffix(" (deleted)"))
+    {
+        return Ok(PathBuf::from(clean));
+    }
+    Ok(exe)
+}
+
+pub fn ensure_install_dir_writable(target_exe: &Path) -> Result<(), UpdateError> {
+    let parent = target_exe.parent().ok_or_else(|| {
+        UpdateError::ReadOnlyInstall("Cannot determine Sage install directory.".to_owned())
+    })?;
+    let probe = parent.join(format!(".sage-update-probe-{}", std::process::id()));
+    let created = OpenOptions::new().write(true).create_new(true).open(&probe);
+    match created {
+        Ok(file) => {
+            drop(file);
+            let _ = fs::remove_file(&probe);
+            Ok(())
+        }
+        Err(err) => Err(UpdateError::ReadOnlyInstall(format!(
+            "Sage's install directory ({}) is not writable ({err}). Install the update manually or move Sage to a writable folder.",
+            parent.display()
+        ))),
+    }
+}
+
+#[cfg(windows)]
+pub(super) fn encode_windows_swap_script() -> String {
+    use base64::Engine as _;
+    let utf16le: Vec<u8> = WINDOWS_SWAP_SCRIPT
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    base64::engine::general_purpose::STANDARD.encode(utf16le)
+}
 
 #[cfg(windows)]
 pub(super) const WINDOWS_SWAP_SCRIPT: &str = r#"
@@ -85,9 +131,11 @@ try {
   Restore-All
 } finally {
   Remove-Item Env:SAGE_SWAP_* -ErrorAction SilentlyContinue
-  $launchExe = if (Test-Path -LiteralPath $target) { $target } elseif (Test-Path -LiteralPath $prevMain) { $prevMain } else { $null }
-  if (-not $noRelaunch -and $launchExe) {
-    Start-Process -FilePath $launchExe -ArgumentList $replaceArg -WorkingDirectory $targetDir | Out-Null
+  if (-not (Test-Path -LiteralPath $target) -and (Test-Path -LiteralPath $prevMain)) {
+    Copy-Item -LiteralPath $prevMain -Destination $target -Force -ErrorAction SilentlyContinue
+  }
+  if (-not $noRelaunch -and (Test-Path -LiteralPath $target)) {
+    Start-Process -FilePath $target -ArgumentList $replaceArg -WorkingDirectory $targetDir | Out-Null
   }
 }
 "#;

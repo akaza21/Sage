@@ -226,7 +226,7 @@ fn remote_feed_handles_404_redirect_rejection_sha256_tampering_and_staging_isola
     })
     .to_string();
     let sums_body = format!("{zip_sha}  sage-gpui-windows-x86_64.zip\n");
-    let routes = vec![
+    let routes = [
         (
             "/latest".to_owned(),
             (200u16, None, release_json.into_bytes()),
@@ -552,6 +552,20 @@ fn macos_swap_script_swaps_and_rolls_back_on_failure() {
     fs::write(staged.join("sage-gpui"), b"new-mac-v2").unwrap();
     run_macos_swap_script_for_test(&target, &staged, "sage-gpui", 0, false).unwrap();
     assert_eq!(fs::read(&target).unwrap(), b"new-mac-v2");
+
+    // Forced rollback: helper .prev is a non-empty directory so mv fails and main binary restores.
+    fs::write(&target, b"stable-mac-v2").unwrap();
+    fs::write(install.join("sage-host-bad"), b"helper-v2").unwrap();
+    fs::create_dir_all(install.join("sage-host-bad.prev")).unwrap();
+    fs::write(install.join("sage-host-bad.prev").join("keep"), b"dir").unwrap();
+    fs::write(staged.join("sage-gpui"), b"broken-mac-v3").unwrap();
+    fs::write(staged.join("sage-host-bad"), b"helper-v3").unwrap();
+    run_macos_swap_script_for_test(&target, &staged, "sage-gpui", 0, false).unwrap();
+    assert_eq!(fs::read(&target).unwrap(), b"stable-mac-v2");
+    assert_eq!(
+        fs::read(install.join("sage-host-bad")).unwrap(),
+        b"helper-v2"
+    );
 }
 
 #[cfg(windows)]

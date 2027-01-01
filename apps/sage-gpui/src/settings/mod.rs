@@ -192,7 +192,7 @@ pub struct SettingsView {
     pub(super) passwords_import_task: Option<Task<()>>,
     pub(super) passwords_op_task: Option<Task<()>>,
     pub(super) remote_hosts: remote_hosts::RemoteHostsSettingsState,
-    pub(super) updates: updates::AppUpdatesState,
+    pub(in crate::settings) updates: updates::AppUpdatesState,
     _subscriptions: Vec<Subscription>,
 }
 

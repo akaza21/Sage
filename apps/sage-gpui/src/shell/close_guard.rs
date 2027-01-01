@@ -146,7 +146,7 @@ pub fn take_pending_update_apply(cx: &mut App) -> Option<StagedUpdate> {
 }
 
 pub fn finish_pending_update_swap(profile_dir: &std::path::Path, staged: StagedUpdate) {
-    let Ok(target_exe) = std::env::current_exe() else {
+    let Ok(target_exe) = crate::updater::apply::current_exe_for_update() else {
         tracing::error!("cannot determine current executable for update swap");
         return;
     };
@@ -179,7 +179,7 @@ pub fn request_quit_for_update(
     window: &mut Window,
     cx: &mut App,
 ) -> Result<UpdateQuitOutcome, UpdateError> {
-    let target_exe = std::env::current_exe()?;
+    let target_exe = crate::updater::apply::current_exe_for_update()?;
     crate::updater::apply::ensure_install_dir_writable(&target_exe)?;
     cx.set_global(PendingUpdateApply(Some(staged)));
     match close(state, true, true, true, window, cx) {
