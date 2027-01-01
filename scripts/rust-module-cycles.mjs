@@ -4,6 +4,8 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
+import { changedFiles } from "./touched-crates.mjs";
+
 const BASELINE_FILE = "scripts/rust-module-cycles-baseline.json";
 
 const LIB_TARGET_KINDS = new Set([
@@ -142,7 +144,45 @@ export function compareCycleBaseline(currentPairs, baselinePairs) {
   return { added, resolved };
 }
 
-export function discoverWorkspaceLibCrates(metadata) {
+const FULL_SCAN_FILES = new Set([
+  "Cargo.toml",
+  "Cargo.lock",
+  "rust-toolchain.toml",
+  "scripts/rust-module-cycles.mjs",
+  BASELINE_FILE,
+]);
+
+function normalizeRelative(filePath) {
+  return filePath.replaceAll("\\", "/").replace(/^\.\//u, "").replace(/\/+$/u, "");
+}
+
+function isFullScanTrigger(relativePath) {
+  return FULL_SCAN_FILES.has(relativePath) || /(?:^|\/)Cargo\.toml$/u.test(relativePath);
+}
+
+export function parseChangedSince(argv, env = process.env) {
+  const requireTool = argv.includes("--require-tool");
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg.startsWith("--changed-since=")) {
+      const value = arg.slice("--changed-since=".length).trim();
+      if (!value) throw new Error("--changed-since requires a git ref");
+      return value;
+    }
+    if (arg === "--changed-since") {
+      const next = argv[i + 1]?.trim();
+      if (!next || next.startsWith("--")) {
+        throw new Error("--changed-since requires a git ref");
+      }
+      return next;
+    }
+  }
+  if (requireTool) return undefined;
+  const fromEnv = env.SAGE_CYCLES_CHANGED_BASE?.trim();
+  return fromEnv ? fromEnv : undefined;
+}
+
+export function discoverWorkspaceLibCratesWithPaths(metadata, rootDir) {
   const memberIds = new Set(metadata.workspace_members ?? []);
   return (metadata.packages ?? [])
     .filter(
@@ -152,8 +192,53 @@ export function discoverWorkspaceLibCrates(metadata) {
           (target.kind ?? []).some((kind) => LIB_TARGET_KINDS.has(kind)),
         ),
     )
-    .map((pkg) => pkg.name)
-    .sort();
+    .map((pkg) => ({
+      name: pkg.name,
+      dir: pkg.manifest_path
+        ? normalizeRelative(path.relative(rootDir, path.dirname(pkg.manifest_path)))
+        : "",
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export function discoverWorkspaceLibCrates(metadata) {
+  return discoverWorkspaceLibCratesWithPaths(metadata, ".").map((entry) => entry.name);
+}
+
+export function selectChangedLibCrates(changedFiles, libCrateEntries) {
+  const normalized = changedFiles
+    .map((file) => normalizeRelative(file.trim()))
+    .filter(Boolean);
+  for (const file of normalized) {
+    if (isFullScanTrigger(file)) {
+      return {
+        mode: "full",
+        reason: `${file} changed`,
+        crates: libCrateEntries.map((entry) => entry.name),
+      };
+    }
+  }
+  const selected = new Set();
+  for (const file of normalized) {
+    if (!file.endsWith(".rs")) continue;
+    for (const entry of libCrateEntries) {
+      if (!entry.dir || !file.startsWith(`${entry.dir}/`)) continue;
+      const inner = file.slice(entry.dir.length + 1);
+      if (
+        inner.startsWith("tests/") ||
+        inner.startsWith("benches/") ||
+        inner.startsWith("examples/")
+      ) {
+        continue;
+      }
+      selected.add(entry.name);
+    }
+  }
+  return {
+    mode: "changed",
+    reason: null,
+    crates: [...selected].sort(),
+  };
 }
 
 export function buildWorkspaceBaseline(currentByCrate) {
@@ -167,7 +252,11 @@ export function buildWorkspaceBaseline(currentByCrate) {
   return { total, crates };
 }
 
-export function compareWorkspaceCycles(currentByCrate, baseline) {
+export function compareWorkspaceCycles(
+  currentByCrate,
+  baseline,
+  { partial = false } = {},
+) {
   if (
     !baseline ||
     typeof baseline.crates !== "object" ||
@@ -175,12 +264,14 @@ export function compareWorkspaceCycles(currentByCrate, baseline) {
   ) {
     throw new Error(`${BASELINE_FILE} is missing a "crates" object`);
   }
-  const crateNames = [
-    ...new Set([
-      ...Object.keys(currentByCrate),
-      ...Object.keys(baseline.crates),
-    ]),
-  ].sort();
+  const crateNames = partial
+    ? Object.keys(currentByCrate).sort()
+    : [
+        ...new Set([
+          ...Object.keys(currentByCrate),
+          ...Object.keys(baseline.crates),
+        ]),
+      ].sort();
 
   const crateResults = {};
   let totalCurrent = 0;
@@ -225,14 +316,18 @@ export function compareWorkspaceCycles(currentByCrate, baseline) {
     };
   }
 
-  const totalBaseline =
-    typeof baseline.total === "number" ? baseline.total : sumBaselineCounts;
-  const totalExceeded = totalCurrent > totalBaseline;
-  const totalStale = totalCurrent < totalBaseline;
+  const totalBaseline = partial
+    ? sumBaselineCounts
+    : typeof baseline.total === "number"
+      ? baseline.total
+      : sumBaselineCounts;
+  const totalExceeded = !partial && totalCurrent > totalBaseline;
+  const totalStale = !partial && totalCurrent < totalBaseline;
   if (totalExceeded || totalStale) failed = true;
 
   return {
     failed,
+    partial,
     totalCurrent,
     totalBaseline,
     totalExceeded,
@@ -295,6 +390,22 @@ async function readBaseline(rootDir) {
 async function main(argv) {
   const rootDir = process.cwd();
   const args = new Set(argv);
+  const changedSince = parseChangedSince(argv);
+  if (
+    args.has("--require-tool") &&
+    !changedSince &&
+    process.env.SAGE_CYCLES_CHANGED_BASE?.trim()
+  ) {
+    console.log(
+      "rust-module-cycles: ignoring SAGE_CYCLES_CHANGED_BASE because --require-tool enforces a full scan",
+    );
+  }
+  if (changedSince && args.has("--update")) {
+    console.error(
+      "rust-module-cycles: --changed-since cannot be combined with --update.",
+    );
+    return 1;
+  }
   // Node-only CI lanes (the frontend job's `check:policy`) delegate this
   // check to the Rust lint lane, which installs cargo-modules and runs it
   // with --require-tool.
@@ -326,9 +437,41 @@ async function main(argv) {
     return 0;
   }
 
-  const libCrates = discoverWorkspaceLibCrates(readWorkspaceMetadata(rootDir));
+  const metadata = readWorkspaceMetadata(rootDir);
+  const libCrateEntries = discoverWorkspaceLibCratesWithPaths(metadata, rootDir);
+  let scanCrates = libCrateEntries.map((entry) => entry.name);
+  let partial = false;
+
+  if (changedSince) {
+    let diffFiles = null;
+    try {
+      diffFiles = changedFiles(rootDir, changedSince);
+    } catch {
+      console.log(
+        `rust-module-cycles: --changed-since ${changedSince} failed to diff; falling back to full scan`,
+      );
+    }
+    if (diffFiles !== null) {
+      const selection = selectChangedLibCrates(diffFiles, libCrateEntries);
+      if (selection.mode === "full") {
+        console.log(
+          `rust-module-cycles: --changed-since ${changedSince} fell back to full scan (${selection.reason})`,
+        );
+      } else {
+        scanCrates = selection.crates;
+        partial = true;
+        if (scanCrates.length === 0) {
+          console.log(
+            `rust-module-cycles: passed (0 lib crates changed since ${changedSince})`,
+          );
+          return 0;
+        }
+      }
+    }
+  }
+
   const currentByCrate = collectWorkspaceCycles(
-    libCrates,
+    scanCrates,
     (crateName, target) => runCargoModules(rootDir, crateName, target),
   );
 
@@ -340,13 +483,13 @@ async function main(argv) {
       "utf8",
     );
     console.log(
-      `rust-module-cycles: updated ${BASELINE_FILE} (${baseline.total} two-way pairs across ${libCrates.length} crates, targets ${CYCLE_SCAN_TARGETS.join(", ")})`,
+      `rust-module-cycles: updated ${BASELINE_FILE} (${baseline.total} two-way pairs across ${scanCrates.length} crates, targets ${CYCLE_SCAN_TARGETS.join(", ")})`,
     );
     return 0;
   }
 
   const baseline = await readBaseline(rootDir);
-  const report = compareWorkspaceCycles(currentByCrate, baseline);
+  const report = compareWorkspaceCycles(currentByCrate, baseline, { partial });
   if (report.failed) {
     for (const [crateName, result] of Object.entries(report.crateResults)) {
       if (result.added.length > 0) {
@@ -393,8 +536,11 @@ async function main(argv) {
     return 1;
   }
 
+  const scope = partial
+    ? `${scanCrates.length} changed crate(s) since ${changedSince}`
+    : `${scanCrates.length} crates`;
   console.log(
-    `rust-module-cycles: passed (${report.totalCurrent} two-way pairs across ${libCrates.length} crates on ${CYCLE_SCAN_TARGETS.join(" + ")}, baseline ${report.totalBaseline})`,
+    `rust-module-cycles: passed (${report.totalCurrent} two-way pairs across ${scope} on ${CYCLE_SCAN_TARGETS.join(" + ")}, baseline ${report.totalBaseline})`,
   );
   return 0;
 }

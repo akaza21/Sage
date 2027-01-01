@@ -32,8 +32,7 @@ use sage_gpui::state::{
 use sage_test_support::TestTempDir;
 use sage_workbench_store::NewChatDefaults;
 
-mod project_with_chat;
-use project_with_chat::ProjectWithChat;
+use crate::project_with_chat::ProjectWithChat;
 
 fn agents(runtime: &BackendRuntime) -> Vec<HarnessDefinition> {
     let mut agents = runtime.harness_definitions();

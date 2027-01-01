@@ -5,8 +5,7 @@ use sage_domain::resource::ResourceRef;
 use sage_gpui::editor::review_bar::{review_bar_nav_state, step_to_review_file};
 use sage_gpui::state::WorkbenchState;
 
-mod project_with_chat;
-use project_with_chat::ProjectWithChat;
+use crate::project_with_chat::ProjectWithChat;
 
 fn turn(
     (project, chat): (&str, &str),

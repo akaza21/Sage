@@ -67,6 +67,53 @@ list above.
 The Cargo target directory is your choice and is never tracked: set
 `CARGO_TARGET_DIR`, or create an untracked `.cargo/config.toml`.
 
+### Faster local builds and tests
+
+Integration contract suites under `apps/sage-gpui/tests/contracts/` and
+`crates/sage-workbench-store/tests/contracts/` compile into a single test
+binary per crate (`--test contracts`), avoiding dozens of separate link steps.
+Run a single suite by module filter:
+
+```sh
+cargo test -p sage-gpui --test contracts <suite>::
+cargo test -p sage-workbench-store --test contracts <suite>::
+```
+
+A suite with `harness = false`, or one that reads or mutates process-wide state
+(such as shared Chromium, downloads, shortcuts, pending editor writes, proxy
+state, daemon headless mode, cache totals, UI font size, or `PATH`), gets its
+own file directly in `tests/` instead of `tests/contracts/`.
+
+To check module cycles only for crates touched since a base ref (including
+staged, unstaged, untracked, and renamed files) while keeping the default full
+workspace scan unchanged for CI and release gates:
+
+```sh
+node scripts/rust-module-cycles.mjs --changed-since origin/main
+SAGE_CYCLES_CHANGED_BASE=origin/main node scripts/rust-module-cycles.mjs
+```
+
+Changes to `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, any member
+`Cargo.toml`, `scripts/rust-module-cycles.mjs`, or
+`scripts/rust-module-cycles-baseline.json` automatically fall back to the full
+workspace scan. Passing `--require-tool` ignores `SAGE_CYCLES_CHANGED_BASE` so
+enforcing CI lanes always scan the full workspace.
+
+`[profile.dev]` already enables `incremental = true` and
+`debug = "line-tables-only"`. For faster local links and rebuilds on your
+machine without requiring those tools for other contributors, configure them
+in your untracked `.cargo/config.toml` or environment:
+
+- **Windows (`lld-link`):** install LLVM `lld-link`, then set
+  `[target.x86_64-pc-windows-msvc]` `linker = "lld-link"`.
+- **Shared compilation cache (`sccache`):** install `sccache`, then set
+  `RUSTC_WRAPPER=sccache` (or `[build]` `rustc-wrapper = "sccache"`). `sccache`
+  does not disable Cargo incremental compilation automatically; incremental
+  crates are skipped by default and `CARGO_INCREMENTAL=1` makes `sccache` exit
+  with an error. Set `CARGO_INCREMENTAL=0` whenever `sccache` is active (for
+  example across multiple worktrees), and keep `incremental = true` only when
+  `sccache` is not active.
+
 ## Pull requests
 
 - Keep production modules focused and ordinarily below 400 non-comment lines.

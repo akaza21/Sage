@@ -16,10 +16,8 @@ use sage_gpui::state::{EditorTabKind, MAX_EDITOR_TABS, SideCommand, WorkbenchSta
 use sage_test_support::TestTempDir;
 use sage_workbench_store::EditorBufferStore as _;
 
-mod editor_steps;
-use editor_steps::{click, settle, wait_until};
-mod project_with_chat;
-use project_with_chat::ProjectWithChat;
+use crate::editor_steps::{click, settle, wait_until};
+use crate::project_with_chat::ProjectWithChat;
 
 fn file(root: &str, path: &str) -> ResourceRef {
     ResourceRef {

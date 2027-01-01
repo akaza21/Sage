@@ -1,13 +1,11 @@
-mod project_with_chat;
-
 use std::collections::HashSet;
 use std::time::Duration;
 
+use crate::project_with_chat::ProjectWithChat;
 use gpui::{
     AppContext as _, ClipboardItem, Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers,
     TestAppContext, VisualTestContext, point, px, size,
 };
-use project_with_chat::ProjectWithChat;
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::intent::{ImageMediaType, ImageSource};
 use sage_acp_protocol::permissions::PermissionDecision;

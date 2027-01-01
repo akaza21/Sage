@@ -1,7 +1,6 @@
-mod chat_turns;
-mod project_with_chat;
+use crate::chat_turns;
 
-use project_with_chat::ProjectWithChat;
+use crate::project_with_chat::ProjectWithChat;
 use sage_acp_core::{CommandSource, GoalCommand};
 use sage_acp_protocol::contract::{BoundedVec, RequiredText, SafeText, SageRootId};
 use sage_acp_protocol::intent::{

@@ -1,6 +1,4 @@
-mod common;
-
-use common::TestStore;
+use crate::common::TestStore;
 use rusqlite::params;
 use sage_domain::chat::ChatDeleteRequest;
 use sage_workbench_store::{

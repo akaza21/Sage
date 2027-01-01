@@ -1,11 +1,8 @@
-mod chat_turns;
-mod project_with_chat;
-
 use std::sync::Arc;
 
-use chat_turns::{loaded, turn};
+use crate::chat_turns::{loaded, turn};
+use crate::project_with_chat::ProjectWithChat;
 use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, px, size};
-use project_with_chat::ProjectWithChat;
 use sage_acp_protocol::contract::SafeText;
 use sage_acp_protocol::lifecycle::{ToolState, TurnState};
 use sage_acp_store::{ItemContent, TextRole, ToolPresentation};

@@ -13,8 +13,7 @@ use sage_gpui::{
     state::{EditorTabKind, WorkbenchState},
 };
 
-mod editor_steps;
-use editor_steps::{click, settle, wait_until};
+use crate::editor_steps::{click, settle, wait_until};
 
 type St = Entity<WorkbenchState>;
 type Ev = Entity<EditorView>;
