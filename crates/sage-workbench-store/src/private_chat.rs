@@ -94,12 +94,18 @@ fn insert_in(
         [],
         |row| row.try_into(),
     )?;
-    if (chat.is_some() && chats >= LIMITS.durable.chats_global as i64)
-        || private > MAX_PRIVATE_PROJECTS
-    {
-        return Err(AppError::ResourceLimit(
-            "Sage is full. Delete a thread you no longer need, then try again.".into(),
-        ));
+    if chat.is_some() && chats >= LIMITS.durable.chats_global as i64 {
+        return Err(AppError::ResourceLimit(format!(
+            "Sage is full. It can hold {} threads, archived ones included. \
+             Delete a thread you no longer need, then try again.",
+            LIMITS.durable.chats_global
+        )));
+    }
+    if private > MAX_PRIVATE_PROJECTS {
+        return Err(AppError::ResourceLimit(format!(
+            "Private Chat storage reached its {MAX_PRIVATE_PROJECTS}-workspace limit. \
+             Resolve pending folder cleanup and try again."
+        )));
     }
     let now = now_millis();
     let root = Uuid::new_v4().to_string();

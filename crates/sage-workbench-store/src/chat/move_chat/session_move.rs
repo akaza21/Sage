@@ -26,6 +26,7 @@ const NON_SESSION_TABLES: &[&str] = &[
     "projects",
     "resource_trash_intents",
     "schema_migrations",
+    "thread_summary_counts",
     "workbench_tabs",
 ];
 
@@ -120,12 +121,17 @@ pub(super) fn move_in(
         |row| row.try_into(),
     )?;
     if let Some((cur_sessions, cur_turns)) = target_usage {
-        if cur_sessions + sessions > LIMITS.durable.sessions_per_project as i64
-            || cur_turns + turns > LIMITS.durable.turns_per_project as i64
-        {
-            return Err(AppError::ResourceLimit(
-                "Target Project has reached its session or turn limit".into(),
-            ));
+        let max_sessions = LIMITS.durable.sessions_per_project;
+        if cur_sessions + sessions > max_sessions as i64 {
+            return Err(AppError::ResourceLimit(format!(
+                "Target Project has reached its {max_sessions}-session limit"
+            )));
+        }
+        let max_turns = LIMITS.durable.turns_per_project;
+        if cur_turns + turns > max_turns as i64 {
+            return Err(AppError::ResourceLimit(format!(
+                "Target Project has reached its {max_turns}-turn limit"
+            )));
         }
         transaction.run(
             "UPDATE acp_project_usage

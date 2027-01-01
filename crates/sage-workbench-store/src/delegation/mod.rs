@@ -136,6 +136,12 @@ pub enum DelegationStoreError {
     CapActiveGlobal { limit: i64, active: i64 },
     #[error("A chat may spawn at most {limit} sub-agents over its lifetime.")]
     CapLifetime { limit: i64, total: i64 },
+    #[error("{message}")]
+    StorageCapacity {
+        resource: &'static str,
+        limit: i64,
+        message: String,
+    },
     #[error("Only one active shared writer sub-agent may run per project at once.")]
     WriterBusy,
     #[error("Worktree workspace mode is unavailable.")]

@@ -2825,11 +2825,12 @@ fn an_agent_that_ignores_stop_or_dies_never_holds_the_chat() {
     drop(rt);
     let rt = codex.open_runtime();
     let mut events = rt.subscribe_runtime_events();
+    let resumes = codex.count_rpc("thread/resume");
     let lists = codex.count_rpc("model/list");
     codex.set_mode("silent_models");
     send(&rt, &project, &chat, "lost");
     wait_while("the models are being read", || {
-        codex.count_rpc("model/list") < lists + 2
+        codex.count_rpc("thread/resume") <= resumes || codex.count_rpc("model/list") <= lists
     });
     codex.set_mode("stopped");
     wait_while("the message failed at once", || {

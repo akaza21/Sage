@@ -133,10 +133,11 @@ fn run_scale(folder: &Path, cli: ScaleCli) -> Outcome<String> {
     let layout = if cli.concentrated {
         ProjectLayout::Concentrated
     } else {
+        let per_project = sage_core::limits::LIMITS.durable.chats_per_project as usize;
         ProjectLayout::Distributed {
             project_count: cli
                 .projects
-                .unwrap_or_else(|| cli.roots.div_ceil(512).max(1)),
+                .unwrap_or_else(|| cli.roots.div_ceil(per_project).max(1)),
         }
     };
     let spec = ScaleFixtureSpec {

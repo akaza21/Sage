@@ -99,18 +99,18 @@ fn scale_fixture_determinism_and_oversized_production_refusal() {
     assert_eq!(count, 4_500);
 }
 
-/// Contract 2 (#1424): Unmodified production schema (`037`) and store limits enforce exact
-/// and plus-one boundaries atomically with zero partial writes across project chats (512/513),
-/// global chats including archived (4,096/4,097), item count, item bytes, and shared payload bytes.
+/// Contract 2 (#1424/#1430): Production schema (`045`) and store limits enforce exact
+/// and plus-one boundaries atomically with zero partial writes across project chats (1,024/1,025),
+/// global chats including archived (16,384/16,385), item count, item bytes, and shared payload bytes.
 #[test]
 fn production_quota_boundaries_enforce_exact_and_plus_one_atomically() {
     let db = open_prod(Path::new(":memory:"));
     let max_per_project = LIMITS.durable.chats_per_project as i64;
     let max_global = LIMITS.durable.chats_global as i64;
-    assert_eq!(max_per_project, 512);
-    assert_eq!(max_global, 4_096);
+    assert_eq!(max_per_project, 1_024);
+    assert_eq!(max_global, 16_384);
 
-    // 1. Project chat boundary: 512 succeeds, 513 fails atomically via migration 037 CHECK.
+    // 1. Project chat boundary: 1,024 succeeds, 1,025 fails atomically via migration 045 CHECK.
     db.change(|tx| -> sage_core::error::AppResult<()> {
         insert_project_row(tx, "p0", "P0", 1)?;
         seed_empty_project(tx, "p0", None, 1)?;
@@ -133,7 +133,7 @@ fn production_quota_boundaries_enforce_exact_and_plus_one_atomically() {
 
     use sage_db::error::SqliteResultExt;
     let project_plus_one = db.change(|tx| -> sage_core::error::AppResult<()> {
-        insert_chat_records(tx, "p0", "p0-c512", "Overflow", "{}", 999)?;
+        insert_chat_records(tx, "p0", "p0-overflow", "Overflow", "{}", 9999)?;
         tx.execute(
             "UPDATE acp_project_usage SET chat_count=chat_count+1 WHERE project_id='p0'",
             [],
@@ -152,13 +152,13 @@ fn production_quota_boundaries_enforce_exact_and_plus_one_atomically() {
         .unwrap();
     assert_eq!(p0_chats, max_per_project);
 
-    // 2. Global chat boundary across 9 projects (including archived chats): 4,096 ok, 4,097 atomic fail.
+    // 2. Global chat boundary across 17 projects (including archived chats): 16,384 ok, 16,385 atomic fail.
     db.change(|tx| -> sage_core::error::AppResult<()> {
-        for p in 1..9 {
+        for p in 1..17 {
             let pid = format!("p{p}");
             insert_project_row(tx, &pid, &pid, 1)?;
             seed_empty_project(tx, &pid, None, 1)?;
-            if p < 8 {
+            if p < 16 {
                 tx.execute(
                     "UPDATE acp_project_usage SET chat_count=?2 WHERE project_id=?1",
                     params![pid, max_per_project],
@@ -176,9 +176,9 @@ fn production_quota_boundaries_enforce_exact_and_plus_one_atomically() {
     .unwrap();
 
     let global_plus_one = db.change(|tx| -> sage_core::error::AppResult<()> {
-        insert_chat_records(tx, "p8", "p8-overflow", "Global Overflow", "{}", 999)?;
+        insert_chat_records(tx, "p16", "p16-overflow", "Global Overflow", "{}", 9999)?;
         tx.execute(
-            "UPDATE acp_project_usage SET chat_count=chat_count+1 WHERE project_id='p8'",
+            "UPDATE acp_project_usage SET chat_count=chat_count+1 WHERE project_id='p16'",
             [],
         )
         .db()?;
@@ -190,67 +190,100 @@ fn production_quota_boundaries_enforce_exact_and_plus_one_atomically() {
         Ok(())
     });
     assert!(global_plus_one.is_err());
-    let p8_chats: i64 = db
+    let p16_chats: i64 = db
         .read_connection()
         .query_row(
-            "SELECT COUNT(*) FROM chats WHERE project_id='p8'",
+            "SELECT COUNT(*) FROM chats WHERE project_id='p16'",
             [],
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(p8_chats, 0);
+    assert_eq!(p16_chats, 0);
 
     // 3. Item count & byte admission boundaries via public apply_item_ingress (exact ok, +1 fails with 0 partial rows).
-    let item_cases: &[(&str, &str, i64, i64, i64, i64, i64)] = &[
-        (
-            "sessionItems",
-            "sessionItems",
-            LIMITS.durable.items_per_session as i64 - 1,
-            0,
-            0,
-            0,
-            0,
-        ),
-        (
-            "globalItems",
-            "globalItems",
-            0,
-            LIMITS.durable.items_global as i64 - 1,
-            0,
-            0,
-            0,
-        ),
-        (
-            "sessionItemBytes",
-            "sessionItemBytes",
-            0,
-            0,
-            LIMITS.durable.item_bytes_per_session as i64 - 40,
-            0,
-            0,
-        ),
-        (
-            "globalItemBytes",
-            "globalItemBytes",
-            0,
-            0,
-            0,
-            LIMITS.durable.item_bytes_global as i64 - 40,
-            0,
-        ),
-        (
-            "globalPayload",
-            "sessionPayload",
-            0,
-            0,
-            0,
-            0,
-            LIMITS.durable.shared_payload_bytes_global as i64 - 260,
-        ),
+    struct ItemCase {
+        label: &'static str,
+        expected_resource: &'static str,
+        sess_items: i64,
+        glob_items: i64,
+        sess_bytes: i64,
+        glob_bytes: i64,
+        sess_payload: i64,
+        glob_payload: i64,
+    }
+    let item_cases = [
+        ItemCase {
+            label: "sessionItems",
+            expected_resource: "sessionItems",
+            sess_items: LIMITS.durable.items_per_session as i64 - 1,
+            glob_items: 0,
+            sess_bytes: 0,
+            glob_bytes: 0,
+            sess_payload: 0,
+            glob_payload: 0,
+        },
+        ItemCase {
+            label: "globalItems",
+            expected_resource: "globalItems",
+            sess_items: 0,
+            glob_items: LIMITS.durable.items_global as i64 - 1,
+            sess_bytes: 0,
+            glob_bytes: 0,
+            sess_payload: 0,
+            glob_payload: 0,
+        },
+        ItemCase {
+            label: "sessionItemBytes",
+            expected_resource: "sessionItemBytes",
+            sess_items: 0,
+            glob_items: 0,
+            sess_bytes: LIMITS.durable.item_bytes_per_session as i64 - 40,
+            glob_bytes: 0,
+            sess_payload: 0,
+            glob_payload: 0,
+        },
+        ItemCase {
+            label: "globalItemBytes",
+            expected_resource: "globalItemBytes",
+            sess_items: 0,
+            glob_items: 0,
+            sess_bytes: 0,
+            glob_bytes: LIMITS.durable.item_bytes_global as i64 - 40,
+            sess_payload: 0,
+            glob_payload: 0,
+        },
+        ItemCase {
+            label: "sessionPayload",
+            expected_resource: "sessionPayload",
+            sess_items: 0,
+            glob_items: 0,
+            sess_bytes: 0,
+            glob_bytes: 0,
+            sess_payload: LIMITS.durable.shared_payload_bytes_global as i64 - 260,
+            glob_payload: LIMITS.durable.shared_payload_bytes_global as i64 - 260,
+        },
+        ItemCase {
+            label: "globalPayload",
+            expected_resource: "globalPayload",
+            sess_items: 0,
+            glob_items: 0,
+            sess_bytes: 0,
+            glob_bytes: 0,
+            sess_payload: 0,
+            glob_payload: LIMITS.durable.shared_payload_bytes_global as i64 - 260,
+        },
     ];
 
-    for &(label, expected_resource, sess_items, glob_items, sess_bytes, glob_bytes, shared_bytes) in
-        item_cases
+    for ItemCase {
+        label,
+        expected_resource,
+        sess_items,
+        glob_items,
+        sess_bytes,
+        glob_bytes,
+        sess_payload,
+        glob_payload,
+    } in item_cases
     {
         let case_db = open_prod(Path::new(":memory:"));
         let digest = "a".repeat(64);
@@ -285,12 +318,12 @@ fn production_quota_boundaries_enforce_exact_and_plus_one_atomically() {
                 .unwrap();
                 tx.execute(
                     "INSERT INTO acp_session_usage VALUES ('proj','chat','sess',1,?1,?2,0,0,?3,1)",
-                    params![sess_items, sess_bytes, shared_bytes],
+                    params![sess_items, sess_bytes, sess_payload],
                 )
                 .unwrap();
                 tx.execute(
                     "UPDATE acp_store_usage SET chat_count=1,session_count=1,turn_count=1,item_count=?1,item_bytes=?2,shared_payload_bytes=?3 WHERE singleton=1",
-                    params![glob_items.max(sess_items), glob_bytes.max(sess_bytes), shared_bytes],
+                    params![glob_items.max(sess_items), glob_bytes.max(sess_bytes), glob_payload],
                 )
                 .unwrap();
                 Ok(())

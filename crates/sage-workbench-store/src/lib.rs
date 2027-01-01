@@ -129,6 +129,7 @@ pub use sage_images::{
 };
 pub use settings_store::agent_panel_preferences::{AgentPanelPreferences, SubagentOpenTarget};
 pub use settings_store::agent_rail_view::{AgentRailOrdering, AgentRailOrganize, AgentRailView};
+pub use settings_store::archived_threads::MAX_REMEMBERED_ARCHIVED_CHATS;
 pub use settings_store::artifact_preferences::ArtifactPreferences;
 pub use settings_store::browser_preferences::{BrowserPreferences, SearchEngine};
 pub use settings_store::browser_tabs::PersistedBrowserTab;

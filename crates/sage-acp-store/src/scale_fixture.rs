@@ -11,7 +11,10 @@ use std::{
 };
 
 use rusqlite::{Connection, params};
-use sage_core::error::{AppError, AppResult};
+use sage_core::{
+    error::{AppError, AppResult},
+    limits::LIMITS,
+};
 use sage_db::{
     database::{Database, DatabaseOptions},
     error::SqliteResultExt,
@@ -42,12 +45,13 @@ pub struct ScaleFixtureSpec {
 
 impl ScaleFixtureSpec {
     pub fn metadata_only(seed: u64, root_count: usize, archived_pct: u8) -> Self {
+        let per_project = LIMITS.durable.chats_per_project as usize;
         Self {
             seed,
             root_count,
             archived_pct,
             layout: ProjectLayout::Distributed {
-                project_count: root_count.div_ceil(512).max(1),
+                project_count: root_count.div_ceil(per_project).max(1),
             },
             include_families: true,
             include_payloads: false,
@@ -58,12 +62,13 @@ impl ScaleFixtureSpec {
     }
 
     pub fn full_profile(seed: u64, root_count: usize, archived_pct: u8) -> Self {
+        let per_project = LIMITS.durable.chats_per_project as usize;
         Self {
             seed,
             root_count,
             archived_pct,
             layout: ProjectLayout::Distributed {
-                project_count: root_count.div_ceil(512).max(1),
+                project_count: root_count.div_ceil(per_project).max(1),
             },
             include_families: true,
             include_payloads: true,
@@ -87,7 +92,8 @@ impl ScaleFixtureSpec {
             self.root_count
         };
         let per_project = approx_total.div_ceil(self.project_count());
-        approx_total > 4_096 || per_project > 512
+        approx_total > LIMITS.durable.chats_global as usize
+            || per_project > LIMITS.durable.chats_per_project as usize
     }
 }
 

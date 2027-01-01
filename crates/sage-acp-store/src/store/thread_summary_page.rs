@@ -217,18 +217,23 @@ fn count_roots_in(
     scope: ThreadSummaryScope,
     project_id: Option<&str>,
 ) -> Result<u64, StoreError> {
-    let is_archived = matches!(scope, ThreadSummaryScope::Archived);
+    let sql = match (scope, project_id.is_some()) {
+        (ThreadSummaryScope::Active, true) => {
+            "SELECT COALESCE(active_roots, 0) FROM thread_summary_counts WHERE project_id = ?1"
+        }
+        (ThreadSummaryScope::Archived, true) => {
+            "SELECT COALESCE(archived_roots, 0) FROM thread_summary_counts WHERE project_id = ?1"
+        }
+        (ThreadSummaryScope::Active, false) => {
+            "SELECT COALESCE(SUM(active_roots), 0) FROM thread_summary_counts"
+        }
+        (ThreadSummaryScope::Archived, false) => {
+            "SELECT COALESCE(SUM(archived_roots), 0) FROM thread_summary_counts"
+        }
+    };
     let count: i64 = match project_id {
-        Some(project_id) => connection.one(
-            "SELECT COUNT(*) FROM thread_summaries
-             WHERE project_id = ?1 AND is_archived = ?2 AND is_root = 1",
-            params![project_id, is_archived],
-        )?,
-        None => connection.one(
-            "SELECT COUNT(*) FROM thread_summaries
-             WHERE is_archived = ?1 AND is_root = 1",
-            [is_archived],
-        )?,
+        Some(project_id) => connection.maybe(sql, [project_id])?.unwrap_or(0),
+        None => connection.one(sql, [])?,
     };
     Ok(u64::try_from(count).unwrap_or(0))
 }

@@ -8,7 +8,11 @@ use serde::{Deserialize, Serialize};
 use super::SettingsStore;
 use crate::chat_rows::validate_chat_identifier;
 
-pub(crate) const MAX_CHAT_READ_MARKS: usize = crate::project_registry::MAX_RAIL_CHATS;
+pub(crate) const MAX_CHAT_READ_MARKS: usize = {
+    let global = sage_core::limits::LIMITS.durable.chats_global as usize;
+    let rail = crate::project_registry::MAX_RAIL_CHATS;
+    if global > rail { global } else { rail }
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

@@ -28,9 +28,23 @@ pub(super) fn move_in(
         ],
     )?;
     if changed != 1 {
-        return Err(AppError::ResourceLimit(
-            "Target Project cannot admit legacy welcome history".into(),
-        ));
+        let usage: Option<(i64, i64)> = transaction.maybe(
+            "SELECT session_count, turn_count FROM acp_project_usage WHERE project_id=?1",
+            [target],
+            |row| row.try_into(),
+        )?;
+        if let Some((sessions, _)) = usage
+            && sessions >= LIMITS.durable.sessions_per_project as i64
+        {
+            return Err(AppError::ResourceLimit(format!(
+                "Target Project has reached its {}-session limit",
+                LIMITS.durable.sessions_per_project
+            )));
+        }
+        return Err(AppError::ResourceLimit(format!(
+            "Target Project has reached its {}-turn limit",
+            LIMITS.durable.turns_per_project
+        )));
     }
     transaction.run(
         "UPDATE acp_project_usage SET session_count=session_count-1,turn_count=turn_count-1,

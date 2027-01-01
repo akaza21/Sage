@@ -275,12 +275,7 @@ pub fn load_storage_headroom(database: &Database) -> AppResult<StorageHeadroomSn
 
 fn load_root_counts(connection: &rusqlite::Connection) -> AppResult<HashMap<String, (u64, u64)>> {
     let rows = connection.rows(
-        "SELECT project_id,
-                SUM(CASE WHEN is_archived = 0 THEN 1 ELSE 0 END),
-                SUM(CASE WHEN is_archived = 1 THEN 1 ELSE 0 END)
-         FROM thread_summaries
-         WHERE is_root = 1
-         GROUP BY project_id",
+        "SELECT project_id, active_roots, archived_roots FROM thread_summary_counts",
         [],
         |row| {
             Ok((

@@ -155,31 +155,36 @@ fn storage_headroom_identifies_limiting_quota_and_external_inventory_is_bounded_
     assert_eq!(snap.child_snapshot_bytes, 4096);
 
     // Table-driven saturation checks verifying limiting_quota & severity thresholds.
+    let proj_warn = (LIMITS.durable.chats_per_project * 85) / 100;
+    let glob_crit = (LIMITS.durable.chats_global * 96) / 100;
+    let glob_items_full = LIMITS.durable.items_global;
     let cases = [
         (
             "project_chats_warning",
-            "UPDATE acp_project_usage SET chat_count = 420 WHERE project_id = ?1",
+            format!("UPDATE acp_project_usage SET chat_count = {proj_warn} WHERE project_id = ?1"),
             QuotaDimension::ProjectChats,
             QuotaSeverity::Warning,
         ),
         (
             "global_chats_critical",
-            "UPDATE acp_store_usage SET chat_count = 3950 WHERE singleton = 1",
+            format!("UPDATE acp_store_usage SET chat_count = {glob_crit} WHERE singleton = 1"),
             QuotaDimension::GlobalChats,
             QuotaSeverity::Critical,
         ),
         (
             "global_items_full",
-            "UPDATE acp_store_usage SET item_count = 250000 WHERE singleton = 1",
+            format!(
+                "UPDATE acp_store_usage SET item_count = {glob_items_full} WHERE singleton = 1"
+            ),
             QuotaDimension::GlobalItems,
             QuotaSeverity::Full,
         ),
     ];
     for (label, sql, expected_dim, expected_sev) in cases {
         if sql.contains("?1") {
-            exec(&store, sql, [&store.project]);
+            exec(&store, &sql, [&store.project]);
         } else {
-            exec(&store, sql, []);
+            exec(&store, &sql, []);
         }
         let next = load_storage_headroom(&store.db).unwrap();
         assert!(snap.is_stale_for(&store.db), "{label}: staleness");

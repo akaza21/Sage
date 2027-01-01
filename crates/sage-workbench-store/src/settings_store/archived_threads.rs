@@ -7,7 +7,9 @@ use sage_db::query::Query;
 use super::SettingsStore;
 use crate::chat::archive::ArchivedThreadChat;
 
-const MAX_REMEMBERED_CHATS: i64 = 2048;
+pub const MAX_REMEMBERED_ARCHIVED_CHATS: usize =
+    sage_core::limits::LIMITS.durable.chats_global as usize;
+const MAX_REMEMBERED_CHATS: i64 = MAX_REMEMBERED_ARCHIVED_CHATS as i64;
 
 pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
     connection.script(
@@ -37,8 +39,11 @@ impl SettingsStore {
                 )?;
             }
             transaction.run(
-                "DELETE FROM archived_thread_chats WHERE sequence <= (
-                   SELECT MAX(sequence) FROM archived_thread_chats) - ?1",
+                "DELETE FROM archived_thread_chats
+                 WHERE sequence NOT IN (
+                   SELECT sequence FROM archived_thread_chats
+                   ORDER BY sequence DESC LIMIT ?1
+                 )",
                 [MAX_REMEMBERED_CHATS],
             )?;
             Ok(())
