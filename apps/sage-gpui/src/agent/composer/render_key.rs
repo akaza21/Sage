@@ -44,6 +44,8 @@ pub(super) fn composer_state_fingerprint(state: &WorkbenchState, slot: ChatSlot)
     palette.is_dark.hash(&mut h);
     palette.accent.h.to_bits().hash(&mut h);
     state.active_host_id().hash(&mut h);
+    state.local_device_name().hash(&mut h);
+    state.hosts.hosts_revision.hash(&mut h);
     state
         .is_host_connected(&state.host_id_for_chat(&chat_key))
         .hash(&mut h);
