@@ -553,7 +553,7 @@ fn macos_swap_script_swaps_and_rolls_back_on_failure() {
     run_macos_swap_script_for_test(&target, &staged, "sage-gpui", 0, false).unwrap();
     assert_eq!(fs::read(&target).unwrap(), b"new-mac-v2");
 
-    // Forced rollback: helper .prev is a non-empty directory so mv fails and main binary restores.
+    // Forced rollback: helper .prev is a non-empty directory so rm -f fails and main binary restores.
     fs::write(&target, b"stable-mac-v2").unwrap();
     fs::write(install.join("sage-host-bad"), b"helper-v2").unwrap();
     fs::create_dir_all(install.join("sage-host-bad.prev")).unwrap();

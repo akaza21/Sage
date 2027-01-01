@@ -6,11 +6,35 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 use super::archive::sha256_of_binary_in_archive;
-use super::feed::{MAX_CHECKSUM_BYTES, parse_sha256_for_asset};
 use super::{
     CurrentBuild, OfferLocation, PlatformAsset, ReleaseOffer, UpdateCheckOutcome, UpdateError,
-    sha256_file, short_hash,
+    is_hex_sha256, sha256_file, short_hash,
 };
+
+pub(super) const MAX_CHECKSUM_BYTES: usize = 512 * 1024;
+
+pub fn parse_sha256_for_asset(text: &str, asset_name: &str) -> Option<String> {
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if is_hex_sha256(trimmed) {
+            return Some(trimmed.to_ascii_lowercase());
+        }
+        let mut parts = trimmed.split_whitespace();
+        if let (Some(hash), Some(file)) = (parts.next(), parts.next())
+            && is_hex_sha256(hash)
+        {
+            let clean = file
+                .trim_start_matches('*')
+                .rsplit(['/', '\\'])
+                .next()
+                .unwrap_or(file);
+            if clean == asset_name {
+                return Some(hash.to_ascii_lowercase());
+            }
+        }
+    }
+    None
+}
 
 pub(super) fn check_local_folder(
     dir: &Path,

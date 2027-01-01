@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use super::local_feed::check_local_folder;
+pub use super::local_feed::parse_sha256_for_asset;
+use super::local_feed::{MAX_CHECKSUM_BYTES, check_local_folder};
 use super::{
     CurrentBuild, OfferLocation, PlatformAsset, ReleaseOffer, UpdateCheckOutcome, UpdateError,
     UpdateSource, is_hex_sha256, is_newer_version,
@@ -14,7 +15,6 @@ use super::{
 
 const MAX_REDIRECTS: usize = 5;
 const MAX_GITHUB_API_BYTES: usize = 2 * 1024 * 1024;
-pub(super) const MAX_CHECKSUM_BYTES: usize = 512 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const READ_TIMEOUT: Duration = Duration::from_secs(20);
 const TEXT_OVERALL_TIMEOUT: Duration = Duration::from_secs(30);
@@ -73,29 +73,6 @@ pub fn validate_update_url(raw: &str, allow_loopback_http: bool) -> Result<url::
         )));
     }
     Ok(parsed)
-}
-
-pub fn parse_sha256_for_asset(text: &str, asset_name: &str) -> Option<String> {
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if is_hex_sha256(trimmed) {
-            return Some(trimmed.to_ascii_lowercase());
-        }
-        let mut parts = trimmed.split_whitespace();
-        if let (Some(hash), Some(file)) = (parts.next(), parts.next())
-            && is_hex_sha256(hash)
-        {
-            let clean = file
-                .trim_start_matches('*')
-                .rsplit(['/', '\\'])
-                .next()
-                .unwrap_or(file);
-            if clean == asset_name {
-                return Some(hash.to_ascii_lowercase());
-            }
-        }
-    }
-    None
 }
 
 pub fn parse_github_release_json(
