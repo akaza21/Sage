@@ -99,7 +99,9 @@ pub(crate) fn wait_until_chromium_is_gone(vcx: &mut VisualTestContext) {
     let monitor = ResourceMonitor::new();
     wait_for(vcx, "Chromium is gone", |_| {
         let mut processes = monitor.sample().processes.into_iter();
-        !processes.any(|process| process.command.contains("--remote-debugging-pipe"))
+        !processes.any(|process| {
+            process.pid != std::process::id() && !process.command.contains("--type=")
+        })
     });
 }
 

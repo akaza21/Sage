@@ -131,7 +131,9 @@ pub use device_name::{FALLBACK_DEVICE_NAME, detect_local_device_name, sanitize_d
 pub use elicitation::{
     ELICITATION_CREATE, Elicitation, accepted, admit, client_capability, refused,
 };
-pub use elicitation_form::{display, form_request, plain_options, question_payload, url_request};
+pub use elicitation_form::{
+    display, form_request, is_format, plain_options, question_payload, url_request,
+};
 pub use error_format::{ErrorCategory, FormattedError, format_provider_error};
 pub use errors::SessionControlError;
 pub use goal::{

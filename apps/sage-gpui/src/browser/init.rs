@@ -44,19 +44,17 @@ impl BrowserPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let cfg = ArtifactSandboxConfig::for_html(allowed_url, auth_token);
         Self::new_with_mode(
             state,
-            BrowserPaneMode::ArtifactSandbox(ArtifactSandboxConfig {
-                allowed_url,
-                auth_token,
-            }),
+            BrowserPaneMode::ArtifactSandbox(cfg),
             None,
             window,
             cx,
         )
     }
 
-    fn new_with_mode(
+    pub(super) fn new_with_mode(
         state: Entity<WorkbenchState>,
         mode: BrowserPaneMode,
         browser_tab_id: Option<u64>,
@@ -244,6 +242,7 @@ impl BrowserPane {
             ntp: ntp::NtpState::new(mode.is_artifact_sandbox()),
             mode,
             sandbox_selection: None,
+            sandbox_bridge: None,
             browser_tab_id,
             _subscriptions: vec![
                 url_sub,

@@ -7,8 +7,9 @@ use gpui::{Pixels, Point};
 use serde_json::{Value, json};
 
 pub use artifact_sandbox::{
-    ARTIFACT_SANDBOX_GUARD_JS, ArtifactSandboxConfig, BrowserPaneMode, SandboxAnnotationMark,
-    is_sandbox_request_allowed, sandbox_fetch_command, sandbox_init_commands,
+    ARTIFACT_SANDBOX_GUARD_JS, ArtifactSandboxConfig, BrowserPaneMode, SANDBOX_LIB_FILENAMES,
+    SandboxAnnotationMark, is_sandbox_request_allowed, sandbox_fetch_command,
+    sandbox_init_commands,
 };
 pub(super) use url_hygiene::strip_sensitive_query;
 pub use url_hygiene::{sanitize_url_for_persistence, sanitize_url_for_prompt};

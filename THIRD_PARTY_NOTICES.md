@@ -65,3 +65,13 @@ Each entry names the source, its license, and the files that contain it.
   `scripts/generate-lean-icons.mjs`; the `message-circle-plus` geometry in
   `src/workbench/SideChatChrome.tsx`; the `square-dashed-mouse-pointer`
   geometry in `src/features/browser/browser.css`
+
+## Offline HTML artifact runtime
+
+Embedded into `apps/sage-gpui/src/mermaid/viewers/preact-htm.min.js` (~16.6 KiB
+vendored + glue tail) and served solely on the loopback sandbox origin under
+`/_sage/lib/preact-htm.min.js` with zero external network access.
+
+- `preact` 10.29.8 and `preact/hooks` 10.29.8: MIT; full text in
+  `public/third-party/preact-LICENSE.txt`
+- `htm` 3.1.1: Apache-2.0; full text in `public/third-party/htm-LICENSE.txt`
