@@ -43,6 +43,8 @@ mod shortcuts;
 mod surface_page;
 mod ui;
 mod ui_metrics;
+mod updates;
+mod updates_view;
 mod voice;
 
 pub use self::actions::should_poll_resources;
@@ -190,6 +192,7 @@ pub struct SettingsView {
     pub(super) passwords_import_task: Option<Task<()>>,
     pub(super) passwords_op_task: Option<Task<()>>,
     pub(super) remote_hosts: remote_hosts::RemoteHostsSettingsState,
+    pub(in crate::settings) updates: updates::AppUpdatesState,
     _subscriptions: Vec<Subscription>,
 }
 
