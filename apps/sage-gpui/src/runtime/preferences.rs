@@ -91,7 +91,7 @@ impl BackendRuntime {
     }
 
     pub fn keep_in_tray(&self) -> bool {
-        self.settings().keep_in_tray().unwrap_or(true)
+        self.settings().keep_in_tray().unwrap_or(false)
     }
 
     pub fn set_keep_in_tray(&self, enabled: bool) -> AppResult<bool> {

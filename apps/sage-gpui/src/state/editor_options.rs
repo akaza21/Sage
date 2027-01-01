@@ -57,7 +57,7 @@ pub(super) fn startup_settings(runtime: &BackendRuntime) -> StartupPrefs {
                 ),
                 Default::default(),
                 Default::default(),
-                [true, true, false],
+                [true, false, false],
             )
         });
     crate::browser::sync_download_preferences(&more_prefs.0);

@@ -139,9 +139,15 @@ impl OverlayHost {
             }
             ActiveOverlay::ConfirmQuit => {
                 let s = self.state.read(cx);
+                let active_terminals = if super::close_guard::confirm_quit_protects_terminals(cx) {
+                    s.runtime.active_terminal_count()
+                } else {
+                    0
+                };
                 super::close_guard::render_confirm_quit_modal(
                     &self.state,
                     s.active_turn_count(),
+                    active_terminals,
                     s.runtime.running_git_writers() > 0,
                     &s.unsaved_files(),
                     self.dialog_focus.clone(),

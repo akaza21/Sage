@@ -12,10 +12,12 @@ use sage_gpui::runtime::{
     default_os_sage_profile_dir,
 };
 use sage_gpui::shell::close_guard::{
-    ensure_window_visible_on_launch_with_state, handle_explicit_quit, handle_window_should_close,
-    restore_window_from_tray,
+    enable_shutdown_stall_guard, ensure_window_visible_on_launch_with_state, handle_explicit_quit,
+    handle_replace_request, handle_window_should_close, restore_window_from_tray,
 };
-use sage_gpui::shell::single_instance::{SingleInstanceStatus, try_acquire_or_activate};
+use sage_gpui::shell::single_instance::{
+    SingleInstanceStatus, clear_running_instance_for_profile, try_acquire_or_activate,
+};
 use sage_gpui::shell::tray::{SystemTray, TrayCommand, TrayController, extract_window_hwnd};
 use sage_gpui::shell::window_placement::load_startup_window_options;
 use sage_gpui::shell::{WorkbenchView, load_shortcuts, register_keybindings};
@@ -82,6 +84,8 @@ fn main() {
             return;
         }
     };
+    let owns_profile_lock = _instance_guard.owns_lock();
+    enable_shutdown_stall_guard();
 
     let logs_dir = profile_dir.join("logs");
     logging::install_logging_and_panic_hook(&logs_dir);
@@ -251,11 +255,19 @@ fn main() {
                 })
                 .unwrap_or(0);
             let initial_active = state.read(cx).active_turn_count();
-            let tray = SystemTray::start(runtime.profile_dir(), main_hwnd, initial_active, tray_tx);
+            let tray = SystemTray::start(
+                runtime.profile_dir(),
+                main_hwnd,
+                initial_active,
+                owns_profile_lock,
+                tray_tx,
+            );
             cx.set_global(TrayController(tray.clone()));
             let tray_quit = tray.clone();
+            let quit_profile_dir = runtime.profile_dir().to_path_buf();
             cx.on_app_quit(move |_| {
                 tray_quit.shutdown();
+                clear_running_instance_for_profile(&quit_profile_dir);
                 async {}
             })
             .detach();
@@ -268,7 +280,12 @@ fn main() {
                             restore_window_from_tray(window);
                             tray_state.update(cx, |state, cx| state.open_notified_chat(cx));
                         }
-                        TrayCommand::RequestQuit => handle_explicit_quit(&tray_state, window, cx),
+                        TrayCommand::RequestQuit => {
+                            handle_explicit_quit(&tray_state, window, cx)
+                        }
+                        TrayCommand::RequestReplace => {
+                            handle_replace_request(&tray_state, window, cx)
+                        }
                     });
                 }
             })
