@@ -245,11 +245,16 @@ fn save_appearance(
         Ok(saved) => saved,
         Err(err) => return toast(state, format!("Could not save {what}: {err}"), true, cx),
     };
+    let prev_zoom = crate::theme::active_ui_zoom_pct();
     sync_appearance_tokens(&saved);
     apply_reduced_motion(saved.reduced_motion, cx);
+    let zoom_changed = saved.zoom_pct != shown.zoom_pct || saved.zoom_pct != prev_zoom;
     state.update(cx, |state, cx| {
         state.theme = theme;
         state.dark_preset = preset;
+        if zoom_changed {
+            state.editor_settings_revision = state.editor_settings_revision.wrapping_add(1);
+        }
         cx.notify();
     });
     apply_sage_theme_preset(theme, preset, Some(window), cx);

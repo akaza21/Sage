@@ -1,12 +1,17 @@
 //! Sign-in for a window on another computer. The agent's own command runs here and shows a
 //! link; the person signs in with it over there, and the code comes back.
 
+use std::ffi::OsStr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use sage_acp_core::{
+    ProbeLimits, VersionCommandOutput, known_harness_spec, run_bounded_command_with_env,
+};
 use sage_acp_service::QuotaProbeTrigger;
 use sage_core::error::{AppError, AppResult};
+use sage_domain::harness::{HarnessInstallState, HarnessSignInCheck};
 use sage_host_protocol::event::HostEvent;
 use sage_host_protocol::rpc::{HarnessLogin, LoginCode};
 
@@ -19,6 +24,11 @@ const CODE_LIMIT: Duration = Duration::from_secs(60);
 const LOGIN_LIMIT: Duration = Duration::from_secs(9 * 60);
 const LOOK_EVERY: Duration = Duration::from_millis(50);
 const MAX_CODE_BYTES: usize = 4096;
+const AUTH_STATUS_LIMITS: ProbeLimits = ProbeLimits {
+    command_deadline: Duration::from_secs(5),
+    reap_deadline: Duration::from_millis(250),
+    output_bytes_max: 16 * 1024,
+};
 
 impl LocalHostEngine {
     /// `None` when the agent was signed in already.
@@ -128,6 +138,74 @@ impl LocalHostEngine {
         self.inner.logins.end(login_id);
     }
 
+    /// Re-checks binaries and auth status after an interactive terminal sign-in attempt, clearing
+    /// stale sign-in notices and triggering prewarm + quota probes when auth succeeds or updates.
+    pub fn recheck_harness_after_sign_in(&self, harness_id: &str) -> bool {
+        let changed = !self.recheck_harness_binaries().is_empty();
+        let Some(def) = self
+            .harness_definitions()
+            .into_iter()
+            .find(|harness| harness.id == harness_id)
+        else {
+            return false;
+        };
+        let registry = self.inner.harnesses.binding_registry();
+        let had_notice = registry.for_harness(harness_id).is_some_and(|record| {
+            let (notice, methods) = record.recorded_sign_in();
+            notice.is_some() || !methods.is_empty()
+        });
+        let status_check = def.sign_in.as_ref().and_then(|s| s.status_check);
+        if status_check == Some(HarnessSignInCheck::ClaudeCli) {
+            let exe = self
+                .inner
+                .harnesses
+                .claude_cli_path()
+                .or_else(|| def.resolved_path.as_deref().map(PathBuf::from));
+            let spec = known_harness_spec(harness_id);
+            let config_dir = registry.config_dir(harness_id);
+            let mut extra_env: Vec<(&str, &str)> =
+                spec.map(|s| s.launch_env.to_vec()).unwrap_or_default();
+            if let (Some(var), Some(dir)) = (
+                spec.and_then(|s| s.config_dir_env_var),
+                config_dir.as_deref(),
+            ) {
+                extra_env.push((var, dir));
+            }
+            let signed_in = exe.is_some_and(|path| {
+                run_bounded_command_with_env(
+                    &path,
+                    &[OsStr::new("auth"), OsStr::new("status")],
+                    None,
+                    &extra_env,
+                    AUTH_STATUS_LIMITS,
+                )
+                .is_some_and(|output| claude_auth_status_is_signed_in(&output))
+            });
+            if signed_in || changed {
+                self.harness_signed_in(harness_id);
+                return true;
+            }
+            return false;
+        }
+        let installed = def.install_state != HarnessInstallState::NotInstalled.as_str();
+        if harness_id == "codex" {
+            let had_signed_out = registry
+                .codex_admission()
+                .model_catalog()
+                .recheck_signed_out();
+            if installed || had_signed_out || had_notice || changed {
+                self.harness_signed_in(harness_id);
+                return true;
+            }
+            return false;
+        }
+        if installed || had_notice || changed {
+            self.harness_signed_in(harness_id);
+            return true;
+        }
+        false
+    }
+
     pub fn harness_signed_in(&self, harness_id: &str) {
         let harnesses = &self.inner.harnesses;
         if let Some(record) = harnesses.binding_registry().for_harness(harness_id) {
@@ -148,4 +226,17 @@ impl LocalHostEngine {
         });
         self.emit(HostEvent::HarnessesUpdated);
     }
+}
+
+fn claude_auth_status_is_signed_in(output: &VersionCommandOutput) -> bool {
+    let combined = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout.bytes),
+        String::from_utf8_lossy(&output.stderr.bytes),
+    );
+    let lower = combined.to_ascii_lowercase();
+    !(lower.contains("\"loggedin\":false")
+        || lower.contains("\"loggedin\": false")
+        || lower.contains("not logged in")
+        || lower.contains("logged out"))
 }

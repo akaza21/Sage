@@ -95,6 +95,7 @@ impl AgentRightPane {
             .store
             .open_notes_for(artifact_id)
             .into_iter()
+            .filter(|i| parse_structured_anchor(&i.anchor).is_none())
             .map(|i| AnnotationMark {
                 footer: format!("{} · Click to open in Comments", mark_meta(&i)),
                 occurrence: occurrence_from_anchor(&i.anchor),

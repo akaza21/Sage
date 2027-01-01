@@ -28,6 +28,7 @@ pub fn handle_window_focus(state: &Entity<WorkbenchState>, cx: &mut App) {
         state.repo_window_focus(true);
         state.hurry_remote_connections(cx);
         state.find_missing_folders(cx);
+        state.recheck_pending_harness_watch_on_focus(cx);
         for chat_id in state.chats_on_screen() {
             state.drop_turn_notice(&chat_id);
         }

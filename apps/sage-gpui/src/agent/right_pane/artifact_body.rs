@@ -1,28 +1,24 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, Context, Div, Entity, IntoElement, ParentElement, ScrollHandle, Styled, div,
-    prelude::*, px,
+    AnyElement, Context, Div, IntoElement, ParentElement, StatefulInteractiveElement as _, Styled,
+    div, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
 use gpui_component::{Disableable as _, IconName, Sizable as _, h_flex, v_flex};
 
-use crate::agent::chat_pane::selectable_md::{
-    AnnotationMarks, SelectableMarkdown, SelectionCaptureCallback, SelectionScope, marks_in_parts,
-    places_in_parts,
-};
+use crate::agent::chat_pane::selectable_md::SelectionCaptureCallback;
 use crate::mermaid::viewers::{
     ArtifactFile, ArtifactViewerKind, MediaArtifactContext, MediaGalleryItem,
 };
-use crate::mermaid::{
-    DiagramCanvasOptions, MarkdownSegment, needs_segments, render_diagram_canvas,
-    render_diagram_canvas_with_options, split_mermaid_blocks,
-};
-use crate::state::WorkbenchState;
-use crate::theme::{SagePalette, ui_px};
+use crate::mermaid::{DiagramCanvasOptions, render_diagram_canvas_with_options};
+use crate::theme::SagePalette;
 
 use super::AgentRightPane;
+use super::artifact_markdown::{
+    MarkdownBodyArgs, render_markdown_artifact_body, render_selectable_summary,
+};
 use super::artifact_model::ArtifactOrigin;
 use super::artifacts::ChatArtifact;
 use super::workspace_preview_cache::workspace_media_manifest_json;
@@ -59,12 +55,38 @@ pub(super) fn render_artifact_body(
     let text_id = &pane.reading.text_id;
     let marks = pane.artifact_annotation_marks(&sel.id, cx);
     let scroll = pane.reading.scroll.clone();
-    let toc_jump = pane.reading.toc_jump;
     let state = pane.state.clone();
+    let is_unsaved = matches!(sel.origin, ArtifactOrigin::Writing { .. });
     let is_widget = sel.kind == "Widget";
     let viewer_kind = resolve_viewer_kind(sel.kind, sel.lang.as_str());
+    let summary = sel.summary.as_deref().filter(|s| !s.trim().is_empty());
+    if !is_widget && viewer_kind == ArtifactViewerKind::Markdown {
+        return render_markdown_artifact_body(
+            MarkdownBodyArgs {
+                pane,
+                sel,
+                active_version,
+                current,
+                summary,
+                is_unsaved,
+                marks,
+                on_selection,
+                p,
+            },
+            cx,
+        );
+    }
     let content = if is_widget {
-        crate::widgets::render_widget_artifact(&sel.id, current, state, p)
+        let hooks = (!is_unsaved).then(|| {
+            pane.widget_annotation_hooks(
+                sel,
+                active_version,
+                marks.clone(),
+                on_selection.clone(),
+                cx,
+            )
+        });
+        crate::widgets::render_widget_artifact_with_annotations(&sel.id, current, state, hooks, p)
     } else if matches!(
         viewer_kind,
         ArtifactViewerKind::Mermaid | ArtifactViewerKind::Svg
@@ -79,7 +101,7 @@ pub(super) fn render_artifact_body(
         let node_hooks = pane.diagram_node_hooks(sel, active_version, cx);
         opts = opts.with_node_annotations(node_hooks);
         render_diagram_canvas_with_options(opts, state, p)
-    } else if viewer_kind != ArtifactViewerKind::Markdown {
+    } else {
         let file = ArtifactFile {
             id: format!("rp-art-v-{}", sel.id),
             title: sel.title.clone(),
@@ -90,138 +112,22 @@ pub(super) fn render_artifact_body(
             media_ctx,
         };
         file.render(viewer_kind)
-    } else {
-        render_markdown_artifact_body(
-            sel,
-            text_id,
-            current,
-            marks,
-            scroll,
-            toc_jump,
-            state,
-            on_selection,
-            p,
-        )
     };
-    let Some(summary) = sel.summary.as_deref().filter(|s| !s.trim().is_empty()) else {
+    let Some(summary) = summary else {
         return content;
     };
     v_flex()
         .w_full()
         .gap(px(10.0))
-        .child(
-            div()
-                .pb(px(6.0))
-                .border_b_1()
-                .border_color(p.hairline)
-                .text_size(ui_px(12.0))
-                .text_color(p.text_muted)
-                .child(summary.to_owned()),
-        )
-        .child(content)
-        .into_any_element()
-}
-
-fn segment_local_line(
-    full: &str,
-    cursor: &mut usize,
-    part: &str,
-    toc_jump: Option<(usize, u64)>,
-) -> Option<(usize, u64)> {
-    let start_byte = full[*cursor..].find(part).map(|rel| *cursor + rel);
-    let start_line = match start_byte {
-        Some(at) => {
-            *cursor = at + part.len();
-            full[..at].bytes().filter(|&b| b == b'\n').count() + 1
-        }
-        None => {
-            full[..(*cursor).min(full.len())]
-                .bytes()
-                .filter(|&b| b == b'\n')
-                .count()
-                + 1
-        }
-    };
-    let line_count = part.split('\n').count().max(1);
-    let (target_line, nonce) = toc_jump?;
-    (target_line >= start_line && target_line < start_line + line_count)
-        .then_some((target_line - start_line + 1, nonce))
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "markdown body threads marks, scroll, TOC jump, and selection callback"
-)]
-fn render_markdown_artifact_body(
-    sel: &ChatArtifact,
-    id: &str,
-    current: &str,
-    marks: AnnotationMarks,
-    scroll: ScrollHandle,
-    toc_jump: Option<(usize, u64)>,
-    state: Entity<WorkbenchState>,
-    on_selection: SelectionCaptureCallback,
-    p: &SagePalette,
-) -> AnyElement {
-    let text = |id: String, md: String, on_selection, marks, jump| {
-        SelectableMarkdown::new(id, md, SelectionScope::ArtifactPane)
-            .reveal_in(scroll.clone())
-            .jump_to_heading(jump)
-            .on_selection_change(on_selection)
-            .annotation_marks(marks)
-    };
-    let segments = (current.contains("```") || current.contains("<svg"))
-        .then(|| split_mermaid_blocks(current))
-        .filter(|segments| needs_segments(segments));
-    let Some(segments) = segments else {
-        return text(
-            id.to_owned(),
-            current.to_owned(),
-            on_selection,
+        .child(render_selectable_summary(
+            text_id,
+            summary,
+            scroll,
             marks,
-            toc_jump,
-        )
-        .into_any_element();
-    };
-    let prose = segments.iter().filter_map(|segment| match segment {
-        MarkdownSegment::Prose(md) | MarkdownSegment::Drawing(md) => Some(md.clone()),
-        _ => None,
-    });
-    let parts: Rc<[String]> = prose.collect();
-    let mut marks_of = marks_in_parts(&marks, &parts).into_iter().enumerate();
-    let mut cursor = 0usize;
-    let children = segments
-        .into_iter()
-        .enumerate()
-        .filter_map(|(idx, segment)| {
-            let keeps_lines = matches!(segment, MarkdownSegment::Drawing(_));
-            let (tag, source, is_svg) = match segment {
-                MarkdownSegment::Prose(md) | MarkdownSegment::Drawing(md) => {
-                    let (part, marks) = marks_of.next()?;
-                    let local_jump = segment_local_line(current, &mut cursor, &md, toc_jump);
-                    let (parts, report) = (Rc::clone(&parts), on_selection.clone());
-                    let on_selection: SelectionCaptureCallback = Rc::new(move |mut cap, w, cx| {
-                        if let Some(c) = cap.as_mut() {
-                            let place = (part, c.occurrence.unwrap_or(0));
-                            let mut places = places_in_parts(&parts, &c.selected_text).into_iter();
-                            c.occurrence = places.position(|known| known == place);
-                        }
-                        report(cap, w, cx);
-                    });
-                    let text = text(format!("{id}-p{idx}"), md, on_selection, marks, local_jump);
-                    return Some(text.keep_lines(keeps_lines).into_any_element());
-                }
-                MarkdownSegment::Mermaid(source) => ("m", source, false),
-                MarkdownSegment::Svg(source) => ("s", source, true),
-            };
-            let id = format!("{id}-{tag}{idx}");
-            let canvas = render_diagram_canvas(id, &source, is_svg, &sel.title, state.clone(), p);
-            Some(canvas)
-        });
-    v_flex()
-        .w_full()
-        .gap(px(10.0))
-        .children(children)
+            on_selection,
+            p,
+        ))
+        .child(content)
         .into_any_element()
 }
 

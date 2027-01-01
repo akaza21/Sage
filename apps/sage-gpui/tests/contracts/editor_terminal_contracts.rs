@@ -49,7 +49,12 @@ fn editor_dock_sleeps_idle_shells_and_keeps_used_and_agent_shells(cx: &mut TestA
     step(vcx, Some(Editor), 1, "returning to editor wakes a shell");
     state.update(vcx, |s, cx| {
         let (command, hint) = ("echo kept".into(), "".into());
-        s.pending_terminal_command = Some(PendingTerminalCommand { command, hint });
+        s.pending_terminal_command = Some(PendingTerminalCommand {
+            command,
+            hint,
+            resolved_executable: None,
+            follow_up: None,
+        });
         cx.notify();
     });
     step(vcx, Some(Agent), 1, "a used shell survives leaving editor");
@@ -254,5 +259,125 @@ fn auto_start_stops_at_eight_while_manual_open_stays_uncapped(cx: &mut TestAppCo
     wait_until(vcx, "manual open exceeds 8", |_| {
         rt.engine().terminals().active_session_count().unwrap() == 9
     });
+    let _ = rt.engine().terminals().shutdown();
+}
+
+#[gpui::test]
+fn device_name_terminal_title_osc7_and_ps1_policy_hint_contracts(cx: &mut TestAppContext) {
+    use sage_gpui::terminal::links::parse_osc7_remote_path_for_host;
+    use sage_gpui::terminal::{
+        detect_powershell_ps1_policy_block, format_terminal_title_for_device,
+    };
+    use sage_host_protocol::id::RemoteOsKind;
+
+    for (title, os_host, display, want) in [
+        (
+            "akaza@AKAZA: ~/Sage",
+            Some("AKAZA"),
+            "Akaza Studio",
+            "akaza@Akaza Studio: ~/Sage",
+        ),
+        (
+            "user@AKAZA.local: ~/repo",
+            Some("AKAZA.local"),
+            "Akaza Studio",
+            "user@Akaza Studio: ~/repo",
+        ),
+        (
+            "vim akaza_notes.md",
+            Some("AKAZA"),
+            "Akaza Studio",
+            "vim akaza_notes.md",
+        ),
+        (
+            "akaza@AKAZA: ~/Sage",
+            Some("AKAZA"),
+            "AKAZA",
+            "akaza@AKAZA: ~/Sage",
+        ),
+    ] {
+        assert_eq!(
+            format_terminal_title_for_device(title, os_host, display),
+            want,
+            "{title}"
+        );
+    }
+
+    assert!(
+        parse_osc7_remote_path_for_host(
+            "file://AKAZA/home/u/repo",
+            RemoteOsKind::Linux,
+            Some("AKAZA"),
+        )
+        .is_some()
+    );
+    assert!(
+        parse_osc7_remote_path_for_host(
+            "file://Akaza%20Studio/home/u/repo",
+            RemoteOsKind::Linux,
+            Some("AKAZA"),
+        )
+        .is_none()
+    );
+    assert!(
+        parse_osc7_remote_path_for_host(
+            "file://AkazaStudio/home/u/repo",
+            RemoteOsKind::Linux,
+            Some("Akaza Studio"),
+        )
+        .is_none()
+    );
+
+    let ps1_err = "\x1b[31mclaude : File C:\\Users\\me\\AppData\\Roaming\\npm\\claude.ps1\r\n\
+                   cannot be loaded because running scripts is disabled on this system.\x1b[0m";
+    let hint = detect_powershell_ps1_policy_block(ps1_err)
+        .expect("PowerShell .ps1 policy block must emit a .cmd hint");
+    assert_eq!(
+        hint,
+        "PowerShell blocked claude.ps1 under your execution policy. Run claude.cmd instead."
+    );
+    assert!(!hint.to_ascii_lowercase().contains("executionpolicy"));
+    assert_eq!(detect_powershell_ps1_policy_block("all good"), None);
+
+    cx.executor().allow_parking();
+    cx.update(gpui_component::init);
+    let base = TestTempDir::new("sage-dock-onboard-devname");
+    let rt = BackendRuntime::open_in(base.join("profile")).unwrap();
+    let state = cx.new(|_| {
+        let mut s = WorkbenchState::new(rt.clone());
+        s.active_project = None;
+        s.window_mode = Agent;
+        s
+    });
+    let window = cx.add_window(|w, cx| {
+        let dock = cx.new(|cx| TerminalDock::new(state.clone(), w, cx));
+        gpui_component::Root::new(dock, w, cx)
+    });
+    let vcx = &mut VisualTestContext::from_window(window.into(), cx);
+    state.update(vcx, |s, cx| {
+        s.install_harness_in_terminal(
+            "codex".into(),
+            "Codex".into(),
+            "echo install-ready".into(),
+            cx,
+        );
+    });
+    wait_until(
+        vcx,
+        "zero-project Onboarding install opens terminal",
+        |_| rt.engine().terminals().active_session_count().unwrap() == 1,
+    );
+
+    state.update(vcx, |s, cx| {
+        assert!(s.rename_local_device(Some("Akaza Studio"), cx));
+        s.set_window_mode(Editor, cx);
+        s.terminal_open = true;
+        cx.notify();
+    });
+    settle(vcx);
+    assert!(
+        vcx.debug_bounds("term-host-label").is_some(),
+        "Editor terminal header must surface custom Device Name pill"
+    );
     let _ = rt.engine().terminals().shutdown();
 }

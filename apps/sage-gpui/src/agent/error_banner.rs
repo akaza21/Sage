@@ -91,14 +91,42 @@ pub(super) fn render_sign_in_button(
     state: &Entity<WorkbenchState>,
     palette: &SagePalette,
 ) -> Stateful<Div> {
+    render_turn_sign_in_button(id, chat_key, None, state, palette)
+}
+
+fn render_turn_sign_in_button(
+    id: String,
+    chat_key: &str,
+    session_id: Option<&str>,
+    state: &Entity<WorkbenchState>,
+    palette: &SagePalette,
+) -> Stateful<Div> {
     let chat_key = chat_key.to_owned();
+    let session_id = session_id.map(str::to_owned);
     let icon = tinted_icon(AssetIcon::Lock, 11.5, palette.text_secondary);
     banner_button(id, icon, "Sign in", BannerActionStyle::Pill, palette).on_click(picks(
         state,
         move |s, _, cx| {
-            let harness = s.harness_for_chat(&chat_key);
-            match harness.or_else(|| s.selected_harness()) {
-                Some(harness) => s.sign_in_to_harness(harness.id.clone(), cx),
+            let from_session = session_id.as_deref().and_then(|sid| {
+                let loaded = s.chat_pages.get(&chat_key)?;
+                let session = loaded
+                    .page
+                    .sessions
+                    .as_slice()
+                    .iter()
+                    .find(|session| session.id.as_str() == sid)?;
+                crate::state::resolve_harness_id_for_binding(
+                    &s.harnesses,
+                    session.binding_id.as_str(),
+                )
+            });
+            let harness_id = from_session.or_else(|| {
+                s.harness_for_chat(&chat_key)
+                    .or_else(|| s.selected_harness())
+                    .map(|harness| harness.id.clone())
+            });
+            match harness_id {
+                Some(harness_id) => s.sign_in_to_harness(harness_id, cx),
                 None => s.open_settings_section(SettingsSection::Harnesses, cx),
             }
         },
@@ -158,7 +186,8 @@ fn render_semantic_card(
     };
     let sign_in = asks_sign_in.then(|| {
         let chat_key = props.chat_id.unwrap_or(DRAFT_CHAT_KEY);
-        render_sign_in_button(props.id("signin"), chat_key, state, palette)
+        let sid = (!props.session_id.is_empty()).then_some(props.session_id);
+        render_turn_sign_in_button(props.id("signin"), chat_key, sid, state, palette)
     });
     let settings = error.show_open_settings.then(|| {
         let style = if asks_sign_in {

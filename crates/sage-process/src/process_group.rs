@@ -116,6 +116,12 @@ impl ProcessGroup {
         let probed = unsafe { libc::killpg(self.0, 0) };
         reach(probed, io::Error::last_os_error().raw_os_error()) == Reach::Empty
     }
+
+    /// Best-effort bounded list of live member PIDs in this process group
+    /// (for memory telemetry only; never used as teardown authority).
+    pub fn member_pids(&self, cap: usize) -> Vec<u32> {
+        member_pids_os(self.0, cap)
+    }
 }
 
 /// What a signal to the group says about it. Linux counts an unreaped
@@ -138,36 +144,81 @@ fn reach(result: libc::c_int, error: Option<i32>) -> Reach {
 }
 
 #[cfg(target_os = "linux")]
+const MAX_PROC_SCAN_ENTRIES: usize = 65_536;
+
+#[cfg(target_os = "linux")]
+fn is_live_group_member(pid: libc::pid_t, pgid: libc::pid_t) -> bool {
+    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+        return false;
+    };
+    let Some((_, rest)) = stat.rsplit_once(')') else {
+        return false;
+    };
+    let mut f = rest.split_whitespace();
+    let state = f.next();
+    f.nth(1).and_then(|s| s.parse().ok()) == Some(pgid) && !matches!(state, Some("Z" | "X"))
+}
+
+#[cfg(target_os = "linux")]
 fn other_live_members(pgid: libc::pid_t) -> bool {
     let Ok(entries) = std::fs::read_dir("/proc") else {
         return true;
     };
     for (i, entry) in entries.enumerate() {
-        if i >= 65_536 {
+        if i >= MAX_PROC_SCAN_ENTRIES {
             return true;
         }
         let Some(pid) = entry
             .ok()
             .and_then(|e| e.file_name().into_string().ok())
             .and_then(|s| s.parse::<libc::pid_t>().ok())
-            .filter(|&p| p != pgid)
+            .filter(|&p| p > 0 && p != pgid)
         else {
             continue;
         };
-        let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
-            continue;
-        };
-        if let Some((_, rest)) = stat.rsplit_once(')') {
-            let mut f = rest.split_whitespace();
-            let state = f.next();
-            if f.nth(1).and_then(|s| s.parse().ok()) == Some(pgid)
-                && !matches!(state, Some("Z" | "X"))
-            {
-                return true;
-            }
+        if is_live_group_member(pid, pgid) {
+            return true;
         }
     }
     false
+}
+
+#[cfg(target_os = "linux")]
+fn member_pids_os(pgid: libc::pid_t, cap: usize) -> Vec<u32> {
+    if cap == 0 {
+        return Vec::new();
+    }
+    let mut pids = Vec::new();
+    if let Ok(leader) = u32::try_from(pgid)
+        && is_live_group_member(pgid, pgid)
+    {
+        pids.push(leader);
+        if pids.len() >= cap {
+            return pids;
+        }
+    }
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return pids;
+    };
+    for entry in entries.take(MAX_PROC_SCAN_ENTRIES) {
+        let Some(pid) = entry
+            .ok()
+            .and_then(|e| e.file_name().into_string().ok())
+            .and_then(|s| s.parse::<libc::pid_t>().ok())
+            .filter(|&p| p > 0 && p != pgid)
+        else {
+            continue;
+        };
+        if is_live_group_member(pid, pgid)
+            && let Ok(pid_u32) = u32::try_from(pid)
+        {
+            pids.push(pid_u32);
+            if pids.len() >= cap {
+                break;
+            }
+        }
+    }
+    pids
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -175,6 +226,66 @@ fn other_live_members(_pgid: libc::pid_t) -> bool {
     // Non-Linux (macOS/BSD): `killpg(pgid, 0)` returns `ESRCH` once only the
     // unreaped zombie leader remains, so `!is_empty()` implies live members.
     true
+}
+
+#[cfg(target_os = "macos")]
+fn member_pids_os(pgid: libc::pid_t, cap: usize) -> Vec<u32> {
+    if cap == 0 {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    // SAFETY: `getpgid` only queries the process group id for `pgid`.
+    if unsafe { libc::getpgid(pgid) } == pgid
+        && let Ok(leader) = u32::try_from(pgid)
+    {
+        out.push(leader);
+        if out.len() >= cap {
+            return out;
+        }
+    }
+    // SAFETY: passing null buffer with size 0 queries the current PID count.
+    let estimated = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+    if estimated < 1 {
+        return out;
+    }
+    let slots = (estimated as usize).saturating_add(32).min(65_536);
+    let mut buf: Vec<libc::pid_t> = vec![0; slots];
+    let bytes = (buf.len() * std::mem::size_of::<libc::pid_t>()) as libc::c_int;
+    // SAFETY: `buf` is an initialized `pid_t` buffer of exact byte length `bytes`.
+    let listed = unsafe { libc::proc_listallpids(buf.as_mut_ptr().cast(), bytes) };
+    if listed < 1 {
+        return out;
+    }
+    let n = (listed as usize).min(buf.len());
+    for &pid in &buf[..n] {
+        if pid <= 0 || pid == pgid {
+            continue;
+        }
+        // SAFETY: `getpgid` only queries the process group id for `pid`.
+        if unsafe { libc::getpgid(pid) } == pgid
+            && let Ok(pid_u32) = u32::try_from(pid)
+        {
+            out.push(pid_u32);
+            if out.len() >= cap {
+                break;
+            }
+        }
+    }
+    out
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn member_pids_os(pgid: libc::pid_t, cap: usize) -> Vec<u32> {
+    if cap == 0 {
+        return Vec::new();
+    }
+    // SAFETY: `getpgid` only queries the process group id for `pgid`.
+    if unsafe { libc::getpgid(pgid) } == pgid
+        && let Ok(leader) = u32::try_from(pgid)
+    {
+        return vec![leader];
+    }
+    Vec::new()
 }
 
 #[cfg(test)]

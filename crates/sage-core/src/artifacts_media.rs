@@ -9,7 +9,8 @@ pub const MAX_WORKSPACE_PREVIEW_BYTES: usize = MAX_ARTIFACT_BLOB_BYTES;
 pub const MAX_WORKSPACE_TEXT_PREVIEW_BYTES: usize = 2 * 1024 * 1024;
 pub const ARTIFACT_MEDIA_MANIFEST_VERSION: u32 = 1;
 pub const MAX_ANNOTATION_ANCHOR_JSON_BYTES: usize = 512;
-pub const ALLOWED_ANNOTATION_ANCHOR_KINDS: [&str; 5] = ["text", "line", "node", "pin", "rect"];
+pub const ALLOWED_ANNOTATION_ANCHOR_KINDS: [&str; 6] =
+    ["text", "line", "node", "pin", "rect", "widget"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -205,4 +206,49 @@ impl SpatialAnchor {
         self.validate()?;
         serde_json::to_string(&self).map_err(|e| AppError::InvalidRequest(e.to_string()))
     }
+}
+
+fn sanitize_anchor_json_str(raw: &str, max_chars: usize, max_json_bytes: usize) -> Option<String> {
+    let mut clean: String = raw
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(max_chars)
+        .collect();
+    while !clean.is_empty() {
+        if let Ok(encoded) = serde_json::to_string(&clean)
+            && encoded.len() <= max_json_bytes
+        {
+            return Some(encoded);
+        }
+        clean.pop();
+    }
+    None
+}
+
+pub fn format_widget_anchor_json(block_kind: &str, path: &str, label: Option<&str>) -> String {
+    let kind_json =
+        sanitize_anchor_json_str(block_kind, 24, 28).unwrap_or_else(|| "\"Block\"".to_owned());
+    let path_json = sanitize_anchor_json_str(path, 64, 66).unwrap_or_else(|| "\"0\"".to_owned());
+    match label.and_then(|value| sanitize_anchor_json_str(value, 80, 92)) {
+        Some(label_json) => {
+            format!(r#"{{"kind":{kind_json},"path":{path_json},"label":{label_json}}}"#)
+        }
+        None => format!(r#"{{"kind":{kind_json},"path":{path_json}}}"#),
+    }
+}
+
+pub fn format_widget_anchor(block_kind: &str, path: &str, label: Option<&str>) -> String {
+    let inner = format_widget_anchor_json(block_kind, path, label);
+    format!(r#"{{"anchor_kind":"widget","anchor_json":{inner}}}"#)
+}
+
+pub fn is_valid_annotation_anchor_json(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    !trimmed.is_empty()
+        && trimmed.len() <= MAX_ANNOTATION_ANCHOR_JSON_BYTES
+        && !trimmed.contains('\0')
+        && serde_json::from_str::<serde_json::Value>(trimmed).is_ok()
 }

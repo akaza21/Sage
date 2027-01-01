@@ -3,9 +3,13 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Sizable as _, h_flex, v_flex};
 use sage_core::widget_spec::{ActionVariant, ChecklistItem, KpiCompute, TextStyle, WidgetTone};
 
+use super::annotations::{
+    WidgetBlockMeta, comment_action_bar, text_excerpt, widget_text_block_kind,
+    wrap_commentable_block,
+};
 use super::nodes::Painter;
 use super::state::write_prompt_to_composer;
-use crate::theme::MONO_FONT_FAMILY;
+use crate::theme::{MONO_FONT_FAMILY, ui_px};
 use crate::ui::{check_mark, words};
 
 impl Painter<'_> {
@@ -23,11 +27,16 @@ impl Painter<'_> {
             || value.to_owned(),
             |c| self.local.read(self.cx).eval_kpi(c),
         );
+        let quote = match delta {
+            Some(d) => format!("{label}: {shown} ({d})"),
+            None => format!("{label}: {shown}"),
+        };
         let sel = format!("widget-kpi-{path}");
         let val_el = words(20.0, p.text_primary, shown)
             .debug_selector(move || sel)
             .font_weight(FontWeight::BOLD);
-        self.panel()
+        let card = self
+            .panel()
             .p(px(10.0))
             .gap(px(4.0))
             .child(words(11.0, p.text_muted, label.to_owned()).truncate())
@@ -48,8 +57,8 @@ impl Painter<'_> {
                             .bg(self.tone_surface(tone))
                             .font_weight(FontWeight::MEDIUM)
                     })),
-            )
-            .into_any_element()
+            );
+        self.wrap_block("Metric", path, label.to_owned(), quote, false, card)
     }
 
     pub(super) fn progress(
@@ -58,17 +67,20 @@ impl Painter<'_> {
         value: f32,
         tone: WidgetTone,
         detail: Option<&str>,
+        path: &str,
     ) -> AnyElement {
         let p = self.p;
         let done = value.clamp(0.0, 1.0);
         let detail =
             detail.map_or_else(|| format!("{:.0}%", (done * 100.0).round()), str::to_owned);
+        let quote = format!("{label}: {detail}");
+        let comment_bar = self.inline_comment_bar("Metric", path, label.to_owned(), quote.clone());
         let color = match tone {
             WidgetTone::Neutral => p.accent,
             tone => self.tone_color(tone),
         };
         let filled = div().h_full().w(relative(done)).rounded_full().bg(color);
-        v_flex()
+        let body = v_flex()
             .w_full()
             .min_w_0()
             .gap(px(4.0))
@@ -86,9 +98,16 @@ impl Painter<'_> {
                             .font_weight(FontWeight::MEDIUM),
                     )
                     .child(
-                        words(11.5, p.text_secondary, detail)
+                        h_flex()
                             .flex_shrink_0()
-                            .font_family(MONO_FONT_FAMILY),
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(
+                                words(11.5, p.text_secondary, detail)
+                                    .flex_shrink_0()
+                                    .font_family(MONO_FONT_FAMILY),
+                            )
+                            .children(comment_bar),
                     ),
             )
             .child(
@@ -99,8 +118,8 @@ impl Painter<'_> {
                     .bg(p.fill_soft)
                     .overflow_hidden()
                     .child(filled),
-            )
-            .into_any_element()
+            );
+        self.wrap_block("Metric", path, label.to_owned(), quote, true, body)
     }
 
     pub(super) fn badge(&self, label: &str, tone: WidgetTone) -> AnyElement {
@@ -116,14 +135,41 @@ impl Painter<'_> {
             .into_any_element()
     }
 
-    pub(super) fn text(&self, content: &str, style: TextStyle) -> AnyElement {
+    pub(super) fn text(&self, content: &str, style: TextStyle, path: &str) -> AnyElement {
         let p = self.p;
-        let content = content.to_owned();
-        match style {
-            TextStyle::Heading => self.title(14.0, &content),
-            TextStyle::Body => words(13.0, p.text_body, content),
-            TextStyle::Muted => words(12.0, p.text_muted, content),
-            TextStyle::Mono => words(12.0, p.text_primary, content)
+        let Some(ann) = self.annotations else {
+            let content = content.to_owned();
+            return match style {
+                TextStyle::Heading => self.title(14.0, &content),
+                TextStyle::Body => words(13.0, p.text_body, content),
+                TextStyle::Muted => words(12.0, p.text_muted, content),
+                TextStyle::Mono => words(12.0, p.text_primary, content)
+                    .px(px(8.0))
+                    .py(px(6.0))
+                    .rounded(px(6.0))
+                    .bg(p.card)
+                    .border_1()
+                    .border_color(p.hairline)
+                    .font_family(MONO_FONT_FAMILY),
+            }
+            .w_full()
+            .min_w_0()
+            .into_any_element();
+        };
+        let md = ann.next_selectable_text(
+            format!("widget-text-{}-{path}", self.artifact_id),
+            content.to_owned(),
+        );
+        let styled = match style {
+            TextStyle::Heading => div()
+                .text_size(ui_px(14.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.text_primary),
+            TextStyle::Body => div().text_size(ui_px(13.0)).text_color(p.text_body),
+            TextStyle::Muted => div().text_size(ui_px(12.0)).text_color(p.text_muted),
+            TextStyle::Mono => div()
+                .text_size(ui_px(12.0))
+                .text_color(p.text_primary)
                 .px(px(8.0))
                 .py(px(6.0))
                 .rounded(px(6.0))
@@ -134,7 +180,15 @@ impl Painter<'_> {
         }
         .w_full()
         .min_w_0()
-        .into_any_element()
+        .child(md);
+        self.wrap_block(
+            widget_text_block_kind(style),
+            path,
+            text_excerpt(content, 60),
+            text_excerpt(content, 200),
+            false,
+            styled,
+        )
     }
 
     pub(super) fn checklist(&self, title: &str, items: &[ChecklistItem], path: &str) -> AnyElement {
@@ -146,6 +200,8 @@ impl Painter<'_> {
         };
         let done = items.iter().filter(|item| is_checked(item)).count();
         let total = items.len();
+        let quote = format!("{title} ({done}/{total})");
+        let comment_bar = self.inline_comment_bar("Section", path, title.to_owned(), quote.clone());
         let rows = items.iter().map(|item| {
             let (key, is_checked) = (format!("{path}:{}", item.id), is_checked(item));
             let id = format!("widget-chk-{path}-{}", item.id);
@@ -178,7 +234,8 @@ impl Painter<'_> {
                     .children(note.map(|note| words(11.0, p.text_muted, note))),
             )
         });
-        self.panel()
+        let card = self
+            .panel()
             .p(px(10.0))
             .gap(px(6.0))
             .child(
@@ -188,13 +245,22 @@ impl Painter<'_> {
                     .gap(px(6.0))
                     .child(self.title(12.5, title).truncate())
                     .child(
-                        words(11.0, p.text_muted, format!("{done}/{total}"))
-                            .debug_selector(move || format!("widget-chk-count-{done}-of-{total}"))
-                            .font_family(MONO_FONT_FAMILY),
+                        h_flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(
+                                words(11.0, p.text_muted, format!("{done}/{total}"))
+                                    .debug_selector(move || {
+                                        format!("widget-chk-count-{done}-of-{total}")
+                                    })
+                                    .font_family(MONO_FONT_FAMILY),
+                            )
+                            .children(comment_bar),
                     ),
             )
-            .children(rows)
-            .into_any_element()
+            .children(rows);
+        self.wrap_block("Section", path, title.to_owned(), quote, true, card)
     }
 
     pub(super) fn action_button(
@@ -219,5 +285,56 @@ impl Painter<'_> {
             .debug_selector(move || id)
             .child(button)
             .into_any_element()
+    }
+
+    pub(super) fn wrap_block(
+        &self,
+        block_kind: &'static str,
+        path: &str,
+        label: String,
+        quote: String,
+        inline_actions: bool,
+        content: impl IntoElement,
+    ) -> AnyElement {
+        let Some(ann) = self.annotations else {
+            return content.into_any_element();
+        };
+        let meta = WidgetBlockMeta {
+            block_kind,
+            path,
+            label,
+            quote,
+        };
+        wrap_commentable_block(
+            self.artifact_id,
+            meta,
+            ann.hooks,
+            inline_actions,
+            content,
+            self.p,
+        )
+    }
+
+    pub(super) fn inline_comment_bar(
+        &self,
+        block_kind: &'static str,
+        path: &str,
+        label: String,
+        quote: String,
+    ) -> Option<AnyElement> {
+        let ann = self.annotations?;
+        let meta = WidgetBlockMeta {
+            block_kind,
+            path,
+            label,
+            quote,
+        };
+        Some(comment_action_bar(
+            self.artifact_id,
+            &meta,
+            ann.hooks,
+            false,
+            self.p,
+        ))
     }
 }

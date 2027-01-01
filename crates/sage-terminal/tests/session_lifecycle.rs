@@ -103,11 +103,33 @@ async fn real_pty_lifecycle_env_allowlist_and_descendant_containment() {
         "CARGO_PKG_NAME",
         "OPENAI_API_KEY",
         "ANTHROPIC_API_KEY",
+        "AWS_SECRET_ACCESS_KEY",
     ] {
         assert!(
             !keys.iter().any(|k| k == forbidden),
             "parent env var {forbidden} leaked into terminal child"
         );
+    }
+    let forwarded: &[&str] = if cfg!(windows) {
+        &["SESSIONNAME", "HOME", "USERDOMAIN_ROAMINGPROFILE"]
+    } else if cfg!(target_os = "linux") {
+        &[
+            "XDG_CONFIG_HOME",
+            "XDG_DATA_HOME",
+            "XDG_CACHE_HOME",
+            "DISPLAY",
+            "DESKTOP_SESSION",
+        ]
+    } else {
+        &["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"]
+    };
+    for &var in forwarded {
+        if std::env::var_os(var).is_some() {
+            assert!(
+                keys.iter().any(|k| k == var),
+                "desktop env var {var} was not preserved in PTY child"
+            );
+        }
     }
     let pid_file = temp.path().join("child.pid");
     let spawn_cmd = if cfg!(windows) {

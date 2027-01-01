@@ -5,7 +5,7 @@ use crate::{
 };
 use sage_acp_core::{
     ANTIGRAVITY_SIGN_IN_AS_FILE_MIN_VERSION, ANTIGRAVITY_SIGN_IN_WITHOUT_BROWSER,
-    known_harness_spec,
+    TerminalShellKind, format_harness_terminal_command, known_harness_spec,
 };
 use sage_acp_service::ModelProvider;
 use sage_acp_store::SIMULATOR_ID;
@@ -32,15 +32,35 @@ impl HarnessCatalog {
 
     pub fn onboarding_definitions(&self) -> Vec<HarnessDefinition> {
         let mut definitions = self.definitions();
+        let shell = TerminalShellKind::default_for_host();
         for definition in &mut definitions {
+            let discovered = self.discovered_with_source(&definition.id);
+            let resolved_path = discovered
+                .as_ref()
+                .map(|(installed, _)| installed.executable.as_path());
             if let Some(spec) = known_harness_spec(&definition.id) {
-                definition.install_command = spec.install_command.map(str::to_owned);
+                definition.install_command = spec
+                    .install_command
+                    .map(|cmd| format_harness_terminal_command(cmd, resolved_path, shell));
                 definition.config_dir_env_var = spec.config_dir_env_var.map(str::to_owned);
             }
-            if let Some((installed, source)) = self.discovered_with_source(&definition.id) {
-                definition.resolved_path =
-                    Some(sage_acp_core::clean_display_path(&installed.executable));
+            if let Some((installed, source)) = discovered {
+                let exe = installed.executable.as_path();
+                definition.resolved_path = Some(sage_acp_core::clean_display_path(exe));
                 definition.binary_source = source.map(Into::into);
+                if let Some(sign_in) = &mut definition.sign_in
+                    && !sign_in.command.trim().is_empty()
+                {
+                    sign_in.command =
+                        format_harness_terminal_command(&sign_in.command, Some(exe), shell);
+                }
+                if let Some(cmd) = &mut definition.update_command {
+                    *cmd = format_harness_terminal_command(cmd, Some(exe), shell);
+                }
+                if let Some(update) = &mut definition.update {
+                    update.command =
+                        format_harness_terminal_command(&update.command, Some(exe), shell);
+                }
             }
         }
         definitions
@@ -131,12 +151,13 @@ impl HarnessCatalog {
         &self,
         mut definitions: Vec<HarnessDefinition>,
     ) -> Vec<HarnessDefinition> {
+        let shell = TerminalShellKind::default_for_host();
         for definition in &mut definitions {
             let spec = known_harness_spec(&definition.id);
             definition.brand = spec.and_then(|spec| spec.brand);
             definition.sign_in = spec.and_then(|spec| spec.sign_in).map(|sign_in| {
                 sage_domain::harness::HarnessSignIn {
-                    command: sign_in.command.into(),
+                    command: format_harness_terminal_command(sign_in.command, None, shell),
                     hint: sign_in.hint.into(),
                     status_check: sign_in.status_check,
                     offered_methods: None,
@@ -146,11 +167,17 @@ impl HarnessCatalog {
                 definition.version = discovered.version.as_deref().and_then(safe_display_version);
             }
             version_details::annotate(definition, spec, &self.published);
+            if let Some(update) = &mut definition.update {
+                update.command = format_harness_terminal_command(&update.command, None, shell);
+            }
             definition.update_command = definition
                 .update
                 .as_ref()
                 .map(|u| u.command.clone())
-                .or_else(|| spec.and_then(|s| s.update_command.map(str::to_owned)));
+                .or_else(|| {
+                    spec.and_then(|s| s.update_command)
+                        .map(|cmd| format_harness_terminal_command(cmd, None, shell))
+                });
             definition.version_checking = self.discovered.is_version_checking(&definition.id);
             let Some(record) = self.registry.for_harness(&definition.id) else {
                 if spec.is_some() {
@@ -165,7 +192,7 @@ impl HarnessCatalog {
                 definition.sign_in = None;
             }
             catalog_definition::annotate_binding(definition, record);
-            self.annotate_standard_acp_sign_in(definition, record);
+            self.annotate_standard_acp_sign_in(definition, record, shell);
         }
         definitions
     }
@@ -174,11 +201,13 @@ impl HarnessCatalog {
         &self,
         definition: &mut HarnessDefinition,
         record: &sage_acp_service::BindingRecord,
+        shell: TerminalShellKind,
     ) {
         let needs_own_sign_in =
             definition.id == "antigravity" && !sage_process::desktop::runs_on_the_desktop();
         if needs_own_sign_in && let Some(sign_in) = &mut definition.sign_in {
-            sign_in.command = ANTIGRAVITY_SIGN_IN_WITHOUT_BROWSER.into();
+            sign_in.command =
+                format_harness_terminal_command(ANTIGRAVITY_SIGN_IN_WITHOUT_BROWSER, None, shell);
             sign_in.hint = OWN_SIGN_IN_OVER_SSH.into();
         }
         let (notice, methods) = record.recorded_sign_in();

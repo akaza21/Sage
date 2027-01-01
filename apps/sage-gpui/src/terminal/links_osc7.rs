@@ -110,7 +110,10 @@ fn osc7_host_matches_machine(host: &str, own_hostname: Option<&str>) -> bool {
     if host.is_empty() || host.eq_ignore_ascii_case("localhost") {
         return true;
     }
-    let Some(own) = own_hostname.map(str::trim).filter(|s| !s.is_empty()) else {
+    let Some(own) = own_hostname
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.chars().any(char::is_whitespace))
+    else {
         return false;
     };
     let host_short = host.split('.').next().unwrap_or(host);

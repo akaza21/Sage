@@ -1,18 +1,27 @@
 //! Live async process-tree telemetry and workbench runtime counters (`Resources`),
 //! paired with a visibility-gated 3-second auto-poll indicator.
 
-use gpui::{Context, Div, Hsla, ParentElement, SharedString, Styled, div, px};
+#[path = "resources_browser.rs"]
+mod browser;
+
+use std::cmp::Reverse;
+
+use gpui::{
+    AnyElement, Context, Div, Hsla, InteractiveElement as _, IntoElement, ParentElement,
+    SharedString, Styled, div, px,
+};
 use gpui_component::{ActiveTheme as _, IconName, StyledExt as _, h_flex, v_flex};
 use sage_resource_monitor::{
     ProcessCategory, ResourceAggregate, ResourceProcessSample, ResourceSnapshot,
 };
 
+use self::browser::BrowserPreviewRow;
 use super::SettingsView;
 use super::probes::RESOURCES_AUTO_POLL_INTERVAL_SECS;
-use super::rows::{count_badge, muted_text, note_row, row_title, rows_section};
+use super::rows::{count_badge, muted_text, note_row, row_title, rows_card, rows_section};
 use super::ui::{
     card_row, card_section, card_surface, format_mb, icon_action_button, linear_card, metric_tiles,
-    page_header_with_actions, utilization_bar,
+    page_header_with_actions, subsection_header, utilization_bar,
 };
 use crate::loading::loading_line;
 use crate::theme::{SagePalette, ui_px};
@@ -36,6 +45,33 @@ pub fn format_process_count(count: usize) -> String {
     } else {
         format!("{count} procs")
     }
+}
+
+impl SettingsView {
+    /// Seeds a deterministic `ResourceSnapshot` in GPUI tests without spawning OS polling.
+    pub fn set_resource_snapshot_for_test(
+        &mut self,
+        snapshot: ResourceSnapshot,
+        cx: &mut Context<Self>,
+    ) {
+        self.stop_resources_auto_poll();
+        self.resource_snapshot = Some(snapshot);
+        cx.notify();
+    }
+}
+
+fn dynamic_card_section(
+    title: impl IntoElement,
+    subtitle: impl Into<SharedString>,
+    card: impl IntoElement,
+    palette: SagePalette,
+) -> Div {
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .gap(px(10.0))
+        .child(subsection_header(title, Some(subtitle.into()), palette))
+        .child(card)
 }
 
 pub(super) fn render_resources(
@@ -119,12 +155,18 @@ pub(super) fn render_resources(
         return page.child(linear_card(palette).child(card_row().child(measuring)));
     };
 
-    page.child(card_section(
-        "Memory & CPU",
-        Some("Sampled asynchronously off the UI thread while this page is open."),
-        render_summary(snapshot, palette, &mono),
-        palette,
-    ))
+    let accounting_label = snapshot.memory_accounting.label();
+    let memory_subtitle =
+        format!("Sampled asynchronously · {accounting_label} (shared pages not double-counted).");
+    page.child(
+        dynamic_card_section(
+            "Memory & CPU",
+            memory_subtitle,
+            render_summary(snapshot, palette, &mono),
+            palette,
+        )
+        .debug_selector(move || format!("resources-memory-accounting:{accounting_label}")),
+    )
     .child(render_categories(snapshot, palette, &mono))
     .child(render_top_processes(snapshot, palette, &mono))
 }
@@ -133,16 +175,20 @@ fn render_summary(snapshot: &ResourceSnapshot, palette: SagePalette, mono: &Shar
     let (all, harnesses) = (&snapshot.all, &snapshot.harnesses);
     let processes = format_process_count(all.process_count);
     let sampled_ms = snapshot.collection_duration_micros as f64 / 1000.0;
+    let short_label = snapshot.memory_accounting.short_label();
     let tiles = [
         (
             "Total Process Tree",
-            format_mb(all.current_rss_bytes),
-            format!("Peak {}", format_mb(all.peak_rss_bytes)),
+            format_mb(all.current_memory_bytes),
+            format!("Peak {} · {short_label}", format_mb(all.peak_memory_bytes)),
         ),
         (
             "Child Harnesses",
             harnesses.process_count.to_string(),
-            format!("{} RSS", format_mb(harnesses.current_rss_bytes)),
+            format!(
+                "{} {short_label}",
+                format_mb(harnesses.current_memory_bytes)
+            ),
         ),
         (
             "Total CPU",
@@ -158,7 +204,7 @@ fn render_categories(
     palette: SagePalette,
     mono: &SharedString,
 ) -> Div {
-    let total_rss = snapshot.all.current_rss_bytes.max(1) as f32;
+    let total_memory = snapshot.all.current_memory_bytes.max(1) as f32;
     // W56-P3-12: `app_and_agents` includes harness processes in the shared aggregator; subtract
     // harnesses so the three breakdown rows partition `Total Process Tree` without double-counting.
     let app_only = ResourceAggregate {
@@ -173,6 +219,10 @@ fn render_categories(
             .app_and_agents
             .current_rss_bytes
             .saturating_sub(snapshot.harnesses.current_rss_bytes),
+        current_memory_bytes: snapshot
+            .app_and_agents
+            .current_memory_bytes
+            .saturating_sub(snapshot.harnesses.current_memory_bytes),
         ..snapshot.app_and_agents.clone()
     };
     let rows: [(&str, &ResourceAggregate, Hsla); 3] = [
@@ -186,7 +236,7 @@ fn render_categories(
     ];
 
     let rows = rows.map(|(label, agg, bar_color)| {
-        let ratio = (agg.current_rss_bytes as f32 / total_rss).clamp(0.0, 1.0);
+        let ratio = (agg.current_memory_bytes as f32 / total_memory).clamp(0.0, 1.0);
         card_row()
             .gap(px(7.0))
             .child(usage_line(
@@ -194,7 +244,7 @@ fn render_categories(
                     .text_size(ui_px(12.5)),
                 format!(
                     "{} · {} CPU",
-                    format_mb(agg.current_rss_bytes),
+                    format_mb(agg.current_memory_bytes),
                     format_cpu_percent(agg.current_cpu_percent)
                 ),
                 palette,
@@ -211,32 +261,97 @@ fn render_categories(
     )
 }
 
+enum TopEntry {
+    Process(ResourceProcessSample),
+    BrowserGroup {
+        children: Vec<ResourceProcessSample>,
+        memory_bytes: u64,
+        cpu_percent: f64,
+    },
+}
+
+impl TopEntry {
+    fn memory_bytes(&self) -> u64 {
+        match self {
+            Self::Process(proc_item) => proc_item.unique_memory_bytes,
+            Self::BrowserGroup { memory_bytes, .. } => *memory_bytes,
+        }
+    }
+}
+
 fn render_top_processes(
     snapshot: &ResourceSnapshot,
     palette: SagePalette,
     mono: &SharedString,
 ) -> Div {
-    let mut procs = snapshot.processes.clone();
-    procs.sort_by_key(|p| std::cmp::Reverse(p.rss_bytes));
-    procs.truncate(MAX_DISPLAY_PROCESSES);
-    let max_rss = procs.first().map_or(1, |p| p.rss_bytes.max(1)) as f32;
-    let count = procs.len();
+    let (browser_procs, other_procs): (Vec<_>, Vec<_>) = snapshot
+        .processes
+        .iter()
+        .cloned()
+        .partition(|p| p.category.is_browser());
 
-    let mut rows: Vec<Div> = procs
+    let mut entries: Vec<TopEntry> = other_procs.into_iter().map(TopEntry::Process).collect();
+    if !browser_procs.is_empty() {
+        let memory_bytes = if snapshot.webview.current_memory_bytes > 0 {
+            snapshot.webview.current_memory_bytes
+        } else {
+            browser_procs
+                .iter()
+                .map(|p| p.unique_memory_bytes)
+                .fold(0u64, u64::saturating_add)
+        };
+        let cpu_percent = if snapshot.webview.process_count > 0 {
+            snapshot.webview.current_cpu_percent
+        } else {
+            browser_procs.iter().map(|p| p.cpu_percent).sum()
+        };
+        entries.push(TopEntry::BrowserGroup {
+            children: browser_procs,
+            memory_bytes,
+            cpu_percent,
+        });
+    }
+
+    entries.sort_by_key(|entry| Reverse(entry.memory_bytes()));
+    entries.truncate(MAX_DISPLAY_PROCESSES);
+    let max_memory = entries.first().map_or(1, |e| e.memory_bytes().max(1)) as f32;
+    let count = entries.len();
+
+    let mut rows: Vec<AnyElement> = entries
         .into_iter()
-        .map(|process| {
-            let ratio = (process.rss_bytes as f32 / max_rss).clamp(0.0, 1.0);
-            render_process_row(process, ratio, palette, mono)
+        .map(|entry| {
+            let ratio = (entry.memory_bytes() as f32 / max_memory).clamp(0.0, 1.0);
+            match entry {
+                TopEntry::Process(process) => {
+                    render_process_row(process, ratio, palette, mono).into_any_element()
+                }
+                TopEntry::BrowserGroup {
+                    children,
+                    memory_bytes,
+                    cpu_percent,
+                } => BrowserPreviewRow {
+                    children,
+                    memory_bytes,
+                    cpu_percent,
+                    ratio,
+                    palette,
+                    mono: mono.clone(),
+                }
+                .into_any_element(),
+            }
         })
         .collect();
     if rows.is_empty() {
-        rows.push(note_row("No active processes reported.", palette));
+        rows.push(note_row("No active processes reported.", palette).into_any_element());
     }
 
-    rows_section(
+    dynamic_card_section(
         format!("Top Processes ({count})"),
-        "Highest resident memory consumers in Sage's process tree.",
-        rows,
+        format!(
+            "Highest {} consumers in Sage's process tree.",
+            snapshot.memory_accounting.label()
+        ),
+        rows_card(rows, palette),
         palette,
     )
 }
@@ -247,10 +362,13 @@ fn render_process_row(
     palette: SagePalette,
     mono: &SharedString,
 ) -> Div {
+    let pid = proc_item.pid;
     card_row()
+        .debug_selector(move || format!("resources-process-row-{pid}"))
         .gap(px(6.0))
         .child(usage_line(
             h_flex()
+                .flex_1()
                 .gap(px(8.0))
                 .min_w_0()
                 .child(
@@ -259,13 +377,14 @@ fn render_process_row(
                         .truncate(),
                 )
                 .child(
-                    muted_text(px(11.5), format!("PID {}", proc_item.pid), palette)
-                        .font_family(mono.clone()),
+                    muted_text(px(11.5), format!("PID {pid}"), palette)
+                        .font_family(mono.clone())
+                        .flex_shrink_0(),
                 )
                 .child(count_badge(category_label(proc_item.category), palette)),
             format!(
                 "{} · {}",
-                format_mb(proc_item.rss_bytes),
+                format_mb(proc_item.unique_memory_bytes),
                 format_cpu_percent(proc_item.cpu_percent)
             ),
             palette,

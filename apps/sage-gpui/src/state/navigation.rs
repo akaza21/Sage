@@ -364,17 +364,6 @@ impl WorkbenchState {
         self.open_right_pane_lens(RightPaneLens::Changes, cx);
     }
 
-    /// Opens the right-pane Files tree expanded to `rel_path` (`S-117`).
-    pub fn open_folder_in_right_pane(
-        &mut self,
-        root_id: String,
-        rel_path: String,
-        cx: &mut Context<Self>,
-    ) {
-        self.pending_right_pane_folder = Some((root_id, rel_path));
-        self.open_right_pane_lens(RightPaneLens::Files, cx);
-    }
-
     /// Starts harness refresh with one reusable progress toast slot (`P2-6`).
     pub fn start_harness_refresh_with_toast(
         &mut self,

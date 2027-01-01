@@ -85,11 +85,31 @@ pub struct VoiceUiState {
     pub status_rev: u64,
 }
 
-/// Command queued by interactive harness sign-in for Sage's integrated Terminal dock.
+/// Post-command lifecycle watch attached to a harness install, update, or sign-in terminal run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TerminalCommandFollowUp {
+    HarnessInstall {
+        harness_id: String,
+        harness_name: String,
+    },
+    HarnessUpdate {
+        harness_id: String,
+        harness_name: String,
+    },
+    HarnessSignIn {
+        harness_id: String,
+        harness_name: String,
+    },
+}
+
+/// Command queued by interactive harness install, update, or sign-in for Sage's integrated
+/// Terminal dock.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingTerminalCommand {
     pub command: String,
     pub hint: String,
+    pub resolved_executable: Option<String>,
+    pub follow_up: Option<TerminalCommandFollowUp>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -153,7 +173,6 @@ pub struct HoveredRailPinnedApp {
 pub enum RightPaneLens {
     #[default]
     Changes,
-    Files,
     Browser(u64),
     Artifacts,
     Terminal,

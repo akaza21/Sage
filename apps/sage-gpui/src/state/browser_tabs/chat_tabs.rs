@@ -8,7 +8,6 @@ use crate::runtime::SaveFirst;
 fn lasting_tab(lens: RightPaneLens) -> Option<RightPaneTab> {
     match lens {
         RightPaneLens::Changes => Some(RightPaneTab::Changes),
-        RightPaneLens::Files => Some(RightPaneTab::Files),
         RightPaneLens::Artifacts => Some(RightPaneTab::Artifacts),
         RightPaneLens::Terminal => Some(RightPaneTab::Terminal),
         RightPaneLens::Browser(id) => Some(RightPaneTab::WebPage(id)),
@@ -19,7 +18,6 @@ fn lasting_tab(lens: RightPaneLens) -> Option<RightPaneTab> {
 fn lens_of(tab: RightPaneTab) -> RightPaneLens {
     match tab {
         RightPaneTab::Changes => RightPaneLens::Changes,
-        RightPaneTab::Files => RightPaneLens::Files,
         RightPaneTab::Artifacts => RightPaneLens::Artifacts,
         RightPaneTab::Terminal => RightPaneLens::Terminal,
         RightPaneTab::WebPage(id) => RightPaneLens::Browser(id),

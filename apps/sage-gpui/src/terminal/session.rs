@@ -20,8 +20,13 @@ use super::events::{
 use super::links::RemoteOsc7Scanner;
 use super::pty::{PtyClient, ShellAccess, SpawnedShell, spawn_shell};
 use super::registry::TerminalSlot;
+use super::session_title::{
+    Ps1HintTracker, format_pending_command_for_shell, format_terminal_title_for_device,
+    resolve_tab_own_hostname,
+};
 use super::{TerminalDock, TerminalStatus, is_terminal_visible_in_ui};
-use crate::ui::copy_and_toast;
+use crate::state::{PendingTerminalCommand, TerminalCommandFollowUp};
+use crate::ui::{copy_and_toast, toast};
 
 const PAUSE_FOR_DRAWING: Duration = Duration::from_millis(4);
 const SHELL_READY_PAUSE: Duration = Duration::from_millis(350);
@@ -29,7 +34,10 @@ const SHELL_READY_PAUSE: Duration = Duration::from_millis(350);
 pub(super) struct TerminalTab {
     pub(super) host_id: HostId,
     pub(super) os_kind: RemoteOsKind,
+    pub(super) shell_path: String,
     default_label: String,
+    own_hostname: Option<String>,
+    pub(super) host_display_name: String,
     shell_title: Option<String>,
     pub(super) custom_title: Option<String>,
     pub(super) cwd: Option<RemotePath>,
@@ -41,6 +49,8 @@ pub(super) struct TerminalTab {
     parser: Processor,
     pub(super) ended: bool,
     pub(super) bell_active: bool,
+    pub(super) follow_up: Option<TerminalCommandFollowUp>,
+    ps1_hint: Ps1HintTracker,
     _reader: Task<()>,
 }
 
@@ -55,7 +65,15 @@ impl TerminalTab {
         };
         named(&self.custom_title)
             .or_else(|| self.is_scratch.then(|| "Scratch".to_owned()))
-            .or_else(|| named(&self.shell_title))
+            .or_else(|| {
+                named(&self.shell_title).map(|title| {
+                    format_terminal_title_for_device(
+                        &title,
+                        self.own_hostname.as_deref(),
+                        &self.host_display_name,
+                    )
+                })
+            })
             .or_else(|| folder().map(ToOwned::to_owned))
             .unwrap_or_else(|| self.default_label.clone())
     }
@@ -82,10 +100,11 @@ impl TerminalTab {
         (self.display_label(), self.bell_active, self.ended)
     }
 
-    fn take_output(&mut self, bytes: &[u8]) -> Option<String> {
+    fn take_output(&mut self, bytes: &[u8]) -> (Option<String>, Option<String>) {
         if let Some(cwd) = self.osc7.push(bytes, self.os_kind) {
             self.cwd = Some(cwd);
         }
+        let ps1_hint = self.ps1_hint.push(bytes);
         self.parser.advance(&mut self.term, bytes);
         self.drop_cleared_rows();
         let mut copied = None;
@@ -101,47 +120,37 @@ impl TerminalTab {
                 TerminalUiEvent::ClipboardStore(text) => copied = Some(text),
             }
         }
-        copied
+        (copied, ps1_hint)
     }
 }
 
 impl TerminalDock {
-    pub fn owner_memory_stat(&self) -> sage_resource_monitor::OwnerMemoryStat {
-        let live_bytes: u64 = self
-            .sessions
-            .values()
-            .map(TerminalTab::estimated_scrollback_bytes)
-            .fold(0u64, u64::saturating_add);
-        let live_ptys = self
-            .sessions
-            .values()
-            .filter(|tab| tab.pty.is_some())
-            .count();
-        sage_resource_monitor::OwnerMemoryStat {
-            owner_key: "terminal.dock".to_owned(),
-            class: sage_resource_monitor::OwnerRetentionClass::ActiveCommand,
-            live_bytes,
-            live_count: self.sessions.len(),
-            cap_bytes: None,
-            cap_count: None,
-            active_jobs: live_ptys,
-            active_subscriptions: 0,
-        }
-    }
-
     pub(super) fn spawn_session(
         &mut self,
         queued_command: Option<String>,
         focus_after: bool,
         cx: &mut Context<Self>,
     ) {
-        self.spawn_shell(None, queued_command, None, focus_after, cx);
+        let _ = self.spawn_shell(None, queued_command, None, focus_after, cx);
+    }
+
+    pub(super) fn spawn_pending_session(
+        &mut self,
+        pending: PendingTerminalCommand,
+        focus_after: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(tab_id) =
+            self.spawn_shell(None, Some(pending.command.clone()), None, focus_after, cx)
+        {
+            self.pending_tab_commands.insert(tab_id, pending);
+        }
     }
 
     pub(crate) fn open_in_folder(&mut self, folder: ResourceRef, cx: &mut Context<Self>) {
         self.active_panel_tab = super::BottomPanelTab::Terminal;
         self.output_feed = None;
-        self.spawn_shell(None, None, Some(folder), true, cx);
+        let _ = self.spawn_shell(None, None, Some(folder), true, cx);
         self.state
             .update(cx, |state, cx| state.open_terminal_surface(cx));
         self.sync_problems_active(cx);
@@ -154,12 +163,12 @@ impl TerminalDock {
         folder: Option<ResourceRef>,
         focus_after: bool,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Option<usize> {
         cx.notify();
         let Ok(scope) = self.project_authority.current_scope() else {
             let message = "Invalid active project identifier.".to_owned();
             self.status = Some(TerminalStatus::Error(message));
-            return;
+            return None;
         };
         let host_id = self.active_host_id();
         let is_idle = queued_command.is_none();
@@ -204,6 +213,7 @@ impl TerminalDock {
                             dock.attach_shell(slot, shell, size, cx);
                         } else {
                             dock.sleepable_tabs.remove(&tab_id);
+                            dock.pending_tab_commands.remove(&tab_id);
                         }
                         return;
                     }
@@ -211,12 +221,14 @@ impl TerminalDock {
                     Err(_) => "Terminal launch cancelled.".to_owned(),
                 };
                 dock.sleepable_tabs.remove(&tab_id);
+                dock.pending_tab_commands.remove(&tab_id);
                 dock.registry.close_tab(tab_id);
                 dock.status = Some(TerminalStatus::Error(problem));
             })
             .ok();
         })
         .detach();
+        Some(tab_id)
     }
 
     fn attach_shell(
@@ -254,43 +266,50 @@ impl TerminalDock {
             }
             dock.update(cx, |dock, cx| {
                 dock.registry.mark_ended(tab_id);
-                if let Some(tab) = dock.sessions.get_mut(&tab_id) {
+                let follow_up = dock.sessions.get_mut(&tab_id).and_then(|tab| {
                     tab.ended = true;
                     // Release exited PTY handle and worker tasks immediately while keeping
                     // read-only scrollback visible until tab close (#1438).
                     tab.pty = None;
+                    tab.follow_up.take()
+                });
+                if let Some(follow_up) = follow_up {
+                    dock.state.update(cx, |state, cx| {
+                        state.finish_harness_terminal_command(follow_up, cx);
+                    });
                 }
                 cx.notify();
             })
             .ok();
         });
-        let own_hostname = match shell.host_id {
-            HostId::Local => Some(sage_acp_core::detect_local_device_name()),
-            HostId::Remote(iid) => state
-                .runtime
-                .remote_host_machine_name(iid)
-                .or_else(|| {
-                    state
-                        .hosts
-                        .cached_summaries
-                        .get(&iid)
-                        .and_then(|s| s.host_name.clone())
-                })
-                .or_else(|| state.hosts.record_for(iid).map(|r| r.display_name.clone())),
+        let own_hostname = resolve_tab_own_hostname(state, shell.host_id);
+        let host_display_name = state.host_display_name(&shell.host_id);
+        let is_scratch =
+            project_id == HOME_TERMINAL_PROJECT_ID || state.is_project_private(project_id);
+        let pending_cmd = self.pending_tab_commands.remove(&tab_id);
+        let queued_to_run = match pending_cmd.as_ref() {
+            Some(pending) => Some(format_pending_command_for_shell(
+                pending,
+                Some(&shell.shell_path),
+                shell.os_kind == RemoteOsKind::Windows,
+            )),
+            None => slot.queued_command,
         };
         let typed = slot.typed.unwrap_or_default();
-        if !typed.is_empty() || slot.queued_command.is_some() {
+        if !typed.is_empty() || queued_to_run.is_some() {
             self.mark_tab_used(tab_id);
         }
         let tab = TerminalTab {
             host_id: shell.host_id,
             os_kind: shell.os_kind,
             default_label: friendly_shell_name(&shell.shell_path),
+            shell_path: shell.shell_path,
+            own_hostname: own_hostname.clone(),
+            host_display_name,
             shell_title: None,
             custom_title: None,
             cwd: shell.folder,
-            is_scratch: project_id == HOME_TERMINAL_PROJECT_ID
-                || state.is_project_private(project_id),
+            is_scratch,
             osc7: RemoteOsc7Scanner::for_host(own_hostname),
             pty: Some(shell.pty),
             term: Term::new(config, &size, listener.clone()),
@@ -298,13 +317,15 @@ impl TerminalDock {
             parser: Processor::new(),
             ended: false,
             bell_active: false,
+            follow_up: pending_cmd.and_then(|p| p.follow_up),
+            ps1_hint: Ps1HintTracker::default(),
             _reader: reader,
         };
         if let Some(pty) = tab.pty.as_ref() {
             pty.write_bytes(typed);
         }
         self.sessions.insert(tab_id, tab);
-        if let Some(command) = slot.queued_command {
+        if let Some(command) = queued_to_run {
             cx.spawn(async move |dock, cx| {
                 cx.background_executor().timer(SHELL_READY_PAUSE).await;
                 dock.update(cx, |dock, _| {
@@ -327,7 +348,7 @@ impl TerminalDock {
             return;
         };
         let header = tab.header();
-        let copied = tab.take_output(bytes);
+        let (copied, ps1_hint) = tab.take_output(bytes);
         let is_header_changed = header != tab.header();
         let (is_focused, last, now) =
             (self.terminal_focused, self.last_osc52_write, Instant::now());
@@ -336,6 +357,9 @@ impl TerminalDock {
         {
             self.last_osc52_write = Some(now);
             copy_and_toast(&self.state, text, "Terminal copied to clipboard", cx);
+        }
+        if let Some(hint) = ps1_hint {
+            toast(&self.state, hint, false, cx);
         }
         if is_active && is_visible {
             self.schedule_find_refresh(cx);

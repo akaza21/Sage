@@ -79,7 +79,11 @@ impl SettingsView {
         let shortcuts = cx.new(|cx| ShortcutsPage::new(state.clone(), window, cx));
 
         let _subscriptions = vec![
-            on_change(&device_name_input, cx, |_, cx| cx.notify()),
+            cx.subscribe(&device_name_input, |this, _, event, cx| match event {
+                InputEvent::Change => cx.notify(),
+                InputEvent::PressEnter { .. } => this.save_local_device_name(cx),
+                _ => {}
+            }),
             on_change(&harness_cfg_input, cx, |_, cx| cx.notify()),
             on_change(&search_input, cx, |this, cx| {
                 this.confirming = None;
@@ -236,6 +240,10 @@ impl SettingsView {
             view.sync_resources_auto_poll(cx);
         }
         view
+    }
+
+    pub fn device_name_input_for_test(&self) -> Entity<InputState> {
+        self.device_name_input.clone()
     }
 }
 

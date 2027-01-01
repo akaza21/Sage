@@ -91,8 +91,35 @@ pub(super) fn render_model_empty_state(
             .menu_stop(label, palette)
     };
     if empty_state == ModelMenuEmptyState::NotInstalled {
-        let install = selected_harness.and_then(|h| h.install_command.clone());
-        let install = install.map(|command| {
+        let install_cmd = selected_harness.and_then(|h| h.install_command.clone());
+        let (run_id, run_name) = (hid_cur.to_owned(), harness_full.to_owned());
+        let run_install = install_cmd
+            .clone()
+            .filter(|_| remote_host_name.is_none() && !run_id.is_empty())
+            .map(|command| {
+                let hover_bg = palette.accent_hover;
+                words(11.0, palette.text_inverse, "Install")
+                    .named(format!("m-install-{slot_tag}"))
+                    .px(px(9.0))
+                    .py(px(4.0))
+                    .rounded(px(6.0))
+                    .bg(palette.accent)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover_bg))
+                    .menu_stop("Install", palette)
+                    .on_click(picks(composer, move |c, _, cx| {
+                        c.close_popover_silent(cx);
+                        c.state.update(cx, |s, cx| {
+                            s.install_harness_in_terminal(
+                                run_id.clone(),
+                                run_name.clone(),
+                                command.clone(),
+                                cx,
+                            );
+                        });
+                    }))
+            });
+        let copy_install = install_cmd.map(|command| {
             quiet("m-copy-inst", "Copy install", palette.text_primary).on_click(picks(
                 composer,
                 move |c, _, cx| {
@@ -114,7 +141,8 @@ pub(super) fn render_model_empty_state(
                 .pb(px(4.0))
                 .gap(px(6.0))
                 .flex_wrap()
-                .children(install)
+                .children(run_install)
+                .children(copy_install)
                 .children(locate),
         );
     } else if empty_state == ModelMenuEmptyState::NeedsSignIn {

@@ -142,7 +142,6 @@ pub(super) fn render_browser_tab_hover_preview(
     let bid = pane.browser_hover.hovered_tab?;
     let s = pane.state.read(cx);
     let has_popover = pane.open_popover.is_some()
-        || pane.file_context_menu.is_some()
         || s.is_covered()
         || matches!(s.right_pane_lens, RightPaneLens::Browser(aid) if pane
             .browsers

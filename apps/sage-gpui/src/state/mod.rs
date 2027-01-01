@@ -184,7 +184,7 @@ pub struct WorkbenchState {
     pub(crate) overview_artifacts: OverviewArtifactsState,
     pub html_thumb_cache: crate::mermaid::viewers::html_thumb_cache::HtmlThumbCache,
     pub pending_browser_navs: Vec<(u64, String)>,
-    pub pending_right_pane_folder: Option<(String, String)>,
+    pub pending_editor_explorer: Option<Option<(String, String)>>,
     pub pending_right_pane_diff: Option<ResourceRef>,
     /// True when `pending_right_pane_diff` came from a turn card row so `ThisTurn` is checked first.
     pub pending_right_pane_prefer_turn: bool,
@@ -345,7 +345,7 @@ impl WorkbenchState {
             overview_artifacts: OverviewArtifactsState::default(),
             html_thumb_cache: Default::default(),
             pending_browser_navs: Vec::new(),
-            pending_right_pane_folder: None,
+            pending_editor_explorer: None,
             pending_right_pane_diff: None,
             pending_right_pane_prefer_turn: false,
             right_pane_diff_turn_id: None,

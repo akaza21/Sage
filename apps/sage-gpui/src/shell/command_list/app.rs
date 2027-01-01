@@ -74,6 +74,8 @@ commands! {
     "select-all", "Select All", SelectAll, EVERYWHERE;
     "undo", "Undo", Undo, EVERYWHERE;
     "show-messages", "Show Messages", ShowMessages, EVERYWHERE;
+    "view-reset-zoom", "View: Reset Zoom", ResetZoom, EVERYWHERE,
+        keys("cmd-0", "ctrl-0", ANYWHERE);
     "view-switch-to-agent", "View: Switch to Agent", SwitchToAgentMode, &[Surface, Editor],
         keys("cmd-2", "ctrl-2", OUTSIDE_PAGE);
     "view-switch-to-editor", "View: Switch to Editor", SwitchToEditorMode, &[Surface, Agent],
@@ -89,6 +91,10 @@ commands! {
         both("]", OUTSIDE_FIELDS), keys("cmd-alt-b", "ctrl-alt-b", OUTSIDE_PAGE);
     "view-toggle-chat", "View: Toggle Right Pane", ToggleRightPane, &[Agent],
         both("]", OUTSIDE_FIELDS), keys("cmd-alt-b", "ctrl-alt-b", OUTSIDE_PAGE);
+    "view-zoom-in", "View: Zoom In", ZoomIn, EVERYWHERE,
+        keys("cmd-+", "ctrl-+", ANYWHERE), keys("cmd-=", "ctrl-=", ANYWHERE);
+    "view-zoom-out", "View: Zoom Out", ZoomOut, EVERYWHERE,
+        keys("cmd--", "ctrl--", ANYWHERE);
     "view-switch-between-agent-and-editor", "View: Switch Between Agent and Editor",
         ToggleWindowMode, NOT_IN_PALETTE,
         keys("cmd-shift-e", "ctrl-shift-e", OUTSIDE_EDITOR_LEVEL);

@@ -1,10 +1,13 @@
-use crate::classify::classify_process;
+use crate::classify::{classify_browser_role, classify_process};
 use crate::groups::{GROUP_COUNT, GroupAcc, ProcTick, membership};
 use crate::history::{History, HistoryProcess, HistorySample, unix_ms};
+use crate::platform_mem::{platform_memory_accounting, read_pid_unique_memory_bytes};
 use crate::types::{
-    IoSemantics, ProcessCategory, ResourceHistoryResponse, ResourceProcessSample, ResourceSnapshot,
+    IoSemantics, MemoryAccountingKind, ProcessCategory, ResourceHistoryResponse,
+    ResourceProcessSample, ResourceSnapshot,
 };
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
@@ -14,6 +17,7 @@ const MAX_ELAPSED_MS: u64 = 30_000;
 const COLD_AFTER: Duration = Duration::from_secs(30);
 const PRIME_DELAY: Duration = Duration::from_millis(120);
 const MAX_COMMAND_CHARS: usize = 240;
+const MAX_CLASSIFY_COMMAND_CHARS: usize = 4096;
 const HISTORY_PROCESSES: usize = 8;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -97,6 +101,28 @@ fn detail_kind() -> ProcessRefreshKind {
         .with_disk_usage()
         .with_cmd(UpdateKind::OnlyIfNotSet)
         .without_tasks()
+}
+
+fn join_command_bounded(cmd: &[OsString], max_chars: usize) -> String {
+    let mut out = String::new();
+    let mut chars = 0usize;
+    for (idx, arg) in cmd.iter().enumerate() {
+        if chars >= max_chars {
+            break;
+        }
+        if idx > 0 {
+            out.push(' ');
+            chars += 1;
+        }
+        for ch in arg.to_string_lossy().chars() {
+            if chars >= max_chars {
+                break;
+            }
+            out.push(ch);
+            chars += 1;
+        }
+    }
+    out
 }
 
 fn truncate_command(command: &str) -> String {
@@ -193,25 +219,42 @@ impl State {
     ) -> ResourceSnapshot {
         let elapsed_secs = elapsed_ms as f64 / 1000.0;
         let root_pid = std::process::id();
+        let accounting = platform_memory_accounting();
+        let (mut any_os_unique, mut any_fallback) = (false, false);
         let mut classes: HashMap<u32, (ProcessCategory, Option<String>)> = HashMap::new();
         let (mut processes, mut ticks) = (Vec::new(), Vec::new());
         let mut live = HashSet::new();
         for (raw, depth) in tree {
-            let command = detail
+            let full_command = detail
                 .process(Pid::from_u32(raw.pid))
                 .map_or_else(String::new, |p| {
-                    let parts: Vec<_> = p.cmd().iter().map(|a| a.to_string_lossy()).collect();
-                    truncate_command(&parts.join(" "))
+                    join_command_bounded(p.cmd(), MAX_CLASSIFY_COMMAND_CHARS)
                 });
+            let command = truncate_command(&full_command);
             let parent = raw.parent_pid.and_then(|pid| classes.get(&pid));
             let (category, harness_group) = classify_process(
                 raw.pid,
                 root_pid,
                 &raw.name,
-                &command,
+                &full_command,
                 parent.map(|class| class.0),
                 parent.and_then(|class| class.1.as_deref()),
             );
+            let browser_role = classify_browser_role(category, &raw.name, &full_command);
+            let unique_memory_bytes = match read_pid_unique_memory_bytes(raw.pid) {
+                Some(bytes) => {
+                    any_os_unique = true;
+                    if raw.rss_bytes > 0 && accounting != MemoryAccountingKind::PhysicalFootprint {
+                        bytes.min(raw.rss_bytes)
+                    } else {
+                        bytes
+                    }
+                }
+                None => {
+                    any_fallback = true;
+                    raw.rss_bytes
+                }
+            };
             classes.insert(raw.pid, (category, harness_group.clone()));
             let key = format!("{}:{}", raw.pid, raw.start_time_secs * 1000);
             let mask = membership(category, harness_group.as_deref());
@@ -245,9 +288,11 @@ impl State {
                 name: raw.name.clone(),
                 command,
                 category,
+                browser_role,
                 harness_group,
                 cpu_percent: raw.cpu_percent,
                 rss_bytes: raw.rss_bytes,
+                unique_memory_bytes,
                 io_read_bytes_per_second: read_delta as f64 / elapsed_secs,
                 io_write_bytes_per_second: write_delta as f64 / elapsed_secs,
                 io_read_bytes_total: raw.read_total,
@@ -258,6 +303,7 @@ impl State {
                 cpu_percent: raw.cpu_percent,
                 cpu_delta_ms,
                 rss: raw.rss_bytes,
+                unique_memory: unique_memory_bytes,
                 read_delta,
                 write_delta,
                 elapsed_secs,
@@ -288,6 +334,11 @@ impl State {
             .unwrap_or_else(|_| unreachable!());
         let sampled_at_ms = unix_ms();
         self.record(sampled_at_ms, elapsed_ms, &all, &processes, &ticks);
+        let memory_accounting = if !processes.is_empty() && !any_os_unique && any_fallback {
+            MemoryAccountingKind::ResidentSetSize
+        } else {
+            accounting
+        };
         ResourceSnapshot {
             sampled_at_ms,
             sampling_interval_ms: elapsed_ms,
@@ -297,6 +348,7 @@ impl State {
             } else {
                 IoSemantics::Storage
             },
+            memory_accounting,
             collection_duration_micros: started.elapsed().as_micros() as u64,
             scanned_process_count: scanned,
             retained_process_count: processes.len(),
@@ -329,7 +381,7 @@ impl State {
                 category: sample.category,
                 harness_group: sample.harness_group.clone(),
                 cpu_percent: sample.cpu_percent,
-                rss_bytes: sample.rss_bytes,
+                rss_bytes: sample.unique_memory_bytes,
                 io_read: tick.read_delta,
                 io_write: tick.write_delta,
             })
@@ -338,7 +390,7 @@ impl State {
             at_ms,
             interval_ms,
             cpu_percent: all.current_cpu_percent,
-            rss_bytes: all.current_rss_bytes,
+            rss_bytes: all.current_memory_bytes,
             io_read: ticks.iter().map(|t| t.read_delta).sum(),
             io_write: ticks.iter().map(|t| t.write_delta).sum(),
             processes,

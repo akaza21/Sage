@@ -25,8 +25,9 @@ pub mod presets;
 pub use self::presets::{
     ACCENT_SWATCHES, AccentSwatch, DEFAULT_UI_FONT_SIZE, active_conversation_width,
     active_dark_preset, active_diagram_theme_fingerprint, active_ui_density, active_ui_font_size,
-    apply_accent_rgb, color_removed_diff_lines, density_px, format_rgb_hex, parse_hex_rgb,
-    shows_context_usage, sync_active_line_highlight, sync_appearance_tokens, ui_px,
+    active_ui_zoom_factor, active_ui_zoom_pct, apply_accent_rgb, color_removed_diff_lines,
+    density_px, format_rgb_hex, parse_hex_rgb, shows_context_usage, sync_active_line_highlight,
+    sync_appearance_tokens, ui_px,
 };
 pub use crate::theme_icons::{
     antigravity_logo_image, context_ring_fill_svg_path, context_ring_track_svg_path,
@@ -411,7 +412,7 @@ impl SagePalette {
 pub fn apply_sage_theme_preset(
     theme: UiTheme,
     preset: DarkThemePreset,
-    window: Option<&mut Window>,
+    mut window: Option<&mut Window>,
     cx: &mut App,
 ) {
     if let Some(win) = window.as_deref() {
@@ -423,8 +424,12 @@ pub fn apply_sage_theme_preset(
     } else {
         ThemeMode::Light
     };
-    Theme::change(mode, window, cx);
+    Theme::change(mode, window.as_deref_mut(), cx);
     presets::apply_gpui_theme_tokens(Theme::global_mut(cx), &palette);
     Theme::sync_base(cx);
     presets::apply_slim_scrollbars(cx);
+    if let Some(win) = window {
+        win.set_rem_size(Theme::global(cx).font_size);
+        win.refresh();
+    }
 }

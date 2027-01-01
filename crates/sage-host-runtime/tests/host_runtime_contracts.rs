@@ -1147,3 +1147,96 @@ fn asking_for_the_agents_own_model_leaves_a_named_one_or_says_that_it_cannot() {
         ModelSelection::DefaultUnknown
     );
 }
+
+#[test]
+fn harness_sign_in_formatting_and_post_sign_in_recheck_contracts() {
+    use sage_acp_core::{DiscoverySource, InstalledHarness};
+    use sage_host_runtime::HarnessSignInAction;
+
+    let scratch = TempDir::new("sign-in-recheck");
+    let engine =
+        LocalHostEngine::open_in(scratch.0.join("profile"), HostRunMode::InProcess).unwrap();
+    let cfg_dir = scratch.0.join("claude-cfg");
+    std::fs::create_dir_all(&cfg_dir).unwrap();
+    let claude_bin = scratch.0.join(if cfg!(windows) {
+        "claude.cmd"
+    } else {
+        "claude"
+    });
+    let write_claude = |signed_in: bool| {
+        let body = if cfg!(windows) {
+            if signed_in {
+                "@echo off\r\necho {\"loggedIn\":true}\r\nexit /b 0\r\n"
+            } else {
+                "@echo off\r\necho {\"loggedIn\":false}\r\nexit /b 1\r\n"
+            }
+        } else if signed_in {
+            "#!/bin/sh\necho '{\"loggedIn\":true}'\nexit 0\n"
+        } else {
+            "#!/bin/sh\necho '{\"loggedIn\":false}'\nexit 1\n"
+        };
+        std::fs::write(&claude_bin, body).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mut perms = std::fs::metadata(&claude_bin).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&claude_bin, perms).unwrap();
+        }
+    };
+    write_claude(false);
+    engine.harnesses().apply_overrides(
+        [(
+            "claude-code".to_owned(),
+            cfg_dir.to_string_lossy().into_owned(),
+        )]
+        .into(),
+    );
+    engine.harnesses().apply_discovery_with_sources(vec![(
+        InstalledHarness {
+            id: "claude-code",
+            executable: claude_bin.clone(),
+            version: Some("2.1.320".into()),
+        },
+        DiscoverySource::Override,
+    )]);
+
+    let HarnessSignInAction::RunInTerminal { command, .. } =
+        engine.start_harness_sign_in("claude-code").unwrap()
+    else {
+        panic!("expected RunInTerminal for claude-code");
+    };
+    assert!(!command.to_ascii_lowercase().contains("executionpolicy"));
+    assert!(
+        command.contains("CLAUDE_CONFIG_DIR"),
+        "expected config_dir env prefix in sign-in command: {command}"
+    );
+    if cfg!(windows) {
+        assert!(
+            command.contains("claude.cmd") || command.contains("& '"),
+            "expected Windows-safe PowerShell command: {command}"
+        );
+    }
+
+    let mut events = engine.subscribe();
+    assert!(!engine.recheck_harness_after_sign_in("unknown-harness"));
+    assert!(
+        !engine.recheck_harness_after_sign_in("claude-code"),
+        "signed-out claude auth status must not claim sign-in succeeded"
+    );
+
+    write_claude(true);
+    assert!(
+        engine.recheck_harness_after_sign_in("claude-code"),
+        "signed-in claude auth status must succeed and refresh harness state"
+    );
+    let mut saw_updated = false;
+    while let Ok(seq) = events.try_recv() {
+        if seq.event == HostEvent::HarnessesUpdated {
+            saw_updated = true;
+            break;
+        }
+    }
+    assert!(saw_updated, "expected HostEvent::HarnessesUpdated");
+    engine.shutdown_blocking();
+}

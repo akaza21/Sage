@@ -70,7 +70,7 @@ fn listed_shell(listed: &str, declared: &Path, executable: &Path) -> bool {
         })
 }
 
-const HOST_VARIABLES: [&str; 9] = [
+const HOST_VARIABLES: [&str; 12] = [
     "HOME",
     "USER",
     "LOGNAME",
@@ -80,6 +80,9 @@ const HOST_VARIABLES: [&str; 9] = [
     "LC_ALL",
     "LC_CTYPE",
     "SSH_AUTH_SOCK",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_CACHE_HOME",
 ];
 
 /// The Linux desktop session's variables. Only the session sets them, so a
@@ -87,7 +90,7 @@ const HOST_VARIABLES: [&str; 9] = [
 /// `xdg-open`, GUI editors, keyring credential helpers and pinentry prompts
 /// cannot reach the display or the session bus. They are socket and file
 /// paths or plain names, not credentials.
-const SESSION_VARIABLES: [&str; 7] = [
+const SESSION_VARIABLES: [&str; 8] = [
     "DISPLAY",
     "WAYLAND_DISPLAY",
     "XAUTHORITY",
@@ -95,12 +98,31 @@ const SESSION_VARIABLES: [&str; 7] = [
     "DBUS_SESSION_BUS_ADDRESS",
     "XDG_SESSION_TYPE",
     "XDG_CURRENT_DESKTOP",
+    "DESKTOP_SESSION",
 ];
 
 /// SSH_AUTH_SOCK is kept so `git` over SSH works as it does in the user's own
 /// terminal.
 pub(super) fn environment(shell: &Path) -> Result<Vec<(&'static str, OsString)>, TerminalError> {
     environment_from(shell, |name| std::env::var_os(name))
+}
+
+fn safe_linux_browser(value: OsString) -> Option<OsString> {
+    let bytes = value.as_bytes();
+    if bytes.is_empty()
+        || bytes.len() > ENV_VALUE_BYTES
+        || bytes.iter().any(|&byte| byte < 0x20 || byte == 0x7f)
+    {
+        return None;
+    }
+    let trimmed = value.to_str()?.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("true")
+        || trimmed.eq_ignore_ascii_case("false")
+    {
+        return None;
+    }
+    Some(value)
 }
 
 fn environment_from(
@@ -124,6 +146,11 @@ fn environment_from(
             }
             entries.push((name, value));
         }
+    }
+    if cfg!(target_os = "linux")
+        && let Some(browser) = host("BROWSER").and_then(safe_linux_browser)
+    {
+        entries.push(("BROWSER", browser));
     }
     // Apps opened from Finder get no locale, which leaves shells unable to
     // show non-ASCII text. A UTF-8 character type fixes that and changes
@@ -182,11 +209,33 @@ mod tests {
             Path::new("/tmp/evil"),
             Path::new("/tmp/evil")
         ));
-        let ok = environment_from(Path::new("/bin/sh"), |k| {
-            (k == "HOME").then(|| OsString::from("/home/u"))
+        let ok = environment_from(Path::new("/bin/sh"), |k| match k {
+            "HOME" => Some(OsString::from("/home/u")),
+            "XDG_CONFIG_HOME" => Some(OsString::from("/home/u/.config")),
+            "XDG_DATA_HOME" => Some(OsString::from("/home/u/.local/share")),
+            "XDG_CACHE_HOME" => Some(OsString::from("/home/u/.cache")),
+            "DISPLAY" => Some(OsString::from(":0")),
+            "DESKTOP_SESSION" => Some(OsString::from("gnome")),
+            "BROWSER" => Some(OsString::from("xdg-open")),
+            "AWS_SECRET_ACCESS_KEY" => Some(OsString::from("secret")),
+            _ => None,
         })
         .unwrap();
-        assert!(ok.iter().any(|(k, _)| *k == "TERM"));
+        for key in ["TERM", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"] {
+            assert!(ok.iter().any(|(k, _)| *k == key), "missing {key}");
+        }
+        if cfg!(target_os = "linux") {
+            for key in ["DISPLAY", "DESKTOP_SESSION", "BROWSER"] {
+                assert!(ok.iter().any(|(k, _)| *k == key), "missing {key}");
+            }
+            for rejected in ["true", "false", "", "firefox\nsh"] {
+                let env = environment_from(Path::new("/bin/sh"), |k| {
+                    (k == "BROWSER").then(|| OsString::from(rejected))
+                })
+                .unwrap();
+                assert!(!env.iter().any(|(k, _)| *k == "BROWSER"), "{rejected:?}");
+            }
+        }
         assert!(!ok.iter().any(|(k, _)| *k == "AWS_SECRET_ACCESS_KEY"));
         assert!(
             environment_from(Path::new("/bin/sh"), |k| (k == "HOME")

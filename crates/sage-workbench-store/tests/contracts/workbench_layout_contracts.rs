@@ -115,3 +115,54 @@ fn failed_backup_leaves_the_profile_alone_and_upgrades_on_the_next_start() {
     store.set_workbench_layout(surface).unwrap();
     assert_eq!(store.workbench_layout().unwrap(), Some(surface));
 }
+
+#[test]
+fn legacy_files_right_pane_tab_drops_cleanly_without_wiping_sibling_tabs() {
+    use sage_workbench_store::{RightPaneTab, RightPaneTabs};
+
+    let dir = TestTempDir::new("sage-legacy-files-tab");
+    let path = dir.path().join("settings.db");
+    let store = SettingsStore::open(&path).unwrap();
+    drop(store);
+
+    let conn = Connection::open(&path).unwrap();
+    conn.execute(
+        "INSERT INTO right_pane_tabs(chat_id, open_json, shown) VALUES(?1, ?2, ?3)",
+        (
+            "chat-mixed",
+            r#"["changes","files",{"webPage":7}]"#,
+            r#""files""#,
+        ),
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO right_pane_tabs(chat_id, open_json, shown) VALUES(?1, ?2, ?3)",
+        ("chat-only-files", r#"["files"]"#, r#""files""#),
+    )
+    .unwrap();
+    drop(conn);
+
+    let reopened = SettingsStore::open(&path).unwrap();
+    let loaded = reopened.right_pane_tabs().unwrap();
+    let find = |id: &str| {
+        loaded
+            .iter()
+            .find(|(chat, _)| chat == id)
+            .map(|(_, tabs)| tabs.clone())
+            .unwrap()
+    };
+    assert_eq!(
+        find("chat-mixed"),
+        RightPaneTabs {
+            open: vec![RightPaneTab::Changes, RightPaneTab::WebPage(7)],
+            shown: None,
+        }
+    );
+    assert_eq!(
+        find("chat-only-files"),
+        RightPaneTabs {
+            open: Vec::new(),
+            shown: None,
+        }
+    );
+}

@@ -2,14 +2,17 @@
 //! appearance tokens (accent color, UI font size, interface density).
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, Ordering};
 use std::time::Duration;
 
 use gpui::{Hsla, Pixels, hsla, px, rgb};
 use gpui_base::input::CursorBlink;
 use gpui_component::Theme;
 use gpui_component::highlighter::LanguageRegistry;
-use sage_workbench_store::{ConversationWidth, UiAppearance, UiDensity};
+use sage_workbench_store::{
+    ConversationWidth, DEFAULT_UI_ZOOM_PCT, MAX_UI_ZOOM_PCT, MIN_UI_ZOOM_PCT, UiAppearance,
+    UiDensity,
+};
 
 use super::{MONO_FONT_FAMILY, SagePalette, UI_FONT_FAMILY};
 
@@ -21,6 +24,7 @@ static ACTIVE_DARK_PRESET_ORIGINAL: AtomicBool = AtomicBool::new(false);
 static HIGHLIGHT_ACTIVE_LINE: AtomicBool = AtomicBool::new(true);
 pub const DEFAULT_UI_FONT_SIZE: u8 = 14;
 static ACTIVE_UI_FONT_SIZE: AtomicU8 = AtomicU8::new(DEFAULT_UI_FONT_SIZE);
+static ACTIVE_UI_ZOOM_PCT: AtomicU16 = AtomicU16::new(DEFAULT_UI_ZOOM_PCT);
 static ACTIVE_UI_DENSITY: AtomicU8 = AtomicU8::new(1);
 static CONVERSATION_WIDTH: AtomicU32 =
     AtomicU32::new(conversation_width_px(ConversationWidth::Default));
@@ -121,6 +125,10 @@ pub fn sync_appearance_tokens(appearance: &UiAppearance) {
         Ordering::Relaxed,
     );
     ACTIVE_UI_FONT_SIZE.store(appearance.font_size.clamp(12, 18), Ordering::Relaxed);
+    ACTIVE_UI_ZOOM_PCT.store(
+        appearance.zoom_pct.clamp(MIN_UI_ZOOM_PCT, MAX_UI_ZOOM_PCT),
+        Ordering::Relaxed,
+    );
     ACTIVE_UI_DENSITY.store(density_to_u8(appearance.density), Ordering::Relaxed);
     CONVERSATION_WIDTH.store(
         conversation_width_px(appearance.conversation_width),
@@ -173,9 +181,21 @@ pub fn active_ui_font_size() -> u8 {
     ACTIVE_UI_FONT_SIZE.load(Ordering::Relaxed).clamp(12, 18)
 }
 
-/// A length that grows with Interface Font Size: `size` is what it is at the default of 14px.
+pub fn active_ui_zoom_pct() -> u16 {
+    ACTIVE_UI_ZOOM_PCT
+        .load(Ordering::Relaxed)
+        .clamp(MIN_UI_ZOOM_PCT, MAX_UI_ZOOM_PCT)
+}
+
+pub fn active_ui_zoom_factor() -> f32 {
+    f32::from(active_ui_zoom_pct()) / 100.0
+}
+
+/// A length that grows with Interface Font Size and Global App Zoom (`size` at 14px / 100%).
 pub fn ui_px(size: f32) -> Pixels {
-    px(size * f32::from(active_ui_font_size()) / f32::from(DEFAULT_UI_FONT_SIZE))
+    px(size
+        * (f32::from(active_ui_font_size()) / f32::from(DEFAULT_UI_FONT_SIZE))
+        * active_ui_zoom_factor())
 }
 
 pub fn active_ui_density() -> UiDensity {
@@ -274,9 +294,10 @@ pub fn color_removed_diff_lines() {
 pub(super) fn apply_gpui_theme_tokens(global: &mut Theme, palette: &SagePalette) {
     global.font_family = UI_FONT_FAMILY.into();
     global.mono_font_family = MONO_FONT_FAMILY.into();
-    let ui_font = f32::from(active_ui_font_size());
-    global.font_size = px(ui_font);
-    global.mono_font_size = px((ui_font - 1.0).max(11.0));
+    let zoom = active_ui_zoom_factor();
+    let base = f32::from(active_ui_font_size());
+    global.font_size = px((base * zoom).clamp(9.0, 28.0));
+    global.mono_font_size = px(((base - 1.0).max(11.0) * zoom).clamp(8.5, 26.0));
     global.radius = px(8.0);
     global.radius_lg = px(12.0);
     global.cursor_blink = CursorBlink::default().with_idle_timeout(CARET_BLINKS_FOR);

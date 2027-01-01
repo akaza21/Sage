@@ -14,6 +14,9 @@ use crate::mermaid::detect_mermaid_kind;
 use crate::shell::chat_search_text::first_line;
 
 pub use super::header_model::{lens_after_artifact, shown_tabs};
+pub use super::markdown_blocks::{
+    MAX_MARKDOWN_GUTTER_BLOCKS, MarkdownBlock, split_markdown_blocks,
+};
 
 /// Origin metadata linking each merged artifact back to `artifacts.db`, its transcript turn, or a
 /// workspace document/media file written by the chat (`AR1`).

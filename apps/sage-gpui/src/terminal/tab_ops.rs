@@ -6,13 +6,14 @@ use alacritty_terminal::vte::ansi::{ClearMode, Handler as _};
 use gpui::{Action, ClickEvent, Context, Window};
 use sage_core::win32_path::simplified;
 use sage_domain::chat::WorkbenchWindowMode;
-use sage_host_protocol::id::{HostId, HostScoped};
+use sage_host_protocol::id::{HostId, HostScoped, RemoteOsKind};
 
 use crate::runtime::BackendRuntime;
-use crate::state::RightPaneLens;
+use crate::state::{PendingTerminalCommand, RightPaneLens};
 
 use super::ansi::SCROLLBACK_HISTORY;
 use super::session::TerminalTab;
+use super::session_title::format_pending_command_for_shell;
 use super::{BottomPanelTab, TerminalDock};
 use crate::ui::toast;
 
@@ -169,7 +170,11 @@ impl TerminalDock {
             return;
         }
         self.sleepable_tabs.remove(&tab_id);
-        self.sessions.remove(&tab_id);
+        self.pending_tab_commands.remove(&tab_id);
+        let follow_up = self
+            .sessions
+            .remove(&tab_id)
+            .and_then(|mut tab| tab.follow_up.take());
         let host_id = self.active_host_id();
         let project = self.active_project_key();
         if self
@@ -182,6 +187,11 @@ impl TerminalDock {
         self.context_menu_pos = None;
         self.pending_paste = None;
         self.status = None;
+        if let Some(follow_up) = follow_up {
+            self.state.update(cx, |state, cx| {
+                state.finish_harness_terminal_command(follow_up, cx);
+            });
+        }
         if self.registry.project_count_for_host(host_id, &project) == 0 {
             self.state.update(cx, |state, cx| {
                 if state.window_mode != WorkbenchWindowMode::Agent {
@@ -205,6 +215,7 @@ impl TerminalDock {
         for tab_id in others {
             self.registry.close_tab(tab_id);
             self.sleepable_tabs.remove(&tab_id);
+            self.pending_tab_commands.remove(&tab_id);
             self.sessions.remove(&tab_id);
         }
         self.auto_started_projects
@@ -222,6 +233,7 @@ impl TerminalDock {
     ) {
         for tab_id in self.registry.reap_project_for_host(host_id, project_id) {
             self.sleepable_tabs.remove(&tab_id);
+            self.pending_tab_commands.remove(&tab_id);
             self.sessions.remove(&tab_id);
         }
         self.known_project_roots
@@ -232,6 +244,7 @@ impl TerminalDock {
     pub(super) fn reap_disconnected_host(&mut self, host_id: HostId) {
         for tab_id in self.registry.reap_host(host_id) {
             self.sleepable_tabs.remove(&tab_id);
+            self.pending_tab_commands.remove(&tab_id);
             self.sessions.remove(&tab_id);
         }
         self.auto_started_projects
@@ -308,17 +321,28 @@ impl TerminalDock {
         }
     }
 
-    pub(super) fn run_command(&mut self, command: &str, cx: &mut Context<Self>) {
-        let command = command.trim();
-        if command.is_empty() {
+    pub(super) fn run_pending_command(
+        &mut self,
+        pending: PendingTerminalCommand,
+        cx: &mut Context<Self>,
+    ) {
+        if pending.command.trim().is_empty() {
             return;
         }
         self.pending_focus = true;
-        if self.active_tab().is_some_and(|tab| !tab.ended) {
-            self.send_input(format!("{command}\r").into_bytes(), cx);
+        if let Some(tab) = self.active_tab_mut().filter(|tab| !tab.ended) {
+            let formatted = format_pending_command_for_shell(
+                &pending,
+                Some(&tab.shell_path),
+                tab.os_kind == RemoteOsKind::Windows,
+            );
+            if pending.follow_up.is_some() {
+                tab.follow_up = pending.follow_up;
+            }
+            self.send_input(format!("{formatted}\r").into_bytes(), cx);
             cx.notify();
         } else {
-            self.spawn_session(Some(command.to_owned()), true, cx);
+            self.spawn_pending_session(pending, true, cx);
         }
     }
 

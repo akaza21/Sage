@@ -28,10 +28,7 @@ pub fn lens_after_artifact(
     let in_use = prev_open
         && matches!(
             prev_lens,
-            RightPaneLens::Browser(_)
-                | RightPaneLens::Changes
-                | RightPaneLens::Files
-                | RightPaneLens::Terminal
+            RightPaneLens::Browser(_) | RightPaneLens::Changes | RightPaneLens::Terminal
         );
     if was_clicked {
         RightPaneLens::Artifacts

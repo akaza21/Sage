@@ -14,6 +14,7 @@ pub(crate) mod npm_package;
 pub(crate) mod parsing;
 pub(crate) mod pi;
 mod search_path;
+mod shell_command;
 pub(crate) mod unix_roots;
 pub(crate) mod validation;
 pub(crate) mod version_probe;
@@ -37,6 +38,10 @@ use parsing::parse_harness_display_version;
 pub use pi::{DiscoveredPiLaunch, PiLaunchDiscovery, discover_pi_launch_near};
 use sage_domain::harness::HarnessBrand;
 pub use search_path::{complete_search_path, search_path_with};
+pub use shell_command::{
+    TerminalShellKind, format_harness_terminal_command, format_harness_terminal_command_with_path,
+    format_terminal_launch_command, format_terminal_launch_command_with_path, with_config_dir_env,
+};
 pub use unix_roots::{
     discover_nvm_node_bins, unix_known_install_roots, unix_node_candidate_roots,
     unix_npm_global_roots,

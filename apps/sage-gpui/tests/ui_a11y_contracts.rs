@@ -111,9 +111,6 @@ fn surfaces() -> Vec<(String, Enter)> {
         ("agent/changes".into(), |s, cx| {
             s.open_right_pane_lens(L::Changes, cx)
         }),
-        ("agent/files".into(), |s, cx| {
-            s.open_right_pane_lens(L::Files, cx)
-        }),
         ("agent/artifacts".into(), |s, cx| {
             s.open_right_pane_lens(L::Artifacts, cx)
         }),

@@ -18,6 +18,7 @@ mod remote_pty;
 mod render;
 pub mod selection;
 mod session;
+mod session_title;
 mod sleep;
 mod tab_list;
 mod tab_ops;
@@ -37,7 +38,7 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_host_protocol::id::HostScoped;
 
 use crate::popover::BoundsCell;
-use crate::state::{RightPaneLens, WorkbenchState};
+use crate::state::{PendingTerminalCommand, RightPaneLens, WorkbenchState};
 
 pub use self::authority::{HOME_TERMINAL_PROJECT_ID, TerminalProjectAuthority};
 use self::cells::{CellMetrics, GridSize};
@@ -48,6 +49,9 @@ pub use self::output::OutputCommand;
 use self::problems::{ProblemsEvent, ProblemsPanel};
 pub use self::registry::{TabPhase, TerminalSlot, TerminalTabRegistry};
 use self::session::TerminalTab;
+pub use self::session_title::{
+    detect_powershell_ps1_policy_block, format_terminal_title_for_device,
+};
 pub use self::tab_ops::TerminalCommand;
 use self::vt_keys::should_intercept_before_workbench;
 
@@ -98,6 +102,7 @@ pub struct TerminalDock {
     pub(super) project_authority: TerminalProjectAuthority,
     pub(super) registry: TerminalTabRegistry,
     sessions: HashMap<usize, TerminalTab>,
+    pub(super) pending_tab_commands: HashMap<usize, PendingTerminalCommand>,
     pub(super) known_project_roots: HashMap<HostScoped<String>, Vec<String>>,
     pub(super) status: Option<TerminalStatus>,
     viewport_size: GridSize,
@@ -223,6 +228,7 @@ impl TerminalDock {
             project_authority,
             registry: TerminalTabRegistry::default(),
             sessions: HashMap::new(),
+            pending_tab_commands: HashMap::new(),
             known_project_roots,
             status: None,
             viewport_size: FIRST_SIZE,
@@ -323,9 +329,10 @@ impl TerminalDock {
                 .update(cx, |state, _| state.pending_terminal_command.take());
             if let Some(pending) = pending {
                 had_pending_command = true;
-                self.run_command(&pending.command, cx);
+                self.run_pending_command(pending, cx);
             }
         }
+        let host_names_changed = self.sync_tab_host_names(cx);
         if mode != WorkbenchWindowMode::Editor && self.last_mode == WorkbenchWindowMode::Editor {
             self.leave_editor_mode(visible);
         }
@@ -350,7 +357,8 @@ impl TerminalDock {
         }
         self.was_visible = visible;
         self.sync_problems_active(cx);
-        if visible || prev_visible || project_switched || had_pending_command {
+        if visible || prev_visible || project_switched || had_pending_command || host_names_changed
+        {
             cx.notify();
         }
     }

@@ -3,16 +3,17 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use gpui::{
-    AppContext as _, Entity, IntoElement, KeyUpEvent, Keystroke, Modifiers, MouseButton,
-    MouseDownEvent, MouseUpEvent, ParentElement as _, Styled as _, TestAppContext,
-    VisualTestContext, div, point, px,
+    AppContext as _, Entity, IntoElement, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
+    ParentElement as _, Styled as _, TestAppContext, VisualTestContext, div, px,
 };
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::project::ProjectSummary;
 use sage_domain::resource::ResourceRef;
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::shell::WorkbenchView;
-use sage_gpui::state::{Comparison, EditorTabKind, RightPaneLens, SideCommand, WorkbenchState};
+use sage_gpui::state::{
+    Comparison, EditorRailTab, EditorTabKind, RightPaneLens, SideCommand, WorkbenchState,
+};
 use sage_test_support::TestTempDir;
 use sage_workbench_store::{CommittedChange, PullRequestRecord};
 
@@ -148,54 +149,54 @@ fn mount_sized<'a>(
 }
 
 #[gpui::test]
-fn both_file_trees_forget_deleted_folders_and_the_project_before(cx: &mut TestAppContext) {
-    for (mode, prefix) in [
-        (WorkbenchWindowMode::Agent, "rp-tree-entry-"),
-        (WorkbenchWindowMode::Editor, "explorer-entry-"),
-    ] {
-        let fx = fixture(cx, mode);
-        let vcx = mount(&fx, cx);
-        if mode == WorkbenchWindowMode::Agent {
-            fx.state.update(vcx, |s, cx| {
-                s.open_right_pane_lens(RightPaneLens::Files, cx)
-            });
-            draw_settle(vcx);
+fn editor_file_tree_forgets_deleted_folders_and_the_project_before(cx: &mut TestAppContext) {
+    let fx = fixture(cx, WorkbenchWindowMode::Editor);
+    let vcx = mount(&fx, cx);
+    let sel = |rel: &str| -> &'static str { Box::leak(format!("explorer-entry-{rel}").into()) };
+    click(vcx, sel("src"));
+    click(vcx, sel("src/nested"));
+    assert!(
+        vcx.debug_bounds(sel("src/nested/deep.rs")).is_some(),
+        "expanding folders must list nested files"
+    );
+    assert!(vcx.debug_bounds(sel("node_modules")).is_none());
+
+    let dir_gen = || {
+        fx.state
+            .read_with(vcx, |s, _| s.runtime.explorer_dir_generation(&fx.proj_a.id))
+    };
+    let before_del = dir_gen();
+    fs::remove_dir_all(fx.repo_a.join("src/nested")).unwrap();
+    if before_del.is_some() {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while dir_gen() == before_del && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        let sel = |rel: &str| -> &'static str { Box::leak(format!("{prefix}{rel}").into()) };
-        click(vcx, sel("src"));
-        click(vcx, sel("src/nested"));
-        assert!(
-            vcx.debug_bounds(sel("src/nested/deep.rs")).is_some(),
-            "{mode:?}: expanding folders must list nested files"
-        );
-        assert!(vcx.debug_bounds(sel("node_modules")).is_none());
-
-        fs::remove_dir_all(fx.repo_a.join("src/nested")).unwrap();
-        click(vcx, sel("src"));
-        click(vcx, sel("src"));
-        assert!(
-            vcx.debug_bounds(sel("src/lib.rs")).is_some()
-                && vcx.debug_bounds(sel("src/nested")).is_none(),
-            "{mode:?}: re-expanding must prune a folder deleted on disk"
-        );
-        fs::write(fx.repo_a.join("src/plan.md"), "Plan").unwrap();
-        refresh_repo(&fx, vcx);
-        assert!(
-            vcx.debug_bounds(sel("src/plan.md")).is_some(),
-            "{mode:?}: a new file must show without a press on Refresh"
-        );
-
-        let proj_b = fx.proj_b.clone();
-        fx.state.update(vcx, |s, cx| {
-            s.active_project = Some(proj_b);
-            cx.notify();
-        });
-        draw_settle(vcx);
-        assert!(
-            vcx.debug_bounds(sel("b_only.txt")).is_some() && vcx.debug_bounds(sel("src")).is_none(),
-            "{mode:?}: project switch must reset the tree to the new project"
-        );
     }
+    click(vcx, sel("src"));
+    click(vcx, sel("src"));
+    assert!(
+        vcx.debug_bounds(sel("src/lib.rs")).is_some()
+            && vcx.debug_bounds(sel("src/nested")).is_none(),
+        "re-expanding must prune a folder deleted on disk"
+    );
+    fs::write(fx.repo_a.join("src/plan.md"), "Plan").unwrap();
+    refresh_repo(&fx, vcx);
+    assert!(
+        vcx.debug_bounds(sel("src/plan.md")).is_some(),
+        "a new file must show without a press on Refresh"
+    );
+
+    let proj_b = fx.proj_b.clone();
+    fx.state.update(vcx, |s, cx| {
+        s.active_project = Some(proj_b);
+        cx.notify();
+    });
+    draw_settle(vcx);
+    assert!(
+        vcx.debug_bounds(sel("b_only.txt")).is_some() && vcx.debug_bounds(sel("src")).is_none(),
+        "project switch must reset the tree to the new project"
+    );
 }
 
 #[gpui::test]
@@ -606,73 +607,59 @@ fn an_unsent_comment_goes_with_a_new_chat_when_its_first_message_is_sent(cx: &mu
 }
 
 #[gpui::test]
-fn the_keyboard_opens_folders_and_files_in_the_right_pane(cx: &mut TestAppContext) {
+fn overview_files_and_chat_folder_links_open_editor_explorer_with_back_to_chat(
+    cx: &mut TestAppContext,
+) {
     let fx = fixture(cx, WorkbenchWindowMode::Agent);
+    let chat = fx
+        .state
+        .read_with(cx, |s, _| s.active_chat_id.clone().unwrap());
+    let root_id = fx.proj_a.roots[0].id.clone();
     let vcx = mount(&fx, cx);
     fx.state.update(vcx, |s, cx| {
-        s.open_right_pane_lens(RightPaneLens::Files, cx)
+        s.sidebar_collapsed = false;
+        s.show_overview(cx);
+        s.open_right_pane_lens(RightPaneLens::NewTab, cx);
     });
     draw_settle(vcx);
-    let press = |vcx: &mut VisualTestContext, keys: &'static str| {
-        for key in keys.split(' ') {
-            vcx.simulate_keystrokes(key);
-            draw_settle(vcx);
-            let keystroke = Keystroke::parse(key).unwrap();
-            vcx.simulate_event(KeyUpEvent { keystroke });
-            draw_settle(vcx);
-        }
-    };
-    click(vcx, "rp-tree-refresh");
-    vcx.update(|window, cx| window.focus_next(cx));
-    press(vcx, "down shift-f10");
-    assert!(vcx.debug_bounds("rp-files-tree-ctx").is_some());
-    press(vcx, "escape home");
-    let refresh = vcx.debug_bounds("rp-tree-refresh").unwrap();
-    let filter = refresh.center() - point(px(60.0), px(0.0));
-    vcx.simulate_click(filter, Modifiers::default());
-    for _ in 0..2 {
-        vcx.update(|window, cx| window.focus_next(cx));
+
+    assert!(vcx.debug_bounds("rp-nt-files").is_none());
+    for tile in ["rp-nt-term", "rp-nt-changes", "rp-nt-browser", "rp-nt-art"] {
+        assert!(vcx.debug_bounds(tile).is_some(), "{tile}");
     }
-    press(vcx, "enter down right");
-    assert!(
-        vcx.debug_bounds("rp-tree-entry-src/nested/deep.rs")
-            .is_some()
-    );
-    press(vcx, "down left left");
-    assert!(
-        vcx.debug_bounds("rp-tree-entry-src/nested/deep.rs")
-            .is_none()
-    );
-    press(vcx, "end home down down shift-f10");
-    assert!(vcx.debug_bounds("rp-files-tree-ctx").is_some());
-    press(vcx, "escape end");
-    fs::remove_file(fx.repo_a.join("README.md")).unwrap();
-    click(vcx, "rp-tree-refresh");
-    press(vcx, "enter");
+
+    click(vcx, "ov-surf-files");
     fx.state.read_with(vcx, |s, _| {
         assert_eq!(s.window_mode, WorkbenchWindowMode::Editor);
-        let titles: Vec<_> = s.editor_tabs.iter().map(|tab| &tab.title).collect();
-        assert_eq!(titles, ["lib.rs"]);
+        assert_eq!(s.editor_rail_tab, EditorRailTab::Explorer);
+        assert!(!s.sidebar_collapsed);
+        assert!(s.editor_origin.is_some());
     });
-}
+    assert!(vcx.debug_bounds("explorer-entry-src").is_some());
+    assert!(vcx.debug_bounds("editor-back-to-chat").is_some());
+    click(vcx, "editor-back-to-chat");
+    fx.state.read_with(vcx, |s, _| {
+        assert_eq!(s.window_mode, WorkbenchWindowMode::Agent);
+        assert_eq!(s.active_chat_id.as_ref(), Some(&chat));
+    });
 
-#[gpui::test]
-fn a_filtered_file_list_shows_a_new_file_without_a_press_on_refresh(cx: &mut TestAppContext) {
-    let fx = fixture(cx, WorkbenchWindowMode::Agent);
-    let vcx = mount(&fx, cx);
     fx.state.update(vcx, |s, cx| {
-        s.open_right_pane_lens(RightPaneLens::Files, cx)
+        s.open_folder_in_editor_from_chat(root_id, "src/nested".into(), cx);
     });
     draw_settle(vcx);
-    let refresh = vcx.debug_bounds("rp-tree-refresh").unwrap();
-    let filter = refresh.center() - point(px(60.0), px(0.0));
-    vcx.simulate_click(filter, Modifiers::default());
-    vcx.simulate_input("fresh");
-    draw_settle(vcx);
-    let fresh = "rp-tree-entry-src/fresh.rs";
-    assert!(vcx.debug_bounds(fresh).is_none());
-    fs::write(fx.repo_a.join("src/fresh.rs"), "").unwrap();
-    sage_workspace::path_index::invalidate_project(&fx.proj_a.id);
-    refresh_repo(&fx, vcx);
-    assert!(vcx.debug_bounds(fresh).is_some());
+    fx.state.read_with(vcx, |s, _| {
+        assert_eq!(s.window_mode, WorkbenchWindowMode::Editor);
+        assert_eq!(s.editor_rail_tab, EditorRailTab::Explorer);
+        assert!(s.editor_origin.is_some());
+    });
+    assert!(
+        vcx.debug_bounds("explorer-entry-src/nested/deep.rs")
+            .is_some(),
+        "folder link must expand target folder in Editor Explorer"
+    );
+    click(vcx, "editor-back-to-chat");
+    fx.state.read_with(vcx, |s, _| {
+        assert_eq!(s.window_mode, WorkbenchWindowMode::Agent);
+        assert_eq!(s.active_chat_id.as_ref(), Some(&chat));
+    });
 }

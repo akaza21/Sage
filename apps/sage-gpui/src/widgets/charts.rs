@@ -46,7 +46,17 @@ impl Painter<'_> {
             .collect();
         let inner_radius = cfg.inner_radius.unwrap_or(0.52).clamp(0.0, 0.85);
         let title_text = cfg.title.unwrap_or("Chart");
-        let empty = |reason| self.empty_chart(cfg.title.map(|t| self.title(12.5, t)), reason, &key);
+        let empty = |reason| {
+            let empty_el = self.empty_chart(cfg.title.map(|t| self.title(12.5, t)), reason, &key);
+            self.wrap_block(
+                "Chart",
+                path,
+                title_text.to_owned(),
+                title_text.to_owned(),
+                false,
+                empty_el,
+            )
+        };
         let (plot, legend) = match (cfg.kind, snap.plot_data.series.as_ref()) {
             (_, []) => return empty("No data points to display."),
             (ChartKind::Bar, [series]) => (
@@ -99,10 +109,13 @@ impl Painter<'_> {
                     );
                 })
         });
+        let comment_bar =
+            self.inline_comment_bar("Chart", path, title_text.to_owned(), title_text.to_owned());
         let header = h_flex()
             .w_full()
             .min_w_0()
             .justify_between()
+            .items_center()
             .gap(px(8.0))
             .child(
                 div()
@@ -110,10 +123,18 @@ impl Painter<'_> {
                     .min_w_0()
                     .children(cfg.title.map(|t| self.title(12.5, t).truncate())),
             )
-            .children(export_btn);
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap(px(4.0))
+                    .children(comment_bar)
+                    .children(export_btn),
+            );
         let height = px(f32::from(cfg.height.unwrap_or(DEFAULT_CHART_HEIGHT_PX)));
         let id = format!("widget-chart-{key}");
-        self.panel()
+        let card = self
+            .panel()
             .id(SharedString::from(id.clone()))
             .debug_selector(move || id)
             .p(px(12.0))
@@ -134,8 +155,15 @@ impl Painter<'_> {
                         .pt(px(2.0))
                         .children(entries),
                 )
-            })
-            .into_any_element()
+            });
+        self.wrap_block(
+            "Chart",
+            path,
+            title_text.to_owned(),
+            title_text.to_owned(),
+            true,
+            card,
+        )
     }
 
     pub(super) fn palette_color(&self, place: usize) -> Hsla {

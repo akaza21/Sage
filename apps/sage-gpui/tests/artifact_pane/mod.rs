@@ -133,7 +133,7 @@ pub(crate) fn open_artifacts_pane<'a>(
         state.right_pane_open = true;
         state.agent_right_pane_width = Some(576.);
         state.right_pane_lens = RightPaneLens::Artifacts;
-        state.right_pane_tabs = vec![RightPaneLens::Artifacts, RightPaneLens::Files];
+        state.right_pane_tabs = vec![RightPaneLens::Artifacts, RightPaneLens::Changes];
         state
     });
     let shown_state = state.clone();

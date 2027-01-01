@@ -37,6 +37,7 @@ impl InitialPrefs {
         let (browser_prefs, agent_panel_prefs, surface_prefs, transcript_display) = more_prefs;
         let (editor_settings, editor_setting_layers, done_chat_ids, planning) = editor_init;
         let [sidebar_show_branches, keep_in_tray, onboarding_completed] = flags;
+        crate::theme::sync_appearance_tokens(&appearance);
         let dark_preset =
             crate::theme::DarkThemePreset::from_preset_str(&appearance.dark_theme.preset);
         let (starred_models, harness_models_cache) = WorkbenchState::load_persisted_models(runtime);

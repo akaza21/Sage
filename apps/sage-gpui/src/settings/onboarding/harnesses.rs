@@ -189,12 +189,34 @@ impl OnboardingView {
             );
         }
         if let Some(command) = harness.install_command.clone().filter(|_| missing) {
+            let install_id = id.clone();
+            let install_name = harness.name.clone();
+            let install_cmd = command.clone();
             buttons.push(
                 action_button(
-                    format!("onboard-copy-{id}"),
-                    "Copy install",
-                    IconName::Copy,
+                    format!("onboard-install-{id}"),
+                    "Install",
+                    IconName::SquareTerminal,
                     false,
+                    palette,
+                    cx.listener(move |this, _, _, cx| {
+                        this.state.update(cx, |state, cx| {
+                            state.complete_onboarding(cx);
+                            state.install_harness_in_terminal(
+                                install_id.clone(),
+                                install_name.clone(),
+                                install_cmd.clone(),
+                                cx,
+                            );
+                        });
+                    }),
+                )
+                .into_any_element(),
+            );
+            buttons.push(
+                subtle_action_button(
+                    format!("onboard-copy-{id}"),
+                    "Copy",
                     palette,
                     cx.listener(move |this, _, _, cx| {
                         copy_and_toast(&this.state, command.clone(), "Copied install command.", cx);

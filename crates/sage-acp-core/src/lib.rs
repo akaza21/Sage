@@ -156,16 +156,18 @@ pub use harness_discovery::{
     BINARY_PROBE_FAILURE_BACKOFF_MS, BinaryFileIdentity, CLAUDE_MIN_VERSION, DiscoveredPiLaunch,
     DiscoverySource, DisplayVersionCache, HarnessExecutable, InstalledHarness, KNOWN_HARNESS_SPECS,
     KnownHarnessSignIn, KnownHarnessSpec, PATH_BYTES_MAX, PI_PACKAGE, PiLaunchDiscovery,
-    ProbeLimits, authentic_harness_file, authentic_regular_file, cached_sha256_file,
-    claude_sdk_executable, clean_display_path, complete_search_path,
+    ProbeLimits, TerminalShellKind, authentic_harness_file, authentic_regular_file,
+    cached_sha256_file, claude_sdk_executable, clean_display_path, complete_search_path,
     discover_installed_harness_presence_with_overrides, discover_nvm_node_bins,
     discover_pi_launch_near, discover_windows_claude_desktop_bundle,
     enrich_installed_harness_versions_each_with_sources, find_local_executable_in_path,
+    format_harness_terminal_command, format_harness_terminal_command_with_path,
+    format_terminal_launch_command, format_terminal_launch_command_with_path,
     harness_update_command, installed_programs, is_local_probe_root, known_harness_id_for_binding,
     known_harness_spec, look_for_installed_harnesses, minimum_harness_version, now_epoch_ms,
     path_candidates_for_basename, read_binary_identity, revalidate_harness_version,
     search_path_with, unix_known_install_roots, unix_node_candidate_roots, unix_npm_global_roots,
-    validate_override_file, write_json_atomic,
+    validate_override_file, with_config_dir_env, write_json_atomic,
 };
 pub use host::{ActivationMode, ActiveTurnIntent, ActivityRole, EgressTransport, PumpIntent};
 pub use host_browse::{

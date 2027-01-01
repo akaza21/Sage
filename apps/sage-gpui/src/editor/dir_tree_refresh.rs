@@ -20,7 +20,6 @@ const MAX_TREE_DEPTH: usize = 12;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RootErrorPolicy {
-    StickyUntilRootReload,
     ClearOnAnyListing,
 }
 

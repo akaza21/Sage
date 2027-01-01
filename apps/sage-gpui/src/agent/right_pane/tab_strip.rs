@@ -254,7 +254,6 @@ fn render_tab_pill(
     let mut subagent = None;
     let (tag, label, icon) = match lens {
         RightPaneLens::Changes => plain("Changes", AssetIcon::FileDiff),
-        RightPaneLens::Files => plain("Files", AssetIcon::FolderOpen),
         RightPaneLens::Artifacts => plain("Artifacts", AssetIcon::LayoutDashboard),
         RightPaneLens::Terminal => plain("Terminal", AssetIcon::SquareTerminal),
         RightPaneLens::NewTab => plain("New tab", AssetIcon::Plus),

@@ -388,3 +388,164 @@ fn launchers_of_every_package_manager_lead_to_what_they_start() {
     }
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn windows_safe_terminal_command_formatting_and_config_dir_env_contracts() {
+    use std::ffi::OsString;
+
+    use sage_acp_core::{
+        TerminalShellKind as Shell, clean_display_path, format_harness_terminal_command_with_path,
+        format_terminal_launch_command_with_path, with_config_dir_env,
+    };
+
+    for (path, is_win, want) in [
+        (None, true, Shell::PowerShell),
+        (None, false, Shell::Posix),
+        (Some(r"C:\Windows\System32\cmd.exe"), true, Shell::Cmd),
+        (
+            Some(r"C:\Program Files\PowerShell\7\pwsh.exe"),
+            true,
+            Shell::PowerShell,
+        ),
+    ] {
+        assert_eq!(Shell::from_shell_path(path, is_win), want);
+    }
+
+    let root = temp_dir("shell-cmd");
+    let on_path_dir = root.join("on-path");
+    let off_path_dir = root.join("Program Files").join("O'Brien Tools");
+    let [on_cmd, on_exe, off_exe] = [
+        on_path_dir.join("claude.cmd"),
+        on_path_dir.join("agy.exe"),
+        off_path_dir.join("claude.exe"),
+    ];
+    for p in [&on_cmd, &on_exe, &off_exe] {
+        write_script(p, "fixture");
+    }
+    let path_var = std::env::join_paths([&on_path_dir]).unwrap();
+    let clean_off = clean_display_path(&off_exe);
+    let off_ps = format!("& '{}' auth login", clean_off.replace('\'', "''"));
+    let off_cmd = format!("\"{clean_off}\" auth login");
+
+    for (cmd, resolved, shell, want) in [
+        (
+            "npm install -g @openai/codex",
+            None,
+            Shell::PowerShell,
+            "npm.cmd install -g @openai/codex",
+        ),
+        (
+            "npm install -g @openai/codex",
+            None,
+            Shell::Cmd,
+            "npm.cmd install -g @openai/codex",
+        ),
+        (
+            "npm install -g @openai/codex",
+            None,
+            Shell::Posix,
+            "npm install -g @openai/codex",
+        ),
+        (
+            "irm https://claude.ai/install.ps1 | iex",
+            None,
+            Shell::PowerShell,
+            "irm https://claude.ai/install.ps1 | iex",
+        ),
+        (
+            "claude auth login",
+            Some(on_cmd.as_path()),
+            Shell::PowerShell,
+            "claude.cmd auth login",
+        ),
+        (
+            "claude auth login",
+            Some(on_cmd.as_path()),
+            Shell::Cmd,
+            "claude.cmd auth login",
+        ),
+        (
+            "agy login",
+            Some(on_exe.as_path()),
+            Shell::PowerShell,
+            "agy.exe login",
+        ),
+        (
+            "claude auth login",
+            Some(off_exe.as_path()),
+            Shell::PowerShell,
+            off_ps.as_str(),
+        ),
+        (
+            "claude auth login",
+            Some(off_exe.as_path()),
+            Shell::Cmd,
+            off_cmd.as_str(),
+        ),
+        (
+            off_ps.as_str(),
+            Some(off_exe.as_path()),
+            Shell::Cmd,
+            off_cmd.as_str(),
+        ),
+        ("codex login", None, Shell::PowerShell, "codex.cmd login"),
+        ("agy login", None, Shell::PowerShell, "agy.exe login"),
+    ] {
+        let got = format_harness_terminal_command_with_path(
+            cmd,
+            resolved,
+            shell,
+            Some(path_var.as_os_str()),
+        );
+        assert_eq!(got, want, "{cmd} ({shell:?})");
+        assert!(!got.to_ascii_lowercase().contains("executionpolicy"));
+    }
+
+    let args = [OsString::from("auth"), OsString::from("login")];
+    for (exe, shell, want) in [
+        (&on_cmd, Shell::PowerShell, "claude.cmd auth login"),
+        (&off_exe, Shell::PowerShell, off_ps.as_str()),
+        (&off_exe, Shell::Cmd, off_cmd.as_str()),
+    ] {
+        assert_eq!(
+            format_terminal_launch_command_with_path(exe, &args, shell, Some(path_var.as_os_str())),
+            want
+        );
+    }
+    for (cmd, var, dir, shell, want) in [
+        (
+            "claude.cmd auth login",
+            "CLAUDE_CONFIG_DIR",
+            r"C:\Users\O'Brien\.claude",
+            Shell::PowerShell,
+            r"$env:CLAUDE_CONFIG_DIR='C:\Users\O''Brien\.claude'; claude.cmd auth login",
+        ),
+        (
+            "claude.cmd auth login",
+            "CLAUDE_CONFIG_DIR",
+            r"C:\Users\Me\.claude",
+            Shell::Cmd,
+            r#"set "CLAUDE_CONFIG_DIR=C:\Users\Me\.claude" && claude.cmd auth login"#,
+        ),
+        (
+            "claude auth login",
+            "CLAUDE_CONFIG_DIR",
+            "/tmp/a\nrm -rf /",
+            Shell::Posix,
+            "claude auth login",
+        ),
+        (
+            "claude.cmd auth login",
+            "BAD;VAR",
+            r"C:\cfg",
+            Shell::PowerShell,
+            "claude.cmd auth login",
+        ),
+    ] {
+        assert_eq!(
+            with_config_dir_env(cmd.into(), Some(var), Some(dir), shell),
+            want
+        );
+    }
+    let _ = fs::remove_dir_all(&root);
+}

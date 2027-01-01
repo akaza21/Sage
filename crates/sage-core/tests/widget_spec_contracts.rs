@@ -251,9 +251,22 @@ fn widget_v2_charts_controls_partial_streaming_and_structured_anchors_work() {
     let line_new = format_line_anchor(42, false);
     let line_old = format_line_anchor(7, true);
     let node = format_node_anchor("RegionFilter");
-    assert!(
-        line_new.len() <= MAX_ANNOTATION_ANCHOR_BYTES && node.len() <= MAX_ANNOTATION_ANCHOR_BYTES
-    );
+    let widget_labeled = sage_core::artifacts::format_widget_anchor("Metric", "0.1", Some("Pass"));
+    let widget_plain = sage_core::artifacts::format_widget_anchor("Card", "0.0", None);
+    let long_label = format!("🚀{}\n\t\"quote\"", "日本語".repeat(60));
+    let widget_capped =
+        sage_core::artifacts::format_widget_anchor("Section", "0.t0.2", Some(&long_label));
+    assert!(sage_core::artifacts::ALLOWED_ANNOTATION_ANCHOR_KINDS.contains(&"widget"));
+    for anchor in [
+        &line_new,
+        &node,
+        &widget_labeled,
+        &widget_plain,
+        &widget_capped,
+    ] {
+        assert!(anchor.len() <= MAX_ANNOTATION_ANCHOR_BYTES, "{anchor}");
+        assert!(!anchor.contains('\n') && !anchor.contains('\r'), "{anchor}");
+    }
     assert_eq!(
         parse_structured_anchor(&line_new),
         Some(StructuredArtifactAnchor::Line {
@@ -274,7 +287,30 @@ fn widget_v2_charts_controls_partial_streaming_and_structured_anchors_work() {
             node_id: "RegionFilter".into()
         })
     );
+    assert_eq!(
+        parse_structured_anchor(&widget_labeled),
+        Some(StructuredArtifactAnchor::Widget {
+            block_kind: "Metric".into(),
+            path: "0.1".into(),
+            label: Some("Pass".into()),
+        })
+    );
+    assert_eq!(
+        parse_structured_anchor(&widget_plain),
+        Some(StructuredArtifactAnchor::Widget {
+            block_kind: "Card".into(),
+            path: "0.0".into(),
+            label: None,
+        })
+    );
+    assert!(matches!(
+        parse_structured_anchor(&widget_capped),
+        Some(StructuredArtifactAnchor::Widget { ref block_kind, ref path, label: Some(_) })
+            if block_kind == "Section" && path == "0.t0.2"
+    ));
     assert_eq!(format_anchor_badge(&line_new), "L42");
     assert_eq!(format_anchor_badge(&line_old), "-L7");
     assert_eq!(format_anchor_badge(&node), "Node: RegionFilter");
+    assert_eq!(format_anchor_badge(&widget_labeled), "Metric: Pass");
+    assert_eq!(format_anchor_badge(&widget_plain), "Card #0.0");
 }

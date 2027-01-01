@@ -8,6 +8,92 @@ pub enum IoSemantics {
     Unavailable,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MemoryAccountingKind {
+    PrivateWorkingSet,
+    ProportionalSetSize,
+    PhysicalFootprint,
+    #[default]
+    ResidentSetSize,
+}
+
+impl MemoryAccountingKind {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::PrivateWorkingSet => "Private Working Set",
+            Self::ProportionalSetSize => "Proportional Set Size (PSS)",
+            Self::PhysicalFootprint => "Physical Footprint",
+            Self::ResidentSetSize => "Resident Memory (RSS)",
+        }
+    }
+
+    pub const fn short_label(self) -> &'static str {
+        match self {
+            Self::PrivateWorkingSet => "Private WS",
+            Self::ProportionalSetSize => "PSS",
+            Self::PhysicalFootprint => "Footprint",
+            Self::ResidentSetSize => "RSS",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BrowserProcessRole {
+    Browser,
+    PageRenderer,
+    Gpu,
+    Network,
+    Storage,
+    Audio,
+    VideoCapture,
+    CrashHandler,
+    Zygote,
+    Utility,
+}
+
+impl BrowserProcessRole {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Browser => "Browser",
+            Self::PageRenderer => "Page / Renderer",
+            Self::Gpu => "GPU",
+            Self::Network => "Network",
+            Self::Storage => "Storage",
+            Self::Audio => "Audio",
+            Self::VideoCapture => "Video Capture",
+            Self::CrashHandler => "Crash Handler",
+            Self::Zygote => "Zygote",
+            Self::Utility => "Utility",
+        }
+    }
+
+    pub const fn sort_rank(self) -> u8 {
+        match self {
+            Self::Browser => 0,
+            Self::PageRenderer => 1,
+            Self::Gpu => 2,
+            Self::Network => 3,
+            Self::Storage => 4,
+            Self::Audio => 5,
+            Self::VideoCapture => 6,
+            Self::CrashHandler => 7,
+            Self::Zygote => 8,
+            Self::Utility => 9,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PidMemoryBreakdown {
+    pub unique_bytes: u64,
+    pub rss_bytes: u64,
+    pub accounting: MemoryAccountingKind,
+    pub sampled_pids: usize,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ProcessCategory {
@@ -21,6 +107,15 @@ pub enum ProcessCategory {
     WebviewUtility,
 }
 
+impl ProcessCategory {
+    pub const fn is_browser(self) -> bool {
+        matches!(
+            self,
+            Self::WebviewMain | Self::WebviewRenderer | Self::WebviewGpu | Self::WebviewUtility
+        )
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResourceProcessSample {
@@ -32,10 +127,12 @@ pub struct ResourceProcessSample {
     pub name: String,
     pub command: String,
     pub category: ProcessCategory,
+    pub browser_role: Option<BrowserProcessRole>,
     pub harness_group: Option<String>,
     pub cpu_percent: f64,
     pub cpu_time_ms: u64,
     pub rss_bytes: u64,
+    pub unique_memory_bytes: u64,
     pub io_read_bytes_per_second: f64,
     pub io_write_bytes_per_second: f64,
     pub io_read_bytes_total: u64,
@@ -50,6 +147,8 @@ pub struct ResourceAggregate {
     pub observed_cpu_time_ms: u64,
     pub current_rss_bytes: u64,
     pub peak_rss_bytes: u64,
+    pub current_memory_bytes: u64,
+    pub peak_memory_bytes: u64,
     pub io_read_bytes_per_second: f64,
     pub io_write_bytes_per_second: f64,
     pub io_read_bytes_total: u64,
@@ -65,6 +164,7 @@ pub struct ResourceSnapshot {
     pub sampling_interval_ms: u64,
     pub active: bool,
     pub io_semantics: IoSemantics,
+    pub memory_accounting: MemoryAccountingKind,
     pub collection_duration_micros: u64,
     pub scanned_process_count: usize,
     pub retained_process_count: usize,

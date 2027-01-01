@@ -1,19 +1,28 @@
+use std::sync::{Arc, LazyLock};
+
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, Hsla, IntoElement, ParentElement, SharedString,
-    Stateful, Styled, Window, div, prelude::FluentBuilder, px,
+    AnyElement, App, ClickEvent, Context, Div, FontFeatures, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement, SharedString, Stateful, StatefulInteractiveElement as _, Styled,
+    Window, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{IconName, Sizable as _, StyledExt as _, h_flex, input::Input, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
+use sage_workbench_store::{
+    DEFAULT_UI_ZOOM_PCT, MAX_UI_ZOOM_PCT, MIN_UI_ZOOM_PCT, step_ui_zoom_pct,
+};
 
 use super::SettingsView;
 use super::ui::{
     SegmentSize, action_button, card_row, card_section, divider, linear_card, section_header,
     segment_pill, segmented_bar, setting_row, status_badge, subsection_header_with_right,
-    switch_control,
+    subtle_action_button, switch_control,
 };
 pub(crate) use super::ui_metrics::{muted_text, row_title};
 use crate::theme::{SagePalette, ui_px};
-use crate::ui::{CanDisable, confirm_buttons, copy_and_toast};
+use crate::ui::{
+    CanDisable, KeyboardStop as _, Labeled as _, Named as _, ReadAsDisabled as _, confirm_buttons,
+    copy_and_toast, tinted_icon,
+};
 
 pub(super) fn page(title: &'static str, subtitle: &'static str, palette: SagePalette) -> Div {
     v_flex()
@@ -241,4 +250,109 @@ pub(super) fn drawer_title(text: impl IntoElement, palette: SagePalette) -> Div 
     muted_text(px(12.5), text, palette)
         .font_medium()
         .text_color(palette.text_primary)
+}
+
+fn tabular_nums() -> FontFeatures {
+    static TNUM: LazyLock<Arc<Vec<(String, u32)>>> =
+        LazyLock::new(|| Arc::new(vec![("tnum".to_owned(), 1)]));
+    FontFeatures(TNUM.clone())
+}
+
+pub(super) fn zoom_scale_row(
+    zoom_pct: u16,
+    palette: SagePalette,
+    cx: &Context<SettingsView>,
+) -> Div {
+    let step_button =
+        |id: &'static str, icon: IconName, label: &'static str, enabled: bool, delta: i16| {
+            let fg = if enabled {
+                palette.text_primary
+            } else {
+                palette.text_disabled
+            };
+            div()
+                .named(id)
+                .labeled(label)
+                .size(px(25.0))
+                .flex_shrink_0()
+                .rounded(px(5.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(enabled, |el| {
+                    el.cursor_pointer()
+                        .keyboard_stop(&palette)
+                        .hover(move |s| s.bg(palette.row_hover))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.mutate_appearance(window, cx, |app| {
+                                app.zoom_pct = step_ui_zoom_pct(app.zoom_pct, delta);
+                            });
+                        }))
+                })
+                .when(!enabled, |el| el.cursor_default())
+                .child(tinted_icon(icon, 13.0, fg))
+                .read_as_disabled(!enabled)
+        };
+    let can_out = zoom_pct > MIN_UI_ZOOM_PCT;
+    let can_in = zoom_pct < MAX_UI_ZOOM_PCT;
+    let value_label = format!("{zoom_pct}%");
+    let value_pill = h_flex()
+        .named("ui-zoom-value")
+        .min_w(px(48.0))
+        .h(px(25.0))
+        .px(px(8.0))
+        .items_center()
+        .justify_center()
+        .rounded(px(5.0))
+        .bg(palette.row_selected)
+        .text_size(ui_px(12.0))
+        .font_medium()
+        .font_features(tabular_nums())
+        .text_color(palette.text_primary)
+        .whitespace_nowrap()
+        .aria_label(format!("Interface zoom {value_label}"))
+        .child(
+            div()
+                .debug_selector(move || format!("ui-zoom-value-{zoom_pct}"))
+                .child(value_label),
+        );
+    let stepper = segmented_bar(palette)
+        .child(step_button(
+            "ui-zoom-out",
+            IconName::Minus,
+            "Zoom out",
+            can_out,
+            -1,
+        ))
+        .child(value_pill)
+        .child(step_button(
+            "ui-zoom-in",
+            IconName::Plus,
+            "Zoom in",
+            can_in,
+            1,
+        ));
+    let controls = h_flex()
+        .items_center()
+        .flex_wrap()
+        .gap(px(6.0))
+        .child(stepper)
+        .when(zoom_pct != DEFAULT_UI_ZOOM_PCT, |row| {
+            row.child(subtle_action_button(
+                "ui-zoom-reset",
+                "Reset",
+                palette,
+                cx.listener(|this, _, window, cx| {
+                    this.mutate_appearance(window, cx, |app| {
+                        app.zoom_pct = DEFAULT_UI_ZOOM_PCT;
+                    });
+                }),
+            ))
+        });
+    setting_row(
+        "Interface Zoom",
+        "Scale the entire Sage interface (Ctrl/Cmd + / − / 0).",
+        palette,
+        controls,
+    )
 }

@@ -17,7 +17,9 @@ use super::find_registry::RenderedFindRegistry;
 use super::finished_work::centered_turn_slot;
 use super::selectable_md::{ActiveSelectionScope, SelectionScope};
 use crate::mermaid::JumpAnchorSlot;
-use crate::theme::{active_conversation_width, active_ui_density, active_ui_font_size};
+use crate::theme::{
+    active_conversation_width, active_ui_density, active_ui_font_size, active_ui_zoom_pct,
+};
 
 const SETTLE_TIME: Duration = Duration::from_millis(500);
 const MIN_LEN_PARSED_LATER: usize = 3 * 1024;
@@ -27,7 +29,7 @@ pub const MAX_OFFSCREEN_MARKDOWN_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_OFFSCREEN_MARKDOWN_TURNS: usize = 24;
 const ESTIMATED_MARKDOWN_TREE_MULTIPLIER: usize = 4;
 
-type TurnLayout = ([Pixels; 3], u8, UiDensity, TranscriptDisplayPrefs);
+type TurnLayout = ([Pixels; 3], u8, u16, UiDensity, TranscriptDisplayPrefs);
 
 #[derive(Default)]
 struct ScopeMarkdownStats {
@@ -127,8 +129,12 @@ impl TurnWindow {
         self.seq = self.seq.saturating_add(1);
         let (window_width, pane_width) = (window.viewport_size().width, scroll.bounds().size.width);
         let widths = [window_width, pane_width, active_conversation_width()];
-        let (font_size, density) = (active_ui_font_size(), active_ui_density());
-        let layout = Some((widths, font_size, density, display));
+        let (font_size, zoom_pct, density) = (
+            active_ui_font_size(),
+            active_ui_zoom_pct(),
+            active_ui_density(),
+        );
+        let layout = Some((widths, font_size, zoom_pct, density, display));
         let has_new_layout = std::mem::replace(&mut self.layout, layout) != layout;
         let (selected_text, _) = ActiveSelectionScope::selected_text_in_scope(scope, cx);
         TurnFrame {

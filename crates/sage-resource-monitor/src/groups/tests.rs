@@ -7,6 +7,7 @@ fn tick(mask: u8, cpu: f64, rss: u64, read: u64) -> ProcTick {
         cpu_percent: cpu,
         cpu_delta_ms: cpu / 100.0 * 2000.0,
         rss,
+        unique_memory: rss / 2,
         read_delta: read,
         write_delta: 0,
         elapsed_secs: 2.0,
@@ -31,6 +32,8 @@ fn fold_computes_rates_peaks_and_totals() {
     let second = acc.fold(1, &[tick(1, 0.0, 400, 1000)]);
     assert_eq!(second.peak_rss_bytes, 1000);
     assert_eq!(second.current_rss_bytes, 400);
+    assert_eq!(second.peak_memory_bytes, 500);
+    assert_eq!(second.current_memory_bytes, 200);
     assert_eq!(second.io_read_bytes_total, 5000);
     let empty = acc.fold(8, &[]);
     assert_eq!(empty.process_count, 0);

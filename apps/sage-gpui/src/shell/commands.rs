@@ -2,7 +2,9 @@ use std::any::Any;
 
 use gpui::{Action, App, Context, Entity, FocusHandle, MouseButton, NavigationDirection, Window};
 use sage_domain::chat::WorkbenchWindowMode::{Agent, Editor, Surface};
-use sage_workbench_store::UiTheme;
+use sage_workbench_store::{
+    DEFAULT_UI_ZOOM_PCT, MAX_UI_ZOOM_PCT, MIN_UI_ZOOM_PCT, UiTheme, step_ui_zoom_pct,
+};
 
 use super::WorkbenchView;
 use super::command_list::{Command, all_commands, is_text_action};
@@ -10,6 +12,7 @@ use super::keybindings::*;
 use crate::agent::GoToMessage;
 use crate::editor::{EditorCommand, EditorView, RunSideCommand, SwitchBranch};
 use crate::state::{ActiveOverlay, SideCommand, WorkbenchState};
+use crate::theme::{active_ui_zoom_pct, apply_sage_theme_preset, sync_appearance_tokens};
 
 pub(super) struct CommandPlaces {
     pub(super) field_in_use: Option<FocusHandle>,
@@ -161,6 +164,76 @@ pub(super) fn toggle_theme(
         UiTheme::Dark | UiTheme::System => UiTheme::Light,
     };
     state.set_theme_and_preset(next, state.dark_preset, Some(window), cx);
+}
+
+fn apply_ui_zoom(
+    state: &mut WorkbenchState,
+    next_pct: u16,
+    window: &mut Window,
+    cx: &mut Context<WorkbenchState>,
+) {
+    let target = next_pct.clamp(MIN_UI_ZOOM_PCT, MAX_UI_ZOOM_PCT);
+    let previous = active_ui_zoom_pct();
+    if target == previous {
+        return;
+    }
+    let saved = match state.runtime.settings().ui_appearance() {
+        Ok(mut appearance) => {
+            appearance.zoom_pct = target;
+            match state.runtime.settings().set_ui_appearance(appearance) {
+                Ok(saved) => saved,
+                Err(err) => {
+                    state.push_toast(format!("Could not save zoom: {err}"), true);
+                    cx.notify();
+                    return;
+                }
+            }
+        }
+        Err(err) => {
+            state.push_toast(format!("Could not load zoom settings: {err}"), true);
+            cx.notify();
+            return;
+        }
+    };
+    sync_appearance_tokens(&saved);
+    state.editor_settings_revision = state.editor_settings_revision.wrapping_add(1);
+    apply_sage_theme_preset(state.theme, state.dark_preset, Some(window), cx);
+    if saved.zoom_pct != previous {
+        state.push_toast(format!("Zoom: {}%", saved.zoom_pct), false);
+    }
+    cx.notify();
+}
+
+pub(super) fn zoom_in(
+    state: &mut WorkbenchState,
+    _: &ZoomIn,
+    window: &mut Window,
+    cx: &mut Context<WorkbenchState>,
+) {
+    apply_ui_zoom(state, step_ui_zoom_pct(active_ui_zoom_pct(), 1), window, cx);
+}
+
+pub(super) fn zoom_out(
+    state: &mut WorkbenchState,
+    _: &ZoomOut,
+    window: &mut Window,
+    cx: &mut Context<WorkbenchState>,
+) {
+    apply_ui_zoom(
+        state,
+        step_ui_zoom_pct(active_ui_zoom_pct(), -1),
+        window,
+        cx,
+    );
+}
+
+pub(super) fn reset_zoom(
+    state: &mut WorkbenchState,
+    _: &ResetZoom,
+    window: &mut Window,
+    cx: &mut Context<WorkbenchState>,
+) {
+    apply_ui_zoom(state, DEFAULT_UI_ZOOM_PCT, window, cx);
 }
 
 impl WorkbenchView {

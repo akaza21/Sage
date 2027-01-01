@@ -1512,3 +1512,375 @@ fn a_page_that_asks_after_its_tab_was_closed_ends(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     browser_pane::wait_until_chromium_is_gone();
 }
+
+#[test]
+fn browser_lifecycle_defaults_and_non_double_counted_eviction_protect_active_tabs() {
+    let policy = BrowserLifecyclePolicy::default();
+    assert_eq!(policy.unload_after_frozen, Duration::from_secs(30 * 60));
+    assert_eq!(policy.max_frozen_tabs, 8);
+    assert_eq!(policy.max_memory_bytes, 1_536 * 1024 * 1024);
+
+    let normal = build_chromium_launch_args_for_mode(Path::new("p"), 1280, 720, None, None, None);
+    let sandbox = build_chromium_launch_args_for_mode(
+        Path::new("p"),
+        1280,
+        720,
+        Some("http://127.0.0.1:4321/"),
+        None,
+        None,
+    );
+    assert!(normal.iter().any(|a| a == "--renderer-process-limit=12"));
+    assert!(sandbox.iter().any(|a| a == "--renderer-process-limit=2"));
+
+    let mut tabs = BrowserTabLifecycle::new(policy);
+    let mut now = Instant::now();
+    for id in 1..=5u64 {
+        tabs.register(id, BrowserTabState::Unloaded);
+        tabs.set_visible_tab(Some(id), now);
+        tabs.mark_awake(id, now);
+    }
+    tabs.set_audio_state(2, true, false, now);
+    tabs.set_activity_protections(3, true, false, now);
+    tabs.apply_keep_alive_rules(
+        1,
+        vec![sage_gpui::browser::lifecycle::KeepAliveRule {
+            app_id: "docs".into(),
+            normalized_url: "https://docs.example/".into(),
+            allowed_origin: "https://docs.example".into(),
+            project_id: None,
+            bound_tab_id: None,
+        }],
+    );
+    tabs.resolve_keep_alive_tabs(&[(
+        4,
+        None,
+        Some("https://docs.example/"),
+        Some("https://docs.example"),
+    )]);
+    now += Duration::from_secs(3);
+    assert_eq!(
+        tabs.tick(now, 600 * 1024 * 1024),
+        [LifecycleAction::Freeze(1), LifecycleAction::Freeze(4)]
+    );
+    assert!(tabs.tick(now, policy.max_memory_bytes).is_empty());
+    assert_eq!(
+        tabs.tick(now, policy.max_memory_bytes + 1),
+        [LifecycleAction::Unload(1)]
+    );
+    assert_eq!(
+        (tabs.state(2), tabs.state(3), tabs.state(4), tabs.state(5)),
+        (
+            BrowserTabState::Awake,
+            BrowserTabState::Awake,
+            BrowserTabState::Frozen,
+            BrowserTabState::Awake,
+        )
+    );
+}
+
+#[gpui::test]
+fn settings_resources_groups_chromium_children_into_expandable_browser_preview_row(
+    cx: &mut TestAppContext,
+) {
+    use sage_gpui::state::SettingsSection;
+    use sage_resource_monitor::{
+        BrowserProcessRole as R, IoSemantics, MemoryAccountingKind, ProcessCategory as C,
+        ResourceAggregate, ResourceProcessSample, ResourceSnapshot,
+    };
+
+    cx.update(gpui_component::init);
+    let folder = TestTempDir::new("sage-resources-browser-ui");
+    let state =
+        cx.new(|_| WorkbenchState::new(BackendRuntime::open_in(folder.to_owned()).unwrap()));
+    let (view, vcx) = cx.add_window_view(|window, cx| SettingsView::new(state.clone(), window, cx));
+    vcx.simulate_resize(gpui::size(px(1200.0), px(2000.0)));
+
+    let row = |pid: u32, name: &str, cat: C, role: Option<R>, mem_mb: u64, rss_mb: u64| {
+        ResourceProcessSample {
+            identity_key: format!("{pid}:1000"),
+            pid,
+            parent_pid: Some(1),
+            depth: 1,
+            start_time_ms: 1000,
+            name: name.to_owned(),
+            command: name.to_owned(),
+            category: cat,
+            browser_role: role,
+            harness_group: (cat == C::Harness).then(|| "claude".to_owned()),
+            cpu_percent: 0.4,
+            cpu_time_ms: 100,
+            rss_bytes: rss_mb * 1024 * 1024,
+            unique_memory_bytes: mem_mb * 1024 * 1024,
+            io_read_bytes_per_second: 0.0,
+            io_write_bytes_per_second: 0.0,
+            io_read_bytes_total: 0,
+            io_write_bytes_total: 0,
+        }
+    };
+    let mut processes = vec![
+        row(1, "sage-gpui.exe", C::App, None, 180, 220),
+        row(2, "claude.exe", C::Harness, None, 90, 120),
+    ];
+    for (pid, cat, role, mem_mb, rss_mb) in [
+        (100, C::WebviewMain, R::Browser, 64, 110),
+        (106, C::WebviewGpu, R::Gpu, 48, 90),
+        (107, C::WebviewUtility, R::Network, 24, 52),
+        (108, C::WebviewUtility, R::Storage, 16, 40),
+        (109, C::WebviewUtility, R::Audio, 14, 34),
+        (110, C::WebviewUtility, R::VideoCapture, 12, 30),
+        (111, C::WebviewUtility, R::CrashHandler, 6, 18),
+    ] {
+        processes.push(row(pid, "chrome.exe", cat, Some(role), mem_mb, rss_mb));
+    }
+    for i in 0..5u32 {
+        processes.push(row(
+            101 + i,
+            "chrome.exe",
+            C::WebviewRenderer,
+            Some(R::PageRenderer),
+            40 - u64::from(i) * 3,
+            70,
+        ));
+    }
+    let agg = |count: usize, rss: u64, mem: u64| ResourceAggregate {
+        process_count: count,
+        current_cpu_percent: count as f64 * 0.4,
+        current_rss_bytes: rss,
+        peak_rss_bytes: rss,
+        current_memory_bytes: mem,
+        peak_memory_bytes: mem,
+        ..Default::default()
+    };
+    let b_mem: u64 = processes
+        .iter()
+        .filter(|p| p.category.is_browser())
+        .map(|p| p.unique_memory_bytes)
+        .sum();
+    let b_rss: u64 = processes
+        .iter()
+        .filter(|p| p.category.is_browser())
+        .map(|p| p.rss_bytes)
+        .sum();
+    let (app_mem, app_rss) = ((180 + 90) * 1024 * 1024, (220 + 120) * 1024 * 1024);
+    let snapshot = ResourceSnapshot {
+        sampled_at_ms: 10_000,
+        sampling_interval_ms: 3_000,
+        active: true,
+        io_semantics: IoSemantics::AllIo,
+        memory_accounting: MemoryAccountingKind::PrivateWorkingSet,
+        collection_duration_micros: 1_200,
+        scanned_process_count: 100,
+        retained_process_count: processes.len(),
+        all: agg(processes.len(), b_rss + app_rss, b_mem + app_mem),
+        app_and_agents: agg(2, app_rss, app_mem),
+        harnesses: agg(1, 120 * 1024 * 1024, 90 * 1024 * 1024),
+        webview: agg(12, b_rss, b_mem),
+        processes,
+    };
+
+    view.update(vcx, |v, cx| {
+        v.select_section_for_test(SettingsSection::Resources, cx);
+        v.set_resource_snapshot_for_test(snapshot, cx);
+    });
+    draw(vcx);
+
+    assert!(shown(
+        vcx,
+        "resources-memory-accounting:Private Working Set"
+    ));
+    assert!(shown(vcx, "resources-browser-preview-row"));
+    assert!(shown(vcx, "resources-process-row-1") && shown(vcx, "resources-process-row-2"));
+    for flat in [
+        "resources-process-row-100",
+        "resources-process-row-101",
+        "resources-process-row-102",
+        "resources-process-row-103",
+        "resources-process-row-104",
+        "resources-process-row-105",
+        "resources-process-row-106",
+        "resources-process-row-107",
+        "resources-process-row-108",
+        "resources-process-row-109",
+        "resources-process-row-110",
+        "resources-process-row-111",
+    ] {
+        assert!(
+            !shown(vcx, flat),
+            "{flat} must be grouped under Browser Preview"
+        );
+    }
+    assert!(!shown(vcx, "resources-browser-children"));
+
+    click(vcx, "resources-browser-preview-row");
+    assert!(shown(vcx, "resources-browser-children"));
+    let tops: Vec<f32> = [
+        "resources-browser-child-100:Browser",
+        "resources-browser-child-101:Page / Renderer",
+        "resources-browser-child-106:GPU",
+        "resources-browser-child-107:Network",
+        "resources-browser-child-108:Storage",
+        "resources-browser-child-109:Audio",
+        "resources-browser-child-110:Video Capture",
+        "resources-browser-child-111:Crash Handler",
+    ]
+    .into_iter()
+    .map(|sel| f32::from(vcx.debug_bounds(sel).expect(sel).top()))
+    .collect();
+    assert!(tops.windows(2).all(|p| p[0] < p[1]), "{tops:?}");
+
+    vcx.simulate_resize(gpui::size(px(620.0), px(2000.0)));
+    draw(vcx);
+    let row_right = f32::from(
+        vcx.debug_bounds("resources-browser-preview-row")
+            .unwrap()
+            .right(),
+    );
+    assert!(row_right <= 620.0);
+    click(vcx, "resources-browser-preview-row");
+    assert!(!shown(vcx, "resources-browser-children"));
+}
+
+/// Real-Chrome 1 / 4 / 12-tab benchmark harness for `#1449` (memory accounting & wake latency).
+///
+/// Run on AKAZA (Windows / Linux / macOS) with:
+/// `cargo test -p sage-gpui --test browser_e2e_contracts --release bench_1449_browser_preview_memory_and_wake -- --ignored --nocapture`
+///
+/// Optional test-only sweep knobs (`SAGE_BENCH_RENDERER_LIMIT`, `SAGE_BENCH_UNLOAD_SECS`);
+/// never alter production defaults.
+#[ignore]
+#[gpui::test]
+fn bench_1449_browser_preview_memory_and_wake(cx: &mut TestAppContext) {
+    use std::collections::BTreeMap;
+
+    use sage_gpui::browser::shared_host_memory_breakdown;
+    use sage_resource_monitor::{BrowserProcessRole, ResourceMonitor};
+
+    let _chromium = claim_shared_chromium(cx);
+    let env_u64 = |k: &str, def: u64| {
+        std::env::var(k)
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(def)
+    };
+    let (limit, unload) = (
+        env_u64("SAGE_BENCH_RENDERER_LIMIT", 12),
+        env_u64("SAGE_BENCH_UNLOAD_SECS", 1800),
+    );
+    let port_b = serve(|p, _| html(&format!("<title>iframe</title><main>Frame {p}</main>")));
+    let port_a = serve(move |path, _| {
+        let tab = path.trim_start_matches("/tab/");
+        let body = "<p>Deterministic benchmark workload block.</p>".repeat(16);
+        html(&format!(
+            "<title>loading-{tab}</title><body><h1>Tab {tab}</h1>\
+            <iframe src='http://127.0.0.1:{port_b}/frame/{tab}' width='420' height='140' \
+            onload=\"document.title='ready-{tab}'\"></iframe>{body}</body>"
+        ))
+    });
+
+    let mut out = std::io::stdout();
+    let _ = writeln!(
+        out,
+        "\n# #1449 Browser Preview Benchmark (renderer_limit={limit}, unload_secs={unload})\n"
+    );
+    let _ = writeln!(
+        out,
+        "| Tabs | Chromium Procs | Summed RSS (MB) | Unique/PSS/Private WS (MB) | Accounting Kind | Wake p95 (ms) | Post-Close Surviving Procs |"
+    );
+    let _ = writeln!(out, "|---:|---|---:|---:|---|---:|---:|");
+
+    let monitor = ResourceMonitor::new();
+    for tab_count in [1usize, 4, 12] {
+        let folder = TestTempDir::new(&format!("sage-bench-1449-{tab_count}"));
+        let state =
+            cx.new(|_| WorkbenchState::new(BackendRuntime::open_in(folder.to_owned()).unwrap()));
+        let mut opened: Vec<(Entity<BrowserPane>, VisualTestContext)> = Vec::new();
+        for idx in 0..tab_count {
+            if let Some((prev, prev_vcx)) = opened.last_mut() {
+                prev.update(prev_vcx, |p, cx| {
+                    p.set_visible(false, cx);
+                    p.set_frozen(true, cx);
+                });
+                draw(prev_vcx);
+            }
+            let (pane, mut vcx) = open_pane(cx, &state, idx as u64 + 1);
+            load(
+                &mut vcx,
+                &pane,
+                &format!("http://127.0.0.1:{port_a}/tab/{idx}"),
+            );
+            wait_for_title(&mut vcx, &pane, &format!("ready-{idx}"));
+            wait_for(&mut vcx, "live frame", |vcx| {
+                shown(vcx, "browser-live-frame")
+            });
+            opened.push((pane, vcx));
+        }
+
+        std::thread::sleep(Duration::from_millis(500));
+        let bd = shared_host_memory_breakdown();
+        let snap = monitor.sample();
+        let mut roles: BTreeMap<u8, (&'static str, usize)> = BTreeMap::new();
+        for p in snap.processes.iter().filter(|p| p.category.is_browser()) {
+            let r = p.browser_role.unwrap_or(BrowserProcessRole::Utility);
+            roles
+                .entry(r.sort_rank())
+                .and_modify(|(_, c)| *c += 1)
+                .or_insert((r.label(), 1));
+        }
+        let procs_col = if roles.is_empty() {
+            bd.sampled_pids.to_string()
+        } else {
+            let parts: Vec<_> = roles.values().map(|(l, c)| format!("{c} {l}")).collect();
+            format!("{} ({})", bd.sampled_pids, parts.join(", "))
+        };
+
+        let mut wake_ms = Vec::new();
+        let trials: Vec<usize> = if tab_count == 1 {
+            vec![0, 0, 0]
+        } else {
+            (0..tab_count.min(5)).collect()
+        };
+        for idx in trials {
+            let (pane, vcx) = &mut opened[idx];
+            pane.update(vcx, |p, cx| {
+                p.set_visible(false, cx);
+                p.set_frozen(true, cx);
+            });
+            draw(vcx);
+            let t0 = Instant::now();
+            pane.update(vcx, |p, cx| {
+                p.set_visible(true, cx);
+                p.set_frozen(false, cx);
+            });
+            wait_for(vcx, "woke live frame", |vcx| {
+                shown(vcx, "browser-live-frame")
+            });
+            wake_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+        }
+        wake_ms.sort_by(f64::total_cmp);
+        let p95_idx = ((wake_ms.len() as f64 * 0.95).ceil() as usize)
+            .saturating_sub(1)
+            .min(wake_ms.len().saturating_sub(1));
+        let wake_p95 = wake_ms.get(p95_idx).copied().unwrap_or(0.0);
+
+        for (pane, mut vcx) in opened {
+            drop(pane);
+            vcx.update(|window, _| window.remove_window());
+            vcx.run_until_parked();
+        }
+        browser_pane::wait_until_chromium_is_gone();
+        let surviving = shared_host_memory_breakdown()
+            .sampled_pids
+            .max(monitor.sample().webview.process_count);
+
+        let _ = writeln!(
+            out,
+            "| {tab_count} | {procs_col} | {:.1} | {:.1} | {} | {wake_p95:.1} | {surviving} |",
+            bd.rss_bytes as f64 / (1024.0 * 1024.0),
+            bd.unique_bytes as f64 / (1024.0 * 1024.0),
+            bd.accounting.short_label(),
+        );
+        assert!(bd.unique_bytes > 0 && surviving == 0);
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
+        assert!(bd.unique_bytes <= bd.rss_bytes);
+    }
+}

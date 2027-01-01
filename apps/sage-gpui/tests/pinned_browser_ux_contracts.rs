@@ -426,7 +426,7 @@ fn a_site_tab_shows_only_in_the_chat_it_was_opened_in(cx: &mut TestAppContext) {
 
         s.open_chat_to_side(c.clone(), cx);
         s.focus_visible_chat(c.clone(), cx);
-        s.open_right_pane_lens(RightPaneLens::Files, cx);
+        s.open_right_pane_lens(RightPaneLens::Changes, cx);
         s.close_split_slot(&c, cx);
         assert_eq!(
             s.right_pane_tabs,

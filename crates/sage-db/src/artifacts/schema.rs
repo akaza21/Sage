@@ -15,7 +15,7 @@ use crate::query::Query;
 
 use super::types::{validate_artifact_id, validate_path_segment};
 
-pub(super) const ARTIFACTS_SCHEMA_VERSION: i32 = 2;
+pub(super) const ARTIFACTS_SCHEMA_VERSION: i32 = 3;
 
 pub(super) struct MirrorWriteOutcome {
     pub path: PathBuf,
@@ -80,7 +80,7 @@ CREATE TABLE IF NOT EXISTS artifact_annotations (
     version INTEGER NOT NULL CHECK(version >= 1 AND version <= 200),
     quote TEXT NOT NULL,
     anchor TEXT NOT NULL,
-    anchor_kind TEXT NOT NULL DEFAULT 'text' CHECK(anchor_kind IN ('text', 'line', 'node', 'pin', 'rect')),
+    anchor_kind TEXT NOT NULL DEFAULT 'text' CHECK(anchor_kind IN ('text', 'line', 'node', 'pin', 'rect', 'widget')),
     anchor_json TEXT,
     comment TEXT NOT NULL,
     resolved INTEGER NOT NULL DEFAULT 0 CHECK(resolved IN (0, 1)),
@@ -144,13 +144,20 @@ fn upgrade_schema_if_needed(connection: &Connection) -> AppResult<()> {
         [],
         |row| row.get(0),
     )?;
+    let annotations_sql: String = connection.one(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='artifact_annotations'",
+        [],
+        |row| row.get(0),
+    )?;
     let has_language = has_column(connection, "chat_artifacts", "language")?;
     let has_content_sha = has_column(connection, "chat_artifacts", "content_sha256")?;
+    let has_payload_id = has_column(connection, "artifact_versions", "payload_id")?;
     let has_anchor_kind = has_column(connection, "artifact_annotations", "anchor_kind")?;
     let has_anchor_json = has_column(connection, "artifact_annotations", "anchor_json")?;
     let needs_rebuild = table_sql.contains("version <= 20)")
         || !table_sql.contains("'mermaid'")
-        || !table_sql.contains("'widget'");
+        || !table_sql.contains("'widget'")
+        || !annotations_sql.contains("'widget'");
     if !needs_rebuild {
         add_column(connection, "chat_artifacts", "language", "TEXT")?;
         add_column(connection, "chat_artifacts", "content_sha256", "TEXT")?;
@@ -181,6 +188,7 @@ fn upgrade_schema_if_needed(connection: &Connection) -> AppResult<()> {
     } else {
         "NULL"
     };
+    let payload_id_expr = if has_payload_id { "payload_id" } else { "NULL" };
     let anchor_kind_expr = if has_anchor_kind {
         "anchor_kind"
     } else {
@@ -199,8 +207,8 @@ fn upgrade_schema_if_needed(connection: &Connection) -> AppResult<()> {
                 {language_expr}, summary, actionable, version, created_at, updated_at, {content_sha_expr}
          FROM chat_artifacts_old;
          INSERT INTO artifact_versions
-             (project_id, chat_id, artifact_id, version, title, summary, content, created_at)
-         SELECT project_id, chat_id, artifact_id, version, title, summary, content, created_at
+             (project_id, chat_id, artifact_id, version, title, summary, content, created_at, payload_id)
+         SELECT project_id, chat_id, artifact_id, version, title, summary, content, created_at, {payload_id_expr}
          FROM artifact_versions_old;
          INSERT INTO artifact_annotations
              (id, project_id, chat_id, artifact_id, version, quote, anchor, anchor_kind, anchor_json, comment, resolved, created_at, resolved_at)

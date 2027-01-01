@@ -13,6 +13,7 @@ use sage_core::artifacts::{
     ALLOWED_ANNOTATION_ANCHOR_KINDS, ArtifactAnnotation, CreateAnnotationInput,
     MAX_ANNOTATION_ANCHOR_BYTES, MAX_ANNOTATION_ANCHOR_JSON_BYTES, MAX_ANNOTATION_COMMENT_BYTES,
     MAX_ANNOTATION_QUOTE_BYTES, MAX_ANNOTATIONS_PER_ARTIFACT, MAX_SEGMENT_BYTES, SpatialAnchor,
+    is_valid_annotation_anchor_json,
 };
 
 fn validate_anchor_meta(
@@ -45,6 +46,14 @@ fn validate_anchor_meta(
     {
         return Err(AppError::InvalidRequest(
             "spatial pin/rect annotation requires valid normalized anchor_json".into(),
+        ));
+    }
+    if kind == "widget"
+        && let Some(raw) = json.as_deref()
+        && !is_valid_annotation_anchor_json(raw)
+    {
+        return Err(AppError::InvalidRequest(
+            "widget annotation anchor_json must be valid JSON".into(),
         ));
     }
     Ok((kind, json))

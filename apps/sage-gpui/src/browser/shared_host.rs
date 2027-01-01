@@ -77,7 +77,12 @@ impl SharedBrowserHost {
 
     fn memory_bytes(&self) -> u64 {
         let pids = lock(&self.target).process.member_pids();
-        sage_resource_monitor::sum_rss_bytes_for_pids(&pids)
+        sage_resource_monitor::sum_unique_memory_bytes_for_pids(&pids).0
+    }
+
+    fn memory_breakdown(&self) -> sage_resource_monitor::PidMemoryBreakdown {
+        let pids = lock(&self.target).process.member_pids();
+        sage_resource_monitor::sum_memory_breakdown_for_pids(&pids)
     }
 
     fn create_page_target(&self) -> Result<(String, String), String> {
@@ -326,10 +331,18 @@ pub fn shared_host_is_alive_or_launching() -> bool {
     }
 }
 
-/// Returns real resident memory (bytes) of the shared Chromium process tree (`W6`/`P2-4`),
+/// Returns non-double-counted memory (bytes) of the shared Chromium process tree (`#1449`),
 /// or `0` when the shared host is not running or is currently launching/restarting.
 pub fn shared_host_memory_bytes() -> u64 {
     live_shared_host().map_or(0, |h| h.memory_bytes())
+}
+
+/// Returns non-double-counted unique memory and summed RSS for the live shared Chromium tree.
+pub fn shared_host_memory_breakdown() -> sage_resource_monitor::PidMemoryBreakdown {
+    live_shared_host().map_or_else(
+        || sage_resource_monitor::sum_memory_breakdown_for_pids(&[]),
+        |h| h.memory_breakdown(),
+    )
 }
 
 /// Runs a short-lived browser-data CDP operation on a temporary target attached to the currently

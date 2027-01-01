@@ -558,7 +558,7 @@ fn an_html_page_runs_only_while_it_is_in_view(cx: &mut TestAppContext) {
         ("other", &|vcx| open_artifact(vcx, &state, "html-b"), 1),
         ("code", &|vcx| click(vcx, "rp-art-mode-code"), 0),
         ("preview", &|vcx| click(vcx, "rp-art-mode-preview"), 1),
-        ("files", &|vcx| show_tab(vcx, RightPaneLens::Files), 0),
+        ("changes", &|vcx| show_tab(vcx, RightPaneLens::Changes), 0),
         ("back", &|vcx| show_tab(vcx, RightPaneLens::Artifacts), 1),
         ("editor", &edit, 0),
     ];
@@ -863,7 +863,7 @@ fn a_spoken_comment_is_kept_and_the_microphone_stops_out_of_view(cx: &mut TestAp
     open_artifact(vcx, &state, "plan");
     dictate(vcx, &target);
     state.update(vcx, |state, cx| {
-        state.right_pane_lens = RightPaneLens::Files;
+        state.right_pane_lens = RightPaneLens::Changes;
         cx.notify();
     });
     settle(vcx);
@@ -991,7 +991,7 @@ fn an_artifact_shows_while_the_agent_writes_it_until_it_is_saved_or_refused(
     assert!(!shown(vcx, WRITING), "another chat");
 
     state.update(vcx, |state, cx| {
-        state.open_right_pane_lens(RightPaneLens::Files, cx);
+        state.open_right_pane_lens(RightPaneLens::Changes, cx);
     });
     for lines in [1, 90, 180] {
         let page = "<p>line</p>\n".repeat(lines);
@@ -1051,7 +1051,7 @@ fn an_artifact_shows_while_the_agent_writes_it_until_it_is_saved_or_refused(
         settle(vcx);
     };
     state.update(vcx, |state, cx| state.open_chat_to_side(beside.clone(), cx));
-    focus(vcx, &saved.chat, RightPaneLens::Files);
+    focus(vcx, &saved.chat, RightPaneLens::Changes);
     send(
         vcx,
         vec![notice(
@@ -1060,8 +1060,8 @@ fn an_artifact_shows_while_the_agent_writes_it_until_it_is_saved_or_refused(
         )],
     );
     assert!(shown(vcx, WRITING));
-    focus(vcx, &saved.chat, RightPaneLens::Files);
-    focus(vcx, &beside, RightPaneLens::Files);
+    focus(vcx, &saved.chat, RightPaneLens::Changes);
+    focus(vcx, &beside, RightPaneLens::Changes);
     send(vcx, vec![notice(&saved.chat, ArtifactChange::Refused)]);
     focus(vcx, &saved.chat, RightPaneLens::Artifacts);
     assert!(
@@ -1897,5 +1897,199 @@ fn projectless_chat_drags_saved_image_from_list_and_canvas(cx: &mut TestAppConte
         let chips = s.context_chips_for(&priv_chat);
         assert!(chips.iter().any(|c| c.payload.contains("id=\"priv-a\"")));
         assert!(chips.iter().any(|c| c.payload.contains("id=\"priv-b\"")));
+    });
+}
+
+#[test]
+fn split_markdown_blocks_tracks_exact_line_ranges_and_caps_at_256() {
+    use sage_gpui::agent::artifact_surface::{MAX_MARKDOWN_GUTTER_BLOCKS, split_markdown_blocks};
+
+    assert!(split_markdown_blocks("   \n\n").is_empty());
+    let sample = [
+        "# Title",
+        "",
+        "First line",
+        "Second line",
+        "",
+        "```rust",
+        "fn demo() {}",
+        "```",
+        "",
+        "| A | B |",
+        "| - | - |",
+        "| 1 | 2 |",
+        "",
+        "> Quoted note",
+        "",
+        "- item one",
+        "- item two",
+    ]
+    .join("\n");
+    let blocks = split_markdown_blocks(&sample);
+    let summary: Vec<(usize, usize, &str)> = blocks
+        .iter()
+        .map(|b| (b.start_line, b.end_line, b.excerpt.as_str()))
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            (1, 1, "Title"),
+            (3, 4, "First line"),
+            (6, 8, "fn demo() {}"),
+            (10, 12, "A | B"),
+            (14, 14, "Quoted note"),
+            (16, 17, "item one"),
+        ]
+    );
+
+    let many = (1..=300)
+        .map(|n| format!("Paragraph {n}"))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let capped = split_markdown_blocks(&many);
+    assert_eq!(capped.len(), MAX_MARKDOWN_GUTTER_BLOCKS);
+    let last = capped.last().unwrap();
+    assert_eq!(last.start_line, 511);
+    assert_eq!(last.end_line, 599);
+    assert!(last.raw.contains("Paragraph 256") && last.raw.contains("Paragraph 300"));
+}
+
+#[gpui::test]
+fn markdown_and_widget_preview_hover_annotations_and_writing_banner_work_end_to_end(
+    cx: &mut TestAppContext,
+) {
+    let saved = ProjectWithChat::new();
+    let md = "# Heading\n\nFirst block body.\n\nSecond block body.\n";
+    let widget = r#"{"title":"Health","root":{"type":"card","title":"Panel","children":[{"type":"kpi","label":"Pass","value":"99%"}]}}"#;
+    save_artifact(&saved, "md-doc", ArtifactKind::Markdown, md);
+    save_artifact(&saved, "dash", ArtifactKind::Widget, widget);
+
+    let (state, vcx) = open_artifacts_pane(cx, saved.runtime.clone(), &saved);
+    open_artifact(vcx, &state, "md-doc");
+    assert!(shown(vcx, "rp-artifact-summary"));
+
+    let add_bounds = vcx
+        .debug_bounds("rp-md-gutter-add-3")
+        .expect("markdown gutter + for line 3");
+    vcx.simulate_mouse_move(add_bounds.center(), None, Modifiers::none());
+    settle(vcx);
+    click(vcx, "rp-md-gutter-add-3");
+    vcx.simulate_input("Clarify first block");
+    settle(vcx);
+    click(vcx, "ann-comp-save");
+    let expected_line_anchor = sage_core::artifacts::format_line_anchor(3, false);
+    wait_for(vcx, "markdown gutter line note persisted", |_| {
+        saved
+            .runtime
+            .read_artifact_with_versions(&saved.project.id, &saved.chat, "md-doc", None)
+            .ok()
+            .is_some_and(|r| {
+                r.annotations.iter().any(|n| {
+                    n.anchor == expected_line_anchor
+                        && n.anchor_kind == "line"
+                        && n.comment == "Clarify first block"
+                })
+            })
+    });
+    let line_note_id = saved
+        .runtime
+        .read_artifact_with_versions(&saved.project.id, &saved.chat, "md-doc", None)
+        .unwrap()
+        .annotations[0]
+        .id
+        .clone();
+    assert!(shown(vcx, "rp-md-gutter-note-3"));
+    click(vcx, "rp-md-gutter-note-3");
+    let focused_sel: &'static str = format!("ann-focused-card-{line_note_id}").leak();
+    assert!(shown(vcx, focused_sel));
+
+    click(vcx, "rp-art-mode-code");
+    click(vcx, "rp-art-code-gutter-toggle");
+    let code_note_sel: &'static str = format!("rp-art-line-note-{line_note_id}").leak();
+    assert!(
+        shown(vcx, code_note_sel),
+        "Preview gutter comment must show in Code -> Line comments"
+    );
+
+    click(vcx, "rp-art-mode-preview");
+    let row = vcx.debug_bounds("rp-md-gutter-add-3").unwrap();
+    let start = point(row.right() + px(6.), row.center().y);
+    let end = point(row.right() + px(95.), row.center().y);
+    vcx.simulate_mouse_move(start, None, Modifiers::none());
+    settle(vcx);
+    vcx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+    settle(vcx);
+    vcx.simulate_mouse_move(end, MouseButton::Left, Modifiers::none());
+    settle(vcx);
+    vcx.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+    settle(vcx);
+    click(vcx, "rp-art-sel-comment");
+    vcx.simulate_input("Inline text comment");
+    settle(vcx);
+    click(vcx, "ann-comp-save");
+    wait_for(vcx, "text and line comments coexist", |_| {
+        saved
+            .runtime
+            .read_artifact_with_versions(&saved.project.id, &saved.chat, "md-doc", None)
+            .ok()
+            .is_some_and(|r| r.annotations.len() == 2)
+    });
+
+    open_artifact(vcx, &state, "dash");
+    let kpi = vcx.debug_bounds("widget-blk-0.0").expect("widget kpi");
+    vcx.simulate_mouse_down(kpi.center(), MouseButton::Right, Modifiers::none());
+    vcx.simulate_mouse_up(kpi.center(), MouseButton::Right, Modifiers::none());
+    settle(vcx);
+    vcx.simulate_input("Verify metric");
+    settle(vcx);
+    click(vcx, "ann-comp-save");
+    let expected_widget_anchor =
+        sage_core::artifacts::format_widget_anchor("Metric", "0.0", Some("Pass"));
+    wait_for(vcx, "widget block comment persisted", |_| {
+        saved
+            .runtime
+            .read_artifact_with_versions(&saved.project.id, &saved.chat, "dash", None)
+            .ok()
+            .is_some_and(|r| {
+                r.annotations.iter().any(|n| {
+                    n.anchor == expected_widget_anchor
+                        && n.anchor_kind == "widget"
+                        && n.comment == "Verify metric"
+                })
+            })
+    });
+    assert!(shown(vcx, "widget-comment-count-0.0"));
+
+    let send = |vcx: &mut VisualTestContext, events: Vec<BackendEvent>| {
+        state.update(vcx, |state, cx| state.handle_backend_events(events, cx));
+        settle(vcx);
+    };
+    send(
+        vcx,
+        vec![artifact_notice(
+            &saved,
+            &saved.chat,
+            ArtifactChange::Writing(unsaved("call-empty", None, ArtifactKind::Markdown, "")),
+        )],
+    );
+    assert!(shown(vcx, "rp-artifact-writing-banner"));
+    assert!(shown(vcx, "rp-artifact-writing-empty"));
+    save_artifact(&saved, "fresh-md", ArtifactKind::Markdown, "Done.");
+    send(
+        vcx,
+        vec![
+            artifacts_changed(&saved),
+            artifact_notice(
+                &saved,
+                &saved.chat,
+                ArtifactChange::Saved {
+                    artifact_id: "fresh-md".into(),
+                    version: 1,
+                },
+            ),
+        ],
+    );
+    wait_for(vcx, "saved artifact clears writing banner", |vcx| {
+        shown(vcx, "rp-artifact-active-fresh-md") && !shown(vcx, "rp-artifact-writing-banner")
     });
 }

@@ -291,6 +291,25 @@ impl ExplorerState {
         cx.notify();
     }
 
+    /// Expands `rel_path` itself (not only its parent) and selects it in Editor Explorer.
+    pub(super) fn reveal_folder(
+        &mut self,
+        state: &Entity<WorkbenchState>,
+        root_id: String,
+        rel_path: String,
+        cx: &mut Context<EditorRail>,
+    ) {
+        let clean = rel_path.trim().trim_matches('/').to_owned();
+        let required = self.tree.expand_path(&root_id, &clean);
+        self.files_open = true;
+        self.selected_resource = (!clean.is_empty()).then_some(ResourceRef {
+            root_id,
+            relative_path: clean,
+        });
+        self.tree.load_roots(state, &required, explorer_tree, cx);
+        cx.notify();
+    }
+
     pub(super) fn toggle_dir(
         &mut self,
         state: &Entity<WorkbenchState>,
@@ -302,5 +321,38 @@ impl ExplorerState {
         self.tree
             .toggle_dir((root_id, rel_path), target, explorer_tree, cx);
         cx.notify();
+    }
+}
+
+impl EditorRail {
+    pub(super) fn sync_pending_explorer_request(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.state.read(cx).pending_editor_explorer.is_none() {
+            return;
+        }
+        let Some(target) = self
+            .state
+            .update(cx, |s, _| s.pending_editor_explorer.take())
+        else {
+            return;
+        };
+        self.explorer.files_open = true;
+        let has_folder = target.is_some();
+        if let Some((root_id, rel_path)) = target {
+            self.explorer
+                .reveal_folder(&self.state, root_id, rel_path, cx);
+        }
+        cx.defer_in(window, move |this, window, cx| {
+            if has_folder {
+                window.focus(&this.explorer.focus, cx);
+                this.explorer.files_open = true;
+                cx.notify();
+            } else {
+                this.focus_files(window, cx);
+            }
+        });
     }
 }

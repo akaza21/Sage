@@ -16,8 +16,19 @@ const ROW: SingleRow = SingleRow {
     columns: &["font_size", "density", "theme", "preferences_json"],
 };
 const FONT_SIZES: [u8; 6] = [12, 13, 14, 15, 16, 18];
+pub const DEFAULT_UI_ZOOM_PCT: u16 = 100;
+pub const MIN_UI_ZOOM_PCT: u16 = 80;
+pub const MAX_UI_ZOOM_PCT: u16 = 150;
+pub const UI_ZOOM_STEP_PCT: i16 = 10;
 const MAX_DISABLED_HARNESSES: usize = 32;
 const MAX_HARNESS_ID_BYTES: usize = 64;
+
+pub fn step_ui_zoom_pct(current: u16, delta_steps: i16) -> u16 {
+    let base = i32::from(current.clamp(MIN_UI_ZOOM_PCT, MAX_UI_ZOOM_PCT));
+    let delta = i32::from(delta_steps).saturating_mul(i32::from(UI_ZOOM_STEP_PCT));
+    base.saturating_add(delta)
+        .clamp(i32::from(MIN_UI_ZOOM_PCT), i32::from(MAX_UI_ZOOM_PCT)) as u16
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -77,6 +88,7 @@ pub enum ConversationWidth {
 #[serde(rename_all = "camelCase", default)]
 pub struct UiAppearance {
     pub font_size: u8,
+    pub zoom_pct: u16,
     pub density: UiDensity,
     #[serde(skip_serializing)]
     pub theme: UiTheme,
@@ -101,6 +113,7 @@ impl Default for UiAppearance {
     fn default() -> Self {
         Self {
             font_size: 14,
+            zoom_pct: DEFAULT_UI_ZOOM_PCT,
             density: UiDensity::Default,
             theme: UiTheme::Dark,
             contrast: UiContrast::Default,
@@ -159,7 +172,9 @@ fn sanitize_disabled_harnesses(raw: Vec<String>) -> Vec<String> {
 }
 
 fn admitted_ui(mut value: UiAppearance) -> AppResult<UiAppearance> {
-    if !FONT_SIZES.contains(&value.font_size) {
+    if !FONT_SIZES.contains(&value.font_size)
+        || !(MIN_UI_ZOOM_PCT..=MAX_UI_ZOOM_PCT).contains(&value.zoom_pct)
+    {
         return refuse("ui appearance is outside the supported values");
     }
     value.dark_theme = validate_colors(value.dark_theme)?;
@@ -224,6 +239,9 @@ impl SettingsStore {
         appearance.theme = theme;
         if !FONT_SIZES.contains(&appearance.font_size) {
             appearance.font_size = font_size;
+        }
+        if !(MIN_UI_ZOOM_PCT..=MAX_UI_ZOOM_PCT).contains(&appearance.zoom_pct) {
+            appearance.zoom_pct = DEFAULT_UI_ZOOM_PCT;
         }
         appearance.dark_theme =
             validate_colors(appearance.dark_theme).unwrap_or_else(|_| ThemeColors::default_dark());
