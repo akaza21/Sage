@@ -1,6 +1,8 @@
 use std::fs::{self, DirBuilder, Permissions};
 use std::io::Read as _;
-use std::os::unix::fs::{DirBuilderExt as _, FileTypeExt as _, PermissionsExt as _};
+use std::os::unix::fs::{
+    DirBuilderExt as _, FileTypeExt as _, MetadataExt as _, PermissionsExt as _,
+};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,7 +17,7 @@ use crate::shell::single_instance::unix_control_socket_path;
 
 pub(super) struct UnixControlInner {
     stop: Arc<AtomicBool>,
-    sock_path: Mutex<Option<PathBuf>>,
+    socket: Mutex<Option<(PathBuf, u64, u64)>>,
     thread: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -29,12 +31,19 @@ impl UnixControlInner {
     fn noop() -> Self {
         Self {
             stop: Arc::new(AtomicBool::new(true)),
-            sock_path: Mutex::new(None),
+            socket: Mutex::new(None),
             thread: Mutex::new(None),
         }
     }
 
-    pub(super) fn start(profile_dir: &Path, tx: mpsc::Sender<TrayCommand>) -> Self {
+    pub(super) fn start(
+        profile_dir: &Path,
+        owns_profile_lock: bool,
+        tx: mpsc::Sender<TrayCommand>,
+    ) -> Self {
+        if !owns_profile_lock {
+            return Self::noop();
+        }
         let Some(sock_path) = unix_control_socket_path(profile_dir) else {
             return Self::noop();
         };
@@ -56,6 +65,15 @@ impl UnixControlInner {
             return Self::noop();
         };
         let _ = fs::set_permissions(&sock_path, Permissions::from_mode(0o600));
+        let Ok(meta) = fs::symlink_metadata(&sock_path) else {
+            let _ = fs::remove_file(&sock_path);
+            return Self::noop();
+        };
+        if listener.set_nonblocking(true).is_err() {
+            let _ = fs::remove_file(&sock_path);
+            return Self::noop();
+        }
+        let (dev, ino) = (meta.dev(), meta.ino());
         let stop = Arc::new(AtomicBool::new(false));
         let stop_loop = Arc::clone(&stop);
         let Ok(handle) = std::thread::Builder::new()
@@ -67,25 +85,24 @@ impl UnixControlInner {
         };
         Self {
             stop,
-            sock_path: Mutex::new(Some(sock_path)),
+            socket: Mutex::new(Some((sock_path, dev, ino))),
             thread: Mutex::new(Some(handle)),
         }
     }
 
     pub(super) fn shutdown_inner(&self) {
         self.stop.store(true, Ordering::Release);
-        let sock_path = sage_core::sync::lock(&self.sock_path).take();
-        if let Some(path) = &sock_path {
-            let _ = UnixStream::connect(path);
-        }
+        let socket = sage_core::sync::lock(&self.socket).take();
         let handle = sage_core::sync::lock(&self.thread).take();
         if let Some(join) = handle
             && join.thread().id() != std::thread::current().id()
         {
             let _ = join.join();
         }
-        if let Some(path) = sock_path
-            && fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_socket())
+        if let Some((path, dev, ino)) = socket
+            && fs::symlink_metadata(&path).is_ok_and(|meta| {
+                meta.file_type().is_socket() && meta.dev() == dev && meta.ino() == ino
+            })
         {
             let _ = fs::remove_file(path);
         }
@@ -99,7 +116,11 @@ fn run_control_loop(listener: UnixListener, stop: Arc<AtomicBool>, tx: mpsc::Sen
                 if stop.load(Ordering::Acquire) {
                     break;
                 }
+                let _ = stream.set_nonblocking(false);
                 handle_connection(stream, &tx);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(50));
             }
             Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(_) => break,

@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 pub(crate) use self::meta::unix_control_socket_path;
 pub use self::meta::{
     INSTANCE_META_FILE, InstanceConflictAction, REPLACE_RUNNING_ARG, RunningInstanceInfo,
-    current_instance_info, decide_instance_conflict, has_replace_running_arg,
+    clear_running_instance_for_profile, current_instance_info, decide_instance_conflict,
+    has_replace_running_arg, replace_handoff_limit, shutdown_watchdog_limit,
 };
 
 pub const ALLOW_MULTI_INSTANCE_ENV: &str = "SAGE_ALLOW_MULTI_INSTANCE";
@@ -85,6 +86,10 @@ pub struct SingleInstanceGuard {
 }
 
 impl SingleInstanceGuard {
+    pub fn owns_lock(&self) -> bool {
+        self.lock_file.is_some()
+    }
+
     fn noop() -> Self {
         Self {
             #[cfg(windows)]
@@ -159,21 +164,22 @@ pub fn try_acquire_profile_lock_with_handoff(
 }
 
 #[cfg(unix)]
-fn send_unix_control_command(profile_dir: &Path, command: &[u8]) {
+fn send_unix_control(profile_dir: &Path, command: &[u8]) -> bool {
     use std::io::Write as _;
     use std::os::unix::net::UnixStream;
     use std::time::Duration;
 
     let Some(sock_path) = meta::unix_control_socket_path(profile_dir) else {
-        return;
+        return false;
     };
     if std::fs::symlink_metadata(&sock_path).is_ok_and(|m| m.file_type().is_symlink()) {
-        return;
+        return false;
     }
-    if let Ok(mut stream) = UnixStream::connect(&sock_path) {
-        let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
-        let _ = stream.write_all(command);
-    }
+    let Ok(mut stream) = UnixStream::connect(&sock_path) else {
+        return false;
+    };
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
+    stream.write_all(command).is_ok()
 }
 
 #[cfg(unix)]
@@ -214,15 +220,27 @@ fn acquire_lockfile_unix(
     let running = meta::read_running_instance(profile_dir);
     match decide_instance_conflict(running.as_ref(), launching, replace_flag) {
         InstanceConflictAction::ActivateExisting => {
-            send_unix_control_command(profile_dir, b"activate\n");
+            let _ = send_unix_control(profile_dir, b"activate\n");
             let _ = std::io::stderr().write_all(b"Sage is already running for this profile.\n");
             SingleInstanceStatus::ActivatedExisting
         }
         InstanceConflictAction::ReplaceExisting => {
-            send_unix_control_command(profile_dir, b"replace\n");
-            let deadline =
-                Instant::now() + crate::runtime::shutdown_limit().max(Duration::from_secs(12));
-            while Instant::now() < deadline {
+            let started = Instant::now();
+            let signal_deadline = started + Duration::from_secs(2);
+            let mut wait_deadline = started + replace_handoff_limit();
+            let mut sent = false;
+            while Instant::now() < wait_deadline {
+                if !sent {
+                    if send_unix_control(profile_dir, b"replace\n") {
+                        sent = true;
+                        wait_deadline = Instant::now() + replace_handoff_limit();
+                    } else if Instant::now() >= signal_deadline {
+                        let _ = std::io::stderr().write_all(
+                            b"Could not signal the running Sage instance to replace it; quit Sage and try again.\n",
+                        );
+                        return SingleInstanceStatus::ActivatedExisting;
+                    }
+                }
                 std::thread::sleep(Duration::from_millis(50));
                 if file.try_lock().is_ok() {
                     return SingleInstanceGuard {
@@ -232,6 +250,9 @@ fn acquire_lockfile_unix(
                     .with_meta(profile_dir, launching);
                 }
             }
+            let _ = std::io::stderr().write_all(
+                b"Timed out waiting for the running Sage instance to exit; quit Sage and try again.\n",
+            );
             SingleInstanceStatus::ActivatedExisting
         }
     }
@@ -309,7 +330,7 @@ fn acquire_or_activate_windows(
     let mutex_wide = to_wide_null(&instance_mutex_name(profile_dir));
     let class_wide = to_wide_null(TRAY_WINDOW_CLASS);
     let title_wide = to_wide_null(&tray_window_title(profile_dir));
-    let deadline = Instant::now() + crate::runtime::shutdown_limit().max(Duration::from_secs(12));
+    let mut deadline = Instant::now() + replace_handoff_limit();
     let mut replace_sent = false;
     while Instant::now() < deadline {
         // SAFETY: `mutex_wide` is NUL-terminated UTF-16 and lives across the Win32 call.
@@ -378,6 +399,7 @@ fn acquire_or_activate_windows(
                     InstanceConflictAction::ReplaceExisting => {
                         post_tray_message(hwnd, WM_SAGE_REPLACE);
                         replace_sent = true;
+                        deadline = Instant::now() + replace_handoff_limit();
                     }
                 }
             }
@@ -385,10 +407,17 @@ fn acquire_or_activate_windows(
         std::thread::sleep(Duration::from_millis(50));
     }
     if replace_sent {
-        SingleInstanceStatus::ActivatedExisting
-    } else {
-        SingleInstanceStatus::StillClosing
+        // SAFETY: both buffers are NUL-terminated UTF-16.
+        let found =
+            unsafe { FindWindowW(PCWSTR(class_wide.as_ptr()), PCWSTR(title_wide.as_ptr())) };
+        if let Ok(hwnd) = found
+            && !hwnd.is_invalid()
+        {
+            post_tray_message(hwnd, WM_SAGE_ACTIVATE);
+            return SingleInstanceStatus::ActivatedExisting;
+        }
     }
+    SingleInstanceStatus::StillClosing
 }
 
 #[cfg(windows)]

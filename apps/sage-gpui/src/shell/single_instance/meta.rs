@@ -3,7 +3,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
@@ -26,6 +26,14 @@ pub struct RunningInstanceInfo {
 pub enum InstanceConflictAction {
     ActivateExisting,
     ReplaceExisting,
+}
+
+pub fn shutdown_watchdog_limit() -> Duration {
+    crate::runtime::shutdown_limit() + Duration::from_secs(14)
+}
+
+pub fn replace_handoff_limit() -> Duration {
+    shutdown_watchdog_limit() + Duration::from_secs(5)
 }
 
 pub fn has_replace_running_arg<I, S>(args: I) -> bool
@@ -107,24 +115,7 @@ pub(super) fn write_running_instance(
         return None;
     }
     drop(file);
-    let renamed = fs::rename(&tmp_path, &meta_path).or_else(|err| {
-        #[cfg(windows)]
-        {
-            let _ = err;
-            if fs::symlink_metadata(&meta_path).is_ok_and(|m| m.file_type().is_symlink()) {
-                return Err(std::io::Error::other(
-                    "refusing symlinked instance metadata",
-                ));
-            }
-            let _ = fs::remove_file(&meta_path);
-            fs::rename(&tmp_path, &meta_path)
-        }
-        #[cfg(not(windows))]
-        {
-            Err(err)
-        }
-    });
-    if renamed.is_err() {
+    if fs::rename(&tmp_path, &meta_path).is_err() {
         let _ = fs::remove_file(&tmp_path);
         return None;
     }
@@ -157,14 +148,36 @@ fn read_instance_file(meta_path: &Path) -> Option<RunningInstanceInfo> {
     serde_json::from_slice(&buf).ok()
 }
 
+#[cfg(unix)]
+fn unix_pid_is_alive(pid: u32) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return false;
+    };
+    if pid <= 1 {
+        return false;
+    }
+    // SAFETY: `pid > 1` is a positive PID and signal `0` probes liveness without signaling.
+    let rc = unsafe { libc::kill(pid, 0) };
+    rc == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
 pub(super) fn read_running_instance(profile_dir: &Path) -> Option<RunningInstanceInfo> {
-    read_instance_file(&profile_dir.join(INSTANCE_META_FILE))
+    let info = read_instance_file(&profile_dir.join(INSTANCE_META_FILE))?;
+    #[cfg(unix)]
+    if !unix_pid_is_alive(info.pid) {
+        return None;
+    }
+    Some(info)
 }
 
 pub(super) fn clear_running_instance_if_owned(meta_path: &Path) {
     if read_instance_file(meta_path).is_some_and(|info| info.pid == std::process::id()) {
         let _ = fs::remove_file(meta_path);
     }
+}
+
+pub fn clear_running_instance_for_profile(profile_dir: &Path) {
+    clear_running_instance_if_owned(&profile_dir.join(INSTANCE_META_FILE));
 }
 
 #[cfg(unix)]

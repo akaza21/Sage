@@ -6,13 +6,16 @@ use gpui::{
 };
 use sage_gpui::logging::{append_panic_log, redact_panic_payload};
 use sage_gpui::platform::{LaunchWindowAction, decide_launch_window_action};
-use sage_gpui::runtime::BackendRuntime;
+use sage_gpui::runtime::{BackendRuntime, shutdown_limit};
 use sage_gpui::shell::WorkbenchView;
-use sage_gpui::shell::close_guard::{CloseAction, decide_window_close_for_platform};
+use sage_gpui::shell::close_guard::{
+    CloseAction, decide_window_close_for_platform, shutdown_watchdog_limit,
+};
 use sage_gpui::shell::single_instance::{
     INSTANCE_META_FILE, InstanceConflictAction, REPLACE_RUNNING_ARG, RunningInstanceInfo,
     SingleInstanceStatus, decide_instance_conflict, has_replace_running_arg, profile_instance_hash,
-    should_bypass_single_instance, try_acquire_profile_lock, try_acquire_profile_lock_with_handoff,
+    replace_handoff_limit, should_bypass_single_instance, try_acquire_profile_lock,
+    try_acquire_profile_lock_with_handoff,
 };
 use sage_gpui::shell::window_placement::{
     placement_from_window_bounds, resolve_startup_window_placement,
@@ -156,6 +159,8 @@ fn instance_conflict_replaces_only_different_binaries_or_explicit_flag() {
     }
     assert!(!has_replace_running_arg(["--open", "D:/repo"]));
     assert!(has_replace_running_arg(["--open", REPLACE_RUNNING_ARG]));
+    assert!(shutdown_watchdog_limit() > shutdown_limit());
+    assert!(replace_handoff_limit() > shutdown_watchdog_limit());
 }
 
 #[test]
@@ -182,7 +187,12 @@ fn replace_handoff_signals_existing_instance_and_acquires_after_exit() {
         panic!("first instance must acquire lock");
     };
     let (tx, mut commands) = tokio::sync::mpsc::channel(4);
-    let tray = SystemTray::start(&dir, 0, 0, tx);
+    let tray = SystemTray::start(&dir, 0, 0, first_guard.owns_lock(), tx);
+    #[cfg(unix)]
+    let secondary_tray = {
+        let (stx, _srx) = tokio::sync::mpsc::channel(1);
+        SystemTray::start(&dir, 0, 0, false, stx)
+    };
 
     let handoff_dir = dir.path().to_path_buf();
     let expected_new = new_info.clone();
@@ -190,7 +200,14 @@ fn replace_handoff_signals_existing_instance_and_acquires_after_exit() {
         try_acquire_profile_lock_with_handoff(&handoff_dir, Some(new_info), false)
     });
     assert_eq!(commands.blocking_recv(), Some(TrayCommand::RequestReplace));
+    #[cfg(unix)]
+    {
+        secondary_tray.shutdown();
+        let _ = std::fs::remove_file(dir.join("sage-instance.sock"));
+    }
+    let shutdown_started = std::time::Instant::now();
     tray.shutdown();
+    assert!(shutdown_started.elapsed() < std::time::Duration::from_secs(2));
     drop(first_guard);
 
     let SingleInstanceStatus::Acquired(second_guard) = waiter.join().expect("handoff thread")
@@ -204,6 +221,33 @@ fn replace_handoff_signals_existing_instance_and_acquires_after_exit() {
     );
     drop(second_guard);
     assert!(!dir.join(INSTANCE_META_FILE).exists());
+
+    #[cfg(unix)]
+    {
+        let SingleInstanceStatus::Acquired(_hold) =
+            try_acquire_profile_lock_with_handoff(&dir, None, false)
+        else {
+            panic!("reacquire lock for stale-pid check");
+        };
+        let dead = RunningInstanceInfo {
+            pid: 999_999_999,
+            exe_path: "dead-sage".to_owned(),
+            exe_len: 1,
+            exe_modified_ms: 1,
+            version: "0.0.0".to_owned(),
+        };
+        std::fs::write(
+            dir.join(INSTANCE_META_FILE),
+            serde_json::to_vec(&dead).unwrap(),
+        )
+        .unwrap();
+        let started = std::time::Instant::now();
+        assert!(matches!(
+            try_acquire_profile_lock_with_handoff(&dir, Some(expected_new), false),
+            SingleInstanceStatus::ActivatedExisting
+        ));
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    }
 }
 
 #[cfg(all(windows, target_env = "msvc"))]
@@ -236,7 +280,7 @@ fn one_window_holds_a_profile_and_its_crash_log_hides_secrets() {
     {
         use sage_gpui::shell::tray::{SystemTray, TrayCommand};
         let (tx, mut commands) = tokio::sync::mpsc::channel(1);
-        let tray = SystemTray::start(&dir, 0, 0, tx);
+        let tray = SystemTray::start(&dir, 0, 0, g.owns_lock(), tx);
         assert!(matches!(
             try_acquire_profile_lock(&dir),
             S::ActivatedExisting

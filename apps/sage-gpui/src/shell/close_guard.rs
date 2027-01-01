@@ -2,7 +2,6 @@
 //! quit confirmation modal when explicit quit is requested while agents work.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
 use gpui::{App, Entity, FocusHandle, Styled as _, Window, prelude::FluentBuilder as _};
 use gpui_component::{Icon, IconName};
@@ -12,6 +11,7 @@ use crate::state::{ActiveOverlay, UnsavedFiles, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::{ButtonTone, Dialog};
 
+pub use super::single_instance::shutdown_watchdog_limit;
 use super::tray::{
     TrayController, ensure_native_window_visible_on_launch, extract_window_hwnd,
     hide_native_window, hide_native_window_at_once, restore_native_window,
@@ -80,7 +80,7 @@ pub fn enable_shutdown_stall_guard() {
 
 fn quit(state: &Entity<WorkbenchState>, window: &Window, cx: &mut App) {
     if ALLOW_PROCESS_EXIT_ON_STALL.swap(false, Ordering::AcqRel) {
-        let limit = crate::runtime::shutdown_limit().max(Duration::from_secs(10));
+        let limit = shutdown_watchdog_limit();
         let _ = std::thread::Builder::new()
             .name("sage-quit-watchdog".into())
             .spawn(move || {

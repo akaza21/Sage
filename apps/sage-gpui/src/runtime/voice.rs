@@ -41,7 +41,7 @@ static QUIT_SETTINGS_FLUSHES: Mutex<Vec<fn(&sage_workbench_store::SettingsStore)
     Mutex::new(Vec::new());
 static ACTIVE_TOAST_RUNTIME: Mutex<Option<Weak<super::RuntimeInner>>> = Mutex::new(None);
 
-pub(crate) fn shutdown_limit() -> Duration {
+pub fn shutdown_limit() -> Duration {
     sage_acp_core::close_budget() * 2 + DATABASE_CLOSE_LIMIT
 }
 const FLUSH_LIMIT: Duration = Duration::from_millis(1_800);

@@ -72,17 +72,23 @@ impl SystemTray {
         profile_dir: &Path,
         main_hwnd: isize,
         initial_active_turns: usize,
+        owns_profile_lock: bool,
         tx: mpsc::Sender<TrayCommand>,
     ) -> Self {
         #[cfg(windows)]
         {
+            let _ = owns_profile_lock;
             start_windows_tray(profile_dir, main_hwnd, initial_active_turns, tx)
         }
         #[cfg(unix)]
         {
             let _ = (main_hwnd, initial_active_turns);
             Self {
-                inner: Arc::new(unix_impl::UnixControlInner::start(profile_dir, tx)),
+                inner: Arc::new(unix_impl::UnixControlInner::start(
+                    profile_dir,
+                    owns_profile_lock,
+                    tx,
+                )),
             }
         }
     }
