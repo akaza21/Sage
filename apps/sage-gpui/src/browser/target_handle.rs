@@ -133,20 +133,12 @@ pub(super) fn acquire_browser_target(
     width: u32,
     height: u32,
     display_scale: f64,
-    artifact_sandbox_allowed_url: Option<&str>,
+    sandbox: Option<(&str, bool)>,
     persistent_profile_dir: Option<&Path>,
     proxy_socks5_port: Option<u16>,
 ) -> Result<(BrowserTargetHandle, bool), String> {
-    if artifact_sandbox_allowed_url.is_some() {
-        let target = spawn_headless_target(
-            binary,
-            width,
-            height,
-            None,
-            artifact_sandbox_allowed_url,
-            None,
-            None,
-        )?;
+    if sandbox.is_some() {
+        let target = spawn_headless_target(binary, width, height, None, sandbox, None, None)?;
         let session_id = attach_isolated_page(&target)?;
         if let Some(ua) = target.version_info["userAgent"]
             .as_str()

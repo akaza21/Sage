@@ -166,7 +166,7 @@ pub(super) fn export_diagram_svg(
 pub fn export_raw_bytes(
     bytes: Vec<u8>,
     suggested_name: &str,
-    label: &'static str,
+    label: &str,
     state: Entity<WorkbenchState>,
     window: &Window,
     cx: &mut App,
@@ -177,7 +177,7 @@ pub fn export_raw_bytes(
 
 fn save_as(
     name: String,
-    label: &'static str,
+    label: &str,
     bytes: impl FnOnce() -> Result<Vec<u8>, String> + Send + 'static,
     state: Entity<WorkbenchState>,
     window: &Window,
@@ -189,6 +189,7 @@ fn save_as(
         .find(|filter| lower.ends_with(&format!(".{}", filter.default_ext)))
         .unwrap_or(ALL_FILES_SAVE_FILTER);
     let (folder, owner) = (default_export_dir(&state, cx), extract_win32_hwnd(window));
+    let shown = label.to_owned();
     cx.spawn(async move |cx| {
         let Some(path) = prompt_save_path_with_filter(owner, folder, name, filter, cx).await else {
             return;
@@ -198,8 +199,8 @@ fn save_as(
             Ok::<_, String>(path)
         });
         let (message, failed) = match written.await {
-            Ok(path) => (format!("Exported {label} to {}", path.display()), false),
-            Err(error) => (format!("Could not export {label}: {error}"), true),
+            Ok(path) => (format!("Exported {shown} to {}", path.display()), false),
+            Err(error) => (format!("Could not export {shown}: {error}"), true),
         };
         cx.update(|cx| toast(&state, message, failed, cx));
     })

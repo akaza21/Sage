@@ -62,7 +62,7 @@ impl StartedNavigation {
         if session
             .sandbox
             .as_ref()
-            .is_some_and(|cfg| cfg.allowed_url != normalized.as_str())
+            .is_some_and(|cfg| !cfg.allows_doc_url(normalized.as_str()))
         {
             return Err(CdpError::Command(
                 "Navigation blocked in sandboxed preview.".into(),

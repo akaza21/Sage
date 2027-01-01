@@ -183,9 +183,12 @@ pub(super) fn render_chips_row(
             .bg(palette.subcard)
             .border_1()
             .border_color(palette.hairline)
-            .children(
-                lines.map(|line| words(11.5, palette.text_secondary, line.clone()).truncate()),
-            )
+            .children(lines.map(|line| {
+                words(11.5, palette.text_secondary, line.clone())
+                    .w_full()
+                    .min_w_0()
+                    .whitespace_normal()
+            }))
             .when(!chip.thumbnails.is_empty(), |details| {
                 let row = h_flex().flex_wrap().gap(px(4.0)).pt(px(2.0));
                 details.child(row.children(pictures))

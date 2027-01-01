@@ -180,6 +180,26 @@ pub fn build_chromium_launch_args_for_mode(
     display_scale: Option<f64>,
     proxy_socks5_port: Option<u16>,
 ) -> Vec<String> {
+    build_chromium_launch_args_full(
+        profile_dir,
+        width,
+        height,
+        artifact_sandbox_allowed_url,
+        false,
+        display_scale,
+        proxy_socks5_port,
+    )
+}
+
+pub(super) fn build_chromium_launch_args_full(
+    profile_dir: &Path,
+    width: u32,
+    height: u32,
+    artifact_sandbox_allowed_url: Option<&str>,
+    sandbox_allow_audio: bool,
+    display_scale: Option<f64>,
+    proxy_socks5_port: Option<u16>,
+) -> Vec<String> {
     let sb = artifact_sandbox_allowed_url.is_some();
     let disabled = if sb {
         format!("--disable-features={BASE_DISABLED_FEATURES},{SANDBOX_EXTRA_DISABLED_FEATURES}")
@@ -217,8 +237,12 @@ pub fn build_chromium_launch_args_for_mode(
             Some(hp) => format!("--proxy-bypass-list=<-loopback>;{hp}"),
             None => "--proxy-bypass-list=<-loopback>".to_owned(),
         };
+        if sandbox_allow_audio {
+            args.push("--autoplay-policy=no-user-gesture-required".to_owned());
+        } else {
+            args.push("--mute-audio".to_owned());
+        }
         args.extend([
-            "--mute-audio".to_owned(),
             "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1".to_owned(),
             "--force-webrtc-ip-handling-policy=disable_non_proxied_udp".to_owned(),
             "--proxy-server=http://127.0.0.1:9".to_owned(),
@@ -252,19 +276,22 @@ pub(super) fn spawn_headless_target(
     width: u32,
     height: u32,
     display_scale: Option<f64>,
-    artifact_sandbox_allowed_url: Option<&str>,
+    sandbox: Option<(&str, bool)>,
     profile: Option<PreparedProfile>,
     proxy_socks5_port: Option<u16>,
 ) -> Result<LaunchedTarget, String> {
+    let (artifact_sandbox_allowed_url, sandbox_allow_audio) =
+        sandbox.map_or((None, false), |(url, audio)| (Some(url), audio));
     let (profile_dir, ephemeral_profile, profile_lock) = match profile {
         Some(p) => p.into_parts(),
         None => prepare_ephemeral_profile()?.into_parts(),
     };
-    let args = build_chromium_launch_args_for_mode(
+    let args = build_chromium_launch_args_full(
         &profile_dir,
         width,
         height,
         artifact_sandbox_allowed_url,
+        sandbox_allow_audio,
         display_scale,
         proxy_socks5_port,
     );
