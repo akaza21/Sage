@@ -1703,10 +1703,11 @@ fn titlebar_places_mode_pill_left_settings_right_and_search_remembers_five_queri
     bench.vcx.simulate_resize(size(px(1240.0), px(800.0)));
     bench.settle();
     let notch = bench.vcx.debug_bounds("notch").unwrap();
+    let left_box = bench.vcx.debug_bounds("titlebar-left").unwrap();
     let ed_fwd = bench.vcx.debug_bounds("titlebar-nav-forward").unwrap();
     assert!(
-        ed_fwd.right() <= notch.left(),
-        "Editor menus and Back/Forward must clear notch at 1240px: {ed_fwd:?} vs {notch:?}"
+        ed_fwd.right() <= notch.left() && ed_fwd.right() <= left_box.right(),
+        "Editor menus and Back/Forward must fit unclipped inside left titlebar at 1240px: {ed_fwd:?} vs left {left_box:?} notch {notch:?}"
     );
     bench.click("titlebar-settings");
     assert_eq!(

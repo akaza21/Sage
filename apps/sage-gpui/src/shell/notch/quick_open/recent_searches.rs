@@ -2,7 +2,7 @@ use std::fs::{self, File};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use gpui::{
     AnyElement, InteractiveElement as _, IntoElement as _, ParentElement as _, Role, SharedString,
@@ -20,12 +20,12 @@ const MAX_FILE_BYTES: u64 = 16 * 1024;
 const RECENT_SEARCHES_FILE: &str = "recent-searches.json";
 
 static SAVE_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
-static SAVE_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Default)]
 pub(super) struct RecentSearches {
     items: Vec<String>,
     loaded: bool,
+    save_seq: Arc<AtomicU64>,
 }
 
 impl RecentSearches {
@@ -47,8 +47,11 @@ impl RecentSearches {
 
     pub(super) fn persist(&self, profile: PathBuf) {
         let items = self.items.clone();
-        let seq = SAVE_SEQ.fetch_add(1, Ordering::AcqRel) + 1;
-        sage_core::rt::spawn_blocking(move || save_recent_searches(&profile, &items, seq));
+        let counter = Arc::clone(&self.save_seq);
+        let seq = counter.fetch_add(1, Ordering::AcqRel) + 1;
+        sage_core::rt::spawn_blocking(move || {
+            save_recent_searches(&profile, &items, seq, &counter)
+        });
     }
 
     pub(super) fn record_and_persist(&mut self, raw: &str, profile: PathBuf) {
@@ -144,9 +147,9 @@ fn load_recent_searches(profile_dir: &Path) -> Vec<String> {
     out
 }
 
-fn save_recent_searches(profile_dir: &Path, items: &[String], seq: u64) {
+fn save_recent_searches(profile_dir: &Path, items: &[String], seq: u64, counter: &AtomicU64) {
     let _guard = lock(&SAVE_LOCK);
-    if SAVE_SEQ.load(Ordering::Acquire) > seq {
+    if counter.load(Ordering::Acquire) > seq {
         return;
     }
     let Ok(json) = serde_json::to_vec(items) else {

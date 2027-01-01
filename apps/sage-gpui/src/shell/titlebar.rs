@@ -31,8 +31,6 @@ const LAYOUT_BUTTONS_VIEWPORT: f32 = 860.0;
 
 fn render_left(
     state: &Entity<WorkbenchState>,
-    snap: &WorkbenchState,
-    palette: SagePalette,
     notch: &Entity<Notch>,
     menus: &Entity<EditorMenus>,
     left_bounds: &BoundsCell,
@@ -40,6 +38,8 @@ fn render_left(
     max_width: f32,
     cx: &App,
 ) -> impl IntoElement {
+    let snap = state.read(cx);
+    let palette = snap.palette();
     let is_agent = snap.window_mode == WorkbenchWindowMode::Agent;
     let is_editor = snap.window_mode == WorkbenchWindowMode::Editor;
     let has_threads = snap.has_threads();
@@ -66,6 +66,7 @@ fn render_left(
         snap.thread_title(snap.active_chat_id.as_deref())
     };
     h_flex()
+        .debug_selector(|| "titlebar-left".to_owned())
         .flex_1()
         .max_w(px(max_width))
         .min_w_0()
@@ -219,7 +220,7 @@ fn render_right(
         "Show files & preview"
     };
     let settings_label = if mode == WorkbenchWindowMode::Editor {
-        "Sage Settings".to_owned()
+        gpui::SharedString::from("Sage Settings")
     } else {
         with_keys("Settings", &OpenSettings, cx)
     };
@@ -327,9 +328,13 @@ fn render_right(
         .child(settings_btn)
         .child(track_buttons(notch, buttons));
 
-    // Keep the outer spacer non-occluding so the empty right half of the
-    // TitleBar remains draggable and double-click maximizable.
-    h_flex().flex_1().h_full().justify_end().child(controls)
+    // Keep the outer drag area between left and right controls non-occluding so the
+    // empty middle of the TitleBar remains draggable while left can grow to `title_right`.
+    h_flex()
+        .flex_shrink_0()
+        .h_full()
+        .justify_end()
+        .child(controls)
 }
 
 fn track_buttons(notch: &Entity<Notch>, buttons: &BoundsCell) -> impl IntoElement {
@@ -390,8 +395,6 @@ pub(crate) fn render_titlebar(
                 })
                 .child(render_left(
                     state,
-                    snap,
-                    palette,
                     notch,
                     menus,
                     &buttons.0,
