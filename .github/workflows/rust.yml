@@ -133,7 +133,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           start=$SECONDS
-          node scripts/rust-module-cycles.mjs --require-tool
+          node scripts/rust-module-cycles.mjs --require-tool --jobs 2
           echo "| module-cycle ratchet | $((SECONDS - start)) |" >> "$GITHUB_STEP_SUMMARY"
 
   rust:
