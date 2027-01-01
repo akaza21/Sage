@@ -6,7 +6,7 @@ use std::{
 
 use sage_acp_core::{
     InstalledHarness, ProbeLimits, ReleaseVersion, authentic_descendant_file,
-    authentic_regular_file, run_bounded_command,
+    authentic_regular_file, npm_install_command, run_bounded_command,
 };
 
 const NPM_PACKAGES: &[(&str, &str)] = &[
@@ -105,7 +105,7 @@ fn npm_package(harness_id: &str) -> Option<&'static str> {
 
 fn update_command(harness_id: &str, package: &str, executable: &Path) -> Option<String> {
     if npm_owned(executable, package) {
-        Some(format!("npm install -g {package}@latest"))
+        Some(npm_install_command(&format!("{package}@latest")))
     } else if harness_id == "claude-code" && claude_installer_owned(executable) {
         Some("claude update".into())
     } else {

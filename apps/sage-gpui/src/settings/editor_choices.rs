@@ -348,7 +348,7 @@ pub(super) fn format_lsp_rss(bytes: u64) -> String {
 pub(super) fn lsp_install_cmd(install: &sage_lsp::InstallMethod) -> Option<String> {
     match install {
         sage_lsp::InstallMethod::NpmPackage { package, .. } => {
-            Some(format!("npm install -g {package}"))
+            Some(sage_acp_core::npm_install_command(package))
         }
         sage_lsp::InstallMethod::GoInstall { module } => Some(format!("go install {module}")),
         sage_lsp::InstallMethod::PipPackage { package } => Some(format!("pip install {package}")),

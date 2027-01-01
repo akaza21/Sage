@@ -324,7 +324,10 @@ fn update_sources_and_published_release_epoch_and_retry_semantics() {
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].harness_id, "codex");
     assert_eq!(found[0].package(), "@openai/codex");
-    assert_eq!(found[0].command(), "npm install -g @openai/codex@latest");
+    assert_eq!(
+        found[0].command(),
+        sage_acp_core::npm_install_command("@openai/codex@latest")
+    );
     let package = dir.join("npm/node_modules/@anthropic-ai/claude-code");
     let native = package.join("bin/claude.exe");
     write_file(&native, b"");
@@ -335,7 +338,7 @@ fn update_sources_and_published_release_epoch_and_retry_semantics() {
     write_file(&dir.join("npm/claude.cmd"), b"");
     assert_eq!(
         claude(&native)[0].command(),
-        "npm install -g @anthropic-ai/claude-code@latest"
+        sage_acp_core::npm_install_command("@anthropic-ai/claude-code@latest")
     );
     assert!(
         update_sources(&[

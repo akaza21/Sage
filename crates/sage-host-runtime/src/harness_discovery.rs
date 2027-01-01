@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use sage_acp_core::ANTIGRAVITY_SIGN_IN_AS_FILE_MIN_VERSION;
+use sage_acp_core::{ANTIGRAVITY_SIGN_IN_AS_FILE_MIN_VERSION, terminal_command};
 use sage_acp_service::{QuotaProbeTrigger, StandardAcpAuthOutcome, execute_standard_auth};
 use sage_core::error::{AppError, AppResult};
 use sage_core::sync::lock;
@@ -262,12 +262,8 @@ impl LocalHostEngine {
                     return Ok(HarnessSignInAction::Authenticated);
                 }
                 Ok(StandardAcpAuthOutcome::TerminalLaunch(launch)) => {
-                    let mut parts = vec![quote_shell_arg(&launch.executable.display().to_string())];
-                    for arg in launch.args {
-                        parts.push(quote_shell_arg(&arg.to_string_lossy()));
-                    }
                     return Ok(HarnessSignInAction::RunInTerminal {
-                        command: parts.join(" "),
+                        command: terminal_command(&launch.executable, &launch.args),
                         hint: sign_in.hint.clone(),
                     });
                 }
@@ -288,13 +284,5 @@ impl LocalHostEngine {
             "No sign-in command configured for {}.",
             def.name
         )))
-    }
-}
-
-fn quote_shell_arg(raw: &str) -> String {
-    if raw.contains(' ') && !raw.starts_with('"') {
-        format!("\"{raw}\"")
-    } else {
-        raw.to_owned()
     }
 }
