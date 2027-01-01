@@ -209,7 +209,12 @@ impl Render for QuickOpen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = self.state.read(cx).palette();
         let threads = self.searches_threads();
-        let (most, room_below): (f32, f32) = if threads {
+        let has_recent = threads
+            && self.chats.query.trim().is_empty()
+            && !self.recent_searches.items().is_empty();
+        let (most, room_below): (f32, f32) = if has_recent {
+            (300.0, 232.0)
+        } else if threads {
             (300.0, 160.0)
         } else {
             (330.0, 90.0)

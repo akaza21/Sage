@@ -1683,6 +1683,21 @@ fn titlebar_places_mode_pill_left_settings_right_and_search_remembers_five_queri
     use sage_gpui::state::ActiveOverlay;
 
     let mut bench = open_bench(cx);
+    // First-page Surface wordmark must fit unclipped at narrow 900px width.
+    bench.click("mode-toggle-surface");
+    bench.vcx.simulate_resize(size(px(900.0), px(800.0)));
+    bench.settle();
+    assert!(bench.read(|s| s.shows_first_page()));
+    let first_left = bench.vcx.debug_bounds("titlebar-left").unwrap();
+    let wordmark = bench.vcx.debug_bounds("titlebar-wordmark").unwrap();
+    assert!(
+        wordmark.right() <= first_left.right(),
+        "First-page Sage wordmark must fit unclipped at 900px: {wordmark:?} vs left {first_left:?}"
+    );
+    bench.click("mode-toggle-agent");
+    bench.vcx.simulate_resize(size(px(1440.0), px(900.0)));
+    bench.settle();
+
     let sidebar = bench.vcx.debug_bounds("titlebar-toggle-sidebar").unwrap();
     let surface = bench.vcx.debug_bounds("mode-toggle-surface").unwrap();
     let editor = bench.vcx.debug_bounds("mode-toggle-editor").unwrap();
@@ -1725,7 +1740,17 @@ fn titlebar_places_mode_pill_left_settings_right_and_search_remembers_five_queri
         "Collapsed Agent controls must clear notch at 900px: {new_chat:?} vs {notch_900:?}"
     );
 
-    for q in ["alpha", "beta", "gamma", "delta", "epsilon", "zeta"] {
+    let long_query = "x".repeat(150);
+    let long_capped = "x".repeat(128);
+    for q in [
+        "alpha",
+        "beta",
+        "gamma",
+        "delta",
+        "epsilon",
+        "Beta",
+        long_query.as_str(),
+    ] {
         bench.state.update(bench.vcx, |s, cx| {
             s.show_overlay(ActiveOverlay::ChatSearch, cx);
         });
@@ -1748,7 +1773,13 @@ fn titlebar_places_mode_pill_left_settings_right_and_search_remembers_five_queri
     assert!(bench.shows("quick-open-recent-search-4"));
     assert!(!bench.shows("quick-open-recent-search-5"));
     let saved_path = bench.rt.profile_dir().join("recent-searches.json");
-    let expected = vec!["zeta", "epsilon", "delta", "gamma", "beta"];
+    let expected = vec![
+        long_capped,
+        "Beta".to_owned(),
+        "epsilon".to_owned(),
+        "delta".to_owned(),
+        "gamma".to_owned(),
+    ];
     let deadline = std::time::Instant::now() + Duration::from_secs(3);
     let mut saved: Vec<String> = Vec::new();
     while std::time::Instant::now() < deadline {

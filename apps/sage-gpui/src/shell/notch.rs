@@ -213,8 +213,10 @@ pub(super) fn notch_room(
 
     let viewport = f32::from(window.viewport_size().width);
     let left_inset = titlebar_chrome(TargetPlatform::CURRENT).left_inset_px;
+    let wordmark_extra = 29.0 + f32::from(crate::theme::ui_px(13.0)) * 3.2;
     let fallback_left = left_inset
         + match snap.window_mode {
+            WorkbenchWindowMode::Surface if snap.shows_first_page() => 300.0 + wordmark_extra,
             WorkbenchWindowMode::Surface => 300.0,
             WorkbenchWindowMode::Agent => 325.0,
             WorkbenchWindowMode::Editor if viewport >= ALL_TITLES_VIEWPORT => 610.0,
@@ -225,6 +227,7 @@ pub(super) fn notch_room(
         .get()
         .map_or(fallback_left, |bounds| f32::from(bounds.right()));
     let extra = match snap.window_mode {
+        WorkbenchWindowMode::Surface if snap.shows_first_page() => wordmark_extra,
         WorkbenchWindowMode::Surface => 0.0,
         WorkbenchWindowMode::Agent => 130.0,
         WorkbenchWindowMode::Editor => 76.0,

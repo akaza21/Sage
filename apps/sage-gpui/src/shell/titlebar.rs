@@ -12,9 +12,7 @@ use sage_ui_model::EditorChatPopoverMode;
 
 use crate::platform::{TargetPlatform, titlebar_chrome};
 use crate::popover::BoundsCell;
-use crate::shell::{
-    NewChat, OpenChatSearch, OpenSettings, ToggleRightPane, ToggleTerminal, with_keys,
-};
+use crate::shell::{NewChat, OpenChatSearch, ToggleRightPane, ToggleTerminal, with_keys};
 use crate::state::{ActiveOverlay, SurfacePage, WorkbenchState};
 use crate::theme::{SagePalette, sage_icon, ui_px};
 use crate::ui::{Labeled as _, picks, tinted_icon};
@@ -23,7 +21,7 @@ use super::editor_menus::{ALL_TITLES_VIEWPORT, EditorMenus};
 use super::notch::{Notch, NotchRoom, notch_room};
 use super::titlebar_parts::{
     bar_button, history_buttons, panel_button, render_mode_toggle, render_recording_sign,
-    render_window_controls, right_side_button, sidebar_button,
+    render_window_controls, right_side_button, settings_button, sidebar_button,
 };
 
 const SHRINKS_BEFORE_THE_PROJECT: f32 = 1_000.0;
@@ -138,6 +136,8 @@ fn render_left(
         .when(snap.shows_first_page(), |this| {
             this.child(
                 h_flex()
+                    .debug_selector(|| "titlebar-wordmark".to_owned())
+                    .flex_shrink_0()
                     .ml(px(8.0))
                     .gap(px(7.0))
                     .text_size(ui_px(13.0))
@@ -207,35 +207,7 @@ fn render_right(
     let mode = snap.window_mode;
     let shows_layout_buttons =
         mode == WorkbenchWindowMode::Editor && viewport >= LAYOUT_BUTTONS_VIEWPORT;
-    let is_agent = mode == WorkbenchWindowMode::Agent;
-    let in_settings =
-        mode == WorkbenchWindowMode::Surface && snap.surface_page == SurfacePage::Settings;
     let right_open = snap.right_pane_open;
-    let has_res = !snap.active_chat_edited_files(false).is_empty();
-    let shows_new_thread =
-        mode == WorkbenchWindowMode::Surface && snap.surface_page != SurfacePage::Now;
-    let pane_label = if right_open {
-        "Hide files & preview"
-    } else {
-        "Show files & preview"
-    };
-    let settings_label = if mode == WorkbenchWindowMode::Editor {
-        gpui::SharedString::from("Sage Settings")
-    } else {
-        with_keys("Settings", &OpenSettings, cx)
-    };
-    let settings_btn = bar_button(
-        "titlebar-settings",
-        Icon::new(IconName::Settings).size(px(15.0)),
-        settings_label,
-        if in_settings {
-            palette.text_primary
-        } else {
-            palette.text_secondary
-        },
-    )
-    .when(in_settings, |btn| btn.bg(palette.row_hover))
-    .on_click(picks(state, |s, _, cx| s.open_settings_page(cx)));
     let controls = h_flex()
         .relative()
         .flex_shrink_0()
@@ -280,34 +252,43 @@ fn render_right(
                 )
                 .children(chat)
         })
-        .when(shows_new_thread, |this| {
-            this.child(
-                Button::new("titlebar-new-thread")
-                    .ghost()
-                    .compact()
-                    .h(px(28.0))
-                    .px(px(10.0))
-                    .mr(px(4.0))
-                    .rounded(px(7.0))
-                    .text_size(ui_px(13.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .labeled(with_keys("New thread", &NewChat, cx))
-                    .child(tinted_icon(
-                        AssetIcon::SquarePen,
-                        15.0,
-                        palette.text_primary,
-                    ))
-                    .child(div().text_color(palette.text_primary).child("New thread"))
-                    .on_click(picks(state, |s, _, cx| s.create_new_chat(cx))),
-            )
-        })
-        .when(is_agent, |this| {
+        .when(
+            mode == WorkbenchWindowMode::Surface && snap.surface_page != SurfacePage::Now,
+            |this| {
+                this.child(
+                    Button::new("titlebar-new-thread")
+                        .ghost()
+                        .compact()
+                        .h(px(28.0))
+                        .px(px(10.0))
+                        .mr(px(4.0))
+                        .rounded(px(7.0))
+                        .text_size(ui_px(13.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .labeled(with_keys("New thread", &NewChat, cx))
+                        .child(tinted_icon(
+                            AssetIcon::SquarePen,
+                            15.0,
+                            palette.text_primary,
+                        ))
+                        .child(div().text_color(palette.text_primary).child("New thread"))
+                        .on_click(picks(state, |s, _, cx| s.create_new_chat(cx))),
+                )
+            },
+        )
+        .when(mode == WorkbenchWindowMode::Agent, |this| {
+            let label = if right_open {
+                "Hide files & preview"
+            } else {
+                "Show files & preview"
+            };
+            let has_res = !snap.active_chat_edited_files(false).is_empty();
             this.child(
                 div()
                     .relative()
                     .child(right_side_button(
                         "titlebar-right-pane",
-                        pane_label,
+                        label,
                         right_open,
                         state,
                         palette,
@@ -325,7 +306,7 @@ fn render_right(
                     }),
             )
         })
-        .child(settings_btn)
+        .child(settings_button(state, snap, palette, cx))
         .child(track_buttons(notch, buttons));
 
     // Keep the outer drag area between left and right controls non-occluding so the
@@ -364,7 +345,11 @@ pub(crate) fn render_titlebar(
     let snap = state.read(cx);
     let palette = snap.palette();
     let room = notch_room(snap, buttons, window);
-    let title_right = room.title_right(notch.read(cx).count());
+    let title_right = if snap.shows_first_page() {
+        room.buttons_left - 10.0
+    } else {
+        room.title_right(notch.read(cx).count())
+    };
     let chrome = titlebar_chrome(TargetPlatform::CURRENT);
     h_flex()
         .id("sage-title-bar")
