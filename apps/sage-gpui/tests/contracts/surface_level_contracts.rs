@@ -1687,7 +1687,7 @@ fn titlebar_places_mode_pill_left_settings_right_and_search_remembers_five_queri
     bench.click("mode-toggle-surface");
     bench.vcx.simulate_resize(size(px(900.0), px(800.0)));
     bench.settle();
-    assert!(bench.read(|s| s.shows_first_page()));
+    assert!(bench.shows("now-welcome"));
     let first_left = bench.vcx.debug_bounds("titlebar-left").unwrap();
     let wordmark = bench.vcx.debug_bounds("titlebar-wordmark").unwrap();
     assert!(
