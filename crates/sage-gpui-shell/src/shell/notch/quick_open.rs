@@ -4,6 +4,7 @@ mod entries;
 mod file_options;
 mod files;
 mod layout;
+mod recent_searches;
 mod scope;
 mod threads;
 mod view;
@@ -22,6 +23,7 @@ use sage_workspace::search::SearchControl;
 
 use self::branches::BranchList;
 use self::entries::{Entry, Rails, Run};
+use self::recent_searches::RecentSearches;
 use self::scope::{ArtifactSearchHit, SearchScope, open_artifact, open_project};
 use crate::shell::chat_search::ChatSearchState;
 use crate::shell::commands::CommandPlaces;
@@ -70,6 +72,7 @@ pub(super) struct QuickOpen {
     enter_when_found: Option<bool>,
     return_focus: Option<FocusHandle>,
     recent_commands: VecDeque<&'static str>,
+    recent_searches: RecentSearches,
     cached_symbols: Option<(String, Arc<[DocumentSymbol]>)>,
     pub(super) width: f32,
     _subscriptions: [Subscription; 3],
@@ -133,6 +136,7 @@ impl QuickOpen {
             enter_when_found: None,
             return_focus: None,
             recent_commands: VecDeque::new(),
+            recent_searches: RecentSearches::default(),
             cached_symbols: None,
             width: 0.0,
             _subscriptions: subscriptions,
@@ -158,6 +162,10 @@ impl QuickOpen {
         self.cancel_artifact_search();
         self.rails.clear();
         self.branches = BranchList::default();
+        if overlay == ActiveOverlay::ChatSearch && !self.recent_searches.is_loaded() {
+            let profile = self.state.read(cx).runtime.profile_dir().to_path_buf();
+            self.recent_searches.load_once(&profile);
+        }
         self.retype(prefix_of(overlay), window, cx);
         self.input.update(cx, |input, cx| input.focus(window, cx));
     }
@@ -183,15 +191,15 @@ impl QuickOpen {
         self.enter_when_found = None;
     }
 
-    fn retype(&mut self, text: &'static str, window: &mut Window, cx: &mut Context<Self>) {
-        self.input.update(cx, |input, cx| {
-            input.set_value(text, window, cx);
-            input.set_selected_range(text.len()..text.len(), cx);
-        });
-        self.find(window, cx);
+    fn record_current_search(&mut self, cx: &Context<Self>) {
+        if self.searches_threads() {
+            let profile = self.state.read(cx).runtime.profile_dir().to_path_buf();
+            self.recent_searches
+                .record_and_persist(&self.chats.query, profile);
+        }
     }
 
-    fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).value().to_string();
         let overlay = match self.state.read(cx).overlay {
             Some(list) if list.keeps_its_list() => list,
@@ -268,30 +276,8 @@ impl QuickOpen {
         in_editor.then(|| self.editor.read(cx).active_code(cx))?
     }
 
-    pub(super) fn finish_listing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.is_listing = false;
-        if let Some(beside) = self.enter_when_found.take() {
-            self.enter(beside, window, cx);
-        }
-        cx.notify();
-    }
-
-    pub(super) fn pick(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.picked = index;
-        self.scroll.scroll_to_item(index);
-        cx.notify();
-    }
-
-    fn move_pick(&mut self, down: bool, cx: &mut Context<Self>) {
-        cx.stop_propagation();
-        let count = self.entries.len();
-        if count > 0 {
-            let step = if down { 1 } else { count - 1 };
-            self.pick((self.picked + step) % count, cx);
-        }
-    }
-
-    fn enter(&mut self, beside: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn enter(&mut self, beside: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.record_current_search(cx);
         let replaces_all = self.typed.starts_with(['@', '%']);
         if self.is_listing && (replaces_all || self.picked < self.files.len().max(1)) {
             self.enter_when_found = Some(beside);
@@ -304,6 +290,12 @@ impl QuickOpen {
         let Some(run) = self.entries.get(index).and_then(|entry| entry.run.clone()) else {
             return;
         };
+        if matches!(
+            run,
+            Run::OpenThread { .. } | Run::OpenArtifact { .. } | Run::OpenProject { .. }
+        ) {
+            self.record_current_search(cx);
+        }
         if let Run::Type(prefix) = run {
             return self.retype(prefix, window, cx);
         }

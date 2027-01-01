@@ -86,7 +86,7 @@ pub(crate) struct Notch {
     kept_replies: HashMap<String, KeptReply>,
     focus: FocusHandle,
     return_focus: Option<FocusHandle>,
-    buttons: BoundsCell,
+    buttons: (BoundsCell, BoundsCell),
     drawn: Rc<Cell<Shape>>,
     target: Shape,
     room: Option<NotchRoom>,
@@ -100,7 +100,7 @@ impl Notch {
     pub(super) fn new(
         state: Entity<WorkbenchState>,
         editor: Entity<EditorView>,
-        buttons: BoundsCell,
+        buttons: (BoundsCell, BoundsCell),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -204,7 +204,7 @@ impl Notch {
 
 impl Render for Notch {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let room = notch_room(&self.buttons, window);
+        let room = notch_room(self.state.read(cx), &self.buttons, window);
         let target = self.aim(room);
         let playback = if self.room.replace(room) == Some(room) {
             SpringPlayback::Running

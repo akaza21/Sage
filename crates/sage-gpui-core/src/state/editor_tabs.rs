@@ -181,7 +181,7 @@ impl WorkbenchState {
             && self.surface_page == SurfacePage::Settings
     }
 
-    pub(super) fn open_settings_page(&mut self, cx: &mut Context<Self>) {
+    pub fn open_settings_page(&mut self, cx: &mut Context<Self>) {
         self.overlay = None;
         self.open_surface_page(SurfacePage::Settings, cx);
     }

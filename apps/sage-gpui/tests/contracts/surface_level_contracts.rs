@@ -1703,3 +1703,144 @@ fn typing_goes_on_after_every_change_of_level(cx: &mut TestAppContext) {
     bench.press(agent);
     assert_eq!(typed(&mut bench, &chat), "aaaa", "left on a button");
 }
+
+#[gpui::test]
+fn titlebar_places_mode_pill_left_settings_right_and_search_remembers_five_queries(
+    cx: &mut TestAppContext,
+) {
+    use sage_gpui_core::state::ActiveOverlay;
+
+    let mut bench = open_bench(cx);
+    // First-page Surface wordmark must fit unclipped at narrow 900px width.
+    bench.click("mode-toggle-surface");
+    bench.vcx.simulate_resize(size(px(900.0), px(800.0)));
+    bench.settle();
+    assert!(bench.shows("now-welcome"));
+    let first_left = bench.vcx.debug_bounds("titlebar-left").unwrap();
+    let wordmark = bench.vcx.debug_bounds("titlebar-wordmark").unwrap();
+    assert!(
+        wordmark.right() <= first_left.right(),
+        "First-page Sage wordmark must fit unclipped at 900px: {wordmark:?} vs left {first_left:?}"
+    );
+    bench.click("mode-toggle-agent");
+    bench.vcx.simulate_resize(size(px(1440.0), px(900.0)));
+    bench.settle();
+
+    let sidebar = bench.vcx.debug_bounds("titlebar-toggle-sidebar").unwrap();
+    let surface = bench.vcx.debug_bounds("mode-toggle-surface").unwrap();
+    let editor = bench.vcx.debug_bounds("mode-toggle-editor").unwrap();
+    let back = bench.vcx.debug_bounds("titlebar-nav-back").unwrap();
+    let right_pane = bench.vcx.debug_bounds("titlebar-right-pane").unwrap();
+    let settings = bench.vcx.debug_bounds("titlebar-settings").unwrap();
+    assert!(sidebar.right() <= surface.left());
+    assert!(editor.right() <= back.left());
+    assert!(right_pane.right() <= settings.left());
+
+    // Settings gear opens Surface Settings from both Agent and Editor.
+    bench.click("titlebar-settings");
+    assert_eq!(
+        bench.read(|s| (s.window_mode, s.surface_page)),
+        (WorkbenchWindowMode::Surface, SurfacePage::Settings)
+    );
+    bench.click("mode-toggle-editor");
+    bench.vcx.simulate_resize(size(px(1240.0), px(800.0)));
+    bench.settle();
+    let notch = bench.vcx.debug_bounds("notch").unwrap();
+    let left_box = bench.vcx.debug_bounds("titlebar-left").unwrap();
+    let ed_fwd = bench.vcx.debug_bounds("titlebar-nav-forward").unwrap();
+    assert!(
+        ed_fwd.right() <= notch.left() && ed_fwd.right() <= left_box.right(),
+        "Editor menus and Back/Forward must fit unclipped inside left titlebar at 1240px: {ed_fwd:?} vs left {left_box:?} notch {notch:?}"
+    );
+    bench.click("titlebar-settings");
+    assert_eq!(
+        bench.read(|s| (s.window_mode, s.surface_page)),
+        (WorkbenchWindowMode::Surface, SurfacePage::Settings)
+    );
+
+    bench.click("mode-toggle-agent");
+    bench.vcx.simulate_resize(size(px(900.0), px(800.0)));
+    bench.click("titlebar-toggle-sidebar");
+    let notch_900 = bench.vcx.debug_bounds("notch").unwrap();
+    let new_chat = bench.vcx.debug_bounds("titlebar-new-chat").unwrap();
+    assert!(
+        new_chat.right() <= notch_900.left(),
+        "Collapsed Agent controls must clear notch at 900px: {new_chat:?} vs {notch_900:?}"
+    );
+
+    let long_query = "x".repeat(150);
+    let long_capped = "x".repeat(128);
+    for q in [
+        "alpha",
+        "beta",
+        "gamma",
+        "delta",
+        "epsilon",
+        "Beta",
+        long_query.as_str(),
+    ] {
+        bench.state.update(bench.vcx, |s, cx| {
+            s.show_overlay(ActiveOverlay::ChatSearch, cx);
+        });
+        bench.settle();
+        bench.vcx.simulate_input(q);
+        bench.settle();
+        bench.press("enter");
+        bench.state.update(bench.vcx, |s, cx| {
+            s.overlay = None;
+            cx.notify();
+        });
+        bench.settle();
+    }
+    bench.state.update(bench.vcx, |s, cx| {
+        s.show_overlay(ActiveOverlay::ChatSearch, cx);
+    });
+    bench.settle();
+    bench.vcx.executor().advance_clock(Duration::from_secs(1));
+    bench.settle();
+    assert!(bench.shows("quick-open-recent-searches"));
+    assert!(bench.shows("quick-open-recent-search-0"));
+    assert!(bench.shows("quick-open-recent-search-4"));
+    assert!(!bench.shows("quick-open-recent-search-5"));
+    let saved_path = bench.rt.profile_dir().join("recent-searches.json");
+    let expected = vec![
+        long_capped,
+        "Beta".to_owned(),
+        "epsilon".to_owned(),
+        "delta".to_owned(),
+        "gamma".to_owned(),
+    ];
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    let mut saved: Vec<String> = Vec::new();
+    while std::time::Instant::now() < deadline {
+        if let Ok(raw) = std::fs::read_to_string(&saved_path)
+            && let Ok(parsed) = serde_json::from_str::<Vec<String>>(&raw)
+        {
+            saved = parsed;
+            if saved == expected {
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(saved, expected);
+
+    bench.click("quick-open-recent-search-0");
+    assert_eq!(bench.read(|s| s.overlay), Some(ActiveOverlay::ChatSearch));
+    assert!(!bench.shows("quick-open-recent-searches"));
+
+    bench.state.update(bench.vcx, |s, cx| {
+        s.overlay = None;
+        cx.notify();
+    });
+    bench.settle();
+    bench.state.update(bench.vcx, |s, cx| {
+        s.show_overlay(ActiveOverlay::ChatSearch, cx);
+    });
+    bench.settle();
+    bench.vcx.executor().advance_clock(Duration::from_secs(1));
+    bench.settle();
+    bench.click("quick-open-recent-searches-clear");
+    assert_eq!(bench.read(|s| s.overlay), Some(ActiveOverlay::ChatSearch));
+    assert!(!bench.shows("quick-open-recent-searches"));
+}

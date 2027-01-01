@@ -24,7 +24,7 @@ use sage_ui_model::EditorChatPopoverMode;
 
 use crate::titlebar_parts::{
     bar_button, history_buttons, panel_button, render_mode_toggle, render_recording_sign,
-    render_window_controls, right_side_button, sidebar_button,
+    render_window_controls, right_side_button, settings_button, sidebar_button,
 };
 
 const SHRINKS_BEFORE_THE_PROJECT: f32 = 1_000.0;
@@ -32,15 +32,18 @@ const LAYOUT_BUTTONS_VIEWPORT: f32 = 860.0;
 
 fn render_left(
     state: &Entity<WorkbenchState>,
-    snap: &WorkbenchState,
-    palette: SagePalette,
     editor_menus: AnyElement,
+    left_bounds: &BoundsCell,
+    on_buttons_changed: TitlebarButtonsChanged,
     room: NotchRoom,
     max_width: f32,
     cx: &App,
 ) -> impl IntoElement {
+    let snap = state.read(cx);
+    let palette = snap.palette();
     let is_agent = snap.window_mode == WorkbenchWindowMode::Agent;
     let is_editor = snap.window_mode == WorkbenchWindowMode::Editor;
+    let has_threads = snap.has_threads();
     let collapsed = !snap.sidebar_open();
     let shows_split = (snap
         .resolve_agent_layout_with_overrides(room.viewport, None, None)
@@ -64,6 +67,7 @@ fn render_left(
         snap.thread_title(snap.active_chat_id.as_deref())
     };
     h_flex()
+        .debug_selector(|| "titlebar-left".to_owned())
         .flex_1()
         .max_w(px(max_width))
         .min_w_0()
@@ -72,15 +76,20 @@ fn render_left(
         .pl(px(8.0))
         .child(
             h_flex()
+                .relative()
                 .flex_shrink_0()
                 .gap(px(2.0))
                 .occlude()
                 .map(|row| {
+                    let mode_pill =
+                        render_mode_toggle(state, snap.window_mode, has_threads, palette, cx);
                     if is_editor {
                         row.child(h_flex().w(px(28.0)).justify_center().child(sage_icon(16.0)))
+                            .child(mode_pill)
                             .child(editor_menus)
                     } else {
                         row.child(sidebar_button(state, snap, palette, cx))
+                            .child(mode_pill)
                             .children(history_buttons(state, snap, true, palette, cx))
                     }
                 })
@@ -105,7 +114,8 @@ fn render_left(
                         )
                         .on_click(picks(state, |s, _, cx| s.create_new_chat(cx))),
                     )
-                }),
+                })
+                .child(track_buttons(left_bounds, on_buttons_changed)),
         )
         .when(is_editor, |this| {
             this.when(room.viewport >= ALL_TITLES_VIEWPORT, |row| {
@@ -129,6 +139,8 @@ fn render_left(
         .when(snap.shows_first_page(), |this| {
             this.child(
                 h_flex()
+                    .debug_selector(|| "titlebar-wordmark".to_owned())
+                    .flex_shrink_0()
                     .ml(px(8.0))
                     .gap(px(7.0))
                     .text_size(ui_px(13.0))
@@ -198,17 +210,7 @@ fn render_right(
     let mode = snap.window_mode;
     let shows_layout_buttons =
         mode == WorkbenchWindowMode::Editor && viewport >= LAYOUT_BUTTONS_VIEWPORT;
-    let has_threads = snap.has_threads();
-    let is_agent = mode == WorkbenchWindowMode::Agent;
     let right_open = snap.right_pane_open;
-    let has_res = !snap.active_chat_edited_files(false).is_empty();
-    let shows_new_thread =
-        mode == WorkbenchWindowMode::Surface && snap.surface_page != SurfacePage::Now;
-    let pane_label = if right_open {
-        "Hide files & preview"
-    } else {
-        "Show files & preview"
-    };
     let controls = h_flex()
         .relative()
         .flex_shrink_0()
@@ -218,30 +220,6 @@ fn render_right(
         .occlude()
         .when(snap.is_recording(), |this| {
             this.child(render_recording_sign(state, palette))
-        })
-        .when(is_agent, |this| {
-            this.child(
-                div()
-                    .relative()
-                    .child(right_side_button(
-                        "titlebar-right-pane",
-                        pane_label,
-                        right_open,
-                        state,
-                        palette,
-                    ))
-                    .when(!right_open && has_res, |wrap| {
-                        wrap.child(
-                            div()
-                                .absolute()
-                                .top(px(4.0))
-                                .right(px(4.0))
-                                .size(px(6.0))
-                                .rounded_full()
-                                .bg(palette.accent),
-                        )
-                    }),
-            )
         })
         .when(shows_layout_buttons, |this| {
             let layout = bar_button(
@@ -277,34 +255,71 @@ fn render_right(
                 )
                 .children(chat)
         })
-        .when(shows_new_thread, |this| {
+        .when(
+            mode == WorkbenchWindowMode::Surface && snap.surface_page != SurfacePage::Now,
+            |this| {
+                this.child(
+                    Button::new("titlebar-new-thread")
+                        .debug_selector(|| "titlebar-new-thread".into())
+                        .ghost()
+                        .compact()
+                        .h(px(28.0))
+                        .px(px(10.0))
+                        .mr(px(4.0))
+                        .rounded(px(7.0))
+                        .text_size(ui_px(13.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .labeled(with_keys("New thread", &NewChat, cx))
+                        .child(tinted_icon(
+                            AssetIcon::SquarePen,
+                            15.0,
+                            palette.text_primary,
+                        ))
+                        .child(div().text_color(palette.text_primary).child("New thread"))
+                        .on_click(picks(state, |s, _, cx| s.create_new_chat(cx))),
+                )
+            },
+        )
+        .when(mode == WorkbenchWindowMode::Agent, |this| {
+            let label = if right_open {
+                "Hide files & preview"
+            } else {
+                "Show files & preview"
+            };
+            let has_res = !snap.active_chat_edited_files(false).is_empty();
             this.child(
-                Button::new("titlebar-new-thread")
-                    .debug_selector(|| "titlebar-new-thread".into())
-                    .ghost()
-                    .compact()
-                    .h(px(28.0))
-                    .px(px(10.0))
-                    .mr(px(4.0))
-                    .rounded(px(7.0))
-                    .text_size(ui_px(13.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .labeled(with_keys("New thread", &NewChat, cx))
-                    .child(tinted_icon(
-                        AssetIcon::SquarePen,
-                        15.0,
-                        palette.text_primary,
+                div()
+                    .relative()
+                    .child(right_side_button(
+                        "titlebar-right-pane",
+                        label,
+                        right_open,
+                        state,
+                        palette,
                     ))
-                    .child(div().text_color(palette.text_primary).child("New thread"))
-                    .on_click(picks(state, |s, _, cx| s.create_new_chat(cx))),
+                    .when(!right_open && has_res, |wrap| {
+                        wrap.child(
+                            div()
+                                .absolute()
+                                .top(px(4.0))
+                                .right(px(4.0))
+                                .size(px(6.0))
+                                .rounded_full()
+                                .bg(palette.accent),
+                        )
+                    }),
             )
         })
-        .child(render_mode_toggle(state, mode, has_threads, palette, cx))
+        .child(settings_button(state, snap, palette, cx))
         .child(track_buttons(buttons, on_buttons_changed));
 
-    // Keep the outer spacer non-occluding so the empty right half of the
-    // TitleBar remains draggable and double-click maximizable.
-    h_flex().flex_1().h_full().justify_end().child(controls)
+    // Keep the outer drag area between left and right controls non-occluding so the
+    // empty middle of the TitleBar remains draggable while left can grow to `title_right`.
+    h_flex()
+        .flex_shrink_0()
+        .h_full()
+        .justify_end()
+        .child(controls)
 }
 
 fn track_buttons(
@@ -337,7 +352,11 @@ pub fn render_titlebar(slots: TitlebarSlots, window: &Window, cx: &App) -> AnyEl
     } = slots;
     let snap = state.read(cx);
     let palette = snap.palette();
-    let title_right = room.title_right(notch_count);
+    let title_right = if snap.shows_first_page() {
+        room.buttons_left - 10.0
+    } else {
+        room.title_right(notch_count)
+    };
     let chrome = titlebar_chrome(TargetPlatform::CURRENT);
     h_flex()
         .id("sage-title-bar")
@@ -368,9 +387,9 @@ pub fn render_titlebar(slots: TitlebarSlots, window: &Window, cx: &App) -> AnyEl
                 })
                 .child(render_left(
                     &state,
-                    snap,
-                    palette,
                     editor_menus,
+                    &buttons.0,
+                    on_buttons_changed.clone(),
                     room,
                     title_right - chrome.left_inset_px,
                     cx,
@@ -379,7 +398,7 @@ pub fn render_titlebar(slots: TitlebarSlots, window: &Window, cx: &App) -> AnyEl
                     &state,
                     snap,
                     palette,
-                    &buttons,
+                    &buttons.1,
                     on_buttons_changed,
                     room.viewport,
                     cx,

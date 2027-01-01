@@ -39,11 +39,12 @@ pub(super) fn editor_view_slots(editor_chat: &Entity<ChatPane>) -> EditorViewSlo
 impl WorkbenchView {
     pub(super) fn titlebar_slots(&self, window: &Window, cx: &App) -> TitlebarSlots {
         let notch = self.notch.clone();
+        let snap = self.state.read(cx);
         TitlebarSlots {
             state: self.state.clone(),
             editor_menus: self.editor_menus.clone().into_any_element(),
             buttons: self.titlebar_buttons.clone(),
-            room: notch_room(&self.titlebar_buttons, window),
+            room: notch_room(snap, &self.titlebar_buttons, window),
             notch_count: self.notch.read(cx).count(),
             on_buttons_changed: Rc::new(move |window, cx| {
                 let notch = notch.clone();

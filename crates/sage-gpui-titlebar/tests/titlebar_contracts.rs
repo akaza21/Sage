@@ -16,13 +16,14 @@ use sage_test_support::TestTempDir;
 
 struct TitlebarHarness {
     state: Entity<WorkbenchState>,
-    buttons: BoundsCell,
+    buttons: (BoundsCell, BoundsCell),
     changed: Rc<Cell<usize>>,
 }
 
 impl Render for TitlebarHarness {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let changed = self.changed.clone();
+        let snap = self.state.read(cx);
         let slots = TitlebarSlots {
             state: self.state.clone(),
             editor_menus: div()
@@ -31,7 +32,7 @@ impl Render for TitlebarHarness {
                 .h(px(24.0))
                 .into_any_element(),
             buttons: self.buttons.clone(),
-            room: notch_room(&self.buttons, window),
+            room: notch_room(snap, &self.buttons, window),
             notch_count: 0,
             on_buttons_changed: Rc::new(move |_, _| {
                 changed.set(changed.get() + 1);
@@ -46,7 +47,7 @@ impl Render for TitlebarHarness {
 
 struct HarnessHandle<'a> {
     state: Entity<WorkbenchState>,
-    buttons: BoundsCell,
+    buttons: (BoundsCell, BoundsCell),
     changed: Rc<Cell<usize>>,
     vcx: &'a mut VisualTestContext,
     _folder: TestTempDir,
@@ -100,7 +101,7 @@ where
     let chat_1 = runtime.create_chat(&project_id).expect("chat 1");
     let chat_2 = runtime.create_chat(&project_id).expect("chat 2");
     let state = cx.new(|_| WorkbenchState::new(runtime));
-    let buttons = BoundsCell::default();
+    let buttons = (BoundsCell::default(), BoundsCell::default());
     let changed = Rc::new(Cell::new(0));
     let (h_state, h_buttons, h_changed) = (state.clone(), buttons.clone(), changed.clone());
     let (_, vcx) = cx.add_window_view(move |_, cx| {
@@ -184,7 +185,8 @@ fn mode_switch_and_viewport_gated_chrome(cx: &mut TestAppContext) {
 #[gpui::test]
 fn narrow_split_chat_toggle_and_bounds_cell_notification(cx: &mut TestAppContext) {
     with_harness(cx, |h, project_id, chats| {
-        assert!(h.buttons.get().is_some());
+        assert!(h.buttons.0.get().is_some());
+        assert!(h.buttons.1.get().is_some());
         let initial_changes = h.changed.get();
         assert!(initial_changes >= 1);
 
@@ -204,7 +206,8 @@ fn narrow_split_chat_toggle_and_bounds_cell_notification(cx: &mut TestAppContext
         h.vcx.simulate_resize(size(px(960.0), px(800.0)));
         h.settle();
         assert!(h.changed.get() > before_resize_changes);
-        assert!(h.buttons.get().is_some());
+        assert!(h.buttons.0.get().is_some());
+        assert!(h.buttons.1.get().is_some());
         assert!(h.shows("titlebar-other-chat"));
 
         h.click("titlebar-other-chat");

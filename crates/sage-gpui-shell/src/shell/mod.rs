@@ -91,7 +91,7 @@ pub struct WorkbenchView {
     overlay_host: Entity<OverlayHost>,
     pub(super) notch: Entity<Notch>,
     editor_menus: Entity<EditorMenus>,
-    pub(super) titlebar_buttons: BoundsCell,
+    pub(super) titlebar_buttons: (BoundsCell, BoundsCell),
     render_titlebar: TitlebarRenderer,
     pub(super) focus_handle: FocusHandle,
     pub(super) saved_focus: Option<FocusHandle>,
@@ -177,7 +177,7 @@ impl WorkbenchView {
         let overlay_host = cx.new(|cx| OverlayHost::new(state.clone(), window, cx));
         let editor_menus =
             cx.new(|_| EditorMenus::new(state.clone(), editor_view.clone(), terminal_dock.clone()));
-        let titlebar_buttons = BoundsCell::default();
+        let titlebar_buttons = (BoundsCell::default(), BoundsCell::default());
         let notch = cx.new(|cx| {
             Notch::new(
                 state.clone(),

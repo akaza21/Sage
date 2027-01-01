@@ -11,10 +11,10 @@ use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, h_flex};
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_gpui_core::shell_shared::close_guard;
 use sage_gpui_core::shell_shared::keybindings::{
-    NavigateBack, NavigateForward, SwitchToAgentMode, SwitchToEditorMode, SwitchToSurface,
-    ToggleSidebar, with_keys,
+    NavigateBack, NavigateForward, OpenSettings, SwitchToAgentMode, SwitchToEditorMode,
+    SwitchToSurface, ToggleSidebar, with_keys,
 };
-use sage_gpui_core::state::WorkbenchState;
+use sage_gpui_core::state::{SurfacePage, WorkbenchState};
 use sage_gpui_core::theme::{SagePalette, ui_px};
 use sage_gpui_core::ui::{Labeled as _, picks};
 
@@ -33,6 +33,34 @@ pub(super) fn bar_button(
         .rounded(px(7.0))
         .labeled(label)
         .child(icon.text_color(color))
+}
+
+pub(super) fn settings_button(
+    state: &Entity<WorkbenchState>,
+    snap: &WorkbenchState,
+    palette: SagePalette,
+    cx: &App,
+) -> impl IntoElement {
+    let in_settings = snap.window_mode == WorkbenchWindowMode::Surface
+        && snap.surface_page == SurfacePage::Settings;
+    let label = if snap.window_mode == WorkbenchWindowMode::Editor {
+        SharedString::from("Sage Settings")
+    } else {
+        with_keys("Settings", &OpenSettings, cx)
+    };
+    let color = if in_settings {
+        palette.text_primary
+    } else {
+        palette.text_secondary
+    };
+    bar_button(
+        "titlebar-settings",
+        Icon::new(IconName::Settings).size(px(15.0)),
+        label,
+        color,
+    )
+    .when(in_settings, |btn| btn.bg(palette.row_hover))
+    .on_click(picks(state, |s, _, cx| s.open_settings_page(cx)))
 }
 
 pub(super) fn panel_button(
