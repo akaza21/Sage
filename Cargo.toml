@@ -119,7 +119,7 @@ regex = "=1.13.1"
 # Only the `system` feature (no disk/network/component/user enumeration); runs
 # only while the resource monitor is open and holds nothing when idle.
 sysinfo = { version = "=0.38.4", default-features = false, features = ["system"] }
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 # `preserve_order` keeps object keys in the order a harness sent them, which
 # Sage shows (an MCP form's questions, for one). indexmap is already in the
 # build.
