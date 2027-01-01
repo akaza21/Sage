@@ -1,0 +1,44 @@
+[package]
+name = "sage-gpui-chat"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "sage_gpui_chat"
+path = "src/lib.rs"
+doctest = false
+
+[dependencies]
+gpui.workspace = true
+gpui-component.workspace = true
+gpui-kit-assets.workspace = true
+sage-acp-core.workspace = true
+sage-acp-protocol.workspace = true
+sage-acp-service.workspace = true
+sage-acp-store.workspace = true
+sage-core.workspace = true
+sage-domain.workspace = true
+sage-git.workspace = true
+sage-gpui-core.workspace = true
+sage-gpui-diagrams.workspace = true
+sage-host-protocol.workspace = true
+sage-repo-state.workspace = true
+sage-ui-model.workspace = true
+sage-workbench-store.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+alacritty_terminal.workspace = true
+gpui = { workspace = true, features = ["test-support"] }
+sage-db = { workspace = true, features = ["test-support"] }
+sage-terminal.workspace = true
+sage-test-support.workspace = true
+
+[lints]
+workspace = true

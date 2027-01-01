@@ -14,9 +14,24 @@ import {
 } from "./lib/cargo-workspace-graph.mjs";
 
 const SHELL_CRATE = "sage-gpui";
+const TITLEBAR_CRATE = "sage-gpui-titlebar";
+const UI_CRATES = new Set([
+  "sage-gpui-core",
+  "sage-gpui-diagrams",
+  "sage-gpui-editor",
+  TITLEBAR_CRATE,
+  "sage-gpui-chat",
+  "sage-gpui-shell",
+  SHELL_CRATE,
+]);
+const L7_UI_CRATES = new Set([
+  "sage-gpui-diagrams",
+  "sage-gpui-editor",
+  TITLEBAR_CRATE,
+]);
 const TEST_SUPPORT_CRATE = "sage-test-support";
 const NO_DIRECT_SQL_CRATES = new Set([
-  SHELL_CRATE,
+  ...UI_CRATES,
   "sage-acp-runtime",
   "sage-acp-service",
   "sage-editor",
@@ -68,8 +83,14 @@ export const CRATE_LAYERS = Object.freeze({
   "sage-harness-catalog": 5,
   "sage-host-runtime": 5,
   "sage-remote-transport": 5,
-  "sage-gpui": 6,
   "sage-host": 6,
+  "sage-gpui-core": 6,
+  "sage-gpui-diagrams": 7,
+  "sage-gpui-editor": 7,
+  "sage-gpui-titlebar": 7,
+  "sage-gpui-chat": 8,
+  "sage-gpui-shell": 9,
+  "sage-gpui": 10,
 });
 
 // Dev / feature-gated crates sit outside the layer stack. Each entry is the
@@ -99,10 +120,22 @@ function isBinding(name) {
 // Same-layer or downward edges that the layer order alone would admit.
 function forbiddenLayerEdgeError(from, to) {
   if (
-    (from === SHELL_CRATE || from === "sage-harness-catalog") &&
+    (UI_CRATES.has(from) || from === "sage-harness-catalog") &&
     isBinding(to)
   ) {
     return `${from} may not depend directly on binding crate ${to} (route through sage-acp-service).`;
+  }
+  if (from === "sage-host" && UI_CRATES.has(to)) {
+    return `${from} may not depend on GPUI crate ${to} (keep the headless remote host free of UI crates).`;
+  }
+  if (L7_UI_CRATES.has(from) && L7_UI_CRATES.has(to)) {
+    return `${from} may not depend sideways on sibling UI crate ${to}.`;
+  }
+  if (to === TITLEBAR_CRATE && from !== SHELL_CRATE) {
+    return `${from} may not depend on ${TITLEBAR_CRATE} (only ${SHELL_CRATE} wires the titlebar leaf).`;
+  }
+  if (from === "sage-gpui-chat" && to === "sage-gpui-editor") {
+    return `${from} may not depend on ${to} (route shared diff primitives through sage-gpui-core).`;
   }
   if (isBinding(from) && isBinding(to)) {
     return `${from} may not depend on sibling binding crate ${to}.`;

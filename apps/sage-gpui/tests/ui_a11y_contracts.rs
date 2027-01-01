@@ -5,14 +5,17 @@
 fn main() {}
 
 #[cfg(windows)]
-use sage_gpui::state::WorkbenchState;
+use sage_gpui_core::state::WorkbenchState;
 
 #[cfg(windows)]
 fn main() {
+    use std::rc::Rc;
+    use std::time::Duration;
+
     use gpui::{AppContext as _, Bounds, WindowBounds, WindowOptions, point, px, size};
     use sage_domain::chat::WorkbenchWindowMode;
-    use sage_gpui::{runtime::BackendRuntime, shell::WorkbenchView};
-    use std::time::Duration;
+    use sage_gpui_core::runtime::BackendRuntime;
+    use sage_gpui_shell::shell::WorkbenchView;
 
     let base = sage_test_support::TestTempDir::new("sage-button-names");
     let (profile, repo) = (base.join("profile"), base.join("repo"));
@@ -39,10 +42,10 @@ fn main() {
     .unwrap();
 
     gpui_platform::application()
-        .with_assets(sage_gpui::theme_icons::SageAssets)
+        .with_assets(sage_gpui_core::theme_icons::SageAssets)
         .run(move |cx| {
             gpui_component::init(cx);
-            sage_gpui::shell::register_keybindings(cx);
+            sage_gpui_shell::shell::register_keybindings(cx);
             let state = cx.new(|cx| {
                 let mut s = WorkbenchState::new(rt.clone());
                 s.overlay = None;
@@ -62,7 +65,14 @@ fn main() {
             };
             let win = cx
                 .open_window(options, move |w, cx| {
-                    let view = cx.new(|cx| WorkbenchView::new(st, w, cx));
+                    let view = cx.new(|cx| {
+                        WorkbenchView::new_with_titlebar(
+                            st,
+                            Rc::new(sage_gpui_titlebar::render_titlebar),
+                            w,
+                            cx,
+                        )
+                    });
                     cx.new(|cx| gpui_component::Root::new(view, w, cx))
                 })
                 .unwrap();
@@ -105,7 +115,7 @@ type Enter = fn(&mut WorkbenchState, &mut gpui::Context<WorkbenchState>);
 #[cfg(windows)]
 fn surfaces() -> Vec<(String, Enter)> {
     use sage_domain::chat::WorkbenchWindowMode as M;
-    use sage_gpui::state::{RightPaneLens as L, SettingsSection as S, SurfacePage as P};
+    use sage_gpui_core::state::{RightPaneLens as L, SettingsSection as S, SurfacePage as P};
     let mut out: Vec<(String, Enter)> = vec![
         ("agent".into(), |_, _| {}),
         ("agent/changes".into(), |s, cx| {
@@ -119,7 +129,7 @@ fn surfaces() -> Vec<(String, Enter)> {
         }),
         ("editor".into(), |s, cx| s.set_window_mode(M::Editor, cx)),
         ("editor/search".into(), |s, cx| {
-            s.editor_rail_tab = sage_gpui::state::EditorRailTab::Search;
+            s.editor_rail_tab = sage_gpui_core::state::EditorRailTab::Search;
             cx.notify();
         }),
     ];
