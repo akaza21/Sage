@@ -26,8 +26,10 @@ use self::quick_open::QuickOpen;
 pub(crate) use self::shape::NotchRoom;
 use self::shape::{REST_HEIGHT, Shape};
 use crate::editor::EditorView;
+use crate::platform::{TargetPlatform, titlebar_chrome};
 use crate::popover::BoundsCell;
 use crate::requests::{RequestCard, RequestTextBox};
+use crate::shell::editor_menus::ALL_TITLES_VIEWPORT;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 use crate::ui::{GROW_HEIGHT, GROW_WIDTH, SETTLE, SHRINK_WIDTH};
@@ -86,7 +88,7 @@ pub(crate) struct Notch {
     kept_replies: HashMap<String, KeptReply>,
     focus: FocusHandle,
     return_focus: Option<FocusHandle>,
-    buttons: BoundsCell,
+    buttons: (BoundsCell, BoundsCell),
     drawn: Rc<Cell<Shape>>,
     target: Shape,
     room: Option<NotchRoom>,
@@ -100,7 +102,7 @@ impl Notch {
     pub(super) fn new(
         state: Entity<WorkbenchState>,
         editor: Entity<EditorView>,
-        buttons: BoundsCell,
+        buttons: (BoundsCell, BoundsCell),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -202,11 +204,39 @@ impl Notch {
     }
 }
 
-pub(super) fn notch_room(buttons: &BoundsCell, window: &Window) -> NotchRoom {
+pub(super) fn notch_room(
+    snap: &WorkbenchState,
+    buttons: &(BoundsCell, BoundsCell),
+    window: &Window,
+) -> NotchRoom {
+    use sage_domain::chat::WorkbenchWindowMode;
+
     let viewport = f32::from(window.viewport_size().width);
+    let left_inset = titlebar_chrome(TargetPlatform::CURRENT).left_inset_px;
+    let wordmark_extra = 29.0 + f32::from(crate::theme::ui_px(13.0)) * 3.2;
+    let fallback_left = left_inset
+        + match snap.window_mode {
+            WorkbenchWindowMode::Surface if snap.shows_first_page() => 300.0 + wordmark_extra,
+            WorkbenchWindowMode::Surface => 300.0,
+            WorkbenchWindowMode::Agent => 325.0,
+            WorkbenchWindowMode::Editor if viewport >= ALL_TITLES_VIEWPORT => 610.0,
+            WorkbenchWindowMode::Editor => 265.0,
+        };
+    let measured_left = buttons
+        .0
+        .get()
+        .map_or(fallback_left, |bounds| f32::from(bounds.right()));
+    let extra = match snap.window_mode {
+        WorkbenchWindowMode::Surface if snap.shows_first_page() => wordmark_extra,
+        WorkbenchWindowMode::Surface => 0.0,
+        WorkbenchWindowMode::Agent => 130.0,
+        WorkbenchWindowMode::Editor => 76.0,
+    };
     NotchRoom {
         viewport,
+        left_floor: measured_left + extra,
         buttons_left: buttons
+            .1
             .get()
             .map_or(viewport, |bounds| f32::from(bounds.left())),
     }
@@ -214,7 +244,7 @@ pub(super) fn notch_room(buttons: &BoundsCell, window: &Window) -> NotchRoom {
 
 impl Render for Notch {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let room = notch_room(&self.buttons, window);
+        let room = notch_room(self.state.read(cx), &self.buttons, window);
         let target = self.aim(room);
         let playback = if self.room.replace(room) == Some(room) {
             SpringPlayback::Running

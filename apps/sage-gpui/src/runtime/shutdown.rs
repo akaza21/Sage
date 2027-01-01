@@ -17,7 +17,6 @@ use super::{BackendEvent, BackendRuntime, RuntimeEvent, RuntimeInner};
 
 const SHUTDOWN_BUDGET: Duration = Duration::from_secs(2);
 const QUIT_FLUSH_WAIT_BUDGET: Duration = Duration::from_secs(2);
-#[cfg(windows)]
 const DATABASE_CLOSE_LIMIT: Duration = Duration::from_secs(1);
 
 static QUIT_SETTINGS_FLUSHES: Mutex<Vec<fn(&SettingsStore)>> = Mutex::new(Vec::new());
@@ -45,8 +44,7 @@ impl Drop for QuitFlushGuard {
     }
 }
 
-#[cfg(windows)]
-pub(crate) fn shutdown_limit() -> Duration {
+pub fn shutdown_limit() -> Duration {
     sage_acp_core::close_budget() * 2 + DATABASE_CLOSE_LIMIT
 }
 

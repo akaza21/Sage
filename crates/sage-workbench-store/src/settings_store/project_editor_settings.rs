@@ -208,7 +208,7 @@ pub(super) fn read_startup_collections(
         marked("planning_chats"),
         [
             flag("sidebar_enrichment", "show_branches", true)?,
-            flag("tray_preferences", "keep_in_tray", true)?,
+            flag("tray_preferences", "keep_in_tray", false)?,
             flag("onboarding_state", "completed", false)?,
         ],
     ))

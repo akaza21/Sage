@@ -12,7 +12,7 @@ use super::nav::SettingsSection;
 use super::shortcuts::ShortcutsPage;
 use super::{
     EditorOptions, SettingsView, browser, chats_page, data_page, harnesses, passwords,
-    remote_hosts, resources, sections, surface_page, voice,
+    remote_hosts, resources, sections, surface_page, updates, voice,
 };
 use crate::state::WorkbenchState;
 use crate::theme::{SagePalette, ui_px};
@@ -52,6 +52,7 @@ impl SettingsView {
         let now = state.read(cx);
         let (theme, preset) = (now.theme, now.dark_preset);
         let device_name = now.local_device_name().to_owned();
+        let profile_dir = now.runtime.profile_dir().to_path_buf();
         let ui_appearance = now.runtime.settings().ui_appearance().unwrap_or_default();
         crate::theme::sync_appearance_tokens(&ui_appearance);
         crate::ui::apply_reduced_motion(ui_appearance.reduced_motion, cx);
@@ -75,6 +76,7 @@ impl SettingsView {
         });
         let browser_data = BrowserDataState::new(window, cx);
         let remote_hosts = remote_hosts::RemoteHostsSettingsState::new(window, cx);
+        let updates = updates::AppUpdatesState::new(&profile_dir, window, cx);
         let editor_options = cx.new(|cx| EditorOptions::new(state.clone(), window, cx));
         let shortcuts = cx.new(|cx| ShortcutsPage::new(state.clone(), window, cx));
 
@@ -84,6 +86,7 @@ impl SettingsView {
                 InputEvent::PressEnter { .. } => this.save_local_device_name(cx),
                 _ => {}
             }),
+            on_change(&updates.source_dir_input, cx, |_, cx| cx.notify()),
             on_change(&harness_cfg_input, cx, |_, cx| cx.notify()),
             on_change(&search_input, cx, |this, cx| {
                 this.confirming = None;
@@ -232,6 +235,7 @@ impl SettingsView {
             passwords_import_task: None,
             passwords_op_task: None,
             remote_hosts,
+            updates,
             _subscriptions,
         };
         if view.was_visible && view.active_section != SettingsSection::Appearance {

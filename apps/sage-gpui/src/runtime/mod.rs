@@ -91,8 +91,7 @@ pub use self::remote_hosts::{
     HostTestOutcome, SignInQuestion, friendly_connect_error, to_store_arch, to_store_os,
     to_wire_route,
 };
-#[cfg(windows)]
-pub(crate) use self::shutdown::shutdown_limit;
+pub use self::shutdown::shutdown_limit;
 pub use self::voice::VoiceProgressDto;
 pub use sage_core::artifacts::{
     ArtifactAnnotation, ArtifactKind, ArtifactRecord, ArtifactSummary, CreateAnnotationInput,

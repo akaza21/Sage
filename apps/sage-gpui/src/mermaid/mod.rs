@@ -190,8 +190,11 @@ fn sage_mermaid_theme(dark: bool) -> Theme {
 
 fn sage_layout_config() -> LayoutConfig {
     let mut cfg = LayoutConfig {
-        node_padding_x: 34.0,
-        node_padding_y: 18.0,
+        node_spacing: 34.0,
+        rank_spacing: 38.0,
+        node_padding_x: 20.0,
+        node_padding_y: 10.0,
+        label_line_height: 1.35,
         ..Default::default()
     };
     cfg.pie.use_max_width = false;

@@ -68,7 +68,8 @@ const fn section_keywords(section: SettingsSection) -> &'static str {
             "appearance theme linear charcoal obsidian warm slate light system palette font size \
              density compact comfortable surface colors device computer hostname laptop name thread \
              details project branch pull request harness diff hover overview motion width context tray background close quit minimize \
-             conversation reading reduce reduced motion activation mode context quota indicator diff stats follow scope"
+             conversation reading reduce reduced motion activation mode context quota indicator diff stats follow scope \
+             update updates upgrade version release restart download build folder"
         }
         SettingsSection::Surface => {
             "surface sidebar labels names usage rings limits now recent results since you left new thread notifications notice request needs you \
