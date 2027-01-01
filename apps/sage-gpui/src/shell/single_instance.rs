@@ -1,20 +1,28 @@
-//! Per-profile single-instance mutex and existing-window activation so reopening
-//! `sage-gpui.exe` focuses the live (or tray-hidden) Sage window instead of spawning
-//! a duplicate desktop instance.
+//! Per-profile single-instance lock, binary-identity handoff, and existing-window activation.
+
+#[path = "single_instance/meta.rs"]
+mod meta;
 
 use std::ffi::OsStr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-/// Environment opt-out for automated multi-instance test runs.
+#[cfg(unix)]
+pub(crate) use self::meta::unix_control_socket_path;
+pub use self::meta::{
+    INSTANCE_META_FILE, InstanceConflictAction, REPLACE_RUNNING_ARG, RunningInstanceInfo,
+    current_instance_info, decide_instance_conflict, has_replace_running_arg,
+};
+
 pub const ALLOW_MULTI_INSTANCE_ENV: &str = "SAGE_ALLOW_MULTI_INSTANCE";
 
-/// Hidden top-level Win32 class shared between `single_instance` and `tray`.
 #[cfg(windows)]
 pub(crate) const TRAY_WINDOW_CLASS: &str = "SageGpuiTrayHostClass";
 
-/// Custom Win32 message (`WM_APP + 2`) sent by a second instance to restore & focus the live window.
 #[cfg(windows)]
 pub(crate) const WM_SAGE_ACTIVATE: u32 = 0x8000 + 2;
+
+#[cfg(windows)]
+pub(crate) const WM_SAGE_REPLACE: u32 = 0x8000 + 6;
 
 const HELPER_MODE_ARGS: &[&str] = &[
     "--voice-worker",
@@ -23,8 +31,6 @@ const HELPER_MODE_ARGS: &[&str] = &[
     "--sage-browser-mcp-stdio",
 ];
 
-/// Returns `true` when the process is running as a stdio/MCP/voice helper or when
-/// `SAGE_ALLOW_MULTI_INSTANCE` explicitly permits multiple GUI instances.
 pub fn should_bypass_single_instance<I, S>(args: I, allow_multi_env: Option<&str>) -> bool
 where
     I: IntoIterator<Item = S>,
@@ -41,7 +47,6 @@ where
     })
 }
 
-/// Deterministic 64-bit FNV-1a hex fingerprint of a profile directory path.
 pub fn profile_instance_hash(profile_dir: &Path) -> String {
     let raw = profile_dir.to_string_lossy();
     let normalized = if cfg!(windows) {
@@ -72,13 +77,11 @@ fn instance_mutex_name(profile_dir: &Path) -> String {
     )
 }
 
-/// Keeps the per-profile OS single-instance lock alive until the process exits.
-/// Holds the shared `sage-instance.lock` file lock on every platform so the desktop
-/// app and `sage-host` daemon never open the same profile databases concurrently.
 pub struct SingleInstanceGuard {
     #[cfg(windows)]
     handle: Option<isize>,
     lock_file: Option<std::fs::File>,
+    meta_path: Option<PathBuf>,
 }
 
 impl SingleInstanceGuard {
@@ -87,12 +90,25 @@ impl SingleInstanceGuard {
             #[cfg(windows)]
             handle: None,
             lock_file: None,
+            meta_path: None,
         }
+    }
+
+    fn with_meta(
+        mut self,
+        profile_dir: &Path,
+        launching: Option<&RunningInstanceInfo>,
+    ) -> SingleInstanceStatus {
+        self.meta_path = launching.and_then(|info| meta::write_running_instance(profile_dir, info));
+        SingleInstanceStatus::Acquired(self)
     }
 }
 
 impl Drop for SingleInstanceGuard {
     fn drop(&mut self) {
+        if let Some(meta_path) = self.meta_path.take() {
+            meta::clear_running_instance_if_owned(&meta_path);
+        }
         if let Some(file) = self.lock_file.take() {
             let _ = file.unlock();
         }
@@ -107,135 +123,194 @@ impl Drop for SingleInstanceGuard {
     }
 }
 
-/// Result of attempting to become the active GUI instance for a profile directory.
 pub enum SingleInstanceStatus {
     Acquired(SingleInstanceGuard),
     ActivatedExisting,
     StillClosing,
 }
 
-/// Acquires the per-profile single-instance lock, or signals the running instance to
-/// restore & focus its window if one is already active for `profile_dir`. On Windows it waits
-/// for an instance that is closing, until `shutdown_limit`.
 pub fn try_acquire_or_activate(profile_dir: &Path) -> SingleInstanceStatus {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
     let env_val = std::env::var(ALLOW_MULTI_INSTANCE_ENV).ok();
-    if should_bypass_single_instance(std::env::args_os().skip(1), env_val.as_deref()) {
+    if should_bypass_single_instance(&args, env_val.as_deref()) {
         return SingleInstanceStatus::Acquired(SingleInstanceGuard::noop());
     }
-    try_acquire_profile_lock(profile_dir)
+    let replace_flag = has_replace_running_arg(&args);
+    try_acquire_profile_lock_with_handoff(profile_dir, current_instance_info(), replace_flag)
 }
 
-/// Acquires the OS single-instance lock for `profile_dir` without checking CLI/env bypass flags.
 pub fn try_acquire_profile_lock(profile_dir: &Path) -> SingleInstanceStatus {
+    try_acquire_profile_lock_with_handoff(profile_dir, current_instance_info(), false)
+}
+
+pub fn try_acquire_profile_lock_with_handoff(
+    profile_dir: &Path,
+    launching: Option<RunningInstanceInfo>,
+    replace_flag: bool,
+) -> SingleInstanceStatus {
     #[cfg(windows)]
     {
-        acquire_or_activate_windows(profile_dir)
+        acquire_or_activate_windows(profile_dir, launching.as_ref(), replace_flag)
     }
-    #[cfg(not(windows))]
+    #[cfg(unix)]
     {
-        acquire_lockfile_unix(profile_dir)
+        acquire_lockfile_unix(profile_dir, launching.as_ref(), replace_flag)
     }
 }
 
-#[cfg(not(windows))]
-fn acquire_lockfile_unix(profile_dir: &Path) -> SingleInstanceStatus {
-    use std::fs::TryLockError;
+#[cfg(unix)]
+fn send_unix_control_command(profile_dir: &Path, command: &[u8]) {
     use std::io::Write as _;
+    use std::os::unix::net::UnixStream;
+    use std::time::Duration;
 
-    let locked = open_lock_file(profile_dir).and_then(|file| match file.try_lock() {
-        Ok(()) => Ok(Some(file)),
-        Err(TryLockError::WouldBlock) => Ok(None),
-        Err(TryLockError::Error(_)) => Err("single-instance lock unavailable on this filesystem"),
-    });
-    let (status, message) = match locked {
-        Ok(Some(file)) => {
-            return SingleInstanceStatus::Acquired(SingleInstanceGuard {
-                lock_file: Some(file),
-            });
-        }
-        Ok(None) => (
-            SingleInstanceStatus::ActivatedExisting,
-            "Sage is already running for this profile.\n".to_owned(),
-        ),
-        Err(reason) => (
-            SingleInstanceStatus::Acquired(SingleInstanceGuard::noop()),
-            format!("Sage warning: {reason}; continuing without lock.\n"),
-        ),
+    let Some(sock_path) = meta::unix_control_socket_path(profile_dir) else {
+        return;
     };
-    let _ = std::io::stderr().write_all(message.as_bytes());
-    status
+    if std::fs::symlink_metadata(&sock_path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return;
+    }
+    if let Ok(mut stream) = UnixStream::connect(&sock_path) {
+        let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
+        let _ = stream.write_all(command);
+    }
 }
 
-#[cfg(not(windows))]
-fn open_lock_file(profile_dir: &Path) -> Result<std::fs::File, &'static str> {
-    use std::fs::{self, DirBuilder, OpenOptions, Permissions};
-    use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _};
-
-    (DirBuilder::new().recursive(true).mode(0o700))
-        .create(profile_dir)
-        .map_err(|_| "could not prepare profile directory for single-instance lock")?;
-    let lock_path = profile_dir.join("sage-instance.lock");
-    if fs::symlink_metadata(&lock_path).is_ok_and(|meta| meta.file_type().is_symlink()) {
-        return Err("refusing symlinked single-instance lockfile");
-    }
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(&lock_path)
-        .map_err(|_| "could not open single-instance lockfile")?;
-    if !file.metadata().is_ok_and(|meta| meta.is_file()) {
-        return Err("single-instance lock path is not a regular file");
-    }
-    let _ = file.set_permissions(Permissions::from_mode(0o600));
-    Ok(file)
-}
-
-#[cfg(windows)]
-fn open_lock_file_windows(profile_dir: &Path) -> Result<std::fs::File, &'static str> {
-    use std::fs::{self, OpenOptions};
-
-    fs::create_dir_all(profile_dir)
-        .map_err(|_| "could not prepare profile directory for single-instance lock")?;
-    let lock_path = profile_dir.join("sage-instance.lock");
-    if fs::symlink_metadata(&lock_path).is_ok_and(|meta| meta.file_type().is_symlink()) {
-        return Err("refusing symlinked single-instance lockfile");
-    }
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(&lock_path)
-        .map_err(|_| "could not open single-instance lockfile")?;
-    if !file.metadata().is_ok_and(|meta| meta.is_file()) {
-        return Err("single-instance lock path is not a regular file");
-    }
-    Ok(file)
-}
-
-#[cfg(windows)]
-fn acquire_or_activate_windows(profile_dir: &Path) -> SingleInstanceStatus {
+#[cfg(unix)]
+fn acquire_lockfile_unix(
+    profile_dir: &Path,
+    launching: Option<&RunningInstanceInfo>,
+    replace_flag: bool,
+) -> SingleInstanceStatus {
     use std::fs::TryLockError;
     use std::io::Write as _;
     use std::time::{Duration, Instant};
 
-    use windows::Win32::Foundation::{
-        CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, LPARAM, WPARAM,
+    let file = match open_lock_file(profile_dir) {
+        Ok(file) => file,
+        Err(reason) => {
+            let msg = format!("Sage warning: {reason}; continuing without lock.\n");
+            let _ = std::io::stderr().write_all(msg.as_bytes());
+            return SingleInstanceStatus::Acquired(SingleInstanceGuard::noop());
+        }
     };
-    use windows::Win32::System::Threading::CreateMutexW;
+    match file.try_lock() {
+        Ok(()) => {
+            return SingleInstanceGuard {
+                lock_file: Some(file),
+                meta_path: None,
+            }
+            .with_meta(profile_dir, launching);
+        }
+        Err(TryLockError::WouldBlock) => {}
+        Err(TryLockError::Error(_)) => {
+            let _ = std::io::stderr().write_all(
+                b"Sage warning: single-instance lock unavailable on this filesystem; continuing without lock.\n",
+            );
+            return SingleInstanceStatus::Acquired(SingleInstanceGuard::noop());
+        }
+    }
+
+    let running = meta::read_running_instance(profile_dir);
+    match decide_instance_conflict(running.as_ref(), launching, replace_flag) {
+        InstanceConflictAction::ActivateExisting => {
+            send_unix_control_command(profile_dir, b"activate\n");
+            let _ = std::io::stderr().write_all(b"Sage is already running for this profile.\n");
+            SingleInstanceStatus::ActivatedExisting
+        }
+        InstanceConflictAction::ReplaceExisting => {
+            send_unix_control_command(profile_dir, b"replace\n");
+            let deadline =
+                Instant::now() + crate::runtime::shutdown_limit().max(Duration::from_secs(12));
+            while Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(50));
+                if file.try_lock().is_ok() {
+                    return SingleInstanceGuard {
+                        lock_file: Some(file),
+                        meta_path: None,
+                    }
+                    .with_meta(profile_dir, launching);
+                }
+            }
+            SingleInstanceStatus::ActivatedExisting
+        }
+    }
+}
+
+fn open_lock_file(profile_dir: &Path) -> Result<std::fs::File, &'static str> {
+    use std::fs::{self, OpenOptions};
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(profile_dir)
+            .map_err(|_| "could not prepare profile directory for single-instance lock")?;
+    }
+    #[cfg(not(unix))]
+    fs::create_dir_all(profile_dir)
+        .map_err(|_| "could not prepare profile directory for single-instance lock")?;
+
+    let lock_path = profile_dir.join("sage-instance.lock");
+    if fs::symlink_metadata(&lock_path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err("refusing symlinked single-instance lockfile");
+    }
+    let mut opts = OpenOptions::new();
+    opts.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    let file = opts
+        .open(&lock_path)
+        .map_err(|_| "could not open single-instance lockfile")?;
+    if !file.metadata().is_ok_and(|meta| meta.is_file()) {
+        return Err("single-instance lock path is not a regular file");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
+    }
+    Ok(file)
+}
+
+#[cfg(windows)]
+fn post_tray_message(hwnd: windows::Win32::Foundation::HWND, message: u32) {
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{
-        ASFW_ANY, AllowSetForegroundWindow, FindWindowW, PostMessageW,
+        ASFW_ANY, AllowSetForegroundWindow, PostMessageW,
     };
+    // SAFETY: `hwnd` is the existing instance's hidden tray/control window.
+    unsafe {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+        let _ = PostMessageW(Some(hwnd), message, WPARAM(0), LPARAM(0));
+    }
+}
+
+#[cfg(windows)]
+fn acquire_or_activate_windows(
+    profile_dir: &Path,
+    launching: Option<&RunningInstanceInfo>,
+    replace_flag: bool,
+) -> SingleInstanceStatus {
+    use std::fs::TryLockError;
+    use std::io::Write as _;
+    use std::time::{Duration, Instant};
+
+    use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError};
+    use windows::Win32::System::Threading::CreateMutexW;
+    use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
     use windows::core::PCWSTR;
 
     let mutex_wide = to_wide_null(&instance_mutex_name(profile_dir));
     let class_wide = to_wide_null(TRAY_WINDOW_CLASS);
     let title_wide = to_wide_null(&tray_window_title(profile_dir));
-    let deadline = Instant::now() + crate::runtime::shutdown_limit();
+    let deadline = Instant::now() + crate::runtime::shutdown_limit().max(Duration::from_secs(12));
+    let mut replace_sent = false;
     while Instant::now() < deadline {
         // SAFETY: `mutex_wide` is NUL-terminated UTF-16 and lives across the Win32 call.
         let created = unsafe { CreateMutexW(None, false, PCWSTR(mutex_wide.as_ptr())) };
@@ -244,13 +319,15 @@ fn acquire_or_activate_windows(profile_dir: &Path) -> SingleInstanceStatus {
         };
         // SAFETY: `GetLastError` reads the calling thread's error slot set by `CreateMutexW`.
         if unsafe { GetLastError() } != ERROR_ALREADY_EXISTS {
-            match open_lock_file_windows(profile_dir) {
+            match open_lock_file(profile_dir) {
                 Ok(file) => match file.try_lock() {
                     Ok(()) => {
-                        return SingleInstanceStatus::Acquired(SingleInstanceGuard {
+                        return SingleInstanceGuard {
                             handle: Some(handle.0 as isize),
                             lock_file: Some(file),
-                        });
+                            meta_path: None,
+                        }
+                        .with_meta(profile_dir, launching);
                     }
                     Err(TryLockError::WouldBlock) => {
                         // SAFETY: release mutex while waiting for daemon holding `sage-instance.lock`.
@@ -264,38 +341,54 @@ fn acquire_or_activate_windows(profile_dir: &Path) -> SingleInstanceStatus {
                         continue;
                     }
                     Err(TryLockError::Error(_)) => {
-                        return SingleInstanceStatus::Acquired(SingleInstanceGuard {
+                        return SingleInstanceGuard {
                             handle: Some(handle.0 as isize),
                             lock_file: None,
-                        });
+                            meta_path: None,
+                        }
+                        .with_meta(profile_dir, launching);
                     }
                 },
                 Err(_) => {
                     return SingleInstanceStatus::Acquired(SingleInstanceGuard {
                         handle: Some(handle.0 as isize),
                         lock_file: None,
+                        meta_path: None,
                     });
                 }
             }
         }
-        // SAFETY: `handle` is open and closed once; both buffers are NUL-terminated UTF-16.
-        let found = unsafe {
+        // SAFETY: `handle` is open and closed once.
+        unsafe {
             let _ = CloseHandle(handle);
-            FindWindowW(PCWSTR(class_wide.as_ptr()), PCWSTR(title_wide.as_ptr()))
-        };
-        if let Ok(hwnd) = found
-            && !hwnd.is_invalid()
-        {
-            // SAFETY: `hwnd` is the existing instance's hidden tray/control window.
-            unsafe {
-                let _ = AllowSetForegroundWindow(ASFW_ANY);
-                let _ = PostMessageW(Some(hwnd), WM_SAGE_ACTIVATE, WPARAM(0), LPARAM(0));
+        }
+        if !replace_sent {
+            // SAFETY: both buffers are NUL-terminated UTF-16.
+            let found =
+                unsafe { FindWindowW(PCWSTR(class_wide.as_ptr()), PCWSTR(title_wide.as_ptr())) };
+            if let Ok(hwnd) = found
+                && !hwnd.is_invalid()
+            {
+                let running = meta::read_running_instance(profile_dir);
+                match decide_instance_conflict(running.as_ref(), launching, replace_flag) {
+                    InstanceConflictAction::ActivateExisting => {
+                        post_tray_message(hwnd, WM_SAGE_ACTIVATE);
+                        return SingleInstanceStatus::ActivatedExisting;
+                    }
+                    InstanceConflictAction::ReplaceExisting => {
+                        post_tray_message(hwnd, WM_SAGE_REPLACE);
+                        replace_sent = true;
+                    }
+                }
             }
-            return SingleInstanceStatus::ActivatedExisting;
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    SingleInstanceStatus::StillClosing
+    if replace_sent {
+        SingleInstanceStatus::ActivatedExisting
+    } else {
+        SingleInstanceStatus::StillClosing
+    }
 }
 
 #[cfg(windows)]

@@ -77,7 +77,6 @@ pub use self::remote_hosts::{
     to_wire_route,
 };
 pub use self::voice::VoiceProgressDto;
-#[cfg(windows)]
 pub(crate) use self::voice::shutdown_limit;
 pub use sage_core::artifacts::{
     ArtifactAnnotation, ArtifactKind, ArtifactRecord, ArtifactSummary, CreateAnnotationInput,

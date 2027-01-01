@@ -1,6 +1,9 @@
 //! Window close decision policy, background tray transitions, and calm Linear
 //! quit confirmation modal when explicit quit is requested while agents work.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
 use gpui::{App, Entity, FocusHandle, Styled as _, Window, prelude::FluentBuilder as _};
 use gpui_component::{Icon, IconName};
 
@@ -69,7 +72,23 @@ pub(crate) fn hide_window_to_tray(window: &Window, active_turns: usize, cx: &App
     hide_native_window(extract_window_hwnd(window));
 }
 
+static ALLOW_PROCESS_EXIT_ON_STALL: AtomicBool = AtomicBool::new(false);
+
+pub fn enable_shutdown_stall_guard() {
+    ALLOW_PROCESS_EXIT_ON_STALL.store(true, Ordering::Relaxed);
+}
+
 fn quit(state: &Entity<WorkbenchState>, window: &Window, cx: &mut App) {
+    if ALLOW_PROCESS_EXIT_ON_STALL.swap(false, Ordering::AcqRel) {
+        let limit = crate::runtime::shutdown_limit().max(Duration::from_secs(10));
+        let _ = std::thread::Builder::new()
+            .name("sage-quit-watchdog".into())
+            .spawn(move || {
+                std::thread::sleep(limit);
+                tracing::warn!("sage shutdown stalled; forcing exit");
+                std::process::exit(0);
+            });
+    }
     let hwnd = extract_window_hwnd(window);
     state.update(cx, WorkbenchState::start_quitting);
     let state = state.clone();

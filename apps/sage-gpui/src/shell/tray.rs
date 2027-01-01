@@ -1,6 +1,6 @@
 //! Windows System Tray background residency (`Shell_NotifyIconW`) + hidden top-level
-//! control window receiving left/right tray clicks and single-instance activation messages.
-//! Provides clean no-op stubs on non-Windows platforms.
+//! control window receiving left/right tray clicks and single-instance control messages.
+//! Runs a per-profile Unix control socket on macOS and Linux for activation and replacement.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -16,6 +16,9 @@ use tokio::sync::mpsc;
 
 #[path = "tray/native_window.rs"]
 mod native_window;
+#[cfg(unix)]
+#[path = "tray_unix.rs"]
+mod unix_impl;
 #[cfg(windows)]
 #[path = "tray_win32.rs"]
 mod win_impl;
@@ -32,6 +35,7 @@ pub enum TrayCommand {
     RestoreWindow,
     OpenNotifiedChat,
     RequestQuit,
+    RequestReplace,
 }
 
 /// GPUI global wrapper exposing the running `SystemTray` handle to shell views & modals.
@@ -44,8 +48,8 @@ impl Global for TrayController {}
 pub struct SystemTray {
     #[cfg(windows)]
     inner: Arc<WindowsTrayInner>,
-    #[cfg(not(windows))]
-    _marker: Arc<()>,
+    #[cfg(unix)]
+    inner: Arc<unix_impl::UnixControlInner>,
 }
 
 #[cfg(windows)]
@@ -74,11 +78,11 @@ impl SystemTray {
         {
             start_windows_tray(profile_dir, main_hwnd, initial_active_turns, tx)
         }
-        #[cfg(not(windows))]
+        #[cfg(unix)]
         {
-            let _ = (profile_dir, main_hwnd, initial_active_turns, tx);
+            let _ = (main_hwnd, initial_active_turns);
             Self {
-                _marker: Arc::new(()),
+                inner: Arc::new(unix_impl::UnixControlInner::start(profile_dir, tx)),
             }
         }
     }
@@ -106,7 +110,7 @@ impl SystemTray {
 
     /// Removes the tray icon (`NIM_DELETE`) and exits the tray message-pump thread cleanly.
     pub fn shutdown(&self) {
-        #[cfg(windows)]
+        #[cfg(any(windows, unix))]
         {
             self.inner.shutdown_inner();
         }

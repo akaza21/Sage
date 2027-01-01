@@ -35,14 +35,12 @@ use self::worker::{IdleWorker, Worker};
 use super::{BackendEvent, RuntimeEvent};
 
 const ANNOTATION_VOICE_WIRE_PREFIX: &str = "\x1fannotation:";
-#[cfg(windows)]
 const DATABASE_CLOSE_LIMIT: Duration = Duration::from_secs(1);
 
 static QUIT_SETTINGS_FLUSHES: Mutex<Vec<fn(&sage_workbench_store::SettingsStore)>> =
     Mutex::new(Vec::new());
 static ACTIVE_TOAST_RUNTIME: Mutex<Option<Weak<super::RuntimeInner>>> = Mutex::new(None);
 
-#[cfg(windows)]
 pub(crate) fn shutdown_limit() -> Duration {
     sage_acp_core::close_budget() * 2 + DATABASE_CLOSE_LIMIT
 }
