@@ -89,7 +89,7 @@ test("Rust CI runs pure-Rust GPUI fmt, clippy, test, and release jobs", async ()
   );
   assert.match(
     lintBlock,
-    /if: runner\.os == 'Linux'\n\s+run: \|[\s\S]*?node scripts\/rust-module-cycles\.mjs --require-tool/,
+    /if: runner\.os == 'Linux'\n\s+run: \|[\s\S]*?node scripts\/rust-module-cycles\.mjs --require-tool --jobs 2/,
   );
 
   assert.match(testBlock, /if \[ -n "\$TEST_FEATURES" \]/);
@@ -224,6 +224,66 @@ test("pull requests run pure-Rust GPUI CI on Linux + Windows check with zero sta
     "rust",
     "windows-check",
   ]);
+});
+
+test("security runs policy and layering only when the policy job is skipped (schedules and drafts)", async () => {
+  const workflow = await ciWorkflow();
+  const security = jobBlock(workflow, "security");
+  const policy = jobBlock(workflow, "policy");
+
+  assert.doesNotMatch(security, /^ {4}needs:/m);
+  for (const labelEnv of [
+    "SAGE_ALLOW_LOC_INCREASE: ${{ contains(github.event.pull_request.labels.*.name, 'loc-increase') && '1' || '0' }}",
+    "SAGE_ALLOW_BASELINE_INCREASE: ${{ contains(github.event.pull_request.labels.*.name, 'baseline-increase') && '1' || '0' }}",
+  ]) {
+    assert.ok(security.includes(labelEnv), `security missing ${labelEnv}`);
+    assert.ok(policy.includes(labelEnv), `policy missing ${labelEnv}`);
+  }
+
+  assert.match(security, /run: cargo deny check/);
+  assert.match(security, /run: npm audit --omit=dev --audit-level=moderate/);
+  assert.match(security, /run: npm audit --audit-level=critical/);
+
+  const fallbackGuard =
+    /if: >-\n\s+github\.event_name == 'schedule' \|\|\n\s+\(github\.event_name == 'pull_request' && github\.event\.pull_request\.draft\)/u;
+  assert.match(
+    security,
+    new RegExp(`${fallbackGuard.source}\\n\\s+run: npm ci`, "u"),
+  );
+  assert.match(
+    security,
+    new RegExp(
+      `${fallbackGuard.source}\\n\\s+run: npm run check:policy && node scripts\\/cargo-layering-policy\\.mjs`,
+      "u",
+    ),
+  );
+
+  // Evaluate the exact workflow trigger matrix: policy+layering runs once on
+  // every eligible trigger and never duplicates on normal PRs or main.
+  const policyIf = jobIfExpression(policy)?.expression ?? "";
+  assert.equal(
+    policyIf,
+    "github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.policy == 'true'",
+  );
+  for (const [label, eventName, draft, needPolicy, expectedCount] of [
+    ["schedule", "schedule", false, true, 1],
+    ["draft PR", "pull_request", true, true, 1],
+    ["normal code PR", "pull_request", false, true, 1],
+    ["docs-only PR", "pull_request", false, false, 0],
+    ["push to main", "push", false, true, 1],
+  ]) {
+    const securityRunsPolicy =
+      eventName === "schedule" || (eventName === "pull_request" && draft);
+    const policyJobRuns =
+      eventName !== "schedule" &&
+      (eventName !== "pull_request" || !draft) &&
+      needPolicy;
+    assert.equal(
+      Number(securityRunsPolicy) + Number(policyJobRuns),
+      expectedCount,
+      `${label}: policy+layering invocation count`,
+    );
+  }
 });
 
 test("only the Rust lanes pull requests restore save caches on main", async () => {

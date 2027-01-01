@@ -9,15 +9,19 @@ import { changedFiles } from "./touched-crates.mjs";
 
 import {
   CYCLE_SCAN_TARGETS,
+  DEFAULT_SCAN_JOBS,
+  MAX_SCAN_JOBS,
   buildWorkspaceBaseline,
   cargoModulesArgsForCrate,
   collectWorkspaceCycles,
+  collectWorkspaceCyclesAsync,
   compareCycleBaseline,
   compareWorkspaceCycles,
   discoverWorkspaceLibCrates,
   discoverWorkspaceLibCratesWithPaths,
   findTwoWayModuleCycles,
   parseChangedSince,
+  parseScanJobs,
   selectChangedLibCrates,
   unionTargetPairs,
 } from "./rust-module-cycles.mjs";
@@ -623,4 +627,86 @@ test("compareWorkspaceCycles with partial mode checks only scanned crates agains
   });
   assert.equal(stale.failed, true);
   assert.equal(stale.crateResults["sage-gpui"].stale, true);
+});
+
+test("parseScanJobs reads CLI flags and SAGE_CYCLES_JOBS and rejects out-of-range values", () => {
+  assert.equal(parseScanJobs([], {}), DEFAULT_SCAN_JOBS);
+  assert.equal(parseScanJobs(["--jobs", "2"], {}), 2);
+  assert.equal(
+    parseScanJobs(["--jobs=4"], { SAGE_CYCLES_JOBS: "1" }),
+    4,
+  );
+  assert.equal(parseScanJobs([], { SAGE_CYCLES_JOBS: " 2 " }), 2);
+  for (const bad of [
+    ["--jobs"],
+    ["--jobs="],
+    ["--jobs", "0"],
+    ["--jobs", "-1"],
+    ["--jobs", "abc"],
+    ["--jobs", String(MAX_SCAN_JOBS + 1)],
+  ]) {
+    assert.throws(() => parseScanJobs(bad, {}), /--jobs must be an integer/u, bad.join(" "));
+  }
+});
+
+test("collectWorkspaceCyclesAsync bounds concurrency, matches serial output deterministically, and fails closed", async () => {
+  const graphs = targetGraphs();
+  const serial = collectWorkspaceCycles(
+    ["sage-db", "sage-core"],
+    (crateName, target) => graphs[crateName][target],
+  );
+  const delays = {
+    "sage-core@x86_64-unknown-linux-gnu": 30,
+    "sage-db@x86_64-unknown-linux-gnu": 5,
+    "sage-core@x86_64-pc-windows-msvc": 20,
+    "sage-db@x86_64-pc-windows-msvc": 1,
+  };
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const parallel = await collectWorkspaceCyclesAsync(
+    ["sage-db", "sage-core"],
+    async (crateName, target) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((r) => setTimeout(r, delays[`${crateName}@${target}`]));
+      inFlight -= 1;
+      return graphs[crateName][target];
+    },
+    { jobs: 2 },
+  );
+  assert.equal(maxInFlight, 2);
+  assert.deepEqual(Object.keys(parallel), ["sage-core", "sage-db"]);
+  assert.deepEqual(buildWorkspaceBaseline(parallel), buildWorkspaceBaseline(serial));
+
+  let aborted = false;
+  await assert.rejects(
+    () =>
+      collectWorkspaceCyclesAsync(
+        ["sage-core", "sage-db"],
+        async (crateName, target, { signal }) => {
+          if (crateName === "sage-core" && target === "x86_64-unknown-linux-gnu") {
+            throw new Error("worker boom");
+          }
+          await new Promise((resolve) => {
+            signal.addEventListener(
+              "abort",
+              () => {
+                aborted = true;
+                resolve();
+              },
+              { once: true },
+            );
+            setTimeout(resolve, 100);
+          });
+          return graphs[crateName][target];
+        },
+        { jobs: 2 },
+      ),
+    /worker boom/u,
+  );
+  assert.equal(aborted, true);
+  await assert.rejects(
+    () => collectWorkspaceCyclesAsync(["sage-core"], async () => "", { targets: [] }),
+    /no scan targets/u,
+  );
 });

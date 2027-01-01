@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
@@ -7,6 +7,10 @@ import { fileURLToPath } from "node:url";
 import { changedFiles } from "./touched-crates.mjs";
 
 const BASELINE_FILE = "scripts/rust-module-cycles-baseline.json";
+export const DEFAULT_SCAN_JOBS = 2;
+export const MAX_SCAN_JOBS = 8;
+export const MAX_SUBPROCESS_STDOUT_BYTES = 64 * 1024 * 1024;
+export const MAX_SUBPROCESS_STDERR_BYTES = 1 * 1024 * 1024;
 
 const LIB_TARGET_KINDS = new Set([
   "lib",
@@ -132,6 +136,103 @@ export function collectWorkspaceCycles(
       pairsByTarget[target] = findTwoWayModuleCycles(dotFor(crateName, target));
     }
     currentByCrate[crateName] = unionTargetPairs(pairsByTarget);
+  }
+  return currentByCrate;
+}
+
+export function parseScanJobs(argv, env = process.env) {
+  let raw;
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg.startsWith("--jobs=")) {
+      raw = arg.slice("--jobs=".length).trim();
+      break;
+    }
+    if (arg === "--jobs") {
+      const next = argv[i + 1]?.trim();
+      if (!next || next.startsWith("--")) {
+        throw new Error(
+          `--jobs must be an integer between 1 and ${MAX_SCAN_JOBS}`,
+        );
+      }
+      raw = next;
+      break;
+    }
+  }
+  if (raw === undefined) {
+    const fromEnv = env.SAGE_CYCLES_JOBS?.trim();
+    if (!fromEnv) return DEFAULT_SCAN_JOBS;
+    raw = fromEnv;
+  }
+  if (!/^[1-9]\d*$/u.test(raw)) {
+    throw new Error(`--jobs must be an integer between 1 and ${MAX_SCAN_JOBS}`);
+  }
+  const jobs = Number(raw);
+  if (!Number.isInteger(jobs) || jobs < 1 || jobs > MAX_SCAN_JOBS) {
+    throw new Error(`--jobs must be an integer between 1 and ${MAX_SCAN_JOBS}`);
+  }
+  return jobs;
+}
+
+// Scans every crate on every target with a bounded worker pool. Output is
+// deterministically keyed by sorted crate name and canonical pair order, and
+// any failing worker aborts remaining scans and rejects (fail closed).
+export async function collectWorkspaceCyclesAsync(
+  crateNames,
+  dotForAsync,
+  { targets = CYCLE_SCAN_TARGETS, jobs = DEFAULT_SCAN_JOBS } = {},
+) {
+  if (targets.length === 0) {
+    throw new Error("rust-module-cycles: no scan targets configured");
+  }
+  if (!Number.isInteger(jobs) || jobs < 1 || jobs > MAX_SCAN_JOBS) {
+    throw new Error(`--jobs must be an integer between 1 and ${MAX_SCAN_JOBS}`);
+  }
+  const sortedCrates = [...new Set(crateNames)].sort();
+  const tasks = [];
+  for (const target of targets) {
+    for (const crateName of sortedCrates) {
+      tasks.push({ crateName, target });
+    }
+  }
+  const resultsByCrate = new Map(
+    sortedCrates.map((crateName) => [crateName, {}]),
+  );
+  if (tasks.length === 0) return {};
+
+  const controller = new AbortController();
+  let nextIndex = 0;
+  let firstError = null;
+  const workerCount = Math.min(jobs, tasks.length);
+
+  async function worker() {
+    while (!firstError) {
+      const index = nextIndex;
+      if (index >= tasks.length) return;
+      nextIndex += 1;
+      const { crateName, target } = tasks[index];
+      try {
+        const dot = await dotForAsync(crateName, target, {
+          signal: controller.signal,
+        });
+        if (firstError) return;
+        resultsByCrate.get(crateName)[target] = findTwoWayModuleCycles(dot);
+      } catch (error) {
+        if (!firstError) {
+          firstError = error;
+          controller.abort();
+        }
+        return;
+      }
+    }
+  }
+
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  if (firstError) throw firstError;
+
+  const currentByCrate = {};
+  for (const crateName of sortedCrates) {
+    currentByCrate[crateName] = unionTargetPairs(resultsByCrate.get(crateName));
   }
   return currentByCrate;
 }
@@ -364,12 +465,74 @@ function readWorkspaceMetadata(rootDir) {
   return JSON.parse(stdout);
 }
 
-function runCargoModules(rootDir, crateName, target) {
-  return execFileSync("cargo", cargoModulesArgsForCrate(crateName, target), {
-    cwd: rootDir,
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-    stdio: ["ignore", "pipe", "inherit"],
+export function runCargoModulesAsync(
+  rootDir,
+  crateName,
+  target,
+  {
+    signal,
+    maxStdoutBytes = MAX_SUBPROCESS_STDOUT_BYTES,
+    maxStderrBytes = MAX_SUBPROCESS_STDERR_BYTES,
+  } = {},
+) {
+  return new Promise((resolve, reject) => {
+    const child = spawn("cargo", cargoModulesArgsForCrate(crateName, target), {
+      cwd: rootDir,
+      stdio: ["ignore", "pipe", "pipe"],
+      signal,
+    });
+    const stdoutChunks = [];
+    const stderrChunks = [];
+    let stdoutBytes = 0;
+    let stderrBytes = 0;
+    let settled = false;
+    const fail = (error) => {
+      if (settled) return;
+      settled = true;
+      child.kill();
+      reject(error);
+    };
+
+    child.stdout.on("data", (chunk) => {
+      stdoutBytes += chunk.length;
+      if (stdoutBytes > maxStdoutBytes) {
+        fail(
+          new Error(
+            `rust-module-cycles: ${crateName} (${target}) stdout exceeded ${maxStdoutBytes} bytes`,
+          ),
+        );
+        return;
+      }
+      stdoutChunks.push(chunk);
+    });
+
+    child.stderr.on("data", (chunk) => {
+      if (stderrBytes >= maxStderrBytes) return;
+      const keep = chunk.subarray(0, maxStderrBytes - stderrBytes);
+      stderrBytes += keep.length;
+      stderrChunks.push(keep);
+    });
+
+    child.on("error", (error) => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    });
+
+    child.on("close", (code, exitSignal) => {
+      if (settled) return;
+      settled = true;
+      if (code !== 0) {
+        const detail = Buffer.concat(stderrChunks).toString("utf8").trim();
+        reject(
+          new Error(
+            `rust-module-cycles: cargo modules failed for ${crateName} (${target}, exit ${code ?? exitSignal})${detail ? `\n${detail}` : ""}`,
+          ),
+        );
+        return;
+      }
+      resolve(Buffer.concat(stdoutChunks).toString("utf8"));
+    });
   });
 }
 
@@ -390,7 +553,15 @@ async function readBaseline(rootDir) {
 async function main(argv) {
   const rootDir = process.cwd();
   const args = new Set(argv);
-  const changedSince = parseChangedSince(argv);
+  let changedSince;
+  let jobs;
+  try {
+    changedSince = parseChangedSince(argv);
+    jobs = parseScanJobs(argv);
+  } catch (error) {
+    console.error(`rust-module-cycles: ${error.message}`);
+    return 1;
+  }
   if (
     args.has("--require-tool") &&
     !changedSince &&
@@ -470,10 +641,18 @@ async function main(argv) {
     }
   }
 
-  const currentByCrate = collectWorkspaceCycles(
-    scanCrates,
-    (crateName, target) => runCargoModules(rootDir, crateName, target),
-  );
+  let currentByCrate;
+  try {
+    currentByCrate = await collectWorkspaceCyclesAsync(
+      scanCrates,
+      (crateName, target, options) =>
+        runCargoModulesAsync(rootDir, crateName, target, options),
+      { jobs },
+    );
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    return 1;
+  }
 
   if (args.has("--update")) {
     const baseline = buildWorkspaceBaseline(currentByCrate);
