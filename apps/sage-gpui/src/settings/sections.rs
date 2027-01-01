@@ -263,7 +263,7 @@ pub(super) fn render_appearance(
         interface_rows.push(switch_row(
             "ui-keep-in-tray",
             "Keep running in system tray",
-            "Hide to the system tray when closing the window so active agents finish in the background.",
+            "Hide idle windows to the system tray on close instead of quitting. Windows with active agents always stay in the tray until their turns finish.",
             keep_in_tray,
             palette,
             cx.listener(move |this, _, _, cx| {
@@ -397,6 +397,7 @@ pub(super) fn render_appearance(
         device_rows,
         palette,
     ))
+    .child(super::updates_view::render_updates_card(view, palette, cx))
     .child(rows_section(
         "Thread Details",
         "Choose what Threads, Recents, and Peek show about each thread.",

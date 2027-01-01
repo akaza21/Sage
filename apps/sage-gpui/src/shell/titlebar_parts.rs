@@ -13,10 +13,10 @@ use sage_domain::chat::{WorkbenchWindowMode, display_chat_title};
 use super::chat_search_text::first_line;
 use super::close_guard;
 use crate::shell::{
-    NavigateBack, NavigateForward, SwitchToAgentMode, SwitchToEditorMode, SwitchToSurface,
-    ToggleSidebar, with_keys,
+    NavigateBack, NavigateForward, OpenSettings, SwitchToAgentMode, SwitchToEditorMode,
+    SwitchToSurface, ToggleSidebar, with_keys,
 };
-use crate::state::WorkbenchState;
+use crate::state::{SurfacePage, WorkbenchState};
 use crate::theme::{SagePalette, ui_px};
 use crate::ui::{Labeled as _, picks};
 
@@ -53,6 +53,34 @@ pub(super) fn bar_button(
         .rounded(px(7.0))
         .labeled(label)
         .child(icon.text_color(color))
+}
+
+pub(super) fn settings_button(
+    state: &Entity<WorkbenchState>,
+    snap: &WorkbenchState,
+    palette: SagePalette,
+    cx: &App,
+) -> impl IntoElement {
+    let in_settings = snap.window_mode == WorkbenchWindowMode::Surface
+        && snap.surface_page == SurfacePage::Settings;
+    let label = if snap.window_mode == WorkbenchWindowMode::Editor {
+        SharedString::from("Sage Settings")
+    } else {
+        with_keys("Settings", &OpenSettings, cx)
+    };
+    let color = if in_settings {
+        palette.text_primary
+    } else {
+        palette.text_secondary
+    };
+    bar_button(
+        "titlebar-settings",
+        Icon::new(IconName::Settings).size(px(15.0)),
+        label,
+        color,
+    )
+    .when(in_settings, |btn| btn.bg(palette.row_hover))
+    .on_click(picks(state, |s, _, cx| s.open_settings_page(cx)))
 }
 
 pub(super) fn panel_button(

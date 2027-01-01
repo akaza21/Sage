@@ -645,8 +645,11 @@ fn a_mark_for_every_message_you_sent_leads_to_it(cx: &mut TestAppContext) {
     while vcx.debug_bounds("message-card-primary").is_none() {
         presses += 1;
         assert!(presses < 60, "Tab reaches the marks");
+        let before = vcx.update(|window, cx| window.focused(cx));
         vcx.simulate_keystrokes("tab");
-        vcx.update(|window, cx| window.focus_next(cx));
+        if vcx.update(|window, cx| window.focused(cx)) == before {
+            vcx.update(|window, cx| window.focus_next(cx));
+        }
         settle(vcx);
     }
     vcx.simulate_keystrokes("home down enter");

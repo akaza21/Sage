@@ -6,12 +6,17 @@ use gpui::{
 };
 use sage_gpui::logging::{append_panic_log, redact_panic_payload};
 use sage_gpui::platform::{LaunchWindowAction, decide_launch_window_action};
-use sage_gpui::runtime::BackendRuntime;
+use sage_gpui::runtime::{BackendRuntime, shutdown_limit};
 use sage_gpui::shell::WorkbenchView;
-use sage_gpui::shell::close_guard::{CloseAction, decide_window_close_for_platform};
+use sage_gpui::shell::close_guard::{
+    CloseAction, confirm_quit_text_with_terminals, decide_window_close_for_platform,
+    shutdown_watchdog_limit,
+};
 use sage_gpui::shell::single_instance::{
-    SingleInstanceStatus, profile_instance_hash, should_bypass_single_instance,
-    try_acquire_profile_lock,
+    INSTANCE_META_FILE, InstanceConflictAction, REPLACE_RUNNING_ARG, RunningInstanceInfo,
+    SingleInstanceStatus, decide_instance_conflict, has_replace_running_arg, profile_instance_hash,
+    replace_handoff_limit, should_bypass_single_instance, try_acquire_profile_lock,
+    try_acquire_profile_lock_with_handoff,
 };
 use sage_gpui::shell::window_placement::{
     placement_from_window_bounds, resolve_startup_window_placement,
@@ -52,6 +57,24 @@ fn closing_never_loses_running_agents_or_unsaved_files() {
             "running={running} unsaved={unsaved} tray_pref={keep_in_tray} quit={explicit_quit} tray={has_system_tray}"
         );
     }
+    let (t1, d1) = confirm_quit_text_with_terminals(
+        0,
+        1,
+        false,
+        &sage_gpui::state::UnsavedFiles::default(),
+        true,
+    );
+    assert_eq!(t1, "1 terminal is still open");
+    assert!(d1.contains("terminal processes") && d1.contains("system tray"));
+    let (t2, d2) = confirm_quit_text_with_terminals(
+        1,
+        2,
+        false,
+        &sage_gpui::state::UnsavedFiles::default(),
+        false,
+    );
+    assert_eq!(t2, "1 agent is still working");
+    assert!(d2.contains("2 terminals are still open") && !d2.contains("system tray"));
 }
 
 #[test]
@@ -86,15 +109,177 @@ fn helpers_start_beside_the_one_window_of_a_profile() {
 }
 
 #[test]
-fn keep_in_tray_is_on_until_you_turn_it_off() {
+fn keep_in_tray_is_off_until_you_turn_it_on() {
     let dir = TestTempDir::new("sage-tray-pref");
     let rt = BackendRuntime::open_in(dir.join("profile")).expect("open runtime");
-    assert!(rt.keep_in_tray(), "keep_in_tray must default to true");
-    assert!(!rt.set_keep_in_tray(false).expect("persist false"));
+    assert!(!rt.keep_in_tray(), "keep_in_tray must default to false");
+    assert!(!rt.settings().startup_snapshot().expect("snapshot").3[1]);
+    assert!(rt.set_keep_in_tray(true).expect("persist true"));
     drop(rt);
 
     let reopened = BackendRuntime::open_in(dir.join("profile")).expect("reopen runtime");
-    assert!(!reopened.keep_in_tray(), "keep_in_tray=false must persist");
+    assert!(reopened.keep_in_tray(), "keep_in_tray=true must persist");
+    assert!(!reopened.set_keep_in_tray(false).expect("persist false"));
+    drop(reopened);
+
+    let again = BackendRuntime::open_in(dir.join("profile")).expect("reopen runtime again");
+    assert!(!again.keep_in_tray(), "keep_in_tray=false must persist");
+}
+
+#[test]
+fn instance_conflict_replaces_only_different_binaries_or_explicit_flag() {
+    use InstanceConflictAction::{ActivateExisting, ReplaceExisting};
+
+    let info = |pid, exe_path: &str, exe_len, exe_modified_ms, version: &str| RunningInstanceInfo {
+        pid,
+        exe_path: exe_path.to_owned(),
+        exe_len,
+        exe_modified_ms,
+        version: version.to_owned(),
+    };
+    let path = if cfg!(windows) {
+        r"C:\Sage\sage-gpui.exe"
+    } else {
+        "/usr/local/bin/sage-gpui"
+    };
+    let same_path = if cfg!(windows) {
+        r"c:\sage\SAGE-GPUI.EXE"
+    } else {
+        path
+    };
+    let base = info(100, path, 10_000, 1_700_000_000_000, "0.1.0");
+    let same_other_pid = info(200, same_path, 10_000, 1_700_000_000_000, "0.1.0");
+    let diff_path = info(
+        200,
+        "/opt/sage-new/sage-gpui",
+        10_000,
+        1_700_000_000_000,
+        "0.1.0",
+    );
+    let diff_len = info(200, path, 10_001, 1_700_000_000_000, "0.1.0");
+    let diff_mtime = info(200, path, 10_000, 1_700_000_000_001, "0.1.0");
+    let diff_ver = info(200, path, 10_000, 1_700_000_000_000, "0.2.0");
+
+    for (running, launching, replace_flag, expected) in [
+        (Some(&base), Some(&same_other_pid), false, ActivateExisting),
+        (Some(&base), Some(&same_other_pid), true, ReplaceExisting),
+        (Some(&base), Some(&diff_path), false, ReplaceExisting),
+        (Some(&base), Some(&diff_len), false, ReplaceExisting),
+        (Some(&base), Some(&diff_mtime), false, ReplaceExisting),
+        (Some(&base), Some(&diff_ver), false, ReplaceExisting),
+        (None, Some(&base), false, ActivateExisting),
+        (Some(&base), None, false, ActivateExisting),
+        (None, None, true, ReplaceExisting),
+    ] {
+        assert_eq!(
+            decide_instance_conflict(running, launching, replace_flag),
+            expected
+        );
+    }
+    assert!(!has_replace_running_arg(["--open", "D:/repo"]));
+    assert!(has_replace_running_arg(["--open", REPLACE_RUNNING_ARG]));
+    assert!(shutdown_watchdog_limit() > shutdown_limit());
+    assert!(replace_handoff_limit() > shutdown_watchdog_limit());
+}
+
+#[test]
+fn replace_handoff_signals_existing_instance_and_acquires_after_exit() {
+    use sage_gpui::shell::tray::{SystemTray, TrayCommand};
+
+    #[cfg(unix)]
+    let dir = TestTempDir::new_in(Path::new("/tmp"), "sr");
+    #[cfg(not(unix))]
+    let dir = TestTempDir::new("sage-replace");
+
+    let mk = |exe: &str, len, mtime| RunningInstanceInfo {
+        pid: std::process::id(),
+        exe_path: exe.to_owned(),
+        exe_len: len,
+        exe_modified_ms: mtime,
+        version: "0.1.0".to_owned(),
+    };
+    let old_info = mk("old-sage", 100, 1_000);
+    let new_info = mk("new-sage", 200, 2_000);
+    let SingleInstanceStatus::Acquired(first_guard) =
+        try_acquire_profile_lock_with_handoff(&dir, Some(old_info), false)
+    else {
+        panic!("first instance must acquire lock");
+    };
+    let (tx, mut commands) = tokio::sync::mpsc::channel(4);
+    let tray = SystemTray::start(&dir, 0, 0, first_guard.owns_lock(), tx);
+    #[cfg(unix)]
+    let secondary_tray = {
+        let (stx, _srx) = tokio::sync::mpsc::channel(1);
+        SystemTray::start(&dir, 0, 0, false, stx)
+    };
+
+    let handoff_dir = dir.path().to_path_buf();
+    let expected_new = new_info.clone();
+    let waiter = std::thread::spawn(move || {
+        try_acquire_profile_lock_with_handoff(&handoff_dir, Some(new_info), false)
+    });
+    assert_eq!(commands.blocking_recv(), Some(TrayCommand::RequestReplace));
+    #[cfg(unix)]
+    {
+        let sock = dir.join("sage-instance.sock");
+        assert!(
+            sock.exists(),
+            "unix control socket must exist while tray is live"
+        );
+        secondary_tray.shutdown();
+        assert!(
+            sock.exists(),
+            "secondary non-owning tray must not unlink active control socket"
+        );
+    }
+    let shutdown_started = std::time::Instant::now();
+    tray.shutdown();
+    assert!(shutdown_started.elapsed() < std::time::Duration::from_secs(2));
+    #[cfg(unix)]
+    assert!(
+        !dir.join("sage-instance.sock").exists(),
+        "owning tray shutdown must wake blocking accept and unlink its socket"
+    );
+    drop(first_guard);
+
+    let SingleInstanceStatus::Acquired(second_guard) = waiter.join().expect("handoff thread")
+    else {
+        panic!("replacement instance must acquire lock after existing exits");
+    };
+    let meta_raw = std::fs::read_to_string(dir.join(INSTANCE_META_FILE)).expect("read meta");
+    assert_eq!(
+        serde_json::from_str::<RunningInstanceInfo>(&meta_raw).unwrap(),
+        expected_new
+    );
+    drop(second_guard);
+    assert!(!dir.join(INSTANCE_META_FILE).exists());
+
+    #[cfg(unix)]
+    {
+        let SingleInstanceStatus::Acquired(_hold) =
+            try_acquire_profile_lock_with_handoff(&dir, None, false)
+        else {
+            panic!("reacquire lock for stale-pid check");
+        };
+        let dead = RunningInstanceInfo {
+            pid: 999_999_999,
+            exe_path: "dead-sage".to_owned(),
+            exe_len: 1,
+            exe_modified_ms: 1,
+            version: "0.0.0".to_owned(),
+        };
+        std::fs::write(
+            dir.join(INSTANCE_META_FILE),
+            serde_json::to_vec(&dead).unwrap(),
+        )
+        .unwrap();
+        let started = std::time::Instant::now();
+        assert!(matches!(
+            try_acquire_profile_lock_with_handoff(&dir, Some(expected_new), false),
+            SingleInstanceStatus::ActivatedExisting
+        ));
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    }
 }
 
 #[cfg(all(windows, target_env = "msvc"))]
@@ -127,7 +312,7 @@ fn one_window_holds_a_profile_and_its_crash_log_hides_secrets() {
     {
         use sage_gpui::shell::tray::{SystemTray, TrayCommand};
         let (tx, mut commands) = tokio::sync::mpsc::channel(1);
-        let tray = SystemTray::start(&dir, 0, 0, tx);
+        let tray = SystemTray::start(&dir, 0, 0, g.owns_lock(), tx);
         assert!(matches!(
             try_acquire_profile_lock(&dir),
             S::ActivatedExisting

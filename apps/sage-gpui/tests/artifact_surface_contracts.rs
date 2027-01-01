@@ -3,7 +3,7 @@ mod chat_turns;
 mod project_with_chat;
 
 use std::fs;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use artifact_pane::*;
 use chat_turns::{loaded, turn};
@@ -46,6 +46,7 @@ use sage_test_support::TestTempDir;
 
 const CHAT: SelectionScope = SelectionScope::ChatPane(ChatScopeSlot::Primary);
 const ARTIFACT: SelectionScope = SelectionScope::ArtifactPane;
+static HTML_SERVER_TESTS: Mutex<()> = Mutex::new(());
 
 struct ChatBesideArtifact;
 
@@ -363,6 +364,9 @@ fn every_artifact_of_a_long_chat_can_be_found_and_opened(cx: &mut TestAppContext
 
 #[gpui::test]
 fn a_file_picked_in_overview_opens_while_the_list_is_shown(cx: &mut TestAppContext) {
+    let _guard = HTML_SERVER_TESTS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     let saved = ProjectWithChat::new();
     fs::write(saved.folder.join("repo/page.html"), "<p>Page</p>").unwrap();
     let page = empty_page(&saved);
@@ -380,6 +384,8 @@ fn a_file_picked_in_overview_opens_while_the_list_is_shown(cx: &mut TestAppConte
         assert_eq!(state.window_mode, WorkbenchWindowMode::Editor);
         assert!(state.editor_origin.is_some());
     });
+    assert_eq!(EphemeralHtmlServer::live_count(), 0);
+    wait_until_chromium_is_gone(vcx);
 }
 
 #[test]
@@ -538,6 +544,9 @@ fn the_catalog_lists_documents_once_in_order_and_no_source_code() {
 
 #[gpui::test]
 fn an_html_page_runs_only_while_it_is_in_view(cx: &mut TestAppContext) {
+    let _guard = HTML_SERVER_TESTS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     let saved = ProjectWithChat::new();
     for id in ["html-a", "html-b"] {
         save_artifact(&saved, id, ArtifactKind::Html, "<html><p>Page</p></html>");
