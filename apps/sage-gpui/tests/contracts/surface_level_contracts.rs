@@ -1768,6 +1768,8 @@ fn titlebar_places_mode_pill_left_settings_right_and_search_remembers_five_queri
         s.show_overlay(ActiveOverlay::ChatSearch, cx);
     });
     bench.settle();
+    bench.vcx.executor().advance_clock(Duration::from_secs(1));
+    bench.settle();
     assert!(bench.shows("quick-open-recent-searches"));
     assert!(bench.shows("quick-open-recent-search-0"));
     assert!(bench.shows("quick-open-recent-search-4"));
@@ -1796,6 +1798,7 @@ fn titlebar_places_mode_pill_left_settings_right_and_search_remembers_five_queri
     assert_eq!(saved, expected);
 
     bench.click("quick-open-recent-search-0");
+    assert_eq!(bench.read(|s| s.overlay), Some(ActiveOverlay::ChatSearch));
     assert!(!bench.shows("quick-open-recent-searches"));
 
     bench.state.update(bench.vcx, |s, cx| {
@@ -1807,6 +1810,9 @@ fn titlebar_places_mode_pill_left_settings_right_and_search_remembers_five_queri
         s.show_overlay(ActiveOverlay::ChatSearch, cx);
     });
     bench.settle();
+    bench.vcx.executor().advance_clock(Duration::from_secs(1));
+    bench.settle();
     bench.click("quick-open-recent-searches-clear");
+    assert_eq!(bench.read(|s| s.overlay), Some(ActiveOverlay::ChatSearch));
     assert!(!bench.shows("quick-open-recent-searches"));
 }
