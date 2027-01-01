@@ -6,8 +6,9 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use flate2::read::{DeflateDecoder, GzDecoder};
+use sha2::{Digest as _, Sha256};
 
-use super::UpdateError;
+use super::{UpdateError, hex_lower};
 
 pub(crate) const MAX_UPDATE_BYTES: u64 = 256 * 1024 * 1024;
 const COPY_BUF_BYTES: usize = 64 * 1024;
@@ -87,23 +88,21 @@ pub(crate) fn copy_bounded(
     Ok(())
 }
 
-fn extract_tar_gz(
+fn visit_tar_gz(
     archive_path: &Path,
-    dest_dir: &Path,
     binary_name: &str,
     cancel: &AtomicBool,
+    mut on_entry: impl FnMut(&str, u64, &mut dyn io::Read) -> Result<bool, UpdateError>,
 ) -> Result<(), UpdateError> {
     let mut decoder = GzDecoder::new(File::open(archive_path)?);
     let mut header = [0u8; 512];
     let mut long_name: Option<String> = None;
-    let mut extracted_main = false;
-
     loop {
         if cancel.load(Ordering::Acquire) {
             return Err(UpdateError::Cancelled);
         }
         if !read_exact_or_eof(&mut decoder, &mut header)? || header.iter().all(|&b| b == 0) {
-            break;
+            return Ok(());
         }
         let typeflag = header[156];
         let size = parse_tar_size(&header[124..136])?;
@@ -119,27 +118,41 @@ fn extract_tar_gz(
             );
             continue;
         }
-        let is_regular = matches!(typeflag, 0 | b'0');
-        if is_regular && let Some(file_name) = is_safe_staged_filename(&name, binary_name) {
+        if matches!(typeflag, 0 | b'0')
+            && let Some(file_name) = is_safe_staged_filename(&name, binary_name)
+        {
             if size > MAX_UPDATE_BYTES {
                 return Err(UpdateError::InvalidArchive(
-                    "tar entry exceeded 256 MiB cap".to_owned(),
+                    "tar entry exceeded 256 MiB cap".into(),
                 ));
             }
-            copy_bounded(
-                (&mut decoder).take(size),
-                &dest_dir.join(&file_name),
-                cancel,
-            )?;
-            skip_tar_padding(&mut decoder, size)?;
-            if file_name == binary_name {
-                extracted_main = true;
+            let mut limited = (&mut decoder).take(size);
+            let done = on_entry(&file_name, size, &mut limited)?;
+            if done {
+                return Ok(());
             }
+            skip_tar_padding(&mut decoder, size)?;
             continue;
         }
         discard_exact(&mut decoder, size, cancel)?;
         skip_tar_padding(&mut decoder, size)?;
     }
+}
+
+fn extract_tar_gz(
+    archive_path: &Path,
+    dest_dir: &Path,
+    binary_name: &str,
+    cancel: &AtomicBool,
+) -> Result<(), UpdateError> {
+    let mut extracted_main = false;
+    visit_tar_gz(archive_path, binary_name, cancel, |file_name, _, reader| {
+        copy_bounded(reader, &dest_dir.join(file_name), cancel)?;
+        if file_name == binary_name {
+            extracted_main = true;
+        }
+        Ok(false)
+    })?;
     if !extracted_main {
         return Err(UpdateError::InvalidArchive(format!(
             "binary '{binary_name}' not found in tar.gz"
@@ -148,30 +161,112 @@ fn extract_tar_gz(
     Ok(())
 }
 
-fn extract_zip(
+pub fn sha256_of_binary_in_archive(
     archive_path: &Path,
-    dest_dir: &Path,
+    binary_name: &str,
+    is_zip: bool,
+    cancel: &AtomicBool,
+) -> Result<Option<String>, UpdateError> {
+    if is_zip {
+        hash_zip_entry(archive_path, binary_name, cancel)
+    } else {
+        hash_tar_gz_entry(archive_path, binary_name, cancel)
+    }
+}
+
+fn hash_bounded(mut reader: impl io::Read, cancel: &AtomicBool) -> Result<String, UpdateError> {
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; COPY_BUF_BYTES];
+    let mut total = 0u64;
+    loop {
+        if cancel.load(Ordering::Acquire) {
+            return Err(UpdateError::Cancelled);
+        }
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        total = total.saturating_add(n as u64);
+        if total > MAX_UPDATE_BYTES {
+            return Err(UpdateError::InvalidArchive(
+                "entry exceeded 256 MiB cap".into(),
+            ));
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hex_lower(&hasher.finalize()))
+}
+
+fn hash_tar_gz_entry(
+    archive_path: &Path,
     binary_name: &str,
     cancel: &AtomicBool,
-) -> Result<(), UpdateError> {
+) -> Result<Option<String>, UpdateError> {
+    let mut found = None;
+    visit_tar_gz(
+        archive_path,
+        binary_name,
+        cancel,
+        |file_name, size, reader| {
+            if file_name == binary_name {
+                found = Some(hash_bounded(reader, cancel)?);
+                Ok(true)
+            } else {
+                discard_exact(reader, size, cancel)?;
+                Ok(false)
+            }
+        },
+    )?;
+    Ok(found)
+}
+
+fn hash_zip_entry(
+    archive_path: &Path,
+    binary_name: &str,
+    cancel: &AtomicBool,
+) -> Result<Option<String>, UpdateError> {
     let mut file = File::open(archive_path)?;
+    for (name, method, comp_size, local_offset) in scan_zip_targets(&mut file, binary_name, cancel)?
+    {
+        if name != binary_name {
+            continue;
+        }
+        seek_zip_entry_data(&mut file, local_offset)?;
+        let limited = (&mut file).take(comp_size);
+        let digest = match method {
+            0 => hash_bounded(limited, cancel)?,
+            8 => hash_bounded(DeflateDecoder::new(limited), cancel)?,
+            other => {
+                return Err(UpdateError::InvalidArchive(format!(
+                    "unsupported zip method {other}"
+                )));
+            }
+        };
+        return Ok(Some(digest));
+    }
+    Ok(None)
+}
+
+fn scan_zip_targets(
+    file: &mut File,
+    binary_name: &str,
+    cancel: &AtomicBool,
+) -> Result<Vec<(String, u16, u64, u64)>, UpdateError> {
     let len = file.metadata()?.len();
     let tail_len = len.min(66 * 1024) as usize;
     file.seek(SeekFrom::End(-(tail_len as i64)))?;
     let mut tail = vec![0u8; tail_len];
     file.read_exact(&mut tail)?;
-
     let eocd_pos = tail
         .windows(4)
         .rposition(|w| w == b"PK\x05\x06")
-        .ok_or_else(|| UpdateError::InvalidArchive("missing zip EOCD record".to_owned()))?;
+        .ok_or_else(|| UpdateError::InvalidArchive("missing zip EOCD record".into()))?;
     if eocd_pos + 22 > tail.len() {
-        return Err(UpdateError::InvalidArchive("truncated zip EOCD".to_owned()));
+        return Err(UpdateError::InvalidArchive("truncated zip EOCD".into()));
     }
     let eocd = &tail[eocd_pos..];
     let entry_count = u16::from_le_bytes([eocd[10], eocd[11]]) as usize;
     let cd_offset = u32::from_le_bytes([eocd[16], eocd[17], eocd[18], eocd[19]]) as u64;
-
     let mut targets = Vec::new();
     file.seek(SeekFrom::Start(cd_offset))?;
     for _ in 0..entry_count {
@@ -199,26 +294,41 @@ fn extract_zip(
         if let Some(file_name) = is_safe_staged_filename(&name, binary_name) {
             if uncomp_size > MAX_UPDATE_BYTES {
                 return Err(UpdateError::InvalidArchive(
-                    "zip entry exceeded 256 MiB cap".to_owned(),
+                    "zip entry exceeded 256 MiB cap".into(),
                 ));
             }
             targets.push((file_name, method, comp_size, local_offset));
         }
     }
+    Ok(targets)
+}
 
+fn seek_zip_entry_data(file: &mut File, local_offset: u64) -> Result<(), UpdateError> {
+    file.seek(SeekFrom::Start(local_offset))?;
+    let mut lh = [0u8; 30];
+    file.read_exact(&mut lh)?;
+    if &lh[0..4] != b"PK\x03\x04" {
+        return Err(UpdateError::InvalidArchive(
+            "invalid zip local header".into(),
+        ));
+    }
+    let lh_name_len = u16::from_le_bytes([lh[26], lh[27]]) as i64;
+    let lh_extra_len = u16::from_le_bytes([lh[28], lh[29]]) as i64;
+    file.seek(SeekFrom::Current(lh_name_len + lh_extra_len))?;
+    Ok(())
+}
+
+fn extract_zip(
+    archive_path: &Path,
+    dest_dir: &Path,
+    binary_name: &str,
+    cancel: &AtomicBool,
+) -> Result<(), UpdateError> {
+    let mut file = File::open(archive_path)?;
+    let targets = scan_zip_targets(&mut file, binary_name, cancel)?;
     let mut extracted_main = false;
     for (file_name, method, comp_size, local_offset) in targets {
-        file.seek(SeekFrom::Start(local_offset))?;
-        let mut lh = [0u8; 30];
-        file.read_exact(&mut lh)?;
-        if &lh[0..4] != b"PK\x03\x04" {
-            return Err(UpdateError::InvalidArchive(
-                "invalid zip local header".into(),
-            ));
-        }
-        let lh_name_len = u16::from_le_bytes([lh[26], lh[27]]) as i64;
-        let lh_extra_len = u16::from_le_bytes([lh[28], lh[29]]) as i64;
-        file.seek(SeekFrom::Current(lh_name_len + lh_extra_len))?;
+        seek_zip_entry_data(&mut file, local_offset)?;
         let limited = (&mut file).take(comp_size);
         let out_path = dest_dir.join(&file_name);
         match method {

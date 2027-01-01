@@ -1,7 +1,8 @@
 //! Calm Linear `App Updates` card rendered inside Settings -> Appearance.
 
 use gpui::{
-    AnyElement, Context, Div, Hsla, IntoElement as _, ParentElement as _, Styled as _, div, px,
+    AnyElement, Context, Hsla, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    Styled as _, div, px,
 };
 use gpui_component::input::Input;
 use gpui_component::{IconName, h_flex, v_flex};
@@ -24,7 +25,7 @@ fn state_view(
             "settings-updates-check",
             label,
             IconName::Search,
-            cx.listener(|t, _, _, cx| t.check_for_app_updates(cx)),
+            cx.listener(|t: &mut SettingsView, _, _, cx| t.check_for_app_updates(cx)),
         )
     };
     let cancel = |cx: &mut Context<SettingsView>| {
@@ -32,7 +33,7 @@ fn state_view(
             "settings-updates-cancel",
             "Cancel",
             IconName::Close,
-            cx.listener(|t, _, _, cx| t.cancel_app_update(cx)),
+            cx.listener(|t: &mut SettingsView, _, _, cx| t.cancel_app_update(cx)),
         )
     };
     match state {
@@ -55,6 +56,15 @@ fn state_view(
             "Up to date",
             p.success,
             None,
+            vec![check("Check again", cx)],
+        ),
+        UpdateState::NoPublishedRelease => (
+            "No releases yet",
+            p.text_muted,
+            Some((
+                "No GitHub releases are published yet. You can point Local Update Folder below at a local build.".to_owned(),
+                p.text_secondary,
+            )),
             vec![check("Check again", cx)],
         ),
         UpdateState::Available(offer) => {
@@ -131,7 +141,7 @@ pub(super) fn render_updates_card(
     view: &SettingsView,
     palette: SagePalette,
     cx: &mut Context<SettingsView>,
-) -> Div {
+) -> AnyElement {
     let version = env!("CARGO_PKG_VERSION");
     let (badge, badge_color, detail_banner, actions) = state_view(&view.updates.state, palette, cx);
     let version_row = card_row().child(split_row(
@@ -147,11 +157,11 @@ pub(super) fn render_updates_card(
                             .text_color(palette.text_primary)
                             .child(format!("Sage v{version}")),
                     )
-                    .child(status_badge(badge, badge_color, palette)),
+                    .child(status_badge(badge, badge_color.opacity(0.14), badge_color)),
             )
             .child(muted_text(
                 px(12.0),
-                "Checks signed GitHub release checksums or a local staged folder.",
+                "Verifies SHA-256 checksums for GitHub releases or a local build folder.",
                 palette,
             )),
         buttons(actions),
@@ -218,6 +228,7 @@ pub(super) fn render_updates_card(
         palette,
     )
     .id("settings-updates-card")
+    .into_any_element()
 }
 
 fn format_download_progress(label: &str, downloaded: u64, total: Option<u64>) -> String {

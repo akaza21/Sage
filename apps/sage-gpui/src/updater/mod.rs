@@ -4,6 +4,8 @@
 pub mod apply;
 pub mod archive;
 pub mod feed;
+mod local_feed;
+mod scripts;
 pub mod staging;
 
 use std::fmt;
@@ -36,18 +38,26 @@ pub enum PlatformAsset {
 }
 
 impl PlatformAsset {
-    pub const fn current() -> Self {
-        #[cfg(target_os = "windows")]
+    pub const fn current() -> Option<Self> {
+        #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
         {
-            Self::WindowsX64Zip
+            Some(Self::WindowsX64Zip)
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         {
-            Self::MacOsTarGz
+            Some(Self::MacOsTarGz)
         }
-        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
         {
-            Self::LinuxX64TarGz
+            Some(Self::LinuxX64TarGz)
+        }
+        #[cfg(not(any(
+            all(target_os = "windows", target_arch = "x86_64"),
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(target_os = "linux", target_arch = "x86_64"),
+        )))]
+        {
+            None
         }
     }
 
@@ -136,12 +146,20 @@ pub struct InstallReceipt {
     pub started_at_ms: u64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateCheckOutcome {
+    UpToDate,
+    NoPublishedRelease,
+    Available(ReleaseOffer),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum UpdateState {
     #[default]
     Idle,
     Checking,
     UpToDate,
+    NoPublishedRelease,
     Available(ReleaseOffer),
     Downloading {
         label: String,

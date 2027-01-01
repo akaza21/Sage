@@ -175,6 +175,9 @@ impl OverlayHost {
             .bg(palette.dialog_shade())
             .when(overlay != ActiveOverlay::Onboarding, |backdrop| {
                 backdrop.on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                    if overlay == ActiveOverlay::ConfirmQuit {
+                        super::close_guard::clear_pending_update_apply(cx);
+                    }
                     backdrop_state.update(cx, |s, cx| s.close_overlay(cx));
                 })
             })

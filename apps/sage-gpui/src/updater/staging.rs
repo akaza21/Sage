@@ -3,7 +3,7 @@
 use std::fs::{self, File};
 use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use sha2::{Digest as _, Sha256};
@@ -12,13 +12,14 @@ use super::archive::{MAX_UPDATE_BYTES, copy_bounded, extract_archive};
 use super::feed::open_validated_stream;
 use super::{
     CurrentBuild, INSTALL_RECEIPT_FILE, InstallReceipt, OfferLocation, PlatformAsset, ReleaseOffer,
-    StagedUpdate, UpdateError, UpdateStartupNotice, hex_lower, sha256_file, short_hash,
-    write_file_atomic,
+    StagedUpdate, UpdateError, UpdateStartupNotice, hex_lower, now_epoch_ms, sha256_file,
+    short_hash, write_file_atomic,
 };
 
 const MAX_RECEIPT_BYTES: u64 = 16 * 1024;
 const COPY_BUF_BYTES: usize = 64 * 1024;
 const DOWNLOAD_OVERALL_TIMEOUT: Duration = Duration::from_secs(1800);
+static STAGE_ATTEMPT_SEQ: AtomicU64 = AtomicU64::new(0);
 
 pub fn stage_update(
     profile_dir: &Path,
@@ -33,13 +34,18 @@ pub fn stage_update(
     ensure_plain_dir(&updates_root)?;
     ensure_plain_dir(&staged_root)?;
 
-    let staged_dir = staged_root.join(short_hash(&offer.expected_sha256));
+    let attempt = STAGE_ATTEMPT_SEQ.fetch_add(1, Ordering::Relaxed);
+    let staged_dir = staged_root.join(format!(
+        "{}-{}-{}-{attempt}",
+        short_hash(&offer.expected_sha256),
+        std::process::id(),
+        now_epoch_ms()
+    ));
     if fs::symlink_metadata(&staged_dir).is_ok_and(|m| m.file_type().is_symlink()) {
         return Err(UpdateError::Io(
             "refusing symlinked staging directory".into(),
         ));
     }
-    let _ = fs::remove_dir_all(&staged_dir);
     fs::create_dir_all(&staged_dir)?;
 
     let res = stage_into_dir(
@@ -282,17 +288,29 @@ pub fn read_install_receipt(profile_dir: &Path) -> Option<InstallReceipt> {
     serde_json::from_str(&raw).ok()
 }
 
+pub fn prune_stale_staged_dirs(profile_dir: &Path) {
+    let staged_root = profile_dir.join("updates").join("staged");
+    if fs::symlink_metadata(&staged_root).is_ok_and(|m| m.file_type().is_symlink()) {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(&staged_root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if fs::symlink_metadata(&path).is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir()) {
+            let _ = fs::remove_dir_all(&path);
+        }
+    }
+}
+
 pub fn reconcile_startup_install_receipt(
     profile_dir: &Path,
     current: &CurrentBuild,
 ) -> Option<UpdateStartupNotice> {
     let receipt = read_install_receipt(profile_dir)?;
     let _ = fs::remove_file(profile_dir.join(INSTALL_RECEIPT_FILE));
-    let staged_root = profile_dir.join("updates").join("staged");
-    let staged_dir = PathBuf::from(&receipt.staged_dir);
-    if staged_dir.starts_with(&staged_root) {
-        let _ = fs::remove_dir_all(&staged_dir);
-    }
+    prune_stale_staged_dirs(profile_dir);
     let prev_path = PathBuf::from(format!("{}.prev", receipt.target_exe));
     let matched = current
         .exe_sha256

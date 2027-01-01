@@ -127,9 +127,22 @@ pub(super) fn confirm_quit_protects_terminals(cx: &App) -> bool {
         .is_some_and(|flag| flag.0)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateQuitOutcome {
+    Quitting,
+    Confirming,
+}
+
+pub(crate) fn clear_pending_update_apply(cx: &mut App) {
+    cx.set_global(ConfirmQuitTerminals(false));
+    cx.set_global(PendingUpdateApply(None));
+}
+
 pub fn take_pending_update_apply(cx: &mut App) -> Option<StagedUpdate> {
-    cx.try_global_mut::<PendingUpdateApply>()
-        .and_then(|pending| pending.0.take())
+    if !cx.has_global::<PendingUpdateApply>() {
+        return None;
+    }
+    cx.global_mut::<PendingUpdateApply>().0.take()
 }
 
 pub fn finish_pending_update_swap(profile_dir: &std::path::Path, staged: StagedUpdate) {
@@ -164,12 +177,14 @@ pub fn request_quit_for_update(
     staged: StagedUpdate,
     window: &mut Window,
     cx: &mut App,
-) -> Result<(), UpdateError> {
+) -> Result<UpdateQuitOutcome, UpdateError> {
     let target_exe = std::env::current_exe()?;
     crate::updater::apply::ensure_install_dir_writable(&target_exe)?;
     cx.set_global(PendingUpdateApply(Some(staged)));
-    close(state, true, true, window, cx);
-    Ok(())
+    match close(state, true, true, true, window, cx) {
+        CloseAction::QuitNow => Ok(UpdateQuitOutcome::Quitting),
+        CloseAction::ConfirmQuit | CloseAction::HideToTray => Ok(UpdateQuitOutcome::Confirming),
+    }
 }
 
 /// `window.on_window_should_close` handler: hides to tray instead of killing active agents.
@@ -178,26 +193,34 @@ pub fn handle_window_should_close(
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
-    close(state, false, false, window, cx)
+    let runtime = state.read(cx).runtime.clone();
+    matches!(
+        close(state, false, false, false, window, cx),
+        CloseAction::QuitNow
+    ) && runtime.connected_remote_host_ids().is_empty()
 }
 
 /// Handles explicit quit requests (`Ctrl+Q` / tray `"Quit Sage"`).
 pub fn handle_explicit_quit(state: &Entity<WorkbenchState>, window: &mut Window, cx: &mut App) {
-    close(state, true, false, window, cx);
+    let _ = close(state, true, false, false, window, cx);
 }
 
 /// Handles replacement handoff requests from another Sage binary, protecting open terminals too.
 pub fn handle_replace_request(state: &Entity<WorkbenchState>, window: &mut Window, cx: &mut App) {
-    close(state, true, true, window, cx);
+    let _ = close(state, true, true, false, window, cx);
 }
 
 fn close(
     state: &Entity<WorkbenchState>,
     explicit_quit: bool,
     protect_terminals: bool,
+    keep_pending_update: bool,
     window: &mut Window,
     cx: &mut App,
-) -> bool {
+) -> CloseAction {
+    if !keep_pending_update {
+        clear_pending_update_apply(cx);
+    }
     let s = state.read(cx);
     super::window_placement::persist_window_placement(&s.runtime, window);
     let active_turns = s.active_turn_count();
@@ -207,19 +230,16 @@ fn close(
         0
     };
     let running = active_turns + s.runtime.running_git_writers() + terminals;
-    match decide_window_close_for_platform(
+    let action = decide_window_close_for_platform(
         running,
         s.unsaved_files().count,
         s.keep_in_tray,
         explicit_quit,
         TargetPlatform::CURRENT.has_system_tray(),
-    ) {
+    );
+    match action {
         CloseAction::HideToTray => hide_window_to_tray(window, active_turns, cx),
-        CloseAction::QuitNow => {
-            let runtime = s.runtime.clone();
-            quit(state, window, cx);
-            return runtime.connected_remote_host_ids().is_empty();
-        }
+        CloseAction::QuitNow => quit(state, window, cx),
         CloseAction::ConfirmQuit => {
             if explicit_quit {
                 restore_window_from_tray(window);
@@ -231,7 +251,7 @@ fn close(
             });
         }
     }
-    false
+    action
 }
 
 pub(super) fn quit_once_everything_is_saved(
@@ -373,8 +393,7 @@ pub(crate) fn render_confirm_quit_modal(
             "Keep in background",
             ButtonTone::Primary,
             move |window, cx| {
-                cx.set_global(ConfirmQuitTerminals(false));
-                cx.set_global(PendingUpdateApply(None));
+                clear_pending_update_apply(cx);
                 let active = tray_state.update(cx, |s, cx| {
                     s.close_overlay(cx);
                     s.active_turn_count()
@@ -400,8 +419,7 @@ pub(crate) fn render_confirm_quit_modal(
         "Cancel",
         ButtonTone::Plain,
         move |_, cx| {
-            cx.set_global(ConfirmQuitTerminals(false));
-            cx.set_global(PendingUpdateApply(None));
+            clear_pending_update_apply(cx);
             cancel_state.update(cx, |s, cx| s.close_overlay(cx));
         },
     )

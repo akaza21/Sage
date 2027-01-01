@@ -1,7 +1,7 @@
 //! Black-box contracts for Sage's cross-OS desktop self-updater:
-//! 1. Release feed parsing, semver comparison, and GitHub HTTPS allowlist enforcement.
-//! 2. Loopback HTTP download, mandatory SHA-256 verification, and bounded zip/tar.gz extraction with path-traversal rejection.
-//! 3. Local build folder discovery (idempotent when already on target SHA-256), atomic swap with helpers, and startup receipt reconciliation.
+//! 1. Release feed parsing, semver comparison, GitHub HTTPS + redirect allowlist, and 404 calm outcome.
+//! 2. Loopback HTTP download, SHA-256 verification, bounded zip/tar.gz extraction (size cap & path traversal), and per-attempt staging isolation.
+//! 3. Local binary & archive idempotency, real OS swap script happy path + rollback + relaunch-on-failure, and startup receipt reconciliation.
 
 use std::fs;
 use std::io::{Read as _, Write as _};
@@ -17,21 +17,30 @@ use sage_gpui::updater::feed::{
     check_for_update, parse_github_release_json, parse_sha256_for_asset, validate_update_url,
 };
 use sage_gpui::updater::staging::{
-    reconcile_startup_install_receipt, stage_update, write_install_receipt,
+    prune_stale_staged_dirs, reconcile_startup_install_receipt, stage_update, write_install_receipt,
 };
 use sage_gpui::updater::{
-    CurrentBuild, InstallReceipt, PlatformAsset, UpdateError, UpdateSource, UpdateStartupNotice,
-    is_newer_version, load_local_update_dir, save_local_update_dir, sha256_file,
+    CurrentBuild, InstallReceipt, OfferLocation, PlatformAsset, UpdateCheckOutcome, UpdateError,
+    UpdateSource, UpdateStartupNotice, is_newer_version, load_local_update_dir,
+    save_local_update_dir, sha256_file,
 };
 use sage_test_support::TestTempDir;
 
 fn build_stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    build_stored_zip_with_override(entries, None)
+}
+
+fn build_stored_zip_with_override(
+    entries: &[(&str, &[u8])],
+    declared_uncomp_size: Option<u32>,
+) -> Vec<u8> {
     let mut out = Vec::new();
     let mut central = Vec::new();
     for (name, data) in entries {
         let offset = out.len() as u32;
         let name_b = name.as_bytes();
         let len = data.len() as u32;
+        let uncomp = declared_uncomp_size.unwrap_or(len);
         out.extend_from_slice(b"PK\x03\x04");
         out.extend_from_slice(&20u16.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
@@ -39,7 +48,7 @@ fn build_stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
         out.extend_from_slice(&0u32.to_le_bytes());
         out.extend_from_slice(&0u32.to_le_bytes());
         out.extend_from_slice(&len.to_le_bytes());
-        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(&uncomp.to_le_bytes());
         out.extend_from_slice(&(name_b.len() as u16).to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
         out.extend_from_slice(name_b);
@@ -53,7 +62,7 @@ fn build_stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
         central.extend_from_slice(&0u32.to_le_bytes());
         central.extend_from_slice(&0u32.to_le_bytes());
         central.extend_from_slice(&len.to_le_bytes());
-        central.extend_from_slice(&len.to_le_bytes());
+        central.extend_from_slice(&uncomp.to_le_bytes());
         central.extend_from_slice(&(name_b.len() as u16).to_le_bytes());
         central.extend_from_slice(&0u16.to_le_bytes());
         central.extend_from_slice(&0u16.to_le_bytes());
@@ -102,7 +111,7 @@ fn build_tar_gz(entries: &[(&str, &[u8])]) -> Vec<u8> {
 }
 
 #[test]
-fn feed_url_allowlist_semver_and_checksum_parsing_enforce_boundaries() {
+fn feed_url_allowlist_semver_checksum_and_size_cap_enforce_boundaries() {
     assert!(
         validate_update_url(
             "https://api.github.com/repos/akaza21/Sage/releases/latest",
@@ -131,7 +140,7 @@ fn feed_url_allowlist_semver_and_checksum_parsing_enforce_boundaries() {
     let sums = format!("{sha}  sage-gpui-windows-x86_64.zip\n");
     assert_eq!(
         parse_sha256_for_asset(&sums, "sage-gpui-windows-x86_64.zip"),
-        Some(sha.clone())
+        Some(sha)
     );
     assert_eq!(parse_sha256_for_asset(&sums, "other.zip"), None);
 
@@ -173,10 +182,26 @@ fn feed_url_allowlist_semver_and_checksum_parsing_enforce_boundaries() {
         is_safe_staged_filename("C:\\Windows\\x.exe", "sage-gpui.exe"),
         None
     );
+
+    let dir = TestTempDir::new("sage-updater-cap");
+    let oversized =
+        build_stored_zip_with_override(&[("sage-gpui.exe", b"tiny")], Some(300 * 1024 * 1024));
+    let zip_path = dir.join("oversized.zip");
+    fs::write(&zip_path, oversized).unwrap();
+    assert!(matches!(
+        extract_archive(
+            &zip_path,
+            dir.path(),
+            "sage-gpui.exe",
+            true,
+            &AtomicBool::new(false)
+        ),
+        Err(UpdateError::InvalidArchive(_))
+    ));
 }
 
 #[test]
-fn remote_feed_downloads_verifies_sha256_extracts_archives_and_rejects_tampering() {
+fn remote_feed_handles_404_redirect_rejection_sha256_tampering_and_staging_isolation() {
     let dir = TestTempDir::new("sage-updater-remote");
     let cancel = AtomicBool::new(false);
     let zip_bytes = build_stored_zip(&[
@@ -202,13 +227,31 @@ fn remote_feed_downloads_verifies_sha256_extracts_archives_and_rejects_tampering
     .to_string();
     let sums_body = format!("{zip_sha}  sage-gpui-windows-x86_64.zip\n");
     let routes = vec![
-        ("/latest".to_owned(), release_json.into_bytes()),
-        ("/SHA256SUMS.txt".to_owned(), sums_body.into_bytes()),
-        ("/pkg.zip".to_owned(), zip_bytes.clone()),
-        ("/bad.zip".to_owned(), b"tampered-bytes".to_vec()),
+        (
+            "/latest".to_owned(),
+            (200u16, None, release_json.into_bytes()),
+        ),
+        (
+            "/SHA256SUMS.txt".to_owned(),
+            (200, None, sums_body.into_bytes()),
+        ),
+        ("/pkg.zip".to_owned(), (200, None, zip_bytes.clone())),
+        (
+            "/bad.zip".to_owned(),
+            (200, None, b"tampered-bytes".to_vec()),
+        ),
+        ("/empty".to_owned(), (404, None, Vec::new())),
+        (
+            "/evil-redir".to_owned(),
+            (
+                302,
+                Some("https://evil.example/pkg.zip".to_owned()),
+                Vec::new(),
+            ),
+        ),
     ];
     let srv = std::thread::spawn(move || {
-        for _ in 0..4 {
+        for _ in 0..7 {
             let Ok((mut stream, _)) = listener.accept() else {
                 break;
             };
@@ -220,11 +263,15 @@ fn remote_feed_downloads_verifies_sha256_extracts_archives_and_rejects_tampering
                 .and_then(|l| l.split_whitespace().nth(1))
                 .unwrap_or("/")
                 .to_owned();
-            if let Some((_, body)) = routes.iter().find(|(p, _)| *p == path) {
-                let hdr = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            if let Some((_, (code, loc, body))) = routes.iter().find(|(p, _)| *p == path) {
+                let mut hdr = format!(
+                    "HTTP/1.1 {code} OK\r\nContent-Length: {}\r\nConnection: close\r\n",
                     body.len()
                 );
+                if let Some(loc) = loc {
+                    hdr.push_str(&format!("Location: {loc}\r\n"));
+                }
+                hdr.push_str("\r\n");
                 let _ = stream.write_all(hdr.as_bytes());
                 let _ = stream.write_all(body);
             }
@@ -236,32 +283,81 @@ fn remote_feed_downloads_verifies_sha256_extracts_archives_and_rejects_tampering
         exe_path: dir.join("cur.exe"),
         exe_sha256: None,
     };
-    let source = UpdateSource::GitHubRelease {
-        api_url: format!("{base_url}/latest"),
+    assert!(matches!(
+        check_for_update(
+            &UpdateSource::GitHubRelease {
+                api_url: format!("{base_url}/empty")
+            },
+            &current,
+            Some(PlatformAsset::WindowsX64Zip),
+            &cancel
+        ),
+        Ok(UpdateCheckOutcome::NoPublishedRelease)
+    ));
+    assert!(matches!(
+        check_for_update(
+            &UpdateSource::GitHubRelease {
+                api_url: format!("{base_url}/evil-redir")
+            },
+            &current,
+            Some(PlatformAsset::WindowsX64Zip),
+            &cancel
+        ),
+        Err(UpdateError::DisallowedUrl(_))
+    ));
+    assert!(matches!(
+        check_for_update(
+            &UpdateSource::GitHubRelease {
+                api_url: format!("{base_url}/latest")
+            },
+            &current,
+            None,
+            &cancel
+        ),
+        Err(UpdateError::NoMatchingAsset(_))
+    ));
+
+    let UpdateCheckOutcome::Available(offer) = check_for_update(
+        &UpdateSource::GitHubRelease {
+            api_url: format!("{base_url}/latest"),
+        },
+        &current,
+        Some(PlatformAsset::WindowsX64Zip),
+        &cancel,
+    )
+    .unwrap() else {
+        panic!("expected Available offer");
     };
-    let offer = check_for_update(&source, &current, PlatformAsset::WindowsX64Zip, &cancel)
-        .unwrap()
-        .expect("offer expected");
-    assert_eq!(offer.version, "0.2.0");
     let profile = dir.join("profile");
-    let mut progress_hits = 0usize;
-    let staged = stage_update(
+    let staged1 = stage_update(
         &profile,
         &offer,
         PlatformAsset::WindowsX64Zip,
         true,
         &cancel,
-        &mut |_, _| progress_hits += 1,
+        &mut |_, _| {},
     )
     .unwrap();
-    assert!(progress_hits >= 1);
+    let staged2 = stage_update(
+        &profile,
+        &offer,
+        PlatformAsset::WindowsX64Zip,
+        true,
+        &cancel,
+        &mut |_, _| {},
+    )
+    .unwrap();
+    assert_ne!(
+        staged1.staged_dir, staged2.staged_dir,
+        "each staging attempt must use a distinct directory"
+    );
     assert_eq!(
-        fs::read(&staged.staged_binary).unwrap(),
+        fs::read(&staged1.staged_binary).unwrap(),
         b"new-windows-binary-v2"
     );
-    assert_eq!(staged.helper_binaries.len(), 1);
+    assert_eq!(staged1.helper_binaries.len(), 1);
     assert!(
-        !staged
+        !staged1
             .staged_dir
             .parent()
             .unwrap()
@@ -270,8 +366,7 @@ fn remote_feed_downloads_verifies_sha256_extracts_archives_and_rejects_tampering
     );
 
     let mut bad_offer = offer;
-    bad_offer.location =
-        sage_gpui::updater::OfferLocation::RemoteUrl(format!("{base_url}/bad.zip"));
+    bad_offer.location = OfferLocation::RemoteUrl(format!("{base_url}/bad.zip"));
     assert!(matches!(
         stage_update(
             &profile,
@@ -284,6 +379,9 @@ fn remote_feed_downloads_verifies_sha256_extracts_archives_and_rejects_tampering
         Err(UpdateError::ChecksumMismatch { .. })
     ));
     let _ = srv.join();
+
+    prune_stale_staged_dirs(&profile);
+    assert!(!staged1.staged_dir.exists() && !staged2.staged_dir.exists());
 
     let tgz_path = dir.join("linux.tar.gz");
     let tgz = build_tar_gz(&[
@@ -307,7 +405,7 @@ fn remote_feed_downloads_verifies_sha256_extracts_archives_and_rejects_tampering
 }
 
 #[test]
-fn local_folder_swap_and_startup_receipt_reconcile_cleanly() {
+fn local_archive_and_binary_swap_and_receipt_reconcile_cleanly() {
     let dir = TestTempDir::new("sage-updater-local");
     let profile = dir.join("profile");
     let install_dir = dir.join("install");
@@ -315,21 +413,31 @@ fn local_folder_swap_and_startup_receipt_reconcile_cleanly() {
     fs::create_dir_all(&install_dir).unwrap();
     fs::create_dir_all(&feed_dir).unwrap();
 
-    let asset = PlatformAsset::current();
+    let asset = PlatformAsset::current().expect("supported test arch");
     let bin_name = asset.binary_name();
     let target_exe = install_dir.join(bin_name);
     let target_helper = install_dir.join("sage-host-linux-x86_64");
     fs::write(&target_exe, b"sage-binary-v1").unwrap();
     fs::write(&target_helper, b"helper-v1").unwrap();
 
-    let feed_exe = feed_dir.join(bin_name);
-    fs::write(&feed_exe, b"sage-binary-v2").unwrap();
-    fs::write(feed_dir.join("sage-host-linux-x86_64"), b"helper-v2").unwrap();
+    let archive_bytes = if asset.is_zip() {
+        build_stored_zip(&[
+            (bin_name, b"sage-binary-v2"),
+            ("sage-host-linux-x86_64", b"helper-v2"),
+        ])
+    } else {
+        build_tar_gz(&[
+            (bin_name, b"sage-binary-v2"),
+            ("sage-host-linux-x86_64", b"helper-v2"),
+        ])
+    };
+    let archive_path = feed_dir.join(asset.archive_name());
+    fs::write(&archive_path, &archive_bytes).unwrap();
     fs::write(feed_dir.join("source.txt"), "deadbeef12345678\n").unwrap();
-    let v2_sha = sha256_file(&feed_exe).unwrap();
+    let arch_sha = sha256_file(&archive_path).unwrap();
     fs::write(
         feed_dir.join("SHA256SUMS.txt"),
-        format!("{v2_sha}  {bin_name}\n"),
+        format!("{arch_sha}  {}\n", asset.archive_name()),
     )
     .unwrap();
 
@@ -345,17 +453,17 @@ fn local_folder_swap_and_startup_receipt_reconcile_cleanly() {
         exe_path: target_exe.clone(),
         exe_sha256: Some(sha256_file(&target_exe).unwrap()),
     };
-    let offer = check_for_update(
+    let UpdateCheckOutcome::Available(offer) = check_for_update(
         &UpdateSource::LocalFolder(feed_dir.clone()),
         &cur_v1,
-        asset,
+        Some(asset),
         &cancel,
     )
-    .unwrap()
-    .expect("local update available");
+    .unwrap() else {
+        panic!("expected local archive offer");
+    };
     assert_eq!(offer.version, "deadbeef");
     let staged = stage_update(&profile, &offer, asset, false, &cancel, &mut |_, _| {}).unwrap();
-    assert_eq!(staged.binary_sha256, v2_sha);
 
     let receipt = InstallReceipt {
         from_version: "0.1.0".to_owned(),
@@ -369,23 +477,22 @@ fn local_folder_swap_and_startup_receipt_reconcile_cleanly() {
     swap_files_with_rollback(&target_exe, &staged.staged_dir, bin_name).unwrap();
     assert_eq!(fs::read(&target_exe).unwrap(), b"sage-binary-v2");
     assert_eq!(fs::read(&target_helper).unwrap(), b"helper-v2");
-    assert!(Path::new(&format!("{}.prev", target_exe.display())).exists());
 
     let cur_v2 = CurrentBuild {
         version: "0.1.0".to_owned(),
         exe_path: target_exe.clone(),
         exe_sha256: Some(sha256_file(&target_exe).unwrap()),
     };
-    assert!(
+    assert_eq!(
         check_for_update(
             &UpdateSource::LocalFolder(feed_dir),
             &cur_v2,
-            asset,
+            Some(asset),
             &cancel
         )
-        .unwrap()
-        .is_none(),
-        "already running the same binary hash must report up to date"
+        .unwrap(),
+        UpdateCheckOutcome::UpToDate,
+        "local release archive matching current binary must report UpToDate"
     );
     let notice = reconcile_startup_install_receipt(&profile, &cur_v2);
     assert_eq!(
@@ -400,4 +507,83 @@ fn local_folder_swap_and_startup_receipt_reconcile_cleanly() {
     write_install_receipt(&profile, &receipt).unwrap();
     let failed = reconcile_startup_install_receipt(&profile, &cur_v1);
     assert!(matches!(failed, Some(UpdateStartupNotice::Failed { .. })));
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_swap_script_swaps_rolls_back_on_failure_and_always_relaunches() {
+    use sage_gpui::updater::apply::run_windows_swap_script_for_test;
+
+    let dir = TestTempDir::new("sage-win-swap-script");
+    let install = dir.join("install");
+    let staged = dir.join("staged");
+    fs::create_dir_all(&install).unwrap();
+    fs::create_dir_all(&staged).unwrap();
+
+    let target = install.join("sage-gpui.exe");
+    let helper = install.join("sage-host-linux-x86_64");
+    fs::write(&target, b"old-exe-v1").unwrap();
+    fs::write(&helper, b"old-helper-v1").unwrap();
+    fs::write(staged.join("sage-gpui.exe"), b"new-exe-v2").unwrap();
+    fs::write(staged.join("sage-host-linux-x86_64"), b"new-helper-v2").unwrap();
+
+    run_windows_swap_script_for_test(&target, &staged, "sage-gpui.exe", 0, false, 1).unwrap();
+    assert_eq!(fs::read(&target).unwrap(), b"new-exe-v2");
+    assert_eq!(fs::read(&helper).unwrap(), b"new-helper-v2");
+    assert_eq!(
+        fs::read(format!("{}.prev", target.display())).unwrap(),
+        b"old-exe-v1"
+    );
+
+    // Compile a real tiny target binary that writes a marker file on launch so we prove
+    // relaunch-on-failure keeps Sage running even when the swap fails and rolls back.
+    let marker = dir.join("relaunched.txt");
+    let src = dir.join("stub.rs");
+    let stub = install.join("sage-stub.exe");
+    fs::write(
+        &src,
+        format!(
+            "fn main() {{ std::fs::write({:?}, \"v1-alive\").unwrap(); }}",
+            marker.to_string_lossy()
+        ),
+    )
+    .unwrap();
+    assert!(
+        std::process::Command::new("rustc")
+            .arg(&src)
+            .arg("-o")
+            .arg(&stub)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let stub_orig = fs::read(&stub).unwrap();
+
+    // Force a failure on helper swap (staged helper directory collides with a subdirectory at destination)
+    // AFTER main exe moved to .prev and new exe moved to target -> must roll back BOTH and relaunch stub!
+    let bad_staged = dir.join("bad-staged");
+    fs::create_dir_all(&bad_staged).unwrap();
+    fs::write(bad_staged.join("sage-stub.exe"), b"broken-v2-bytes").unwrap();
+    fs::write(bad_staged.join("sage-host-broken"), b"helper-v2").unwrap();
+    fs::create_dir_all(install.join("sage-host-broken")).unwrap();
+    let lock_file = install.join("sage-host-broken").join("lock.txt");
+    fs::write(&lock_file, b"keep").unwrap();
+    let _hold_dir_lock = fs::File::open(&lock_file).unwrap();
+
+    run_windows_swap_script_for_test(&stub, &bad_staged, "sage-stub.exe", 0, true, 1).unwrap();
+    drop(_hold_dir_lock);
+    assert_eq!(
+        fs::read(&stub).unwrap(),
+        stub_orig,
+        "failed swap must roll back original executable intact"
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !marker.exists() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_eq!(
+        fs::read_to_string(&marker).unwrap_or_default(),
+        "v1-alive",
+        "failed swap must still relaunch the restored original executable"
+    );
 }

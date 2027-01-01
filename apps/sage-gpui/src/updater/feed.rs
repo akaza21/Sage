@@ -1,21 +1,20 @@
 //! Release feed resolution for GitHub Releases (`akaza21/Sage`) and local staged update folders.
 
-use std::fs::{self, File};
 use std::io::Read as _;
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use super::local_feed::check_local_folder;
 use super::{
-    CurrentBuild, OfferLocation, PlatformAsset, ReleaseOffer, UpdateError, UpdateSource,
-    is_hex_sha256, is_newer_version, sha256_file, short_hash,
+    CurrentBuild, OfferLocation, PlatformAsset, ReleaseOffer, UpdateCheckOutcome, UpdateError,
+    UpdateSource, is_hex_sha256, is_newer_version,
 };
 
 const MAX_REDIRECTS: usize = 5;
 const MAX_GITHUB_API_BYTES: usize = 2 * 1024 * 1024;
-const MAX_CHECKSUM_BYTES: usize = 512 * 1024;
+pub(super) const MAX_CHECKSUM_BYTES: usize = 512 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const READ_TIMEOUT: Duration = Duration::from_secs(20);
 const TEXT_OVERALL_TIMEOUT: Duration = Duration::from_secs(30);
@@ -219,14 +218,12 @@ fn read_text_bounded(
     allow_loopback_http: bool,
     cancel: &AtomicBool,
     max_bytes: usize,
-) -> Result<String, UpdateError> {
+) -> Result<(u16, String), UpdateError> {
     let started = Instant::now();
     let (resp, _) = open_validated_stream(url, allow_loopback_http, cancel, TEXT_OVERALL_TIMEOUT)?;
     let status = resp.status().as_u16();
     if status != 200 {
-        return Err(UpdateError::Network(format!(
-            "HTTP {status} fetching {url}"
-        )));
+        return Ok((status, String::new()));
     }
     let mut reader = resp.into_body().into_reader();
     let mut buf = Vec::new();
@@ -247,20 +244,25 @@ fn read_text_bounded(
         let keep = (max_bytes - buf.len()).min(n);
         buf.extend_from_slice(&chunk[..keep]);
     }
-    Ok(String::from_utf8_lossy(&buf).into_owned())
+    Ok((status, String::from_utf8_lossy(&buf).into_owned()))
 }
 
 pub fn check_for_update(
     source: &UpdateSource,
     current: &CurrentBuild,
-    asset: PlatformAsset,
+    asset: Option<PlatformAsset>,
     cancel: &AtomicBool,
-) -> Result<Option<ReleaseOffer>, UpdateError> {
+) -> Result<UpdateCheckOutcome, UpdateError> {
+    let Some(asset) = asset else {
+        return Err(UpdateError::NoMatchingAsset(
+            "No prebuilt Sage package is published for this CPU architecture.".to_owned(),
+        ));
+    };
     match source {
         UpdateSource::GitHubRelease { api_url } => {
             check_github_release(api_url, current, asset, cancel)
         }
-        UpdateSource::LocalFolder(dir) => check_local_folder(dir, current, asset),
+        UpdateSource::LocalFolder(dir) => check_local_folder(dir, current, asset, cancel),
     }
 }
 
@@ -269,13 +271,21 @@ fn check_github_release(
     current: &CurrentBuild,
     asset: PlatformAsset,
     cancel: &AtomicBool,
-) -> Result<Option<ReleaseOffer>, UpdateError> {
+) -> Result<UpdateCheckOutcome, UpdateError> {
     let allow_loopback = is_loopback_feed_url(api_url);
-    let body = read_text_bounded(api_url, allow_loopback, cancel, MAX_GITHUB_API_BYTES)?;
+    let (status, body) = read_text_bounded(api_url, allow_loopback, cancel, MAX_GITHUB_API_BYTES)?;
+    if status == 404 {
+        return Ok(UpdateCheckOutcome::NoPublishedRelease);
+    }
+    if status != 200 {
+        return Err(UpdateError::Network(format!(
+            "HTTP {status} fetching {api_url}"
+        )));
+    }
     let parsed = parse_github_release_json(&body, asset)?;
     validate_update_url(&parsed.asset_url, allow_loopback)?;
     if !is_newer_version(&current.version, &parsed.tag_name) {
-        return Ok(None);
+        return Ok(UpdateCheckOutcome::UpToDate);
     }
     let sha256 = match parsed.digest_sha256 {
         Some(digest) => digest,
@@ -298,7 +308,7 @@ fn check_github_release(
         .trim()
         .trim_start_matches(['v', 'V'])
         .to_owned();
-    Ok(Some(ReleaseOffer {
+    Ok(UpdateCheckOutcome::Available(ReleaseOffer {
         label: format!("Sage v{clean_ver}"),
         version: clean_ver,
         location: OfferLocation::RemoteUrl(parsed.asset_url),
@@ -316,103 +326,16 @@ fn find_remote_sha256(
 ) -> Result<Option<String>, UpdateError> {
     for url in urls {
         match read_text_bounded(url, allow_loopback, cancel, MAX_CHECKSUM_BYTES) {
-            Ok(text) if parse_sha256_for_asset(&text, asset_name).is_some() => {
-                return Ok(parse_sha256_for_asset(&text, asset_name));
+            Ok((200, text)) => {
+                if let Some(sha) = parse_sha256_for_asset(&text, asset_name) {
+                    return Ok(Some(sha));
+                }
             }
             Err(UpdateError::Cancelled) => return Err(UpdateError::Cancelled),
             _ => {}
         }
     }
     Ok(None)
-}
-
-fn check_local_folder(
-    dir: &Path,
-    current: &CurrentBuild,
-    asset: PlatformAsset,
-) -> Result<Option<ReleaseOffer>, UpdateError> {
-    if !dir.is_dir() {
-        return Err(UpdateError::NoMatchingAsset(format!(
-            "Update folder does not exist: {}",
-            dir.display()
-        )));
-    }
-    let source_tag = read_local_text_limited(&dir.join("source.txt"), 128)
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty());
-    let pick_ver = |sha: &str| {
-        source_tag
-            .as_deref()
-            .map(short_hash)
-            .unwrap_or_else(|| short_hash(sha))
-            .to_owned()
-    };
-    let archive_path = dir.join(asset.archive_name());
-    if archive_path.is_file() {
-        let expected_sha =
-            read_local_sha256(dir, asset.archive_name())?.unwrap_or(sha256_file(&archive_path)?);
-        let version = pick_ver(&expected_sha);
-        return Ok(Some(ReleaseOffer {
-            label: format!("Staged package ({version})"),
-            version,
-            location: OfferLocation::LocalArchive(archive_path.clone()),
-            expected_sha256: expected_sha,
-            expected_bytes: Some(fs::metadata(&archive_path)?.len()),
-            release_url: None,
-        }));
-    }
-    let binary_path = dir.join(asset.binary_name());
-    if binary_path.is_file() {
-        let actual_sha = sha256_file(&binary_path)?;
-        let expected_sha =
-            read_local_sha256(dir, asset.binary_name())?.unwrap_or_else(|| actual_sha.clone());
-        if current.exe_sha256.as_deref() == Some(actual_sha.as_str()) && expected_sha == actual_sha
-        {
-            return Ok(None);
-        }
-        let version = pick_ver(&expected_sha);
-        return Ok(Some(ReleaseOffer {
-            label: format!("Local build ({version})"),
-            version,
-            location: OfferLocation::LocalBinary(binary_path.clone()),
-            expected_sha256: expected_sha,
-            expected_bytes: Some(fs::metadata(&binary_path)?.len()),
-            release_url: None,
-        }));
-    }
-    Err(UpdateError::NoMatchingAsset(format!(
-        "No {} or {} found in {}.",
-        asset.archive_name(),
-        asset.binary_name(),
-        dir.display()
-    )))
-}
-
-fn read_local_sha256(dir: &Path, target_name: &str) -> Result<Option<String>, UpdateError> {
-    let names = [
-        format!("{target_name}.sha256"),
-        "SHA256SUMS.txt".to_owned(),
-        "SHA256SUMS".to_owned(),
-        "sha256sums.txt".to_owned(),
-    ];
-    for name in names {
-        if let Some(text) = read_local_text_limited(&dir.join(name), MAX_CHECKSUM_BYTES)
-            && let Some(sha) = parse_sha256_for_asset(&text, target_name)
-        {
-            return Ok(Some(sha));
-        }
-    }
-    Ok(None)
-}
-
-fn read_local_text_limited(path: &Path, max_bytes: usize) -> Option<String> {
-    if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
-        return None;
-    }
-    let file = File::open(path).ok()?;
-    let mut buf = String::new();
-    file.take(max_bytes as u64).read_to_string(&mut buf).ok()?;
-    Some(buf)
 }
 
 fn parse_sha256_digest(digest: &str) -> Option<String> {

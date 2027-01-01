@@ -52,6 +52,7 @@ impl SettingsView {
         let now = state.read(cx);
         let (theme, preset) = (now.theme, now.dark_preset);
         let device_name = now.local_device_name().to_owned();
+        let profile_dir = now.runtime.profile_dir().to_path_buf();
         let ui_appearance = now.runtime.settings().ui_appearance().unwrap_or_default();
         crate::theme::sync_appearance_tokens(&ui_appearance);
         crate::ui::apply_reduced_motion(ui_appearance.reduced_motion, cx);
@@ -75,7 +76,7 @@ impl SettingsView {
         });
         let browser_data = BrowserDataState::new(window, cx);
         let remote_hosts = remote_hosts::RemoteHostsSettingsState::new(window, cx);
-        let updates = updates::AppUpdatesState::new(now.runtime.profile_dir(), window, cx);
+        let updates = updates::AppUpdatesState::new(&profile_dir, window, cx);
         let editor_options = cx.new(|cx| EditorOptions::new(state.clone(), window, cx));
         let shortcuts = cx.new(|cx| ShortcutsPage::new(state.clone(), window, cx));
 

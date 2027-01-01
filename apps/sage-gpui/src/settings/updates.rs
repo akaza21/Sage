@@ -8,11 +8,11 @@ use gpui::{AppContext as _, Context, Entity, Task, Window};
 use gpui_component::input::InputState;
 
 use super::SettingsView;
-use crate::shell::close_guard::request_quit_for_update;
+use crate::shell::close_guard::{UpdateQuitOutcome, request_quit_for_update};
 use crate::updater::{
-    CurrentBuild, PlatformAsset, ReleaseOffer, UPDATE_DIR_ENV, UPDATE_FEED_URL_ENV, UpdateSource,
-    UpdateState, feed, load_local_update_dir, resolve_update_source, save_local_update_dir,
-    staging,
+    CurrentBuild, PlatformAsset, ReleaseOffer, UPDATE_DIR_ENV, UPDATE_FEED_URL_ENV,
+    UpdateCheckOutcome, UpdateSource, UpdateState, feed, load_local_update_dir,
+    resolve_update_source, save_local_update_dir, staging,
 };
 
 pub(super) struct AppUpdatesState {
@@ -41,7 +41,11 @@ impl AppUpdatesState {
         });
         let env_override_label = [UPDATE_DIR_ENV, UPDATE_FEED_URL_ENV]
             .into_iter()
-            .find_map(|k| std::env::var_os(k).map(|v| format!("{k}={}", v.to_string_lossy())));
+            .find_map(|k| {
+                let raw = std::env::var_os(k)?;
+                let val = raw.to_string_lossy().trim().to_owned();
+                (!val.is_empty()).then(|| format!("{k}={val}"))
+            });
         Self {
             state: UpdateState::Idle,
             source_dir_input,
@@ -88,8 +92,9 @@ impl SettingsView {
             })
             .await;
             let next = match res {
-                Ok(Ok(Some(offer))) => UpdateState::Available(offer),
-                Ok(Ok(None)) => UpdateState::UpToDate,
+                Ok(Ok(UpdateCheckOutcome::Available(offer))) => UpdateState::Available(offer),
+                Ok(Ok(UpdateCheckOutcome::UpToDate)) => UpdateState::UpToDate,
+                Ok(Ok(UpdateCheckOutcome::NoPublishedRelease)) => UpdateState::NoPublishedRelease,
                 Ok(Err(err)) => UpdateState::Error(err.to_string()),
                 Err(_) => UpdateState::Error("Update check stopped unexpectedly.".into()),
             };
@@ -114,7 +119,13 @@ impl SettingsView {
             resolve_update_source(&profile_dir),
             UpdateSource::GitHubRelease { ref api_url } if feed::is_loopback_feed_url(api_url)
         );
-        let asset = PlatformAsset::current();
+        let Some(asset) = PlatformAsset::current() else {
+            self.updates.state = UpdateState::Error(
+                "No prebuilt Sage package is published for this CPU architecture.".into(),
+            );
+            cx.notify();
+            return;
+        };
         cx.notify();
 
         let (prog_tx, mut prog_rx) = tokio::sync::mpsc::channel::<(u64, Option<u64>)>(8);
@@ -176,14 +187,21 @@ impl SettingsView {
             return;
         };
         let label = staged.label.clone();
-        self.updates.state = match request_quit_for_update(&self.state, staged, window, cx) {
-            Ok(()) => UpdateState::Applying { label },
-            Err(err) => UpdateState::Error(err.to_string()),
-        };
+        match request_quit_for_update(&self.state, staged.clone(), window, cx) {
+            Ok(UpdateQuitOutcome::Quitting) => self.updates.state = UpdateState::Applying { label },
+            Ok(UpdateQuitOutcome::Confirming) => {
+                self.updates.state = UpdateState::ReadyToInstall(staged);
+            }
+            Err(err) => self.updates.state = UpdateState::Error(err.to_string()),
+        }
         cx.notify();
     }
 
     pub(super) fn save_update_source_dir(&mut self, cx: &mut Context<Self>) {
+        if let Some(flag) = self.updates.cancel.take() {
+            flag.store(true, Ordering::Release);
+        }
+        self.updates.task = None;
         let raw = self.updates.source_dir_input.read(cx).value().to_string();
         let next = (!raw.trim().is_empty()).then(|| raw.trim().to_owned());
         match save_local_update_dir(Path::new(&self.profile_dir), next.as_deref()) {

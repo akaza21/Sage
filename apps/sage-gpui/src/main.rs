@@ -198,6 +198,11 @@ fn main() {
                     }
                 })
                 .detach();
+            } else {
+                let prune_profile = runtime.profile_dir().to_path_buf();
+                sage_core::rt::spawn_blocking(move || {
+                    sage_gpui::updater::staging::prune_stale_staged_dirs(&prune_profile);
+                });
             }
             let runtime_idle = runtime.clone();
             runtime.tokio_handle().spawn(async move {
