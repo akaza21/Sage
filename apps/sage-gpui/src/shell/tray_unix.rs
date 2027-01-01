@@ -69,10 +69,6 @@ impl UnixControlInner {
             let _ = fs::remove_file(&sock_path);
             return Self::noop();
         };
-        if listener.set_nonblocking(true).is_err() {
-            let _ = fs::remove_file(&sock_path);
-            return Self::noop();
-        }
         let (dev, ino) = (meta.dev(), meta.ino());
         let stop = Arc::new(AtomicBool::new(false));
         let stop_loop = Arc::clone(&stop);
@@ -94,15 +90,22 @@ impl UnixControlInner {
         self.stop.store(true, Ordering::Release);
         let socket = sage_core::sync::lock(&self.socket).take();
         let handle = sage_core::sync::lock(&self.thread).take();
-        if let Some(join) = handle
+        let same_socket = |path: &Path, dev: u64, ino: u64| {
+            fs::symlink_metadata(path).is_ok_and(|meta| {
+                meta.file_type().is_socket() && meta.dev() == dev && meta.ino() == ino
+            })
+        };
+        let woke = socket.as_ref().is_some_and(|(path, dev, ino)| {
+            same_socket(path, *dev, *ino) && UnixStream::connect(path).is_ok()
+        });
+        if woke
+            && let Some(join) = handle
             && join.thread().id() != std::thread::current().id()
         {
             let _ = join.join();
         }
         if let Some((path, dev, ino)) = socket
-            && fs::symlink_metadata(&path).is_ok_and(|meta| {
-                meta.file_type().is_socket() && meta.dev() == dev && meta.ino() == ino
-            })
+            && same_socket(&path, dev, ino)
         {
             let _ = fs::remove_file(path);
         }
@@ -116,11 +119,7 @@ fn run_control_loop(listener: UnixListener, stop: Arc<AtomicBool>, tx: mpsc::Sen
                 if stop.load(Ordering::Acquire) {
                     break;
                 }
-                let _ = stream.set_nonblocking(false);
                 handle_connection(stream, &tx);
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(50));
             }
             Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(_) => break,

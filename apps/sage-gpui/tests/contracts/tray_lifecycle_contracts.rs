@@ -9,7 +9,8 @@ use sage_gpui::platform::{LaunchWindowAction, decide_launch_window_action};
 use sage_gpui::runtime::{BackendRuntime, shutdown_limit};
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::shell::close_guard::{
-    CloseAction, decide_window_close_for_platform, shutdown_watchdog_limit,
+    CloseAction, confirm_quit_text_with_terminals, decide_window_close_for_platform,
+    shutdown_watchdog_limit,
 };
 use sage_gpui::shell::single_instance::{
     INSTANCE_META_FILE, InstanceConflictAction, REPLACE_RUNNING_ARG, RunningInstanceInfo,
@@ -56,6 +57,24 @@ fn closing_never_loses_running_agents_or_unsaved_files() {
             "running={running} unsaved={unsaved} tray_pref={keep_in_tray} quit={explicit_quit} tray={has_system_tray}"
         );
     }
+    let (t1, d1) = confirm_quit_text_with_terminals(
+        0,
+        1,
+        false,
+        &sage_gpui::state::UnsavedFiles::default(),
+        true,
+    );
+    assert_eq!(t1, "1 terminal is still open");
+    assert!(d1.contains("terminal processes") && d1.contains("system tray"));
+    let (t2, d2) = confirm_quit_text_with_terminals(
+        1,
+        2,
+        false,
+        &sage_gpui::state::UnsavedFiles::default(),
+        false,
+    );
+    assert_eq!(t2, "1 agent is still working");
+    assert!(d2.contains("2 terminals are still open") && !d2.contains("system tray"));
 }
 
 #[test]
@@ -202,12 +221,25 @@ fn replace_handoff_signals_existing_instance_and_acquires_after_exit() {
     assert_eq!(commands.blocking_recv(), Some(TrayCommand::RequestReplace));
     #[cfg(unix)]
     {
+        let sock = dir.join("sage-instance.sock");
+        assert!(
+            sock.exists(),
+            "unix control socket must exist while tray is live"
+        );
         secondary_tray.shutdown();
-        let _ = std::fs::remove_file(dir.join("sage-instance.sock"));
+        assert!(
+            sock.exists(),
+            "secondary non-owning tray must not unlink active control socket"
+        );
     }
     let shutdown_started = std::time::Instant::now();
     tray.shutdown();
     assert!(shutdown_started.elapsed() < std::time::Duration::from_secs(2));
+    #[cfg(unix)]
+    assert!(
+        !dir.join("sage-instance.sock").exists(),
+        "owning tray shutdown must wake blocking accept and unlink its socket"
+    );
     drop(first_guard);
 
     let SingleInstanceStatus::Acquired(second_guard) = waiter.join().expect("handoff thread")

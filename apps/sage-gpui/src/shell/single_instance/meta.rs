@@ -28,12 +28,16 @@ pub enum InstanceConflictAction {
     ReplaceExisting,
 }
 
+/// Grace past `runtime::shutdown_limit()` covering ACP teardown, DB close, and OS exit.
+const SHUTDOWN_WATCHDOG_HEADROOM: Duration = Duration::from_secs(14);
+const REPLACE_HANDOFF_MARGIN: Duration = Duration::from_secs(5);
+
 pub fn shutdown_watchdog_limit() -> Duration {
-    crate::runtime::shutdown_limit() + Duration::from_secs(14)
+    crate::runtime::shutdown_limit() + SHUTDOWN_WATCHDOG_HEADROOM
 }
 
 pub fn replace_handoff_limit() -> Duration {
-    shutdown_watchdog_limit() + Duration::from_secs(5)
+    shutdown_watchdog_limit() + REPLACE_HANDOFF_MARGIN
 }
 
 pub fn has_replace_running_arg<I, S>(args: I) -> bool

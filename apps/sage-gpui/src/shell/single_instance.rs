@@ -234,6 +234,10 @@ fn acquire_lockfile_unix(
                     if send_unix_control(profile_dir, b"replace\n") {
                         sent = true;
                         wait_deadline = Instant::now() + replace_handoff_limit();
+                    } else if running.is_some()
+                        && meta::read_running_instance(profile_dir).is_none()
+                    {
+                        sent = true;
                     } else if Instant::now() >= signal_deadline {
                         let _ = std::io::stderr().write_all(
                             b"Could not signal the running Sage instance to replace it; quit Sage and try again.\n",
@@ -407,15 +411,7 @@ fn acquire_or_activate_windows(
         std::thread::sleep(Duration::from_millis(50));
     }
     if replace_sent {
-        // SAFETY: both buffers are NUL-terminated UTF-16.
-        let found =
-            unsafe { FindWindowW(PCWSTR(class_wide.as_ptr()), PCWSTR(title_wide.as_ptr())) };
-        if let Ok(hwnd) = found
-            && !hwnd.is_invalid()
-        {
-            post_tray_message(hwnd, WM_SAGE_ACTIVATE);
-            return SingleInstanceStatus::ActivatedExisting;
-        }
+        return SingleInstanceStatus::ActivatedExisting;
     }
     SingleInstanceStatus::StillClosing
 }

@@ -13,7 +13,7 @@ use sage_gpui::runtime::{
 };
 use sage_gpui::shell::close_guard::{
     enable_shutdown_stall_guard, ensure_window_visible_on_launch_with_state, handle_explicit_quit,
-    handle_window_should_close, restore_window_from_tray,
+    handle_replace_request, handle_window_should_close, restore_window_from_tray,
 };
 use sage_gpui::shell::single_instance::{
     SingleInstanceStatus, clear_running_instance_for_profile, try_acquire_or_activate,
@@ -280,8 +280,11 @@ fn main() {
                             restore_window_from_tray(window);
                             tray_state.update(cx, |state, cx| state.open_notified_chat(cx));
                         }
-                        TrayCommand::RequestQuit | TrayCommand::RequestReplace => {
+                        TrayCommand::RequestQuit => {
                             handle_explicit_quit(&tray_state, window, cx)
+                        }
+                        TrayCommand::RequestReplace => {
+                            handle_replace_request(&tray_state, window, cx)
                         }
                     });
                 }
