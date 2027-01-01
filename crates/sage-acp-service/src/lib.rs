@@ -81,7 +81,9 @@ pub use service::browser_permission::{
     BrowserPermissionDecisionResponse, BrowserPermissionOwner, ServiceBrowserPermissionDecider,
     is_browser_request_kind,
 };
+pub use service::checkpoint_rewind;
 pub use service::file_rewind::FileRewindPreview;
+pub use service::import_parsers;
 pub use service::probe_gate::{
     DEFAULT_PROBE_CACHE_TTL, DEFAULT_QUOTA_FRESHNESS_TTL, HarnessProbeKey, MAX_SPECULATIVE_PROBES,
     ProbeCoordinator, ProbeCoordinatorStats, ProbeKind, ProbePriority, order_prewarm_targets,

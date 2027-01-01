@@ -185,6 +185,8 @@ impl LocalHostEngine {
             git_writers: Arc::default(),
             clones: Default::default(),
             logins: Default::default(),
+            import_jobs: Default::default(),
+            harness_installs: Default::default(),
             chats_holding_sends: tokio::sync::watch::Sender::default(),
             open_request_watch,
             pending_active_chat: Arc::new(Mutex::new(None)),

@@ -136,6 +136,8 @@ pub(crate) fn is_mutating_request(req: &HostRequest) -> bool {
                 SessionOpRequest::ListBackgroundTerminals { .. }
                     | SessionOpRequest::ReadChildTranscript { .. }
                     | SessionOpRequest::ReadSentTurn { .. }
+                    | SessionOpRequest::ScanImportableSessions { .. }
+                    | SessionOpRequest::GetSessionImportStatus
             )
     )
 }

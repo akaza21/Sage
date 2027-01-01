@@ -52,6 +52,7 @@ fn turn(number: usize) -> TurnProjection {
         browser_operations: BoundedVec::default(),
         browser_operations_collapsed: 0,
         session_activities: Vec::new(),
+        has_file_checkpoint: false,
     }
 }
 

@@ -5,6 +5,7 @@ mod config_parse;
 pub(crate) mod dense;
 mod elicitation;
 mod factory;
+mod fork;
 mod ids;
 mod ingress;
 mod launch;
@@ -68,6 +69,7 @@ pub(super) struct StandardAcpRuntime {
     default_model: Option<sage_acp_protocol::session_config::ConfigId>,
     pending_initial_model: Option<ModelId>,
     pending_native_read: Option<session_list::PendingNativeRead>,
+    pending_fork: Option<fork::PendingFork>,
     native_rpc_reply: Option<sage_acp_core::NativeRpcReply>,
     pending_prompt: Option<DeferredPrompt>,
     permissions: BTreeMap<String, PermissionIntent>,
@@ -225,6 +227,7 @@ impl StandardAcpRuntime {
             default_model: None,
             pending_initial_model: None,
             pending_native_read: None,
+            pending_fork: None,
             native_rpc_reply: None,
             pending_prompt: None,
             permissions: BTreeMap::new(),
@@ -262,7 +265,10 @@ impl StandardAcpRuntime {
         pending: PendingRequest,
         value: Value,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        if self.delivery_unknown.is_some() || self.pending.len() >= MAX_PENDING_REQUESTS {
+        if self.delivery_unknown.is_some()
+            || self.pending_fork.is_some()
+            || self.pending.len() >= MAX_PENDING_REQUESTS
+        {
             return Err(AdapterRuntimeError::Operation);
         }
         let id = response_id(&value)?;

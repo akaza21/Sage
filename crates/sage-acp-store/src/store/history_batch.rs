@@ -74,6 +74,7 @@ impl TurnUsageAndReasons {
 pub(super) struct TurnBatchMeta {
     facts: HashMap<String, TurnFacts>,
     prompts: HashMap<String, PromptMetadata>,
+    checkpoints: HashSet<String>,
 }
 
 pub(super) struct ProjectedTurnMeta {
@@ -82,6 +83,7 @@ pub(super) struct ProjectedTurnMeta {
     pub(super) browser_operations: Vec<BrowserOperationProjection>,
     pub(super) browser_operations_collapsed: u64,
     pub(super) session_activities: Vec<TurnSessionActivityProjection>,
+    pub(super) has_file_checkpoint: bool,
 }
 
 impl TurnBatchMeta {
@@ -111,7 +113,7 @@ impl TurnBatchMeta {
                                AND m.kind='browserOperationsCollapsed'
                                AND json_extract(m.payload_json,'$.s')=f.sequence)))
                  ORDER BY f.session_id,f.turn_id,f.sequence ASC",
-                [pairs_json],
+                [&pairs_json],
             )?;
         let mut facts: HashMap<String, TurnFacts> = HashMap::with_capacity(rows.len());
         for (_, turn_id, kind, sequence, payload_json, payload_bytes, payload_digest) in raw_facts {
@@ -166,7 +168,19 @@ impl TurnBatchMeta {
         } else {
             load_prompt_metadata_map(connection, project, chat, &prompted)?
         };
-        Ok(Self { facts, prompts })
+        let checkpoint_ids: Vec<String> = connection.cached_rows(
+            "SELECT c.turn_id
+             FROM json_each(?1) t
+             JOIN acp_turn_checkpoints c
+               ON c.session_id=json_extract(t.value,'$[0]')
+              AND c.turn_id=json_extract(t.value,'$[1]')",
+            [pairs_json],
+        )?;
+        Ok(Self {
+            facts,
+            prompts,
+            checkpoints: checkpoint_ids.into_iter().collect(),
+        })
     }
 
     pub(super) fn take_turn_meta(
@@ -186,12 +200,14 @@ impl TurnBatchMeta {
             )?;
         let session_activities = turn_activity_facts::fold_payloads(&facts.activity_payloads);
         let prompt = self.prompts.remove(&row.id).unwrap_or_default();
+        let has_file_checkpoint = self.checkpoints.remove(&row.id);
         Ok(ProjectedTurnMeta {
             conversation_target,
             prompt,
             browser_operations,
             browser_operations_collapsed,
             session_activities,
+            has_file_checkpoint,
         })
     }
 }
@@ -409,5 +425,6 @@ pub(super) fn project_turn(
             .map_err(|_| StoreError::Corrupt("browser operations bound"))?,
         browser_operations_collapsed: meta.browser_operations_collapsed,
         session_activities: meta.session_activities,
+        has_file_checkpoint: meta.has_file_checkpoint,
     })
 }

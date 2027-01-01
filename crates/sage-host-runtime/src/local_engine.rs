@@ -27,8 +27,8 @@ use crate::dispatch_trace::{HostResourceStats, advertised_host_capabilities};
 use crate::editor_open_cache::EditorOpenCache;
 use crate::editor_transfer::EditorTransferStore;
 use crate::engine_state_types::{
-    ActiveSends, BoundedIntentLedger, BoundedPermissionLedger, HostRunMode, QuotaProbeQueue,
-    RunningClones, RunningLogins, TerminalStreamEvent,
+    ActiveSends, BoundedIntentLedger, BoundedPermissionLedger, HarnessInstallManager, HostRunMode,
+    QuotaProbeQueue, RunningClones, RunningLogins, SessionImportManager, TerminalStreamEvent,
 };
 use crate::event_sink::OpenRequestWatch;
 use crate::kept_reads::{KeptReads, KeptReadsStats};
@@ -81,6 +81,8 @@ pub(crate) struct EngineInner {
     pub(crate) git_writers: Arc<()>,
     pub(crate) clones: RunningClones,
     pub(crate) logins: Arc<RunningLogins>,
+    pub(crate) import_jobs: Arc<SessionImportManager>,
+    pub(crate) harness_installs: Arc<HarnessInstallManager>,
     pub(crate) chats_holding_sends: tokio::sync::watch::Sender<Vec<String>>,
     pub(crate) open_request_watch: Arc<OpenRequestWatch>,
     pub(crate) pending_active_chat: Arc<Mutex<Option<(String, String)>>>,

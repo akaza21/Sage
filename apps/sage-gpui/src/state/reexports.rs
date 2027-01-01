@@ -11,5 +11,6 @@ pub use super::navigation::{
 pub use super::new_thread::*;
 pub use super::open_requests::*;
 pub use super::pending_send::*;
+pub use super::session_import::*;
 pub use super::threads::*;
 pub use super::voice_ops::*;

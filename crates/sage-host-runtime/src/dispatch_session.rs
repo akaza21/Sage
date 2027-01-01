@@ -146,6 +146,41 @@ impl LocalHostEngine {
                     Err(error) => Err(map_app_error(error)),
                 }
             }
+            Op::ScanImportableSessions {
+                harnesses,
+                project_ids,
+            } => self
+                .scan_importable_sessions(harnesses, project_ids)
+                .map(SessionOpResponse::ImportScan)
+                .map_err(map_app_error),
+            Op::StartSessionImport {
+                harnesses,
+                project_ids,
+                create_missing_projects,
+                include_deleted,
+            } => self
+                .start_session_import(
+                    harnesses,
+                    project_ids,
+                    create_missing_projects,
+                    include_deleted,
+                )
+                .map(SessionOpResponse::SessionImportStatus)
+                .map_err(map_app_error),
+            Op::GetSessionImportStatus => Ok(SessionOpResponse::SessionImportStatus(
+                self.session_import_status(),
+            )),
+            Op::CancelSessionImport { job_id } => Ok(SessionOpResponse::SessionImportStatus(
+                self.cancel_session_import(&job_id),
+            )),
+            Op::InstallHarness { harness_id } => self
+                .install_harness(&harness_id)
+                .map(SessionOpResponse::HarnessInstallStarted)
+                .map_err(map_app_error),
+            Op::CancelHarnessInstall { install_id } => {
+                self.cancel_harness_install(&install_id);
+                Ok(SessionOpResponse::Done)
+            }
         }
     }
 }

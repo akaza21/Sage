@@ -114,6 +114,7 @@ fn page(state: T, items: Vec<ItemProjection>) -> AcpChatPage {
         revision: rev(1),
         projection_revision: ProjectionRevision::new(1).unwrap(),
         legacy: false,
+        resumes_session_id: None,
     };
     let turn = TurnProjection {
         conversation_target: false,
@@ -137,6 +138,7 @@ fn page(state: T, items: Vec<ItemProjection>) -> AcpChatPage {
         browser_operations: BoundedVec::default(),
         browser_operations_collapsed: 0,
         session_activities: vec![],
+        has_file_checkpoint: false,
     };
     AcpChatPage {
         session_config: None,

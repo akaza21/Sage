@@ -18,18 +18,16 @@ pub(super) fn load_sessions(
     project: &SageProjectId,
     chat: &SageChatId,
 ) -> Result<Vec<SessionProjection>, StoreError> {
-    let rows: Vec<SessionRow> = connection.cached_rows(
+    let mut rows: Vec<SessionRow> = connection.cached_rows(
         "SELECT s.id,s.ordinal,s.binding_id,s.model_id,s.state,s.residency,
                 (SELECT MAX(e.runtime_epoch) FROM session_runtime_epochs e
                  WHERE e.session_id=s.id AND e.state IN ('starting','running','terminating')),
                 (SELECT MAX(e.runtime_epoch) FROM session_runtime_epochs e WHERE e.session_id=s.id),
-                s.capabilities_json,s.revision,s.projection_revision,s.legacy
-         FROM agent_sessions s WHERE s.project_id=?1 AND s.chat_id=?2 ORDER BY s.ordinal,id LIMIT 33",
+                s.capabilities_json,s.revision,s.projection_revision,s.legacy,s.resumes_session_id
+         FROM agent_sessions s WHERE s.project_id=?1 AND s.chat_id=?2 ORDER BY s.ordinal DESC,id DESC LIMIT 32",
         params![project.as_str(), chat.as_str()],
     )?;
-    if rows.len() > 32 {
-        return Err(StoreError::Corrupt("session page limit+1"));
-    }
+    rows.reverse();
     rows.into_iter().map(SessionRow::project).collect()
 }
 
@@ -47,6 +45,7 @@ row! {
         revision: i64,
         projection_revision: i64,
         legacy: bool,
+        resumes_session_id: Option<String>,
     }
 }
 
@@ -67,6 +66,10 @@ impl SessionRow {
             .map_err(|_| StoreError::Corrupt("binding id"))?;
         let capabilities = serde_json::from_str::<CapabilitySnapshotV1>(&self.capabilities_json)
             .map_err(|_| StoreError::Corrupt("capabilities"))?;
+        let resumes_session_id = self
+            .resumes_session_id
+            .map(|id| parse(id, SageAgentSessionId::parse, "resumes session id"))
+            .transpose()?;
         Ok(SessionProjection {
             id: parse(self.id, SageAgentSessionId::parse, "session id")?,
             ordinal: nonnegative(self.ordinal, "session ordinal")?,
@@ -85,6 +88,7 @@ impl SessionRow {
             revision: entity_revision_from_i64(self.revision)?,
             projection_revision: projection_from_i64(self.projection_revision)?,
             legacy: self.legacy,
+            resumes_session_id,
         })
     }
 }

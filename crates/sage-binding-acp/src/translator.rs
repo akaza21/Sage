@@ -26,6 +26,7 @@ mod diff_content;
 mod diff_records;
 mod error;
 mod focus;
+mod fork_cursor;
 mod images;
 mod open_items;
 mod permission_text;

@@ -70,6 +70,10 @@ const REVIEWED_SPAWN_MODULES = new Map([
     "Contained sign-in command of a curated agent CLI: fixed arguments, 9 min limit, 64 KiB output cap, ended on cancel and shutdown",
   ],
   [
+    "crates/sage-host-runtime/src/harness_install.rs",
+    "Contained 1-click curated harness CLI installer: command resolved strictly from static KNOWN_HARNESS_SPECS by harness_id, 5 min timeout, 64 KiB redacted output cap, JobBoundary/ProcessGroup termination on cancel/shutdown",
+  ],
+  [
     "crates/sage-lsp/src/spawn.rs",
     "Contained LSP server and CLI linter launch via sage-process JobBoundary / ProcessGroup",
   ],
@@ -106,6 +110,10 @@ const REVIEWED_SPAWN_MODULES = new Map([
   [
     "crates/sage-binding-acp/src/antigravity_probe.rs",
     "Bounded Antigravity model probe and generic Standard ACP auth handshake",
+  ],
+  [
+    "crates/sage-binding-acp/src/import_runner.rs",
+    "Contained ephemeral `agy acp` session importer (`session/list` + `session/load`) via sage-process JobBoundary/ProcessGroup, 15s per-RPC / 2m total deadline, 64 MiB capture cap",
   ],
   [
     "crates/sage-binding-pi/src/title_launch.rs",

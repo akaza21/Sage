@@ -8,12 +8,14 @@ pub mod backend;
 pub mod delegation_ops;
 pub mod edited_files;
 pub mod git_ops;
+pub mod harness_install;
 pub mod harness_ops;
 pub mod local_engine;
 pub mod port_probe;
 pub mod project_ops;
 pub mod remote_host_host;
 pub mod resync;
+pub mod session_import;
 pub mod terminal_ops;
 pub mod workspace_ops;
 

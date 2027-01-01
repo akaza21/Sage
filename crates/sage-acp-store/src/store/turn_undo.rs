@@ -36,6 +36,7 @@ macro_rules! visible_turn {
 }
 pub(crate) use crate::visible_turn;
 
+pub(crate) mod fork_rebind;
 pub(crate) mod intent;
 pub(crate) mod recovery;
 

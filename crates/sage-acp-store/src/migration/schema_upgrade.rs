@@ -35,7 +35,7 @@ enum Change {
 
 use Change::{RenamingReferencedTables, Rows, Sql};
 
-const CHANGES: [Change; 41] = [
+const CHANGES: [Change; 43] = [
     Rows(legacy::convert),
     Sql(migration!("006_resource_trash_intents")),
     Sql(migration!("007_acp_activation_abort")),
@@ -77,6 +77,8 @@ const CHANGES: [Change; 41] = [
     Sql(migration!("043_acp_child_thread_incremental")),
     Sql(migration!("044_thread_summary_paging")),
     RenamingReferencedTables(migration!("045_capacity_admission_limits")),
+    Sql(migration!("046_native_session_import")),
+    Sql(migration!("047_turn_checkpoints")),
 ];
 
 fn add_turn_usage(transaction: &Transaction<'_>) -> AppResult<()> {

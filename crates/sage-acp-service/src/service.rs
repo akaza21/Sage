@@ -47,6 +47,7 @@ pub use native_read::NativeReadError;
 pub use permission::{PermissionDecisionIntent, PermissionDecisionResponse};
 pub(crate) mod catalog_capabilities;
 mod chat_fork;
+pub mod checkpoint_rewind;
 mod child_transcript;
 mod cut_off_turn;
 #[cfg(test)]
@@ -55,6 +56,7 @@ pub(crate) mod file_rewind;
 mod goal;
 mod harness_access;
 pub(crate) use harness_access::HarnessTurnAccess;
+pub mod import_parsers;
 mod native_import;
 mod native_read;
 pub(crate) mod probe_gate;

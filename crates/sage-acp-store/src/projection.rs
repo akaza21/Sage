@@ -290,6 +290,9 @@ pub struct TurnProjection {
     /// At most the session surface's activity cap.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub session_activities: Vec<TurnSessionActivityProjection>,
+    /// Whether this turn has a durable Git workspace checkpoint for file restore.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_file_checkpoint: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -332,6 +335,9 @@ pub struct SessionProjection {
     pub revision: EntityRevision,
     pub projection_revision: ProjectionRevision,
     pub legacy: bool,
+    /// Earlier session of this chat whose native thread this session continues.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resumes_session_id: Option<SageAgentSessionId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

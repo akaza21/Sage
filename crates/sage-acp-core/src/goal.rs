@@ -128,6 +128,9 @@ pub enum NativeRpcReply {
     TerminalsStopped,
     /// The harness carried out a session control; the text says what it did.
     Controlled(Option<sage_acp_protocol::contract::SafeText<512>>),
+    /// The harness executed an in-place conversation rewind by forking into a
+    /// truncated native session; the store rebinds the chat head to this id.
+    RewoundTo(sage_acp_protocol::intent::ExternalId),
     /// The harness declined a session control, with its reason if it gave one.
     ControlRefused(Option<sage_acp_protocol::contract::SafeText<512>>),
     /// The native files a file rewind would restore, at most

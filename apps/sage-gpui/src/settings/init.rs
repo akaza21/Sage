@@ -232,6 +232,7 @@ impl SettingsView {
             passwords_import_task: None,
             passwords_op_task: None,
             remote_hosts,
+            add_harness_modal: None,
             _subscriptions,
         };
         if view.was_visible && view.active_section != SettingsSection::Appearance {

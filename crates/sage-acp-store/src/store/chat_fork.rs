@@ -82,6 +82,7 @@ pub(super) fn fork_source_in(
                 turn_id: undone.turn_id,
                 native_turn_id: None,
                 inclusive_native_turn_id: None,
+                previous_inclusive_native_turn_id: None,
                 following_messages: 0,
                 prompt_digest: None,
             }

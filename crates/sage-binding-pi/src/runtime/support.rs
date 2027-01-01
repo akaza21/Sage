@@ -41,6 +41,7 @@ mod questions;
 pub(super) use questions::Questions;
 mod requests;
 mod retry;
+mod rewind;
 mod session;
 mod steer;
 pub(super) use steer::Steering;
