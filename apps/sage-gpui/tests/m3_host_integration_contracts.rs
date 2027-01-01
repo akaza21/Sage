@@ -8,14 +8,16 @@
 //! 3. Surface host switchers (`surface-rail-device`, `now-host-switcher`, `"Add a computer…"` -> its form),
 //!    `Grouping::Host` (`"By host"`), `HostFilter` (`threads-host`), and `SavedThreadView.host_filter` persistence work end-to-end.
 
+mod repeated_reads;
+
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::repeated_reads::{the_read, whole_answer};
 use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, px, size};
+use repeated_reads::{the_read, whole_answer};
 use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
 use sage_acp_protocol::contract::{
     RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageServerRequestId, SageTurnId,

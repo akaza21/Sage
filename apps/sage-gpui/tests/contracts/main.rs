@@ -4,6 +4,7 @@ mod chat_turns;
 mod editor_steps;
 #[path = "../project_with_chat/mod.rs"]
 mod project_with_chat;
+#[path = "../repeated_reads/mod.rs"]
 mod repeated_reads;
 #[cfg(not(target_os = "macos"))]
 #[path = "../voice_models/mod.rs"]
@@ -23,7 +24,6 @@ mod file_chat_contracts;
 mod git_and_save_contracts;
 mod long_chat_contracts;
 mod m2b_remote_hosts_contracts;
-mod m3_host_integration_contracts;
 mod m3_review_fixes_contracts;
 mod macos_parity_contracts;
 mod open_requests_contracts;
