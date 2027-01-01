@@ -5,6 +5,8 @@ use std::{
     time::Duration,
 };
 
+use sage_core::win32_path::simplified;
+
 pub(crate) mod binary_cache;
 pub(crate) mod candidates;
 pub(crate) mod claude;
@@ -106,7 +108,7 @@ pub fn npm_install_command(package: &str) -> String {
 }
 
 pub fn terminal_command(executable: &Path, args: &[OsString]) -> String {
-    let executable = quoted(&executable.to_string_lossy());
+    let executable = quoted(&simplified(executable).to_string_lossy());
     let call = if cfg!(windows) && executable.starts_with('"') {
         "cmd /c call "
     } else {
@@ -118,7 +120,8 @@ pub fn terminal_command(executable: &Path, args: &[OsString]) -> String {
 }
 
 fn quoted(raw: &str) -> String {
-    if raw.contains(' ') && !raw.starts_with('"') {
+    let is_plain = |c: char| c.is_alphanumeric() || "-_./\\:=".contains(c);
+    if !raw.chars().all(is_plain) && !raw.starts_with('"') {
         format!("\"{raw}\"")
     } else {
         raw.to_owned()

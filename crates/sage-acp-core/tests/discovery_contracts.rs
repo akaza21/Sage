@@ -394,7 +394,7 @@ fn launchers_of_every_package_manager_lead_to_what_they_start() {
 fn agent_commands_run_in_powershell_while_windows_blocks_scripts() {
     use sage_acp_core::{KNOWN_HARNESS_SPECS, npm_install_command, terminal_command};
 
-    let root = temp_dir("blocked scripts (x86)");
+    let root = temp_dir("owner's scripts (x86)");
     let launcher = "@echo off\r\necho started %*\r\n";
     for name in [
         "npm",
@@ -446,7 +446,10 @@ fn agent_commands_run_in_powershell_while_windows_blocks_scripts() {
         let shown = run(&command);
         assert!(shown.starts_with("started"), "{command}: {shown}");
     }
-    let signs_in = terminal_command(&agent, &["--profile".into(), "one two".into()]);
+    let signs_in = terminal_command(
+        &agent.canonicalize().unwrap(),
+        &["--profile".into(), "one two".into()],
+    );
     assert_eq!(
         run(&signs_in),
         "started --profile \"one two\"",
