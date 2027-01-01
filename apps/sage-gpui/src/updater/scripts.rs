@@ -95,7 +95,7 @@ function Restore-All {
 }
 
 try {
-  if (Test-Path -LiteralPath $prevMain) { Remove-Item -LiteralPath $prevMain -Force -ErrorAction SilentlyContinue }
+  if (Test-Path -LiteralPath $prevMain) { Remove-Item -LiteralPath $prevMain -Force }
   Copy-Item -LiteralPath $stagedMain -Destination $tempNew -Force
   $swapDeadline = (Get-Date).AddSeconds($timeoutSec)
   while ($true) {
@@ -119,7 +119,7 @@ try {
     $rec = [pscustomobject]@{ Dst = $dst; Prev = $dstPrev; Tmp = $dstTmp; MovedOrig = $false; Swapped = $false }
     $swappedHelpers.Add($rec)
     Copy-Item -LiteralPath $_.FullName -Destination $dstTmp -Force
-    if (Test-Path -LiteralPath $dstPrev) { Remove-Item -LiteralPath $dstPrev -Force -ErrorAction SilentlyContinue }
+    if (Test-Path -LiteralPath $dstPrev) { Remove-Item -LiteralPath $dstPrev -Force }
     if ($hadOrig) {
       Move-Item -LiteralPath $dst -Destination $dstPrev -Force
       $rec.MovedOrig = $true
@@ -173,8 +173,10 @@ temp_new="$target_dir/.${SAGE_SWAP_BIN_NAME}.new.$$"
 moved_prev=0
 ok=1
 if cp "$staged_main" "$temp_new" && chmod 0755 "$temp_new"; then
-  rm -f "$prev_main"
-  if [ -e "$SAGE_SWAP_TARGET_EXE" ]; then
+  if [ -e "$prev_main" ] && ! rm -f "$prev_main"; then
+    ok=0
+  fi
+  if [ "$ok" -eq 1 ] && [ -e "$SAGE_SWAP_TARGET_EXE" ]; then
     if mv "$SAGE_SWAP_TARGET_EXE" "$prev_main"; then
       moved_prev=1
     else
@@ -197,7 +199,11 @@ if [ "$ok" -eq 1 ]; then
     dst="$target_dir/$base"
     tmp="$target_dir/.${base}.new.$$"
     if cp "$helper" "$tmp" && chmod 0755 "$tmp"; then
-      rm -f "${dst}.prev"
+      if [ -e "${dst}.prev" ] && ! rm -f "${dst}.prev"; then
+        rm -f "$tmp"
+        ok=0
+        break
+      fi
       if [ -e "$dst" ] && ! mv "$dst" "${dst}.prev"; then
         rm -f "$tmp"
         ok=0

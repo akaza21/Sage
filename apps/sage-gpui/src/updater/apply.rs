@@ -134,6 +134,7 @@ fn build_windows_swap_cmd(
     current_pid: u32,
     relaunch: bool,
     retry_secs: Option<u32>,
+    capture_stderr: bool,
 ) -> Command {
     let mut cmd = Command::new(windows_powershell_path());
     cmd.args([
@@ -154,7 +155,11 @@ fn build_windows_swap_cmd(
     .env_remove("PSModulePath")
     .stdin(Stdio::null())
     .stdout(Stdio::null())
-    .stderr(Stdio::null());
+    .stderr(if capture_stderr {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    });
     if !relaunch {
         cmd.env("SAGE_SWAP_NO_RELAUNCH", "1");
     }
@@ -220,9 +225,10 @@ fn spawn_windows_swap_child(
     current_pid: u32,
     relaunch: bool,
     retry_secs: Option<u32>,
+    capture_stderr: bool,
 ) -> Result<std::process::Child, UpdateError> {
     use std::os::windows::process::CommandExt as _;
-    // Omit DETACHED_PROCESS: Windows PowerShell 5.1 exits 0 without running -Command when detached from a console.
+    // Omit DETACHED_PROCESS: Windows PowerShell 5.1 exits 0 without running -EncodedCommand when detached from a console.
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
     const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
@@ -236,6 +242,7 @@ fn spawn_windows_swap_child(
             current_pid,
             relaunch,
             retry_secs,
+            capture_stderr,
         )
     };
     match build()
@@ -269,6 +276,7 @@ fn spawn_windows_swapper(
         current_pid,
         relaunch,
         None,
+        false,
     )?;
     Ok(())
 }
@@ -282,20 +290,23 @@ pub fn run_windows_swap_script_for_test(
     relaunch: bool,
     retry_secs: u32,
 ) -> Result<(), UpdateError> {
-    let mut child = spawn_windows_swap_child(
+    let child = spawn_windows_swap_child(
         target_exe,
         staged_dir,
         binary_name,
         wait_pid,
         relaunch,
         Some(retry_secs),
+        true,
     )?;
-    let status = child.wait()?;
-    if status.success() {
+    let out = child.wait_with_output()?;
+    if out.status.success() {
         Ok(())
     } else {
         Err(UpdateError::Io(format!(
-            "windows swap script exited with {status}"
+            "windows swap script exited with {}: {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
         )))
     }
 }

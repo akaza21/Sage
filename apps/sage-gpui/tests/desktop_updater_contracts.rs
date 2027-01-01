@@ -618,23 +618,35 @@ fn windows_swap_script_swaps_rolls_back_on_failure_and_always_relaunches() {
     );
     let stub_orig = fs::read(&stub).unwrap();
 
-    // Force a failure on helper swap (staged helper directory collides with a subdirectory at destination)
-    // AFTER main exe moved to .prev and new exe moved to target -> must roll back BOTH and relaunch stub!
+    // Force a deterministic failure on helper swap by holding an exclusive (share_mode(0)) handle on
+    // the existing helper AFTER main exe moved to .prev and new exe moved to target -> must roll back
+    // BOTH and relaunch the restored original stub!
     let bad_staged = dir.join("bad-staged");
     fs::create_dir_all(&bad_staged).unwrap();
     fs::write(bad_staged.join("sage-stub.exe"), b"broken-v2-bytes").unwrap();
     fs::write(bad_staged.join("sage-host-broken"), b"helper-v2").unwrap();
-    fs::create_dir_all(install.join("sage-host-broken")).unwrap();
-    let lock_file = install.join("sage-host-broken").join("lock.txt");
-    fs::write(&lock_file, b"keep").unwrap();
-    let _hold_dir_lock = fs::File::open(&lock_file).unwrap();
+    let locked_helper = install.join("sage-host-broken");
+    fs::write(&locked_helper, b"helper-v1").unwrap();
+    let hold_helper_lock = {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&locked_helper)
+            .unwrap()
+    };
 
     run_windows_swap_script_for_test(&stub, &bad_staged, "sage-stub.exe", 0, true, 1).unwrap();
-    drop(_hold_dir_lock);
+    drop(hold_helper_lock);
     assert_eq!(
         fs::read(&stub).unwrap(),
         stub_orig,
         "failed swap must roll back original executable intact"
+    );
+    assert_eq!(
+        fs::read(&locked_helper).unwrap(),
+        b"helper-v1",
+        "locked helper must remain intact after rollback"
     );
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while !marker.exists() && std::time::Instant::now() < deadline {
