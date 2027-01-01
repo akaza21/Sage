@@ -233,10 +233,10 @@ impl LocalHostEngine {
         }));
         let goal_emit = Arc::clone(&inner.emit);
         inner.acp.set_goal_notice_sink(Arc::new(move |owner| {
-            goal_emit(HostEvent::ProjectionChanged {
-                project_id: owner.project_id.as_str().to_owned(),
-                chat_id: owner.chat_id.as_str().to_owned(),
-            });
+            goal_emit(HostEvent::projection_changed(
+                owner.project_id.as_str(),
+                owner.chat_id.as_str(),
+            ));
         }));
         let cmd_emit = Arc::clone(&inner.emit);
         inner.acp.set_commands_notice_sink(Arc::new(move |_| {

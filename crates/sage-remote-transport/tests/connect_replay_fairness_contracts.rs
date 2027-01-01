@@ -395,10 +395,7 @@ impl TransportConnector for ReplayAndTermConnector {
                             &WireFrame::Event {
                                 event_log_id,
                                 seq,
-                                event: HostEvent::ProjectionChanged {
-                                    project_id: "p1".into(),
-                                    chat_id: "c1".into(),
-                                },
+                                event: HostEvent::projection_changed("p1", "c1"),
                             },
                             true,
                         )
@@ -425,10 +422,7 @@ impl TransportConnector for ReplayAndTermConnector {
                             &WireFrame::Event {
                                 event_log_id,
                                 seq,
-                                event: HostEvent::ProjectionChanged {
-                                    project_id: "p1".into(),
-                                    chat_id: "c1".into(),
-                                },
+                                event: HostEvent::projection_changed("p1", "c1"),
                             },
                             true,
                         )

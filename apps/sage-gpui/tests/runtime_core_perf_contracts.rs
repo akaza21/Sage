@@ -34,17 +34,11 @@ fn event_coalescing_preserves_artifact_ids_and_non_coalescable_events() {
     let events = vec![
         RuntimeEvent::Host(HostEventEnvelope {
             host_id: HostId::Local,
-            event: HostEvent::ProjectionChanged {
-                project_id: "p1".into(),
-                chat_id: "c1".into(),
-            },
+            event: HostEvent::projection_changed("p1", "c1"),
         }),
         RuntimeEvent::Host(HostEventEnvelope {
             host_id: HostId::Local,
-            event: HostEvent::ProjectionChanged {
-                project_id: "p1".into(),
-                chat_id: "c1".into(),
-            },
+            event: HostEvent::projection_changed("p1", "c1"),
         }),
         RuntimeEvent::Local(BackendEvent::ArtifactsChanged {
             project_id: "p1".into(),
@@ -67,10 +61,7 @@ fn event_coalescing_preserves_artifact_ids_and_non_coalescable_events() {
         }),
         RuntimeEvent::Host(HostEventEnvelope {
             host_id: remote,
-            event: HostEvent::ProjectionChanged {
-                project_id: "p2".into(),
-                chat_id: "c2".into(),
-            },
+            event: HostEvent::projection_changed("p2", "c2"),
         }),
         RuntimeEvent::Host(HostEventEnvelope {
             host_id: remote,

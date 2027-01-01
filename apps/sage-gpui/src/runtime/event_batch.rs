@@ -49,6 +49,7 @@ fn host_event_key(host: HostId, ev: &HostEvent) -> Option<CoalesceKey> {
         HostEvent::ProjectionChanged {
             project_id,
             chat_id,
+            ..
         } => Some(CoalesceKey::HostProjection(
             host,
             project_id.clone(),
@@ -156,6 +157,7 @@ fn superseded_by_host_resync(ev: &HostEvent) -> bool {
     matches!(
         ev,
         HostEvent::ProjectionChanged { .. }
+            | HostEvent::ChatStreamDelta(_)
             | HostEvent::ArtifactsChanged { .. }
             | HostEvent::SubthreadsChanged { .. }
             | HostEvent::RepoStateChanged { .. }

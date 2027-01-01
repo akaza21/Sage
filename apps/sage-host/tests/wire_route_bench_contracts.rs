@@ -880,6 +880,7 @@ async fn verify_bootstrap_chat_count_sweep(fixture: &mut BenchFixture, max_uncha
                 browser_mcp: false,
                 action_trace: true,
                 compact_editor_save: true,
+                ..ClientCapabilities::default()
             },
             last_event_log_id: None,
             last_event_seq: 0,
@@ -998,6 +999,7 @@ async fn verify_multipart_48k_comparison(profile: &Path) {
                     browser_mcp: false,
                     action_trace: false,
                     compact_editor_save: true,
+                    ..ClientCapabilities::default()
                 },
                 last_event_log_id: None,
                 last_event_seq: 0,

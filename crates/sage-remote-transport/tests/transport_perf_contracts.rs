@@ -426,10 +426,7 @@ async fn single_flight_reads_coalesce_32_callers_empty_patch_zero_decode_and_inv
     let release2 = Arc::new(Notify::new());
     let mut server2 = ScriptedServer::new(host_id, ShapedLinkProfile::local_ipc());
     server2.release_bootstrap = Some(Arc::clone(&release2));
-    server2.emit_event_on_first_bootstrap = Some(HostEvent::ProjectionChanged {
-        project_id: "p1".into(),
-        chat_id: "c1".into(),
-    });
+    server2.emit_event_on_first_bootstrap = Some(HostEvent::projection_changed("p1", "c1"));
     let server2 = Arc::new(server2);
     let sess2 = RemoteHostSession::connect_once(
         server2.clone(),

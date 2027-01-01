@@ -1036,10 +1036,7 @@ fn round4_ux_states_open_requests_loaded_remote_picker_connecting_and_local_rail
         s.handle_host_event_envelope(
             HostEventEnvelope {
                 host_id: HostId::Local,
-                event: HostEvent::ProjectionChanged {
-                    project_id: "p1".into(),
-                    chat_id: "c1".into(),
-                },
+                event: HostEvent::projection_changed("p1", "c1"),
             },
             cx,
         );

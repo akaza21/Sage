@@ -61,6 +61,7 @@ fn coalesce_key(event: &HostEvent) -> Option<CoalesceKey> {
         HostEvent::ProjectionChanged {
             project_id,
             chat_id,
+            ..
         } => Some(CoalesceKey::ProjectionChanged(
             project_id.clone(),
             chat_id.clone(),
@@ -90,7 +91,8 @@ fn coalesce_key(event: &HostEvent) -> Option<CoalesceKey> {
         HostEvent::PinnedAppsChanged => Some(CoalesceKey::PinnedAppsChanged),
         HostEvent::RemotePortsChanged { .. } => Some(CoalesceKey::RemotePortsChanged),
         HostEvent::ComputerLoad { .. } => Some(CoalesceKey::ComputerLoad),
-        HostEvent::OpenRequestsChanged
+        HostEvent::ChatStreamDelta(_)
+        | HostEvent::OpenRequestsChanged
         | HostEvent::ArtifactsNotice(_)
         | HostEvent::HarnessRefreshFinished { .. }
         | HostEvent::HarnessModelsReady { .. }

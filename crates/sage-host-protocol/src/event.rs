@@ -9,6 +9,8 @@ use uuid::Uuid;
 
 use crate::id::HostId;
 
+pub use crate::event_stream::{ChatStreamDelta, ChatStreamDeltaKind, MAX_STREAM_DELTA_BYTES};
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QuotaWindowDto {
@@ -290,7 +292,12 @@ pub enum HostEvent {
     ProjectionChanged {
         project_id: String,
         chat_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        projection_revision: Option<u64>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        text_delta_only: bool,
     },
+    ChatStreamDelta(ChatStreamDelta),
     ArtifactsChanged {
         project_id: String,
         chat_id: String,
@@ -370,6 +377,17 @@ pub enum HostEvent {
     HostShuttingDown {
         reason: String,
     },
+}
+
+impl HostEvent {
+    pub fn projection_changed(project_id: impl Into<String>, chat_id: impl Into<String>) -> Self {
+        Self::ProjectionChanged {
+            project_id: project_id.into(),
+            chat_id: chat_id.into(),
+            projection_revision: None,
+            text_delta_only: false,
+        }
+    }
 }
 
 // `HostEvent` carries `f64` quota percentages/costs and `ModelOption` (no `PartialEq`).

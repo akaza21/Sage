@@ -237,10 +237,7 @@ fn workbench_host_scoping_and_background_events_contract(cx: &mut TestAppContext
         s.handle_host_event_envelope(
             HostEventEnvelope {
                 host_id: remote,
-                event: HostEvent::ProjectionChanged {
-                    project_id: "p-rem".into(),
-                    chat_id: "c-rem".into(),
-                },
+                event: HostEvent::projection_changed("p-rem", "c-rem"),
             },
             cx,
         );
@@ -1439,10 +1436,7 @@ fn threads_of_this_computer_keep_their_state_beside_a_remote_one(cx: &mut TestAp
     drop(conn);
     computers.online.send_replace(false);
     state.update(cx, |s, cx| {
-        let event = HostEvent::ProjectionChanged {
-            project_id: computers.project.clone(),
-            chat_id: chats[2].clone(),
-        };
+        let event = HostEvent::projection_changed(computers.project.clone(), chats[2].clone());
         let host_id = HostId::Local;
         s.handle_host_event_envelope(HostEventEnvelope { host_id, event }, cx);
     });
@@ -2168,10 +2162,7 @@ fn a_new_running_thread_there_stays_listed_when_the_connection_is_cut(cx: &mut T
     let status = |s: &WorkbenchState| s.listed_thread_status(s.thread_of_chat(&chat)?);
     let chat_changes = |cx: &mut TestAppContext| {
         state.update(cx, |s, cx| {
-            let event = HostEvent::ProjectionChanged {
-                project_id: computers.far_project.clone(),
-                chat_id: chat.clone(),
-            };
+            let event = HostEvent::projection_changed(computers.far_project.clone(), chat.clone());
             let host_id = HostId::Remote(iid);
             s.handle_host_event_envelope(HostEventEnvelope { host_id, event }, cx);
             s.ensure_thread_list(cx);
@@ -3087,10 +3078,10 @@ fn multi_host_side_threads_stay_coherent_across_filters_restart_and_open(cx: &mu
         s.handle_host_event_envelope(
             HostEventEnvelope {
                 host_id: remote,
-                event: HostEvent::ProjectionChanged {
-                    project_id: computers.far_project.clone(),
-                    chat_id: remote_side.clone(),
-                },
+                event: HostEvent::projection_changed(
+                    computers.far_project.clone(),
+                    remote_side.clone(),
+                ),
             },
             cx,
         );

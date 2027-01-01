@@ -27,10 +27,12 @@ pub(super) fn map_host_event_to_backend(event: HostEvent) -> Option<BackendEvent
         HostEvent::ProjectionChanged {
             project_id,
             chat_id,
+            ..
         } => Some(BackendEvent::ProjectionChanged {
             project_id,
             chat_id,
         }),
+        HostEvent::ChatStreamDelta(_) => None,
         HostEvent::ArtifactsChanged {
             project_id,
             chat_id,

@@ -44,6 +44,7 @@ impl WorkbenchState {
                     if let HostEvent::ProjectionChanged {
                         ref project_id,
                         ref chat_id,
+                        ..
                     } = envelope.event
                     {
                         if !seen_proj.insert((
@@ -181,6 +182,7 @@ impl WorkbenchState {
             HostEvent::ProjectionChanged {
                 project_id,
                 chat_id,
+                ..
             } => {
                 let ws = self.hosts.workspaces.entry_mut(host_id);
                 ws.dirty_chat_pages.insert(chat_id.clone());

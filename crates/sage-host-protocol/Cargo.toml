@@ -15,6 +15,7 @@ workspace = true
 
 [dependencies]
 base64.workspace = true
+flate2.workspace = true
 sage-acp-protocol.workspace = true
 sage-core.workspace = true
 sage-domain.workspace = true

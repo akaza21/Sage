@@ -59,6 +59,7 @@ pub(crate) async fn perform_handshake(
             browser_mcp: true,
             action_trace: true,
             compact_editor_save: true,
+            ..ClientCapabilities::default()
         },
         last_event_log_id,
         last_event_seq,

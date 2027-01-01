@@ -77,10 +77,10 @@ impl NotificationSink for HostProjectionSink {
             .as_deref()
             == Some(event.project_id.as_str());
         if !is_active {
-            (self.emit)(HostEvent::ProjectionChanged {
-                project_id: event.project_id.as_str().to_owned(),
-                chat_id: event.chat_id.as_str().to_owned(),
-            });
+            (self.emit)(HostEvent::projection_changed(
+                event.project_id.as_str(),
+                event.chat_id.as_str(),
+            ));
         }
     }
 
@@ -91,10 +91,10 @@ impl NotificationSink for HostProjectionSink {
     fn publish<'a>(&'a self, event: ProjectionChangedV1) -> NotificationSinkFuture<'a> {
         let emit = Arc::clone(&self.emit);
         Box::pin(async move {
-            emit(HostEvent::ProjectionChanged {
-                project_id: event.project_id.as_str().to_owned(),
-                chat_id: event.chat_id.as_str().to_owned(),
-            });
+            emit(HostEvent::projection_changed(
+                event.project_id.as_str(),
+                event.chat_id.as_str(),
+            ));
             Ok::<(), NotificationError>(())
         })
     }

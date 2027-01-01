@@ -941,10 +941,10 @@ fn turns_of_hidden_chats_notify(cx: &mut TestAppContext) {
             s.handle_host_event_envelope(
                 sage_host_protocol::event::HostEventEnvelope {
                     host_id: sage_host_protocol::id::HostId::Local,
-                    event: sage_host_protocol::event::HostEvent::ProjectionChanged {
-                        project_id: project_id.clone(),
-                        chat_id: "t-1".into(),
-                    },
+                    event: sage_host_protocol::event::HostEvent::projection_changed(
+                        project_id.clone(),
+                        "t-1",
+                    ),
                 },
                 cx,
             );
@@ -982,10 +982,10 @@ fn turns_of_hidden_chats_notify(cx: &mut TestAppContext) {
             std::thread::sleep(Duration::from_millis(260));
             let changed = || sage_host_protocol::event::HostEventEnvelope {
                 host_id: local,
-                event: sage_host_protocol::event::HostEvent::ProjectionChanged {
-                    project_id: project_id.clone(),
-                    chat_id: "t-2".into(),
-                },
+                event: sage_host_protocol::event::HostEvent::projection_changed(
+                    project_id.clone(),
+                    "t-2",
+                ),
             };
             bench.state.update(bench.vcx, |s, cx| {
                 s.handle_host_event_envelope(changed(), cx);

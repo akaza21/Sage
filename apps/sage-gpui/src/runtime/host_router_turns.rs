@@ -229,10 +229,7 @@ impl BackendRuntime {
             }
             lock(&rt.inner.remote_send_tasks).remove(&chat_id);
             let event = match sent {
-                Ok(_) => HostEvent::ProjectionChanged {
-                    project_id,
-                    chat_id,
-                },
+                Ok(_) => HostEvent::projection_changed(project_id, chat_id),
                 Err(err) => HostEvent::SendFailed {
                     chat_id,
                     prompt,
