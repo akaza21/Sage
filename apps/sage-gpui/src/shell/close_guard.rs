@@ -10,6 +10,7 @@ use crate::platform::TargetPlatform;
 use crate::state::{ActiveOverlay, UnsavedFiles, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::{ButtonTone, Dialog};
+use crate::updater::{InstallReceipt, StagedUpdate, UpdateError, now_epoch_ms};
 
 pub use super::single_instance::shutdown_watchdog_limit;
 use super::tray::{
@@ -118,9 +119,57 @@ pub fn restore_window_from_tray(window: &mut Window) {
 struct ConfirmQuitTerminals(bool);
 impl gpui::Global for ConfirmQuitTerminals {}
 
+struct PendingUpdateApply(Option<StagedUpdate>);
+impl gpui::Global for PendingUpdateApply {}
+
 pub(super) fn confirm_quit_protects_terminals(cx: &App) -> bool {
     cx.try_global::<ConfirmQuitTerminals>()
         .is_some_and(|flag| flag.0)
+}
+
+pub fn take_pending_update_apply(cx: &mut App) -> Option<StagedUpdate> {
+    cx.try_global_mut::<PendingUpdateApply>()
+        .and_then(|pending| pending.0.take())
+}
+
+pub fn finish_pending_update_swap(profile_dir: &std::path::Path, staged: StagedUpdate) {
+    let Ok(target_exe) = std::env::current_exe() else {
+        tracing::error!("cannot determine current executable for update swap");
+        return;
+    };
+    let receipt = InstallReceipt {
+        from_version: env!("CARGO_PKG_VERSION").to_owned(),
+        target_version: staged.version.clone(),
+        target_sha256: staged.binary_sha256.clone(),
+        target_exe: target_exe.display().to_string(),
+        staged_dir: staged.staged_dir.display().to_string(),
+        started_at_ms: now_epoch_ms(),
+    };
+    if let Err(err) = crate::updater::staging::write_install_receipt(profile_dir, &receipt) {
+        tracing::error!("failed writing update install receipt: {err}");
+        return;
+    }
+    if let Err(err) = crate::updater::apply::spawn_detached_update_swapper(
+        &target_exe,
+        &staged,
+        std::process::id(),
+    ) {
+        tracing::error!("failed launching detached update swapper: {err}");
+        let _ = std::fs::remove_file(profile_dir.join(crate::updater::INSTALL_RECEIPT_FILE));
+    }
+}
+
+pub fn request_quit_for_update(
+    state: &Entity<WorkbenchState>,
+    staged: StagedUpdate,
+    window: &mut Window,
+    cx: &mut App,
+) -> Result<(), UpdateError> {
+    let target_exe = std::env::current_exe()?;
+    crate::updater::apply::ensure_install_dir_writable(&target_exe)?;
+    cx.set_global(PendingUpdateApply(Some(staged)));
+    close(state, true, true, window, cx);
+    Ok(())
 }
 
 /// `window.on_window_should_close` handler: hides to tray instead of killing active agents.
@@ -324,6 +373,8 @@ pub(crate) fn render_confirm_quit_modal(
             "Keep in background",
             ButtonTone::Primary,
             move |window, cx| {
+                cx.set_global(ConfirmQuitTerminals(false));
+                cx.set_global(PendingUpdateApply(None));
                 let active = tray_state.update(cx, |s, cx| {
                     s.close_overlay(cx);
                     s.active_turn_count()
@@ -349,6 +400,8 @@ pub(crate) fn render_confirm_quit_modal(
         "Cancel",
         ButtonTone::Plain,
         move |_, cx| {
+            cx.set_global(ConfirmQuitTerminals(false));
+            cx.set_global(PendingUpdateApply(None));
             cancel_state.update(cx, |s, cx| s.close_overlay(cx));
         },
     )

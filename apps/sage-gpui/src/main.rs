@@ -12,8 +12,9 @@ use sage_gpui::runtime::{
     default_os_sage_profile_dir,
 };
 use sage_gpui::shell::close_guard::{
-    enable_shutdown_stall_guard, ensure_window_visible_on_launch_with_state, handle_explicit_quit,
-    handle_replace_request, handle_window_should_close, restore_window_from_tray,
+    enable_shutdown_stall_guard, ensure_window_visible_on_launch_with_state,
+    finish_pending_update_swap, handle_explicit_quit, handle_replace_request,
+    handle_window_should_close, restore_window_from_tray, take_pending_update_apply,
 };
 use sage_gpui::shell::single_instance::{
     SingleInstanceStatus, clear_running_instance_for_profile, try_acquire_or_activate,
@@ -143,15 +144,61 @@ fn main() {
             // are never missed.
             let mut rx = runtime.subscribe_runtime_events();
             let runtime_quit = runtime.clone();
-            cx.on_app_quit(move |_| {
+            cx.on_app_quit(move |cx| {
                 let rt = runtime_quit.clone();
+                let pending_update = take_pending_update_apply(cx);
+                let profile = rt.profile_dir().to_path_buf();
                 async move {
                     rt.repo_state().shutdown_watches();
                     rt.lsp().shutdown_all_blocking();
                     rt.shutdown_background_workers();
+                    if let Some(staged) = pending_update {
+                        finish_pending_update_swap(&profile, staged);
+                    }
                 }
             })
             .detach();
+            if sage_gpui::updater::staging::read_install_receipt(runtime.profile_dir()).is_some() {
+                let rec_profile = runtime.profile_dir().to_path_buf();
+                let rec_state = state.downgrade();
+                cx.spawn(async move |cx| {
+                    let notice = sage_core::rt::spawn_blocking(move || {
+                        let current = sage_gpui::updater::CurrentBuild::detect();
+                        sage_gpui::updater::staging::reconcile_startup_install_receipt(
+                            &rec_profile,
+                            &current,
+                        )
+                    })
+                    .await
+                    .ok()
+                    .flatten();
+                    if let Some(notice) = notice {
+                        let _ = cx.update(|cx| {
+                            if let Some(ent) = rec_state.upgrade() {
+                                ent.update(cx, |s, cx| match notice {
+                                    sage_gpui::updater::UpdateStartupNotice::Succeeded {
+                                        version,
+                                    } => {
+                                        s.push_toast(format!("Updated Sage to {version}."), false);
+                                        cx.notify();
+                                    }
+                                    sage_gpui::updater::UpdateStartupNotice::Failed {
+                                        target_version,
+                                        detail,
+                                    } => {
+                                        s.push_toast(
+                                            format!("Update to {target_version} did not complete: {detail}"),
+                                            true,
+                                        );
+                                        cx.notify();
+                                    }
+                                });
+                            }
+                        });
+                    }
+                })
+                .detach();
+            }
             let runtime_idle = runtime.clone();
             runtime.tokio_handle().spawn(async move {
                 let mut tick = tokio::time::interval(std::time::Duration::from_secs(15));
