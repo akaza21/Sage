@@ -9,6 +9,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Settings -> Appearance now includes an App Updates card that checks GitHub Releases (`akaza21/Sage`) or a local build folder, verifies SHA-256 checksums, stages updates, coordinates a clean shutdown that protects active work and open terminals, swaps and relaunches Sage across Windows, macOS, and Linux, and confirms the installed build on startup.
 - Sandboxed HTML artifacts now update smoothly in place when revised from v1 to v2 without restarting the isolated browser preview, while still releasing all preview memory when hidden, closed, or switched away.
 - Sandboxed HTML artifacts can load built-in offline helpers for components, charts, and theme-matched styling with zero external network access, and can use a guarded bridge for theme sync, drafting prompts into chat, and confirmed file/clipboard exports.
 - Interactive HTML and canvas artifacts now support pinning comments directly onto a spot on the canvas; pins persist across reloads and open in the Comments drawer.

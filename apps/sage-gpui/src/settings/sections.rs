@@ -397,6 +397,7 @@ pub(super) fn render_appearance(
         device_rows,
         palette,
     ))
+    .child(super::updates_view::render_updates_card(view, palette, cx))
     .child(rows_section(
         "Thread Details",
         "Choose what Threads, Recents, and Peek show about each thread.",
