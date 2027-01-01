@@ -1,30 +1,37 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use gpui::{App, WindowDecorations, WindowOptions, prelude::*};
 use gpui_component::{Root, TitleBar};
 use sage_core::error::AppResult;
 use sage_core::profile_dir::profile_dir_from_env;
-use sage_gpui::logging;
-use sage_gpui::runtime::{
+use sage_gpui_core::logging;
+use sage_gpui_core::platform::{TargetPlatform, titlebar_chrome};
+use sage_gpui_core::runtime::{
     BackendEvent, BackendRuntime, RuntimeEvent, coalesce_runtime_events,
     default_os_sage_profile_dir,
 };
-use sage_gpui::shell::close_guard::{
+use sage_gpui_core::shell_shared::close_guard::{
     enable_shutdown_stall_guard, ensure_window_visible_on_launch_with_state,
     finish_pending_update_swap, handle_explicit_quit, handle_replace_request,
     handle_window_should_close, restore_window_from_tray, take_pending_update_apply,
 };
-use sage_gpui::shell::single_instance::{
+use sage_gpui_core::shell_shared::single_instance::{
     SingleInstanceStatus, clear_running_instance_for_profile, try_acquire_or_activate,
 };
-use sage_gpui::shell::tray::{SystemTray, TrayCommand, TrayController, extract_window_hwnd};
-use sage_gpui::shell::window_placement::load_startup_window_options;
-use sage_gpui::shell::{WorkbenchView, load_shortcuts, register_keybindings};
-use sage_gpui::state::WorkbenchState;
-use sage_gpui::theme::{apply_sage_theme_preset, color_removed_diff_lines, register_bundled_fonts};
-use sage_gpui::theme_icons::SageAssets;
+use sage_gpui_core::shell_shared::tray::{
+    SystemTray, TrayCommand, TrayController, extract_window_hwnd,
+};
+use sage_gpui_core::shell_shared::window_placement::load_startup_window_options;
+use sage_gpui_core::state::{ActiveOverlay, WorkbenchState};
+use sage_gpui_core::theme::{
+    apply_sage_theme_preset, color_removed_diff_lines, register_bundled_fonts,
+};
+use sage_gpui_core::theme_icons::SageAssets;
+use sage_gpui_core::updater;
+use sage_gpui_shell::shell::{WorkbenchView, load_shortcuts, register_keybindings};
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 
 fn resolve_profile_dir() -> AppResult<PathBuf> {
@@ -129,7 +136,7 @@ fn main() {
                     && s.unscoped_chats.is_empty()
                     && std::env::var_os("SAGE_SKIP_ONBOARDING").is_none()
                 {
-                    s.overlay = Some(sage_gpui::state::ActiveOverlay::Onboarding);
+                    s.overlay = Some(ActiveOverlay::Onboarding);
                 }
             });
             let (initial_theme, initial_preset) = {
@@ -158,13 +165,13 @@ fn main() {
                 }
             })
             .detach();
-            if sage_gpui::updater::staging::read_install_receipt(runtime.profile_dir()).is_some() {
+            if updater::staging::read_install_receipt(runtime.profile_dir()).is_some() {
                 let rec_profile = runtime.profile_dir().to_path_buf();
                 let rec_state = state.downgrade();
                 cx.spawn(async move |cx| {
                     let notice = sage_core::rt::spawn_blocking(move || {
-                        let current = sage_gpui::updater::CurrentBuild::detect();
-                        sage_gpui::updater::staging::reconcile_startup_install_receipt(
+                        let current = updater::CurrentBuild::detect();
+                        updater::staging::reconcile_startup_install_receipt(
                             &rec_profile,
                             &current,
                         )
@@ -176,13 +183,11 @@ fn main() {
                         cx.update(|cx| {
                             if let Some(ent) = rec_state.upgrade() {
                                 ent.update(cx, |s, cx| match notice {
-                                    sage_gpui::updater::UpdateStartupNotice::Succeeded {
-                                        version,
-                                    } => {
+                                    updater::UpdateStartupNotice::Succeeded { version } => {
                                         s.push_toast(format!("Updated Sage to {version}."), false);
                                         cx.notify();
                                     }
-                                    sage_gpui::updater::UpdateStartupNotice::Failed {
+                                    updater::UpdateStartupNotice::Failed {
                                         target_version,
                                         detail,
                                     } => {
@@ -201,7 +206,7 @@ fn main() {
             } else {
                 let prune_profile = runtime.profile_dir().to_path_buf();
                 sage_core::rt::spawn_blocking(move || {
-                    sage_gpui::updater::staging::prune_stale_staged_dirs(&prune_profile);
+                    updater::staging::prune_stale_staged_dirs(&prune_profile);
                 });
             }
             let runtime_idle = runtime.clone();
@@ -259,8 +264,7 @@ fn main() {
                 load_startup_window_options(&runtime, cx);
             let mut titlebar = TitleBar::title_bar_options();
             titlebar.title = Some("Sage".into());
-            let chrome =
-                sage_gpui::platform::titlebar_chrome(sage_gpui::platform::TargetPlatform::CURRENT);
+            let chrome = titlebar_chrome(TargetPlatform::CURRENT);
             if let Some((x, y)) = chrome.traffic_light_position {
                 titlebar.traffic_light_position = Some(gpui::point(gpui::px(x), gpui::px(y)));
             }
@@ -283,7 +287,14 @@ fn main() {
                     window.on_window_should_close(cx, move |window, cx| {
                         handle_window_should_close(&close_state, window, cx)
                     });
-                    let view = cx.new(|cx| WorkbenchView::new(state.clone(), window, cx));
+                    let view = cx.new(|cx| {
+                        WorkbenchView::new_with_titlebar(
+                            state.clone(),
+                            Rc::new(sage_gpui_titlebar::render_titlebar),
+                            window,
+                            cx,
+                        )
+                    });
                     cx.new(|cx| Root::new(view, window, cx))
                 })
                 ;

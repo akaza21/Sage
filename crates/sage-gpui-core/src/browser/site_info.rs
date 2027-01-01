@@ -1,0 +1,267 @@
+//! Anchored address-bar site-info popover (`BP-7`): origin, connection security,
+//! per-site "Cookies and site data: Clear" + reload, and quick link to Browser settings.
+
+use gpui::{
+    AnyElement, AppContext as _, Context, InteractiveElement, ParentElement,
+    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px,
+};
+use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
+
+use crate::popover::popover_surface;
+use crate::state::SettingsSection;
+use crate::theme::SagePalette;
+
+use super::BrowserPane;
+use super::clear_data::{clear_site_data_for_origin, origin_of_url};
+use super::context_menu::PAGE_MENU_ID;
+use super::omnibox::UrlSecurityKind;
+use super::page_picker::PICKER_ID;
+use super::toolbar::{current_security_kind, render_security_icon};
+use crate::ui::{KeyboardStop as _, MenuRow, toast, with_menu_keys, words};
+
+pub(super) fn render_site_info_popover(
+    pane: &BrowserPane,
+    p: SagePalette,
+    cx: &mut Context<BrowserPane>,
+) -> AnyElement {
+    let origin = pane.current_url.as_deref().and_then(origin_of_url);
+    let sec = current_security_kind(pane);
+    let (sec_color, sec_label) = match sec {
+        UrlSecurityKind::SecureHttps => (p.success, "Connection is secure (HTTPS)"),
+        UrlSecurityKind::Loopback => (p.text_secondary, "Local development server"),
+        UrlSecurityKind::InsecureHttp => (p.warning, "Connection is not secure (HTTP)"),
+        UrlSecurityKind::Failed => (p.text_muted, "Could not connect to this site"),
+        UrlSecurityKind::Empty => (p.text_muted, "New tab"),
+    };
+    let sec_icon = render_security_icon(sec, 13.0, sec_color);
+    let origin_display = origin
+        .clone()
+        .unwrap_or_else(|| "No active site".to_owned());
+
+    let card = popover_surface(&p)
+        .debug_selector(|| "browser-site-info".into())
+        .w(px(272.0))
+        .p(px(8.0))
+        .gap(px(6.0))
+        .child(
+            v_flex()
+                .px(px(6.0))
+                .py(px(4.0))
+                .gap(px(4.0))
+                .child(
+                    words(12.5, p.text_primary, origin_display)
+                        .font_semibold()
+                        .truncate(),
+                )
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(sec_icon)
+                        .child(words(11.5, sec_color, sec_label)),
+                ),
+        )
+        .child(div().h(px(1.0)).mx(px(4.0)).bg(p.hairline))
+        .when_some(origin, |card, origin_str| {
+            let clear_origin = origin_str.clone();
+            let hover_bg = p.row_hover;
+            card.child(
+                h_flex()
+                    .px(px(6.0))
+                    .py(px(4.0))
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(words(12.0, p.text_body, "Cookies and site data"))
+                            .child(words(
+                                11.0,
+                                p.text_muted,
+                                "Signs you out here and on related sites, and reloads",
+                            )),
+                    )
+                    .child(
+                        words(11.5, p.danger, "Clear")
+                            .id("browser-site-clear-data")
+                            .debug_selector(|| "browser-site-clear-data".into())
+                            .px(px(9.0))
+                            .py(px(3.5))
+                            .rounded(px(6.0))
+                            .bg(p.composer)
+                            .border_1()
+                            .border_color(p.hairline_strong)
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover_bg))
+                            .font_medium()
+                            .button_stop("Clear cookies and site data", &p)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.clear_current_site_data(clear_origin.clone(), window, cx);
+                            })),
+                    ),
+            )
+            .child(div().h(px(1.0)).mx(px(4.0)).bg(p.hairline))
+        })
+        .child(
+            MenuRow::new(
+                "browser-site-open-settings",
+                "Browser data & history settings…",
+            )
+            .icon(IconName::Settings)
+            .build_focusable(0, &p)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.omnibox.site_info_open = false;
+                this.state.update(cx, |s, cx| {
+                    s.open_settings_section(SettingsSection::Browser, cx)
+                });
+                cx.notify();
+            })),
+        );
+    super::context_menu::dismiss_menu_popover(
+        "browser-site-info",
+        with_menu_keys(
+            div().absolute().top(px(44.0)).left(px(110.0)),
+            &pane.menu_focus,
+        ),
+        card,
+        |this| std::mem::take(&mut this.omnibox.site_info_open),
+        cx,
+    )
+}
+
+pub(super) fn render_pane_popovers(
+    pane: &BrowserPane,
+    p: SagePalette,
+    window: &mut Window,
+    cx: &mut Context<BrowserPane>,
+) -> Vec<AnyElement> {
+    let mut out = Vec::new();
+    if pane.menu_open {
+        out.push(super::menu::render_browser_menu(pane, p, cx));
+    }
+    if pane.pin_form_open {
+        out.push(super::menu::render_pin_app_popover(pane, p, cx));
+    }
+    if pane.downloads_open {
+        out.push(super::downloads_ui::render_downloads_popover(pane, p, cx));
+    }
+    if pane.autofill_open {
+        out.push(super::autofill::render_autofill_popover(pane, p, cx));
+    }
+    if pane.omnibox.site_info_open {
+        out.push(render_site_info_popover(pane, p, cx));
+    }
+    if pane.omnibox.open && !pane.omnibox.suggestions.is_empty() {
+        out.push(super::omnibox::render_omnibox_suggestions(pane, p, cx));
+    }
+    if let Some(menu) = &pane.nav_history_menu {
+        out.push(super::context_menu::render_nav_history_popover(menu, p, cx));
+    }
+    if let Some(menu) = &pane.page_context_menu {
+        out.push(super::context_menu::render_page_context_menu(
+            pane, menu, p, window, cx,
+        ));
+    }
+    out
+}
+
+impl BrowserPane {
+    pub(super) fn dismiss_pane_popovers(&mut self, cx: &mut Context<Self>) -> bool {
+        let take = std::mem::take::<bool>;
+        let flags = [
+            ("browser-site-info", take(&mut self.omnibox.site_info_open)),
+            ("browser-menu", take(&mut self.menu_open)),
+            ("browser-pin-form", take(&mut self.pin_form_open)),
+            ("browser-downloads", take(&mut self.downloads_open)),
+            ("browser-autofill", take(&mut self.autofill_open)),
+            ("browser-omnibox", take(&mut self.omnibox.open)),
+            (
+                "browser-nav-history",
+                self.nav_history_menu.take().is_some(),
+            ),
+            (PAGE_MENU_ID, self.page_context_menu.take().is_some()),
+            (PICKER_ID, self.close_page_picker()),
+        ];
+        let mut closed = false;
+        for (key, was) in flags {
+            if was {
+                crate::popover::PopoverDismissRegistry::unregister(key, cx);
+                closed = true;
+            }
+        }
+        if closed {
+            cx.notify();
+        }
+        closed
+    }
+
+    pub(super) fn handle_pane_escape(
+        &mut self,
+        ev: &gpui::KeyDownEvent,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !ev.keystroke.key.eq_ignore_ascii_case("escape") {
+            return;
+        }
+        if self.dismiss_pane_popovers(cx) {
+        } else if self.comment_mode {
+            self.pause_comment_mode(cx);
+        } else if self.find_open {
+            self.close_find_bar(window, cx);
+        } else if self.nav.loading || matches!(self.surface, super::EngineSurface::BlankPage) {
+            self.stop_loading(cx);
+        } else {
+            return;
+        }
+        cx.stop_propagation();
+    }
+
+    pub(super) fn clear_current_site_data(
+        &mut self,
+        origin: String,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.omnibox.site_info_open = false;
+        let reload_after = self.is_live();
+        let (history, profile_dir) = {
+            let rt = &self.state.read(cx).runtime;
+            (rt.browsing_history(), rt.profile_dir().to_path_buf())
+        };
+        let origin_bg = origin.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let res = cx
+                .background_spawn(async move {
+                    let out = clear_site_data_for_origin(&origin_bg);
+                    if out.is_ok() {
+                        let _ = history.remove_favicon(&origin_bg);
+                        super::snapshot_cache::scrub_origin_snapshots(
+                            &origin_bg,
+                            Some(&profile_dir),
+                        );
+                    }
+                    out
+                })
+                .await;
+            let _ = this.update_in(cx, |pane, window, cx| {
+                super::favicons::flush_dropped_favicons(cx);
+                match res {
+                    Ok(()) => {
+                        if reload_after {
+                            pane.reload_page(window, cx);
+                        }
+                        let msg = format!("Cleared site data for {origin}");
+                        toast(&pane.state, msg, false, cx);
+                    }
+                    Err(err) => toast(&pane.state, err.public_message(), true, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+}

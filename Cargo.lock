@@ -6840,18 +6840,78 @@ dependencies = [
 name = "sage-gpui"
 version = "0.1.0"
 dependencies = [
+ "embed-resource",
+ "gpui-component",
+ "gpui-pre",
+ "gpui-pre-platform",
+ "raw-window-handle",
+ "sage-acp-core",
+ "sage-acp-protocol",
+ "sage-acp-service",
+ "sage-acp-store",
+ "sage-browser",
+ "sage-core",
+ "sage-db",
+ "sage-domain",
+ "sage-gpui-chat",
+ "sage-gpui-core",
+ "sage-gpui-shell",
+ "sage-gpui-titlebar",
+ "sage-host-protocol",
+ "sage-remote-transport",
+ "sage-test-support",
+ "sage-ui-model",
+ "sage-voice",
+ "sage-workbench-store",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "windows 0.61.3",
+]
+
+[[package]]
+name = "sage-gpui-chat"
+version = "0.1.0"
+dependencies = [
+ "alacritty_terminal",
+ "gpui-component",
+ "gpui-kit-assets",
+ "gpui-pre",
+ "sage-acp-core",
+ "sage-acp-protocol",
+ "sage-acp-service",
+ "sage-acp-store",
+ "sage-core",
+ "sage-db",
+ "sage-domain",
+ "sage-git",
+ "sage-gpui-core",
+ "sage-gpui-diagrams",
+ "sage-host-protocol",
+ "sage-repo-state",
+ "sage-terminal",
+ "sage-test-support",
+ "sage-ui-model",
+ "sage-workbench-store",
+ "serde_json",
+ "tracing",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "sage-gpui-core"
+version = "0.1.0"
+dependencies = [
  "alacritty_terminal",
  "base64 0.22.1",
- "embed-resource",
  "flate2",
  "gpui-base",
  "gpui-component",
  "gpui-kit-assets",
  "gpui-pre",
- "gpui-pre-platform",
  "libc",
  "lsp-types",
- "mermaid-rs-renderer",
  "raw-window-handle",
  "sage-acp-core",
  "sage-acp-protocol",
@@ -6891,6 +6951,110 @@ dependencies = [
  "url",
  "uuid",
  "windows 0.61.3",
+]
+
+[[package]]
+name = "sage-gpui-diagrams"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "gpui-component",
+ "gpui-kit-assets",
+ "gpui-pre",
+ "mermaid-rs-renderer",
+ "sage-core",
+ "sage-domain",
+ "sage-gpui-core",
+ "sage-test-support",
+ "sage-workbench-store",
+ "serde_json",
+ "tracing",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "sage-gpui-editor"
+version = "0.1.0"
+dependencies = [
+ "gpui-base",
+ "gpui-component",
+ "gpui-kit-assets",
+ "gpui-pre",
+ "lsp-types",
+ "sage-acp-protocol",
+ "sage-acp-store",
+ "sage-core",
+ "sage-domain",
+ "sage-editor",
+ "sage-git",
+ "sage-gpui-core",
+ "sage-host-protocol",
+ "sage-lsp",
+ "sage-repo-state",
+ "sage-test-support",
+ "sage-ui-model",
+ "sage-workbench-store",
+ "sage-workspace",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "sage-gpui-shell"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "gpui-base",
+ "gpui-component",
+ "gpui-kit-assets",
+ "gpui-pre",
+ "lsp-types",
+ "sage-acp-core",
+ "sage-acp-protocol",
+ "sage-acp-service",
+ "sage-acp-store",
+ "sage-browser",
+ "sage-core",
+ "sage-db",
+ "sage-domain",
+ "sage-editor",
+ "sage-git",
+ "sage-gpui-chat",
+ "sage-gpui-core",
+ "sage-gpui-diagrams",
+ "sage-gpui-editor",
+ "sage-host",
+ "sage-host-protocol",
+ "sage-host-runtime",
+ "sage-lsp",
+ "sage-remote-transport",
+ "sage-repo-state",
+ "sage-resource-monitor",
+ "sage-test-support",
+ "sage-ui-model",
+ "sage-voice",
+ "sage-workbench-store",
+ "sage-workspace",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "sage-gpui-titlebar"
+version = "0.1.0"
+dependencies = [
+ "gpui-component",
+ "gpui-kit-assets",
+ "gpui-pre",
+ "sage-domain",
+ "sage-gpui-core",
+ "sage-test-support",
+ "sage-ui-model",
 ]
 
 [[package]]

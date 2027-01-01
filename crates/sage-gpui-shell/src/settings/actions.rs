@@ -1,0 +1,325 @@
+//! Section selection, visibility-gated state synchronization, and persisted mutations for `SettingsView`.
+
+use gpui::{Context, Window};
+use sage_domain::harness::{HarnessDefinition, ModelOption};
+use sage_workbench_store::NewChatDefaults;
+
+use super::SettingsView;
+use super::nav::SettingsSection;
+use sage_gpui_core::state::WorkbenchState;
+
+pub(super) type HarnessSignatureKey = (
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
+/// Pure lifecycle gate for the 3-second Resources telemetry auto-poll loop.
+pub fn should_poll_resources(state: &WorkbenchState, active_section: SettingsSection) -> bool {
+    state.settings_page_open() && active_section == SettingsSection::Resources
+}
+
+pub(super) fn harness_signature(harnesses: &[HarnessDefinition]) -> Vec<HarnessSignatureKey> {
+    harnesses
+        .iter()
+        .map(|h| {
+            (
+                h.id.clone(),
+                h.install_state.clone(),
+                h.version.clone(),
+                h.resolved_path.clone(),
+                h.sign_in.as_ref().map(|s| s.command.clone()),
+            )
+        })
+        .collect()
+}
+
+impl SettingsView {
+    fn apply_browser_settings_target(
+        &mut self,
+        target: Option<sage_gpui_core::state::BrowserSettingsTarget>,
+    ) {
+        use sage_gpui_core::state::BrowserSettingsTarget;
+        match target.unwrap_or(BrowserSettingsTarget::General) {
+            BrowserSettingsTarget::General => {
+                self.browser_data.clear_modal_open = false;
+                self.browser_data.pending_focus_history_search = false;
+            }
+            BrowserSettingsTarget::History => {
+                self.browser_data.clear_modal_open = false;
+                self.browser_data.pending_focus_history_search = true;
+            }
+            BrowserSettingsTarget::ClearData => {
+                self.browser_data.clear_modal_open = true;
+                self.browser_data.pending_focus_history_search = false;
+            }
+        }
+    }
+
+    pub(super) fn select_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
+        if self.active_section != section {
+            self.section_scroll
+                .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
+        }
+        self.active_section = section;
+        self.confirming = None;
+        self.editing_pinned_app_id = None;
+        self.sync_resources_auto_poll(cx);
+        match section {
+            SettingsSection::Harnesses | SettingsSection::Chats => {
+                self.reload_new_chat_defaults(cx);
+                let rt = self.state.read(cx).runtime.clone();
+                if section == SettingsSection::Chats {
+                    self.transcript_display = self.state.read(cx).transcript_display;
+                }
+                if section == SettingsSection::Harnesses {
+                    self.load_harness_overrides(&rt);
+                    self.custom_acp_agents = rt.custom_acp_agents();
+                    self.harness_update_check =
+                        rt.settings().harness_update_check().unwrap_or(true);
+                    if let Ok(app) = rt.settings().ui_appearance() {
+                        self.ui_appearance = app;
+                    }
+                }
+                if self.needs_harness_models(cx) {
+                    self.refresh_harness_models(cx);
+                } else {
+                    cx.notify();
+                }
+            }
+            SettingsSection::Resources => {
+                if self.resource_snapshot.is_none() && !self.resources_loading {
+                    self.refresh_resources(cx);
+                } else {
+                    cx.notify();
+                }
+            }
+            SettingsSection::Browser => {
+                let current_project = self.active_project_id(cx);
+                self.refresh_browser_history(cx);
+                if (!self.pinned_apps_loaded || self.pinned_project_id != current_project)
+                    && !self.pinned_apps_loading
+                {
+                    self.refresh_pinned_apps(cx);
+                } else {
+                    cx.notify();
+                }
+            }
+            SettingsSection::Passwords => {
+                if self.passwords_overview.is_none() && !self.passwords_loading {
+                    self.refresh_passwords_section(cx);
+                } else {
+                    cx.notify();
+                }
+            }
+            SettingsSection::Voice => {
+                if self.voice_probe.is_none() && !self.voice_loading {
+                    self.refresh_voice_status(cx);
+                } else {
+                    cx.notify();
+                }
+            }
+            SettingsSection::Appearance => {
+                let rt = self.state.read(cx).runtime.clone();
+                if let Ok(app) = rt.settings().ui_appearance() {
+                    sage_gpui_core::theme::sync_appearance_tokens(&app);
+                    self.ui_appearance = app;
+                }
+                cx.notify();
+            }
+            SettingsSection::RemoteHosts => {
+                self.refresh_remote_hosts_section(cx);
+            }
+            SettingsSection::Surface
+            | SettingsSection::Editor
+            | SettingsSection::Shortcuts
+            | SettingsSection::Data => {
+                cx.notify();
+            }
+        }
+    }
+
+    fn reload_new_chat_defaults(&mut self, cx: &Context<Self>) {
+        let defaults = self.settings(cx).new_chat_defaults().unwrap_or_default();
+        self.configured_default_harness_id = defaults.harness_id;
+        self.configured_default_model_id = defaults.model_id;
+        self.configured_default_effort = defaults.effort;
+    }
+
+    fn needs_harness_models(&self, cx: &Context<Self>) -> bool {
+        !self.harness_models_loading
+            && (!self.harness_models_loaded
+                || self.harness_models_for != self.effective_default_harness_id(cx)
+                || self.harness_signature != harness_signature(&self.state.read(cx).harnesses))
+    }
+
+    pub(super) fn active_project_id(&self, cx: &Context<Self>) -> Option<String> {
+        let project = self.state.read(cx).active_project.as_ref();
+        project.map(|p| p.id.clone())
+    }
+
+    pub(super) fn sync_for_state_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let visible = self.state.read(cx).settings_page_open();
+        if !visible {
+            self.was_visible = false;
+            self.stop_resources_auto_poll();
+            return;
+        }
+        let just_opened = !self.was_visible;
+        self.was_visible = true;
+
+        let (sec_rev, req_sec, req_browser_target, pinned_rev, voice_rev, transcript_display) = {
+            let s = self.state.read(cx);
+            (
+                s.settings_section_rev,
+                s.requested_settings_section,
+                s.requested_browser_target,
+                s.pinned_apps_rev,
+                s.voice_state.status_rev,
+                s.transcript_display,
+            )
+        };
+        self.transcript_display = transcript_display;
+        if sec_rev != self.last_settings_section_rev {
+            self.last_settings_section_rev = sec_rev;
+            if let Some(target) = req_sec {
+                self.search_input
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                if target == SettingsSection::Browser {
+                    self.apply_browser_settings_target(req_browser_target);
+                }
+                if target == SettingsSection::RemoteHosts {
+                    let open_add = self
+                        .state
+                        .update(cx, |s, _| std::mem::take(&mut s.hosts.open_add_host_form));
+                    if open_add {
+                        self.remote_hosts.open_add_form(window, cx);
+                    }
+                }
+                self.select_section(target, cx);
+                return;
+            }
+        }
+        if just_opened {
+            if self.active_section == SettingsSection::Browser && req_browser_target.is_some() {
+                self.apply_browser_settings_target(req_browser_target);
+            }
+            if self.active_section == SettingsSection::RemoteHosts {
+                let open_add = self
+                    .state
+                    .update(cx, |s, _| std::mem::take(&mut s.hosts.open_add_host_form));
+                if open_add {
+                    self.remote_hosts.open_add_form(window, cx);
+                }
+            }
+            self.select_section(self.active_section, cx);
+            return;
+        }
+        match self.active_section {
+            SettingsSection::Harnesses | SettingsSection::Chats => {
+                self.reload_new_chat_defaults(cx);
+                if self.active_section == SettingsSection::Harnesses {
+                    let rt = self.state.read(cx).runtime.clone();
+                    self.load_harness_overrides(&rt);
+                    self.custom_acp_agents = rt.custom_acp_agents();
+                }
+                if self.needs_harness_models(cx) {
+                    self.refresh_harness_models(cx);
+                    return;
+                }
+            }
+            SettingsSection::Browser => {
+                let current_project = self.active_project_id(cx);
+                let rev_changed = pinned_rev != self.last_pinned_apps_rev;
+                self.last_pinned_apps_rev = pinned_rev;
+                if (self.pinned_project_id != current_project || rev_changed)
+                    && !self.pinned_apps_loading
+                {
+                    self.refresh_pinned_apps(cx);
+                    return;
+                }
+            }
+            SettingsSection::Voice if voice_rev != self.last_voice_status_rev => {
+                self.last_voice_status_rev = voice_rev;
+                self.refresh_voice_status(cx);
+                return;
+            }
+            SettingsSection::RemoteHosts => {
+                self.reload_remote_hosts_snapshot(cx);
+            }
+            _ => {}
+        }
+        self.sync_resources_auto_poll(cx);
+        cx.notify();
+    }
+
+    pub(super) fn set_harness_update_check(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        let saved = self.settings(cx).set_harness_update_check(enabled);
+        self.keep_saved("update setting", saved, cx, |this, saved, cx| {
+            this.harness_update_check = saved;
+            if !saved {
+                let runtime = &this.state.read(cx).runtime;
+                runtime.forget_published_harness_releases();
+            }
+        });
+    }
+
+    pub(super) fn spawn_default_model_probe(
+        &mut self,
+        harness_id: String,
+        effort: Option<String>,
+        seq: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let asked = harness_id.clone();
+        self.models_task = self.in_background(
+            cx,
+            move |runtime| runtime.models_for_harness(&asked),
+            move |this, models, cx| {
+                if this.models_seq != seq {
+                    return;
+                }
+                let saved = this.settings(cx).new_chat_defaults().ok();
+                let saved_valid = saved
+                    .as_ref()
+                    .filter(|d| d.harness_id.as_deref() == Some(harness_id.as_str()))
+                    .and_then(|d| d.model_id.as_deref())
+                    .filter(|mid| models.is_empty() || models.iter().any(|m| m.id == *mid))
+                    .map(str::to_owned);
+                let default_model = saved_valid
+                    .or_else(|| ModelOption::launched(&models, None).map(|m| m.id.clone()));
+                let cached = models.clone();
+                this.harness_models = models;
+                this.harness_models_loaded = true;
+                this.harness_models_loading = false;
+                this.configured_default_model_id = default_model.clone();
+                let mut persist_model = None;
+                this.state.update(cx, |s, cx| {
+                    if !cached.is_empty() {
+                        s.cache_harness_models(harness_id.clone(), cached);
+                    }
+                    if s.selected_harness_id.as_deref() == Some(harness_id.as_str())
+                        && s.selected_model_id.is_none()
+                        && s.active_chat_id.is_none()
+                    {
+                        s.selected_model_id = default_model.clone();
+                    }
+                    if saved.as_ref().and_then(|d| d.model_id.as_ref()).is_none() {
+                        persist_model = default_model;
+                    }
+                    cx.notify();
+                });
+                if let Some(model_id) = persist_model {
+                    let defaults = NewChatDefaults {
+                        harness_id: Some(harness_id),
+                        model_id: Some(model_id),
+                        effort,
+                    };
+                    this.save_new_chat_defaults(defaults, "model", cx);
+                }
+            },
+        );
+    }
+}
