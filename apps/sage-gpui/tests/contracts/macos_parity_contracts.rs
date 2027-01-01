@@ -1,6 +1,6 @@
 use gpui::{Action, KeyBinding, KeyContext, Keymap, Keystroke};
-use sage_gpui::platform::TargetPlatform as Os;
-use sage_gpui::shell::{FindInChat, NavigateBack, NavigateForward, command_bindings_for};
+use sage_gpui_core::platform::TargetPlatform as Os;
+use sage_gpui_shell::shell::{FindInChat, NavigateBack, NavigateForward, command_bindings_for};
 
 type Mods = (bool, bool, bool, bool);
 
