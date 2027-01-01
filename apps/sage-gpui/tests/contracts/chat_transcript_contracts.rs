@@ -641,12 +641,15 @@ fn a_mark_for_every_message_you_sent_leads_to_it(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("newest-message-primary").is_none());
     vcx.simulate_mouse_move(point(px(450.0), px(300.0)), None, Modifiers::default());
     settle(vcx);
+    let tab_up = gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("tab").unwrap(),
+    };
     let mut presses = 0;
     while vcx.debug_bounds("message-card-primary").is_none() {
         presses += 1;
         assert!(presses < 60, "Tab reaches the marks");
-        vcx.simulate_keystrokes("tab");
         vcx.update(|window, cx| window.focus_next(cx));
+        vcx.simulate_event(tab_up.clone());
         settle(vcx);
     }
     vcx.simulate_keystrokes("home down enter");
