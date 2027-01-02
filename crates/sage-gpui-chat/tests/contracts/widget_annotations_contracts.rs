@@ -25,7 +25,21 @@ use sage_gpui_diagrams::widgets::{
 use sage_test_support::TestTempDir;
 use serde_json::json;
 
-use crate::editor_steps::{click, settle};
+fn settle(vcx: &mut VisualTestContext) {
+    for _ in 0..3 {
+        vcx.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
+        vcx.run_until_parked();
+    }
+}
+
+fn click(vcx: &mut VisualTestContext, selector: &'static str) {
+    let bounds = vcx.debug_bounds(selector).expect(selector);
+    vcx.simulate_click(bounds.center(), Modifiers::none());
+    settle(vcx);
+}
 
 #[gpui::test]
 fn widget_block_annotations_and_selectable_prose_target_innermost_block_and_focus_badges(
