@@ -50,19 +50,35 @@ pub struct LightboxHiResDiagram {
     pub diagram: CachedDiagram,
 }
 
-#[derive(Default)]
+static NEXT_LIGHTBOX_STAGE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 pub struct LightboxHiResCache {
     pub current: Option<LightboxHiResDiagram>,
+    stage_id: String,
+}
+
+impl Default for LightboxHiResCache {
+    fn default() -> Self {
+        let id = NEXT_LIGHTBOX_STAGE_ID.fetch_add(1, Ordering::Relaxed);
+        Self {
+            current: None,
+            stage_id: format!("{LIGHTBOX_STAGE_ID}-{id}"),
+        }
+    }
 }
 
 impl Global for LightboxHiResCache {}
 
 fn on_lightbox_forget(cx: &mut App) {
-    release_viewport_raster(LIGHTBOX_STAGE_ID, cx);
-    let old = cx
-        .has_global::<LightboxHiResCache>()
-        .then(|| cx.global_mut::<LightboxHiResCache>().current.take())
-        .flatten();
+    let (stage_id, old) = if cx.has_global::<LightboxHiResCache>() {
+        let cache = cx.global_mut::<LightboxHiResCache>();
+        (Some(cache.stage_id.clone()), cache.current.take())
+    } else {
+        (None, None)
+    };
+    if let Some(stage_id) = stage_id {
+        release_viewport_raster(&stage_id, cx);
+    }
     if let Some(old) = old {
         drop_render_image(old.diagram.render_image, cx);
     }
@@ -119,6 +135,7 @@ pub fn request_lightbox_hi_res(
     cx: &mut App,
 ) {
     install_diagram_cache_hooks(cx);
+    let stage_id = cx.default_global::<LightboxHiResCache>().stage_id.clone();
     let (source, expected_gen) = {
         let Some(lb) = &state.read(cx).lightbox else {
             return;
@@ -133,7 +150,7 @@ pub fn request_lightbox_hi_res(
     let weak = state.downgrade();
     let sync_hit = request_lightbox_viewport_raster(
         LightboxRasterRequest {
-            stage_id: LIGHTBOX_STAGE_ID,
+            stage_id: &stage_id,
             src: &source,
             id: key.1,
             viewport_key: key.2,

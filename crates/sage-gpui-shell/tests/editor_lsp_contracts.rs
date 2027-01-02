@@ -1071,11 +1071,17 @@ fn run_fixture_lsp_server() {
                 docs.insert(doc_key(uri), t.into());
             }
             "textDocument/didChange" => {
-                if let Some(ch) = msg.pointer("/params/contentChanges/0") {
-                    let repl = ch["text"].as_str().unwrap_or("");
-                    let old = docs.get(&doc_key(uri)).map(String::as_str).unwrap_or("");
-                    let r = ch.get("range");
-                    let up = r.map_or_else(|| repl.into(), |r| apply_utf16_change(old, r, repl));
+                if let Some(changes) = msg
+                    .pointer("/params/contentChanges")
+                    .and_then(|v| v.as_array())
+                    && !changes.is_empty()
+                {
+                    let mut up = docs.get(&doc_key(uri)).cloned().unwrap_or_default();
+                    for ch in changes {
+                        let repl = ch["text"].as_str().unwrap_or("");
+                        let r = ch.get("range");
+                        up = r.map_or_else(|| repl.into(), |r| apply_utf16_change(&up, r, repl));
+                    }
                     docs.insert(doc_key(uri), up.clone());
                     if up.contains("DIAG_TRIGGER") {
                         let s = u16_col(up.lines().next().unwrap_or(""), "DIAG_TRIGGER");
