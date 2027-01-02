@@ -277,16 +277,6 @@ pub fn quit_once_everything_is_saved(
     }
 }
 
-/// Title and detail of the quit question.
-pub fn confirm_quit_text(
-    active_turns: usize,
-    git_is_writing: bool,
-    unsaved: &UnsavedFiles,
-    has_tray: bool,
-) -> (String, String) {
-    confirm_quit_text_with_terminals(active_turns, 0, git_is_writing, unsaved, has_tray)
-}
-
 /// Title and detail of the quit question, including open terminals when replacing a running build.
 pub fn confirm_quit_text_with_terminals(
     active_turns: usize,

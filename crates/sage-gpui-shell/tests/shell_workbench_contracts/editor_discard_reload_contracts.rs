@@ -18,7 +18,7 @@ use sage_gpui_core::state::{
 };
 use sage_gpui_editor::editor::EditorCommand;
 use sage_gpui_shell::shell::WorkbenchView;
-use sage_gpui_shell::shell::close_guard::{confirm_quit_text, handle_explicit_quit};
+use sage_gpui_shell::shell::close_guard::{confirm_quit_text_with_terminals, handle_explicit_quit};
 use sage_repo_state::RefreshReason;
 use sage_test_support::TestTempDir;
 use tokio::sync::broadcast::error::RecvError;
@@ -1182,7 +1182,7 @@ fn quitting_asks_while_git_writes_and_says_when_it_is_done(cx: &mut TestAppConte
         state.read_with(vcx, |s, _| {
             assert_eq!(s.overlay, Some(ActiveOverlay::ConfirmQuit));
             let is_writing = s.runtime.running_git_writers() > 0;
-            confirm_quit_text(0, is_writing, &s.unsaved_files(), false)
+            confirm_quit_text_with_terminals(0, 0, is_writing, &s.unsaved_files(), false)
         })
     };
     let (title, detail) = question(&vcx);
