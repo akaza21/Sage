@@ -1,51 +1,69 @@
+mod chrome;
 mod harnesses;
 mod launch;
 mod welcome;
 
 use gpui::{
     AppContext as _, Context, Div, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, Window, div, prelude::FluentBuilder as _, px, relative,
+    MouseButton, ParentElement as _, Render, Styled as _, Subscription, Task, Window, px, relative,
 };
 use gpui_base::FocusTrapElement as _;
-use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
-use sage_workbench_store::UiAppearance;
+use gpui_component::{Icon, StyledExt as _, h_flex, v_flex};
+use sage_domain::harness::{HarnessDefinition, ModelOption};
+use sage_workbench_store::{NewChatDefaults, UiAppearance, VoicePreferences};
 
+use super::harness_readiness::resolve_displayed_default_harness_id;
 use super::nav::SettingsSection;
 use super::rows::row_title;
-use super::ui::{action_button, card_surface};
 use super::voice::VoiceRuntimeStatus;
-use sage_gpui_core::back_button::BackButton;
+use sage_gpui_core::popover::{BoundsCell, PopoverAnchor};
 use sage_gpui_core::state::WorkbenchState;
-use sage_gpui_core::theme::{SagePalette, sage_icon, ui_px};
-use sage_gpui_core::ui::{first_click, outlined_button};
+use sage_gpui_core::theme::{SagePalette, ui_px};
 
 #[derive(Clone, Copy, PartialEq, PartialOrd)]
-enum Step {
+pub(super) enum Step {
     Welcome,
     Harnesses,
     Launch,
 }
 
-const STEPS: [(Step, &str); 3] = [
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum OnboardingMenu {
+    Model,
+    Effort,
+}
+
+pub(super) const STEPS: [(Step, &str); 3] = [
     (Step::Welcome, "Welcome"),
     (Step::Harnesses, "Harnesses"),
     (Step::Launch, "Launch"),
 ];
 
 pub(crate) struct OnboardingView {
-    state: Entity<WorkbenchState>,
+    pub(super) state: Entity<WorkbenchState>,
     focus: FocusHandle,
-    step: Step,
-    device_input: Entity<InputState>,
-    ui_appearance: UiAppearance,
-    theme_grid_cols: u16,
-    voice_probe: Option<VoiceRuntimeStatus>,
+    pub(super) step: Step,
+    pub(super) device_input: Entity<InputState>,
+    pub(super) ui_appearance: UiAppearance,
+    pub(super) theme_grid_cols: u16,
+    pub(super) configured_default_harness_id: Option<String>,
+    pub(super) configured_default_model_id: Option<String>,
+    pub(super) configured_default_effort: Option<String>,
+    pub(super) harness_models: Vec<ModelOption>,
+    pub(super) harness_models_for: Option<String>,
+    pub(super) harness_models_loading: bool,
+    models_seq: u64,
+    models_task: Option<Task<()>>,
+    pub(super) default_panel_bounds: BoundsCell,
+    pub(super) review_path_harness_id: Option<String>,
+    pub(super) other_agents_expanded: bool,
+    pub(super) open_menu: Option<(OnboardingMenu, PopoverAnchor)>,
+    pub(super) voice_prefs: VoicePreferences,
+    pub(super) voice_probe: Option<VoiceRuntimeStatus>,
     last_voice_status_rev: u64,
-    voice_task: Option<Task<()>>,
+    pub(super) voice_task: Option<Task<()>>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -80,6 +98,19 @@ impl OnboardingView {
             device_input,
             ui_appearance: UiAppearance::default(),
             theme_grid_cols: 3,
+            configured_default_harness_id: None,
+            configured_default_model_id: None,
+            configured_default_effort: None,
+            harness_models: Vec::new(),
+            harness_models_for: None,
+            harness_models_loading: false,
+            models_seq: 0,
+            models_task: None,
+            default_panel_bounds: BoundsCell::default(),
+            review_path_harness_id: None,
+            other_agents_expanded: false,
+            open_menu: None,
+            voice_prefs: VoicePreferences::default(),
             voice_probe: None,
             last_voice_status_rev,
             voice_task: None,
@@ -93,30 +124,106 @@ impl OnboardingView {
         self.step = Step::Welcome;
         self.voice_probe = None;
         self.voice_task = None;
+        self.open_menu = None;
+        self.review_path_harness_id = None;
+        self.other_agents_expanded = false;
         let state = self.state.read(cx);
-        self.ui_appearance = state.runtime.settings().ui_appearance().unwrap_or_default();
+        let settings = state.runtime.settings();
+        self.ui_appearance = settings.ui_appearance().unwrap_or_default();
+        self.voice_prefs = settings.voice_preferences().unwrap_or_default();
+        let defaults = settings.new_chat_defaults().unwrap_or_default();
+        self.configured_default_harness_id = defaults.harness_id;
+        self.configured_default_model_id = defaults.model_id;
+        self.configured_default_effort = defaults.effort;
         let name = state.local_device_name().to_owned();
         self.device_input
             .update(cx, |input, cx| input.set_value(name, window, cx));
         cx.notify();
     }
 
-    fn set_step(&mut self, step: Step, cx: &mut Context<Self>) {
+    pub(super) fn set_step(&mut self, step: Step, cx: &mut Context<Self>) {
         self.step = step;
+        self.open_menu = None;
+        if step == Step::Harnesses {
+            self.refresh_default_models(cx);
+        }
         if step == Step::Launch && self.voice_probe.is_none() {
             self.probe_voice(cx);
         }
         cx.notify();
     }
 
-    fn leave_for(&self, section: SettingsSection, cx: &mut Context<Self>) {
+    pub(super) fn default_harness_id<'a>(
+        &self,
+        harnesses: &'a [HarnessDefinition],
+    ) -> Option<&'a str> {
+        resolve_displayed_default_harness_id(
+            harnesses,
+            &self.ui_appearance.disabled_harnesses,
+            self.configured_default_harness_id.as_deref(),
+        )
+    }
+
+    pub(super) fn refresh_default_models(&mut self, cx: &mut Context<Self>) {
+        let target = {
+            let harnesses = &self.state.read(cx).harnesses;
+            self.default_harness_id(harnesses).map(str::to_owned)
+        };
+        if target.is_none()
+            || (self.harness_models_for == target && !self.harness_models.is_empty())
+        {
+            return;
+        }
+        let Some(harness_id) = target else {
+            return;
+        };
+        self.models_seq = self.models_seq.wrapping_add(1);
+        let seq = self.models_seq;
+        self.harness_models_for = Some(harness_id.clone());
+        self.harness_models_loading = true;
+        let runtime = self.state.read(cx).runtime.clone();
+        let asked = harness_id.clone();
+        let task = cx.background_spawn(async move { runtime.models_for_harness(&asked) });
+        self.models_task = Some(cx.spawn(async move |this, cx| {
+            let models = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.models_seq != seq {
+                    return;
+                }
+                this.harness_models = models;
+                this.harness_models_loading = false;
+                cx.notify();
+            });
+        }));
+    }
+
+    pub(super) fn save_defaults(&mut self, defaults: NewChatDefaults, cx: &mut Context<Self>) {
+        let saved = self.state.update(cx, |state, cx| {
+            state.change_new_chat_defaults(defaults.clone(), cx)
+        });
+        match saved {
+            Ok(()) => {
+                self.configured_default_harness_id = defaults.harness_id;
+                self.configured_default_model_id = defaults.model_id;
+                self.configured_default_effort = defaults.effort;
+            }
+            Err(err) => {
+                self.state.update(cx, |state, _| {
+                    state.push_toast(format!("Could not save default harness: {err}"), true);
+                });
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn leave_for(&self, section: SettingsSection, cx: &mut Context<Self>) {
         self.state.update(cx, |state, cx| {
             state.complete_onboarding(cx);
             state.open_settings_section(section, cx);
         });
     }
 
-    fn finish(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn finish(&mut self, cx: &mut Context<Self>) {
         let typed = self.device_input.read(cx).value().trim().to_owned();
         self.state.update(cx, |state, cx| {
             if !typed.is_empty() && typed != state.local_device_name() {
@@ -126,147 +233,64 @@ impl OnboardingView {
         });
     }
 
-    fn render_step_pill(
-        &self,
-        (step, label): (Step, &'static str),
-        palette: SagePalette,
+    pub(super) fn choose_harness_binary(
+        &mut self,
+        harness_id: String,
+        window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let active = step == self.step;
-        let done = step < self.step;
-        let number = step as usize + 1;
-        let (dot, on_dot) = match (done, active) {
-            (true, _) => (palette.success, palette.text_inverse),
-            (_, true) => (palette.accent, palette.text_inverse),
-            _ => (palette.row_selected, palette.text_muted),
-        };
-        let mark = if done {
-            Icon::new(IconName::Check).size(px(10.0)).into_any_element()
-        } else {
-            number.to_string().into_any_element()
-        };
-        h_flex()
-            .id(("onboard-step", number))
-            .h(px(26.0))
-            .px(px(9.0))
-            .gap(px(6.0))
-            .rounded_full()
-            .border_1()
-            .cursor_pointer()
-            .map(|pill| match active {
-                true => pill
-                    .bg(palette.row_selected)
-                    .border_color(palette.hairline_strong)
-                    .text_color(palette.text_primary)
-                    .font_medium(),
-                false => pill
-                    .bg(card_surface(palette))
-                    .border_color(palette.hairline)
-                    .text_color(if done {
-                        palette.text_secondary
-                    } else {
-                        palette.text_muted
-                    })
-                    .hover(move |s| s.bg(palette.row_hover).text_color(palette.text_primary)),
-            })
-            .on_click(cx.listener(move |this, _, _, cx| this.set_step(step, cx)))
-            .child(
-                h_flex()
-                    .size(px(15.0))
-                    .rounded_full()
-                    .bg(dot)
-                    .justify_center()
-                    .text_size(ui_px(10.0))
-                    .font_semibold()
-                    .text_color(on_dot)
-                    .child(mark),
-            )
-            .child(div().text_size(ui_px(12.0)).child(label))
+    ) {
+        let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Select harness executable".into()),
+        });
+        cx.spawn_in(window, async move |view, cx| {
+            if let Ok(Ok(Some(paths))) = picked.await
+                && let Some(path) = paths.first()
+            {
+                let chosen = path.display().to_string();
+                let _ = view.update(cx, |this, cx| {
+                    let rt = this.state.read(cx).runtime.clone();
+                    match rt.save_harness_override(&harness_id, Some(&chosen), None) {
+                        Ok(_) => sage_gpui_core::ui::toast(
+                            &this.state,
+                            "Saved binary path; re-checking…",
+                            false,
+                            cx,
+                        ),
+                        Err(err) => sage_gpui_core::ui::toast(
+                            &this.state,
+                            format!("Could not save path: {err}"),
+                            true,
+                            cx,
+                        ),
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
-    fn render_header(&self, palette: SagePalette, cx: &mut Context<Self>) -> Div {
-        let pills = STEPS.map(|step| self.render_step_pill(step, palette, cx));
-        h_flex()
-            .w_full()
-            .flex_wrap()
-            .min_h(px(54.0))
-            .px(px(20.0))
-            .py(px(10.0))
-            .justify_between()
-            .gap_2()
-            .bg(palette.window)
-            .rounded_t(px(13.0))
-            .border_b_1()
-            .border_color(palette.hairline)
-            .child(h_flex().gap_2().child(sage_icon(18.0)).child(headline(
-                13.5,
-                "Welcome to Sage",
-                palette,
-            )))
-            .child(h_flex().gap(px(6.0)).children(pills))
-            .child(
-                outlined_button("onboard-skip", "Skip", &palette)
-                    .h(px(28.0))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.state
-                            .update(cx, |state, cx| state.complete_onboarding(cx));
-                    })),
-            )
-    }
-
-    fn render_footer(&self, palette: SagePalette, cx: &mut Context<Self>) -> Div {
-        let at = self.step as usize;
-        let previous = at.checked_sub(1).map(|index| STEPS[index].0);
-        let next = STEPS.get(at + 1).map(|(step, _)| *step);
-        let left = match previous {
-            Some(step) => BackButton::new("onboard-back", "Back", palette)
-                .on_click(cx.listener(move |this, _, _, cx| this.set_step(step, cx)))
-                .into_any_element(),
-            None => action_button(
-                "onboard-open-settings",
-                "Settings…",
-                IconName::Settings,
-                false,
-                palette,
-                cx.listener(|this, _, _, cx| this.leave_for(SettingsSection::Appearance, cx)),
-            )
-            .into_any_element(),
-        };
-        let (id, label, icon) = match next {
-            Some(_) => ("onboard-next", "Continue", IconName::ArrowRight),
-            None => ("onboard-start", "Start using Sage", IconName::Check),
-        };
-        let right = Button::new(id)
-            .debug_selector(move || id.to_owned())
-            .primary()
-            .small()
-            .h(px(28.0))
-            .icon(icon)
-            .label(label)
-            .on_click(first_click(cx.listener(move |this, _, _, cx| match next {
-                Some(step) => this.set_step(step, cx),
-                None => this.finish(cx),
-            })));
-        h_flex()
-            .px(px(20.0))
-            .py(px(12.0))
-            .justify_between()
-            .bg(palette.window)
-            .rounded_b(px(13.0))
-            .border_t_1()
-            .border_color(palette.hairline)
-            .child(left)
-            .child(right)
+    pub(super) fn set_enabled(&mut self, harness_id: &str, enabled: bool, cx: &mut Context<Self>) {
+        let disabled = self.state.update(cx, |state, cx| {
+            state.set_harness_enabled(harness_id, enabled, cx)
+        });
+        if let Ok(disabled) = disabled {
+            self.ui_appearance.disabled_harnesses = disabled;
+            cx.notify();
+        }
     }
 }
 
-fn headline(size: f32, text: &'static str, palette: SagePalette) -> Div {
+pub(super) fn headline(size: f32, text: &'static str, palette: SagePalette) -> Div {
     row_title(text, palette)
         .text_size(ui_px(size))
         .font_semibold()
 }
 
-fn icon_title(icon: impl Into<Icon>, text: &'static str, palette: SagePalette) -> Div {
+pub(super) fn icon_title(icon: impl Into<Icon>, text: &'static str, palette: SagePalette) -> Div {
     let icon = icon.into().size(px(15.0)).text_color(palette.text_muted);
     h_flex()
         .gap(px(8.0))
@@ -275,15 +299,17 @@ fn icon_title(icon: impl Into<Icon>, text: &'static str, palette: SagePalette) -
 }
 
 impl Render for OnboardingView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = self.state.read(cx).palette();
         let step = match self.step {
             Step::Welcome => self.render_welcome(palette, cx),
             Step::Harnesses => self.render_harnesses(palette, cx),
             Step::Launch => self.render_launch(palette, cx),
         };
+        let menu = self.render_open_menu(palette, window, cx);
         v_flex()
-            .w(px(700.0))
+            .relative()
+            .w(px(740.0))
             .max_w(relative(0.94))
             .max_h(relative(0.88))
             .rounded(px(14.0))
@@ -306,6 +332,7 @@ impl Render for OnboardingView {
                 ),
             )
             .child(self.render_footer(palette, cx))
+            .children(menu)
             .focus_trap("onboarding-focus", &self.focus)
     }
 }

@@ -8,7 +8,7 @@ use sage_voice::{
 };
 
 use super::super::SettingsView;
-use super::super::ui::{action_button, setting_row, status_badge};
+use super::super::ui::{action_button, status_badge};
 use sage_gpui_core::theme::SagePalette;
 use sage_gpui_core::ui::toast;
 
@@ -21,13 +21,13 @@ pub(in crate::settings) struct VoiceRuntimeStatus {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(super) struct VoiceModelStatus {
-    pub(super) model: VoiceModel,
-    pub(super) is_ready: bool,
-    pub(super) has_all_files: bool,
-    pub(super) has_own_files: bool,
-    pub(super) is_from_folder: bool,
-    pub(super) download_bytes: u64,
+pub(in crate::settings) struct VoiceModelStatus {
+    pub(in crate::settings) model: VoiceModel,
+    pub(in crate::settings) is_ready: bool,
+    pub(in crate::settings) has_all_files: bool,
+    pub(in crate::settings) has_own_files: bool,
+    pub(in crate::settings) is_from_folder: bool,
+    pub(in crate::settings) download_bytes: u64,
 }
 
 impl VoiceModelStatus {
@@ -54,11 +54,11 @@ impl VoiceRuntimeStatus {
         self.models.iter().any(|status| status.is_ready)
     }
 
-    pub(super) fn of(&self, model: &VoiceModel) -> Option<&VoiceModelStatus> {
+    pub(in crate::settings) fn of(&self, model: &VoiceModel) -> Option<&VoiceModelStatus> {
         self.models.iter().find(|status| status.model == *model)
     }
 
-    pub(super) fn in_use(&self, chosen: &str) -> Option<VoiceModel> {
+    pub(in crate::settings) fn in_use(&self, chosen: &str) -> Option<VoiceModel> {
         VoiceModel::to_use(chosen, |model| {
             self.of(model).is_some_and(|status| status.is_ready)
         })
@@ -130,7 +130,13 @@ pub(super) fn render_permission_row(
                 on_click,
             ))
         });
-    setting_row("Microphone Access", desc, palette, controls)
+    super::super::ui::icon_setting_row(
+        gpui_kit_assets::IconName::Mic,
+        "Microphone access",
+        desc,
+        palette,
+        controls,
+    )
 }
 
 impl SettingsView {

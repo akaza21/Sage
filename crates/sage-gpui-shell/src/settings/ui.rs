@@ -8,7 +8,9 @@ use gpui_component::input::{Input, InputState};
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 
 pub(super) use super::ui_metrics::{
-    card_surface, format_mb, linear_card, metric_tiles, muted_text, row_title, utilization_bar,
+    card_surface, disclosure_bar, dropdown_trigger, format_mb, icon_badge, icon_setting_row,
+    linear_card, metric_tiles, muted_text, primary_action_button, row_title, status_dot_label,
+    utilization_bar,
 };
 use sage_gpui_core::loading::{SpinnerSize, render_spinner};
 use sage_gpui_core::theme::{SagePalette, density_px, ui_px};
@@ -231,9 +233,12 @@ pub(super) fn chevron_button(
     palette: SagePalette,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    let id = id.into();
+    let selector = id.clone();
     let label = label.into();
     h_flex()
-        .id(id.into())
+        .id(id)
+        .debug_selector(move || selector.to_string())
         .h(px(26.0))
         .px(px(8.0))
         .gap(px(4.0))

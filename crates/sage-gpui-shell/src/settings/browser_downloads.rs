@@ -31,7 +31,7 @@ pub(super) fn render_browser_downloads_section(
 
     let rows = [
         setting_row(
-            "Location",
+            "Download folder",
             "Folder where browser downloads are saved. Network and UNC paths are blocked.",
             palette,
             h_flex()
@@ -44,7 +44,7 @@ pub(super) fn render_browser_downloads_section(
                 )
                 .child(action_button(
                     "browser-download-dir-change",
-                    "Change…",
+                    "Choose…",
                     IconName::FolderOpen,
                     false,
                     palette,
@@ -65,7 +65,7 @@ pub(super) fn render_browser_downloads_section(
         ),
         switch_row(
             "browser-ask-download",
-            "Ask where to save each file",
+            "Ask where to save files",
             "Open the system Save dialog before saving a downloaded file.",
             ask_download,
             palette,
@@ -75,12 +75,7 @@ pub(super) fn render_browser_downloads_section(
         ),
     ];
 
-    rows_section(
-        "Downloads",
-        "Choose where files downloaded in the in-app browser are stored.",
-        rows,
-        palette,
-    )
+    rows_section("Downloads", None, rows, palette)
 }
 
 impl SettingsView {

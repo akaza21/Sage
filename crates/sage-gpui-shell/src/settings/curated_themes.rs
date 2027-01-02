@@ -248,8 +248,7 @@ fn render_theme_tile(
         .cursor_pointer()
         .choice_stop(theme.label, selected, &palette)
         .when(selected, |el| {
-            el.bg(palette.row_selected)
-                .border_color(palette.hairline_strong)
+            el.bg(palette.row_selected).border_color(palette.accent)
         })
         .when(!selected, |el| {
             el.bg(palette.card)

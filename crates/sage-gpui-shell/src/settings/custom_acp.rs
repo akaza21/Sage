@@ -26,7 +26,6 @@ pub(super) fn render_custom_acp_section(
     cx: &mut Context<SettingsView>,
 ) -> Div {
     let agents = &view.custom_acp_agents;
-    let can_add = agents.len() < MAX_CUSTOM_ACP_AGENTS;
     let busy = view.custom_acp_busy;
 
     let form_open = view.custom_acp_form_open;
@@ -40,21 +39,11 @@ pub(super) fn render_custom_acp_section(
         rows.push(note_row("No custom ACP agents registered yet.", palette));
     }
 
-    let add = (can_add && !form_open).then(|| {
-        action_button(
-            "custom-acp-open-form",
-            "Add custom agent",
-            IconName::Plus,
-            busy,
-            palette,
-            cx.listener(|this, _, window, cx| this.open_new_custom_acp_form(window, cx)),
-        )
-    });
-
+    let count_label = format!("{}/{MAX_CUSTOM_ACP_AGENTS}", agents.len());
     section_with_right(
-        format!("Custom agents ({}/{MAX_CUSTOM_ACP_AGENTS})", agents.len()),
+        "Custom agents",
         "Register custom local coding agents (ACP stdio executables).",
-        buttons(add),
+        super::rows::count_badge(count_label, palette),
         rows_card(rows, palette),
         palette,
     )
