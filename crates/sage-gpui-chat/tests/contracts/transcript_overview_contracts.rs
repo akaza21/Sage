@@ -218,6 +218,13 @@ fn files_outside_the_project_keep_their_own_names_and_counts() {
         let change = diff_of(resource, &summary, additions, 0);
         (Some(ToolState::Completed), change)
     };
+    let long_deleted_rel = format!("{}deleted.md", "nested/".repeat(75));
+    let long_deleted_ref =
+        SafeResourceRef::new(SageRootId::parse("root").unwrap(), &long_deleted_rel).unwrap();
+    let long_deleted_res =
+        SafeResourceLocation::unavailable_with_display(Missing, long_deleted_ref);
+    let long_deleted_summary =
+        FileChangeOperation::Deleted.summary(&long_deleted_res, &long_deleted_rel);
     let contents = vec![
         edited(Missing, "/tmp/a/new.md", 3),
         edited(Foreign, "/tmp/b/old.md", 5),
@@ -226,6 +233,10 @@ fn files_outside_the_project_keep_their_own_names_and_counts() {
         edited(Foreign, "", 7),
         edited(Foreign, "", 8),
         edited(Noncanonical, "/tmp/link/linked.md", 4),
+        (
+            Some(ToolState::Completed),
+            diff_of(long_deleted_res, &long_deleted_summary, 0, 2),
+        ),
     ];
     let turn = chat_turns::turn(&page, 1, TurnState::Completed, contents);
 
@@ -245,6 +256,7 @@ fn files_outside_the_project_keep_their_own_names_and_counts() {
             (unnamed, Some(7)),
             (unnamed, Some(8)),
             (("linked.md", Some("cannot be opened here")), Some(4)),
+            (("deleted.md", Some("cannot be opened here")), Some(0)),
         ]
     );
 }

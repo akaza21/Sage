@@ -465,8 +465,10 @@ fn local_archive_and_binary_swap_and_receipt_reconcile_cleanly() {
     assert_eq!(offer.version, "deadbeef");
     let staged = stage_update(&profile, &offer, asset, false, &cancel, &mut |_, _| {}).unwrap();
 
+    let prev_sha = sha256_file(&target_exe).unwrap();
     let receipt = InstallReceipt {
         from_version: "0.1.0".to_owned(),
+        from_sha256: Some(prev_sha),
         target_version: staged.version.clone(),
         target_sha256: staged.binary_sha256.clone(),
         target_exe: target_exe.display().to_string(),
@@ -505,10 +507,32 @@ fn local_archive_and_binary_swap_and_receipt_reconcile_cleanly() {
     assert!(!staged.staged_dir.exists());
 
     write_install_receipt(&profile, &receipt).unwrap();
-    let failed = reconcile_startup_install_receipt(&profile, &cur_v1);
-    assert!(matches!(failed, Some(UpdateStartupNotice::Failed { .. })));
+    let failed_prev = reconcile_startup_install_receipt(&profile, &cur_v1);
+    assert_eq!(
+        failed_prev,
+        Some(UpdateStartupNotice::Failed {
+            target_version: "deadbeef".to_owned(),
+            detail:
+                "Sage restarted on the previous build; the update did not replace the executable."
+                    .to_owned(),
+        })
+    );
 
-    // Forced rollback in cross-platform swap_files_with_rollback: destination .prev is a non-empty directory.
+    write_install_receipt(&profile, &receipt).unwrap();
+    let cur_other = CurrentBuild {
+        version: "0.1.0".to_owned(),
+        exe_path: target_exe.clone(),
+        exe_sha256: Some("0".repeat(64)),
+    };
+    let failed_other = reconcile_startup_install_receipt(&profile, &cur_other);
+    assert_eq!(
+        failed_other,
+        Some(UpdateStartupNotice::Failed {
+            target_version: "deadbeef".to_owned(),
+            detail: "The installed build does not match the update.".to_owned(),
+        })
+    );
+
     let rb_dir = TestTempDir::new("sage-swap-rollback");
     let rb_install = rb_dir.join("install");
     let rb_staged = rb_dir.join("staged");
@@ -537,10 +561,121 @@ fn local_archive_and_binary_swap_and_receipt_reconcile_cleanly() {
     );
 }
 
+#[test]
+fn update_swap_gate_hands_over_once_and_blocks_concurrent_exit_during_swap() {
+    use sage_gpui_core::shell_shared::close_guard::UpdateSwapGate;
+    use sage_gpui_core::updater::StagedUpdate;
+    use std::path::PathBuf;
+    use std::sync::{
+        Arc, Barrier,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let gate = Arc::new(UpdateSwapGate::new());
+    let staged = StagedUpdate {
+        version: "0.2.0".to_owned(),
+        label: "v0.2.0".to_owned(),
+        staged_dir: PathBuf::from("/tmp/staged"),
+        staged_binary: PathBuf::from("/tmp/staged/sage-gpui"),
+        binary_sha256: "a".repeat(64),
+        helper_binaries: vec![],
+    };
+    gate.arm(PathBuf::from("/tmp/profile"), staged);
+
+    let runs = Arc::new(AtomicUsize::new(0));
+    let entered = Arc::new(Barrier::new(2));
+    let swap_done = Arc::new(AtomicBool::new(false));
+
+    let g1 = Arc::clone(&gate);
+    let r1 = Arc::clone(&runs);
+    let e1 = Arc::clone(&entered);
+    let d1 = Arc::clone(&swap_done);
+    let t1 = std::thread::spawn(move || {
+        g1.run_once(|_, _| {
+            r1.fetch_add(1, Ordering::SeqCst);
+            e1.wait();
+            std::thread::sleep(std::time::Duration::from_millis(80));
+            d1.store(true, Ordering::Release);
+        })
+    });
+
+    entered.wait();
+    let second_ran = gate.run_once(|_, _| {
+        runs.fetch_add(1, Ordering::SeqCst);
+    });
+    assert!(
+        swap_done.load(Ordering::Acquire),
+        "concurrent caller must wait until the in-flight swap finishes"
+    );
+    assert!(!second_ran, "second caller must not run the swap again");
+    assert!(t1.join().unwrap(), "first caller must run the swap");
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn tampered_staged_binary_or_helper_is_refused_before_swap() {
+    use sage_gpui_core::updater::apply::spawn_update_swapper;
+    use sage_gpui_core::updater::staging::verify_staged_update;
+
+    let dir = TestTempDir::new("sage-tamper-before-swap");
+    let profile = dir.join("profile");
+    let install = dir.join("install");
+    let feed = dir.join("feed");
+    fs::create_dir_all(&profile).unwrap();
+    fs::create_dir_all(&install).unwrap();
+    fs::create_dir_all(&feed).unwrap();
+
+    let asset = PlatformAsset::current().unwrap_or(PlatformAsset::LinuxX64TarGz);
+    let bin_name = asset.binary_name();
+    let target_exe = install.join(bin_name);
+    let target_helper = install.join("sage-host-linux-x86_64");
+    fs::write(&target_exe, b"original-bin").unwrap();
+    fs::write(&target_helper, b"original-helper").unwrap();
+
+    let src_bin = feed.join(bin_name);
+    let src_helper = feed.join("sage-host-linux-x86_64");
+    fs::write(&src_bin, b"verified-bin-v2").unwrap();
+    fs::write(&src_helper, b"verified-helper-v2").unwrap();
+    let offer = sage_gpui_core::updater::ReleaseOffer {
+        version: "0.2.0".to_owned(),
+        label: "v0.2.0".to_owned(),
+        location: OfferLocation::LocalBinary(src_bin),
+        expected_sha256: sha256_file(&feed.join(bin_name)).unwrap(),
+        expected_bytes: None,
+        release_url: None,
+    };
+    let cancel = AtomicBool::new(false);
+    let staged = stage_update(&profile, &offer, asset, false, &cancel, &mut |_, _| {}).unwrap();
+    assert!(verify_staged_update(&staged).is_ok());
+
+    fs::write(&staged.staged_binary, b"verified-bin-v2-tampered").unwrap();
+    assert!(matches!(
+        spawn_update_swapper(&target_exe, &staged, 0, false, None),
+        Err(UpdateError::ChecksumMismatch { .. })
+    ));
+    assert_eq!(fs::read(&target_exe).unwrap(), b"original-bin");
+
+    fs::write(&staged.staged_binary, b"verified-bin-v2").unwrap();
+    fs::write(&staged.helper_binaries[0].path, b"tampered-helper").unwrap();
+    assert!(matches!(
+        spawn_update_swapper(&target_exe, &staged, 0, false, None),
+        Err(UpdateError::ChecksumMismatch { .. })
+    ));
+    assert_eq!(fs::read(&target_helper).unwrap(), b"original-helper");
+
+    fs::write(&staged.helper_binaries[0].path, b"verified-helper-v2").unwrap();
+    fs::write(staged.staged_dir.join("sage-host-extra"), b"injected").unwrap();
+    assert!(matches!(
+        spawn_update_swapper(&target_exe, &staged, 0, false, None),
+        Err(UpdateError::InvalidArchive(_))
+    ));
+    assert_eq!(fs::read(&target_exe).unwrap(), b"original-bin");
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn macos_swap_script_swaps_and_rolls_back_on_failure() {
-    use sage_gpui_core::updater::apply::run_macos_swap_script_for_test;
+    use sage_gpui_core::updater::{StagedHelper, StagedUpdate, apply::spawn_update_swapper};
 
     let dir = TestTempDir::new("sage-macos-swap-script");
     let install = dir.join("install");
@@ -549,18 +684,44 @@ fn macos_swap_script_swaps_and_rolls_back_on_failure() {
     fs::create_dir_all(&staged).unwrap();
     let target = install.join("sage-gpui");
     fs::write(&target, b"old-mac-v1").unwrap();
-    fs::write(staged.join("sage-gpui"), b"new-mac-v2").unwrap();
-    run_macos_swap_script_for_test(&target, &staged, "sage-gpui", 0, false).unwrap();
+    let staged_bin = staged.join("sage-gpui");
+    fs::write(&staged_bin, b"new-mac-v2").unwrap();
+    let update = StagedUpdate {
+        version: "0.2.0".to_owned(),
+        label: "v0.2.0".to_owned(),
+        staged_dir: staged.clone(),
+        staged_binary: staged_bin.clone(),
+        binary_sha256: sha256_file(&staged_bin).unwrap(),
+        helper_binaries: vec![],
+    };
+    let child = spawn_update_swapper(&target, &update, 0, false, None)
+        .unwrap()
+        .unwrap();
+    assert!(child.wait_with_output().unwrap().status.success());
     assert_eq!(fs::read(&target).unwrap(), b"new-mac-v2");
 
-    // Forced rollback: helper .prev is a non-empty directory so rm -f fails and main binary restores.
     fs::write(&target, b"stable-mac-v2").unwrap();
     fs::write(install.join("sage-host-bad"), b"helper-v2").unwrap();
     fs::create_dir_all(install.join("sage-host-bad.prev")).unwrap();
     fs::write(install.join("sage-host-bad.prev").join("keep"), b"dir").unwrap();
-    fs::write(staged.join("sage-gpui"), b"broken-mac-v3").unwrap();
-    fs::write(staged.join("sage-host-bad"), b"helper-v3").unwrap();
-    run_macos_swap_script_for_test(&target, &staged, "sage-gpui", 0, false).unwrap();
+    fs::write(&staged_bin, b"broken-mac-v3").unwrap();
+    let staged_helper = staged.join("sage-host-bad");
+    fs::write(&staged_helper, b"helper-v3").unwrap();
+    let rollback_update = StagedUpdate {
+        version: "0.3.0".to_owned(),
+        label: "v0.3.0".to_owned(),
+        staged_dir: staged.clone(),
+        staged_binary: staged_bin.clone(),
+        binary_sha256: sha256_file(&staged_bin).unwrap(),
+        helper_binaries: vec![StagedHelper {
+            sha256: sha256_file(&staged_helper).unwrap(),
+            path: staged_helper,
+        }],
+    };
+    let child = spawn_update_swapper(&target, &rollback_update, 0, false, None)
+        .unwrap()
+        .unwrap();
+    assert!(child.wait_with_output().unwrap().status.success());
     assert_eq!(fs::read(&target).unwrap(), b"stable-mac-v2");
     assert_eq!(
         fs::read(install.join("sage-host-bad")).unwrap(),
@@ -571,7 +732,7 @@ fn macos_swap_script_swaps_and_rolls_back_on_failure() {
 #[cfg(windows)]
 #[test]
 fn windows_swap_script_swaps_rolls_back_on_failure_and_always_relaunches() {
-    use sage_gpui_core::updater::apply::run_windows_swap_script_for_test;
+    use sage_gpui_core::updater::{StagedHelper, StagedUpdate, apply::spawn_update_swapper};
 
     let dir = TestTempDir::new("sage-win-swap-script");
     let install = dir.join("install");
@@ -583,10 +744,25 @@ fn windows_swap_script_swaps_rolls_back_on_failure_and_always_relaunches() {
     let helper = install.join("sage-host-linux-x86_64");
     fs::write(&target, b"old-exe-v1").unwrap();
     fs::write(&helper, b"old-helper-v1").unwrap();
-    fs::write(staged.join("sage-gpui.exe"), b"new-exe-v2").unwrap();
-    fs::write(staged.join("sage-host-linux-x86_64"), b"new-helper-v2").unwrap();
-
-    run_windows_swap_script_for_test(&target, &staged, "sage-gpui.exe", 0, false, 1).unwrap();
+    let staged_bin = staged.join("sage-gpui.exe");
+    let staged_helper = staged.join("sage-host-linux-x86_64");
+    fs::write(&staged_bin, b"new-exe-v2").unwrap();
+    fs::write(&staged_helper, b"new-helper-v2").unwrap();
+    let update = StagedUpdate {
+        version: "0.2.0".to_owned(),
+        label: "v0.2.0".to_owned(),
+        staged_dir: staged.clone(),
+        staged_binary: staged_bin.clone(),
+        binary_sha256: sha256_file(&staged_bin).unwrap(),
+        helper_binaries: vec![StagedHelper {
+            sha256: sha256_file(&staged_helper).unwrap(),
+            path: staged_helper,
+        }],
+    };
+    let child = spawn_update_swapper(&target, &update, 0, false, Some(1))
+        .unwrap()
+        .unwrap();
+    assert!(child.wait_with_output().unwrap().status.success());
     assert_eq!(fs::read(&target).unwrap(), b"new-exe-v2");
     assert_eq!(fs::read(&helper).unwrap(), b"new-helper-v2");
     assert_eq!(
@@ -594,8 +770,6 @@ fn windows_swap_script_swaps_rolls_back_on_failure_and_always_relaunches() {
         b"old-exe-v1"
     );
 
-    // Compile a real tiny target binary that writes a marker file on launch so we prove
-    // relaunch-on-failure keeps Sage running even when the swap fails and rolls back.
     let marker = dir.join("relaunched.txt");
     let src = dir.join("stub.rs");
     let stub = install.join("sage-stub.exe");
@@ -618,13 +792,12 @@ fn windows_swap_script_swaps_rolls_back_on_failure_and_always_relaunches() {
     );
     let stub_orig = fs::read(&stub).unwrap();
 
-    // Force a deterministic failure on helper swap by holding an exclusive (share_mode(0)) handle on
-    // the existing helper AFTER main exe moved to .prev and new exe moved to target -> must roll back
-    // BOTH and relaunch the restored original stub!
     let bad_staged = dir.join("bad-staged");
     fs::create_dir_all(&bad_staged).unwrap();
-    fs::write(bad_staged.join("sage-stub.exe"), b"broken-v2-bytes").unwrap();
-    fs::write(bad_staged.join("sage-host-broken"), b"helper-v2").unwrap();
+    let bad_bin = bad_staged.join("sage-stub.exe");
+    let bad_helper = bad_staged.join("sage-host-broken");
+    fs::write(&bad_bin, b"broken-v2-bytes").unwrap();
+    fs::write(&bad_helper, b"helper-v2").unwrap();
     let locked_helper = install.join("sage-host-broken");
     fs::write(&locked_helper, b"helper-v1").unwrap();
     let hold_helper_lock = {
@@ -635,8 +808,21 @@ fn windows_swap_script_swaps_rolls_back_on_failure_and_always_relaunches() {
             .open(&locked_helper)
             .unwrap()
     };
-
-    run_windows_swap_script_for_test(&stub, &bad_staged, "sage-stub.exe", 0, true, 1).unwrap();
+    let bad_update = StagedUpdate {
+        version: "0.3.0".to_owned(),
+        label: "v0.3.0".to_owned(),
+        staged_dir: bad_staged.clone(),
+        staged_binary: bad_bin.clone(),
+        binary_sha256: sha256_file(&bad_bin).unwrap(),
+        helper_binaries: vec![StagedHelper {
+            sha256: sha256_file(&bad_helper).unwrap(),
+            path: bad_helper,
+        }],
+    };
+    let child = spawn_update_swapper(&stub, &bad_update, 0, true, Some(1))
+        .unwrap()
+        .unwrap();
+    assert!(child.wait_with_output().unwrap().status.success());
     drop(hold_helper_lock);
     assert_eq!(
         fs::read(&stub).unwrap(),

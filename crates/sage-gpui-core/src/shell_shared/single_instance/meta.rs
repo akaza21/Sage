@@ -28,7 +28,7 @@ pub enum InstanceConflictAction {
     ReplaceExisting,
 }
 
-/// Grace past `runtime::shutdown_limit()` covering ACP teardown, DB close, and OS exit.
+/// Grace past `runtime::shutdown_limit()` for remote last work, language servers, and end-of-session teardown.
 const SHUTDOWN_WATCHDOG_HEADROOM: Duration = Duration::from_secs(14);
 const REPLACE_HANDOFF_MARGIN: Duration = Duration::from_secs(5);
 
