@@ -1,4 +1,4 @@
-//! Tabs that are not files: Settings and Welcome, and what Editor shows at the start.
+//! Tabs that are not files (Welcome) plus Agent-to-Editor Changes/Files handoffs.
 
 use std::cmp::Reverse;
 use std::collections::HashSet;
@@ -8,23 +8,15 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::project::ProjectListItem;
 use sage_domain::resource::ResourceRef;
 use sage_host_protocol::id::HostId;
+use sage_ui_model::EditorChatPopoverMode;
 use sage_workbench_store::{EditorPlace, EditorValue};
 
-use super::{EditorTab, EditorTabKind, WorkbenchState};
+use super::{ChatTurnFilter, EditorTab, EditorTabKind, SurfacePage, WorkbenchState};
 use crate::state::EditorRailTab;
 
 pub(crate) const STARTUP_EDITOR: &str = "workbench.startupEditor";
 
 impl EditorTab {
-    pub fn settings() -> Self {
-        Self {
-            id: "settings".into(),
-            title: "Settings".into(),
-            kind: EditorTabKind::Settings,
-            place: EditorPlace::default(),
-        }
-    }
-
     pub fn welcome() -> Self {
         Self {
             id: "welcome".into(),
@@ -36,6 +28,20 @@ impl EditorTab {
 }
 
 impl WorkbenchState {
+    pub fn open_settings(&mut self, cx: &mut Context<Self>) {
+        self.open_unified_settings(cx);
+    }
+
+    pub fn settings_page_open(&self) -> bool {
+        self.window_mode == WorkbenchWindowMode::Surface
+            && self.surface_page == SurfacePage::Settings
+    }
+
+    pub fn open_settings_page(&mut self, cx: &mut Context<Self>) {
+        self.overlay = None;
+        self.open_surface_page(SurfacePage::Settings, cx);
+    }
+
     pub(super) fn open_tab_once(&mut self, tab: EditorTab, cx: &mut Context<Self>) {
         self.use_side_of_tab(&tab.id);
         if !self.editor_tabs.iter().any(|open| open.id == tab.id) {
@@ -164,7 +170,121 @@ impl WorkbenchState {
         if self.open_diff_tab_for_project(project_id, resource, cx)
             && let Some(origin) = origin
         {
+            let mode = self.default_companion_chat_mode();
             self.editor_origin = Some(origin);
+            self.set_editor_chat_place_mode(mode);
+            cx.notify();
+        }
+    }
+
+    /// Switches from Agent to Editor focused on Source Control, opening the chat's edited file
+    /// in Review (or the first repo diff) and attaching the originating chat using the width-based
+    /// default (`Docked` on `>= 860px`, `Pill` on `< 860px`).
+    pub fn open_changes_in_editor_from_chat(
+        &mut self,
+        window_width: Option<f32>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(width) = window_width {
+            self.set_editor_viewport_width(width);
+        }
+        let Some(project_id) = self
+            .active_project
+            .as_ref()
+            .filter(|_| !self.is_active_project_private())
+            .map(|p| p.id.clone())
+        else {
+            self.push_toast(
+                "Attach a project folder to inspect changes or files in Editor.",
+                false,
+            );
+            cx.notify();
+            return;
+        };
+        self.editor_rail_tab = EditorRailTab::Git;
+        self.sidebar_collapsed = false;
+        let chat_id = self.active_chat_id.clone();
+        let chat_file = chat_id.as_deref().and_then(|cid| {
+            self.chat_edited_files_for(cid, ChatTurnFilter::LatestEditingTurn)
+                .1
+                .into_iter()
+                .next()
+                .or_else(|| {
+                    self.chat_edited_files_for(cid, ChatTurnFilter::AllTurns)
+                        .1
+                        .into_iter()
+                        .next()
+                })
+        });
+        if let Some(file) = chat_file {
+            self.enter_editor_review_for_file_in_chat_with_width(
+                chat_id,
+                None,
+                file.resource,
+                window_width,
+                cx,
+            );
+            return;
+        }
+        let repo_file = self
+            .repositories
+            .roots
+            .iter()
+            .flat_map(|r| &r.changes)
+            .next()
+            .map(|c| c.resource.clone());
+        if let Some(resource) = repo_file {
+            self.open_diff_in_editor_from_chat(project_id, resource, cx);
+            return;
+        }
+        self.open_source_control_in_editor_from_chat(EditorRailTab::Git, cx);
+    }
+
+    /// Switches from Agent to Editor with Explorer focused, revealing `root_id`/`rel_path`
+    /// and minimizing the originating chat to its bottom-right pill.
+    pub fn open_folder_in_editor_from_chat(
+        &mut self,
+        root_id: String,
+        rel_path: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_project.is_none() || self.is_active_project_private() {
+            self.push_toast(
+                "Attach a project folder to inspect changes or files in Editor.",
+                false,
+            );
+            cx.notify();
+            return;
+        }
+        self.pending_explorer_reveal = Some(sage_domain::resource::ResourceRef {
+            root_id,
+            relative_path: rel_path,
+        });
+        self.open_files_in_editor_from_chat(cx);
+    }
+
+    /// Switches from Agent to Editor with Explorer focused and the originating chat minimized
+    /// to its bottom-right pill.
+    pub fn open_files_in_editor_from_chat(&mut self, cx: &mut Context<Self>) {
+        if self.active_project.is_none() || self.is_active_project_private() {
+            self.push_toast(
+                "Attach a project folder to inspect changes or files in Editor.",
+                false,
+            );
+            cx.notify();
+            return;
+        }
+        let origin = self.prepare_editor_origin_from_chat(cx);
+        self.editor_rail_tab = EditorRailTab::Explorer;
+        self.sidebar_collapsed = false;
+        self.switch_window_mode_preserving_origin(WorkbenchWindowMode::Editor, cx);
+        if let Some(origin) = origin {
+            self.editor_origin = Some(origin);
+        }
+        if self.editor_chat().is_some() {
+            self.set_editor_chat_mode(EditorChatPopoverMode::Pill, cx);
+        } else {
+            self.set_editor_chat_place_mode(EditorChatPopoverMode::Pill);
             cx.notify();
         }
     }
@@ -193,6 +313,10 @@ impl WorkbenchState {
         self.switch_window_mode_preserving_origin(WorkbenchWindowMode::Editor, cx);
         if let Some(origin) = origin {
             self.editor_origin = Some(origin);
+            if rail_tab == EditorRailTab::Git {
+                let mode = self.default_companion_chat_mode();
+                self.set_editor_chat_place_mode(mode);
+            }
         }
         self.sync_branch_pull_requests();
         cx.notify();

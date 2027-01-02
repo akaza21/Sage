@@ -27,6 +27,8 @@ use super::{EditorView, FindInFile};
 
 const SECOND_CLICK_WAIT: Duration = Duration::from_millis(300);
 const PANEL_MAX_VIEWPORT_SHARE: f32 = 0.6;
+const TRAY_PAD_PX: f32 = 8.0;
+const OUTER_CARD_RADIUS_PX: f32 = 10.0;
 const CARD_GAP_PX: f32 = 4.0;
 const CHAT_COVERS_CODE_BELOW_PX: f32 = 860.0;
 const CODE_MIN_WIDTH_PX: f32 = 240.0;
@@ -36,7 +38,7 @@ fn frame_card(palette: SagePalette) -> Div {
     v_flex()
         .w_full()
         .min_h_0()
-        .rounded(px(8.0))
+        .rounded(px(OUTER_CARD_RADIUS_PX))
         .border_1()
         .border_color(palette.hairline)
         .bg(palette.card)
@@ -82,7 +84,8 @@ impl EditorView {
         let search_is_shown = state.editor_rail_tab == EditorRailTab::Search;
         let before = std::mem::replace(&mut self.open_sides, open);
         let cards = EDITOR_CHAT_WIDTH + state.editor_tool_rail_width + activity_bar_width(state);
-        let code = f32::from(window.viewport_size().width) - cards - CARD_GAP_PX * 4.0;
+        let code =
+            f32::from(window.viewport_size().width) - cards - TRAY_PAD_PX * 2.0 - CARD_GAP_PX * 2.0;
         let fits_one = is_narrow(window) || code < CODE_MIN_WIDTH_PX;
         self.state.update(cx, |state, cx| {
             state.set_editor_chat_covers_code(covers_code, cx);
@@ -169,7 +172,7 @@ impl EditorView {
         } else {
             event.event.position.x - event.bounds.left()
         });
-        let width = (from_edge - CARD_GAP_PX * 1.5 - activity_bar_width(state))
+        let width = (from_edge - TRAY_PAD_PX - CARD_GAP_PX * 0.5 - activity_bar_width(state))
             .round()
             .clamp(
                 f32::from(EDITOR_TOOL_RAIL_BOUNDS.0),
@@ -322,9 +325,9 @@ impl Render for EditorView {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .px(px(CARD_GAP_PX))
+                    .px(px(TRAY_PAD_PX))
                     .when(side_bar_is_right, |row| row.flex_row_reverse())
-                    .when(!show_status, |row| row.pb(px(CARD_GAP_PX)))
+                    .when(!show_status, |row| row.pb(px(TRAY_PAD_PX)))
                     .child(cached_unless_screen_reader(
                         self.rail.clone(),
                         side_bar,

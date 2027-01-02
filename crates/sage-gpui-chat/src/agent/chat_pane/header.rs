@@ -11,9 +11,7 @@ use super::super::ChatSlot;
 use super::header_breadcrumb::{
     HeaderBreadcrumbProps, OverflowToggleHandler, render_header_breadcrumb, render_header_host_chip,
 };
-use super::pinned_request::render_pin_button;
 use super::scroll_owner::{ScrollWriteKind, TranscriptScrollOwner};
-use crate::agent::widgets::open_chat_in_editor_button;
 use sage_gpui_core::shell_shared::keybindings::{FindInChat, with_keys};
 use sage_gpui_core::state::{SubagentTranscriptView, WorkbenchState};
 use sage_gpui_core::theme::SagePalette;
@@ -53,9 +51,6 @@ pub(super) fn render_header(
     let show_host = !s.hosts.records.is_empty() || host_id.is_remote();
     let computer = (show_host && is_split && !props.narrow)
         .then(|| render_header_host_chip(slot_tag, &host_id, s, palette));
-    let pin = render_pin_button(s, state, chat_id, slot_tag, palette)
-        .filter(|_| props.subagent_stack.is_empty() && (!is_split || is_focused));
-    let editor = open_chat_in_editor_button(s, state, chat_id, slot, palette);
     let breadcrumb = render_header_breadcrumb(
         HeaderBreadcrumbProps {
             slot_tag,
@@ -114,11 +109,10 @@ pub(super) fn render_header(
             breadcrumb
         })
         .children(computer)
-        .children(pin)
         .when(!is_split || is_focused, |d| {
             let find_id = SharedString::from(format!("hdr-chat-find-{slot_tag}"));
             let find_sel = find_id.clone();
-            d.children(editor).child(
+            d.child(
                 ghost_icon_button(
                     find_id,
                     Icon::new(IconName::Search).text_color(palette.text_secondary),

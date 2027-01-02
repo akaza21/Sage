@@ -82,6 +82,12 @@ impl WorkbenchState {
     }
 
     pub fn open_surface_page(&mut self, page: SurfacePage, cx: &mut Context<Self>) {
+        if page != SurfacePage::Settings {
+            self.settings_origin = None;
+        }
+        if page != SurfacePage::Now {
+            self.clear_new_thread_return_origin();
+        }
         self.record_one_nav_step(|s| {
             s.surface_page = page;
             s.hovered_rail_pinned_app = None;
@@ -227,6 +233,13 @@ impl WorkbenchState {
         {
             self.return_thread = None;
         }
+        self.settings_origin.take_if(|o| is_target(&o.entry));
+        if let Some(o) = &mut self.settings_origin {
+            o.editor_origin.take_if(|e| e.chat_id == chat_id);
+        }
+        self.new_thread
+            .arrival_origin
+            .take_if(|o| is_target(&o.entry));
         self.clear_review_if_chat(chat_id);
     }
 
@@ -265,8 +278,13 @@ impl WorkbenchState {
             }
         }
     }
+}
 
-    fn apply_nav_entry(&mut self, entry: NavHistoryEntry, cx: &mut Context<Self>) {
+mod return_origin;
+pub(in crate::state) use self::return_origin::ReturnOrigin;
+
+impl WorkbenchState {
+    pub(super) fn apply_nav_entry(&mut self, entry: NavHistoryEntry, cx: &mut Context<Self>) {
         self.nav_replaying = true;
         match entry {
             NavHistoryEntry::Surface { page } => {

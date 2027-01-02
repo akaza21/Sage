@@ -48,7 +48,7 @@ impl SettingsView {
                 self.browser_data.pending_focus_history_search = false;
             }
             BrowserSettingsTarget::History => {
-                self.browser_data.clear_modal_open = false;
+                self.browser_data.clear_modal_open = true;
                 self.browser_data.pending_focus_history_search = true;
             }
             BrowserSettingsTarget::ClearData => {
@@ -64,6 +64,7 @@ impl SettingsView {
                 .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
         }
         self.active_section = section;
+        self.open_popover = None;
         self.confirming = None;
         self.editing_pinned_app_id = None;
         self.sync_resources_auto_poll(cx);

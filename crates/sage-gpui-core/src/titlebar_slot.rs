@@ -110,11 +110,11 @@ pub fn notch_room(
     let wordmark_extra = 29.0 + f32::from(ui_px(13.0)) * 3.2;
     let fallback_left = left_inset
         + match snap.window_mode {
-            WorkbenchWindowMode::Surface if snap.shows_first_page() => 300.0 + wordmark_extra,
-            WorkbenchWindowMode::Surface => 300.0,
-            WorkbenchWindowMode::Agent => 325.0,
-            WorkbenchWindowMode::Editor if viewport >= ALL_TITLES_VIEWPORT => 610.0,
-            WorkbenchWindowMode::Editor => 265.0,
+            WorkbenchWindowMode::Surface if snap.shows_first_page() => 295.0 + wordmark_extra,
+            WorkbenchWindowMode::Surface => 295.0,
+            WorkbenchWindowMode::Agent => 295.0,
+            WorkbenchWindowMode::Editor if viewport >= ALL_TITLES_VIEWPORT => 640.0,
+            WorkbenchWindowMode::Editor => 325.0,
         };
     let measured_left = buttons
         .0
@@ -122,9 +122,8 @@ pub fn notch_room(
         .map_or(fallback_left, |bounds| f32::from(bounds.right()));
     let extra = match snap.window_mode {
         WorkbenchWindowMode::Surface if snap.shows_first_page() => wordmark_extra,
-        WorkbenchWindowMode::Surface => 0.0,
+        WorkbenchWindowMode::Surface | WorkbenchWindowMode::Editor => 0.0,
         WorkbenchWindowMode::Agent => 130.0,
-        WorkbenchWindowMode::Editor => 76.0,
     };
     NotchRoom {
         viewport,
@@ -148,6 +147,11 @@ pub struct TitlebarSlots {
 }
 
 pub type TitlebarRenderer = Rc<dyn Fn(TitlebarSlots, &Window, &App) -> AnyElement>;
+
+#[derive(Default)]
+pub struct KeepModeToggleFocus(pub bool);
+
+impl gpui::Global for KeepModeToggleFocus {}
 
 pub fn noop_titlebar_renderer() -> TitlebarRenderer {
     Rc::new(|slots, _, cx| {

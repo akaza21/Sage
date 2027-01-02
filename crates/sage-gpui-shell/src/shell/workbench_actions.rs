@@ -167,16 +167,15 @@ impl WorkbenchView {
                 return true;
             }
             if s.settings_page_open() {
-                if s.can_navigate_back() {
-                    s.navigate_back(cx);
-                } else {
-                    s.set_window_mode(WorkbenchWindowMode::Agent, cx);
-                }
+                s.return_from_settings(cx);
                 return true;
             }
             if s.chat_find_open {
                 s.chat_find_open = false;
                 cx.notify();
+                return true;
+            }
+            if s.return_from_new_thread_if_empty(cx) {
                 return true;
             }
             false
@@ -337,6 +336,13 @@ impl WorkbenchView {
             return;
         }
         if mode_changed || settings_toggled {
+            let keep_toggle_focus = cx
+                .try_global::<sage_gpui_core::titlebar_slot::KeepModeToggleFocus>()
+                .is_some_and(|flag| flag.0);
+            if keep_toggle_focus {
+                cx.set_global(sage_gpui_core::titlebar_slot::KeepModeToggleFocus(false));
+                return;
+            }
             let before = self.saved_focus.take();
             let restored = if settings_open {
                 self.focus_before_settings = before

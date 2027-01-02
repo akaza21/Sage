@@ -32,6 +32,7 @@ mod found_indent;
 mod frame;
 pub mod image_tab;
 mod live_views;
+pub mod markdown_preview;
 mod marks_lane;
 mod menu_commands;
 mod original_request;
@@ -126,6 +127,11 @@ pub use self::dir_tree::select_visible_refresh_subtree;
 pub use self::file_options::{FileChoice, PickFileOption, format_line_ending_label};
 use self::frame::OpenSides;
 use self::image_tab::ImageTabView;
+pub use self::markdown_preview::{
+    MARKDOWN_PREVIEW_MAX_BYTES, MarkdownPreviewLink, MarkdownShortcut,
+    classify_markdown_preview_link, is_markdown_path, match_markdown_shortcut,
+    resolve_markdown_preview_image_target,
+};
 pub use self::menu_commands::EditorCommand;
 pub use self::rail::SIDE_BAR_KEY_CONTEXT;
 use self::rail::{EditorRail, EditorRailEvent};
@@ -133,14 +139,18 @@ pub use self::rail_activity::move_side_bar_label;
 pub use self::rail_explorer::{
     CopyFile, CopyFilePath, CutFile, DeleteEntry, OpenToTheSide, PasteFile, RenameFile, RevealFile,
 };
+pub use self::rail_git_agent_marks::{
+    FileEditAttribution, HUMAN_EDIT_MTIME_GRACE_MS, classify_file_edit_attribution,
+};
 pub use self::rail_git_branches::BranchAction;
 use self::rail_search_model::SearchJumpTarget;
+pub use self::review_parts::BACK_TO_AGENT_LABEL;
 use self::review_popover::ReviewPopover;
 pub use self::sides::RunSideCommand;
 use self::sides::{SideTab, keep_comments_of_joined_tabs, keep_views_of_moved_tabs};
 pub use self::slots::{
-    EditorChatHasKeyboard, EditorChatRender, EditorChatSlot, EditorOptionsFactory,
-    EditorOptionsFocusSearch, EditorOptionsSlot, EditorViewSlots,
+    EditorChatHasKeyboard, EditorChatRender, EditorChatSlot, EditorDiagramRender,
+    EditorDiagramSpec, EditorViewSlots,
 };
 pub use self::status_bar::{SwitchBranch, welcome_modified_files};
 use sage_gpui_core::file_actions::FileMenu;
@@ -173,7 +183,7 @@ pub struct EditorView {
     parked_diff_places: HashMap<SideTab, DiffPlace>,
     editor_asleep: bool,
     review_chat: Option<String>,
-    settings_tab: Option<EditorOptionsSlot>,
+    pub(super) markdown_previews: HashSet<SideTab>,
     closing_tabs: Option<ClosingTabs>,
     question_focus: FocusHandle,
     pub(super) hovered_tab: Option<SideTab>,
@@ -255,9 +265,14 @@ impl EditorView {
             this.jump_to_match(jump, cx);
         });
         let bounds_sub = cx.observe_window_bounds(window, |this, w, cx| {
+            let width = f32::from(w.viewport_size().width);
+            this.state
+                .update(cx, |s, _| s.set_editor_viewport_width(width));
             this.keep_one_side_open(w, cx);
             cx.notify();
         });
+        let init_w = f32::from(window.viewport_size().width);
+        state.update(cx, |s, _| s.set_editor_viewport_width(init_w));
         Self {
             state,
             rail,
@@ -276,7 +291,7 @@ impl EditorView {
             parked_diff_places: HashMap::new(),
             editor_asleep: false,
             review_chat: None,
-            settings_tab: None,
+            markdown_previews: HashSet::new(),
             closing_tabs: None,
             question_focus: cx.focus_handle(),
             hovered_tab: None,
@@ -383,9 +398,7 @@ impl EditorView {
             .retain(|id, _| open.iter().any(|(_, open_id)| open_id == id));
         self.parked_undo_history
             .retain(|id| open.iter().any(|(_, open_id)| open_id == id));
-        if !open.iter().any(|(_, id)| id == "settings") {
-            self.settings_tab = None;
-        }
+        self.markdown_previews.retain(is_open);
         let (mode, visible) = {
             let st = self.state.read(cx);
             (st.window_mode, st.visible_active_side_tabs())

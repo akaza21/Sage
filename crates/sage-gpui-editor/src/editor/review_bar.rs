@@ -171,11 +171,14 @@ pub(super) fn render_review_bar(
                 }
             })
     };
-    let done = state.clone();
+    let (back, done) = (state.clone(), state.clone());
+    let chat_closed = state.read(cx).editor_chat().is_none()
+        || state.read(cx).editor_chat_mode() == EditorChatPopoverMode::Closed;
 
     Some(
         h_flex()
             .debug_selector(|| "review-bar".into())
+            .relative()
             .h(px(36.0))
             .w_full()
             .px(px(10.0))
@@ -186,6 +189,12 @@ pub(super) fn render_review_bar(
             .border_b_1()
             .border_color(palette.hairline)
             .text_xs()
+            .when(chat_closed, |bar| {
+                bar.children(sage_gpui_core::walkthrough::track_walkthrough_anchor(
+                    sage_gpui_core::walkthrough::WalkthroughAnchor::EditorReviewCompanion,
+                    cx,
+                ))
+            })
             .child(tinted_icon(IconName::Bot, 14.0, palette.accent_text))
             .child(
                 words(1.0).children(
@@ -220,6 +229,33 @@ pub(super) fn render_review_bar(
                         .iter()
                         .map(|(label, _, choice)| word(label, choice)),
                 ),
+            )
+            .when(
+                {
+                    let st = state.read(cx);
+                    st.editor_chat().is_some() || st.editor_origin.is_some()
+                },
+                |bar| {
+                    bar.child(
+                        Button::new("review-back-to-agent")
+                            .debug_selector(|| "review-back-to-agent".into())
+                            .ghost()
+                            .xsmall()
+                            .h(px(WORD_HEIGHT_PX))
+                            .flex_shrink_0()
+                            .text_color(palette.accent_text)
+                            .label(super::review_parts::BACK_TO_AGENT_LABEL)
+                            .on_click(move |_, _, cx| {
+                                back.update(cx, |st, cx| {
+                                    if st.editor_chat().is_some() {
+                                        st.open_editor_chat_in_agent(cx);
+                                    } else {
+                                        st.return_to_origin_chat_from_editor(cx);
+                                    }
+                                });
+                            }),
+                    )
+                },
             )
             .child(
                 Button::new("review-done")

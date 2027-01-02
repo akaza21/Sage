@@ -12,12 +12,16 @@ use sage_gpui_core::state::{
     ActiveOverlay, EditorTab, EditorTabKind, ShownEditorSide, SideCommand,
 };
 use sage_gpui_core::theme::SagePalette;
-use sage_gpui_core::ui::{ContextMenu, ContextMenuItem, ghost_icon_button};
+use sage_gpui_core::ui::{
+    ContextMenu, ContextMenuItem, Labeled as _, SegmentSize, ghost_icon_button, segment_pill,
+    segmented_bar,
+};
 
 use super::code_document::CodeDocument;
 use super::code_tab::CodeTabView;
 use super::diff_inline::{diff_commands, render_diff_buttons};
 use super::image_tab::image_format_for_path;
+use super::markdown_preview::is_markdown_path;
 use super::review_bar::{REVIEW_CHAT_PLACES, REVIEW_SCOPES};
 use super::{EditorCommand, EditorView};
 
@@ -48,6 +52,12 @@ impl EditorView {
             }
             _ => None,
         });
+        let markdown_tab = tab.and_then(|tab| match &tab.kind {
+            EditorTabKind::File { resource, .. } if is_markdown_path(&resource.relative_path) => {
+                Some(tab.id.clone())
+            }
+            _ => None,
+        });
         let diff = shown.and_then(|id| self.diff_tabs.get(&(side.at, id.clone())).cloned());
         let diff_buttons =
             diff.map(|view| view.update(cx, |view, cx| render_diff_buttons(view, cx)));
@@ -74,12 +84,84 @@ impl EditorView {
                 },
             ))
         };
+        let side_at = side.at;
+        let md_switch = markdown_tab.map(|tab_id| {
+            let is_preview = self.markdown_previews.contains(&(side_at, tab_id.clone()));
+            let too_large =
+                self.code_tabs
+                    .get(&(side_at, tab_id.clone()))
+                    .is_some_and(|(view, _)| {
+                        let v = view.read(cx);
+                        let d = v.document.read(cx);
+                        super::markdown_preview::is_markdown_too_large_for_preview(
+                            v.large_file,
+                            d.text.len(),
+                        ) || super::markdown_preview::is_markdown_too_large_for_preview(
+                            d.large_file,
+                            d.text.len(),
+                        )
+                    });
+            let mod_key = if cfg!(target_os = "macos") {
+                "Cmd"
+            } else {
+                "Ctrl"
+            };
+            let (preview_tab, code_tab) = (tab_id.clone(), tab_id);
+            let preview_tip = if too_large {
+                format!(
+                    "Preview disabled for large Markdown files (> {} KiB)",
+                    super::markdown_preview::MARKDOWN_PREVIEW_MAX_BYTES / 1024
+                )
+            } else {
+                format!("Preview Markdown ({mod_key}+Shift+V · Alt+Click to open beside)")
+            };
+            let preview_pill = segment_pill(
+                "editor-md-mode-preview",
+                "Preview",
+                None,
+                is_preview && !too_large,
+                SegmentSize::Compact,
+                palette,
+                cx.listener(move |this, click: &ClickEvent, window, cx| {
+                    if too_large {
+                        return;
+                    }
+                    if click.modifiers().alt {
+                        this.open_markdown_preview_beside(side_at, preview_tab.clone(), window, cx);
+                    } else {
+                        this.set_markdown_preview(side_at, preview_tab.clone(), true, window, cx);
+                    }
+                }),
+            )
+            .when(too_large, |el| el.opacity(0.45).cursor_default())
+            .labeled(preview_tip);
+            let code_pill = segment_pill(
+                "editor-md-mode-code",
+                "Code",
+                None,
+                !is_preview || too_large,
+                SegmentSize::Compact,
+                palette,
+                cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.set_markdown_preview(side_at, code_tab.clone(), false, window, cx);
+                }),
+            )
+            .labeled(format!("Edit Markdown source ({mod_key}+Shift+V)"));
+            segmented_bar(palette)
+                .debug_selector(|| "editor-md-mode-switch".to_owned())
+                .flex_nowrap()
+                .flex_shrink_0()
+                .mr(px(2.0))
+                .child(preview_pill)
+                .child(code_pill)
+        });
         h_flex()
             .min_w_0()
             .h_full()
             .px(px(6.0))
             .gap(px(2.0))
             .children(diff_buttons)
+            .children(md_switch)
             .when_some(request_shown, |this, is_shown| {
                 let label = if is_shown {
                     "Hide the original request"
@@ -112,22 +194,6 @@ impl EditorView {
                     )),
                 )
             })
-            .when(
-                tab.is_some_and(|tab| matches!(tab.kind, EditorTabKind::Settings)),
-                |this| {
-                    this.child(
-                        button(
-                            "editor-keyboard-shortcuts",
-                            AssetIcon::Keyboard,
-                            "Open Keyboard Shortcuts".into(),
-                        )
-                        .on_click(|_, window, cx| {
-                            let command = EditorCommand::KeyboardShortcuts;
-                            window.dispatch_action(Box::new(command), cx);
-                        }),
-                    )
-                },
-            )
             .when(can_split, |this| {
                 this.child(side_button(
                     "editor-split",
@@ -252,6 +318,64 @@ impl EditorView {
             })
         });
         let state = self.state.read(cx);
+        let active_side = state.active_editor_side();
+        let md_tab = state.active_editor_tab_id.as_deref().and_then(|id| {
+            state.editor_tabs.iter().find_map(|tab| match &tab.kind {
+                EditorTabKind::File { resource, .. }
+                    if tab.id == id && is_markdown_path(&resource.relative_path) =>
+                {
+                    Some(tab.id.clone())
+                }
+                _ => None,
+            })
+        });
+        let md_rows: Vec<ContextMenuItem> = md_tab
+            .map(|tab_id| {
+                let is_preview = self
+                    .markdown_previews
+                    .contains(&(active_side, tab_id.clone()));
+                let mod_key = if cfg!(target_os = "macos") {
+                    "Cmd"
+                } else {
+                    "Ctrl"
+                };
+                let (view_toggle, view_beside) = (cx.weak_entity(), cx.weak_entity());
+                let (id_toggle, id_beside) = (tab_id.clone(), tab_id);
+                let toggle_label = if is_preview {
+                    "Edit Markdown Source"
+                } else {
+                    "Preview Markdown"
+                };
+                vec![
+                    ContextMenuItem::new("side-menu-md-toggle", toggle_label, move |window, cx| {
+                        let _ = view_toggle.update(cx, |this, cx| {
+                            this.toggle_markdown_preview(
+                                active_side,
+                                id_toggle.clone(),
+                                window,
+                                cx,
+                            );
+                        });
+                    })
+                    .keys(format!("{mod_key}+Shift+V")),
+                    ContextMenuItem::new(
+                        "side-menu-md-beside",
+                        "Open Preview to the Side",
+                        move |window, cx| {
+                            let _ = view_beside.update(cx, |this, cx| {
+                                this.open_markdown_preview_beside(
+                                    active_side,
+                                    id_beside.clone(),
+                                    window,
+                                    cx,
+                                );
+                            });
+                        },
+                    )
+                    .keys(format!("{mod_key}+Alt+V")),
+                ]
+            })
+            .unwrap_or_default();
         let side_rows = side_commands()
             .filter(|(command, _)| state.can_run_side_command(*command))
             .map(|(command, label)| {
@@ -262,7 +386,11 @@ impl EditorView {
                 .keys(keys_of(&RunSideCommand(command), cx))
             });
         let groups = vec![
-            file_rows.chain(diff_rows).collect(),
+            md_rows
+                .into_iter()
+                .chain(file_rows)
+                .chain(diff_rows)
+                .collect(),
             self.review_rows(cx),
             side_rows.collect(),
         ];

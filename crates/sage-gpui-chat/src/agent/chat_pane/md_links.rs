@@ -330,7 +330,7 @@ fn dispatch_link_target(target: MarkdownLinkTarget, state: &Entity<WorkbenchStat
                 cx,
             ),
             MarkdownLinkTarget::WorkspaceDir { root_id, rel_path } => {
-                s.open_folder_in_right_pane(root_id, rel_path, cx)
+                s.open_folder_in_editor_from_chat(root_id, rel_path, cx);
             }
             _ => {}
         }),

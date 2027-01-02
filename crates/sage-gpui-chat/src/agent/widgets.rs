@@ -6,12 +6,10 @@ use gpui::{
     SharedString, Styled, div, px,
 };
 use gpui_component::button::Button;
-use gpui_component::{Icon, IconName, Sizable as _, h_flex};
+use gpui_component::{Icon, IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
-use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::resource::ResourceRef;
 
-use super::ChatSlot;
 use sage_gpui_core::state::WorkbenchState;
 use sage_gpui_core::theme::{SagePalette, active_conversation_width, ui_px};
 use sage_gpui_core::ui::{ghost_icon_button, tinted_icon, words};
@@ -69,56 +67,20 @@ fn editor_button(
     icon: impl Into<Icon>,
     label: &'static str,
     state: &Entity<WorkbenchState>,
-    open: impl Fn(&mut WorkbenchState, &mut Context<WorkbenchState>) + 'static,
+    open: impl Fn(&mut WorkbenchState, f32, &mut Context<WorkbenchState>) + 'static,
 ) -> Button {
     let (id, state) = (id.into(), state.clone());
     let selector = id.clone();
     ghost_icon_button(id, icon, label)
         .debug_selector(move || selector.to_string())
-        .on_click(move |_, _, cx| {
+        .on_click(move |_, window, cx| {
             cx.stop_propagation();
-            state.update(cx, |s, cx| open(s, cx));
+            let width = f32::from(window.viewport_size().width);
+            state.update(cx, |s, cx| open(s, width, cx));
         })
 }
 
-/// Single shared "Open in Editor" icon button used across Changes and Diff view (`R1`/`U6`).
-/// Opens a per-file Diff tab in Editor review mode when a resource is supplied.
-pub(crate) fn open_in_editor_button(
-    id: impl Into<SharedString>,
-    resource: Option<ResourceRef>,
-    state: Entity<WorkbenchState>,
-) -> Button {
-    let open = move |s: &mut WorkbenchState, cx: &mut Context<WorkbenchState>| match &resource {
-        Some(resource) => {
-            let chat = s.active_chat_id.clone();
-            let turn = s.active_right_pane_pinned_turn().map(str::to_owned);
-            s.enter_editor_review_for_file_in_chat(chat, turn, resource.clone(), cx);
-        }
-        None => s.set_window_mode(WorkbenchWindowMode::Editor, cx),
-    };
-    editor_button(id, IconName::FileText, "Open in Editor", &state, open)
-}
-
-pub(super) fn open_chat_in_editor_button(
-    s: &WorkbenchState,
-    state: &Entity<WorkbenchState>,
-    chat_id: Option<&str>,
-    slot: ChatSlot,
-    palette: &SagePalette,
-) -> Option<Button> {
-    if slot == ChatSlot::Editor || s.active_project.is_none() || s.is_active_project_private() {
-        return None;
-    }
-    let id = format!("hdr-open-editor-{}", slot.tag());
-    let icon = Icon::new(IconName::FileText).text_color(palette.text_secondary);
-    let chat_id = chat_id.map(str::to_owned);
-    let open = move |s: &mut WorkbenchState, cx: &mut Context<WorkbenchState>| {
-        s.open_chat_in_editor(chat_id.as_deref(), cx);
-    };
-    Some(editor_button(id, icon, "Open in Editor", state, open).small())
-}
-
-/// Opens a per-file Diff tab in Editor review mode scoped to `(chat_id, turn_id, resource)`.
+/// Opens a per-file Review tab in Editor mode scoped to `(chat_id, turn_id, resource)`.
 pub(crate) fn open_review_in_editor_button_for_turn(
     id: impl Into<SharedString>,
     resource: ResourceRef,
@@ -127,10 +89,22 @@ pub(crate) fn open_review_in_editor_button_for_turn(
     state: Entity<WorkbenchState>,
 ) -> Button {
     let label = "Open diff in Editor";
-    editor_button(id, IconName::FileText, label, &state, move |s, cx| {
-        let (chat, turn) = (chat_id.clone(), Some(turn_id.clone()));
-        s.enter_editor_review_for_file_in_chat(chat, turn, resource.clone(), cx);
-    })
+    editor_button(
+        id,
+        IconName::FileText,
+        label,
+        &state,
+        move |s, width, cx| {
+            let (chat, turn) = (chat_id.clone(), Some(turn_id.clone()));
+            s.enter_editor_review_for_file_in_chat_with_width(
+                chat,
+                turn,
+                resource.clone(),
+                Some(width),
+                cx,
+            );
+        },
+    )
 }
 
 pub(super) use sage_gpui_core::ui::{BannerActionStyle, banner_button, calm_card};

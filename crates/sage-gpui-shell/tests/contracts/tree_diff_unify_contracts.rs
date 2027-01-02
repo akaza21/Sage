@@ -3,17 +3,14 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use gpui::{
-    AppContext as _, Entity, IntoElement, KeyUpEvent, Keystroke, Modifiers, MouseButton,
-    MouseDownEvent, MouseUpEvent, ParentElement as _, Styled as _, TestAppContext,
-    VisualTestContext, div, point, px,
+    AppContext as _, Entity, IntoElement, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
+    ParentElement as _, Styled as _, TestAppContext, VisualTestContext, div, px,
 };
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::project::ProjectSummary;
 use sage_domain::resource::ResourceRef;
 use sage_gpui_core::runtime::BackendRuntime;
-use sage_gpui_core::state::{
-    Comparison, EditorTabKind, RightPaneLens, SideCommand, WorkbenchState,
-};
+use sage_gpui_core::state::{Comparison, EditorTabKind, SideCommand, WorkbenchState};
 use sage_gpui_shell::shell::WorkbenchView;
 use sage_test_support::TestTempDir;
 use sage_workbench_store::{CommittedChange, PullRequestRecord};
@@ -151,53 +148,44 @@ fn mount_sized<'a>(
 
 #[gpui::test]
 fn both_file_trees_forget_deleted_folders_and_the_project_before(cx: &mut TestAppContext) {
-    for (mode, prefix) in [
-        (WorkbenchWindowMode::Agent, "rp-tree-entry-"),
-        (WorkbenchWindowMode::Editor, "explorer-entry-"),
-    ] {
-        let fx = fixture(cx, mode);
-        let vcx = mount(&fx, cx);
-        if mode == WorkbenchWindowMode::Agent {
-            fx.state.update(vcx, |s, cx| {
-                s.open_right_pane_lens(RightPaneLens::Files, cx)
-            });
-            draw_settle(vcx);
-        }
-        let sel = |rel: &str| -> &'static str { Box::leak(format!("{prefix}{rel}").into()) };
-        click(vcx, sel("src"));
-        click(vcx, sel("src/nested"));
-        assert!(
-            vcx.debug_bounds(sel("src/nested/deep.rs")).is_some(),
-            "{mode:?}: expanding folders must list nested files"
-        );
-        assert!(vcx.debug_bounds(sel("node_modules")).is_none());
+    let mode = WorkbenchWindowMode::Editor;
+    let prefix = "explorer-entry-";
+    let fx = fixture(cx, mode);
+    let vcx = mount(&fx, cx);
+    let sel = |rel: &str| -> &'static str { Box::leak(format!("{prefix}{rel}").into()) };
+    click(vcx, sel("src"));
+    click(vcx, sel("src/nested"));
+    assert!(
+        vcx.debug_bounds(sel("src/nested/deep.rs")).is_some(),
+        "{mode:?}: expanding folders must list nested files"
+    );
+    assert!(vcx.debug_bounds(sel("node_modules")).is_none());
 
-        fs::remove_dir_all(fx.repo_a.join("src/nested")).unwrap();
-        click(vcx, sel("src"));
-        click(vcx, sel("src"));
-        assert!(
-            vcx.debug_bounds(sel("src/lib.rs")).is_some()
-                && vcx.debug_bounds(sel("src/nested")).is_none(),
-            "{mode:?}: re-expanding must prune a folder deleted on disk"
-        );
-        fs::write(fx.repo_a.join("src/plan.md"), "Plan").unwrap();
-        refresh_repo(&fx, vcx);
-        assert!(
-            vcx.debug_bounds(sel("src/plan.md")).is_some(),
-            "{mode:?}: a new file must show without a press on Refresh"
-        );
+    fs::remove_dir_all(fx.repo_a.join("src/nested")).unwrap();
+    click(vcx, sel("src"));
+    click(vcx, sel("src"));
+    assert!(
+        vcx.debug_bounds(sel("src/lib.rs")).is_some()
+            && vcx.debug_bounds(sel("src/nested")).is_none(),
+        "{mode:?}: re-expanding must prune a folder deleted on disk"
+    );
+    fs::write(fx.repo_a.join("src/plan.md"), "Plan").unwrap();
+    refresh_repo(&fx, vcx);
+    assert!(
+        vcx.debug_bounds(sel("src/plan.md")).is_some(),
+        "{mode:?}: a new file must show without a press on Refresh"
+    );
 
-        let proj_b = fx.proj_b.clone();
-        fx.state.update(vcx, |s, cx| {
-            s.active_project = Some(proj_b);
-            cx.notify();
-        });
-        draw_settle(vcx);
-        assert!(
-            vcx.debug_bounds(sel("b_only.txt")).is_some() && vcx.debug_bounds(sel("src")).is_none(),
-            "{mode:?}: project switch must reset the tree to the new project"
-        );
-    }
+    let proj_b = fx.proj_b.clone();
+    fx.state.update(vcx, |s, cx| {
+        s.active_project = Some(proj_b);
+        cx.notify();
+    });
+    draw_settle(vcx);
+    assert!(
+        vcx.debug_bounds(sel("b_only.txt")).is_some() && vcx.debug_bounds(sel("src")).is_none(),
+        "{mode:?}: project switch must reset the tree to the new project"
+    );
 }
 
 #[gpui::test]
@@ -460,71 +448,52 @@ fn one_change_of_a_file_is_found_staged_and_undone_without_touching_the_others(
 
 #[gpui::test]
 fn a_line_comment_follows_its_code_when_the_file_changes(cx: &mut TestAppContext) {
-    for mode in [WorkbenchWindowMode::Editor, WorkbenchWindowMode::Agent] {
-        let fx = fixture(cx, mode);
-        let path = fx.repo_a.join("src/lib.rs");
-        let saved = fs::read_to_string(&path).unwrap();
-        let chat = fx
-            .state
-            .read_with(cx, |s, _| s.active_chat_id.clone().unwrap());
-        fs::write(&path, format!("{saved}one\ntwo\nthree\n")).unwrap();
-        let resource = fx.file("src/lib.rs");
-        let first = saved.lines().count();
-        let vcx = mount_sized(&fx, cx, (1400.0, 1000.0));
+    let fx = fixture(cx, WorkbenchWindowMode::Editor);
+    let path = fx.repo_a.join("src/lib.rs");
+    let saved = fs::read_to_string(&path).unwrap();
+    let chat = fx
+        .state
+        .read_with(cx, |s, _| s.active_chat_id.clone().unwrap());
+    fs::write(&path, format!("{saved}one\ntwo\nthree\n")).unwrap();
+    let resource = fx.file("src/lib.rs");
+    let first = saved.lines().count();
+    let vcx = mount_sized(&fx, cx, (1400.0, 1000.0));
+    refresh_repo(&fx, vcx);
+    fx.state.update(vcx, |s, cx| s.open_diff_tab(resource, cx));
+    draw_settle(vcx);
+    let comment_on_two = |vcx: &mut VisualTestContext| {
+        click(vcx, format!("diff-cmt-{}", first + 1).leak());
+        vcx.simulate_keystrokes("n o");
+    };
+    let change = |text: String, vcx: &mut VisualTestContext| {
+        fs::write(&path, text).unwrap();
         refresh_repo(&fx, vcx);
-        fx.state.update(vcx, |s, cx| match mode {
-            WorkbenchWindowMode::Editor => s.open_diff_tab(resource, cx),
-            _ => {
-                s.set_overview_open(false, cx);
-                s.open_diff_in_right_pane(resource, cx);
-            }
-        });
         draw_settle(vcx);
-        let comment_on_two = |vcx: &mut VisualTestContext| {
-            click(vcx, format!("diff-cmt-{}", first + 1).leak());
-            vcx.simulate_keystrokes("n o");
-        };
-        let change = |text: String, vcx: &mut VisualTestContext| {
-            fs::write(&path, text).unwrap();
-            refresh_repo(&fx, vcx);
-            draw_settle(vcx);
-        };
-        let send = |vcx: &mut VisualTestContext| {
-            click(vcx, "diff-comment-submit");
-            fx.state.read_with(vcx, |s, _| {
-                s.context_chips_for(&chat).last().unwrap().payload.clone()
-            })
-        };
+    };
+    let send = |vcx: &mut VisualTestContext| {
+        click(vcx, "diff-comment-submit");
+        fx.state.read_with(vcx, |s, _| {
+            s.context_chips_for(&chat).last().unwrap().payload.clone()
+        })
+    };
 
-        comment_on_two(vcx);
-        fs::write(fx.repo_a.join("a_new_file.rs"), "new\n").unwrap();
-        change(format!("top\n{saved}zero\none\ntwo\nthree\n"), vcx);
-        assert!(vcx.debug_bounds("diff-comment-lines-changed").is_none());
-        vcx.simulate_keystrokes("t e");
-        assert_eq!(send(vcx), format!("src/lib.rs:{}\nnote", first + 4));
+    comment_on_two(vcx);
+    fs::write(fx.repo_a.join("a_new_file.rs"), "new\n").unwrap();
+    change(format!("top\n{saved}zero\none\ntwo\nthree\n"), vcx);
+    assert!(vcx.debug_bounds("diff-comment-lines-changed").is_none());
+    vcx.simulate_keystrokes("t e");
+    assert_eq!(send(vcx), format!("src/lib.rs:{}\nnote", first + 4));
 
-        change(format!("{saved}one\ntwo\nthree\n"), vcx);
-        comment_on_two(vcx);
-        change(format!("{saved}one\nother\nthree\n"), vcx);
-        assert!(vcx.debug_bounds("diff-comment-lines-changed").is_some());
-        change(format!("{saved}one\ntwo\nthree\n"), vcx);
-        assert!(vcx.debug_bounds("diff-comment-lines-changed").is_none());
-        change(saved.clone(), vcx);
-        if mode == WorkbenchWindowMode::Editor {
-            let sent = send(vcx);
-            assert!(sent.contains("  +one\n> +two\n  +three\n"), "{sent}");
-            assert!(sent.ends_with("\nno"), "{sent}");
-        } else {
-            assert!(vcx.debug_bounds("rp-unsent-comment-1").is_some());
-            click(vcx, "diff-cmt-0");
-            vcx.simulate_keystrokes("x");
-            assert_eq!(send(vcx), "a_new_file.rs:1\nx", "a new box starts empty");
-            change(format!("{saved}zero\none\ntwo\nthree\n"), vcx);
-            assert!(vcx.debug_bounds("rp-unsent-comment-1").is_none());
-            click(vcx, "rp-next-file");
-            assert_eq!(send(vcx), format!("src/lib.rs:{}\nno", first + 3));
-        }
-    }
+    change(format!("{saved}one\ntwo\nthree\n"), vcx);
+    comment_on_two(vcx);
+    change(format!("{saved}one\nother\nthree\n"), vcx);
+    assert!(vcx.debug_bounds("diff-comment-lines-changed").is_some());
+    change(format!("{saved}one\ntwo\nthree\n"), vcx);
+    assert!(vcx.debug_bounds("diff-comment-lines-changed").is_none());
+    change(saved.clone(), vcx);
+    let sent = send(vcx);
+    assert!(sent.contains("  +one\n> +two\n  +three\n"), "{sent}");
+    assert!(sent.ends_with("\nno"), "{sent}");
 }
 
 #[gpui::test]
@@ -561,120 +530,4 @@ fn a_comment_over_folded_lines_changes_only_with_them(cx: &mut TestAppContext) {
         let mark = vcx.debug_bounds("diff-comment-lines-changed");
         assert_eq!(mark.is_some(), is_marked, "{changed:?}");
     }
-}
-
-#[gpui::test]
-fn an_unsent_comment_goes_with_a_new_chat_when_its_first_message_is_sent(cx: &mut TestAppContext) {
-    let fx = fixture(cx, WorkbenchWindowMode::Agent);
-    fs::write(fx.repo_a.join("src/lib.rs"), "pub fn b() {}\n").unwrap();
-    let vcx = mount_sized(&fx, cx, (1400.0, 1000.0));
-    refresh_repo(&fx, vcx);
-    fx.state.update(vcx, |s, cx| {
-        s.open_surface_page(sage_gpui_core::state::SurfacePage::Now, cx);
-        s.active_chat_id = None;
-        s.set_window_mode(WorkbenchWindowMode::Agent, cx);
-        s.sync_right_pane_tabs();
-        let harness = s.harnesses.first_mut().unwrap();
-        harness.install_state = "available".into();
-        harness.binding_id = Some("test-binding".into());
-        s.selected_harness_id = Some(harness.id.clone());
-        s.set_overview_open(false, cx);
-        let resource = fx.file("src/lib.rs");
-        s.open_diff_in_right_pane(resource, cx);
-    });
-    draw_settle(vcx);
-    click(vcx, "diff-cmt-1");
-    vcx.simulate_keystrokes("n o");
-    draw_settle(vcx);
-    fx.state.update(vcx, |s, cx| {
-        s.dispatch_prompt_to_chat(None, "hello".into(), false, cx)
-            .unwrap();
-    });
-    draw_settle(vcx);
-    let chat = fx.state.read_with(vcx, |s, _| s.active_chat_id.clone());
-    let chat = chat.expect("the first message creates the chat");
-    click(vcx, "diff-comment-submit");
-    let sent = fx.state.read_with(vcx, |s, _| {
-        s.context_chips_for(&chat).last().unwrap().payload.clone()
-    });
-    assert_eq!(sent, "src/lib.rs:1\nno");
-    fx.state.update(vcx, |s, cx| {
-        s.create_projectless_new_chat(cx);
-        s.navigate_back(cx);
-        assert_eq!(s.active_chat_id.as_ref(), Some(&chat));
-        s.navigate_back(cx);
-        assert_eq!(s.window_mode, WorkbenchWindowMode::Surface);
-    });
-}
-
-#[gpui::test]
-fn the_keyboard_opens_folders_and_files_in_the_right_pane(cx: &mut TestAppContext) {
-    let fx = fixture(cx, WorkbenchWindowMode::Agent);
-    let vcx = mount(&fx, cx);
-    fx.state.update(vcx, |s, cx| {
-        s.open_right_pane_lens(RightPaneLens::Files, cx)
-    });
-    draw_settle(vcx);
-    let press = |vcx: &mut VisualTestContext, keys: &'static str| {
-        for key in keys.split(' ') {
-            vcx.simulate_keystrokes(key);
-            draw_settle(vcx);
-            let keystroke = Keystroke::parse(key).unwrap();
-            vcx.simulate_event(KeyUpEvent { keystroke });
-            draw_settle(vcx);
-        }
-    };
-    click(vcx, "rp-tree-refresh");
-    vcx.update(|window, cx| window.focus_next(cx));
-    press(vcx, "down shift-f10");
-    assert!(vcx.debug_bounds("rp-files-tree-ctx").is_some());
-    press(vcx, "escape home");
-    let refresh = vcx.debug_bounds("rp-tree-refresh").unwrap();
-    let filter = refresh.center() - point(px(60.0), px(0.0));
-    vcx.simulate_click(filter, Modifiers::default());
-    for _ in 0..2 {
-        vcx.update(|window, cx| window.focus_next(cx));
-    }
-    press(vcx, "enter down right");
-    assert!(
-        vcx.debug_bounds("rp-tree-entry-src/nested/deep.rs")
-            .is_some()
-    );
-    press(vcx, "down left left");
-    assert!(
-        vcx.debug_bounds("rp-tree-entry-src/nested/deep.rs")
-            .is_none()
-    );
-    press(vcx, "end home down down shift-f10");
-    assert!(vcx.debug_bounds("rp-files-tree-ctx").is_some());
-    press(vcx, "escape end");
-    fs::remove_file(fx.repo_a.join("README.md")).unwrap();
-    click(vcx, "rp-tree-refresh");
-    press(vcx, "enter");
-    fx.state.read_with(vcx, |s, _| {
-        assert_eq!(s.window_mode, WorkbenchWindowMode::Editor);
-        let titles: Vec<_> = s.editor_tabs.iter().map(|tab| &tab.title).collect();
-        assert_eq!(titles, ["lib.rs"]);
-    });
-}
-
-#[gpui::test]
-fn a_filtered_file_list_shows_a_new_file_without_a_press_on_refresh(cx: &mut TestAppContext) {
-    let fx = fixture(cx, WorkbenchWindowMode::Agent);
-    let vcx = mount(&fx, cx);
-    fx.state.update(vcx, |s, cx| {
-        s.open_right_pane_lens(RightPaneLens::Files, cx)
-    });
-    draw_settle(vcx);
-    let refresh = vcx.debug_bounds("rp-tree-refresh").unwrap();
-    let filter = refresh.center() - point(px(60.0), px(0.0));
-    vcx.simulate_click(filter, Modifiers::default());
-    vcx.simulate_input("fresh");
-    draw_settle(vcx);
-    let fresh = "rp-tree-entry-src/fresh.rs";
-    assert!(vcx.debug_bounds(fresh).is_none());
-    fs::write(fx.repo_a.join("src/fresh.rs"), "").unwrap();
-    sage_workspace::path_index::invalidate_project(&fx.proj_a.id);
-    refresh_repo(&fx, vcx);
-    assert!(vcx.debug_bounds(fresh).is_some());
 }

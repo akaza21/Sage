@@ -239,7 +239,15 @@ impl ComposerView {
         win: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        execute_slash_action(&self.state, self.slot, &mut self.plan_mode, action, cx);
+        let width = Some(f32::from(win.viewport_size().width));
+        execute_slash_action(
+            &self.state,
+            self.slot,
+            &mut self.plan_mode,
+            action,
+            width,
+            cx,
+        );
         self.replace_draft("", win, cx);
         self.close_popover(win, cx);
     }
@@ -250,7 +258,16 @@ impl ComposerView {
         win: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if execute_send_or_queue(&self.state, self.slot, cmd, &mut self.plan_mode, false, cx) {
+        let width = Some(f32::from(win.viewport_size().width));
+        if execute_send_or_queue(
+            &self.state,
+            self.slot,
+            cmd,
+            &mut self.plan_mode,
+            false,
+            width,
+            cx,
+        ) {
             self.access_change_notice = None;
             self.replace_draft("", win, cx);
             self.close_popover(win, cx);
@@ -299,6 +316,7 @@ impl ComposerView {
             }
             None => {}
         }
+        let width = Some(f32::from(win.viewport_size().width));
         if self.answers_open_question(&raw, cx)
             || execute_send_or_queue(
                 &self.state,
@@ -306,6 +324,7 @@ impl ComposerView {
                 &raw,
                 &mut self.plan_mode,
                 open_in_agent,
+                width,
                 cx,
             )
         {

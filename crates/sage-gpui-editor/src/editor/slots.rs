@@ -1,16 +1,26 @@
-//! Slot abstractions decoupling `EditorView` from `ChatPane` and `EditorOptions`.
+//! Slot abstractions decoupling `EditorView` from `ChatPane` and `sage-gpui-diagrams`.
 
 use std::rc::Rc;
 
-use gpui::{
-    AnyElement, AnyView, App, AppContext as _, Context, Entity, IntoElement, Render, Window, div,
-};
+use gpui::{AnyElement, App, Entity, Window};
 
 use sage_gpui_core::state::WorkbenchState;
+use sage_gpui_core::theme::SagePalette;
 
 pub type EditorChatRender = Rc<dyn Fn(&Window, &App) -> AnyElement>;
 pub type EditorChatHasKeyboard = Rc<dyn Fn(&Window, &App) -> bool>;
-pub type EditorOptionsFocusSearch = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// Spec passed from Layer 7 `sage-gpui-editor` to Layer 9 `sage-gpui-shell` for optional
+/// Mermaid / SVG diagram rendering inside Markdown Preview without violating crate layering.
+pub struct EditorDiagramSpec {
+    pub id: String,
+    pub source: String,
+    pub is_svg: bool,
+    pub title: String,
+}
+
+pub type EditorDiagramRender =
+    Rc<dyn Fn(EditorDiagramSpec, Entity<WorkbenchState>, &SagePalette) -> AnyElement>;
 
 #[derive(Clone)]
 pub struct EditorChatSlot {
@@ -18,37 +28,8 @@ pub struct EditorChatSlot {
     pub has_keyboard: EditorChatHasKeyboard,
 }
 
-#[derive(Clone)]
-pub struct EditorOptionsSlot {
-    pub view: AnyView,
-    pub focus_search: EditorOptionsFocusSearch,
-}
-
-pub type EditorOptionsFactory =
-    Rc<dyn Fn(Entity<WorkbenchState>, &mut Window, &mut App) -> EditorOptionsSlot>;
-
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct EditorViewSlots {
     pub chat: Option<EditorChatSlot>,
-    pub make_options: EditorOptionsFactory,
-}
-
-struct EmptyOptionsView;
-
-impl Render for EmptyOptionsView {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-    }
-}
-
-impl Default for EditorViewSlots {
-    fn default() -> Self {
-        Self {
-            chat: None,
-            make_options: Rc::new(|_, _, cx| EditorOptionsSlot {
-                view: cx.new(|_| EmptyOptionsView).into(),
-                focus_search: Rc::new(|_, _| {}),
-            }),
-        }
-    }
+    pub render_diagram: Option<EditorDiagramRender>,
 }

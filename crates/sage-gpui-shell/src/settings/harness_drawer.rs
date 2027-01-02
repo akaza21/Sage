@@ -64,10 +64,6 @@ pub(super) fn render_harness_drawer(
             .child(text.flex_1().min_w_0().text_color(tint))
     });
 
-    let has_version_details = harness.version.is_some()
-        || harness.bound_version.is_some()
-        || harness.latest_version.is_some()
-        || harness.update.is_some();
     v_flex()
         .w_full()
         .bg(palette.well())
@@ -148,10 +144,8 @@ pub(super) fn render_harness_drawer(
             )
         })
         .children(harness.binding_id.as_ref().and(view.harness_mcp.clone()))
-        .when(has_version_details, |col| {
-            col.child(divider(palette))
-                .child(render_version_details(harness, palette, mono, cx))
-        })
+        .child(divider(palette))
+        .child(render_version_details(view, harness, palette, mono, cx))
         .when_some(harness.sign_in.clone(), |col, sign_in| {
             let sign_hid = hid.clone();
             col.child(divider(palette)).child(
@@ -268,6 +262,7 @@ fn command_row(
 }
 
 fn render_version_details(
+    _view: &SettingsView,
     harness: &HarnessDefinition,
     palette: SagePalette,
     mono: &SharedString,
@@ -286,7 +281,7 @@ fn render_version_details(
     let hid = harness.id.clone();
 
     v_flex()
-        .gap(px(6.0))
+        .gap(px(8.0))
         .when(!summary.is_empty(), |col| {
             col.child(meta_kv("Versions", summary, palette, mono))
         })

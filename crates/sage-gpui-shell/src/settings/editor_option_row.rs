@@ -1,7 +1,7 @@
 //! One option: its name, what it does, its control and the gear with Reset and Copy.
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Entity, Role, SharedString, accesskit::Toggled, div,
+    AnyElement, ClickEvent, Context, Entity, Role, SharedString, Window, accesskit::Toggled, div,
     prelude::*, px,
 };
 use gpui_component::input::Input;
@@ -90,49 +90,47 @@ impl EditorOptions {
         let wins_elsewhere =
             self.layer(cx) == Layer::User && state.editor_setting_layers.project.contains_key(key);
         let signs = [
-            is_modified.then_some("\u{a0}(Modified)"),
-            wins_elsewhere.then_some("\u{a0}(This project uses its own value)"),
+            is_modified.then_some(("Modified", palette.accent_text)),
+            wins_elsewhere.then_some(("Overridden in workspace", palette.text_muted)),
         ];
         let hover_group = SharedString::from(format!("option-{key}"));
         let title = h_flex()
             .flex_wrap()
+            .items_center()
+            .gap_x(px(6.0))
             .text_size(ui_px(13.0))
             .line_height(ui_px(18.0))
             .child(
                 div()
-                    .text_color(palette.text_secondary)
                     .font_medium()
-                    .child(format!("{group}:\u{a0}")),
+                    .text_color(palette.text_primary)
+                    .child(option.title),
             )
-            .child(div().font_semibold().child(option.title))
             .children(
                 signs
                     .into_iter()
                     .flatten()
-                    .map(|sign| words(11.0, palette.text_muted, sign).italic()),
+                    .map(|(sign, color)| words(11.0, color, format!("· {sign}"))),
             );
-        let detail = words(12.5, palette.text_secondary, option.detail).line_height(ui_px(18.0));
+        let detail = words(12.0, palette.text_muted, option.detail).line_height(ui_px(17.5));
         let row = v_flex()
             .group(hover_group.clone())
             .debug_selector(move || format!("option-{key}-{is_modified}"))
             .relative()
             .w_full()
-            .max_w(px(900.0))
             .pl(px(16.0))
-            .pr(px(14.0))
-            .pt(px(11.0))
-            .pb(px(13.0))
-            .rounded(px(6.0))
-            .hover(move |row| row.bg(palette.fill_soft))
+            .pr(px(36.0))
+            .py(px(12.0))
+            .hover(move |row| row.bg(palette.row_hover))
             .when(is_modified, |row| {
                 row.child(
                     div()
                         .absolute()
-                        .left(px(4.0))
-                        .top(px(13.0))
-                        .bottom(px(14.0))
+                        .left_0()
+                        .top(px(8.0))
+                        .bottom(px(8.0))
                         .w(px(3.0))
-                        .rounded(px(2.0))
+                        .rounded_r(px(2.0))
                         .bg(palette.accent),
                 )
             })
@@ -236,5 +234,87 @@ impl EditorOptions {
         }
         .child(more)
         .into_any_element()
+    }
+
+    pub(super) fn render_menu(
+        &self,
+        palette: SagePalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let (menu, at) = self.menu?;
+        let options = cx.entity();
+        let settings = self.shown_settings(cx);
+        let value = |option: &EditorOption| {
+            serde_json::to_value(settings.get(option.key)).unwrap_or_default()
+        };
+        let (id, groups) = match menu {
+            OpenMenu::Choices(option) => (
+                "editor-option-choices",
+                Self::choice_menu(option, &options, &value(option)),
+            ),
+            OpenMenu::More(option) => (
+                "editor-option-more",
+                Self::more_menu(
+                    option,
+                    &options,
+                    &value(option),
+                    self.is_modified(option, cx),
+                ),
+            ),
+        };
+        let menu = sage_gpui_core::ui::ContextMenu::new(id, at, groups).width(200.0);
+        let close =
+            sage_gpui_core::popover::closing(&cx.entity(), |options| options.menu.take().is_some());
+        Some(menu.render(palette, window, close, cx))
+    }
+
+    pub(super) fn render_group(
+        &self,
+        group: usize,
+        options: &[&'static EditorOption],
+        palette: SagePalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        use gpui_component::ActiveTheme as _;
+        let settings = self.shown_settings(cx).clone();
+        let mono = cx.theme().mono_font_family.clone();
+        let rows: Vec<AnyElement> = options
+            .iter()
+            .filter_map(|option| {
+                let value = settings.get(option.key)?;
+                let is_modified = self.is_modified(option, cx);
+                let name = super::editor_choices::GROUPS[group];
+                Some(self.render_option(option, name, value, is_modified, palette, cx))
+            })
+            .collect();
+        let card = rows.into_iter().enumerate().fold(
+            super::ui::linear_card(palette),
+            |card, (idx, row)| {
+                card.when(idx > 0, |c| c.child(super::ui::divider(palette)))
+                    .child(row)
+            },
+        );
+        let name = super::editor_choices::GROUPS[group];
+        if group == 0 {
+            let preview =
+                super::editor_preview::render_live_code_preview(&settings, &mono, palette);
+            let split = h_flex()
+                .w_full()
+                .min_w_0()
+                .flex_wrap()
+                .items_start()
+                .gap(px(14.0))
+                .child(div().flex_1().min_w(px(280.0)).child(card))
+                .child(
+                    div()
+                        .w(px(296.0))
+                        .flex_shrink_0()
+                        .max_w_full()
+                        .child(preview),
+                );
+            return super::ui::card_section(name, None, split, palette).into_any_element();
+        }
+        super::ui::card_section(name, None, card, palette).into_any_element()
     }
 }

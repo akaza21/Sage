@@ -59,10 +59,12 @@ pub use self::composer::model_menu_parts::cap_effort;
 pub use self::composer::outdated_banner::{OutdatedHarnessPrompt, outdated_harness_prompt_for};
 pub use self::composer::{
     FooterLayoutSpec, composer_bar_harnesses, ranked_slash_entries, resolve_footer_layout,
-    split_voice_display_segments, voice_active_word_color,
+    resolve_footer_layout_for_width, split_voice_display_segments, voice_active_word_color,
 };
 use self::error_banner::{TurnErrorBannerProps, render_turn_error_banner};
-pub use self::right_pane::AgentRightPane;
+pub use self::right_pane::{
+    AgentRightPane, RIGHT_PANE_LAUNCHER_TOOLS, is_supported_right_pane_lens,
+};
 pub mod artifact_surface {
     pub use super::right_pane::artifact_catalog::*;
     pub use super::right_pane::artifact_drag::ArtifactDragPayload;

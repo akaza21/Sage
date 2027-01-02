@@ -26,7 +26,7 @@ use super::change_peek::ChangePeek;
 use super::code_document::{CodeDocument, DocumentEvent};
 use super::code_options::{CodeOptions, LargeFileProfile, MarksLaneCache};
 use super::code_tab_bar::{
-    render_banners, render_code_body, sync_editor_settings_and_line, sync_readonly,
+    gutter_selector, render_banners, render_code_body, sync_editor_settings_and_line, sync_readonly,
 };
 use super::code_tab_find::FindWidget;
 use super::code_tab_keys::CODE_EDITOR_KEY_CONTEXT;
@@ -35,13 +35,16 @@ use super::code_tab_state::{
     CodeTabActions, CodeTabCommand, HistoryUpdate, LiveHistoryOp, apply_parked_to_editor,
     bind_code_tab_actions, schedule_history_fallback,
 };
+use super::markdown_preview::MarkdownPreviewState;
 use super::original_request::render_original_request;
 use super::path_bar::PathBar;
 use super::rail_search_model::SearchJumpTarget;
+use super::slots::EditorDiagramRender;
 
 pub(super) enum CodeTabEvent {
     CursorChanged,
     Focused,
+    ExitMarkdownPreview,
 }
 
 pub(super) struct CodeTabView {
@@ -74,6 +77,7 @@ pub(super) struct CodeTabView {
     pub(super) pending_jump: Option<SearchJumpTarget>,
     pub(super) place: PlaceMemory,
     pub(super) focus_editor_pending: bool,
+    pub(super) md_preview: MarkdownPreviewState,
     pending_live_history_op: Rc<Cell<Option<LiveHistoryOp>>>,
     lsp: LspTabState,
     pub(super) applied_readonly: Option<(bool, u64, u64)>,
@@ -89,6 +93,7 @@ impl CodeTabView {
         state: Entity<WorkbenchState>,
         side: EditorSideAt,
         document: Entity<CodeDocument>,
+        md_preview: (bool, Option<EditorDiagramRender>),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -214,6 +219,7 @@ impl CodeTabView {
             pending_jump: None,
             place: PlaceMemory::of_tab(side, &tab_id, state.read(cx)),
             focus_editor_pending: false,
+            md_preview: MarkdownPreviewState::new(md_preview.0, md_preview.1),
             pending_live_history_op: pending_op,
             lsp,
             applied_readonly: None,
@@ -363,24 +369,12 @@ impl Render for CodeTabView {
         }
 
         let palette = self.state.read(cx).palette();
-        let has_changes = self
-            .document
-            .read(cx)
-            .last_diff
-            .as_ref()
-            .is_some_and(|d| !d.hunks.is_empty());
         let (line, column) = self.last_cursor;
         let can_replace = !self.is_read_only(cx) && self.find.read(cx).can_replace_all(cx);
-        let selector = if has_changes {
-            "code-tab-gutter-dirty"
-        } else {
-            "code-tab-gutter-clean"
-        };
-        let root = div()
+        let selector = gutter_selector(self, cx);
+        let root = v_flex()
             .size_full()
             .relative()
-            .flex()
-            .flex_col()
             .overflow_hidden()
             .key_context(CODE_EDITOR_KEY_CONTEXT);
         bind_code_tab_actions(root, can_replace, cx)

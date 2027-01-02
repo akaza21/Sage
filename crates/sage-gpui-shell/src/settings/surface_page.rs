@@ -1,8 +1,14 @@
+//! Surface settings page: Sidebar, Now, Notifications, and Getting Started
+//! (including `Replay Quick Tour` wired directly to `walkthrough::dispatch_start_quick_tour`).
+
 use gpui::{ClickEvent, Context, Div, ParentElement as _};
+use gpui_component::IconName;
+use gpui_kit_assets::IconName as AssetIcon;
 use sage_workbench_store::SurfacePreferences;
 
 use super::SettingsView;
 use super::rows::{choice_row, page, rows_section, switch_row};
+use super::ui::{action_button, icon_setting_row};
 use sage_gpui_core::theme::SagePalette;
 
 pub(super) fn render_surface(
@@ -77,12 +83,53 @@ pub(super) fn render_surface(
         prefs.request_notices,
         |p| p.request_notices = !p.request_notices,
     )];
+    let getting_started = [
+        icon_setting_row(
+            AssetIcon::Sparkles,
+            "Quick Tour",
+            "Replay the 3-step introduction to Surface, New Thread, and Settings.",
+            palette,
+            action_button(
+                "settings-replay-quick-tour",
+                "Replay Quick Tour",
+                AssetIcon::Sparkles,
+                false,
+                palette,
+                cx.listener(|_, _, window, cx| {
+                    sage_gpui_core::walkthrough::dispatch_start_quick_tour(window, cx);
+                }),
+            ),
+        ),
+        icon_setting_row(
+            IconName::Bot,
+            "Setup wizard",
+            "Re-open the welcome setup for themes, local agents, and voice dictation.",
+            palette,
+            action_button(
+                "open-setup-wizard",
+                "Run setup wizard",
+                IconName::Bot,
+                false,
+                palette,
+                cx.listener(|this, _, _, cx| {
+                    this.state.update(cx, |s, cx| s.open_onboarding(cx));
+                }),
+            ),
+        ),
+    ];
+
     page(
         "Surface",
-        "What Now shows, and how the sidebar behaves.",
+        "What Now shows, how the sidebar behaves, and getting started.",
         palette,
     )
     .child(rows_section("Sidebar", None, sidebar, palette))
     .child(rows_section("Now", None, now, palette))
     .child(rows_section("Notifications", None, notifications, palette))
+    .child(rows_section(
+        "Getting started",
+        None,
+        getting_started,
+        palette,
+    ))
 }

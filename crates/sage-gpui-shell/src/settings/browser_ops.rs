@@ -1,20 +1,24 @@
-//! Off-UI-thread pinned app update mutations, inline pinned app editor,
-//! and preview runtime card for `settings/browser.rs`.
+//! Off-UI-thread pinned app update mutations, compact pinned app row (with Agent access badge),
+//! and inline pinned app editor for `settings/browser.rs`.
 
-use gpui::{AnyElement, Context, Div, IntoElement, ParentElement, Styled, px};
-use gpui_component::{h_flex, v_flex};
+use gpui::{
+    AnyElement, Context, Div, InteractiveElement as _, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement as _, Styled, prelude::FluentBuilder as _, px,
+};
+use gpui_component::{StyledExt as _, h_flex, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 use sage_workbench_store::{
     PINNED_APPS_FILE_NAME, PinnedAppAccess, PinnedAppError, PinnedAppPatch, PinnedAppRecord,
     PinnedAppScope, PinnedAppStore,
 };
 
 use super::SettingsView;
-use super::rows::{choice_pills, muted_text};
-use super::ui::{card_row, segmented_bar, switch_control};
+use super::rows::{choice_pills, count_badge, delete_button, muted_text, row_title};
+use super::ui::{action_button, card_row, segmented_bar, status_badge, switch_control};
 use sage_gpui_core::loading::render_skeleton;
 use sage_gpui_core::runtime::{BackendEvent, BackendRuntime};
-use sage_gpui_core::theme::SagePalette;
-use sage_gpui_core::ui::toast;
+use sage_gpui_core::theme::{SagePalette, ui_px};
+use sage_gpui_core::ui::{KeyboardStop as _, toast, words};
 
 pub(super) fn two_line_skeleton_row(
     id_prefix: &'static str,
@@ -28,6 +32,176 @@ pub(super) fn two_line_skeleton_row(
         render_skeleton(id, px(width), px(height), px(4.0), palette, visible)
     });
     card_row().child(v_flex().gap(px(8.0)).children(lines))
+}
+
+fn display_domain(url: &str) -> String {
+    let trimmed = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .unwrap_or(url);
+    trimmed
+        .split('/')
+        .next()
+        .filter(|host| !host.is_empty())
+        .unwrap_or(url)
+        .to_owned()
+}
+
+pub(super) fn render_pinned_app_row(
+    view: &SettingsView,
+    app: &PinnedAppRecord,
+    idx: usize,
+    active_project_id: Option<&str>,
+    palette: SagePalette,
+    mono: &SharedString,
+    cx: &mut Context<SettingsView>,
+) -> Div {
+    let loading = view.pinned_apps_loading;
+    let editing = view.editing_pinned_app_id.as_ref() == Some(&app.id);
+    let (edit_id, delete_id, access_id) = (app.id.clone(), app.id.clone(), app.id.clone());
+    let monogram = app
+        .icon_value
+        .clone()
+        .filter(|val| !val.is_empty() && !val.starts_with("data:"))
+        .unwrap_or_else(|| {
+            app.title
+                .chars()
+                .next()
+                .unwrap_or('A')
+                .to_uppercase()
+                .to_string()
+        });
+    let scope_label = match app.scope {
+        PinnedAppScope::Global => "All workspaces",
+        PinnedAppScope::Project => "Workspace",
+    };
+    let (access_label, access_bg, access_fg, access_border) = match app.agent_access {
+        PinnedAppAccess::Off => (
+            "Agent: Off",
+            palette.well(),
+            palette.text_muted,
+            palette.hairline,
+        ),
+        PinnedAppAccess::ReadOnly => (
+            "Agent: Read-only",
+            palette.well(),
+            palette.text_primary,
+            palette.hairline_strong,
+        ),
+        PinnedAppAccess::Interactive => (
+            "Agent: Interactive",
+            palette.accent_surface,
+            palette.accent_text,
+            palette.accent,
+        ),
+    };
+    let access_badge = h_flex()
+        .id(SharedString::from(format!("pinned-agent-access-{idx}")))
+        .debug_selector(move || format!("pinned-agent-access-{idx}"))
+        .h(px(24.0))
+        .px(px(8.0))
+        .rounded(px(6.0))
+        .bg(access_bg)
+        .border_1()
+        .border_color(access_border)
+        .text_size(ui_px(11.5))
+        .font_medium()
+        .text_color(access_fg)
+        .when(!loading, |el| {
+            el.cursor_pointer()
+                .hover(move |s| s.border_color(palette.hairline_strong))
+        })
+        .when(loading, |el| el.opacity(0.5))
+        .button_stop(format!("{} {access_label}", app.title), &palette)
+        .on_click(cx.listener(move |this, _, _, cx| {
+            if this.pinned_apps_loading {
+                return;
+            }
+            this.editing_pinned_app_id = Some(access_id.clone());
+            cx.notify();
+        }))
+        .child(access_label);
+
+    let icon = words(11.5, palette.text_primary, monogram)
+        .size(px(26.0))
+        .rounded(px(7.0))
+        .bg(palette.row_selected)
+        .border_1()
+        .border_color(palette.hairline_strong)
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .font_semibold();
+    let domain = muted_text(px(11.5), display_domain(&app.url), palette).font_family(mono.clone());
+    let edit = action_button(
+        format!("edit-pinned-app-{idx}"),
+        if editing { "Done" } else { "Edit" },
+        AssetIcon::Pencil,
+        loading,
+        palette,
+        cx.listener(move |this, _, _, cx| {
+            this.editing_pinned_app_id = (!editing).then(|| edit_id.clone());
+            cx.notify();
+        }),
+    );
+    let remove = delete_button(
+        view,
+        format!("delete-pinned-app-{}", app.id),
+        ("Remove", "Confirm".to_owned()),
+        loading,
+        palette,
+        cx,
+        move |this, cx| this.delete_pinned_app(delete_id.clone(), cx),
+    );
+    let keep_alive = app
+        .keep_alive
+        .then(|| status_badge("Keep alive", palette.accent_surface, palette.accent_text));
+
+    card_row()
+        .gap(px(10.0))
+        .child(
+            h_flex()
+                .justify_between()
+                .flex_wrap()
+                .gap_2()
+                .child(
+                    h_flex()
+                        .gap(px(10.0))
+                        .flex_1()
+                        .min_w(px(190.0))
+                        .child(icon)
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap(px(1.0))
+                                .child(row_title(app.title.clone(), palette).truncate())
+                                .child(domain.truncate()),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(6.0))
+                        .flex_shrink_0()
+                        .child(count_badge(scope_label, palette))
+                        .child(access_badge)
+                        .children(keep_alive)
+                        .child(edit)
+                        .child(remove),
+                ),
+        )
+        .when(editing, |row| {
+            row.child(render_pinned_app_editor(
+                app,
+                idx,
+                active_project_id,
+                palette,
+                cx,
+            ))
+        })
 }
 
 pub(super) fn render_pinned_app_editor(
@@ -45,12 +219,12 @@ pub(super) fn render_pinned_app_editor(
     let keep_alive = app.keep_alive;
     let global = (
         format!("pinned-scope-global-{idx}"),
-        "Global",
+        "All workspaces",
         PinnedAppScope::Global,
     );
     let project = (
         format!("pinned-scope-project-{idx}"),
-        "Project",
+        "Workspace",
         PinnedAppScope::Project,
     );
     let scopes = [global]

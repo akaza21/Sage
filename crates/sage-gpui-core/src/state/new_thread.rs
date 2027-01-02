@@ -31,6 +31,8 @@ pub(super) struct NewThreadDraft {
     pub(super) own_agent: Option<UnsentAgent>,
     pub(super) carrying: Option<CarriedLoad>,
     pub(super) wants_focus: bool,
+    pub(super) arrival_seq: u64,
+    pub(super) arrival_origin: Option<super::nav_history::ReturnOrigin>,
 }
 
 #[derive(Default)]
@@ -94,30 +96,25 @@ impl WorkbenchState {
         }
     }
 
+    /// Navigates to `Surface -> Now`, inherits the originating Agent/Editor project, focuses the
+    /// docked `New thread` composer with an arrival highlight, and remembers the origin for `Escape`.
     pub fn create_new_chat(&mut self, cx: &mut Context<Self>) {
-        let open_folder = (self.active_project.as_ref())
-            .map(|project| project.id.clone())
-            .filter(|_| !self.is_active_project_private());
-        match (open_folder, self.active_chat_id.clone()) {
-            (Some(project_id), None) => {
-                self.record_one_nav_step(|s| s.create_chat_in_project(&project_id, cx));
-            }
-            (Some(project_id), Some(chat_id))
-                if self.is_unstarted_draft_chat(&chat_id)
-                    && !self.holds_unsent_content(&chat_id)
-                    && !self.belongs_to_a_thread(&project_id, &chat_id) =>
-            {
-                self.set_window_mode(WorkbenchWindowMode::Agent, cx);
-                self.seed_chat_selection_from_page(&chat_id);
-                if (self.chat_selections.get(&chat_id)).is_none_or(|sel| sel.access_mode.is_none())
-                {
-                    self.apply_new_chat_defaults_to_chat(&chat_id, cx);
-                }
-                self.request_composer_focus();
-                cx.notify();
-            }
-            _ => self.create_projectless_new_chat(cx),
+        let already_on_now = self.window_mode == WorkbenchWindowMode::Surface
+            && self.surface_page == SurfacePage::Now;
+        let origin = (!already_on_now)
+            .then(|| self.capture_return_origin())
+            .flatten();
+        if let Some(inherited) = self.inherited_project_for_new_thread() {
+            self.choose_new_thread_project(inherited.as_deref(), cx);
         }
+        self.overlay = None;
+        self.new_thread.wants_focus = true;
+        self.new_thread.arrival_seq = self.new_thread.arrival_seq.wrapping_add(1);
+        if !already_on_now {
+            self.open_surface_page(SurfacePage::Now, cx);
+            self.new_thread.arrival_origin = origin;
+        }
+        cx.notify();
     }
 
     pub fn is_started_thread(&self, chat: &AgentRailChat) -> bool {
@@ -307,6 +304,7 @@ impl WorkbenchState {
         if started.is_ok() {
             self.composer_drafts.remove(NEW_THREAD_KEY);
             self.new_thread.carrying = None;
+            self.new_thread.arrival_origin = None;
             let own_project = self.new_thread.own_project.take();
             if let Some(own_project) = own_project.filter(|_| continues) {
                 self.new_thread.chosen_project = own_project;

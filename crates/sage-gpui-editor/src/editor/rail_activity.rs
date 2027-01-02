@@ -1,4 +1,4 @@
-//! The narrow bar of the Editor: one button per side bar view, Settings at the bottom.
+//! The narrow bar of the Editor: one button per side bar view.
 
 use std::path::Path;
 
@@ -13,7 +13,6 @@ use sage_lsp::{LspActivationMode, servers_for_path};
 use sage_gpui_core::file_actions::{FileMenu, MenuTarget};
 use sage_gpui_core::popover::{BoundsCell, anchor_from_button_bounds, bounds_tracker};
 use sage_gpui_core::runtime::LspRuntime;
-use sage_gpui_core::shell_shared::keybindings::{OpenSettings, with_keys};
 use sage_gpui_core::state::{EditorRailTab, WorkbenchState};
 use sage_gpui_core::theme::SagePalette;
 use sage_gpui_core::ui::{ContextMenuItem, Labeled as _, icon_button, words};
@@ -104,19 +103,6 @@ pub(super) fn render_activity_bar(
                     button.child(change_badge(change_count, palette))
                 })
         }))
-        .child(div().flex_1())
-        .child(
-            bar_button(
-                "editor-rail-settings",
-                AssetIcon::Settings,
-                with_keys("Settings", &OpenSettings, cx),
-                false,
-                palette,
-            )
-            .on_click(
-                cx.listener(|this, _, _, cx| this.state.update(cx, |s, cx| s.open_settings(cx))),
-            ),
-        )
 }
 
 fn bar_button(

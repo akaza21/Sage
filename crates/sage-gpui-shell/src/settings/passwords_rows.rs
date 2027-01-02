@@ -1,92 +1,146 @@
-//! Credential row and confirmation controls for the Settings -> Passwords section.
+//! Credential row, delete-all confirmation, and calm `Autofill` (`Password manager` -> `Manage…`)
+//! card for Settings -> Passwords & autofill.
 
 use gpui::{
     AnyElement, Context, Div, InteractiveElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, prelude::FluentBuilder, px,
 };
 use gpui_component::{IconName, h_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 use sage_browser::CredentialSummary;
 
 use super::SettingsView;
-use super::rows::{
-    copy_button, delete_button, item_row, muted_text, rows_section, title_and_detail,
+use super::rows::{copy_button, delete_button, item_row, muted_text, title_and_detail};
+use super::ui::{
+    action_button, card_section, divider, icon_setting_row, linear_card, status_badge,
 };
-use super::ui::{action_button, status_badge};
 use sage_gpui_core::runtime::ExternalVaultProvider;
 use sage_gpui_core::theme::SagePalette;
-use sage_gpui_core::ui::KeyboardStop as _;
-use sage_gpui_core::ui::tinted_icon;
+use sage_gpui_core::ui::{KeyboardStop as _, tinted_icon};
 
-pub(super) fn render_provider_card(
+pub(super) fn render_autofill_card(
     view: &SettingsView,
     local_supported: bool,
     palette: SagePalette,
     cx: &mut Context<SettingsView>,
 ) -> Div {
-    let rows = ExternalVaultProvider::ALL.map(|provider| {
-        let selected = view.vault_provider == provider;
-        let desc = match provider {
-            ExternalVaultProvider::LocalOnly => "Encrypted vault stored on this Windows account",
-            ExternalVaultProvider::OnePassword => "Reads matching site logins via 1Password CLI",
-            ExternalVaultProvider::Bitwarden => "Uses your unlocked Bitwarden CLI session",
-            ExternalVaultProvider::Rbw => "Uses the local Bitwarden helper (rbw)",
-        };
-        let is_local = provider == ExternalVaultProvider::LocalOnly;
-        let available = if is_local {
-            local_supported
+    let open = view.passwords_providers_open;
+    let active = view.vault_provider;
+    let active_status = if active == ExternalVaultProvider::LocalOnly {
+        if local_supported {
+            "Local encrypted vault · Ready"
         } else {
-            view.has_vault_cli(provider)
-        };
-        let badge = match (is_local, available) {
-            (true, true) => "Available",
-            (true, false) => "Windows only",
-            (false, true) => "Detected",
-            (false, false) => "Not installed",
-        };
-        let (badge_bg, badge_fg) = if available {
-            (palette.diff_add_bg, palette.success)
-        } else {
-            (palette.card, palette.text_muted)
-        };
-        let (icon, icon_color) = if selected {
-            (IconName::CircleCheck, palette.accent_text)
-        } else {
-            (IconName::EyeOff, palette.text_muted)
-        };
-        h_flex()
-            .id(SharedString::from(format!(
-                "vault-provider-{}",
-                provider.id()
-            )))
-            .w_full()
-            .px(px(16.0))
-            .py(px(12.0))
-            .justify_between()
-            .gap_3()
-            .cursor_pointer()
-            .when(selected, |el| el.bg(palette.row_selected))
-            .when(!selected, |el| el.hover(move |s| s.bg(palette.row_hover)))
-            .choice_stop(provider.label(), selected, &palette)
-            .on_click(cx.listener(move |this, _, _, cx| this.select_vault_provider(provider, cx)))
-            .child(
-                h_flex()
-                    .gap(px(12.0))
-                    .flex_1()
-                    .min_w_0()
-                    .child(tinted_icon(icon, 16.0, icon_color))
-                    .child(title_and_detail(
-                        provider.label(),
-                        muted_text(px(12.0), desc, palette).truncate(),
-                        palette,
-                    )),
-            )
-            .child(status_badge(badge, badge_bg, badge_fg))
-    });
+            "Local encrypted vault · Windows only"
+        }
+    } else if view.has_vault_cli(active) {
+        "CLI detected · Ready for exact-origin autofill"
+    } else {
+        "CLI not detected on PATH"
+    };
+    let summary = format!("{} — {active_status}", active.label());
 
-    rows_section(
-        "Autofill Provider",
-        "Injects credentials directly into Preview for exact matching origins. Passwords never enter chat transcripts or logs.",
-        rows,
+    let head = icon_setting_row(
+        AssetIcon::ShieldCheck,
+        "Password manager",
+        summary,
+        palette,
+        action_button(
+            "passwords-manage-providers",
+            if open { "Done" } else { "Manage…" },
+            if open {
+                IconName::ChevronUp
+            } else {
+                IconName::ChevronRight
+            },
+            false,
+            palette,
+            cx.listener(|this, _, _, cx| {
+                this.passwords_providers_open = !this.passwords_providers_open;
+                cx.notify();
+            }),
+        ),
+    );
+
+    let mut card = linear_card(palette).child(head);
+    if open {
+        for provider in ExternalVaultProvider::ALL {
+            let selected = view.vault_provider == provider;
+            let desc = match provider {
+                ExternalVaultProvider::LocalOnly => {
+                    "Encrypted vault stored on this Windows account"
+                }
+                ExternalVaultProvider::OnePassword => {
+                    "Reads matching site logins via 1Password CLI"
+                }
+                ExternalVaultProvider::Bitwarden => "Uses your unlocked Bitwarden CLI session",
+                ExternalVaultProvider::Rbw => "Uses the local Bitwarden helper (rbw)",
+            };
+            let is_local = provider == ExternalVaultProvider::LocalOnly;
+            let available = if is_local {
+                local_supported
+            } else {
+                view.has_vault_cli(provider)
+            };
+            let badge = match (is_local, available) {
+                (true, true) => "Available",
+                (true, false) => "Windows only",
+                (false, true) => "Detected",
+                (false, false) => "Not installed",
+            };
+            let (badge_bg, badge_fg) = if available {
+                (palette.diff_add_bg, palette.success)
+            } else {
+                (palette.card, palette.text_muted)
+            };
+            let (icon, icon_color) = if selected {
+                (IconName::CircleCheck, palette.accent)
+            } else {
+                (IconName::EyeOff, palette.text_muted)
+            };
+            card = card.child(divider(palette)).child(
+                h_flex()
+                    .id(SharedString::from(format!(
+                        "vault-provider-{}",
+                        provider.id()
+                    )))
+                    .debug_selector(move || format!("vault-provider-{}", provider.id()))
+                    .w_full()
+                    .px(px(16.0))
+                    .py(px(12.0))
+                    .justify_between()
+                    .gap_3()
+                    .cursor_pointer()
+                    .bg(if selected {
+                        palette.row_selected
+                    } else {
+                        palette.well()
+                    })
+                    .when(!selected, |el| el.hover(move |s| s.bg(palette.row_hover)))
+                    .choice_stop(provider.label(), selected, &palette)
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.select_vault_provider(provider, cx)),
+                    )
+                    .child(
+                        h_flex()
+                            .gap(px(12.0))
+                            .flex_1()
+                            .min_w_0()
+                            .child(tinted_icon(icon, 16.0, icon_color))
+                            .child(title_and_detail(
+                                provider.label(),
+                                muted_text(px(12.0), desc, palette).truncate(),
+                                palette,
+                            )),
+                    )
+                    .child(status_badge(badge, badge_bg, badge_fg)),
+            );
+        }
+    }
+
+    card_section(
+        "Autofill",
+        Some("Injects credentials directly into Browser Preview for exact matching origins."),
+        card,
         palette,
     )
 }

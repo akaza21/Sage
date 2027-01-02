@@ -1,19 +1,27 @@
 use gpui::{AnyElement, App, Entity, div, prelude::*, px};
 use gpui_component::{IconName, h_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 use sage_ui_model::EditorChatPopoverMode;
 
 use sage_gpui_core::state::WorkbenchState;
 use sage_gpui_core::theme::SagePalette;
 use sage_gpui_core::ui::ghost_icon_button;
 
+/// Canonical return-to-Agent label shared across Editor's review bar, companion popover,
+/// minimized pill, and tab-strip back button.
+pub const BACK_TO_AGENT_LABEL: &str = "Back to Agent";
+
 pub(super) fn render_pill(
     state: &Entity<WorkbenchState>,
     mark: AnyElement,
     title: String,
     palette: SagePalette,
+    cx: &App,
 ) -> AnyElement {
-    let (st_expand, st_close) = (state.clone(), state.clone());
+    let (st_expand, st_back, st_close) = (state.clone(), state.clone(), state.clone());
     h_flex()
+        .debug_selector(|| "editor-chat-pill".to_owned())
+        .relative()
         .occlude()
         .px_3()
         .py_1p5()
@@ -44,12 +52,27 @@ pub(super) fn render_pill(
                 ),
         )
         .child(
+            ghost_icon_button(
+                "rev-pill-back-to-agent",
+                AssetIcon::ArrowUpRight,
+                BACK_TO_AGENT_LABEL,
+            )
+            .debug_selector(|| "rev-pill-back-to-agent".to_owned())
+            .on_click(move |_, _, cx| {
+                st_back.update(cx, |st, cx| st.open_editor_chat_in_agent(cx));
+            }),
+        )
+        .child(
             ghost_icon_button("rev-pill-close", IconName::Close, "Hide chat").on_click(
                 move |_, _, cx| {
                     set_popover_mode(&st_close, EditorChatPopoverMode::Closed, cx);
                 },
             ),
         )
+        .children(sage_gpui_core::walkthrough::track_walkthrough_anchor(
+            sage_gpui_core::walkthrough::WalkthroughAnchor::EditorReviewCompanion,
+            cx,
+        ))
         .into_any_element()
 }
 

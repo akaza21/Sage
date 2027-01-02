@@ -23,7 +23,7 @@ use super::artifact_catalog::{
 use super::artifact_list::{artifact_badge, artifact_row_icon, opens_artifact};
 use super::artifact_model::{ARTIFACT_HEADER_HEIGHT_PX, ArtifactOrigin};
 use super::artifacts::ChatArtifact;
-use super::popovers::pill_badge;
+use super::loaders::pill_badge;
 use super::{AgentRightPane, empty_state};
 
 pub(super) struct ArtifactExplorerState {

@@ -1,27 +1,26 @@
-//! Browser & Preview section for `SettingsView`: persisted browser preferences
-//! and pinned web apps list with inline Edit controls in Linear card grammar.
+//! Calm grouped Browser settings page:
+//! Address bar (3 visual Search Engine brand tiles + Show full URLs with example preview),
+//! Downloads, Pinned web apps, and Privacy (`Browsing data` -> `Review…` progressive disclosure).
 
-use gpui::{Context, Div, ParentElement, SharedString, Styled, prelude::FluentBuilder, px};
-use gpui_component::{ActiveTheme as _, IconName, StyledExt as _, h_flex, v_flex};
-use gpui_kit_assets::IconName as AssetIcon;
-use sage_workbench_store::{
-    BrowserPreferences, PinnedAppAccess, PinnedAppRecord, PinnedAppScope, SearchEngine,
+use gpui::{
+    Context, Div, InteractiveElement as _, ParentElement, SharedString,
+    StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder, px,
 };
+use gpui_component::{ActiveTheme as _, IconName, h_flex, v_flex};
+use sage_workbench_store::{BrowserPreferences, SearchEngine};
 
 use super::SettingsView;
 use super::browser_data::render_browser_privacy_section;
 use super::browser_downloads::render_browser_downloads_section;
-use super::browser_history::render_browser_history_section;
-use super::browser_ops::{render_pinned_app_editor, two_line_skeleton_row};
-use super::rows::{
-    choice_row, count_badge, delete_button, muted_text, note_row, rows_card, rows_section,
-    section_with_right, switch_row, title_and_detail,
-};
+use super::browser_ops::{render_pinned_app_row, two_line_skeleton_row};
+use super::rows::{count_badge, muted_text, note_row, row_title, rows_card, section_with_right};
 use super::ui::{
-    action_button, card_row, icon_action_button, page_header_with_actions, status_badge,
+    card_row, card_section, divider, icon_action_button, linear_card, page_header_with_actions,
+    switch_control,
 };
-use sage_gpui_core::theme::SagePalette;
-use sage_gpui_core::ui::words;
+use sage_gpui_core::theme::{SagePalette, ui_px};
+use sage_gpui_core::theme_icons::search_engine_brand_icon;
+use sage_gpui_core::ui::{KeyboardStop as _, tinted_icon};
 
 pub(super) fn render_browser(
     view: &SettingsView,
@@ -32,41 +31,11 @@ pub(super) fn render_browser(
     let active_project = view.state.read(cx).active_project.as_ref();
     let active_project_id = active_project.map(|project| project.id.clone());
     let scope_note = match active_project {
-        Some(project) => {
-            format!(
-                "Showing global pinned apps and apps pinned to {}.",
-                project.name
-            )
-        }
-        None => "Showing global pinned apps (no active project selected).".to_owned(),
+        Some(project) => format!("Pinned apps for {} and all workspaces.", project.name),
+        None => "Showing apps pinned across all workspaces.".to_owned(),
     };
-    let show_full_url = view.browser_prefs.show_full_url;
-    let engines = SearchEngine::ALL.map(|engine| {
-        let id = format!("browser-engine-{}", engine.as_str());
-        (id, engine.label(), engine)
-    });
 
-    let prefs_rows = [
-        switch_row(
-            "browser-show-full-url",
-            "Show Full URL",
-            "Display scheme and full path instead of shortened hostname in Browser.",
-            show_full_url,
-            palette,
-            cx.listener(move |this, _, _, cx| {
-                this.update_browser_prefs(|p| p.show_full_url = !show_full_url, cx);
-            }),
-        ),
-        choice_row(
-            "Search Engine",
-            "Engine used when typing search terms into the browser address bar.",
-            engines,
-            &view.browser_prefs.search_engine,
-            palette,
-            cx,
-            |view, engine, _, cx| view.update_browser_prefs(|p| p.search_engine = engine, cx),
-        ),
-    ];
+    let address_card = render_address_bar_card(view, palette, &mono, cx);
 
     let pinned_show_skeleton = view.pinned_apps_loading
         && view.pinned_apps.is_empty()
@@ -83,15 +52,13 @@ pub(super) fn render_browser(
     }
     if !view.pinned_apps_loading && view.pinned_apps.is_empty() {
         pinned_rows.push(note_row(
-            "No pinned web apps saved for this project yet. Pin a URL from \
-             the Browser menu in Agent mode.",
+            "No pinned web apps yet. Pin a site from the in-app Browser menu in Agent mode.",
             palette,
         ));
     }
     let project_id = active_project_id.as_deref();
-    let apps = view.pinned_apps.iter().enumerate();
     pinned_rows.extend(
-        apps.map(|(idx, app)| {
+        view.pinned_apps.iter().enumerate().map(|(idx, app)| {
             render_pinned_app_row(view, app, idx, project_id, palette, &mono, cx)
         }),
     );
@@ -100,7 +67,7 @@ pub(super) fn render_browser(
         .gap(px(24.0))
         .child(page_header_with_actions(
             "Browser",
-            "Address display, search engine, downloads, browsing data, and pinned web apps.",
+            "Address bar, downloads, pinned web apps, and browsing data.",
             palette,
             icon_action_button(
                 "refresh-pinned-apps",
@@ -108,130 +75,167 @@ pub(super) fn render_browser(
                 "Refresh pinned web apps",
                 view.pinned_apps_loading,
                 palette,
-                cx.listener(|this, _, _, cx| {
-                    this.refresh_pinned_apps(cx);
-                }),
+                cx.listener(|this, _, _, cx| this.refresh_pinned_apps(cx)),
             ),
         ))
-        .child(rows_section(
-            "Address Bar & Search",
-            "Control URL display and default search engine in browser tabs.",
-            prefs_rows,
-            palette,
-        ))
+        .child(address_card)
         .child(render_browser_downloads_section(view, palette, &mono, cx))
-        .child(render_browser_privacy_section(view, palette, cx))
-        .child(render_browser_history_section(view, palette, &mono, cx))
         .child(section_with_right(
-            "Pinned Web Apps",
+            "Pinned web apps",
             scope_note,
             count_badge(format!("{} saved", view.pinned_apps.len()), palette),
             rows_card(pinned_rows, palette),
             palette,
         ))
+        .child(render_browser_privacy_section(view, palette, &mono, cx))
 }
 
-fn render_pinned_app_row(
+fn render_address_bar_card(
     view: &SettingsView,
-    app: &PinnedAppRecord,
-    idx: usize,
-    active_project_id: Option<&str>,
     palette: SagePalette,
     mono: &SharedString,
     cx: &mut Context<SettingsView>,
 ) -> Div {
-    let loading = view.pinned_apps_loading;
-    let editing = view.editing_pinned_app_id.as_ref() == Some(&app.id);
-    let (edit_id, delete_id) = (app.id.clone(), app.id.clone());
-    let monogram = app
-        .icon_value
-        .clone()
-        .filter(|val| !val.is_empty() && !val.starts_with("data:"))
-        .unwrap_or_else(|| {
-            let first = app.title.chars().next().unwrap_or('A');
-            first.to_uppercase().to_string()
-        });
-    let scope_label = match app.scope {
-        PinnedAppScope::Global => "Global",
-        PinnedAppScope::Project => "Project",
-    };
-    let access_label = match app.agent_access {
-        PinnedAppAccess::Off => "Agent off",
-        PinnedAppAccess::ReadOnly => "Read-only",
-        PinnedAppAccess::Interactive => "Interactive",
-    };
-    let icon = words(11.5, palette.text_primary, monogram)
-        .size(px(26.0))
-        .rounded_full()
-        .bg(palette.row_selected)
-        .border_1()
-        .border_color(palette.hairline_strong)
-        .flex()
-        .items_center()
-        .justify_center()
-        .flex_shrink_0()
-        .font_semibold();
-    let url = muted_text(px(11.5), app.url.clone(), palette).font_family(mono.clone());
-    let edit = action_button(
-        format!("edit-pinned-app-{idx}"),
-        if editing { "Done" } else { "Edit" },
-        AssetIcon::Pencil,
-        loading,
-        palette,
-        cx.listener(move |this, _, _, cx| {
-            this.editing_pinned_app_id = (!editing).then(|| edit_id.clone());
-            cx.notify();
-        }),
-    );
-    let remove = delete_button(
-        view,
-        format!("delete-pinned-app-{}", app.id),
-        ("Remove", "Confirm".to_owned()),
-        loading,
-        palette,
-        cx,
-        move |this, cx| this.delete_pinned_app(delete_id.clone(), cx),
-    );
-    let keep_alive = app
-        .keep_alive
-        .then(|| status_badge("Keep alive", palette.accent_surface, palette.accent_text));
-
-    card_row()
-        .gap(px(10.0))
-        .child(
-            h_flex()
-                .justify_between()
-                .flex_wrap()
-                .gap_2()
-                .child(
-                    h_flex()
-                        .gap(px(10.0))
-                        .flex_1()
-                        .min_w(px(200.0))
-                        .child(icon)
-                        .child(title_and_detail(app.title.clone(), url.truncate(), palette)),
+    let show_full_url = view.browser_prefs.show_full_url;
+    let active_engine = view.browser_prefs.search_engine;
+    let tiles = SearchEngine::ALL.map(|engine| {
+        let selected = engine == active_engine;
+        let id = format!("browser-engine-{}", engine.as_str());
+        let selector = id.clone();
+        h_flex()
+            .id(SharedString::from(id))
+            .debug_selector(move || selector.clone())
+            .flex_1()
+            .min_w(px(140.0))
+            .px(px(12.0))
+            .py(px(11.0))
+            .gap(px(10.0))
+            .items_center()
+            .justify_between()
+            .rounded(px(9.0))
+            .border_1()
+            .cursor_pointer()
+            .choice_stop(engine.label(), selected, &palette)
+            .when(selected, |el| {
+                el.bg(palette.accent_surface.opacity(0.65))
+                    .border_color(palette.accent)
+            })
+            .when(!selected, |el| {
+                el.bg(palette.well())
+                    .border_color(palette.hairline)
+                    .hover(move |s| {
+                        s.bg(palette.row_hover)
+                            .border_color(palette.hairline_strong)
+                    })
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.update_browser_prefs(|p| p.search_engine = engine, cx);
+            }))
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap(px(9.0))
+                    .min_w_0()
+                    .child(search_engine_brand_icon(
+                        engine.as_str(),
+                        18.0,
+                        palette.is_dark,
+                    ))
+                    .child(
+                        row_title(engine.label(), palette)
+                            .text_size(ui_px(12.5))
+                            .truncate(),
+                    ),
+            )
+            .when(selected, |el| {
+                el.child(
+                    div()
+                        .size(px(16.0))
+                        .rounded_full()
+                        .bg(palette.accent)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .flex_shrink_0()
+                        .child(tinted_icon(IconName::Check, 10.0, palette.on_accent())),
                 )
+            })
+    });
+
+    let example_url = if show_full_url {
+        "https://docs.example.test/guides/start"
+    } else {
+        "docs.example.test"
+    };
+    let full_url_row = card_row()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap_x_4()
+        .gap_y_2()
+        .child(
+            v_flex()
+                .flex_1()
+                .flex_basis(px(220.0))
+                .min_w_0()
+                .gap(px(3.0))
+                .child(row_title("Show full URLs", palette))
                 .child(
                     h_flex()
                         .flex_wrap()
-                        .gap(px(6.0))
-                        .flex_shrink_0()
-                        .child(count_badge(scope_label, palette))
-                        .child(status_badge(access_label, palette.card, palette.text_muted))
-                        .children(keep_alive)
-                        .child(edit)
-                        .child(remove),
+                        .gap(px(8.0))
+                        .items_center()
+                        .child(muted_text(
+                            px(12.0),
+                            "Display the full scheme and path in the address bar.",
+                            palette,
+                        ))
+                        .child(
+                            div()
+                                .px(px(6.0))
+                                .py(px(1.5))
+                                .rounded(px(4.0))
+                                .bg(palette.well())
+                                .border_1()
+                                .border_color(palette.hairline)
+                                .font_family(mono.clone())
+                                .text_size(ui_px(11.0))
+                                .text_color(palette.text_muted)
+                                .child(example_url),
+                        ),
                 ),
         )
-        .when(editing, |row| {
-            row.child(render_pinned_app_editor(
-                app,
-                idx,
-                active_project_id,
-                palette,
-                cx,
-            ))
-        })
+        .child(switch_control(
+            "browser-show-full-url",
+            "Show full URLs",
+            show_full_url,
+            palette,
+            cx.listener(move |this, _, _, cx| {
+                this.update_browser_prefs(|p| p.show_full_url = !show_full_url, cx);
+            }),
+        ));
+
+    let card = linear_card(palette)
+        .child(
+            card_row()
+                .gap(px(10.0))
+                .child(
+                    v_flex()
+                        .gap(px(2.0))
+                        .child(row_title("Search engine", palette))
+                        .child(muted_text(
+                            px(12.0),
+                            "Used when typing search queries into the browser address bar.",
+                            palette,
+                        )),
+                )
+                .child(h_flex().w_full().flex_wrap().gap(px(8.0)).children(tiles)),
+        )
+        .child(divider(palette))
+        .child(full_url_row);
+
+    card_section("Address bar", None, card, palette)
 }
 
 impl SettingsView {

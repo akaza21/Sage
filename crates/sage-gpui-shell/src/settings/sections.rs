@@ -1,157 +1,16 @@
 //! Appearance section for `SettingsView`: Curated first-class Themes,
 //! Interface Font Size & Density, Reading Layout, this computer's name, and thread details.
 
-use gpui::{
-    AnyElement, Context, Div, Entity, IntoElement as _, ParentElement, Styled, prelude::*, px,
-};
+use gpui::{Context, Div, IntoElement as _, ParentElement, Styled, px};
+use gpui_component::IconName;
 use gpui_component::input::Input;
-use gpui_component::{IconName, h_flex};
-use sage_workbench_store::{
-    ConversationWidth, EditorValue, SidebarEnrichment, UiAppearance, UiDensity,
-};
+use sage_workbench_store::{ConversationWidth, SidebarEnrichment, UiAppearance, UiDensity};
 
 use super::SettingsView;
 use super::curated_themes::{active_curated_theme_id, render_curated_theme_grid};
-use super::editor_choices::LSP_MODES;
 use super::rows::{buttons, choice_row, input_well, muted_text, page, rows_section, switch_row};
-use super::ui::{
-    SegmentSize, action_button, card_row, card_section, divider, linear_card, segment_pill,
-    segmented_bar, setting_row, subtle_action_button,
-};
-use sage_gpui_core::theme::{SagePalette, ui_px};
-
-pub(super) fn render_lsp_cmd_row(
-    cmd: String,
-    pal: SagePalette,
-    mono: &gpui::SharedString,
-    state: &Entity<sage_gpui_core::state::WorkbenchState>,
-) -> AnyElement {
-    let (st, text) = (state.clone(), cmd.clone());
-    let lbl = gpui::div()
-        .flex_1()
-        .min_w_0()
-        .px(px(8.0))
-        .py(px(5.0))
-        .rounded(px(5.0))
-        .bg(pal.well())
-        .text_size(ui_px(11.5))
-        .font_family(mono.clone())
-        .text_color(pal.text_secondary)
-        .truncate()
-        .child(cmd);
-    let copy = action_button(
-        "lsp-copy-cmd",
-        "Copy",
-        IconName::Copy,
-        false,
-        pal,
-        move |_, _, cx| {
-            sage_gpui_core::ui::copy_and_toast(&st, text.clone(), "Copied install command", cx)
-        },
-    );
-    h_flex()
-        .gap(px(8.0))
-        .justify_between()
-        .child(lbl)
-        .child(copy)
-        .into_any_element()
-}
-
-pub(super) fn render_lsp_mode_card(
-    state: &Entity<sage_gpui_core::state::WorkbenchState>,
-    ws_layer: bool,
-    palette: SagePalette,
-    on_layer: impl Fn(bool, &mut Context<SettingsView>) + Copy + 'static,
-    cx: &mut Context<SettingsView>,
-) -> AnyElement {
-    macro_rules! seg {
-        ($id:expr, $l:expr, $on:expr, $f:expr) => {
-            segment_pill($id, $l, None, $on, SegmentSize::Regular, palette, $f)
-        };
-    }
-    let st = state.read(cx);
-    let has_p = st.active_repo_project().is_some();
-    let map = if ws_layer && has_p {
-        &st.editor_settings
-    } else {
-        &st.editor_setting_layers.user
-    };
-    let mode = match map.get("editor.lsp.mode") {
-        Some(EditorValue::Text(v)) => *v,
-        _ => "onDemand",
-    };
-    let over = st
-        .editor_setting_layers
-        .project
-        .contains_key("editor.lsp.mode");
-    let lay_u = cx.listener(move |_, _, _, cx| on_layer(false, cx));
-    let lay_p = cx.listener(move |_, _, _, cx| on_layer(true, cx));
-    let layers = segmented_bar(palette)
-        .child(seg!("lsp-layer-user", "User", !ws_layer || !has_p, lay_u))
-        .when(has_p, |b| {
-            b.child(seg!("lsp-layer-project", "Project", ws_layer, lay_p))
-        });
-    let modes = segmented_bar(palette).children(LSP_MODES.map(|(id, l, v)| {
-        let pick = cx.listener(move |t, _, _, cx| {
-            t.state.update(cx, |s, cx| {
-                let j = serde_json::Value::String(v.into());
-                if ws_layer && s.active_repo_project().is_some() {
-                    s.save_project_editor_setting("editor.lsp.mode", Some(&j), cx);
-                } else {
-                    s.save_user_editor_setting("editor.lsp.mode", j, cx);
-                }
-            });
-            cx.notify();
-        });
-        seg!(id, l, mode == v, pick)
-    }));
-    let card = linear_card(palette)
-        .child(setting_row(
-            "Scope",
-            "Apply globally or to this project.",
-            palette,
-            layers,
-        ))
-        .child(divider(palette))
-        .child(setting_row(
-            "Activation Mode",
-            "On demand stays at 0 B idle until you start a server or opt in a build-running linter; Auto starts on open.",
-            palette,
-            modes,
-        ))
-        .when(ws_layer && over, |c| {
-            let rst = subtle_action_button(
-                "lsp-mode-reset",
-                "Follow User Setting",
-                palette,
-                cx.listener(|t, _, _, cx| {
-                    t.state.update(cx, |s, cx| {
-                        s.save_project_editor_setting("editor.lsp.mode", None, cx)
-                    });
-                    cx.notify();
-                }),
-            );
-            c.child(divider(palette)).child(
-                card_row().child(
-                    h_flex()
-                        .justify_between()
-                        .child(muted_text(
-                            px(12.0),
-                            "Project overrides user LSP mode.",
-                            palette,
-                        ))
-                        .child(rst),
-                ),
-            )
-        });
-    card_section(
-        "Language Server Policy",
-        Some("Control when native servers and linters run."),
-        card,
-        palette,
-    )
-    .into_any_element()
-}
+use super::ui::{action_button, card_row, card_section, linear_card, setting_row};
+use sage_gpui_core::theme::SagePalette;
 
 const UI_FONT_SIZES: [u8; 5] = [12, 13, 14, 15, 16];
 const DENSITIES: [(&str, &str, UiDensity); 3] = [

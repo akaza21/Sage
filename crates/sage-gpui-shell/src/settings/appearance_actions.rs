@@ -136,7 +136,46 @@ impl SettingsView {
         );
     }
 
-    pub(super) fn select_default_harness(&mut self, harness_id: String, cx: &mut Context<Self>) {
+    pub(super) fn select_default_harness_preserving_scroll(
+        &mut self,
+        harness_id: String,
+        ordered_available_ids: &[String],
+        cx: &mut Context<Self>,
+    ) {
+        let prev_id = self.effective_default_harness_id(cx);
+        let prev_idx = prev_id
+            .as_deref()
+            .and_then(|id| ordered_available_ids.iter().position(|item| item == id));
+        let next_idx = ordered_available_ids
+            .iter()
+            .position(|item| item == &harness_id);
+        let panel_h = self
+            .default_harness_panel_bounds
+            .get()
+            .map(|b| f32::from(b.size.height))
+            .filter(|h| *h > 1.0)
+            .unwrap_or(super::harness_inline::DEFAULT_INLINE_PANEL_HEIGHT_PX);
+        let offset = self.section_scroll.offset();
+        if !self.select_default_harness(harness_id, cx) {
+            return;
+        }
+        let next_y = super::harness_inline::compensated_scroll_y_after_default_switch(
+            f32::from(offset.y),
+            prev_idx,
+            next_idx,
+            panel_h,
+        );
+        if (next_y - f32::from(offset.y)).abs() > 0.5 {
+            self.section_scroll
+                .set_offset(gpui::point(offset.x, gpui::px(next_y)));
+        }
+    }
+
+    pub(super) fn select_default_harness(
+        &mut self,
+        harness_id: String,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let state = self.state.read(cx);
         let mut known = state.harnesses.iter();
         let install_state = known
@@ -149,14 +188,15 @@ impl SettingsView {
                 true,
                 cx,
             );
-            return;
+            return false;
         }
         let sig = harness_signature(&state.harnesses);
         let defaults = state.new_chat_defaults_for(&harness_id);
         let effort = defaults.effort.clone();
         self.models_seq = self.models_seq.wrapping_add(1);
         let seq = self.models_seq;
-        if self.save_new_chat_defaults(defaults.clone(), "harness", cx) {
+        let saved = self.save_new_chat_defaults(defaults.clone(), "harness", cx);
+        if saved {
             self.configured_default_harness_id = defaults.harness_id;
             self.configured_default_model_id = defaults.model_id;
             self.configured_default_effort = defaults.effort;
@@ -167,6 +207,7 @@ impl SettingsView {
         self.harness_models_loaded = false;
         self.harness_models_loading = true;
         self.spawn_default_model_probe(harness_id, effort, seq, cx);
+        saved
     }
 
     pub(super) fn save_new_chat_defaults(

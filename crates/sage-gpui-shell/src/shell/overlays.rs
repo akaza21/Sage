@@ -20,6 +20,8 @@ use super::overlay_parts::{render_toasts, sync_toast_timers};
 use super::remote_folder_picker::RemoteFolderPickerView;
 use super::sign_in_dialog::SignInDialog;
 use super::undo_notice::UndoNotice;
+use super::walkthrough::WalkthroughOverlay;
+use sage_gpui_core::walkthrough::ActiveWalkthrough;
 
 pub(crate) struct OverlayHost {
     state: Entity<WorkbenchState>,
@@ -27,6 +29,7 @@ pub(crate) struct OverlayHost {
     remote_folder_picker_view: Entity<RemoteFolderPickerView>,
     sign_in_dialog: Entity<SignInDialog>,
     agent_sign_in_dialog: Entity<AgentSignInDialog>,
+    pub(super) walkthrough: WalkthroughOverlay,
     dialog_focus: FocusHandle,
     last_overlay: Option<ActiveOverlay>,
     toast_timers: HashMap<u64, Task<()>>,
@@ -47,6 +50,7 @@ impl OverlayHost {
             cx.new(|cx| RemoteFolderPickerView::new(state.clone(), window, cx));
         let sign_in_dialog = cx.new(|cx| SignInDialog::new(state.clone(), window, cx));
         let agent_sign_in_dialog = cx.new(|cx| AgentSignInDialog::new(state.clone(), window, cx));
+        let walkthrough = WalkthroughOverlay::new(state.clone(), cx);
         let state_sub = cx.observe_in(&state, window, |this, _, window, cx| {
             this.sync_overlay(window, cx);
         });
@@ -60,9 +64,15 @@ impl OverlayHost {
                 window.focus(&this.dialog_focus, cx);
             }
         });
+        let tour_focus_sub =
+            cx.on_focus_out(&walkthrough.card_focus, window, |this, _, window, cx| {
+                if this.state.read(cx).overlay.is_none() {
+                    this.walkthrough.refocus_tour(window, cx);
+                }
+            });
 
         let undo_notices = UndoNotice::both(cx);
-        let mut subscriptions = vec![state_sub, dialog_sub];
+        let mut subscriptions = vec![state_sub, dialog_sub, tour_focus_sub];
         for notice in &undo_notices {
             subscriptions.push(cx.on_focus_in(&notice.focus, window, Self::sync_overlay));
             subscriptions.push(
@@ -72,18 +82,50 @@ impl OverlayHost {
             );
         }
 
+        cx.defer_in(window, |this, window, cx| {
+            if this.walkthrough.sync(window, cx) {
+                cx.notify();
+            }
+        });
+
         Self {
             state,
             onboarding_view,
             remote_folder_picker_view,
             sign_in_dialog,
             agent_sign_in_dialog,
+            walkthrough,
             dialog_focus,
             last_overlay: None,
             toast_timers: HashMap::new(),
             undo_notices,
             _subscriptions: subscriptions,
         }
+    }
+
+    pub(super) fn has_active_walkthrough(&self) -> bool {
+        self.walkthrough.is_active()
+    }
+
+    pub(super) fn active_walkthrough(&self) -> Option<ActiveWalkthrough> {
+        self.walkthrough.active()
+    }
+
+    pub(super) fn start_quick_tour(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.walkthrough.start_tour(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn dismiss_walkthrough(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let dismissed = self.walkthrough.dismiss_active(window, cx);
+        if dismissed {
+            cx.notify();
+        }
+        dismissed
     }
 
     pub(super) fn end_typing_elsewhere(
@@ -114,6 +156,7 @@ impl OverlayHost {
                 _ => {}
             }
         }
+        let _ = self.walkthrough.sync(window, cx);
         self.agent_sign_in_dialog
             .update(cx, |dialog, cx| dialog.sync(window, cx));
         self.sign_in_dialog
@@ -212,15 +255,20 @@ impl Render for OverlayHost {
                 self.agent_sign_in_dialog
                     .update(cx, |dialog, cx| dialog.render(window, cx))
             });
+        let walkthrough = self.walkthrough.render(palette, window, cx);
         if overlay.is_none()
             && lightbox.is_none()
             && !has_toasts
             && message_list.is_none()
             && sign_in.is_none()
+            && walkthrough.is_none()
         {
             return div().into_any_element();
         }
         let mut root = div().size_full().relative();
+        if let Some(tour_or_tip) = walkthrough {
+            root = root.child(tour_or_tip);
+        }
         if let Some(active) = overlay {
             root = root.child(self.render_overlay_modal(active, palette, cx));
         }

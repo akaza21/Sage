@@ -1,9 +1,8 @@
 use gpui::{
-    AnyElement, App, ClickEvent, Context, ElementId, MouseButton, MouseDownEvent, Role,
-    ScrollHandle, SharedString, Window, canvas, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, MouseButton, MouseDownEvent, Role, SharedString, Window,
+    canvas, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::scroll::{Scrollbar, ScrollbarThumbStyle};
 use gpui_component::{Icon, IconName, Sizable as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_git::diff::GitDiffScope;
@@ -16,12 +15,12 @@ use sage_gpui_core::state::{Comparison, EditorSideAt, EditorTab, EditorTabKind, 
 use sage_gpui_core::theme::{SagePalette, sage_icon};
 
 use super::EditorView;
-use super::sides::side_name;
+use super::review_parts::BACK_TO_AGENT_LABEL;
+use super::sides::{overflow_fade, side_name, thin_scrollbar};
 use sage_gpui_core::file_actions::{FileMenu, MenuTarget};
 use sage_gpui_core::ui::{ghost_icon_button, words};
 
 const MIN_TABS_WIDTH: f32 = 130.0;
-const SCROLLBAR_HEIGHT: f32 = 5.0;
 pub(super) const STRIP_HEIGHT: f32 = 35.0;
 const TAB_HEIGHT: f32 = 32.0;
 const TAB_MAX_WIDTH: f32 = 240.0;
@@ -32,20 +31,6 @@ pub(super) struct StripPlace {
     pub is_first: bool,
     pub is_last: bool,
     pub hides_other_side: bool,
-}
-
-fn thin_scrollbar(id: impl Into<ElementId>, scroll: &ScrollHandle) -> Scrollbar {
-    let thumb = |thumb: ScrollbarThumbStyle| thumb.width(px(3.0)).inset(px(1.0));
-    Scrollbar::horizontal(scroll)
-        .id(id)
-        .viewport_from_layout()
-        .styles(|styles| {
-            styles
-                .track(|track| track.width(px(SCROLLBAR_HEIGHT)))
-                .thumb(thumb)
-                .thumb_hover(thumb)
-                .thumb_active(thumb)
-        })
 }
 
 impl EditorView {
@@ -99,6 +84,11 @@ impl EditorView {
             .is_active
             .then(|| self.render_side_actions(side, place.hides_other_side, palette, cx));
 
+        let scroll = &self.tab_scroll[side.at as usize];
+        let offset_x = f32::from(scroll.offset().x);
+        let max_x = f32::from(scroll.max_offset().x);
+        let fade_left = offset_x < -1.0;
+        let fade_right = max_x > 1.0 && (-offset_x) < (max_x - 1.0);
         let hairline = div()
             .absolute()
             .bottom_0()
@@ -129,11 +119,15 @@ impl EditorView {
                             .px(px(6.0))
                             .children(tabs)
                             .overflow_x_scroll()
-                            .track_scroll(&self.tab_scroll[side.at as usize]),
+                            .track_scroll(scroll),
                     )
+                    .when(fade_left, |strip| strip.child(overflow_fade(true, palette)))
+                    .when(fade_right, |strip| {
+                        strip.child(overflow_fade(false, palette))
+                    })
                     .child(div().absolute().inset_0().child(thin_scrollbar(
                         ("editor-tab-scrollbar", side.at as usize),
-                        &self.tab_scroll[side.at as usize],
+                        scroll,
                     ))),
             )
             .children(unsaved)
@@ -208,7 +202,6 @@ impl EditorView {
                 render_file_icon(&resource.relative_path, 14.0, &palette)
             }
             EditorTabKind::Review { .. } => sign(Icon::new(IconName::Bot)),
-            EditorTabKind::Settings => sign(Icon::new(IconName::Settings)),
             EditorTabKind::Welcome => sage_icon(13.0).into_any_element(),
         };
         let title = match &tab.kind {
@@ -348,14 +341,18 @@ impl EditorView {
             .as_ref()?
             .chat_title
             .clone();
-        let tip = with_keys(&format!("Back to {title}"), &NavigateBack, cx);
+        let tip = with_keys(
+            &format!("{BACK_TO_AGENT_LABEL} · {title}"),
+            &NavigateBack,
+            cx,
+        );
         let state = self.state.clone();
         let max_width = match f32::from(window.viewport_size().width) {
             width if width < 860.0 => 34.0,
-            width if width < 1240.0 => 120.0,
+            width if width < 1240.0 => 136.0,
             _ => 180.0,
         };
-        let back = BackButton::new("editor-back-to-chat", title, palette)
+        let back = BackButton::new("editor-back-to-chat", BACK_TO_AGENT_LABEL, palette)
             .arrow()
             .max_w_px(max_width)
             .tooltip(tip)

@@ -1,16 +1,18 @@
-use gpui::{AnyElement, Context, ParentElement, Styled, prelude::*, px};
+use gpui::{AnyElement, Context, Entity, ParentElement, Styled, WeakEntity, prelude::*, px};
 use gpui_component::input::Input;
 use gpui_component::{IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
-use sage_lsp::{InstallMethod, ServerSpec};
+use sage_lsp::{InstallMethod, ServerId, ServerSpec};
 
 use super::{EditorLanguagesView, shown_root};
 use crate::settings::editor_choices::lsp_install_cmd;
-use crate::settings::rows::input_well;
-use crate::settings::sections::render_lsp_cmd_row;
-use crate::settings::ui::{action_button, card_row, muted_text, subtle_action_button};
-use sage_gpui_core::runtime::LspCatalogEntry;
-use sage_gpui_core::theme::SagePalette;
+use crate::settings::rows::{error_text, input_well};
+use crate::settings::ui::{
+    action_button, card_row, muted_text, subtle_action_button, utilization_bar,
+};
+use sage_gpui_core::runtime::{LspCatalogEntry, LspDownloadState};
+use sage_gpui_core::state::WorkbenchState;
+use sage_gpui_core::theme::{SagePalette, ui_px};
 use sage_gpui_core::ui::toast;
 
 impl EditorLanguagesView {
@@ -142,5 +144,85 @@ pub(super) fn render_drawer(
         .gap(px(10.0))
         .child(path_row)
         .child(install)
+        .into_any_element()
+}
+
+fn render_lsp_cmd_row(
+    cmd: String,
+    pal: SagePalette,
+    mono: &gpui::SharedString,
+    state: &Entity<WorkbenchState>,
+) -> AnyElement {
+    let (st, text) = (state.clone(), cmd.clone());
+    let lbl = gpui::div()
+        .flex_1()
+        .min_w_0()
+        .px(px(8.0))
+        .py(px(5.0))
+        .rounded(px(5.0))
+        .bg(pal.well())
+        .text_size(ui_px(11.5))
+        .font_family(mono.clone())
+        .text_color(pal.text_secondary)
+        .truncate()
+        .child(cmd);
+    let copy = action_button(
+        "lsp-copy-cmd",
+        "Copy",
+        IconName::Copy,
+        false,
+        pal,
+        move |_, _, cx| {
+            sage_gpui_core::ui::copy_and_toast(&st, text.clone(), "Copied install command", cx)
+        },
+    );
+    h_flex()
+        .gap(px(8.0))
+        .justify_between()
+        .child(lbl)
+        .child(copy)
+        .into_any_element()
+}
+
+pub(super) fn render_lsp_dl_progress(
+    id: ServerId,
+    dl: &LspDownloadState,
+    pal: SagePalette,
+    view: WeakEntity<EditorLanguagesView>,
+) -> AnyElement {
+    let p = dl.progress.as_ref();
+    let ratio = p
+        .and_then(|p| {
+            p.total_bytes
+                .filter(|t| *t > 0)
+                .map(|t| (p.bytes_downloaded as f32 / t as f32).clamp(0.0, 1.0))
+        })
+        .unwrap_or(0.1);
+    let msg = p
+        .and_then(|p| p.message.clone())
+        .unwrap_or_else(|| "Downloading archive…".into());
+    let mut col = v_flex().gap(px(4.0));
+    if dl.downloading {
+        let btn = subtle_action_button(
+            format!("lsp-cancel-dl-{}", id.id()),
+            "Cancel",
+            pal,
+            move |_, _, cx| {
+                let _ = view.update(cx, |t, cx| {
+                    t.state.read(cx).runtime.lsp().cancel_download(id);
+                    cx.notify();
+                });
+            },
+        );
+        col = col
+            .child(
+                h_flex()
+                    .justify_between()
+                    .child(muted_text(px(11.5), msg, pal))
+                    .child(btn),
+            )
+            .child(utilization_bar(ratio, pal.accent, pal));
+    }
+    col.children(dl.error.clone().map(|e| error_text(e, pal)))
         .into_any_element()
 }

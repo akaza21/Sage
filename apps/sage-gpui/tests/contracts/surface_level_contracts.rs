@@ -247,13 +247,16 @@ fn one_back_returns_to_the_surface_page_left_for_agent(cx: &mut TestAppContext) 
     bench.click("surface-rail-recents");
     bench.press(back);
     assert_eq!(bench.place(), projects);
-    for (level, shortcut) in [
-        (Agent, label("cmd-2", "ctrl-2")),
-        (Editor, label("cmd-3", "ctrl-3")),
-        (Agent, label("cmd-n", "ctrl-n")),
+    for (expected, shortcut) in [
+        ((Agent, SurfacePage::Projects), label("cmd-2", "ctrl-2")),
+        ((Editor, SurfacePage::Projects), label("cmd-3", "ctrl-3")),
+        ((Surface, SurfacePage::Now), label("cmd-n", "ctrl-n")),
     ] {
         bench.press(shortcut);
-        assert_eq!(bench.place().0, level);
+        assert_eq!(bench.place().0, expected.0);
+        if expected.0 == Surface {
+            assert_eq!(bench.place().1, expected.1);
+        }
         bench.press(back);
         assert_eq!(bench.place(), projects);
     }
@@ -334,9 +337,11 @@ fn settings_open_from_every_level_and_escape_goes_back(cx: &mut TestAppContext) 
 
     bench.press(label("cmd-3", "ctrl-3"));
     bench.press(settings);
-    assert_eq!(bench.place().0, Editor);
-    bench.click("editor-sage-settings");
     assert_eq!(bench.place(), (Surface, SurfacePage::Settings));
+    assert_eq!(
+        bench.read(|s| s.requested_settings_section),
+        Some(sage_gpui_core::state::SettingsSection::Editor)
+    );
     bench.press("escape");
     assert_eq!(bench.place().0, Editor);
 }
@@ -413,7 +418,7 @@ fn every_settings_page_opens(cx: &mut TestAppContext) {
         ("clear browsing", "settings-nav-browser"),
         ("stale", "settings-nav-data"),
         ("archived", "settings-nav-data"),
-        ("setup wizard", "settings-nav-harnesses"),
+        ("setup wizard", "settings-nav-surface"),
         ("reading", "settings-nav-appearance"),
         ("voice", "settings-nav-voice"),
     ] {
@@ -1101,7 +1106,7 @@ fn open_to_the_side_shows_the_chosen_chat_also_when_only_one_fits(cx: &mut TestA
 
 #[gpui::test]
 fn the_tabs_beside_each_chat_come_back_after_a_restart(cx: &mut TestAppContext) {
-    use RightPaneLens::{Artifacts, Changes, Files};
+    use RightPaneLens::{Artifacts, Terminal};
     let mut bench = open_bench(cx);
     let project_id = bench.project_id.clone();
     bench.seed_chats(&project_id, "t", 2);
@@ -1112,8 +1117,8 @@ fn the_tabs_beside_each_chat_come_back_after_a_restart(cx: &mut TestAppContext) 
         bench.settle();
     };
     for (chat, tabs) in [
-        ("t-2", vec![Changes]),
-        ("t-1", vec![Artifacts, Files, Artifacts]),
+        ("t-2", vec![Artifacts]),
+        ("t-1", vec![Terminal, Artifacts, Terminal]),
     ] {
         show(&mut bench, chat);
         for tab in tabs {
@@ -1125,10 +1130,10 @@ fn the_tabs_beside_each_chat_come_back_after_a_restart(cx: &mut TestAppContext) 
     show(&mut bench, "t-2");
     bench.state.update(bench.vcx, |s, cx| {
         s.open_new_browser_tab(Some("http://127.0.0.1:9/".to_owned()), cx);
-        s.open_right_pane_lens(Files, cx);
+        s.open_right_pane_lens(Terminal, cx);
     });
     let with_page = bench.read(|s| s.right_pane_tabs.clone());
-    let [Changes, page @ RightPaneLens::Browser(_), Files] = with_page[..] else {
+    let [Artifacts, page @ RightPaneLens::Browser(_), Terminal] = with_page[..] else {
         panic!("{with_page:?}");
     };
     (bench.state).update(bench.vcx, |s, cx| s.open_right_pane_lens(page, cx));
@@ -1152,7 +1157,7 @@ fn the_tabs_beside_each_chat_come_back_after_a_restart(cx: &mut TestAppContext) 
     let tabs =
         |bench: &mut Bench<'_>| bench.read(|s| (s.right_pane_tabs.clone(), s.right_pane_lens));
     show(&mut bench, "t-1");
-    assert_eq!(tabs(&mut bench), (vec![Artifacts, Files], Artifacts));
+    assert_eq!(tabs(&mut bench), (vec![Terminal, Artifacts], Terminal));
     show(&mut bench, "t-2");
     assert_eq!(tabs(&mut bench), (with_page, page));
 }
@@ -1654,17 +1659,29 @@ fn recent_pages_are_reached_by_arrow_keys_and_open_on_a_slow_click(cx: &mut Test
 fn the_right_pane_keeps_the_keyboard_until_its_last_tab_closes(cx: &mut TestAppContext) {
     let mut bench = open_bench(cx);
     let chat = bench.chat_a.clone();
-    for (steps, tool) in [(2, RightPaneLens::Files), (3, RightPaneLens::Changes)] {
+    // New tab tiles order after search box: 1=Terminal, 2=Browser, 3=Artifacts.
+    for (steps, expects_browser) in [(2, true), (3, false)] {
         bench.state.update(bench.vcx, |state, cx| {
             state.open_right_pane_lens(RightPaneLens::NewTab, cx);
         });
         bench.settle();
         bench.click("rp-nt-search-box");
         bench.tab_and_press_enter(steps);
-        assert_eq!(bench.read(|s| s.right_pane_lens), tool);
+        let lens = bench.read(|s| s.right_pane_lens);
+        if expects_browser {
+            assert!(
+                matches!(lens, RightPaneLens::Browser(_)),
+                "unexpected {lens:?}"
+            );
+        } else {
+            assert_eq!(lens, RightPaneLens::Artifacts);
+        }
     }
     bench.tab_and_press_enter(1);
-    assert_eq!(bench.read(|s| s.right_pane_lens), RightPaneLens::Files);
+    assert!(matches!(
+        bench.read(|s| s.right_pane_lens),
+        RightPaneLens::Browser(_)
+    ));
     bench.tab_and_press_enter(1);
     assert!(!bench.read(|s| s.right_pane_open));
     bench.vcx.simulate_input("a");
@@ -1752,6 +1769,18 @@ fn titlebar_places_mode_pill_left_settings_right_and_search_remembers_five_queri
         ed_fwd.right() <= notch.left() && ed_fwd.right() <= left_box.right(),
         "Editor menus and Back/Forward must fit unclipped inside left titlebar at 1240px: {ed_fwd:?} vs left {left_box:?} notch {notch:?}"
     );
+    for anchor in [
+        sage_gpui_core::walkthrough::WalkthroughAnchor::LevelSwitch,
+        sage_gpui_core::walkthrough::WalkthroughAnchor::Settings,
+    ] {
+        let tracked = bench
+            .vcx
+            .read(|cx| sage_gpui_core::walkthrough::walkthrough_anchor_bounds(anchor, cx));
+        assert!(
+            tracked.is_some_and(|b| f32::from(b.size.width) >= 24.0),
+            "TitleBar anchor {anchor:?} must report live painted bounds"
+        );
+    }
     bench.click("titlebar-settings");
     assert_eq!(
         bench.read(|s| (s.window_mode, s.surface_page)),
@@ -1762,10 +1791,17 @@ fn titlebar_places_mode_pill_left_settings_right_and_search_remembers_five_queri
     bench.vcx.simulate_resize(size(px(900.0), px(800.0)));
     bench.click("titlebar-toggle-sidebar");
     let notch_900 = bench.vcx.debug_bounds("notch").unwrap();
-    let new_chat = bench.vcx.debug_bounds("titlebar-new-chat").unwrap();
+    let fwd_900 = bench.vcx.debug_bounds("titlebar-nav-forward").unwrap();
+    let new_thread_900 = bench.vcx.debug_bounds("titlebar-new-thread").unwrap();
+    assert!(!bench.shows("titlebar-chat-search"));
+    assert!(!bench.shows("titlebar-new-chat"));
     assert!(
-        new_chat.right() <= notch_900.left(),
-        "Collapsed Agent controls must clear notch at 900px: {new_chat:?} vs {notch_900:?}"
+        fwd_900.right() <= notch_900.left(),
+        "Pinned Agent controls must clear notch at 900px: {fwd_900:?} vs {notch_900:?}"
+    );
+    assert!(
+        notch_900.right() <= new_thread_900.left(),
+        "Top-right New thread must clear notch at 900px: {notch_900:?} vs {new_thread_900:?}"
     );
 
     let long_query = "x".repeat(150);

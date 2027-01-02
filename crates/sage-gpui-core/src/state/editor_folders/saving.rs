@@ -126,7 +126,7 @@ fn saved_side(tabs: &[EditorTab], active_tab_id: Option<&str>) -> SavedEditorSid
                     None => None,
                 },
             },
-            EditorTabKind::Settings | EditorTabKind::Welcome | EditorTabKind::Review { .. } => {
+            EditorTabKind::Welcome | EditorTabKind::Review { .. } => {
                 continue;
             }
         };

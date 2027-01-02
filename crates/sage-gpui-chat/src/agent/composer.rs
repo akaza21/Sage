@@ -51,7 +51,7 @@ use super::{ChatPane, ChatSlot, resolve_slot_chat_id, slot_chat_key};
 use sage_gpui_core::runtime::SlashCommandEntry;
 use sage_gpui_core::state::WorkbenchState;
 
-pub use self::footer::{FooterLayoutSpec, resolve_footer_layout};
+pub use self::footer::{FooterLayoutSpec, resolve_footer_layout, resolve_footer_layout_for_width};
 pub use self::inline_popovers::ranked_slash_entries;
 pub use self::model_flyouts::composer_bar_harnesses;
 pub(in crate::agent) use self::project_menu::render_hero_project_popover;

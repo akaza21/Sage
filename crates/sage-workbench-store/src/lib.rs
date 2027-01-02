@@ -158,6 +158,7 @@ pub use settings_store::ui_appearance::{
 };
 pub use settings_store::unsent_work::UnsentWorkRow;
 pub use settings_store::voice_preferences::VoicePreferences;
+pub use settings_store::walkthrough::MAX_DISMISSED_WALKTHROUGH_TIPS;
 pub use settings_store::window_placement::WindowPlacement;
 pub use side_chat_storage::{main_chat_of, purge_side_chats};
 pub use workbench::persistence::harness_catalog::HarnessCatalogRestore;

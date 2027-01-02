@@ -1,4 +1,4 @@
-//! Sage's Settings page in Surface, and the editing options Editor shows in its Settings tab.
+//! Sage's unified Settings page in Surface (all 12 calm grouped sections, including Editor).
 
 mod actions;
 mod appearance_actions;
@@ -20,12 +20,13 @@ mod editor_languages;
 mod editor_option_row;
 mod editor_options;
 mod editor_options_tab;
+mod editor_preview;
 mod harness_access;
 mod harness_actions;
 mod harness_card;
 mod harness_drawer;
+mod harness_inline;
 mod harness_mcp;
-mod harness_strip;
 pub(crate) use sage_gpui_core::settings_shared::{editor_choices, harness_readiness};
 mod harnesses;
 mod init;
@@ -33,6 +34,7 @@ mod nav;
 mod onboarding;
 mod passwords;
 mod passwords_rows;
+mod popovers;
 mod probes;
 mod remote_hosts;
 mod resources;
@@ -56,14 +58,13 @@ pub use self::harness_readiness::{
     default_selector_harnesses, format_unavailable_reason, is_harness_visible_in_settings,
     resolve_displayed_default_harness_id, summarize_harnesses, visible_harnesses_grouped,
 };
-
 pub(crate) use self::onboarding::OnboardingView;
 pub use self::probes::RESOURCES_AUTO_POLL_INTERVAL_SECS;
 pub use self::resources::{format_cpu_percent, format_process_count};
 
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, Global, InteractiveElement as _, IntoElement,
-    ParentElement, Render, Styled, Subscription, Task, Window, div, px,
+    Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription, Task, Window, div,
+    px,
 };
 use gpui_component::{
     h_flex,
@@ -85,8 +86,10 @@ use sage_workbench_store::{
 use self::actions::HarnessSignatureKey;
 use self::init::render_section_body;
 use self::nav::{SettingsSection, render_settings_nav_rail};
+use self::popovers::{SettingsPopover, render_editor_section, render_settings_popover};
 use self::shortcuts::ShortcutsPage;
 use self::voice::VoiceRuntimeStatus;
+use sage_gpui_core::popover::{BoundsCell, PopoverAnchor};
 use sage_gpui_core::runtime::{ExternalCliStatus, ExternalVaultProvider, VerifiedHarnessBinary};
 use sage_gpui_core::state::WorkbenchState;
 use sage_gpui_core::ui::follow_keyboard;
@@ -110,6 +113,10 @@ pub struct SettingsView {
     pub(super) configured_default_model_id: Option<String>,
     pub(super) configured_default_effort: Option<String>,
     pub(super) section_scroll: gpui::ScrollHandle,
+    pub(super) default_harness_panel_bounds: BoundsCell,
+    pub(in crate::settings) open_popover: Option<(SettingsPopover, PopoverAnchor)>,
+    pub(super) review_path_harness_id: Option<String>,
+    pub(super) other_agents_expanded: bool,
     pub(super) harness_update_check: bool,
     pub(super) models_seq: u64,
     pub(super) harness_overrides: Vec<HarnessOverride>,
@@ -137,7 +144,7 @@ pub struct SettingsView {
     pub(super) ui_appearance: UiAppearance,
     pub(super) theme_grid_cols: u16,
     editor_options: Entity<EditorOptions>,
-    shortcuts: Entity<ShortcutsPage>,
+    pub(in crate::settings) shortcuts: Entity<ShortcutsPage>,
     pub(super) title_prefs: TitlePreferences,
     pub(super) title_model_harness_id: Option<String>,
     pub(super) notification_pref: NotificationPreference,
@@ -170,6 +177,7 @@ pub struct SettingsView {
     pub(super) voice_folder_checking: bool,
     pub(super) voice_folder_error: Option<String>,
     pub(super) voice_folder_task: Option<Task<()>>,
+    pub(super) expanded_voice_model_id: Option<&'static str>,
     pub(super) password_search_input: Entity<InputState>,
     pub(super) vault_provider: ExternalVaultProvider,
     pub(super) cli_statuses: Vec<ExternalCliStatus>,
@@ -180,6 +188,9 @@ pub struct SettingsView {
     pub(super) passwords_error: Option<String>,
     pub(super) passwords_can_delete_csv: bool,
     pub(super) passwords_seq: u64,
+    pub(super) passwords_vault_open: bool,
+    pub(super) passwords_import_open: bool,
+    pub(super) passwords_providers_open: bool,
     pub(super) models_task: Option<Task<()>>,
     pub(super) resource_task: Option<Task<()>>,
     pub(super) resource_poll_task: Option<Task<()>>,
@@ -198,12 +209,23 @@ impl SettingsView {
         self.active_section
     }
 
+    pub fn editor_options(&self) -> &Entity<EditorOptions> {
+        &self.editor_options
+    }
+
     pub fn is_resources_auto_poll_active(&self) -> bool {
         self.resource_poll_task.is_some()
     }
 
     pub fn select_section_for_test(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
         self.select_section(section, cx);
+    }
+
+    #[doc(hidden)]
+    pub fn set_passwords_error_for_test(&mut self, err: String, cx: &mut Context<Self>) {
+        self.passwords_overview = None;
+        self.passwords_error = Some(err);
+        cx.notify();
     }
 }
 
@@ -232,6 +254,7 @@ impl Render for SettingsView {
         } else {
             render_section_body(self, section, palette, cx)
         };
+        let popover = render_settings_popover(self, palette, window, cx);
         let content = v_flex()
             .w_full()
             .max_w(px(836.0))
@@ -253,6 +276,7 @@ impl Render for SettingsView {
             ))
             .child(Scrollbar::vertical(&self.section_scroll));
         h_flex()
+            .relative()
             .items_start()
             .size_full()
             .min_h_0()
@@ -268,131 +292,6 @@ impl Render for SettingsView {
                     .pr(px(4.0))
                     .child(pane),
             )
+            .children(popover)
     }
-}
-
-#[derive(Default)]
-struct EditorLanguagesHost {
-    view: Option<Entity<editor_languages::EditorLanguagesView>>,
-    show_languages: bool,
-    workspace_layer: bool,
-}
-impl Global for EditorLanguagesHost {}
-
-fn render_editor_section(
-    settings: &SettingsView,
-    options_body: AnyElement,
-    pal: sage_gpui_core::theme::SagePalette,
-    window: &mut Window,
-    cx: &mut Context<SettingsView>,
-) -> AnyElement {
-    if !cx.has_global::<EditorLanguagesHost>() {
-        cx.set_global(EditorLanguagesHost::default());
-    }
-    let state = settings.state.clone();
-    let requested = sage_gpui_core::workbench_shared::take_editor_languages_tab_request(cx);
-    let (show_langs, ws_layer, view) = {
-        let h = cx.global_mut::<EditorLanguagesHost>();
-        if requested {
-            h.show_languages = true;
-        }
-        (h.show_languages, h.workspace_layer, h.view.clone())
-    };
-    let lang_view = view.unwrap_or_else(|| {
-        let e = cx.new(|cx| editor_languages::EditorLanguagesView::new(state.clone(), window, cx));
-        cx.global_mut::<EditorLanguagesHost>().view = Some(e.clone());
-        e
-    });
-    let pill = |id, l, on, show| {
-        let click = cx.listener(move |_, _, _, cx| {
-            cx.global_mut::<EditorLanguagesHost>().show_languages = show;
-            cx.notify();
-        });
-        ui::segment_pill(id, l, None, on, ui::SegmentSize::Regular, pal, click)
-    };
-    let tabs = ui::segmented_bar(pal)
-        .child(pill(
-            "settings-editor-subtab-options",
-            "Options",
-            !show_langs,
-            false,
-        ))
-        .child(pill(
-            "settings-editor-subtab-languages",
-            "Languages",
-            show_langs,
-            true,
-        ));
-    let body = if show_langs {
-        let card = sections::render_lsp_mode_card(
-            &state,
-            ws_layer,
-            pal,
-            |ws, cx| {
-                cx.global_mut::<EditorLanguagesHost>().workspace_layer = ws;
-                cx.notify();
-            },
-            cx,
-        );
-        rows::page(
-            "Languages",
-            "Native LSP servers, on-save linters, integrity-checked downloads, and path overrides.",
-            pal,
-        )
-        .debug_selector(|| "settings-editor-languages-page".to_owned())
-        .child(card)
-        .child(lang_view)
-        .into_any_element()
-    } else {
-        options_body
-    };
-    v_flex()
-        .w_full()
-        .gap(px(16.0))
-        .child(h_flex().justify_start().child(tabs))
-        .child(body)
-        .into_any_element()
-}
-
-fn render_lsp_dl_progress(
-    id: sage_lsp::ServerId,
-    dl: &sage_gpui_core::runtime::LspDownloadState,
-    pal: sage_gpui_core::theme::SagePalette,
-    view: gpui::WeakEntity<editor_languages::EditorLanguagesView>,
-) -> gpui::AnyElement {
-    let p = dl.progress.as_ref();
-    let ratio = p
-        .and_then(|p| {
-            p.total_bytes
-                .filter(|t| *t > 0)
-                .map(|t| (p.bytes_downloaded as f32 / t as f32).clamp(0.0, 1.0))
-        })
-        .unwrap_or(0.1);
-    let msg = p
-        .and_then(|p| p.message.clone())
-        .unwrap_or_else(|| "Downloading archive…".into());
-    let mut col = v_flex().gap(px(4.0));
-    if dl.downloading {
-        let btn = ui::subtle_action_button(
-            format!("lsp-cancel-dl-{}", id.id()),
-            "Cancel",
-            pal,
-            move |_, _, cx| {
-                let _ = view.update(cx, |t, cx| {
-                    t.state.read(cx).runtime.lsp().cancel_download(id);
-                    cx.notify();
-                });
-            },
-        );
-        col = col
-            .child(
-                h_flex()
-                    .justify_between()
-                    .child(ui::muted_text(px(11.5), msg, pal))
-                    .child(btn),
-            )
-            .child(ui::utilization_bar(ratio, pal.accent, pal));
-    }
-    col.children(dl.error.clone().map(|e| rows::error_text(e, pal)))
-        .into_any_element()
 }

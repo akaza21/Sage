@@ -1,38 +1,49 @@
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    Styled as _, prelude::FluentBuilder as _, px,
+    AnyElement, Context, Div, IntoElement as _, ParentElement as _, Styled as _, div,
+    prelude::FluentBuilder as _, px,
 };
-use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{ActiveTheme as _, IconName, h_flex, v_flex};
-use sage_domain::harness::{HarnessDefinition, HarnessUnavailableReason};
+use sage_domain::harness::HarnessDefinition;
 
-use super::{OnboardingView, headline};
+use super::{OnboardingMenu, OnboardingView, headline};
+use crate::settings::harness_inline::{
+    build_attention_explanation, default_agent_pill, default_left_accent_bar,
+    harness_status_indicator, render_inline_default_controls, render_needs_attention_panel,
+};
 use crate::settings::harness_readiness::{
-    HarnessCardState, card_status_summary, classify_harness_readiness,
-    is_harness_visible_in_settings,
+    HarnessAuthDisplay, HarnessCardState, classify_harness_auth, classify_harness_readiness,
+    visible_harnesses_grouped,
 };
 use crate::settings::nav::SettingsSection;
-use crate::settings::rows::{buttons, muted_text, row_title, rows_card, split_row};
-use crate::settings::ui::{action_button, status_badge, subtle_action_button, switch_control};
+use crate::settings::rows::{buttons, muted_text, note_row, row_title, rows_section, split_row};
+use crate::settings::ui::{
+    action_button, card_row, chevron_button, disclosure_bar, divider, linear_card, section_heading,
+    status_badge, subtle_action_button, switch_control,
+};
 use sage_gpui_core::theme::{SagePalette, harness_icon};
-use sage_gpui_core::ui::copy_and_toast;
+use sage_gpui_core::ui::{copy_and_toast, picks, tinted_icon};
 
 impl OnboardingView {
     pub(super) fn render_harnesses(&self, palette: SagePalette, cx: &mut Context<Self>) -> Div {
-        let state = self.state.read(cx);
-        let default_id = state.selected_harness_id.clone();
-        let mut harnesses = state.harnesses.clone();
-        harnesses.retain(is_harness_visible_in_settings);
-        harnesses.sort_by_key(first_choices_first);
-        let ready = harnesses.iter().filter(|h| is_installed(h)).count();
-        let detail =
-            format!("{ready} ready locally. Toggle availability, sign in, or pick your default.");
+        let (harnesses, provider_usage) = {
+            let s = self.state.read(cx);
+            (s.harnesses.clone(), s.provider_usage.clone())
+        };
+        let mono = cx.theme().mono_font_family.clone();
+        let (ready, needs_attention, not_installed, not_supported) =
+            visible_harnesses_grouped(&harnesses);
+        let default_id = self.default_harness_id(&harnesses);
+
         let title = v_flex()
             .flex_1()
             .min_w(px(220.0))
             .gap(px(2.0))
-            .child(headline(15.0, "Connect your local agents", palette))
-            .child(muted_text(px(12.0), detail, palette));
+            .child(headline(15.0, "Choose your default coding agent", palette))
+            .child(muted_text(
+                px(12.0),
+                "New chats use your default agent, model and thinking level.",
+                palette,
+            ));
         let custom = action_button(
             "onboard-custom-acp",
             "Custom agents…",
@@ -43,135 +54,285 @@ impl OnboardingView {
         );
         let refresh = action_button(
             "onboard-refresh",
-            "Refresh",
+            "Check for agents",
             IconName::RefreshCw,
             false,
             palette,
-            cx.listener(|this, _, _, cx| {
-                this.state.update(cx, |state, cx| {
-                    state.start_harness_refresh_with_toast("Checking harnesses…", cx);
-                });
-            }),
+            picks(&self.state, |s, _, cx| s.recheck_harnesses(cx)),
         );
-        let rows = harnesses.iter().map(|harness| {
-            let is_default = default_id.as_ref() == Some(&harness.id);
-            self.render_harness(harness, is_default, palette, cx)
+
+        let available_rows: Vec<AnyElement> = if ready.is_empty() {
+            vec![
+                note_row(
+                    "No ready local coding agents detected yet. You can install one or continue.",
+                    palette,
+                )
+                .into_any_element(),
+            ]
+        } else {
+            ready
+                .iter()
+                .map(|harness| {
+                    let is_default = default_id == Some(harness.id.as_str());
+                    self.render_harness(
+                        harness,
+                        is_default,
+                        provider_usage.as_ref(),
+                        palette,
+                        &mono,
+                        cx,
+                    )
+                })
+                .collect()
+        };
+
+        let attention_section = (!needs_attention.is_empty()).then(|| {
+            let heading = h_flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(tinted_icon(IconName::TriangleAlert, 14.5, palette.warning))
+                .child(section_heading("Needs attention", &palette))
+                .child(status_badge(
+                    needs_attention.len().to_string(),
+                    palette.warning.opacity(0.14),
+                    palette.warning,
+                ));
+            let rows = needs_attention.iter().map(|h| {
+                let is_def = default_id == Some(h.id.as_str());
+                self.render_harness(h, is_def, provider_usage.as_ref(), palette, &mono, cx)
+            });
+            rows_section(heading, None, rows, palette)
         });
-        let list = rows_card(rows, palette)
-            .id("onboard-harness-list")
-            .max_h(px(340.0))
-            .overflow_y_scrollbar();
+
+        let others: Vec<_> = not_installed.into_iter().chain(not_supported).collect();
+        let other_section = (!others.is_empty()).then(|| {
+            let expanded = self.other_agents_expanded;
+            let mut card = linear_card(palette).child(disclosure_bar(
+                "onboard-other-agents-toggle",
+                "Other detected agents",
+                Some(others.len()),
+                expanded,
+                palette,
+                cx.listener(|this, _, _, cx| {
+                    this.other_agents_expanded = !this.other_agents_expanded;
+                    cx.notify();
+                }),
+            ));
+            if expanded {
+                for h in others {
+                    card = card.child(divider(palette)).child(self.render_harness(
+                        h,
+                        false,
+                        provider_usage.as_ref(),
+                        palette,
+                        &mono,
+                        cx,
+                    ));
+                }
+            }
+            card
+        });
+
         v_flex()
-            .gap(px(14.0))
+            .gap(px(16.0))
             .child(split_row(title, buttons([custom, refresh])))
-            .child(list)
+            .child(rows_section(
+                "Available on this device",
+                None,
+                available_rows,
+                palette,
+            ))
+            .children(attention_section)
+            .children(other_section)
     }
 
     fn render_harness(
         &self,
         harness: &HarnessDefinition,
         is_default: bool,
+        provider_usage: Option<&sage_db::provider_usage::ProviderUsageSummary>,
         palette: SagePalette,
+        mono: &gpui::SharedString,
         cx: &Context<Self>,
-    ) -> Div {
-        let mono = &cx.theme().mono_font_family;
+    ) -> AnyElement {
         let readiness = classify_harness_readiness(harness);
         let supported = readiness != HarnessCardState::NotSupported;
         let enabled = self.ui_appearance.is_harness_enabled(&harness.id);
-        let calm = (palette.row_selected, palette.text_muted);
-        let problem = (palette.danger_surface, palette.danger);
-        let (badge, (bg, fg)) = match readiness {
-            HarnessCardState::NotSupported => ("Not supported yet", calm),
-            HarnessCardState::Detecting => ("Checking…", calm),
-            HarnessCardState::NeedsSignIn => {
-                ("Needs sign-in", (palette.row_selected, palette.warning))
-            }
-            HarnessCardState::Ready => ("Ready", (palette.diff_add_bg, palette.success)),
-            HarnessCardState::NotInstalled => ("Not installed", calm),
-            HarnessCardState::NeedsSetup if is_too_old(harness) => ("Update required", problem),
-            HarnessCardState::NeedsSetup => ("Needs setup", problem),
-        };
-        let place = harness.resolved_path.as_ref();
-        let place = place.or(harness.install_command.as_ref());
-        let subtitle = if supported {
-            let place = place.unwrap_or(&harness.description).clone();
-            muted_text(px(11.5), place, palette)
-                .font_family(mono.clone())
-                .truncate()
-        } else {
-            muted_text(px(11.5), card_status_summary(harness, readiness), palette)
-        };
-        let version = harness.version.as_ref().map(|version| {
-            muted_text(px(11.5), format!("v{version}"), palette).font_family(mono.clone())
+        let auth = classify_harness_auth(harness, readiness, provider_usage);
+        let signed_in = auth == HarnessAuthDisplay::SignedIn;
+        let show_default = is_default
+            && enabled
+            && matches!(
+                readiness,
+                HarnessCardState::Ready
+                    | HarnessCardState::Detecting
+                    | HarnessCardState::NeedsSignIn
+            );
+        let needs_attention = matches!(
+            readiness,
+            HarnessCardState::NeedsSetup | HarnessCardState::NeedsSignIn
+        );
+        let review_open =
+            needs_attention && self.review_path_harness_id.as_deref() == Some(harness.id.as_str());
+        let version = harness
+            .version
+            .as_ref()
+            .map(|v| muted_text(px(11.5), format!("v{v}"), palette).font_family(mono.clone()));
+        let status = harness_status_indicator(harness, readiness, signed_in, palette);
+
+        let inline_defaults = show_default.then(|| {
+            let models = if self.harness_models_for.as_deref() == Some(harness.id.as_str()) {
+                self.harness_models.as_slice()
+            } else {
+                &[]
+            };
+            let entity_m = cx.entity();
+            let entity_e = cx.entity();
+            render_inline_default_controls(
+                "ob",
+                models,
+                self.harness_models_loading,
+                self.configured_default_model_id.as_deref(),
+                self.configured_default_effort.as_deref(),
+                self.default_panel_bounds.clone(),
+                palette,
+                move |anchor, _, cx| {
+                    entity_m.update(cx, |this, cx| {
+                        this.open_menu = Some((OnboardingMenu::Model, anchor));
+                        cx.notify();
+                    });
+                },
+                move |anchor, _, cx| {
+                    entity_e.update(cx, |this, cx| {
+                        this.open_menu = Some((OnboardingMenu::Effort, anchor));
+                        cx.notify();
+                    });
+                },
+            )
         });
-        h_flex()
+
+        let review_panel = review_open.then(|| {
+            let explanation = build_attention_explanation(harness, readiness, None);
+            let hid = harness.id.clone();
+            render_needs_attention_panel(
+                "ob",
+                harness,
+                explanation,
+                harness.resolved_path.clone(),
+                self.state.clone(),
+                palette,
+                mono,
+                self.state.read(cx).active_host_id().is_local(),
+                cx.listener(move |this, _, window, cx| {
+                    this.choose_harness_binary(hid.clone(), window, cx);
+                }),
+                picks(&self.state, |s, _, cx| s.recheck_harnesses(cx)),
+            )
+        });
+
+        v_flex()
+            .relative()
             .w_full()
-            .flex_wrap()
-            .justify_between()
-            .gap_x_3()
-            .gap_y_2()
-            .px(px(14.0))
-            .py(px(11.0))
-            .when(is_default, |row| row.bg(palette.row_selected))
-            .when(!enabled, |row| row.opacity(0.62))
+            .min_w_0()
+            .when(!enabled && !review_open, |row| row.opacity(0.68))
+            .when(show_default, |row| {
+                row.bg(palette.accent_surface.opacity(0.28))
+                    .child(default_left_accent_bar(palette))
+            })
             .child(
-                h_flex()
-                    .gap(px(10.0))
-                    .flex_1()
-                    .min_w(px(220.0))
-                    .child(harness_icon(harness, 18.0, &palette))
+                card_row()
+                    .gap(px(8.0))
                     .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap(px(2.0))
+                        h_flex()
+                            .w_full()
+                            .flex_wrap()
+                            .justify_between()
+                            .items_center()
+                            .gap_x_3()
+                            .gap_y_2()
                             .child(
                                 h_flex()
-                                    .flex_wrap()
-                                    .gap(px(6.0))
-                                    .child(row_title(harness.name.clone(), palette))
-                                    .children(version)
-                                    .child(status_badge(badge, bg, fg).py(px(1.5))),
+                                    .gap(px(10.0))
+                                    .flex_1()
+                                    .min_w(px(200.0))
+                                    .items_center()
+                                    .child(harness_icon(harness, 18.0, &palette))
+                                    .child(
+                                        h_flex()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .flex_wrap()
+                                            .items_center()
+                                            .gap_x(px(8.0))
+                                            .gap_y(px(2.0))
+                                            .child(row_title(harness.name.clone(), palette))
+                                            .children(version)
+                                            .child(status),
+                                    ),
                             )
-                            .child(subtitle),
-                    ),
+                            .child(buttons(self.harness_buttons(
+                                harness,
+                                readiness,
+                                show_default,
+                                needs_attention,
+                                review_open,
+                                supported,
+                                palette,
+                                cx,
+                            ))),
+                    )
+                    .children(inline_defaults)
+                    .children(review_panel),
             )
-            .child(buttons(
-                self.harness_buttons(harness, readiness, is_default, palette, cx),
-            ))
+            .into_any_element()
     }
 
+    #[expect(clippy::too_many_arguments, reason = "UI row button parameters")]
     fn harness_buttons(
         &self,
         harness: &HarnessDefinition,
         readiness: HarnessCardState,
-        is_default: bool,
+        show_default: bool,
+        needs_attention: bool,
+        review_open: bool,
+        supported: bool,
         palette: SagePalette,
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
         let id = &harness.id;
         let enabled = self.ui_appearance.is_harness_enabled(id);
         let missing = readiness == HarnessCardState::NotInstalled;
-        let mut buttons = Vec::new();
-        if is_installed(harness) && enabled && is_default {
-            let badge = status_badge("Default", palette.accent_surface, palette.accent_text);
-            buttons.push(badge.into_any_element());
-        } else if is_installed(harness) && enabled {
+        let unavailable = matches!(
+            readiness,
+            HarnessCardState::NotInstalled | HarnessCardState::NeedsSetup
+        );
+        let mut btns = Vec::new();
+        if show_default {
+            btns.push(default_agent_pill(palette).into_any_element());
+        } else if sage_gpui_core::state::is_default_harness_eligible(
+            harness,
+            &self.ui_appearance.disabled_harnesses,
+        ) {
             let chosen = id.clone();
-            let choose = cx.listener(move |this, _, _, cx| {
-                this.state.update(cx, |state, cx| {
-                    let defaults = state.new_chat_defaults_for(&chosen);
-                    if let Err(err) = state.change_new_chat_defaults(defaults, cx) {
-                        state.push_toast(format!("Could not save default harness: {err}"), true);
-                    }
-                });
-            });
-            let button = subtle_action_button(format!("onboard-use-{id}"), "Use", palette, choose);
-            buttons.push(button.into_any_element());
+            btns.push(
+                subtle_action_button(
+                    format!("onboard-use-{id}"),
+                    "Make default",
+                    palette,
+                    cx.listener(move |this, _, _, cx| {
+                        let defaults = this.state.read(cx).new_chat_defaults_for(&chosen);
+                        this.save_defaults(defaults, cx);
+                        this.harness_models.clear();
+                        this.harness_models_for = None;
+                        this.refresh_default_models(cx);
+                    }),
+                )
+                .into_any_element(),
+            );
         }
-        if !missing && !is_too_old(harness) && harness.sign_in.is_some() {
-            let id = id.clone();
-            buttons.push(
+        if readiness == HarnessCardState::NeedsSignIn && harness.sign_in.is_some() {
+            let sign_id = id.clone();
+            btns.push(
                 action_button(
                     format!("onboard-signin-{id}"),
                     "Sign in",
@@ -181,15 +342,39 @@ impl OnboardingView {
                     cx.listener(move |this, _, _, cx| {
                         this.state.update(cx, |state, cx| {
                             state.complete_onboarding(cx);
-                            state.sign_in_to_harness(id.clone(), cx);
+                            state.sign_in_to_harness(sign_id.clone(), cx);
                         });
                     }),
                 )
                 .into_any_element(),
             );
         }
+        if needs_attention {
+            let rev_id = id.clone();
+            btns.push(
+                chevron_button(
+                    format!("onboard-review-path-{id}"),
+                    if review_open {
+                        "Hide details"
+                    } else {
+                        "Review path"
+                    },
+                    review_open,
+                    palette,
+                    cx.listener(move |this, _, _, cx| {
+                        if this.review_path_harness_id.as_deref() == Some(rev_id.as_str()) {
+                            this.review_path_harness_id = None;
+                        } else {
+                            this.review_path_harness_id = Some(rev_id.clone());
+                        }
+                        cx.notify();
+                    }),
+                )
+                .into_any_element(),
+            );
+        }
         if let Some(command) = harness.install_command.clone().filter(|_| missing) {
-            buttons.push(
+            btns.push(
                 action_button(
                     format!("onboard-copy-{id}"),
                     "Copy install",
@@ -203,62 +388,25 @@ impl OnboardingView {
                 .into_any_element(),
             );
         }
-        if missing {
-            buttons.push(
-                action_button(
-                    format!("onboard-locate-{id}"),
-                    "Locate…",
-                    IconName::FolderOpen,
-                    false,
-                    palette,
-                    cx.listener(|this, _, _, cx| this.leave_for(SettingsSection::Harnesses, cx)),
-                )
-                .into_any_element(),
+        if supported {
+            let toggle_id = id.clone();
+            let sw = switch_control(
+                format!("onboard-enable-{id}"),
+                format!("Use {}", harness.name),
+                !unavailable && enabled,
+                palette,
+                cx.listener(move |this, _, _, cx| {
+                    if !unavailable {
+                        this.set_enabled(&toggle_id, !enabled, cx);
+                    }
+                }),
             );
+            btns.push(if unavailable {
+                div().opacity(0.45).child(sw).into_any_element()
+            } else {
+                sw.into_any_element()
+            });
         }
-        if readiness != HarnessCardState::NotSupported {
-            let id = id.clone();
-            buttons.push(
-                switch_control(
-                    format!("onboard-enable-{id}"),
-                    format!("Use {}", harness.name),
-                    enabled,
-                    palette,
-                    cx.listener(move |this, _, _, cx| this.set_enabled(&id, !enabled, cx)),
-                )
-                .into_any_element(),
-            );
-        }
-        buttons
+        btns
     }
-
-    fn set_enabled(&mut self, harness_id: &str, enabled: bool, cx: &mut Context<Self>) {
-        let disabled = self.state.update(cx, |state, cx| {
-            state.set_harness_enabled(harness_id, enabled, cx)
-        });
-        if let Ok(disabled) = disabled {
-            self.ui_appearance.disabled_harnesses = disabled;
-            cx.notify();
-        }
-    }
-}
-
-fn is_installed(harness: &HarnessDefinition) -> bool {
-    harness.install_state == "available"
-}
-
-fn is_too_old(harness: &HarnessDefinition) -> bool {
-    harness.unavailable_reason == Some(HarnessUnavailableReason::VersionTooOld)
-}
-
-fn first_choices_first(harness: &HarnessDefinition) -> (bool, u8, usize) {
-    const FIRST: [&str; 5] = ["claude-code", "codex", "antigravity", "pi", "opencode"];
-    let rank = FIRST.iter().position(|id| *id == harness.id);
-    let readiness = match harness.install_state.as_str() {
-        "available" => 0,
-        "detecting" => 1,
-        "unavailable" => 2,
-        _ => 3,
-    };
-    (rank.is_none(), readiness, rank.unwrap_or(FIRST.len()))
 }

@@ -62,7 +62,9 @@ impl Render for ReviewPopover {
         let mark = harness_mark(&mark, 14.0, &palette);
         let (other_mode, other_icon, other_label) = match mode {
             EditorChatPopoverMode::Closed => return div().into_any_element(),
-            EditorChatPopoverMode::Pill => return render_pill(&self.state, mark, title, palette),
+            EditorChatPopoverMode::Pill => {
+                return render_pill(&self.state, mark, title, palette, cx);
+            }
             EditorChatPopoverMode::Docked => (
                 EditorChatPopoverMode::Floating,
                 IconName::WindowRestore,
@@ -97,10 +99,15 @@ impl Render for ReviewPopover {
                     .font_medium(),
             )
             .child(
-                ghost_icon_button("rev-pop-open", AssetIcon::ArrowUpRight, "Open in Agent")
-                    .on_click(move |_, _, cx| {
-                        state.update(cx, |state, cx| state.open_editor_chat_in_agent(cx));
-                    }),
+                ghost_icon_button(
+                    "rev-pop-open",
+                    AssetIcon::ArrowUpRight,
+                    super::review_parts::BACK_TO_AGENT_LABEL,
+                )
+                .debug_selector(|| "rev-pop-open".to_owned())
+                .on_click(move |_, _, cx| {
+                    state.update(cx, |state, cx| state.open_editor_chat_in_agent(cx));
+                }),
             )
             .child(mode_button(
                 "rev-pop-swap",
@@ -122,13 +129,18 @@ impl Render for ReviewPopover {
             ));
         let card = v_flex()
             .debug_selector(|| "editor-chat".to_owned())
+            .relative()
             .occlude()
             .overflow_hidden()
             .border_1()
             .child(header)
             .when_some(self.chat.as_ref(), |card, slot| {
                 card.child(div().flex_1().min_h_0().child((slot.render)(window, cx)))
-            });
+            })
+            .children(sage_gpui_core::walkthrough::track_walkthrough_anchor(
+                sage_gpui_core::walkthrough::WalkthroughAnchor::EditorReviewCompanion,
+                cx,
+            ));
         if mode == EditorChatPopoverMode::Docked {
             card.size_full()
                 .rounded(px(8.0))

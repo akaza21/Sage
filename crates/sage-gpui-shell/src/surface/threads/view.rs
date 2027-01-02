@@ -7,12 +7,12 @@ use gpui::{
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 
+use super::super::FRAME_PAD_PX;
 use super::super::page::threads_error;
 use super::super::page_keyboard::keep_keyboard;
 use super::super::peek::width_beside_page;
 use super::super::row_details::RowDetails;
 use super::super::row_list::ListPage as _;
-use super::super::{FRAME_PAD_PX, rail_width};
 use super::ThreadsPage;
 use super::filter::ProjectFilter;
 use super::layout::Layout;
@@ -28,8 +28,13 @@ use sage_gpui_core::ui::{action_button, words};
 
 impl ThreadsPage {
     fn page_width(&self, window: &Window, cx: &Context<Self>) -> f32 {
-        let labels = self.state.read(cx).surface_prefs.show_labels;
-        f32::from(window.viewport_size().width) - rail_width(labels)
+        let state = self.state.read(cx);
+        let splitter = if state.surface_prefs.show_labels {
+            8.0
+        } else {
+            0.0
+        };
+        f32::from(window.viewport_size().width) - state.surface_rail_width() - splitter
     }
 
     pub(super) fn render_item(

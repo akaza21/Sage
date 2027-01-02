@@ -120,6 +120,7 @@ pub enum WorkbenchWindowMode {
     Editor,
 }
 
+pub const SURFACE_SIDEBAR_BOUNDS: (u16, u16, u16) = (180, 240, 360);
 pub const EDITOR_TOOL_RAIL_BOUNDS: (u16, u16, u16) = (200, 300, 420);
 pub const AGENT_SIDEBAR_BOUNDS: (u16, u16, u16) = (256, 256, 456);
 pub const AGENT_PANE_BOUNDS: (u16, u16, u16) = (280, 280, 1200);
@@ -139,6 +140,8 @@ fn clamp_size(value: f64, (min, default, max): (u16, u16, u16)) -> f64 {
 pub struct WorkbenchLayout {
     pub editor_tool_rail_width: f64,
     pub window_mode: WorkbenchWindowMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface_sidebar_width: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_sidebar_width: Option<f64>,
     #[serde(default)]
@@ -161,6 +164,7 @@ impl WorkbenchLayout {
                 self.editor_tool_rail_width,
                 EDITOR_TOOL_RAIL_BOUNDS,
             ),
+            surface_sidebar_width: clamped(self.surface_sidebar_width, SURFACE_SIDEBAR_BOUNDS),
             agent_sidebar_width: clamped(self.agent_sidebar_width, AGENT_SIDEBAR_BOUNDS),
             agent_pane_maximized: self.agent_pane_open && self.agent_pane_maximized,
             agent_pane_width: clamped(self.agent_pane_width, AGENT_PANE_BOUNDS),

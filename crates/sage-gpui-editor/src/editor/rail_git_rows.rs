@@ -171,11 +171,39 @@ impl ChangeRows<'_> {
             ChangeGroup::Changes => Some(GitDiffScope::Unstaged),
         };
         let resource = change.resource.clone();
-        let agent = self.git.agent_marks.of(&change.resource);
-        let label = match agent {
-            Some((_, words)) => format!("{path}. {words}"),
+        let edit_mark = self.git.agent_marks.of(&change.resource);
+        let label = match edit_mark.and_then(|m| m.attribution.tooltip_label()) {
+            Some(words) => format!("{path}. {words}"),
             None => path.clone(),
         };
+        let attribution_el = edit_mark.map(|edit_mark| {
+            if let Some(mixed_label) = edit_mark.attribution.badge_label() {
+                h_flex()
+                    .flex_shrink_0()
+                    .debug_selector(|| "scm-mixed-edit-mark".to_owned())
+                    .h(px(16.0))
+                    .px(px(5.0))
+                    .gap(px(3.0))
+                    .rounded(px(4.0))
+                    .bg(p.fill_soft)
+                    .border_1()
+                    .border_color(p.hairline)
+                    .child(harness_mark(&edit_mark.mark, 10.5, &p))
+                    .child(
+                        div()
+                            .text_size(ui_px(10.0))
+                            .text_color(p.text_secondary)
+                            .child(mixed_label),
+                    )
+                    .into_any_element()
+            } else {
+                div()
+                    .flex_shrink_0()
+                    .debug_selector(|| "scm-agent-mark".to_owned())
+                    .child(harness_mark(&edit_mark.mark, 12.0, &p))
+                    .into_any_element()
+            }
+        });
         let row = self
             .row_shell(&id, depth, selected, cx)
             .aria_label(label.clone())
@@ -213,12 +241,7 @@ impl ChangeRows<'_> {
                     .text_color(p.text_muted)
                     .when(!in_tree, |place| place.child(dir.to_owned())),
             )
-            .children(agent.map(|(mark, _)| {
-                div()
-                    .flex_shrink_0()
-                    .debug_selector(|| "scm-agent-mark".to_owned())
-                    .child(harness_mark(mark, 12.0, &p))
-            }))
+            .children(attribution_el)
             .child(status_letter(letter, color));
         self.with_actions(row, &id, &[change], Some(&change.resource), selected, cx)
     }

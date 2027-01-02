@@ -1,8 +1,8 @@
 //! Configured Remote Hosts cards list (`M2b`).
 
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, SharedString, StatefulInteractiveElement as _,
-    Styled, div, prelude::FluentBuilder, px,
+    AnyElement, Context, IntoElement, ParentElement, StatefulInteractiveElement as _, Styled, div,
+    prelude::FluentBuilder, px,
 };
 use gpui_component::{ActiveTheme as _, IconName, StyledExt as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -56,18 +56,12 @@ pub(super) fn render_configured_hosts(
         .min_w_0()
         .gap(px(8.0))
         .child(ui::subsection_header_with_right(
-            "Hosts",
-            Some(SharedString::from(format!("{} saved", hosts.len()))),
-            ui::action_button(
-                "remote-hosts-add-btn",
-                "Add Host",
-                IconName::Plus,
-                false,
-                p,
-                cx.listener(|this, _, window, cx| {
-                    this.remote_hosts.open_add_form(window, cx);
-                    this.show_remote_form(cx);
-                }),
+            "Saved hosts",
+            None,
+            ui::status_badge(
+                format!("{} saved", hosts.len()),
+                p.row_selected,
+                p.text_secondary,
             ),
             p,
         ))

@@ -4,13 +4,14 @@ mod persist;
 
 use gpui::Context;
 use sage_domain::chat::{
-    AGENT_OVERVIEW_BOUNDS, AGENT_PANE_BOUNDS, AGENT_SIDEBAR_BOUNDS, EDITOR_PANEL_BOUNDS,
-    EDITOR_TOOL_RAIL_BOUNDS, MAX_SPLIT_PERCENT, MIN_SPLIT_PERCENT, WorkbenchLayout,
-    WorkbenchWindowMode,
+    AGENT_PANE_BOUNDS, AGENT_SIDEBAR_BOUNDS, EDITOR_TOOL_RAIL_BOUNDS, MAX_SPLIT_PERCENT,
+    MIN_SPLIT_PERCENT, SURFACE_SIDEBAR_BOUNDS, WorkbenchWindowMode,
 };
 
+pub(super) use self::persist::InitialLayout;
 use super::{ActiveOverlay, WorkbenchState};
 
+pub const SURFACE_RAIL_COLLAPSED_PX: f32 = 56.0;
 pub const AGENT_RIGHT_PANE_MIN_PX: f32 = AGENT_PANE_BOUNDS.0 as f32;
 const AGENT_RIGHT_PANE_MAX_PX: f32 = AGENT_PANE_BOUNDS.2 as f32;
 const AGENT_RIGHT_PANE_DEFAULT_CAP_PX: f32 = 1046.0;
@@ -114,17 +115,6 @@ pub fn resolve_agent_layout(
     }
 }
 
-pub(super) struct InitialLayout {
-    pub window_mode: WorkbenchWindowMode,
-    pub agent_sidebar_width: f32,
-    pub editor_tool_rail_width: f32,
-    pub editor_panel_height: f32,
-    pub right_pane_open: bool,
-    pub right_pane_expanded: bool,
-    pub agent_right_pane_width: Option<f32>,
-    pub agent_overview_percent: f32,
-}
-
 impl Drop for WorkbenchState {
     fn drop(&mut self) {
         persist::flush_for(&self.runtime.browser_profile_dir());
@@ -132,35 +122,6 @@ impl Drop for WorkbenchState {
 }
 
 impl WorkbenchState {
-    pub(super) fn load_initial_layout(runtime: &crate::runtime::BackendRuntime) -> InitialLayout {
-        persist::flush_for(&runtime.browser_profile_dir());
-        let saved = runtime.settings().workbench_layout().ok().flatten();
-        let layout = saved.unwrap_or(WorkbenchLayout {
-            editor_tool_rail_width: EDITOR_TOOL_RAIL_BOUNDS.1.into(),
-            window_mode: WorkbenchWindowMode::Surface,
-            agent_sidebar_width: None,
-            agent_pane_open: false,
-            agent_pane_maximized: false,
-            agent_pane_width: None,
-            agent_overview_percent: None,
-            editor_panel_height: None,
-        });
-        let layout = layout.normalized();
-        let size = |size: Option<f64>, (_, default, _): (u16, u16, u16)| {
-            size.map_or(f32::from(default), |size| size as f32)
-        };
-        InitialLayout {
-            window_mode: layout.window_mode,
-            agent_sidebar_width: size(layout.agent_sidebar_width, AGENT_SIDEBAR_BOUNDS),
-            editor_tool_rail_width: layout.editor_tool_rail_width as f32,
-            editor_panel_height: size(layout.editor_panel_height, EDITOR_PANEL_BOUNDS),
-            right_pane_open: layout.agent_pane_open,
-            right_pane_expanded: layout.agent_pane_maximized,
-            agent_right_pane_width: layout.agent_pane_width.map(|width| width as f32),
-            agent_overview_percent: size(layout.agent_overview_percent, AGENT_OVERVIEW_BOUNDS),
-        }
-    }
-
     /// Direct level switch (TitleBar toggle, Ctrl+1/2/3, Ctrl+Shift+E): clears any `editor_origin`
     /// so entering Editor directly never displays a stale Back-to-chat control (`F1`).
     pub fn set_window_mode(&mut self, mode: WorkbenchWindowMode, cx: &mut Context<Self>) {
@@ -178,6 +139,13 @@ impl WorkbenchState {
         }
         self.ensure_nav_history_seeded();
         self.window_mode = mode;
+        if mode != WorkbenchWindowMode::Surface {
+            self.settings_origin = None;
+            self.clear_new_thread_return_origin();
+            if self.surface_page == super::SurfacePage::Settings {
+                self.surface_page = super::SurfacePage::Now;
+            }
+        }
         self.overlay
             .take_if(|overlay| *overlay == ActiveOverlay::CustomizeLayout);
         self.sync_chats_with_level();
@@ -193,6 +161,22 @@ impl WorkbenchState {
                 .refresh_repo_state_if_changed(self.active_host_id(), &pid);
         }
         cx.notify();
+    }
+
+    pub fn set_surface_sidebar_width(&mut self, width: f32, cx: &mut Context<Self>) {
+        let clamped = clamp_bounds(width, SURFACE_SIDEBAR_BOUNDS);
+        if (self.surface_sidebar_width - clamped).abs() >= 0.5 {
+            self.surface_sidebar_width = clamped;
+            cx.notify();
+        }
+    }
+
+    pub fn surface_rail_width(&self) -> f32 {
+        if self.surface_prefs.show_labels {
+            self.surface_sidebar_width
+        } else {
+            SURFACE_RAIL_COLLAPSED_PX
+        }
     }
 
     pub fn set_agent_sidebar_width(&mut self, width: f32, cx: &mut Context<Self>) {
@@ -388,24 +372,6 @@ impl WorkbenchState {
                 cx.notify();
             }
         }
-    }
-
-    pub fn persist_layout(&self) {
-        let layout = WorkbenchLayout {
-            editor_tool_rail_width: f64::from(self.editor_tool_rail_width),
-            window_mode: self.window_mode,
-            agent_sidebar_width: Some(f64::from(self.agent_sidebar_width)),
-            agent_pane_open: self.right_pane_open,
-            agent_pane_maximized: self.right_pane_covers_chat(),
-            agent_pane_width: self.agent_right_pane_width.map(f64::from),
-            agent_overview_percent: Some(f64::from(self.agent_overview_percent)),
-            editor_panel_height: Some(f64::from(self.editor_panel_height)),
-        };
-        persist::enqueue_layout(self.runtime.clone(), layout);
-    }
-
-    pub fn flush_layout_persistence(&self) {
-        persist::flush_for(&self.runtime.browser_profile_dir());
     }
 
     pub fn persist_split_percent(&self) {

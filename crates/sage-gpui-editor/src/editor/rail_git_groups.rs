@@ -276,10 +276,16 @@ impl EditorRail {
         if !git_rail_visible {
             return;
         }
+        let editor_edited = self
+            .git
+            .agent_marks
+            .observe_editor_edits(self.state.read(cx));
         self.sync_git_rail_sections_for(project_id, cx);
-        if entered || repo_changed {
+        if entered || repo_changed || editor_edited {
             self.git.agent_marks.load(&self.state, cx);
-            self.follow_merges(cx);
+            if entered || repo_changed {
+                self.follow_merges(cx);
+            }
         }
     }
 

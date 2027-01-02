@@ -120,22 +120,10 @@ fn a_review_stays_on_its_answer_or_follows_the_newest(cx: &mut TestAppContext) {
         let both = || answer(2, Completed, &[&lib, &second_lib]);
         show(s, vec![both(), first()], cx);
         let pinned = Some("turn-1".into());
-        s.open_diff_in_right_pane_for_chat(Some(chat.clone()), pinned.clone(), old.clone(), cx);
-        assert_eq!(s.active_right_pane_pinned_turn(), Some("turn-1"));
-        let newest = Some("turn-2".into());
-        s.open_diff_in_right_pane_for_chat(Some(chat.clone()), newest, lib.clone(), cx);
-        assert_eq!(s.active_right_pane_pinned_turn(), None);
         s.enter_editor_review_for_file_in_chat(Some(chat.clone()), pinned, old.clone(), cx);
         show(s, vec![answer(3, Running, &[]), both(), first()], cx);
         show(s, vec![answer(3, Completed, &[&new]), both(), first()], cx);
         assert_eq!(reviewed(s), ("turn-1".into(), true));
-        let beside: Vec<_> = s
-            .right_pane_this_turn()
-            .1
-            .iter()
-            .map(|it| it.resource.clone())
-            .collect();
-        assert_eq!(beside, std::slice::from_ref(&new));
 
         s.enter_editor_review_for_file_in_chat(Some(chat.clone()), None, new.clone(), cx);
         let agent = &mut s.harnesses[0];
