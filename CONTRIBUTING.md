@@ -76,13 +76,16 @@ The Cargo target directory is your choice and is never tracked: set
 
 ### Faster local builds and tests
 
-Integration contract suites under `apps/sage-gpui/tests/contracts/` and
+Integration contract suites under `apps/sage-gpui/tests/contracts/`,
+`crates/sage-gpui-{core,diagrams,chat,shell}/tests/contracts/`,
+`crates/sage-git/tests/contracts/`, and
 `crates/sage-workbench-store/tests/contracts/` compile into a single test
 binary per crate (`--test contracts`), avoiding dozens of separate link steps.
 Run a single suite by module filter:
 
 ```sh
 cargo test -p sage-gpui --test contracts <suite>::
+cargo test -p sage-gpui-shell --test contracts <suite>::
 cargo test -p sage-workbench-store --test contracts <suite>::
 ```
 

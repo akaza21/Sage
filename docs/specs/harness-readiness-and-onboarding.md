@@ -7,19 +7,19 @@ High-level specification for fixing slow or error-prone harness switching, addin
 Measurements from `ASUS-A15` and code inspection traced every reported symptom to a specific root cause.
 
 1. **Cold startup probes run repeatedly and never pre-warm models.**
-   `BackendRuntime::open_in` in `apps/sage-gpui/src/runtime/mod.rs` initializes `DisplayVersionCache::default()` instead of `DisplayVersionCache::open_persisted(...)`. Every launch re-runs `--version` across installed CLIs with a 2-worker cap, emitting a `HarnessesUpdated` event on every single probe. Each event clears `WorkbenchState.harness_models_cache` and fetches models only for the single active harness. Switching to another harness starts a cold probe on click.
+   `BackendRuntime::open_in` in `crates/sage-gpui-core/src/runtime/mod.rs` initializes `DisplayVersionCache::default()` instead of `DisplayVersionCache::open_persisted(...)`. Every launch re-runs `--version` across installed CLIs with a 2-worker cap, emitting a `HarnessesUpdated` event on every single probe. Each event clears `WorkbenchState.harness_models_cache` and fetches models only for the single active harness. Switching to another harness starts a cold probe on click.
 2. **Binary presence is conflated with readiness to chat.**
    `HarnessCatalog` marks a harness `available` as soon as its binary and version pass. On `ASUS-A15`, `agy.exe` (`v1.5.30`) is present, so Sage marks Antigravity `available`. Running `agy models` fails in 676 ms with `Error: Please sign in to view available models`. Sage does not surface sign-in state before you send a prompt or switch harnesses, and `antigravity_probe` caches the failure for 10 seconds even when you click Refresh. Also `KNOWN_HARNESS_SPECS` lists `agy acp --login`, while `agy 1.5.30` uses `agy login`.
 3. **Uninstalled harnesses show a sign-in prompt instead of an install/setup action.**
-   `render_model_popover` in `apps/sage-gpui/src/agent/composer/model_menu.rs` does not check `install_state` when `models` is empty. On `ASUS-A15`, `claude` is missing from `PATH` (only broken temp npm shims exist), so `claude-code` is `not_installed`. Clicking the dimmed Claude tab still shows `Run 'claude auth login'. Complete sign-in in the terminal.` instead of telling you Claude Code is not installed and offering its install command or binary picker.
+   `render_model_popover` in `crates/sage-gpui-chat/src/agent/composer/model_menu.rs` does not check `install_state` when `models` is empty. On `ASUS-A15`, `claude` is missing from `PATH` (only broken temp npm shims exist), so `claude-code` is `not_installed`. Clicking the dimmed Claude tab still shows `Run 'claude auth login'. Complete sign-in in the terminal.` instead of telling you Claude Code is not installed and offering its install command or binary picker.
 4. **Refresh races against discovery and keeps stale negative caches.**
    Clicking Refresh in the composer model menu starts background discovery and immediately requests models in parallel without invalidating cached probe failures or waiting for discovery to finish.
 5. **Sidebar rows render a robot fallback instead of the active harness mark.**
-   `resolve_chat_brand` in `apps/sage-gpui/src/agent/chat_brand.rs` returns `None` whenever a chat has no persisted session (`last_binding_id` is empty, which is true for every new chat). `harness_brand_icon(None, ...)` renders `harnesses/generic.svg`, which is the robot icon. Switching harness or model in the composer does not update the active row's brand icon.
+   `resolve_chat_brand` in `crates/sage-gpui-core/src/agent_shared/chat_brand.rs` returns `None` whenever a chat has no persisted session (`last_binding_id` is empty, which is true for every new chat). `harness_brand_icon(None, ...)` renders `harnesses/generic.svg`, which is the robot icon. Switching harness or model in the composer does not update the active row's brand icon.
 6. **Settings opens on Appearance instead of Harnesses, and mixes Agent and Editor sections in one flat list.**
    Clicking **Manage harnesses...** calls `open_settings(cx)`, which always lands on **Appearance**. The flat 10-item rail places **Editor** above **Harnesses**, even when you open Settings from Agent mode.
 7. **Workspace folder search renders a cramped double-bordered pill.**
-   `render_project_popover` in `apps/sage-gpui/src/agent/composer/project_menu.rs` wraps `Input::new(filter_input).xsmall()` with default component appearance and focus ring instead of a borderless larger search field.
+   `render_project_popover` in `crates/sage-gpui-chat/src/agent/composer/project_menu.rs` wraps `Input::new(filter_input).xsmall()` with default component appearance and focus ring instead of a borderless larger search field.
 
 ---
 
@@ -101,7 +101,7 @@ When Sage launches on a fresh profile (`onboarding_completed == false` in `setti
 
 ### 6. Workspace folder picker search polish
 
-In `apps/sage-gpui/src/agent/composer/project_menu.rs`:
+In `crates/sage-gpui-chat/src/agent/composer/project_menu.rs`:
 - Remove the cramped grey rounded box and focus ring around `Search projects...`.
 - Render a clean, full-width borderless search row (`34 px` tall, `13 px` text, leading search icon, subtle bottom hairline separator).
 - Filter across **all** configured projects in `WorkbenchState.projects` by both project name and workspace path.

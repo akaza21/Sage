@@ -10,7 +10,7 @@
 
 ---
 
-## 1. Exact Design Tokens (`apps/sage-gpui/src/theme.rs`)
+## 1. Exact Design Tokens (`crates/sage-gpui-core/src/theme.rs`)
 
 Extracted verbatim from `sage-ui-refresh/4-building-blocks/*.dc.html` (Dark) and `origin/main:src/styles/global.css` (Light):
 
@@ -42,7 +42,7 @@ Extracted verbatim from `sage-ui-refresh/4-building-blocks/*.dc.html` (Dark) and
 | `brand_antigravity` | `#A78BFA` | `#6441C4` | Antigravity icon & quota ring |
 | `brand_pi` | `#B5B4AC` | `#256D34` | Pi harness icon |
 
-### Shared Parts (`apps/sage-gpui/src/ui/`)
+### Shared Parts (`crates/sage-gpui-core/src/ui/`)
 
 | Part | Use |
 | --- | --- |
@@ -198,6 +198,6 @@ Keyboard: `Tab` in the message box goes on to its buttons (attach, model, access
 
 | Wave | Scope | Key Modules |
 |---|---|---|
-| **Wave 1 — `sage-ui-refresh` Core & Daily Driver** | Exact `#161615`/`#1B1B1A`/`#232321`/`#262624`/`#EEEDE6`/`#4C9DF3` theme + `10px`-rounded `8px`-gutter inset cards; 3 Harness Quota Rings + `Done`/`Reopen` + Inline Rename + Undo Toast + `Ctrl+K` Search; `ChatPane` `24px` pill composer + `+`/`/`/`@`/`Model`/`Context donut`/`Access under-box` + `Overview` dialog + `Ctrl+F` Find + Queued drawer + Approval card + live `ProjectionDeltaV1` streaming + live multi-turn harness verification; `RightPane` `Changes`/`File`/`New tab` + Scope/View options + Inline Diff Comments + Expanded Split Diff & floating Ask pill; Editor Mode (`sage-editor` atomic save, Git Gutter, floating Find & Replace, Tree-sitter Outline, fs-watcher) + Direct-VT GPU Terminal | `apps/sage-gpui/src/{theme,state,runtime,shell,agent,editor,terminal}/*` |
-| **Wave 2 — Rich Surfaces & Lazy CEF Browser** | Native `merman` (`default-features = false`) + `resvg` Mermaid diagrams; native GPU Image tab; Lazy Opt-In CEF OSR Sidecar (`crates/sage-browser` `CdpTransport`) powering `R08–R11` Browser preview, Annotate/DOM Inspect, Device toolbar, Find in page, Pinned Apps & sandboxed HTML Artifacts (`0 MB` idle) | `apps/sage-gpui/src/browser/*`, `crates/sage-browser` |
+| **Wave 1 — `sage-ui-refresh` Core & Daily Driver** | Exact `#161615`/`#1B1B1A`/`#232321`/`#262624`/`#EEEDE6`/`#4C9DF3` theme + `10px`-rounded `8px`-gutter inset cards; 3 Harness Quota Rings + `Done`/`Reopen` + Inline Rename + Undo Toast + `Ctrl+K` Search; `ChatPane` `24px` pill composer + `+`/`/`/`@`/`Model`/`Context donut`/`Access under-box` + `Overview` dialog + `Ctrl+F` Find + Queued drawer + Approval card + live `ProjectionDeltaV1` streaming + live multi-turn harness verification; `RightPane` `Changes`/`File`/`New tab` + Scope/View options + Inline Diff Comments + Expanded Split Diff & floating Ask pill; Editor Mode (`sage-editor` atomic save, Git Gutter, floating Find & Replace, Tree-sitter Outline, fs-watcher) + Direct-VT GPU Terminal | `crates/sage-gpui-{core,titlebar,chat,editor,shell}/src/*` |
+| **Wave 2 — Rich Surfaces & Lazy CEF Browser** | Native `merman` (`default-features = false`) + `resvg` Mermaid diagrams; native GPU Image tab; Lazy Opt-In CEF OSR Sidecar (`crates/sage-browser` `CdpTransport`) powering `R08–R11` Browser preview, Annotate/DOM Inspect, Device toolbar, Find in page, Pinned Apps & sandboxed HTML Artifacts (`0 MB` idle) | `crates/sage-gpui-core/src/browser/*`, `crates/sage-gpui-diagrams/src/*`, `crates/sage-browser` |
 | **Wave 3 — Pure-Rust CI, Polish & Merge** | Update `.github/workflows/*.yml` & `scripts/gate.mjs` for pure-Rust GPUI, full `cargo fmt --all --check` & `cargo clippy --workspace`, contract test ratio check (`<= 35%`), live verification screenshots across all modes/themes/widths, final Opus 5.5 High review | `.github/workflows/*`, `scripts/*` |

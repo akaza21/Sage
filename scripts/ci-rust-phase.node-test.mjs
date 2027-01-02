@@ -103,6 +103,7 @@ test("Rust CI runs pure-Rust GPUI fmt, clippy, test, and release jobs", async ()
     folded: false,
     expression: "inputs.check_release",
   });
+  assert.match(releaseBlock, /RUSTFLAGS: -D warnings/);
   assert.match(releaseBlock, /run: cargo check --release -p sage-gpui/);
 });
 
