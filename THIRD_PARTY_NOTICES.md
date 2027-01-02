@@ -68,7 +68,7 @@ Each entry names the source, its license, and the files that contain it.
 
 ## Offline HTML artifact runtime
 
-Embedded into `apps/sage-gpui/src/mermaid/viewers/preact-htm.min.js` (~16.6 KiB
+Embedded into `crates/sage-gpui-diagrams/src/mermaid/viewers/preact-htm.min.js` (~16.6 KiB
 vendored + glue tail) and served solely on the loopback sandbox origin under
 `/_sage/lib/preact-htm.min.js` with zero external network access.
 
