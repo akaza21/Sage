@@ -74,7 +74,7 @@ pub fn ensure_save_extension(path: PathBuf, default_ext: &str) -> PathBuf {
 }
 
 #[cfg(windows)]
-pub(crate) fn extract_win32_hwnd(window: &Window) -> Option<isize> {
+pub fn extract_win32_hwnd(window: &Window) -> Option<isize> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     match HasWindowHandle::window_handle(window).ok()?.as_raw() {
         RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
