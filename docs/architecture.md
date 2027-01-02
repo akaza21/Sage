@@ -39,7 +39,7 @@ The title bar owns a three-level **Surface / Agent / Editor** window switch. The
 
 ```text
 apps/
-  sage-gpui/              The app: window, Surface, Agent, Editor, Settings, and the runtime that calls the crates
+  sage-gpui/              Desktop binary entrypoint (`main.rs`, `build.rs`, `gpui-platform`, wires `sage-gpui-titlebar` into `WorkbenchView`)
   sage-host/              Headless remote host daemon (`--daemon`, `--stdio-proxy`, `--pair`) serving the host protocol over SSH stdio or loopback Tailscale Serve WS
 crates/
   sage-core/              Shared foundation types, errors, limits, path/time helpers
@@ -73,6 +73,12 @@ crates/
   sage-acp-runtime/       ACP session runtime: pumps, journal, process driver, runtime host, turn workspace
   sage-acp-service/       ACP service, harness registry, IPC DTOs, chat queue, attached context
   sage-browser/           In-app browser state: downloads, history, passwords, permissions, devtools
+  sage-gpui-core/         Shared GPUI foundation: theme & UI assets, runtime/state, shared UI/diff/actions/slots, browser, terminal, updater
+  sage-gpui-diagrams/     Mermaid/SVG/HTML/CSV/media diagram renderers and native GPUI Widgets v2
+  sage-gpui-editor/       Editor mode views: Explorer/Search/Git/PR rails, File/Diff/Image tabs, LSP bridge, ReviewPopover
+  sage-gpui-titlebar/     Isolated custom TitleBar leaf (`titlebar.rs`), wired solely by `apps/sage-gpui`
+  sage-gpui-chat/         Agent mode: thread sidebar, split Chat panes, composer, right pane, Overview, requests, Markdown
+  sage-gpui-shell/        `WorkbenchView` (with injectable `TitlebarRenderer`), Surface pages, Settings, overlays, notch/Quick Open
   sage-test-support/      Test-only helpers (dev-dependencies only)
 scripts/                  Local validation gates, policy checks, bundle/performance budgets
 docs/                     Architecture notes, render contracts, engineering specs, budgets
@@ -161,11 +167,12 @@ Sage's Rust workspace is a one-way layered graph of the library crates under `cr
 ```text
 Layer 0 (Foundations):      sage-core, sage-process
 Layer 1 (Protocol & Infra): sage-acp-protocol, sage-db, sage-domain,
-                            sage-workspace, sage-workspace-notify,
-                            sage-git, sage-images, sage-voice, sage-project,
-                            sage-resource-monitor
+                            sage-host-protocol, sage-workspace,
+                            sage-workspace-notify, sage-git, sage-images,
+                            sage-voice, sage-project, sage-resource-monitor
 Layer 2 (Engine Core):      sage-acp-core (adapter contract, host intents, leaf helpers)
                             sage-editor (documents, filesystem saves, replacement)
+                            sage-lsp (language servers, linters, diagnostics)
                             sage-terminal (PTY lifecycle, ConPTY/Unix backends, bounded output)
 Layer 3 (Store & Bindings): sage-acp-store, sage-workbench-store,
                             sage-binding-claude, sage-binding-pi,
@@ -173,15 +180,20 @@ Layer 3 (Store & Bindings): sage-acp-store, sage-workbench-store,
 Layer 4 (Session Runtime & UI Model): sage-acp-runtime (pumps, journal, process driver, runtime host),
                             sage-ui-model (pure-Rust UI view models)
                             sage-repo-state (shared Git + pull-request state; the only gh launcher)
-Layer 5 (Service & Domain): sage-acp-service, sage-browser, sage-harness-catalog
-Layer 6 (App):              sage-gpui
+Layer 5 (Service & Domain): sage-acp-service, sage-browser, sage-harness-catalog,
+                            sage-host-runtime, sage-remote-transport
+Layer 6 (Host & UI Core):   sage-host (remote daemon), sage-gpui-core (shared GPUI foundation)
+Layer 7 (UI Leaves):        sage-gpui-diagrams, sage-gpui-editor, sage-gpui-titlebar
+Layer 8 (Chat UI):          sage-gpui-chat (depends on core + diagrams; independent of editor & titlebar)
+Layer 9 (Workbench Shell):  sage-gpui-shell (`WorkbenchView`, Surface, Settings; no titlebar dep)
+Layer 10 (Desktop App):     sage-gpui (`main.rs`, `gpui-platform`, wires `sage-gpui-titlebar`)
 Dev / Feature-Gated:        sage-test-support ([dev-dependencies] / optional test-support),
 ```
 
 ### Rust Layering Invariants
 
 1. **No web stack:** `deny.toml` bans `tauri`, `wry`, and `tao`, and `scripts/cargo-layering-policy.mjs` rejects them in every workspace member, also as an indirect dependency. Crates below the app depend on narrow traits (event sink, settings reader, project root authority) instead of the app's state.
-2. **One-way crate graph, binding isolation, and no new module cycles:** `scripts/cargo-layering-policy.mjs` encodes the layer table above (`CRATE_LAYERS`) and rejects every normal dependency from a lower layer to a higher one, plus a workspace member missing from the table, so a new crate must declare its layer. On top of the layer order it rejects these same-layer and downward edges: `sage-gpui` or `sage-harness-catalog` on any `sage-binding-*` (binding internals route through `sage-acp-service` and `sage-acp-core`), a binding on a sibling binding or on either store, either store (`sage-acp-store`, `sage-workbench-store`) on a binding, `sage-acp-store` on `sage-workbench-store`, `sage-acp-runtime` on a binding, `sage-ui-model` on any binding or `sage-acp-runtime`, and `sage-browser` on any binding, `sage-acp-runtime`, `sage-acp-store`, or `sage-acp-service` (`sage-acp-service` depends on `sage-browser`). The dev crate `sage-test-support` sits outside the stack: it takes no workspace crate and is an optional normal dependency only of `sage-git` and `sage-binding-codex`'s optional `test-support` features. Module-level two-way cycles are ratcheted per crate across every workspace library target (`scripts/rust-module-cycles.mjs`), unioned over the `x86_64-unknown-linux-gnu` and `x86_64-pc-windows-msvc` targets so `cfg(windows)` and `cfg(unix)` modules are both covered, and must never increase.
+2. **One-way crate graph, binding isolation, UI isolation, and no new module cycles:** `scripts/cargo-layering-policy.mjs` encodes the layer table above (`CRATE_LAYERS`) and rejects every normal dependency from a lower layer to a higher one, plus a workspace member missing from the table, so a new crate must declare its layer. On top of the layer order it rejects these same-layer and downward edges: any GPUI UI crate (`sage-gpui*`) or `sage-harness-catalog` on any `sage-binding-*` (binding internals route through `sage-acp-service` and `sage-acp-core`), `sage-host` on any GPUI UI crate, sideways edges among L7 UI leaves (`sage-gpui-diagrams`, `sage-gpui-editor`, `sage-gpui-titlebar`), any crate other than `sage-gpui` on `sage-gpui-titlebar` (so editing `titlebar.rs` never recompiles or relinks feature or shell crates), `sage-gpui-chat` on `sage-gpui-editor`, a binding on a sibling binding or on either store, either store (`sage-acp-store`, `sage-workbench-store`) on a binding, `sage-acp-store` on `sage-workbench-store`, `sage-acp-runtime` on a binding, `sage-ui-model` on any binding or `sage-acp-runtime`, and `sage-browser` on any binding, `sage-acp-runtime`, `sage-acp-store`, or `sage-acp-service` (`sage-acp-service` depends on `sage-browser`). The dev crate `sage-test-support` sits outside the stack: it takes no workspace crate and is an optional normal dependency only of `sage-git` and `sage-binding-codex`'s optional `test-support` features. Module-level two-way cycles are ratcheted per crate across every workspace library target (`scripts/rust-module-cycles.mjs`), unioned over the `x86_64-unknown-linux-gnu` and `x86_64-pc-windows-msvc` targets so `cfg(windows)` and `cfg(unix)` modules are both covered, and must never increase.
 3. **Test fixtures stay out of production:** `sage-test-support` and `test-support` features are reachable only from `[dev-dependencies]` (plus the reviewed optional `test-support` features on `sage-git` and `sage-binding-codex`, enforced by `scripts/cargo-test-support-policy.mjs`).
 4. **Workspace lints and `doctest = false` hygiene:** Every workspace member manifest (`apps/*/Cargo.toml` and `crates/*/Cargo.toml`) inherits `[lints] workspace = true` and sets `[lib] doctest = false` so `cargo nextest` covers every test target (enforced by `scripts/cargo-layering-policy.mjs`). Newly extracted crates keep internals `pub(crate)` and own their own error types.
 5. **Diagnostics target parity:** Log filtering accepts every `sage_*` workspace crate.

@@ -27,6 +27,12 @@ sage-db = { path = "crates/sage-db" }
 sage-domain = { path = "crates/sage-domain" }
 sage-editor = { path = "crates/sage-editor" }
 sage-git = { path = "crates/sage-git" }
+sage-gpui-chat = { path = "crates/sage-gpui-chat" }
+sage-gpui-core = { path = "crates/sage-gpui-core" }
+sage-gpui-diagrams = { path = "crates/sage-gpui-diagrams" }
+sage-gpui-editor = { path = "crates/sage-gpui-editor" }
+sage-gpui-shell = { path = "crates/sage-gpui-shell" }
+sage-gpui-titlebar = { path = "crates/sage-gpui-titlebar" }
 sage-harness-catalog = { path = "crates/sage-harness-catalog" }
 sage-host = { path = "apps/sage-host" }
 sage-host-protocol = { path = "crates/sage-host-protocol" }

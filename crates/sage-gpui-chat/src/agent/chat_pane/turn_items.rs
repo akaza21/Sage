@@ -1,0 +1,176 @@
+//! One item of a turn, and the text of an answer.
+
+use gpui::{AnyElement, Hsla, IntoElement, div};
+use sage_acp_protocol::lifecycle::ServerRequestState;
+use sage_acp_store::{ItemContent, ItemProjection};
+use sage_ui_model::SubagentUiState;
+
+use super::super::{TurnErrorBannerProps, render_turn_error_banner};
+use super::ChatPane;
+use super::annotations::ScopedAnnotationMarks;
+use super::approval_ui::render_resolved_permission_pill;
+use super::cards::render_tool_item;
+use super::error_format::format_turn_error_for_harness;
+use super::format::{opt_str, work_time};
+use super::items::render_info_pill;
+use super::md_preprocess::without_unfinished_underline;
+use super::md_view::FindHighlight;
+use super::subagent_row::{SubagentRowProps, render_subagent_row};
+use super::thought::render_thought;
+use super::tool_extra::{render_compaction_notice, render_unsupported_pill};
+use super::turn_ctx::TurnRenderCtx;
+use crate::markdown::ChatMarkdown;
+use sage_gpui_core::theme::SagePalette;
+
+pub(super) fn render_working_item(
+    item: &ItemProjection,
+    live: bool,
+    ctx: &TurnRenderCtx<'_>,
+    hl: FindHighlight<'_>,
+) -> AnyElement {
+    let (pane_ref, pane, palette) = (ctx.pane_ref, ctx.pane, ctx.palette);
+    let slot_tag = pane_ref.slot.tag();
+    match &item.content {
+        ItemContent::ThoughtSummary { .. } if ctx.transcript_display.hide_thinking_blocks => {
+            div().into_any_element()
+        }
+        ItemContent::ThoughtSummary { summary, .. } => {
+            render_thought(item, summary.as_str(), live, ctx)
+        }
+        ItemContent::ToolCall { .. } => render_tool_item(item, ctx),
+        ItemContent::UserPrompt { text } => {
+            if text.as_str().trim().is_empty() {
+                return div().into_any_element();
+            }
+            ctx.user_bubble(item, text.as_str(), hl, Vec::new())
+        }
+        ItemContent::CompactionNotice {} => render_compaction_notice(palette),
+        ItemContent::Unsupported {
+            category, summary, ..
+        } => render_unsupported_pill(category.as_str(), summary.as_str(), palette),
+        ItemContent::PermissionRequest { state, .. } => {
+            if matches!(
+                state,
+                ServerRequestState::Received | ServerRequestState::Asked
+            ) {
+                div().into_any_element()
+            } else {
+                render_resolved_permission_pill(item, palette)
+            }
+        }
+        ItemContent::Text { text, .. } => pane_ref.render_answer_text(
+            "wmd",
+            (item, text.as_str()),
+            hl,
+            ctx.annotation_marks,
+            palette.text_secondary,
+            palette,
+        ),
+        ItemContent::Error { message, .. } => {
+            let formatted = format_turn_error_for_harness(
+                None,
+                Some(message.as_str()),
+                false,
+                sage_core::time::now_millis(),
+                ctx.harness_display_name,
+            );
+            let err_key = format!("{slot_tag}-err-{}", item.id.as_str());
+            let details_expanded = pane_ref.expanded_turns.contains(&err_key);
+            render_turn_error_banner(
+                &TurnErrorBannerProps {
+                    slot_tag,
+                    turn_id: item.id.as_str(),
+                    session_id: "",
+                    formatted: &formatted,
+                    details_expanded,
+                    retry_prompt: None,
+                    chat_id: ctx.chat_id,
+                    can_retry: false,
+                    auth_recovered: ctx.auth_recovered,
+                },
+                pane,
+                &pane_ref.state,
+                palette,
+            )
+        }
+        ItemContent::ExtensionMessage { label, text, .. } => {
+            render_info_pill(format!("{}: {}", label.as_str(), text.as_str()), palette)
+        }
+        ItemContent::Collaboration {
+            label,
+            summary,
+            receiver_labels,
+            agent_key,
+            agent_keys,
+            agent_states,
+            model,
+            reasoning_effort,
+            ..
+        } => {
+            let role = receiver_labels.as_slice().first().unwrap_or(label);
+            let agents = agent_states.as_slice();
+            let child_id = agent_key.as_ref().or(agent_keys.as_slice().first());
+            let child_id = child_id.map(|key| key.as_str());
+            let own = agents
+                .iter()
+                .find(|(key, _)| Some(key.as_str()) == child_id);
+            let state = own.or(agents.first()).map(|(_, state)| state.as_str());
+            let ui_state =
+                SubagentUiState::from_native(state, item.tool_state, Some(item.lifecycle));
+            let identity = pane_ref.subagent_ctx.resolve_native(
+                item.session_id.as_str(),
+                ctx.harness_id,
+                opt_str(model),
+                opt_str(reasoning_effort),
+            );
+            let row = SubagentRowProps {
+                id: format!("sub-col-{slot_tag}-{}", item.id.as_str()),
+                parent_chat_id: ctx.chat_id.filter(|_| !ctx.read_only),
+                summary: summary.as_str(),
+                duration_tag: work_time(item.created_at, item.terminal_at, item.updated_at),
+                ..SubagentRowProps::new(
+                    ctx,
+                    item.id.as_str(),
+                    child_id,
+                    role.as_str(),
+                    identity,
+                    ui_state,
+                )
+            };
+            render_subagent_row(&row, ctx)
+        }
+        _ => div().into_any_element(),
+    }
+}
+
+impl ChatPane {
+    /// The text of an answer. `prefix` keeps the final answer and the work before it apart.
+    pub(super) fn render_answer_text(
+        &self,
+        prefix: &str,
+        (item, text): (&ItemProjection, &str),
+        find: FindHighlight<'_>,
+        annotation_marks: Option<&ScopedAnnotationMarks>,
+        color: Hsla,
+        palette: &SagePalette,
+    ) -> AnyElement {
+        let item_id = item.id.as_str();
+        let text = if item.lifecycle.is_terminal() {
+            text
+        } else {
+            without_unfinished_underline(text)
+        };
+        let jump = self.turn_window.jump_anchor.as_ref();
+        let block = ChatMarkdown {
+            id: format!("{prefix}-{}-{item_id}", self.slot.tag()),
+            item_id,
+            find,
+            scope: self.scope(),
+            scroll_handle: self.scroll_handle.clone(),
+            jump_anchor: jump.map(|(item, slot)| (item.as_str(), slot.clone())),
+            annotation_marks,
+            color,
+        };
+        block.render(text, &self.state, palette)
+    }
+}
