@@ -305,7 +305,10 @@ impl OnboardingView {
         let mut btns = Vec::new();
         if show_default {
             btns.push(default_agent_pill(palette).into_any_element());
-        } else if readiness == HarnessCardState::Ready && enabled {
+        } else if sage_gpui_core::state::is_default_harness_eligible(
+            harness,
+            &self.ui_appearance.disabled_harnesses,
+        ) {
             let chosen = id.clone();
             btns.push(
                 subtle_action_button(

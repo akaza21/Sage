@@ -21,14 +21,24 @@ pub(super) fn wrap_composer_arrival(
     palette: &SagePalette,
     cx: &App,
 ) -> AnyElement {
+    let tracker = sage_gpui_core::walkthrough::track_walkthrough_anchor(
+        sage_gpui_core::walkthrough::WalkthroughAnchor::NewThread,
+        cx,
+    );
     if !highlighted {
-        return div().w_full().child(composer).into_any_element();
+        return div()
+            .relative()
+            .w_full()
+            .child(composer)
+            .children(tracker)
+            .into_any_element();
     }
     let accent = palette.accent;
     let ring_surface = palette.accent_surface;
     let reduced = cx.reduce_motion();
     let frame = div()
         .debug_selector(|| "now-new-thread-highlight".to_owned())
+        .relative()
         .w_full()
         .p(px(2.0))
         .rounded(px(26.0))
@@ -38,7 +48,8 @@ pub(super) fn wrap_composer_arrival(
         .shadow(vec![
             BoxShadow::new(px(0.0), px(0.0), accent.opacity(0.30)).blur_radius(px(14.0)),
         ])
-        .child(composer);
+        .child(composer)
+        .children(tracker);
     if reduced {
         return frame.into_any_element();
     }

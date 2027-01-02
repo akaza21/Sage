@@ -552,13 +552,17 @@ fn a_new_chat_goes_into_the_open_folder_until_it_is_detached(cx: &mut TestAppCon
         s.window_mode = WorkbenchWindowMode::Editor;
         assert_eq!(s.active_chat_id, None);
         s.create_new_chat(cx);
-        let chat = s.active_chat_id.clone().expect("a chat");
+        assert_eq!(s.window_mode, WorkbenchWindowMode::Surface);
+        assert_eq!(
+            s.new_thread_project().map(|p| p.id.clone()),
+            Some(project.clone())
+        );
+
+        let chat = s.create_chat_in_project(&project, cx).expect("a chat");
         assert_eq!(s.project_id_for_chat(&chat), Some(project));
         assert_eq!(s.window_mode, WorkbenchWindowMode::Agent);
 
         s.select_access_mode_for_chat(&chat, Some(ReadOnly), cx);
-        s.create_new_chat(cx);
-        assert_eq!(s.active_chat_id.as_ref(), Some(&chat), "no second chat");
         assert_eq!(s.selection_for_chat(&chat).access_mode, Some(ReadOnly));
 
         s.detach_to_projectless_chat(cx);
@@ -608,8 +612,8 @@ fn a_folder_without_chats_does_not_take_over_the_access_of_another_chat(cx: &mut
 
         open(s, "third");
         s.select_access_mode_for_chat(&key, read_only, cx);
-        s.create_new_chat(cx);
-        let made = s.active_chat_id.clone().unwrap();
+        let third_id = s.active_project.as_ref().unwrap().id.clone();
+        let made = s.create_chat_in_project(&third_id, cx).unwrap();
         assert_eq!(s.selection_for_chat(&made).access_mode, read_only);
     });
 }

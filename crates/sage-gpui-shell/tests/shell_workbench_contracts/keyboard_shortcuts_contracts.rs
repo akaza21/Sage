@@ -6,7 +6,7 @@ use gpui::{
 };
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_gpui_core::runtime::BackendRuntime;
-use sage_gpui_core::state::{SettingsSection, WorkbenchState};
+use sage_gpui_core::state::{SettingsSection, SurfacePage, WorkbenchState};
 use sage_gpui_shell::shell::{WorkbenchView, load_shortcuts, register_keybindings};
 use sage_test_support::TestTempDir;
 
@@ -119,7 +119,7 @@ fn a_changed_shortcut_counts_at_once_and_after_a_restart(cx: &mut TestAppContext
 
 #[gpui::test]
 fn ctrl_n_follows_the_level_unless_you_gave_it_to_another_command(cx: &mut TestAppContext) {
-    use WorkbenchWindowMode::{Agent, Editor, Surface};
+    use WorkbenchWindowMode::{Editor, Surface};
     cx.background_executor.allow_parking();
     let folder = TestTempDir::new("sage-new-keys");
     let project = folder.join("project");
@@ -135,16 +135,20 @@ fn ctrl_n_follows_the_level_unless_you_gave_it_to_another_command(cx: &mut TestA
     let level = |cx: &mut VisualTestContext| state.read_with(cx, |it, _| it.window_mode);
     let untitled = |cx: &mut VisualTestContext| state.read_with(cx, |it, _| it.editor_tabs.len());
 
+    let place =
+        |cx: &mut VisualTestContext| state.read_with(cx, |it, _| (it.window_mode, it.surface_page));
+
     show(Editor, cx);
     cx.simulate_keystrokes("secondary-n");
     assert_eq!((level(cx), untitled(cx)), (Editor, 1));
     cx.simulate_keystrokes("f1");
     cx.simulate_input("New Chat");
     cx.simulate_keystrokes("enter");
-    assert_eq!(level(cx), Agent);
-    show(Surface, cx);
+    assert_eq!(place(cx), (Surface, SurfacePage::Now));
+    state.update(cx, |it, cx| it.open_surface_page(SurfacePage::Threads, cx));
+    cx.run_until_parked();
     cx.simulate_keystrokes("secondary-n");
-    assert_eq!(level(cx), Agent);
+    assert_eq!(place(cx), (Surface, SurfacePage::Now));
 
     let chosen_before = BTreeMap::from([
         ("chat-new-chat".to_owned(), "secondary-alt-n".to_owned()),
@@ -168,5 +172,5 @@ fn ctrl_n_follows_the_level_unless_you_gave_it_to_another_command(cx: &mut TestA
     assert_ne!(is_dark(cx), was_dark);
     assert_eq!((level(cx), untitled(cx)), (Editor, tabs));
     cx.simulate_keystrokes("secondary-alt-n");
-    assert_eq!(level(cx), Agent);
+    assert_eq!(place(cx), (Surface, SurfacePage::Now));
 }

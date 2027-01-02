@@ -131,7 +131,7 @@ impl WorkbenchState {
         if self.can_navigate_back() {
             self.navigate_back(cx);
         } else {
-            self.set_window_mode(sage_domain::chat::WorkbenchWindowMode::Agent, cx);
+            self.open_surface_page(super::SurfacePage::Now, cx);
         }
         true
     }

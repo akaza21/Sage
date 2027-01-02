@@ -172,10 +172,13 @@ pub(super) fn render_review_bar(
             })
     };
     let (back, done) = (state.clone(), state.clone());
+    let chat_closed = state.read(cx).editor_chat().is_none()
+        || state.read(cx).editor_chat_mode() == EditorChatPopoverMode::Closed;
 
     Some(
         h_flex()
             .debug_selector(|| "review-bar".into())
+            .relative()
             .h(px(36.0))
             .w_full()
             .px(px(10.0))
@@ -186,6 +189,12 @@ pub(super) fn render_review_bar(
             .border_b_1()
             .border_color(palette.hairline)
             .text_xs()
+            .when(chat_closed, |bar| {
+                bar.children(sage_gpui_core::walkthrough::track_walkthrough_anchor(
+                    sage_gpui_core::walkthrough::WalkthroughAnchor::EditorReviewCompanion,
+                    cx,
+                ))
+            })
             .child(tinted_icon(IconName::Bot, 14.0, palette.accent_text))
             .child(
                 words(1.0).children(

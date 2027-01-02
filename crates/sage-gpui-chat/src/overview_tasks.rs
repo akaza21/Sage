@@ -205,6 +205,7 @@ pub(super) fn render_surfaces(
             .labeled(NO_PROJECT_EDITOR_HINT)
     };
     let changes = changes_base
+        .relative()
         .child(tinted_icon(
             AssetIcon::FileDiff,
             14.0,
@@ -231,6 +232,10 @@ pub(super) fn render_surfaces(
         .when(has_project, |row| {
             row.child(tinted_icon(IconName::ChevronRight, 12.0, palette.text_dim))
         })
+        .children(sage_gpui_core::walkthrough::track_walkthrough_anchor(
+            sage_gpui_core::walkthrough::WalkthroughAnchor::AgentOverviewChanges,
+            cx,
+        ))
         .read_as_disabled(!has_project);
     let files_note = if has_project {
         "Browse".to_owned()

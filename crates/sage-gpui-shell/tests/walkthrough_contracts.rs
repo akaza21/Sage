@@ -311,3 +311,88 @@ fn anchor_clamping_light_dark_theme_tokens_and_reduce_motion(cx: &mut TestAppCon
         apply_reduced_motion(false, cx);
     });
 }
+
+#[gpui::test]
+fn integrated_anchors_and_settings_replay_quick_tour_work_end_to_end(cx: &mut TestAppContext) {
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let (dir, rt) = init_runtime(cx, "walkthrough-integrated");
+    rt.settings().set_onboarding_completed(true).unwrap();
+    rt.settings().set_walkthrough_completed(true).unwrap();
+    let repo = dir.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    fs::write(repo.join("main.rs"), "fn main() {}\n").unwrap();
+    let project = rt.create_project(&repo).unwrap().project.unwrap();
+    let chat_id = rt.create_chat(&project.id).unwrap();
+
+    let (state, view, mut vcx) = open_shell(cx, &rt, |s| {
+        s.window_mode = Surface;
+        s.surface_page = SurfacePage::Now;
+    });
+
+    // Surface -> Now paints NewThread anchor bounds.
+    let now_bounds = vcx.read(|cx| {
+        sage_gpui_core::walkthrough::walkthrough_anchor_bounds(WalkthroughAnchor::NewThread, cx)
+    });
+    assert!(
+        now_bounds.is_some_and(|b| f32::from(b.size.width) > 100.0),
+        "NewThread anchor must report live painted bounds on Surface -> Now"
+    );
+
+    // Agent Overview paints AgentOverviewChanges anchor bounds.
+    state.update(&mut vcx, |s, cx| {
+        s.open_chat_in_agent(&project.id, chat_id.clone(), cx);
+        s.set_overview_open(true, cx);
+    });
+    settle(&mut vcx);
+    let changes_bounds = vcx.read(|cx| {
+        sage_gpui_core::walkthrough::walkthrough_anchor_bounds(
+            WalkthroughAnchor::AgentOverviewChanges,
+            cx,
+        )
+    });
+    assert!(
+        changes_bounds.is_some_and(|b| f32::from(b.size.width) > 40.0),
+        "AgentOverviewChanges anchor must report live painted bounds in Agent Overview"
+    );
+
+    // Editor review paints EditorReviewCompanion anchor bounds.
+    let root_id = project.roots[0].id.clone();
+    state.update(&mut vcx, |s, cx| {
+        s.enter_editor_review_for_file_in_chat_with_width(
+            Some(chat_id),
+            None,
+            ResourceRef {
+                root_id,
+                relative_path: "main.rs".into(),
+            },
+            Some(1280.0),
+            cx,
+        );
+    });
+    settle(&mut vcx);
+    let review_bounds = vcx.read(|cx| {
+        sage_gpui_core::walkthrough::walkthrough_anchor_bounds(
+            WalkthroughAnchor::EditorReviewCompanion,
+            cx,
+        )
+    });
+    assert!(
+        review_bounds.is_some_and(|b| f32::from(b.size.width) > 40.0),
+        "EditorReviewCompanion anchor must report live painted bounds during Editor review"
+    );
+
+    // Clicking Settings -> Surface -> Replay Quick Tour triggers StartQuickTour end-to-end.
+    state.update(&mut vcx, |s, cx| {
+        s.open_settings_section(sage_gpui_core::state::SettingsSection::Surface, cx);
+    });
+    settle(&mut vcx);
+    click_id(&mut vcx, "settings-replay-quick-tour");
+    assert_eq!(
+        view.read_with(&vcx, |v, cx| v.active_walkthrough(cx)),
+        Some(ActiveWalkthrough::Tour(WalkthroughStop::LevelSwitch))
+    );
+    assert_eq!(
+        state.read_with(&vcx, |s, _| (s.window_mode, s.surface_page)),
+        (Surface, SurfacePage::Now)
+    );
+}

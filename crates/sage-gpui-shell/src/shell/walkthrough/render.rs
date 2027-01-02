@@ -31,6 +31,12 @@ impl WalkthroughOverlay {
         cx: &mut Context<OverlayHost>,
     ) -> Option<AnyElement> {
         let active = self.active?;
+        if active.is_tour()
+            && self.state.read(cx).overlay.is_none()
+            && !self.contains_focused(window, cx)
+        {
+            window.focus(&self.primary_focus, cx);
+        }
         let viewport = window.viewport_size();
         let vw = f32::from(viewport.width).max(320.0);
         let vh = f32::from(viewport.height).max(240.0);

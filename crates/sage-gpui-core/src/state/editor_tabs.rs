@@ -16,7 +16,7 @@ use sage_workbench_store::EditorPlace;
 use super::editor_resource_ops::editor_tab_id;
 use super::{
     ChatScrollMemory, ChatTurnFilter, EditorOriginChat, EditorTab, EditorTabKind, MAX_EDITOR_TABS,
-    SavedChatScroll, SettingsSection, SurfacePage, WorkbenchState,
+    SavedChatScroll, SurfacePage, WorkbenchState,
 };
 
 impl WorkbenchState {

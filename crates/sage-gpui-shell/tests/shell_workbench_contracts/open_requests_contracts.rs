@@ -1004,7 +1004,7 @@ fn another_default_agent_counts_for_new_chats_only(cx: &mut TestAppContext) {
     let before = selection(&mut now, &chat);
     assert_eq!(before.harness_id.as_deref(), Some("antigravity"));
     now.settle(1_000);
-    now.click("default-harness-codex");
+    now.click("hc-set-default-codex");
     now.settle(1_000);
     assert_eq!(selection(&mut now, &chat), before);
     let agent = |now: &mut NowBench, chat: &str| selection(now, chat).harness_id;
@@ -3656,7 +3656,7 @@ fn what_a_chat_changed_is_still_shown_after_the_commit(cx: &mut TestAppContext) 
     now.state.update(now.cx, |s, cx| {
         s.set_overview_open(false, cx);
         let (chat, file) = (Some(chat.clone()), file.clone());
-        s.open_diff_in_right_pane_for_chat(chat, Some(ids[1].clone()), file, cx);
+        s.enter_editor_review_for_file_in_chat(chat, Some(ids[1].clone()), file, cx);
     });
     let shown_lines = |now: &mut NowBench| {
         let project = now.state.read_with(now.cx, |s, _| s.projects[0].id.clone());

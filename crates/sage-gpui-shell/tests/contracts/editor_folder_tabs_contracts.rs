@@ -369,7 +369,7 @@ fn stored_tabs_come_back_without_files_of_other_folders(cx: &mut TestAppContext)
 
     state.update(&mut vcx, |s, cx| {
         s.close_resource_tabs(&web.project_id, &web.file("two.txt"), cx);
-        s.open_settings(cx);
+        s.open_welcome(cx);
         s.flush_editor_tabs();
     });
     let stored = rt.settings().editor_open_tabs(&web.project_id).unwrap();
@@ -1190,11 +1190,14 @@ fn a_setting_of_a_project_wins_there_and_nowhere_else(cx: &mut TestAppContext) {
         })
     };
     press(",", &mut vcx);
+    click(&mut vcx, "editor-options-search");
     vcx.simulate_input("final newline");
     settle(&mut vcx);
     click(&mut vcx, "editor-options-workspace");
     click(&mut vcx, "option-toggle-files.insertFinalNewline");
     assert!(final_newline(&vcx));
+    vcx.simulate_keystrokes("escape");
+    settle(&mut vcx);
     state.update(&mut vcx, |s, cx| {
         s.save_project_editor_setting("files.autoSave", Some(&"afterDelay".into()), cx);
     });

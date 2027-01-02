@@ -16,10 +16,12 @@ pub(super) fn render_pill(
     mark: AnyElement,
     title: String,
     palette: SagePalette,
+    cx: &App,
 ) -> AnyElement {
     let (st_expand, st_back, st_close) = (state.clone(), state.clone(), state.clone());
     h_flex()
         .debug_selector(|| "editor-chat-pill".to_owned())
+        .relative()
         .occlude()
         .px_3()
         .py_1p5()
@@ -67,6 +69,10 @@ pub(super) fn render_pill(
                 },
             ),
         )
+        .children(sage_gpui_core::walkthrough::track_walkthrough_anchor(
+            sage_gpui_core::walkthrough::WalkthroughAnchor::EditorReviewCompanion,
+            cx,
+        ))
         .into_any_element()
 }
 

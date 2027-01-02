@@ -82,11 +82,24 @@ impl WalkthroughAnchors {
     }
 }
 
+/// Initializes the global `WalkthroughAnchors` registry so `&App` render hooks can track bounds.
+pub fn init_walkthrough_anchors(cx: &mut App) {
+    let _ = WalkthroughAnchors::ensure(cx);
+}
+
 /// Returns a non-interactive bounds tracker child that reports its parent's painted bounds
 /// for `anchor`. Attach with `.child(register_walkthrough_anchor(anchor, cx))` inside any
 /// `relative()` anchor container.
 pub fn register_walkthrough_anchor(anchor: WalkthroughAnchor, cx: &mut App) -> AnyElement {
     bounds_tracker(WalkthroughAnchors::cell(anchor, cx))
+}
+
+/// Read-only `&App` variant of [`register_walkthrough_anchor`] for stateless render functions
+/// (such as the TitleBar, Surface Now composer, Overview, and Editor review bars). Requires
+/// [`init_walkthrough_anchors`] to have been called during shell initialization.
+pub fn track_walkthrough_anchor(anchor: WalkthroughAnchor, cx: &App) -> Option<AnyElement> {
+    let cell = cx.try_global::<WalkthroughAnchors>()?.cells[anchor.index()].clone();
+    Some(bounds_tracker(cell))
 }
 
 /// Returns the shared `BoundsCell` for `anchor`.

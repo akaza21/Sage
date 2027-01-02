@@ -136,6 +136,11 @@ impl WorkbenchView {
         );
         let last_tray_active_turns = initial.active_turn_count();
         sage_gpui_core::popover::PopoverDismissRegistry::sync_context(initial_popover_sig, cx);
+        sage_gpui_core::walkthrough::init_walkthrough_anchors(cx);
+        crate::settings::register_quick_tour_replay(
+            cx,
+            sage_gpui_core::walkthrough::dispatch_start_quick_tour,
+        );
         let blur_state = state.clone();
         let activation_sub = cx.observe_window_activation(window, move |_, window, cx| {
             let active = window.is_window_active();

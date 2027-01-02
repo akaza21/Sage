@@ -262,24 +262,6 @@ impl EditorOptions {
                     self.is_modified(option, cx),
                 ),
             ),
-            OpenMenu::Filter => {
-                let item = |label, text| {
-                    let options = options.clone();
-                    ContextMenuItem::new(label, label, move |window, cx| {
-                        options.update(cx, |options, cx| options.search_for(text, window, cx));
-                    })
-                };
-                (
-                    "editor-options-filter",
-                    vec![
-                        vec![item("Modified", super::editor_options::MODIFIED)],
-                        super::editor_choices::GROUPS
-                            .iter()
-                            .map(|group| item(group, group))
-                            .collect(),
-                    ],
-                )
-            }
         };
         let menu = sage_gpui_core::ui::ContextMenu::new(id, at, groups).width(200.0);
         let close =

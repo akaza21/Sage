@@ -11,9 +11,7 @@ use sage_host_protocol::id::HostId;
 use sage_ui_model::EditorChatPopoverMode;
 use sage_workbench_store::{EditorPlace, EditorValue};
 
-use super::{
-    ChatTurnFilter, EditorTab, EditorTabKind, SettingsSection, SurfacePage, WorkbenchState,
-};
+use super::{ChatTurnFilter, EditorTab, EditorTabKind, SurfacePage, WorkbenchState};
 use crate::state::EditorRailTab;
 
 pub(crate) const STARTUP_EDITOR: &str = "workbench.startupEditor";
@@ -31,12 +29,7 @@ impl EditorTab {
 
 impl WorkbenchState {
     pub fn open_settings(&mut self, cx: &mut Context<Self>) {
-        if self.window_mode == WorkbenchWindowMode::Editor {
-            self.requested_settings_section = Some(SettingsSection::Editor);
-            self.requested_browser_target = None;
-            self.settings_section_rev = self.settings_section_rev.wrapping_add(1);
-        }
-        self.open_settings_page(cx);
+        self.open_unified_settings(cx);
     }
 
     pub fn settings_page_open(&self) -> bool {

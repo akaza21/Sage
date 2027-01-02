@@ -191,7 +191,8 @@ impl Peek {
     fn open_file(&mut self, file: ResourceRef, cx: &mut Context<Self>) {
         if self.open_chat(cx) {
             self.state.update(cx, |state, cx| {
-                state.open_diff_in_right_pane(file, cx);
+                let chat_id = state.active_chat_id.clone();
+                state.enter_editor_review_for_file_in_chat(chat_id, None, file, cx);
             });
         }
     }

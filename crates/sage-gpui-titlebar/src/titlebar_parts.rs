@@ -50,14 +50,20 @@ pub(super) fn settings_button(
     } else {
         palette.text_secondary
     };
-    bar_button(
+    let button = bar_button(
         "titlebar-settings",
         Icon::new(IconName::Settings).size(px(15.0)),
         label,
         color,
     )
     .when(in_settings, |btn| btn.bg(palette.row_hover))
-    .on_click(picks(state, |s, _, cx| s.open_unified_settings(cx)))
+    .on_click(picks(state, |s, _, cx| s.open_unified_settings(cx)));
+    div().relative().flex_shrink_0().child(button).children(
+        sage_gpui_core::walkthrough::track_walkthrough_anchor(
+            sage_gpui_core::walkthrough::WalkthroughAnchor::Settings,
+            cx,
+        ),
+    )
 }
 
 pub(super) fn panel_button(
@@ -263,6 +269,7 @@ pub(super) fn render_mode_toggle(
     h_flex()
         .id("mode-toggle-group")
         .debug_selector(|| "mode-toggle-group".to_owned())
+        .relative()
         .role(Role::RadioGroup)
         .aria_label("Window level")
         .aria_orientation(Orientation::Horizontal)
@@ -275,6 +282,10 @@ pub(super) fn render_mode_toggle(
         .border_1()
         .border_color(palette.hairline)
         .children(segments)
+        .children(sage_gpui_core::walkthrough::track_walkthrough_anchor(
+            sage_gpui_core::walkthrough::WalkthroughAnchor::LevelSwitch,
+            cx,
+        ))
 }
 
 const WINDOW_CONTROL_PX: f32 = 36.0;

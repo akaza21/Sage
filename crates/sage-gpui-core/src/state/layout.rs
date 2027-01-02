@@ -142,6 +142,9 @@ impl WorkbenchState {
         if mode != WorkbenchWindowMode::Surface {
             self.settings_origin = None;
             self.clear_new_thread_return_origin();
+            if self.surface_page == super::SurfacePage::Settings {
+                self.surface_page = super::SurfacePage::Now;
+            }
         }
         self.overlay
             .take_if(|overlay| *overlay == ActiveOverlay::CustomizeLayout);

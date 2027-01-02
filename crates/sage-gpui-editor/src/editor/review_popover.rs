@@ -62,7 +62,9 @@ impl Render for ReviewPopover {
         let mark = harness_mark(&mark, 14.0, &palette);
         let (other_mode, other_icon, other_label) = match mode {
             EditorChatPopoverMode::Closed => return div().into_any_element(),
-            EditorChatPopoverMode::Pill => return render_pill(&self.state, mark, title, palette),
+            EditorChatPopoverMode::Pill => {
+                return render_pill(&self.state, mark, title, palette, cx);
+            }
             EditorChatPopoverMode::Docked => (
                 EditorChatPopoverMode::Floating,
                 IconName::WindowRestore,
@@ -127,13 +129,18 @@ impl Render for ReviewPopover {
             ));
         let card = v_flex()
             .debug_selector(|| "editor-chat".to_owned())
+            .relative()
             .occlude()
             .overflow_hidden()
             .border_1()
             .child(header)
             .when_some(self.chat.as_ref(), |card, slot| {
                 card.child(div().flex_1().min_h_0().child((slot.render)(window, cx)))
-            });
+            })
+            .children(sage_gpui_core::walkthrough::track_walkthrough_anchor(
+                sage_gpui_core::walkthrough::WalkthroughAnchor::EditorReviewCompanion,
+                cx,
+            ));
         if mode == EditorChatPopoverMode::Docked {
             card.size_full()
                 .rounded(px(8.0))

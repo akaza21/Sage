@@ -1,26 +1,19 @@
-//! Unified Editor options page inside Surface Settings -> Editor (and compatibility tab host):
+//! Unified Editor options page inside Surface Settings -> Editor:
 //! User / `<ProjectName> (Workspace)` scope switch, option search, Modified filter pill,
 //! and live code preview beside typography & spacing controls.
 
-use gpui::{
-    App, Context, Entity, FocusHandle, Point, ScrollHandle, Subscription, Window, div, prelude::*,
-    px,
-};
+use gpui::{App, Context, Entity, Subscription, Window, div, prelude::*, px};
 use gpui_component::input::{InputEvent, InputState};
-use gpui_component::scroll::Scrollbar;
 use gpui_component::{h_flex, v_flex};
-use sage_domain::chat::WorkbenchWindowMode;
 use sage_workbench_store::{EditorSettings, EditorValue, default_editor_settings};
 
 use super::editor_choices::{EditorOption, GROUPS, OPTIONS};
 use super::ui::{linear_card, section_header};
-use sage_gpui_core::popover::{BoundsCell, PopoverAnchor, bounds_tracker};
+use sage_gpui_core::popover::PopoverAnchor;
 use sage_gpui_core::state::WorkbenchState;
 use sage_gpui_core::theme::{SagePalette, ui_px};
-use sage_gpui_core::ui::follow_keyboard;
 
 pub(super) const MODIFIED: &str = "@modified";
-const NARROW_PX: f32 = 640.0;
 const EXCLUDE: &str = "files.exclude";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,16 +24,8 @@ pub(super) enum Layer {
 
 #[derive(Clone, Copy)]
 pub(super) enum OpenMenu {
-    Filter,
     Choices(&'static EditorOption),
     More(&'static EditorOption),
-}
-
-pub(super) struct TabParts {
-    pub(super) scroll: ScrollHandle,
-    pub(super) group: usize,
-    focus: FocusHandle,
-    is_active: bool,
 }
 
 pub struct EditorOptions {
@@ -51,8 +36,6 @@ pub struct EditorOptions {
     pub(super) layer: Layer,
     pub(super) only_modified: bool,
     pub(super) menu: Option<(OpenMenu, PopoverAnchor)>,
-    bounds: BoundsCell,
-    pub(super) tab: Option<TabParts>,
     shown_revision: u64,
     shown_excluded: String,
     _subs: [Subscription; 3],
@@ -71,27 +54,14 @@ impl EditorOptions {
                 }
                 cx.notify();
             }
-            let state = state.read(cx);
-            let is_active = state.window_mode == WorkbenchWindowMode::Editor
-                && state.active_editor_tab_id.as_deref() == Some("settings");
-            if let Some(tab) = &mut this.tab
-                && std::mem::replace(&mut tab.is_active, is_active) != is_active
-                && is_active
-                && !tab.focus.contains_focused(window, cx)
-            {
-                this.focus_search(window, cx);
-            }
         });
         let patterns_sub = cx.subscribe(&patterns, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                 this.save_excluded(cx);
             }
         });
-        let search_sub = cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
+        let search_sub = cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
-                if let Some(tab) = &this.tab {
-                    tab.scroll.set_offset(Point::default());
-                }
                 cx.notify();
             }
         });
@@ -102,38 +72,11 @@ impl EditorOptions {
             layer: Layer::User,
             only_modified: false,
             menu: None,
-            bounds: BoundsCell::default(),
-            tab: None,
             shown_excluded: excluded,
             shown_revision: state.read(cx).editor_settings_revision,
             state,
             _subs: [state_sub, patterns_sub, search_sub],
         }
-    }
-
-    /// Thin compatibility constructor while `workbench_slots.rs` still references `EditorOptions::in_tab`.
-    pub fn in_tab(
-        state: Entity<WorkbenchState>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let mut this = Self::new(state, window, cx);
-        this.search
-            .update(cx, |search, cx| search.focus(window, cx));
-        this.tab = Some(TabParts {
-            scroll: ScrollHandle::new(),
-            group: 0,
-            focus: cx.focus_handle(),
-            is_active: true,
-        });
-        this
-    }
-
-    pub fn focus_search(&self, window: &mut Window, cx: &mut Context<Self>) {
-        self.search.update(cx, |search, cx| {
-            search.focus(window, cx);
-            search.select_all(window, cx);
-        });
     }
 
     pub fn active_project_name(&self, cx: &App) -> Option<String> {
@@ -274,22 +217,6 @@ impl EditorOptions {
         cx.notify();
     }
 
-    pub(super) fn search_for(
-        &mut self,
-        text: &'static str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.search.update(cx, |search, cx| {
-            search.set_value(text, window, cx);
-            search.focus(window, cx);
-        });
-        if let Some(tab) = &self.tab {
-            tab.scroll.set_offset(Point::default());
-        }
-        cx.notify();
-    }
-
     fn found(&self, cx: &App) -> [Vec<&'static EditorOption>; GROUPS.len()] {
         let search = self.search.read(cx).value().to_lowercase();
         let only_modified = self.only_modified || search.contains(MODIFIED);
@@ -315,8 +242,7 @@ impl Render for EditorOptions {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = self.state.read(cx).palette();
         let found = self.found(cx);
-        let counts = std::array::from_fn(|group| found[group].len());
-        let count: usize = counts.iter().sum();
+        let count: usize = found.iter().map(Vec::len).sum();
         let mut groups = Vec::new();
         for (group, options) in found.iter().enumerate() {
             if !options.is_empty() {
@@ -324,76 +250,29 @@ impl Render for EditorOptions {
             }
         }
         let menu = self.render_menu(palette, window, cx);
-        let host = v_flex()
+        v_flex()
             .relative()
             .w_full()
             .text_color(palette.text_primary)
-            .child(bounds_tracker(self.bounds.clone()));
-        let Some(tab) = &self.tab else {
-            return host
-                .gap(px(20.0))
-                .child(section_header(
-                    "Editor",
-                    "Code typography, formatting, workspace overrides, and behavior.",
-                    palette,
-                ))
-                .child(self.render_surface_controls(count, palette, cx))
-                .children(groups)
-                .when(count == 0, |list| {
-                    list.child(
-                        linear_card(palette).child(
-                            div()
-                                .p(px(16.0))
-                                .text_size(ui_px(12.5))
-                                .text_color(palette.text_muted)
-                                .child("No editor options match your filter."),
-                        ),
-                    )
-                })
-                .children(menu);
-        };
-        let is_narrow = self
-            .bounds
-            .get()
-            .is_some_and(|bounds| bounds.size.width < px(NARROW_PX));
-        let list = (!is_narrow).then(|| self.render_group_list(tab.group, counts, palette, cx));
-        host.track_focus(&tab.focus)
-            .h_full()
-            .px(px(24.0))
-            .child(self.render_head(count, palette, cx))
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .items_stretch()
-                    .gap(px(12.0))
-                    .children(list)
-                    .child(
+            .gap(px(20.0))
+            .child(section_header(
+                "Editor",
+                "Code typography, formatting, workspace overrides, and behavior.",
+                palette,
+            ))
+            .child(self.render_surface_controls(count, palette, cx))
+            .children(groups)
+            .when(count == 0, |list| {
+                list.child(
+                    linear_card(palette).child(
                         div()
-                            .relative()
-                            .flex_1()
-                            .min_w_0()
-                            .child(follow_keyboard(
-                                v_flex()
-                                    .size_full()
-                                    .gap(px(16.0))
-                                    .pt(px(12.0))
-                                    .pb(px(300.0))
-                                    .children(groups)
-                                    .when(count == 0, |list| {
-                                        list.child(
-                                            div()
-                                                .p(px(14.0))
-                                                .text_color(palette.text_muted)
-                                                .child("No Settings Found"),
-                                        )
-                                    }),
-                                "editor-options-scroll",
-                                &tab.scroll,
-                            ))
-                            .child(Scrollbar::vertical(&tab.scroll)),
+                            .p(px(16.0))
+                            .text_size(ui_px(12.5))
+                            .text_color(palette.text_muted)
+                            .child("No editor options match your filter."),
                     ),
-            )
+                )
+            })
             .children(menu)
     }
 }

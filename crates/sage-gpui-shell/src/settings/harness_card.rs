@@ -63,7 +63,10 @@ pub(super) fn render_harness_row(
             card_state,
             HarnessCardState::Ready | HarnessCardState::Detecting | HarnessCardState::NeedsSignIn
         );
-    let can_set_default = card_state == HarnessCardState::Ready && enabled && !show_default;
+    let can_set_default = sage_gpui_core::state::is_default_harness_eligible(
+        harness,
+        &view.ui_appearance.disabled_harnesses,
+    ) && !show_default;
     let can_sign_in = auth_display == HarnessAuthDisplay::NeedsSignIn && harness.sign_in.is_some();
     let copy_install_cmd = (card_state == HarnessCardState::NotInstalled)
         .then(|| harness.install_command.clone())
