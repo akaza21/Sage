@@ -1,0 +1,461 @@
+//! Public state types and bounded-capacity constants for `WorkbenchState`.
+
+use std::path::PathBuf;
+
+use sage_acp_protocol::access_mode::SessionAccessMode;
+use sage_domain::resource::ResourceRef;
+use sage_git::diff::GitDiffScope;
+use sage_host_protocol::id::{HostScoped, RemotePath};
+use sage_workbench_store::{CommittedChange, EditorPlace};
+
+use crate::runtime::VoiceProgressDto;
+
+pub use super::editor_options::{EditorSettingLayers, FileOption};
+pub use super::unsaved_artifacts::UnsavedArtifacts;
+pub use sage_host_runtime::edited_files::is_edit_made;
+
+#[path = "subagent_types.rs"]
+mod subagent_types;
+pub use subagent_types::*;
+
+pub const MAX_TOASTS: usize = 5;
+pub const MAX_EDITOR_TABS: usize = 32;
+pub const MAX_QUEUED_PROMPTS: usize = 16;
+pub const MAX_QUEUED_CHATS: usize = 32;
+pub const MAX_CONTEXT_CHIPS: usize = 8;
+pub const MAX_CHAT_SELECTIONS: usize = 64;
+
+/// Grouped Settings pages (`General` / `Agent` / `Editor`) shared across Settings, Composer, and Sidebar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsSection {
+    Appearance,
+    Surface,
+    RemoteHosts,
+    Shortcuts,
+    Resources,
+    Data,
+    Harnesses,
+    Chats,
+    Voice,
+    Browser,
+    Passwords,
+    Editor,
+}
+
+/// Specific sub-destination when opening `SettingsSection::Browser` from the browser menu (`P3-7`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BrowserSettingsTarget {
+    General,
+    History,
+    ClearData,
+}
+
+/// Per-chat harness, model, thinking effort, and access mode selection (prevents split-pane
+/// and chat-switch clobbering across concurrent chats).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChatComposerSelection {
+    pub harness_id: Option<String>,
+    pub model_id: Option<String>,
+    pub effort: Option<String>,
+    pub access_mode: Option<SessionAccessMode>,
+    pub access_before_plan: Option<SessionAccessMode>,
+}
+
+/// Original raw draft + attachments held while an async prompt send is in flight so
+/// `SendFailed` restores the user's exact draft and images intact.
+#[derive(Debug, Clone)]
+pub struct PendingSendSnapshot {
+    pub raw_draft: String,
+    pub attachments: Vec<ComposerAttachment>,
+    pub chips: Vec<ComposerContextChip>,
+}
+
+/// Reactive offline voice download and live dictation status projected into Settings and Composer.
+#[derive(Debug, Clone, Default)]
+pub struct VoiceUiState {
+    pub downloading: Option<sage_voice::VoiceModel>,
+    pub progress: Option<VoiceProgressDto>,
+    pub is_cancelling: bool,
+    pub error: Option<String>,
+    pub dictating_chat_id: Option<String>,
+    pub session_id: String,
+    pub partial_text: String,
+    pub stable_partial_text: String,
+    pub unstable_tail_text: String,
+    pub stopping: bool,
+    pub status_rev: u64,
+}
+
+/// Post-command lifecycle watch attached to a harness install, update, or sign-in terminal run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TerminalCommandFollowUp {
+    HarnessInstall {
+        harness_id: String,
+        harness_name: String,
+    },
+    HarnessUpdate {
+        harness_id: String,
+        harness_name: String,
+    },
+    HarnessSignIn {
+        harness_id: String,
+        harness_name: String,
+    },
+}
+
+/// Command queued by interactive harness install, update, or sign-in for Sage's integrated
+/// Terminal dock.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingTerminalCommand {
+    pub command: String,
+    pub hint: String,
+    pub resolved_executable: Option<String>,
+    pub follow_up: Option<TerminalCommandFollowUp>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SurfacePage {
+    #[default]
+    Now,
+    Threads,
+    Projects,
+    Recents,
+    Archive,
+    Apps,
+    Settings,
+}
+
+/// Target artifact to focus when opening the Right Pane Artifacts lens from an inline card or event.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PendingArtifactFocus {
+    All,
+    Id(String),
+    DiagramSource(String),
+}
+
+/// Durable metadata for one right-pane browser tab (`BP-0`), retained across freeze, unload, chat
+/// switches, and app restarts. `chat_id` is `None` only while the project has no chat to own it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct BrowserTabMeta {
+    pub id: u64,
+    pub project_id: Option<String>,
+    pub chat_id: Option<String>,
+    pub url: Option<String>,
+    pub title: Option<String>,
+    pub pinned_app_id: Option<String>,
+    pub lifecycle_state: crate::browser::lifecycle::BrowserTabState,
+    pub audible: bool,
+    pub muted: bool,
+    pub loading: bool,
+    pub is_active: bool,
+}
+
+#[derive(Default)]
+pub struct BrowserTabMetaPatch {
+    pub url: Option<String>,
+    pub title: Option<String>,
+    pub pinned_app_id: Option<Option<String>>,
+    pub audible: Option<bool>,
+    pub muted: Option<bool>,
+    pub loading: Option<bool>,
+    pub lifecycle_state: Option<crate::browser::BrowserTabState>,
+}
+
+/// Pinned app under the pointer in Surface (`T1.5` cycle-free hover signal).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HoveredRailPinnedApp {
+    pub app_id: String,
+    pub url: String,
+    pub origin: String,
+}
+
+/// Right-pane disposable lens in Agent mode (`R01–R12`, never a workbench tab kind).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RightPaneLens {
+    #[default]
+    Changes,
+    Browser(u64),
+    Artifacts,
+    Terminal,
+    NewTab,
+    /// Read-only subagent transcript tab keyed into `WorkbenchState::right_pane_subagents`.
+    Subagent(u64),
+}
+
+/// Origin surface of a staged composer citation chip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CitationSource {
+    Transcript,
+    Artifact,
+}
+
+/// Structured metadata for a highlighted quote and optional comment staged in the composer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ComposerCitationMeta {
+    pub source: CitationSource,
+    pub quote: String,
+    pub comment: Option<String>,
+    pub source_label: Option<String>,
+    /// Scoped transcript item/segment key (`item_id` or `item_id#sN`) so Blue marks and dedupe
+    /// never collide across distinct assistant messages.
+    pub message_id: Option<String>,
+    /// Source artifact ID for `CitationSource::Artifact` chips so clicking focuses the artifact.
+    pub artifact_id: Option<String>,
+    pub occurrence: usize,
+    pub anchor_pos: Option<(f32, f32)>,
+    /// Transcript scroll offset when `anchor_pos` was captured (used to detect stale coordinates).
+    pub anchor_scroll_y: Option<f32>,
+}
+
+/// Inline context chip attached to a chat's composer (`C02`, `R04` diff comments, `N5` annotations).
+#[derive(Debug, Clone)]
+pub struct ComposerContextChip {
+    pub id: String,
+    pub label: String,
+    pub payload: String,
+    pub details: Vec<String>,
+    pub images: Vec<(sage_acp_protocol::intent::ImageMediaType, Vec<u8>)>,
+    pub thumbnails: Vec<std::sync::Arc<gpui::RenderImage>>,
+    pub expanded: bool,
+    pub citation: Option<ComposerCitationMeta>,
+    pub dedupe_key: Option<String>,
+}
+
+/// Composer attachment tile (`C16`: real raster image with thumbnail/bytes, file, or pasted text).
+#[derive(Debug, Clone)]
+pub struct ComposerAttachment {
+    pub id: String,
+    pub label: String,
+    pub kind: String,
+    pub content: String,
+    pub byte_len: usize,
+    pub image_media_type: Option<sage_acp_protocol::intent::ImageMediaType>,
+    pub image_bytes: Option<Vec<u8>>,
+    pub image_preview: Option<std::sync::Arc<gpui::Image>>,
+}
+
+/// Stable-ID pending follow-up prompt waiting to be read by the active turn (`C08`),
+/// snapshotting the plan/access mode, harness/model/effort, and attached images.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueuedPrompt {
+    pub id: u64,
+    pub text: String,
+    pub plan_mode: bool,
+    pub access_mode: SessionAccessMode,
+    pub harness_id: Option<String>,
+    pub model_id: Option<String>,
+    pub effort: Option<String>,
+    pub images: Vec<(sage_acp_protocol::intent::ImageMediaType, Vec<u8>)>,
+    pub steering: bool,
+    pub held: bool,
+}
+
+/// Undo state for a recently archived chat (`S06`).
+#[derive(Debug, Clone)]
+pub struct ArchivedUndo {
+    pub host_id: sage_host_protocol::id::HostId,
+    pub project_id: String,
+    pub chat_id: String,
+    pub title: String,
+}
+
+/// Left tool rail active panel in Editor mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EditorRailTab {
+    #[default]
+    Explorer,
+    Search,
+    Git,
+    PullRequest,
+}
+
+/// What a Diff tab shows instead of the changes in the working tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Comparison {
+    Committed(CommittedChange),
+    File(PathBuf),
+    RemoteFile(HostScoped<RemotePath>),
+}
+
+impl Comparison {
+    pub fn remote_file(host_id: sage_host_protocol::id::HostId, path: RemotePath) -> Self {
+        Self::RemoteFile(HostScoped::new(host_id, path))
+    }
+
+    pub fn scope(&self) -> GitDiffScope {
+        match self {
+            Self::Committed(CommittedChange::Commit(oid)) => GitDiffScope::Commit(oid.clone()),
+            Self::Committed(CommittedChange::PullRequest { base, head, .. }) => {
+                GitDiffScope::SinceBase {
+                    base: base.clone(),
+                    head: head.clone(),
+                }
+            }
+            Self::File(original) => GitDiffScope::File(original.clone()),
+            Self::RemoteFile(scoped) => GitDiffScope::File(PathBuf::from(scoped.value.as_str())),
+        }
+    }
+}
+
+/// Kinds of Editor tabs. `Settings` and `Review` exist once and are never saved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EditorTabKind {
+    File {
+        project_id: String,
+        resource: ResourceRef,
+        dirty: bool,
+    },
+    Diff {
+        project_id: String,
+        resource: ResourceRef,
+        compared: Option<Comparison>,
+    },
+    Review {
+        project_id: String,
+        resource: ResourceRef,
+    },
+    Settings,
+    Welcome,
+}
+
+#[derive(Debug, Clone)]
+pub struct EditorTab {
+    pub id: String,
+    pub title: String,
+    pub kind: EditorTabKind,
+    pub place: EditorPlace,
+}
+
+impl EditorTab {
+    pub const fn is_unsaved(&self) -> bool {
+        matches!(self.kind, EditorTabKind::File { dirty: true, .. })
+    }
+
+    pub const REVIEW_ID: &str = "review";
+
+    pub fn review(project_id: String, resource: ResourceRef) -> Self {
+        Self {
+            id: Self::REVIEW_ID.into(),
+            title: "Review".into(),
+            kind: EditorTabKind::Review {
+                project_id,
+                resource,
+            },
+            place: EditorPlace::default(),
+        }
+    }
+}
+
+/// Transient modal overlays owned by the shell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActiveOverlay {
+    QuickOpen,
+    CommandPalette,
+    GoToLine,
+    GoToSymbol,
+    QuickSearch,
+    QuickAccess,
+    Branches,
+    FileOption(FileOption),
+    CloneRepository,
+    CustomizeLayout,
+    ChatSearch,
+    Onboarding,
+    ConfirmQuit,
+    RemoteFolderPicker,
+}
+
+impl ActiveOverlay {
+    pub fn keeps_its_list(self) -> bool {
+        matches!(
+            self,
+            Self::Branches
+                | Self::FileOption(_)
+                | Self::CloneRepository
+                | Self::CustomizeLayout
+                | Self::ChatSearch
+        )
+    }
+
+    pub fn is_in_notch(self) -> bool {
+        !matches!(
+            self,
+            Self::Onboarding | Self::ConfirmQuit | Self::RemoteFolderPicker
+        )
+    }
+}
+
+/// Queued transcript jump from Artifacts `"Jump to message"` (`AR1`/`L5`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingChatJump {
+    pub chat_id: String,
+    pub turn_id: String,
+    pub item_anchor_id: Option<String>,
+}
+
+/// Origin Agent chat recorded when opening a file or review in Editor mode (`F1`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct EditorOriginChat {
+    pub project_id: String,
+    pub chat_id: String,
+    pub chat_title: String,
+    pub scroll_y: Option<f32>,
+    pub following: bool,
+}
+
+/// Diagram cache lifecycle hooks registered by the diagrams layer (`gpui::Global`).
+#[derive(Clone, Copy)]
+pub struct DiagramCacheHooks {
+    pub on_lightbox_forget: fn(&mut gpui::App),
+    pub on_lightbox_close: fn(&mut gpui::App),
+}
+
+impl gpui::Global for DiagramCacheHooks {}
+
+/// Item displayed inside the click-to-zoom Image & Diagram Lightbox overlay.
+#[derive(Debug, Clone)]
+pub struct LightboxImageItem {
+    pub label: String,
+    pub caption: String,
+    pub data_url: Option<String>,
+    pub resource: Option<sage_domain::resource::ResourceRef>,
+    pub decoded: Option<std::sync::Arc<gpui::Image>>,
+    pub render_image: Option<std::sync::Arc<gpui::RenderImage>>,
+    /// `(source, is_raw_svg)` when the lightbox item represents a Mermaid or raw SVG diagram.
+    pub diagram_source: Option<(String, bool)>,
+    pub diagram_extras: Option<std::sync::Arc<dyn std::any::Any + Send + Sync>>,
+}
+
+/// Active Image Lightbox overlay state (supports Prev/Next, arrow keys, `Esc`, mini-thumb strip).
+#[derive(Debug, Clone)]
+pub struct ImageLightboxState {
+    pub images: Vec<LightboxImageItem>,
+    pub active_index: usize,
+    pub hi_res_gen_live: std::sync::Arc<std::sync::atomic::AtomicU64>,
+}
+
+/// Single workbench navigation history entry supporting cross-project chats,
+/// Surface pages, and level switches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NavHistoryEntry {
+    Surface {
+        page: SurfacePage,
+    },
+    AgentChat {
+        host_id: sage_host_protocol::id::HostId,
+        project_id: String,
+        chat_id: String,
+    },
+    Agent {
+        host_id: sage_host_protocol::id::HostId,
+    },
+    Editor {
+        host_id: sage_host_protocol::id::HostId,
+        project_id: Option<String>,
+        tab_id: Option<String>,
+    },
+}
+
+pub use super::async_refresh::overview_artifacts::{
+    DbArtifactsEntry, OverviewArtifactOverviewEntry, OverviewArtifactsState,
+};

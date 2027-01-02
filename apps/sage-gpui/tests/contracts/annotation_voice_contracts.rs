@@ -5,13 +5,13 @@ use std::time::{Duration, Instant};
 use gpui::{AppContext as _, TestAppContext};
 use sage_core::artifacts::CreateAnnotationInput;
 use sage_domain::chat::WorkbenchWindowMode;
-use sage_gpui::agent::annotations::{
+use sage_gpui_chat::agent::annotations::{
     AnnotationComposerCallbacks, AnnotationComposerView, AnnotationStore, SelectionSource,
     TextSelectionAnchor, compose_annotations_feedback,
 };
-use sage_gpui::runtime::{BackendEvent, BackendRuntime, RuntimeEvent};
-use sage_gpui::shell::WorkbenchView;
-use sage_gpui::state::{VoiceTarget, WorkbenchState};
+use sage_gpui_core::runtime::{BackendEvent, BackendRuntime, RuntimeEvent};
+use sage_gpui_core::state::{VoiceTarget, WorkbenchState};
+use sage_gpui_shell::shell::WorkbenchView;
 use sage_test_support::TestTempDir;
 
 #[cfg(not(target_os = "macos"))]
@@ -239,7 +239,14 @@ fn a_recording_sign_stops_dictation_from_another_chat(cx: &mut TestAppContext) {
     let profile = TestTempDir::new("sage-dictation");
     let runtime = BackendRuntime::open_in(profile.to_owned()).unwrap();
     let state = cx.new(|_| WorkbenchState::new(runtime));
-    let (_, vcx) = cx.add_window_view(|win, cx| WorkbenchView::new(state.clone(), win, cx));
+    let (_, vcx) = cx.add_window_view(|win, cx| {
+        WorkbenchView::new_with_titlebar(
+            state.clone(),
+            std::rc::Rc::new(sage_gpui_titlebar::render_titlebar),
+            win,
+            cx,
+        )
+    });
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("titlebar-recording").is_none());
 
@@ -330,7 +337,7 @@ fn an_unreachable_model_folder_ends_the_dictation_in_voice_settings(cx: &mut Tes
     state.update(cx, |s, cx| {
         s.handle_backend_event(missing, cx);
         assert!(!s.is_recording());
-        let voice = sage_gpui::state::SettingsSection::Voice;
+        let voice = sage_gpui_core::state::SettingsSection::Voice;
         assert_eq!(s.requested_settings_section, Some(voice));
     });
     runtime.shutdown_background_workers();

@@ -1,0 +1,318 @@
+//! `HostId`-scoped `BackendRuntime` routing for bootstrap, projects, workspace,
+//! terminals, harnesses, and data cleanup.
+
+use std::path::PathBuf;
+
+use sage_core::error::{AppError, AppResult};
+use sage_domain::project::{BootstrapSnapshot, ProjectSummary};
+use sage_domain::resource::ResourceRef;
+use sage_host_protocol::id::{HostId, RemotePath};
+use sage_host_protocol::rpc::{
+    HostRequest, HostResponse, ResyncSnapshot, WorkspaceEntryCreateKind, WorkspaceOpRequest,
+    WorkspaceOpResponse,
+};
+use sage_repo_state::RefreshReason;
+use sage_workbench_store::{CleanupScope, clean_up, stale_chat_count, stale_projects};
+
+use super::BackendRuntime;
+use crate::agent_shared::artifact_model::{SaveOutcome, write_artifact_file};
+
+fn expect_bootstrap(resp: HostResponse, label: &str) -> AppResult<BootstrapSnapshot> {
+    match resp {
+        HostResponse::Bootstrap(snap) => Ok(*snap),
+        _ => Err(AppError::InvalidRequest(format!(
+            "unexpected {label} response"
+        ))),
+    }
+}
+
+impl BackendRuntime {
+    /// Blocking bridge for GPUI `background_executor` tasks only (never call on UI thread).
+    pub fn call_host_blocking(&self, host_id: HostId, req: HostRequest) -> AppResult<HostResponse> {
+        self.tokio_handle().block_on(self.call_host(host_id, req))
+    }
+
+    pub fn bootstrap_for_host(&self, host_id: HostId) -> AppResult<BootstrapSnapshot> {
+        match host_id {
+            HostId::Local => self.inner.engine.bootstrap(),
+            HostId::Remote(iid) => {
+                let snap = expect_bootstrap(
+                    self.call_host_blocking(host_id, HostRequest::Bootstrap)?,
+                    "Bootstrap",
+                )?;
+                self.register_remote_projects(iid, &snap);
+                Ok(snap)
+            }
+        }
+    }
+
+    pub async fn bootstrap_on_host(&self, host_id: HostId) -> AppResult<BootstrapSnapshot> {
+        match host_id {
+            HostId::Local => self.inner.engine.bootstrap(),
+            HostId::Remote(iid) => {
+                let snap = expect_bootstrap(
+                    self.call_host(host_id, HostRequest::Bootstrap).await?,
+                    "Bootstrap",
+                )?;
+                self.register_remote_projects(iid, &snap);
+                Ok(snap)
+            }
+        }
+    }
+
+    pub async fn resync_snapshot_for_host(
+        &self,
+        host_id: HostId,
+        active_project_id: Option<String>,
+        visible_chat_ids: Vec<String>,
+    ) -> AppResult<ResyncSnapshot> {
+        let req = HostRequest::ResyncSnapshot {
+            active_project_id,
+            visible_chat_ids,
+        };
+        match self.call_host(host_id, req).await? {
+            HostResponse::ResyncSnapshot(snap) => {
+                if let HostId::Remote(iid) = host_id {
+                    self.register_remote_projects(iid, &snap.bootstrap);
+                }
+                Ok(*snap)
+            }
+            _ => Err(AppError::InvalidRequest(
+                "unexpected ResyncSnapshot response".into(),
+            )),
+        }
+    }
+
+    pub fn switch_project_for_host(
+        &self,
+        host_id: HostId,
+        target_project_id: &str,
+    ) -> AppResult<BootstrapSnapshot> {
+        match host_id {
+            HostId::Local => self.inner.engine.switch_project(target_project_id),
+            HostId::Remote(iid) => {
+                let snap = expect_bootstrap(
+                    self.call_host_blocking(
+                        host_id,
+                        HostRequest::SwitchProject {
+                            target_project_id: target_project_id.to_owned(),
+                        },
+                    )?,
+                    "SwitchProject",
+                )?;
+                self.register_remote_projects(iid, &snap);
+                Ok(snap)
+            }
+        }
+    }
+
+    pub async fn switch_project_on_host(
+        &self,
+        host_id: HostId,
+        target_project_id: &str,
+    ) -> AppResult<BootstrapSnapshot> {
+        match host_id {
+            HostId::Local => self.inner.engine.switch_project(target_project_id),
+            HostId::Remote(iid) => {
+                let snap = expect_bootstrap(
+                    self.call_host(
+                        host_id,
+                        HostRequest::SwitchProject {
+                            target_project_id: target_project_id.to_owned(),
+                        },
+                    )
+                    .await?,
+                    "SwitchProject",
+                )?;
+                self.register_remote_projects(iid, &snap);
+                Ok(snap)
+            }
+        }
+    }
+
+    pub fn create_project_for_host(
+        &self,
+        host_id: HostId,
+        folder: RemotePath,
+    ) -> AppResult<BootstrapSnapshot> {
+        match host_id {
+            HostId::Local => self
+                .inner
+                .engine
+                .create_project(std::path::Path::new(folder.as_str())),
+            HostId::Remote(iid) => {
+                let snap = expect_bootstrap(
+                    self.call_host_blocking(host_id, HostRequest::CreateProject { folder })?,
+                    "CreateProject",
+                )?;
+                self.register_remote_projects(iid, &snap);
+                Ok(snap)
+            }
+        }
+    }
+
+    pub async fn create_project_on_host(
+        &self,
+        host_id: HostId,
+        folder: RemotePath,
+    ) -> AppResult<BootstrapSnapshot> {
+        match host_id {
+            HostId::Local => self
+                .inner
+                .engine
+                .create_project(std::path::Path::new(folder.as_str())),
+            HostId::Remote(iid) => {
+                let snap = expect_bootstrap(
+                    self.call_host(host_id, HostRequest::CreateProject { folder })
+                        .await?,
+                    "CreateProject",
+                )?;
+                self.register_remote_projects(iid, &snap);
+                Ok(snap)
+            }
+        }
+    }
+
+    pub fn add_project_root_for_host(
+        &self,
+        host_id: HostId,
+        project_id: &str,
+        folder: RemotePath,
+    ) -> AppResult<ProjectSummary> {
+        match host_id {
+            HostId::Local => self
+                .inner
+                .engine
+                .add_project_root(project_id, std::path::Path::new(folder.as_str())),
+            HostId::Remote(_) => match self.call_host_blocking(
+                host_id,
+                HostRequest::AddProjectRoot {
+                    project_id: project_id.to_owned(),
+                    folder,
+                },
+            )? {
+                HostResponse::ProjectSummary(summary) => Ok(summary),
+                _ => Err(AppError::InvalidRequest(
+                    "unexpected AddProjectRoot response".into(),
+                )),
+            },
+        }
+    }
+
+    pub fn stale_chat_count(&self, scope: CleanupScope) -> AppResult<u64> {
+        stale_chat_count(self.inner.engine.database(), scope)
+    }
+
+    pub fn cleanup_stale_chats(&self, scope: CleanupScope) -> AppResult<Vec<String>> {
+        let projects = stale_projects(self.inner.engine.database(), scope)?;
+        let mut deleted = Vec::new();
+        for project in projects {
+            if let Ok(outcome) = clean_up(self.inner.engine.database(), &project, scope) {
+                deleted.extend(outcome.deleted);
+            }
+        }
+        Ok(deleted)
+    }
+
+    pub fn forget_published_harness_releases(&self) {
+        self.inner.engine.harnesses().forget_published_releases();
+    }
+
+    pub fn active_terminal_count(&self) -> usize {
+        self.inner
+            .engine
+            .terminals()
+            .active_session_count()
+            .unwrap_or(0)
+    }
+
+    pub fn project_root_display_dir(&self, host_id: HostId, project_id: &str) -> Option<PathBuf> {
+        if host_id.is_remote() {
+            return None;
+        }
+        use sage_workbench_store::ProjectRegistryStore as _;
+        self.inner
+            .engine
+            .database()
+            .root_records(project_id)
+            .ok()?
+            .into_iter()
+            .next()
+            .map(|r| r.absolute_path)
+    }
+
+    pub fn save_artifact_file_for_host(
+        &self,
+        host_id: HostId,
+        project_id: &str,
+        rel_path: &str,
+        content: &str,
+        overwrite: bool,
+    ) -> AppResult<bool> {
+        if host_id.is_local() {
+            let ws = self.primary_workspace(project_id)?;
+            return match write_artifact_file(ws.root(), rel_path, content, overwrite)? {
+                SaveOutcome::AlreadyExists => Ok(false),
+                SaveOutcome::Written => {
+                    self.refresh_repo_state(host_id, project_id, RefreshReason::WorkspaceEdit);
+                    Ok(true)
+                }
+            };
+        }
+        let roots = self.fetch_project_root_paths_for_host(host_id, project_id);
+        let roots = self.tokio_handle().block_on(roots)?;
+        let resource = ResourceRef {
+            root_id: roots
+                .into_iter()
+                .next()
+                .ok_or_else(|| AppError::InvalidRequest("This project has no folder.".into()))?
+                .0,
+            relative_path: rel_path.to_owned(),
+        };
+        if !overwrite
+            && matches!(
+                self.call_host_blocking(
+                    host_id,
+                    HostRequest::WorkspaceOp(WorkspaceOpRequest::ReadText {
+                        project_id: project_id.to_owned(),
+                        resource: resource.clone(),
+                    }),
+                ),
+                Ok(HostResponse::WorkspaceOp(WorkspaceOpResponse::ReadText(_)))
+            )
+        {
+            return Ok(false);
+        }
+        let _ = self.call_host_blocking(
+            host_id,
+            HostRequest::WorkspaceOp(WorkspaceOpRequest::Create {
+                project_id: project_id.to_owned(),
+                resource: resource.clone(),
+                kind: WorkspaceEntryCreateKind::File,
+            }),
+        );
+        let req = sage_domain::editor::BufferSnapshotRequest {
+            resource,
+            base: sage_domain::editor::DocumentVersion {
+                fingerprint: String::new(),
+                byte_len: 0,
+                modified_at: None,
+            },
+            line_ending: "lf".to_owned(),
+            encoding: sage_domain::editor::TextEncoding::default(),
+            content: content.to_owned(),
+            revision: 0,
+        };
+        self.call_host_blocking(
+            host_id,
+            HostRequest::WorkspaceOp(WorkspaceOpRequest::EditorSave {
+                project_id: project_id.to_owned(),
+                request: req,
+                as_typed: false,
+                compact_receipt: false,
+            }),
+        )
+        .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
+        Ok(true)
+    }
+}

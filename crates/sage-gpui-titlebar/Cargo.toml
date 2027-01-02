@@ -1,0 +1,27 @@
+[package]
+name = "sage-gpui-titlebar"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "sage_gpui_titlebar"
+path = "src/lib.rs"
+doctest = false
+
+[dependencies]
+gpui.workspace = true
+gpui-component.workspace = true
+gpui-kit-assets.workspace = true
+sage-domain.workspace = true
+sage-gpui-core.workspace = true
+sage-ui-model.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+sage-test-support.workspace = true
+
+[lints]
+workspace = true
