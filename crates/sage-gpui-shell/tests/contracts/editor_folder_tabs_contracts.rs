@@ -14,7 +14,7 @@ use sage_gpui_core::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui_core::state::{
     ActiveOverlay, EditorRailTab, MessageAction, SurfacePage, UnsavedFiles, WorkbenchState,
 };
-use sage_gpui_shell::shell::close_guard::{confirm_quit_text, handle_explicit_quit};
+use sage_gpui_shell::shell::close_guard::{confirm_quit_text_with_terminals, handle_explicit_quit};
 use sage_gpui_shell::shell::{ShowWelcome, WorkbenchView};
 use sage_repo_state::RefreshReason;
 use sage_test_support::TestTempDir;
@@ -273,7 +273,8 @@ fn unsaved_text_waits_in_its_folder_and_quitting_asks_about_it(cx: &mut TestAppC
     ask_to_quit(&state, &mut vcx);
     state.update(&mut vcx, |s, cx| {
         assert_eq!(s.overlay, Some(ActiveOverlay::ConfirmQuit));
-        let (title, detail) = confirm_quit_text(0, false, &s.unsaved_files(), false);
+        let (title, detail) =
+            confirm_quit_text_with_terminals(0, 0, false, &s.unsaved_files(), false);
         assert_eq!(title, "1 file is not saved");
         assert!(detail.contains("in api"), "{detail}");
         s.overlay = None;

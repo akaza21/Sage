@@ -4,7 +4,9 @@
 pub mod apply;
 pub mod archive;
 pub mod feed;
+pub mod handover;
 mod local_feed;
+mod receipt;
 mod scripts;
 pub mod staging;
 
@@ -126,19 +128,27 @@ pub struct ReleaseOffer {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StagedHelper {
+    pub path: PathBuf,
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StagedUpdate {
     pub version: String,
     pub label: String,
     pub staged_dir: PathBuf,
     pub staged_binary: PathBuf,
     pub binary_sha256: String,
-    pub helper_binaries: Vec<PathBuf>,
+    pub helper_binaries: Vec<StagedHelper>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstallReceipt {
     pub from_version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_sha256: Option<String>,
     pub target_version: String,
     pub target_sha256: String,
     pub target_exe: String,
@@ -166,7 +176,10 @@ pub enum UpdateState {
         downloaded: u64,
         total: Option<u64>,
     },
-    ReadyToInstall(StagedUpdate),
+    ReadyToInstall {
+        staged: StagedUpdate,
+        error: Option<String>,
+    },
     Applying {
         label: String,
     },
@@ -232,6 +245,17 @@ struct UpdateSourceConfig {
 
 pub fn short_hash(hex: &str) -> &str {
     hex.get(..8).unwrap_or(hex)
+}
+
+pub(super) fn verify_sha256(expected: &str, actual: &str) -> Result<(), UpdateError> {
+    if expected.eq_ignore_ascii_case(actual) {
+        Ok(())
+    } else {
+        Err(UpdateError::ChecksumMismatch {
+            expected: expected.to_ascii_lowercase(),
+            actual: actual.to_ascii_lowercase(),
+        })
+    }
 }
 
 pub fn now_epoch_ms() -> u64 {
