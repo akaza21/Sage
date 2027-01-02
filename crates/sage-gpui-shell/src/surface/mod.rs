@@ -50,12 +50,7 @@ const FRAME_PAD_PX: f32 = 8.0;
 const MAX_RAIL_PINS: usize = 6;
 pub(crate) use sage_gpui_core::workbench_shared::AGES_CHANGE_AFTER;
 const RAIL_CLOSED_PX: f32 = SURFACE_RAIL_COLLAPSED_PX;
-const RAIL_OPEN_PX: f32 = SURFACE_SIDEBAR_BOUNDS.1 as f32;
 const RAIL_COLLAPSE_SNAP_PX: f32 = 120.0;
-
-const fn rail_width(open: bool) -> f32 {
-    if open { RAIL_OPEN_PX } else { RAIL_CLOSED_PX }
-}
 
 #[derive(Clone, Copy, PartialEq)]
 enum RailDrag {
@@ -353,9 +348,6 @@ impl SurfaceView {
 
 impl Render for SurfaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !cx.has_active_drag() {
-            self.finish_rail_drag(cx);
-        }
         let snap = self.state.read(cx);
         let (palette, page) = (snap.palette(), snap.surface_page);
         let in_settings = page == SurfacePage::Settings;
@@ -373,6 +365,14 @@ impl Render for SurfaceView {
             .on_drop::<SplitterDrag>(cx.listener(|this, _, _, cx| {
                 this.finish_rail_drag(cx);
             }))
+            .on_mouse_up(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.finish_rail_drag(cx)),
+            )
+            .on_mouse_up_out(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.finish_rail_drag(cx)),
+            )
             .when(!in_settings, |root| {
                 root.child(self.render_rail(cx))
                     .child(self.render_rail_splitter(palette, cx))

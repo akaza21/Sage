@@ -10,7 +10,7 @@ use sage_ui_model::{
 
 use sage_workbench_store::{CommittedChange, EditorPlace};
 
-use super::{ChatTurnFilter, Comparison, EditorTab, EditorTabKind, RightPaneLens, WorkbenchState};
+use super::{ChatTurnFilter, Comparison, EditorTab, EditorTabKind, WorkbenchState};
 
 impl EditorTabKind {
     pub const fn exists_once(&self) -> bool {
@@ -297,40 +297,6 @@ impl WorkbenchState {
             .active_right_pane_pinned_turn()
             .map_or(ChatTurnFilter::LatestEditingTurn, ChatTurnFilter::TurnId);
         self.chat_edited_files_for(cid, filter)
-    }
-
-    /// Opens a file's diff inside the Agent right-pane `Changes` lens without leaving Agent mode,
-    /// focusing `chat_id` in split mode and pinning `turn_id` ONLY when older than the latest
-    /// editing turn (`R2`, `R12`).
-    pub fn open_diff_in_right_pane_for_chat(
-        &mut self,
-        chat_id: Option<String>,
-        turn_id: Option<String>,
-        resource: ResourceRef,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(cid) = chat_id.as_deref()
-            && self.active_chat_id.as_deref() != Some(cid)
-        {
-            if self.visible_chat_ids().iter().any(|id| id == cid) {
-                self.focus_visible_chat(cid.to_owned(), cx);
-            } else {
-                self.select_chat(cid.to_owned(), cx);
-            }
-        }
-        let target_chat = chat_id.or_else(|| self.active_chat_id.clone());
-        let latest_turn = target_chat.as_deref().and_then(|cid| {
-            self.chat_edited_files_for(cid, ChatTurnFilter::LatestEditingTurn)
-                .0
-        });
-        let older_turn = turn_id
-            .as_deref()
-            .filter(|tid| latest_turn.as_deref() != Some(*tid))
-            .map(str::to_owned);
-        self.right_pane_diff_turn_id = target_chat.zip(older_turn);
-        self.pending_right_pane_prefer_turn = turn_id.is_some();
-        self.pending_right_pane_diff = Some(resource);
-        self.open_right_pane_lens(RightPaneLens::Changes, cx);
     }
 
     /// Keeps an active `EditorReviewSession` in sync with chat page reloads and `TurnSettled`.

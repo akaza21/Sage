@@ -7,7 +7,8 @@ use std::io::ErrorKind;
 use std::path::PathBuf;
 
 use gpui::{
-    Context, Div, ParentElement, SharedString, Styled, Window, div, prelude::FluentBuilder, px,
+    Context, Div, InteractiveElement as _, ParentElement, SharedString, Styled, Window, div,
+    prelude::FluentBuilder, px,
 };
 use gpui_component::{ActiveTheme as _, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -224,6 +225,9 @@ fn render_local_vault_card(
                 0,
                 &[],
             ),
+            None if view.passwords_error.is_some() => {
+                ("Could not read local encrypted vault.".to_owned(), 0, &[])
+            }
             None => ("Checking local encrypted vault…".to_owned(), 0, &[]),
         };
 
@@ -256,6 +260,14 @@ fn render_local_vault_card(
     );
 
     let mut card = linear_card(palette).child(saved_row);
+    if let Some(err) = view.passwords_error.clone() {
+        card = card.child(divider(palette)).child(
+            card_row()
+                .debug_selector(|| "passwords-vault-error".into())
+                .bg(palette.danger_surface)
+                .child(error_text(err, palette)),
+        );
+    }
 
     if vault_open {
         card = card.child(divider(palette)).child(
@@ -352,10 +364,7 @@ fn render_local_vault_card(
                                 cx.listener(|this, _, _, cx| this.delete_imported_csv(cx)),
                             ))
                         }),
-                )
-                .when_some(view.passwords_error.clone(), |col, err| {
-                    col.child(error_text(err, palette))
-                }),
+                ),
         );
     }
 

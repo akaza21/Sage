@@ -152,12 +152,12 @@ pub struct HoveredRailPinnedApp {
 /// Right-pane disposable lens in Agent mode (`R01–R12`, never a workbench tab kind).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RightPaneLens {
-    #[default]
     Changes,
     Files,
     Browser(u64),
     Artifacts,
     Terminal,
+    #[default]
     NewTab,
     /// Read-only subagent transcript tab keyed into `WorkbenchState::right_pane_subagents`.
     Subagent(u64),

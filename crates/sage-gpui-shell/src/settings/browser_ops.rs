@@ -47,14 +47,6 @@ fn display_domain(url: &str) -> String {
         .to_owned()
 }
 
-fn next_agent_access(current: PinnedAppAccess) -> PinnedAppAccess {
-    match current {
-        PinnedAppAccess::Off => PinnedAppAccess::ReadOnly,
-        PinnedAppAccess::ReadOnly => PinnedAppAccess::Interactive,
-        PinnedAppAccess::Interactive => PinnedAppAccess::Off,
-    }
-}
-
 pub(super) fn render_pinned_app_row(
     view: &SettingsView,
     app: &PinnedAppRecord,
@@ -83,20 +75,26 @@ pub(super) fn render_pinned_app_row(
         PinnedAppScope::Global => "All workspaces",
         PinnedAppScope::Project => "Workspace",
     };
-    let (access_label, access_bg, access_fg) = match app.agent_access {
-        PinnedAppAccess::Off => ("Agent: Off", palette.well(), palette.text_muted),
+    let (access_label, access_bg, access_fg, access_border) = match app.agent_access {
+        PinnedAppAccess::Off => (
+            "Agent: Off",
+            palette.well(),
+            palette.text_muted,
+            palette.hairline,
+        ),
         PinnedAppAccess::ReadOnly => (
             "Agent: Read-only",
-            palette.accent_surface,
-            palette.accent_text,
+            palette.well(),
+            palette.text_primary,
+            palette.hairline_strong,
         ),
         PinnedAppAccess::Interactive => (
             "Agent: Interactive",
             palette.accent_surface,
             palette.accent_text,
+            palette.accent,
         ),
     };
-    let next_access = next_agent_access(app.agent_access);
     let access_badge = h_flex()
         .id(SharedString::from(format!("pinned-agent-access-{idx}")))
         .debug_selector(move || format!("pinned-agent-access-{idx}"))
@@ -105,22 +103,22 @@ pub(super) fn render_pinned_app_row(
         .rounded(px(6.0))
         .bg(access_bg)
         .border_1()
-        .border_color(palette.hairline)
+        .border_color(access_border)
         .text_size(ui_px(11.5))
         .font_medium()
         .text_color(access_fg)
-        .cursor_pointer()
-        .hover(move |s| s.border_color(palette.hairline_strong))
+        .when(!loading, |el| {
+            el.cursor_pointer()
+                .hover(move |s| s.border_color(palette.hairline_strong))
+        })
+        .when(loading, |el| el.opacity(0.5))
         .button_stop(format!("{} {access_label}", app.title), &palette)
         .on_click(cx.listener(move |this, _, _, cx| {
-            this.update_pinned_app_patch(
-                access_id.clone(),
-                PinnedAppPatch {
-                    agent_access: Some(next_access),
-                    ..Default::default()
-                },
-                cx,
-            );
+            if this.pinned_apps_loading {
+                return;
+            }
+            this.editing_pinned_app_id = Some(access_id.clone());
+            cx.notify();
         }))
         .child(access_label);
 

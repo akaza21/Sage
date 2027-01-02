@@ -141,6 +141,7 @@ pub(super) fn render_harness_row(
             view.state.clone(),
             palette,
             mono,
+            view.state.read(cx).active_host_id().is_local(),
             cx.listener(move |this, _, window, cx| {
                 this.choose_and_save_harness_binary(choose_hid.clone(), window, cx);
             }),

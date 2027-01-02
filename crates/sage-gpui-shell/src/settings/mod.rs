@@ -52,9 +52,6 @@ pub use self::actions::should_poll_resources;
 pub use self::curated_themes::{CURATED_THEMES, CuratedTheme, active_curated_theme_id};
 pub use self::editor_options::EditorOptions;
 pub use self::harness_actions::{join_multiline_args, parse_multiline_args};
-pub use self::harness_inline::{
-    DEFAULT_INLINE_PANEL_HEIGHT_PX, compensated_scroll_y_after_default_switch,
-};
 pub use self::harness_readiness::{
     HarnessAuthDisplay, HarnessCardState, HarnessSummaryCounts, ModelMenuEmptyState,
     card_status_summary, classify_harness_auth, classify_harness_readiness,
@@ -64,7 +61,6 @@ pub use self::harness_readiness::{
 pub(crate) use self::onboarding::OnboardingView;
 pub use self::probes::RESOURCES_AUTO_POLL_INTERVAL_SECS;
 pub use self::resources::{format_cpu_percent, format_process_count};
-pub use self::surface_page::{register_quick_tour_replay, trigger_quick_tour_replay};
 
 use gpui::{
     Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription, Task, Window, div,
@@ -223,6 +219,13 @@ impl SettingsView {
 
     pub fn select_section_for_test(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
         self.select_section(section, cx);
+    }
+
+    #[doc(hidden)]
+    pub fn set_passwords_error_for_test(&mut self, err: String, cx: &mut Context<Self>) {
+        self.passwords_overview = None;
+        self.passwords_error = Some(err);
+        cx.notify();
     }
 }
 

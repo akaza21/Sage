@@ -163,6 +163,7 @@ pub(super) fn execute_slash_action(
     slot: ChatSlot,
     plan_mode: &mut bool,
     action: SlashAction,
+    window_width: Option<f32>,
     cx: &mut App,
 ) {
     if matches!(slot, ChatSlot::NewThread | ChatSlot::Editor)
@@ -177,7 +178,7 @@ pub(super) fn execute_slash_action(
             let key = slot_chat_key(s, slot);
             s.clear_composer_extras(&key, cx);
         }
-        SlashAction::Changes => s.open_changes_in_editor_from_chat(None, cx),
+        SlashAction::Changes => s.open_changes_in_editor_from_chat(window_width, cx),
         SlashAction::Overview => s.show_overview(cx),
         SlashAction::Files => {
             s.show_overlay(ActiveOverlay::QuickOpen, cx);
@@ -203,11 +204,12 @@ pub(super) fn execute_send_or_queue(
     raw: &str,
     plan_mode: &mut bool,
     open_in_agent: bool,
+    window_width: Option<f32>,
     cx: &mut App,
 ) -> bool {
     // Route exact Sage-local slash commands directly; dispatch all other `/...` commands to the live harness.
     if let Some(action) = parse_sage_builtin_slash(raw) {
-        execute_slash_action(state, slot, plan_mode, action, cx);
+        execute_slash_action(state, slot, plan_mode, action, window_width, cx);
         return true;
     }
     let current_plan_mode = *plan_mode;

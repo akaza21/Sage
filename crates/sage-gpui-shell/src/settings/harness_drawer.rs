@@ -262,7 +262,7 @@ fn command_row(
 }
 
 fn render_version_details(
-    view: &SettingsView,
+    _view: &SettingsView,
     harness: &HarnessDefinition,
     palette: SagePalette,
     mono: &SharedString,
@@ -279,7 +279,6 @@ fn render_version_details(
     let summary: Vec<_> = summary.into_iter().flatten().collect();
     let summary = summary.join(" · ");
     let hid = harness.id.clone();
-    let update_check_on = view.harness_update_check;
 
     v_flex()
         .gap(px(8.0))
@@ -297,31 +296,5 @@ fn render_version_details(
                     el.child(muted_text(px(12.0), text, palette))
                 })
         })
-        .child(
-            h_flex()
-                .justify_between()
-                .gap_3()
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(px(1.0))
-                        .child(drawer_title("Check for CLI updates", palette))
-                        .child(muted_text(
-                            px(11.5),
-                            "Periodically check release feeds for newer harness CLI versions.",
-                            palette,
-                        )),
-                )
-                .child(super::ui::switch_control(
-                    "harnesses-update-check",
-                    "Check for CLI updates",
-                    update_check_on,
-                    palette,
-                    cx.listener(move |this, _, _, cx| {
-                        this.set_harness_update_check(!update_check_on, cx);
-                    }),
-                )),
-        )
         .into_any_element()
 }

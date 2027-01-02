@@ -65,10 +65,6 @@ impl WorkbenchState {
         self.new_thread.arrival_seq
     }
 
-    pub fn has_new_thread_return_origin(&self) -> bool {
-        self.new_thread.arrival_origin.is_some()
-    }
-
     pub fn clear_new_thread_return_origin(&mut self) {
         self.new_thread.arrival_origin = None;
     }

@@ -99,10 +99,11 @@ pub(super) fn render_harnesses(
                 palette.warning,
             ));
         let rows = needs_attention.iter().map(|harness| {
+            let is_default = default_id == Some(harness.id.as_str());
             render_harness_row(
                 view,
                 harness,
-                false,
+                is_default,
                 &available_ids,
                 provider_usage.as_ref(),
                 palette,
@@ -152,6 +153,17 @@ pub(super) fn render_harnesses(
     });
 
     let show_custom = !view.custom_acp_agents.is_empty() || view.custom_acp_form_open;
+    let update_check_on = view.harness_update_check;
+    let updates_card = linear_card(palette).child(super::rows::switch_row(
+        "harnesses-update-check",
+        "Check for CLI updates",
+        "Periodically check release feeds for newer harness CLI versions.",
+        update_check_on,
+        palette,
+        cx.listener(move |this, _, _, cx| {
+            this.set_harness_update_check(!update_check_on, cx);
+        }),
+    ));
     let footer = render_bottom_action_row(view, palette, cx);
 
     v_flex()
@@ -173,6 +185,7 @@ pub(super) fn render_harnesses(
         .when(show_custom, |col| {
             col.child(render_custom_acp_section(view, palette, &mono, cx))
         })
+        .child(updates_card)
         .child(footer)
         .into_any_element()
 }
@@ -183,7 +196,7 @@ fn render_bottom_action_row(
     cx: &mut Context<SettingsView>,
 ) -> Div {
     let can_add = view.custom_acp_agents.len() < sage_acp_core::MAX_CUSTOM_ACP_AGENTS;
-    let busy = view.custom_acp_busy;
+    let busy = view.custom_acp_busy || view.custom_acp_form_open;
     let add_btn = action_button(
         "custom-acp-open-form",
         "Add custom agent",

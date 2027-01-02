@@ -256,39 +256,18 @@ impl AgentRightPane {
         }
         pane
     }
-
-    fn normalize_legacy_tabs(&self, cx: &mut Context<Self>) -> RightPaneLens {
-        let needs_fix = {
-            let s = self.state.read(cx);
-            !is_supported_right_pane_lens(s.right_pane_lens)
-                || s.right_pane_tabs
-                    .iter()
-                    .any(|tab| !is_supported_right_pane_lens(*tab))
-        };
-        if !needs_fix {
-            return self.state.read(cx).right_pane_lens;
-        }
-        self.state.update(cx, |s, _| {
-            s.right_pane_tabs
-                .retain(|tab| is_supported_right_pane_lens(*tab));
-            if !is_supported_right_pane_lens(s.right_pane_lens) {
-                s.right_pane_lens = s
-                    .right_pane_tabs
-                    .last()
-                    .copied()
-                    .unwrap_or(RightPaneLens::NewTab);
-            }
-            s.right_pane_lens
-        })
-    }
 }
 
 impl Render for AgentRightPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_browser_tabs_lifecycle(window, cx);
         self.sync_pinned_apps_async(cx);
-        let lens = self.normalize_legacy_tabs(cx);
         let s = self.state.read(cx);
+        let lens = if is_supported_right_pane_lens(s.right_pane_lens) {
+            s.right_pane_lens
+        } else {
+            RightPaneLens::NewTab
+        };
         let (expanded, palette) = (s.right_pane_expanded, s.palette());
         let buttons = match lens {
             RightPaneLens::Browser(id) => s.browser_tab_meta(id).map_or(0, |meta| {

@@ -20,12 +20,12 @@ use sage_gpui_core::theme::{SagePalette, ui_px};
 use sage_gpui_core::ui::{copy_and_toast, tinted_icon, words};
 
 /// Fallback height (in px) of the inline Model + Thinking level panel when unmeasured.
-pub const DEFAULT_INLINE_PANEL_HEIGHT_PX: f32 = 58.0;
+pub(super) const DEFAULT_INLINE_PANEL_HEIGHT_PX: f32 = 58.0;
 
 /// Computes the compensated vertical scroll offset (`<= 0.0`) after promoting `next_default_idx`
 /// when `prev_default_idx` was above it, preventing the clicked row and rows below it from
 /// shifting upward under the user's pointer.
-pub fn compensated_scroll_y_after_default_switch(
+pub(super) fn compensated_scroll_y_after_default_switch(
     current_scroll_y: f32,
     prev_default_idx: Option<usize>,
     next_default_idx: Option<usize>,
@@ -248,6 +248,7 @@ pub(super) fn render_needs_attention_panel(
     state: gpui::Entity<sage_gpui_core::state::WorkbenchState>,
     palette: SagePalette,
     mono: &SharedString,
+    is_local: bool,
     on_choose_file: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_check_again: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
@@ -365,25 +366,33 @@ pub(super) fn render_needs_attention_panel(
                             )),
                     )
                 })
-                .child(buttons([
-                    primary_action_button(
-                        format!("{id_prefix}-choose-file-{hid}"),
-                        "Choose another file…",
-                        false,
-                        palette,
-                        on_choose_file,
-                    )
-                    .into_any_element(),
-                    action_button(
-                        format!("{id_prefix}-check-again-{hid}"),
-                        "Check again",
-                        IconName::RefreshCw,
-                        false,
-                        palette,
-                        on_check_again,
-                    )
-                    .into_any_element(),
-                ])),
+                .child({
+                    let mut actions = Vec::with_capacity(2);
+                    if is_local {
+                        actions.push(
+                            primary_action_button(
+                                format!("{id_prefix}-choose-file-{hid}"),
+                                "Choose another file…",
+                                false,
+                                palette,
+                                on_choose_file,
+                            )
+                            .into_any_element(),
+                        );
+                    }
+                    actions.push(
+                        action_button(
+                            format!("{id_prefix}-check-again-{hid}"),
+                            "Check again",
+                            IconName::RefreshCw,
+                            false,
+                            palette,
+                            on_check_again,
+                        )
+                        .into_any_element(),
+                    );
+                    buttons(actions)
+                }),
         )
         .into_any_element()
 }

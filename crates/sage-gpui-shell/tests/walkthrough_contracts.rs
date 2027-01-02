@@ -186,7 +186,8 @@ fn contextual_one_time_tips_show_once_non_blocking_and_persist_dismissal(cx: &mu
     });
     assert_eq!(view.read_with(&vcx, |v, cx| v.active_walkthrough(cx)), None);
 
-    // Existing onboarded user visiting Agent sees ChangesMovedToEditor once (non-blocking, no scrim).
+    // Existing onboarded user visiting Agent sees ChangesMovedToEditor once (non-blocking, no scrim)
+    // WITHOUT stealing keyboard focus or swallowing Space/Enter while typing.
     state.update(&mut vcx, |s, cx| s.set_window_mode(Agent, cx));
     settle(&mut vcx);
     assert_eq!(
@@ -195,6 +196,13 @@ fn contextual_one_time_tips_show_once_non_blocking_and_persist_dismissal(cx: &mu
     );
     assert!(vcx.debug_bounds("walkthrough-card").is_some());
     assert!(vcx.debug_bounds("walkthrough-scrim").is_none());
+    vcx.simulate_keystrokes("space");
+    settle(&mut vcx);
+    assert_eq!(
+        view.read_with(&vcx, |v, cx| v.active_walkthrough(cx)),
+        Some(ActiveWalkthrough::Tip(ContextualTip::ChangesMovedToEditor)),
+        "non-modal contextual tip must not steal focus or dismiss on Space"
+    );
 
     click_id(&mut vcx, "walkthrough-tip-dismiss");
     assert_eq!(view.read_with(&vcx, |v, cx| v.active_walkthrough(cx)), None);
@@ -211,7 +219,7 @@ fn contextual_one_time_tips_show_once_non_blocking_and_persist_dismissal(cx: &mu
     settle(&mut vcx);
     assert_eq!(view.read_with(&vcx, |v, cx| v.active_walkthrough(cx)), None);
 
-    // Opening a diff in Editor triggers FirstDiffReview once; Escape dismisses forever.
+    // Opening a diff in Editor triggers FirstDiffReview once without stealing focus; clicking dismiss persists.
     let root_id = project.roots[0].id.clone();
     state.update(&mut vcx, |s, cx| {
         s.open_project_folder(&project.id, cx);
@@ -229,9 +237,15 @@ fn contextual_one_time_tips_show_once_non_blocking_and_persist_dismissal(cx: &mu
         Some(ActiveWalkthrough::Tip(ContextualTip::FirstDiffReview))
     );
     assert!(vcx.debug_bounds("walkthrough-scrim").is_none());
-
-    vcx.simulate_keystrokes("escape");
+    vcx.simulate_keystrokes("enter");
     settle(&mut vcx);
+    assert_eq!(
+        view.read_with(&vcx, |v, cx| v.active_walkthrough(cx)),
+        Some(ActiveWalkthrough::Tip(ContextualTip::FirstDiffReview)),
+        "FirstDiffReview tip must not hijack Enter while user is in Editor"
+    );
+
+    click_id(&mut vcx, "walkthrough-tip-dismiss");
     assert_eq!(view.read_with(&vcx, |v, cx| v.active_walkthrough(cx)), None);
     assert!(
         rt.settings()

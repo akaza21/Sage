@@ -274,6 +274,9 @@ impl WalkthroughOverlay {
         let Some(active) = self.active else {
             return false;
         };
+        if !active.is_tour() && !self.contains_focused(window, cx) {
+            return false;
+        }
         let mods = &event.keystroke.modifiers;
         let no_cmd = !mods.control && !mods.alt && !mods.platform && !mods.function;
         let plain = no_cmd && !mods.shift;
@@ -312,12 +315,17 @@ impl WalkthroughOverlay {
     }
 
     fn open(&mut self, item: ActiveWalkthrough, window: &mut Window, cx: &mut App) {
-        if self.active.is_none() {
-            self.prior_focus = window.focused(cx);
+        if item.is_tour() {
+            if self.active.is_none() {
+                self.prior_focus = window.focused(cx);
+            }
+            self.active = Some(item);
+            self.snap_next_frame = true;
+            window.focus(&self.primary_focus, cx);
+        } else {
+            self.active = Some(item);
+            self.snap_next_frame = true;
         }
-        self.active = Some(item);
-        self.snap_next_frame = true;
-        window.focus(&self.primary_focus, cx);
     }
 
     fn focus_stops(&self) -> Vec<&FocusHandle> {

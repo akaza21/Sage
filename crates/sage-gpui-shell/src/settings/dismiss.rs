@@ -63,6 +63,7 @@ impl SettingsView {
             Some(SettingsSection::RemoteHosts) => {
                 std::mem::take(&mut self.remote_hosts.form_open)
                     || std::mem::take(&mut self.remote_hosts.pair_open)
+                    || std::mem::take(&mut self.remote_hosts.prefs_open)
                     || std::mem::take(&mut self.remote_hosts.sharing_open)
             }
             _ => false,

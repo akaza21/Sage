@@ -98,7 +98,8 @@ impl OnboardingView {
                     palette.warning,
                 ));
             let rows = needs_attention.iter().map(|h| {
-                self.render_harness(h, false, provider_usage.as_ref(), palette, &mono, cx)
+                let is_def = default_id == Some(h.id.as_str());
+                self.render_harness(h, is_def, provider_usage.as_ref(), palette, &mono, cx)
             });
             rows_section(heading, None, rows, palette)
         });
@@ -163,7 +164,9 @@ impl OnboardingView {
             && enabled
             && matches!(
                 readiness,
-                HarnessCardState::Ready | HarnessCardState::Detecting
+                HarnessCardState::Ready
+                    | HarnessCardState::Detecting
+                    | HarnessCardState::NeedsSignIn
             );
         let needs_attention = matches!(
             readiness,
@@ -219,6 +222,7 @@ impl OnboardingView {
                 self.state.clone(),
                 palette,
                 mono,
+                self.state.read(cx).active_host_id().is_local(),
                 cx.listener(move |this, _, window, cx| {
                     this.choose_harness_binary(hid.clone(), window, cx);
                 }),

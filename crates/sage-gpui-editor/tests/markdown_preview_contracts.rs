@@ -14,9 +14,10 @@
 use gpui::{Keystroke, Modifiers};
 use sage_domain::resource::ResourceRef;
 use sage_gpui_editor::editor::{
-    BACK_TO_AGENT_LABEL, FileEditAttribution, HUMAN_EDIT_MTIME_GRACE_MS, MarkdownPreviewLink,
-    MarkdownShortcut, classify_file_edit_attribution, classify_markdown_preview_link,
-    is_markdown_path, match_markdown_shortcut,
+    FileEditAttribution, HUMAN_EDIT_MTIME_GRACE_MS, MARKDOWN_PREVIEW_MAX_BYTES,
+    MarkdownPreviewLink, MarkdownShortcut, classify_file_edit_attribution,
+    classify_markdown_preview_link, is_markdown_path, match_markdown_shortcut,
+    resolve_markdown_preview_image_target,
 };
 
 fn secondary_mods(shift: bool, alt: bool) -> Modifiers {
@@ -71,6 +72,14 @@ fn markdown_paths_and_shortcuts_never_collide_with_ctrl_k() {
     for (ks, expected) in cases {
         assert_eq!(match_markdown_shortcut(&ks), expected, "key={ks:?}");
     }
+    if !cfg!(target_os = "macos") {
+        let altgr_at = Keystroke {
+            modifiers: secondary_mods(false, true),
+            key: "v".to_owned(),
+            key_char: Some("@".to_owned()),
+        };
+        assert_eq!(match_markdown_shortcut(&altgr_at), None);
+    }
 }
 
 #[test]
@@ -112,6 +121,12 @@ fn markdown_preview_links_allow_safe_targets_and_block_unsafe_schemes_or_escapes
         ),
         // Unsafe targets must be blocked strictly
         ("file:///etc/passwd", MarkdownPreviewLink::Blocked),
+        ("./C:/Windows/win.ini", MarkdownPreviewLink::Blocked),
+        (
+            "//fileserver/share/secret.txt",
+            MarkdownPreviewLink::Blocked,
+        ),
+        (" JavaScript:alert(1)", MarkdownPreviewLink::Blocked),
         (
             "\\\\fileserver\\share\\secret.txt",
             MarkdownPreviewLink::Blocked,
@@ -133,6 +148,33 @@ fn markdown_preview_links_allow_safe_targets_and_block_unsafe_schemes_or_escapes
             "url={raw}"
         );
     }
+
+    // Reproducer: untrusted data:image/svg+xml (with UNC href), remote pixels, file://, UNC,
+    // drive paths, traversal, and inline .svg must be rejected; only workspace-relative rasters pass.
+    let svg_unc = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg'><image href='\\\\attacker\\share\\x.png'/></svg>";
+    for blocked in [
+        svg_unc,
+        "https://tracker.example/pixel.png",
+        "http://127.0.0.1/pixel.png",
+        "file:///etc/passwd.png",
+        "//attacker/share/x.png",
+        "./C:/Users/me/secret.png",
+        "../../../escape.png",
+        "./diagram.svg",
+    ] {
+        assert_eq!(
+            resolve_markdown_preview_image_target(blocked, &active),
+            None,
+            "image target must be blocked: {blocked}"
+        );
+    }
+    assert_eq!(
+        resolve_markdown_preview_image_target("./img/arch.png", &active),
+        Some(ResourceRef {
+            root_id: "root-a".into(),
+            relative_path: "docs/guides/img/arch.png".into(),
+        })
+    );
 }
 
 #[test]
@@ -213,8 +255,6 @@ fn source_control_attribution_distinguishes_human_agent_and_mixed_edits() {
         assert_eq!(got, expected);
         assert_eq!(got.badge_label(), expected_badge);
     }
-
-    assert_eq!(BACK_TO_AGENT_LABEL, "Back to Agent");
 }
 
 mod project_with_chat;
@@ -310,6 +350,26 @@ fn markdown_preview_toggle_keeps_focus_and_side_by_side_shares_unsaved_edits(
     assert!(vcx.debug_bounds("editor-side-right").is_some());
     assert!(vcx.debug_bounds("code-tab-editor-body").is_some());
     assert!(vcx.debug_bounds("editor-markdown-preview").is_some());
+    let before_height = vcx
+        .debug_bounds("editor-markdown-preview")
+        .unwrap()
+        .size
+        .height;
+
+    // A further edit in the left Code pane stays live-synced without remounting or losing Preview.
+    let code_body = vcx.debug_bounds("code-tab-editor-body").unwrap().center();
+    vcx.simulate_click(code_body, Modifiers::default());
+    draw(vcx);
+    vcx.simulate_input("\n\nAdded live paragraph while preview is open.");
+    draw(vcx);
+    assert!(vcx.debug_bounds("editor-markdown-preview").is_some());
+    assert_eq!(
+        vcx.debug_bounds("editor-markdown-preview")
+            .unwrap()
+            .size
+            .height,
+        before_height
+    );
     state.read_with(vcx, |s, _| {
         assert!(s.has_two_editor_sides());
         assert!(
@@ -317,4 +377,18 @@ fn markdown_preview_toggle_keeps_focus_and_side_by_side_shares_unsaved_edits(
                 .all(|t| matches!(&t.kind, EditorTabKind::File { dirty: true, .. }))
         );
     });
+
+    // Large Markdown file exceeding MARKDOWN_PREVIEW_MAX_BYTES refuses preview with a calm notice.
+    let huge = "# Huge\n".to_owned() + &"word ".repeat(MARKDOWN_PREVIEW_MAX_BYTES / 4);
+    std::fs::write(at.folder.join("repo/HUGE.md"), huge).unwrap();
+    let huge_res = ResourceRef {
+        root_id: at.project.roots[0].id.clone(),
+        relative_path: "HUGE.md".into(),
+    };
+    state.update(vcx, |s, cx| s.open_file_tab(huge_res, cx));
+    draw(vcx);
+    vcx.simulate_keystrokes(toggle_key);
+    draw(vcx);
+    assert!(vcx.debug_bounds("editor-markdown-preview").is_none());
+    assert!(vcx.debug_bounds("editor-markdown-preview-large").is_some());
 }

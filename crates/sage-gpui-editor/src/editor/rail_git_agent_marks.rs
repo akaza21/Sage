@@ -129,15 +129,9 @@ impl AgentMarks {
         if save_changed {
             let saved_at = now_millis();
             for resource in &self.last_dirty {
-                if !dirty.contains(resource) {
+                if !dirty.contains(resource) && !resource.is_untitled() {
                     self.human_saved_at.insert(resource.clone(), saved_at);
                 }
-            }
-            if let Some((pid, active)) = state.active_editor_file()
-                && Some(pid) == active_pid
-                && !active.is_untitled()
-            {
-                self.human_saved_at.insert(active.clone(), saved_at);
             }
             self.last_save_rev = state.editor_save_revision;
         }

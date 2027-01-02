@@ -1,7 +1,7 @@
 //! Conflict recovery & revert banners, O(N) Git gutter computation,
 //! and file-language helpers for `CodeTabView`.
 
-use std::path::Path;
+mod languages;
 
 use gpui::{AnyElement, App, Context, MouseMoveEvent, Window, div, prelude::*, px, relative};
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -12,6 +12,7 @@ use sage_gpui_core::theme::SagePalette;
 use sage_gpui_core::ui::NoticeTone;
 use sage_gpui_core::ui::{render_calm_banner_strip, render_calm_error_card};
 
+pub(super) use self::languages::{LANGUAGES, file_basename, infer_language, language_name};
 use super::code_document::{CodeDocument, SaveReason};
 use super::code_options::{CodeOptions, MAX_SAFE_SINGLE_LINE_BYTES};
 use super::code_tab::CodeTabView;
@@ -36,12 +37,15 @@ pub(super) fn gutter_selector(view: &CodeTabView, cx: &App) -> &'static str {
 }
 
 pub(super) fn render_code_body(
-    view: &CodeTabView,
+    view: &mut CodeTabView,
     palette: SagePalette,
     cx: &Context<CodeTabView>,
 ) -> AnyElement {
-    let document = view.document.read(cx);
-    if let Some(err) = &document.load_error {
+    let (load_error, loading) = {
+        let document = view.document.read(cx);
+        (document.load_error.clone(), document.loading)
+    };
+    if let Some(err) = load_error {
         div()
             .flex_1()
             .size_full()
@@ -60,7 +64,7 @@ pub(super) fn render_code_body(
                     )),
             )
             .into_any_element()
-    } else if document.loading {
+    } else if loading {
         div()
             .flex_1()
             .size_full()
@@ -69,6 +73,7 @@ pub(super) fn render_code_body(
     } else if let Some(preview) = render_markdown_if_active(view, palette, cx) {
         preview
     } else {
+        let document = view.document.read(cx);
         let options = &view.options;
         let name = file_basename(&document.resource.relative_path).to_owned();
         let locked = document.display_override.clone();
@@ -213,57 +218,6 @@ pub(super) fn render_revert_confirm_banner(
         document_button("code-revert-cancel", "Cancel", cancel, cx),
     ];
     banner(words, NoticeTone::Warning, buttons, palette)
-}
-
-pub(super) fn infer_language(relative_path: &str) -> &'static str {
-    let ext = Path::new(relative_path)
-        .extension()
-        .and_then(|s| s.to_str())
-        .map(str::to_ascii_lowercase);
-    match ext.as_deref() {
-        Some("rs") => "rust",
-        Some("ts" | "mts" | "cts") => "typescript",
-        Some("tsx") => "tsx",
-        Some("js" | "jsx" | "mjs" | "cjs") => "javascript",
-        Some("json" | "jsonc") => "json",
-        Some("toml") => "toml",
-        Some("md" | "mdx" | "markdown") => "markdown",
-        Some("css" | "scss") => "css",
-        Some("html" | "htm" | "xml" | "svg") => "html",
-        Some("py" | "pyi") => "python",
-        Some("sh" | "bash" | "zsh") => "bash",
-        Some("yml" | "yaml") => "yaml",
-        Some("go") => "go",
-        Some("sql") => "sql",
-        _ => "text",
-    }
-}
-
-pub(super) const LANGUAGES: [(&str, &str); 15] = [
-    ("css", "CSS"),
-    ("go", "Go"),
-    ("html", "HTML"),
-    ("javascript", "JavaScript"),
-    ("json", "JSON"),
-    ("markdown", "Markdown"),
-    ("text", "Plain Text"),
-    ("python", "Python"),
-    ("rust", "Rust"),
-    ("bash", "Shell Script"),
-    ("sql", "SQL"),
-    ("toml", "TOML"),
-    ("tsx", "TypeScript JSX"),
-    ("typescript", "TypeScript"),
-    ("yaml", "YAML"),
-];
-
-pub(super) fn language_name(language: &str) -> &'static str {
-    let known = LANGUAGES.iter().find(|(known, _)| *known == language);
-    known.map_or("Plain Text", |(_, name)| name)
-}
-
-pub(super) fn file_basename(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
 }
 
 pub(super) fn follow_moved_file_view(

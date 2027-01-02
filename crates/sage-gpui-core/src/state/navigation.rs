@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::{App, Context, Entity};
-use sage_domain::resource::ResourceRef;
 use sage_host_protocol::id::{HostId, RemotePath};
 
 mod clone_repository;
@@ -19,7 +18,7 @@ pub(in crate::state) use remote_ops::RemoteProjectOpQueue;
 
 use crate::native_dialog::ask_for_path;
 
-use super::{LoadedChat, RightPaneLens, WorkbenchState};
+use super::{LoadedChat, WorkbenchState};
 
 pub(super) fn pick_folder(
     state: Entity<WorkbenchState>,
@@ -356,23 +355,6 @@ impl WorkbenchState {
             });
         })
         .detach();
-    }
-
-    /// Opens a file's diff in the Agent right-pane Changes tab without leaving Agent mode (`S-141`).
-    pub fn open_diff_in_right_pane(&mut self, resource: ResourceRef, cx: &mut Context<Self>) {
-        self.pending_right_pane_diff = Some(resource);
-        self.open_right_pane_lens(RightPaneLens::Changes, cx);
-    }
-
-    /// Opens the right-pane Files tree expanded to `rel_path` (`S-117`).
-    pub fn open_folder_in_right_pane(
-        &mut self,
-        root_id: String,
-        rel_path: String,
-        cx: &mut Context<Self>,
-    ) {
-        self.pending_right_pane_folder = Some((root_id, rel_path));
-        self.open_right_pane_lens(RightPaneLens::Files, cx);
     }
 
     /// Starts harness refresh with one reusable progress toast slot (`P2-6`).

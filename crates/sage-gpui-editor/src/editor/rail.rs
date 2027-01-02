@@ -299,7 +299,15 @@ impl EditorRail {
             self.explorer.refresh(&self.state, cx);
         }
         self.sync_git_rail(pid.as_deref(), git_visible, repo_changed, cx);
-        if reveal && let Some(res) = self.revealed_resource.clone() {
+        let explicit_reveal = in_editor
+            .then(|| {
+                self.state
+                    .update(cx, |s, _| s.pending_explorer_reveal.take())
+            })
+            .flatten();
+        if let Some(res) = explicit_reveal {
+            self.explorer.reveal(&self.state, &res, cx);
+        } else if reveal && let Some(res) = self.revealed_resource.clone() {
             self.explorer.reveal(&self.state, &res, cx);
         }
     }

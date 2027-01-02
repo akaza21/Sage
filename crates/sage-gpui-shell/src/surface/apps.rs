@@ -10,7 +10,6 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_workbench_store::PinnedAppRecord;
 
 use super::page::{page_column, page_error, page_frame, page_note};
-use super::rail_width;
 use super::row_parts::row_action;
 use sage_gpui_core::browser::{BrowserPane, format_display_url};
 use sage_gpui_core::state::{HoveredRailPinnedApp, WorkbenchState};
@@ -192,8 +191,12 @@ impl Render for AppsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.state.read(cx);
         let palette = state.palette();
-        let width =
-            f32::from(window.viewport_size().width) - rail_width(state.surface_prefs.show_labels);
+        let splitter = if state.surface_prefs.show_labels {
+            8.0
+        } else {
+            0.0
+        };
+        let width = f32::from(window.viewport_size().width) - state.surface_rail_width() - splitter;
         let columns = if width >= THREE_COLUMNS_FROM_PX { 3 } else { 2 };
         let retry = cx.weak_entity();
         let content = if let Some(error) = &self.error {

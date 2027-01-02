@@ -128,8 +128,9 @@ pub use self::file_options::{FileChoice, PickFileOption, format_line_ending_labe
 use self::frame::OpenSides;
 use self::image_tab::ImageTabView;
 pub use self::markdown_preview::{
-    MarkdownPreviewLink, MarkdownShortcut, classify_markdown_preview_link, is_markdown_path,
-    match_markdown_shortcut,
+    MARKDOWN_PREVIEW_MAX_BYTES, MarkdownPreviewLink, MarkdownShortcut,
+    classify_markdown_preview_link, is_markdown_path, match_markdown_shortcut,
+    resolve_markdown_preview_image_target,
 };
 pub use self::menu_commands::EditorCommand;
 pub use self::rail::SIDE_BAR_KEY_CONTEXT;

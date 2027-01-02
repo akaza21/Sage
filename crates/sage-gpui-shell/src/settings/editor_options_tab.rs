@@ -109,7 +109,7 @@ impl EditorOptions {
                             .text_color(palette.text_primary)
                     })
             })
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_modified_filter(cx)))
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_modified_filter(window, cx)))
             .child(tinted_icon(
                 AssetIcon::ListFilter,
                 13.0,

@@ -90,9 +90,12 @@ impl EditorOptions {
     }
 
     pub fn workspace_scope_label(&self, cx: &App) -> String {
+        if self.state.read(cx).active_repo_project().is_none() {
+            return "Workspace (no project)".to_owned();
+        }
         match self.active_project_name(cx) {
             Some(name) => format!("{name} (Workspace)"),
-            None => "Workspace (no project)".to_owned(),
+            None => "Workspace".to_owned(),
         }
     }
 
@@ -125,8 +128,21 @@ impl EditorOptions {
         cx.notify();
     }
 
-    pub fn toggle_modified_filter(&mut self, cx: &mut Context<Self>) {
-        self.only_modified = !self.only_modified;
+    pub fn toggle_modified_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let currently_on = self.only_modified(cx);
+        self.only_modified = !currently_on;
+        if currently_on {
+            let stripped: String = self
+                .search
+                .read(cx)
+                .value()
+                .split_whitespace()
+                .filter(|w| !w.eq_ignore_ascii_case(MODIFIED))
+                .collect::<Vec<_>>()
+                .join(" ");
+            self.search
+                .update(cx, |search, cx| search.set_value(stripped, window, cx));
+        }
         cx.notify();
     }
 

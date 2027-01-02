@@ -68,6 +68,7 @@ pub(crate) struct RemoteHostsSettingsState {
     pub(crate) form: HostFormState,
     pub(crate) pair_open: bool,
     pub(crate) pair_form: PairingModalState,
+    pub(crate) prefs_open: bool,
     pub(crate) sharing_open: bool,
 }
 
@@ -120,6 +121,7 @@ impl RemoteHostsSettingsState {
                 submitting: false,
                 error: None,
             },
+            prefs_open: false,
             sharing_open: false,
         }
     }

@@ -271,15 +271,15 @@ impl EditorRail {
         repo_changed: bool,
         cx: &mut Context<Self>,
     ) {
-        let editor_edited = self
-            .git
-            .agent_marks
-            .observe_editor_edits(self.state.read(cx));
         let entered = git_rail_visible && !self.git.was_visible;
         self.git.was_visible = git_rail_visible;
         if !git_rail_visible {
             return;
         }
+        let editor_edited = self
+            .git
+            .agent_marks
+            .observe_editor_edits(self.state.read(cx));
         self.sync_git_rail_sections_for(project_id, cx);
         if entered || repo_changed || editor_edited {
             self.git.agent_marks.load(&self.state, cx);

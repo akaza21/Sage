@@ -230,18 +230,32 @@ pub(super) fn render_review_bar(
                         .map(|(label, _, choice)| word(label, choice)),
                 ),
             )
-            .child(
-                Button::new("review-back-to-agent")
-                    .debug_selector(|| "review-back-to-agent".into())
-                    .ghost()
-                    .xsmall()
-                    .h(px(WORD_HEIGHT_PX))
-                    .flex_shrink_0()
-                    .text_color(palette.accent_text)
-                    .label(super::review_parts::BACK_TO_AGENT_LABEL)
-                    .on_click(move |_, _, cx| {
-                        back.update(cx, |st, cx| st.open_editor_chat_in_agent(cx));
-                    }),
+            .when(
+                {
+                    let st = state.read(cx);
+                    st.editor_chat().is_some() || st.editor_origin.is_some()
+                },
+                |bar| {
+                    bar.child(
+                        Button::new("review-back-to-agent")
+                            .debug_selector(|| "review-back-to-agent".into())
+                            .ghost()
+                            .xsmall()
+                            .h(px(WORD_HEIGHT_PX))
+                            .flex_shrink_0()
+                            .text_color(palette.accent_text)
+                            .label(super::review_parts::BACK_TO_AGENT_LABEL)
+                            .on_click(move |_, _, cx| {
+                                back.update(cx, |st, cx| {
+                                    if st.editor_chat().is_some() {
+                                        st.open_editor_chat_in_agent(cx);
+                                    } else {
+                                        st.return_to_origin_chat_from_editor(cx);
+                                    }
+                                });
+                            }),
+                    )
+                },
             )
             .child(
                 Button::new("review-done")

@@ -1,24 +1,18 @@
 //! Contract tests for the Settings visual & structural refresh:
-//! 1. Harnesses A · Rows default-switch scroll compensation, inline Model/Thinking persistence,
-//!    and Needs attention expandable Review path + collapsed Other detected agents.
-//! 2. Calm progressive disclosure & working interactions across Browser, Voice, Passwords, and
-//!    Remote Hosts (including Escape dismissal and Voice -> Shortcuts jump).
-//! 3. Unified Surface Settings -> Editor (User / `<ProjectName> (Workspace)` switch, search
-//!    filtering, Modified filter, live code preview) and Surface `Replay Quick Tour` hook.
-
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
-};
+//! 1. Harnesses A · Rows default switching (including `NeedsSignIn` default retention), inline
+//!    Model/Thinking controls, page-level CLI updates toggle, and Needs attention / Other agents.
+//! 2. Calm progressive disclosure & working interactions across Browser, Voice, Passwords
+//!    (including visible vault errors and `vault-provider-*` rows), and Remote Hosts
+//!    (including outbound `Connection defaults` under Computers).
+//! 3. Unified Surface Settings -> Editor: User / `<ProjectName> (Workspace)` scope write routing,
+//!    option search, Modified filter (clearing `@modified`), and live code preview.
 
 use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext};
 use gpui_component::Root;
 use sage_domain::harness::{HarnessDefinition, HarnessUnavailableReason};
 use sage_gpui_core::runtime::BackendRuntime;
 use sage_gpui_core::state::{SettingsSection, WorkbenchState};
-use sage_gpui_shell::settings::{
-    SettingsView, compensated_scroll_y_after_default_switch, register_quick_tour_replay,
-};
+use sage_gpui_shell::settings::SettingsView;
 use sage_test_support::TestTempDir;
 use sage_workbench_store::SearchEngine;
 
@@ -49,31 +43,8 @@ fn click(vcx: &mut VisualTestContext, selector: &'static str) {
     vcx.run_until_parked();
 }
 
-#[test]
-fn harnesses_default_switch_scroll_compensation_anchors_rows_below_previous_default() {
-    // Promoting a row BELOW the previous default compensates scroll Y by the collapsed panel height.
-    assert_eq!(
-        compensated_scroll_y_after_default_switch(-120.0, Some(0), Some(2), 58.0),
-        -62.0
-    );
-    // Never scrolls past the top (y <= 0.0).
-    assert_eq!(
-        compensated_scroll_y_after_default_switch(-20.0, Some(0), Some(1), 58.0),
-        0.0
-    );
-    // Promoting a row ABOVE or equal to previous default leaves scroll offset unchanged.
-    assert_eq!(
-        compensated_scroll_y_after_default_switch(-120.0, Some(2), Some(0), 58.0),
-        -120.0
-    );
-    assert_eq!(
-        compensated_scroll_y_after_default_switch(-120.0, Some(1), Some(1), 58.0),
-        -120.0
-    );
-}
-
 #[gpui::test]
-fn harnesses_rows_switch_default_and_disclose_needs_attention_and_other_agents(
+fn harnesses_rows_switch_default_preserve_needs_signin_default_and_disclose_groups(
     cx: &mut TestAppContext,
 ) {
     cx.update(gpui_component::init);
@@ -81,15 +52,29 @@ fn harnesses_rows_switch_default_and_disclose_needs_attention_and_other_agents(
     let runtime = BackendRuntime::open_in(profile.to_path_buf()).unwrap();
     let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
     state.update(cx, |s, cx| {
+        let mut needs_signin = harness(
+            "claude-code",
+            "Claude Code",
+            "available",
+            Some("/bin/claude"),
+        );
+        needs_signin.sign_in = Some(sage_domain::harness::HarnessSignIn {
+            command: "claude login".into(),
+            hint: "Sign in to Claude Code".into(),
+            status_check: None,
+            offered_methods: Some(vec![sage_domain::harness::OfferedAuthMethod {
+                id: "oauth".into(),
+                name: "Sign in with browser".into(),
+                description: None,
+                kind: sage_domain::harness::OfferedAuthKind::Agent,
+                terminal_args: Vec::new(),
+                env_var: None,
+            }]),
+        });
         let mut broken = harness("pi", "Pi", "unavailable", Some("/usr/local/bin/pi"));
         broken.unavailable_reason = Some(HarnessUnavailableReason::VersionTooOld);
         s.harnesses = vec![
-            harness(
-                "claude-code",
-                "Claude Code",
-                "available",
-                Some("/bin/claude"),
-            ),
+            needs_signin,
             harness("codex", "Codex", "available", Some("/bin/codex")),
             broken,
             harness("opencode", "OpenCode", "notInstalled", None),
@@ -109,9 +94,11 @@ fn harnesses_rows_switch_default_and_disclose_needs_attention_and_other_agents(
     });
     vcx.run_until_parked();
 
-    // Active default row shows inline Model + Thinking dropdowns; other agents stay collapsed.
+    // P1 #3: Default harness in NeedsSignIn keeps Default state (Model/Thinking inline, NO Make default on itself).
+    assert!(vcx.debug_bounds("hc-set-default-claude-code").is_none());
     assert!(vcx.debug_bounds("hc-default-model-dropdown").is_some());
     assert!(vcx.debug_bounds("hc-default-effort-dropdown").is_some());
+    assert!(vcx.debug_bounds("harnesses-update-check").is_some());
     assert!(vcx.debug_bounds("hc-choose-file-pi").is_none());
     assert!(vcx.debug_bounds("hc-enable-opencode").is_none());
 
@@ -127,6 +114,7 @@ fn harnesses_rows_switch_default_and_disclose_needs_attention_and_other_agents(
         Some("codex")
     );
     assert!(vcx.debug_bounds("hc-default-model-dropdown").is_some());
+    assert!(vcx.debug_bounds("hc-set-default-claude-code").is_some());
 
     // Expanding Needs attention Review path reveals Choose another file and Check again.
     click(vcx, "hc-review-path-pi");
@@ -177,23 +165,32 @@ fn browser_voice_passwords_and_remote_hosts_keep_calm_progressive_disclosure(
     assert!(vcx.debug_bounds("browser-history-search").is_some());
     assert!(vcx.debug_bounds("browser-clear-data-modal").is_some());
 
-    // 2. Passwords: vault, import, and autofill providers start collapsed and open on demand.
+    // 2. Passwords: vault errors surface visibly while Import stays collapsed; Manage reveals providers.
     settings.update(vcx, |v, cx| {
-        v.select_section_for_test(SettingsSection::Passwords, cx)
+        v.select_section_for_test(SettingsSection::Passwords, cx);
+        v.set_passwords_error_for_test("Vault DB unreadable".into(), cx);
     });
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("passwords-import-csv").is_none());
+    assert!(
+        vcx.debug_bounds("passwords-vault-error").is_some(),
+        "vault load error must be visible even while Import disclosure is collapsed"
+    );
+    assert!(vcx.debug_bounds("vault-provider-1password").is_none());
     click(vcx, "passwords-import-toggle");
     assert!(vcx.debug_bounds("passwords-import-csv").is_some());
     click(vcx, "passwords-manage-providers");
-    assert!(vcx.debug_bounds("passwords-view-vault").is_some());
+    assert!(vcx.debug_bounds("vault-provider-1password").is_some());
 
-    // 3. Remote hosts: calm Computers + Sharing summary cards; Add host & Review... disclose details.
+    // 3. Remote hosts: calm Computers + Connection defaults + Sharing; Add host & Review... disclose details.
     settings.update(vcx, |v, cx| {
         v.select_section_for_test(SettingsSection::RemoteHosts, cx)
     });
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("remote-form-save").is_none());
+    assert!(vcx.debug_bounds("remote-defaults-toggle").is_some());
+    click(vcx, "remote-defaults-toggle");
+    assert!(vcx.debug_bounds("remote-pref-auto-connect").is_some());
     click(vcx, "remote-hosts-header-add");
     assert!(vcx.debug_bounds("remote-form-save").is_some());
     click(vcx, "remote-hosts-header-add");
@@ -216,16 +213,10 @@ fn browser_voice_passwords_and_remote_hosts_keep_calm_progressive_disclosure(
 }
 
 #[gpui::test]
-fn surface_editor_options_and_quick_tour_replay_hook_work_end_to_end(cx: &mut TestAppContext) {
+fn surface_editor_options_route_user_vs_workspace_writes_and_filter_cleanly(
+    cx: &mut TestAppContext,
+) {
     cx.update(gpui_component::init);
-    let tour_calls = Arc::new(AtomicUsize::new(0));
-    let seen = Arc::clone(&tour_calls);
-    cx.update(|cx| {
-        register_quick_tour_replay(cx, move |_, _| {
-            seen.fetch_add(1, Ordering::SeqCst);
-        });
-    });
-
     let folder = TestTempDir::new("sage-settings-editor");
     let repo_dir = folder.join("Alpha Workspace");
     std::fs::create_dir(&repo_dir).unwrap();
@@ -245,15 +236,7 @@ fn surface_editor_options_and_quick_tour_replay_hook_work_end_to_end(cx: &mut Te
     let settings = settings_entity.unwrap();
     let vcx = &mut VisualTestContext::from_window(window.into(), cx);
 
-    // Surface -> Replay Quick Tour invokes the registered tour replay callback.
-    settings.update(vcx, |v, cx| {
-        v.select_section_for_test(SettingsSection::Surface, cx)
-    });
-    vcx.run_until_parked();
-    click(vcx, "settings-replay-quick-tour");
-    assert_eq!(tour_calls.load(Ordering::SeqCst), 1);
-
-    // Editor -> unified User / Workspace scope, live preview, search, and Modified filter.
+    // Editor -> unified User / Workspace scope, live preview, search, Modified filter, and write routing.
     settings.update(vcx, |v, cx| {
         v.select_section_for_test(SettingsSection::Editor, cx)
     });
@@ -272,20 +255,38 @@ fn surface_editor_options_and_quick_tour_replay_hook_work_end_to_end(cx: &mut Te
         editor.read_with(vcx, |e, cx| e.visible_option_keys(cx)),
         vec!["editor.wordWrap"]
     );
+    // Turning off Modified pill also clears `@modified` from the search box.
+    editor.update_in(vcx, |e, window, cx| {
+        e.set_search_query("@modified", window, cx);
+    });
+    vcx.run_until_parked();
+    click(vcx, "editor-options-modified-filter");
+    assert!(!editor.read_with(vcx, |e, cx| e.only_modified(cx)));
+
+    // Workspace-scope write lands ONLY in project layer and never mutates User layer.
     click(vcx, "editor-options-workspace");
     assert!(editor.read_with(vcx, |e, cx| e.is_workspace_scope(cx)));
-    assert!(
-        editor
-            .read_with(vcx, |e, cx| e.visible_option_keys(cx))
-            .is_empty()
-    );
-    click(vcx, "editor-options-modified-filter");
     editor.update_in(vcx, |e, window, cx| {
-        e.set_search_query("tab size", window, cx);
+        e.set_search_query("final newline", window, cx);
     });
     vcx.run_until_parked();
     assert_eq!(
         editor.read_with(vcx, |e, cx| e.visible_option_keys(cx)),
-        vec!["editor.tabSize"]
+        vec!["files.insertFinalNewline"]
     );
+    click(vcx, "option-toggle-files.insertFinalNewline");
+    state.read_with(vcx, |s, _| {
+        assert_eq!(
+            s.editor_setting_layers
+                .project
+                .get("files.insertFinalNewline"),
+            Some(&sage_workbench_store::EditorValue::Bool(true)),
+            "Workspace toggle must write to the project layer"
+        );
+        assert_ne!(
+            s.editor_setting_layers.user.get("files.insertFinalNewline"),
+            Some(&sage_workbench_store::EditorValue::Bool(true)),
+            "Workspace toggle must not mutate the User layer"
+        );
+    });
 }

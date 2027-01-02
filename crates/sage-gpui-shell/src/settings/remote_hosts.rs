@@ -74,10 +74,23 @@ pub(super) fn render_remote_hosts(
         ),
     );
 
+    let prefs_open = view.remote_hosts.prefs_open;
     let computers_card = ui::linear_card(p)
         .child(this_device_row)
         .child(ui::divider(p))
-        .child(connect_row);
+        .child(connect_row)
+        .child(ui::divider(p))
+        .child(ui::disclosure_bar(
+            "remote-defaults-toggle",
+            "Connection defaults",
+            None,
+            prefs_open,
+            p,
+            cx.listener(|this, _, _, cx| {
+                this.remote_hosts.prefs_open = !this.remote_hosts.prefs_open;
+                cx.notify();
+            }),
+        ));
 
     let sharing_summary = if sharing.is_shared {
         let count = sharing_status.devices.len();
@@ -132,6 +145,9 @@ pub(super) fn render_remote_hosts(
             ),
         ))
         .child(ui::card_section("Computers", None, computers_card, p))
+        .when(prefs_open, |col| {
+            col.child(prefs_card::render_global_prefs(view, p, cx))
+        })
         .when(!view.remote_hosts.hosts.is_empty(), |col| {
             col.child(host_cards::render_configured_hosts(view, p, cx))
         })
@@ -148,7 +164,6 @@ pub(super) fn render_remote_hosts(
         .child(ui::card_section("Sharing", None, sharing_summary_card, p))
         .when(sharing_open, |col| {
             col.child(sharing_card::render_sharing(view, p, cx))
-                .child(prefs_card::render_global_prefs(view, p, cx))
         })
         .into_any_element()
 }

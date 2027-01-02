@@ -3,7 +3,7 @@
 
 use gpui::{
     Action, App, Context, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    KeyDownEvent, MouseButton, Orientation, ParentElement as _, Role, SharedString,
+    KeyDownEvent, MouseButton, Orientation, ParentElement as _, RenderOnce, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea, div,
     prelude::FluentBuilder as _, px, transparent_black,
 };
@@ -185,15 +185,112 @@ const MODE_ORDER: [WorkbenchWindowMode; 3] = [
     WorkbenchWindowMode::Editor,
 ];
 
-fn move_mode_focus(delta: isize, window: &mut Window, cx: &mut App) {
-    if delta > 0 {
-        for _ in 0..delta {
-            window.focus_next(cx);
-        }
-    } else {
-        for _ in 0..(-delta) {
-            window.focus_prev(cx);
-        }
+#[derive(gpui::IntoElement)]
+struct ModeToggle {
+    state: Entity<WorkbenchState>,
+    active_mode: WorkbenchWindowMode,
+    has_threads: bool,
+    palette: SagePalette,
+}
+
+impl RenderOnce for ModeToggle {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let handles_entity = window.use_keyed_state("titlebar-mode-toggle-focus", cx, |_, cx| {
+            [cx.focus_handle(), cx.focus_handle(), cx.focus_handle()]
+        });
+        let handles = handles_entity.read(cx).clone();
+        let palette = self.palette;
+        let active_mode = self.active_mode;
+        let modes = [
+            (
+                WorkbenchWindowMode::Surface,
+                "Surface",
+                &SwitchToSurface as &dyn Action,
+            ),
+            (WorkbenchWindowMode::Agent, "Agent", &SwitchToAgentMode),
+            (WorkbenchWindowMode::Editor, "Editor", &SwitchToEditorMode),
+        ];
+        let segments = modes
+            .into_iter()
+            .enumerate()
+            .map(|(idx, (mode, name, keys))| {
+                let active = active_mode == mode;
+                let dimmed = !active && mode != WorkbenchWindowMode::Surface && !self.has_threads;
+                let id = format!("mode-toggle-{}", name.to_lowercase());
+                let key_state = self.state.clone();
+                let target_handles = handles.clone();
+                h_flex()
+                    .id(SharedString::from(id.clone()))
+                    .debug_selector(move || id)
+                    .track_focus(&handles[idx])
+                    .labeled(with_keys(name, keys, cx))
+                    .aria_toggled(gpui::Toggled::from(active))
+                    .aria_position_in_set(idx + 1)
+                    .aria_size_of_set(MODE_ORDER.len())
+                    .when(active, |el| el.aria_description("Current level"))
+                    .tab_index(if active { 0 } else { -1 })
+                    .border_1()
+                    .border_color(transparent_black())
+                    .focus_visible(move |s| s.border_color(palette.accent))
+                    .h(px(24.0))
+                    .px(px(10.0))
+                    .rounded_full()
+                    .text_size(ui_px(12.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .cursor_pointer()
+                    .text_color(palette.text_muted)
+                    .hover(|s| s.text_color(palette.text_primary))
+                    .when(active, |this| {
+                        this.bg(palette.seg_active).text_color(palette.text_primary)
+                    })
+                    .when(dimmed, |this| this.opacity(0.45))
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                    .on_key_down(move |ev: &KeyDownEvent, window, cx| {
+                        let mods = &ev.keystroke.modifiers;
+                        if mods.control || mods.alt || mods.platform || mods.function {
+                            return;
+                        }
+                        let target_idx = match ev.keystroke.key.as_str() {
+                            "left" => (idx + MODE_ORDER.len() - 1) % MODE_ORDER.len(),
+                            "right" => (idx + 1) % MODE_ORDER.len(),
+                            "home" => 0,
+                            "end" => MODE_ORDER.len() - 1,
+                            _ => return,
+                        };
+                        cx.stop_propagation();
+                        let target_mode = MODE_ORDER[target_idx];
+                        if target_mode == active_mode {
+                            return;
+                        }
+                        window.focus(&target_handles[target_idx], cx);
+                        cx.set_global(sage_gpui_core::titlebar_slot::KeepModeToggleFocus(true));
+                        key_state.update(cx, |s, cx| s.set_window_mode(target_mode, cx));
+                    })
+                    .on_click(picks(&self.state, move |s, _, cx| {
+                        s.set_window_mode(mode, cx)
+                    }))
+                    .child(name)
+            });
+        h_flex()
+            .id("mode-toggle-group")
+            .debug_selector(|| "mode-toggle-group".to_owned())
+            .relative()
+            .role(Role::RadioGroup)
+            .aria_label("Window level")
+            .aria_orientation(Orientation::Horizontal)
+            .flex_shrink_0()
+            .h(px(28.0))
+            .p(px(2.0))
+            .mx(px(4.0))
+            .rounded_full()
+            .bg(palette.hairline)
+            .border_1()
+            .border_color(palette.hairline)
+            .children(segments)
+            .children(sage_gpui_core::walkthrough::track_walkthrough_anchor(
+                sage_gpui_core::walkthrough::WalkthroughAnchor::LevelSwitch,
+                cx,
+            ))
     }
 }
 
@@ -202,90 +299,14 @@ pub(super) fn render_mode_toggle(
     active_mode: WorkbenchWindowMode,
     has_threads: bool,
     palette: SagePalette,
-    cx: &App,
+    _cx: &App,
 ) -> impl IntoElement {
-    let modes = [
-        (
-            WorkbenchWindowMode::Surface,
-            "Surface",
-            &SwitchToSurface as &dyn Action,
-        ),
-        (WorkbenchWindowMode::Agent, "Agent", &SwitchToAgentMode),
-        (WorkbenchWindowMode::Editor, "Editor", &SwitchToEditorMode),
-    ];
-    let segments = modes
-        .into_iter()
-        .enumerate()
-        .map(|(idx, (mode, name, keys))| {
-            let active = active_mode == mode;
-            let dimmed = !active && mode != WorkbenchWindowMode::Surface && !has_threads;
-            let id = format!("mode-toggle-{}", name.to_lowercase());
-            let key_state = state.clone();
-            h_flex()
-                .id(SharedString::from(id.clone()))
-                .debug_selector(move || id)
-                .labeled(with_keys(name, keys, cx))
-                .aria_position_in_set(idx + 1)
-                .aria_size_of_set(MODE_ORDER.len())
-                .when(active, |el| el.aria_description("Current level"))
-                .tab_index(0)
-                .border_1()
-                .border_color(transparent_black())
-                .focus_visible(move |s| s.border_color(palette.accent))
-                .h(px(24.0))
-                .px(px(10.0))
-                .rounded_full()
-                .text_size(ui_px(12.0))
-                .font_weight(FontWeight::MEDIUM)
-                .cursor_pointer()
-                .text_color(palette.text_muted)
-                .hover(|s| s.text_color(palette.text_primary))
-                .when(active, |this| {
-                    this.bg(palette.seg_active).text_color(palette.text_primary)
-                })
-                .when(dimmed, |this| this.opacity(0.45))
-                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                .on_key_down(move |ev: &KeyDownEvent, window, cx| {
-                    let mods = &ev.keystroke.modifiers;
-                    if mods.control || mods.alt || mods.platform || mods.function {
-                        return;
-                    }
-                    let target_idx = match ev.keystroke.key.as_str() {
-                        "left" => (idx + MODE_ORDER.len() - 1) % MODE_ORDER.len(),
-                        "right" => (idx + 1) % MODE_ORDER.len(),
-                        "home" => 0,
-                        "end" => MODE_ORDER.len() - 1,
-                        _ => return,
-                    };
-                    cx.stop_propagation();
-                    let target_mode = MODE_ORDER[target_idx];
-                    move_mode_focus(target_idx as isize - idx as isize, window, cx);
-                    cx.set_global(sage_gpui_core::titlebar_slot::KeepModeToggleFocus(true));
-                    key_state.update(cx, |s, cx| s.set_window_mode(target_mode, cx));
-                })
-                .on_click(picks(state, move |s, _, cx| s.set_window_mode(mode, cx)))
-                .child(name)
-        });
-    h_flex()
-        .id("mode-toggle-group")
-        .debug_selector(|| "mode-toggle-group".to_owned())
-        .relative()
-        .role(Role::RadioGroup)
-        .aria_label("Window level")
-        .aria_orientation(Orientation::Horizontal)
-        .flex_shrink_0()
-        .h(px(28.0))
-        .p(px(2.0))
-        .mx(px(4.0))
-        .rounded_full()
-        .bg(palette.hairline)
-        .border_1()
-        .border_color(palette.hairline)
-        .children(segments)
-        .children(sage_gpui_core::walkthrough::track_walkthrough_anchor(
-            sage_gpui_core::walkthrough::WalkthroughAnchor::LevelSwitch,
-            cx,
-        ))
+    ModeToggle {
+        state: state.clone(),
+        active_mode,
+        has_threads,
+        palette,
+    }
 }
 
 const WINDOW_CONTROL_PX: f32 = 36.0;

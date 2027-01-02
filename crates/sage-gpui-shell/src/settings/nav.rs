@@ -73,7 +73,7 @@ const fn section_keywords(section: SettingsSection) -> &'static str {
         }
         SettingsSection::Surface => {
             "surface sidebar labels names usage rings limits now recent results since you left new thread notifications notice request needs you \
-             show after sending a stay in open agent when"
+             show after sending a stay in open agent when getting started quick tour replay setup wizard walkthrough"
         }
         SettingsSection::RemoteHosts => {
             "remote hosts computers ssh tailscale daemon server connect import route pairing \
@@ -90,9 +90,9 @@ const fn section_keywords(section: SettingsSection) -> &'static str {
         }
         SettingsSection::Harnesses => {
             "harnesses agents local claude codex pi antigravity opencode acp cli install version \
-             model default rediscover sign in login wizard binary path override config dir custom \
+             model default rediscover sign in login binary path override config dir custom \
              enable disable visible \
-             run setup needs custom acp agent access for new chats mcp servers check updates executable versions switch account"
+             needs custom acp agent access for new chats mcp servers check updates executable versions switch account"
         }
         SettingsSection::Chats => {
             "chats threads titles auto generate sidebar timestamps badges auto pin transcript \
@@ -101,7 +101,7 @@ const fn section_keywords(section: SettingsSection) -> &'static str {
         }
         SettingsSection::Voice => {
             "voice cohere nano parakeet nvidia languages model folder dictation microphone speech offline onnx download delete idle unload \
-             allow access input device preferences refresh"
+             allow access input device preferences refresh shortcut assign hotkey"
         }
         SettingsSection::Browser => {
             "browser preview pinned web apps url chromium cdp idle \

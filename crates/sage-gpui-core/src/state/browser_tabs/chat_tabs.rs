@@ -7,22 +7,22 @@ use crate::runtime::SaveFirst;
 
 fn lasting_tab(lens: RightPaneLens) -> Option<RightPaneTab> {
     match lens {
-        RightPaneLens::Changes => Some(RightPaneTab::Changes),
-        RightPaneLens::Files => Some(RightPaneTab::Files),
         RightPaneLens::Artifacts => Some(RightPaneTab::Artifacts),
         RightPaneLens::Terminal => Some(RightPaneTab::Terminal),
         RightPaneLens::Browser(id) => Some(RightPaneTab::WebPage(id)),
-        RightPaneLens::Subagent(_) | RightPaneLens::NewTab => None,
+        RightPaneLens::Changes
+        | RightPaneLens::Files
+        | RightPaneLens::Subagent(_)
+        | RightPaneLens::NewTab => None,
     }
 }
 
-fn lens_of(tab: RightPaneTab) -> RightPaneLens {
+fn lens_of(tab: RightPaneTab) -> Option<RightPaneLens> {
     match tab {
-        RightPaneTab::Changes => RightPaneLens::Changes,
-        RightPaneTab::Files => RightPaneLens::Files,
-        RightPaneTab::Artifacts => RightPaneLens::Artifacts,
-        RightPaneTab::Terminal => RightPaneLens::Terminal,
-        RightPaneTab::WebPage(id) => RightPaneLens::Browser(id),
+        RightPaneTab::Changes | RightPaneTab::Files => None,
+        RightPaneTab::Artifacts => Some(RightPaneLens::Artifacts),
+        RightPaneTab::Terminal => Some(RightPaneLens::Terminal),
+        RightPaneTab::WebPage(id) => Some(RightPaneLens::Browser(id)),
     }
 }
 
@@ -182,8 +182,8 @@ impl WorkbenchState {
             return Some((tabs, lens));
         }
         let kept = self.kept_right_pane_tabs.get(chat_id)?;
-        let tabs = kept.open.iter().copied().map(lens_of).collect();
-        Some((tabs, kept.shown.map(lens_of)))
+        let tabs = kept.open.iter().copied().filter_map(lens_of).collect();
+        Some((tabs, kept.shown.and_then(lens_of)))
     }
 
     pub(in crate::state) fn right_pane_tabs_to_keep(&mut self) -> Option<SaveFirst> {

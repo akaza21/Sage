@@ -252,7 +252,13 @@ impl OnboardingView {
                 let chosen = path.display().to_string();
                 let _ = view.update(cx, |this, cx| {
                     let rt = this.state.read(cx).runtime.clone();
-                    match rt.save_harness_override(&harness_id, Some(&chosen), None) {
+                    let saved_cfg = rt.settings().harness_overrides().ok().and_then(|list| {
+                        list.into_iter()
+                            .find(|o| o.harness_id == harness_id)
+                            .and_then(|o| o.config_dir)
+                    });
+                    match rt.save_harness_override(&harness_id, Some(&chosen), saved_cfg.as_deref())
+                    {
                         Ok(_) => sage_gpui_core::ui::toast(
                             &this.state,
                             "Saved binary path; re-checking…",

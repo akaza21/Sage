@@ -103,6 +103,7 @@ pub(super) fn render_autofill_card(
                         "vault-provider-{}",
                         provider.id()
                     )))
+                    .debug_selector(move || format!("vault-provider-{}", provider.id()))
                     .w_full()
                     .px(px(16.0))
                     .py(px(12.0))

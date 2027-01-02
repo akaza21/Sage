@@ -87,20 +87,45 @@ impl EditorView {
         let side_at = side.at;
         let md_switch = markdown_tab.map(|tab_id| {
             let is_preview = self.markdown_previews.contains(&(side_at, tab_id.clone()));
+            let too_large =
+                self.code_tabs
+                    .get(&(side_at, tab_id.clone()))
+                    .is_some_and(|(view, _)| {
+                        let v = view.read(cx);
+                        let d = v.document.read(cx);
+                        super::markdown_preview::is_markdown_too_large_for_preview(
+                            v.large_file,
+                            d.text.len(),
+                        ) || super::markdown_preview::is_markdown_too_large_for_preview(
+                            d.large_file,
+                            d.text.len(),
+                        )
+                    });
             let mod_key = if cfg!(target_os = "macos") {
                 "Cmd"
             } else {
                 "Ctrl"
             };
             let (preview_tab, code_tab) = (tab_id.clone(), tab_id);
+            let preview_tip = if too_large {
+                format!(
+                    "Preview disabled for large Markdown files (> {} KiB)",
+                    super::markdown_preview::MARKDOWN_PREVIEW_MAX_BYTES / 1024
+                )
+            } else {
+                format!("Preview Markdown ({mod_key}+Shift+V · Alt+Click to open beside)")
+            };
             let preview_pill = segment_pill(
                 "editor-md-mode-preview",
                 "Preview",
                 None,
-                is_preview,
+                is_preview && !too_large,
                 SegmentSize::Compact,
                 palette,
                 cx.listener(move |this, click: &ClickEvent, window, cx| {
+                    if too_large {
+                        return;
+                    }
                     if click.modifiers().alt {
                         this.open_markdown_preview_beside(side_at, preview_tab.clone(), window, cx);
                     } else {
@@ -108,14 +133,13 @@ impl EditorView {
                     }
                 }),
             )
-            .labeled(format!(
-                "Preview Markdown ({mod_key}+Shift+V · Alt+Click to open beside)"
-            ));
+            .when(too_large, |el| el.opacity(0.45).cursor_default())
+            .labeled(preview_tip);
             let code_pill = segment_pill(
                 "editor-md-mode-code",
                 "Code",
                 None,
-                !is_preview,
+                !is_preview || too_large,
                 SegmentSize::Compact,
                 palette,
                 cx.listener(move |this, _: &ClickEvent, window, cx| {

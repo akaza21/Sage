@@ -194,6 +194,11 @@ impl WorkbenchState {
             .filter(|_| !self.is_active_project_private())
             .map(|p| p.id.clone())
         else {
+            self.push_toast(
+                "Attach a project folder to inspect changes or files in Editor.",
+                false,
+            );
+            cx.notify();
             return;
         };
         self.editor_rail_tab = EditorRailTab::Git;
@@ -235,10 +240,38 @@ impl WorkbenchState {
         self.open_source_control_in_editor_from_chat(EditorRailTab::Git, cx);
     }
 
+    /// Switches from Agent to Editor with Explorer focused, revealing `root_id`/`rel_path`
+    /// and minimizing the originating chat to its bottom-right pill.
+    pub fn open_folder_in_editor_from_chat(
+        &mut self,
+        root_id: String,
+        rel_path: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_project.is_none() || self.is_active_project_private() {
+            self.push_toast(
+                "Attach a project folder to inspect changes or files in Editor.",
+                false,
+            );
+            cx.notify();
+            return;
+        }
+        self.pending_explorer_reveal = Some(sage_domain::resource::ResourceRef {
+            root_id,
+            relative_path: rel_path,
+        });
+        self.open_files_in_editor_from_chat(cx);
+    }
+
     /// Switches from Agent to Editor with Explorer focused and the originating chat minimized
     /// to its bottom-right pill.
     pub fn open_files_in_editor_from_chat(&mut self, cx: &mut Context<Self>) {
         if self.active_project.is_none() || self.is_active_project_private() {
+            self.push_toast(
+                "Attach a project folder to inspect changes or files in Editor.",
+                false,
+            );
+            cx.notify();
             return;
         }
         let origin = self.prepare_editor_origin_from_chat(cx);

@@ -1,56 +1,15 @@
 //! Surface settings page: Sidebar, Now, Notifications, and Getting Started
-//! (including `Replay Quick Tour` with a clean public callback hook for `walkthrough`).
+//! (including `Replay Quick Tour` wired directly to `walkthrough::dispatch_start_quick_tour`).
 
-use std::rc::Rc;
-
-use gpui::{App, ClickEvent, Context, Div, Entity, Global, ParentElement as _, Window};
+use gpui::{ClickEvent, Context, Div, ParentElement as _};
 use gpui_component::IconName;
 use gpui_kit_assets::IconName as AssetIcon;
-use sage_domain::chat::WorkbenchWindowMode;
 use sage_workbench_store::SurfacePreferences;
 
 use super::SettingsView;
 use super::rows::{choice_row, page, rows_section, switch_row};
 use super::ui::{action_button, icon_setting_row};
-use sage_gpui_core::state::{SurfacePage, WorkbenchState};
 use sage_gpui_core::theme::SagePalette;
-use sage_gpui_core::ui::toast;
-
-type QuickTourHandler = Rc<dyn Fn(&mut Window, &mut App)>;
-
-struct QuickTourReplayRegistry {
-    handler: QuickTourHandler,
-}
-impl Global for QuickTourReplayRegistry {}
-
-/// Registers the shell callback invoked by `Settings -> Surface -> Replay Quick Tour`.
-/// During integration, wire this to `walkthrough`'s `StartQuickTour` action.
-pub fn register_quick_tour_replay(cx: &mut App, handler: impl Fn(&mut Window, &mut App) + 'static) {
-    cx.set_global(QuickTourReplayRegistry {
-        handler: Rc::new(handler),
-    });
-}
-
-/// Triggers the registered Quick Tour replay handler, or navigates cleanly to Surface -> Now
-/// if no handler has been registered yet.
-pub fn trigger_quick_tour_replay(
-    state: &Entity<WorkbenchState>,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    if let Some(handler) = cx
-        .try_global::<QuickTourReplayRegistry>()
-        .map(|reg| Rc::clone(&reg.handler))
-    {
-        handler(window, cx);
-        return;
-    }
-    state.update(cx, |s, cx| {
-        s.set_window_mode(WorkbenchWindowMode::Surface, cx);
-        s.open_surface_page(SurfacePage::Now, cx);
-    });
-    toast(state, "Returned to Surface.", false, cx);
-}
 
 pub(super) fn render_surface(
     view: &SettingsView,
@@ -136,8 +95,8 @@ pub(super) fn render_surface(
                 AssetIcon::Sparkles,
                 false,
                 palette,
-                cx.listener(|this, _, window, cx| {
-                    trigger_quick_tour_replay(&this.state, window, cx);
+                cx.listener(|_, _, window, cx| {
+                    sage_gpui_core::walkthrough::dispatch_start_quick_tour(window, cx);
                 }),
             ),
         ),

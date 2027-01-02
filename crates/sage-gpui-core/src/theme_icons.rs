@@ -358,18 +358,19 @@ pub fn search_engine_brand_icon(engine_id: &str, size_px: f32, is_dark: bool) ->
         "bing" => ("brands/bing.svg", if is_dark { 0x60A5FA } else { 0x1D4ED8 }),
         _ => (
             "brands/google.svg",
-            if is_dark { 0x4C9DF3 } else { 0x2563EB },
+            if is_dark { 0x4B8CE6 } else { 0x2563EB },
         ),
     };
     brand_svg(path, size_px, gpui::rgb(hex).into())
 }
 
 /// Brand mark for offline Voice models (Cohere Nano, NVIDIA Parakeet).
+/// Uses neutral theme-adaptive ink for NVIDIA so green remains reserved for ready/connected/diff+.
 pub fn voice_model_brand_icon(model_id: &str, size_px: f32, is_dark: bool) -> AnyElement {
     let (path, hex) = if model_id.contains("parakeet") {
         (
             "brands/nvidia.svg",
-            if is_dark { 0x7AAE66 } else { 0x256D34 },
+            if is_dark { 0xD4D4D8 } else { 0x3F3F46 },
         )
     } else {
         (
