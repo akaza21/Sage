@@ -1,6 +1,7 @@
 //! Sage's Settings page in Surface, and the editing options Editor shows in its Settings tab.
 
 mod actions;
+mod add_harness_modal;
 mod appearance_actions;
 mod browser;
 mod browser_data;
@@ -31,6 +32,7 @@ mod harness_mcp;
 mod harness_strip;
 pub(crate) use sage_gpui_core::settings_shared::{editor_choices, harness_readiness};
 mod harnesses;
+mod import_sessions_panel;
 mod init;
 mod nav;
 mod onboarding;
@@ -58,12 +60,7 @@ pub use self::data_storage_model::{
 pub use self::editor_options::EditorOptions;
 use self::editor_section::render_editor_section;
 pub use self::harness_actions::{join_multiline_args, parse_multiline_args};
-pub use self::harness_readiness::{
-    HarnessAuthDisplay, HarnessCardState, HarnessSummaryCounts, ModelMenuEmptyState,
-    card_status_summary, classify_harness_auth, classify_harness_readiness,
-    default_selector_harnesses, format_unavailable_reason, is_harness_visible_in_settings,
-    resolve_displayed_default_harness_id, summarize_harnesses, visible_harnesses_grouped,
-};
+pub use self::harness_readiness::*;
 
 pub(crate) use self::onboarding::OnboardingView;
 pub use self::probes::RESOURCES_AUTO_POLL_INTERVAL_SECS;
@@ -198,6 +195,7 @@ pub struct SettingsView {
     pub(super) passwords_import_task: Option<Task<()>>,
     pub(super) passwords_op_task: Option<Task<()>>,
     pub(super) remote_hosts: remote_hosts::RemoteHostsSettingsState,
+    pub(in crate::settings) add_harness_modal: Option<Entity<add_harness_modal::AddHarnessModal>>,
     pub(in crate::settings) updates: updates::AppUpdatesState,
     _subscriptions: Vec<Subscription>,
 }
@@ -262,6 +260,7 @@ impl Render for SettingsView {
             ))
             .child(Scrollbar::vertical(&self.section_scroll));
         h_flex()
+            .relative()
             .items_start()
             .size_full()
             .min_h_0()
@@ -277,6 +276,7 @@ impl Render for SettingsView {
                     .pr(px(4.0))
                     .child(pane),
             )
+            .children(self.add_harness_modal.clone())
     }
 }
 

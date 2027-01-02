@@ -121,6 +121,7 @@ pub use store::native_import::{
     HELD_THREADS, ImportedSession, held_threads, import_lister, imported_session, imported_threads,
     install_import,
 };
+pub use store::native_import_materialize::*;
 pub use store::open_requests::{OpenRequest, load_open_requests};
 pub use store::projection_decode::decode_payload;
 pub use store::prompt_images::{SentPicture, pictures_sent_with_message};
@@ -206,6 +207,8 @@ pub use store::title_attempt::{
     claim_started as claim_started_title, next_completion as next_title_completion,
     preempt as preempt_title_attempt, valid as valid_title_attempt,
 };
+pub use store::turn_checkpoints::*;
+pub use store::turn_undo::fork_rebind::*;
 pub use store::turn_undo::intent::{
     PENDING_SQL as TURN_UNDO_PENDING_SQL, ensure_settled as ensure_turn_undo_settled,
     rollback as rollback_turn_undo_intent, start as start_turn_undo_intent,

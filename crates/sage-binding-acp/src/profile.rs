@@ -22,6 +22,7 @@ pub struct StandardAcpClientCapabilities {
 pub struct StandardAcpCapabilityCeiling {
     pub resume_session: bool,
     pub load_session: bool,
+    pub fork_session: bool,
     pub native_session_import: bool,
     pub native_session_compact: bool,
     pub goal_set: bool,
@@ -36,6 +37,7 @@ impl StandardAcpCapabilityCeiling {
     pub(crate) const FULL: Self = Self {
         resume_session: true,
         load_session: true,
+        fork_session: true,
         native_session_import: true,
         native_session_compact: true,
         goal_set: true,
@@ -54,6 +56,7 @@ impl StandardAcpCapabilityCeiling {
     pub(crate) const CORE_ONLY: Self = Self {
         resume_session: false,
         load_session: false,
+        fork_session: false,
         native_session_import: false,
         native_session_compact: false,
         goal_set: false,

@@ -36,6 +36,7 @@ macro_rules! visible_turn {
 }
 pub(crate) use crate::visible_turn;
 
+pub(crate) mod fork_rebind;
 pub(crate) mod intent;
 pub(crate) mod recovery;
 
@@ -142,9 +143,11 @@ pub(super) fn record_turn_undone_in(
         command.turn_id.as_str(),
     );
     let recorded: Option<String> = transaction.maybe(
-        "SELECT json_extract(payload_json,'$.thread') FROM session_facts
-             WHERE session_id=?1 AND turn_id=?2 AND kind=?3 LIMIT 1",
-        params![session, turn, TURN_UNDONE],
+        "SELECT json_extract(f.payload_json,'$.thread')
+         FROM turns t
+         JOIN session_facts f ON f.session_id=t.session_id AND f.turn_id=t.id AND f.kind=?4
+         WHERE t.project_id=?1 AND t.chat_id=?2 AND t.id=?3 LIMIT 1",
+        params![project, chat, turn, TURN_UNDONE],
     )?;
     if let Some(recorded) = recorded {
         return Ok(RecordedUndo {
@@ -153,7 +156,21 @@ pub(super) fn record_turn_undone_in(
             published: None,
         });
     }
-    require(command.matches_latest(transaction)?, "undoneTurn")?;
+    let suffix_pairs = if command.rewind_turns.is_empty() {
+        require(command.matches_latest(transaction)?, "undoneTurn")?;
+        vec![(session.to_owned(), command.turn_id.clone())]
+    } else {
+        let pairs =
+            super::rewind::suffix_with_sessions_in(transaction, project, chat, session, turn)?;
+        require(
+            pairs
+                .iter()
+                .map(|(_, id)| id)
+                .eq(command.rewind_turns.iter()),
+            "undoneTurn",
+        )?;
+        pairs
+    };
     let mut pending = intent::pending(transaction, project, chat)?;
     if let Some(pending) = &mut pending {
         pending.command.now_millis = command.now_millis;
@@ -168,10 +185,15 @@ pub(super) fn record_turn_undone_in(
         UndoneThread::Restart
     };
     let write = SessionWrite::begin(transaction, command, command.now_millis)?;
-    for turn in command.turns() {
-        write
-            .on_turn(turn.as_str())
-            .fact(TURN_UNDONE, &undo_payload_for(command, thread, turn))?;
+    for (turn_session, turn_id) in &suffix_pairs {
+        let turn_write = SessionWrite {
+            transaction: write.transaction,
+            owner: super::owner::Owner::session(project, chat, turn_session)
+                .with_turn(turn_id.as_str()),
+            projection: write.projection,
+            now_millis: write.now_millis,
+        };
+        turn_write.fact(TURN_UNDONE, &undo_payload_for(command, thread, turn_id))?;
     }
     write.publish_send_neutral()?;
     if let Some(pending) = pending {

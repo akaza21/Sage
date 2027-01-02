@@ -409,5 +409,6 @@ pub(super) fn project_turn(
             .map_err(|_| StoreError::Corrupt("browser operations bound"))?,
         browser_operations_collapsed: meta.browser_operations_collapsed,
         session_activities: meta.session_activities,
+        has_file_checkpoint: row.has_file_checkpoint,
     })
 }

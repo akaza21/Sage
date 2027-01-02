@@ -327,6 +327,7 @@ fn an_earlier_answer_is_forked_when_pi_kept_fewer_messages_than_sage() {
             turn_id: SageTurnId::parse(uuid::Uuid::new_v4().to_string()).unwrap(),
             native_turn_id: None,
             inclusive_native_turn_id: None,
+            previous_inclusive_native_turn_id: None,
             following_messages: 3,
             prompt_digest: Some(Sha256::digest("second").into()),
         };

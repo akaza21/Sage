@@ -55,6 +55,7 @@ pub(crate) mod file_rewind;
 mod goal;
 mod harness_access;
 pub(crate) use harness_access::HarnessTurnAccess;
+pub mod import_parsers;
 mod native_import;
 mod native_read;
 pub(crate) mod probe_gate;
@@ -107,7 +108,7 @@ use runtime_slot::RuntimeSlot;
 
 pub struct AcpService {
     pub file_stage_reader: Arc<tokio::sync::Mutex<()>>,
-    database: Database,
+    pub(crate) database: Database,
     journal: JournalHandle,
     journal_thread: Mutex<Option<BoundedThread>>,
     session_starts: SessionCoordinator,

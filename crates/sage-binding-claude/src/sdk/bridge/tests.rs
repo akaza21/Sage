@@ -302,6 +302,7 @@ fn a_restore_answered_without_a_file_list_does_not_count_as_zero_files() {
             turn_id,
             native_turn_id: None,
             inclusive_native_turn_id: None,
+            previous_inclusive_native_turn_id: None,
             following_messages: 0,
             prompt_digest: None,
         },

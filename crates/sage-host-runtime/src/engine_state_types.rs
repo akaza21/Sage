@@ -5,8 +5,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use sage_acp_service::QuotaProbeTrigger;
+use sage_core::sync::lock;
 use sage_host_protocol::id::RemoteServerKind;
-use sage_host_protocol::rpc::{HostRpcError, WirePermissionDecision};
+use sage_host_protocol::rpc::{HostRpcError, WirePermissionDecision, WireSessionImportStatus};
+use sage_process::process_tree::ProcessTree;
 use tokio::task::{AbortHandle, JoinHandle};
 
 pub(crate) use crate::harness_login::RunningLogins;
@@ -215,5 +217,88 @@ impl QuotaProbeQueue {
         self.pending_manual = false;
         self.pending_background = false;
         self.pending_on_demand.clear();
+    }
+}
+
+pub(crate) struct RunningInstall {
+    pub(crate) install_id: String,
+    pub(crate) harness_id: String,
+    pub(crate) cancelled: AtomicBool,
+    pub(crate) output: Arc<Mutex<Vec<u8>>>,
+    pub(crate) tree: ProcessTree,
+}
+
+impl RunningInstall {
+    pub(crate) fn abort(&self) {
+        self.cancelled.store(true, Ordering::Release);
+        self.tree.terminate();
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct HarnessInstallManager {
+    pub(crate) active: Mutex<HashMap<String, Arc<RunningInstall>>>,
+}
+
+impl HarnessInstallManager {
+    pub(crate) fn remove_if_current(&self, harness_id: &str, install_id: &str) {
+        let mut active = lock(&self.active);
+        if active
+            .get(harness_id)
+            .is_some_and(|e| e.install_id == install_id)
+        {
+            active.remove(harness_id);
+        }
+    }
+
+    pub(crate) fn cancel(&self, install_id: &str) {
+        let target = lock(&self.active)
+            .values()
+            .find(|e| e.install_id == install_id)
+            .cloned();
+        if let Some(install) = target {
+            install.abort();
+        }
+    }
+
+    pub(crate) fn cancel_all(&self) {
+        let entries: Vec<_> = lock(&self.active).drain().map(|(_, v)| v).collect();
+        for install in entries {
+            install.abort();
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct ActiveImportJob {
+    pub(crate) status: WireSessionImportStatus,
+    pub(crate) cancel: Option<Arc<AtomicBool>>,
+}
+
+#[derive(Default)]
+pub(crate) struct SessionImportManager {
+    pub(crate) active: Mutex<ActiveImportJob>,
+}
+
+impl SessionImportManager {
+    pub(crate) fn cancel_all(&self) {
+        let guard = lock(&self.active);
+        if let Some(flag) = guard.cancel.as_ref() {
+            flag.store(true, Ordering::Release);
+        }
+    }
+
+    pub(crate) fn current_status(&self) -> WireSessionImportStatus {
+        lock(&self.active).status.clone()
+    }
+
+    pub(crate) fn update_status(&self, status: &WireSessionImportStatus) {
+        lock(&self.active).status = status.clone();
+    }
+
+    pub(crate) fn finish_job(&self, status: WireSessionImportStatus) {
+        let mut guard = lock(&self.active);
+        guard.status = status;
+        guard.cancel = None;
     }
 }

@@ -323,9 +323,7 @@ impl WorkbenchState {
             BackendEvent::CommandsChanged => {
                 self.draft_commands_rev = self.draft_commands_rev.wrapping_add(1);
             }
-            BackendEvent::McpServersChanged => {
-                self.async_refresh.mcp_servers_rev += 1;
-            }
+            BackendEvent::McpServersChanged => self.async_refresh.mcp_servers_rev += 1,
             BackendEvent::PinnedAppsChanged => {
                 self.pinned_apps_rev = self.pinned_apps_rev.wrapping_add(1);
             }
@@ -346,6 +344,8 @@ impl WorkbenchState {
                 let id = self.async_refresh.quota_toast_id.take();
                 self.finish_tracked_refresh_toast(id, "Provider usage updated.", error, cx);
             }
+            BackendEvent::SessionImportProgress(p) => self.apply_session_import_progress(p, cx),
+            BackendEvent::HarnessInstallProgress(p) => self.apply_harness_install_progress(p, cx),
             BackendEvent::VoiceProgress(progress) => {
                 self.voice_state.progress = Some(progress);
                 self.voice_state.error = None;

@@ -848,6 +848,7 @@ fn a_message_goes_on_in_the_session_of_its_own_agent() {
             revision: EntityRevision::new(1).unwrap(),
             projection_revision: ProjectionRevision::new(1).unwrap(),
             legacy: false,
+            resumes_session_id: None,
         };
         assert_eq!(
             plan_session_reuse(Some(&session), asked),

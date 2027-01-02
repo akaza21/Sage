@@ -63,7 +63,8 @@ fn is_long_rpc(req: &HostRequest) -> bool {
         ) | HostRequest::SessionOp(
             SessionOpRequest::StartHarnessSignIn { .. }
                 | SessionOpRequest::StartHarnessLogin { .. }
-                | SessionOpRequest::FinishHarnessLogin { .. },
+                | SessionOpRequest::FinishHarnessLogin { .. }
+                | SessionOpRequest::ScanImportableSessions { .. },
         ) | HostRequest::RemoveProject { .. }
     ) {
         return true;

@@ -276,8 +276,10 @@ pub(super) fn load_turn_rows(
         crate::store::legacy_welcome::turn_id(connection, chat.as_str())?.unwrap_or_default();
     let base = "SELECT t.id,t.project_id,t.chat_id,t.session_id,s.ordinal,
                 t.runtime_epoch,t.ordinal,t.state,t.revision,
-                t.created_at,t.updated_at,t.terminal_at,NULL,t.delivery_state='correlated'
+                t.created_at,t.updated_at,t.terminal_at,NULL,t.delivery_state='correlated',
+                cp.turn_id IS NOT NULL
          FROM turns t JOIN agent_sessions s ON s.id=t.session_id
+         LEFT JOIN acp_turn_checkpoints cp ON cp.turn_id=t.id AND cp.session_id=t.session_id
          WHERE t.project_id=?1 AND t.chat_id=?2 AND t.id<>?3 AND
            NOT EXISTS(SELECT 1 FROM session_facts undone WHERE undone.session_id=t.session_id
              AND undone.turn_id=t.id AND undone.kind='turnUndone'

@@ -249,6 +249,7 @@ fn a_request_to_start_another_agent_shows_in_folded_work(cx: &mut TestAppContext
             browser_operations: BoundedVec::default(),
             browser_operations_collapsed: 0,
             session_activities: Vec::new(),
+            has_file_checkpoint: false,
         };
         std::sync::Arc::make_mut(&mut loaded.page).turns =
             BoundedVec::new("turns", vec![turn]).unwrap();

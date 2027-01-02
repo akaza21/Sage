@@ -81,6 +81,7 @@ row! {
         pub(super) terminal_at: Option<i64>,
         pub(super) item_before: Option<i64>,
         pub(super) is_correlated: bool,
+        pub(super) has_file_checkpoint: bool,
     }
 }
 

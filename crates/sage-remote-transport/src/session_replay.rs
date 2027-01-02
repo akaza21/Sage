@@ -95,6 +95,8 @@ fn coalesce_key(event: &HostEvent) -> Option<CoalesceKey> {
         | HostEvent::HarnessRefreshFinished { .. }
         | HostEvent::HarnessModelsReady { .. }
         | HostEvent::CloneProgress { .. }
+        | HostEvent::SessionImportProgress(_)
+        | HostEvent::HarnessInstallProgress(_)
         | HostEvent::QuotaUpdated(_)
         | HostEvent::QuotaProbeFinished { .. }
         | HostEvent::SteerAccepted { .. }

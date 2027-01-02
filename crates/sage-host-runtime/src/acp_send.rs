@@ -1,14 +1,21 @@
 //! ACP prompt turn delivery, session reuse/cold activation, and access mode sync.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
-use sage_acp_core::PromptDispatch;
+use sage_acp_core::{Prompt, PromptDispatch};
 use sage_acp_protocol::access_mode::SessionAccessMode;
-use sage_acp_protocol::contract::{ClientIntentId, SageChatId, SageProjectId};
+use sage_acp_protocol::contract::{
+    ClientIntentId, ProjectionRevision, SageChatId, SageProjectId, SageTurnId,
+};
 use sage_acp_protocol::intent::BindingId;
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_service::CodexSessionError;
 use sage_core::error::{AppError, AppResult};
+use sage_host_protocol::event::HostEvent;
+use sage_workspace::Workspace;
+use tokio::sync::broadcast;
 
 use crate::acp_config::{apply_session_access_mode, apply_session_effort, apply_session_model};
 use crate::acp_ops::{SendPromptRequest, SteerTurnRequest};
@@ -23,6 +30,18 @@ use crate::acp_turn_access::{keep_chat_access_choice, record_delivery, record_tu
 use crate::local_engine::LocalHostEngine;
 
 const SESSION_TRANSITION_POLLS: usize = 600;
+const POST_CHECKPOINT_MAX_WATCH: Duration = Duration::from_secs(60 * 60);
+const POST_CHECKPOINT_POLL: Duration = Duration::from_secs(2);
+
+struct TurnDispatch<'a> {
+    req: &'a SendPromptRequest,
+    binding: &'a BindingId,
+    owner: &'a RuntimeOwner,
+    revision: ProjectionRevision,
+    client_intent_id: &'a ClientIntentId,
+    prompt: Prompt,
+    stage: &'static str,
+}
 
 impl LocalHostEngine {
     pub(crate) async fn send_prompt_with_intent(
@@ -188,29 +207,24 @@ impl LocalHostEngine {
 
         let fresh = self.fresh_page(&proj_id, &chat_typed)?;
         let client_intent_id = explicit_intent_id.unwrap_or_default();
-        let send = |prompt, stage: &'static str| -> AppResult<()> {
-            self.settings()
-                .record_turn_access(client_intent_id.as_str(), req.access_mode)?;
-            let revision = fresh.projection_revision;
-            let id = client_intent_id.clone();
-            let intent = prompt_intent(owner.clone(), revision, id, prompt, req.access_mode)?;
-            if let Err(e) = self.inner.acp.dispatch_session_turn(&binding, intent) {
-                tracing::warn!(stage, raw_error = ?e, "ACP turn dispatch failed");
-                let is_read = e.prompt_dispatch == PromptDispatch::NotStarted
-                    && self.steer_into_turn_begun_meanwhile(req, &owner, &client_intent_id);
-                if !is_read {
-                    return Err(AppError::InvalidRequest(e.error.user_message()));
-                }
-            }
-            record_delivery(self, req);
-            Ok(())
-        };
         if let Some(goal_action) = parse_slash_goal_action(&req.prompt_text) {
             match self.inner.acp.mutate_goal(owner.clone(), goal_action) {
                 Ok(None) => return Ok(()),
                 Ok(Some(goal_cmd)) => {
                     let prompt = build_goal_command_prompt(&goal_cmd)?;
-                    return send(prompt, "dispatch_goal_turn");
+                    return dispatch_turn_with_checkpoint(
+                        self,
+                        TurnDispatch {
+                            req,
+                            binding: &binding,
+                            owner: &owner,
+                            revision: fresh.projection_revision,
+                            client_intent_id: &client_intent_id,
+                            prompt,
+                            stage: "dispatch_goal_turn",
+                        },
+                    )
+                    .await;
                 }
                 Err(_) => {}
             }
@@ -232,7 +246,65 @@ impl LocalHostEngine {
         if cancelled.load(Ordering::Acquire) {
             return Ok(());
         }
-        send(prompt, "dispatch_turn")
+        dispatch_turn_with_checkpoint(
+            self,
+            TurnDispatch {
+                req,
+                binding: &binding,
+                owner: &owner,
+                revision: fresh.projection_revision,
+                client_intent_id: &client_intent_id,
+                prompt,
+                stage: "dispatch_turn",
+            },
+        )
+        .await
+    }
+
+    fn spawn_post_turn_checkpoint(
+        &self,
+        owner: RuntimeOwner,
+        turn_id: SageTurnId,
+        workspace: Workspace,
+    ) {
+        let inner = Arc::clone(&self.inner);
+        let mut rx = inner.events.subscribe();
+        self.inner.tokio.spawn(async move {
+            let deadline = Instant::now() + POST_CHECKPOINT_MAX_WATCH;
+            loop {
+                if inner.is_quitting.load(Ordering::Acquire) || Instant::now() >= deadline {
+                    return;
+                }
+                match sage_acp_store::turn_is_terminal(
+                    &inner.database,
+                    &owner.project_id,
+                    &owner.chat_id,
+                    &owner.session_id,
+                    &turn_id,
+                ) {
+                    Ok(true) => break,
+                    Ok(false) => {}
+                    Err(_) => return,
+                }
+                match tokio::time::timeout(POST_CHECKPOINT_POLL, rx.recv()).await {
+                    Ok(Ok(seq)) => match seq.event {
+                        HostEvent::ProjectionChanged { chat_id, .. }
+                            if chat_id == owner.chat_id.as_str() => {}
+                        HostEvent::Resync => {}
+                        HostEvent::HostShuttingDown { .. } => return,
+                        _ => continue,
+                    },
+                    Ok(Err(broadcast::error::RecvError::Lagged(_))) | Err(_) => {}
+                    Ok(Err(broadcast::error::RecvError::Closed)) => return,
+                }
+            }
+            if !inner.is_quitting.load(Ordering::Acquire) {
+                inner
+                    .acp
+                    .settle_post_turn_checkpoint(&owner, &turn_id, &workspace)
+                    .await;
+            }
+        });
     }
 
     fn steer_into_turn_begun_meanwhile(
@@ -264,4 +336,62 @@ impl LocalHostEngine {
                 .steer_turn_with_id(&message, Some(message_id.as_str()))
                 .is_ok()
     }
+}
+
+async fn dispatch_turn_with_checkpoint(
+    engine: &LocalHostEngine,
+    dispatch: TurnDispatch<'_>,
+) -> AppResult<()> {
+    let workspace = engine.primary_workspace(&dispatch.req.project_id).ok();
+    let pre_checkpoint = match workspace.as_ref() {
+        Some(ws) => {
+            engine
+                .inner
+                .acp
+                .capture_pre_turn_checkpoint(ws, dispatch.client_intent_id.as_str())
+                .await
+        }
+        None => None,
+    };
+    engine
+        .settings()
+        .record_turn_access(dispatch.client_intent_id.as_str(), dispatch.req.access_mode)?;
+    let intent = prompt_intent(
+        dispatch.owner.clone(),
+        dispatch.revision,
+        dispatch.client_intent_id.clone(),
+        dispatch.prompt,
+        dispatch.req.access_mode,
+    )?;
+    let mut steered = false;
+    if let Err(e) = engine
+        .inner
+        .acp
+        .dispatch_session_turn(dispatch.binding, intent)
+    {
+        tracing::warn!(stage = dispatch.stage, raw_error = ?e, "ACP turn dispatch failed");
+        let is_read = e.prompt_dispatch == PromptDispatch::NotStarted
+            && engine.steer_into_turn_begun_meanwhile(
+                dispatch.req,
+                dispatch.owner,
+                dispatch.client_intent_id,
+            );
+        if !is_read {
+            return Err(AppError::InvalidRequest(e.error.user_message()));
+        }
+        steered = true;
+    }
+    record_delivery(engine, dispatch.req);
+    if !steered
+        && let (Some(ws), Some(cp)) = (workspace, pre_checkpoint)
+        && let Some(turn_id) = engine.inner.acp.record_turn_checkpoint_for_intent(
+            dispatch.owner,
+            dispatch.client_intent_id.as_str(),
+            &ws,
+            cp,
+        )
+    {
+        engine.spawn_post_turn_checkpoint(dispatch.owner.clone(), turn_id, ws);
+    }
+    Ok(())
 }

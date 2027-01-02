@@ -35,6 +35,7 @@ mod preferences;
 mod project_switch;
 mod remote_answers;
 mod remote_hosts;
+mod session_import;
 mod sharing;
 mod shutdown;
 mod unsaved_copies;
@@ -50,7 +51,9 @@ use sage_db::database::Database;
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 use sage_domain::project::BootstrapSnapshot;
 use sage_harness_catalog::HarnessCatalog;
-use sage_host_protocol::event::{HostEvent, HostEventEnvelope};
+use sage_host_protocol::event::{
+    HostEvent, HostEventEnvelope, WireHarnessInstallProgress, WireSessionImportProgress,
+};
 use sage_host_protocol::id::HostId;
 use sage_host_runtime::{HostRunMode, InProcessHostBackend, LocalHostEngine};
 use sage_remote_transport::host_manager::HostManager;
@@ -147,6 +150,8 @@ pub enum BackendEvent {
         summary: Option<sage_db::provider_usage::ProviderUsageSummary>,
         error: Option<String>,
     },
+    SessionImportProgress(WireSessionImportProgress),
+    HarnessInstallProgress(WireHarnessInstallProgress),
     VoiceProgress(VoiceProgressDto),
     VoiceDownloadFinished(Result<(), String>),
     VoiceDictationEvent {

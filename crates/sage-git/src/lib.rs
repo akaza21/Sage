@@ -9,6 +9,7 @@ mod branches;
 pub mod budget;
 pub mod change_stamp;
 pub mod checkout;
+pub mod checkpoints;
 mod child_repos;
 mod cli;
 pub mod clone;

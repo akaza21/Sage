@@ -38,12 +38,37 @@ impl PiRuntime {
             .or_operation()
     }
 
+    pub(in crate::runtime) fn command_prompt(
+        &mut self,
+        prompt: sage_acp_core::Prompt,
+        client_message_id: sage_acp_protocol::contract::RequiredText<512>,
+        access_mode: sage_acp_protocol::access_mode::SessionAccessMode,
+    ) -> Result<AdapterEgress, AdapterRuntimeError> {
+        self.require_bridge_ready()?;
+        if self.external_session.is_none() || self.active_turn.is_some() {
+            return Err(AdapterRuntimeError::Operation);
+        }
+        let external_id =
+            sage_acp_protocol::intent::ExternalId::new("piTurnId", client_message_id.as_str())
+                .or_operation()?;
+        let egress = self.begin_prompt(&prompt, external_id.as_str())?;
+        self.commands_discovered = false;
+        self.chrome.clear_offer();
+        self.active_turn = Some(super::super::TurnIntent::new(
+            external_id,
+            client_message_id,
+        ));
+        self.begin_bridge_turn(access_mode);
+        Ok(egress)
+    }
+
     pub(in crate::runtime) fn begin_control(
         &mut self,
         control: &SessionControl,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
         match control {
             SessionControl::ForkAt { target } => self.begin_fork_at(target.clone()),
+            SessionControl::RewindConversation { before } => self.begin_rewind(before.clone()),
             SessionControl::SetTitle { title } => self.begin_native(NativeRequest::SessionName {
                 name: title.as_str().to_owned(),
             }),
@@ -51,7 +76,6 @@ impl PiRuntime {
                 self.begin_native(NativeRequest::AbortRetry)
             }
             SessionControl::UndoTurn { .. }
-            | SessionControl::RewindConversation { .. }
             | SessionControl::RewindFiles { .. }
             | SessionControl::StopActivity { .. }
             | SessionControl::ReadMcpServers

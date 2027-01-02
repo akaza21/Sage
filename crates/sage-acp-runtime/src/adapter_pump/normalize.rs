@@ -76,9 +76,16 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                 if terminal.is_some() {
                     return Ok(None);
                 }
+                let native_turn_id = if self.adapter.turn_id_is_native_target() {
+                    id.turn_id
+                } else if state == TurnState::Completed {
+                    self.adapter.take_turn_native_target()
+                } else {
+                    None
+                };
                 Ok(Some(NormalizedFact::new(
                     DurableAdapterEvent::Turn {
-                        native_turn_id: id.turn_id,
+                        native_turn_id,
                         scope: self.scope(),
                         state,
                         now_millis,

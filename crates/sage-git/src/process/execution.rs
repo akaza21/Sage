@@ -79,6 +79,17 @@ pub(super) async fn run_admitted(
     if policy.stdin.is_some() {
         command.stdin(Stdio::piped());
     }
+    if let Some(index_file) = &policy.index_file {
+        command.env("GIT_INDEX_FILE", index_file);
+    }
+    if policy.checkpoint_identity {
+        command.envs([
+            ("GIT_AUTHOR_NAME", "Sage"),
+            ("GIT_AUTHOR_EMAIL", "checkpoint@sage.local"),
+            ("GIT_COMMITTER_NAME", "Sage"),
+            ("GIT_COMMITTER_EMAIL", "checkpoint@sage.local"),
+        ]);
+    }
     #[cfg(any(test, feature = "test-support"))]
     if let Some(trace) = &policy.trace2_event {
         command

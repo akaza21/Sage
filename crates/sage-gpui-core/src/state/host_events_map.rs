@@ -87,6 +87,12 @@ pub(super) fn map_host_event_to_backend(event: HostEvent) -> Option<BackendEvent
             error,
         }),
         HostEvent::Toast { message, is_error } => Some(BackendEvent::Toast { message, is_error }),
+        HostEvent::SessionImportProgress(progress) => {
+            Some(BackendEvent::SessionImportProgress(progress))
+        }
+        HostEvent::HarnessInstallProgress(progress) => {
+            Some(BackendEvent::HarnessInstallProgress(progress))
+        }
         HostEvent::Resync => Some(BackendEvent::Resync),
         _ => None,
     }

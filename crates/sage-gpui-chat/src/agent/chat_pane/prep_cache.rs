@@ -17,14 +17,18 @@ use std::sync::{Arc, Weak};
 
 use gpui::Task;
 use sage_acp_protocol::contract::EntityRevision;
-use sage_acp_store::{AcpChatPage, TurnProjection};
+use sage_acp_store::{AcpChatPage, SessionProjection, TurnProjection};
 use sage_domain::harness::HarnessDefinition;
 use sage_host_protocol::id::HostId;
 use sage_ui_model::TurnViewModel;
 use sage_workbench_store::TranscriptDisplayPrefs;
 
 pub use self::rewind::RemovedByRewind;
-use self::rewind::{TurnRewindContrib, combine_removed_by_rewind, turn_rewind_contrib};
+pub(super) use self::rewind::head_continuation_chain;
+use self::rewind::{
+    TurnRewindContrib, combine_removed_by_rewind, session_chain_roots, session_chain_signature,
+    turn_rewind_contrib,
+};
 use super::earlier_turns::EarlierTurnsState;
 use super::folded_attempts::{RetryFolding, compute_retry_folding_incremental};
 use sage_gpui_core::state::{LoadedChat, WorkbenchState, resolve_harness_id_for_binding};
@@ -58,6 +62,7 @@ struct PrepCacheKey {
     display: TranscriptDisplayPrefs,
     harnesses_sig: u64,
     parent_chat_exists: bool,
+    session_chain_sig: u64,
 }
 
 /// Observable black-box summary of a prepared transcript snapshot (`#1420`).
@@ -200,6 +205,7 @@ impl TranscriptPrepCache {
             display: state.transcript_display,
             harnesses_sig: harnesses_signature(&state.harnesses),
             parent_chat_exists,
+            session_chain_sig: session_chain_signature(all_sessions(chat, earlier_turns)),
         };
         let key_matches = self.key.as_ref() == Some(&key);
         if key_matches
@@ -286,7 +292,8 @@ impl TranscriptPrepCache {
         let removed = if tail_contrib_unchanged && let Some(prev) = self.prepared.as_deref() {
             Arc::clone(&prev.removed)
         } else {
-            Arc::new(combine_removed_by_rewind(&new_contribs))
+            let chain_roots = session_chain_roots(all_sessions(chat, earlier_turns));
+            Arc::new(combine_removed_by_rewind(&new_contribs, &chain_roots))
         };
 
         let mut new_keys = Vec::with_capacity(len);
@@ -378,16 +385,22 @@ fn safe_fold_prefix(prev: &RetryFolding, prefix_len: usize) -> usize {
     start
 }
 
+fn all_sessions<'a>(
+    chat: &'a LoadedChat,
+    earlier_turns: &'a EarlierTurnsState,
+) -> impl Iterator<Item = &'a SessionProjection> {
+    std::iter::once(chat.page.as_ref())
+        .chain(earlier_turns.pages.iter().map(|entry| &entry.page))
+        .flat_map(|page| page.sessions.as_slice())
+}
+
 fn build_session_harness_map<'a>(
     chat: &'a LoadedChat,
     earlier_turns: &'a EarlierTurnsState,
     harnesses: &[HarnessDefinition],
 ) -> HashMap<&'a str, Option<String>> {
     let mut map = HashMap::new();
-    let sessions = std::iter::once(chat.page.as_ref())
-        .chain(earlier_turns.pages.iter().map(|entry| &entry.page))
-        .flat_map(|page| page.sessions.as_slice());
-    for session in sessions {
+    for session in all_sessions(chat, earlier_turns) {
         map.entry(session.id.as_str()).or_insert_with(|| {
             resolve_harness_id_for_binding(harnesses, session.binding_id.as_str())
         });

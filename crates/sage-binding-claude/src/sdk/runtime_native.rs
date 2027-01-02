@@ -176,5 +176,6 @@ pub fn rewind_capability(version: &str) -> sage_acp_protocol::intent::RewindCapa
         on_resume: true,
         runtime_checkpoint: false,
         fork_latest: false,
+        fork_rebind: false,
     }
 }

@@ -6,6 +6,34 @@ use serde::{Deserialize, Serialize};
 
 use crate::rpc_project::ProjectOp;
 
+pub use crate::event::{
+    WireHarnessInstallProgress, WireHarnessInstallProgress as WireHarnessInstallStatus,
+    WireHarnessInstallState, WireHarnessInstallState as HarnessInstallState,
+    WireSessionImportProgress, WireSessionImportProgress as WireSessionImportStatus,
+    WireSessionImportState, WireSessionImportState as SessionImportState,
+};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WireImportHarnessScan {
+    pub harness_id: String,
+    pub display_name: String,
+    pub total_found: u32,
+    pub new_count: u32,
+    pub already_imported: u32,
+    pub purged_count: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WireImportScanSummary {
+    pub harnesses: Vec<WireImportHarnessScan>,
+    pub total_new: u32,
+    pub headroom_reached: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WireRewoundPicture {
@@ -72,6 +100,31 @@ pub enum SessionOpRequest {
     CancelHarnessLogin {
         login_id: String,
     },
+    ScanImportableSessions {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        harnesses: Option<Vec<String>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project_ids: Option<Vec<String>>,
+    },
+    StartSessionImport {
+        harnesses: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project_ids: Option<Vec<String>>,
+        #[serde(default)]
+        create_missing_projects: bool,
+        #[serde(default)]
+        include_deleted: bool,
+    },
+    GetSessionImportStatus,
+    CancelSessionImport {
+        job_id: String,
+    },
+    InstallHarness {
+        harness_id: String,
+    },
+    CancelHarnessInstall {
+        install_id: String,
+    },
     Project {
         project: ProjectOp,
     },
@@ -93,6 +146,12 @@ impl SessionOpRequest {
             Self::StartHarnessLogin { .. } => "sessionOp.startHarnessLogin",
             Self::FinishHarnessLogin { .. } => "sessionOp.finishHarnessLogin",
             Self::CancelHarnessLogin { .. } => "sessionOp.cancelHarnessLogin",
+            Self::ScanImportableSessions { .. } => "sessionOp.scanImportableSessions",
+            Self::StartSessionImport { .. } => "sessionOp.startSessionImport",
+            Self::GetSessionImportStatus => "sessionOp.getSessionImportStatus",
+            Self::CancelSessionImport { .. } => "sessionOp.cancelSessionImport",
+            Self::InstallHarness { .. } => "sessionOp.installHarness",
+            Self::CancelHarnessInstall { .. } => "sessionOp.cancelHarnessInstall",
             Self::Project { .. } => "sessionOp.project",
         }
     }
@@ -154,6 +213,9 @@ pub enum SessionOpResponse {
         command: String,
         hint: String,
     },
+    ImportScan(WireImportScanSummary),
+    SessionImportStatus(WireSessionImportStatus),
+    HarnessInstallStarted(WireHarnessInstallStatus),
     Value {
         json: serde_json::Value,
     },

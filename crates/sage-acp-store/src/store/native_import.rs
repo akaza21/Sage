@@ -94,7 +94,6 @@ pub fn install_import(
             binding_id: &binding_id,
             binding_digest: &binding_digest,
             harness_version: harness_version.as_deref(),
-            // The resumed thread keeps the model it was last run with.
             model_id: None,
             native: Some(NativeThread {
                 external_session_id: thread.as_str(),
@@ -157,18 +156,21 @@ pub(super) fn imported_session_in(
     )?)
 }
 
-/// The native threads the Project has imported, newest first, at most the
-/// 100 a listing asks the harness to leave out. A page is still filtered
-/// by `held_threads`, since an import refuses any thread a session holds.
+/// The native threads the Project has imported, newest first, at most 100.
 pub fn imported_threads(
     database: &Database,
     project_id: &SageProjectId,
 ) -> Result<Vec<String>, StoreError> {
     Ok(database.read_connection().rows(
-        "SELECT s.external_session_id FROM acp_imported_histories i
-         JOIN agent_sessions s ON s.id=i.session_id
-         WHERE s.project_id=?1 AND s.external_session_id IS NOT NULL
-         ORDER BY i.created_at DESC LIMIT 100",
+        "SELECT external_session_id FROM (
+           SELECT s.external_session_id AS external_session_id, i.created_at AS ts
+           FROM acp_imported_histories i JOIN agent_sessions s ON s.id=i.session_id
+           WHERE s.project_id=?1 AND s.external_session_id IS NOT NULL
+           UNION ALL
+           SELECT src.external_session_id AS external_session_id, src.imported_at AS ts
+           FROM acp_import_sources src
+           WHERE src.resolved_project_id=?1 AND src.purged=0
+         ) GROUP BY external_session_id ORDER BY MAX(ts) DESC LIMIT 100",
         [project_id.as_str()],
     )?)
 }

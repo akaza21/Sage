@@ -6,6 +6,7 @@ use sage_voice::RECOMMENDED_VOICE_MODEL;
 
 use super::{OnboardingView, icon_title};
 use crate::settings::appearance_actions::reset_device_name;
+use crate::settings::import_sessions_panel::render_import_progress_card;
 use crate::settings::rows::{buttons, input_well, muted_text, split_row};
 use crate::settings::ui::{action_button, card_row, linear_card, status_badge, utilization_bar};
 use crate::settings::voice::{
@@ -17,8 +18,11 @@ use sage_gpui_core::theme::SagePalette;
 
 impl OnboardingView {
     pub(super) fn render_launch(&self, palette: SagePalette, cx: &mut Context<Self>) -> Div {
+        let import_card =
+            render_import_progress_card(&self.state, "onboard-launch-import", false, palette, cx);
         v_flex()
             .gap(px(14.0))
+            .children(import_card)
             .child(self.render_voice(palette, cx))
             .child(self.render_device(palette, cx))
             .child(self.render_first_folder(palette, cx))

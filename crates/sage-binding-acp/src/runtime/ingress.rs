@@ -191,18 +191,9 @@ impl StandardAcpRuntime {
             .map_err(map_translation)?;
         active.coalescer.clear();
         drained.retain(|event| {
-            let StandardEvent::Item { external_key, .. } = event else {
-                return true;
-            };
-            !events.iter().any(|item| {
-                matches!(
-                    item,
-                    StandardEvent::Item {
-                        external_key: terminal_key,
-                        ..
-                    } if terminal_key == external_key
-                )
-            })
+            !matches!(event, StandardEvent::Item { external_key: k, .. }
+                if events.iter().any(|item| matches!(
+                    item, StandardEvent::Item { external_key: t, .. } if t == k)))
         });
         let mut all = std::mem::take(&mut self.deferred);
         all.extend(drained);
@@ -290,7 +281,9 @@ impl StandardAcpRuntime {
                 | StandardEvent::ChildThreadItem { .. }
                 | StandardEvent::ChildLiveItem { .. }
                 | StandardEvent::ChildTurnStatus { .. } => unreachable!(),
-                StandardEvent::Absorbed => out.push(SharedEvent::Absorbed),
+                StandardEvent::Absorbed | StandardEvent::NativeTurn(_) => {
+                    out.push(SharedEvent::Absorbed)
+                }
                 StandardEvent::IgnoredDuplicate => out.push(SharedEvent::IgnoredDuplicate),
                 StandardEvent::IgnoredLate => out.push(SharedEvent::IgnoredLate),
             }

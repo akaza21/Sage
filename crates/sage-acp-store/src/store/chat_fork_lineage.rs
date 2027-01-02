@@ -61,9 +61,27 @@ pub fn resolve_fork_lineage_chat(
     let mut cur = chat_id.as_str().to_owned();
     for _ in 0..=4 {
         let owned: Option<String> = conn.maybe(
-            "SELECT h.session_id FROM chat_session_heads h
-                 JOIN turns t ON t.session_id = h.session_id
-                 WHERE h.project_id=?1 AND h.chat_id=?2 AND t.id=?3 LIMIT 1",
+            "WITH RECURSIVE chain(id,ordinal,binding_id,resumes_session_id,depth) AS (
+               SELECT s.id,s.ordinal,s.binding_id,s.resumes_session_id,0
+               FROM chat_session_heads h
+               JOIN agent_sessions s ON s.id=h.session_id
+               WHERE h.project_id=?1 AND h.chat_id=?2
+               UNION ALL
+               SELECT p.id,p.ordinal,p.binding_id,p.resumes_session_id,c.depth+1
+               FROM chain c
+               JOIN agent_sessions p ON p.id=c.resumes_session_id
+               WHERE c.depth<31 AND p.project_id=?1 AND p.chat_id=?2
+                 AND p.binding_id=c.binding_id AND p.ordinal<c.ordinal
+             )
+             SELECT h.session_id
+             FROM chat_session_heads h
+             WHERE h.project_id=?1 AND h.chat_id=?2
+               AND EXISTS(
+                 SELECT 1 FROM turns t
+                 JOIN chain c ON c.id=t.session_id
+                 WHERE t.project_id=?1 AND t.chat_id=?2 AND t.id=?3
+               )
+             LIMIT 1",
             params![project_id.as_str(), &cur, turn_id.as_str()],
         )?;
         if let Some(sid) = owned {

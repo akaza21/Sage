@@ -906,6 +906,7 @@ const REWINDS_EVERYTHING: RewindCapability = RewindCapability {
     on_resume: true,
     runtime_checkpoint: false,
     fork_latest: false,
+    fork_rebind: false,
 };
 
 #[test]
@@ -919,6 +920,7 @@ fn fork_and_rewind_are_offered_only_where_they_can_work() {
         turn_is_latest: true,
         turn_has_file_changes: true,
         turn_has_command_changes: false,
+        turn_has_file_checkpoint: false,
         session_is_hot: true,
         session_can_resume: true,
         harness_available: true,
@@ -1082,6 +1084,7 @@ fn rewind_asks_what_to_restore_and_an_agent_without_fork_does_nothing(cx: &mut T
             revision: EntityRevision::ZERO,
             projection_revision: ProjectionRevision::ZERO,
             legacy: false,
+            resumes_session_id: None,
         };
         BoundedVec::new("sessions", vec![session]).unwrap()
     };

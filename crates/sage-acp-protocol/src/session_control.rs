@@ -11,6 +11,9 @@ pub struct ConversationTarget {
     /// Inclusive native turn id for `ForkAt` when a harness takes an inclusive cut (`lastTurnId`)
     /// instead of an exclusive next-turn boundary (`beforePrompt`) (`P3-1`).
     pub inclusive_native_turn_id: Option<ExternalId>,
+    /// Inclusive native turn id of the immediately preceding visible completed turn (`T_{k-1}`)
+    /// for `RewindConversation { before: T_k }` on inclusive-fork harnesses (or `None` at `T_0`).
+    pub previous_inclusive_native_turn_id: Option<ExternalId>,
     pub following_messages: u32,
     /// Required for position-based lookup; a durable native ID can stand alone.
     pub prompt_digest: Option<[u8; 32]>,
@@ -25,6 +28,10 @@ impl ConversationTarget {
                 .map_or(0, |id| id.as_str().len())
             + self
                 .inclusive_native_turn_id
+                .as_ref()
+                .map_or(0, |id| id.as_str().len())
+            + self
+                .previous_inclusive_native_turn_id
                 .as_ref()
                 .map_or(0, |id| id.as_str().len())
             + 4

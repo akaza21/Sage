@@ -26,6 +26,7 @@ mod diff_content;
 mod diff_records;
 mod error;
 mod focus;
+mod fork_cursor;
 mod images;
 mod open_items;
 mod permission_text;
@@ -50,6 +51,7 @@ use decode::{
     usage_object,
 };
 pub(crate) use focus::focus_activity_event;
+pub(crate) use fork_cursor::encode_fork_params;
 mod events;
 pub use error::TranslationError;
 pub use events::AdapterEvent;
@@ -95,6 +97,7 @@ pub struct StandardAcpTranslator {
     context_window: Option<u32>,
     thought_block: u32,
     message_block: u32,
+    fork_cursor: fork_cursor::ForkCursor,
     terminal_request_id: Option<String>,
     terminal_ledger: BTreeMap<String, PromptTerminal>,
     terminal: Option<PromptTerminal>,
@@ -144,6 +147,7 @@ impl StandardAcpTranslator {
             context_window: None,
             thought_block: 0,
             message_block: 0,
+            fork_cursor: fork_cursor::ForkCursor::default(),
             terminal_request_id: None,
             terminal_ledger: BTreeMap::new(),
             terminal: None,
@@ -191,11 +195,13 @@ impl StandardAcpTranslator {
                 let answer = self.content_event(update, false)?;
                 let mut events = self.close_thought_block()?;
                 events.push(answer);
+                self.push_message_cursor(update, &mut events);
                 events
             }
             Some(SessionUpdateKind::AgentThoughtChunk) => {
                 let mut events = self.advance_message_block()?;
                 events.push(self.content_event(update, true)?);
+                self.push_message_cursor(update, &mut events);
                 events
             }
             Some(SessionUpdateKind::Plan) => {
@@ -226,6 +232,7 @@ impl StandardAcpTranslator {
                 | SessionUpdateKind::SubagentSpawned
                 | SessionUpdateKind::SubagentStateUpdate),
             ) => self.translate_async_update(update_kind, update)?,
+            _ if kind == "cursor_update" => vec![self.cursor_update(update)],
             _ => match unmapped_update(self.profile, kind) {
                 UnmappedUpdate::Absorbed => vec![AdapterEvent::Absorbed],
                 UnmappedUpdate::Surfaced(reason) => vec![self.unsupported(kind, reason)?],
@@ -383,5 +390,10 @@ impl StandardAcpTranslator {
         self.permissions.clear();
         self.thought_block = 0;
         self.message_block = 0;
+        if self.terminal == Some(PromptTerminal::Completed) {
+            self.fork_cursor.finish_completed();
+        } else {
+            self.fork_cursor.reset();
+        }
     }
 }

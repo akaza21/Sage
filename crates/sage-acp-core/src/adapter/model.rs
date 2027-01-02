@@ -308,6 +308,17 @@ pub trait HarnessAdapter {
     fn take_native_rpc_reply(&mut self) -> Option<NativeRpcReply> {
         None
     }
+    /// Whether `AdapterEvent::Turn`'s `id.turn_id` is a durable native rewind target.
+    /// Bindings that use synthetic correlation ids and report their real fork/rewind
+    /// target via `take_turn_native_target` at turn completion return `false`.
+    fn turn_id_is_native_target(&self) -> bool {
+        true
+    }
+    /// Native rewind/fork target id captured for the just-completed turn when
+    /// `turn_id_is_native_target()` is `false`.
+    fn take_turn_native_target(&mut self) -> Option<ExternalId> {
+        None
+    }
     fn usage(&self) -> Option<Arc<UsageCell>> {
         None
     }

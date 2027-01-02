@@ -56,11 +56,28 @@ fn capabilities(
         return Err(RegistryAdmissionUnavailable::Drift);
     };
     let ceiling = binding.profile().capability_ceiling;
+    let rewind = if ceiling.fork_session {
+        sage_acp_protocol::intent::RewindCapability {
+            effects: sage_acp_protocol::intent::RewindEffects {
+                conversation: true,
+                files: false,
+                file_preview: false,
+            },
+            targets: sage_acp_protocol::intent::RewindTargets::AnyUserMessage,
+            fork_at: true,
+            on_resume: false,
+            runtime_checkpoint: false,
+            fork_latest: false,
+            fork_rebind: true,
+        }
+    } else {
+        sage_acp_protocol::intent::RewindCapability::default()
+    };
     Ok(CapabilitySnapshotV1 {
         resume_session: ceiling.resume_session,
         load_session: ceiling.load_session,
         close_session: true,
-        rewind: sage_acp_protocol::intent::RewindCapability::latest_fork(false),
+        rewind,
         native_session_compact: ceiling.native_session_compact,
         native_session_import: ceiling.native_session_import,
         goal: sage_acp_protocol::intent::GoalCapabilities {

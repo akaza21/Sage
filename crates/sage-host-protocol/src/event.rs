@@ -231,6 +231,59 @@ pub struct WireArtifactsNotice {
     pub change: WireArtifactChange,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WireSessionImportState {
+    #[default]
+    Idle,
+    Running,
+    Completed,
+    Cancelled,
+    StoppedAtHeadroom,
+    Failed,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WireSessionImportProgress {
+    pub job_id: String,
+    pub state: WireSessionImportState,
+    pub total_discovered: u32,
+    pub imported: u32,
+    pub skipped_existing: u32,
+    pub skipped_headroom: u32,
+    #[serde(default)]
+    pub skipped_unsupported: u32,
+    pub failed: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_harness: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WireHarnessInstallState {
+    Running,
+    Completed,
+    Cancelled,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WireHarnessInstallProgress {
+    pub install_id: String,
+    pub harness_id: String,
+    pub state: WireHarnessInstallState,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub output_tail: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum HostEvent {
@@ -268,6 +321,8 @@ pub enum HostEvent {
         clone_id: String,
         line: String,
     },
+    SessionImportProgress(WireSessionImportProgress),
+    HarnessInstallProgress(WireHarnessInstallProgress),
     QuotaUpdated(ProviderUsageSummaryDto),
     QuotaProbeFinished {
         summary: Option<ProviderUsageSummaryDto>,

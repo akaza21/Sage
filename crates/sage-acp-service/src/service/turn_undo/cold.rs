@@ -17,15 +17,24 @@ impl AcpService {
         session_id: &SageAgentSessionId,
         before: SageTurnId,
     ) -> Result<Option<SafeText<512>>, SessionControlError> {
+        let native_cut_key = sage_acp_store::load_native_turn_id(
+            &self.database,
+            project_id.as_str(),
+            chat_id.as_str(),
+            before.as_str(),
+        )
+        .ok()
+        .flatten();
         self.rewind_conversation_cold_with(
             project_id,
             chat_id,
             session_id,
             before,
             |binding, external, turn| {
+                let key = native_cut_key.as_deref().unwrap_or(turn);
                 self.resolve_session_binding(binding)
                     .map_err(|_| "The conversation transcript is unavailable.".to_owned())?
-                    .undo_cut(external, turn)
+                    .undo_cut(external, key)
                     .map_err(|error| error.to_string())
             },
         )

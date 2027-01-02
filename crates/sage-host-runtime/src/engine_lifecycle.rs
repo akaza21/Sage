@@ -132,6 +132,8 @@ impl LocalHostEngine {
         }
         self.cancel_clones();
         self.inner.logins.end_all();
+        self.inner.import_jobs.cancel_all();
+        self.inner.harness_installs.cancel_all();
         self.inner.remote_browser.clear_all();
         self.inner.editor_transfers.clear_all();
         self.inner.editor_open_cache.clear();

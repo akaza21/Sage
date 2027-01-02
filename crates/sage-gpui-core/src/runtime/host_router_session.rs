@@ -29,7 +29,7 @@ impl BackendRuntime {
             .block_on(self.session_op_async(host_id, op))
     }
 
-    async fn session_op_async(&self, host_id: HostId, op: Op) -> AppResult<Reply> {
+    pub(super) async fn session_op_async(&self, host_id: HostId, op: Op) -> AppResult<Reply> {
         match self.call_host(host_id, HostRequest::SessionOp(op)).await? {
             HostResponse::SessionOp(reply) => Ok(reply),
             _ => Err(unexpected()),

@@ -43,6 +43,7 @@ mod repo_state_ops;
 pub mod scroll_memory;
 mod selection;
 pub mod selection_access;
+mod session_import;
 mod split_ops;
 mod steer;
 mod subagent_ops;
@@ -249,6 +250,7 @@ pub struct WorkbenchState {
     pub(super) next_queue_id: u64,
     next_toast_id: u64,
     access_memory: selection_access::AccessMemory,
+    pub session_import: session_import::SessionImportUiState,
 }
 
 impl WorkbenchState {
@@ -401,6 +403,7 @@ impl WorkbenchState {
             next_queue_id: 1,
             next_toast_id: 1,
             access_memory: Default::default(),
+            session_import: Default::default(),
         };
         this.load_persisted_browser_tabs();
         this.reload_bootstrap();

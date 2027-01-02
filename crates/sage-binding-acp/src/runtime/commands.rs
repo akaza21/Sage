@@ -16,7 +16,7 @@ impl HarnessAdapter for StandardAcpRuntime {
         self.may_receive_title_response() || self.pending_native_read.is_some()
     }
     fn native_rpc_pending(&self) -> bool {
-        self.pending_native_read.is_some()
+        self.pending_native_read.is_some() || self.pending_fork.is_some()
     }
     fn native_read(
         &mut self,
@@ -24,8 +24,29 @@ impl HarnessAdapter for StandardAcpRuntime {
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
         self.native_read_command(read)
     }
+    fn fork_session(&mut self) -> Result<AdapterEgress, AdapterRuntimeError> {
+        self.fork_session_cmd()
+    }
+    fn answered_control(
+        &mut self,
+        control: &sage_acp_protocol::session_control::SessionControl,
+    ) -> bool {
+        self.answered_control_cmd(control)
+    }
+    fn session_control(
+        &mut self,
+        control: &sage_acp_protocol::session_control::SessionControl,
+    ) -> Result<AdapterEgress, AdapterRuntimeError> {
+        self.session_control_cmd(control)
+    }
     fn take_native_rpc_reply(&mut self) -> Option<sage_acp_core::NativeRpcReply> {
         self.native_rpc_reply.take()
+    }
+    fn turn_id_is_native_target(&self) -> bool {
+        false
+    }
+    fn take_turn_native_target(&mut self) -> Option<sage_acp_protocol::intent::ExternalId> {
+        self.take_completed_fork_cursor()
     }
     fn abandon_passive_read(&mut self) {
         self.pending_native_read = None;
@@ -50,16 +71,7 @@ impl HarnessAdapter for StandardAcpRuntime {
         let Some(id) = id.as_u64() else {
             return sage_acp_core::OversizedResponseOutcome::Unknown;
         };
-        if self.reject_title_read(id) {
-            return sage_acp_core::OversizedResponseOutcome::Matched;
-        }
-        if self
-            .pending_native_read
-            .as_ref()
-            .is_some_and(|pending| pending.request_id == id)
-        {
-            self.pending_native_read = None;
-            self.native_rpc_reply = Some(sage_acp_core::NativeRpcReply::TooLarge);
+        if self.reject_title_read(id) || self.accept_oversized_native_rpc(id) {
             return sage_acp_core::OversizedResponseOutcome::Matched;
         }
         if self.pending.contains_key(&id) {
@@ -296,19 +308,9 @@ impl HarnessAdapter for StandardAcpRuntime {
                 let mut drained = active.coalescer.drain();
                 let mut unfinished = active.translator.unfinished_replies();
                 drained.retain(|event| {
-                    let super::super::translator::AdapterEvent::Item { external_key, .. } = event
-                    else {
-                        return true;
-                    };
-                    !unfinished.iter().any(|item| {
-                        matches!(
-                            item,
-                            super::super::translator::AdapterEvent::Item {
-                                external_key: unfinished_key,
-                                ..
-                            } if unfinished_key == external_key
-                        )
-                    })
+                    !matches!(event, super::super::translator::AdapterEvent::Item { external_key: k, .. }
+                        if unfinished.iter().any(|item| matches!(
+                            item, super::super::translator::AdapterEvent::Item { external_key: u, .. } if u == k)))
                 });
                 drained.append(&mut unfinished);
                 drained
@@ -336,7 +338,7 @@ impl HarnessAdapter for StandardAcpRuntime {
         if self.read_title_response(&value, frame.len()) {
             return AdapterBatch::new(vec![AdapterEvent::Absorbed], Vec::new());
         }
-        if self.try_ingest_native_read_response(&value, frame.len()) {
+        if self.try_ingest_native_rpc_response(&value, frame.len()) {
             return AdapterBatch::new(vec![AdapterEvent::IgnoredLate], Vec::new());
         }
         if value.get("method").is_some() {
@@ -360,7 +362,7 @@ impl HarnessAdapter for StandardAcpRuntime {
         token: EgressToken,
         resolution: EgressResolution,
     ) -> Result<(), AdapterRuntimeError> {
-        self.resolve_egress_inner(token, resolution)
+        self.resolve_egress_cmd(token, resolution)
     }
 
     fn held_batch(&mut self) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {

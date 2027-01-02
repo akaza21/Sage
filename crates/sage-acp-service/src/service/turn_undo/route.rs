@@ -127,4 +127,38 @@ impl AcpService {
             false,
         ))
     }
+
+    pub(super) fn prepare_fork_rebind_rewind(
+        &self,
+        owner: &RuntimeOwner,
+        turn_id: SageTurnId,
+        control: file_rewind::Control<'_>,
+    ) -> Result<(sage_acp_store::ForkRewindCommand, Option<SafeText<512>>), SessionControlError>
+    {
+        let before = self.rewind_target(owner, &turn_id)?;
+        let rewind_turns = sage_acp_store::rewind_suffix(
+            &self.database,
+            owner.project_id.as_str(),
+            owner.chat_id.as_str(),
+            owner.session_id.as_str(),
+            turn_id.as_str(),
+        )
+        .map_err(|_| SessionControlError::Unavailable)?;
+        let (new_external_session_id, summary) =
+            match control(SessionControl::RewindConversation { before })? {
+                NativeRpcReply::RewoundTo(new_ext) => (Some(new_ext), None),
+                NativeRpcReply::Controlled(summary) => (None, summary),
+                _ => return Err(SessionControlError::RecoveryRequired(None)),
+            };
+        Ok((
+            sage_acp_store::ForkRewindCommand {
+                owner: owner.clone(),
+                turn_id,
+                rewind_turns,
+                new_external_session_id,
+                now_millis: sage_core::time::now_millis(),
+            },
+            summary,
+        ))
+    }
 }

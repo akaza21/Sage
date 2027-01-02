@@ -2,7 +2,7 @@ use serde_json::Value;
 
 use crate::{NativeCommand, NativeRequest, Operation, session_file_key};
 use sage_acp_core::{AdapterEgress, AdapterRuntimeError, NativeRpcReply, OrAdapterError};
-use sage_acp_protocol::intent::ExternalId;
+use sage_acp_protocol::{intent::ExternalId, session_control::ConversationTarget};
 
 use super::super::{PiRuntime, RequestKind};
 use super::session::{SESSION_DIR_SCAN_LIMIT, session_path};
@@ -16,12 +16,12 @@ pub(in crate::runtime) struct ForkCopy {
 
 #[derive(Debug)]
 pub(in crate::runtime) struct Fork {
-    step: ForkStep,
-    command_id: String,
+    pub(super) step: ForkStep,
+    pub(super) command_id: String,
 }
 
 #[derive(Debug, Clone)]
-enum ForkStep {
+pub(super) enum ForkStep {
     Selecting {
         home: String,
         target: sage_acp_protocol::session_control::ConversationTarget,
@@ -35,6 +35,18 @@ enum ForkStep {
     Returning {
         home: String,
         fork: Option<String>,
+    },
+    SelectingRewind {
+        home: String,
+        target: sage_acp_protocol::session_control::ConversationTarget,
+    },
+    Rewinding {
+        home: String,
+        is_first: bool,
+    },
+    ReadingRewind {
+        home: String,
+        is_first: bool,
     },
 }
 
@@ -90,7 +102,14 @@ impl PiRuntime {
         Ok(egress)
     }
 
-    fn home_path(&self) -> Option<String> {
+    pub(super) fn home_path(&self) -> Option<String> {
+        if let Some(file) = self
+            .session_file
+            .as_ref()
+            .filter(|path| std::path::Path::new(path.as_str()).is_file())
+        {
+            return Some(file.as_str().to_owned());
+        }
         let dir = self.session_dir.as_deref()?;
         let key = self.external_session.as_ref()?;
         session_path(dir, key.as_str(), SESSION_DIR_SCAN_LIMIT)?
@@ -112,10 +131,21 @@ impl PiRuntime {
         awaited: bool,
     ) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
         let step = self.fork.as_ref().or_frame()?.step.clone();
+        if matches!(
+            step,
+            ForkStep::SelectingRewind { .. }
+                | ForkStep::Rewinding { .. }
+                | ForkStep::ReadingRewind { .. }
+        ) {
+            return self.rewind_reply(step, command, data, awaited);
+        }
         let cancelled = data.as_ref().map(|data| data["cancelled"].as_bool());
         let (step, request) = match (step, command) {
             (ForkStep::Selecting { home, target }, NativeCommand::ForkMessages) => {
-                let entry = data.as_ref().and_then(|data| fork_entry(data, &target));
+                let entry = data
+                    .as_ref()
+                    .and_then(|data| resolve_fork_entry(data, &target))
+                    .map(|(entry_id, _)| entry_id);
                 let Some(entry_id) = entry else {
                     self.fork = None;
                     return Ok(self.answer_fork(awaited, NativeRpcReply::Rejected));
@@ -150,7 +180,15 @@ impl PiRuntime {
             }
             _ => return Err(self.lost_fork()),
         };
+        self.continue_fork_step(step, request, awaited)
+    }
 
+    pub(super) fn continue_fork_step(
+        &mut self,
+        step: ForkStep,
+        request: NativeRequest,
+        awaited: bool,
+    ) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
         self.fork.as_mut().or_frame()?.step = step;
         let Ok(egress) = self.begin_one(Operation::Native(request), RequestKind::Native) else {
             return Err(self.lost_fork());
@@ -189,14 +227,18 @@ impl PiRuntime {
         self.answer_fork(true, NativeRpcReply::Forked(fork))
     }
 
-    fn answer_fork(&mut self, awaited: bool, reply: NativeRpcReply) -> Option<AdapterEgress> {
+    pub(super) fn answer_fork(
+        &mut self,
+        awaited: bool,
+        reply: NativeRpcReply,
+    ) -> Option<AdapterEgress> {
         if awaited {
             self.native_rpc_reply = Some(reply);
         }
         None
     }
 
-    fn lost_fork(&mut self) -> AdapterRuntimeError {
+    pub(super) fn lost_fork(&mut self) -> AdapterRuntimeError {
         if let Some(fork) = self.fork.take() {
             if let ForkStep::Returning { home, fork } = fork.step {
                 let _ = self.settle_fork(&home, fork, false);
@@ -218,7 +260,12 @@ impl PiRuntime {
         }
         if matches!(
             self.fork.as_ref().map(|fork| &fork.step),
-            Some(ForkStep::Cloning { .. } | ForkStep::Selecting { .. })
+            Some(
+                ForkStep::Cloning { .. }
+                    | ForkStep::Selecting { .. }
+                    | ForkStep::SelectingRewind { .. }
+                    | ForkStep::Rewinding { .. }
+            )
         ) {
             self.fork = None;
         } else {
@@ -250,7 +297,7 @@ impl PiRuntime {
         Ok(None)
     }
 
-    fn retry_fork_cleanup(&mut self) {
+    pub(super) fn retry_fork_cleanup(&mut self) {
         for index in (0..self.forks.len()).rev() {
             if self.forks[index].cleanup_pending {
                 self.cleanup_fork_copy(index);
@@ -299,31 +346,41 @@ fn fork_key(state: &Value) -> Option<String> {
     session_file_key(state.get("sessionFile")?.as_str()?).map(str::to_owned)
 }
 
-fn fork_entry(
+pub(super) fn resolve_fork_entry(
     data: &Value,
-    target: &sage_acp_protocol::session_control::ConversationTarget,
-) -> Option<String> {
+    target: &ConversationTarget,
+) -> Option<(String, bool)> {
     use sha2::{Digest, Sha256};
     let messages = data.get("messages")?.as_array()?;
     if messages.len() > 4096 {
         return None;
     }
-    if let Some(native) = &target.native_turn_id {
-        return messages
+    if let Some(native) = &target.native_turn_id
+        && let Some((index, row)) = messages
             .iter()
-            .find(|row| row["entryId"] == native.as_str())
-            .and_then(|row| row["entryId"].as_str())
-            .map(str::to_owned);
+            .enumerate()
+            .find(|(_, row)| row["entryId"] == native.as_str())
+        && let Some(entry) = row
+            .get("entryId")
+            .and_then(Value::as_str)
+            .and_then(|entry| ExternalId::new("entryId", entry).ok())
+    {
+        return Some((entry.as_str().to_owned(), index == 0));
     }
     let wanted = target.prompt_digest?;
-    let is_target = |row: &&Value| {
+    let is_target = |(_, row): &(usize, &Value)| {
         let text = row["text"].as_str();
         text.is_some_and(|text| Sha256::digest(text.as_bytes()).as_slice() == wanted)
     };
-    let counted = (messages.iter().rev()).nth(target.following_messages as usize);
-    let row = counted.filter(is_target).or_else(|| {
+    let counted = messages
+        .iter()
+        .enumerate()
+        .rev()
+        .nth(target.following_messages as usize);
+    let (index, row) = counted.filter(is_target).or_else(|| {
         let kept = messages
             .iter()
+            .enumerate()
             .rev()
             .take(target.following_messages as usize);
         let mut same_text = kept.filter(is_target);
@@ -332,5 +389,5 @@ fn fork_entry(
     let entry = row.get("entryId")?.as_str()?;
     ExternalId::new("entryId", entry)
         .ok()
-        .map(|id| id.as_str().to_owned())
+        .map(|id| (id.as_str().to_owned(), index == 0))
 }
