@@ -385,7 +385,23 @@ fn markdown_preview_toggle_keeps_focus_and_side_by_side_shares_unsaved_edits(
         root_id: at.project.roots[0].id.clone(),
         relative_path: "HUGE.md".into(),
     };
-    state.update(vcx, |s, cx| s.open_file_tab(huge_res, cx));
+    state.update(vcx, |s, cx| {
+        let ids: Vec<String> = s.every_editor_tab().map(|t| t.id.clone()).collect();
+        for id in ids {
+            s.close_editor_tab(&id, cx);
+        }
+        s.open_file_tab(huge_res, cx);
+    });
+    draw(vcx);
+    let preview_btn = vcx.debug_bounds("editor-md-mode-preview").unwrap().center();
+    vcx.simulate_click(preview_btn, Modifiers::default());
+    draw(vcx);
+    assert!(
+        vcx.debug_bounds("editor-markdown-preview").is_none(),
+        "disabled Preview pill must not render unbounded preview for large Markdown"
+    );
+    let code_body = vcx.debug_bounds("code-tab-editor-body").unwrap().center();
+    vcx.simulate_click(code_body, Modifiers::default());
     draw(vcx);
     vcx.simulate_keystrokes(toggle_key);
     draw(vcx);

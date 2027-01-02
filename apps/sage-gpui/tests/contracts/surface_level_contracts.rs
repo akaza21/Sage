@@ -418,7 +418,7 @@ fn every_settings_page_opens(cx: &mut TestAppContext) {
         ("clear browsing", "settings-nav-browser"),
         ("stale", "settings-nav-data"),
         ("archived", "settings-nav-data"),
-        ("setup wizard", "settings-nav-harnesses"),
+        ("setup wizard", "settings-nav-surface"),
         ("reading", "settings-nav-appearance"),
         ("voice", "settings-nav-voice"),
     ] {

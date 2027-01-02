@@ -219,16 +219,20 @@ impl RenderOnce for ModeToggle {
                 let id = format!("mode-toggle-{}", name.to_lowercase());
                 let key_state = self.state.clone();
                 let target_handles = handles.clone();
+                let handle =
+                    handles[idx]
+                        .clone()
+                        .tab_stop(active)
+                        .tab_index(if active { 0 } else { -1 });
                 h_flex()
                     .id(SharedString::from(id.clone()))
                     .debug_selector(move || id)
-                    .track_focus(&handles[idx])
+                    .track_focus(&handle)
                     .labeled(with_keys(name, keys, cx))
                     .aria_toggled(gpui::Toggled::from(active))
                     .aria_position_in_set(idx + 1)
                     .aria_size_of_set(MODE_ORDER.len())
                     .when(active, |el| el.aria_description("Current level"))
-                    .tab_index(if active { 0 } else { -1 })
                     .border_1()
                     .border_color(transparent_black())
                     .focus_visible(move |s| s.border_color(palette.accent))

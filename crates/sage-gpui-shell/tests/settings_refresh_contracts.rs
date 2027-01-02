@@ -168,6 +168,9 @@ fn browser_voice_passwords_and_remote_hosts_keep_calm_progressive_disclosure(
     // 2. Passwords: vault errors surface visibly while Import stays collapsed; Manage reveals providers.
     settings.update(vcx, |v, cx| {
         v.select_section_for_test(SettingsSection::Passwords, cx);
+    });
+    vcx.run_until_parked();
+    settings.update(vcx, |v, cx| {
         v.set_passwords_error_for_test("Vault DB unreadable".into(), cx);
     });
     vcx.run_until_parked();
@@ -176,11 +179,11 @@ fn browser_voice_passwords_and_remote_hosts_keep_calm_progressive_disclosure(
         vcx.debug_bounds("passwords-vault-error").is_some(),
         "vault load error must be visible even while Import disclosure is collapsed"
     );
-    assert!(vcx.debug_bounds("vault-provider-1password").is_none());
+    assert!(vcx.debug_bounds("vault-provider-local").is_none());
     click(vcx, "passwords-import-toggle");
     assert!(vcx.debug_bounds("passwords-import-csv").is_some());
     click(vcx, "passwords-manage-providers");
-    assert!(vcx.debug_bounds("vault-provider-1password").is_some());
+    assert!(vcx.debug_bounds("vault-provider-local").is_some());
 
     // 3. Remote hosts: calm Computers + Connection defaults + Sharing; Add host & Review... disclose details.
     settings.update(vcx, |v, cx| {
@@ -190,7 +193,7 @@ fn browser_voice_passwords_and_remote_hosts_keep_calm_progressive_disclosure(
     assert!(vcx.debug_bounds("remote-form-save").is_none());
     assert!(vcx.debug_bounds("remote-defaults-toggle").is_some());
     click(vcx, "remote-defaults-toggle");
-    assert!(vcx.debug_bounds("remote-pref-auto-connect").is_some());
+    assert!(vcx.debug_bounds("remote-pref-autoconnect").is_some());
     click(vcx, "remote-hosts-header-add");
     assert!(vcx.debug_bounds("remote-form-save").is_some());
     click(vcx, "remote-hosts-header-add");
