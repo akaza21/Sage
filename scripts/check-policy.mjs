@@ -53,19 +53,19 @@ const REVIEWED_SPAWN_MODULES = new Map([
     "Bounded `tailscale status` and `tailscale serve` calls with env_clear allowlist, a time limit, 2 MiB cap, and closed error enum",
   ],
   [
-    "apps/sage-gpui/src/browser/chromium_launch.rs",
+    "crates/sage-gpui-core/src/browser/chromium_launch.rs",
     "Opt-in headless OS Chromium sidecar with Windows JobBoundary / Linux PR_SET_PDEATHSIG",
   ],
   [
-    "apps/sage-gpui/src/runtime/external_vault.rs",
+    "crates/sage-gpui-core/src/runtime/external_vault.rs",
     "Opt-in external password manager CLI lookup (`op`, `bw`, `rbw`) with 5s timeout, 2 MiB stdout cap, flag rejection, and drop-zeroing",
   ],
   [
-    "apps/sage-gpui/src/runtime/voice.rs",
+    "crates/sage-gpui-core/src/runtime/voice.rs",
     "Out-of-process offline Parakeet voice dictation worker (`--voice-worker`) with CREATE_NO_WINDOW and drop/shutdown cleanup",
   ],
   [
-    "apps/sage-gpui/src/updater/apply.rs",
+    "crates/sage-gpui-core/src/updater/apply.rs",
     "Detached cross-OS desktop self-updater swapper passing paths exclusively via env vars with PID-wait, .prev rollback, and --replace-running relaunch",
   ],
   ["crates/sage-git/src/process.rs", "Git CLI execution boundary"],
@@ -203,15 +203,15 @@ export function rustProductionCapLineCount(source) {
 }
 
 const SUBAGENT_NO_ROBOT_FILES = new Set([
-  "apps/sage-gpui/src/agent/right_pane/header_model.rs",
-  "apps/sage-gpui/src/agent/right_pane/tab_strip.rs",
-  "apps/sage-gpui/src/shell/overview.rs",
-  "apps/sage-gpui/src/shell/overview_model.rs",
-  "apps/sage-gpui/src/shell/overview_sections.rs",
-  "apps/sage-gpui/src/agent/chat_pane/header_breadcrumb.rs",
-  "apps/sage-gpui/src/agent/chat_pane/tool_groups.rs",
-  "apps/sage-gpui/src/agent/chat_pane/display_prefs.rs",
-  "apps/sage-gpui/src/theme_icons.rs",
+  "crates/sage-gpui-core/src/agent_shared/header_model.rs",
+  "crates/sage-gpui-chat/src/agent/right_pane/tab_strip.rs",
+  "crates/sage-gpui-chat/src/overview.rs",
+  "crates/sage-gpui-chat/src/overview_model.rs",
+  "crates/sage-gpui-chat/src/overview_sections.rs",
+  "crates/sage-gpui-chat/src/agent/chat_pane/header_breadcrumb.rs",
+  "crates/sage-gpui-chat/src/agent/chat_pane/tool_groups.rs",
+  "crates/sage-gpui-chat/src/agent/chat_pane/display_prefs.rs",
+  "crates/sage-gpui-core/src/theme_icons.rs",
 ]);
 
 const SUBAGENT_ROBOT_PATTERN =
@@ -228,7 +228,9 @@ export function noRobotSubagentErrors(file, source, testOnly = new Set()) {
   }
   const isSubagentPath =
     SUBAGENT_NO_ROBOT_FILES.has(relative) ||
-    /^apps\/sage-gpui\/src\/.*subagent[^/]*\.rs$/u.test(relative);
+    /^(?:apps\/sage-gpui|crates\/sage-gpui-[^/]+)\/src\/.*subagent[^/]*\.rs$/u.test(
+      relative,
+    );
   if (!isSubagentPath) return [];
   const raw = splitRustCfgTestItems(source).production;
   if (SUBAGENT_ROBOT_PATTERN.test(raw)) {
@@ -378,12 +380,6 @@ function memberDependencyErrors(file, manifest) {
         /^[A-Za-z0-9_-]+\s*=\s*\{\s*workspace\s*=\s*true\s*,\s*features\s*=\s*\["test-support"\]\s*\}\s*$/u.test(
           line,
         );
-      const gpuiTestSupport =
-        file === "apps/sage-gpui/Cargo.toml" &&
-        kind === "dev-" &&
-        /^gpui\s*=\s*\{\s*package\s*=\s*"gpui-pre"\s*,\s*version\s*=\s*"=0\.3\.14"\s*,\s*features\s*=\s*\["test-support"\]\s*\}\s*$/u.test(
-          line,
-        );
       const storeSqlDep =
         kind === undefined &&
         storeSqlManifests.has(file) &&
@@ -391,7 +387,7 @@ function memberDependencyErrors(file, manifest) {
           line,
         );
       if (
-        !(kind === "dev-" && (testSupport || gpuiTestSupport)) &&
+        !(kind === "dev-" && testSupport) &&
         !storeSqlDep &&
         !/^[A-Za-z0-9_-]+(?:\.workspace\s*=\s*true|\s*=\s*\{\s*workspace\s*=\s*true\s*,\s*optional\s*=\s*true\s*\})\s*$/u.test(
           line,

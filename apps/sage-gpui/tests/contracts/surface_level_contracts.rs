@@ -7,12 +7,12 @@ use gpui::{
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_store::{PENDING_CAPABILITIES_JSON, hex_digest};
 use sage_domain::chat::WorkbenchWindowMode;
-use sage_gpui::platform::label;
-use sage_gpui::runtime::{BackendEvent, BackendRuntime};
-use sage_gpui::shell::{WorkbenchView, display_chat_title};
-use sage_gpui::state::{
+use sage_gpui_core::platform::label;
+use sage_gpui_core::runtime::{BackendEvent, BackendRuntime};
+use sage_gpui_core::state::{
     EditorOriginChat, RightPaneLens, SettingsSection, SurfacePage, WorkbenchState,
 };
+use sage_gpui_shell::shell::{WorkbenchView, display_chat_title};
 use sage_test_support::TestTempDir;
 use sage_ui_model::EditorChatPopoverMode;
 use sage_workbench_store::{NotificationPreference, SavedThreadView, WorkbenchStore as _};
@@ -192,7 +192,7 @@ fn open_bench(cx: &mut TestAppContext) -> Bench<'_> {
     cx.background_executor.allow_parking();
     cx.update(|cx| {
         gpui_component::init(cx);
-        sage_gpui::shell::register_keybindings(cx);
+        sage_gpui_shell::shell::register_keybindings(cx);
     });
     let base = TestTempDir::new("sage-surface");
     let repo = base.join("repo");
@@ -212,7 +212,14 @@ fn open_bench(cx: &mut TestAppContext) -> Bench<'_> {
         s
     });
     let view_state = state.clone();
-    let (_view, vcx) = cx.add_window_view(move |w, cx| WorkbenchView::new(view_state, w, cx));
+    let (_view, vcx) = cx.add_window_view(move |w, cx| {
+        WorkbenchView::new_with_titlebar(
+            view_state,
+            std::rc::Rc::new(sage_gpui_titlebar::render_titlebar),
+            w,
+            cx,
+        )
+    });
     vcx.simulate_resize(size(px(1440.0), px(900.0)));
     let mut bench = Bench {
         rt,
@@ -1132,7 +1139,14 @@ fn the_tabs_beside_each_chat_come_back_after_a_restart(cx: &mut TestAppContext) 
     bench.state = bench.vcx.new(|_| WorkbenchState::new(rt));
     let state = bench.state.clone();
     bench.vcx.update(|w, cx| {
-        w.replace_root(cx, |w, cx| WorkbenchView::new(state, w, cx));
+        w.replace_root(cx, |w, cx| {
+            WorkbenchView::new_with_titlebar(
+                state,
+                std::rc::Rc::new(sage_gpui_titlebar::render_titlebar),
+                w,
+                cx,
+            )
+        });
     });
     bench.settle();
     let tabs =
@@ -1229,7 +1243,14 @@ fn a_new_side_thread_gets_no_more_access_than_its_main_chat(cx: &mut TestAppCont
         bench.state = bench.vcx.new(|_| WorkbenchState::new(state_rt));
         let state = bench.state.clone();
         bench.vcx.update(|w, cx| {
-            w.replace_root(cx, |w, cx| WorkbenchView::new(state, w, cx));
+            w.replace_root(cx, |w, cx| {
+                WorkbenchView::new_with_titlebar(
+                    state,
+                    std::rc::Rc::new(sage_gpui_titlebar::render_titlebar),
+                    w,
+                    cx,
+                )
+            });
         });
         choose_claude(&mut bench, &first, Some(Auto));
         bench.chat_changed(&project_id, "t-1");
@@ -1567,7 +1588,14 @@ fn typing_works_right_after_a_start_on_now(cx: &mut TestAppContext) {
             state
         });
         bench.state = state.clone();
-        window.replace_root(cx, |window, cx| WorkbenchView::new(state, window, cx));
+        window.replace_root(cx, |window, cx| {
+            WorkbenchView::new_with_titlebar(
+                state,
+                std::rc::Rc::new(sage_gpui_titlebar::render_titlebar),
+                window,
+                cx,
+            )
+        });
     });
     bench.settle();
     bench.vcx.simulate_input("a");
@@ -1680,7 +1708,7 @@ fn typing_goes_on_after_every_change_of_level(cx: &mut TestAppContext) {
 fn titlebar_places_mode_pill_left_settings_right_and_search_remembers_five_queries(
     cx: &mut TestAppContext,
 ) {
-    use sage_gpui::state::ActiveOverlay;
+    use sage_gpui_core::state::ActiveOverlay;
 
     let mut bench = open_bench(cx);
     // First-page Surface wordmark must fit unclipped at narrow 900px width.
