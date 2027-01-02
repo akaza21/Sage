@@ -218,4 +218,14 @@ impl WorkbenchView {
         self.notch
             .update(cx, |notch, cx| notch.toggle_inbox(window, cx));
     }
+
+    pub(super) fn on_start_quick_tour(
+        &mut self,
+        _: &sage_gpui_core::walkthrough::StartQuickTour,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.overlay_host
+            .update(cx, |host, cx| host.start_quick_tour(window, cx));
+    }
 }

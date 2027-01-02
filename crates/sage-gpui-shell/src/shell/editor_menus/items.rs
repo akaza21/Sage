@@ -291,6 +291,7 @@ impl Contents<'_> {
     fn help(&self) -> Groups {
         vec![vec![
             self.action("Welcome", ShowWelcome),
+            self.action("Quick Tour", sage_gpui_core::walkthrough::StartQuickTour),
             self.change_state("Set Up Sage…", |state, cx| state.open_onboarding(cx)),
             self.action("Command Palette…", OpenCommandPalette),
         ]]
