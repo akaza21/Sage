@@ -1,0 +1,255 @@
+//! Browser & Preview section for `SettingsView`: persisted browser preferences
+//! and pinned web apps list with inline Edit controls in Linear card grammar.
+
+use gpui::{Context, Div, ParentElement, SharedString, Styled, prelude::FluentBuilder, px};
+use gpui_component::{ActiveTheme as _, IconName, StyledExt as _, h_flex, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
+use sage_workbench_store::{
+    BrowserPreferences, PinnedAppAccess, PinnedAppRecord, PinnedAppScope, SearchEngine,
+};
+
+use super::SettingsView;
+use super::browser_data::render_browser_privacy_section;
+use super::browser_downloads::render_browser_downloads_section;
+use super::browser_history::render_browser_history_section;
+use super::browser_ops::{render_pinned_app_editor, two_line_skeleton_row};
+use super::rows::{
+    choice_row, count_badge, delete_button, muted_text, note_row, rows_card, rows_section,
+    section_with_right, switch_row, title_and_detail,
+};
+use super::ui::{
+    action_button, card_row, icon_action_button, page_header_with_actions, status_badge,
+};
+use sage_gpui_core::theme::SagePalette;
+use sage_gpui_core::ui::words;
+
+pub(super) fn render_browser(
+    view: &SettingsView,
+    palette: SagePalette,
+    cx: &mut Context<SettingsView>,
+) -> Div {
+    let mono = cx.theme().mono_font_family.clone();
+    let active_project = view.state.read(cx).active_project.as_ref();
+    let active_project_id = active_project.map(|project| project.id.clone());
+    let scope_note = match active_project {
+        Some(project) => {
+            format!(
+                "Showing global pinned apps and apps pinned to {}.",
+                project.name
+            )
+        }
+        None => "Showing global pinned apps (no active project selected).".to_owned(),
+    };
+    let show_full_url = view.browser_prefs.show_full_url;
+    let engines = SearchEngine::ALL.map(|engine| {
+        let id = format!("browser-engine-{}", engine.as_str());
+        (id, engine.label(), engine)
+    });
+
+    let prefs_rows = [
+        switch_row(
+            "browser-show-full-url",
+            "Show Full URL",
+            "Display scheme and full path instead of shortened hostname in Browser.",
+            show_full_url,
+            palette,
+            cx.listener(move |this, _, _, cx| {
+                this.update_browser_prefs(|p| p.show_full_url = !show_full_url, cx);
+            }),
+        ),
+        choice_row(
+            "Search Engine",
+            "Engine used when typing search terms into the browser address bar.",
+            engines,
+            &view.browser_prefs.search_engine,
+            palette,
+            cx,
+            |view, engine, _, cx| view.update_browser_prefs(|p| p.search_engine = engine, cx),
+        ),
+    ];
+
+    let pinned_show_skeleton = view.pinned_apps_loading
+        && view.pinned_apps.is_empty()
+        && view.browser_data.pinned_delay.phase() != sage_gpui_core::loading::DelayedPhase::Hidden;
+    let mut pinned_rows = Vec::new();
+    if pinned_show_skeleton {
+        pinned_rows.push(two_line_skeleton_row(
+            "settings-pinned-sk",
+            220.0,
+            170.0,
+            &palette,
+            view.was_visible,
+        ));
+    }
+    if !view.pinned_apps_loading && view.pinned_apps.is_empty() {
+        pinned_rows.push(note_row(
+            "No pinned web apps saved for this project yet. Pin a URL from \
+             the Browser menu in Agent mode.",
+            palette,
+        ));
+    }
+    let project_id = active_project_id.as_deref();
+    let apps = view.pinned_apps.iter().enumerate();
+    pinned_rows.extend(
+        apps.map(|(idx, app)| {
+            render_pinned_app_row(view, app, idx, project_id, palette, &mono, cx)
+        }),
+    );
+
+    v_flex()
+        .gap(px(24.0))
+        .child(page_header_with_actions(
+            "Browser",
+            "Address display, search engine, downloads, browsing data, and pinned web apps.",
+            palette,
+            icon_action_button(
+                "refresh-pinned-apps",
+                IconName::RefreshCw,
+                "Refresh pinned web apps",
+                view.pinned_apps_loading,
+                palette,
+                cx.listener(|this, _, _, cx| {
+                    this.refresh_pinned_apps(cx);
+                }),
+            ),
+        ))
+        .child(rows_section(
+            "Address Bar & Search",
+            "Control URL display and default search engine in browser tabs.",
+            prefs_rows,
+            palette,
+        ))
+        .child(render_browser_downloads_section(view, palette, &mono, cx))
+        .child(render_browser_privacy_section(view, palette, cx))
+        .child(render_browser_history_section(view, palette, &mono, cx))
+        .child(section_with_right(
+            "Pinned Web Apps",
+            scope_note,
+            count_badge(format!("{} saved", view.pinned_apps.len()), palette),
+            rows_card(pinned_rows, palette),
+            palette,
+        ))
+}
+
+fn render_pinned_app_row(
+    view: &SettingsView,
+    app: &PinnedAppRecord,
+    idx: usize,
+    active_project_id: Option<&str>,
+    palette: SagePalette,
+    mono: &SharedString,
+    cx: &mut Context<SettingsView>,
+) -> Div {
+    let loading = view.pinned_apps_loading;
+    let editing = view.editing_pinned_app_id.as_ref() == Some(&app.id);
+    let (edit_id, delete_id) = (app.id.clone(), app.id.clone());
+    let monogram = app
+        .icon_value
+        .clone()
+        .filter(|val| !val.is_empty() && !val.starts_with("data:"))
+        .unwrap_or_else(|| {
+            let first = app.title.chars().next().unwrap_or('A');
+            first.to_uppercase().to_string()
+        });
+    let scope_label = match app.scope {
+        PinnedAppScope::Global => "Global",
+        PinnedAppScope::Project => "Project",
+    };
+    let access_label = match app.agent_access {
+        PinnedAppAccess::Off => "Agent off",
+        PinnedAppAccess::ReadOnly => "Read-only",
+        PinnedAppAccess::Interactive => "Interactive",
+    };
+    let icon = words(11.5, palette.text_primary, monogram)
+        .size(px(26.0))
+        .rounded_full()
+        .bg(palette.row_selected)
+        .border_1()
+        .border_color(palette.hairline_strong)
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .font_semibold();
+    let url = muted_text(px(11.5), app.url.clone(), palette).font_family(mono.clone());
+    let edit = action_button(
+        format!("edit-pinned-app-{idx}"),
+        if editing { "Done" } else { "Edit" },
+        AssetIcon::Pencil,
+        loading,
+        palette,
+        cx.listener(move |this, _, _, cx| {
+            this.editing_pinned_app_id = (!editing).then(|| edit_id.clone());
+            cx.notify();
+        }),
+    );
+    let remove = delete_button(
+        view,
+        format!("delete-pinned-app-{}", app.id),
+        ("Remove", "Confirm".to_owned()),
+        loading,
+        palette,
+        cx,
+        move |this, cx| this.delete_pinned_app(delete_id.clone(), cx),
+    );
+    let keep_alive = app
+        .keep_alive
+        .then(|| status_badge("Keep alive", palette.accent_surface, palette.accent_text));
+
+    card_row()
+        .gap(px(10.0))
+        .child(
+            h_flex()
+                .justify_between()
+                .flex_wrap()
+                .gap_2()
+                .child(
+                    h_flex()
+                        .gap(px(10.0))
+                        .flex_1()
+                        .min_w(px(200.0))
+                        .child(icon)
+                        .child(title_and_detail(app.title.clone(), url.truncate(), palette)),
+                )
+                .child(
+                    h_flex()
+                        .flex_wrap()
+                        .gap(px(6.0))
+                        .flex_shrink_0()
+                        .child(count_badge(scope_label, palette))
+                        .child(status_badge(access_label, palette.card, palette.text_muted))
+                        .children(keep_alive)
+                        .child(edit)
+                        .child(remove),
+                ),
+        )
+        .when(editing, |row| {
+            row.child(render_pinned_app_editor(
+                app,
+                idx,
+                active_project_id,
+                palette,
+                cx,
+            ))
+        })
+}
+
+impl SettingsView {
+    pub(super) fn update_browser_prefs(
+        &mut self,
+        f: impl FnOnce(&mut BrowserPreferences),
+        cx: &mut Context<Self>,
+    ) {
+        let mut next = self.browser_prefs.clone();
+        f(&mut next);
+        let saved = self.settings(cx).set_browser_preferences(next);
+        self.keep_saved("browser setting", saved, cx, |this, saved, cx| {
+            sage_gpui_core::browser::sync_download_preferences(&saved);
+            this.browser_prefs = saved.clone();
+            this.state.update(cx, |s, cx| {
+                s.browser_prefs = saved;
+                cx.notify();
+            });
+        });
+    }
+}

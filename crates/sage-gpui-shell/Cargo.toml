@@ -1,0 +1,62 @@
+[package]
+name = "sage-gpui-shell"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "sage_gpui_shell"
+path = "src/lib.rs"
+doctest = false
+
+[dependencies]
+gpui.workspace = true
+gpui-base.workspace = true
+gpui-component.workspace = true
+gpui-kit-assets.workspace = true
+sage-acp-core.workspace = true
+sage-acp-protocol.workspace = true
+sage-acp-service.workspace = true
+sage-acp-store.workspace = true
+sage-browser.workspace = true
+sage-core.workspace = true
+sage-db.workspace = true
+sage-domain.workspace = true
+sage-git.workspace = true
+sage-gpui-chat.workspace = true
+sage-gpui-core.workspace = true
+sage-gpui-diagrams.workspace = true
+sage-gpui-editor.workspace = true
+sage-host.workspace = true
+sage-host-protocol.workspace = true
+sage-lsp.workspace = true
+sage-remote-transport.workspace = true
+sage-resource-monitor.workspace = true
+sage-ui-model.workspace = true
+sage-voice.workspace = true
+sage-workbench-store.workspace = true
+sage-workspace.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[[test]]
+name = "editor_lsp_contracts"
+harness = false
+
+[dev-dependencies]
+base64.workspace = true
+gpui = { workspace = true, features = ["test-support"] }
+lsp-types.workspace = true
+sage-db = { workspace = true, features = ["test-support"] }
+sage-editor.workspace = true
+sage-host-runtime.workspace = true
+sage-repo-state = { workspace = true, features = ["test-support"] }
+sage-test-support.workspace = true
+url.workspace = true
+
+[lints]
+workspace = true
