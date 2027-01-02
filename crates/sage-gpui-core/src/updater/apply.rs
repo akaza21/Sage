@@ -96,18 +96,47 @@ pub fn spawn_detached_update_swapper(
     staged: &StagedUpdate,
     current_pid: u32,
 ) -> Result<(), UpdateError> {
+    spawn_update_swapper(target_exe, staged, current_pid, true, None).map(|_| ())
+}
+
+pub fn spawn_update_swapper(
+    target_exe: &Path,
+    staged: &StagedUpdate,
+    current_pid: u32,
+    relaunch: bool,
+    retry_secs: Option<u32>,
+) -> Result<Option<std::process::Child>, UpdateError> {
     ensure_install_dir_writable(target_exe)?;
+    super::receipt::verify_staged_update(staged)?;
     #[cfg(windows)]
     {
-        spawn_windows_swapper(target_exe, staged, current_pid, true)
+        let binary_name = staged
+            .staged_binary
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("sage-gpui.exe");
+        let child = spawn_windows_swap_child(
+            target_exe,
+            &staged.staged_dir,
+            binary_name,
+            current_pid,
+            relaunch,
+            retry_secs,
+            false,
+        )?;
+        Ok(Some(child))
     }
     #[cfg(target_os = "linux")]
     {
-        apply_and_spawn_linux(target_exe, staged, current_pid)
+        let _ = retry_secs;
+        apply_and_spawn_linux(target_exe, staged, current_pid, relaunch)?;
+        Ok(None)
     }
     #[cfg(target_os = "macos")]
     {
-        spawn_macos_swapper(target_exe, staged, current_pid, true)
+        let _ = retry_secs;
+        let child = spawn_macos_swapper(target_exe, staged, current_pid, relaunch)?;
+        Ok(Some(child))
     }
 }
 
@@ -228,7 +257,6 @@ fn spawn_windows_swap_child(
     capture_stderr: bool,
 ) -> Result<std::process::Child, UpdateError> {
     use std::os::windows::process::CommandExt as _;
-    // Omit DETACHED_PROCESS: Windows PowerShell 5.1 exits 0 without running -EncodedCommand when detached from a console.
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
     const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
@@ -257,60 +285,6 @@ fn spawn_windows_swap_child(
     }
 }
 
-#[cfg(windows)]
-fn spawn_windows_swapper(
-    target_exe: &Path,
-    staged: &StagedUpdate,
-    current_pid: u32,
-    relaunch: bool,
-) -> Result<(), UpdateError> {
-    let binary_name = staged
-        .staged_binary
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("sage-gpui.exe");
-    let _child = spawn_windows_swap_child(
-        target_exe,
-        &staged.staged_dir,
-        binary_name,
-        current_pid,
-        relaunch,
-        None,
-        false,
-    )?;
-    Ok(())
-}
-
-#[cfg(windows)]
-pub fn run_windows_swap_script_for_test(
-    target_exe: &Path,
-    staged_dir: &Path,
-    binary_name: &str,
-    wait_pid: u32,
-    relaunch: bool,
-    retry_secs: u32,
-) -> Result<(), UpdateError> {
-    let child = spawn_windows_swap_child(
-        target_exe,
-        staged_dir,
-        binary_name,
-        wait_pid,
-        relaunch,
-        Some(retry_secs),
-        true,
-    )?;
-    let out = child.wait_with_output()?;
-    if out.status.success() {
-        Ok(())
-    } else {
-        Err(UpdateError::Io(format!(
-            "windows swap script exited with {}: {}",
-            out.status,
-            String::from_utf8_lossy(&out.stderr)
-        )))
-    }
-}
-
 #[cfg(unix)]
 fn detach_unix_command(cmd: &mut Command) {
     use std::os::unix::process::CommandExt as _;
@@ -328,6 +302,7 @@ fn apply_and_spawn_linux(
     target_exe: &Path,
     staged: &StagedUpdate,
     current_pid: u32,
+    relaunch: bool,
 ) -> Result<(), UpdateError> {
     let binary_name = staged
         .staged_binary
@@ -335,6 +310,9 @@ fn apply_and_spawn_linux(
         .and_then(|n| n.to_str())
         .unwrap_or("sage-gpui");
     let swapped = swap_files_with_rollback(target_exe, &staged.staged_dir, binary_name)?;
+    if !relaunch {
+        return Ok(());
+    }
     let mut cmd = Command::new("/bin/sh");
     cmd.args(["-c", super::scripts::UNIX_RELAUNCH_SCRIPT])
         .env("SAGE_SWAP_PID", current_pid.to_string())
@@ -381,7 +359,7 @@ fn spawn_macos_swapper(
     staged: &StagedUpdate,
     current_pid: u32,
     relaunch: bool,
-) -> Result<(), UpdateError> {
+) -> Result<std::process::Child, UpdateError> {
     let binary_name = staged
         .staged_binary
         .file_name()
@@ -395,25 +373,5 @@ fn spawn_macos_swapper(
         relaunch,
     );
     detach_unix_command(&mut cmd);
-    cmd.spawn()?;
-    Ok(())
-}
-
-#[cfg(target_os = "macos")]
-pub fn run_macos_swap_script_for_test(
-    target_exe: &Path,
-    staged_dir: &Path,
-    binary_name: &str,
-    wait_pid: u32,
-    relaunch: bool,
-) -> Result<(), UpdateError> {
-    let status =
-        build_macos_swap_cmd(target_exe, staged_dir, binary_name, wait_pid, relaunch).status()?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(UpdateError::Io(format!(
-            "macos swap script exited with {status}"
-        )))
-    }
+    Ok(cmd.spawn()?)
 }

@@ -10,7 +10,7 @@ use crate::platform::TargetPlatform;
 use crate::state::{ActiveOverlay, UnsavedFiles, WorkbenchState};
 use crate::theme::SagePalette;
 use crate::ui::{ButtonTone, Dialog};
-use crate::updater::{InstallReceipt, StagedUpdate, UpdateError, now_epoch_ms};
+use crate::updater::{StagedUpdate, UpdateError};
 
 pub use super::single_instance::shutdown_watchdog_limit;
 use super::tray::{
@@ -87,6 +87,7 @@ fn quit(state: &Entity<WorkbenchState>, window: &Window, cx: &mut App) {
             .spawn(move || {
                 std::thread::sleep(limit);
                 tracing::warn!("sage shutdown stalled; forcing exit");
+                finish_pending_update_swap_if_any();
                 std::process::exit(0);
             });
     }
@@ -119,8 +120,9 @@ pub fn restore_window_from_tray(window: &mut Window) {
 struct ConfirmQuitTerminals(bool);
 impl gpui::Global for ConfirmQuitTerminals {}
 
-struct PendingUpdateApply(Option<StagedUpdate>);
-impl gpui::Global for PendingUpdateApply {}
+pub use crate::updater::handover::{
+    UpdateSwapGate, finish_pending_update_swap, finish_pending_update_swap_if_any,
+};
 
 pub fn confirm_quit_protects_terminals(cx: &App) -> bool {
     cx.try_global::<ConfirmQuitTerminals>()
@@ -135,42 +137,7 @@ pub enum UpdateQuitOutcome {
 
 pub fn clear_pending_update_apply(cx: &mut App) {
     cx.set_global(ConfirmQuitTerminals(false));
-    cx.set_global(PendingUpdateApply(None));
-}
-
-pub fn take_pending_update_apply(cx: &mut App) -> Option<StagedUpdate> {
-    if !cx.has_global::<PendingUpdateApply>() {
-        return None;
-    }
-    cx.global_mut::<PendingUpdateApply>().0.take()
-}
-
-pub fn finish_pending_update_swap(profile_dir: &std::path::Path, staged: StagedUpdate) {
-    let Ok(target_exe) = crate::updater::apply::current_exe_for_update() else {
-        tracing::error!("cannot determine current executable for update swap");
-        return;
-    };
-    let pid = std::process::id();
-    let receipt = InstallReceipt {
-        from_version: env!("CARGO_PKG_VERSION").to_owned(),
-        target_version: staged.version.clone(),
-        target_sha256: staged.binary_sha256.clone(),
-        target_exe: target_exe.display().to_string(),
-        staged_dir: staged.staged_dir.display().to_string(),
-        started_at_ms: now_epoch_ms(),
-    };
-    if let Err(err) = crate::updater::staging::write_install_receipt(profile_dir, &receipt) {
-        tracing::error!("failed writing update install receipt: {err}");
-        crate::updater::apply::relaunch_after_swap_error(&target_exe, pid);
-        return;
-    }
-    if let Err(err) =
-        crate::updater::apply::spawn_detached_update_swapper(&target_exe, &staged, pid)
-    {
-        tracing::error!("failed launching detached update swapper: {err}");
-        // Keep the install receipt so the relaunched process reconciles the failed update into a toast.
-        crate::updater::apply::relaunch_after_swap_error(&target_exe, pid);
-    }
+    crate::updater::handover::clear_pending_update();
 }
 
 pub fn request_quit_for_update(
@@ -181,7 +148,8 @@ pub fn request_quit_for_update(
 ) -> Result<UpdateQuitOutcome, UpdateError> {
     let target_exe = crate::updater::apply::current_exe_for_update()?;
     crate::updater::apply::ensure_install_dir_writable(&target_exe)?;
-    cx.set_global(PendingUpdateApply(Some(staged)));
+    let profile_dir = state.read(cx).runtime.profile_dir().to_path_buf();
+    crate::updater::handover::arm_pending_update(profile_dir, staged);
     match close(state, true, true, true, window, cx) {
         CloseAction::QuitNow => Ok(UpdateQuitOutcome::Quitting),
         CloseAction::ConfirmQuit | CloseAction::HideToTray => Ok(UpdateQuitOutcome::Confirming),
