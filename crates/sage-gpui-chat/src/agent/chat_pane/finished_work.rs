@@ -17,7 +17,7 @@ use super::format::{collect_turn_file_changes, file_to_open};
 use super::items::subcard_box;
 use crate::agent::widgets::conversation_column;
 use crate::requests::choice_surface;
-use sage_gpui_core::state::{LoadedChat, RightPaneLens, WorkbenchState};
+use sage_gpui_core::state::{LoadedChat, WorkbenchState};
 use sage_gpui_core::theme::{SagePalette, ui_px};
 use sage_gpui_core::ui::{KeyboardStop as _, NoticeTone, Status, status_label, words};
 
@@ -42,15 +42,22 @@ impl TurnReview {
         }
     }
 
-    pub(super) fn open(&self, state: &Entity<WorkbenchState>, cx: &mut App) {
+    pub(super) fn open(&self, state: &Entity<WorkbenchState>, window: &gpui::Window, cx: &mut App) {
         let Self {
             chat_id,
             turn_id,
             first_file,
         } = self.clone();
+        let width = f32::from(window.viewport_size().width);
         state.update(cx, |s, cx| {
             if let Some(file) = first_file {
-                s.enter_editor_review_for_file_in_chat(chat_id, Some(turn_id), file, cx);
+                s.enter_editor_review_for_file_in_chat_with_width(
+                    chat_id,
+                    Some(turn_id),
+                    file,
+                    Some(width),
+                    cx,
+                );
                 return;
             }
             if let Some(chat_id) = chat_id
@@ -62,7 +69,7 @@ impl TurnReview {
                     s.select_chat(chat_id, cx);
                 }
             }
-            s.open_right_pane_lens(RightPaneLens::Changes, cx);
+            s.open_changes_in_editor_from_chat(Some(width), cx);
         });
     }
 }
@@ -161,9 +168,9 @@ fn render_review(
         .child(
             work_button(id, label, true, palette)
                 .child(Icon::new(AssetIcon::ArrowUpRight).size(px(13.0)))
-                .on_click(move |click, _, cx| {
+                .on_click(move |click, window, cx| {
                     if click.click_count() < 2 {
-                        review.open(&state, cx);
+                        review.open(&state, window, cx);
                     }
                 }),
         )

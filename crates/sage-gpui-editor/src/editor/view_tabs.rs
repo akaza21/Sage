@@ -165,7 +165,14 @@ impl EditorView {
         let key: SideTab = (at, tab.id.clone());
         self.drop_syntax_trees_of_old_tabs(&key, cx);
         self.tell_server_of_returned_tab(&key, cx);
+        let is_preview = self.markdown_previews.contains(&key);
         if let Some((view, _)) = self.code_tabs.get(&key) {
+            if view.read(cx).md_preview.active != is_preview {
+                view.update(cx, |v, cx| {
+                    v.md_preview.active = is_preview;
+                    cx.notify();
+                });
+            }
             return Some(view.clone());
         }
         let (project_id, resource) = tab.kind.project_resource()?;
@@ -184,7 +191,9 @@ impl EditorView {
             .detach();
             doc
         });
-        let view = cx.new(|cx| CodeTabView::new(state, at, document, window, cx));
+        let diagram = self.slots.render_diagram.clone();
+        let view =
+            cx.new(|cx| CodeTabView::new(state, at, document, (is_preview, diagram), window, cx));
         let events = cx.subscribe(&view, |this, view, event: &CodeTabEvent, cx| match event {
             CodeTabEvent::CursorChanged => cx.notify(),
             CodeTabEvent::Focused => this.use_side(view.read(cx).side, cx),
@@ -402,16 +411,6 @@ impl EditorView {
                 render_welcome(&self.state, palette, cx),
                 ActiveTabMeta::default(),
             ),
-            EditorTabKind::Settings => {
-                let make_options = self.slots.make_options.clone();
-                let slot = self
-                    .settings_tab
-                    .get_or_insert_with(|| make_options(state, window, cx));
-                (
-                    slot.view.clone().into_any_element(),
-                    ActiveTabMeta::default(),
-                )
-            }
         };
         self.enforce_live_view_budget(cx);
         result

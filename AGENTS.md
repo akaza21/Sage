@@ -7,63 +7,74 @@
 - Editor mode shows one side, or two side by side (max 2, left and right),
   each with its own tab strip. Only the user splits; Sage never splits
   automatically (owner decision 2026-12-22).
-- Editor tabs are File and Diff resources. Editor Settings, Keyboard
-  Shortcuts, and Welcome may also open as tabs, at most one of each across
-  both sides and never persisted to `workbench_tabs`. Editor Settings holds
-  only code-editing options; Sage's own Settings lives in Surface (owner
-  decision 2026-12-22). A chat-launched review session may open at most one
-  temporary, ephemeral Review tab that switches repositories cleanly and is
-  never persisted to `workbench_tabs` (owner decision 2026-12-14).
+- Editor tabs are File and Diff resources (plus Markdown files supporting an
+  in-place or side-by-side live `Preview | Code` switch). Welcome may also
+  open as a tab, at most once across both sides and never persisted to
+  `workbench_tabs`. The separate Editor Settings tab is retired: all Sage
+  and code-editing options (including User/Workspace scope, search, Modified
+  filter, and live code preview) live in unified Surface Settings (`Editor`
+  section; owner decision 2027-01-02, superseding 2026-12-22). A chat-launched
+  review session may open at most one temporary, ephemeral Review tab that
+  switches repositories cleanly and is never persisted to `workbench_tabs`
+  (owner decision 2026-12-14).
 - The title bar owns a three-level Surface / Agent / Editor window switch
   (owner decision 2026-12-22, replaces the two-mode toggle D0). Do not reopen
   this decision. Nothing leaves Agent or Editor until its Surface replacement
   works.
 - Surface view is the hands-off level: the user starts work, sees every
   thread's outcome, and answers questions without steering an agent. It owns
-  project navigation, the list of all threads, and Settings (owner decision
-  2026-12-22).
+  project navigation, the list of all threads, and unified Settings (owner
+  decision 2026-12-22, extended 2027-01-02).
 - Agent view: the left side lists only the open thread's chats; project and
   all-thread navigation live in Surface (owner decision 2026-12-22). The
-  center is one or two concurrent Chat panes. The right pane shows the chat’s
-  diffs, in-app browser Preview, terminal tabs scoped to the chat’s project
-  (Editor mode keeps the bottom terminal dock), Changes, Files tree, and
-  Artifacts; file content opens in Editor mode with a Back-to-chat control
-  (owner decision 2026-12-15). Every right-pane tab, pinned sites
-  included, belongs to the chat it was opened in and shows only there (owner
-  decision 2026-12-25). The right pane also admits closable read-only
-  Subagent tabs for that chat's subagents, the default target for subagent
-  rows (`Settings -> Chats -> Threads` can route them to the center
-  breadcrumb view instead; owner decision 2026-12-18). Overview is the
-  lower half of the left side, under the open thread's chats: it is open on
-  launch, stays beside an open right pane, and folds to its heading from that
-  heading, from a click on the line above it, or with `Ctrl+Alt+O`. That line
-  drags to share the height. Overview also shows the usage left of each
-  provider the thread uses (owner decision 2026-12-24). There is no Explorer /
-  Search / Git / Problems / Outline chrome in Agent mode.
+  center is one or two concurrent Chat panes. The right pane (`Preview &
+  artifacts`) focuses strictly on the chat’s Artifacts, in-app browser
+  Preview, terminal tabs scoped to the chat’s project (Editor mode keeps the
+  bottom terminal dock), and closable read-only Subagent tabs for that chat's
+  subagents (`Settings -> Chats -> Threads` can route subagent rows to the
+  center breadcrumb view instead; owner decision 2026-12-18). Changes and
+  Files moved out of Agent's right pane into Editor (owner decision
+  2027-01-02, superseding 2026-12-15): clicking `Changes`, edited files, or
+  `Review in Editor` opens Editor with Source Control / Review and the
+  originating chat attached; clicking `Files` opens Editor with Explorer
+  focused and the companion chat minimized to its bottom-right pill. Every
+  right-pane tab, pinned sites included, belongs to the chat it was opened in
+  and shows only there (owner decision 2026-12-25). Overview is the lower half
+  of the left side, under the open thread's chats: it is open on launch, stays
+  beside an open right pane, and folds to its heading from that heading, from
+  a click on the line above it, or with `Ctrl+Alt+O`. That line drags to share
+  the height. Overview also shows the usage left of each provider the thread
+  uses (owner decision 2026-12-24). There is no Explorer / Search / Git /
+  Problems / Outline chrome in Agent mode.
 - Editor view is a pure editor that follows RS Code's layout with Sage's
   fonts, colors, and icons: a menu bar in the title bar; Explorer, Search,
   Git, and Pull Request on the left tool rail; Outline and Timeline under the
   file tree in Explorer; Terminal and Output in the bottom panel (Problems
   joins it once a diagnostics backend is admitted); and a status bar.
-  Extensions are not supported for now (owner decision 2026-12-22).
+  Extensions are not supported for now (owner decision 2026-12-22). Editor's
+  Source Control rail always shows all Git changes (`Staged / Unstaged /
+  Untracked`) without scope filters hiding staged files, and annotates mixed
+  human + agent edits as `"You + <Agent>"` (owner decision 2027-01-02).
 - Editor has no project/chat navigation and no persistent chat-as-primary.
-  When entering Editor mode from an Agent chat (file link, Files tree, or
-  Changes), a conditional Back-to-chat control returns to the originating
-  chat (owner decision 2026-12-15). Only that one chat may show beside the
-  code, during a review or not: docked in the right side bar, as a floating
-  card, or as a minimized pill. It is always dismissible and never a center
-  tab or chat list (owner decision 2026-12-22).
+  When entering Editor mode from an Agent chat (file link, `Files`, or
+  `Changes` / turn review), a conditional `"Back to Agent"` control returns to
+  the originating chat (owner decision 2026-12-15, label unified 2027-01-02).
+  Only that one chat may show beside the code, during a review or not:
+  docked in the right side bar (default when entering review on windows
+  `>= 860px`), as a floating card, or as a minimized pill (default on windows
+  `< 860px` or when jumping via `Files`). It is always dismissible and never a
+  center tab or chat list (owner decision 2026-12-22, docking default
+  2027-01-02).
 - Files, diffs, and previews opened in Agent are the same workbench
   resources as Editor mode.
 - Agent edits appear inside the originating Chat as a bounded file summary.
-- Selecting a changed file opens a per-file Diff tab. Editor mode admits at
-  most one temporary Review tab for an active chat-launched review session
-  that switches repositories cleanly (owner decision 2026-12-14); no `review`
-  tab kind is ever persisted to `workbench_tabs`. Code review in Sage is not
+- Selecting a changed file opens a per-file Diff or Review tab in Editor.
+  Editor mode admits at most one temporary Review tab for an active
+  chat-launched review session (`This turn / This chat / All Git` scope) that
+  switches repositories cleanly (owner decision 2026-12-14); no `review` tab
+  kind is ever persisted to `workbench_tabs`. Code review in Sage is not
   another GitHub: never approve, merge, or resolve review threads in Sage
-  (PR state, CI, and review decision stay read-only via `gh pr view`). Agent
-  mode's transient `Changes` right-pane view remains a disposable lens over
-  per-file diffs.
+  (PR state, CI, and review decision stay read-only via `gh pr view`).
 - Explorer and Source Control follow the active File or Diff resource.
 - ACP is the first-class agent protocol.
 - Select harness first; derive models from that harness.

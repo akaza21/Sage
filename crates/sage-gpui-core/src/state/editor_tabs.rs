@@ -1,4 +1,4 @@
-//! Bounded Editor tab strip (`File | Diff | Settings | Welcome | Review`) and `EditorReviewState` bridge.
+//! Bounded Editor tab strip (`File | Diff | Welcome | Review`) and `EditorReviewState` bridge.
 
 mod mru;
 mod pages;
@@ -16,7 +16,7 @@ use sage_workbench_store::EditorPlace;
 use super::editor_resource_ops::editor_tab_id;
 use super::{
     ChatScrollMemory, ChatTurnFilter, EditorOriginChat, EditorTab, EditorTabKind, MAX_EDITOR_TABS,
-    SavedChatScroll, SurfacePage, WorkbenchState,
+    SavedChatScroll, SettingsSection, SurfacePage, WorkbenchState,
 };
 
 impl WorkbenchState {
@@ -28,7 +28,7 @@ impl WorkbenchState {
                 && match &tab.kind {
                     EditorTabKind::File { dirty, .. } => !dirty,
                     EditorTabKind::Diff { .. } | EditorTabKind::Welcome => true,
-                    EditorTabKind::Settings | EditorTabKind::Review { .. } => false,
+                    EditorTabKind::Review { .. } => false,
                 }
         });
         oldest.map(|index| self.editor_tabs.remove(index)).is_some()
@@ -168,26 +168,11 @@ impl WorkbenchState {
         self.dispatch_review_intent(EditorReviewIntent::Clear, cx);
     }
 
-    pub fn open_settings(&mut self, cx: &mut Context<Self>) {
-        if self.window_mode == WorkbenchWindowMode::Editor {
-            self.open_tab_once(EditorTab::settings(), cx);
-        } else {
-            self.open_settings_page(cx);
-        }
-    }
-
-    pub fn settings_page_open(&self) -> bool {
-        self.window_mode == WorkbenchWindowMode::Surface
-            && self.surface_page == SurfacePage::Settings
-    }
-
-    pub fn open_settings_page(&mut self, cx: &mut Context<Self>) {
-        self.overlay = None;
-        self.open_surface_page(SurfacePage::Settings, cx);
-    }
-
     /// Prepares the originating Agent chat and scroll anchor before transitioning to Editor mode.
-    fn prepare_editor_origin_from_chat(&self, cx: &gpui::App) -> Option<EditorOriginChat> {
+    pub(super) fn prepare_editor_origin_from_chat(
+        &self,
+        cx: &gpui::App,
+    ) -> Option<EditorOriginChat> {
         if self.window_mode != WorkbenchWindowMode::Agent {
             return None;
         }
@@ -297,6 +282,20 @@ impl WorkbenchState {
         resource: ResourceRef,
         cx: &mut Context<Self>,
     ) {
+        self.enter_editor_review_for_file_in_chat_with_width(chat_id, turn_id, resource, None, cx);
+    }
+
+    pub fn enter_editor_review_for_file_in_chat_with_width(
+        &mut self,
+        chat_id: Option<String>,
+        turn_id: Option<String>,
+        resource: ResourceRef,
+        window_width: Option<f32>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(width) = window_width {
+            self.set_editor_viewport_width(width);
+        }
         if let Some(cid) = chat_id.as_deref()
             && self.active_chat_id.as_deref() != Some(cid)
         {
@@ -306,10 +305,16 @@ impl WorkbenchState {
                 self.select_chat(cid.to_owned(), cx);
             }
         }
+        let entering_from_outside = self.window_mode != WorkbenchWindowMode::Editor;
         let pending_origin = self.prepare_editor_origin_from_chat(cx);
-        let shown_as = Some(self.editor_chat_mode())
-            .filter(|mode| *mode != EditorChatPopoverMode::Closed)
-            .unwrap_or(EditorChatPopoverMode::Floating);
+        let default_mode = self.default_companion_chat_mode();
+        let shown_as = if entering_from_outside {
+            default_mode
+        } else {
+            Some(self.editor_chat_mode())
+                .filter(|mode| *mode != EditorChatPopoverMode::Closed)
+                .unwrap_or(default_mode)
+        };
         let Some(project) = self.active_project.clone() else {
             self.push_toast("Open a project before opening a diff.", true);
             cx.notify();
@@ -327,6 +332,7 @@ impl WorkbenchState {
         if let Some(origin) = pending_origin {
             self.editor_origin = Some(origin);
         }
+        self.set_editor_chat_place_mode(shown_as);
         if let Some(cid) = target_chat_id {
             let (latest_editing_turn_id, _) =
                 self.chat_edited_files_for(&cid, ChatTurnFilter::LatestEditingTurn);

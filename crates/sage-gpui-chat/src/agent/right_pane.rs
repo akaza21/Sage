@@ -1,4 +1,5 @@
-//! Agent Mode right pane (`Files & preview`): `R01–R07`, `R12`.
+//! Agent Mode right pane (`Preview & artifacts`): Artifacts, Browser Preview, Terminal,
+//! Subagent transcripts, and New tab launcher. Changes and Files live in Editor mode.
 
 mod artifact_annotation_targets;
 mod artifact_annotations;
@@ -19,14 +20,7 @@ pub(super) mod artifact_writing;
 mod artifacts;
 mod browser_tab_hover;
 mod browser_tabs;
-mod change_list;
-mod changes;
 mod comments_drawer;
-mod diff_actions;
-mod diff_view;
-mod file_list;
-mod file_tree;
-mod file_tree_view;
 mod html_spatial_comments;
 use sage_gpui_core::agent_shared::header_model;
 pub(crate) use sage_gpui_core::agent_shared::{artifact_catalog, artifact_drag, artifact_model};
@@ -34,15 +28,12 @@ mod keyboard;
 mod loaders;
 mod new_tab;
 mod new_tab_lists;
-mod popovers;
 mod tab_pill;
 mod tab_strip;
 mod terminal_tabs;
-mod unsent_comments;
 pub(super) mod workspace_preview_cache;
 
 use std::collections::HashMap;
-use std::rc::Rc;
 
 use gpui::{
     Context, Entity, FocusHandle, IntoElement, ParentElement, Render, Styled, Subscription, Task,
@@ -50,25 +41,24 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::v_flex;
-use sage_domain::editor::FileDiff;
 use sage_workbench_store::PinnedAppRecord;
 
 use sage_gpui_core::browser::BrowserPane;
-use sage_gpui_core::diff::comment_box::comment_enter_subscription;
-use sage_gpui_core::diff::diff_surface::DiffSurface;
 use sage_gpui_core::state::deleted_chats::ChatForgotten;
 use sage_gpui_core::state::{RightPaneLens, WorkbenchState};
 use sage_gpui_core::terminal::TerminalDock;
 
-use self::header_model::ChangeScope;
-use self::loaders::{empty_state, notice_row, split_path};
-use self::popovers::RightPopover;
+use self::loaders::empty_state;
 use super::chat_pane::ChatPane;
 
-pub(super) const MAX_DIFF_LINES: usize = 800;
+/// Returns whether `lens` belongs in Agent's right pane (`Preview & artifacts`).
+/// `Changes` and `Files` live in Editor mode and are excluded from Agent's right pane.
+pub const fn is_supported_right_pane_lens(lens: RightPaneLens) -> bool {
+    !matches!(lens, RightPaneLens::Changes | RightPaneLens::Files)
+}
 
-/// Cache key incorporating `(project_id, root_id, relative_path, revision, scope_tag)`.
-pub(super) type CacheKey = (String, String, String, u64, u8, Option<loaders::ChatTurn>);
+/// Ordered launcher tool names exposed by Agent's right-pane `New tab` page.
+pub const RIGHT_PANE_LAUNCHER_TOOLS: [&str; 3] = ["Terminal", "Browser", "Artifacts"];
 
 pub struct AgentRightPane {
     pub(super) state: Entity<WorkbenchState>,
@@ -85,21 +75,6 @@ pub struct AgentRightPane {
     pub(super) last_probed_new_tab: bool,
     pub(super) detected_dev_ports: Vec<u16>,
     pub(super) dev_probe_task: Option<Task<()>>,
-    scope: ChangeScope,
-    open_popover: Option<RightPopover>,
-    pub(super) split_diff_override: Option<bool>,
-    pub(super) show_file_list: bool,
-    open_file: change_list::OpenFile,
-    pub(super) selected_change_idx: usize,
-    pub(super) last_change_count: usize,
-    pub(super) diff_cache: Option<(CacheKey, Result<FileDiff, String>)>,
-    pub(super) diff_surface: DiffSurface,
-    unsent: unsent_comments::UnsentComments,
-    pub(super) diff_requested_key: Option<CacheKey>,
-    pub(super) diff_loading: bool,
-    pub(super) diff_task: Option<Task<()>>,
-    file_tree: file_tree::RightPaneFileTree,
-    pub(super) file_context_menu: Option<sage_gpui_core::file_actions::FileContextMenuTarget>,
     pub(super) root_bounds: sage_gpui_core::popover::BoundsCell,
     pub(super) pinned_apps_cache: Vec<PinnedAppRecord>,
     pub(super) pinned_apps_requested: Option<(Option<String>, u64)>,
@@ -132,11 +107,9 @@ impl AgentRightPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let diff_surface = DiffSurface::new("Add a comment for the agent…", window, cx);
         let ask_input = cx.new(|cx| InputState::new(window, cx).placeholder("Ask anything"));
         let new_tab_url_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Search files or enter a URL"));
-        let file_tree = file_tree::RightPaneFileTree::new(window, cx);
+            cx.new(|cx| InputState::new(window, cx).placeholder("Enter a URL or search history"));
         let artifact_editor = artifact_diff::new_artifact_editor(window, cx);
         let artifact_annotations = artifact_annotations::ArtifactAnnotationsState::new(window, cx);
         let artifact_explorer = artifact_explorer::ArtifactExplorerState::new(window, cx);
@@ -165,7 +138,6 @@ impl AgentRightPane {
                 this.artifact_editor.forget_chat(chat);
             }),
             cx.observe(&terminal_dock, |_, _, cx| cx.notify()),
-            comment_enter_subscription(&diff_surface, window, cx),
             cx.subscribe_in(
                 &ask_input,
                 window,
@@ -182,7 +154,6 @@ impl AgentRightPane {
                     this.on_new_tab_input_event(ev, w, cx);
                 },
             ),
-            file_tree::RightPaneFileTree::subscribe_filter(&file_tree.filter_input, window, cx),
             cx.subscribe_in(
                 &artifact_editor.editor_input,
                 window,
@@ -257,21 +228,6 @@ impl AgentRightPane {
             last_probed_new_tab: start_on_new_tab,
             detected_dev_ports: Vec::new(),
             dev_probe_task: None,
-            scope: ChangeScope::ThisChat,
-            open_popover: None,
-            split_diff_override: None,
-            show_file_list: true,
-            open_file: Default::default(),
-            selected_change_idx: 0,
-            last_change_count: 0,
-            diff_cache: None,
-            diff_surface,
-            unsent: Default::default(),
-            diff_requested_key: None,
-            diff_loading: false,
-            diff_task: None,
-            file_tree,
-            file_context_menu: None,
             root_bounds: Default::default(),
             pinned_apps_cache: Vec::new(),
             pinned_apps_requested: None,
@@ -300,22 +256,40 @@ impl AgentRightPane {
         }
         pane
     }
+
+    fn normalize_legacy_tabs(&self, cx: &mut Context<Self>) -> RightPaneLens {
+        let needs_fix = {
+            let s = self.state.read(cx);
+            !is_supported_right_pane_lens(s.right_pane_lens)
+                || s.right_pane_tabs
+                    .iter()
+                    .any(|tab| !is_supported_right_pane_lens(*tab))
+        };
+        if !needs_fix {
+            return self.state.read(cx).right_pane_lens;
+        }
+        self.state.update(cx, |s, _| {
+            s.right_pane_tabs
+                .retain(|tab| is_supported_right_pane_lens(*tab));
+            if !is_supported_right_pane_lens(s.right_pane_lens) {
+                s.right_pane_lens = s
+                    .right_pane_tabs
+                    .last()
+                    .copied()
+                    .unwrap_or(RightPaneLens::NewTab);
+            }
+            s.right_pane_lens
+        })
+    }
 }
 
 impl Render for AgentRightPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_browser_tabs_lifecycle(window, cx);
         self.sync_pinned_apps_async(cx);
-        self.diff_surface.focus_pending_comment(window, cx);
-        if let Some((rid, rel)) = self
-            .state
-            .update(cx, |s, _| s.pending_right_pane_folder.take())
-        {
-            self.file_tree
-                .sync_and_reveal(rid, rel, &self.state, window, cx);
-        }
+        let lens = self.normalize_legacy_tabs(cx);
         let s = self.state.read(cx);
-        let (lens, expanded, palette) = (s.right_pane_lens, s.right_pane_expanded, s.palette());
+        let (expanded, palette) = (s.right_pane_expanded, s.palette());
         let buttons = match lens {
             RightPaneLens::Browser(id) => s.browser_tab_meta(id).map_or(0, |meta| {
                 let is_pinned = tab_strip::pinned_app_of(self, meta).is_some();
@@ -325,15 +299,10 @@ impl Render for AgentRightPane {
         };
         let shown = Some((lens, s.right_pane_tabs.len(), buttons));
         let reveals_active_tab = std::mem::replace(&mut self.last_revealed_tab, shown) != shown;
-        let mut changes = Rc::default();
         match lens {
             RightPaneLens::Browser(id) if !self.browsers.contains_key(&id) => {
                 let _ = self.mount_browser_tab(id, true, window, cx);
             }
-            RightPaneLens::Changes => {
-                changes = self.sync_changes(expanded, window, cx);
-            }
-            RightPaneLens::Files => self.file_tree.sync_for_active_project(&self.state, cx),
             RightPaneLens::NewTab => {
                 self.sync_db_artifacts_async(cx);
             }
@@ -349,18 +318,8 @@ impl Render for AgentRightPane {
         }
 
         let tab_strip = tab_strip::render_tab_strip(self, reveals_active_tab, &palette, cx);
-        let popover = (lens == RightPaneLens::Changes)
-            .then_some(self.open_popover)
-            .flatten()
-            .map(|kind| popovers::render_popover(self, kind, changes.len(), &palette, cx));
-        let floating_ask =
-            expanded.then(|| diff_actions::render_floating_ask_pill(self, &palette, cx));
+        let floating_ask = expanded.then(|| loaders::render_floating_ask_pill(self, &palette, cx));
         let body = match lens {
-            RightPaneLens::Changes => {
-                changes::render_changes_view(self, &changes, expanded, &palette, cx)
-            }
-            RightPaneLens::Files => self.file_tree.render(self, &palette, cx),
-            RightPaneLens::NewTab => new_tab::render_new_tab(self, &palette, window, cx),
             RightPaneLens::Browser(id) => self
                 .browsers
                 .get(&id)
@@ -376,6 +335,9 @@ impl Render for AgentRightPane {
                     .get_or_insert_with(|| cx.new(|cx| ChatPane::new(st, slot, window, cx)))
                     .clone()
                     .into_any_element()
+            }
+            RightPaneLens::NewTab | RightPaneLens::Changes | RightPaneLens::Files => {
+                new_tab::render_new_tab(self, &palette, window, cx)
             }
         };
 
@@ -405,11 +367,6 @@ impl Render for AgentRightPane {
                 browser_tab_hover::render_browser_tab_hover_preview(self, window, &palette, cx),
                 |d, card| d.child(card),
             )
-            .when_some(popover, |d, pop| d.child(pop))
             .when_some(floating_ask, |d, pill| d.child(pill))
-            .when_some(
-                file_tree_view::render_files_tree_context_menu(self, window, cx),
-                |d, menu| d.child(menu),
-            )
     }
 }

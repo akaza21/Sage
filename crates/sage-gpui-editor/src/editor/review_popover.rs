@@ -97,10 +97,15 @@ impl Render for ReviewPopover {
                     .font_medium(),
             )
             .child(
-                ghost_icon_button("rev-pop-open", AssetIcon::ArrowUpRight, "Open in Agent")
-                    .on_click(move |_, _, cx| {
-                        state.update(cx, |state, cx| state.open_editor_chat_in_agent(cx));
-                    }),
+                ghost_icon_button(
+                    "rev-pop-open",
+                    AssetIcon::ArrowUpRight,
+                    super::review_parts::BACK_TO_AGENT_LABEL,
+                )
+                .debug_selector(|| "rev-pop-open".to_owned())
+                .on_click(move |_, _, cx| {
+                    state.update(cx, |state, cx| state.open_editor_chat_in_agent(cx));
+                }),
             )
             .child(mode_button(
                 "rev-pop-swap",

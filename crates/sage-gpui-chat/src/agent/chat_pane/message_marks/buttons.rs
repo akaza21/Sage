@@ -31,17 +31,21 @@ impl MessageMarks {
         let newest = button("newest", IconName::ArrowDown, "Newest message", newest);
         let pill = popover_surface(&palette).flex_row().rounded_full();
         let pill = pill.p(px(2.0)).gap(px(2.0)).child(previous).child(newest);
-        let place = div().absolute().left_0().right_0().bottom_0();
-        place.flex().justify_center().with_spring(
-            "message-buttons",
-            SpringAnimation::new(GROW_WIDTH)
-                .to(if is_shown { 1.0 } else { 0.0 })
-                .with_epsilon(0.01),
-            move |place, shown: f32| {
-                place.when(shown > 0.01, |place| {
-                    place.child(pill.opacity(shown.min(1.0)).mb(px(4.0 + 8.0 * shown)))
-                })
-            },
-        )
+        let place = div().absolute().right(px(16.0)).bottom_0();
+        place
+            .debug_selector(|| format!("message-jump-pill-{}", self.slot.tag()))
+            .flex()
+            .justify_end()
+            .with_spring(
+                "message-buttons",
+                SpringAnimation::new(GROW_WIDTH)
+                    .to(if is_shown { 1.0 } else { 0.0 })
+                    .with_epsilon(0.01),
+                move |place, shown: f32| {
+                    place.when(shown > 0.01, |place| {
+                        place.child(pill.opacity(shown.min(1.0)).mb(px(4.0 + 8.0 * shown)))
+                    })
+                },
+            )
     }
 }

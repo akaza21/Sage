@@ -5,7 +5,7 @@ use gpui::{
     AnyElement, App, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_store::PlanEntryState as Step;
 use sage_core::text::counted;
@@ -13,11 +13,14 @@ use sage_core::text::counted;
 use super::overview_model::{OverviewModel, PlanProceed};
 use super::overview_parts::{count_pill, link_row, marked_title, row_label, section};
 use sage_gpui_core::shell_shared::keybindings::{ToggleTerminal, keys_of};
-use sage_gpui_core::state::{RightPaneLens, WorkbenchState};
+use sage_gpui_core::state::WorkbenchState;
 use sage_gpui_core::theme::{SagePalette, ui_px};
 use sage_gpui_core::ui::{
-    KeyboardStop as _, Labeled as _, change_counts, picks, tinted_icon, words,
+    KeyboardStop as _, Labeled as _, ReadAsDisabled as _, change_counts, picks, tinted_icon, words,
 };
+
+const NO_PROJECT_EDITOR_HINT: &str =
+    "Attach a project folder to browse files and changes in Editor";
 
 fn progress(model: &OverviewModel) -> String {
     let steps = &model.plan_steps;
@@ -162,17 +165,13 @@ pub(super) fn render_surfaces(
     palette: SagePalette,
     cx: &App,
 ) -> impl IntoElement + use<> {
-    let row = |id: &'static str, icon: Icon, name: &'static str, note: String| {
-        link_row(id, name, 27.0, palette)
-            .rounded(px(7.0))
-            .child(tinted_icon(icon, 14.0, palette.text_muted))
-            .child(row_label(name, palette).text_size(ui_px(12.5)))
-            .child(words(11.0, palette.text_dim, note))
-    };
+    let has_project = model.has_project;
     let note = |text| words(11.0, palette.text_muted, text);
     let changed = model.changed_count;
     let (added, removed) = (model.total_add, model.total_del);
-    let counts = if added > 0 || removed > 0 {
+    let counts = if !has_project {
+        None
+    } else if added > 0 || removed > 0 {
         let counts = change_counts(added, removed, &palette)
             .debug_selector(|| "ov-surf-changes-diff".into())
             .gap(px(5.0))
@@ -181,53 +180,116 @@ pub(super) fn render_surfaces(
     } else {
         (changed > 0).then(|| note(counted(changed, "file")))
     };
-    let changes = link_row(
-        "ov-surf-changes",
-        format!("Changes: {changed}"),
-        29.0,
-        palette,
-    )
-    .rounded(px(7.0))
-    .bg(palette.row_hover.opacity(0.6))
-    .on_click(picks(state, |state, _, cx| {
-        state.open_right_pane_lens(RightPaneLens::Changes, cx);
-    }))
-    .child(tinted_icon(AssetIcon::FileDiff, 14.0, palette.text_primary))
-    .child(words(12.5, palette.text_primary, "Changes").font_weight(FontWeight::MEDIUM))
-    .child(div().flex_1())
-    .children(counts)
-    .child(tinted_icon(IconName::ChevronRight, 12.0, palette.text_dim));
-    let (files_note, files_lens) = if changed > 0 {
-        let by_command = match model.command_count {
-            0 => String::new(),
-            count => format!(", {count} by command"),
-        };
-        (
-            format!("{changed} changed{by_command}"),
-            RightPaneLens::Changes,
+    let changes_base = if has_project {
+        link_row(
+            "ov-surf-changes",
+            format!("Changes: {changed}"),
+            29.0,
+            palette,
         )
+        .rounded(px(7.0))
+        .bg(palette.row_hover.opacity(0.6))
+        .on_click(picks(state, |state, window, cx| {
+            let width = f32::from(window.viewport_size().width);
+            state.open_changes_in_editor_from_chat(Some(width), cx);
+        }))
     } else {
-        ("Browse".to_owned(), RightPaneLens::Files)
+        h_flex()
+            .id("ov-surf-changes")
+            .debug_selector(|| "ov-surf-changes".into())
+            .h(px(29.0))
+            .px(px(8.0))
+            .gap(px(7.0))
+            .rounded(px(7.0))
+            .opacity(0.45)
+            .labeled(NO_PROJECT_EDITOR_HINT)
     };
-    let files = row(
-        "ov-surf-files",
-        IconName::FolderOpen.into(),
-        "Files",
-        files_note,
-    );
+    let changes = changes_base
+        .child(tinted_icon(
+            AssetIcon::FileDiff,
+            14.0,
+            if has_project {
+                palette.text_primary
+            } else {
+                palette.text_dim
+            },
+        ))
+        .child(
+            words(
+                12.5,
+                if has_project {
+                    palette.text_primary
+                } else {
+                    palette.text_muted
+                },
+                "Changes",
+            )
+            .font_weight(FontWeight::MEDIUM),
+        )
+        .child(div().flex_1())
+        .children(counts)
+        .when(has_project, |row| {
+            row.child(tinted_icon(IconName::ChevronRight, 12.0, palette.text_dim))
+        })
+        .read_as_disabled(!has_project);
+    let files_note = if has_project {
+        "Browse".to_owned()
+    } else {
+        "No project".to_owned()
+    };
+    let files_base = if has_project {
+        link_row("ov-surf-files", "Files", 27.0, palette)
+            .rounded(px(7.0))
+            .on_click(picks(state, |state, _, cx| {
+                state.open_files_in_editor_from_chat(cx);
+            }))
+    } else {
+        h_flex()
+            .id("ov-surf-files")
+            .debug_selector(|| "ov-surf-files".into())
+            .h(px(27.0))
+            .px(px(8.0))
+            .gap(px(7.0))
+            .rounded(px(7.0))
+            .opacity(0.45)
+            .labeled(NO_PROJECT_EDITOR_HINT)
+    };
+    let files = files_base
+        .child(tinted_icon(
+            IconName::FolderOpen,
+            14.0,
+            if has_project {
+                palette.text_muted
+            } else {
+                palette.text_dim
+            },
+        ))
+        .child(row_label("Files", palette).text_size(ui_px(12.5)))
+        .child(words(11.0, palette.text_dim, files_note))
+        .read_as_disabled(!has_project);
     let keys = keys_of(&ToggleTerminal, cx);
-    let terminal = row(
-        "ov-surf-terminal",
-        IconName::SquareTerminal.into(),
-        "Terminal",
-        keys,
-    );
+    let terminal = link_row("ov-surf-terminal", "Terminal", 27.0, palette)
+        .rounded(px(7.0))
+        .child(tinted_icon(
+            IconName::SquareTerminal,
+            14.0,
+            palette.text_muted,
+        ))
+        .child(row_label("Terminal", palette).text_size(ui_px(12.5)))
+        .child(words(11.0, palette.text_dim, keys))
+        .on_click(picks(state, |state, _, cx| state.open_terminal_surface(cx)));
+    let no_project_note = (!has_project).then(|| {
+        words(11.0, palette.text_dim, NO_PROJECT_EDITOR_HINT)
+            .debug_selector(|| "ov-surf-no-project-note".into())
+            .px(px(8.0))
+            .py(px(3.0))
+            .whitespace_normal()
+    });
     section(palette)
         .p(px(5.0))
         .gap(px(1.0))
         .child(changes)
-        .child(files.on_click(picks(state, move |state, _, cx| {
-            state.open_right_pane_lens(files_lens, cx);
-        })))
-        .child(terminal.on_click(picks(state, |state, _, cx| state.open_terminal_surface(cx))))
+        .child(files)
+        .children(no_project_note)
+        .child(terminal)
 }

@@ -278,7 +278,7 @@ impl Comparison {
     }
 }
 
-/// Kinds of Editor tabs. `Settings` and `Review` exist once and are never saved.
+/// Kinds of Editor tabs. `Welcome` and `Review` exist once and are never saved.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EditorTabKind {
     File {
@@ -295,7 +295,6 @@ pub enum EditorTabKind {
         project_id: String,
         resource: ResourceRef,
     },
-    Settings,
     Welcome,
 }
 

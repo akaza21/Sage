@@ -69,7 +69,6 @@ pub(super) fn render_terminal_tab_pill(
             pane.state.update(cx, |state, cx| {
                 state.open_right_pane_lens(RightPaneLens::Terminal, cx);
             });
-            pane.open_popover = None;
             cx.notify();
         }))
         .child(tinted_icon(IconName::SquareTerminal, 13.0, fg).flex_shrink_0())

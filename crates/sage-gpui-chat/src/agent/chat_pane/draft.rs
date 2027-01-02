@@ -11,7 +11,6 @@ use super::super::composer::{ComposerView, render_hero_project_popover};
 use super::ChatPane;
 use super::header::{HeaderRenderProps, render_header};
 use super::pane_ops;
-use super::pinned_request::render_pinned_request;
 use super::selectable_md::{ActiveSelectionScope, SelectionScope};
 use super::selection_scope::printable_type_to_focus_text;
 use sage_domain::harness::HarnessBrand;
@@ -113,18 +112,8 @@ impl<'a> ChatPaneRenderSnapshot<'a> {
             &hdr_palette,
             cx,
         );
-        let state = state_entity.read(cx);
-        let pinned = chat_id.filter(|_| sub_stack_len == 0).and_then(|chat_id| {
-            render_pinned_request(state, state_entity, chat_id, args.slot_tag, &palette)
-        });
         let shows_header = args.slot != ChatSlot::Editor || sub_stack_len > 0;
-        let hdr = shows_header.then(|| {
-            v_flex()
-                .flex_shrink_0()
-                .child(header)
-                .children(pinned)
-                .into_any_element()
-        });
+        let hdr = shows_header.then(|| v_flex().flex_shrink_0().child(header).into_any_element());
         Self {
             palette,
             active_sub,

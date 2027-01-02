@@ -171,7 +171,7 @@ pub(super) fn render_review_bar(
                 }
             })
     };
-    let done = state.clone();
+    let (back, done) = (state.clone(), state.clone());
 
     Some(
         h_flex()
@@ -220,6 +220,19 @@ pub(super) fn render_review_bar(
                         .iter()
                         .map(|(label, _, choice)| word(label, choice)),
                 ),
+            )
+            .child(
+                Button::new("review-back-to-agent")
+                    .debug_selector(|| "review-back-to-agent".into())
+                    .ghost()
+                    .xsmall()
+                    .h(px(WORD_HEIGHT_PX))
+                    .flex_shrink_0()
+                    .text_color(palette.accent_text)
+                    .label(super::review_parts::BACK_TO_AGENT_LABEL)
+                    .on_click(move |_, _, cx| {
+                        back.update(cx, |st, cx| st.open_editor_chat_in_agent(cx));
+                    }),
             )
             .child(
                 Button::new("review-done")

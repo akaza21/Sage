@@ -6,6 +6,19 @@ use sage_ui_model::{EditorChatPopoverMode, EditorReviewIntent};
 use super::composer::{file_mention, mention_path};
 use super::{SurfacePage, WorkbenchState};
 
+/// Minimum window width (px) where Editor's companion chat defaults to Docked beside the code;
+/// narrower windows default to the minimized Pill so the code remains unobstructed.
+pub const COMPANION_CHAT_DOCK_MIN_WIDTH_PX: f32 = 860.0;
+const DEFAULT_VIEWPORT_WIDTH_PX: f32 = 1280.0;
+
+pub const fn default_companion_chat_mode(window_width_px: f32) -> EditorChatPopoverMode {
+    if window_width_px >= COMPANION_CHAT_DOCK_MIN_WIDTH_PX {
+        EditorChatPopoverMode::Docked
+    } else {
+        EditorChatPopoverMode::Pill
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditorPart {
     Code,
@@ -17,6 +30,7 @@ pub(super) struct EditorChatPlace {
     steps_aside: bool,
     covers_code: bool,
     part_asked: Option<EditorPart>,
+    window_width_px: f32,
 }
 
 impl EditorChatPlace {
@@ -25,6 +39,7 @@ impl EditorChatPlace {
         steps_aside: false,
         covers_code: false,
         part_asked: None,
+        window_width_px: DEFAULT_VIEWPORT_WIDTH_PX,
     };
 }
 
@@ -190,6 +205,21 @@ impl WorkbenchState {
                 self.set_editor_chat_mode(mode, cx);
             }
         }
+    }
+
+    pub fn set_editor_viewport_width(&mut self, width_px: f32) {
+        if width_px.is_finite() && width_px > 0.0 {
+            self.editor_chat_place.window_width_px = width_px;
+        }
+    }
+
+    pub const fn default_companion_chat_mode(&self) -> EditorChatPopoverMode {
+        default_companion_chat_mode(self.editor_chat_place.window_width_px)
+    }
+
+    pub(super) fn set_editor_chat_place_mode(&mut self, mode: EditorChatPopoverMode) {
+        self.editor_chat_place.mode = mode;
+        self.editor_chat_place.steps_aside = false;
     }
 
     pub fn open_editor_chat_in_agent(&mut self, cx: &mut Context<Self>) {

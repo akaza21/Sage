@@ -1,27 +1,68 @@
 use std::collections::HashMap;
 
 use gpui::{
-    AnyElement, App, Context, DragMoveEvent, Entity, Window, div, prelude::*, px, relative,
+    AnyElement, App, Context, Div, DragMoveEvent, ElementId, Entity, KeyDownEvent, ScrollHandle,
+    Window, div, linear_color_stop, linear_gradient, prelude::*, px, relative,
 };
+use gpui_component::scroll::{Scrollbar, ScrollbarThumbStyle};
 use gpui_component::{h_flex, v_flex};
 
 pub use sage_gpui_core::actions::RunSideCommand;
 use sage_gpui_core::shell_shared::splitter::{
     SplitterDrag, SplitterKind, render_vertical_splitter_with_click,
 };
-use sage_gpui_core::state::{EditorSideAt, EditorTabKind, SideCommand};
+use sage_gpui_core::state::{EditorSideAt, EditorTabKind, SideCommand, TabLanding};
 use sage_gpui_core::theme::SagePalette;
 
 use super::EditorView;
 use super::diff_tab::DiffTabView;
+use super::markdown_preview::{MarkdownShortcut, is_markdown_path, match_markdown_shortcut};
 use super::review_bar::render_review_bar;
 use super::status_bar::ActiveTabMeta;
 use super::tab_strip::StripPlace;
 
 const MIN_SIDE_WIDTH: f32 = 220.0;
 const BOTH_SIDES_MIN_WIDTH: f32 = 520.0;
+const OVERFLOW_FADE_WIDTH: f32 = 20.0;
+const SCROLLBAR_HEIGHT: f32 = 5.0;
 
 pub(super) type SideTab = (EditorSideAt, String);
+
+pub(super) fn thin_scrollbar(id: impl Into<ElementId>, scroll: &ScrollHandle) -> Scrollbar {
+    let thumb = |thumb: ScrollbarThumbStyle| thumb.width(px(3.0)).inset(px(1.0));
+    Scrollbar::horizontal(scroll)
+        .id(id)
+        .viewport_from_layout()
+        .styles(|styles| {
+            styles
+                .track(|track| track.width(px(SCROLLBAR_HEIGHT)))
+                .thumb(thumb)
+                .thumb_hover(thumb)
+                .thumb_active(thumb)
+        })
+}
+
+pub(super) fn overflow_fade(is_left: bool, palette: SagePalette) -> Div {
+    let angle = if is_left { 90.0 } else { 270.0 };
+    let fade = linear_gradient(
+        angle,
+        linear_color_stop(palette.window, 0.0),
+        linear_color_stop(palette.window.opacity(0.0), 1.0),
+    );
+    let edge = div()
+        .absolute()
+        .top_0()
+        .bottom(px(1.0))
+        .w(px(OVERFLOW_FADE_WIDTH))
+        .bg(fade);
+    if is_left {
+        edge.left_0()
+            .debug_selector(|| "editor-tab-strip-fade-left".into())
+    } else {
+        edge.right_0()
+            .debug_selector(|| "editor-tab-strip-fade-right".into())
+    }
+}
 
 pub(super) const fn side_name(at: EditorSideAt) -> &'static str {
     match at {
@@ -84,6 +125,107 @@ impl EditorView {
         self.state.update(cx, |st, cx| st.use_editor_side(at, cx));
     }
 
+    pub(super) fn set_markdown_preview(
+        &mut self,
+        at: EditorSideAt,
+        tab_id: String,
+        preview: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let key = (at, tab_id);
+        let changed = if preview {
+            self.markdown_previews.insert(key.clone())
+        } else {
+            self.markdown_previews.remove(&key)
+        };
+        if let Some((view, _)) = self.code_tabs.get(&key) {
+            view.update(cx, |v, cx| {
+                v.md_preview.active = preview;
+                if !preview {
+                    v.focus_editor(cx);
+                }
+                cx.notify();
+            });
+        }
+        if changed {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn toggle_markdown_preview(
+        &mut self,
+        at: EditorSideAt,
+        tab_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        let next = !self.markdown_previews.contains(&(at, tab_id.clone()));
+        self.set_markdown_preview(at, tab_id, next, cx);
+    }
+
+    pub(super) fn open_markdown_preview_beside(
+        &mut self,
+        from: EditorSideAt,
+        tab_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        let target = from.other();
+        self.markdown_previews.remove(&(from, tab_id.clone()));
+        self.markdown_previews.insert((target, tab_id.clone()));
+        if let Some((view, _)) = self.code_tabs.get(&(from, tab_id.clone())) {
+            view.update(cx, |v, cx| {
+                v.md_preview.active = false;
+                cx.notify();
+            });
+        }
+        self.state.update(cx, |st, cx| {
+            let landing = if st.has_two_editor_sides() {
+                TabLanding::Side(target)
+            } else {
+                TabLanding::NewSide(target)
+            };
+            st.move_editor_tab(from, &tab_id, landing, true, cx);
+        });
+        if let Some((view, _)) = self.code_tabs.get(&(target, tab_id)) {
+            view.update(cx, |v, cx| {
+                v.md_preview.active = true;
+                cx.notify();
+            });
+        }
+        cx.notify();
+    }
+
+    fn handle_markdown_shortcut(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let Some(shortcut) = match_markdown_shortcut(&event.keystroke) else {
+            return;
+        };
+        let (at, md_tab_id) = {
+            let st = self.state.read(cx);
+            let at = st.active_editor_side();
+            let id = st.active_editor_tab_id.as_deref();
+            let md = id.and_then(|id| {
+                st.editor_tabs.iter().find_map(|tab| match &tab.kind {
+                    EditorTabKind::File { resource, .. }
+                        if tab.id == id && is_markdown_path(&resource.relative_path) =>
+                    {
+                        Some(tab.id.clone())
+                    }
+                    _ => None,
+                })
+            });
+            (at, md)
+        };
+        let Some(tab_id) = md_tab_id else {
+            return;
+        };
+        cx.stop_propagation();
+        match shortcut {
+            MarkdownShortcut::TogglePreview => self.toggle_markdown_preview(at, tab_id, cx),
+            MarkdownShortcut::OpenPreviewBeside => {
+                self.open_markdown_preview_beside(at, tab_id, cx)
+            }
+        }
+    }
+
     fn send_keyboard_to_active_side(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
         let (at, requests) = (state.active_editor_side(), state.editor_focus_requests());
@@ -95,7 +237,6 @@ impl EditorView {
         if !asked && !left_behind {
             return;
         }
-        let shows_settings = tab_id.as_deref() == Some("settings");
         let tab = tab_id.map(|id| (at, id));
         let code = tab.as_ref().and_then(|tab| self.code_tabs.get(tab));
         let diff = tab.as_ref().and_then(|tab| self.diff_tabs.get(tab));
@@ -107,8 +248,6 @@ impl EditorView {
             if !focus.contains_focused(window, cx) {
                 focus.focus(window, cx);
             }
-        } else if let Some(settings) = self.settings_tab.clone().filter(|_| shows_settings) {
-            (settings.focus_search)(window, cx);
         } else if self.shows_center(window, cx) {
             window.focus(&self.side_focus[at as usize], cx);
         }
@@ -182,6 +321,9 @@ impl EditorView {
         let sides = h_flex()
             .size_full()
             .relative()
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                this.handle_markdown_shortcut(event, cx);
+            }))
             .on_drag_move(cx.listener(Self::drag_side_width))
             .on_drag_move(cx.listener(Self::drag_tab_out_of_sides))
             .child(self.side_width_probe(cx))

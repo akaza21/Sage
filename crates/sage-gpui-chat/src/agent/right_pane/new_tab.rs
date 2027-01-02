@@ -27,8 +27,8 @@ const NEW_TAB_MAX_W: f32 = 580.0;
 const TILE_MIN_W: f32 = 104.0;
 const TILE_GAP: f32 = 10.0;
 
-/// O-1: equal "Open" tile columns for the pane's resolved width — five across when
-/// they fit, otherwise a balanced 3 + 2 or 2 + 2 + 1 grid, never a stretched last tile.
+/// Equal "Open" tile columns for the pane's resolved width: three across when they fit,
+/// otherwise two.
 fn tile_columns(s: &WorkbenchState, viewport_w: f32) -> u16 {
     let (sidebar_w, plan) = s.resolve_agent_layout_with_overrides(viewport_w, None, None);
     let pane_w = match plan.right_mode {
@@ -36,10 +36,7 @@ fn tile_columns(s: &WorkbenchState, viewport_w: f32) -> u16 {
         AgentRightPaneMode::Expanded | AgentRightPaneMode::Hidden => viewport_w - sidebar_w,
     };
     let tiles_w = (pane_w - 2.0 * NEW_TAB_PAD_X).min(NEW_TAB_MAX_W);
-    let fits = |cols: f32| tiles_w >= cols * TILE_MIN_W + (cols - 1.0) * TILE_GAP;
-    if fits(5.0) {
-        5
-    } else if fits(3.0) {
+    if tiles_w >= 3.0 * TILE_MIN_W + 2.0 * TILE_GAP {
         3
     } else {
         2
@@ -94,18 +91,6 @@ pub(super) fn render_new_tab(
             AssetIcon::SquareTerminal,
             "Terminal",
             terminal,
-        ),
-        tile(
-            "rp-nt-files",
-            AssetIcon::FolderOpen,
-            "Files",
-            Some(RightPaneLens::Files),
-        ),
-        tile(
-            "rp-nt-changes",
-            AssetIcon::FileDiff,
-            "Changes",
-            Some(RightPaneLens::Changes),
         ),
         tile("rp-nt-browser", AssetIcon::Globe, "Browser", None),
         tile(
