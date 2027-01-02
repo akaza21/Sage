@@ -197,4 +197,19 @@ impl WorkbenchState {
         self.sync_branch_pull_requests();
         cx.notify();
     }
+
+    pub fn open_files_in_editor_from_chat(&mut self, cx: &mut Context<Self>) {
+        self.pending_editor_explorer = Some(None);
+        self.open_source_control_in_editor_from_chat(EditorRailTab::Explorer, cx);
+    }
+
+    pub fn open_folder_in_editor_from_chat(
+        &mut self,
+        root_id: String,
+        rel_path: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.pending_editor_explorer = Some(Some((root_id, rel_path)));
+        self.open_source_control_in_editor_from_chat(EditorRailTab::Explorer, cx);
+    }
 }

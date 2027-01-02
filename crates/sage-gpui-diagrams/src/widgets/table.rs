@@ -169,6 +169,10 @@ impl Painter<'_> {
                 );
             });
 
+        let table_label = caption.unwrap_or("Table").to_owned();
+        let table_quote = format!("{table_label} ({} rows)", shown.len());
+        let comment_bar =
+            self.inline_comment_bar("Table", path, table_label.clone(), table_quote.clone());
         let count = if shown.len() == rows.len() {
             format!("{} rows", rows.len())
         } else {
@@ -191,11 +195,13 @@ impl Painter<'_> {
             .child(
                 h_flex()
                     .flex_shrink_0()
+                    .items_center()
                     .gap(px(6.0))
                     .child(words(10.5, p.text_muted, count).debug_selector({
                         let sel = format!("widget-tbl-count-{path}-{}", shown.len());
                         move || sel
                     }))
+                    .children(comment_bar)
                     .child(export_btn),
             );
 
@@ -252,7 +258,8 @@ impl Painter<'_> {
                     .children(header),
             )
             .child(body_el);
-        self.panel()
+        let panel = self
+            .panel()
             .overflow_hidden()
             .child(top_bar)
             .child(axis_locked_hscroll_box(
@@ -262,8 +269,8 @@ impl Painter<'_> {
                 0.0,
                 Some(ScrollbarMode::Always),
                 grid.into_any_element(),
-            ))
-            .into_any_element()
+            ));
+        self.wrap_block("Table", path, table_label, table_quote, true, panel)
     }
 }
 

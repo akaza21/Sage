@@ -13,7 +13,9 @@ use sage_workbench_store::{
 use super::SettingsView;
 use super::curated_themes::{active_curated_theme_id, render_curated_theme_grid};
 use super::editor_choices::LSP_MODES;
-use super::rows::{buttons, choice_row, input_well, muted_text, page, rows_section, switch_row};
+use super::rows::{
+    buttons, choice_row, input_well, muted_text, page, rows_section, switch_row, zoom_scale_row,
+};
 use super::ui::{
     SegmentSize, action_button, card_row, card_section, divider, linear_card, segment_pill,
     segmented_bar, setting_row, subtle_action_button,
@@ -217,6 +219,7 @@ pub(super) fn render_appearance(
         switch_row(id, title, detail, on, palette, on_click)
     };
     let mut interface_rows = vec![
+        zoom_scale_row(sage_gpui_core::theme::active_ui_zoom_pct(), palette, cx),
         choice_row(
             "Interface Font Size",
             "Base typography size across panels, controls, and chat transcripts.",

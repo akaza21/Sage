@@ -1,31 +1,23 @@
-//! Real Pinned Apps and floating Home suggestions overlay (web history + workspace files) (`GG1`).
+//! Real Pinned Apps and floating Home suggestions overlay (web history) (`GG1`).
 
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui::{
-    Context, Div, InteractiveElement, ParentElement, ScrollHandle, SharedString,
-    StatefulInteractiveElement, Styled, Task, Window, prelude::*, px,
-};
+use gpui::{Context, Div, ScrollHandle, SharedString, Task, Window, prelude::*, px};
 use gpui_component::input::InputEvent;
 use gpui_component::v_flex;
-use sage_domain::project::WorkspaceEntry;
-use sage_domain::resource::ResourceRef;
 use sage_workbench_store::PinnedAppRecord;
 
 use sage_gpui_core::browser::{
     OmniboxDecision, OmniboxSuggestion, flush_dropped_favicons, hydrate_favicons_from_history,
-    looks_like_url, query_history_suggestions, render_history_suggestion_row, render_site_favicon,
+    query_history_suggestions, render_history_suggestion_row, render_site_favicon,
     resolve_omnibox_input,
 };
-use sage_gpui_core::file_icons::render_file_icon;
 use sage_gpui_core::popover::popover_menu_row_shell;
 use sage_gpui_core::theme::SagePalette;
-
-use super::{AgentRightPane, split_path};
 use sage_gpui_core::ui::{KeyboardStop as _, toast, words};
 
-const MAX_FILE_HITS: usize = 6;
+use super::AgentRightPane;
 
 #[derive(Default)]
 pub(super) struct NewTabSearchState {
@@ -53,10 +45,6 @@ impl AgentRightPane {
             InputEvent::Blur => self.close_new_tab_suggestions(cx),
             InputEvent::Change => {
                 self.new_tab_search.selected = None;
-                if !self.new_tab_query(cx).is_empty() {
-                    self.file_tree.sync_for_active_project(&self.state, cx);
-                    self.file_tree.ensure_flat_index(&self.state, cx);
-                }
                 if self.new_tab_search.focused {
                     self.refresh_new_tab_suggestions(cx);
                 } else {
@@ -86,13 +74,6 @@ impl AgentRightPane {
         typed.trim().to_lowercase()
     }
 
-    fn files_named(&self, query: &str) -> impl Iterator<Item = &WorkspaceEntry> {
-        let is_name = !query.is_empty() && !looks_like_url(query);
-        let files = is_name.then_some(&self.file_tree.flat_index);
-        (files.into_iter().flatten())
-            .filter(move |file| file.resource.relative_path.to_lowercase().contains(query))
-    }
-
     fn refresh_new_tab_suggestions(&mut self, cx: &mut Context<Self>) {
         self.new_tab_search.selected = None;
         self.new_tab_search.seq = self.new_tab_search.seq.wrapping_add(1);
@@ -120,16 +101,10 @@ impl AgentRightPane {
 
     pub(super) fn submit_new_tab_url(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let typed = self.new_tab_url_input.read(cx).value().trim().to_owned();
-        let query = typed.to_lowercase();
         let web_hits = &self.new_tab_search.web_suggestions;
         let selected = self.new_tab_search.selected;
         if let Some(web) = selected.and_then(|at| web_hits.get(at)) {
             return self.open_web_hit(web.url.clone(), window, cx);
-        }
-        let at = selected.map_or(0, |at| at.saturating_sub(web_hits.len()));
-        let file = (self.files_named(&query).nth(at)).or_else(|| self.files_named(&query).next());
-        if let Some(file) = file {
-            return self.open_file_hit(file.resource.clone(), window, cx);
         }
         if typed.is_empty() {
             return;
@@ -147,12 +122,6 @@ impl AgentRightPane {
         self.open_browser_url(url, window, cx);
     }
 
-    fn open_file_hit(&mut self, file: ResourceRef, window: &mut Window, cx: &mut Context<Self>) {
-        self.leave_new_tab_search(window, cx);
-        self.state
-            .update(cx, |state, cx| state.open_file_in_editor(file, cx));
-    }
-
     fn select_new_tab_hit(&mut self, index: usize, cx: &mut Context<Self>) {
         if self.new_tab_search.selected != Some(index) {
             self.new_tab_search.selected = Some(index);
@@ -161,9 +130,7 @@ impl AgentRightPane {
     }
 
     pub(super) fn step_new_tab_search(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let query = self.new_tab_query(cx);
-        let files = self.files_named(&query).take(MAX_FILE_HITS).count();
-        let total = self.new_tab_search.web_suggestions.len() + files;
+        let total = self.new_tab_search.web_suggestions.len();
         if total == 0 {
             self.new_tab_search.selected = None;
             return;
@@ -184,10 +151,8 @@ pub(super) fn render_new_tab_suggestions(
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> Option<Div> {
-    let query = pane.new_tab_query(cx);
     let web_hits = &pane.new_tab_search.web_suggestions;
-    let mut files = pane.files_named(&query).take(MAX_FILE_HITS).peekable();
-    if !pane.new_tab_search.focused || (web_hits.is_empty() && files.peek().is_none()) {
+    if !pane.new_tab_search.focused || web_hits.is_empty() {
         return None;
     }
     let selected = pane.new_tab_search.selected;
@@ -199,28 +164,6 @@ pub(super) fn render_new_tab_suggestions(
             .on_click(cx.listener(move |pane, _, window, cx| {
                 pane.open_web_hit(url.clone(), window, cx);
             }))
-    });
-    let file_rows = files.enumerate().map(|(offset, entry)| {
-        let idx = web_hits.len() + offset;
-        let file = entry.resource.clone();
-        let (name, dir) = split_path(&entry.resource.relative_path);
-        popover_menu_row_shell(SharedString::from(format!("rp-nt-hit-{offset}")), p)
-            .debug_selector(move || format!("rp-nt-hit-{offset}"))
-            .when(selected == Some(idx), |s| s.bg(p.row_selected))
-            .on_mouse_move(cx.listener(move |pane, _, _, cx| pane.select_new_tab_hit(idx, cx)))
-            .on_click(cx.listener(move |pane, _, window, cx| {
-                pane.open_file_hit(file.clone(), window, cx);
-            }))
-            .child(render_file_icon(&entry.resource.relative_path, 13.0, p))
-            .child(words(12.5, p.text_primary, name.to_owned()).truncate())
-            .when(!dir.is_empty(), |row| {
-                row.child(
-                    words(11.0, p.text_muted, dir.to_owned())
-                        .flex_1()
-                        .min_w_0()
-                        .truncate(),
-                )
-            })
     });
     let brings_into_view = pane.new_tab_search.brings_into_view.clone();
     let rows = v_flex()
@@ -234,8 +177,7 @@ pub(super) fn render_new_tab_suggestions(
         .debug_selector(|| "rp-nt-suggestions".into())
         .w_full()
         .gap(px(2.0))
-        .children(web_rows)
-        .children(file_rows);
+        .children(web_rows);
     Some(rows)
 }
 

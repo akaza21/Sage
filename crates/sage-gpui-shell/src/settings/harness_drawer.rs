@@ -188,8 +188,31 @@ pub(super) fn render_harness_drawer(
             let id = format!("hc-copy-install-{hid}");
             let told = "Copied install command.";
             let copy = copy_button(id, "Copy", cmd.clone(), told, palette, cx);
-            col.child(divider(palette))
-                .child(command_row("Install", cmd, palette, mono).child(copy))
+            let run_hid = hid.clone();
+            let run_name = harness.name.clone();
+            let run_cmd = cmd.clone();
+            let install = action_button(
+                format!("hc-drawer-install-{hid}"),
+                "Install",
+                IconName::SquareTerminal,
+                false,
+                palette,
+                cx.listener(move |this, _, _, cx| {
+                    this.state.update(cx, |s, cx| {
+                        s.install_harness_in_terminal(
+                            run_hid.clone(),
+                            run_name.clone(),
+                            run_cmd.clone(),
+                            cx,
+                        );
+                    });
+                }),
+            );
+            let actions = h_flex().items_center().gap(px(6.0)).flex_shrink_0();
+            col.child(divider(palette)).child(
+                command_row("Install", cmd, palette, mono)
+                    .child(actions.child(install).child(copy)),
+            )
         })
         .when_some(harness.unavailable_reason, |col, reason| {
             col.child(error_text(format_unavailable_reason(reason), palette))
@@ -294,12 +317,36 @@ fn render_version_details(
             let id = format!("hc-copy-update-{hid}");
             let told = "Copied update command.";
             let copy = copy_button(id, "Copy", update.command.clone(), told, palette, cx);
+            let run_hid = hid.clone();
+            let run_name = harness.name.clone();
+            let run_cmd = update.command.clone();
+            let run_update = action_button(
+                format!("hc-drawer-update-{hid}"),
+                "Update",
+                IconName::SquareTerminal,
+                false,
+                palette,
+                cx.listener(move |this, _, _, cx| {
+                    this.state.update(cx, |s, cx| {
+                        s.update_harness_in_terminal(
+                            run_hid.clone(),
+                            run_name.clone(),
+                            run_cmd.clone(),
+                            cx,
+                        );
+                    });
+                }),
+            );
+            let actions = h_flex().items_center().gap(px(6.0)).flex_shrink_0();
             let unlocks = (!update.unlocks.is_empty())
                 .then(|| format!("Updating adds: {}", update.unlocks.join(", ")));
-            col.child(command_row("Update", update.command, palette, mono).child(copy))
-                .when_some(unlocks, |el, text| {
-                    el.child(muted_text(px(12.0), text, palette))
-                })
+            col.child(
+                command_row("Update", update.command, palette, mono)
+                    .child(actions.child(run_update).child(copy)),
+            )
+            .when_some(unlocks, |el, text| {
+                el.child(muted_text(px(12.0), text, palette))
+            })
         })
         .into_any_element()
 }

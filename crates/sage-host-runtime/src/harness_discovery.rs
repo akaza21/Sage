@@ -214,6 +214,21 @@ impl LocalHostEngine {
             .ok_or_else(|| AppError::InvalidRequest(format!("Unknown harness '{harness_id}'.")))?;
 
         check_version_can_sign_in(&def)?;
+        let shell = sage_acp_core::TerminalShellKind::default_for_host();
+        let config_env = sage_acp_core::known_harness_spec(harness_id)
+            .and_then(|spec| spec.config_dir_env_var)
+            .zip(
+                self.inner
+                    .harnesses
+                    .binding_registry()
+                    .config_dir(harness_id),
+            );
+        let with_cfg = |cmd: String| match config_env.as_ref() {
+            Some((var, dir)) => {
+                sage_acp_core::with_config_dir_env(cmd, Some(var), Some(dir), shell)
+            }
+            None => cmd,
+        };
         if !signs_in_as_file(&def)
             && let (Some(binding_id), Some(sign_in)) =
                 (def.binding_id.as_deref(), def.sign_in.as_ref())
@@ -236,12 +251,13 @@ impl LocalHostEngine {
                     return Ok(HarnessSignInAction::Authenticated);
                 }
                 Ok(StandardAcpAuthOutcome::TerminalLaunch(launch)) => {
-                    let mut parts = vec![quote_shell_arg(&launch.executable.display().to_string())];
-                    for arg in launch.args {
-                        parts.push(quote_shell_arg(&arg.to_string_lossy()));
-                    }
+                    let command = sage_acp_core::format_terminal_launch_command(
+                        &launch.executable,
+                        &launch.args,
+                        shell,
+                    );
                     return Ok(HarnessSignInAction::RunInTerminal {
-                        command: parts.join(" "),
+                        command: with_cfg(command),
                         hint: sign_in.hint.clone(),
                     });
                 }
@@ -252,8 +268,11 @@ impl LocalHostEngine {
         if let Some(sign_in) = def.sign_in {
             let cmd = sign_in.command.trim();
             if !cmd.is_empty() {
+                let resolved = def.resolved_path.as_deref().map(std::path::Path::new);
+                let formatted =
+                    sage_acp_core::format_harness_terminal_command(cmd, resolved, shell);
                 return Ok(HarnessSignInAction::RunInTerminal {
-                    command: cmd.to_owned(),
+                    command: with_cfg(formatted),
                     hint: sign_in.hint,
                 });
             }
@@ -262,13 +281,5 @@ impl LocalHostEngine {
             "No sign-in command configured for {}.",
             def.name
         )))
-    }
-}
-
-fn quote_shell_arg(raw: &str) -> String {
-    if raw.contains(' ') && !raw.starts_with('"') {
-        format!("\"{raw}\"")
-    } else {
-        raw.to_owned()
     }
 }

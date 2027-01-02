@@ -4,7 +4,8 @@ pub use crate::artifacts_media::{
     ALLOWED_ANNOTATION_ANCHOR_KINDS, ARTIFACT_MEDIA_MANIFEST_VERSION, ArtifactMediaManifest,
     ArtifactMediaSource, MAX_ANNOTATION_ANCHOR_JSON_BYTES, MAX_ARTIFACT_BLOB_BYTES,
     MAX_ARTIFACT_BLOB_CHUNK_BYTES, MAX_ARTIFACT_IMAGE_EDGE_PX, MAX_WORKSPACE_PREVIEW_BYTES,
-    MAX_WORKSPACE_TEXT_PREVIEW_BYTES, SpatialAnchor, is_allowed_media_blob_ext,
+    MAX_WORKSPACE_TEXT_PREVIEW_BYTES, SpatialAnchor, format_widget_anchor,
+    format_widget_anchor_json, is_allowed_media_blob_ext, is_valid_annotation_anchor_json,
     is_valid_sha256_hex, mime_for_media_ext,
 };
 use crate::error::{AppError, AppResult};
@@ -205,11 +206,21 @@ pub struct CreateAnnotationInput {
 }
 
 /// Structured anchor persisted inside `artifact_annotations.anchor` for line-level code/diff
-/// comments and diagram node annotations.
+/// comments, diagram node annotations, and widget block annotations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StructuredArtifactAnchor {
-    Line { line: usize, is_old: bool },
-    Node { node_id: String },
+    Line {
+        line: usize,
+        is_old: bool,
+    },
+    Node {
+        node_id: String,
+    },
+    Widget {
+        block_kind: String,
+        path: String,
+        label: Option<String>,
+    },
 }
 
 pub fn format_line_anchor(line: usize, is_old: bool) -> String {
@@ -247,6 +258,21 @@ pub fn parse_structured_anchor(anchor: &str) -> Option<StructuredArtifactAnchor>
                 node_id: node_id.to_owned(),
             })
         }
+        "widget" => {
+            let block_kind = json.get("kind")?.as_str()?.trim();
+            let path = json.get("path")?.as_str()?.trim();
+            let label = json
+                .get("label")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            (!block_kind.is_empty() && !path.is_empty()).then(|| StructuredArtifactAnchor::Widget {
+                block_kind: block_kind.to_owned(),
+                path: path.to_owned(),
+                label,
+            })
+        }
         _ => None,
     }
 }
@@ -259,6 +285,14 @@ pub fn format_anchor_badge(anchor: &str) -> String {
             is_old: false,
         }) => format!("L{line}"),
         Some(StructuredArtifactAnchor::Node { node_id }) => format!("Node: {node_id}"),
+        Some(StructuredArtifactAnchor::Widget {
+            block_kind,
+            path,
+            label,
+        }) => match label {
+            Some(label) if !label.trim().is_empty() => format!("{block_kind}: {}", label.trim()),
+            _ => format!("{block_kind} #{path}"),
+        },
         None => anchor.trim().to_owned(),
     }
 }

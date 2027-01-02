@@ -366,7 +366,7 @@ fn overview_lists_the_saved_artifacts_after_a_restart(cx: &mut TestAppContext) {
     let state = bench.vcx.new(|cx| {
         let mut state = WorkbenchState::new(bench.rt.clone());
         state.set_window_mode(WorkbenchWindowMode::Agent, cx);
-        state.open_right_pane_lens(RightPaneLens::Files, cx);
+        state.open_right_pane_lens(RightPaneLens::Changes, cx);
         state.show_overview(cx);
         state
     });
@@ -406,7 +406,7 @@ fn overview_keeps_the_artifacts_of_turns_that_leave_the_page(cx: &mut TestAppCon
         is_shown(bench.vcx, "ov-art-0")
     };
     bench.state.update(bench.vcx, |s, cx| {
-        s.open_right_pane_lens(RightPaneLens::Files, cx);
+        s.open_right_pane_lens(RightPaneLens::Changes, cx);
         s.show_overview(cx);
     });
     for turn in 3..=45 {

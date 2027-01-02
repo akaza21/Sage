@@ -128,7 +128,8 @@ pub use sandbox_selection::{
     parse_sandbox_selection_payload,
 };
 pub use shared_host::{
-    shared_host_is_alive, shared_host_is_alive_or_launching, shared_host_memory_bytes,
+    shared_host_is_alive, shared_host_is_alive_or_launching, shared_host_memory_breakdown,
+    shared_host_memory_bytes,
 };
 pub use snapshot_cache::{
     BrowserSnapshotCache, CachedSnapshotFrame, MAX_DISK_BYTES, MAX_DISK_FILES, MAX_RAM_BYTES,

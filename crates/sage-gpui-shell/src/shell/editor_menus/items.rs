@@ -6,8 +6,9 @@ use sage_workbench_store::{EditorValue, UiTheme};
 use crate::shell::command_list::side_commands;
 use crate::shell::keybindings::{
     AddFolderToProject, CloneRepository, CloseEditorTab, NavigateBack, NavigateForward,
-    OpenCommandPalette, OpenProjectFolder, OpenQuickOpen, OpenSettings, SearchInFiles, ShowWelcome,
-    ToggleRightPane, ToggleSidebar, ToggleTerminal, ToggleTheme, keys_of,
+    OpenCommandPalette, OpenProjectFolder, OpenQuickOpen, OpenSettings, ResetZoom, SearchInFiles,
+    ShowWelcome, ToggleRightPane, ToggleSidebar, ToggleTerminal, ToggleTheme, ZoomIn, ZoomOut,
+    keys_of,
 };
 use sage_gpui_core::state::WorkbenchState;
 use sage_gpui_core::terminal::{OutputCommand, TerminalCommand, TerminalDock};
@@ -202,6 +203,11 @@ impl Contents<'_> {
             vec![self.change_state(move_side_bar_label(state), |state, cx| {
                 state.move_editor_side_bar(cx);
             })],
+            vec![
+                self.action("Zoom In", ZoomIn),
+                self.action("Zoom Out", ZoomOut),
+                self.action("Reset Zoom", ResetZoom),
+            ],
             vec![
                 self.run("Larger Code", EditorCommand::LargerCode),
                 self.run("Smaller Code", EditorCommand::SmallerCode),

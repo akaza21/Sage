@@ -92,7 +92,14 @@ fn render_viewport(
     };
     let body = if let Some(tab) = dock.active_tab() {
         render_grid(dock, tab, palette, cell, window, cx).into_any_element()
-    } else if embedded && project == HOME_TERMINAL_PROJECT_ID {
+    } else if embedded
+        && project == HOME_TERMINAL_PROJECT_ID
+        && dock
+            .registry
+            .project_count_for_host(dock.active_host_id(), &project)
+            == 0
+        && dock.status.is_none()
+    {
         let icon = tinted_icon(IconName::SquareTerminal, 18.0, palette.text_dim);
         nothing_here("Choose a project to open a terminal")
             .flex_col_reverse()

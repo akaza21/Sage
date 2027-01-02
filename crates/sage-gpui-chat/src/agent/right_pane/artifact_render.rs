@@ -12,6 +12,7 @@ use sage_gpui_core::theme::SagePalette;
 use sage_gpui_diagrams::mermaid::viewers::{ArtifactViewerKind, HtmlThumbKey};
 use sage_gpui_diagrams::widgets::render_streaming_widget_artifact;
 
+use super::artifact_annotation_targets::{render_writing_banner, render_writing_empty_placeholder};
 use super::artifact_body::{
     build_media_artifact_context, render_artifact_body, render_reference_button, render_save_bar,
     resolve_viewer_kind,
@@ -225,15 +226,22 @@ pub(super) fn render_artifacts(
         ),
     };
     let comments_drawer = pane.artifact_editor.comments_open.then(|| {
-        let empty_hint = match viewer_kind {
-            ArtifactViewerKind::Markdown | ArtifactViewerKind::Html => SELECT_TEXT_COMMENT_HINT,
-            ArtifactViewerKind::Mermaid | ArtifactViewerKind::Svg => {
-                "Click Annotate (or right-click any node) to comment on diagram nodes."
+        let empty_hint = if sel.kind == "Widget" {
+            "Hover any block to click + Comment (or right-click it), or highlight prose to comment."
+        } else {
+            match viewer_kind {
+                ArtifactViewerKind::Markdown => {
+                    "Hover a block to click + in the left gutter, or highlight text to comment."
+                }
+                ArtifactViewerKind::Html => SELECT_TEXT_COMMENT_HINT,
+                ArtifactViewerKind::Mermaid | ArtifactViewerKind::Svg => {
+                    "Click Annotate (or right-click any node) to comment on diagram nodes."
+                }
+                ArtifactViewerKind::Image => {
+                    "Click Comment on the image to drop a pin or drag a region."
+                }
+                _ => "Use Code \u{2192} Line comments to comment on specific lines.",
             }
-            ArtifactViewerKind::Image => {
-                "Click Comment on the image to drop a pin or drag a region."
-            }
-            _ => "Use Code \u{2192} Line comments to comment on specific lines.",
         };
         let send_label = header.send_label.as_deref();
         pane.render_comments_drawer(sel, empty_hint, send_label, p, cx)
@@ -313,7 +321,11 @@ fn render_preview_mode(
             cx.notify();
         });
     });
-    let is_unsaved = matches!(sel.origin, ArtifactOrigin::Writing { .. });
+    let writing_patch = match sel.origin {
+        ArtifactOrigin::Writing { is_patch } => Some(is_patch),
+        _ => None,
+    };
+    let is_unsaved = writing_patch.is_some();
     let media_ctx = (!is_unsaved && sel.kind == "Image")
         .then(|| {
             let images: Vec<ChatArtifact> = artifacts
@@ -331,6 +343,8 @@ fn render_preview_mode(
         return render_reading(pane, fallback, None, p);
     } else if is_unsaved && sel.kind == "Widget" {
         render_streaming_widget_artifact(&sel.id, current, pane.state.clone(), p)
+    } else if is_unsaved && current.trim().is_empty() {
+        render_writing_empty_placeholder(p)
     } else if is_unsaved && sel.kind != "Markdown" {
         render_unsaved_text(pane, sel, p)
     } else if matches!(
@@ -359,13 +373,20 @@ fn render_preview_mode(
             cx,
         )
     };
-    if is_unsaved {
+    if let Some(is_patch) = writing_patch {
         let reading = render_reading(pane, body, None, p);
-        return div()
+        return v_flex()
             .debug_selector(|| "rp-artifact-writing".into())
             .flex_1()
             .min_h_0()
-            .child(reading)
+            .child(
+                div()
+                    .px(px(14.0))
+                    .pt(px(10.0))
+                    .flex_shrink_0()
+                    .child(render_writing_banner(sel, is_patch, p)),
+            )
+            .child(div().flex_1().min_h_0().child(reading))
             .into_any_element();
     }
     let body = v_flex()

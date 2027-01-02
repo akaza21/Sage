@@ -32,7 +32,11 @@ impl PipedProcess {
     }
 
     pub(super) fn member_pids(&self) -> Vec<u32> {
-        vec![self.child.id()]
+        let mut pids = self.group.map(|g| g.member_pids(64)).unwrap_or_default();
+        if pids.is_empty() {
+            pids.push(self.child.id());
+        }
+        pids
     }
 
     pub(super) fn terminate(&mut self) {

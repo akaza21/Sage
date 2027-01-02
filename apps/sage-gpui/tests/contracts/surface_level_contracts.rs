@@ -1101,7 +1101,7 @@ fn open_to_the_side_shows_the_chosen_chat_also_when_only_one_fits(cx: &mut TestA
 
 #[gpui::test]
 fn the_tabs_beside_each_chat_come_back_after_a_restart(cx: &mut TestAppContext) {
-    use RightPaneLens::{Artifacts, Changes, Files};
+    use RightPaneLens::{Artifacts, Changes, Terminal};
     let mut bench = open_bench(cx);
     let project_id = bench.project_id.clone();
     bench.seed_chats(&project_id, "t", 2);
@@ -1113,7 +1113,7 @@ fn the_tabs_beside_each_chat_come_back_after_a_restart(cx: &mut TestAppContext) 
     };
     for (chat, tabs) in [
         ("t-2", vec![Changes]),
-        ("t-1", vec![Artifacts, Files, Artifacts]),
+        ("t-1", vec![Artifacts, Terminal, Artifacts]),
     ] {
         show(&mut bench, chat);
         for tab in tabs {
@@ -1125,10 +1125,10 @@ fn the_tabs_beside_each_chat_come_back_after_a_restart(cx: &mut TestAppContext) 
     show(&mut bench, "t-2");
     bench.state.update(bench.vcx, |s, cx| {
         s.open_new_browser_tab(Some("http://127.0.0.1:9/".to_owned()), cx);
-        s.open_right_pane_lens(Files, cx);
+        s.open_right_pane_lens(Terminal, cx);
     });
     let with_page = bench.read(|s| s.right_pane_tabs.clone());
-    let [Changes, page @ RightPaneLens::Browser(_), Files] = with_page[..] else {
+    let [Changes, page @ RightPaneLens::Browser(_), Terminal] = with_page[..] else {
         panic!("{with_page:?}");
     };
     (bench.state).update(bench.vcx, |s, cx| s.open_right_pane_lens(page, cx));
@@ -1152,7 +1152,7 @@ fn the_tabs_beside_each_chat_come_back_after_a_restart(cx: &mut TestAppContext) 
     let tabs =
         |bench: &mut Bench<'_>| bench.read(|s| (s.right_pane_tabs.clone(), s.right_pane_lens));
     show(&mut bench, "t-1");
-    assert_eq!(tabs(&mut bench), (vec![Artifacts, Files], Artifacts));
+    assert_eq!(tabs(&mut bench), (vec![Artifacts, Terminal], Artifacts));
     show(&mut bench, "t-2");
     assert_eq!(tabs(&mut bench), (with_page, page));
 }
@@ -1608,7 +1608,7 @@ fn typing_works_right_after_a_start_on_now(cx: &mut TestAppContext) {
 fn a_terminal_opened_from_new_tab_has_the_keyboard(cx: &mut TestAppContext) {
     let mut bench = open_bench(cx);
     bench.state.update(bench.vcx, |state, cx| {
-        state.open_right_pane_lens(RightPaneLens::Files, cx);
+        state.open_right_pane_lens(RightPaneLens::Changes, cx);
     });
     bench.settle();
     bench.click("rp-tab-new");
@@ -1654,7 +1654,7 @@ fn recent_pages_are_reached_by_arrow_keys_and_open_on_a_slow_click(cx: &mut Test
 fn the_right_pane_keeps_the_keyboard_until_its_last_tab_closes(cx: &mut TestAppContext) {
     let mut bench = open_bench(cx);
     let chat = bench.chat_a.clone();
-    for (steps, tool) in [(2, RightPaneLens::Files), (3, RightPaneLens::Changes)] {
+    for (steps, tool) in [(2, RightPaneLens::Changes), (4, RightPaneLens::Artifacts)] {
         bench.state.update(bench.vcx, |state, cx| {
             state.open_right_pane_lens(RightPaneLens::NewTab, cx);
         });
@@ -1664,7 +1664,7 @@ fn the_right_pane_keeps_the_keyboard_until_its_last_tab_closes(cx: &mut TestAppC
         assert_eq!(bench.read(|s| s.right_pane_lens), tool);
     }
     bench.tab_and_press_enter(1);
-    assert_eq!(bench.read(|s| s.right_pane_lens), RightPaneLens::Files);
+    assert_eq!(bench.read(|s| s.right_pane_lens), RightPaneLens::Changes);
     bench.tab_and_press_enter(1);
     assert!(!bench.read(|s| s.right_pane_open));
     bench.vcx.simulate_input("a");

@@ -3,19 +3,18 @@
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, InteractiveElement, IntoElement,
-    ParentElement, Styled, Window, div, px,
+    AnyElement, App, AppContext as _, Context, Div, Entity, IntoElement, ParentElement, Styled,
+    Window, div, px,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{Icon, IconName, h_flex, v_flex};
 use sage_domain::repository::FileChange;
 use sage_git::diff::GitDiffScope;
 use sage_repo_state::RefreshReason;
 
 use sage_gpui_core::diff::diff_model::PreparedDiff;
 pub(super) use sage_gpui_core::runtime::ChatTurn;
-use sage_gpui_core::state::{WorkbenchState, prompt_open_project_folder};
+use sage_gpui_core::state::WorkbenchState;
 use sage_gpui_core::theme::{SagePalette, ui_px};
 use sage_gpui_core::ui::tinted_icon;
 
@@ -364,35 +363,4 @@ impl AgentRightPane {
         }
         cx.notify();
     }
-}
-
-pub(super) fn render_no_project_files_empty(
-    state: Entity<WorkbenchState>,
-    p: &SagePalette,
-) -> AnyElement {
-    v_flex()
-        .flex_1()
-        .items_center()
-        .justify_center()
-        .gap(px(10.0))
-        .px(px(16.0))
-        .py(px(24.0))
-        .child(
-            div()
-                .text_size(ui_px(12.0))
-                .text_color(p.text_muted)
-                .child("Open a project folder to browse files."),
-        )
-        .child(
-            Button::new("rp-files-open-folder")
-                .debug_selector(|| "rp-files-open-folder".into())
-                .ghost()
-                .xsmall()
-                .icon(IconName::FolderOpen)
-                .label("Open project folder…")
-                .on_click(move |_, _, cx| {
-                    prompt_open_project_folder(state.clone(), cx);
-                }),
-        )
-        .into_any_element()
 }

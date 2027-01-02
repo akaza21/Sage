@@ -93,7 +93,7 @@ pub(super) fn render_inline_strip(
                 palette,
                 cx.listener(move |this, _, _, cx| {
                     this.state.update(cx, |s, cx| {
-                        s.start_harness_sign_in_async(s.active_host_id(), run_hid.clone(), cx);
+                        s.sign_in_to_harness(run_hid.clone(), cx);
                     });
                 }),
             );
@@ -108,7 +108,32 @@ pub(super) fn render_inline_strip(
             let id = format!("hc-inline-copy-install-{hid}");
             let told = "Copied install command.";
             let copy = copy_button(id, "Copy", cmd.clone(), told, palette, cx);
-            col.child(well(palette).child(well_text(cmd, muted, mono)).child(copy))
+            let run_hid = hid.clone();
+            let run_name = harness.name.clone();
+            let run_cmd = cmd.clone();
+            let install = action_button(
+                format!("hc-inline-run-install-{hid}"),
+                "Install",
+                IconName::SquareTerminal,
+                false,
+                palette,
+                cx.listener(move |this, _, _, cx| {
+                    this.state.update(cx, |s, cx| {
+                        s.install_harness_in_terminal(
+                            run_hid.clone(),
+                            run_name.clone(),
+                            run_cmd.clone(),
+                            cx,
+                        );
+                    });
+                }),
+            );
+            let buttons = h_flex().items_center().gap(px(6.0)).flex_shrink_0();
+            col.child(
+                well(palette)
+                    .child(well_text(cmd, muted, mono))
+                    .child(buttons.child(install).child(copy)),
+            )
         })
         .into_any_element()
 }

@@ -233,3 +233,83 @@ fn a_greyed_out_button_or_menu_row_is_unavailable_to_a_screen_reader() {
         }
     }
 }
+
+#[gpui::test]
+fn install_in_terminal_and_device_name_enter_contracts(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, VisualTestContext};
+    use sage_domain::chat::WorkbenchWindowMode;
+    use sage_gpui_core::state::{RightPaneLens, TerminalCommandFollowUp};
+
+    cx.update(gpui_component::init);
+    let profile = TestTempDir::new("sage-settings-install-devname");
+    let runtime = BackendRuntime::open_in(profile.to_path_buf()).unwrap();
+    let state = cx.new(|_| {
+        let mut s = WorkbenchState::new(runtime.clone());
+        s.active_project = None;
+        s.harnesses = vec![HarnessDefinition {
+            install_command: Some("npm install -g @openai/codex".into()),
+            ..harness("codex", "notInstalled")
+        }];
+        s
+    });
+    let mut settings_view = None;
+    let window = cx.add_window(|w, cx| {
+        let view = cx.new(|cx| SettingsView::new(state.clone(), w, cx));
+        settings_view = Some(view.clone());
+        gpui_component::Root::new(view, w, cx)
+    });
+    let view = settings_view.unwrap();
+    let vcx = &mut VisualTestContext::from_window(window.into(), cx);
+    vcx.run_until_parked();
+
+    let detected_os = state.read_with(vcx, |s, _| s.device_prefs.detected_os_name.clone());
+    view.update_in(vcx, |v, window, cx| {
+        let input = v.device_name_input_for_test();
+        input.update(cx, |inp, cx| {
+            inp.set_value("Akaza Studio", window, cx);
+            inp.focus(window, cx);
+        });
+    });
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    state.read_with(vcx, |s, _| {
+        assert_eq!(s.local_device_name(), "Akaza Studio");
+        assert!(s.device_prefs.custom_local_name);
+        assert_eq!(s.device_prefs.detected_os_name, detected_os);
+    });
+
+    view.update(vcx, |v, cx| {
+        v.select_section_for_test(SettingsSection::Harnesses, cx);
+    });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("hc-inline-run-install-codex").is_some());
+    let install_btn = vcx
+        .debug_bounds("hc-install-codex")
+        .expect("Settings Harnesses Install button must render");
+    vcx.simulate_click(install_btn.center(), Modifiers::default());
+    vcx.run_until_parked();
+
+    state.read_with(vcx, |s, _| {
+        assert_eq!(s.window_mode, WorkbenchWindowMode::Agent);
+        assert!(s.right_pane_open);
+        assert_eq!(s.right_pane_lens, RightPaneLens::Terminal);
+        let pending = s
+            .pending_terminal_command
+            .as_ref()
+            .expect("clicking Install must queue PendingTerminalCommand");
+        let expected_prefix = if cfg!(windows) { "npm.cmd " } else { "npm " };
+        assert!(
+            pending.command.starts_with(expected_prefix),
+            "unexpected install command: {}",
+            pending.command
+        );
+        assert_eq!(
+            pending.follow_up,
+            Some(TerminalCommandFollowUp::HarnessInstall {
+                harness_id: "codex".into(),
+                harness_name: "codex".into(),
+            })
+        );
+    });
+}

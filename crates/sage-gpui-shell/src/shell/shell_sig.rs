@@ -6,13 +6,14 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_workbench_store::UiTheme;
 
 use sage_gpui_core::state::{ActiveOverlay, SurfacePage, WorkbenchState};
-use sage_gpui_core::theme::DarkThemePreset;
+use sage_gpui_core::theme::{DarkThemePreset, active_ui_zoom_pct};
 
 #[derive(PartialEq, Eq)]
 pub(super) struct ShellRenderSig {
     mode: WorkbenchWindowMode,
     theme: UiTheme,
     dark_preset: DarkThemePreset,
+    ui_zoom_pct: u16,
     surface_page: SurfacePage,
     sidebar_open: bool,
     right_pane_open: bool,
@@ -43,6 +44,7 @@ impl ShellRenderSig {
             mode: s.window_mode,
             theme: s.theme,
             dark_preset: s.dark_preset,
+            ui_zoom_pct: active_ui_zoom_pct(),
             surface_page: s.surface_page,
             sidebar_open: s.sidebar_open(),
             right_pane_open: s.right_pane_open,

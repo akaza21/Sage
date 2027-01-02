@@ -173,8 +173,9 @@ pub use settings_store::sidebar_enrichment::{SidebarEnrichment, ThreadOrder};
 pub use settings_store::surface_preferences::SurfacePreferences;
 pub use settings_store::transcript_display::{ToolTurnDisplay, TranscriptDisplayPrefs};
 pub use settings_store::ui_appearance::{
-    ConversationSteps, ConversationWidth, ThemeColors, UiAppearance, UiContrast, UiDensity,
-    UiFontFamily, UiTheme,
+    ConversationSteps, ConversationWidth, DEFAULT_UI_ZOOM_PCT, MAX_UI_ZOOM_PCT, MIN_UI_ZOOM_PCT,
+    ThemeColors, UI_ZOOM_STEP_PCT, UiAppearance, UiContrast, UiDensity, UiFontFamily, UiTheme,
+    step_ui_zoom_pct,
 };
 pub use settings_store::unsent_work::UnsentWorkRow;
 pub use settings_store::voice_preferences::VoicePreferences;

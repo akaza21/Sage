@@ -61,6 +61,7 @@ impl LocalHostEngine {
     }
 
     pub(crate) fn after_workspace_edit<T>(&self, project_id: &str, result: T) -> T {
+        sage_workspace::dir_cache::invalidate_project(project_id);
         self.repo_state()
             .refresh(project_id, RefreshReason::WorkspaceEdit);
         result

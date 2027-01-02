@@ -343,7 +343,8 @@ impl BrowserTabLifecycle {
         }
     }
 
-    /// Advances freeze, 30-min unload, LRU-8 frozen cap, and 1.5 GiB memory-cap eviction.
+    /// Advances freeze, 30-min unload, LRU-8 frozen cap, and 1.5 GiB non-double-counted
+    /// memory-cap eviction (defaults unchanged per `#1449`).
     pub fn tick(&mut self, now: Instant, total_memory_bytes: u64) -> Vec<LifecycleAction> {
         let mut actions = Vec::new();
         let passed = |since: Option<Instant>, limit: Duration| {

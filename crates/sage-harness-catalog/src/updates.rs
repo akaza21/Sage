@@ -5,8 +5,8 @@ use std::{
 };
 
 use sage_acp_core::{
-    InstalledHarness, ProbeLimits, ReleaseVersion, authentic_descendant_file,
-    authentic_regular_file, run_bounded_command,
+    InstalledHarness, ProbeLimits, ReleaseVersion, TerminalShellKind, authentic_descendant_file,
+    authentic_regular_file, format_harness_terminal_command, run_bounded_command,
 };
 
 const NPM_PACKAGES: &[(&str, &str)] = &[
@@ -104,10 +104,19 @@ fn npm_package(harness_id: &str) -> Option<&'static str> {
 }
 
 fn update_command(harness_id: &str, package: &str, executable: &Path) -> Option<String> {
+    let shell = TerminalShellKind::default_for_host();
     if npm_owned(executable, package) {
-        Some(format!("npm install -g {package}@latest"))
+        Some(format_harness_terminal_command(
+            &format!("npm install -g {package}@latest"),
+            Some(executable),
+            shell,
+        ))
     } else if harness_id == "claude-code" && claude_installer_owned(executable) {
-        Some("claude update".into())
+        Some(format_harness_terminal_command(
+            "claude update",
+            Some(executable),
+            shell,
+        ))
     } else {
         None
     }

@@ -77,3 +77,42 @@ fn unix_process_group_graceful_stop_exits_early_and_escalates_on_trap() {
     }
     assert!(!alive(desc), "trapped descendant survived SIGKILL");
 }
+
+#[test]
+fn unix_process_group_member_pids_tracks_tree_respects_cap_and_empties_on_reap() {
+    let mut cmd = Command::new("/bin/sh");
+    cmd.args([
+        "-c",
+        "sleep 30 & p1=$!; sleep 30 & p2=$!; echo $p1 $p2; wait",
+    ])
+    .stdout(Stdio::piped());
+    isolate(&mut cmd);
+    let mut leader = cmd.spawn().unwrap();
+    let leader_pid = leader.id();
+    let group = ProcessGroup::led_by(leader_pid).unwrap();
+
+    let mut line = String::new();
+    BufReader::new(leader.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let children: Vec<u32> = line
+        .split_whitespace()
+        .map(|s| s.parse().unwrap())
+        .collect();
+    assert_eq!(children.len(), 2);
+
+    let members = group.member_pids(64);
+    assert!(members.contains(&leader_pid) && children.iter().all(|c| members.contains(c)));
+    assert!(group.member_pids(0).is_empty());
+    assert_eq!(group.member_pids(1), [leader_pid]);
+    let capped = group.member_pids(2);
+    assert!(capped.len() == 2 && capped.contains(&leader_pid));
+
+    assert!(group.terminate());
+    let _ = leader.wait();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !group.member_pids(64).is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(group.member_pids(64).is_empty());
+}

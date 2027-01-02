@@ -212,8 +212,28 @@ fn spatial_pin_and_rect_annotations_persist_and_reject_invalid_coordinates() {
             .unwrap();
     }
 
+    store
+        .create_annotation(&CreateAnnotationInput {
+            id: "ann-widget".into(),
+            project_id: "p1".into(),
+            chat_id: "c1".into(),
+            artifact_id: "logo".into(),
+            version: Some(1),
+            quote: "Pass: 99%".into(),
+            anchor: sage_core::artifacts::format_widget_anchor("Metric", "0.1", Some("Pass")),
+            anchor_kind: Some("widget".into()),
+            anchor_json: Some(sage_core::artifacts::format_widget_anchor_json(
+                "Metric",
+                "0.1",
+                Some("Pass"),
+            )),
+            comment: "Check pass threshold".into(),
+            now_ms: 21,
+        })
+        .unwrap();
+
     let loaded = store.read_artifact("p1", "c1", "logo", None).unwrap();
-    assert_eq!(loaded.annotations.len(), 2);
+    assert_eq!(loaded.annotations.len(), 3);
     assert_eq!(loaded.annotations[0].anchor_kind, "pin");
     assert_eq!(
         SpatialAnchor::parse(
@@ -230,10 +250,16 @@ fn spatial_pin_and_rect_annotations_persist_and_reject_invalid_coordinates() {
         ),
         Some(SpatialAnchor::rect(0.10, 0.20, 0.30, 0.25))
     );
+    assert_eq!(loaded.annotations[2].anchor_kind, "widget");
+    assert_eq!(
+        loaded.annotations[2].anchor_json.as_deref(),
+        Some(r#"{"kind":"Metric","path":"0.1","label":"Pass"}"#)
+    );
 
     for (bad_kind, bad_json) in [
         ("pin", Some(r#"{"x":1.5,"y":0.5}"#)),
         ("rect", Some(r#"{"x":0.5,"y":0.5}"#)),
+        ("widget", Some("{not valid json")),
         ("bogus", None),
     ] {
         let err = store.create_annotation(&CreateAnnotationInput {

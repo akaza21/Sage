@@ -13,7 +13,6 @@ const MAX_CHATS: i64 = 256;
 pub enum RightPaneTab {
     #[default]
     Changes,
-    Files,
     Artifacts,
     Terminal,
     WebPage(u64),
@@ -44,10 +43,15 @@ impl SettingsStore {
             |row| {
                 let open: String = row.get(1)?;
                 let shown: Option<String> = row.get(2)?;
+                let open_values: Vec<Value> = serde_json::from_str(&open).unwrap_or_default();
+                let open = open_values
+                    .into_iter()
+                    .filter_map(|v| serde_json::from_value::<RightPaneTab>(v).ok())
+                    .collect();
                 let shown = shown.map(|tab| serde_json::from_str(&tab).unwrap_or(Value::from(tab)));
                 let tabs = RightPaneTabs {
-                    open: serde_json::from_str(&open).unwrap_or_default(),
-                    shown: shown.and_then(|tab| serde_json::from_value(tab).ok()),
+                    open,
+                    shown: shown.and_then(|tab| serde_json::from_value::<RightPaneTab>(tab).ok()),
                 };
                 Ok((row.get(0)?, tabs))
             },

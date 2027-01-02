@@ -1,3 +1,4 @@
+mod annotations;
 pub mod chart_cache;
 mod charts;
 mod charts_extra;
@@ -13,13 +14,18 @@ pub mod state;
 mod table;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Div, Entity, FontWeight, SharedString, Stateful, Window,
+    AnyElement, App, AppContext as _, Div, Entity, FontWeight, SharedString, Stateful, Window, div,
     prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{IconName, h_flex, v_flex};
 use sage_core::widget_spec::{WidgetNode, WidgetSpec, WidgetSpecError};
 
+pub use self::annotations::{
+    AnnotatedWidgetBlock, OnWidgetBlockAnnotate, OnWidgetBlockFocus, WidgetAnnotationHooks,
+    WidgetBlockHit, WidgetMarkdownRenderer, render_selectable_widget_text,
+};
+use self::annotations::{WidgetAnnotations, WidgetBlockMeta, wrap_commentable_block};
 pub use self::chart_cache::{CachedChartSnapshot, CachedSankeyData};
 pub use self::export::{build_chart_svg, build_chart_svg_shared, supports_png_export};
 pub use self::line_area::{align_series_rows, align_series_rows_ordered, line_area_domain};
@@ -27,7 +33,7 @@ use self::nodes::Painter;
 pub use self::state::{ChartQuery, TableSort, WidgetLocalState, parse_cell_num};
 use sage_gpui_core::loading::loading_line;
 use sage_gpui_core::state::WorkbenchState;
-use sage_gpui_core::theme::SagePalette;
+use sage_gpui_core::theme::{SagePalette, ui_px};
 use sage_gpui_core::ui::{tinted_icon, words};
 
 impl WidgetLocalState {
@@ -94,11 +100,22 @@ pub fn render_widget_artifact(
     state: Entity<WorkbenchState>,
     p: &SagePalette,
 ) -> AnyElement {
+    render_widget_artifact_with_annotations(artifact_id, json, state, None, p)
+}
+
+pub fn render_widget_artifact_with_annotations(
+    artifact_id: &str,
+    json: &str,
+    state: Entity<WorkbenchState>,
+    hooks: Option<WidgetAnnotationHooks>,
+    p: &SagePalette,
+) -> AnyElement {
     WidgetArtifactView {
         artifact_id: artifact_id.to_owned(),
         json: json.to_owned(),
         streaming: false,
         state,
+        annotations: hooks,
         palette: *p,
     }
     .into_any_element()
@@ -115,6 +132,7 @@ pub fn render_streaming_widget_artifact(
         json: json.to_owned(),
         streaming: true,
         state,
+        annotations: None,
         palette: *p,
     }
     .into_any_element()
@@ -126,6 +144,7 @@ struct WidgetArtifactView {
     json: String,
     streaming: bool,
     state: Entity<WorkbenchState>,
+    annotations: Option<WidgetAnnotationHooks>,
     palette: SagePalette,
 }
 
@@ -143,6 +162,7 @@ impl RenderOnce for WidgetArtifactView {
                         artifact_id: id,
                         local: &local,
                         state: &self.state,
+                        annotations: None,
                         p,
                         cx,
                     };
@@ -152,7 +172,7 @@ impl RenderOnce for WidgetArtifactView {
                         .w_full()
                         .min_w_0()
                         .gap(px(10.0))
-                        .children(render_header(&preview.spec, p))
+                        .children(render_header(id, &preview.spec, None, p))
                         .child(painter.node(&preview.spec.root, "0"))
                         .when(!preview.is_complete, |el| {
                             el.child(loading_line(
@@ -177,21 +197,28 @@ impl RenderOnce for WidgetArtifactView {
         match local.update(cx, |local, _| local.spec_of(&self.json)) {
             Ok(spec) => {
                 sync_controls(&local, &spec.root, window, cx);
+                let annotations = self
+                    .annotations
+                    .as_ref()
+                    .map(|hooks| WidgetAnnotations::new(&spec, local.read(cx), hooks));
                 let painter = Painter {
                     artifact_id: id,
                     local: &local,
                     state: &self.state,
+                    annotations: annotations.as_ref(),
                     p,
                     cx,
                 };
+                let header = render_header(id, &spec, annotations.as_ref(), p);
+                let body = painter.node(&spec.root, "0");
                 v_flex()
                     .id(SharedString::from(format!("rp-widget-{id}")))
                     .debug_selector(|| "rp-widget-root".into())
                     .w_full()
                     .min_w_0()
                     .gap(px(10.0))
-                    .children(render_header(&spec, p))
-                    .child(painter.node(&spec.root, "0"))
+                    .children(header)
+                    .child(body)
             }
             Err(error) => render_error_card(id, &error, p),
         }
@@ -256,26 +283,78 @@ fn sync_search_inputs(
     }
 }
 
-fn render_header(spec: &WidgetSpec, p: SagePalette) -> Option<impl IntoElement> {
-    let title = spec
-        .title
-        .clone()
-        .map(|title| words(15.0, p.text_primary, title).font_weight(FontWeight::SEMIBOLD));
-    let subtitle = spec
-        .subtitle
-        .clone()
-        .map(|subtitle| words(12.0, p.text_muted, subtitle));
-    (title.is_some() || subtitle.is_some()).then(|| {
-        v_flex()
+fn render_header(
+    id: &str,
+    spec: &WidgetSpec,
+    annotations: Option<&WidgetAnnotations<'_>>,
+    p: SagePalette,
+) -> Option<AnyElement> {
+    if spec.title.is_none() && spec.subtitle.is_none() {
+        return None;
+    }
+    let title: Option<AnyElement> = spec.title.clone().map(|title| match annotations {
+        Some(ann) => div()
             .w_full()
             .min_w_0()
-            .gap(px(2.0))
-            .pb(px(6.0))
-            .border_b_1()
-            .border_color(p.hairline)
-            .children(title)
-            .children(subtitle)
-    })
+            .text_size(ui_px(15.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(p.text_primary)
+            .child(ann.next_selectable_text(format!("widget-hdr-title-{id}"), title))
+            .into_any_element(),
+        None => words(15.0, p.text_primary, title)
+            .font_weight(FontWeight::SEMIBOLD)
+            .into_any_element(),
+    });
+    let subtitle: Option<AnyElement> = spec.subtitle.clone().map(|subtitle| match annotations {
+        Some(ann) => div()
+            .w_full()
+            .min_w_0()
+            .text_size(ui_px(12.0))
+            .text_color(p.text_muted)
+            .child(ann.next_selectable_text(format!("widget-hdr-sub-{id}"), subtitle))
+            .into_any_element(),
+        None => words(12.0, p.text_muted, subtitle).into_any_element(),
+    });
+    let header = v_flex()
+        .w_full()
+        .min_w_0()
+        .gap(px(2.0))
+        .pb(px(6.0))
+        .border_b_1()
+        .border_color(p.hairline)
+        .children(title)
+        .children(subtitle);
+    let el = match annotations {
+        Some(ann) => {
+            let label = spec
+                .title
+                .as_deref()
+                .or(spec.subtitle.as_deref())
+                .unwrap_or("Overview")
+                .to_owned();
+            let quote = match (&spec.title, &spec.subtitle) {
+                (Some(t), Some(s)) if !s.trim().is_empty() => format!("{t} — {s}"),
+                (Some(t), _) => t.clone(),
+                (None, Some(s)) => s.clone(),
+                (None, None) => "Overview".to_owned(),
+            };
+            wrap_commentable_block(
+                id,
+                WidgetBlockMeta {
+                    block_kind: "Section",
+                    path: "header",
+                    label,
+                    quote,
+                },
+                ann.hooks,
+                false,
+                header,
+                p,
+            )
+        }
+        None => header.into_any_element(),
+    };
+    Some(el)
 }
 
 fn render_error_card(id: &str, error: &WidgetSpecError, p: SagePalette) -> Stateful<Div> {

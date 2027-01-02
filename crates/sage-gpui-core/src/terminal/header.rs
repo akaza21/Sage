@@ -1,5 +1,5 @@
 use gpui::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    App, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{IconName, h_flex};
@@ -14,9 +14,46 @@ use super::header_menu::HeaderMenu;
 use super::output::{render_output_actions, render_panel_tabs};
 use super::problems::problem_badge_count;
 use super::registry::{TabPhase, TerminalSlot};
+use super::session::TerminalTab;
 use super::{BottomPanelTab, TerminalCommand, TerminalDock};
 
 impl TerminalDock {
+    pub fn owner_memory_stat(&self) -> sage_resource_monitor::OwnerMemoryStat {
+        let live_bytes: u64 = self
+            .sessions
+            .values()
+            .map(TerminalTab::estimated_scrollback_bytes)
+            .fold(0u64, u64::saturating_add);
+        let live_ptys = self
+            .sessions
+            .values()
+            .filter(|tab| tab.pty.is_some())
+            .count();
+        sage_resource_monitor::OwnerMemoryStat {
+            owner_key: "terminal.dock".to_owned(),
+            class: sage_resource_monitor::OwnerRetentionClass::ActiveCommand,
+            live_bytes,
+            live_count: self.sessions.len(),
+            cap_bytes: None,
+            cap_count: None,
+            active_jobs: live_ptys,
+            active_subscriptions: 0,
+        }
+    }
+
+    pub(super) fn sync_tab_host_names(&mut self, cx: &App) -> bool {
+        let state = self.state.read(cx);
+        let mut changed = false;
+        for tab in self.sessions.values_mut() {
+            let next = state.host_display_name(&tab.host_id);
+            if tab.host_display_name != next {
+                tab.host_display_name = next;
+                changed = true;
+            }
+        }
+        changed
+    }
+
     pub(super) fn slot_label(&self, slot: &TerminalSlot) -> String {
         match self.sessions.get(&slot.tab_id) {
             Some(tab) => tab.display_label(),
@@ -145,12 +182,34 @@ fn render_terminal_actions(
         .len();
     let new_label = with_keys("New Terminal", &TerminalCommand::New, cx);
     let is_lit = dock.header_menu == Some(HeaderMenu::OtherProjects);
+    let host_label = {
+        let state = dock.state.read(cx);
+        (!host_id.is_local() || state.device_prefs.custom_local_name)
+            .then(|| state.host_display_name(&host_id))
+    };
 
     h_flex()
         .flex_1()
         .min_w_0()
         .justify_end()
         .gap(px(4.0))
+        .when_some(host_label, |row, label| {
+            row.child(
+                h_flex()
+                    .id("term-host-label")
+                    .debug_selector(|| "term-host-label".to_owned())
+                    .h(px(20.0))
+                    .max_w(px(140.0))
+                    .px(px(6.0))
+                    .rounded(px(5.0))
+                    .flex_shrink_0()
+                    .bg(palette.subcard)
+                    .text_size(ui_px(11.0))
+                    .text_color(palette.text_muted)
+                    .truncate()
+                    .child(label),
+            )
+        })
         .children(dock.render_only_name(palette, cx))
         .when(other_count > 0, |row| {
             row.child(

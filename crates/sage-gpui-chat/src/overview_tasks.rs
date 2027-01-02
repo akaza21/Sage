@@ -181,9 +181,13 @@ pub(super) fn render_surfaces(
     } else {
         (changed > 0).then(|| note(counted(changed, "file")))
     };
+    let by_command = match model.command_count {
+        0 => String::new(),
+        count => format!(", {count} by command"),
+    };
     let changes = link_row(
         "ov-surf-changes",
-        format!("Changes: {changed}"),
+        format!("Changes: {changed}{by_command}"),
         29.0,
         palette,
     )
@@ -197,23 +201,11 @@ pub(super) fn render_surfaces(
     .child(div().flex_1())
     .children(counts)
     .child(tinted_icon(IconName::ChevronRight, 12.0, palette.text_dim));
-    let (files_note, files_lens) = if changed > 0 {
-        let by_command = match model.command_count {
-            0 => String::new(),
-            count => format!(", {count} by command"),
-        };
-        (
-            format!("{changed} changed{by_command}"),
-            RightPaneLens::Changes,
-        )
-    } else {
-        ("Browse".to_owned(), RightPaneLens::Files)
-    };
     let files = row(
         "ov-surf-files",
         IconName::FolderOpen.into(),
         "Files",
-        files_note,
+        "Browse".to_owned(),
     );
     let keys = keys_of(&ToggleTerminal, cx);
     let terminal = row(
@@ -226,8 +218,8 @@ pub(super) fn render_surfaces(
         .p(px(5.0))
         .gap(px(1.0))
         .child(changes)
-        .child(files.on_click(picks(state, move |state, _, cx| {
-            state.open_right_pane_lens(files_lens, cx);
+        .child(files.on_click(picks(state, |state, _, cx| {
+            state.open_files_in_editor_from_chat(cx);
         })))
         .child(terminal.on_click(picks(state, |state, _, cx| state.open_terminal_surface(cx))))
 }

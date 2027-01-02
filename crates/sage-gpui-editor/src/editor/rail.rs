@@ -314,6 +314,7 @@ impl EditorRail {
 
 impl Render for EditorRail {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_pending_explorer_request(window, cx);
         let (roots, project_id) = (
             self.state
                 .read(cx)

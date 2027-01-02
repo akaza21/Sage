@@ -241,10 +241,30 @@ pub(super) fn render_harness_row(
                                     ))
                                 })
                                 .when_some(copy_install_cmd, |row, cmd| {
-                                    let id = format!("hc-card-install-{}", harness.id);
+                                    let install_hid = harness.id.clone();
+                                    let install_name = harness.name.clone();
+                                    let install_cmd = cmd.clone();
+                                    let copy_id = format!("hc-card-install-{}", harness.id);
                                     let told = "Copied install command.";
-                                    row.child(copy_button(
-                                        id,
+                                    row.child(action_button(
+                                        format!("hc-install-{}", harness.id),
+                                        "Install",
+                                        IconName::SquareTerminal,
+                                        false,
+                                        palette,
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.state.update(cx, |s, cx| {
+                                                s.install_harness_in_terminal(
+                                                    install_hid.clone(),
+                                                    install_name.clone(),
+                                                    install_cmd.clone(),
+                                                    cx,
+                                                );
+                                            });
+                                        }),
+                                    ))
+                                    .child(copy_button(
+                                        copy_id,
                                         "Copy install",
                                         cmd,
                                         told,

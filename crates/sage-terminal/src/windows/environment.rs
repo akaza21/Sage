@@ -1,7 +1,16 @@
 use std::{
+    collections::HashSet,
     ffi::OsString,
-    os::windows::ffi::OsStrExt,
+    os::windows::ffi::{OsStrExt, OsStringExt},
     path::{Path, PathBuf},
+};
+
+use windows_sys::{
+    Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW,
+    },
+    core::PCWSTR,
+    w,
 };
 
 use crate::types::TerminalError;
@@ -17,11 +26,12 @@ const NO_CURRENT_DIRECTORY_COMMAND_SEARCH: (&str, &str) =
 /// its sign-in, so that a login typed there is the one its chats use. It leaves out the variable
 /// above, so a host value can never override that one.
 #[rustfmt::skip]
-const PASSED_VARIABLES: [&str; 30] = [
+const PASSED_VARIABLES: [&str; 33] = [
     "ComSpec", "PATH", "PATHEXT", "PSModulePath", "TEMP", "TMP",
     "SystemDrive", "SystemRoot", "windir", "OS", "COMPUTERNAME",
     "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS",
-    "USERPROFILE", "USERNAME", "USERDOMAIN", "HOMEDRIVE", "HOMEPATH",
+    "USERPROFILE", "USERNAME", "USERDOMAIN", "USERDOMAIN_ROAMINGPROFILE",
+    "HOMEDRIVE", "HOMEPATH", "HOME", "SESSIONNAME",
     "APPDATA", "LOCALAPPDATA", "ProgramData", "ALLUSERSPROFILE", "PUBLIC",
     "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432",
     "CommonProgramFiles", "CommonProgramFiles(x86)", "CommonProgramW6432",
@@ -34,7 +44,85 @@ const VARIABLE_UNITS: usize = 32_767;
 const BLOCK_UNITS: usize = 65_536;
 
 pub(super) fn environment_block() -> Result<Vec<u16>, TerminalError> {
-    environment_block_from(std::env::var_os)
+    environment_block_from(|name| {
+        if name == "PATH" {
+            merged_windows_path(std::env::var_os("PATH"))
+        } else {
+            std::env::var_os(name)
+        }
+    })
+}
+
+fn merged_windows_path(current: Option<OsString>) -> Option<OsString> {
+    let mut completed = current.unwrap_or_default();
+    let mut seen: HashSet<OsString> = std::env::split_paths(&completed)
+        .map(|folder| {
+            folder
+                .components()
+                .collect::<PathBuf>()
+                .into_os_string()
+                .to_ascii_lowercase()
+        })
+        .collect();
+    for folder in saved_registry_path_folders() {
+        let key = folder
+            .components()
+            .collect::<PathBuf>()
+            .into_os_string()
+            .to_ascii_lowercase();
+        if !folder.is_absolute() || !seen.insert(key) {
+            continue;
+        }
+        let Ok(joined) = std::env::join_paths([folder]) else {
+            continue;
+        };
+        let extra = usize::from(!completed.is_empty()) + joined.encode_wide().count();
+        if completed.encode_wide().count().saturating_add(extra) > VARIABLE_UNITS {
+            break;
+        }
+        if !completed.is_empty() {
+            completed.push(";");
+        }
+        completed.push(joined);
+    }
+    (!completed.is_empty()).then_some(completed)
+}
+
+fn saved_registry_path_folders() -> Vec<PathBuf> {
+    [
+        (
+            HKEY_LOCAL_MACHINE,
+            w!("SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment"),
+        ),
+        (HKEY_CURRENT_USER, w!("Environment")),
+    ]
+    .into_iter()
+    .filter_map(|(hive, subkey)| read_registry_path(hive, subkey))
+    .flat_map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
+    .collect()
+}
+
+fn read_registry_path(hive: HKEY, subkey: PCWSTR) -> Option<OsString> {
+    let mut value = vec![0_u16; VARIABLE_UNITS];
+    let mut bytes = u32::try_from(value.len() * 2).ok()?;
+    // SAFETY: `subkey` and `w!("Path")` are NUL-terminated UTF-16 strings and `value` is
+    // writable for `bytes` bytes.
+    let status = unsafe {
+        RegGetValueW(
+            hive,
+            subkey,
+            w!("Path"),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            value.as_mut_ptr().cast(),
+            &mut bytes,
+        )
+    };
+    let saved = value
+        .get(..bytes as usize / 2)?
+        .split(|unit| *unit == 0)
+        .next()?;
+    (status == 0).then(|| OsString::from_wide(saved))
 }
 
 /// Values are copied as UTF-16 unchanged: a value with a NUL or over the
@@ -178,15 +266,24 @@ pub(super) fn resolve_windows_shell(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::windows::ffi::OsStringExt;
 
     #[test]
     fn windows_env_and_cmd_path_fail_closed() {
-        let block =
-            environment_block_from(|k| (k == "PATH").then(|| OsString::from(r"C:\bin"))).unwrap();
+        let block = environment_block_from(|k| match k {
+            "PATH" => Some(OsString::from(r"C:\bin")),
+            "SESSIONNAME" => Some(OsString::from("Console")),
+            "HOME" => Some(OsString::from(r"C:\Users\akaza")),
+            "USERDOMAIN_ROAMINGPROFILE" => Some(OsString::from("AKAZA")),
+            "AWS_SECRET_ACCESS_KEY" => Some(OsString::from("secret")),
+            _ => None,
+        })
+        .unwrap();
         let text = String::from_utf16_lossy(&block);
         assert!(text.contains("NoDefaultCurrentDirectoryInExePath=1\0"));
         assert!(text.contains("PATH=C:\\bin\0"));
+        assert!(text.contains("SESSIONNAME=Console\0"));
+        assert!(text.contains("HOME=C:\\Users\\akaza\0"));
+        assert!(text.contains("USERDOMAIN_ROAMINGPROFILE=AKAZA\0"));
         assert!(!text.contains("AWS_SECRET"));
         assert!(
             environment_block_from(

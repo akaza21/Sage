@@ -53,7 +53,10 @@ impl CodeOptions {
             Some(EditorValue::Text(value)) => *value,
             _ => "",
         };
-        let font_size = number("editor.fontSize", 13) as f32;
+        let font_size = (number("editor.fontSize", 13) as f32
+            * sage_gpui_core::theme::active_ui_zoom_factor())
+        .round()
+        .clamp(9.0, 32.0);
         let line_height: f32 = text("editor.lineHeight").parse().unwrap_or(1.5);
         Self {
             font_family: installed_font(text("editor.fontFamily"), cx)

@@ -13,7 +13,9 @@ use super::approval::shown_request;
 use super::find_cache::FindMatch;
 use crate::agent::{ChatSlot, resolve_slot_chat_id};
 use sage_gpui_core::state::{DRAFT_CHAT_KEY, WorkbenchState};
-use sage_gpui_core::theme::{active_conversation_width, active_ui_density, active_ui_font_size};
+use sage_gpui_core::theme::{
+    active_conversation_width, active_ui_density, active_ui_font_size, active_ui_zoom_pct,
+};
 
 /// Computes a scoped fingerprint of `WorkbenchState` fields that affect `ChatPane` for `slot`.
 /// Returns `None` when the pane is off-screen or covered by an overlay.
@@ -185,6 +187,7 @@ fn hash_theme_and_prefs(state: &WorkbenchState, h: &mut DefaultHasher) {
     d.collapse_completed_tool_turns.hash(h);
     d.show_chat_outline.hash(h);
     active_ui_font_size().hash(h);
+    active_ui_zoom_pct().hash(h);
     (active_ui_density() as u8).hash(h);
     f32::from(active_conversation_width()).to_bits().hash(h);
 }

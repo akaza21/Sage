@@ -9,6 +9,7 @@ pub mod chat_brand;
 pub mod error_format;
 pub mod error_match;
 pub mod header_model;
+pub mod markdown_blocks;
 pub mod marks;
 pub mod quote_places;
 pub mod selection_scope;

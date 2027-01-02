@@ -324,7 +324,11 @@ fn update_sources_and_published_release_epoch_and_retry_semantics() {
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].harness_id, "codex");
     assert_eq!(found[0].package(), "@openai/codex");
-    assert_eq!(found[0].command(), "npm install -g @openai/codex@latest");
+    let npm = if cfg!(windows) { "npm.cmd" } else { "npm" };
+    assert_eq!(
+        found[0].command(),
+        format!("{npm} install -g @openai/codex@latest")
+    );
     let package = dir.join("npm/node_modules/@anthropic-ai/claude-code");
     let native = package.join("bin/claude.exe");
     write_file(&native, b"");
@@ -335,7 +339,7 @@ fn update_sources_and_published_release_epoch_and_retry_semantics() {
     write_file(&dir.join("npm/claude.cmd"), b"");
     assert_eq!(
         claude(&native)[0].command(),
-        "npm install -g @anthropic-ai/claude-code@latest"
+        format!("{npm} install -g @anthropic-ai/claude-code@latest")
     );
     assert!(
         update_sources(&[
@@ -566,4 +570,63 @@ fn catalog_revision_and_probe_fingerprint_track_discovery_and_overrides() {
     assert!(rev3 > rev2);
     let fp3 = cat.probe_fingerprint("codex").unwrap();
     assert_ne!(fp2.scope_key, fp3.scope_key);
+}
+
+#[test]
+fn catalog_commands_are_windows_safe_and_never_bypass_execution_policy() {
+    let dir = TestTempDir::new("sage-cat-win-cmd");
+    let (_, cat) = new_catalog();
+    let claude_exe = dir.join(if cfg!(windows) {
+        "Program Files/claude.exe"
+    } else {
+        "bin/claude"
+    });
+    write_file(&claude_exe, b"claude");
+    discover(
+        &cat,
+        vec![item("claude-code", claude_exe.clone(), Some("2.1.320"))],
+    );
+
+    for def in cat.onboarding_definitions() {
+        for cmd in [
+            def.install_command.as_deref(),
+            def.update_command.as_deref(),
+            def.sign_in.as_ref().map(|s| s.command.as_str()),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            assert!(
+                !cmd.to_ascii_lowercase().contains("executionpolicy"),
+                "harness {} command bypassed execution policy: {cmd}",
+                def.id
+            );
+        }
+    }
+    let codex = by_id(&cat.onboarding_definitions(), "codex");
+    let claude = by_id(&cat.onboarding_definitions(), "claude-code");
+    if cfg!(windows) {
+        assert!(
+            codex
+                .install_command
+                .as_deref()
+                .is_some_and(|c| c.starts_with("npm.cmd ")),
+            "expected npm.cmd install command on Windows, got {:?}",
+            codex.install_command
+        );
+        let sign_in = claude.sign_in.as_ref().unwrap().command.as_str();
+        assert!(
+            sign_in.starts_with("& '") || sign_in.starts_with("claude.exe "),
+            "expected resolved/exe PowerShell-safe claude sign-in on Windows, got {sign_in}"
+        );
+    } else {
+        assert_eq!(
+            codex.install_command.as_deref(),
+            Some("npm install -g @openai/codex")
+        );
+        assert_eq!(
+            claude.sign_in.as_ref().map(|s| s.command.as_str()),
+            Some("claude auth login")
+        );
+    }
 }

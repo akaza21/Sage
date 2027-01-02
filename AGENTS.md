@@ -25,21 +25,22 @@
 - Agent view: the left side lists only the open thread's chats; project and
   all-thread navigation live in Surface (owner decision 2026-12-22). The
   center is one or two concurrent Chat panes. The right pane shows the chat’s
-  diffs, in-app browser Preview, terminal tabs scoped to the chat’s project
-  (Editor mode keeps the bottom terminal dock), Changes, Files tree, and
-  Artifacts; file content opens in Editor mode with a Back-to-chat control
-  (owner decision 2026-12-15). Every right-pane tab, pinned sites
-  included, belongs to the chat it was opened in and shows only there (owner
-  decision 2026-12-25). The right pane also admits closable read-only
-  Subagent tabs for that chat's subagents, the default target for subagent
-  rows (`Settings -> Chats -> Threads` can route them to the center
-  breadcrumb view instead; owner decision 2026-12-18). Overview is the
-  lower half of the left side, under the open thread's chats: it is open on
-  launch, stays beside an open right pane, and folds to its heading from that
-  heading, from a click on the line above it, or with `Ctrl+Alt+O`. That line
-  drags to share the height. Overview also shows the usage left of each
-  provider the thread uses (owner decision 2026-12-24). There is no Explorer /
-  Search / Git / Problems / Outline chrome in Agent mode.
+  diffs/Changes, in-app browser Preview, terminal tabs scoped to the chat’s
+  project (Editor mode keeps the bottom terminal dock), Artifacts, and
+  closable read-only Subagent tabs; browsing files from Overview's `Files` row
+  or a chat folder link opens Editor mode with Explorer focused on the chat's
+  project and a Back-to-chat control, and file content opens in Editor mode
+  with a Back-to-chat control (owner decisions 2026-12-15, 2027-01-01). Every
+  right-pane tab, pinned sites included, belongs to the chat it was opened in
+  and shows only there (owner decision 2026-12-25). The right pane's Subagent
+  tabs are the default target for subagent rows (`Settings -> Chats -> Threads`
+  can route them to the center breadcrumb view instead; owner decision
+  2026-12-18). Overview is the lower half of the left side, under the open
+  thread's chats: it is open on launch, stays beside an open right pane, and
+  folds to its heading from that heading, from a click on the line above it, or
+  with `Ctrl+Alt+O`. That line drags to share the height. Overview also shows
+  the usage left of each provider the thread uses (owner decision 2026-12-24).
+  There is no Explorer / Search / Git / Problems / Outline chrome in Agent mode.
 - Editor view is a pure editor that follows RS Code's layout with Sage's
   fonts, colors, and icons: a menu bar in the title bar; Explorer, Search,
   Git, and Pull Request on the left tool rail; Outline and Timeline under the
@@ -47,12 +48,12 @@
   joins it once a diagnostics backend is admitted); and a status bar.
   Extensions are not supported for now (owner decision 2026-12-22).
 - Editor has no project/chat navigation and no persistent chat-as-primary.
-  When entering Editor mode from an Agent chat (file link, Files tree, or
-  Changes), a conditional Back-to-chat control returns to the originating
-  chat (owner decision 2026-12-15). Only that one chat may show beside the
-  code, during a review or not: docked in the right side bar, as a floating
-  card, or as a minimized pill. It is always dismissible and never a center
-  tab or chat list (owner decision 2026-12-22).
+  When entering Editor mode from an Agent chat (file/folder link, Overview
+  Files, or Changes), a conditional Back-to-chat control returns to the
+  originating chat (owner decision 2026-12-15). Only that one chat may show
+  beside the code, during a review or not: docked in the right side bar, as a
+  floating card, or as a minimized pill. It is always dismissible and never a
+  center tab or chat list (owner decision 2026-12-22).
 - Files, diffs, and previews opened in Agent are the same workbench
   resources as Editor mode.
 - Agent edits appear inside the originating Chat as a bounded file summary.

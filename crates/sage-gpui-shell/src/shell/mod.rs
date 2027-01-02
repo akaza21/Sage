@@ -53,16 +53,17 @@ pub use self::chat_search_text::{
     clean_search_snippet_markdown, find_case_insensitive_match_ranges, without_line_markdown,
 };
 pub(crate) use self::command_list::{Command, all_commands};
-use self::commands::{STATE_COMMANDS, toggle_theme};
+use self::commands::{STATE_COMMANDS, reset_zoom, toggle_theme, zoom_in, zoom_out};
 use self::editor_menus::EditorMenus;
 use self::keybindings::key_context_of;
 pub use self::keybindings::{
     AddFolderToProject, CloneRepository, CloseEditorTab, DismissOverlay, FindInChat, MarkAllDone,
     NavigateBack, NavigateForward, NewChat, OpenChatSearch, OpenCommandPalette, OpenInbox,
     OpenMenuBar, OpenProjectFolder, OpenQuickOpen, OpenSettings, QuitApp, RediscoverHarnesses,
-    SearchAllText, SearchInFiles, ShowMessages, ShowQuickAccess, ShowWelcome, SwitchToAgentMode,
-    SwitchToEditorMode, SwitchToSurface, ToggleDictation, ToggleOverview, ToggleRightPane,
-    ToggleSidebar, ToggleTerminal, ToggleTheme, ToggleWindowMode, register_keybindings,
+    ResetZoom, SearchAllText, SearchInFiles, ShowMessages, ShowQuickAccess, ShowWelcome,
+    SwitchToAgentMode, SwitchToEditorMode, SwitchToSurface, ToggleDictation, ToggleOverview,
+    ToggleRightPane, ToggleSidebar, ToggleTerminal, ToggleTheme, ToggleWindowMode, ZoomIn, ZoomOut,
+    register_keybindings,
 };
 pub(crate) use self::keybindings::{all_keys_of, keys_of, keys_text, with_keys};
 use self::notch::Notch;
@@ -320,6 +321,9 @@ impl Render for WorkbenchView {
             .on_action(window.listener_for(&self.terminal_dock, TerminalDock::run_terminal_command))
             .on_action(window.listener_for(&self.terminal_dock, TerminalDock::run_output_command))
             .on_action(window.listener_for(&self.state, toggle_theme))
+            .on_action(window.listener_for(&self.state, zoom_in))
+            .on_action(window.listener_for(&self.state, zoom_out))
+            .on_action(window.listener_for(&self.state, reset_zoom))
             .on_action(cx.listener(Self::on_close_editor_tab))
             .when(shows_editor_file, |root| {
                 root.on_action(cx.listener(Self::on_save_file))

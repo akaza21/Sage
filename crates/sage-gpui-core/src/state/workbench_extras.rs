@@ -9,9 +9,7 @@ use sage_workbench_store::{SidebarEnrichment, SurfacePreferences, ThreadOrder, U
 
 use crate::theme::{DarkThemePreset, SagePalette, apply_sage_theme_preset};
 
-use super::{
-    ActiveOverlay, EditorRailTab, PendingTerminalCommand, SettingsSection, WorkbenchState,
-};
+use super::{ActiveOverlay, EditorRailTab, SettingsSection, WorkbenchState};
 
 impl WorkbenchState {
     pub fn request_composer_focus(&mut self) {
@@ -178,18 +176,7 @@ impl WorkbenchState {
         hint: String,
         cx: &mut Context<Self>,
     ) {
-        self.pending_terminal_command = Some(PendingTerminalCommand {
-            command: command.clone(),
-            hint: hint.clone(),
-        });
-        self.overlay.take_if(|o| *o == ActiveOverlay::Onboarding);
-        let msg = if hint.trim().is_empty() {
-            format!("Running `{command}` in Terminal…")
-        } else {
-            format!("Running `{command}` in Terminal. {hint}")
-        };
-        self.push_toast(msg, false);
-        self.open_terminal_surface(cx);
+        self.run_harness_terminal_command(command, hint, None, None, cx);
     }
 
     /// Initiates interactive sign-in for `harness_id` (native ACP auth or integrated terminal login).
@@ -221,7 +208,22 @@ impl WorkbenchState {
                     cx.notify();
                 }
                 Ok(crate::runtime::HarnessSignInAction::RunInTerminal { command, hint }) => {
-                    s.run_command_in_terminal(command, hint, cx);
+                    let (harness_name, resolved_executable) = s
+                        .harnesses
+                        .iter()
+                        .find(|h| h.id == signed_in_hid)
+                        .map(|h| (h.name.clone(), h.resolved_path.clone()))
+                        .unwrap_or_else(|| (signed_in_hid.clone(), None));
+                    s.run_harness_terminal_command(
+                        command,
+                        hint,
+                        resolved_executable,
+                        Some(super::TerminalCommandFollowUp::HarnessSignIn {
+                            harness_id: signed_in_hid,
+                            harness_name,
+                        }),
+                        cx,
+                    );
                 }
                 Err(err) => {
                     s.push_toast(err.public_message(), true);

@@ -12,3 +12,4 @@ mod slash_menu_contracts;
 mod terminal_browser_contracts;
 mod transcript_overview_contracts;
 mod untrusted_text_contracts;
+mod widget_annotations_contracts;

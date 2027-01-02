@@ -1,6 +1,9 @@
 //! Sign-in of an agent on another computer: its link opens in the browser here, and the code
 //! goes back to it. The terminal stays the other way.
 
+#[path = "harness_terminal.rs"]
+mod harness_terminal;
+
 use gpui::Context;
 use sage_core::error::AppResult;
 use sage_host_protocol::id::HostId;
@@ -52,7 +55,11 @@ impl WorkbenchState {
 
     pub(in crate::state) fn note_signed_in(&mut self, harness_id: String, cx: &mut Context<Self>) {
         self.harness_signed_in_at
-            .insert(harness_id, sage_core::time::now_millis());
+            .insert(harness_id.clone(), sage_core::time::now_millis());
+        if self.active_host_id().is_local() {
+            self.harnesses = self.runtime.harness_definitions();
+        }
+        self.request_harness_models_async(harness_id, cx);
         self.push_toast("Signed in successfully.", false);
         cx.notify();
     }

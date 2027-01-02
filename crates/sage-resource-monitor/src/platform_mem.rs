@@ -3,6 +3,43 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::types::MemoryAccountingKind;
+
+/// Active OS-native non-double-counted memory accounting metric for this platform.
+pub fn platform_memory_accounting() -> MemoryAccountingKind {
+    if cfg!(target_os = "windows") {
+        MemoryAccountingKind::PrivateWorkingSet
+    } else if cfg!(target_os = "linux") {
+        MemoryAccountingKind::ProportionalSetSize
+    } else if cfg!(target_os = "macos") {
+        MemoryAccountingKind::PhysicalFootprint
+    } else {
+        MemoryAccountingKind::ResidentSetSize
+    }
+}
+
+/// Parses Linux `/proc/<pid>/smaps_rollup` and returns the `Pss:` counter in bytes.
+pub fn parse_smaps_rollup_pss_bytes(content: &str) -> Option<u64> {
+    for line in content.lines() {
+        let mut parts = line.split_whitespace();
+        if parts.next() != Some("Pss:") {
+            continue;
+        }
+        let Some(val) = parts.next().and_then(|s| s.parse::<u64>().ok()) else {
+            continue;
+        };
+        let mult = match parts.next() {
+            Some("kB" | "KiB") | None => 1024,
+            Some("MB" | "MiB") => 1024 * 1024,
+            Some("GB" | "GiB") => 1024 * 1024 * 1024,
+            Some("B") => 1,
+            Some(_) => continue,
+        };
+        return Some(val.saturating_mul(mult));
+    }
+    None
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum GpuMemoryStatus {
@@ -31,12 +68,23 @@ fn unix_page_size() -> u64 {
 }
 
 #[cfg(target_os = "linux")]
+const MAX_PROC_MEM_BYTES: u64 = 4096;
+
+#[cfg(target_os = "linux")]
+fn read_proc_bounded(path: &str) -> Option<String> {
+    use std::io::Read as _;
+    let file = std::fs::File::open(path).ok()?;
+    let mut buf = String::new();
+    file.take(MAX_PROC_MEM_BYTES)
+        .read_to_string(&mut buf)
+        .ok()?;
+    Some(buf)
+}
+
+#[cfg(target_os = "linux")]
 pub(crate) fn read_self_rss_fast() -> Option<u64> {
-    let raw = std::fs::read_to_string("/proc/self/statm").ok()?;
-    let mut fields = raw.split_whitespace();
-    let _total_pages: u64 = fields.next()?.parse().ok()?;
-    let resident_pages: u64 = fields.next()?.parse().ok()?;
-    Some(resident_pages.saturating_mul(unix_page_size()))
+    let raw = read_proc_bounded("/proc/self/statm")?;
+    parse_statm_fields(&raw).0
 }
 
 #[cfg(target_os = "linux")]
@@ -68,24 +116,38 @@ fn parse_smaps_rollup(content: &str) -> (Option<u64>, Option<u64>) {
 }
 
 #[cfg(target_os = "linux")]
-fn parse_statm_rss_and_private() -> (Option<u64>, Option<u64>) {
-    let Ok(raw) = std::fs::read_to_string("/proc/self/statm") else {
+fn parse_statm_fields(raw: &str) -> (Option<u64>, Option<u64>) {
+    let mut fields = raw.split_whitespace();
+    let Some(_total) = fields.next().and_then(|v| v.parse::<u64>().ok()) else {
         return (None, None);
     };
-    let mut fields = raw.split_whitespace();
-    let _total: u64 = match fields.next().and_then(|v| v.parse().ok()) {
-        Some(v) => v,
-        None => return (None, None),
-    };
-    let resident: u64 = match fields.next().and_then(|v| v.parse().ok()) {
-        Some(v) => v,
-        None => return (None, None),
+    let Some(resident) = fields.next().and_then(|v| v.parse::<u64>().ok()) else {
+        return (None, None);
     };
     let shared: Option<u64> = fields.next().and_then(|v| v.parse().ok());
     let page = unix_page_size();
     let rss = Some(resident.saturating_mul(page));
     let private = shared.map(|s| resident.saturating_sub(s).saturating_mul(page));
     (rss, private)
+}
+
+#[cfg(target_os = "linux")]
+fn parse_statm_rss_and_private() -> (Option<u64>, Option<u64>) {
+    read_proc_bounded("/proc/self/statm").map_or((None, None), |raw| parse_statm_fields(&raw))
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn read_pid_unique_memory_bytes(pid: u32) -> Option<u64> {
+    if pid == 0 {
+        return None;
+    }
+    if let Some(raw) = read_proc_bounded(&format!("/proc/{pid}/smaps_rollup"))
+        && let Some(pss) = parse_smaps_rollup_pss_bytes(&raw)
+    {
+        return Some(pss);
+    }
+    let raw = read_proc_bounded(&format!("/proc/{pid}/statm"))?;
+    parse_statm_fields(&raw).1
 }
 
 #[cfg(target_os = "linux")]
@@ -156,8 +218,7 @@ fn count_linux_open_fds() -> Option<u64> {
 
 #[cfg(target_os = "linux")]
 pub(crate) fn read_self_counters() -> OsSelfCounters {
-    let (rss, private) = std::fs::read_to_string("/proc/self/smaps_rollup")
-        .ok()
+    let (rss, private) = read_proc_bounded("/proc/self/smaps_rollup")
         .map(|raw| parse_smaps_rollup(&raw))
         .filter(|(rss, priv_b)| rss.is_some() || priv_b.is_some())
         .unwrap_or_else(parse_statm_rss_and_private);
@@ -171,8 +232,12 @@ pub(crate) fn read_self_counters() -> OsSelfCounters {
 
 #[cfg(target_os = "windows")]
 mod win_impl {
-    use windows_sys::Win32::Foundation::{BOOL, HANDLE};
-    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount};
+    use std::ffi::c_void;
+
+    use windows_sys::Win32::Foundation::{BOOL, CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, GetProcessHandleCount, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
 
     #[repr(C)]
     #[derive(Clone, Copy, Default)]
@@ -190,13 +255,28 @@ mod win_impl {
         private_usage: usize,
     }
 
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct ProcessMemoryCountersEx2 {
+        base: ProcessMemoryCountersEx,
+        private_working_set_size: usize,
+        shared_commit_usage: u64,
+    }
+
+    struct OwnedProcessHandle(HANDLE);
+
+    impl Drop for OwnedProcessHandle {
+        fn drop(&mut self) {
+            // SAFETY: `self.0` is a valid non-null handle returned by `OpenProcess`.
+            unsafe {
+                CloseHandle(self.0);
+            }
+        }
+    }
+
     #[link(name = "kernel32")]
     unsafe extern "system" {
-        fn K32GetProcessMemoryInfo(
-            process: HANDLE,
-            ppsmemcounters: *mut ProcessMemoryCountersEx,
-            cb: u32,
-        ) -> BOOL;
+        fn K32GetProcessMemoryInfo(process: HANDLE, ppsmemcounters: *mut c_void, cb: u32) -> BOOL;
     }
 
     pub(super) fn read_memory_counters() -> Option<(u64, u64)> {
@@ -206,8 +286,13 @@ mod win_impl {
         };
         // SAFETY: `GetCurrentProcess` returns a valid pseudo-handle and `counters` is a
         // properly sized `PROCESS_MEMORY_COUNTERS_EX` struct initialized with `cb`.
-        let ok =
-            unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) };
+        let ok = unsafe {
+            K32GetProcessMemoryInfo(
+                GetCurrentProcess(),
+                (&raw mut counters).cast::<c_void>(),
+                counters.cb,
+            )
+        };
         if ok == 0 {
             return None;
         }
@@ -217,6 +302,40 @@ mod win_impl {
         ))
     }
 
+    pub(super) fn read_pid_unique_memory_bytes(pid: u32) -> Option<u64> {
+        if pid == 0 {
+            return None;
+        }
+        // SAFETY: `OpenProcess` with `PROCESS_QUERY_LIMITED_INFORMATION` is read-only and
+        // returns null on failure or an owned handle closed on drop by `OwnedProcessHandle`.
+        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if handle.is_null() || handle == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        let handle = OwnedProcessHandle(handle);
+        let mut ex2 = ProcessMemoryCountersEx2::default();
+        ex2.base.cb = std::mem::size_of::<ProcessMemoryCountersEx2>() as u32;
+        // SAFETY: `handle.0` is a valid `PROCESS_QUERY_LIMITED_INFORMATION` handle and `ex2` is
+        // a properly sized `PROCESS_MEMORY_COUNTERS_EX2` struct initialized with `cb`.
+        if unsafe {
+            K32GetProcessMemoryInfo(handle.0, (&raw mut ex2).cast::<c_void>(), ex2.base.cb)
+        } != 0
+        {
+            return Some(ex2.private_working_set_size as u64);
+        }
+        let mut ex = ProcessMemoryCountersEx {
+            cb: std::mem::size_of::<ProcessMemoryCountersEx>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: `handle.0` is a valid `PROCESS_QUERY_LIMITED_INFORMATION` handle and `ex` is
+        // a properly sized `PROCESS_MEMORY_COUNTERS_EX` struct initialized with `cb`.
+        if unsafe { K32GetProcessMemoryInfo(handle.0, (&raw mut ex).cast::<c_void>(), ex.cb) } != 0
+        {
+            return Some(ex.working_set_size.min(ex.private_usage) as u64);
+        }
+        None
+    }
+
     pub(super) fn read_handle_count() -> Option<u64> {
         let mut count: u32 = 0;
         // SAFETY: `GetCurrentProcess` returns a valid pseudo-handle and `count` is a
@@ -224,6 +343,11 @@ mod win_impl {
         let ok = unsafe { GetProcessHandleCount(GetCurrentProcess(), &mut count) };
         (ok != 0).then_some(u64::from(count))
     }
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn read_pid_unique_memory_bytes(pid: u32) -> Option<u64> {
+    win_impl::read_pid_unique_memory_bytes(pid)
 }
 
 #[cfg(target_os = "windows")]
@@ -242,6 +366,23 @@ pub(crate) fn read_self_counters() -> OsSelfCounters {
             reason: "per-process DXGI GPU memory counters unavailable in resource monitor".into(),
         },
     }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn read_pid_unique_memory_bytes(pid: u32) -> Option<u64> {
+    let pid = libc::c_int::try_from(pid).ok().filter(|&p| p > 0)?;
+    // SAFETY: `rusage_info_v4` is a plain C struct where all-zero is a valid initial state.
+    let mut info: libc::rusage_info_v4 = unsafe { std::mem::zeroed() };
+    // SAFETY: `proc_pid_rusage` expects a pointer to `rusage_info_v4` cast as `*mut rusage_info_t`
+    // matching `RUSAGE_INFO_V4`.
+    let rc = unsafe {
+        libc::proc_pid_rusage(
+            pid,
+            libc::RUSAGE_INFO_V4,
+            (&raw mut info).cast::<libc::rusage_info_t>(),
+        )
+    };
+    (rc == 0).then_some(info.ri_phys_footprint)
 }
 
 #[cfg(all(unix, not(target_os = "linux")))]
@@ -264,6 +405,11 @@ pub(crate) fn read_self_counters() -> OsSelfCounters {
             reason: "per-process GPU memory counters unavailable on this platform".into(),
         },
     }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+pub(crate) fn read_pid_unique_memory_bytes(_pid: u32) -> Option<u64> {
+    None
 }
 
 #[cfg(not(any(unix, windows)))]

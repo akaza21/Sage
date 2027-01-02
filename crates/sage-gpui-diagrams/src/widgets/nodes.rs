@@ -7,6 +7,7 @@ use sage_core::widget_spec::{
     BarMode, ChartKind, ChartSeries, StackDirection, WidgetNode, WidgetTab, WidgetTone,
 };
 
+use super::annotations::WidgetAnnotations;
 use super::state::WidgetLocalState;
 use sage_gpui_core::state::WorkbenchState;
 use sage_gpui_core::theme::{SagePalette, ui_px};
@@ -32,6 +33,7 @@ pub(super) struct Painter<'a> {
     pub(super) artifact_id: &'a str,
     pub(super) local: &'a Entity<WidgetLocalState>,
     pub(super) state: &'a Entity<WorkbenchState>,
+    pub(super) annotations: Option<&'a WidgetAnnotations<'a>>,
     pub(super) p: SagePalette,
     pub(super) cx: &'a App,
 }
@@ -83,21 +85,42 @@ impl Painter<'_> {
                 subtitle,
                 children,
             } => {
-                let header = (title.is_some() || subtitle.is_some()).then(|| {
-                    let subtitle = subtitle.clone();
+                let subtitle_el: Option<AnyElement> =
+                    subtitle.clone().map(|text| match self.annotations {
+                        Some(ann) => div()
+                            .w_full()
+                            .min_w_0()
+                            .text_size(ui_px(11.5))
+                            .text_color(p.text_muted)
+                            .child(ann.next_selectable_text(
+                                format!("widget-card-sub-{}-{path}", self.artifact_id),
+                                text,
+                            ))
+                            .into_any_element(),
+                        None => words(11.5, p.text_muted, text).into_any_element(),
+                    });
+                let header = (title.is_some() || subtitle_el.is_some()).then(|| {
                     v_flex()
                         .w_full()
                         .min_w_0()
                         .gap(px(2.0))
                         .children(title.as_ref().map(|title| self.title(13.0, title)))
-                        .children(subtitle.map(|text| words(11.5, p.text_muted, text)))
+                        .children(subtitle_el)
                 });
-                self.panel()
+                let card = self
+                    .panel()
                     .p(px(12.0))
                     .gap(px(8.0))
                     .children(header)
-                    .children(self.nodes(children, path))
-                    .into_any_element()
+                    .children(self.nodes(children, path));
+                let label = title.as_deref().unwrap_or("Card").to_owned();
+                let quote = match (title.as_deref(), subtitle.as_deref()) {
+                    (Some(t), Some(s)) if !s.trim().is_empty() => format!("{t} — {s}"),
+                    (Some(t), _) => t.to_owned(),
+                    (None, Some(s)) => s.to_owned(),
+                    (None, None) => "Card".to_owned(),
+                };
+                self.wrap_block("Card", path, label, quote, false, card)
             }
             WidgetNode::Tabs { tabs, default_tab } => self.tabs(tabs, *default_tab, path),
             WidgetNode::Divider => div().w_full().h(px(1.0)).bg(p.hairline).into_any_element(),
@@ -120,9 +143,9 @@ impl Painter<'_> {
                 value,
                 tone,
                 detail,
-            } => self.progress(label, *value, *tone, detail.as_deref()),
+            } => self.progress(label, *value, *tone, detail.as_deref(), path),
             WidgetNode::Badge { label, tone } => self.badge(label, *tone),
-            WidgetNode::Text { content, style } => self.text(content, *style),
+            WidgetNode::Text { content, style } => self.text(content, *style, path),
             WidgetNode::Select {
                 bind_key,
                 label,
@@ -262,7 +285,11 @@ impl Painter<'_> {
             .border_1()
             .border_color(p.hairline)
             .children(buttons);
+        let tab_path = format!("{path}.t{open}");
         let shown = tabs.get(open).map_or(&[][..], |tab| &tab.children);
+        let tab_label = tabs
+            .get(open)
+            .map_or_else(|| "Section".to_owned(), |tab| tab.label.clone());
         let panel = v_flex()
             .id(SharedString::from(format!(
                 "widget-tab-panel-{path}-{open}"
@@ -271,7 +298,15 @@ impl Painter<'_> {
             .w_full()
             .min_w_0()
             .gap(px(8.0))
-            .children(self.nodes(shown, &format!("{path}.t{open}")));
+            .children(self.nodes(shown, &tab_path));
+        let panel = self.wrap_block(
+            "Section",
+            &tab_path,
+            tab_label.clone(),
+            tab_label,
+            false,
+            panel,
+        );
         v_flex()
             .w_full()
             .min_w_0()

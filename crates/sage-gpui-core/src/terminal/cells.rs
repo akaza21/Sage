@@ -24,10 +24,11 @@ pub(super) struct CellMetrics {
 
 impl CellMetrics {
     pub(super) fn read(state: &WorkbenchState, window: &Window) -> Self {
-        let font_size = match state.editor_settings.get("terminal.fontSize") {
+        let base_font_size = match state.editor_settings.get("terminal.fontSize") {
             Some(EditorValue::Int(size)) => (*size as f32).clamp(11.0, 18.0),
             _ => DEFAULT_FONT_SIZE,
         };
+        let font_size = (base_font_size * crate::theme::active_ui_zoom_factor()).clamp(9.0, 28.0);
         let text = window.text_system();
         let mono = text.resolve_font(&font(MONO_FONT_FAMILY));
         let width = text.advance(mono, px(font_size), 'M');
