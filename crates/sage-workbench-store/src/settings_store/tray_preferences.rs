@@ -21,7 +21,7 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
 
 impl SettingsStore {
     pub fn keep_in_tray(&self) -> AppResult<bool> {
-        ROW.choice(&self.lock())
+        Ok(ROW.read(&self.lock(), |row| row.get(0))?.unwrap_or(false))
     }
 
     pub fn set_keep_in_tray(&self, enabled: bool) -> AppResult<bool> {

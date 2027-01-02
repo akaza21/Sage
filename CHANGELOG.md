@@ -9,6 +9,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Settings -> Appearance now includes an App Updates card that checks GitHub Releases (`akaza21/Sage`) or a local build folder, verifies SHA-256 checksums, stages updates, coordinates a clean shutdown that protects active work and open terminals, swaps and relaunches Sage across Windows, macOS, and Linux, and confirms the installed build on startup.
 - Sandboxed HTML artifacts now update smoothly in place when revised from v1 to v2 without restarting the isolated browser preview, while still releasing all preview memory when hidden, closed, or switched away.
 - Sandboxed HTML artifacts can load built-in offline helpers for components, charts, and theme-matched styling with zero external network access, and can use a guarded bridge for theme sync, drafting prompts into chat, and confirmed file/clipboard exports.
 - Interactive HTML and canvas artifacts now support pinning comments directly onto a spot on the canvas; pins persist across reloads and open in the Comments drawer.
@@ -121,6 +122,7 @@ and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Window focus clears harness probe and model caches when an installed agent CLI changes on disk, "Keep running in system tray" defaults to off while active agents and unsaved files stay protected, and launching a different Sage binary or passing `--replace-running` asks an idle running instance to quit cleanly across Windows, macOS, and Linux with a shutdown stall watchdog.
 - Consolidated pure `apps/sage-gpui` and `crates/sage-workbench-store` integration test suites into single `contracts` test binaries per crate (`--test contracts <suite>::`) to avoid repeated link steps (keeping `harness = false` and process-global suites standalone), added opt-in `--changed-since <git-ref>` / `SAGE_CYCLES_CHANGED_BASE` incremental mode to `scripts/rust-module-cycles.mjs` reusing `scripts/touched-crates.mjs`, and documented optional local `lld-link` and `sccache` setup in `CONTRIBUTING.md`.
 - Removed the artificial per-project and global terminal limits so you can open as many terminals as you need while tab strips scroll cleanly.
 - Rounded the hover highlight on Surface > Now thread rows with balanced padding and inset dividers in Dark and Light themes.

@@ -5,6 +5,8 @@
 //!   packaged `.app` bundles and `cargo run` dev binaries can trigger macOS TCC microphone prompts.
 
 fn main() {
+    println!("cargo:rerun-if-changed=build.rs");
+
     #[cfg(windows)]
     if std::env::var_os("CARGO_CFG_WINDOWS").is_some() {
         println!("cargo:rerun-if-changed=assets/icons/sage.rc");
